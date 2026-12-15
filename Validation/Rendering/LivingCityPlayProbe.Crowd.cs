@@ -39,7 +39,7 @@ namespace Orbis.Flat
                     r.Route.SampleLocal(at,1,out r.Position,out var dir,out _);
                     if(test.walkers[i].Held)stops++;
                     r.Motion=TownStreetMotion.Walk;
-                    test.RememberWalker(i,r,dir,at,marked,false);
+                    test.RememberWalker(i,r,dir,at,marked,false,false,1);
                     if(step==60)moved=Mathf.Min(moved,advance);
                 }
                 float gap=Vector2.Distance(test.residents[0].Position,test.residents[1].Position);
@@ -47,6 +47,107 @@ namespace Orbis.Flat
                 longest=Math.Max(longest,near);
             }
             return (longest*test.streetDelta,moved,stops);
+        }
+
+        // Same distance from the driver, opposite directions of travel.
+        // Only the receding walker outside the shoulder margin releases
+        // the stop bar. The emergency buffer still applies at short range.
+        internal bool ValidationReceding(bool mirror)
+        {
+            var test=new LivingCitySurface(this);
+            var bus=new Commuter {Bus=true,Dir=new Vector2(1,0)};
+            test.Riders.Add(bus);
+            var route=new TownCrowdRoute(new[]{new Vector2(-20,-4),new Vector2(0,-4),
+                new Vector2(0,4),new Vector2(20,4)},TownDistrict.Housing,0,0,null,true,
+                new[]{false,false,true,false},new[]{(0f,0f),(.275f,.275f),(.27f,.27f),(.275f,.275f)});
+            var walker=new TownCrowdResident(site,0,null,route,80,false){Motion=TownStreetMotion.Walk};
+            bool Blocks(float distance,float margin,bool away)
+            {
+                bus.At=new Vector2(-distance,0);
+                bool returning=mirror==away;
+                float lane=returning?-1:1;
+                float at=24+(mirror?-1:1)*(bus.Width+margin);
+                route.SampleLocal(at,lane,out walker.Position,out var dir,out _);
+                test.ClearWalkers();
+                test.RememberWalker(0,walker,returning?-dir:dir,at,true,false,returning,lane);
+                test.walkers[0].InView=true;
+                return test.PedestrianAhead(bus.At,bus.Dir,bus.Half,bus.Width);
+            }
+            bool keep=Blocks(5,.27f,false) && Blocks(5,.08f,true) && Blocks(3.8f,.27f,true);
+            bool release=!Blocks(5,.27f,true);
+            test.Riders.Clear();
+            return keep && release && !Blocks(5,.27f,false) && test.zebraCount==0;
+        }
+
+        internal float ValidationVehicleGap(Vector2 foot)
+        {
+            float gap=float.MaxValue;
+            foreach(var car in Riders)
+            {
+                var d=foot-car.At;
+                float ahead=Mathf.Abs(Vector2.Dot(d,car.Dir))-car.Half;
+                float across=Mathf.Abs(d.x*car.Dir.y-d.y*car.Dir.x)-car.Width;
+                gap=Mathf.Min(gap,Mathf.Max(ahead,across));
+            }
+            return gap;
+        }
+
+        // Exercise the production driver and foot queues in a detached
+        // crossing, including a reverse walk and a rotated carriageway.
+        internal (float separation,float passed,float held,bool braked,int onRoad,float? stop,int reserved,bool released) ValidationVehicle(
+            bool bus,bool returning,float distance)
+        {
+            var test=new LivingCitySurface(this);
+            var axis=returning ? new Vector2(-.8f,.6f) : new Vector2(1,0);
+            Vector2 V(float x,float z)=>axis*x+new Vector2(-axis.y,axis.x)*z;
+            var line=new CityStreetTransit.Line();
+            line.Add(V(-120,0));line.Add(V(120,0));line.Add(V(-120,0));
+            float cruise=bus?7.22f:9.56f;
+            var car=new Commuter {Line=line,Bus=bus,Paint=2,Speed=cruise,S=120-distance,ToStop=200};
+            line.Sample(car.S,out car.At,out car.Dir);
+            test.Riders.Add(car);
+            var points=new[]{V(-20,-1.79f),V(0,-1.79f),V(0,4.12f),V(20,4.12f)};
+            if(returning)Array.Reverse(points);
+            var route=new TownCrowdRoute(points,TownDistrict.Housing,0,0,null,true,
+                new[]{false,false,true,false},new[]{(0f,0f),(.275f,.275f),(.27f,.27f),(.275f,.275f)});
+            var r=new TownCrowdResident(site,0,null,route,80,false);
+            float lane=returning?-1:1;
+            float separation=20,time=0,advance=0;
+            bool braked=false;
+            int onRoad=0,reserved=0;
+            float stop=float.MaxValue;
+            bool released=false;
+            var steps=new[]{.16f,.015f,.04f,.08f};
+            for(int i=0;i<140;i++)
+            {
+                float dt=test.streetDelta=steps[i%4];
+                time+=dt;
+                float travel=18.8f+(time-r.TrafficWait)*r.Stride;
+                if(returning)travel=route.Length-travel;
+                r.Motion=TownStreetMotion.Walk;
+                bool stationary=false;
+                route.SampleLocal(travel,lane,out r.Position,out var dir,out var side);
+                test.YieldToTraffic(r,test.walkers[0].Travel,ref travel,lane,returning,ref dir,ref side,ref stationary);
+                bool crossing=route.SurfaceHeight(travel)<.103f;
+                if(stationary && crossing)onRoad++;
+                test.ClearWalkers();
+                test.RememberWalker(0,r,returning?-dir:dir,travel,crossing,false,returning,lane);
+                test.walkers[0].InView=true;
+                if(test.zebraCount>0)reserved++;
+                test.TickCommute(dt);
+                if(car.Speed<cruise-.5f)braked=true;
+                if(car.Speed<.01f)stop=Mathf.Min(stop,-Vector2.Dot(car.At,axis)-car.Half);
+                separation=Mathf.Min(separation,test.ValidationVehicleGap(r.Position));
+                advance=(returning?route.Length-travel:travel)-25.91f;
+                if(advance>.1f)
+                {
+                    if(test.zebraCount!=0){released=false;break;}
+                    released=true;
+                }
+                if(Vector2.Dot(car.At,axis)>car.Half+2 && advance>.5f)break;
+            }
+            return (separation,Mathf.Min(Vector2.Dot(car.At,axis)-car.Half,advance),r.TrafficWait,braked,onRoad,
+                stop<float.MaxValue ? stop : (float?)null,reserved,released);
         }
 
         internal CityStreetPaths ValidationPedestrianPaths=>routes;
@@ -150,6 +251,54 @@ namespace Orbis.Flat
             await Frames(90);
             bool urban=SampleFootTraffic("urban",demo.Streets,angle);
             Shot("crowd-urban");
+            bool clear=true;
+            foreach(bool mirror in new[]{false,true})
+            {
+                bool released=demo.Streets.ValidationReceding(mirror);
+                Report($"RELEASE mirror={mirror} clear={released}");
+                clear &= released;
+            }
+            foreach(bool bus in new[]{false,true})
+            foreach(bool reverse in new[]{false,true})
+            foreach(float distance in new[]{1.6f,5.5f,38f})
+            {
+                var test=demo.Streets.ValidationVehicle(bus,reverse,distance);
+                Report($"YIELD bus={bus} returning={reverse} approach={distance:F1}m " +
+                    $"separation={test.separation:F3}m clear={test.passed:F2}m wait={test.held:F2}s " +
+                    $"braked={test.braked} stoppedOnRoad={test.onRoad} " +
+                    $"noseAtStop={test.stop?.ToString("F2")??"rolling"} reserved={test.reserved} released={test.released}");
+                clear &= test.separation>.2f && test.passed>.45f && test.onRoad==0 &&
+                    test.reserved>0 && test.released &&
+                    (distance<2 ? test.held>0 : test.held==0 && test.braked==(distance<10)) &&
+                    (distance!=5.5f || test.stop.HasValue && test.stop.Value>=2.299f);
+            }
+            var day=app.World.Day;
+            try
+            {
+                app.World.Day+=.5;
+                await Frames(72);
+                var view=demo.Streets;
+                int seen=0,crossed=0,waiting=0,hits=0;
+                for(int i=0;i<180;i++)
+                {
+                    view.Tick(nav,demo.CityMaps,view.Site,angle,.1f,view.Town,.1f);
+                    foreach(var r in view.Residents)
+                    {
+                        if(!r.Drawn || r.AtWork!=null || r.AtCourt || r==view.Keeper)continue;
+                        seen++;
+                        if(r.Feet.y>=.103f)continue;
+                        crossed++;
+                        if(r.Motion!=TownStreetMotion.Walk)waiting++;
+                        if(view.ValidationVehicleGap(r.Position)<0)hits++;
+                    }
+                }
+                Report($"NIGHT active={view.Town.IsNight} seen={seen} vehicles={view.Riders.Count} " +
+                    $"crossing={crossed} stoppedOnRoad={waiting} inVehicle={hits}");
+                Shot("crowd-night");
+                clear &= view.Town.IsNight && seen>0 && waiting==0 && hits==0;
+            }
+            finally { app.World.Day=day; }
+            Check(clear,"vehicle and pedestrian conflict or blocked crossing");
             Check(junction && urban,"overlapping, stalled or missing pedestrians, step discontinuity or allocation");
         }
 
@@ -359,7 +508,7 @@ namespace Orbis.Flat
             var times=new double[samples];
             int seen=0,walk=0,hits=0,overlap=0,atRest=0,longest=0,longestStop=0,reverse=0;
             int crossed=0,waiting=0,maxGroup=0,overlapRest=0,overlapShared=0,overlapFacing=0;
-            int pinched=0,continuous=0;
+            int pinched=0,continuous=0,inVehicle=0,nearVehicle=0;
             static float Separation(TownCrowdRoute path,float d)
             {
                 path.SampleLocal(d,1,out var a,out _,out _);
@@ -412,6 +561,9 @@ namespace Orbis.Flat
                     {
                         crossed++;
                         if(!walking)waiting++;
+                        float gap=view.ValidationVehicleGap(r.Position);
+                        if(gap<2)nearVehicle++;
+                        if(gap<0)inVehicle++;
                     }
                     groups[i]=1;
                     bool close=false;
@@ -452,10 +604,11 @@ namespace Orbis.Flat
                 $"group2m={maxGroup} crossing={crossed} stoppedOnRoad={waiting} maxStep={jump:F3}m/{dt}s " +
                 $"tick={times[150]:F3}/{times[285]:F3}ms alloc={bytes}B " +
                 $"overlapRest={overlapRest} onSameTrip={overlapShared} headOn={overlapFacing} " +
-                $"narrowAtFoot={pinched} narrowBothEnds={continuous}");
+                $"narrowAtFoot={pinched} narrowBothEnds={continuous} " +
+                $"vehicles={view.Riders.Count} nearVehicle={nearVehicle} inVehicle={inVehicle}");
             return view.RoutedPaths<=22 && n==240 && seen>10*samples && walk>.55f*seen && hits<.022f*seen &&
                 overlap<.007f*seen && maxGroup<=8 && longest*dt<3 && longestStop*dt<1.6f &&
-                jump<.40f && waiting==0 && (view.Plan.Era<5 || crossed>0) && bytes==0;
+                jump<.40f && waiting==0 && inVehicle==0 && (view.Plan.Era<5 || crossed>0) && bytes==0;
         }
     }
 }

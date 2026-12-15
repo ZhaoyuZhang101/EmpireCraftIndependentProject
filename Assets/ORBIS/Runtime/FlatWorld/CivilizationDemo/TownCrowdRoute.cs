@@ -77,6 +77,24 @@ namespace Orbis.Flat
             return best<float.MaxValue;
         }
 
+        // Clip a short look-ahead to the next marked crossing. A walker
+        // about to turn across a road still faces along the pavement.
+        internal bool CrossingAhead(float travel,float goal,float lane,out Vector2 entry,out Vector2 exit)
+        {
+            if(crossings!=null)
+                foreach(var c in crossings)
+                {
+                    float from=Mathf.Max(c.start,Mathf.Min(travel,goal));
+                    float to=Mathf.Min(c.end,Mathf.Max(travel,goal));
+                    if(to<=from)continue;
+                    SampleLocal(from,lane,out entry,out _,out _);
+                    SampleLocal(to,lane,out exit,out _,out _);
+                    return true;
+                }
+            entry=exit=default;
+            return false;
+        }
+
         internal float SurfaceHeight(float distance)
         {
             if (!ModernSidewalk) return .061f;

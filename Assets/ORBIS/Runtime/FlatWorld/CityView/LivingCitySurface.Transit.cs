@@ -98,7 +98,7 @@ namespace Orbis.Flat
                 if(Mathf.Abs(Vector2.Dot(delta,dir))<car.Half+3.1f &&
                     Mathf.Abs(delta.x*dir.y-delta.y*dir.x)<2.22f)return true;
             }
-            return crossings && PedestrianAhead(at,dir,car.Half+1.15f,car.Width+.38f);
+            return crossings && PedestrianAhead(at,dir,car.Half,car.Width);
         }
         const float Dwell=4.8f;
         internal void TickCommute(float dt)

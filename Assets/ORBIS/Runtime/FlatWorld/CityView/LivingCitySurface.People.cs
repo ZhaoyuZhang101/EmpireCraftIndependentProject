@@ -217,7 +217,7 @@ namespace Orbis.Flat
                 }
                 if (returning) facing = -facing;
                 float height=r.Route.SurfaceHeight(travel);
-                RememberWalker(i,r,facing,travel,r.Route.ModernSidewalk && height<.103f,rest);
+                RememberWalker(i,r,facing,travel,r.Route.ModernSidewalk && height<.103f,rest,returning,lane);
                 if (rest && !r.Conversing) facing = lane<0 ? -across : across;
                 Vector3 at = new Vector3(r.Position.x,height,r.Position.y);
                 if(plan.Layout.Bridges.Count>0)

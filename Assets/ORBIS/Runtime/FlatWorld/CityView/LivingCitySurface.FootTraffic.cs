@@ -54,9 +54,16 @@ namespace Orbis.Flat
         readonly Pedestrian[] walkers=new Pedestrian[TownCrowdPopulation.Capacity];
         static int Bin(float d)=>Mathf.FloorToInt(d*.5f);
         static int HashBin(int x,int y)=>unchecked((x*73856093 ^ y*19349663)&1023);
-        void ClearWalkers()=>Array.Clear(sidewalkBins,0,sidewalkBins.Length);
+        // A bounded list of walkers reaching a stripe in their next second.
+        readonly (Vector2 a,Vector2 b,int slot)[] zebraSteps = new (Vector2,Vector2,int)[TownCrowdPopulation.Capacity];
+        int zebraCount;
+        void ClearWalkers()
+        {
+            zebraCount=0;
+            Array.Clear(sidewalkBins,0,sidewalkBins.Length);
+        }
 
-        void RememberWalker(int i,TownCrowdResident r,Vector2 dir,float travel,bool crossing,bool rest)
+        void RememberWalker(int i,TownCrowdResident r,Vector2 dir,float travel,bool crossing,bool rest,bool returning,float lane)
         {
             int bin=HashBin(Bin(r.Position.x),Bin(r.Position.y));
             walkers[i]=new Pedestrian
@@ -66,6 +73,9 @@ namespace Orbis.Flat
                 Walking=r.Motion==TownStreetMotion.Walk
             };
             sidewalkBins[bin]=i+1;
+            if(Riders.Count>0 && walkers[i].Walking &&
+               r.Route.CrossingAhead(travel,r.NextStride(travel,returning),lane,out var a,out var b))
+                zebraSteps[zebraCount++]=returning ? (b,a,i) : (a,b,i);
         }
 
         // Keep pace within the same stream, leaving scripted meetings alone.
@@ -118,9 +128,41 @@ namespace Orbis.Flat
             }
         }
 
-        bool PedestrianAhead(Vector2 at,Vector2 dir,float front,float halfWidth)
+        // Separating axes of the rectangle and the short walk segment.
+        static bool AcrossVehicle(Vector2 a,Vector2 b,Vector2 at,Vector2 dir,float back,float front,float half)
         {
-            // Visit only buckets touched by the forward half of this vehicle.
+            a-=at;
+            b-=at;
+            float x0=Vector2.Dot(a,dir),x1=Vector2.Dot(b,dir);
+            if(Mathf.Max(x0,x1)<=-back || Mathf.Min(x0,x1)>=front)return false;
+            float y0=a.x*dir.y-a.y*dir.x,y1=b.x*dir.y-b.y*dir.x;
+            if(Mathf.Min(y0,y1)>=half || Mathf.Max(y0,y1)<=-half)return false;
+            float dx=x1-x0,dy=y1-y0;
+            return Mathf.Abs((x0-(front-back)*.5f)*dy-y0*dx)<=
+                (front+back)*.5f*Mathf.Abs(dy)+half*Mathf.Abs(dx);
+        }
+
+        bool PedestrianAhead(Vector2 at,Vector2 dir,float halfLength,float bodyHalfWidth)
+        {
+            // CityStreetPaving draws its stop bar 2.30 m before the centre
+            // of a stripe. The walking lane can be offset towards either side.
+            float stop=halfLength+2.30f+TownCrowdRoute.LaneWidth;
+            float halfWidth=bodyHalfWidth+.38f;
+            for(int i=0;i<zebraCount;i++)
+            {
+                var (a,target,slot)=zebraSteps[i];
+                if (!walkers[slot].InView) continue;
+                var offset=a-at;
+                if(offset.sqrMagnitude>=100)continue;
+                var travel=target-a;
+                float side=offset.x*dir.y-offset.y*dir.x;
+                // Once clear of the body and moving away, release just
+                // the stop bar. The current foot still gets the ordinary buffer.
+                if(Mathf.Abs(side)>=bodyHalfWidth+.20f && side*(travel.x*dir.y-travel.y*dir.x)>0)continue;
+                if(AcrossVehicle(a,target,at,dir,0,stop,halfWidth))return true;
+            }
+            // Outside a reserved stripe keep the ordinary pedestrian buffer.
+            float front=halfLength+1.15f;
             float x=dir.x*front,y=dir.y*front,dx=Mathf.Abs(dir.y)*halfWidth,dy=Mathf.Abs(dir.x)*halfWidth;
             int l=Bin(at.x+Mathf.Min(0,x)-dx),r=Bin(at.x+Mathf.Max(0,x)+dx);
             int b=Bin(at.y+Mathf.Min(0,y)-dy),t=Bin(at.y+Mathf.Max(0,y)+dy);

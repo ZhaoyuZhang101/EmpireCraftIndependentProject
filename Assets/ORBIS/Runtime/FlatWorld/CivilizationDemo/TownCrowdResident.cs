@@ -254,11 +254,21 @@ namespace Orbis.Flat
             }
         }
 
+        // Never reserve a zebra beyond the errand's actual destination.
+        internal float NextStride(float travel,bool returning)
+        {
+            return returning ? Mathf.Max(Mathf.Min(start,end),travel-stride)
+                             : Mathf.Min(Mathf.Max(start,end),travel+stride);
+        }
+
         // Only the step that enters a crossing can be stopped. Charge the
         // unused part of that step. A queue may have consumed some time already.
         internal bool WaitAtKerb(float previous,ref float travel,bool returning,float dt)
         {
             float edge=Route.PavementStop(travel,returning);
+            // A newly populated street has no previous foot sample. Only
+            // consider a crossing reached within this very first stride.
+            if(previous==0)previous=edge;
             if (travel==edge || Mathf.Abs(travel-previous)>dt*stride+.001f ||
                 (returning ? previous<edge : previous>edge)) return false;
             TrafficWait+=Mathf.Min(dt,Mathf.Abs(travel-edge)/stride);
