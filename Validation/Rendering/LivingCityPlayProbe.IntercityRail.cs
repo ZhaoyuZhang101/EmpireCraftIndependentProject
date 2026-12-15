@@ -37,7 +37,7 @@ namespace Orbis.Flat
             return $"row={index} failed without wet samples";
         }
 
-        internal string SurveyRailTurns(TownSite chart,out int reversals)
+        internal string SurveyRailTurns(TownSite chart,out int reversals,out double sharpest)
         {
             reversals=0;
             var heading=default(Vector2);
@@ -67,6 +67,7 @@ namespace Orbis.Flat
                 if(Vector2.Dot(axis,front)<0 || axis.sqrMagnitude<1e-5f)reversals++;
                 front=axis;
             }
+            sharpest=Math.Max(turn,carTurn);
             return $"step-max={turn:F1}deg nose-max={carTurn:F1}deg reversals={reversals} path={string.Join(" ",knots)}";
         }
 
@@ -148,7 +149,7 @@ namespace Orbis.Flat
         internal string RailTimings() => $"jobs={railJobs} approach={railApproach:F2}ms geometry={railGeometry:F2} "+
             $"mask={railMask:F2} peak={railPeak:F2}ms@{railSlowest}";
 
-        internal string PassengerClearance(int[] keys,out int faults)
+        internal string PassengerClearance(int[] keys,out int faults,double maximumTurn=180)
         {
             int pins=0,local=0,roofs=0,doubles=0,sea=0,fields=0,segments=0,inactive=0,tunnels=0,flips=0;
             var traces=new List<string>();
@@ -180,7 +181,8 @@ namespace Orbis.Flat
                 var check=line.Track.SurveyRailPrint(near,footprints);
                 segments+=check.visible;roofs+=check.rooftops;fields+=check.farmland;
                 doubles+=check.repeated;sea+=check.coast;
-                var turns=line.Track.SurveyRailTurns(near[0].site,out int backwards);
+                var turns=line.Track.SurveyRailTurns(near[0].site,out int backwards,out double sharpest);
+                if(sharpest>maximumTurn)flips++;
                 int ink=line.Tunnels.Sum(t=>t.PrintedRailRows());
                 tunnels+=ink;flips+=backwards;
                 traces.Add($"  {pair.Key} surface={check.visible} tunnel={ink} smooth={line.Bypasses} {turns}");
@@ -367,7 +369,7 @@ namespace Orbis.Flat
                 n++;
                 seen.Add(pair.Key);
                 if(!link.Track.PassengerLandConnected)findings.Add($"wet trace {pair.Key}");
-                var turns=link.Track.SurveyRailTurns(railSites[key],out int back);
+                var turns=link.Track.SurveyRailTurns(railSites[key],out int back,out _);
                 if(back>0)findings.Add($"sharp branch {pair.Key}: {turns}");
             }
             return n;
@@ -748,6 +750,46 @@ namespace Orbis.Flat
             Check(first==loaded,"reloading the same campaign moved a surveyed railway");
             CityMapLayer.PreviewEra=-1;
             Report("REOPEN island rail geometry stable");
+            await CheckLiveIsland(slot,keys);
+        }
+
+        // A real research advance preserves a different street history
+        // from a forced era preview, even when the cities have equal eras.
+        static async Task CheckLiveIsland(string slot,int[] keys)
+        {
+            await RestoreCampaign(slot,false);
+            site=demo.FindSiteForCity(53);
+            var culture=TechnologySystem.GetCultureOf(site.City);
+            TechnologySystem.ForceResearchAll(culture);
+            CityMapLayer.PreviewEra=5;
+            try
+            {
+                await CentreOn(site.Location,84);
+                await Wait(()=>RegionalPassengerService.Query(demo.Empire,out _),"live timetable",120);
+                await Wait(()=>keys.All(k=>demo.CityMaps?.Access(k)?.Railway!=null),"live island platforms",140);
+                await Frames(30);
+                var roads=demo.Roads;
+                var live=Directory.CreateDirectory(Path.Combine(Folder,"live")).FullName;
+                foreach(int k in keys)
+                {
+                    var stop=demo.CityMaps.Access(k).Railway;
+                    Report($"LIVE #{k} at={stop.Stop.X:R},{stop.Stop.Y:R} axis={stop.Axis.X:R},{stop.Axis.Y:R} "+
+                        $"reach={stop.NegativeReach:F2}/{stop.PositiveReach:F2} ends={stop.NegativeTerminus}/{stop.PositiveTerminus}");
+                    var actual=demo.CityMaps.StreetPlan(k);
+                    if(actual==null)continue;
+                    WriteCase(demo.FindSiteForCity(k),actual,live);
+                    Report($"LIVE #{k} era={actual.Era} pop={actual.Population} graph={actual.City.Graph.Encode().Length} stop={actual.City.Station}");
+                }
+                Shot("rail-delta-live");
+                Report("LIVE "+roads.PassengerDigest(keys,out int active,out int absent,out int missing));
+                Report("LIVE PRINT "+roads.PassengerClearance(keys,out int faults,35));
+                float a=roads.SharedRailCells(28,53,5,out var offsetA);
+                float b=roads.SharedRailCells(5,53,28,out var offsetB);
+                Report($"LIVE SWITCH #5={a:F2} #28={b:F2} cells, maximum offset={Math.Max(offsetA,offsetB):F6}");
+                Check(active==3 && absent==0 && missing==0 && faults==0,"live island lost a stop or rail clearance");
+                Check(a>=.24 && b>=.24 && a<1.25 && b<1.25,"live junction failed to share and diverge beyond the platform");
+            }
+            finally {CityMapLayer.PreviewEra=-1;}
         }
 
         static void CheckSharedRailInk()

@@ -73,6 +73,32 @@ namespace Orbis.Flat
             return new CityPoint(v.x,v.y);
         }
 
+        // The direction of the old town-centre route is only a hint. At a
+        // riverside through station its preferred end may face an unbridged
+        // cell a few metres beyond the stop. In that case both the map and
+        // the physical train take the open end and diverge past the platform.
+        internal static int Departure(TownSite site,WorldData map,CityRailTerminal stop,CityPoint aim)
+        {
+            int direction=stop.ExitDirection(aim);
+            if(stop.Covered || stop.PositiveTerminus || stop.NegativeTerminus ||
+                Math.Min(stop.PositiveReach,stop.NegativeReach)<19.5)return direction;
+            return Open(direction) || !Open(-direction)?direction:-direction;
+
+            bool Open(int sign)
+            {
+                for(int i=1;i<=6;i++)
+                {
+                    var point=stop.Stop+stop.Axis*(sign*i*3.25);
+                    var loc=site.Offset(new Vector2((float)point.X,(float)point.Y));
+                    double x=PlanetCoordinateSystem.MapU(loc)*map.Width;
+                    double y=PlanetCoordinateSystem.MapV(loc)*map.Height;
+                    int tile=FlatScrollMath.Tile(x,y,map.Width,map.Height);
+                    if(!SettlementGround.DryWorkPoint(map,tile,x,y))return false;
+                }
+                return true;
+            }
+        }
+
         internal static string Number(IntercityRailRun run)
         {
             string kind=run.Link.International?"K":run.Link.Era>=5?"D":"P";

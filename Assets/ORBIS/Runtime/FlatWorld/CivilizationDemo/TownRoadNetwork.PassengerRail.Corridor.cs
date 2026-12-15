@@ -48,10 +48,18 @@ namespace Orbis.Flat
             for(int j=1;j<line.Tiles.Count-1;j++)way.Add(TrainLocation(line.Tiles[j]));
             way.Add(entry.B);
             entry.Bypasses=0;
+            int first=Exit(line.A,left),last=Exit(line.B,right);
+            int Exit(int key,CityRailTerminal terminal)
+            {
+                if(terminal==null || terminal.Covered)return 0;
+                var town=railSites[key];
+                return RegionalPassengerService.Departure(town,map,terminal,
+                    RegionalPassengerService.Approach(town,map,line));
+            }
             if(left?.Covered==false && right?.Covered==false && line.Tiles.Count<=16 &&
-                (LinkNearbyPlatforms(line,way,left,right,true) ||
-                    LinkNearbyPlatforms(line,way,left,right,false) ||
-                    LinkNearbyPlatforms(line,way,left,right,false,compact:true)))
+                (LinkNearbyPlatforms(line,way,left,right,first,last,true) ||
+                    LinkNearbyPlatforms(line,way,left,right,first,last,false) ||
+                    LinkNearbyPlatforms(line,way,left,right,first,last,false,compact:true)))
             {
                 entry.Bypasses=1;
                 return way.ToArray();
@@ -65,10 +73,13 @@ namespace Orbis.Flat
                 if(throat==null || throat.Covered)return false;
                 var aim=RegionalPassengerService.Approach(town,map,line);
                 var heading=aim-throat.Stop;
-                int direction=throat.ExitDirection(aim);
+                int direction=start?first:last;
                 double along=CityPoint.Dot(heading,throat.Axis);
                 double reach=Math.Min(Math.Max(26,Math.Abs(along)*.76),Math.Min(heading.Length*.48,
                     Math.Min(178,direction>0?throat.PositiveReach:throat.NegativeReach)));
+                // A diverted service shares the platform lead only. Following
+                // the opposite line to its end would cross it a second time.
+                if(direction!=throat.ExitDirection(aim))reach=Math.Min(reach,29);
                 if(reach<6)return false;
                 var point=RailGeo(town,throat.Stop+throat.Axis*(direction*reach));
                 way.Insert(start?1:way.Count-1,point);
@@ -115,7 +126,7 @@ namespace Orbis.Flat
             if(map.Buildings[cell]==Structure.Bridge || map.Water[cell]!=WaterKind.Land)return false;
             double unit=angle/town.Scale;
             var u=delta.Normalized;
-            if(dogleg && SmoothDogleg())return true;
+            if(dogleg && (SmoothDogleg() || ReturnToTrunk()))return true;
             if(turn>-.13 && dry)return false;
             var trunk=(after-grid).Normalized;
             for(int anchor=0;anchor<(dry?3:6);anchor++)
@@ -157,6 +168,38 @@ namespace Orbis.Flat
                 }
             }
             return false;
+
+            // On the inside of a river bend, visiting a former central
+            // junction can require a near reversal. Join the dry straight
+            // beyond that junction with two arcs and a common tangent.
+            // Retain the full platform and the untouched end of the trunk.
+            bool ReturnToTrunk()
+            {
+                if(turn>-.66 && rejoin>-.66 || delta.Length<19.5)return false;
+                double span=(after-grid).Length;
+                if(span<unit*.83 || span>unit*7 || !ContinuousDryRail(line,new[]{next,Point(3)}))return false;
+                for(int i=0;i<2;i++)
+                {
+                    double reach=Math.Min(delta.Length,i==0?26:19.5);
+                    if(i>0 && reach>=delta.Length)continue;
+                    var start=p+u*reach;
+                    for(int j=0;j<6;j++)
+                    for(int trial=0;trial<5;trial++)
+                    {
+                        double r=unit*(.465-.05*j);
+                        double fraction=.66+((trial+1)/2)*(trial%2==0?1:-1)*.105;
+                        var end=CityPoint.Lerp(grid,after,fraction);
+                        if(!TangentRoute(start,end,u,(after-grid).Normalized,r,unit,town,origin,Point(3),
+                            out var curve,out _,true,true) || !ContinuousDryRail(line,curve) || !ShouldersFit(curve))continue;
+                        int at=head?1:way.Count-3;
+                        way.RemoveRange(at,2);
+                        if(!head)Array.Reverse(curve);
+                        way.InsertRange(at,new ArraySegment<PlanetLocation>(curve,1,curve.Length-2));
+                        return true;
+                    }
+                }
+                return false;
+            }
 
             // An outlying platform may already be beyond the first town
             // cell. Rounding both bends separately still sends trains back
@@ -358,7 +401,7 @@ namespace Orbis.Flat
         // waypoints would double back through houses and produce several tiny
         // tunnel openings. Fit one curve between the actual platform tangents.
         bool LinkNearbyPlatforms(IntercityRailLink line,List<PlanetLocation> way,
-            CityRailTerminal a,CityRailTerminal b,bool junction,bool compact=false)
+            CityRailTerminal a,CityRailTerminal b,int first,int last,bool junction,bool compact=false)
         {
             if(boundWorld==null)return false;
             foreach(int tile in line.Tiles)
@@ -373,8 +416,8 @@ namespace Orbis.Flat
             var along=(q-p).Normalized;
             var head=a.Axis;
             var tail=(RailLocal(from,RailGeo(to,b.Stop+b.Axis*10))-q).Normalized;
-            bool positive=a.ExitDirection(RegionalPassengerService.Approach(from,map,line))>0;
-            bool negative=b.ExitDirection(RegionalPassengerService.Approach(to,map,line))<0;
+            bool positive=first>0;
+            bool negative=last<0;
             if(!positive)head*= -1;
             if(!negative)tail*= -1;
             // A through service and a diverging service can leave by the

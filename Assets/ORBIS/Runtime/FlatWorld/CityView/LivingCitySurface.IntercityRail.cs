@@ -45,7 +45,7 @@ namespace Orbis.Flat
                     {
                         var at=RegionalPassengerService.Approach(site,world.Map,stopped.Run.Link);
                         if(plan.City.PassengerTerminal is CityRailTerminal terminal)
-                            rail.Side=terminal.ExitDirection(at);
+                            rail.Side=RegionalPassengerService.Departure(site,world.Map,terminal,at);
                     }
                     visitStart=-1;
                     rail.Target=rail.Centre=rail.Platform;

@@ -24,11 +24,11 @@ namespace Orbis.Flat
     }
     public static partial class LivingCityPlayProbe
     {
-        static void WriteCase(TownSite owner,CityViewResult view)
+        static void WriteCase(TownSite owner,CityViewResult view,string folder=null)
         {
             var config=view.City.Site;
             if(!(config.Terrain is CityViewTerrain chart))return;
-            using var writer=new BinaryWriter(File.Create(Path.Combine(Folder,"terrain-"+owner.Key+".bin")));
+            using var writer=new BinaryWriter(File.Create(Path.Combine(folder??Folder,"terrain-"+owner.Key+".bin")));
             writer.Write(0x43525631);
             writer.Write(config.Seed);writer.Write(config.HalfExtent);
             writer.Write(config.FoundingScale);writer.Write(config.IsCapital);
