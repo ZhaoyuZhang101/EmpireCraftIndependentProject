@@ -6,7 +6,7 @@ namespace Orbis.Flat
 {
     internal sealed partial class TownDemoHud
     {
-        Button farm;
+        Button farm,surveyedFarm;
         void BuildFarmButton(VisualElement inventory)
         {
             farm=Action(inventory,"",()=>wbOwner.VisitFarm(wbOwner.CityWindowSite));
@@ -16,10 +16,35 @@ namespace Orbis.Flat
             farm.style.marginTop=4;
             farm.style.alignSelf=Align.Stretch;
             farm.tooltip="到实地查看。牲畜按月繁育，冬季会消耗余粮，成熟畜产送入本城仓库。";
+            surveyedFarm=Action(inventory,"",()=>wbOwner.VisitFarm(wbOwner.CityWindowSite,true));
+            surveyedFarm.name="townVisitFields";
+            surveyedFarm.style.height=32;
+            surveyedFarm.style.flexShrink=0;
+            surveyedFarm.style.marginTop=4;
+            surveyedFarm.style.alignSelf=Align.Stretch;
+            surveyedFarm.tooltip="查看已划定的农田。采果、清树、除根后才翻土播种，运回仓库后才计入库存。";
         }
 
-        void UpdateFarmButton(TownSite site)
+        void UpdateFarmButton(TownSite site,TownSettlement town)
         {
+            var land=town.Cropland;
+            bool ready=land?.Plots.Count>0;
+            Visible(surveyedFarm,ready);
+            if(ready)
+            {
+                int working=0,planted=0,readyForHarvest=0;
+                foreach(var p in land.Plots)
+                {
+                    if(p.Worker>=0)working++;
+                    if(!p.Planted)continue;
+                    planted++;
+                    if(p.Maturity(town.DevelopmentDay)>=1)readyForHarvest++;
+                }
+                string status=town.IsNight?"夜休":town.UnderSiegeBlockade?"停工":working>0?$"{working} 人出工":
+                    readyForHarvest>0?$"待收 {readyForHarvest} 块":"生长中";
+                surveyedFarm.text=$"已播 {planted}/{land.Plots.Count} 块　{status}　›　查看田间";
+                surveyedFarm.SetEnabled(wbOwner.MayVisitCity);
+            }
             int beds=0;
             var c=site.City;
             int head=site.Village?0:CityLivestock.Head(c);
@@ -39,9 +64,12 @@ namespace Orbis.Flat
         float visitTimeout,visitZoom;
         internal bool MayVisitCity=>nav && host.StreetViewEnabled && FlatCityMaps && activeBattle==null;
 
-        internal void VisitFarm(TownSite target)
+        bool visitingFields;
+        internal void VisitFarm(TownSite target,bool fields=false)
         {
-            if(!MayVisitCity || target==null || target.Scale<=0 || target.Village)return;
+            if(!MayVisitCity || target==null || target.Scale<=0)return;
+            visitingFields=fields || target.Village;
+            if(visitingFields && (!states.TryGetValue(target.Key,out var owner) || !(owner.Cropland?.Plots.Count>0)))return;
             CloseCityWindow();
             nav.EndPartyTracking();
             CancelPersonVisit();
@@ -58,10 +86,17 @@ namespace Orbis.Flat
 
         bool ReadyForFarm(TownSite target)
         {
-            if(!InStreets || streetView.Site.Key!=target.Key ||
-                !streetView.FarmTarget(CityLivestock.Head(target.City)>0,out var metres))return false;
+            if(!InStreets || streetView.Site.Key!=target.Key)return false;
+            Vector2 metres;
+            float ppm=56;
+            if(visitingFields)
+            {
+                if(!streetView.FieldCamera(out metres,out bool onDuty))return false;
+                ppm=onDuty?46:12;
+            }
+            else if(!streetView.FarmTarget(CityLivestock.Head(target.City)>0,out metres))return false;
             farmVisit=null;
-            nav.BeginTownView(target.Offset(metres),tileAngle/target.Scale*56,host.CalendarDay);
+            nav.BeginTownView(target.Offset(metres),Mathf.Min(4000,tileAngle/target.Scale*ppm),host.CalendarDay);
             return true;
         }
 

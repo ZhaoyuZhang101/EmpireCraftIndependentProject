@@ -137,6 +137,16 @@ namespace Orbis.Flat
                     person.Carrying=false;
                     Enqueue(TownArchitecture.WorkMesh(TownWorkArt.TimberLoad),matrix);
                 }
+                if(plot.Phase==FarmPhase.Picking && stage>.35f ||
+                    plot.Cargo.Fruit>0 && plot.Phase is FarmPhase.Felling or FarmPhase.Grubbing)
+                    Enqueue(TownArchitecture.FieldMesh(FieldPiece.Basket),matrix*Matrix4x4.Translate(new Vector3(-.69f,0,.25f)));
+                if(plot.Phase==FarmPhase.Unloading && stage>.67f && !plot.Cargo.IsEmpty)
+                {
+                    var baseMat=matrix*Matrix4x4.Translate(new Vector3(.43f,0,.35f));
+                    if(plot.Cargo.Grain>0)Enqueue(TownArchitecture.FieldMesh(FieldPiece.Bundle),baseMat);
+                    if(plot.Cargo.Wood>0)Enqueue(TownArchitecture.WorkMesh(TownWorkArt.Logs),baseMat);
+                    if(plot.Cargo.Fruit>0)Enqueue(TownArchitecture.FieldMesh(FieldPiece.Basket),matrix*Matrix4x4.Translate(new Vector3(-.65f,0,.25f)));
+                }
                 actors.Add(person,id,matrix,streetTime+person.PoseOffset,action);
                 if(plot.Phase is FarmPhase.Felling or FarmPhase.Grubbing)
                 {
@@ -195,6 +205,41 @@ namespace Orbis.Flat
             canopy.SetFloat("_FieldReach",Mathf.Max(3.3f,frame.PixelsPerMetre*.91f));
         }
 
+        internal bool FieldCamera(out Vector2 point,out bool onDuty)
+        {
+            point=default;onDuty=false;
+            var farm=Town?.Cropland;
+            if(!(farm?.Plots.Count>0))return false;
+            int best=-1;
+            foreach(var plot in farm.Plots)
+            {
+                int slot=plot.Worker;
+                bool active=slot>=0 && slot<Town.FieldHands && !Town.IsNight;
+                int score=!active?(plot.Planted?1:0):plot.Phase switch{
+                    FarmPhase.Felling or FarmPhase.Grubbing or FarmPhase.Picking=>5,
+                    FarmPhase.Tilling or FarmPhase.Sowing or FarmPhase.Reaping=>4,
+                    FarmPhase.Returning or FarmPhase.Unloading=>3,_=>2};
+                if(score<=best)continue;
+                best=score;
+                point=Plane(plot.Centre);
+                onDuty=active;
+                if(!active)continue;
+                var hand=fieldHands[slot];
+                if(hand?.Person.Drawn==true && hand.Plot==plot){point=hand.Person.Position;continue;}
+                float amount=(float)plot.Fraction;
+                if(plot.Phase is FarmPhase.Tilling or FarmPhase.Sowing or FarmPhase.Reaping)
+                    point=Plane(farm.Pass(plot,plot.Phase==FarmPhase.Sowing?1-amount:amount,out _));
+                else if(plot.Phase is FarmPhase.Unloading)point=Plane(farm.Depot);
+                else if(plot.Phase is FarmPhase.Outbound or FarmPhase.Returning)
+                {
+                    float u=plot.Phase==FarmPhase.Outbound?amount:1-amount;
+                    point=hand?.Plot==plot && hand.Route?.Length>.1f ? hand.Route.Sample(u,out _):
+                        Vector2.Lerp(Plane(farm.Depot),Plane(plot.Target),u);
+                }
+                else point=Plane(plot.Target);
+            }
+            return best>=0;
+        }
         internal bool FieldWorkerAt(Vector2 screen,out string tip)
         {
             var hand=PickGrower(screen);

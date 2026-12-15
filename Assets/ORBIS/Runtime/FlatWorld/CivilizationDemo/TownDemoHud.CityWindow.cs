@@ -397,7 +397,7 @@ namespace Orbis.Flat
                 return;
             }
             if (wbActiveTab==4) RefreshCityRegister(site);
-            if (wbActiveTab==2) { UpdateShipmentLedger(site); UpdateFarmButton(site); }
+            if (wbActiveTab==2) { UpdateShipmentLedger(site); UpdateFarmButton(site,town); }
             if (wbLastSiteKey != site.Key)
             {
                 wbLastSiteKey = site.Key;

@@ -828,7 +828,16 @@ namespace Orbis.Flat
                 roads.StreetView=streetView;
                 if(streetView!=null)streetView.FreightDelta=advancing ? Mathf.Clamp(dt*rate,0,.25f) : 0;
                 if (!ReadingRegister && InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
-                if (enter && streetView != null) states[focus.Key].SampleNightWatch(host.CalendarDay,sun);
+                if (enter && streetView != null)
+                {
+                    var district=states[focus.Key];
+                    // Other sites advance in bounded batches. Publish the
+                    // observed hands at this frame's exact calendar instant.
+                    // AdvanceTo is idempotent if a background turn just ran.
+                    if(district.Cropland!=null && host.CalendarDay>district.DevelopmentDay)
+                        district.AdvanceTo(host.CalendarDay,paused?0:rate);
+                    district.SampleNightWatch(host.CalendarDay,sun);
+                }
                 streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,
                     enter ? states[focus.Key] : null, advancing ? dt * Mathf.Min(3,host.TownClockRate * rate) : 0);
                 cityMaps.FinishDraw(nav, tileAngle);

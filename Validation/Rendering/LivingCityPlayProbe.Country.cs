@@ -121,6 +121,7 @@ namespace Orbis.Flat
                 "agricultural village received urban walls or lacks farmland");
             if(Mode=="Clearing"){await CheckClearing(farm);return;}
             if(Mode=="FarmFilm"){await FieldFilm(farm);return;}
+            if(Mode=="FarmCalendar"){await FarmCampaign(farm);return;}
             var atField=CityGeometry.Centroid(fields.OrderByDescending(l=>Math.Abs(CityGeometry.SignedArea(l.Outline))).First().Outline);
             await CentreOn(site.Offset(new Vector2((float)atField.X,(float)atField.Y)),Mathf.PI*2/app.World.Width/site.Scale*14);
             await Frames(25);
