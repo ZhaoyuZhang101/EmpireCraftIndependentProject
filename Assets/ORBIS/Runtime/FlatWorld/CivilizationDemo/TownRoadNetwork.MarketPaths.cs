@@ -18,7 +18,7 @@ namespace Orbis.Flat
             HasPath && HasContinuousGround() && DryStreet(rows,neighbours);
 
         internal CityStreetJoin SurveyMarket(TownSite a,TownSite b,CityStreetAccess left,CityStreetAccess right,
-            CityStreetAccess.Entry from,CityStreetAccess.Entry into,double half)
+            CityStreetAccess.Entry from,CityStreetAccess.Entry into,double half,StreetClass kind=StreetClass.Lane)
         {
             if(left.Era>1 || right.Era>1 || length<.25*a.Scale || length>520*Math.Min(a.Scale,b.Scale))return null;
             // A gate on a continuous segment is not a free end. Do not
@@ -27,7 +27,7 @@ namespace Orbis.Flat
             var path=SimplifiedArc(a,rows);
             if(path.Length<2 || (path[0]-path[path.Length-1]).Length<.25)return null;
             path[0]=from.Point;
-            return new CityStreetJoin(a,b,left,right,StreetClass.Lane,half,path,Local(b,first),
+            return new CityStreetJoin(a,b,left,right,kind,half,path,Local(b,first),
                 into.Point,from.Point,into.Point);
         }
     }
@@ -98,6 +98,29 @@ namespace Orbis.Flat
             return road;
         }
 
+        // Match both tangents even if a fishing village has to go round
+        // the landward side of a wall. Put more samples near the
+        // ends so that even a long approach runs square to its gate.
+        static PlanetLocation[] FarmApproach(TownSite a,TownSite b,CityStreetAccess.Entry p,
+            CityStreetAccess.Entry q,double turn)
+        {
+            var x=p.Point;var y=AtSite(a,q.World(b));
+            double gap=(y-x).Length;
+            int steps=Math.Clamp((int)Math.Ceiling(gap*.45),12,56);
+            double h=Math.Min(41,gap*turn);
+            var z=x+p.Out*h;
+            var w=AtSite(a,q.World(b,h*a.Scale/b.Scale));
+            var path=new PlanetLocation[steps+1];
+            path[0]=p.World(a);path[steps]=q.World(b);
+            for(int i=1;i<steps;i++)
+            {
+                double u=(double)i/steps;
+                double t=u*(.4+.6*u*(3-2*u)),s=1-t;
+                path[i]=WorldAt(a,x*(s*s*s)+z*(3*s*s*t)+w*(3*s*t*t)+y*(t*t*t));
+            }
+            return path;
+        }
+
         // A coarse A* cell can lie behind a newly surveyed field. If the
         // old road would cut through a parcel, join the two facing dead ends
         // on this one block. Leave the project, tile stamps and builder intact.
@@ -120,11 +143,17 @@ namespace Orbis.Flat
                 var end=AtSite(a,q.World(b));
                 var delta=end-p.Point;
                 double gap=delta.Length;
-                if(gap<.5 || gap>82)continue;
+                if(gap<.5 || gap>175 || gap*a.Scale>Separation(a.Location,b.Location))continue;
                 var dir=delta.Normalized;
                 double x=CityPoint.Dot(dir,p.Out);
                 double y=CityPoint.Dot(dir,(end-AtSite(a,q.World(b,1))).Normalized);
-                if(x<.25 || y<.25)continue;
+                double farm=a.Village?x:y,city=a.Village?y:x;
+                if(farm<.22 || city<-.48)continue;
+                // Only an existing, outward gate apron can turn back along
+                // the exterior of a wall. Never project through an interior
+                // junction to reach the shorter side of a narrow headland.
+                if((gap>82 || city<.25) &&
+                    !(a.Village ? right.ThresholdBehind(q.Point,out _) : left.ThresholdBehind(p.Point,out _)))continue;
                 options.Add((gap+16*(2-x-y),p,q));
             }
             options.Sort((u,v)=>u.score.CompareTo(v.score));
@@ -138,22 +167,35 @@ namespace Orbis.Flat
                     TownSettlement.SurveyTerrain(a,map,a.LocalMetres(point),true)==UrbanTerrainKind.DryFlat;
             }
             int head=(tiles.Length+1)/2;
-            float width=Mathf.Min(.034f,2.15f*Mathf.Min(a.Scale,b.Scale)/angle);
+            float full=(float)(Math.Min(left.HalfWidth(StreetClass.Trunk)*a.Scale,
+                right.HalfWidth(StreetClass.Trunk)*b.Scale)/angle);
+            float verge=Mathf.Min(.034f,2.15f*Mathf.Min(a.Scale,b.Scale)/angle);
+            int attempts=0;
             foreach(var (_,p,q) in options)
             {
-                var path=Fillet(a,p,b,q);
-                if(Array.Exists(path,point=>!OnHomeLand(point)))continue;
-                var road=new TownMapRoad(root,map,path,angle,mapRenderer,tiles,width,width,width,false,head,tiles.Length-head);
-                if(road.DryMarket(corridor))
+                if(++attempts>4)break;
+                for(int trial=0;trial<3;trial++)
                 {
-                    var join=road.SurveyMarket(a,b,left,right,p,q,width*angle);
-                    if(join!=null && !ThirdPartyObstruction(a,b,join))
+                    var path=trial==2 ? Fillet(a,p,b,q) : FarmApproach(a,b,p,q,trial==0?.38:.23);
+                    if(Array.Exists(path,point=>!OnHomeLand(point)))continue;
+                    var stops=new List<PlanetLocation>(path);
+                    for(int tier=0;tier<2;tier++)
                     {
-                        road.FarmMouth=join;
-                        return road;
+                        float width=tier==0?full:verge;
+                        if(!link.Road.FitsRoute(stops,width,width,width,corridor))continue;
+                        var road=new TownMapRoad(root,map,path,angle,mapRenderer,tiles,width,width,width,false,head,tiles.Length-head);
+                        if(road.DryMarket(corridor))
+                        {
+                            var join=road.SurveyMarket(a,b,left,right,p,q,width*angle,StreetClass.Trunk);
+                            if(join!=null && !ThirdPartyObstruction(a,b,join))
+                            {
+                                road.FarmMouth=join;
+                                return road;
+                            }
+                        }
+                        road.Dispose();
                     }
                 }
-                road.Dispose();
             }
             return null;
         }

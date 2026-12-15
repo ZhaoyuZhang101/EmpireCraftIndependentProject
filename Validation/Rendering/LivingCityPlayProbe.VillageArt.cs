@@ -139,6 +139,7 @@ namespace Orbis.Flat
             bool Joined()=>demo.Streets.PortalDistricts().Any(s=>s.Site.Key==key &&
                 s.PortalSeams.Any(j=>j.Other(key)==other && j.Passable));
             Check(!Joined(),"a crew appeared on an already passable route");
+            var early=CityFacilitySnapshot.Capture(site,demo.DevelopmentAt(key),false).Market;
             app.SetFieldSaveTestPause(false);
             await Wait(()=>Find().Road.BuiltProgress>.41f,"work reaches village crossing",65);
             app.SetFieldSaveTestPause(true);
@@ -192,6 +193,84 @@ namespace Orbis.Flat
             await Frames(34);
             Shot("village-gate-return");
             Check(demo.Streets.TrunkPaths>0 && demo.Streets.ThroughTrips>0,"zoom discarded the village road");
+            var live=demo.DevelopmentAt(key);
+            var after=CityFacilitySnapshot.Capture(site,live,false).Market;
+            var plans=demo.Streets.Plan;
+            int prior=ZoningAndLandValueEngine.Survey(plans.City,plans.Layout,market:early).MeanValue;
+            int served=ZoningAndLandValueEngine.Survey(plans.City,plans.Layout,market:after).MeanValue;
+            Report($"MARKET {key} paid={early.Steps}/{after.Steps} cultivated={after.TilledQuarters}/4 land={prior}/{served}");
+            await CheckMarketFork(destination,scale);
+            await CheckVillageGrant(live,plans,scale);
+            Check(early.Measured && after.Measured && early.Steps==0 && after.Steps>0 && served>prior,
+                "funded market road does not reach the freight scheduler and appraisal");
+        }
+
+        static async Task CheckMarketFork(TownSite parent,float scale)
+        {
+            var links=demo.Roads.Links.Where(l=>l.Construction!=null &&
+                (l.A.Key==parent.Key || l.B.Key==parent.Key) &&
+                TownRoadNetwork.Separation(l.A.Location,l.B.Location)<parent.Scale*270).ToArray();
+            Check(links.Length>=3,"no shared rural gateway");
+            await CentreOn(parent.Location,scale*3.2f);
+            await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==parent.Key,"return to market",60);
+            app.SetFieldSaveTestPause(false);
+            await Wait(()=>links.All(l=>l.Open && !l.Building),"both sides of the fork complete",60);
+            app.SetFieldSaveTestPause(true);
+            await Frames(95);
+            Shot("market-family");
+            int accepted=0;
+            foreach(var l in links)
+            {
+                var peer=l.A.Key==parent.Key?l.B:l.A;
+                var join=l.Road.StreetJoin;
+                Report($"BRANCH {parent.Key}->{peer.Key} width={join?.HalfA:F2} length={l.Road.TotalLength/parent.Scale:F2} linked={join?.Passable} rejected={l.RejectedA!=null || l.RejectedB!=null} ends={l.AccessA?.Ends.Count}/{l.AccessB?.Ends.Count} special={l.Road.FarmMouth!=null}");
+                if(join?.Passable==true && l.RejectedA==null && l.RejectedB==null)accepted++;
+            }
+            var group=links.Where(l=>l.Road.StreetJoin!=null)
+                .GroupBy(l=>l.A.Key==parent.Key?l.Road.StreetJoin.TipA:l.Road.StreetJoin.TipB)
+                .OrderByDescending(g=>g.Count()).FirstOrDefault();
+            var junction=group?.Key;
+            if(junction.HasValue)
+            {
+                var p=junction.Value;
+                await CentreOn(parent.Offset(new Vector2((float)p.X,(float)p.Y)),scale*7.8f);
+                await Frames(100);
+                Shot("market-fork");
+            }
+            var current=demo.Streets;
+            int barriers=PortalNeighbours(current);
+            Report($"MARKET FORK served={accepted}/{links.Length} sameTip={group?.Count()} focus={current.Site.Key} astar={current.TrunkPaths} trips={current.ThroughTrips} blocked={barriers}");
+            Check(accepted==links.Length && group?.Count()>=2 && current.Site.Key==parent.Key &&
+                current.TrunkPaths>=2 && current.ThroughTrips>0 && barriers==0,
+                "a completed branch or the shared village gate is missing");
+        }
+
+        static async Task CheckVillageGrant(TownSettlement town,CityViewResult before,float scale)
+        {
+            var rural=town.Site.Rural;
+            var record=rural.market_road;
+            int key=town.Site.Key;
+            int prior=town.Site.RuralStage;
+            if(prior>=2)return;
+            var old=town.Cropland;
+            long chart=town.FieldSurveyKey;
+            var rights=old.Plots.Select(f=>(f.Key,f.Tilled)).ToArray();
+            var houses=before.Layout.Lots.SelectMany(l=>l.Buildings).Select(b=>b.Centre).ToArray();
+            EC.ProvinceSettlementSystem.SetStage(rural,(EC.SubordinateSettlementStage)(prior+1));
+            app.World.Day+=1.1;
+            await CentreOn(town.Site.Location,scale*4.6f);
+            await Wait(()=>town.FieldSurveyKey!=chart && !town.FieldPending && town.Cropland!=old &&
+                demo.InStreets && demo.Streets.Site.Key==key && demo.Streets.Plan.City.Site.RuralStage==prior+1,
+                "village estate promotion",85);
+            await Frames(60);
+            var next=demo.Streets.Plan;
+            int kept=rights.Count(f=>town.Cropland.Find(f.Key) is FarmPlot plot && (!f.Tilled || plot.Tilled));
+            var plots=next.Layout.Lots.SelectMany(l=>l.Buildings).ToList();
+            int stayed=houses.Count(p=>plots.Any(b=>(b.Centre-p).Length<.01));
+            Report($"PROMOTION {key} {prior}->{town.Site.RuralStage} grants={kept}/{rights.Length} all={town.Cropland.Plots.Count} houses={stayed}/{houses.Length} all={plots.Count} ledger={record.origin}/{record.village_sites}");
+            Shot("village-promoted");
+            Check(kept==rights.Length && stayed==houses.Length && record==rural.market_road,
+                "village promotion moved old farmland or homes");
         }
     }
 }

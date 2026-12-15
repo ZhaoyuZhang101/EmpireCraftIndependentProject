@@ -195,12 +195,26 @@ namespace Orbis.Flat
                 {
                     if(trunkWalks!=null)
                         for(int i=0;i<trunkWalks.Count;i++)
-                            if(CityPoint.Distance(p,trunkWalks[i].Tip)<.0001)return trunkWalks[i];
+                            if(trunkWalks[i].Path?.Length>=2 && CityPoint.Distance(p,trunkWalks[i].Tip)<.0001)
+                                return trunkWalks[i];
                     return default;
                 }
-                void ContinueRoad(TrunkWalk walk,int id)
+                void ContinueRoad(TrunkWalk entry,int id)
                 {
-                    if(walk.Path==null || walk.Path.Length<2 || !bySurvey.TryGetValue(id,out var previous))return;
+                    if(entry.Path==null)return;
+                    // Two villages may share a public gate. They have the same
+                    // first A* vertex but independent routes and opening times.
+                    for(int i=0;i<trunkWalks.Count;i++)
+                    {
+                        var branch=trunkWalks[i];
+                        if(branch.Path==null || branch.Path.Length<2 || (branch.Tip-entry.Tip).Length>=.0001 ||
+                            (branch.Path[0]-entry.Path[0]).Length>.01)continue;
+                        AddBranch(branch,id);
+                    }
+                }
+                void AddBranch(TrunkWalk walk,int id)
+                {
+                    if(!bySurvey.TryGetValue(id,out var previous))return;
                     for(int j=1;j<walk.Path.Length;j++)
                     {
                         var p=walk.Path[j];var last=walk.Path[j-1];
