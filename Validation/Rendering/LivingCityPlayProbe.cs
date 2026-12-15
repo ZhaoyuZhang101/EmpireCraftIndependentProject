@@ -343,8 +343,12 @@ namespace Orbis.Flat
             var layer=demo.Streets;
             var spot=layer.Frame.Screen(new Vector3(xy.x,2,xy.y));
             Check(layer.HouseAt(spot,out _)==house, "missed occupied lot");
+            layer.SetInteriorMode(1);
+            Check(layer.OpenRoom==null && !layer.RoomAt(spot,out _),"intact roof allowed interior input");
             var before=Shot("house",true);
-            Check(demo.Pick(spot),"click on a house was ignored");
+            layer.SetInteriorMode(2);
+            if(layer.OpenRoom!=house)Check(demo.Pick(spot),"click on a house was ignored");
+            await Wait(()=>layer.InteriorReveal>=.999f,"interior transition",4);
             await Frames(4);
             Check(layer.OpenRoom==house && layer.RoomScale.x>0 && layer.RoomScale.y==1, "room left its lot");
             var open=Shot("interior",true);
@@ -2406,6 +2410,8 @@ namespace Orbis.Flat
                 var visit=window.Q<Button>("townVisitResident");
                 Check(visit!=null && visit.resolvedStyle.display!=DisplayStyle.None && visit.text.Contains("宫"),
                     "the sovereign's city record has no palace visit");
+                // A visit no longer enables cutaways without consent.
+                demo.Streets.SetInteriorMode(2);
                 Press(visit);
                 await Wait(()=>demo.InStreets && demo.Streets.RoomResident?.Record==king && demo.Streets.RoomResident.Drawn,
                     "governor register did not reach a live royal audience");

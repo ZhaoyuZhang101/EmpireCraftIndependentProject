@@ -152,6 +152,8 @@ namespace Orbis.Flat
                     streetView.Town.IsNight ? "此人已经歇息，天亮后再来寻访。" : "此人目前没有出现在街上。");
                 return true;
             }
+            if(palace && streetView.InteriorMode==1)
+                host.SetTownStatus("已抵达王宫。开启「半墙剖切」后，点选大殿查看朝会。");
             float zoom=palace ? 41 : 52;
             var view=streetView.Frame;
             var right=new Vector2(view.Right.x,view.Right.z);

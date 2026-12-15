@@ -11,10 +11,17 @@ namespace Orbis.Flat
         Barracks, ArcheryRange, StableFactory, SiegeFoundry, NavalDockyard, Airbase, TownCentre, FarmGranary, TradeMarket,
         TimberYard, Academy, Quarry, GoldMine, IronMine, FishingDock, FishingBoat, Watchtower }
 
+    public enum CityLandmarkKind : byte
+    {
+        None, DecoTower, HelixTower, SkyBridge, ForestTower, OperaHouse,
+        Stadium, Observatory, CornerScreen, RailHall
+    }
+
     public sealed class CityBuilding
     {
         public CityPoint[] Footprint; public int Storeys;
         public CityBuildingKind Kind;
+        public CityLandmarkKind Landmark;
         public CityPoint Centre, Axis;      // Axis: unit vector along the width (the building's front runs along it)
         public double Width, Depth;
         public CityFacility Facility;
@@ -155,6 +162,7 @@ namespace Orbis.Flat
             FitStreetFronts(city,layout);
             CityFacility.Place(city, layout, facilities);
             layout.Enclose(city);
+            CityLandmarkPlanner.Place(city,layout);
             return layout;
         }
 

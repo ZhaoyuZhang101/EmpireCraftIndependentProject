@@ -673,6 +673,7 @@ namespace Orbis.Flat
                     hud.UpdateCk3MapBattleHud(globeInspected, () => OpenFieldBattle(globeInspected), () => armies.InspectedFieldBattleKey = -1);
                 else
                     hud.HideBattleHud();
+                hud.ShowStreetControls(null);
                 hud.EndPins(); hud.EndBattlePins();
                 var globeWinSite = showHud ? CityWindowSite : null;
                 var globeWinTown = globeWinSite != null && states.TryGetValue(globeWinSite.Key, out var gwSt) ? gwSt : null;
@@ -895,6 +896,8 @@ namespace Orbis.Flat
 
             hud.EndPins();
             hud.EndBattlePins();
+            hud.ShowStreetControls(showHud && InStreets && !IsCityWindowOpen &&
+                detailed==null && activeBattle==null ? streetView : null);
             if ((hudIn -= dt) <= 0 || !names)
             {
                 var winSite = names ? CityWindowSite : null;

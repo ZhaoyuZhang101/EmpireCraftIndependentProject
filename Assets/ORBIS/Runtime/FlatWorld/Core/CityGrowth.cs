@@ -5,11 +5,14 @@ namespace Orbis.Flat
     // How a culture lays out its first walled town (era 2).
     public enum CityForm : byte { Grid, Radial, Organic }
 
+    public enum MetropolitanStyle : byte { Auto, Imperial, Boulevards, CastleRail, Manhattan }
+
     public sealed class CitySite
     {
         public CityPoint Centre;
         public ulong Seed;
         public CityForm Form;
+        public MetropolitanStyle Style;
         public double HalfExtent = 3600;
         // How grandly the first walled town is laid out (1 ordinary city; a capital is planned larger).
         public double FoundingScale = 1;

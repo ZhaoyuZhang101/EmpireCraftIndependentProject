@@ -51,6 +51,7 @@ namespace Orbis.Flat
                 var k = new Vector2Int(Block((float)b.Centre.X),Block((float)b.Centre.Y));
                 if (!blocks.TryGetValue(k,out var list)) blocks.Add(k,list=new List<CityBuilding>());
                 list.Add(b);
+                IndexSkyline(b);
                 if(b.Construction>0 || b.Facility?.Construction>0) workOrders.Add(b);
             }
         }
@@ -67,7 +68,7 @@ namespace Orbis.Flat
             var owner = districtOwner ?? this;
             primeDetail = !finest && frame.PixelsPerMetre >= 2.15f &&
                 owner.fade >= .999f && owner.modelFrame != Time.frameCount;
-            float r = frame.Radius + 160;
+            float r = SkylineRadius();
             var at = frame.Centre;
             for (int iz=Block(at.z-r); iz<=Block(at.z+r); ++iz)
             for (int ix=Block(at.x-r); ix<=Block(at.x+r); ++ix)
@@ -77,9 +78,9 @@ namespace Orbis.Flat
                 {
                     float width = (float)b.Width, depth = (float)b.Depth;
                     var pos = P(b.Centre, .10f);
-                    float h = Mathf.Max(10, b.Storeys * 3.5f);
+                    float h = SkylineHeight(b);
                     if (!frame.Visible(pos + Vector3.up * (.5f*h), (width+depth+h)*.6f)) continue;
-                    if (b==OpenRoom)
+                    if (b==OpenRoom || b==closingRoom)
                     {
                         DrawRoom(b,pos);
                         HousesDrawn++;
@@ -87,13 +88,14 @@ namespace Orbis.Flat
                     }
                     uint hash = unchecked((uint)(int)(b.Centre.X*10) * 2654435761u ^ (uint)(int)(b.Centre.Y*10)*2246822519u);
                     int variant = (int)((hash ^ (hash>>13)) % HouseVariants);
+                    if (plan.Era>=4 && CastOffscreenSkyline(b,pos,h,variant)) continue;
                     Mesh mesh = Model(b, variant);
                     if (!mesh) continue;
                     var bounds = mesh.bounds;
                     // The local model origin need not be the lot centre (notably animal pens and kilns).
                     float x = width / Mathf.Max(.001f,bounds.size.x);
                     float z = depth / Mathf.Max(.001f,bounds.size.z);
-                    float y = b.Facility != null || b.Construction > 0 ? 1 : Mathf.Min(x,z);
+                    float y = b.Facility != null || b.Construction > 0 || IsSkyline(b) ? 1 : Mathf.Min(x,z);
                     bool house = StreetHouse(b);
                     if (house) y = Mathf.Clamp(y,.90f,1.13f);
                     var scale = new Vector3(x,y,z);
@@ -146,12 +148,14 @@ namespace Orbis.Flat
         }
 
         bool StreetHouse(CityBuilding b) => plan.Era >= 1 && b.Facility == null && b.Construction == 0 &&
+            !CityLandmarkPlanner.AdaptedShop(b) &&
             (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Rowhouse || b.Kind == CityBuildingKind.Villa);
 
         Mesh Model(CityBuilding b, int v)
         {
             if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family);
             if (StreetHouse(b)) return HouseMesh(b.Kind,v,finest);
+            if (IsSkyline(b)) return CitySkylineModel(b,v);
             if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family);
             switch (b.Kind)
             {

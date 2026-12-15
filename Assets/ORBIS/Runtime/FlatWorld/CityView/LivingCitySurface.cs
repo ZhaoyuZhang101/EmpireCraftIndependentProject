@@ -102,6 +102,7 @@ namespace Orbis.Flat
             lanternCount = 0;
             clearCanopies.Clear();
             BeginPeople(seconds);
+            AdvanceInteriors(dt);
             DrawFreight(nav.MovingShipment);
             DrawRail(maps);
             DrawLabour();
@@ -247,6 +248,8 @@ namespace Orbis.Flat
             workOrders.Clear(); construction.Clear();
             lotsInFront.Clear();
             CloseRoom();
+            ReleaseInteriors();
+            ReleaseSkyline();
             ReleaseHouses();
             ReleaseYardModels();
             ClearRoadSigns();

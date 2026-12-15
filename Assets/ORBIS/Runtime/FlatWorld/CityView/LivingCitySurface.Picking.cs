@@ -63,6 +63,11 @@ namespace Orbis.Flat
                 foreach (var b in lot.Buildings)
                 {
                     if (b.Kind!=CityBuildingKind.Palace || b.Construction!=0 || b.Facility?.Construction>0) continue;
+                    if (InteriorMode==1)
+                    {
+                        metres=new Vector2((float)b.Centre.X,(float)b.Centre.Y);
+                        return true;
+                    }
                     if (OpenRoom!=b) ToggleRoom(b);
                     var hall=roomRotation*(Vector3.forward*hallOffset);
                     metres=new Vector2((float)b.Centre.X+hall.x,(float)b.Centre.Y+hall.z);
