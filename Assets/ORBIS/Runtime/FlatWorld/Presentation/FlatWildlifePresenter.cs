@@ -218,11 +218,14 @@ namespace Orbis.Flat
                 var size=FlatWildlifeModel.Dimensions(actor.Species);
                 float variant=FMath.Unit((uint)actor.Id^seed);
                 int tile=FlatWildlifeSimulation.Tile(world,actor);
-                if(allowModels&&Mathf.Max(size.Length,size.Span)*pixelsPerMetre>=size.DetailPixels
+                float projected=Mathf.Max(size.Length,size.Span)*pixelsPerMetre;
+                if(allowModels&&projected>=size.DetailPixels
                     &&TryShowModel(i,actor,location,size,pixelsPerMetre,tileAngle,variant,tile))continue;
                 if(!navigation.TryActorSurface(location,out var ground,out var east,out var north,out var cellAxes))continue;
                 var viewport=viewCamera.WorldToViewportPoint(ground);
                 if(viewport.z<0||viewport.x<-.1f||viewport.x>1.1f||viewport.y<-.1f||viewport.y>1.1f)continue;
+                // Only warm a visible sprite approaching its model threshold.
+                if(allowModels&&projected>=size.DetailPixels*.75f)models.Warm(actor.Species);
                 var travel=east*directions[i].x+north*directions[i].y;
                 var right=screenRight;var up=screenUp;
                 float facing=actor.Facing;
