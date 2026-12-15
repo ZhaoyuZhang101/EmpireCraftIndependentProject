@@ -71,6 +71,12 @@ namespace Orbis.Flat
         public int VisibleCount => IsDrawingModels?drawn.Count-fillCount:0;
 #if UNITY_EDITOR
         int hiddenTile=-1,hiddenSlot=-1;
+        bool unfilteredWindow;
+        internal bool UnfilteredWindowForValidation
+        {
+            get => unfilteredWindow;
+            set { if(unfilteredWindow!=value){unfilteredWindow=value;hasView=false;} }
+        }
         internal FlatTreeInstance? ProbeTree
         {
             get => testTree;
@@ -233,9 +239,10 @@ namespace Orbis.Flat
             bool changedState=treeRevision!=revision||terrainRevision!=world.EffectiveTerrainRevision||
                 lastTileRevision!=world.TileRevision||seasonStamp!=stamp;
             int nextRoad=nav.StreetCover?.Revision??0;
-            bool changedView=!hasView||streetPoseChanged||roadCover!=nav.StreetCover||nextRoad!=roadRevision||wasModels!=IsDrawingModels||!vp.Equals(lastVP)||centre!=lastCentre||pixels!=lastPixels||
+            bool changedGround=!hasView||wasModels!=IsDrawingModels||!vp.Equals(lastVP)||centre!=lastCentre||pixels!=lastPixels||
                 grassChanged||lastCityMetres!=nav.CityMetresPerTile||queryRect!=camera.pixelRect||lastCullingMask!=camera.cullingMask
                 ||nav.Morph!=lastMorph||projectedRevision!=nav.TownSurfaceRevision;
+            bool changedView=changedGround||streetPoseChanged||roadCover!=nav.StreetCover||nextRoad!=roadRevision;
             if(changedState||changedView)
             {
                 if(changedState || roadCover!=nav.StreetCover || nextRoad!=roadRevision)streetRoots.Clear();
@@ -273,8 +280,9 @@ namespace Orbis.Flat
                     tileWeather.Clear();tileWind.Clear();
                 }
                 Rebuild(pixels,stature);
-                if (grassWeight > 0) RebuildGrass(loc,pixels,changedState);
-                else WarmGrass(loc,pixels,changedState);
+                if (grassWeight <= 0) WarmGrass(loc,pixels,changedState);
+                else if (changedState || changedGround || !SameGrassSurvey(pixels)) RebuildGrass(loc,pixels,changedState);
+                else if (windChanged) RefreshGrassWind();
                 revision=treeRevision;terrainRevision=world.EffectiveTerrainRevision;lastTileRevision=world.TileRevision;seasonStamp=stamp;
                 lastCityMetres=nav.CityMetresPerTile;
                 lastVP=vp;lastCentre=centre;lastPixels=pixels;lastMorph=nav.Morph;projectedRevision=nav.TownSurfaceRevision;lastCullingMask=camera.cullingMask;hasView=true;
@@ -398,6 +406,9 @@ namespace Orbis.Flat
                 for(int k=0;k<candidates.Count;k++)tallest=Mathf.Max(tallest,candidates[k].HeightInTiles);
                 float margin=tallest*stature*pixels*ShadowReach+4;
                 clipMap=nav.TryTownBounds(camera,rect,margin,out window);
+#if UNITY_EDITOR
+                if(unfilteredWindow)clipMap=false;
+#endif
             }
             var roads=street==null?nav.StreetCover:null;
             if (roads!=null && (roads!=crownRoads || roads.Revision!=crownRevision || crownScale!=stature))

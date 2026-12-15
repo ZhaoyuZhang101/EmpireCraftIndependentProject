@@ -37,6 +37,7 @@ namespace Orbis.Flat
         {
             internal double Lon,Lat;
             internal byte Answer;
+            internal int Revision;
             internal bool Patch;
         }
         GrassBorder[] grassBorders;
@@ -49,7 +50,13 @@ namespace Orbis.Flat
             uint block = unchecked((uint)(PlanetCoordinateSystem.MapU(location)*world.Width*7)*0x9e3779b9u +
                                    (uint)(PlanetCoordinateSystem.MapV(location)*world.Height*7)*0x85ebca6bu);
             bool patch=grassRoadBanks && (site.Bank || (!site.Sedge && site.LodRank < .18f+.26f*FMath.Unit(block)));
-            if(entry.Answer!=0 && entry.Lon==site.Longitude && entry.Lat==site.Latitude && entry.Patch==patch)return entry.Answer;
+            if(entry.Answer!=0 && entry.Lon==site.Longitude && entry.Lat==site.Latitude && entry.Patch==patch &&
+                !grassRoads.ChangedNear(location,(patch?.52:.12)*metre,entry.Revision))
+            {
+                entry.Revision=grassRoadRevision;
+                return entry.Answer;
+            }
+            entry.Revision=grassRoadRevision;
             entry.Patch=patch;
             entry.Lon=site.Longitude;
             entry.Lat=site.Latitude;
@@ -59,13 +66,22 @@ namespace Orbis.Flat
             else entry.Answer=patch && !grassRoads.Covers(location,.52*metre)?(byte)3:(byte)2;
             return entry.Answer;
         }
-        bool GrassSurveyChanged(float metre) => grassRoadBanks!=StreetBanks || grassRoadMetre!=metre || grassRoads!=nav.StreetCover ||
-            grassRoadRevision!=(nav.StreetCover?.Revision??0);
+        bool GrassOverlayChanged(float metre) => grassRoadBanks!=StreetBanks || grassRoadMetre!=metre || grassRoads!=nav.StreetCover;
+        bool GrassSurveyChanged(float metre) => GrassOverlayChanged(metre) || grassRoadRevision!=(nav.StreetCover?.Revision??0);
+        bool SameGrassSurvey(float pixels)
+        {
+            float metre=GrassMetre(pixels);
+            if(GrassOverlayChanged(metre) || grassRadius<=0)return false;
+            if(grassRoads==null || grassRoadRevision==grassRoads.Revision)return true;
+            if(grassRoads.ChangedNear(grassCentre,grassRadius/tileAngle+.52*metre,grassRoadRevision))return false;
+            grassRoadRevision=grassRoads.Revision;
+            return true;
+        }
         void ClearGrassRoadMask(float metre)
         {
             if(grassRoadMask.Length<grassSites.Count)grassRoadMask=new byte[Mathf.NextPowerOfTwo(grassSites.Count)];
             else Array.Clear(grassRoadMask,0,grassSites.Count);
-            if(grassBorders!=null && GrassSurveyChanged(metre))Array.Clear(grassBorders,0,grassBorders.Length);
+            if(grassBorders!=null && GrassOverlayChanged(metre))Array.Clear(grassBorders,0,grassBorders.Length);
             warmRoot=0;
             grassRoadBanks=StreetBanks;
             grassRoadMetre=metre;
@@ -192,6 +208,24 @@ namespace Orbis.Flat
             FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,radius,grassSites,bands,tier,grassSurvey);
         }
 
+        Group GrassGroup(int key) => grassGroups[key] ??= new Group
+        {
+            Mesh = FlatGrassModels.Build(key%6>=3,key%3,key%12>=6,key>=12)
+        };
+
+        // Distribute cold mesh uploads over wheel steps. Building a mesh
+        // does not admit a root or submit a batch before its normal rank.
+        void WarmGrassShape(bool simple)
+        {
+            for(int i=0;i<12;i++)
+            {
+                int key=(simple?6:0)+(i<6?12:0)+i%6;
+                if(grassGroups[key]!=null || (key>=12 && !StreetBanks))continue;
+                GrassGroup(key);
+                break;
+            }
+        }
+
         // Spread the first cold bank/river survey over approaching wheel frames.
         // Partial surveys seed only the terrain memo. Publish the entire ordered
         // cap at once, and use the normal synchronous path for a direct jump.
@@ -213,6 +247,7 @@ namespace Orbis.Flat
             {
                 // The terrain list is complete. Use the remaining approach
                 // frames to spread the first road queries over small batches.
+                WarmGrassShape(true);
                 float metre=1/streetMetres;
                 if(GrassSurveyChanged(metre))ClearGrassRoadMask(metre);
                 if(grassRoads==null || grassRoads.Empty)return;
@@ -225,11 +260,23 @@ namespace Orbis.Flat
                 }
                 return;
             }
+            // Reserve one adjacent rank if the cap and the candidate budget
+            // can contain it. Actual visual admission still uses GrassLayers.
+            float initial=tier;
+            float next=tier+1f/32;
+            double cells=radius/tileAngle*bands;
+            if(next<=tier*1.6f && Math.PI*cells*cells*next<FlatGrassSites.MaxLocalSites &&
+                radius<tileAngle*FlatGrassSites.LocalRadiusInTiles(bands,next))tier=next;
             grassRadius=0;
             const int steps=6;
             double reach=radius*Math.Sqrt(++warmStep/(double)steps);
             CollectGrass(centre,reach,bands,tier);
             if(warmStep<steps)return;
+            if(tier>initial && grassSites.Count==FlatGrassSites.MaxLocalSites)
+            {
+                tier=initial;
+                CollectGrass(centre,radius,bands,tier);
+            }
             warmStep=0;
             grassCentre=centre;
             grassRadius=radius;
@@ -247,6 +294,7 @@ namespace Orbis.Flat
             float pixelsPerMetre = pixels * metre;
             bool simple = pixelsPerMetre < 15f;
             grassCastsShadows = !simple;
+            if(street!=null && simple && pixelsPerMetre>=8 && pixels>lastPixels)WarmGrassShape(false);
             GrassLayers(pixels,rect,out int bands,out float admitted,out float ramp,out float tier);
             double diagonal = rect.size.magnitude / pixels;
             double viewRadius = tileAngle*(2.65*metre + .55*diagonal);
@@ -301,6 +349,12 @@ namespace Orbis.Flat
                 }
             // Include the longest projected sedge shadow at the largest instance scale.
             float margin = 3 + 2.56f*pixelsPerMetre;
+            float clumpMargin=3+4.4f*pixelsPerMetre;
+            Vector2 window=default;
+            bool filter=grassSites.Count>=192 && nav.TryTownBounds(camera,rect,clumpMargin,out window);
+#if UNITY_EDITOR
+            if(unfilteredWindow)filter=false;
+#endif
             bool checkRoads=grassRoads!=null && !grassRoads.Empty;
             for (int i=0;i<grassSites.Count && grassCount<MaxGrassTufts;i++)
             {
@@ -311,6 +365,7 @@ namespace Orbis.Flat
                     weight *= Mathf.SmoothStep(0,1,Mathf.InverseLerp(site.LodRank-ramp,site.LodRank+ramp,admitted));
                 if (weight < .01f) continue;
                 var loc = new PlanetLocation(site.Longitude,site.Latitude);
+                if(filter && !nav.InTownBounds(loc,window))continue;
                 if(checkRoads)
                 {
                     if(grassRoadMask[i]==0)grassRoadMask[i]=GrassOnRoad(site,loc,metre);
@@ -325,9 +380,7 @@ namespace Orbis.Flat
                 bool marsh = site.Sedge;
                 int variant = Math.Min(2,(int)(site.Variation*3));
                 int key = (clump ? 12 : 0)+(simple ? 6 : 0)+(marsh ? 3 : 0)+variant;
-                var group = grassGroups[key];
-                if (group == null)
-                    grassGroups[key] = group = new Group { Mesh = FlatGrassModels.Build(marsh,variant,simple,clump) };
+                var group = GrassGroup(key);
                 int block = group.Count / BatchSize, index = group.Count % BatchSize;
                 if (block == group.Batches.Count) group.Batches.Add(new Batch());
                 var batch = group.Batches[block];

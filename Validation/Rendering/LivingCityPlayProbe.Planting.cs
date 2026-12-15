@@ -31,6 +31,22 @@ namespace Orbis.Flat
             return result;
         }
 
+        // Compare the real model submissions at identical camera, clock,
+        // atmosphere and solar direction, without changing the map itself.
+        internal (int tile,int slot,Matrix4x4 matrix,Vector4 life,Vector4 geo,Vector4 flow)[] ProbeTreePackets() =>
+            IsDrawingModels ? drawn.Select(d=>(d.Tree.Tile,d.Tree.Slot,d.Matrix,d.Life,d.Geo,d.Flow)).ToArray() :
+                Array.Empty<(int,int,Matrix4x4,Vector4,Vector4,Vector4)>();
+
+        internal void ProbeTreePass(bool crowns,bool shadows)
+        {
+            if(street!=null || !IsDrawingModels || grassWeight>0)throw new InvalidOperationException("map tree pass unavailable");
+            forest.Clear();
+            if(shadows)foreach(var group in groups.Values)
+                foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,castShadow);
+            if(crowns)foreach(var group in groups.Values)
+                foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,material);
+        }
+
         // Read the submitted transform and the actual street mesh. The next
         // Tick restores the normal courtyard batches before rendering.
         internal float ProbePlantingSpan(int tile,PlanetLocation where,Vector3 p)
@@ -72,7 +88,10 @@ namespace Orbis.Flat
                 {
                     var a=At(x,-4);
                     var b=At(x,4);
+                    int prior=cover.Revision;
                     cover.Change(owner,x,a,b,1.7*metre,true);
+                    Check(cover.ChangedNear(At(x+1.75,0),.1*metre,prior) &&
+                        !cover.ChangedNear(At(x+9,0),.1*metre,prior),"road cache change area");
                     Check(cover.Covers(At(x+1.75,0),.10*metre) && !cover.Covers(At(x+1.85,0),.10*metre),
                         "lost kerb or hid a free verge");
                     Check(cover.Covers(At(x+10.5,0),9.13*metre) && !cover.Covers(At(x+11,0),9.13*metre),
@@ -86,12 +105,18 @@ namespace Orbis.Flat
                 lots.Add(CityGeometry.Quad(new CityPoint(-2.2,0),new CityPoint(1,0),.5,6));
                 var paving=new CityParcelIndex();
                 paving.Strip(new CityPoint(-7,1.5),new CityPoint(7,1.5),.75,150);
+                int beforeDistrict=cover.Revision;
                 cover.AddDistrict(owner,origin,scale,lots,paving);
+                Check(cover.ChangedNear(At(4,0),.52*metre,beforeDistrict) &&
+                    !cover.ChangedNear(At(64,0),.52*metre,beforeDistrict),"district cache change area");
                 Check(!cover.Covers(origin,.5*metre) && cover.Covers(At(0,1),.5*metre),"street/roof exclusion");
                 Check(Math.Abs(cover.RoofClearance(origin,5*metre)/metre-1.7)<.0001 &&
                       Math.Abs(cover.RoofClearance(At(0,1),5*metre)/metre-1.7)<.0001 &&
                       cover.RoofClearance(At(4,0),5*metre)==0,"near roof missed or pavement clipped the crown");
+                int afterDistrict=cover.Revision;
                 cover.RemoveDistrict(owner);
+                Check(cover.ChangedNear(At(4,0),.52*metre,afterDistrict) &&
+                    cover.ChangedNear(At(64,0),.52*metre,0),"district removal or change history overflow");
                 Check(cover.RoofClearance(origin,5*metre)==5*metre,"stale roof exclusion");
             }
             Report($"PLANTING {samples} date-line/latitude roadside checks and nearest roof clearance passed");
@@ -135,6 +160,98 @@ namespace Orbis.Flat
             }
             Report($"TREE-WINDOW ppt={pixels:F2} tested={samples} visible={shown} offscreen roots={edge} culled={rejected}");
             Check(shown>0 && edge>0 && rejected>0,"no edge or outside coverage in projection comparison");
+        }
+
+        static void CompareGrassWindow(LivingCitySurface view)
+        {
+            var trees=app.TerrainTrees;
+            var saved=trees.UnfilteredWindowForValidation;
+            try
+            {
+                trees.UnfilteredWindowForValidation=true;
+                trees.TickStreets(view);
+                var reference=trees.ProbePlantingGrass();
+                trees.UnfilteredWindowForValidation=false;
+                trees.TickStreets(view);
+                var actual=trees.ProbePlantingGrass();
+                Report($"GRASS-WINDOW ppm={view.Frame.PixelsPerMetre:F2} full={reference.Count} culled={actual.Count}");
+                Check(reference.Count>0 && reference.SetEquals(actual),"grass projection dropped an in-frame root");
+            }
+            finally
+            {
+                trees.UnfilteredWindowForValidation=saved;
+                trees.TickStreets(view);
+            }
+        }
+
+        static async Task CompareCanopyFold()
+        {
+            var trees=app.TerrainTrees;
+            var ground=nav.SurfaceMaterial;
+            var clock=ground.GetFloat("_FlatDayNight");
+            var clouds=ground.GetFloat("_FlatCloudShadows");
+            var sun=ground.GetVector("_FlatSun");
+            bool original=trees.UnfilteredWindowForValidation;
+            float entry=nav.ReturnPixelsPerTile;
+            try
+            {
+                foreach(var shot in new[]{("globe",.24f),("fold",.74f),("seam",.99f),("map",1.08f)})
+                {
+                    await CentreOn(site.Location,entry*shot.Item2);
+                    bool globe=shot.Item1=="globe";
+                    Check(nav.IsGlobe==globe && nav.IsTransitioning==(shot.Item1=="fold" || shot.Item1=="seam"),
+                        "camera missed fold sample "+shot.Item1);
+                    foreach(bool night in new[]{false,true})
+                    {
+                        var f=nav.LocalFrame;
+                        var direction=night ? f.Up*(-1) : f.Up*.55+f.East*.835;
+                        ground.SetFloat("_FlatDayNight",1);
+                        ground.SetFloat("_FlatCloudShadows",0);
+                        ground.SetVector("_FlatSun",new Vector4((float)direction.X,(float)direction.Y,(float)direction.Z,0));
+                        string label=shot.Item1+(night?"-night":"-day");
+                        trees.UnfilteredWindowForValidation=true;
+                        trees.Tick(true);
+                        var reference=Shot(null,true);
+                        var packets=trees.ProbeTreePackets();
+                        trees.UnfilteredWindowForValidation=false;
+                        trees.Tick(true);
+                        var actual=Shot(label,true);
+                        var submitted=trees.ProbeTreePackets();
+                        int diff=0,crown=0,shade=0;
+                        for(int p=0;p<actual.Length;p++)
+                        {
+                            var a=actual[p];var b=reference[p];
+                            if(a.r!=b.r || a.g!=b.g || a.b!=b.b)diff++;
+                        }
+                        if(!globe)
+                        {
+                            trees.ProbeTreePass(true,false);
+                            var lit=Shot(null,true);
+                            trees.ProbeTreePass(false,false);
+                            var bare=Shot(null,true);
+                            trees.ProbeTreePass(true,true);
+                            for(int p=0;p<actual.Length;p++)
+                            {
+                                if(Math.Abs(bare[p].g-lit[p].g)>=2)crown++;
+                                if(lit[p].g-actual[p].g>=2)shade++;
+                            }
+                        }
+                        Report($"CANOPY {label} ppt={nav.PixelsPerTile:F2} morph={nav.Morph:F4} " +
+                            $"full={packets.Length} window={submitted.Length} changed={diff} leaves={crown} shadows={shade}");
+                        Check(packets.SequenceEqual(submitted) && diff==0,"tree window changed model packets or pixels at "+label);
+                        if(globe)Check(!trees.IsDrawingModels && packets.Length==0,"globe inherited local tree models");
+                        else Check(submitted.Length>0 && crown>0 && (night?shade==0:shade>0),"incorrect canopy or sun shadow at "+label);
+                    }
+                }
+            }
+            finally
+            {
+                ground.SetFloat("_FlatDayNight",clock);
+                ground.SetFloat("_FlatCloudShadows",clouds);
+                ground.SetVector("_FlatSun",sun);
+                trees.UnfilteredWindowForValidation=original;
+                trees.Tick(true);
+            }
         }
 
         static async Task CheckStreetPlanting()
@@ -267,9 +384,11 @@ namespace Orbis.Flat
             // road on it, change rank again, and then remove that same row.
             await CentreOn(site.Location,span*8.5f);
             Draw();
+            CompareGrassWindow(view);
             var low=trees.ProbePlantingGrass();
             await CentreOn(site.Location,span*13);
             Draw();
+            CompareGrassWindow(view);
             var high=trees.ProbePlantingGrass();
             var both=low.Intersect(high).ToArray();
             Check(both.Length>0,"no shared meadow roots at street zoom");
@@ -297,6 +416,7 @@ namespace Orbis.Flat
                 await CentreOn(site.Location,ppt);
                 CheckTreeWindow();
             }
+            await CompareCanopyFold();
         }
     }
 }

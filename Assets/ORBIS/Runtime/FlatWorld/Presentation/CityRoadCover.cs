@@ -20,6 +20,32 @@ namespace Orbis.Flat
         internal bool Empty => cells.Count==0 && districts.Count==0;
         internal CityRoadCover(int worldWidth) => scale=worldWidth/(2*Math.PI);
 
+        // Keep a short history of changed spherical footprints. A cached root
+        // far from all those edits stays valid. Missing history forces a fresh
+        // query. Use chord distances in tile units, as for the actual strips.
+        readonly (PlanetVector center,double radius)[] changes=new (PlanetVector,double)[64];
+        void Changed(PlanetVector center,double radius)
+        {
+            unchecked { Revision++; }
+            changes[Revision&(changes.Length-1)]=(center,radius);
+        }
+
+        internal bool ChangedNear(PlanetLocation root,double margin,int since)
+        {
+            uint count=unchecked((uint)(Revision-since));
+            if(count==0)return false;
+            if(count>changes.Length)return true;
+            var point=PlanetCoordinateSystem.SurfaceNormal(root)*scale;
+            for(int i=0;i<count;i++)
+            {
+                var edit=changes[unchecked(Revision-i)&(changes.Length-1)];
+                var delta=point-edit.center;
+                double reach=edit.radius+margin+1e-9;
+                if(PlanetVector.Dot(delta,delta)<=reach*reach)return true;
+            }
+            return false;
+        }
+
         readonly struct Span
         {
             internal readonly object Owner;
@@ -74,7 +100,8 @@ namespace Orbis.Flat
                     if(bucket.Count==0)cells.Remove(key);
                 }
             }
-            unchecked { Revision++; }
+            var half=strip.D*.5;
+            Changed(a+half,radius+Math.Sqrt(PlanetVector.Dot(half,half)));
         }
 
         // District overlays register only the real roofs, street strips and curtain
@@ -107,7 +134,7 @@ namespace Orbis.Flat
             double extent=Math.Max(lots.Radius,streets.Radius)*radiansPerMetre;
             districts.Add(new District { Owner=owner,Chart=new PlanetLocalProjection(origin),
                 Extent=extent,RadiansPerMetre=radiansPerMetre,Lots=lots,Streets=streets });
-            unchecked { Revision++; }
+            Changed(PlanetCoordinateSystem.SurfaceNormal(origin)*scale,extent*scale);
         }
 
         internal void RemoveDistrict(object owner)
@@ -115,8 +142,9 @@ namespace Orbis.Flat
             for(int i=districts.Count-1;i>=0;i--)
             {
                 if(!ReferenceEquals(districts[i].Owner,owner))continue;
+                var district=districts[i];
+                Changed(district.Chart.Frame.Up*scale,district.Extent*scale);
                 districts.RemoveAt(i);
-                unchecked { Revision++; }
             }
         }
 
