@@ -7,11 +7,49 @@ using Orbis.Flat;
 
 public static partial class RulesChecks
 {
-    sealed class PassengerCoast : ICityGroundLimits
+    sealed class PassengerCoast : ICityGroundLimits,ICityRoadSurvey
     {
+        public ICityGroundLimits StreetGround {get;set;}
         public bool IsWater(double x,double y)=>x*x/37000+y*y/17700>1;
         public bool IsSteep(double x,double y)=>false;
         public bool StopRoad(double x,double y)=>IsWater(x,y);
+    }
+
+    // A small inlet is absent on the old planning grid. It is present
+    // on the industrial street survey, where an ordinary road may bridge
+    // it but the station tracks and their reversing sidings must stay dry.
+    sealed class PassengerInlet : ICityGroundLimits
+    {
+        public CityPoint Centre;
+        public bool IsWater(double x,double y)=>(new CityPoint(x,y)-Centre).Length<3.4;
+        public bool IsSteep(double x,double y)=>false;
+        public bool StopRoad(double x,double y)=>false;
+    }
+
+    static void CheckPassengerInlet()
+    {
+        var terrain=new PassengerCoast();
+        CityGrowth Survey()
+        {
+            var site=new CitySite{Seed=777,FoundingScale=2.5,HalfExtent=810,Form=CityForm.Grid,Terrain=terrain,
+                PassengerCorridors=new[]{new CityPoint(515,154)}};
+            site.AddTrunks(.3,1.8,3.55,4.7);
+            var city=new CityGrowth(site);
+            int era=0;
+            foreach(int population in new[]{550,1000,6000,15000,32000,62000})city.Grow(era++,population);
+            return city;
+        }
+        var initial=Survey().PassengerTerminal;
+        Check(initial!=null && !initial.Covered,"inlet fixture requires an original surface platform");
+        var inlet=new PassengerInlet {Centre=initial.Crossing+initial.Axis*(initial.Offset>0?-21:21)};
+        terrain.StreetGround=inlet;
+        var surveyed=Survey();
+        var stop=surveyed.PassengerTerminal;
+        Check(stop!=null && !stop.Covered,"inlet caused all alternative surface alignments to be lost");
+        foreach(var e in surveyed.Graph.Edges.Where(e=>e.Alive && e.Class==StreetClass.Rail))
+            Check(!e.Bridge && CityGeometry.SegmentDistance(inlet.Centre,surveyed.Graph.PA(e),surveyed.Graph.PB(e),out _)>5.5,
+                "coarse ground admitted a station lead across an unbridged channel");
+        Console.WriteLine($"Rail inlet: original crossing={initial.Crossing} surveyed={stop.Crossing}");
     }
 
     sealed class PassengerValley : ICityGroundLimits
@@ -127,6 +165,7 @@ public static partial class RulesChecks
     public static void PassengerRail()
     {
         CheckPassengerValley();
+        CheckPassengerInlet();
         CheckPassengerFrontages();
         GameData.Folder=DataFolder(); RuleData.Load(); WorldLaws.Reset();
         FrameClock.Reset(); FrameJobs.Reset(); SimulationFrameBudget.Reset();

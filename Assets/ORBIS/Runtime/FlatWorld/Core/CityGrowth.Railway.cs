@@ -209,17 +209,30 @@ namespace Orbis.Flat
 
             bool ClearFrontage(CityPoint[] plot)
             {
-                if(!CityLayout.OnLand(this,CityGeometry.Centroid(plot),plot) ||
+                var centre=CityGeometry.Centroid(plot);
+                if(!CityLayout.OnLand(this,centre,plot) || !RailBedDry(centre) ||
                     Palace is {Count:>2} && CityGeometry.ConvexOverlap(Palace,plot))return false;
                 for(int j=0;j<4;j++)
                 {
                     var p=plot[j];var q=plot[(j+1)&3];
                     if(!DryLine(p,q) || Graph.Survey?.StopRoad(p.X,p.Y)==true ||
                         Graph.Reserves?.Blocked(p,q,.25)==true)return false;
+                    if(!ReferenceEquals(Graph.Survey,Site.Terrain))
+                    {
+                        int steps=(int)Math.Ceiling(CityPoint.Distance(p,q));
+                        for(int k=0;k<steps;k++)if(!RailBedDry(CityPoint.Lerp(p,q,(double)k/steps)))return false;
+                    }
                 }
                 return true;
             }
         }
+
+        // A street survey may discover a small river missed by the coarser
+        // founding grid. StopRoad permits a road bridge over that river.
+        // A station cannot silently use such a bridge for its reversing lead.
+        bool RailBedDry(CityPoint point) => Graph.Survey==null ||
+            ReferenceEquals(Graph.Survey,Site.Terrain) ||
+            !Graph.Survey.IsWater(point.X,point.Y) && !Graph.Survey.StopRoad(point.X,point.Y);
 
         bool PlatformClear(CityRailTerminal stop)
         {
@@ -235,6 +248,9 @@ namespace Orbis.Flat
             {
                 var centre=stop.Stop-stop.Outward*x;
                 if(!DryLine(centre-stop.Axis*18.6,centre+stop.Axis*18.6))return false;
+                if(!ReferenceEquals(Graph.Survey,Site.Terrain))
+                    for(int n=-19;n<=19;n++)
+                        if(!RailBedDry(centre+stop.Axis*n))return false;
             }
             if(!DryLine(stop.Entrance,stop.Stop-stop.Outward*3.09,1.65))return false;
             if(stop.Hall)
@@ -252,6 +268,8 @@ namespace Orbis.Flat
                         var p=centre-stop.Axis*18.6;
                         var q=centre+stop.Axis*18.6;
                         clear=DryLine(p,q) && Graph.Reserves?.Blocked(p,q,.66)!=true;
+                        if(!ReferenceEquals(Graph.Survey,Site.Terrain))
+                            for(int j=-19;clear && j<=19;j++)clear=RailBedDry(centre+stop.Axis*j);
                     }
                     if(clear)stop.IncludeSquare(extended);
                 }
@@ -273,7 +291,20 @@ namespace Orbis.Flat
             double End(int sign)
             {
                 double d=0;
-                while(d+3<Site.HalfExtent*2 && Permitted(stop.Crossing+stop.Axis*((d+3)*sign)))d+=3;
+                var shoulder=stop.Outward*2.35;
+                while(d+3<Site.HalfExtent*2 && Permitted(stop.Crossing+stop.Axis*((d+3)*sign)))
+                {
+                    // Match OverWater's 1.25 m probes before committing any
+                    // nodes. Otherwise it cuts a supposedly continuous lead
+                    // in two when it flags the hidden stream as a bridge.
+                    if(!ReferenceEquals(Graph.Survey,Site.Terrain))
+                    for(int j=d==0?0:1;j<=3;j++)
+                    {
+                        var point=stop.Crossing+stop.Axis*((d+j)*sign);
+                        if(!RailBedDry(point) || !RailBedDry(point+shoulder) || !RailBedDry(point-shoulder))return d;
+                    }
+                    d+=3;
+                }
                 return d;
             }
             if(!Permitted(stop.Crossing))return false;

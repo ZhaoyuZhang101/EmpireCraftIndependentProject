@@ -50,7 +50,8 @@ namespace Orbis.Flat
             entry.Bypasses=0;
             if(left?.Covered==false && right?.Covered==false && line.Tiles.Count<=16 &&
                 (LinkNearbyPlatforms(line,way,left,right,true) ||
-                    LinkNearbyPlatforms(line,way,left,right,false)))
+                    LinkNearbyPlatforms(line,way,left,right,false) ||
+                    LinkNearbyPlatforms(line,way,left,right,false,compact:true)))
             {
                 entry.Bypasses=1;
                 return way.ToArray();
@@ -82,8 +83,143 @@ namespace Orbis.Flat
                 if(town.site.Key==line.A || town.site.Key==line.B || town.access.ObstacleRadius<=0)continue;
                 if(TryPassengerBypass(line,way,town.site,town.access) && ++entry.Bypasses==4)break;
             }
+            if(head && RejoinPassengerTrunk(line,way,true))entry.Bypasses++;
+            if(tail && RejoinPassengerTrunk(line,way,false))entry.Bypasses++;
             entry.Bypasses+=EaseRailReversals(line,way,head,tail);
             return way.ToArray();
+        }
+
+        // A bank can lie between a station's local switch and the first
+        // intercity cell. Retain the through trunk and its paid crossings.
+        // Seek a curve tangent to the dry part of the platform and rejoin
+        // at either the first land vertex or the original town junction.
+        bool RejoinPassengerTrunk(IntercityRailLink line,List<PlanetLocation> way,bool head)
+        {
+            if(boundWorld==null || way.Count<4)return false;
+            var town=railSites[head?line.A:line.B];
+            PlanetLocation Point(int n)=>way[head?n:way.Count-1-n];
+            var origin=Point(0);
+            var switchPoint=Point(1);
+            var next=Point(2);
+            var prior=new[]{origin,switchPoint,next};
+            var p=RailLocal(town,origin);
+            var grid=RailLocal(town,next);
+            var delta=RailLocal(town,switchPoint)-p;
+            double turn=CityPoint.Dot(delta.Normalized,(grid-p-delta).Normalized);
+            var after=RailLocal(town,Point(3));
+            double rejoin=CityPoint.Dot((grid-p-delta).Normalized,(after-grid).Normalized);
+            bool dogleg=way.Count>=5 && (turn<-.13 || rejoin<-.13);
+            bool dry=ContinuousDryRail(line,prior);
+            if(turn>-.13 && dry && !dogleg)return false;
+            int cell=line.Tiles[head?1:line.Tiles.Count-2];
+            if(map.Buildings[cell]==Structure.Bridge || map.Water[cell]!=WaterKind.Land)return false;
+            double unit=angle/town.Scale;
+            var u=delta.Normalized;
+            if(dogleg && SmoothDogleg())return true;
+            if(turn>-.13 && dry)return false;
+            var trunk=(after-grid).Normalized;
+            for(int anchor=0;anchor<(dry?3:6);anchor++)
+            {
+                // A concave bank can cut the chord to the junction even
+                // though its through line is clear. Extend that line back
+                // towards the platform to meet the curve *before* the inlet.
+                var end=anchor switch
+                {
+                    0=>grid,
+                    1=>default,
+                    2=>grid.Normalized*(unit*-.32),
+                    _=>grid-trunk*(unit*(anchor==3?.77:anchor==4?1.1:.49))
+                };
+                var v=anchor==0?trunk:(grid-end).Normalized;
+                if(v.Length<.5)continue;
+                if(anchor>=3 && !Dry(end))continue;
+                for(int i=0;i<4;i++)
+                {
+                    double reach=Math.Min(delta.Length,unit*(i==0?3.1:i==1?.63:i==2?.31:.16));
+                    if(i>0 && reach>=delta.Length)continue;
+                    var start=p+u*reach;
+                    double length=CityPoint.Distance(start,end);
+                    if(length<.37*unit || length>8*unit)continue;
+                    for(int attempt=0;attempt<7;attempt++)
+                    {
+                        double r=unit*(.593-.073*attempt);
+                        if(!TangentRoute(start,end,u,v,r,unit,town,origin,next,out var curve,out _,true,
+                                stationLoop:turn<-.94) ||
+                            !ContinuousDryRail(line,curve) || !ShouldersFit(curve))continue;
+                        // Keep exact old trunk coordinates at both junctions.
+                        int at=head?1:way.Count-2;
+                        way.RemoveAt(at);
+                        if(!head)Array.Reverse(curve);
+                        way.InsertRange(at,new ArraySegment<PlanetLocation>(curve,head?1:anchor==0?2:1,
+                            curve.Length-(anchor==0?3:2)));
+                        return true;
+                    }
+                }
+            }
+            return false;
+
+            // An outlying platform may already be beyond the first town
+            // cell. Rounding both bends separately still sends trains back
+            // across the city and straight out again. Keep the station lead,
+            // bypass just that old cell, and rejoin tangent to the next span.
+            bool SmoothDogleg()
+            {
+                var start=p+delta;
+                var chord=after-start;
+                var v=(RailLocal(town,Point(4))-after).Normalized;
+                if(chord.Length<unit*.52 || chord.Length>unit*8 ||
+                    CityPoint.Dot(u,chord.Normalized)<.15 || CityPoint.Dot(v,chord.Normalized)<.15 ||
+                    (grid-start).Length+(after-grid).Length-chord.Length<unit*.35)return false;
+                // Never remove a paid bridge, even if the alternative seems dry.
+                var oldLeg=new TownMapRoad.Leg(next,Point(3),0);
+                int count=Math.Max(1,(int)Math.Ceiling(oldLeg.Angle/(angle*.06)));
+                for(int j=0;j<=count;j++)
+                {
+                    var loc=oldLeg.At((double)j/count);
+                    int tile=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(loc)*map.Width,
+                        PlanetCoordinateSystem.MapV(loc)*map.Height,map.Width,map.Height);
+                    if(tile<0 || map.Water[tile]!=WaterKind.Land || map.Buildings[tile]==Structure.Bridge)return false;
+                }
+                for(int pass=0;pass<5;pass++)
+                {
+                    double r=unit*(1.37-.266*pass);
+                    if(!TangentRoute(start,after,u,v,r,unit,town,origin,Point(3),out var path,out var extra) ||
+                        extra+chord.Length>=(grid-start).Length+(after-grid).Length ||
+                        !ContinuousDryRail(line,path) || !ShouldersFit(path))continue;
+                    int at=head?1:way.Count-3;
+                    way.RemoveRange(at,2);
+                    if(!head)Array.Reverse(path);
+                    way.InsertRange(at,new ArraySegment<PlanetLocation>(path,head?1:2,path.Length-3));
+                    return true;
+                }
+                return false;
+            }
+
+            bool ShouldersFit(PlanetLocation[] path)
+            {
+                for(int j=1;j<path.Length;j++)
+                {
+                    var a=RailLocal(town,path[j-1]);
+                    var b=RailLocal(town,path[j]);
+                    if(CityPoint.Distance(a,b)<.01)continue;
+                    var side=(b-a).Normalized.Perp*(unit*.042);
+                    int steps=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/(unit*.026)));
+                    for(int k=0;k<=steps;k++)
+                    {
+                        var x=CityPoint.Lerp(a,b,k/(double)steps);
+                        if(!Dry(x+side) || !Dry(x-side))return false;
+                    }
+                }
+                return true;
+            }
+            bool Dry(CityPoint point)
+            {
+                var loc=RailGeo(town,point);
+                double x=PlanetCoordinateSystem.MapU(loc)*map.Width;
+                double y=PlanetCoordinateSystem.MapV(loc)*map.Height;
+                int tile=FlatScrollMath.Tile(x,y,map.Width,map.Height);
+                return tile>=0 && map.Water[tile]==WaterKind.Land && SettlementGround.DryWorkPoint(map,tile,x,y);
+            }
         }
 
         // A station may be several survey cells beyond the old centre. In
@@ -177,7 +313,7 @@ namespace Orbis.Flat
         // waypoints would double back through houses and produce several tiny
         // tunnel openings. Fit one curve between the actual platform tangents.
         bool LinkNearbyPlatforms(IntercityRailLink line,List<PlanetLocation> way,
-            CityRailTerminal a,CityRailTerminal b,bool junction)
+            CityRailTerminal a,CityRailTerminal b,bool junction,bool compact=false)
         {
             if(boundWorld==null)return false;
             foreach(int tile in line.Tiles)
@@ -200,7 +336,8 @@ namespace Orbis.Flat
             // same end of a terminal. Allow a broad turn beyond its switch.
             // A strict forward-only projection forced the branch to return
             // via the old central city cell and left a kink at the station.
-            if(CityPoint.Dot(head,along)<-.64 || CityPoint.Dot(tail,along)<-.64)return false;
+            double heading=Math.Min(CityPoint.Dot(head,along),CityPoint.Dot(tail,along));
+            if(heading<-.64 || compact && heading>.3)return false;
             double reachA=positive?a.PositiveReach:a.NegativeReach;
             double reachB=(negative?b.NegativeReach:b.PositiveReach)*to.Scale/from.Scale;
             double share=Math.Min(1,distance*.71/(reachA+reachB));
@@ -208,8 +345,13 @@ namespace Orbis.Flat
             double sharedB=junction?SharedPassengerLead(line,to,b,!negative):0;
             if(junction && sharedA==0 && sharedB==0)return false;
             if(sharedA>distance+unit*.75 || sharedB*to.Scale/from.Scale>distance+unit*.75)return false;
-            var start=p+head*(sharedA>0?sharedA:Math.Max(6,(reachA-1)*share));
-            var end=q-tail*Math.Max(6,(reachB-to.Scale/from.Scale)*share);
+            // A transverse platform near a lake sometimes has a dry siding
+            // but no room for a turn beyond its far end. After both ordinary
+            // fits fail, put a turnout just beyond the 37.24 m platform.
+            // Preserve the actual stop, departure side and a full tangent.
+            if(compact)share*=.46;
+            var start=p+head*(sharedA>0?sharedA:Math.Max(compact?19.5:6,(reachA-1)*share));
+            var end=q-tail*Math.Max(compact?19.5*to.Scale/from.Scale:6,(reachB-to.Scale/from.Scale)*share);
             // Anchor the shared switch on the platform's own spherical
             // chart. Building it in another city's tangent plane would
             // separate the nominally shared routes by several metres.
@@ -237,16 +379,17 @@ namespace Orbis.Flat
             // can make a cusp immediately outside a common throat. Join two
             // circular arcs by their common tangent instead. Keep this small
             // search off the ordinary, forward facing station path.
-            if(junction || Math.Min(CityPoint.Dot(head,chord),CityPoint.Dot(tail,chord))<.18)
+            if(junction || compact || Math.Min(CityPoint.Dot(head,chord),CityPoint.Dot(tail,chord))<.18)
             {
-                for(int trial=0;trial<(junction?6:5);trial++)
+                for(int trial=0;trial<(junction?6:compact?8:5);trial++)
                 {
-                    double radius=unit*(junction?.466-.041*trial:.46+.066*((trial+1)/2)*(trial%2==0?1:-1));
+                    double radius=unit*(compact?.441-.034*trial:junction?.466-.041*trial:
+                        .46+.066*((trial+1)/2)*(trial%2==0?1:-1));
                     if(!TangentRoute(start,end,head,tail,radius,unit,from,way[0],way[way.Count-1],
                         out var turn,out double extra,junction))continue;
                     Score(turn,extra*.15+unit*unit*.066/radius);
                 }
-                if(found)return true;
+                if(found || compact)return found;
             }
             for(int trial=0;trial<9;trial++)
             {
@@ -311,7 +454,7 @@ namespace Orbis.Flat
 
         static bool TangentRoute(CityPoint a,CityPoint b,CityPoint head,CityPoint tail,double r,double unit,
             TownSite chart,PlanetLocation origin,PlanetLocation destination,out PlanetLocation[] path,out double extra,
-            bool returnBend=false)
+            bool returnBend=false,bool stationLoop=false)
         {
             path=null;extra=double.MaxValue;
             for(int s=-1;s<=1;s+=2)
@@ -329,14 +472,18 @@ namespace Orbis.Flat
                 {
                     if(s*headTurn<0)headTurn+=s*2*Math.PI;
                     if(t*tailTurn<0)tailTurn+=t*2*Math.PI;
-                    if(Math.Abs(headTurn)+Math.Abs(tailTurn)>4.42)continue;
+                    // A nearly reversed terminal behind a river can require
+                    // a three-quarter turn on the dry bank. Keep this extra
+                    // sweep unavailable to ordinary through lines and wyes.
+                    if(Math.Abs(headTurn)+Math.Abs(tailTurn)>(stationLoop?5.02:4.42))continue;
                 }
                 else if(s*headTurn<0 || t*tailTurn<0 || Math.Abs(headTurn)>2.68 || Math.Abs(tailTurn)>2.68)continue;
                 var enter=left-tangent.Perp*(s*r);
                 var leave=right-tangent.Perp*(t*r);
                 double distance=CityPoint.Distance(enter,leave);
                 double added=(Math.Abs(headTurn)+Math.Abs(tailTurn))*r+distance-CityPoint.Distance(a,b);
-                if(added>=extra || added>CityPoint.Distance(a,b)*.47+(returnBend?unit*1.53:0))continue;
+                if(added>=extra || added>CityPoint.Distance(a,b)*.47+
+                    (stationLoop?unit*2.32:returnBend?unit*1.53:0))continue;
                 int n=Math.Max(1,(int)Math.Ceiling(Math.Abs(headTurn)/.114));
                 int m=Math.Max(1,(int)Math.Ceiling(Math.Abs(tailTurn)/.114));
                 int k=Math.Max(1,(int)Math.Ceiling(distance/(.15*unit)));
@@ -356,6 +503,36 @@ namespace Orbis.Flat
         {
             var a=railSites[line.A].City?.Realm;
             var b=railSites[line.B].City?.Realm;
+            bool Pass(int from,int to)=>SettlementGround.RoadGrade(map,from,to)<=.105 &&
+                SettlementGround.RoadEdge(map,from,to);
+            bool Open(int tile,double x,double y,int previousTile)
+            {
+                if(tile<0 || map.Water[tile]!=WaterKind.Land || map.Buildings[tile]==Structure.Bridge ||
+                    !SettlementGround.DryWorkPoint(map,tile,x,y))return false;
+                if(tile==previousTile)return true;
+                var realm=boundWorld.RealmAt(tile);
+                return realm==null || realm==a || realm==b;
+            }
+            // A very short visit to a third cell at a corner can fall between
+            // probes. RoadEdge correctly rejects a diagonal step. Locate the
+            // actual intervening cell on this arc and verify both edges. Do
+            // not choose whichever neighbouring cell happens to be passable.
+            bool CrossCorner(TownMapRoad.Leg leg,double lo,double hi,int from,int to)
+            {
+                if(Math.Abs(from/map.Width-to/map.Width)!=1 || from%map.Width==to%map.Width)return false;
+                for(int scan=0;scan<16;scan++)
+                {
+                    double t=(lo+hi)*.5;
+                    var sample=leg.At(t);
+                    double x=PlanetCoordinateSystem.MapU(sample)*map.Width;
+                    double y=PlanetCoordinateSystem.MapV(sample)*map.Height;
+                    int via=FlatScrollMath.Tile(x,y,map.Width,map.Height);
+                    if(via==from){lo=t;continue;}
+                    if(via==to){hi=t;continue;}
+                    return Open(via,x,y,from) && Pass(from,via) && Pass(via,to);
+                }
+                return false;
+            }
             int previous=-1;
             for(int j=1;j<points.Length;j++)
             {
@@ -367,13 +544,10 @@ namespace Orbis.Flat
                     double x=PlanetCoordinateSystem.MapU(p)*map.Width;
                     double y=PlanetCoordinateSystem.MapV(p)*map.Height;
                     int tile=FlatScrollMath.Tile(x,y,map.Width,map.Height);
-                    if(tile<0 || map.Water[tile]!=WaterKind.Land || map.Buildings[tile]==Structure.Bridge ||
-                        !SettlementGround.DryWorkPoint(map,tile,x,y))return false;
+                    if(!Open(tile,x,y,previous))return false;
                     if(tile==previous)continue;
-                    var realm=boundWorld.RealmAt(tile);
-                    if(realm!=null && realm!=a && realm!=b)return false;
-                    if(previous>=0 && (SettlementGround.RoadGrade(map,previous,tile)>.105 ||
-                        !SettlementGround.RoadEdge(map,previous,tile)))return false;
+                    if(previous>=0 && !Pass(previous,tile) &&
+                        !CrossCorner(leg,(double)(i-1)/n,(double)i/n,previous,tile))return false;
                     previous=tile;
                 }
             }

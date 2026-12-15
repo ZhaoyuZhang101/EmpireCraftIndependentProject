@@ -159,10 +159,15 @@ namespace Orbis.Flat
                     a.Box(side*1.32f,.01f,-1.154f,.353f,.53f,.318f,0x555c61);
                     a.Box(side*1.19f,1.85f,-1.169f,.093f,.21f,.25f,0xf3d285);
                 }
-                a.Box(0,2.36f,0,3.02f,.286f,2.83f,0x676e71);
-                a.Box(0,2.64f,-1.156f,3.1f,.13f,.528f,0xc7c3b1);
-                a.Box(0,2.64f,.397f,2.97f,.12f,2.216f,0x7e8976);
-                a.Box(0,2.766f,-1.24f,1.27f,.06f,.205f,0x405158);
+                // A recessed slate cap between limestone coping stones reads
+                // as an open U towards the oncoming train from the atlas.
+                // Keep the same footprint and mesh at street scale.
+                a.Box(0,2.36f,0,3.02f,.286f,2.83f,0x414e55);
+                a.Box(0,2.64f,0,2.97f,.12f,2.81f,0x293d4a);
+                a.Box(0,2.75f,1.138f,3.06f,.14f,.59f,0xe7decb);
+                for(int side=-1;side<=1;side+=2)
+                    a.Box(side*1.27f,2.75f,-.29f,.53f,.14f,2.27f,0xe7decb);
+                a.Box(0,2.756f,-1.23f,1.98f,.052f,.29f,0x1e2d3c);
                 passengerPortal=a.Finish("Railway · masonry portal");
             }
             return Instance(parent,"铁路隧道口",passengerPortal);

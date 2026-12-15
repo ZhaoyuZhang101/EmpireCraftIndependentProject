@@ -105,7 +105,7 @@ namespace Orbis.Flat
             internal TownMapRoad Track;
             internal IReadOnlyList<int> Tiles;
             internal CityStreetAccess Left,Right;
-            internal int Frame,PlanRevision=-1,MaskRevision,Bypasses;
+            internal int Frame,Requested,PlanRevision=-1,MaskRevision,Bypasses;
             internal bool Realign;
             internal PlanetLocation A,B;
             internal readonly List<TownMapRoad> Tunnels=new();
@@ -204,7 +204,11 @@ namespace Orbis.Flat
                 var e=pair.Value;
                 if(e.Frame==railFrame)continue;
                 if(e.Frame==railFrame-1)e.Refresh(null);
-                if(railFrame-e.Frame>100 || railDrawing.Count-retiredRail.Count>PassengerPathBudget*2)
+                // A wet or unfinished approach still owns this request.
+                // Evicting it prematurely consumes next frame's sole path
+                // budget again and starves every neighbouring connection.
+                if(e.Requested!=railFrame && (railFrame-e.Requested>100 ||
+                    railDrawing.Count-retiredRail.Count>PassengerPathBudget*2))
                 {
                     e.Dispose();retiredRail.Add(pair.Key);
                 }
@@ -248,6 +252,12 @@ namespace Orbis.Flat
             return site.Offset(new Vector2((float)at.X,(float)at.Y)*CityViewTerrain.TownMetresPerCityMetre);
         }
 
+#if UNITY_EDITOR
+        // No callbacks are emitted without the optional validation partial.
+        enum RailWork { Begin, Approach, Geometry, Mask }
+        partial void TraceRail(int a,int b,RailWork point);
+#endif
+
         void DrapePassengerRails(FlatScrollNavigator nav,PlanetLocation centre,float radius)
         {
             bool made=false;
@@ -264,6 +274,7 @@ namespace Orbis.Flat
                 // on screen while its real station is still being surveyed.
                 if(!EndpointReady(line.A,left) || !EndpointReady(line.B,right))continue;
                 if(!railDrawing.TryGetValue(key,out var entry))railDrawing.Add(key,entry=new PassengerPath());
+                entry.Requested=railFrame;
                 var a=Terminus(railSites[line.A],left);
                 var b=Terminus(railSites[line.B],right);
                 if(!entry.SameTrace(a,b,line.Tiles) || left?.Railway!=entry.Left?.Railway ||
@@ -275,7 +286,13 @@ namespace Orbis.Flat
                     entry.A=a; entry.B=b;
                     entry.PlanRevision=-1;
                     entry.Realign=false;
+#if UNITY_EDITOR
+                    TraceRail(line.A,line.B,RailWork.Begin);
+#endif
                     var path=SurveyPassengerApproach(line,entry,left?.Railway,right?.Railway);
+#if UNITY_EDITOR
+                    TraceRail(line.A,line.B,RailWork.Approach);
+#endif
                     // Register the surveyed strip with the vegetation presenter.
                     // No construction cells: preserve roads, taxes and ferry symbols.
                     var rail=entry.Track=new TownMapRoad(root,map,path,angle,mapRenderer,
@@ -283,6 +300,9 @@ namespace Orbis.Flat
                     rail.MarkPassengerKilometres(line);
                     rail.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Railway);
                     rail.SetRenderQueueOffset(2);rail.PrintAs(StreetClass.Rail);
+#if UNITY_EDITOR
+                    TraceRail(line.A,line.B,RailWork.Geometry);
+#endif
                 }
                 if(entry.Tiles!=line.Tiles || left!=entry.Left || right!=entry.Right)entry.PlanRevision=-1;
                 entry.Tiles=line.Tiles;entry.Left=left;entry.Right=right;
@@ -298,7 +318,13 @@ namespace Orbis.Flat
                     if(entry.PlanRevision<0 || entry.MaskRevision!=mask)
                     {
                         int old=track.PassengerConflicts;
+#if UNITY_EDITOR
+                        TraceRail(line.A,line.B,RailWork.Begin);
+#endif
                         track.BuryUrbanRail(railTowns,line.A,line.B,entry.Tunnels);
+#if UNITY_EDITOR
+                        TraceRail(line.A,line.B,RailWork.Mask);
+#endif
                         revised=true;
                         if(entry.PlanRevision>=0 && track.PassengerConflicts!=0 &&
                             track.PassengerConflicts!=old)entry.Realign=true;

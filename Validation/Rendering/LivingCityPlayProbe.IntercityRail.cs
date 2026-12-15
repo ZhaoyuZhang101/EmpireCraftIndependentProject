@@ -15,6 +15,28 @@ namespace Orbis.Flat
     {
         internal int PrintedRailRows()=>stripMask.Count(mask=>mask!=0);
 
+        internal string UnbridgedRow(TownSite chart)
+        {
+            int index=Array.IndexOf(railOpenGround,false,1);
+            if(index<1)return "no gap";
+            var a=rows[index-1].Center;
+            var b=rows[index].Center;
+            var leg=new Leg(a,b,0);
+            int n=Math.Max(1,(int)Math.Ceiling(leg.Angle/(tileAngle*GroundProbeStep)));
+            for(int i=0;i<=n;i++)
+            {
+                var p=leg.At((double)i/n);
+                if(GroundAt(p,-1,true,out _))continue;
+                float x=(float)(PlanetCoordinateSystem.MapU(p)*world.Width);
+                float y=(float)(PlanetCoordinateSystem.MapV(p)*world.Height);
+                int tile=TileAt(p);
+                return $"row={index}/{rows.Length} p={chart.LocalMetres(p):F2} xy={x:F4}/{y:F4} " +
+                    $"water={WaterAt(p)} tile={world.Water[tile]} bank={world.Facts?.RiverCurves?.SampleMap(x,y).Distance:F4} " +
+                    $"end={chart.LocalMetres(At(1)):F1} start={chart.LocalMetres(At(0)):F1}";
+            }
+            return $"row={index} failed without wet samples";
+        }
+
         internal string SurveyRailTurns(TownSite chart,out int reversals)
         {
             reversals=0;
@@ -76,8 +98,56 @@ namespace Orbis.Flat
         }
     }
 
+    internal sealed partial class CityMapLayer
+    {
+        internal string MapTiming(int key)
+        {
+            if(!entries.TryGetValue(key,out var item) || item.Last==null)return "no new print";
+            var p=item.Last;
+            double index=p.Index==0?p.Layout:p.Index;
+            return $"publication={p.Publish:F1}ms queued={p.Survey:F1} survey={p.Launch-p.Survey:F1} "+
+                $"pool={p.Worker-p.Launch:F1} growth={p.Layout-p.Worker:F1} parcel={index-p.Layout:F1} "+
+                $"paint={p.Paint-index:F1} upload={p.Publish-p.Paint:F1}";
+        }
+
+        internal string RailPublication(int key)
+        {
+            if(!entries.TryGetValue(key,out var item))return "not-visible";
+            return item.Failed?"failed":item.Task!=null?item.Task.Status.ToString():
+                item.Access!=null?"ready":item.Survey!=null?"survey":"queued";
+        }
+    }
+
     internal sealed partial class TownRoadNetwork
     {
+        long railSample;
+        int railJobs;
+        double railApproach,railGeometry,railMask,railPeak;
+        string railSlowest;
+
+        internal void ClearRailTimings()
+        {
+            railJobs=0;
+            railApproach=railGeometry=railMask=railPeak=0;
+            railSlowest="none";
+        }
+
+        partial void TraceRail(int a,int b,RailWork point)
+        {
+            if(!CityMapLayer.MeasurePublications)return;
+            long now=System.Diagnostics.Stopwatch.GetTimestamp();
+            double ms=(now-railSample)*1000d/System.Diagnostics.Stopwatch.Frequency;
+            railSample=now;
+            if(point==RailWork.Begin)return;
+            if(point==RailWork.Approach){railApproach+=ms;railJobs++;}
+            if(point==RailWork.Geometry)railGeometry+=ms;
+            if(point==RailWork.Mask)railMask+=ms;
+            if(ms>railPeak){railPeak=ms;railSlowest=$"{a}-{b}/{point}";}
+        }
+
+        internal string RailTimings() => $"jobs={railJobs} approach={railApproach:F2}ms geometry={railGeometry:F2} "+
+            $"mask={railMask:F2} peak={railPeak:F2}ms@{railSlowest}";
+
         internal string PassengerClearance(int[] keys,out int faults)
         {
             int pins=0,local=0,roofs=0,doubles=0,sea=0,fields=0,segments=0,inactive=0,tunnels=0,flips=0;
@@ -246,6 +316,21 @@ namespace Orbis.Flat
             return true;
         }
 
+        internal bool WaitingForStations(IntercityRailStation station,FlatScrollNavigator nav)
+        {
+            // A change of survey revision can re-open the timetable budget
+            // after every district is already on screen. Do not treat its
+            // interim empty list as a committed network with zero arms.
+            if(published==null || railArea.Count==0)return true;
+            foreach(var branch in station.Services)
+            {
+                int other=branch.Other(station.CityId);
+                if(StreetMaps.Access(other)==null && railSites.TryGetValue(other,out var town) &&
+                    nav.InPassengerWindow(town.Location))return true;
+            }
+            return false;
+        }
+
         internal string PassengerAtlasStatus(FlatScrollNavigator nav,IntercityRailStation station)
         {
             string End(int key)
@@ -256,14 +341,16 @@ namespace Orbis.Flat
                 bool visible=nav.InPassengerWindow(Terminus(town,access),out var screen);
                 return $"#{key} {hint} era={access?.Era} dwellings={access?.Structures} " +
                     $"visible={visible} pixel={screen:F0} near={StreetMaps.StreetPlan(key)!=null} " +
-                    $"ppm={CityMapLayer.PixelsPerMetre(nav,town,angle):F2}";
+                    $"ppm={CityMapLayer.PixelsPerMetre(nav,town,angle):F2} queue={StreetMaps.RailPublication(key)}";
             }
-            var status=new List<string>{ End(station.CityId) };
+            var status=new List<string>{ End(station.CityId)+
+                $" survey={(published==null?"pending":"ready")} local={railArea.Count} pins={passengerPins.Count}" };
             foreach(var link in station.Services)
             {
                 if(railDrawing.TryGetValue((link.A,link.B),out var arm) && arm.Frame==railFrame)continue;
-                string trace=!railArea.Exists(pair=>pair.Line==link)?"outside":
-                    arm?.Track==null?"unprojected":!arm.Track.PassengerLandConnected?"wet":"stale";
+                string trace=!railArea.Exists(pair=>pair.Line.A==link.A && pair.Line.B==link.B)?"outside":
+                    arm?.Track==null?"unprojected":!arm.Track.PassengerLandConnected?
+                    $"wet curves={arm.Bypasses} {arm.Track.UnbridgedRow(railSites[link.B])}":"stale";
                 status.Add($"{link.A}-{link.B} {trace} "+End(link.A==station.CityId?link.B:link.A));
             }
             return string.Join(" | ",status);
@@ -278,7 +365,7 @@ namespace Orbis.Flat
                 if(link.Frame!=railFrame || link.Track==null ||
                     key!=pair.Key.Item1 && key!=pair.Key.Item2)continue;
                 n++;
-                if(!seen.Add(pair.Key))continue;
+                seen.Add(pair.Key);
                 if(!link.Track.PassengerLandConnected)findings.Add($"wet trace {pair.Key}");
                 var turns=link.Track.SurveyRailTurns(railSites[key],out int back);
                 if(back>0)findings.Add($"sharp branch {pair.Key}: {turns}");
@@ -315,6 +402,13 @@ namespace Orbis.Flat
         // call board at every served town, not a fixed set of favourable hubs.
         static async Task CheckRailAtlas()
         {
+            CityMapLayer.MeasurePublications=true;
+            try { await VisitRailAtlas(); }
+            finally { CityMapLayer.MeasurePublications=false;CityMapLayer.PreviewEra=-1; }
+        }
+
+        static async Task VisitRailAtlas()
+        {
             app.SetFieldSaveTestPause(true);
             CityMapLayer.PreviewEra=5;
             var world=demo.Empire;
@@ -340,17 +434,28 @@ namespace Orbis.Flat
                 double day=.5-site.Location.Longitude/(Math.PI*2)-app.CalendarDay;
                 app.World.Day+=day-Math.Floor(day);
                 float unit=Mathf.PI*2/world.Map.Width/site.Scale;
+                roads.ClearRailTimings();
+                var total=System.Diagnostics.Stopwatch.StartNew();
                 await CentreOn(site.Location,Mathf.Clamp(.94f*unit,47,86));
-                for(int i=0;i<520 && demo.CityMaps?.StreetPlan(key)?.Era!=5;i++)
+                // The street survey runs on worker threads. On a fast empty
+                // viewport, 520 frames can finish before a dense city has
+                // even published the far sheet. Keep the frame budget but
+                // allow the same wall-clock window on a headless run.
+                var publication=System.Diagnostics.Stopwatch.StartNew();
+                bool InBudget(int frame,int count) => frame<count || publication.Elapsed.TotalSeconds<30;
+                for(int i=0;InBudget(i,520) && demo.CityMaps?.StreetPlan(key)?.Era!=5;i++)
                 {
                     if(i==260)await CentreOn(site.Location,Mathf.Clamp(1.21f*unit,51,98));
+                    if(i==520)Report($"WAIT {publication.Elapsed.TotalSeconds:F1}s {roads.PassengerAtlasStatus(nav,station)}");
                     await Frames(1);
                 }
                 var plan=demo.CityMaps?.StreetPlan(key);
                 var access=demo.CityMaps?.Access(key);
+                double focused=total.Elapsed.TotalMilliseconds;
                 if(plan==null || access?.Era!=5)
                 {
-                    findings.Add($"plan unavailable {roads.PassengerAtlasStatus(nav,station)}");
+                    findings.Add($"plan unavailable {roads.PassengerAtlasStatus(nav,station)} "+
+                        $"focus={focused:F1}ms {roads.RailTimings()}");
                     continue;
                 }
                 served++;
@@ -362,18 +467,43 @@ namespace Orbis.Flat
                     continue;
                 }
                 int revision=demo.CityMaps.StreetRevision,stable=0;
-                for(int i=0;i<192;i++)
+                publication.Restart();
+                for(int i=0;InBudget(i,720);i++)
                 {
                     await Frames(1);
                     int next=demo.CityMaps.StreetRevision;
                     stable=next==revision?stable+1:0;
                     revision=next;
                     if(stable>=8 && roads.NamedStationPin(key) && roads.PassengerArmsReady(station))break;
+                    if(i>85 && stable>=16 && !roads.WaitingForStations(station,nav))break;
                 }
+                // A dense cluster keeps only four full near plans. When its
+                // first published object has left the cache, move the camera
+                // to the platform and require a fresh matching publication.
+                if(demo.CityMaps.StreetPlan(key)==null)
+                {
+                    var centre=site.Offset(new Vector2((float)stop.Stop.X,(float)stop.Stop.Y));
+                    await CentreOn(centre,Mathf.Clamp(1.36f*unit,54,104));
+                    publication.Restart();
+                    for(int i=0;InBudget(i,520);i++)
+                    {
+                        await Frames(1);
+                        if(demo.CityMaps.StreetPlan(key)?.Era==5 && roads.NamedStationPin(key) &&
+                            roads.PassengerArmsReady(station))break;
+                    }
+                }
+                plan=demo.CityMaps.StreetPlan(key);
+                access=demo.CityMaps.Access(key);
+                if(plan==null || access?.Railway==null)
+                {findings.Add($"lost plan #{key} {roads.PassengerAtlasStatus(nav,station)}");continue;}
+                Report($"TIME #{key} focus={focused:F1}ms links={total.Elapsed.TotalMilliseconds-focused:F1}ms "+
+                    $"{demo.CityMaps.MapTiming(key)} {roads.RailTimings()}");
+                stop=access.Railway;
                 if(!roads.NamedStationPin(key) || !roads.PassengerArmsReady(station))
                     Report("DIAGNOSTIC "+roads.PassengerAtlasStatus(nav,station));
                 if(roads.NamedStationPin(key))pins++;
                 else findings.Add("pin not selectable "+key);
+                int previousIssues=findings.Count;
                 int lines=roads.ActiveBranches(key,seen,findings);
                 if(lines!=station.Degree)findings.Add($"incomplete arms #{key} {lines}/{station.Degree}");
                 if(lines==0)isolated++;
@@ -388,7 +518,17 @@ namespace Orbis.Flat
                     if(CityPoint.Distance(stop.Stop,new CityPoint(at.x,at.y))<.012)aligned++;
                     else findings.Add($"off-centre platform #{key}");
                 }
-                if(!train.Active || lines==0 || train.CrossingHalfWidth<=0)WriteCase(site,plan);
+                if(!train.Active)Report($"INACTIVE #{key} {train.InactiveReason}");
+                if(!train.Active || findings.Count!=previousIssues || train.CrossingHalfWidth<=0)
+                {
+                    WriteCase(site,plan);
+                    foreach(var branch in station.Services)
+                    {
+                        int other=branch.Other(key);
+                        if(demo.CityMaps.StreetPlan(other) is CityViewResult neighbour)
+                            WriteCase(demo.FindSiteForCity(other),neighbour);
+                    }
+                }
                 foreach(var edge in plan.City.Graph.Edges)
                     if(edge.Alive && edge.Class==StreetClass.Rail &&
                         access.Parcels.Blocked(plan.City.Graph.PA(edge),plan.City.Graph.PB(edge),1.46))
@@ -409,7 +549,6 @@ namespace Orbis.Flat
                 $"isolated={isolated} through-lots={obstructed}");
             Check(served==expected && served==pins && served==active && active==aligned && isolated==0 &&
                 obstructed==0 && findings.Count==0,"incomplete or unsafe campaign rail projection");
-            CityMapLayer.PreviewEra=-1;
         }
 
         static void VerifyCoveredFlow()
@@ -539,7 +678,7 @@ namespace Orbis.Flat
                 Check(active==3 && missing==0 && absent==0 && faults==0,"missing or obstructed island rail service");
                 VerifyTrunk();
                 if(!fresh)return fixture;
-                foreach(float ppt in new[]{106f,62f,36f,71f})
+                foreach(float ppt in new[]{106f,109f,62f,36f,71f})
                 {
                     await CentreOn(centre,ppt);
                     await Frames(20);
@@ -547,9 +686,11 @@ namespace Orbis.Flat
                     Report($"MAG {ppt:F1} regional={demo.RegionVisible} {trace}");
                     Report("PRINT "+roads.PassengerClearance(keys,out faults));
                     ClearShot("rail-delta-"+Mathf.RoundToInt(ppt));
+                    if(ppt==71 || ppt==109)VerifyTunnelInk(roads);
                     VerifyTrunk();
                     Check(trace==fixture && faults==0,"island service changed with magnification");
                 }
+                await VerifyEasternTrains(roads,ClearShot);
                 var access=demo.CityMaps.Access(5)?.Railway;
                 if(access!=null)
                 {

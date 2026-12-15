@@ -136,24 +136,40 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     // distance so panning and zooming cannot crawl along a track.
                     UNITY_BRANCH if (_RoadStyle == 3)
                     {
+                        UNITY_BRANCH if (_PassengerTunnel > .5h)
+                        {
+                            // A covered route has gaps all the way through the
+                            // ink. No continuous ballast or paper centre over
+                            // rooftops. Fit whole repeats to both tunnel mouths
+                            // so reversing a shared service has the same phase.
+                            float width = max(.001, _RoadShape.w);
+                            float run = max(.001, _RoadShape.x);
+                            float pitch = run / max(1, floor(run/(4.85*width)+.5));
+                            float u = along / pitch;
+                            float end = max(0, abs(frac(u)-.5)*pitch/width-.43);
+                            float d = length(float2(x,end));
+                            float px = length(float2(ddx(x),ddy(x)));
+                            float pad = clamp(.55*px,.025,.52);
+                            float radius = clamp(.55*px,.48,.62);
+                            float dotInk = 1-smoothstep(radius-pad,radius+pad,d);
+                            float halo = 1-smoothstep(radius+.29-pad,radius+.29+pad,d);
+                            // Keep a faint paper keyline around the blue-grey
+                            // dots on dark parcels. Suppress unresolved repeats.
+                            float coverage = dotInk*.91 + (halo-dotInk)*.46;
+                            half3 ink = lerp(half3(.956,.976,1),half3(.162,.323,.467),dotInk);
+                            float far = smoothstep(.24,.55,fwidth(u));
+                            float mean = .26*(1-smoothstep(radius-pad,radius+pad,edge));
+                            coverage = lerp(coverage,mean,far);
+                            ink = lerp(ink,half3(.162,.323,.467),far);
+                            coverage *= 1-smoothstep(.68,.995,_CityStreetBlend);
+                            return fixed4(GammaToLinearSpace(ink)*max(i.illumination,.71h),coverage);
+                        }
                         float dash = along / max(.001, _RoadShape.w * 6.2);
                         float filter = clamp(.54 * fwidth(dash), .004, .24);
                         float paper = 1-smoothstep(.236-filter, .236+filter, abs(frac(dash)-.5));
                         paper = lerp(paper, .47, smoothstep(.28,.72,fwidth(dash)));
                         float fill = 1-smoothstep(.62-aa,.62+aa,edge);
                         colour = lerp(half3(.32,.355,.393),half3(.946,.943,.924),paper*fill);
-                        UNITY_BRANCH if (_PassengerTunnel > .5h)
-                        {
-                            // A translucent cartographic guide between the two
-                            // portals. It never becomes a surface rail at street zoom.
-                            half3 trace = lerp(half3(.155,.349,.523),half3(.928,.972,1),rim);
-                            // Keep the guide legible while the city is still a
-                            // printed sheet. The actual 3-D tunnel has no rails
-                            // at street level, so retire the ink at that handoff.
-                            float opacity = (.26+.67*paper)*(1-smoothstep(.86-aa,.99+aa,edge));
-                            opacity *= 1-smoothstep(.47,.995,_CityStreetBlend);
-                            return fixed4(GammaToLinearSpace(trace)*max(i.illumination,.71h),opacity);
-                        }
                     }
                     // The short connector sits outside both paved sheets. Fade
                     // from ink into their stone/asphalt palette at street scale.

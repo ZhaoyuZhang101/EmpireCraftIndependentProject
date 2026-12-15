@@ -68,6 +68,7 @@ namespace Orbis.Flat
         internal readonly bool WestBuffer,EastBuffer;
         internal readonly float Approach,Forecourt;
         internal readonly float CrossingHalfWidth;
+        internal string InactiveReason {get;private set;}
         internal const float StopLine=3.35f;
         internal float GateClosed {get;private set;}
         internal bool Warning {get;private set;}
@@ -84,7 +85,8 @@ namespace Orbis.Flat
         internal CityStreetRail(CityGrowth city,CityParcelIndex lots)
         {
             Modern=city.Era>=5;
-            if(city.Station is not CityPoint anchor || double.IsNaN(city.RailBearing))return;
+            if(city.Station is not CityPoint anchor || double.IsNaN(city.RailBearing))
+            {InactiveReason="absent survey";return;}
             var graph=city.Graph;
             var planned=city.PassengerTerminal;
             WestBuffer=city.Site.PassengerCorridors==null || planned?.NegativeTerminus==true;
@@ -98,6 +100,7 @@ namespace Orbis.Flat
                 // Only the entrance is on the street level. The main-line
                 // timetable drives its turnstiles without a surface shuttle.
                 Covered=!lots.Blocked(planned.Stop,planned.Stop,.25);
+                if(!Covered)InactiveReason="entrance blocked";
                 return;
             }
             if(planned!=null)
@@ -147,22 +150,26 @@ namespace Orbis.Flat
                 return end;
             }
             float back=Limit(-lo,-1),ahead=Limit(hi,1);
-            if(back<(WestBuffer?27:35) || ahead<(EastBuffer?27:35) || back+ahead<100)return;
+            if(back<(WestBuffer?27:35) || ahead<(EastBuffer?27:35) || back+ahead<100)
+            {InactiveReason=$"unconnected lead {lo:F2}/{hi:F2} dry={back}/{ahead}";return;}
             // Keep the street across the tracks open and the entire shelter on
             // dry unbuilt ground. The station in the atlas uses the same anchor.
             bool Fits(float at)
             {
-                if(at-19<=-back || at+19>=ahead)return false;
+                if(at-19<=-back || at+19>=ahead)
+                {InactiveReason="platform outside available track";return false;}
                 for(float s=at-18;s<=at+18;s+=1.5f)
                 {
                     var p=P(Point(s,-3.09f));
-                    if(!Dry(p) || !Dry(p-side*1.3) || lots.Blocked(p,p,1.57))return false;
+                    if(!Dry(p) || !Dry(p-side*1.3) || lots.Blocked(p,p,1.57))
+                    {InactiveReason=$"platform occupied at {p} land={Dry(p)} bank={Dry(p-side*1.3)}";return false;}
                     foreach(var id in graph.EdgesNear(p,p,18))
                     {
                         var road=graph.Edges[id];
                         if(road.Alive && road.Class!=StreetClass.Rail &&
                             CityGeometry.SegmentDistance(p,graph.PA(road),graph.PB(road),out _)<
-                                graph.PavedHalfWidth(road.Class)+1.5)return false;
+                                graph.PavedHalfWidth(road.Class)+1.5)
+                        {InactiveReason=$"platform at {p} touches {road.Class} {graph.PA(road)}-{graph.PB(road)}";return false;}
                     }
                 }
                 return true;
@@ -179,6 +186,7 @@ namespace Orbis.Flat
                 if(Fits(-p)) {Platform=-p;break;}
             }
             if(Platform==0)return;
+            InactiveReason=null;
             bool Arcade()
             {
                 for(float z=-14;z<=14;z+=2)
