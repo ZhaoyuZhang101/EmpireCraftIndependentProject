@@ -939,7 +939,9 @@ namespace Orbis.Flat
                 }
             }
 
-            internal Mesh Finish(string name)
+            internal Mesh Finish(string name) => Finish(name,0);
+
+            internal Mesh Finish(string name,float surfaceTag)
             {
                 var mesh = new Mesh { name = name, hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild };
                 if (vertices.Count > 65535) mesh.indexFormat = IndexFormat.UInt32;
@@ -951,7 +953,7 @@ namespace Orbis.Flat
                 Bounds bounds = mesh.bounds;
                 float scale = .999f / Mathf.Max(.001f, bounds.size.y);
                 foreach (Vector3 vertex in vertices)
-                    heights.Add(new Vector2(.0005f + (vertex.y - bounds.min.y) * scale, 0));
+                    heights.Add(new Vector2(.0005f + (vertex.y - bounds.min.y) * scale, surfaceTag));
                 mesh.SetUVs(0, heights);
                 return mesh;
             }

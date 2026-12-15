@@ -1,0 +1,203 @@
+// -cityMode Showers. Drive only the local column on the isolated validation copy.
+// The same readback, materials, wardrobe and traffic run as in a live street.
+#if UNITY_EDITOR
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using UnityEngine;
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        internal Texture2D WeatherFixture;
+        internal float OpticClock;
+        internal Vector3 Moisture=>new(StreetRainAmount,streetFilm,streetPools);
+        internal int RainErrors=>columnFailures;
+        internal void Column(Color column)
+        {
+            if(!WeatherFixture)WeatherFixture=new Texture2D(2,2,TextureFormat.RGBA32,false,true);
+            WeatherFixture.SetPixels(new[]{column,column,column,column});
+            WeatherFixture.Apply();
+            nextColumn=0;
+            rainVersion++;
+        }
+        partial void ProbeWeatherColumn(Material target)
+        {
+            if(!WeatherFixture)return;
+            target.SetTexture("_SkyTex",WeatherFixture);
+            target.SetFloat("_SkyReady",1);
+            target.SetFloat("_FlatClouds",1);
+            target.SetFloat("_FlatRain",1);
+            target.SetFloat("_SkyClock",OpticClock);
+        }
+        internal void ProbeAdvanceFilm(float s)
+        {
+            for(float elapsed=0;elapsed<s;elapsed+=.1f)WetStreetMaterials(.1f);
+        }
+        internal void ProbeMirror(float n)
+        {
+            var shift=composite.GetVector(reflectedShift);
+            shift.w=n;
+            composite.SetVector(reflectedShift,shift);
+        }
+        internal void ProbeDryGlass(bool dry)
+        {
+            if(dry)
+            {
+                surface.SetVector(rainState,Vector4.zero);
+                paving.SetVector(rainState,Vector4.zero);
+                composite.SetVector(rainState,Vector4.zero);
+            }
+            else WetStreetMaterials(0);
+        }
+    }
+
+    public static partial class LivingCityPlayProbe
+    {
+        static (int changed,int dark,int brighter,long difference) FilmDifference(Color32[] x,Color32[] y)
+        {
+            int changed=0,dark=0,brighter=0;
+            long diff=0;
+            for(int k=0;k<x.Length;k++)
+            {
+                int r=x[k].r-y[k].r,g=x[k].g-y[k].g,b=x[k].b-y[k].b;
+                diff+=Math.Abs(r)+Math.Abs(g)+Math.Abs(b);
+                if(Math.Max(Math.Abs(r),Math.Max(Math.Abs(g),Math.Abs(b)))>=5)changed++;
+                if(g>6)brighter++;else if(g< -6)dark++;
+            }
+            return (changed,dark,brighter,diff);
+        }
+
+        static async Task CheckStreetShowers()
+        {
+            var v=demo.Streets;
+            var catalogue=new TownSiteCatalog(demo.Empire); catalogue.Refresh();
+            int errors=0;
+            void AssertWet(bool ok,string issue)
+            {
+                if(ok)return;
+                errors++;Report("MOISTURE DEFECT "+issue);
+            }
+            async Task Show(TownSite settlement,int era,string label)
+            {
+                site=settlement;
+                float ppm=Mathf.PI*2/app.World.Width/site.Scale;
+                CityMapLayer.PreviewEra=era;
+                app.SetFieldSaveTestPause(true);
+                double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=midday-Math.Floor(midday);
+                await CentreOn(site.Location,ppm*7.2f);
+                await Wait(()=>demo.InStreets && demo.Streets.Plan.Era==era && demo.Streets.Site.Key==site.Key &&
+                    demo.Streets.StreetsOpaque && demo.Streets.Paved,"live precipitation site",60);
+                v=demo.Streets;
+                Report($"LIVE {label} site={site.Name} era={era} rain={v.Moisture} errors={v.RainErrors} family={site.Family}");
+                v.OpticClock=36.3f;
+                v.Column(Color.clear);
+                app.SetFieldSaveTestPause(false);
+                await Frames(150);
+                app.SetFieldSaveTestPause(true);
+                v.ProbeAdvanceFilm(34);
+                await Frames(12);
+                AssertWet(v.Moisture.x==0 && v.RainGearDrawn==0 && v.RainErrors==0,"clear sky in "+label);
+                Shot(label+"-dry");
+                if(era==5)
+                {
+                    v.Column(new Color(.15f,.3f,0,1));
+                    await Frames(24);
+                    AssertWet(v.Moisture.x==0 && v.RainGearDrawn==0,"thin cloud did not block the rain");
+                    v.Column(new Color(1,0,1,0));
+                    await Frames(24);
+                    AssertWet(v.Moisture.x==0 && v.RainGearDrawn==0,"snow counted as liquid");
+                    Shot(label+"-snow");
+                }
+                v.Column(new Color(1,.4f,0,.94f));
+                await Wait(()=>v.Moisture.x>.90f,"HP liquid readback "+label,12);
+                v.ProbeAdvanceFilm(5);
+                await Frames(16);
+                var rain=Shot(label+"-rain",true);
+                Report($"KIT {label} {site.Key} {site.Family} {v.RainGearStyle} people={v.RainGearDrawn} umbrellas={v.RainUmbrellasDrawn} kids={v.RainChildrenDrawn} hats={v.RainHatsDrawn} capes={v.RainCapesDrawn} travellers={v.RainTravellersDrawn} walkers={v.WalkersDrawn} film={v.Moisture} batches={v.Batches} cars={v.Riders.Count}");
+                AssertWet(v.RainGearDrawn>0 && v.RainErrors==0 && v.Moisture.z>.9f &&
+                    (era==5?v.RainUmbrellasDrawn>0:era>=4 || v.RainUmbrellasDrawn==0),"wardrobe "+label);
+                if(v.RainGearSubject!=null)
+                {
+                    var p=v.RainGearSubject.Feet;
+                    await CentreOn(site.Offset(new Vector2(p.x,p.z)),ppm*64);
+                    await Frames(15);
+                    Shot(label+"-detail");
+                    if(era==5 && v.RainGearSubject!=null)
+                    {
+                        var f=v.RainGearSubject.Feet;
+                        await CentreOn(site.Offset(new Vector2(f.x,f.z)),ppm*68);
+                        await Frames(16);
+                        Shot(label+"-hand");
+                    }
+                    Report($"DETAIL {label} at={p} people={v.RainGearDrawn} umbrellas={v.RainUmbrellasDrawn} grip={v.RainGrip} top={v.RainCanopy}");
+                }
+                if(era==5 && v.Riders.Count>0)
+                {
+                    var focus=v.Riders.FirstOrDefault(r=>r.Bus)??v.Riders[0];
+                    await CentreOn(site.Offset(focus.At),ppm*36);
+                    await Frames(23);
+                    var wet=Shot("vehicle-wet",true);
+                    v.ProbeDryGlass(true);
+                    var dry=Shot("vehicle-no-film",true);
+                    v.ProbeDryGlass(false);
+                    v.ProbeMirror(1);
+                    var sky=Shot("vehicle-sky-only",true);
+                    v.ProbeMirror(0);
+                    var restored=Shot(null,true);
+                    var a=FilmDifference(wet,dry);
+                    var b=FilmDifference(wet,sky);
+                    var c=FilmDifference(wet,restored);
+                    int snowWhite=wet.Count(c=>c.r>176 && c.g>184 && c.b>190);
+                    int onCar=0,impactCar=0;
+                    var pixel=v.Frame.Screen(new Vector3(focus.At.x,focus.Bus?2.65f:1.43f,focus.At.y));
+                    int cx=(int)pixel.x,cy=(int)pixel.y;
+                    int At(int x,int y)=>x+y*cam.pixelWidth;
+                    for(int y=cy-21;y<=cy+21;y++)
+                    for(int x=cx-21;x<=cx+21;x++)
+                        if(Math.Abs(wet[At(x,y)].b-dry[At(x,y)].b)>3)onCar++;
+                    Report($"GLAZE centre={pixel} car={onCar}/1849 pale={snowWhite}/{wet.Length}");
+                    AssertWet(onCar>200 && snowWhite<wet.Length*.075,"vehicle dry or puddles bleached the road");
+                    Report($"OPTICS {focus.At} wet={a.changed} darker={a.dark} brighter={a.brighter} reflected={b.changed} delta={b.difference} paused={c.changed}");
+                    AssertWet(a.changed>20000 && a.dark>2000 && a.brighter>2000 && b.changed>40 && c.changed==0,"surface response / reflection / pause");
+                    v.OpticClock+=.13f;
+                    await Frames(4);
+                    var second=Shot("vehicle-impact",true);
+                    for(int y=cy-21;y<=cy+21;y++)
+                    for(int x=cx-21;x<=cx+21;x++)
+                        if(Math.Abs(wet[At(x,y)].b-second[At(x,y)].b)>3)impactCar++;
+                    Report($"IMPACT {FilmDifference(wet,second).changed} onCar={impactCar}/1849");
+                    AssertWet(impactCar>0,"no raindrops on the vehicle");
+                    v.Column(Color.clear);
+                    await Wait(()=>v.Moisture.x==0,"stopping rain",10);
+                    await Frames(4);
+                    v.ProbeAdvanceFilm(6);
+                    var wetEnd=v.Moisture;
+                    Shot("vehicle-after");
+                    v.ProbeAdvanceFilm(30);
+                    await Frames(3);
+                    Shot("vehicle-sun");
+                    Report($"DRAIN at6={wetEnd} at36={v.Moisture} gear={v.RainGearDrawn}");
+                    AssertWet(wetEnd.y>wetEnd.z && wetEnd.z>0 && v.Moisture.sqrMagnitude<.0001f && v.RainGearDrawn==0,"street failed to drain");
+                }
+                else if(era==5) AssertWet(false,"no live vehicle at the final optics test");
+                v.Column(Color.clear);await Frames(12);
+                v.ProbeAdvanceFilm(35);
+            }
+            try
+            {
+                await Show(catalogue.Sites.First(s=>s.Key==5),5,"city");
+                await Show(catalogue.Sites.First(s=>s.Key==4),2,"reed");
+                await Show(catalogue.Sites.First(s=>s.Key==5),2,"linen");
+                await Show(catalogue.Sites.First(s=>s.Key==48),3,"wool");
+                Check(errors==0,"failed rain measurements "+errors);
+            }
+            finally
+            {
+                if(v?.WeatherFixture){UnityEngine.Object.Destroy(v.WeatherFixture);v.WeatherFixture=null;}
+            }
+        }
+    }
+}
+#endif

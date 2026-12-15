@@ -13,7 +13,8 @@ namespace Orbis.Flat
             sealed class Batch
             {
                 internal Mesh Mesh;
-                internal int Count, Triangles;
+                internal int Count, Triangles, Shape;
+                internal UmbrellaArm RainArm;
                 internal readonly Matrix4x4[] Matrices = new Matrix4x4[TownCrowdPopulation.Capacity];
                 internal readonly Vector4[] Poses = new Vector4[TownCrowdPopulation.Capacity];
                 internal readonly Vector4[] Looks = new Vector4[TownCrowdPopulation.Capacity];
@@ -99,6 +100,7 @@ namespace Orbis.Flat
                 foreach(var item in pair)
                 {
                     var batch=batches[item.Look & 1];
+                    batch.Shape=item.Look;
                     var mesh=batch.Mesh=new Mesh { name=family+" · street "+item.Look, vertices=item.Points, normals=item.Normals };
                     mesh.SetUVs(0,item.Parts);mesh.SetUVs(1,item.Fabrics);
                     mesh.SetTriangles(item.Faces,0,false);
@@ -118,10 +120,12 @@ namespace Orbis.Flat
             /// <summary>Modern metropolis: pedestrians wear contemporary clothing.</summary>
             internal bool Modern;
 
-            internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock, LabourCycle job=LabourCycle.None)
+            internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock, LabourCycle job=LabourCycle.None,
+                float rain=0,int era=0)
             {
                 int sex = person.Female ? 1 : 0;
                 var batch = DetailBatch(sex,person) ?? batches[sex];
+                int fit=batch.Shape;
                 if (job!=LabourCycle.None)
                     batch=WorkBatch(batch,sex,person);
                 if(batch.Count>=batch.Matrices.Length)return;
@@ -163,6 +167,9 @@ namespace Orbis.Flat
                     look.y = Mathf.Repeat(look.y, 10f) + ModernOutfitFor(person.Profession, (person.Record?.Id ?? slot) * 31 + person.Style) * 10f;
                     hat = 0f;
                 }
+                // Only callers drawing exposed pedestrians supply liquid rain.
+                if(rain>0 && GearQueue!=null && Shelter(person,matrix,job,batch,i,fit,rain,era))
+                    hat=hat>=2f ? 2f : 0f;
                 if (person.HasBasket && hat < 2f) hat += 2f;
                 look.w = PackLookW(hat, person.AgeClass, person.Running);
                 batch.Looks[i] = look;

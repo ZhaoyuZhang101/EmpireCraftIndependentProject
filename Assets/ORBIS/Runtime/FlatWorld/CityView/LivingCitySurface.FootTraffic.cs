@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -93,6 +94,107 @@ namespace Orbis.Flat
                 streetSlots[slot]=next;
                 streetRank[slot]=reservations[next]++;
             }
+        }
+
+        // A* checks the shared street's centre line. At a skew gate a
+        // perfectly legal centre line can still put the outer lane through
+        // the jamb. Index only the solid spans when this survey opens.
+        Dictionary<(int x,int y),List<(CityPoint a,CityPoint b,float half)>> streetWalls;
+        static int WallCell(double coordinate)=>(int)Math.Floor(coordinate/16);
+
+        void IndexStreetWalls()
+        {
+            streetWalls?.Clear();
+            if(plan.Era>=4 || rings.Count==0)return;
+            streetWalls??=new();
+            void Add(CityPoint a,CityPoint b,float half)
+            {
+                // Four metres of pre-industrial lane offset, the wall
+                // thickness and room to ease back to the road centre.
+                const double pad=10;
+                int l=WallCell(Math.Min(a.X,b.X)-pad),r=WallCell(Math.Max(a.X,b.X)+pad);
+                int s=WallCell(Math.Min(a.Y,b.Y)-pad),n=WallCell(Math.Max(a.Y,b.Y)+pad);
+                for(int y=s;y<=n;y++)
+                for(int x=l;x<=r;x++)
+                {
+                    if(!streetWalls.TryGetValue((x,y),out var edges))streetWalls.Add((x,y),edges=new());
+                    edges.Add((a,b,half));
+                }
+            }
+            foreach(var ring in rings)
+            {
+                if(Fallen(ring))continue;
+                var damage=Damage(ring);
+                float half=CityStreetRampartArt.Width(Tier(ring))*.5f;
+                foreach(var span in ring.Spans)
+                    if(span.Gate<0 && ring.SpanStage(span,damage)<3)Add(span.A,span.B,half);
+                foreach(var gate in ring.Portals)
+                {
+                    if((closedSides&(1<<gate.Face))==0 || ring.GateLost(gate,damage))continue;
+                    var width=gate.Along*(gate.Width*.5);
+                    Add(gate.Centre-width,gate.Centre+width,.15f);
+                }
+            }
+        }
+
+        // A join at the end of a wall may be inside a walker's footprint
+        // without mathematically crossing the span. SealedByWall already
+        // rejects intersections. The closest pair then contains an endpoint.
+        bool TouchesStreetWall(CityPoint a,CityPoint b)
+        {
+            if(streetWalls==null || streetWalls.Count==0)return false;
+            int l=WallCell(Math.Min(a.X,b.X)),r=WallCell(Math.Max(a.X,b.X));
+            int s=WallCell(Math.Min(a.Y,b.Y)),n=WallCell(Math.Max(a.Y,b.Y));
+            for(int y=s;y<=n;y++)
+            for(int x=l;x<=r;x++)
+            {
+                if(!streetWalls.TryGetValue((x,y),out var edges))continue;
+                foreach(var e in edges)
+                {
+                    double space=e.half+.24;
+                    if(CityGeometry.SegmentDistance(e.a,a,b,out _)<space ||
+                       CityGeometry.SegmentDistance(e.b,a,b,out _)<space ||
+                       CityGeometry.SegmentDistance(a,e.a,e.b,out _)<space ||
+                       CityGeometry.SegmentDistance(b,e.a,e.b,out _)<space)return true;
+                }
+            }
+            return false;
+        }
+
+        bool MissingDeck(ICityTerrain ground,CityPoint p) =>
+            ground.IsWater(p.X,p.Y) && plan.Layout.BridgeHeight(p)<=0 &&
+            Town.SurveyTerrain(new Vector2((float)p.X,(float)p.Y),true) is UrbanTerrainKind.River or UrbanTerrainKind.SeaWater;
+
+        // Test the actual pavement, which can follow a bank several metres
+        // from the road surveyed for the bridge. Consult the full shoreline
+        // only for submerged points in the cached town terrain.
+        bool BlockedFootpath(CityPoint a,CityPoint b)
+        {
+            if(SealedByWall(a,b) || TouchesStreetWall(a,b))return true;
+            var ground=plan.City.Site.Terrain;
+            if(ground==null)return false;
+            var side=(b-a).Normalized.Perp*TownCrowdRoute.LaneWidth;
+            int steps=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/.95));
+            for(int i=0;i<=steps;i++)
+            {
+                var p=CityPoint.Lerp(a,b,(double)i/steps);
+                if(MissingDeck(ground,p) || MissingDeck(ground,p-side) || MissingDeck(ground,p+side))return true;
+            }
+            return false;
+        }
+
+        void KeepInsideStreet(TownCrowdResident r,Vector2 axis)
+        {
+            if(streetWalls==null || !streetWalls.TryGetValue((WallCell(axis.x),WallCell(axis.y)),out var edges))return;
+            var centre=new CityPoint(axis.x,axis.y);
+            float room=float.MaxValue;
+            foreach(var edge in edges)
+                room=Mathf.Min(room,(float)CityGeometry.SegmentDistance(centre,edge.a,edge.b,out _)-edge.half);
+            // The distance field also tapers the offset on the way out of
+            // a gate. It does not change the walker clock or reverse a turn.
+            var offset=r.Position-axis;
+            float limit=Mathf.Max(0,(room-.24f)*.72f);
+            if(offset.sqrMagnitude>limit*limit)r.Position=axis+offset.normalized*limit;
         }
 
         // A fixed hash of neighbouring metres, also used by approaching buses.

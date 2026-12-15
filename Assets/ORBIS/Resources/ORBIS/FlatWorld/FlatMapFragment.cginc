@@ -468,6 +468,18 @@
      {
       weather=FlatSamplePrecipitation(i.uv,cell,cloud,_PixelsPerTile,skyWeight);
       col=lerp(col,FlatRainOnSurface(col,weather,waterMask,frozen,illumination),skyWeight);
+      // Keep the same liquid/snow distinction on uncovered earth beyond the
+      // street sheet. A broad, cool sky lobe is strongest at grazing angles.
+      [branch] if(weather.rain>.001)
+      {
+       float moisture=weather.rain*skyWeight*(1-waterMask)*(1-saturate(frozen+snowSurface));
+       float grazing=1-saturate(surfaceView.z);
+       float drainage=1-smoothstep(.025,.24,length(terrainGradient));
+       float broad=.026+.054*grazing+.021*drainage;
+       float3 wetSky=FlatColor(float3(.55,.645,.71))*illumination;
+       col=lerp(col*(1-.062*moisture),wetSky,moisture*broad);
+       col+=wetSky*(weather.ripple*.17+weather.spray*.085)*moisture*drainage;
+      }
      }
      float structure=floor(info.b+.5);
      // A visible road mesh replaces its own symbol. Adjacent roads still read 5 as a connected road.

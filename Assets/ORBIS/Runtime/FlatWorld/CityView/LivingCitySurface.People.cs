@@ -12,6 +12,41 @@ namespace Orbis.Flat
         internal int HanSubmitted => actors?.SubmittedPeople ?? 0;
         internal bool HanWardrobe => actors?.FullSize == true;
         internal int GearPieces=>actors?.GearPieces??0;
+        internal int RainGearDrawn=>actors?.RainGearDrawn??0;
+        internal int RainUmbrellasDrawn=>actors?.RainUmbrellasDrawn??0;
+        internal int RainCapesDrawn=>actors?.RainCapesDrawn??0;
+        internal int RainHatsDrawn=>actors?.RainHatsDrawn??0;
+        internal int RainChildrenDrawn=>actors?.RainChildrenDrawn??0;
+        internal int RainTravellersDrawn=>actors?.RainTravellersDrawn??0;
+        internal string RainGearStyle=>actors?.RainGearStyle??"";
+#if UNITY_EDITOR
+        // A depth-tested actor may be fully behind a roof. Inspect a visible
+        // wearer with the same occlusion test used to pick a person in play.
+        (TownCrowdResident person,Vector3 grip,Vector3 top) RainSubject()
+        {
+            if(actors==null)return default;
+            var best=(actors.RainGearSubject,actors.RainGrip,actors.RainCanopy);
+            float score=float.NegativeInfinity;
+            foreach(var candidate in actors.RainSubjects)
+            {
+                var r=candidate.person;
+                if(!r.Drawn || (actors.RainUmbrellasDrawn>0 && candidate.top==default))continue;
+                var palm=candidate.grip-r.Feet;
+                palm.y=0;
+                float rank=candidate.top!=default ? -Vector3.Dot(palm,frame.Forward) :
+                    r.IsRoyal || r.IsOfficial || r.AgeClass!=0 ? 0 : 1;
+                rank-=(r.Feet-frame.Centre).magnitude/Mathf.Max(1,frame.Radius)*.13f;
+                if(rank<=score || !PersonAt(frame.Screen(Vector3.Lerp(r.Feet,r.Head,.62f)),out var torso) ||
+                    torso!=r || !PersonAt(frame.Screen(Vector3.Lerp(r.Feet,r.Head,.13f)),out var legs) || legs!=r)continue;
+                score=rank;
+                best=candidate;
+            }
+            return best;
+        }
+        internal TownCrowdResident RainGearSubject=>RainSubject().person;
+        internal Vector3 RainGrip=>RainSubject().grip;
+        internal Vector3 RainCanopy=>RainSubject().top;
+#endif
         internal Vector3 CrownPosition=>actors?.CrownPosition??Vector3.zero;
         readonly List<TownCrowdResident> residents = new List<TownCrowdResident>(TownCrowdPopulation.Capacity);
         CityStreetPaths routes;
@@ -286,7 +321,8 @@ namespace Orbis.Flat
                         min=Mathf.Min(min,scale);
                         max=Mathf.Max(max,scale);
                     }
-                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,SealedByWall,footways,crossings,
+                IndexStreetWalls();
+                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,BlockedFootpath,footways,crossings,
                     walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible);
                 occupiedWalks.Clear();
                 continuingWalks.Clear();
@@ -338,7 +374,9 @@ namespace Orbis.Flat
                 bool rest=stationary;
                 if (held && !rest) { stationary=true; r.Motion=TownStreetMotion.Idle; }
                 r.Route.SampleLocal(travel,lane,out r.Position,out var facing,out var across);
+                var streetCentre=r.Route.ModernSidewalk ? default : r.Position-across*lane;
                 YieldToTraffic(r,walkers[i].Travel,ref travel,lane,returning,ref facing,ref across,ref stationary);
+                if(!r.Route.ModernSidewalk)KeepInsideStreet(r,streetCentre);
                 if(ServingRail && rail.Crossing(r.Position,.65f))
                 {
                     // Wait a short distance back along this same sidewalk.
@@ -366,7 +404,7 @@ namespace Orbis.Flat
                 var craft=frame.PixelsPerMetre>=8f?r.Craft:LabourCycle.None;
                 float clipTime=craft==LabourCycle.None ? streetTime :
                     craft==LabourCycle.Converse ? r.ConversationClock : streetTime+r.PoseOffset;
-                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),clipTime,craft);
+                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),clipTime,craft,StreetRainAmount,plan.Era);
                 r.Drawn = walkers[i].InView = true;
                 r.Feet = at;
                 r.Head = at + Vector3.up*(1.68f*size);
@@ -401,6 +439,7 @@ namespace Orbis.Flat
         void ReleasePeople()
         {
             ReleaseRoutes();
+            streetWalls=null;
             loadingOutfits=null;
             actors?.Dispose();
             actors=null;

@@ -77,7 +77,7 @@ namespace Orbis.Flat
             pixel=frame.Screen(model.Feet);
             var rotation=Quaternion.Euler(0,heading,0);
             int slot=TownCrowdPopulation.Capacity+TownSettlement.MaxCrew+TravellersDrawn;
-            actors.Add(model,slot,Matrix4x4.TRS(feet,rotation,Vector3.one),streetTime);
+            actors.Add(model,slot,Matrix4x4.TRS(feet,rotation,Vector3.one),streetTime,rain:StreetRainAmount,era:plan.Era);
             TravellersDrawn++;
             if(tracked)
             {

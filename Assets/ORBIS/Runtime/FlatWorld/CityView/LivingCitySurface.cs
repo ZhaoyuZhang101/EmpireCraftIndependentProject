@@ -94,7 +94,7 @@ namespace Orbis.Flat
             surface.SetMatrix(ClipId, frame.Clip);
             surface.SetVector(RadialId, frame.Radial);
             composite.SetFloat(OpacityId, fade * nav.ParchmentSceneryWeight);
-            StreetWeather(nav,tileAngle);
+            StreetWeather(nav,tileAngle,seconds);
 
             commands.Clear();
             Batches = HousesDrawn = 0;
@@ -248,6 +248,7 @@ namespace Orbis.Flat
             ReleaseHouses();
             ReleaseYardModels();
             ClearRoadSigns();
+            ResetStreetWeather();
             if(lowNeighbour) UnityEngine.Object.Destroy(lowNeighbour);
             lowNeighbour=null;
             ClearFreight();

@@ -41,6 +41,7 @@ namespace Orbis.Flat
             {
                 LabourCount=0;
                 foreach (var b in labour) if (b!=null)b.Count=0;
+                ResetRainGear();
                 GearPieces=0;
                 CrownPosition=Vector3.zero;
                 SubmittedPeople=0;
@@ -60,7 +61,7 @@ namespace Orbis.Flat
                     clothing[look]=assets.AcquireIdentity(wardrobeFamily,look,TownGuardRole.Civilian);
                     mesh=clothing[look].Mesh;
                 }
-                return near[look]=new Batch{ Mesh=mesh, Triangles=(int)mesh.GetIndexCount(0)/3 };
+                return near[look]=new Batch{ Mesh=mesh, Shape=look, Triangles=(int)mesh.GetIndexCount(0)/3 };
             }
 
             internal void Soldier(Matrix4x4 model, string enemy, bool lit, string action, float phase, int variant)
@@ -153,6 +154,7 @@ namespace Orbis.Flat
                 {
                     if (b==null || b.Count==0) return;
                     if (!shadows) SubmittedPeople+=b.Count;
+                    if(RainUmbrellasDrawn!=0 && b.RainArm!=null)b.RainArm.Bind(instanced?b.Properties:single);
                     if (instanced)
                     {
                         var props=b.Properties;
@@ -176,6 +178,7 @@ namespace Orbis.Flat
             }
             void ReleaseStreetPass()
             {
+                ReleaseRainGear();
                 ReleaseGear();
                 if (wallPoses) assets.ReleaseWallPoses();
                 foreach(var lease in clothing) if (lease!=null) assets.ReturnIdentity(lease);

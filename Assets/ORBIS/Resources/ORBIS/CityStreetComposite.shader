@@ -36,6 +36,33 @@ Shader "ORBIS/CityStreetComposite"
             #include "FlatWorld/FlatSkyComposite.cginc"
             sampler2D _MainTex;
             float _CityOpacity,_PixelsPerTile;
+            float4 _CityRain,_CityRainShift;
+            // Orthographic reflection of visible street meshes. A point h
+            // metres above the road reprojects twice its screen elevation.
+            // Test just the pixels that carry a puddle and use the sky for
+            // a clipped or occluded ray. No other camera or colour copy.
+            half3 StreetReflection(float2 uv,half3 sky)
+            {
+                float2 span=_CityRainShift.xy;
+                float2 shifted=uv;
+                shifted.x+=.00038*_CityRain.x*sin(uv.y*263+_CityRain.w*5.1);
+                float3 sum=0;
+                float weight=0;
+                [unroll] for(int j=0;j<9;j++)
+                {
+                    float h=.21+j*(.223+j*.084);
+                    float2 pt=shifted+span*h;
+                    half4 sample=tex2Dlod(_MainTex,float4(saturate(pt),0,0));
+                    // Only accept opaque geometry at the expected height.
+                    float a=saturate((sample.a-1.002)/.066);
+                    float y=4*a/max(.025,1-a);
+                    float valid=(sample.a>1.002 && sample.a<1.069 && all(pt==saturate(pt))) ? 1 : 0;
+                    float match=valid*saturate(1-abs(h-y)/(.38+h*.254));
+                    sum+=sample.rgb*match;
+                    weight+=match;
+                }
+                return lerp(sky,sum/max(.001,weight),saturate(weight*1.36)*.83);
+            }
             float3 _LocalCenter,_StormRight,_StormUp;
             struct Varyings
             {
@@ -60,6 +87,15 @@ Shader "ORBIS/CityStreetComposite"
             half4 frag(Varyings i) : SV_Target
             {
                 half4 city=tex2D(_MainTex,i.uv);
+                float pool=saturate((city.a-1.086)/.116);
+                city.a=saturate(city.a);
+                [branch] if(pool>.008 && _CityRainShift.z>2.4 && _CityRainShift.w<.5)
+                {
+                    // The paving pass already received sky irradiance. Keep that
+                    // local value when no geometry is reflected, including night.
+                    half3 reflected=StreetReflection(i.uv,city.rgb);
+                    city.rgb=lerp(city.rgb,reflected,(.365*pool)*smoothstep(2.4,8,_CityRainShift.z));
+                }
                 // The geographic map has already drawn rain on uncovered
                 // terrain. Only replace the part behind the premultiplied
                 // street image. Do not turn a shadow-only texel into a drop.
@@ -75,12 +111,34 @@ Shader "ORBIS/CityStreetComposite"
                         float4 cloud=FlatCloudColumn(uv);
                         FlatPrecipitation w=FlatSamplePrecipitation(uv,uv*_MapSize.xy,cloud,_PixelsPerTile,1);
                         half3 radiance=i.light*city.a;
-                        city.rgb=FlatRainOnSurface(city.rgb,w,0,0,radiance);
+                        city.rgb=FlatRainOnSurface(city.rgb,w,pool,0,radiance);
+                        city.rgb+=radiance*(w.spray*.083+w.ripple*.16*pool);
                         city.rgb=lerp(city.rgb,FlatColor(float3(.75,.84,.91))*radiance,w.streak*.63);
                         city.rgb=lerp(city.rgb,FlatColor(float3(.93,.96,1))*radiance,w.flake*.85);
                     }
                 }
                 return city*_CityOpacity;
+            }
+            ENDCG
+        }
+        // One asynchronous sample of liquid precipitation for the crowd.
+        // Match the same spherical HP column and coverage gate as the image.
+        Pass
+        {
+            Cull Off ZWrite Off ZTest Always
+            CGPROGRAM
+            #pragma target 4.0
+            #pragma vertex vert_img
+            #pragma fragment fragSample
+            #include "UnityCG.cginc"
+            #include "FlatWorld/FlatSurfaceField.cginc"
+            #include "FlatWorld/FlatSkyComposite.cginc"
+            float3 _LocalCenter;
+            float4 fragSample(v2f_img i) : SV_Target
+            {
+                float4 cloud=FlatCloudColumn(OrbisGeographicUV(normalize(_LocalCenter)));
+                float rain=saturate(cloud.a*smoothstep(.52,.81,cloud.r));
+                return rain.xxxx;
             }
             ENDCG
         }
