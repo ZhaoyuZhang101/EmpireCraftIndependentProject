@@ -93,6 +93,7 @@ namespace Orbis.Flat
             if (PioneerFounded) WritePioneerOutskirts(w);
             if (Cropland!=null && (Cropland.Plots.Count!=0 || Cropland.Returning)) Cropland.Write(w);
             Provision?.Write(w);
+            if(districtPlan.HasOrders)Districts.Write(w);
             w.Flush(); return stream.ToArray();
         }
 
@@ -246,11 +247,17 @@ namespace Orbis.Flat
                 if (pioneer && !ReadPioneerOutskirts(r, out outskirts)) return;
                 CityFarm farm=null;
                 CityProvisions provision=null;
+                CityDistrictPlan districts=null;
                 while(stream.Position<stream.Length)
                 {
                     int tag=r.ReadInt32();
                     stream.Position-=4;
                     if(tag==CityProvisions.Magic && provision==null)provision=CityProvisions.Read(r);
+                    else if(tag==CityDistrictPlan.Header || tag==CityDistrictPlan.RenewalHeader)
+                    {
+                        if(districts!=null || Village || pioneer)return;
+                        districts=CityDistrictPlan.Read(r);
+                    }
                     else if(farm==null)farm=CityFarm.Read(r,WorkWorld?.Count??int.MaxValue);
                     else return;
                 }
@@ -293,6 +300,7 @@ namespace Orbis.Flat
                 if (pioneer) RestorePioneerOutskirts(outskirts);
                 RegisterFarm(farm,false);
                 Provision=provision;
+                InstallDistricts(districts);
                 wallPassages = null;
                 previousNav?.BindTown(this);
                 PublishWallWatch();

@@ -11,11 +11,14 @@ namespace Orbis.Flat
         public readonly CityFacility[] Plots;
         public readonly long Signature;
         public readonly CityConstructionBook Contracts;
-        CityFacilitySnapshot(List<CityFacility> plots, CityConstructionBook contracts)
+        public readonly CityDistrictPlan Districts;
+        CityFacilitySnapshot(List<CityFacility> plots, CityConstructionBook contracts, CityDistrictPlan districts)
         {
             Plots = plots.ToArray();
             Contracts = contracts;
+            Districts=districts;
             long hash = 19;
+            if(districts?.HasOrders==true)Mix(districts.Signature);
             if (contracts != null) Mix(contracts.Signature);
             foreach (var p in Plots)
             {
@@ -34,6 +37,7 @@ namespace Orbis.Flat
         internal static CityFacilitySnapshot Capture(TownSite site, TownSettlement town, bool boat)
         {
             var plots = new List<CityFacility>();
+            var districts=town?.PublishedDistricts;
             var city = site?.City;
             var contracts = town?.CapturePaidStreets();
             // The paid ledger already contains the granary, hall, workshop and market.
@@ -52,7 +56,7 @@ namespace Orbis.Flat
                         plots.Add(new CityFacility(kind, construction: lot.Progress < 1 ? Mathf.Clamp(Mathf.CeilToInt(lot.Progress * 3), 1, 3) : 0));
                 }
             }
-            if (site == null || site.Village || city?.Alive != true || city.World == null) return new CityFacilitySnapshot(plots, contracts);
+            if (site == null || site.Village || city?.Alive != true || city.World == null) return new CityFacilitySnapshot(plots, contracts, districts);
             var profile = EeCityMilitarySystem.GetOrSyncCityProfile(city.World, city);
             bool dock = CityGatheringSites.HasDock(city);
             bool coast = CityGatheringSites.TryFind(city, GatheringKind.Fish, out var fishing);
@@ -85,7 +89,7 @@ namespace Orbis.Flat
             AddMine(GatheringKind.Stone, CityBuildingKind.Quarry);
             AddMine(GatheringKind.Gold, CityBuildingKind.GoldMine);
             AddMine(GatheringKind.Iron, CityBuildingKind.IronMine);
-            return new CityFacilitySnapshot(plots, contracts);
+            return new CityFacilitySnapshot(plots, contracts, districts);
 
             void AddMine(GatheringKind resource, CityBuildingKind kind)
             {

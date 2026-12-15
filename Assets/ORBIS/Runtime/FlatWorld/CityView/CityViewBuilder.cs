@@ -164,6 +164,7 @@ namespace Orbis.Flat
 
     internal sealed class CityViewResult
     {
+        public ZoningAndLandValueEngine Assessment;
         public CityGrowth City; public CityLayout Layout; public int Era, Population; public string Name; public Exception Error;
     }
 
@@ -338,7 +339,7 @@ namespace Orbis.Flat
         }
 
         // Any thread: replays the plan.
-        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan, CitySizes modelSizes = null, CityFacility[] facilities = null, CityGrowth existing = null, CityConstructionBook contracts = null)
+        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan, CitySizes modelSizes = null, CityFacility[] facilities = null, CityGrowth existing = null, CityConstructionBook contracts = null, CityDistrictPlan planning = null)
         {
             var last = plan[plan.Count - 1];
             var result = new CityViewResult { Era = last.era, Population = last.population, Name = name };
@@ -352,6 +353,8 @@ namespace Orbis.Flat
                 result.City = city; result.Layout = CityLayout.Build(city, modelSizes, facilities);
                 if (existing==null) result.Layout.FinishApproaches(city);
                 result.Layout.SurveyCountryPost(city,citySite.CountryClaim);
+                if(planning!=null)
+                    result.Assessment=ZoningAndLandValueEngine.Survey(city,result.Layout,planning,true);
             }
             catch (Exception ex) { result.Error = ex; }
             return result;

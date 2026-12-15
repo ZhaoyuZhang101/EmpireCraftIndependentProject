@@ -500,7 +500,8 @@ namespace Orbis.Flat
                 var painted = new Painted { NearOnly = nearOnly, Era = era, Step = step, NearSize = nearSize, Siege = signature, Works = works };
                 try
                 {
-                    var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts);
+                    var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts,
+                        planning: facilities?.Districts?.HasOrders==true ? facilities.Districts : null);
                     if (result.Error != null) throw result.Error;
                     if (wantNear || marks != null || retain) painted.Result = result;
                     double half = CityMapRaster.Extent(result.City,result.Layout);

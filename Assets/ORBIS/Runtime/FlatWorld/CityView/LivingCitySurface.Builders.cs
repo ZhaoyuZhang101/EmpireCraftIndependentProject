@@ -105,7 +105,7 @@ namespace Orbis.Flat
             {
                 var lot=repair ?? workOrders[j];
                 if(budget<=0)break;
-                if(repair==null && lot.ContractIndex<0 && lot.Facility==null)continue;
+                if(repair==null && lot.ContractIndex<0 && lot.Facility==null && !lot.DistrictWorks)continue;
                 if(!frame.Visible(P(lot.Centre),Mathf.Max((float)lot.Width,(float)lot.Depth)+4f))continue;
                 if(!construction.TryGetValue(lot,out var shift) || shift?.AwaitRoute==true && routes?.Ready==true)
                     construction[lot]=shift=PrepareShift(lot,access);

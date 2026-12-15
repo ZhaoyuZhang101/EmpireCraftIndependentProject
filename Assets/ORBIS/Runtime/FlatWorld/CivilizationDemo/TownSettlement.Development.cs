@@ -63,6 +63,7 @@ namespace Orbis.Flat
             double daylight=-1;
             FieldShift(from,day,workRate,ref daylight);
             double diverted=RecoveryShift(from,day,workRate,ref daylight);
+            diverted+=DistrictShift(from,day,workRate,ref daylight,diverted);
             if (navigation != null) return;
             bool modernPending = IsModernMetropolis && !Village && ModernPlannedBlockCount > 0 && ModernCompletedBlocks < ModernTargetBlocks;
             bool expansionPending = modernPending || (CanExpandUrbanRings &&

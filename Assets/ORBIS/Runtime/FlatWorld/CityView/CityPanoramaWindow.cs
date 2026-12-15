@@ -201,7 +201,7 @@ namespace EmpireCraft.UI
             var sizes = modelSizes; var current = era == liveEra ? facilities : null;
             pendingWorks = current?.Signature ?? 0;
             var existing = shown?.Era == era ? shown.City : null;
-            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan, sizes, current?.Plots, existing, current?.Contracts));
+            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan, sizes, current?.Plots, existing, current?.Contracts, current?.Districts??CityDistrictPlan.Empty));
         }
 
         void PresentPioneer()
