@@ -72,7 +72,7 @@ namespace Orbis.Flat
             DefaultITraversalProvider.CanTraverse(request,node) && directions.TryGetValue(node,out var lane) && Open(lane);
         readonly HashSet<(Lane,Lane)> tried=new();
         readonly Vector2 anchor;
-        readonly List<(CityPoint a,CityPoint b,float room)> walks;
+        List<(CityPoint a,CityPoint b,float room)> walks;
         int noPath,overlap,noStops,unsafeRoad,shortRoad;
         internal string Diagnostics=>$"lanes={entries.Count} scc={components} invalid={noPath} used={overlap} no-stop={noStops} unsafe={unsafeRoad} length={shortRoad}";
         internal readonly List<Line> Lines=new();
@@ -258,6 +258,19 @@ namespace Orbis.Flat
             }
             Ready=true;
         }
+        // Lines follow this plan's lane centres. A new neighbouring pavement
+        // does not reroute a bus. Only a door that lost its boarding surface
+        // needs a new stop survey. Wall, blockade and plan changes still tear
+        // down the entire service through their existing invalidation paths.
+        internal bool UpdateFootways(List<(CityPoint a,CityPoint b,float room)> next)
+        {
+            walks=next;
+            foreach(var line in Lines)
+            foreach(var stop in line.Stops)
+                if(!HasFootway(stop.Kerb+stop.Ahead*2.35f,stop.Ahead))return false;
+            return true;
+        }
+
         bool HasFootway(Vector2 door,Vector2 along)
         {
             var p=P(door);

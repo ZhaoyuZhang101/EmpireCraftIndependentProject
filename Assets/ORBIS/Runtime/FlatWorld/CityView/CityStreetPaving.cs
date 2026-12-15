@@ -74,6 +74,9 @@ namespace Orbis.Flat
         }
 
         internal List<CityYard> Yards { get; private set; }
+        // True only if this immutable plan had no spatial omissions. A vertex
+        // count is not a coverage test: two disjoint sheets can have the same size.
+        internal bool WholePlan { get; private set; }
 
         internal static CityStreetPaving Bake(CityGrowth city, CityLayout layout, CityPoint centre, double halfExtent,
             CityStreetJoin[] joins=null,int key=0)
@@ -98,8 +101,19 @@ namespace Orbis.Flat
                 var r = GetRoad(g.Edges[id]);
                 if (r.Length > .001 && r.InView(centre, halfExtent)) visible.Add(r);
             }
+            int localCount=visible.Count;
             var border = joins?.Length > 0 ? BorderRoads(joins,key,soil,centre,halfExtent,visible) : null;
             var mesh = new CityStreetPaving(visible.Count * (city.Era <= 1 ? 70 : 105));
+            int streetCount=0;
+            foreach(var e in g.Edges)if(e.Alive)streetCount++;
+            mesh.WholePlan=streetCount==localCount;
+            if(mesh.WholePlan && joins!=null)
+            {
+                int total=localCount;
+                foreach(var link in joins)
+                    if(link.A==key)total+=link.PathA.Length-1;
+                mesh.WholePlan=visible.Count==total;
+            }
             mesh.Ground(city, layout, centre, halfExtent, soil);
             mesh.Yards=CityStreetYards.Survey(city,layout,centre,halfExtent);
             var neighbours = new List<Road>();
@@ -127,7 +141,11 @@ namespace Orbis.Flat
             foreach(var span in layout.Bridges)
             {
                 var mid=(span.Start+span.End)*.5;
-                if (Math.Max(Math.Abs(mid.X-centre.X),Math.Abs(mid.Y-centre.Y)) > halfExtent+span.Length*.5+span.Half)continue;
+                if (Math.Max(Math.Abs(mid.X-centre.X),Math.Abs(mid.Y-centre.Y)) > halfExtent+span.Length*.5+span.Half)
+                {
+                    mesh.WholePlan=false;
+                    continue;
+                }
                 mesh.CrossingDeck(span,GetRoad(g.Edges[span.Edge]),city.Era);
             }
             mesh.FillMarkings();
@@ -490,7 +508,7 @@ namespace Orbis.Flat
 
         // In a convex cell clearance to any edge is affine along the track.
         // For a and b its values at the endpoints, min(t,1-t)*(a+b) is a
-        // conservative lower bound. Taper to zero over .88 m at either end
+        // conservative lower bound. Taper over FootwayTaper at either end
         // so even a sharp skew corner or a newly split zebra stays walkable.
         static float PassingRoom(List<CityPoint> cell, CityPoint start, CityPoint end)
         {
@@ -617,8 +635,10 @@ namespace Orbis.Flat
                     loX = Math.Min(loX, p.X); hiX = Math.Max(hiX, p.X);
                     loY = Math.Min(loY, p.Y); hiY = Math.Max(hiY, p.Y);
                 }
-                return hiX >= centre.X - extent && loX <= centre.X + extent &&
+                bool included=hiX >= centre.X - extent && loX <= centre.X + extent &&
                     hiY >= centre.Y - extent && loY <= centre.Y + extent;
+                if(!included)WholePlan=false;
+                return included;
             }
 
             bool Dry(List<CityPoint> shape)
@@ -647,6 +667,11 @@ namespace Orbis.Flat
                 if (Visible(face) && Dry(face)) Floor(face, .017f, earth, Surface.Earth, east);
             foreach (var lot in layout.Lots)
             {
+                // Include the full yard halo, even on off-centre plots.
+                if(WholePlan)
+                    foreach(var b in lot.Buildings)
+                        if(Math.Max(Math.Abs(b.Centre.X-centre.X),Math.Abs(b.Centre.Y-centre.Y))
+                            + b.Width+b.Depth+20>extent){WholePlan=false;break;}
                 var shape = lot.Outline;
                 if (!Visible(shape) || lot.Buildings.Count == 1 && lot.Buildings[0].Facility != null || !Dry(shape)) continue;
                 var axis = (shape[1] - shape[0]).Normalized;

@@ -14,8 +14,27 @@ namespace Orbis.Flat
         List<(CityPoint a,CityPoint b,float room)> ownWalks, combinedWalks;
         List<(CityPoint a,CityPoint b)> ownStripes, combinedStripes;
 
+        bool localWalksChanged;
+        // Keep one spare buffer for comparison on a neighbouring upload.
+        // A refreshed mesh can cut a far corner without moving a single
+        // pavement, kerb width or zebra in this A* window.
+        List<(CityPoint a,CityPoint b,float room)> spareWalks;
+        List<(CityPoint a,CityPoint b)> spareStripes;
+
+        static bool SameSegments<T>(List<T> a,List<T> b) where T:struct,IEquatable<T>
+        {
+            if(ReferenceEquals(a,b))return true;
+            if(a==null || b==null || a.Count!=b.Count)return false;
+            for(int i=0;i<a.Count;i++)
+                if(!a[i].Equals(b[i]))return false;
+            return true;
+        }
+
         void ResetWalkSheets()
         {
+            localWalksChanged=false;
+            spareWalks?.Clear();
+            spareStripes?.Clear();
             walkSheets.Clear();
             ownWalks=null;
             ownStripes=null;
@@ -39,7 +58,8 @@ namespace Orbis.Flat
         {
             if(ownWalks==null || plan.Era<4 || frame.PixelsPerMetre<2.8f)return;
             int count=0;
-            bool changed=false;
+            bool changed=localWalksChanged;
+            localWalksChanged=false;
             if(surveyed.Length>0)
             {
                 foreach(var peer in adjoining)
@@ -64,22 +84,25 @@ namespace Orbis.Flat
                 changed=true;
             }
             if(!changed)return;
-            if(routes!=null)ReleaseRoutes();
-            if(transit!=null)ClearTransit();
-            if(count==0)
+            if(count!=0)
             {
-                footways=ownWalks;
-                crossings=ownStripes;
-                return;
+                if(ReferenceEquals(footways,combinedWalks))
+                {
+                    (spareWalks,combinedWalks)=(combinedWalks,spareWalks);
+                    (spareStripes,combinedStripes)=(combinedStripes,spareStripes);
+                }
+                combinedWalks??=new(ownWalks.Count+256);
+                combinedStripes??=new(ownStripes.Count+32);
+                combinedWalks.Clear(); combinedStripes.Clear();
+                combinedWalks.AddRange(ownWalks);
+                combinedStripes.AddRange(ownStripes);
+                foreach(var (sheet,_) in walkSheets)AppendWalks(sheet);
             }
-            combinedWalks??=new(ownWalks.Count+256);
-            combinedStripes??=new(ownStripes.Count+32);
-            combinedWalks.Clear(); combinedStripes.Clear();
-            combinedWalks.AddRange(ownWalks);
-            combinedStripes.AddRange(ownStripes);
-            foreach(var (sheet,_) in walkSheets)AppendWalks(sheet);
-            footways=combinedWalks;
-            crossings=combinedStripes;
+            var next=count==0 ? ownWalks : combinedWalks;
+            var stripes=count==0 ? ownStripes : combinedStripes;
+            if(routes!=null && (!SameSegments(footways,next) || !SameSegments(crossings,stripes)))ReleaseRoutes();
+            footways=next;
+            crossings=stripes;
         }
 
         void AppendWalks(LivingCitySurface peer)

@@ -168,7 +168,7 @@ namespace Orbis.Flat
         }
         void DrawTransit(bool footpathsChanged)
         {
-            if(plan.Era<5 || Town==null || footways==null || frame.PixelsPerMetre<(transit==null?3.2f:2.8f) ||
+            if(plan.Era<5 || Town==null || ownWalks==null || frame.PixelsPerMetre<(transit==null?3.2f:2.8f) ||
                 Town.UnderSiegeBlockade || site.Population<100)
             { if(transit!=null)ClearTransit(); return; }
             if(transit!=null && !transit.Near(frame.Centre)) ClearTransit();
@@ -179,7 +179,7 @@ namespace Orbis.Flat
                 if(footpathsChanged)return;
                 var access=Roads?.StreetMaps?.Access(site.Key);
                 if(access==null || !navigation.Engine || !access.HasStreets)return;
-                transit=new CityStreetTransit(navigation.Engine,plan,access,frame.Centre,SealedByWall,footways);
+                transit=new CityStreetTransit(navigation.Engine,plan,access,frame.Centre,SealedByWall,ownWalks);
             }
             transit.Step();
             while(served<transit.Lines.Count)

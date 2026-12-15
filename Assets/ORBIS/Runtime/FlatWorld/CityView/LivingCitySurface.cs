@@ -176,6 +176,12 @@ namespace Orbis.Flat
                 commands.DrawMesh(bridgeCasters,Matrix4x4.identity,surface,0,1);
                 Batches++;
             }
+            foreach(var peer in adjoining)
+            {
+                if(!peer.drawing || !peer.bridgeCasters)continue;
+                commands.DrawMesh(peer.bridgeCasters,peer.placement,surface,0,1);
+                Batches++;
+            }
             if (trees!=null) Batches+=trees.SubmitStreets(commands,true);
             Batches += actors?.SubmitStreet(commands,true,false) ?? 0;
             return true;

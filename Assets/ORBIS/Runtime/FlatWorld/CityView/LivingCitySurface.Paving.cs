@@ -20,7 +20,7 @@ namespace Orbis.Flat
         readonly List<CityStreetJoin> connected=new();
         CityStreetJoin[] surveyed=Array.Empty<CityStreetJoin>(), inFlight;
         internal int JoinedSpans {get; private set;}
-        bool pavingFailed;
+        bool pavingFailed,wholePlan;
 
         bool Matches(CityStreetJoin[] links)
         {
@@ -44,26 +44,31 @@ namespace Orbis.Flat
                 {
                     var replacement = baking.Result.CreateMesh();
                     JoinedSpans=baking.Result.JoinedSpans;
-                    if(!Matches(surveyed) && districtOwner==null)
-                    {
-                        ReleaseRoutes();
-                        ClearTransit();
-                    }
                     surveyed=inFlight;
                     if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
                     bridgeCasters=baking.Result.BridgeCasters();
                     DeckCount=baking.Result.BuiltBridges;
                     yards=baking.Result.Yards;
                     yardGeo=null;
-                    ResetWalkSheets();
-                    footways = ownWalks = baking.Result.Footways;
-                    crossings = ownStripes = baking.Result.Crossings;
+                    ownWalks=baking.Result.Footways;
+                    ownStripes=baking.Result.Crossings;
+                    if(districtOwner!=null || plan.Era<4)
+                    {
+                        footways=ownWalks;
+                        crossings=ownStripes;
+                    }
+                    else
+                    {
+                        localWalksChanged=true;
+                        if(transit!=null && !transit.UpdateFootways(ownWalks))ClearTransit();
+                    }
                     replacement.hideFlags = HideFlags.DontSave;
                     replacement.UploadMeshData(true);
                     if (streetBed) UnityEngine.Object.Destroy(streetBed);
                     streetBed = replacement;
                     bedOrigin = bakingAt;
                     bedCoverage = bakingCoverage;
+                    wholePlan = baking.Result.WholePlan;
                 }
                 else if(!baking.IsCompletedSuccessfully)
                 {
@@ -78,9 +83,16 @@ namespace Orbis.Flat
             float reach = Mathf.Min(frame.Radius,plan.Era < 4 ? 1600f : 1120f);
             float required = Mathf.Max(Mathf.Abs(offset.x), Mathf.Abs(offset.z)) + reach;
             bool same=Matches(surveyed);
-            if (same && streetBed && required <= bedCoverage-64f) return;
+            if (same && streetBed && (wholePlan || required <= bedCoverage-64f)) return;
             bakingAt = frame.Centre;
             bakingCoverage = Mathf.Max(510, reach + 240);
+            // A wheel-out crosses the rest of street LOD in just a few frames.
+            // Cover it with one survey. Do not enlarge a normal close pan.
+            if(streetBed && reach>bedCoverage-64f)
+            {
+                float outer=frame.Radius*frame.PixelsPerMetre/StartPpm;
+                bakingCoverage=Mathf.Max(bakingCoverage,Mathf.Min(outer,plan.Era<4?1600f:1120f)+96f);
+            }
             var centre = new CityPoint(bakingAt.x,bakingAt.z);
             float extent = bakingCoverage;
             var snapshot = plan;
@@ -149,7 +161,7 @@ namespace Orbis.Flat
             footways = null;
             crossings = null;
             baking = null;
-            pavingFailed = false;
+            pavingFailed = wholePlan = false;
         }
     }
 }
