@@ -265,6 +265,7 @@ namespace Orbis.Flat
                 wbResourceVals[i] = Text(card, "wb-stat-val");
             }
 
+            BuildRepairAccount(secRes);
             BuildProvisions(secRes);
             BuildFarmButton(secRes);
             BuildShipmentLedger(page2);
@@ -396,6 +397,8 @@ namespace Orbis.Flat
             if (wbBackdrop == null) return;
             bool open = site != null && town != null;
             Visible(wbBackdrop, open);
+            if(open && wbActiveTab==2)RefreshRepairAccount(site,town);
+            else HideRepairAccount();
             if (!open)
             {
                 wbLastSiteKey = int.MinValue;

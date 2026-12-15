@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using EmpireCraft.Core;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
@@ -70,7 +72,7 @@ namespace Orbis.Flat
             {
                 var bill=recovery.Order;
                 int percent=Mathf.FloorToInt((float)(100*recovery.Work/bill.Seconds));
-                status=RecoveryStatus(recovery)+" · "+percent+"%";
+                status=RecoveryStatus(Town,recovery)+" · "+percent+"%";
             }
             else status="等待修缮";
             if(recovery.IncidentAt(scar.Ring,scar.Section,out double age,out bool contained))
@@ -78,13 +80,129 @@ namespace Orbis.Flat
             tip=area+" · "+damage+" · "+status;
             return true;
         }
+
+        internal bool HasRepairTarget(TownReconstruction ledger)
+        {
+            if(repairTarget==null || ledger?.HasLoss!=true || ledger!=recovery)return false;
+            var order=ledger.Order;
+            return currentRepair.Section==order.Section && currentRepair.Ring==order.Ring &&
+                currentRepair.District==order.District;
+        }
+    }
+
+    internal sealed partial class TownDemoHud
+    {
+        Label repairAccount;
+        Button repairLocation;
+        int? repairAccountSite;
+
+        void BuildRepairAccount(VisualElement inventory)
+        {
+            repairAccount=Text(inventory,"town-secondary");
+            repairAccount.name="townRepairAccount";
+            repairAccount.style.whiteSpace=WhiteSpace.Normal;
+            repairAccount.style.marginTop=6;
+            repairAccount.style.flexShrink=0;
+            repairLocation=Action(inventory,"查看重建工地",()=>
+            {
+                var target=wbOwner.CityWindowSite;
+                if(wbActiveTab==2 && target!=null && target.Key==repairAccountSite)
+                    wbOwner.LocateRepair(target);
+            });
+            repairLocation.name="townLocateRepair";
+            repairLocation.style.height=32;
+            repairLocation.style.marginTop=4;
+            repairLocation.style.flexShrink=0;
+            repairLocation.style.alignSelf=Align.Stretch;
+            Visible(repairAccount,false);
+            Visible(repairLocation,false);
+        }
+
+        void HideRepairAccount()
+        {
+            if(!repairAccountSite.HasValue)return;
+            repairAccountSite=null;
+            repairAccount.text="";
+            Visible(repairAccount,false);
+            Visible(repairLocation,false);
+        }
+
+        void RefreshRepairAccount(TownSite site,TownSettlement town)
+        {
+            // Use the selected settlement's simulation register at any zoom.
+            // Never initialise an absent ledger or read another town's street.
+            var job=town.Site?.Key==site.Key ? town.Recovery:null;
+            if(job?.HasLoss!=true){HideRepairAccount();return;}
+            repairAccountSite=site.Key;
+            var left=job.RemainingCosts();
+            string state=LivingCitySurface.RecoveryStatus(town,job);
+            string text=$"战后重建 · {state}　剩余工序　街区 {left.Homes} 道　城墙 {left.Walls} 道\n"+
+                $"已领　木 {job.SpentWood}　石 {job.SpentStone}　口粮 {job.SpentGrain}　已投入 {job.Labour:0.#} 人秒\n"+
+                $"待领　木 {left.Timber}　石 {left.Stone}　口粮 {left.Food}　尚需 {System.Math.Ceiling(left.Seconds)} 人秒";
+            if(repairAccount.text!=text)repairAccount.text=text;
+            Visible(repairAccount,true);
+            Visible(repairLocation,site.Scale>0 && !town.UsesPioneerCamp);
+            repairLocation.SetEnabled(wbOwner.MayVisitCity);
+        }
     }
 
     public sealed partial class TownCivilizationDemo
     {
+        sealed class RepairVisit
+        {
+            internal TownSite Site;
+            internal TownReconstruction Ledger;
+            internal TownRepairOrder Order;
+            internal float Zoom,Deadline;
+        }
+        RepairVisit repairVisit;
+
+        internal void LocateRepair(TownSite target)
+        {
+            if(!MayVisitCity || target==null || target.Scale<=0 || CityWindowSite?.Key!=target.Key ||
+                !states.TryGetValue(target.Key,out var town) || town.UsesPioneerCamp)return;
+            var job=town.Recovery;
+            if(job?.HasLoss!=true)return;
+            CloseCityWindow();
+            CancelPersonVisit();
+            ClosePerson();
+            farmVisit=null;
+            nav.EndPartyTracking();
+            if(InStreets && streetView.Site?.Key==target.Key && streetView.HasRepairTarget(job))
+            {
+                VisitReconstruction();
+                return;
+            }
+            // Enter the normal streamed survey. Never build a speculative
+            // second city just to locate a work site from the atlas.
+            nav.BeginTownView(target.Location,tileAngle/target.Scale*6,host.CalendarDay);
+            repairVisit=new RepairVisit {Site=target,Ledger=job,Order=job.Order,
+                Zoom=nav.PixelsPerTile,Deadline=Time.unscaledTime+25};
+            refreshIn=0;
+        }
+
+        void FinishRepairVisit()
+        {
+            var visit=repairVisit;
+            if(visit==null)return;
+            var target=visit.Site;
+            if(!MayVisitCity || !nav.IsFlat || nav.IsAtlas || IsCityWindowOpen || farmVisit!=null ||
+                target.City?.World!=empire || Mathf.Abs(nav.PixelsPerTile-visit.Zoom)>1.5f ||
+                target.LocalMetres(nav.ChartCentre).sqrMagnitude>9 ||
+                !states.TryGetValue(target.Key,out var town) || town.Recovery!=visit.Ledger)
+            {repairVisit=null;return;}
+            var order=visit.Ledger.Order;
+            if(order.Section!=visit.Order.Section || order.Ring!=visit.Order.Ring ||
+                order.District!=visit.Order.District || Time.unscaledTime>visit.Deadline)
+            {repairVisit=null;return;}
+            if(InStreets && streetView.Site?.Key==target.Key && streetView.HasRepairTarget(visit.Ledger))
+                VisitReconstruction();
+        }
+
         internal void VisitReconstruction()
         {
-            if(!InStreets || streetView.RepairTarget==null || streetView.Town?.Recovery?.HasLoss!=true)return;
+            repairVisit=null;
+            if(!InStreets || !streetView.HasRepairTarget(streetView.Town?.Recovery))return;
             var site=streetView.Site;
             var work=streetView.RepairTarget;
             var focus=new Vector2((float)work.Centre.X,(float)work.Centre.Y);

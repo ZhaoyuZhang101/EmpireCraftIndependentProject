@@ -80,6 +80,7 @@ namespace Orbis.Flat
         internal void OpenCityWindow(TownSite site, int initialTab = 0)
         {
             if (site == null || !states.ContainsKey(site.Key)) return;
+            repairVisit=null;
             ClosePerson();
             hud?.SelectScholar(null);
             cityWindowKey = site.Key;
@@ -854,6 +855,7 @@ namespace Orbis.Flat
                 float labelOffset = pinned ? hud.RegionalCityLabelOffset(panoramaPoint, states[panoramaSite.Key], nav, cityMaps) : 0;
                 hud.PinPanorama(panoramaPoint, pinned, labelOffset + (besieged ? TownDemoHud.CityPinRowSpacing : 0f));
             }
+            FinishRepairVisit();
             TownWatchLighting.Bind(detailed, cameraView);
             roads.StreetMaps = FlatCityMaps ? cityMaps : null;
             roads.DrawDistrictJoins(nav,visible);

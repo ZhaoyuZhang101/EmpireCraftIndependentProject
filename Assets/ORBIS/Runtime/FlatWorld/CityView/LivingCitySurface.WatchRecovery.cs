@@ -33,8 +33,8 @@ namespace Orbis.Flat
         internal static float SpoilRemaining(float paid)=>1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.045f,.41f,paid));
         internal CityBuilding RepairTarget => repairTarget;
 
-        string RecoveryStatus(TownReconstruction ledger)=>Town.UnderSiegeBlockade ? "戒严停工" :
-            Town.IsNight ? "夜间停工" : ledger.State switch
+        internal static string RecoveryStatus(TownSettlement town,TownReconstruction ledger)=>town.UnderSiegeBlockade ? "戒严停工" :
+            town.IsNight ? "夜间停工" : ledger.State switch
             {
                 TownRepairState.Alarm => "戒严停工",
                 TownRepairState.NoHands => "待工匠",
@@ -51,7 +51,7 @@ namespace Orbis.Flat
                 var ledger=Town?.Recovery;
                 if (ledger==null || !ledger.HasLoss) return null;
                 var order=ledger.Order;
-                string status=RecoveryStatus(ledger);
+                string status=RecoveryStatus(Town,ledger);
                 if(WorkshopShift().Open)status+=$" · 木作坊 1 人，现场 {HandsOnSite} 人";
                 string face=(order.Section/5) switch { 0=>"南",1=>"东",2=>"北",_=>"西" };
                 string place=order.District ? "街区" : "城垣";

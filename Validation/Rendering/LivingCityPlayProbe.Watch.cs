@@ -9,6 +9,13 @@ using EC = EmpireCraft.Core;
 
 namespace Orbis.Flat
 {
+    public sealed partial class TownCivilizationDemo
+    {
+        internal bool PendingRepairVisit=>repairVisit!=null;
+        internal TownSite NextUndamagedTown(int exclude)=>byKey.Values.First(t=>!t.Village &&
+            t.Key!=exclude && states.TryGetValue(t.Key,out var s) && s.Recovery?.HasLoss!=true);
+    }
+
     internal sealed partial class LivingCitySurface
     {
         internal int RuinBearings()=>ruins.Values.Aggregate(0,(mask,lot)=>mask|(lot.Mirrored?1:2));
@@ -512,6 +519,13 @@ namespace Orbis.Flat
                 await Wait(()=>visit.resolvedStyle.display==DisplayStyle.None,"remove completed work control",10);
                 Check(!layer.RecoveryAt(layer.Frame.Screen(new Vector3((float)focus.X,.3f,(float)focus.Y)),out _),
                     "stale damage picking after the final invoice");
+
+                // A second order verifies off-screen accounting independently
+                // of the chart damage/repaint equality checks above.
+                post.damage=3UL<<(2*section);
+                Check(Work(1,2)==1 && post.recovery?.Funded==true,"missing second paid customer");
+                Draw();
+                await CheckWarehouseRecovery(layer,post.recovery,ppm,()=>Work(9999,3));
             }
             finally
             {
@@ -663,6 +677,73 @@ namespace Orbis.Flat
                 app.World.Day=day;
                 mat.SetVector("_FlatSun",sun);
             }
+        }
+
+        static async Task CheckWarehouseRecovery(LivingCitySurface layer,EC.TownReconstruction job,float ppm,Action complete)
+        {
+            var other=demo.NextUndamagedTown(site.Key);
+            var left=job.RemainingCosts();
+            var labour=job.Labour;
+            await CentreOn(site.Location,ppm*.93f);
+            await Wait(()=>!demo.InStreets,"leave street for repair ledger",10);
+            try
+            {
+                await OnCityPanel(async (root,capture)=>
+                {
+                    demo.OpenCityWindow(site,2);
+                    await Frames(22);
+                    var receipt=root.Q<Label>("townRepairAccount");
+                    var locate=root.Q<Button>("townLocateRepair");
+                    bool Ready()=>receipt!=null && locate!=null &&
+                        locate.resolvedStyle.display!=DisplayStyle.None && receipt.resolvedStyle.display!=DisplayStyle.None &&
+                        receipt.text.Contains($"木 {job.SpentWood}　石 {job.SpentStone}　口粮 {job.SpentGrain}") &&
+                        receipt.text.Contains($"木 {left.Timber}　石 {left.Stone}　口粮 {left.Food}") &&
+                        receipt.text.Contains($"尚需 {Math.Ceiling(left.Seconds)} 人秒");
+                    bool Cleared()=>receipt.text.Length==0 && receipt.resolvedStyle.display==DisplayStyle.None &&
+                        locate.resolvedStyle.display==DisplayStyle.None;
+                    async Task Reopen()
+                    {
+                        demo.OpenCityWindow(site,2);
+                        await Wait(Ready,"read selected town repair invoice",8);
+                        locate.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(locate);
+                        await Frames(7);
+                    }
+                    Report($"Repair receipt at regional scale inStreets={demo.InStreets} {receipt?.text}");
+                    Check(!demo.InStreets && Ready(),"missing off-screen invoice");
+                    for(int i=0;i<3;i++)
+                    {
+                        demo.OpenCityWindow(other,2);
+                        await Wait(Cleared,"prior town's account still visible",8);
+                        await Reopen();
+                    }
+                    capture("watch-09a-warehouse");
+                    Press(locate);
+                    Check(demo.PendingRepairVisit && !demo.IsCityWindowOpen,"warehouse did not request a streamed survey");
+                    demo.OpenCityWindow(other,2);
+                    await Frames(8);
+                    Check(!demo.PendingRepairVisit && demo.CityWindowSite?.Key==other.Key &&
+                        site.LocalMetres(nav.ChartCentre).sqrMagnitude<9,"cancelled visit stole the camera");
+                    demo.CloseCityWindow();
+                    await CentreOn(site.Location,ppm*.93f);
+                    await Wait(()=>!demo.InStreets,"return to map after cancellation",10);
+                    await Reopen();
+                    Press(locate);
+                    await Wait(()=>!demo.PendingRepairVisit && !demo.IsCityWindowOpen &&
+                        demo.InStreets && layer.Site?.Key==site.Key && layer.RepairTarget!=null &&
+                        layer.Frame.PixelsPerMetre>=12,"regional warehouse to active repair",30);
+                    await Frames(15);
+                    var p=site.LocalMetres(nav.ChartCentre);
+                    double error=CityPoint.Distance(new CityPoint(p.x,p.y),layer.RepairTarget.Centre);
+                    Check(error<1.5 && job.Labour==labour && job.RemainingCosts()==left,
+                        "inspecting the invoice moved the clock, spent resources or selected the wrong street");
+                    Report($"Warehouse visit error={error:F3} m swaps=3 cancelled=1 paid work stayed {job.Labour:F1} s");
+                    complete();
+                    demo.OpenCityWindow(site,2);
+                    await Frames(14);
+                    Check(Cleared(),"completed invoice still present on city resource page");
+                });
+            }
+            finally {demo.CloseCityWindow();}
         }
 
         static async Task CheckWatch()
