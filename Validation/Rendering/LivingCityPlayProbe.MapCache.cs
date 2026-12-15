@@ -125,14 +125,21 @@ namespace Orbis.Flat
             async Task Redraw(string cause,Action change,bool sameGraph=false)
             {
                 var old=e.Kept;
-                var access=e.Access;
+                var access=e.Access;var paving=e.Paving;
+                var published=StreetRevision;
+                var sheet=e.Far;var version=sheet.updateCount;
                 change();
                 var job=await Scheduled(near,9);
                 Require(job.Far!=null && job.Near!=null && (old==job.Result)==sameGraph,
                     cause+" did not invalidate the right sheets");
                 await Publish(near,9);
-                Require(e.Access!=access && e.Kept==job.Result && e.NearSize==NearSize,
-                    cause+" did not publish its replacement");
+                Require(e.Kept==job.Result && e.NearSize==NearSize && e.ShownSiege==job.Siege &&
+                    (sheet!=e.Far || e.Far.updateCount>version),cause+" did not publish both replacement sheets");
+                // Siege damage changes the paint but not the surveyed pavement.
+                // A colour-only replacement must preserve every route and access
+                // reference, while physical changes have to invalidate all three.
+                Require((e.Access==access)==sameGraph && (e.Paving==paving)==sameGraph &&
+                    (StreetRevision==published)==sameGraph,cause+" invalidated the wrong road geometry");
             }
             await Redraw("street revision",()=>town.NeighborRevision++);
             // Previous far and near pictures came from the other capital state.
