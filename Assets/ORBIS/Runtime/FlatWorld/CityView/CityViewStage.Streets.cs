@@ -28,6 +28,8 @@ namespace Orbis.Flat
 
         Mesh PlotMesh(CityGrowth city,CityBuilding b,int variant,uint key,bool entrance)
         {
+            if(b.VillageWork!=CountryTrade.None)
+                return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,city.Era,family,false);
             if(CityLandmarkSpec.Fits(b,city.Era))return Skyline(city,b,variant,key,entrance);
             if(city.Era>=1 && b.ContractIndex<0 &&
                 b.Kind is CityBuildingKind.House or CityBuildingKind.Rowhouse or CityBuildingKind.Villa)
@@ -114,7 +116,8 @@ namespace Orbis.Flat
             }
             // The silhouette of a landmark or a preserved civic hall should
             // not turn into an anonymous cuboid at the district LOD switch.
-            if(palace || b.Kind==CityBuildingKind.Hall || b.Landmark!=CityLandmarkKind.None || entrance)
+            if(palace || b.VillageWork!=CountryTrade.None || b.Kind==CityBuildingKind.Hall ||
+                b.Landmark!=CityLandmarkKind.None || entrance)
             {
                 prominent.Add(mesh);
                 return;

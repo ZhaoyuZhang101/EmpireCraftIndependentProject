@@ -158,6 +158,8 @@ namespace Orbis.Flat
         Mesh Model(CityBuilding b, int v)
         {
             if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family);
+            if(b.VillageWork!=CountryTrade.None)
+                return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,plan.Era,family,finest);
             if (StreetHouse(b)) return HouseMesh(b,v,finest);
             if (IsSkyline(b)) return CitySkylineModel(b,v);
             if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family);

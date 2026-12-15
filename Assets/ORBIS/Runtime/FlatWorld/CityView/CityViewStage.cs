@@ -306,11 +306,13 @@ namespace Orbis.Flat
 
             // blocks and parks
             var flats = new Batch();
+            bool grazing=city.Site.UnwalledVillage && city.Site.Trade==CountryTrade.Pasture;
             foreach (var face in layout.Ground) flats.Poly(face, .07f, Urban);
             foreach (var block in layout.Blocks) if(layout.PaveBlock(block))flats.Poly(block, .1f, Urban);
             foreach (var lot in layout.Lots)
             {
-                if (lot.Zone == CityZone.Park) flats.Poly(lot.Outline, .18f, Park);
+                if (lot.Zone == CityZone.Park)
+                    flats.Poly(lot.Outline, .18f, grazing?new Color32(153,182,104,255):Park);
                 else if (lot.Zone == CityZone.Tribe) flats.Poly(lot.Outline, .12f, Earth);          // trodden ground inside the fence, and the pens
                 else if (lot.Zone == CityZone.Field)
                 {
@@ -403,7 +405,7 @@ namespace Orbis.Flat
                     }
                     FurnishPlot(city,bucket,b,rot);
                 }
-                if (lot.Zone == CityZone.Park) Trees(lot,city,layout);
+                if (lot.Zone == CityZone.Park && !grazing) Trees(lot,city,layout);
             }
             FurnishHeritage(city,layout);
             SealPreview();
