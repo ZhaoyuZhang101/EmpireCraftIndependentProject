@@ -1,0 +1,260 @@
+using System;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Art=Orbis.Flat.LivingCitySurface.HeritageModel;
+
+namespace Orbis.Flat
+{
+    public sealed partial class CityViewStage
+    {
+        static int Corner(CityBuilding b,CityStreetGraph graph)
+        {
+            int corner=0;
+            double best=20;
+            for(int i=1;i<=4;i++)
+            {
+                var p=b.Centre+b.Axis*(b.Width*.5*(i is 1 or 4?1:-1))+
+                    b.Axis.Perp*(b.Depth*.5*(i<3?-1:1));
+                int id=graph.FindNode(p,best);
+                if(id<0 || graph.Degree(id)<3)continue;
+                int walkable=0;
+                foreach(var s in graph.Nodes[id].Edges)
+                {
+                    var e=graph.Edges[s];
+                    if(e.Alive && e.Class is not (StreetClass.Rail or StreetClass.Expressway))walkable++;
+                }
+                if(walkable<3)continue;
+                best=CityPoint.Distance(graph.P(id),p);
+                corner=i;
+            }
+            return corner;
+        }
+
+        Mesh Skyline(CityGrowth city,CityBuilding b,int variant,uint key,bool entrance)
+        {
+            bool major=b.Landmark!=CityLandmarkKind.None;
+            int corner=b.Landmark==CityLandmarkKind.CornerScreen?Corner(b,city.Graph):0;
+            int look=(variant+6*(int)((key>>13)&1))%12;
+            var spec=new CityLandmarkSpec(b,look,corner,1,CityModernModels.StyleOf(family),city.Era==4,entrance);
+            if(!skylineKit.TryGetValue(spec.Key,out var model))
+            {
+                model=new CityLandmarkGeometry(spec).Build();
+                meshes.Add(model);
+                skylineKit.Add(spec.Key,model);
+            }
+            if(major)LandmarkCount++;
+            if(entrance)MetroCount++;
+            return model;
+        }
+
+        Mesh PlotMesh(CityGrowth city,CityBuilding b,int variant,uint key,bool entrance)
+        {
+            if(b.Landmark!=CityLandmarkKind.None || entrance || CityLandmarkPlanner.AdaptedShop(b))
+                if(CityLandmarkSpec.Fits(b,city.Era))return Skyline(city,b,variant,key,entrance);
+            if(city.Era>=1 && b.ContractIndex<0 &&
+                b.Kind is CityBuildingKind.House or CityBuildingKind.Rowhouse or CityBuildingKind.Villa)
+            {
+                int era=city.IsHistoric(b.Centre)?Math.Min(3,city.Era):city.Era;
+                var code=(b.Kind,era,variant);
+                if(!cottages.TryGetValue(code,out var house))
+                {
+                    cottages[code]=house=CityStreetHouses.Build(family,era,b.Kind,variant,false);
+                    meshes.Add(house);
+                }
+                return house;
+            }
+            switch(b.Kind)
+            {
+                case CityBuildingKind.House:return GameMesh(TownBuildingKind.Cottage,variant%3);
+                case CityBuildingKind.Hall:return GameMesh(TownBuildingKind.Hall,0);
+                case CityBuildingKind.Palace:return TownArchitecture.PalaceResidence(family,true);
+                case CityBuildingKind.Market:return GameMesh(TownBuildingKind.Market,0);
+                case CityBuildingKind.Workshop:return GameMesh(TownBuildingKind.Workshop,0);
+                case CityBuildingKind.Watchtower:return GameMesh(TownBuildingKind.Watchtower,0);
+                case CityBuildingKind.Granary:return GameMesh(TownBuildingKind.Granary,0);
+                case CityBuildingKind.Hut:return TownArchitecture.CampWallStyle(family)?
+                    GameMesh(TownBuildingKind.Cottage,variant%3):CityModernModels.Hut(family,variant%3);
+                case CityBuildingKind.Longhouse:return CityModernModels.Longhouse();
+                case CityBuildingKind.Kiln:return CityModernModels.Kiln();
+                case CityBuildingKind.Pen:return CityModernModels.Pen();
+                case CityBuildingKind.Store:return CityModernModels.Store();
+                case CityBuildingKind.Hearth:return CityModernModels.Hearth();
+                case CityBuildingKind.Totem:return CityModernModels.Totem();
+                default:return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,variant,family);
+            }
+        }
+
+        static Vector3 Foot(Bounds bounds)=>new Vector3(bounds.center.x,bounds.min.y,bounds.center.z);
+
+        void FurnishPlot(CityGrowth city,Bucket bucket,CityBuilding b,Quaternion rotation)
+        {
+            // The same door and facade hash as the street camera. Traversal
+            // indices change every time an adjacent block acquires a building.
+            uint seed=CityLandmarkPlanner.DoorKey(city.Site.Seed,b.Centre);
+            uint hash=unchecked((uint)(int)(b.Centre.X*10)*2654435761u ^ (uint)(int)(b.Centre.Y*10)*2246822519u);
+            int variant=(int)((hash^(hash>>13))%6);
+            bool entrance=metro?.Serves(b)==true;
+            Mesh mesh=PlotMesh(city,b,variant,seed,entrance);
+            if(!mesh)return;
+            var bounds=mesh.bounds;
+            float width=(float)b.Width,depth=(float)b.Depth;
+            float x=width/Mathf.Max(.001f,bounds.size.x),z=depth/Mathf.Max(.001f,bounds.size.z);
+            bool house=b.Kind is CityBuildingKind.House or CityBuildingKind.Villa or CityBuildingKind.Rowhouse;
+            bool large=b.Kind is CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Highrise
+                or CityBuildingKind.Factory or CityBuildingKind.Warehouse || b.Landmark!=CityLandmarkKind.None ||
+                CityLandmarkPlanner.AdaptedShop(b);
+            float y=large?1:house && b.ContractIndex<0?Mathf.Clamp(Mathf.Min(x,z),.90f,1.13f):Mathf.Min(x,z);
+            var scale=new Vector3(x,y,z);
+            var foot=P(b.Centre,.12f);
+            var position=foot;
+            bool palace=b.Kind==CityBuildingKind.Palace;
+            if(palace)
+            {
+                // The gate court, two banner courts and residence fit the
+                // very same protected footprint as in LivingCitySurface.
+                scale.x*=.815f;scale.z*=.595f;
+                scale.y=Mathf.Clamp(Mathf.Min(scale.x,scale.z),1.65f,3.35f);
+                position+=rotation*Vector3.forward*(depth*.157f);
+            }
+            var (wall,roof)=ColoursOf(mesh);
+            bool gable=house || b.Kind is CityBuildingKind.Hall or CityBuildingKind.Market or
+                CityBuildingKind.Workshop or CityBuildingKind.Watchtower or CityBuildingKind.Granary or
+                CityBuildingKind.Longhouse or CityBuildingKind.Warehouse or CityBuildingKind.Palace;
+            var now=new Standing(b,Mathf.Max(.25f,bounds.size.y*scale.y),wall,roof,gable,entrance);
+            var curve=Programme(b,bucket,seed,now);
+            AddModel(bucket,mesh,position-rotation*Vector3.Scale(Foot(bounds),scale),rotation,scale,curve);
+            if(palace)
+            {
+                var court=TownArchitecture.PalaceCourtMesh(family);
+                var box=court.bounds;
+                var garden=new Vector3(width/box.size.x,1,depth/box.size.z);
+                garden.y=Mathf.Clamp(Mathf.Min(garden.x,garden.z)*.82f,1.6f,2.85f);
+                AddModel(bucket,court,foot-rotation*Vector3.Scale(Foot(box),garden),rotation,garden,curve);
+                prominent.Add(court);
+            }
+            // The silhouette of a landmark or a preserved civic hall should
+            // not turn into an anonymous cuboid at the district LOD switch.
+            if(palace || b.Kind==CityBuildingKind.Hall || b.Landmark!=CityLandmarkKind.None || entrance)
+            {
+                prominent.Add(mesh);
+                return;
+            }
+            var batch=bucket.ProxyBatch;
+            int start=batch.V.Count;
+            var size=now.Size;
+            size.x*=.94f;size.z*=.94f;
+            batch.Block(Matrix4x4.TRS(StageOrigin+position,rotation,Vector3.one),Vector3.zero,size,gable,wall,roof);
+            batch.Stamp(start,curve);
+        }
+
+        void FurnishHeritage(CityGrowth city,CityLayout layout)
+        {
+            if(layout.PreservedGates.Count==0 && layout.GardenParts.Count==0)return;
+            var art=new Mesh[(int)Art.Count];
+            var region=LivingCitySurface.HeritageRegion(city.Site.Style,CityStreetHouses.RegionOf(family));
+            Mesh Get(Art type)
+            {
+                if(art[(int)type])return art[(int)type];
+                var mesh=LivingCitySurface.BuildHeritage(type,false,region);
+                art[(int)type]=mesh;
+                meshes.Add(mesh);
+                if(type is Art.Court or Art.Arch or Art.Pier or Art.Font)prominent.Add(mesh);
+                return mesh;
+            }
+            foreach(var gate in layout.PreservedGates)
+            {
+                var bucket=BucketAt(gate.Position);
+                var p=P(gate.Position,.13f);
+                var q=Along(gate.Along);
+                var scale=gate.Compact?new Vector3(.54f,.79f,.74f):Vector3.one;
+                AddModel(bucket,Get(Art.Court),p,q,scale);
+                AddModel(bucket,Get(Art.Arch),p,q,scale);
+                for(int sign=-1;sign<=1;sign+=2)
+                    AddModel(bucket,Get(Art.Pier),p+q*Vector3.right*(sign*6.64f*scale.x),q,scale);
+                HeritageCount++;
+            }
+            foreach(var part in layout.GardenParts)
+            {
+                var bucket=BucketAt(part.Position);
+                var kind=LivingCitySurface.GardenArt(part);
+                bool tree=kind is Art.Grove or Art.Linden or Art.Elm;
+                var q=tree?Quaternion.Euler(0,part.Variant%360,0):Along(part.Along);
+                var p=P(part.Position,.21f);
+                float height=tree?.88f+.01f*(part.Variant%24):1;
+                AddModel(bucket,Get(kind),p,q,new Vector3(1,height,1));
+                if(tree || kind==Art.Garden)
+                    bucket.ProxyBatch.Cone(StageOrigin+p,2.23f,height*7.38f,
+                        CityStreetCraft.Ink(kind==Art.Grove?0x558149:0x739852));
+            }
+        }
+
+        void FurnishRail()
+        {
+            if(railway?.Active!=true)return;
+            var line=railway;
+            var at=line.Point(line.Platform);
+            var bucket=BucketAt(new CityPoint(at.x,at.y));
+            var p=new Vector3(at.x,.79f,at.y);
+            var facing=Quaternion.LookRotation(new Vector3(line.Axis.x,0,line.Axis.y));
+            void Part(RailPart part,float x,float z,Quaternion rot)
+            {
+                var mesh=TownArchitecture.RailVehicle(part);
+                AddModel(bucket,mesh,p+facing*new Vector3(x,0,z),facing*rot,1f);
+                prominent.Add(mesh);
+            }
+            for(int n=-1;n<=1;n++)Part(RailPart.Board,-3.09f,n*10,Quaternion.identity);
+            Part(RailPart.Stairs,-3.09f,-15,Quaternion.AngleAxis(180,Vector3.up));
+            Part(RailPart.Stairs,-3.09f,15,Quaternion.identity);
+            if(line.Hall)
+            {
+                var hall=CityModernModels.Station();
+                AddModel(bucket,hall,p+facing*new Vector3(-10.35f,.069f,0),facing*Quaternion.Euler(0,90,0),
+                    new Vector3(.175f,.484f,.264f));
+                prominent.Add(hall);
+                Part(RailPart.HallFront,-10.35f,0,Quaternion.identity);
+            }
+            else Part(RailPart.Shelter,-3.09f,7.1f,Quaternion.identity);
+        }
+
+        void PanoramaTrain()
+        {
+            if(railway?.Active!=true)return;
+            var line=railway;
+            var at=line.Point(line.Centre);
+            var centre=StageOrigin+new Vector3(at.x,.82f,at.y);
+            if(!GeometryUtility.TestPlanesAABB(planes,new Bounds(centre,new Vector3(26,12,26))))return;
+            var facing=Quaternion.LookRotation(new Vector3(line.Axis.x,0,line.Axis.y));
+            void Part(RailPart part,float x,float y,float z,Quaternion rotation)
+            {
+                var transform=Matrix4x4.TRS(centre+facing*new Vector3(x,y,z),facing*rotation,Vector3.one);
+                Graphics.DrawMesh(TownArchitecture.RailVehicle(part),transform,panorama,
+                    StageLayer,stageCam,0,null,ShadowCastingMode.Off,false,null,LightProbeUsage.Off);
+            }
+            for(int sign=-1;sign<=1;sign+=2)
+            {
+                float z=sign*5.604f;
+                if(!line.Modern && sign>0)
+                {
+                    Part(RailPart.Boiler,0,.135f,z,Quaternion.identity);
+                    Part(RailPart.Tank,0,2.384f,z-1.197f,Quaternion.AngleAxis(90,Vector3.right));
+                    for(int i=-1;i<=1;i++)
+                    for(int side=-1;side<=1;side+=2)
+                        Part(RailPart.Wheel,.79f*side,.81f,z+.713f+i*1.49f,
+                            Quaternion.AngleAxis(line.Centre/.692f*Mathf.Rad2Deg,Vector3.right)*
+                            Quaternion.AngleAxis(90,Vector3.forward));
+                }
+                else
+                {
+                    Part(line.Modern?RailPart.Motor:RailPart.Coach,0,.117f,z,
+                        sign>0?Quaternion.identity:Quaternion.Euler(0,180,0));
+                    float slide=line.Doors?Mathf.SmoothStep(0,1,Mathf.Min(line.Pause,
+                        CityStreetRail.StationDwell-line.Pause)):0;
+                    for(int i=-1;i<=1;i+=2)
+                    for(int side=-1;side<=1;side+=2)
+                        Part(RailPart.Doors,side*1.398f,.117f,z-3.596f*sign+
+                            i*(.313f+(side<0?.57f*slide:0)),Quaternion.identity);
+                }
+            }
+        }
+    }
+}

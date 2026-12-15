@@ -9,7 +9,7 @@ namespace Orbis.Flat
         // The restored gate has no leaves or collision portal. The ring road
         // beside it remains open all night. Reuse the old wall's stonework,
         // scale, instancing, wind tags, sun and neighbourhood shadow pass.
-        enum HeritageModel { Arch, Pier, Court, Tablet, Font, Linden, Elm, Grove, Garden, Count }
+        internal enum HeritageModel { Arch, Pier, Court, Tablet, Font, Linden, Elm, Grove, Garden, Count }
         Mesh[] heritageModels;
         internal int HeritageDrawn { get; private set; }
         internal int GardenDrawn { get; private set; }
@@ -50,14 +50,7 @@ namespace Orbis.Flat
                 var part=layout.GardenParts[i];
                 var at=P(part.Position,.062f);
                 if(!frame.Visible(at+Vector3.up*3,7))continue;
-                var kind=part.Kind switch
-                {
-                    CityGardenKind.Tablet=>HeritageModel.Tablet,
-                    CityGardenKind.Fountain=>HeritageModel.Font,
-                    CityGardenKind.Plaza=>HeritageModel.Garden,
-                    CityGardenKind.Grove=>HeritageModel.Grove,
-                    _=>part.Variant%5==0?HeritageModel.Elm:HeritageModel.Linden
-                };
+                var kind=GardenArt(part);
                 if(!close && kind==HeritageModel.Tablet && frame.PixelsPerMetre<2)continue;
                 bool tree=kind is HeritageModel.Linden or HeritageModel.Elm or HeritageModel.Grove;
                 float height=tree?.88f+.01f*(part.Variant%24):1;
@@ -73,16 +66,31 @@ namespace Orbis.Flat
             int id=(int)kind*2+(close?1:0);
             if(heritageModels[id])return heritageModels[id];
             BuiltModel();
-            var culture=plan.City.Site.Style switch
-            {
-                MetropolitanStyle.Imperial=>Region.East,
-                MetropolitanStyle.CastleRail=>Region.Japan,
-                MetropolitanStyle.Manhattan=>Region.North,
-                MetropolitanStyle.Boulevards=>Region.Mediterranean,
-                _=>region
-            };
+            return heritageModels[id]=BuildHeritage(kind,close,HeritageRegion(plan.City.Site.Style,region));
+        }
+
+        internal static HeritageModel GardenArt(CityGardenPart part)=>part.Kind switch
+        {
+            CityGardenKind.Tablet=>HeritageModel.Tablet,
+            CityGardenKind.Fountain=>HeritageModel.Font,
+            CityGardenKind.Plaza=>HeritageModel.Garden,
+            CityGardenKind.Grove=>HeritageModel.Grove,
+            _=>part.Variant%5==0?HeritageModel.Elm:HeritageModel.Linden
+        };
+
+        internal static Region HeritageRegion(MetropolitanStyle style,Region region)=>style switch
+        {
+            MetropolitanStyle.Imperial=>Region.East,
+            MetropolitanStyle.CastleRail=>Region.Japan,
+            MetropolitanStyle.Manhattan=>Region.North,
+            MetropolitanStyle.Boulevards=>Region.Mediterranean,
+            _=>region
+        };
+
+        internal static Mesh BuildHeritage(HeritageModel kind,bool close,Region culture)
+        {
             if(kind==HeritageModel.Arch || kind==HeritageModel.Pier)
-                return heritageModels[id]=CityStreetRampartArt.Make(
+                return CityStreetRampartArt.Make(
                     kind==HeritageModel.Arch?WallPart.Gate:WallPart.GateTower,2,culture,close);
             var b=new CityStreetCraft();
             const int stone=Masonry|0xb9b3a0,trim=Masonry|0xd2cbb3,bronze=0x466456;
@@ -148,7 +156,7 @@ namespace Orbis.Flat
                     else Tree(b,close,2.08f,0x809d55,0x567f43);
                     break;
             }
-            return heritageModels[id]=b.Finish("City / Heritage "+kind);
+            return b.Finish("City / Heritage "+kind);
         }
 
         static void Tree(CityStreetCraft b,bool close,float r,int sun,int shade)

@@ -56,6 +56,7 @@ SHADERS = [
     "Assets/EmpireCraft/UI/Resources/EmpireCraft/Shaders/EmpireRoadOverlay.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/BattleWater.shader",
     "Assets/ORBIS/Resources/ORBIS/CityStreet.shader",
+    "Assets/ORBIS/Resources/ORBIS/CityViewEvolution.shader",
     "Assets/ORBIS/Resources/ORBIS/CityWatchEffects.shader",
     "Assets/ORBIS/Resources/ORBIS/CityStreetComposite.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/PhysicalTrees.shader",
@@ -141,7 +142,7 @@ def main():
                 if f"#pragma multi_compile_local __ {variants}" in source:
                     street += tuple(variants.split())
             # Picking and geographic tree draws support both individual and instanced meshes.
-            instances = (False, True) if path.name in ("TownCrowdPicking.shader", "PhysicalTrees.shader", "PhysicalGrass.shader", "CityStreet.shader", "HanPixel.shader") and "#pragma multi_compile_instancing" in source else (False,)
+            instances = (False, True) if path.name in ("TownCrowdPicking.shader", "PhysicalTrees.shader", "PhysicalGrass.shader", "CityStreet.shader", "CityViewEvolution.shader", "HanPixel.shader") and "#pragma multi_compile_instancing" in source else (False,)
             for gamma, stage, pose, instanced, local in product((False, True), ("vertex", "fragment"), poses, instances, street):
                 entry = re.search(rf"#pragma\s+{stage}\s+(\w+)", source).group(1)
                 profile = b"vs_5_0" if stage == "vertex" else b"ps_5_0"
