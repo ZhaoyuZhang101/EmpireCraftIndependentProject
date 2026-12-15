@@ -1,0 +1,212 @@
+using System;
+using Orbis.Flat;
+
+namespace EmpireCraft.Core
+{
+    // A snapshot of outstanding invoices, not a second stock ledger. All
+    // subordinate settlements pay EeCityWorks through the same parent city.
+    public struct RecoverySupply
+    {
+        internal int Timber,Stone,Food,FirstTimber,FirstStone,FirstFood,ReservedTimber;
+        public int NeedTimber { get; internal set; }
+        public int NeedStone { get; internal set; }
+        public int NeedFood { get; internal set; }
+        public int ArrivingTimber { get; internal set; }
+        public int ArrivingStone { get; internal set; }
+        public int ArrivingFood { get; internal set; }
+        public int Deliveries { get; internal set; }
+        public bool Active => Timber>0 || Stone>0 || Food>0;
+        public bool Short => NeedTimber>0 || NeedStone>0 || NeedFood>0;
+
+        // Do not sell an unissued local invoice to a passing trader. Any
+        // combination of the four edible goods can provide a worker's ration.
+        internal int Keep(HarvestStockpile pile,OverlandCargoType kind)
+        {
+            if(kind==OverlandCargoType.Wood)return (int)Math.Min(int.MaxValue,(long)Timber+ReservedTimber);
+            if(kind==OverlandCargoType.Stone)return Stone;
+            if(kind is not (OverlandCargoType.Grain or OverlandCargoType.Fruit or
+                OverlandCargoType.Fish or OverlandCargoType.Meat))return 0;
+            int held=kind switch
+            {
+                OverlandCargoType.Grain=>pile.Grain,
+                OverlandCargoType.Fish=>pile.Fish,
+                OverlandCargoType.Meat=>pile.Meat,
+                _=>pile.Fruit
+            };
+            long other=(long)pile.Grain+pile.Fruit+pile.Fish+pile.Meat-held;
+            return (int)Math.Max(0,Food-other);
+        }
+    }
+
+    public static partial class OverlandEconomyDirector
+    {
+        internal const int ReliefCapacity=18;
+        [ThreadStatic] static FreightService reliefLanes;
+
+        public static RecoverySupply SurveyRepairs(City city)
+        {
+            RecoverySupply result=default;
+            var world=city?.World;
+            if(world==null || world!=EmpireWorld.Current || city.Realm==null || !city.Alive ||
+                !ExtensionManager<City,CityExtension.CityExtraData>._table.TryGetValue(city,out var data) ||
+                data.town_wall_posts==null)return result;
+            int first=int.MinValue;
+            foreach(var pair in data.town_wall_posts)
+            {
+                var post=pair.Value;
+                var ledger=post?.recovery;
+                if(ledger?.HasLoss!=true || TownWallDefense.RecoveryAt(city,post.site_key,pair.Key)!=ledger)continue;
+                var bill=ledger.RemainingCosts();
+                result.Timber+=bill.Timber;
+                result.Stone+=bill.Stone;
+                result.Food+=bill.Food;
+                // Capital seat, then oldest founded hamlet. The choice must
+                // not depend on the dictionary order after a save round trip.
+                if(ledger.Funded || post.site_key<=first)continue;
+                first=post.site_key;
+                var due=ledger.Order;
+                result.FirstTimber=due.Timber;
+                result.FirstStone=due.Stone;
+                result.FirstFood=due.Grain;
+            }
+            if(!result.Active)return result;
+            result.ReservedTimber=Math.Max(0,city.PioneerTimberReserve);
+            HarvestStockpile stock=null;
+            if(FlatHarvestResources.TryGetExisting(world.Map,out var h))h.Cities.TryGetValue(city.Id,out stock);
+            long timber=0,stone=0,food=0;
+            // Count both ordinary sales and dedicated relief that are already
+            // in transit. Return cargo belongs to the party's original town.
+            foreach(var d in world.OverlandDispatches)
+            {
+                if(!d.IsFreight || d.IsFinished || d.Payload.IsEmpty ||
+                    (d.Returning ? d.FromStockCityId : d.ToStockCityId)!=city.Id)continue;
+                var goods=d.Payload;
+                if(goods.Wood==0 && goods.Stone==0 && goods.Fruit==0 && goods.Grain==0 && goods.Meat==0 && goods.Fish==0)continue;
+                result.Deliveries++;
+                timber+=goods.Wood;
+                stone+=goods.Stone;
+                food+=(long)goods.Grain+goods.Fish+goods.Fruit+goods.Meat;
+            }
+            result.ArrivingTimber=(int)Math.Min(int.MaxValue,timber);
+            result.ArrivingStone=(int)Math.Min(int.MaxValue,stone);
+            result.ArrivingFood=(int)Math.Min(int.MaxValue,food);
+            timber=Math.Max(0,timber+(stock?.Wood??0)-result.ReservedTimber);
+            stone+=stock?.Stone??0;
+            food+=TotalFood(stock);
+            result.NeedTimber=(int)Math.Max(0,result.Timber-timber);
+            result.NeedStone=(int)Math.Max(0,result.Stone-stone);
+            result.NeedFood=(int)Math.Max(0,result.Food-food);
+            result.FirstTimber=(int)Math.Max(0,result.FirstTimber-timber);
+            result.FirstStone=(int)Math.Max(0,result.FirstStone-stone);
+            result.FirstFood=(int)Math.Max(0,result.FirstFood-food);
+            return result;
+        }
+
+        static bool AidRoute(EmpireWorld world,City a,City b,RuralSettlement rural)
+        {
+            if(world!=EmpireWorld.Current || a?.Alive!=true || b?.Alive!=true ||
+                a.Realm?.Alive!=true || a.Realm!=b.Realm || CityStyleSystem.Roadless(a) || CityStyleSystem.Roadless(b))return false;
+            if(rural!=null)return a==b && ProvincialEconomy.Active(world,rural) && RuralSettlementSystem.CityOf(rural)==a &&
+                (reliefLanes??=new FreightService()).RouteLength(world,rural,a)>0;
+            var key=a.Key<b.Key ? (a.Key,b.Key) : (b.Key,a.Key);
+            return a!=b && RoadBuildingSystem.Get(key)?.grade>0 && RoadNetwork.PlanOf(key)?.tiles.Count>=2;
+        }
+
+        static OverlandDispatch PackAid(EmpireWorld world,City donor,int key,string name,string family,
+            HarvestStockpile source,RecoverySupply own,City recipient,string destination,RecoverySupply need,
+            bool forward,float seconds)
+        {
+            int freeTimber=Math.Max(0,source.Wood-(key<0 ? 0 : Math.Max(0,donor.PioneerTimberReserve)));
+            freeTimber=Math.Max(0,freeTimber-Math.Max(6,own.Timber));
+            int freeStone=Math.Max(0,source.Stone-Math.Max(2,own.Stone));
+            int freeFood=Math.Max(0,TotalFood(source)-Math.Max(12,own.Food));
+            int load=ReliefCapacity,wood=0,stone=0,food=0;
+            void Pack(ref int n,int available,int wanted)
+            {
+                int count=Math.Min(load,Math.Min(available,wanted)-n);
+                if(count<=0)return;
+                load-=count;
+                n+=count;
+            }
+            // Pack a complete currently payable step before loading reserves.
+            // A donor with a single surplus may still make a partial shipment.
+            Pack(ref wood,freeTimber,need.FirstTimber);
+            Pack(ref stone,freeStone,need.FirstStone);
+            Pack(ref food,freeFood,need.FirstFood);
+            Pack(ref wood,freeTimber,need.NeedTimber);
+            Pack(ref stone,freeStone,need.NeedStone);
+            Pack(ref food,freeFood,need.NeedFood);
+            if(load==ReliefCapacity)return null;
+            OverlandCargoBundle cargo=default;
+            cargo.Wood=TakeStock(source,OverlandCargoType.Wood,wood);
+            cargo.Stone=TakeStock(source,OverlandCargoType.Stone,stone);
+            cargo.Grain=TakeStock(source,OverlandCargoType.Grain,food);
+            cargo.Fish=TakeStock(source,OverlandCargoType.Fish,food-cargo.Grain);
+            cargo.Meat=TakeStock(source,OverlandCargoType.Meat,food-cargo.Grain-cargo.Fish);
+            cargo.Fruit=TakeStock(source,OverlandCargoType.Fruit,food-cargo.Grain-cargo.Fish-cargo.Meat);
+            return new OverlandDispatch
+            {
+                Kind=OverlandDispatchKind.ReconstructionAid,ForwardOnLink=forward,UsesWagon=cargo.TotalUnits>=8,
+                FromSiteKey=key,ToSiteKey=recipient.Id,FromCityId=donor.Id,ToCityId=recipient.Id,
+                FromStockCityId=StockIdForSite(key,key<0),ToStockCityId=recipient.Id,
+                FromName=name,ToName=destination,RealmName=donor.Realm.Name,CultureFamily=family,
+                LeaderName=PickLeaderName(world,donor,key),PartySize=cargo.TotalUnits>=8?6:3,
+                OutboundCargo=cargo,CargoRealmId=donor.Realm.Id,
+                DemandReason=$"{name}支援{destination}战后重建 · {cargo.Summary()} · 卸货后空车回程",
+                TravelDurationSeconds=Math.Max(16,seconds)
+            };
+        }
+
+        // Keep the v12 waybill layout. Inactive cargo, invalid destinations
+        // and phantom return purchases have no valid representation as aid.
+        internal static bool ValidReliefRecord(OverlandDispatch trip,int cities)
+        {
+            var goods=trip.OutboundCargo;
+            bool village=trip.FromSiteKey<0;
+            return trip.ToSiteKey>=0 && trip.ToSiteKey==trip.ToCityId && trip.ToStockCityId==trip.ToCityId &&
+                trip.FromSiteKey!=int.MinValue && (village ? trip.FromCityId==trip.ToCityId && trip.FromStockCityId>=cities :
+                    trip.FromSiteKey==trip.FromCityId) && trip.FromStockCityId==StockIdForSite(trip.FromSiteKey,village) &&
+                trip.PartySize>0 && trip.MigrantsCount==0 && trip.ReturnCargo.IsEmpty &&
+                trip.DesiredBuyType==OverlandCargoType.None && trip.DesiredBuyAmount==0 &&
+                goods.Pelts==0 && goods.Gold==0 && goods.Iron==0 && goods.TotalUnits<=ReliefCapacity &&
+                (trip.Returning ? goods.IsEmpty : !goods.IsEmpty && trip.CargoRealmId>=0);
+        }
+
+        static bool ReadyToUnloadAid(EmpireWorld world,OverlandDispatch trip)
+        {
+            var from=world.CityByKey(trip.FromCityId);
+            var to=world.CityByKey(trip.ToCityId);
+            bool village=trip.FromSiteKey<0;
+            var rural=village ? RuralSettlementSystem.ById(-trip.FromSiteKey) : null;
+            if(from?.Realm?.Id==trip.CargoRealmId && to?.Realm==from.Realm &&
+                !IsCityUnderAttack(world,from) && !IsCityUnderAttack(world,to) && (!village || rural!=null))
+            {
+                if(AidRoute(world,from,to,rural))return true;
+                // The first frames after loading a save may not have
+                // republished the regional graph yet. Hold the same cargo.
+                if(!village && !RoadNetwork.RoadPlansComplete &&
+                    RoadNetwork.PlanOf(from.Key<to.Key ? (from.Key,to.Key) : (to.Key,from.Key))==null)return false;
+            }
+            AbortForSiegeBlockade(world,trip);
+            return false;
+        }
+
+        static void RefundAid(EmpireWorld world,OverlandDispatch trip)
+        {
+            int store=trip.FromStockCityId;
+            var home=world.CityByKey(trip.FromCityId);
+            if(home?.Alive!=true || home.Realm?.Id!=trip.CargoRealmId)
+            {
+                var substitute=world.RealmByKey(trip.CargoRealmId)?.Capital;
+                if(substitute?.Alive==true){home=substitute;store=home.Id;}
+            }
+            else if(trip.FromSiteKey<0)
+            {
+                var rural=RuralSettlementSystem.ById(-trip.FromSiteKey);
+                if(rural==null || !ProvincialEconomy.Active(world,rural) ||
+                    RuralSettlementSystem.CityOf(rural)!=home)store=home.Id;
+            }
+            Deliver(world,store,home?.Id??trip.FromCityId,trip.CargoRealmId,trip.OutboundCargo);
+        }
+    }
+}

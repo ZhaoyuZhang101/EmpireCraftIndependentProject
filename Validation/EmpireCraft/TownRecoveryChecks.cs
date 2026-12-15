@@ -162,6 +162,7 @@ public static partial class RulesChecks
         Tick(150,0,true);
         Check(!Ledger().IncidentAt(ring,other,out _,out _) && !Ledger().IncidentAt(ring,first,out _,out _) &&
             Ledger().HasLoss && Ledger().SpentWood==reserved,"smoke dissipates without deleting damage or spending materials");
-        Console.WriteLine($"PASS city recovery, material reservations, labour, siege pause, district persistence and save reload ({checks} checks)");
+        CheckRecoveryFreight();
+        Console.WriteLine($"PASS city recovery, material reservations, labour, siege pause, relief freight and save reload ({checks} checks)");
     }
 }

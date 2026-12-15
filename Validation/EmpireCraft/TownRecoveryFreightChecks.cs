@@ -1,0 +1,205 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using EmpireCraft.Core;
+using Orbis.Flat;
+
+public static partial class RulesChecks
+{
+    static void CheckRecoveryFreight()
+    {
+        FrameClock.Reset(); FrameJobs.Reset(); SimulationFrameBudget.Reset();
+        var map=RoadMap("Paid reconstruction");
+        var world=new EmpireWorld(map,901); world.Activate();
+        var realm=RoadRealm(world,31,15,"衡水");
+        var town=realm.Capital;
+        var donor=WorldOps.FoundCity(world,map.Index(41,15),realm,"临溪");
+        for(int x=32;x<=36;x++) WorldOps.ClaimTile(world,town,map.Index(x,15));
+        for(int x=40;x>=37;x--) WorldOps.ClaimTile(world,donor,map.Index(x,15));
+        town.Population=donor.Population=200;
+        RoadFrames(new EmpireRunner(world,0),0,96);
+        var key=(town.Key,donor.Key);
+        var data=FlatHarvestResources.Of(map);
+        var dest=data.CityStock(town.Id);
+        var origin=data.CityStock(donor.Id);
+        void Supply(City city,TownCargo c)=>FlatHarvestResources.StoreCargo(map,realm.Id,city.Id,c);
+        var jobs=new List<OverlandDispatch>();
+        var scheduler=new FreightService();
+        OverlandDispatch Book()
+        {
+            jobs.Clear();
+            scheduler.Poll(world,1,jobs);
+            return jobs.SingleOrDefault();
+        }
+        void Damage(City city,int level)
+        {
+            TownWallDefense.Sync(city,city.Id,city.Tile,2,0,1);
+            var post=city.GetOrCreate().town_wall_posts[city.Tile];
+            post.damage=(ulong)level<<4;
+            TownWallDefense.RecordLoss(post,2);
+        }
+        double Work(double seconds,int crew)=>TownWallDefense.AdvanceRecovery(town,town.Id,town.Tile,seconds,crew,false);
+        TownReconstruction Ledger()=>TownWallDefense.RecoveryAt(town,town.Id,town.Tile);
+        town.PioneerTimberReserve=8;
+        donor.PioneerTimberReserve=7;
+        Supply(town,new TownCargo{Wood=8});
+        Supply(donor,new TownCargo{Wood=25,Stone=19,Fruit=21,Fish=7});
+        Damage(town,3);
+        Check(Work(3,2)==0 && !Ledger().Funded,"no relief may be spent before its arrival");
+        Check(Book()==null && origin.Wood==25,"a planned road has no relief carts");
+        RoadBuildingSystem.ConnectByPower(town,donor,out int built);
+        Check(built==1,"paid recovery road");
+        var trip=Book();
+        Check(trip!=null && trip.Kind==OverlandDispatchKind.ReconstructionAid && trip.IsFreight && trip.FromCityId==donor.Id &&
+            trip.ToCityId==town.Id && trip.Payload.TotalUnits==18 && trip.Payload.Stone>=2 &&
+            trip.Payload.Wood>=6 && trip.Payload.Fish+trip.Payload.Fruit>=2 &&
+            trip.MapCaption().Contains("重建") && trip.Manifest().Contains(donor.Name),
+            "pack one complete working stage before filling the relief wagon");
+        RecoverySupply Needs()=>OverlandEconomyDirector.SurveyRepairs(town);
+        void Tick(double fraction)=>OverlandEconomyDirector.TickDispatch(world,trip,(float)fraction*trip.TravelDurationSeconds,1);
+        void SaveLeg()
+        {
+            var bytes=EmpireSave.Encode(world,12);
+            var copy=EmpireSave.Decode(bytes,map);
+            var d=copy.OverlandDispatches.Single();
+            Check(bytes.SequenceEqual(EmpireSave.Encode(copy,12)) && d.Id==trip.Id && d.Phase==trip.Phase &&
+                d.Manifest()==trip.Manifest() && d.IsFreight && d.Payload.TotalUnits==trip.Payload.TotalUnits,
+                "relief uses the existing v12 record and restores the precise travel leg");
+        }
+        Check(origin.Wood==13 && origin.Stone==15 && origin.Fish==5 && dest.Wood==8 &&
+            data.Camp.Wood==33 && data.RealmStock(realm.Id).Wood==33,
+            "spare stores only, excluding the first-house timber and household reserve");
+        var waiting=Needs();
+        Check(waiting.ArrivingTimber==12 && waiting.ArrivingStone==4 && waiting.ArrivingFood==2 &&
+            waiting.Deliveries==1 && waiting.NeedTimber==24 && waiting.NeedStone==5 && waiting.NeedFood==7 &&
+            Work(2,3)==0 && Ledger().Labour==0,"in-transit goods reduce requests, never cover a live invoice");
+        Check(Book()==null && OverlandEconomyDirector.TryCreateDemandDispatch(world,
+            donor.Id,false,donor.Name,donor.Id,realm.Name,"Huaxia",
+            town.Id,false,town.Name,town.Id,realm.Name,"Huaxia",15)==null,
+            "crossing a survey in reverse cannot reserve a second load");
+        SaveLeg();
+        bool rejected=false;
+        trip.ToStockCityId=donor.Id;
+        try{EmpireSave.Decode(EmpireSave.Encode(world,12),map);}
+        catch(System.IO.InvalidDataException){rejected=true;}
+        finally{trip.ToStockCityId=town.Id;}
+        Check(rejected,"an edited manifest cannot redirect relief into an unrelated warehouse");
+        Tick(.7); SaveLeg();
+        var link=RoadBuildingSystem.Get(key);
+        int grade=link.grade;
+        link.grade=0;
+        Tick(1);
+        OverlandEconomyDirector.AbortForSiegeBlockade(world,trip);
+        Check(trip.IsFinished && world.OverlandDispatches.Count==0 && origin.Wood==25 && origin.Stone==19 &&
+            origin.Fish==7 && dest.Wood==8 && Needs().Deliveries==0 && Needs().NeedTimber==36,
+            "lost route refunds the same cart only once");
+        link.grade=grade;
+        trip=Book();
+        Check(trip?.Kind==OverlandDispatchKind.ReconstructionAid,"restored road can be used again");
+        Tick(.99); SaveLeg();
+        Check(trip.Stop==FreightStop.Unloading && Work(.1,3)==0,"cargo is not usable during unloading");
+        Tick(.02);
+        Check(trip.Returning && trip.Payload.IsEmpty && dest.Wood==20 && dest.Stone==4 && dest.Fish==2 &&
+            Needs().Deliveries==0 && Needs().NeedTimber==24 && Ledger().Labour==0,
+            "one-way aid arrives before work; it cannot purchase away the neighbouring relief");
+        SaveLeg();
+        Tick(2); Tick(2);
+        Check(trip.IsFinished && dest.Wood==20 && data.Camp.Wood==33 && Work(1,2)==1 &&
+            Ledger().Labour==2 && Ledger().SpentWood==6 && dest.Wood==14 && dest.Stone==2 && dest.Fish==0 &&
+            data.Camp.Wood==27 && data.Camp.Fish==5 && Needs().NeedTimber==24,
+            "only the first paid shift consumes the delivered stock and accepted fish rations");
+        Supply(donor,new TownCargo{Wood=48,Stone=48,Grain=48});
+        int loads=0;
+        while(Needs().Short && ++loads<=5)
+        {
+            var before=Needs();
+            trip=Book();
+            Check(trip?.Kind==OverlandDispatchKind.ReconstructionAid && trip.Payload.Wood<=before.NeedTimber &&
+                trip.Payload.Stone<=before.NeedStone && trip.Payload.Grain<=before.NeedFood,
+                "a second shipment is capped to the still-uncovered recovery bill");
+            Tick(2); Tick(2);
+        }
+        Check(loads==2 && !Needs().Short && Ledger().FireContained &&
+            dest.Wood==38 && dest.Stone==7 && dest.Grain==7,"exact final delivery and no surplus relief");
+        // A buyer booked before the damage cannot carry away the materials
+        // that just arrived. The traveller should return with an empty cart.
+        var buyer=new OverlandDispatch { Kind=OverlandDispatchKind.CityProcurement,
+            FromCityId=donor.Id,FromSiteKey=donor.Id,FromStockCityId=donor.Id,
+            ToCityId=town.Id,ToSiteKey=town.Id,ToStockCityId=town.Id,
+            DesiredBuyType=OverlandCargoType.Wood,DesiredBuyAmount=25,TravelDurationSeconds=20 };
+        OverlandEconomyDirector.TickDispatch(world,buyer,25,1);
+        Check(buyer.Returning && buyer.Payload.IsEmpty && dest.Wood==38,"protect paid local reconstruction reserves");
+        Check(Work(1000,3)>0 && Ledger()==null && dest.Wood==town.PioneerTimberReserve &&
+            dest.Stone==0 && dest.Grain==0 && !Needs().Active,"all work paid, first-house reserve survives");
+        // Reload an actual trip, including the campaign's road book and the
+        // separately saved map. No external camera or new material injection.
+        Damage(town,1);
+        trip=Book(); Tick(.6);
+        long id=trip.Id;
+        var retired=trip;
+        var retiredWorld=world;
+        var saved=EmpireSave.Encode(world);
+        map=FlatSave.Decode(FlatSave.Encode(map));
+        FlatTerrainAnalysis.Build(map,default,false);
+        world=EmpireSave.Decode(saved,map);
+        world.Activate();
+        town=world.Cities[town.Id]; donor=world.Cities[donor.Id]; realm=town.Realm;
+        data=FlatHarvestResources.Of(map);
+        dest=data.CityStock(town.Id);
+        origin=data.CityStock(donor.Id);
+        trip=world.OverlandDispatches.Single();
+        Check(trip.Id==id && trip.Kind==OverlandDispatchKind.ReconstructionAid &&
+            trip.Payload.TotalUnits==18 && Ledger()?.Outstanding==2 && Needs().Deliveries==1,
+            "campaign load preserves freight and the separate recovery order");
+        RoadFrames(new EmpireRunner(world,0),0,96);
+        int wood=dest.Wood, retained=origin.Wood;
+        OverlandEconomyDirector.TickDispatch(retiredWorld,retired,600,1);
+        OverlandEconomyDirector.TickDispatch(world,retired,600,1);
+        OverlandEconomyDirector.AbortForSiegeBlockade(world,retired);
+        Check(retired.Progress<.7f && dest.Wood==wood && origin.Wood==retained &&
+            world.OverlandDispatches.Single()==trip,"a detached pre-load actor cannot settle or refund another generation's waybill");
+        Tick(2); Tick(2);
+        Check(trip.IsFinished && world.OverlandDispatches.Count==0 && !Needs().Short && Work(1000,3)>0 &&
+            Ledger()==null,"restored cart completes once after the road survey republishes");
+        CheckVillageRelief();
+    }
+
+    static void CheckVillageRelief()
+    {
+        var world=CommerceFixture(CountryTrade.Grain,out var rural);
+        var map=world.Map;
+        var home=world.Cities[0];
+        var stocks=FlatHarvestResources.Of(map);
+        int key=OverlandEconomyDirector.StockIdForSite(-rural.id,true);
+        FlatHarvestResources.StoreCargo(map,home.Realm.Id,key,new TownCargo{Wood=20,Stone=7,Fish=22});
+        var village=stocks.CityStock(key);
+        var town=stocks.CityStock(home.Id);
+        TownWallDefense.Sync(home,home.Id,home.Tile,1,0,1);
+        var post=home.GetOrCreate().town_wall_posts[home.Tile];
+        post.damage=1;
+        TownWallDefense.RecordLoss(post,0);
+        var service=new FreightService();
+        var jobs=new List<OverlandDispatch>();
+        OverlandDispatch Next(){jobs.Clear();service.Poll(world,1,jobs);return jobs.SingleOrDefault();}
+        void Tick(OverlandDispatch d)=>OverlandEconomyDirector.TickDispatch(world,d,300,1);
+        var route=Enumerable.Range(18,5).Select(x=>map.Index(x,16)).ToArray();
+        var build=RoadConstructionProject.Create(1,map,home.Id,-rural.id,home.Name,rural.name,home.Realm.Name,"Huaxia",route);
+        build.Tick(map,2);
+        Check(Next()==null && village.Wood==20,"no rural relief before the lane is finished");
+        build.Tick(map,30);
+        var trip=Next();
+        Check(trip?.Kind==OverlandDispatchKind.ReconstructionAid && trip.FromSiteKey==-rural.id &&
+            village.Wood==8 && village.Stone==4 && village.Fish==19 && trip.Payload.TotalUnits==18 &&
+            town.Wood==0 && Next()==null,"village loads spare resources exactly once at its own depot");
+        map.Buildings[route[2]]=Structure.None;
+        Tick(trip);Tick(trip);
+        Check(trip.IsFinished && village.Wood==20 && village.Stone==7 && village.Fish==22 && town.Wood==0,
+            "an interrupted lane puts the manifest back in rural stock exactly once");
+        map.Buildings[route[2]]=Structure.Road;
+        trip=Next(); Tick(trip);Tick(trip);
+        Check(town.Wood==12 && town.Stone==3 && town.Fish==3 &&
+            TownWallDefense.AdvanceRecovery(home,home.Id,home.Tile,100,3,false)>0 &&
+            post.recovery==null && stocks.Camp.Wood==8 && stocks.Camp.Fish==19,
+            "rural reserves supply the parent's labour and paid building materials");
+    }
+}

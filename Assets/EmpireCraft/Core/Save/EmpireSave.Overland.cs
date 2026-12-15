@@ -49,12 +49,14 @@ namespace EmpireCraft.Core
                 };
                 Check(d.Id > previous && d.Id < world.NextRecordId && d.FromSiteKey != d.ToSiteKey &&
                     d.FromStockCityId >= 0 && d.ToStockCityId >= 0 && d.DemandReason.Length <= 4096 &&
-                    d.Kind <= OverlandDispatchKind.SuburbanMigration && d.Phase <= OverlandPhase.Returning &&
+                    d.Kind <= OverlandDispatchKind.ReconstructionAid && d.Phase <= OverlandPhase.Returning &&
                     d.DesiredBuyType <= OverlandCargoType.Iron && d.Progress >= 0 && d.Progress <= 1 &&
                     d.TravelDurationSeconds > 0 && !float.IsInfinity(d.TravelDurationSeconds) &&
                     d.RoadSpeedMultiplier > 0 && !float.IsInfinity(d.RoadSpeedMultiplier), "Invalid overland dispatch");
                 d.DestinationSettled = d.Phase == OverlandPhase.Returning;
                 Check(d.DestinationSettled ? d.OutboundCargo.IsEmpty : d.ReturnCargo.IsEmpty, "Invalid cargo for the saved travel leg");
+                if(d.Kind==OverlandDispatchKind.ReconstructionAid)
+                    Check(OverlandEconomyDirector.ValidReliefRecord(d,world.Cities.Count),"Invalid reconstruction relief manifest");
                 previous = d.Id;
                 world.OverlandDispatches.Add(d);
             }

@@ -10,7 +10,8 @@ namespace EmpireCraft.Core
         VillageToCitySupply = 1,  // 村庄进城售货与采买置换
         CityProcurement = 2,      // 紧缺物资进城采买
         PopulationMigration = 3,  // 城际人口迁移 / 移居行旅（单程落户，真实人口增减）
-        SuburbanMigration = 4     // 城市人口向郊区村庄外迁（郊区化，真实扣城增村并推动升级卫星镇）
+        SuburbanMigration = 4,    // 城市人口向郊区村庄外迁（郊区化，真实扣城增村并推动升级卫星镇）
+        ReconstructionAid = 5    // 民用重建物资，单向交付，不在灾区回购
     }
 
     public enum OverlandCargoType : byte
@@ -147,6 +148,7 @@ namespace EmpireCraft.Core
             OverlandDispatchKind.CityProcurement => "进城采买",
             OverlandDispatchKind.PopulationMigration => "迁徙行旅",
             OverlandDispatchKind.SuburbanMigration => "郊区外迁",
+            OverlandDispatchKind.ReconstructionAid => "重建援运",
             _ => "行旅"
         };
 
@@ -373,7 +375,7 @@ namespace EmpireCraft.Core
     /// caravan, village supplier, procurement party, or migrant group genuinely needs to depart.
     /// Zero demand => zero dispatches (never spawns fake animation loops!).
     /// </summary>
-    public static class OverlandEconomyDirector
+    public static partial class OverlandEconomyDirector
     {
         public static int GetSuburbanPopulation(EmpireWorld world, RuralSettlement rural, City parentCity)
         {
@@ -645,11 +647,14 @@ namespace EmpireCraft.Core
         public static void AbortForSiegeBlockade(EmpireWorld world, OverlandDispatch d)
         {
             if (d == null || d.IsFinished) return;
+            if(d.Kind==OverlandDispatchKind.ReconstructionAid &&
+                (world?.Map==null || world!=EmpireWorld.Current || !world.OverlandDispatches.Contains(d)))return;
             if (world?.Map != null)
             {
                 if (!d.OutboundCargo.IsEmpty && !d.DestinationSettled)
                 {
-                    Deliver(world, d.FromStockCityId, d.FromCityId, d.CargoRealmId, d.OutboundCargo);
+                    if(d.Kind==OverlandDispatchKind.ReconstructionAid)RefundAid(world,d);
+                    else Deliver(world, d.FromStockCityId, d.FromCityId, d.CargoRealmId, d.OutboundCargo);
                     d.OutboundCargo = default;
                 }
                 if (!d.ReturnCargo.IsEmpty && !d.HomeSettled)
@@ -732,6 +737,30 @@ namespace EmpireCraft.Core
             if(villageA && stockIdA<world.Cities.Count || villageB && stockIdB<world.Cities.Count)return null;
             var stA = harvest.CityStock(stockIdA);
             var stB = harvest.CityStock(stockIdB);
+
+            // A village and its seat pay for repairs from the same city
+            // treasury. Cargo carried down the village lane is still booked
+            // out of the village's own warehouse until physical delivery.
+            var repairsA=villageA ? default : SurveyRepairs(cA);
+            var repairsB=villageB ? default : SurveyRepairs(cB);
+            if(repairsA.Active || repairsB.Active)
+            {
+                foreach(var active in world.OverlandDispatches)
+                    if(!active.IsFinished &&
+                        (active.FromSiteKey==keyA && active.ToSiteKey==keyB ||
+                         active.FromSiteKey==keyB && active.ToSiteKey==keyA ||
+                         villageA && (active.FromSiteKey==keyA || active.ToSiteKey==keyA) ||
+                         villageB && (active.FromSiteKey==keyB || active.ToSiteKey==keyB)))return null;
+                if(cA?.Realm!=null && cA.Realm==cB?.Realm && (repairsA.Short || repairsB.Short))
+                {
+                    if(!AidRoute(world,cA,cB,ruralRec))return null;
+                    var trip=repairsA.Short ? PackAid(world,cB,keyB,nameB,familyB,stB,repairsB,
+                        cA,nameA,repairsA,false,travelSeconds) : null;
+                    if(trip==null && repairsB.Short)trip=PackAid(world,cA,keyA,nameA,familyA,stA,repairsA,
+                        cB,nameB,repairsB,true,travelSeconds);
+                    if(trip!=null)return trip;
+                }
+            }
 
             // 1. Village <-> City real supply & procurement exchange (乡货进城 / 采买置换)
             if (villageA != villageB)
@@ -847,7 +876,7 @@ namespace EmpireCraft.Core
             if (villageA || villageB) return null;
 
             // 2. Inter-City Trade Caravan (城际跑商：真实盈余换对方缺口)
-            if (TryPickBestTradeLeg(stA, stB, out var sendTypeA, out int sendAmtA, out var buyBackA))
+            if (TryPickBestTradeLeg(stA, stB, repairsA, out var sendTypeA, out int sendAmtA, out var buyBackA))
             {
                 var bundle = default(OverlandCargoBundle);
                 bundle.Add(sendTypeA, TakeStock(stA, sendTypeA, sendAmtA));
@@ -874,7 +903,7 @@ namespace EmpireCraft.Core
                     };
                 }
             }
-            if (TryPickBestTradeLeg(stB, stA, out var sendTypeB, out int sendAmtB, out var buyBackB))
+            if (TryPickBestTradeLeg(stB, stA, repairsB, out var sendTypeB, out int sendAmtB, out var buyBackB))
             {
                 var bundle = default(OverlandCargoBundle);
                 bundle.Add(sendTypeB, TakeStock(stB, sendTypeB, sendAmtB));
@@ -987,6 +1016,18 @@ namespace EmpireCraft.Core
             d.RoadSpeedMultiplier = Math.Max(0.25f, roadSpeedMultiplier);
             float speed = d.RoadSpeedMultiplier / Math.Max(4f, d.TravelDurationSeconds);
 
+            if(d.Kind==OverlandDispatchKind.ReconstructionAid)
+            {
+                if(world!=EmpireWorld.Current || world.PendingPortedState!=null)return;
+                // After reload even an old actor with the same numeric ID
+                // cannot settle the new record. Only scan at a handover.
+                if(d.Returning ? d.Progress<=speed*dt : d.Progress+speed*dt>=1f)
+                {
+                    if(!world.OverlandDispatches.Contains(d))return;
+                    if(!d.Returning && !ReadyToUnloadAid(world,d))return;
+                }
+            }
+
             // Political redistricting can invalidate an in-flight local road
             // even if the two old addresses still exist. Check at settlement,
             // not on every frame. Legacy independent sellers carry no owner.
@@ -1061,10 +1102,13 @@ namespace EmpireCraft.Core
 
             // 2. Load real return procurement/exchange goods from destination surplus!
             d.CargoRealmId = world.CityByKey(d.ToCityId)?.Realm?.Id ?? -1;
+            if(d.Kind==OverlandDispatchKind.ReconstructionAid)return;
+            var repairs=d.ToSiteKey<0 ? default : SurveyRepairs(world.CityByKey(d.ToCityId));
             if (d.DesiredBuyType != OverlandCargoType.None && d.DesiredBuyAmount > 0 && outbound.Get(d.DesiredBuyType)==0)
             {
                 int have = ReadStock(destStock, d.DesiredBuyType);
                 int reserve = d.DesiredBuyType == OverlandCargoType.Pelts ? 1 : 6;
+                if(repairs.Active)reserve=Math.Max(reserve,repairs.Keep(destStock,d.DesiredBuyType));
                 if (have > reserve)
                 {
                     int bought = TakeStock(destStock, d.DesiredBuyType, Math.Min(d.DesiredBuyAmount, have - reserve));
@@ -1080,6 +1124,7 @@ namespace EmpireCraft.Core
                 {
                     if(outbound.Get(kind)>0)continue;
                     int reserve = Math.Max(kind == OverlandCargoType.Pelts ? 2 : 12,ReadStock(home,kind));
+                    if(repairs.Active)reserve=Math.Max(reserve,repairs.Keep(destStock,kind));
                     int have = ReadStock(destStock, kind);
                     if (have > reserve)
                     {
@@ -1106,7 +1151,7 @@ namespace EmpireCraft.Core
             $"{from}盈余{load.Summary()}，运赴{to}" +
                 (desired==OverlandCargoType.None ? "" : "置换"+OverlandCargoBundle.NameOf(desired));
 
-        static bool TryPickBestTradeLeg(HarvestStockpile from, HarvestStockpile to,
+        static bool TryPickBestTradeLeg(HarvestStockpile from, HarvestStockpile to,RecoverySupply repairs,
             out OverlandCargoType sendType, out int sendAmt, out OverlandCargoType returnType)
         {
             sendType = OverlandCargoType.None;
@@ -1121,9 +1166,12 @@ namespace EmpireCraft.Core
                 int spread = f - t;
                 if (f >= minHave && spread >= minSpread && spread > bestSpread)
                 {
+                    int sell=Math.Min(kind == OverlandCargoType.Pelts ? 4 : 20, Math.Max(2, spread / 2));
+                    if(repairs.Active)sell=Math.Min(sell,f-repairs.Keep(from,kind));
+                    if(sell<=0)continue;
                     bestSpread = spread;
                     sendType = kind;
-                    sendAmt = Math.Min(kind == OverlandCargoType.Pelts ? 4 : 20, Math.Max(2, spread / 2));
+                    sendAmt = sell;
                 }
             }
             if (sendType == OverlandCargoType.None) return false;

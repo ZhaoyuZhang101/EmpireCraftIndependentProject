@@ -10,7 +10,7 @@ namespace EmpireCraft.Core
         // The clock already persisted since save v12 includes both stops. The money,
         // reservations and stock transfers still belong exclusively to the director.
         public bool Returning => Phase == OverlandPhase.Returning;
-        public bool IsFreight => Kind <= OverlandDispatchKind.CityProcurement;
+        public bool IsFreight => Kind<=OverlandDispatchKind.CityProcurement || Kind==OverlandDispatchKind.ReconstructionAid;
         public OverlandCargoBundle Payload => Returning ? ReturnCargo : OutboundCargo;
         public string Destination => Returning ? FromName : ToName;
         public float HandlingFraction => Payload.IsEmpty || IsFinished ? 0f :
