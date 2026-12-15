@@ -84,12 +84,15 @@ namespace Orbis.Flat
         // another depth target, so use the bridge receiver's transparent
         // material only where the street pass left depth untouched. It does
         // not paint a base colour and is never submitted as a caster.
+        internal bool ReceivesStreetShadows => attached && useStreetShadows && paving && streetBed
+#if UNITY_EDITOR
+            && !SkipOpenGround
+#endif
+            ;
+
         void ReceiveOnTerrain()
         {
-            if(!paving || !streetBed || ShadowResolution==0)return;
-#if UNITY_EDITOR
-            if(SkipOpenGround)return;
-#endif
+            if(!ReceivesStreetShadows)return;
             if(!openGround)
             {
                 openGround=new Mesh{name="Street / open ground light",hideFlags=HideFlags.DontSave};
