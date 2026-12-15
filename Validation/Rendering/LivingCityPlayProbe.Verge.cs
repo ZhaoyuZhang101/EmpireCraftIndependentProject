@@ -212,9 +212,8 @@ namespace Orbis.Flat
             Check(maxRoot<=.52f && maxReach<=4.4f,"verge exceeds road or culling margin");
         }
 
-        static async Task CheckStreetVerge()
+        static async Task<(PlanetLocation middle,PlanetLocation bank,float span)> OpenDeltaBank()
         {
-            CheckVergeModels();
             var catalogue=new TownSiteCatalog(site.City.World);
             catalogue.Refresh();
             var delta=catalogue.Sites.Where(s=>s.Scale>0 && site.LocalMetres(s.Location).magnitude<500).ToArray();
@@ -233,7 +232,13 @@ namespace Orbis.Flat
             await CentreOn(middle,694.5f);
             await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.AdjacentSites>0,"joined street",35);
             await Frames(85);
-            var bank=SurveyVerge(demo.Streets);
+            return (middle,SurveyVerge(demo.Streets),span);
+        }
+
+        static async Task CheckStreetVerge()
+        {
+            CheckVergeModels();
+            var (middle,bank,span)=await OpenDeltaBank();
             InspectVerge("approach");
             foreach(int zoom in new[]{85,240,600})
             {
