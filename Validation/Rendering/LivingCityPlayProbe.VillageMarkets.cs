@@ -134,7 +134,7 @@ namespace Orbis.Flat
             finally
             {
                 demo.CloseCityWindow();
-                if(trip!=null)world.OverlandDispatches.Remove(trip);
+                if(trip!=null && !trip.IsFinished)OverlandEconomyDirector.AbortForSiegeBlockade(world,trip);
                 (local.Grain,local.Meat,local.Fish,local.Fruit,local.Wood,town.Grain,town.Wood)=old;
                 panel.targetTexture=previous; panel.clearColor=clear; panel.colorClearValue=clearValue;
                 target.Release(); UnityEngine.Object.Destroy(target);
