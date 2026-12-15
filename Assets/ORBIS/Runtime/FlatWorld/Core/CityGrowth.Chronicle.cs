@@ -60,6 +60,7 @@ namespace Orbis.Flat
                 HalfExtent=source.HalfExtent, FoundingScale=source.FoundingScale, IsCapital=source.IsCapital,
                 RuralStage=preview?-1:source.RuralStage, Trade=preview?CountryTrade.None:source.Trade,
                 Twins=preview ? Array.Empty<CityTwinJoin>() : source.Twins,
+                PassengerCorridors=preview?null:source.PassengerCorridors,
                 Style=style, Form=style switch
                 {
                     MetropolitanStyle.Imperial=>CityForm.Grid,

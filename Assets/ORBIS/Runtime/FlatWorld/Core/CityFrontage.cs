@@ -32,11 +32,13 @@ namespace Orbis.Flat
             if (limit<=0) return;
             var g=city.Graph;
             // Favour through roads and inner shopping streets before filling alleys.
-            for (int pass=0;pass<3;pass++)
+            int passes=city.PassengerTerminal==null?3:4;
+            for (int pass=0;pass<passes;pass++)
             foreach (var e in g.Edges)
             {
-                if (!e.Alive || e.Bridge || e.Class>=StreetClass.Expressway || (pass!=2 && (e.Class==StreetClass.Lane)!=(pass==1))) continue;
+                if (!e.Alive || e.Bridge || e.Class>=StreetClass.Expressway || (pass<2 && (e.Class==StreetClass.Lane)!=(pass==1))) continue;
                 var a=g.PA(e); var z=g.PB(e);
+                if(pass==3 && CityGeometry.SegmentDistance(city.PassengerTerminal.Stop,a,z,out _)>110)continue;
                 var delta=z-a;
                 double length=delta.Length;
                 if(length<7.8 || CityPoint.Distance((a+z)*.5,city.Site.Centre)>city.OldRadius+length*.5+20)continue;
@@ -52,13 +54,17 @@ namespace Orbis.Flat
                     // A second, shallow shopfront bay can fit behind bends. Leave
                     // the original doors at full height and a clear walking margin.
                     if (pass==2) { width=6.14; depth=6.12; }
+                    // Narrow shop-houses along station streets. As elsewhere,
+                    // preserve the full access lane, doorway and parcel setback.
+                    if (pass==3) { width=5.55; depth=5.52; }
                     double pitch=width+.72;
                     double start=width*.5+.54+Math.Min(1.7,(length%pitch)*.5);
                     for(double s=start;s+width*.5+.28<length;)
                     {
                         var c=a+dir*s+inward*(offset+depth*.5);
-                        double step=pass==2 ? .85 : 1.65;
+                        double step=pass>=2 ? .85 : 1.65;
                         s+=step;
+                        if(pass==3 && CityPoint.Distance(c,city.PassengerTerminal.Stop)>110)continue;
                         if (city.Field.IsBlocked(c) || (c-city.Site.Centre).Length<11.0 ||
                             !CityGeometry.Contains(city.Core,c)) continue;
                         var zone=ZoneAt(city,c,.5);

@@ -12,7 +12,7 @@ namespace Orbis.Flat
             StreetClass.Expressway => Math.Min(5.05, pavement * .55),
             StreetClass.Trunk or StreetClass.Arterial => Math.Min(3.62, pavement * .64),
             StreetClass.Street => Math.Min(2.26, pavement * .70),
-            StreetClass.Rail => 1.1,
+            StreetClass.Rail => Math.Min(2.16,pavement),
             _ => Math.Min(1.48, pavement * .70)
         };
 
@@ -123,7 +123,15 @@ namespace Orbis.Flat
                                 if(survey.StopRoad(p.X,p.Y) && !(cls==StreetClass.Trunk &&
                                     city.TwinApproach(p,Math.Max(3.65,(outer+.5)*mpp))))continue;
                             }
-                            paint(x,y,colour,(int)(255*Math.Min(coverage,1)));
+                            var ink=colour;
+                            if(cls==StreetClass.Rail && city.PassengerTerminal is CityRailTerminal stop)
+                            {
+                                var local=new CityPoint(ox+(x+.5)*mpp,oy+(y+.5)*mpp);
+                                double phase=CityPoint.Dot(local-stop.Stop,stop.Axis)/Math.Max(10.4,mpp*6.4);
+                                bool dash=phase-Math.Floor(phase)>.55;
+                                ink=rim || !dash ? ((byte)82,(byte)97,(byte)114) : ((byte)235,(byte)238,(byte)240);
+                            }
+                            paint(x,y,ink,(int)(255*Math.Min(coverage,1)));
                         }
                     }
                 }

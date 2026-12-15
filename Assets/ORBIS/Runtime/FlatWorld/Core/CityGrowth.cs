@@ -415,6 +415,8 @@ namespace Orbis.Flat
             {
                 var p = i == steps ? b : CityPoint.Lerp(a, b, i * 5 / len);
                 bool ok = keep(p) && (Graph.Survey == null || !Graph.Survey.StopRoad(p.X,p.Y));
+                if(ok && Era>=4 && Graph.Survey!=null && cls<=StreetClass.Arterial)
+                    ok=CityAvenueConnections.Landing(Graph,p,(b-a).Normalized,cls);
                 if (ok && runStart == null) runStart = p;
                 if ((!ok || i == steps) && runStart != null)
                 {
@@ -719,6 +721,12 @@ namespace Orbis.Flat
         // Era 4: walls come down and become ring roads; rail, station, bridges, a planned grid district, industry.
         void Modernise()
         {
+            if(Site.Terrain is ICityRoadSurvey source && source.StreetGround!=null)
+            {
+                Graph.Survey=source.StreetGround;
+                Graph.Water=Graph.Survey.IsWater;
+                Graph.Blocked=(x,y)=>!Field.Inside(new CityPoint(x,y)) || Graph.Survey.StopRoad(x,y) || Graph.Water(x,y);
+            }
             foreach (var wall in Walls)
             {
                 wall.Demolished = true;
@@ -735,6 +743,7 @@ namespace Orbis.Flat
             Railway();
             if(Themed && Site.Style==MetropolitanStyle.Boulevards)Boulevards();
             GridDistrict();
+            CityAvenueConnections.Weave(Graph,Era);
             if(Themed)CityLayout.ReserveMonuments(this);
             // industry along the railway and the riverside downstream of town, outside the old walls
             if (!double.IsNaN(RailBearing))
@@ -839,78 +848,6 @@ namespace Orbis.Flat
             }
         }
 
-        void Railway()
-        {
-            double best = double.MaxValue, bestA = double.NaN; CityPoint ba = default, bb = default;
-            double dr = OldRadius + 180;
-            for (int b = 0; b < 24; b++)
-            {
-                double a = 2 * Math.PI * b / 24; var n = CityPoint.FromAngle(a); var foot = C + n * dr; var t = n.Perp;
-                // A station is a 120 x 26 metre site alongside the track. Test
-                // its footprint and the full platform before choosing a bearing.
-                if(Graph.Survey!=null)
-                {
-                    var centre=foot-n*22;
-                    if (!CityLayout.OnLand(this,centre,CityGeometry.Quad(centre,t,60,13)) ||
-                        !DryLine(foot-t*63,foot+t*63,2.2)) continue;
-                }
-                CityPoint p = foot - t * Site.HalfExtent * 1.5, q = foot + t * Site.HalfExtent * 1.5;
-                // Rail follows the long axis of a peninsula or the bay side
-                // of a river town unless cutting the slope would be too costly.
-                double cost = Themed ? CityGeometry.AngleBetween(t,Chronicle.Axis,false)*82 : 0;
-                for (double s = -Site.HalfExtent; s <= Site.HalfExtent; s += 20)
-                {
-                    var x = foot + t * s; int k = Field.Index(x); if (k < 0) continue;
-                    if (Field.Steep[k]) cost += 50; else if (Field.IsOpenWater(x)) cost += 40; else if (Field.Water[k]) cost += 3;
-                    if ((Field.Flags[k] & CityField.Urban) != 0) cost += 4;
-                }
-                if (cost < best) { best = cost; bestA = a; ba = p; bb = q; }
-            }
-            if (double.IsNaN(bestA)) return;
-            RailBearing = bestA; railA = ba; railB = bb;
-            InsertClipped(ba, bb, StreetClass.Rail, p => Field.Inside(p) && !Field.Steep[Field.Index(p)] && !Field.IsOpenWater(p), 100);
-            var station = C + CityPoint.FromAngle(bestA, dr);
-            if(Graph.Survey!=null)
-            {
-                bool served=false;
-                foreach(int id in Graph.EdgesNear(station,station,2))
-                {
-                    var e=Graph.Edges[id];
-                    if(e.Class==StreetClass.Rail && CityGeometry.SegmentDistance(station,Graph.PA(e),Graph.PB(e),out _)<.1)
-                    { served=true; break; }
-                }
-                if(!served) { RailBearing=double.NaN; return; }
-            }
-            Station = station;
-            // station avenue towards the old town, ending on the first arterial it meets
-            CityPoint end = C;
-            double bestT = double.MaxValue;
-            foreach (int id in Graph.EdgesNear(station, C, 1))
-            {
-                var e = Graph.Edges[id];
-                if (e.Class != StreetClass.Arterial) continue;
-                if (CityGeometry.Intersect(station, C, Graph.PA(e), Graph.PB(e), out double t, out _) && t < bestT) { bestT = t; end = CityPoint.Lerp(station, C, t); }
-            }
-            if(Site.Terrain is ICityGroundLimits)
-                InsertClipped(station,end,StreetClass.Arterial,p=>Dry(p),20);
-            else Graph.Insert(station, end, StreetClass.Arterial, 4);
-            // Keep a street frontage for the station yards when the historic
-            // shoreline leaves the junction beyond the organic street network.
-            if(terrainBound && !Field.IsBlocked(station))
-            {
-                var across=CityPoint.FromAngle(bestA).Perp;
-                var back=CityPoint.FromAngle(bestA)*(-92);
-                for(int s=-1;s<=1;s+=2)
-                {
-                    var entry=station+back*.23;
-                    var corner=entry+across*(165*s);
-                    InsertClipped(entry,corner,StreetClass.Street,p=>Dry(p));
-                    InsertClipped(corner,corner+back,StreetClass.Street,p=>Dry(p));
-                    InsertClipped(corner+back,entry+back,StreetClass.Street,p=>Dry(p));
-                }
-            }
-        }
-
         void GridDistrict()
         {
             double inner = OldRadius + 60, outer = inner + Math.Max(500, OldRadius * .9);
@@ -1008,6 +945,7 @@ namespace Orbis.Flat
                 for (double s = -rr; s <= rr; s += 460) InsertClipped(C + new CityPoint(s + 230, -rr), C + new CityPoint(s + 230, rr), StreetClass.Arterial, arterialOk, 60);
                 for (double s = -rr; s <= rr; s += 440) InsertClipped(C + new CityPoint(-rr, s + 220), C + new CityPoint(rr, s + 220), StreetClass.Arterial, arterialOk, 60);
             }
+            CityAvenueConnections.Weave(Graph,Era);
             // CBD next to the old town on the station side
             double bearing = Station.HasValue ? (Station.Value - C).Angle : 0;
             CityPoint cbd = C + CityPoint.FromAngle(bearing, OldRadius * .6);

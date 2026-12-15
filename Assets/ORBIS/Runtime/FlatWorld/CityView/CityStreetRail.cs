@@ -29,6 +29,8 @@ namespace Orbis.Flat
             Modern=city.Era>=5;
             if(city.Station is not CityPoint anchor || double.IsNaN(city.RailBearing))return;
             var graph=city.Graph;
+            var planned=city.PassengerTerminal;
+            if(planned!=null)anchor=planned.Crossing;
             var terrain=city.Site.Terrain;
             var side=CityPoint.FromAngle(city.RailBearing);
             Origin=V(anchor); Right=V(side); Axis=V(side.Perp);
@@ -80,7 +82,12 @@ namespace Orbis.Flat
                 }
                 return true;
             }
-            for(int step=0;step<10;step++)
+            if(planned!=null)
+            {
+                if(!Fits((float)planned.Offset))return;
+                Platform=(float)planned.Offset;
+            }
+            else for(int step=0;step<10;step++)
             {
                 float p=26+step*4;
                 if(Fits(p)) {Platform=p;break;}
@@ -97,7 +104,7 @@ namespace Orbis.Flat
                 }
                 return true;
             }
-            Hall=Arcade();
+            Hall=(planned?.Hall??true) && Arcade();
             if(Hall)
             {
                 for(float x=14;x<=29;x+=.3f)

@@ -1,0 +1,186 @@
+using System;
+using System.Collections.Generic;
+
+namespace Orbis.Flat
+{
+    public sealed partial class CitySite
+    {
+        // Null for the standalone historical scenarios. A campaign supplies
+        // the surveyed directions; an empty set means no main-line service.
+        public CityPoint[] PassengerCorridors;
+    }
+
+    // A surveyed city plot. Crossing is the centre of a pre-existing public
+    // street, Stop is where the train and both platform doors actually stop.
+    // All distances are city metres, regardless of atlas magnification.
+    public sealed class CityRailTerminal
+    {
+        public readonly CityPoint Crossing,Stop,Axis,Outward,Entrance;
+        public readonly double Offset;
+        public readonly bool Hall;
+        public readonly CityPoint[] Plot,Walk;
+        internal CityRailTerminal(CityPoint street,CityPoint outward,double offset,bool hall)
+        {
+            Crossing=street; Outward=outward; Axis=outward.Perp;
+            Offset=offset; Stop=street+Axis*offset; Hall=hall;
+            Entrance=street-Outward*3.09;
+            double width=hall?15.5:5.6;
+            Plot=CityGeometry.Quad(Stop-outward*(width*.5),Axis,18.62,width*.5);
+            Walk=CityGeometry.Quad(Entrance+Axis*(offset*.5),Axis,Math.Abs(offset)*.5,1.68);
+        }
+
+        internal bool Occupies(CityPoint[] polygon,double x0,double y0,double x1,double y1,double pad)
+        {
+            // This is also called for every planting bed. Reject distant
+            // blocks before doing any polygon or segment arithmetic.
+            double r=Math.Abs(Offset)+23+pad;
+            if(x1<Stop.X-r || x0>Stop.X+r || y1<Stop.Y-r || y0>Stop.Y+r)return false;
+            if(CityGeometry.ConvexOverlap(polygon,Plot) || CityGeometry.ConvexOverlap(polygon,Walk))return true;
+            if(pad<=0)return false;
+            foreach(var shape in new[]{Plot,Walk})
+                for(int i=0;i<4;i++)
+                    if(CityGeometry.TouchesParcel(shape[i],shape[(i+1)&3],pad,polygon))return true;
+            return false;
+        }
+    }
+
+    public sealed partial class CityGrowth
+    {
+        public CityRailTerminal PassengerTerminal => Graph.PassengerTerminal;
+
+        // Survey an inhabited street on the inside of the former wall.
+        // A distant flat plain can be cheaper to build on, but it has no
+        // passengers. Keep the public approach, the rail bed and the stop
+        // together as one reservation before housing or fields are allotted.
+        void Railway()
+        {
+            var corridors=Site.PassengerCorridors;
+            if(corridors!=null && corridors.Length==0)return;
+            double radius=Math.Max(76,Math.Min(OldRadius,Site.HalfExtent-16));
+            if(corridors!=null)
+                radius=Math.Min(radius,Math.Max(118,Math.Min(310,Math.Sqrt(Population*1.25))));
+            double target=Math.Max(62,Math.Min(radius*.87,Math.Max(102,UrbanRadius(.9))));
+            var sites=new List<(double score,int edge,CityPoint foot,CityPoint outward)>();
+            for(int i=0;i<Graph.Edges.Count;i++)
+            {
+                var e=Graph.Edges[i];
+                if(!e.Alive || e.Bridge || e.Class==StreetClass.Rail || e.Class==StreetClass.Expressway)continue;
+                var a=Graph.PA(e);var b=Graph.PB(e);
+                double len=CityPoint.Distance(a,b);
+                if(len<8)continue;
+                var drive=(b-a).Normalized;
+                int samples=Math.Min(13,Math.Max(1,(int)Math.Ceiling(len/48)));
+                for(int j=0;j<samples;j++)
+                {
+                    var p=CityPoint.Lerp(a,b,(j+.5)/samples);
+                    double d=CityPoint.Distance(C,p);
+                    if(d<46 || d>radius || d>target*1.7+48)continue;
+                    if(CityPoint.Dot(p-C,drive)<0)drive=drive*(-1);
+                    bool built=Field.Has(p,CityField.Core|CityField.Outer|CityField.Urban);
+                    double cost=Math.Abs(d-target)*.72+(built?0:52)+
+                        (e.Class==StreetClass.Lane?32:e.Class==StreetClass.Street?10:0);
+                    if(Themed)cost+=CityGeometry.AngleBetween(drive.Perp,Chronicle.Axis,false)*27;
+                    if(corridors!=null)
+                    {
+                        // A radial trunk can continue on a remote island.
+                        // It cannot by itself establish an urban station.
+                        if(!DryLine(C,p) || !built && d>99)continue;
+                        int neighbours=0;
+                        foreach(int id in Graph.EdgesNear(p,p,84))
+                        {
+                            var nearby=Graph.Edges[id];
+                            if(!nearby.Alive || nearby.Bridge || nearby.Class==StreetClass.Trunk ||
+                                CityGeometry.SegmentDistance(p,Graph.PA(nearby),Graph.PB(nearby),out _)>84)continue;
+                            if(++neighbours==12)break;
+                        }
+                        if(neighbours<2)continue;
+                        double direction=1;
+                        foreach(var line in corridors)
+                            direction=Math.Min(direction,1-Math.Abs(CityPoint.Dot((line-p).Normalized,drive.Perp)));
+                        cost+=direction*125+(12-neighbours)*7;
+                    }
+                    sites.Add((cost,i,p,drive));
+                }
+            }
+            sites.Sort((a,b)=>
+            {
+                int c=a.score.CompareTo(b.score);
+                if(c==0)c=a.edge.CompareTo(b.edge);
+                if(c==0)c=a.foot.X.CompareTo(b.foot.X);
+                return c!=0?c:a.foot.Y.CompareTo(b.foot.Y);
+            });
+            // A small coastal town may fit a sheltered halt but no headhouse.
+            // Try both platform sides before abandoning a street altogether.
+            for(int pass=terrainBound && radius<135?1:0;pass<2;pass++)
+            {
+                int tried=0;
+                foreach(var s in sites)
+                {
+                    if(++tried>96)break;
+                    var edge=Graph.Edges[s.edge];
+                    double offset=Math.Max(26,Math.Ceiling(Graph.PavedHalfWidth(edge.Class))+20);
+                    for(int side=1;side>=-1;side-=2)
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        var stop=new CityRailTerminal(s.foot,s.outward*side,offset*sign,pass==0);
+                        if(CityPoint.Distance(stop.Stop,C)>radius+4 ||
+                            corridors!=null && !DryLine(C,stop.Stop) || !PlatformClear(stop))continue;
+                        if(OpenRailway(stop))return;
+                    }
+                }
+            }
+        }
+
+        bool PlatformClear(CityRailTerminal stop)
+        {
+            if(CityLayout.OnRoad(Graph,stop.Plot,.4))return false;
+            if(Palace!=null && Palace.Count>2 && CityGeometry.ConvexOverlap(Palace,stop.Plot))return false;
+            foreach(var plot in new[]{stop.Plot,stop.Walk})
+            {
+                if(!CityLayout.OnLand(this,CityGeometry.Centroid(plot),plot))return false;
+                for(int i=0;i<4;i++)
+                    if(Graph.Reserves?.Blocked(plot[i],plot[(i+1)&3],.6)==true)return false;
+            }
+            for(double x=0;x<=(stop.Hall?15.5:5.6);x+=2.5)
+            {
+                var centre=stop.Stop-stop.Outward*x;
+                if(!DryLine(centre-stop.Axis*18.6,centre+stop.Axis*18.6))return false;
+            }
+            return DryLine(stop.Entrance,stop.Stop-stop.Outward*3.09,1.65);
+        }
+
+        bool OpenRailway(CityRailTerminal stop)
+        {
+            bool Permitted(CityPoint p)
+            {
+                if(!Dry(p) || Graph.Survey?.StopRoad(p.X,p.Y)==true ||
+                    Graph.Reserves?.Blocked(p,p,2.56)==true)return false;
+                if(Palace!=null && Palace.Count>2 && CityGeometry.Contains(Palace,p))return false;
+                return Dry(p+stop.Outward*2.35) && Dry(p-stop.Outward*2.35);
+            }
+            // Only the contiguous alignment containing the platform is built.
+            // No detached track on the far shore of a bay or through a ridge.
+            double End(int sign)
+            {
+                double d=0;
+                while(d+3<Site.HalfExtent*2 && Permitted(stop.Crossing+stop.Axis*((d+3)*sign)))d+=3;
+                return d;
+            }
+            if(!Permitted(stop.Crossing))return false;
+            double west=End(-1),east=End(1);
+            if(Math.Min(west,east)<36 || east+west<102 ||
+               stop.Offset+21>east || -stop.Offset+21>west)return false;
+            var a=stop.Crossing-stop.Axis*west;
+            var b=stop.Crossing+stop.Axis*east;
+            if(Palace!=null && Palace.Count>2 && CityGeometry.TouchesParcel(a,b,2.4,Palace.ToArray()))return false;
+            if(Graph.Insert(a,b,StreetClass.Rail,4).Count==0)return false;
+            railA=a; railB=b;
+            RailBearing=stop.Outward.Angle;
+            Station=stop.Stop;
+            Graph.PassengerTerminal=stop;
+            (Graph.Reserves??=new CityParcelIndex()).Add(stop.Plot);
+            Graph.Reserves.Add(stop.Walk);
+            return true;
+        }
+    }
+}

@@ -57,6 +57,11 @@ namespace Orbis.Flat
         public static CityParcelIndex Paving(CityGrowth city,double half)
         {
             var index=new CityParcelIndex();
+            if(city.PassengerTerminal is CityRailTerminal terminal)
+            {
+                index.Add(terminal.Plot);
+                index.Add(terminal.Walk);
+            }
             foreach(var e in city.Graph.Edges)
             {
                 if (!e.Alive) continue;

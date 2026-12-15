@@ -624,10 +624,41 @@ namespace Orbis.Flat
                     }
                 }
             }
-            if (city.Station.HasValue && detail)
+            if (city.PassengerTerminal is CityRailTerminal terminal)
             {
-                double bearing = double.IsNaN(city.RailBearing) ? 0 : city.RailBearing;
-                Fill(CityGeometry.Quad(city.Station.Value + CityPoint.FromAngle(bearing + Math.PI, 22), CityPoint.FromAngle(bearing + Math.PI / 2), 60, 13), (214, 216, 222));
+                // Draw the actual platform rather than a 120 m placeholder
+                // rectangle which could overwrite an adjoining house.
+                var outward=terminal.Outward;
+                var axis=terminal.Axis;
+                var at=terminal.Stop;
+                if(detail)
+                {
+                    Fill(terminal.Walk,(222,214,194),land:true);
+                    Fill(CityGeometry.Quad(at-outward*3.09,axis,17.7,1.5),(219,214,202),land:true);
+                    if(terminal.Hall)
+                    {
+                        Fill(CityGeometry.Quad(at-outward*10.5,axis,13.9,4.19),(132,152,169),land:true);
+                        Fill(CityGeometry.Quad(at-outward*10.1,axis,13.54,3.64),(220,230,235),land:true);
+                        Fill(CityGeometry.Quad(at-outward*10.1,axis,12.56,1.53),(170,196,211),land:true);
+                    }
+                }
+                // A station roundel in both atlas LODs. Its centre, the
+                // timetable hotspot and the stop in the street share Stop.
+                double x=(at.X-ox)/mpp,y=(at.Y-oy)/mpp;
+                double radius=detail?8.7:6.2;
+                for(int j=Math.Max(0,(int)(y-radius-1));j<=Math.Min(size-1,y+radius+1);j++)
+                for(int i=Math.Max(0,(int)(x-radius-1));i<=Math.Min(size-1,x+radius+1);i++)
+                {
+                    double dx=Math.Abs(i+.5-x)/radius,dy=(j+.5-y)/radius;
+                    double d=Math.Sqrt(dx*dx+dy*dy);
+                    if(d>1.05 || !Open(i,j))continue;
+                    bool body=dy>-.315 && dy<.56 && dx<.485 && dx+Math.Abs(dy-.12)<.822;
+                    bool window=dy>.045 && dy<.377 && dx<.31;
+                    bool wheel=dy<-.20 && dy>-.57 && Math.Abs(dx+.57*(dy+.20)-.25)<.11;
+                    bool pale=d>.861 || body && !window || wheel;
+                    Px(i,j,pale?((byte)252,(byte)254,(byte)255):((byte)31,(byte)104,(byte)170),
+                        (int)(255*Math.Clamp((1.05-d)*radius,0,1)));
+                }
             }
             return img;
         }

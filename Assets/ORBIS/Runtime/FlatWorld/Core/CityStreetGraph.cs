@@ -33,6 +33,7 @@ namespace Orbis.Flat
         // Reserved once when the old hall and park are surveyed. Do not let
         // either a generated segment or a snapped approach erase a monument.
         internal CityParcelIndex Reserves;
+        internal CityRailTerminal PassengerTerminal;
         bool HitsReserve(CityPoint a,CityPoint b,StreetClass kind)
         {
             if(Reserves==null)return false;

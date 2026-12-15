@@ -334,6 +334,7 @@ namespace Orbis.Flat
         {
             double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
             foreach (var p in fp) { minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); }
+            if(g.PassengerTerminal?.Occupies(fp,minX,minY,maxX,maxY,verge)==true)return true;
             foreach (int id in g.EdgesNear(new CityPoint(minX, minY), new CityPoint(maxX, maxY), 20))
             {
                 var e = g.Edges[id];
