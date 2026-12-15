@@ -6,10 +6,35 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.UIElements;
 using EC=EmpireCraft.Core;
+using Counter=Orbis.Flat.CityProvisions.Station;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class TownSettlement
+    {
+        // Validate staffing, raw stock and the actual town-save envelope on an
+        // isolated mature settlement, not the player's construction progress.
+        internal TownSettlement ProvisionFixture()
+        {
+            var fixture=new TownSettlement(Site.Name,Vector2.zero,true,false,Site.Key);
+            fixture.ResetBuildings(fixture.Lots.Length);
+            fixture.Site=Site;
+            fixture.WorkWorld=WorkWorld;
+            fixture.CityId=CityId;
+            fixture.RealmId=RealmId;
+            fixture.DevelopmentDay=DevelopmentDay;
+            return fixture;
+        }
+        internal CityProvisions ExchangeProvision(CityProvisions next)
+        {
+            var old=Provision;
+            Provision=next;
+            return old;
+        }
+    }
+
     internal sealed partial class LivingCitySurface
     {
         // A seek is used only to frame each shot. Subsequent observations use
@@ -265,6 +290,116 @@ namespace Orbis.Flat
             return count;
         }
 
+        static async Task CheckProvisionCounter(LivingCitySurface v)
+        {
+            var town=v.Town;
+            int today=town.ProvisionDay;
+            Check(today>=-1 && town.WorkWorld==app.World && town.Site?.Key==site.Key,"unknown kitchen date");
+            var fixture=town.ProvisionFixture();
+            var stores=FlatHarvestResources.Of(town.WorkWorld);
+            var camp=stores.Camp;
+            bool hadLocal=stores.Cities.TryGetValue(town.CityId,out var local);
+            bool hadRealm=stores.Realms.TryGetValue(town.RealmId,out var realm);
+            var before=(camp.Grain,camp.Fish,camp.Fruit,camp.Meat);
+            double midnight=today-site.Location.Longitude/(2*Math.PI);
+            CityProvisions bill;
+            const int openingTest=431, ovenTest=481;
+            var bin=new HarvestStockpile {Grain=60,Fruit=25};
+            try
+            {
+                var regional=new HarvestStockpile{Grain=60,Fruit=25};
+                stores.Cities[town.CityId]=bin;
+                stores.Realms[town.RealmId]=regional;
+                camp.Grain=60;
+                camp.Fruit=25;
+                fixture.ProvisionMeals(midnight,midnight+openingTest/1440d);
+                var issued=fixture.DailyProvisions;
+                Check(issued!=null && issued.Grain>=4 && issued.Worked==openingTest-CityProvisions.Opening &&
+                    issued.At(Counter.Mill).Working && issued.Produce>0 && bin.Grain==60-issued.Grain &&
+                    bin.Fruit==25-issued.Produce && regional.Grain==bin.Grain && camp.Fruit==bin.Fruit,
+                    "staffed town failed to issue a single morning order");
+                // Reload into a detached town, so registering the old work
+                // record cannot move any of the world's reserved farm paths.
+                var copy=new TownSettlement(site.Name,Vector2.zero,true,false,site.Key);
+                copy.RestoreWork(fixture.CaptureWork());
+                bill=copy.Provision;
+                Check(bill!=null && bill.Through==issued.Through && bill.Worked==issued.Worked &&
+                    bill.Grain==issued.Grain && bill.Produce==issued.Produce,"missing kitchen after town load");
+                fixture.ProvisionMeals(midnight,midnight+openingTest/1440d);
+                Check(bin.Grain==60-issued.Grain && bin.Fruit==25-issued.Produce,"repeated kitchen withdrawal");
+            }
+            finally
+            {
+                (camp.Grain,camp.Fish,camp.Fruit,camp.Meat)=before;
+                if(hadLocal)stores.Cities[town.CityId]=local;else stores.Cities.Remove(town.CityId);
+                if(hadRealm)stores.Realms[town.RealmId]=realm;else stores.Realms.Remove(town.RealmId);
+            }
+            var previous=town.ExchangeProvision(bill);
+            int priorMinute=v.InteriorMinuteOverride;
+            int visits=0;
+            try
+            {
+                Check(!town.ProvisionPaused,"local kitchen roster unavailable");
+                await OnCityPanel(async (ui,capture)=>
+                {
+                    foreach(var station in new[]{Counter.Mill,Counter.Oven,Counter.Kitchen})
+                    {
+                        var place=v.ProvisionShop(station);
+                        if(place==null && station==Counter.Kitchen)continue;
+                        Check(place!=null,"no municipal counter "+station);
+                        v.SetInteriorMode(1);
+                        int minute=station==Counter.Mill?openingTest:ovenTest;
+                        v.InteriorMinuteOverride=minute;
+                        CityProvisions.Settle(bill,null,0,0,bill.Through,(long)today*1440+minute,4);
+                        var batch=bill.At(station);
+                        var served=bill.ServedToday;
+                        var through=bill.Through;
+                        Check(batch.Working,"receipt outside staffed window "+station);
+                        demo.OpenCityWindow(site,2);
+                        await Frames(25);
+                        var button=ui.Q<Button>("townVisit"+station);
+                        var receipt=ui.Q<Label>("townProvisionReceipt");
+                        Check(receipt!=null && receipt.text.Contains("今日已领 "+served+" 份") &&
+                            receipt.text.Contains("谷物 "+bill.Grain+" → 面粉 "+bill.At(Counter.Mill).Made+" 袋"),
+                            "warehouse meal counts disagree with the paid order "+receipt?.text);
+                        if(station==Counter.Oven)capture("meals-warehouse");
+                        var scroll=button?.GetFirstAncestorOfType<ScrollView>();
+                        scroll?.ScrollTo(button);
+                        await Frames(4);
+                        Press(button);
+                        await Wait(()=>!demo.IsCityWindowOpen && v.OpenRoom==place && v.InteriorReveal>.998f,
+                            "inspect municipal "+station,15);
+                        await Frames(16);
+                        var s=v.InteriorShift;
+                        Report($"MEALS {station} t={minute} service={served} grain={bill.Grain} fresh={bill.Produce} "+
+                            $"working={v.InteriorWorking} staff={v.InteriorStaff} linked={v.InteriorFlour.Metres} "+
+                            $"ledger={v.InteriorProcess} {v.TradeCrew()}");
+                        Check(v.ServingOrder && v.InteriorWorking && v.CrewIsUnique() && s.Inbound==batch.Input &&
+                            s.Used==batch.Used && s.Made==batch.Made && s.Shipped==batch.Sent &&
+                            served==bill.ServedToday && through==bill.Through && v.InteriorProcess.Contains("城仓供餐") &&
+                            (station!=Counter.Oven || v.InteriorFlour.Received==batch.Input && v.InteriorFlour.Metres>0),
+                            "paid kitchen or counter mismatch "+station);
+                        Shot("meals-"+station);
+                        visits++;
+                    }
+                });
+                Check(visits>=2 && bill.ServedToday>0 && bin.Grain==60-bill.Grain && bin.Fruit==25-bill.Produce,
+                    "kitchen did not serve breakfast or consumed supplies twice");
+                var tomorrow=(long)(today+1)*1440+500;
+                CityProvisions.Settle(fixture.Provision,null,0,0,fixture.Provision.Through,tomorrow,4);
+                fixture.DevelopmentDay=midnight+1.5;
+                Check(fixture.Provision.Complete && fixture.DailyProvisions==null,"empty shelf still advertises yesterday's meal");
+                Report($"MEALS visits={visits} served={bill.ServedToday} town save, raw stock, UI pointer and expiry checked");
+            }
+            finally
+            {
+                demo.CloseCityWindow();
+                v.SetInteriorMode(1);
+                v.InteriorMinuteOverride=priorMinute;
+                town.ExchangeProvision(previous);
+            }
+        }
+
         static async Task CheckProduction()
         {
             app.SetFieldSaveTestPause(true);
@@ -444,6 +579,7 @@ namespace Orbis.Flat
                     }
                     Check(test.Grain==887 && test.Fruit==1096 && test.Iron==927 && test.Pelts==776 &&
                         test.Meat==810 && test.Wood==850 && test.Fish==634 && test.Stone==1170,"stock changed by room visit");
+                    if(era==2 && list.Contains(CityInteriorUse.Bakery))await CheckProvisionCounter(v);
                     v.SetInteriorMode(1);
                     v.InteriorMinuteOverride=-1;
                     await CentreOn(site.Location,ppt*4.3f);

@@ -39,8 +39,8 @@ namespace Orbis.Flat
         bool ReadProvision()
         {
             ServingOrder=false;
-            var bill=Town?.Provision;
-            if(bill==null || bill.ServiceDay!=Town.ProvisionDay || OpenRoom==null || roomLevel!=1 ||
+            var bill=Town?.DailyProvisions;
+            if(bill==null || OpenRoom==null || roomLevel!=1 ||
                 interiorUse is not (CityInteriorUse.Bakery or CityInteriorUse.Restaurant or CityInteriorUse.Mill))return false;
             var station=interiorUse==CityInteriorUse.Bakery?Station.Oven:
                 interiorUse==CityInteriorUse.Mill?Station.Mill:Station.Kitchen;
@@ -99,13 +99,16 @@ namespace Orbis.Flat
         }
         void RefreshProvisions(TownSite site,TownSettlement town)
         {
-            var bill=town.Provision;
-            bool show=bill!=null && bill.ServiceDay==town.ProvisionDay;
+            var bill=town.DailyProvisions;
+            bool show=bill!=null;
             Visible(provisionNotice,show);
             var view=show && wbOwner.InStreets && wbOwner.Streets.Site?.Key==site.Key ? wbOwner.Streets:null;
             for(int i=0;i<3;i++)
-                Visible(provisionButtons[i],view!=null && (i==2?bill.Produce:bill.Grain)>0 &&
-                    view.ProvisionShop((Station)i)!=null);
+            {
+                var button=provisionButtons[i];
+                Visible(button,view!=null && (i==2?bill.Produce:bill.Grain)>0 && view.ProvisionShop((Station)i)!=null);
+                button.SetEnabled(wbOwner.MayVisitCity);
+            }
             if(!show)return;
             var mill=bill.At(Station.Mill); var oven=bill.At(Station.Oven);
             var kitchen=bill.At(Station.Kitchen);
@@ -122,6 +125,8 @@ namespace Orbis.Flat
         internal void VisitProvision(Station station)
         {
             if(!MayVisitCity || !InStreets || CityWindowSite?.Key!=streetView.Site.Key)return;
+            var bill=streetView.Town?.DailyProvisions;
+            if(bill==null || (station==Station.Kitchen ? bill.Produce:bill.Grain)==0)return;
             var counter=streetView.ProvisionShop(station);
             if(counter==null)return;
             var target=streetView.Site;

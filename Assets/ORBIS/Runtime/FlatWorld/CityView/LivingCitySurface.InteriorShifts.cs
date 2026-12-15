@@ -15,7 +15,8 @@ namespace Orbis.Flat
         string supplySource="", lastSource="";
         internal string InteriorStockSource => supplySource;
         int supplyRank, supplyCount, lastMinute=-1, lastUse=-1, lastMade=-1, lastInput=-1;
-        int priorReceipt, priorDispatch;
+        int priorReceipt, priorDispatch, priorShipped;
+        bool priorOpen, priorProducing, priorSuspension;
 
 #if UNITY_EDITOR
         internal int InteriorMinuteOverride = -1;
@@ -197,9 +198,14 @@ namespace Orbis.Flat
                 if(!ReceiveFlour(supplies,population,out interiorShift))
                     interiorShift=CityInteriorProgram.Sample(interiorUse,InteriorMinute,interiorKey,supplies,population,supplyRank,supplyCount);
             }
+            bool suspended=ServingOrder && Town.ProvisionPaused;
             if(lastMinute==InteriorMinute && lastUse==interiorShift.Used && lastMade==interiorShift.Made &&
                 lastInput==interiorShift.Inbound && lastSource==supplySource &&
+                priorShipped==interiorShift.Shipped && priorOpen==interiorShift.Open &&
+                priorProducing==interiorShift.Producing && priorSuspension==suspended &&
                 priorReceipt==InteriorFlour.Received && priorDispatch==InteriorFlour.Dispatched)return;
+            priorOpen=interiorShift.Open;priorShipped=interiorShift.Shipped;
+            priorProducing=interiorShift.Producing;priorSuspension=suspended;
             priorReceipt=InteriorFlour.Received;priorDispatch=InteriorFlour.Dispatched;
             lastSource=supplySource;
             lastMinute=InteriorMinute; lastUse=interiorShift.Used; lastMade=interiorShift.Made; lastInput=interiorShift.Inbound;
@@ -221,7 +227,7 @@ namespace Orbis.Flat
             }
             var recipe=interiorRecipe;
             var shift=interiorShift;
-            string task=ServingOrder && !shift.Producing && (shift.Open || Town.ProvisionPaused) ? OrderTask() :
+            string task=ServingOrder && !shift.Producing && (shift.Open || suspended) ? OrderTask() :
                 !shift.Open ? "歇业" : !shift.Producing ? "待料 · 检修设备" :
                 shift.Progress<.26f ? recipe.Prepare : shift.Progress<.76f ? recipe.Process : recipe.Finish;
             interiorStatus=time+" · "+recipe.Job+" · "+task;

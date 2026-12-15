@@ -7,11 +7,23 @@ namespace Orbis.Flat
         internal CityProvisions Provision {get;private set;}
         internal int ProvisionDay=>Site==null || double.IsNaN(DevelopmentDay) ? int.MinValue :
             (int)Math.Floor(DevelopmentDay+Site.Location.Longitude/(2*Math.PI));
-        internal bool ProvisionPaused=>UnderSiegeBlockade || Recovery?.HasLoss==true || Site?.Population<100;
+        // Through keeps advancing after an order finishes, even when the next
+        // morning has no surplus. Leave yesterday's audit record in the save
+        // without claiming the counters still work on the same ingredients.
+        internal CityProvisions DailyProvisions
+        {
+            get
+            {
+                var order=Provision;
+                if(order==null || order.ServiceDay!=ProvisionDay)return null;
+                if(order.Complete && order.ServiceDay!=order.IssueDay && order.ServedToday==0)return null;
+                return order;
+            }
+        }
+        internal bool ProvisionPaused=>KitchenCrew()==0;
 
         int KitchenHands()
         {
-            if(ProvisionPaused)return 0;
             bool store=false,market=false,workshop=false;
             for(int i=0;i<Completed;i++)
                 switch(Lots[i].Kind)
@@ -20,7 +32,12 @@ namespace Orbis.Flat
                     case TownBuildingKind.Market:market=true;break;
                     case TownBuildingKind.Workshop:workshop=true;break;
                 }
-            if(!store || !market || !workshop)return 0;
+            return store && market && workshop ? KitchenCrew():0;
+        }
+
+        int KitchenCrew()
+        {
+            if(Site==null || Site.Population<100 || UnderSiegeBlockade || Recovery?.HasLoss==true)return 0;
             // Use the same working-age civilian pool off and on camera. A
             // registered guard or a child cannot take a kitchen placement.
             int limit=Math.Min(4,1+Site.Population/1200);
