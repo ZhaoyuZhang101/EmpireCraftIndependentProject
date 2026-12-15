@@ -808,6 +808,7 @@ namespace Orbis.Flat
                 if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > LivingCitySurface.StartPpm)
                     streetView ??= new LivingCitySurface(cameraView,paths,host.TerrainTrees) { Roads=roads, Gathering=gathering };
                 roads.StreetView=streetView;
+                if(streetView!=null)streetView.FreightDelta=advancing ? Mathf.Clamp(dt*rate,0,.25f) : 0;
                 if (!ReadingRegister && InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
                 if (enter && streetView != null) states[focus.Key].SampleNightWatch(host.CalendarDay,sun);
                 streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,

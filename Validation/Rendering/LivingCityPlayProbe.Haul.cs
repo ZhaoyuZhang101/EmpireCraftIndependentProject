@@ -1,0 +1,266 @@
+// Copy with the other LivingCityPlayProbe partials. Run with -cityMode Haul.
+#if UNITY_EDITOR
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using EC = EmpireCraft.Core;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        internal float ValidationCarrierError(EC.OverlandDispatch trip,Orbis.Planet.PlanetLocation marker)
+        {
+            if(!Visible)return -1;
+            foreach(var (d,centre,_) in vehicles)
+                if(d==trip)return (site.LocalMetres(marker)-new Vector2(centre.x,centre.z)).magnitude;
+            return -1;
+        }
+
+        // A detached crossing uses a geographic strip and the real dispatch
+        // clock. The test party has no stock, settlements or live world owner.
+        internal (float gap,float wait,int asphalt,float passed,float drift) ValidationHaul(
+            TownRoadNetwork.Link link,bool returning,bool walkBack,float pace,float ratio,float lead)
+        {
+            var test=new LivingCitySurface(this){site=site,plan=plan,Roads=Roads};
+            var pts=new[]{new Vector2(-20,-4),new Vector2(0,-4),new Vector2(0,4),new Vector2(20,4)};
+            var route=new TownCrowdRoute(pts,TownDistrict.Housing,0,0,null,true,
+                new[]{false,false,true,false},new[]{(0f,0f),(.275f,.275f),(.27f,.27f),(.275f,.275f)});
+            var walker=new TownCrowdResident(site,0,null,route,8,false);
+            float metres=(float)(link.TripLength/site.Scale);
+            var cargo=new EC.OverlandCargoBundle{Wood=12};
+            var d=new EC.OverlandDispatch{Kind=EC.OverlandDispatchKind.InterCityCaravan,Id=37,
+                Phase=returning ? EC.OverlandPhase.Returning : EC.OverlandPhase.Outbound,
+                FromSiteKey=link.A.Key,ToSiteKey=link.B.Key,ForwardOnLink=true,OutboundCargo=cargo,ReturnCargo=cargo,
+                TravelDurationSeconds=metres/pace+4.4f};
+            var path=new TownRoadNetwork.CarrierPath(link);
+            float at=(4.65f/walker.Stride-lead)*ratio;
+            float sign=returning?-1:1;
+            d.Progress=.5f-sign*at/d.TravelDurationSeconds;
+            float lane=walkBack?-1:1,edge=walkBack?28:20;
+            float previous=edge-lane*.65f,clock=0,gap=100,passed=0,drift=0;
+            var steps=new[]{.05f,.16f,.015f,.04f,.08f};
+            int asphalt=0;
+            for(int i=0;i<360;i++)
+            {
+                float dt=test.streetDelta=steps[i%steps.Length];
+                clock+=dt;
+                EC.OverlandEconomyDirector.TickDispatch(null,d,ratio*dt,1);
+                path.Sample(d,true,0);
+                var hub=test.FreightPosition(path,path.Station);
+                test.FreightDelta=ratio*dt;
+                test.approaching.Clear();
+                test.approaching.Add((path,d,new Vector2(hub.x,hub.z)));
+                test.vehicles.Clear();
+                test.vehicles.Add((d,hub+Vector3.up,Vector3.right*sign));
+                float travel=edge+lane*((clock-walker.TrafficWait)*walker.Stride-.65f);
+                walker.Motion=TownStreetMotion.Walk;
+                bool held=false;
+                route.SampleLocal(travel,lane,out walker.Position,out var dir,out var side);
+                test.YieldToTraffic(walker,previous,ref travel,lane,walkBack,ref dir,ref side,ref held);
+                if(held && route.SurfaceHeight(travel)<.103f)asphalt++;
+                previous=travel;
+                // The main bed and cab are 4.86 m by 1.96 m, before mirrors.
+                float delta=Mathf.Max(Mathf.Abs(walker.Position.x-hub.x)-2.43f,
+                    Mathf.Abs(walker.Position.y-hub.z)-.98f);
+                gap=Mathf.Min(gap,delta);
+                drift=Mathf.Max(drift,Mathf.Abs(hub.x-sign*(ratio*clock-at)*pace));
+                passed=(travel-edge)*lane-8;
+                if(passed>.5f && sign*hub.x>3)break;
+            }
+            return (gap,walker.TrafficWait,asphalt,passed,drift);
+        }
+    }
+
+    internal sealed partial class TownRoadNetwork
+    {
+        // The map draws after the street pass. Measure against the very
+        // station the player was tracking at the start of this update.
+        internal (float drift,float jump,float survey,float wheel,float elapsed) ValidationHandover(TownSite town,FlatScrollNavigator nav,
+            Camera camera,bool returning)
+        {
+            using var isolated=new TownRoadNetwork(null,map,null,null);
+            var a=town.Offset(new Vector2(-70,0));
+            var b=town.Offset(new Vector2(70,0));
+            var road=new TownMapRoad(null,map,new[]{a,b},angle);
+            var link=new Link{A=town,B=town,Road=road,NextDemandPoll=200};
+            isolated.links.Add(link);
+            isolated.projected.Add(Pair(town.Key,town.Key),link);
+            var trip=new EC.OverlandDispatch{Id=29,FromSiteKey=town.Key,ToSiteKey=town.Key,
+                Kind=EC.OverlandDispatchKind.InterCityCaravan,Progress=.5f,TravelDurationSeconds=18,
+                Phase=returning ? EC.OverlandPhase.Returning : EC.OverlandPhase.Outbound};
+            link.Dispatches.Add(trip);
+            if(!isolated.LocateShipment(trip,out var at) || !nav.TryTownSurface(at,out var ground,out var basis))
+                throw new InvalidOperationException("no terrain under departing freight");
+            isolated.Draw(nav,at,angle*5,0,camera,null,true,false,town.City.World,.16f,true);
+            var icon=link.DispatchActors[trip.Id];
+            float drift=Vector3.ProjectOnPlane(icon.position-ground,basis*Vector3.up).magnitude/town.Scale;
+            float elapsed=Mathf.Abs(trip.Progress-.5f)*trip.TravelDurationSeconds;
+            isolated.LocateShipment(trip,out var before);
+            // A depot survey publishes after the town mouth. The carrier is
+            // already on the shared middle strip and its clock is now paused.
+            link.DriveA=new[]{new TownMapRoad.Leg(a,town.Offset(new Vector2(-102,0)),0)};
+            isolated.LocateShipment(trip,out var after);
+            float jump=(float)(Separation(before,after)/town.Scale);
+            // Re-publishing a street can replace the entire road, not just
+            // its drives. Use the shared (unchanged) middle of the real arc.
+            var projection=isolated.ProjectCarrier(link,trip);
+            double wheel=projection.Rolled;
+            link.Road=new TownMapRoad(null,map,new[]{road.At(.0975f),road.At(.9531f)},angle);
+            road.Dispose();
+            link.DriveA=new[]{new TownMapRoad.Leg(link.Road.At(0),a,0)};
+            link.DriveB=new[]{new TownMapRoad.Leg(link.Road.At(1),b,0)};
+            isolated.LocateShipment(trip,out var revised);
+            float survey=(float)(Separation(after,revised)/town.Scale);
+            float spin=(float)(Math.Abs(projection.Rolled-wheel)/town.Scale);
+            return (drift,jump,survey,spin,elapsed);
+        }
+    }
+
+    public static partial class LivingCityPlayProbe
+    {
+        static async Task CheckHaul()
+        {
+            CityMapLayer.PreviewEra=5;
+            float angle=Mathf.PI*2/app.World.Width;
+            await CentreOn(site.Location,angle/site.Scale*6);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key,"haul view");
+            using var road=new TownMapRoad(null,app.World,new[]{site.Offset(new Vector2(-190,0)),
+                site.Offset(new Vector2(190,0))},angle);
+            var link=new TownRoadNetwork.Link{A=site,B=site,Road=road};
+            int cases=0,fail=0;
+            foreach(bool returning in new[]{false,true})
+            foreach(bool walkBack in new[]{false,true})
+            foreach(float pace in new[]{4,9,12})
+            foreach(float ratio in new[]{1,1/3f})
+            foreach(float lead in new[]{0,4.1f,-5.25f})
+            {
+                var result=demo.Streets.ValidationHaul(link,returning,walkBack,pace,ratio,lead);
+                bool valid=result.asphalt==0 && result.gap>.14f && result.passed>.48f &&
+                    (lead==0 ? result.wait>0 : result.wait==0) && result.drift<.02f;
+                cases++;
+                if(!valid)fail++;
+                Report($"HAUL return={returning} reverse={walkBack} speed={pace} ratio={ratio:F2} lead={lead:F2} "+
+                    $"gap={result.gap:F3} wait={result.wait:F2} asphalt={result.asphalt} passed={result.passed:F2} "+
+                    $"drift={result.drift:F4} valid={valid}");
+            }
+            Report($"HAUL {cases} attempted encounters and controls, failed={fail}");
+            Check(fail==0,"freight did not clear the crossing safely and on its saved timetable");
+            int broken=0;
+            foreach(bool returning in new[]{false,true})
+            {
+                var h=demo.Roads.ValidationHandover(site,nav,cam,returning);
+                Report($"TRANSFER returning={returning} regional drift={h.drift:F4}m route jump={h.jump:F4}m "+
+                    $"survey={h.survey:F4}m wheel={h.wheel:F4}m advanced={h.elapsed:F4}s");
+                if(h.drift>.025f || h.jump>.005f || h.survey>.005f || h.wheel>.005f || Mathf.Abs(h.elapsed-.16f)>.0001f)broken++;
+            }
+
+            // Verify right-hand running at the midpoint of an actual nearby
+            // two-way frontage. No other household or dispatch is created.
+            app.SetFieldSaveTestPause(false);
+            await CentreOn(site.Offset(new Vector2(98,-126)),61);
+            TownRoadNetwork.Link Ready()=>demo.Roads.Links.FirstOrDefault(l=>l.Open && !l.Building &&
+                l.A.Village!=l.B.Village && l.Road.StreetJoin is { Era:5,HalfA:>=3.6 } && l.Road.TotalLength>=13*l.A.Scale &&
+                l.BayA.HasValue && l.BayB.HasValue);
+            await Wait(()=>Ready()!=null,"two-way freight approach",60);
+            var actual=Ready();
+            app.SetFieldSaveTestPause(true);
+            double prefix=actual.DriveA[actual.DriveA.Length-1].End;
+            float point=(float)((prefix+actual.Road.TotalLength*.5)/actual.TripLength);
+            var town=actual.A;
+            var centre=town.LocalMetres(actual.TravelAt(point));
+            float look=(float)(1.17*town.Scale/actual.TripLength);
+            var tangent=(town.LocalMetres(actual.TravelAt(point+look))-town.LocalMetres(actual.TravelAt(point-look))).normalized;
+            var right=new Vector2(tangent.y,-tangent.x);
+            foreach(bool back in new[]{false,true})
+            {
+                var d=new EC.OverlandDispatch{Id=back?-124:-123,Kind=EC.OverlandDispatchKind.InterCityCaravan,
+                    FromSiteKey=actual.A.Key,ToSiteKey=actual.B.Key,Progress=point,
+                    Phase=back?EC.OverlandPhase.Returning:EC.OverlandPhase.Outbound};
+                Check(demo.Roads.LocateShipment(d,out var marker),"no shipment on surveyed approach");
+                float lateral=Vector2.Dot(town.LocalMetres(marker)-centre,right)*(back?-1:1);
+                float asphalt=(float)actual.Road.StreetJoin.HalfA*.837f-.32f;
+                Report($"LANE {actual.A.Key}/{actual.B.Key} returning={back} right={lateral:F3}m drive={asphalt:F3}m");
+                if(lateral<1.11f || lateral+1.07f>asphalt)broken++;
+            }
+            Check(broken==0,"cargo station drifted on handover or used the opposing lane");
+            await CheckCarrierZoom(actual,angle);
+        }
+
+        static async Task CheckCarrierZoom(TownRoadNetwork.Link link,float angle)
+        {
+            // Paused, disposable play world. Book through the real stock ledger
+            // and advance that order exclusively through the production clock.
+            var a=link.A;var b=link.B;
+            var village=a.Village?a:b;
+            var city=a.Village?b:a;
+            var stocks=FlatHarvestResources.Of(app.World);
+            var supply=stocks.CityStock(EC.OverlandEconomyDirector.StockIdForSite(village.Key,true));
+            var warehouse=stocks.CityStock(city.Key);
+            supply.Wood=Math.Max(40,supply.Wood);
+            warehouse.Grain=Math.Max(40,warehouse.Grain);
+            var trip=EC.OverlandEconomyDirector.TryCreateDemandDispatch(demo.Empire,a.Key,a.Village,a.Name,a.City.Id,a.Realm,a.Family,
+                b.Key,b.Village,b.Name,b.City.Id,b.Realm,b.Family,24);
+            Check(trip!=null && trip.IsFreight && !trip.Payload.IsEmpty && trip.ToSiteKey==city.Key,"no real loaded cargo");
+            link.Dispatches.Add(trip);
+            void Step(float seconds)=>EC.OverlandEconomyDirector.TickDispatch(demo.Empire,trip,seconds,1);
+            float stop=trip.HandlingFraction;
+            Step(trip.TravelDurationSeconds*(stop+(1-2*stop)*.92f));
+            Check(trip.Stop==EC.FreightStop.OnRoad && demo.Roads.LocateShipment(trip,out _),"missing mid-drive cargo");
+            float saved=trip.Progress;
+            demo.Roads.LocateShipment(trip,out var start);
+            float worst=0;
+            string last=null;
+            void CheckPose(float ppm,int frame)
+            {
+                var current=demo.Roads.Links.FirstOrDefault(l=>l.Dispatches.Contains(trip));
+                if(current==null || !current.Carriers.TryGetValue(trip,out var projection))
+                {
+                    Report($"POSE target={ppm:F2} frame={frame} detached={current==null} clock={trip.Progress:F4}");
+                    return;
+                }
+                var at=projection.At(projection.Station);
+                var diff=(float)(TownRoadNetwork.Separation(start,at)/city.Scale);
+                worst=Mathf.Max(worst,diff);
+                string pose=$"clock={trip.Progress:F4} same={current==link} anchor={city.LocalMetres(start)} location={city.LocalMetres(at)} "+
+                    $"mouth={city.LocalMetres(current.Road.At(city==current.A?0:1))} road={current.Road.TotalLength/city.Scale:F2}m "+
+                    $"prefix={current.DriveA?.Length}/{current.BayA.HasValue} suffix={current.DriveB?.Length}/{current.BayB.HasValue} "+
+                    $"length={projection.Length/city.Scale:F2}m station={projection.Station:F4} deviation={diff:F4}m";
+                if(pose!=last)Report($"POSE target={ppm:F2} frame={frame} "+pose);
+                last=pose;
+            }
+            CheckPose(0,-1);
+            foreach(float ppm in new[]{1.15f,1.68f,1.77f,9f,1.77f,1.68f,1.15f})
+            {
+                float ppt=ppm*angle/city.Scale;
+                nav.BeginTownView(start,ppt,app.CalendarDay);
+                for(int i=0;i<12;i++){await Frames(1);CheckPose(ppm,i);}
+                Check(Mathf.Abs(nav.PixelsPerTile-ppt)<.25f,"unsettled carrier camera");
+                nav.TrackShipment(trip.Id,start,ppt,app.CalendarDay);
+                for(int i=12;i<18;i++){await Frames(1);CheckPose(ppm,i);}
+                Check(demo.Roads.LocateShipment(trip,out var marker),"lost the paid consignment on zoom");
+                float movement=(float)(TownRoadNetwork.Separation(start,marker)/city.Scale);
+                float camera=(float)(TownRoadNetwork.Separation(nav.ChartCentre,marker)/city.Scale);
+                float street=demo.Streets.ValidationCarrierError(trip,marker);
+                float map=-1;
+                if(link.DispatchActors.TryGetValue(trip.Id,out var icon) && icon && icon.gameObject.activeInHierarchy)
+                {
+                    Check(nav.TryTownSurface(marker,out var foot,out var basis),"missing regional ground");
+                    map=Vector3.ProjectOnPlane(icon.position-foot,basis*Vector3.up).magnitude/city.Scale;
+                }
+                Report($"ZOOM id={trip.Id} target={ppm:F2} street={street:F4}m map={map:F4}m motion={movement:F4}m camera={camera:F4}m");
+                Check((street>=0)!=(map>=0) && (street>=0)==(ppm>=1.72f),"cargo duplicated or absent at crossover");
+                Check(street<.025f && map<.025f && movement<.005f && worst<.005f && camera<.25f &&
+                    trip.Progress==saved && nav.MovingShipment==trip.Id,"inconsistent position during zoom");
+                if(ppm==9)Shot("haul-in-transit");
+            }
+            Step(trip.TravelDurationSeconds);
+            Step(trip.TravelDurationSeconds);
+            await Frames(6);
+            Check(trip.IsFinished && nav.MovingShipment==0 && !demo.Empire.OverlandDispatches.Contains(trip),
+                "in-transit order was not cleared after settlement");
+        }
+    }
+}
+#endif
