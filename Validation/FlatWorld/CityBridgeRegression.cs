@@ -248,6 +248,25 @@ static class CityBridgeRegression
         lonely.Insert(a,new CityPoint(12,0),StreetClass.Street,3);
         Check(CityBridgeSurvey.Build(lonely,3).Count==0,"bridge missing the far bank");
 
+        // The growth field can miss a channel that the bridge crew has
+        // already measured. Both the map and yard baker use the latter.
+        {
+            var local=new CityGrowth(new CitySite{Terrain=new Coast{Left=260,Right=309},HalfExtent=220,Seed=49});
+            var exact=new Coast{Left=-6,Right=6};
+            local.Graph.Survey=exact;local.Graph.Water=exact.IsWater;
+            var shore=new CityLayout();
+            var shape=CityGeometry.Quad(new CityPoint(-10,0),new CityPoint(1,0),20,19).ToList();
+            shore.Lots.Add(new CityLot{Outline=shape,Zone=CityZone.Park});
+            var bay=CityMapRaster.Render(local,shore,256,64,true);
+            Check(bay[4*(128*256+128)+3]==0 && bay[4*(128*256+94)+3]>225,
+                "park or factory paving conceals the surveyed channel");
+            foreach(var x in new[]{-25d,0d,26d})
+            {
+                var plaza=CityGeometry.Quad(new CityPoint(x,0),new CityPoint(1,0),7,12);
+                Check(CityLayout.GroundOnBank(local,plaza)==(x!=0),"paving dry/river classification");
+            }
+            Check(!CityLayout.GroundOnBank(local,shape),"wet frontage was flagged as an all-dry parcel");
+        }
         // Actual city sheet: the river remains visible either side of the deck.
         var terrain=new Coast { Left=-9, Right=9 };
         var city=new CityGrowth(new CitySite { Terrain=terrain,HalfExtent=230,Seed=2044 });

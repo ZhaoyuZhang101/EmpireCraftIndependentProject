@@ -827,6 +827,7 @@ namespace Orbis.Flat
             {
                 // A graph face may contain an entire stretch of river between two bridges.
                 // Leave that face open and let its individual dry parcels provide the ground.
+                if (!CityLayout.GroundOnBank(city,shape)) return false;
                 var c = CityGeometry.Centroid(shape);
                 double radius = 0;
                 foreach (var p in shape) radius = Math.Max(radius, CityPoint.Distance(c, p));
@@ -855,7 +856,7 @@ namespace Orbis.Flat
                         if(Math.Max(Math.Abs(b.Centre.X-centre.X),Math.Abs(b.Centre.Y-centre.Y))
                             + b.Width+b.Depth+20>extent){WholePlan=false;break;}
                 var shape = lot.Outline;
-                if (!Visible(shape) || lot.Buildings.Count == 1 && lot.Buildings[0].Facility != null || !Dry(shape)) continue;
+                if (!CityLayout.HasYard(lot) || !Visible(shape) || lot.Buildings.Count == 1 && lot.Buildings[0].Facility != null || !Dry(shape)) continue;
                 var axis = (shape[1] - shape[0]).Normalized;
                 if (axis.Length < .9) axis = east;
                 switch (lot.Zone)

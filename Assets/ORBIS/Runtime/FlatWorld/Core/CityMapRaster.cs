@@ -222,7 +222,7 @@ namespace Orbis.Flat
             using var grain = new Grain(outpost == null ? size : 0, ox, oy, mpp);
             // ground tints go on dry, level land only, so rivers, shores and hillsides keep showing through the town
             var field = city.Field;
-            var survey = city.Site.Terrain as ICityGroundLimits;
+            var survey = g.Survey ?? city.Site.Terrain as ICityGroundLimits;
             bool Open(int i, int j)
             {
                 var p = new CityPoint(ox + (i + .5) * mpp, oy + (j + .5) * mpp);
@@ -401,7 +401,7 @@ namespace Orbis.Flat
                         Line(CityPoint.Lerp(q[0],q[3],s),CityPoint.Lerp(q[1],q[2],s),.12,(108,101,70),.43,55);
                     }
                 }
-                else if (lot.Frontage) Fill(lot.Outline, veil, blockAlpha, true);
+                else if (lot.Frontage && CityLayout.HasYard(lot)) Fill(lot.Outline, veil, blockAlpha, true);
             }
             // far away, where single houses are not drawn, built lots read as a denser tone
             if (!detail)

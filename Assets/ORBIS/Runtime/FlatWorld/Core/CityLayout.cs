@@ -191,6 +191,33 @@ namespace Orbis.Flat
             return true;
         }
 
+        // Some outer survey cells span a full 40 metres. The graph
+        // knows the two actual banks, even if the coarse planning field
+        // reports uninterrupted dry land. Never pave across the channel.
+        public static bool GroundOnBank(CityGrowth city,IReadOnlyList<CityPoint> shape)
+        {
+            var survey=city.Graph.Survey;
+            if(survey==null || shape.Count<3)return true;
+            var p=CityGeometry.Centroid(shape);
+            if(survey.IsWater(p.X,p.Y))return false;
+            for(int k=0;k<shape.Count;k++)
+            {
+                var a=shape[k];var b=shape[(k+1)%shape.Count];
+                int n=Math.Max(1,(int)Math.Ceiling((b-a).Length/2.0));
+                for(int i=0;i<n;i++)
+                {
+                    var q=CityPoint.Lerp(a,b,(double)i/n);
+                    if(survey.IsWater(q.X,q.Y))return false;
+                }
+            }
+            return true;
+        }
+
+        // An empty reservation out on an open frontage remains meadow.
+        // Do not cast a whole factory apron until a tenant occupies it.
+        public static bool HasYard(CityLot lot) => !lot.Frontage || lot.Buildings.Count>0 ||
+            lot.Zone==CityZone.Park || lot.Zone==CityZone.Field || lot.Zone==CityZone.Tribe;
+
         // Does a footprint touch a standing wall or stockade?
         public static bool OnWall(CityGrowth city, IReadOnlyList<CityPoint> fp)
         {
