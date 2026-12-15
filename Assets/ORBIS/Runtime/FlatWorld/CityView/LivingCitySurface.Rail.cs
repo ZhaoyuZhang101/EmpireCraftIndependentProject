@@ -34,7 +34,7 @@ namespace Orbis.Flat
         internal bool ServingRail=>rail?.Active==true;
         internal int CoachesDrawn {get;private set;}
 
-        void ClearRail() { rail=null;railTraveller=null;CoachesDrawn=0; }
+        void ClearRail() { rail=null;railTraveller=null;CoachesDrawn=0;ReleaseMainline(); }
 
         bool RailAt(Vector2 screen,out string label)
         {
@@ -43,7 +43,8 @@ namespace Orbis.Flat
             var p=frame.Ground(screen,1.82f);
             var d=new Vector2(p.x,p.z)-rail.Point(rail.Centre);
             if(Mathf.Abs(Vector2.Dot(d,rail.Axis))>CityStreetRail.HalfTrain ||
-                Mathf.Abs(Vector2.Dot(d,rail.Right))>1.5f)return false;
+                Mathf.Abs(Vector2.Dot(d,rail.Right))>1.5f)return TimetableAt(p,out label);
+            if(MainlineDwell){label=MainlineSummary();return true;}
             string kind=rail.Modern?"市郊电车":"蒸汽客车";
             string state=rail.Doors?"停站上下客":rail.AtTerminal?"折返":$"{rail.Speed*3.6f:F0} 公里/时";
             label=$"{site.Name}站 · {kind} · {rail.Passengers} 人 · {state}";
@@ -91,7 +92,7 @@ namespace Orbis.Flat
             // A linked concourse can remain visible after zooming past the
             // track. Keep that train moving without submitting hidden coaches.
             if(culled && !ViewingRail)return;
-            if(!HoldTrain())rail.Advance(streetDelta);
+            AdvanceMainline();
             if(culled)return;
 
             void Part(RailPart part,float x,float y,float z,Quaternion q)
@@ -187,7 +188,7 @@ namespace Orbis.Flat
             if(slide<=.99f || actors==null || frame.PixelsPerMetre<6.5f || actors.SubmittedPeople>=actors.Limit)return;
             railTraveller??=new TownCrowdResident("旅客",TownCrowdResident.Hash((uint)site.Key),TownProfession.Merchant,false);
             float travel=Mathf.InverseLerp(1,CityStreetRail.StationDwell-1,rail.Pause);
-            bool boarding=(rail.Departures&1)==0;
+            bool boarding=StationBoarding;
             float progress=boarding?1-travel:travel;
             if(progress>.966f)return;
             railTraveller.Motion=TownStreetMotion.Walk;

@@ -113,9 +113,11 @@ namespace Orbis.Flat
                    (t0?.Cars == null ? "" : string.Join(",", System.Array.ConvertAll(t0.Cars, c => c && c.gameObject.activeInHierarchy ? "on" : "off")));
         }
 
-        void BeginModernFrame()
+        void BeginModernFrame(FlatScrollNavigator nav, PlanetLocation center, float radius, bool showParties,
+            EmpireCraft.Core.EmpireWorld empire)
         {
             RailwayCount = HighwayCount = ActiveTrainCount = ConurbationCount = ConurbationBlockCount = 0;
+            ReadyPassengerMap(nav,center,radius,showParties,empire);
         }
 
         internal bool HasRailway(Link link) => link != null && modernLinks.TryGetValue(link, out var m) && m.Rail != null;
@@ -129,6 +131,7 @@ namespace Orbis.Flat
         /// <summary>Location of the centre of the first running intercity train (for camera framing & inspection).</summary>
         internal bool TryGetTrainLocation(out PlanetLocation location)
         {
+            if(trainHits.Count>0){location=trainHits[0].Location;return true;}
             foreach (var m in modernLinks.Values)
             {
                 if (m.Rail == null || m.Trains == null || m.Trains.Length == 0) continue;
@@ -160,7 +163,9 @@ namespace Orbis.Flat
             if (!link.Open) { RemoveModern(link); return; }
             // Railways only connect two distinct cities; cities connect to surrounding villages/towns via expressways only.
             bool betweenCities = !link.A.Village && !link.B.Village;
-            bool wantRail = betweenCities && a >= TownModernStage.Industrial && b >= TownModernStage.Industrial &&
+            // The standalone legacy 3D showcase has no campaign atlas.
+            // In the normal game the published passenger map owns the rail.
+            bool wantRail = StreetMaps==null && betweenCities && a >= TownModernStage.Industrial && b >= TownModernStage.Industrial &&
                 (link.Plan == null || link.EmpireRoad.grade >= 4);
             bool wantHighway = a >= TownModernStage.Metropolis && b >= TownModernStage.Metropolis &&
                 (link.Plan == null || link.EmpireRoad.grade >= 5);
@@ -925,6 +930,7 @@ namespace Orbis.Flat
 
         void ClearModern()
         {
+            ClearPassengerMap();
             foreach (var m in modernLinks.Values) DisposeModern(m);
             modernLinks.Clear();
         }

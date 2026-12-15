@@ -345,7 +345,7 @@ namespace Orbis.Flat
             ActiveConstructionCount = 0;
             ActiveDispatchCount = 0;
             MaxActiveRoadCrewScaleRatio = 0f;
-            BeginModernFrame();
+            BeginModernFrame(nav,center,visibleRadius,showParties,empire);
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
             completedStreets.Clear();
             JoinPublishedStreets();
@@ -610,6 +610,7 @@ namespace Orbis.Flat
         {
             summary = null;
             if (!camera) return false;
+            if (InspectPassenger(camera,screen,out summary)) return true;
             float best = 36f;
             for (int li = 0; li < links.Count; li++)
             {
@@ -651,6 +652,7 @@ namespace Orbis.Flat
 
         public void Reconcile(IReadOnlyDictionary<int, TownSite> current)
         {
+            railSites=current;
             schoolMonth = -1;
             for (int i = links.Count - 1; i >= 0; i--)
             {

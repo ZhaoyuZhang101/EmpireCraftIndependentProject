@@ -322,7 +322,7 @@ namespace Orbis.Flat
             var anchor=new Vector3(rail.Origin.x,0,rail.Origin.y);
             var rot=Quaternion.LookRotation(new Vector3(rail.Axis.x,0,rail.Axis.y));
             float elapsed=CityStreetRail.StationDwell-rail.Pause;
-            bool boarding=(rail.Departures&1)==0;
+            bool boarding=StationBoarding;
             int budget=DrawBudget;
             for(int i=0;i<staffCount && i<budget;i++)
             {

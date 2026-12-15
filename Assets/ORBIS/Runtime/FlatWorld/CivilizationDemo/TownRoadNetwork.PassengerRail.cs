@@ -1,0 +1,353 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using EmpireCraft.Core;
+using Orbis.Planet;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    public sealed partial class FlatScrollNavigator
+    {
+        // The same calendar instant as the lighting and the map. In particular,
+        // the UI speed setting must never be applied again to a train's progress.
+        internal double PassengerDay=>currentDay;
+    }
+
+    internal static class RegionalPassengerService
+    {
+        sealed class Entry
+        {
+            internal int Frame=-1,Era;
+            internal bool Ready;
+            internal IntercityRailNetwork Book;
+        }
+        static readonly ConditionalWeakTable<EmpireWorld,Entry> boards=new();
+
+        // One bounded survey slice shared by the atlas, the station building
+        // and its open departure board. All live in the main thread.
+        internal static bool Query(EmpireWorld world,out IntercityRailNetwork book)
+        {
+            book=null;
+            if(world==null || world!=EmpireWorld.Current)return false;
+            if(!boards.TryGetValue(world,out var cache))boards.Add(world,cache=new Entry());
+            int frame=Time.frameCount,era=CityMapLayer.PreviewEra;
+            if(cache.Frame!=frame || cache.Era!=era)
+            {
+                cache.Frame=frame;cache.Era=era;
+                cache.Ready=IntercityRail.Poll(world,era,out cache.Book,.78);
+            }
+            book=cache.Book;
+            return cache.Ready;
+        }
+
+        internal static string Number(IntercityRailRun run)
+        {
+            string kind=run.Link.International?"K":run.Link.Era>=5?"D":"P";
+            return $"{kind}{run.From+1:D2}-{run.To+1:D2}/{run.Service+1:00}";
+        }
+
+        internal static string Category(IntercityRailRun run)=>
+            run.Link.International?"国际客运":run.Link.Era>=5?"城际动车":"城际普客";
+
+        internal static string Clock(IntercityRailNetwork book,int city,double day,double reference)
+        {
+            if(!book.TryStation(city,out var station))return "—";
+            double at=day*1440+station.LocalOffset;
+            int date=(int)Math.Floor((at+.00001)/1440);
+            int now=(int)Math.Floor((reference*1440+station.LocalOffset)/1440);
+            int minutes=(int)Math.Floor(at-date*1440+.00001);
+            string next=date==now?"":date==now+1?"明日 ":date>now?$"+{date-now}日 ":$"{date-now}日 ";
+            return $"{next}{minutes/60:00}:{minutes%60:00}";
+        }
+    }
+
+    internal sealed partial class TownRoadNetwork
+    {
+        const int PassengerPathBudget=18;
+        const int PassengerCarBudget=112;
+        const float PassengerRailWidth=.028f;
+
+        sealed class PassengerPath : IDisposable
+        {
+            internal TownMapRoad Track;
+            internal IReadOnlyList<int> Tiles;
+            internal CityStreetAccess Left,Right;
+            internal int Frame,PlanRevision=-1,MaskRevision;
+            internal PlanetLocation A,B;
+            internal bool SameTrace(PlanetLocation a,PlanetLocation b,IReadOnlyList<int> tiles)
+            {
+                if(Track==null || Tiles.Count!=tiles.Count ||
+                    Separation(A,a)>1e-10 || Separation(B,b)>1e-10)return false;
+                if(Tiles!=tiles)for(int i=0;i<tiles.Count;i++)if(tiles[i]!=Tiles[i])return false;
+                return true;
+            }
+            public void Dispose(){Track?.Dispose();Track=null;}
+        }
+
+        readonly struct NearbyLine
+        {
+            internal readonly double Distance;
+            internal readonly IntercityRailLink Line;
+            internal NearbyLine(IntercityRailLink line,double d){Line=line;Distance=d;}
+        }
+
+        readonly struct TrainHit
+        {
+            internal readonly IntercityRailRun Run;
+            internal readonly Vector3 Centre;
+            internal readonly PlanetLocation Location;
+            internal readonly int Stop;
+            internal TrainHit(IntercityRailRun run,Vector3 centre,PlanetLocation location,int stop)
+            {Run=run;Centre=centre;Location=location;Stop=stop;}
+        }
+
+        readonly List<NearbyLine> railArea=new();
+        readonly Dictionary<(int,int),PassengerPath> railDrawing=new();
+        readonly List<IntercityRailRun> rolling=new();
+        readonly List<TrainHit> trainHits=new();
+        readonly List<GameObject>[] trainModels={new(),new(),new(),new()};
+        readonly int[] usedCar=new int[4];
+        readonly List<(int,int)> retiredRail=new();
+        readonly HashSet<int> railStops=new();
+        readonly List<(TownSite site,CityStreetAccess access)> railTowns=new();
+        IReadOnlyDictionary<int,TownSite> railSites;
+        IntercityRailNetwork published;
+        int railFrame,submittedCars;
+        double railDay;
+#if UNITY_EDITOR
+        internal double PassengerFrameMs { get; private set; }
+#endif
+        internal int RegionalTrains { get; private set; }
+        internal int RegionalRailways { get; private set; }
+        internal int StoppedTrains { get; private set; }
+        internal int CoveredRailSpans { get; private set; }
+        internal IntercityRailNetwork PassengerNetwork=>published;
+
+        void ReadyPassengerMap(FlatScrollNavigator nav,PlanetLocation centre,float radius,bool show,
+            EmpireWorld world)
+        {
+#if UNITY_EDITOR
+            long start=System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+            railFrame++;railArea.Clear();railStops.Clear();trainHits.Clear();
+            Array.Clear(usedCar,0,usedCar.Length);
+            submittedCars=RegionalTrains=RegionalRailways=StoppedTrains=CoveredRailSpans=0;
+            if(StreetMaps!=null && railSites!=null && nav && nav.ParchmentSceneryWeight>0 &&
+                RegionalPassengerService.Query(world,out var book) && book.Links.Count>0)
+            {
+                published=book;
+                railDay=nav.PassengerDay;
+                FindPassengerArea(centre,radius);
+                DrapePassengerRails(nav);
+                // Street-scale trains are drawn by LivingCitySurface. Never
+                // superimpose the regional-size train on the local platform.
+                float ppm=nav.CityMetresPerTile>0?nav.PixelsPerTile/nav.CityMetresPerTile:0;
+                if(show && ppm<2.14f)DispatchPassengerTrains(nav,centre,radius);
+            }
+            else published=null;
+            for(int i=0;i<trainModels.Length;i++)
+                for(int j=usedCar[i];j<trainModels[i].Count;j++)
+                    if(trainModels[i][j].activeSelf)trainModels[i][j].SetActive(false);
+            retiredRail.Clear();
+            foreach(var pair in railDrawing)
+            {
+                var e=pair.Value;
+                if(e.Frame==railFrame)continue;
+                if(e.Frame==railFrame-1)e.Track?.Refresh(null);
+                if(railFrame-e.Frame>100 || railDrawing.Count-retiredRail.Count>PassengerPathBudget*2)
+                {
+                    e.Dispose();retiredRail.Add(pair.Key);
+                }
+            }
+            foreach(var key in retiredRail)railDrawing.Remove(key);
+#if UNITY_EDITOR
+            PassengerFrameMs=(System.Diagnostics.Stopwatch.GetTimestamp()-start)*1000d/System.Diagnostics.Stopwatch.Frequency;
+#endif
+        }
+
+        void FindPassengerArea(PlanetLocation center,float radius)
+        {
+            double reach=radius+angle*1.5;
+            var lines=published.Links;
+            for(int i=0;i<lines.Count;i++)
+            {
+                var line=lines[i];
+                if(!railSites.TryGetValue(line.A,out var a) || !railSites.TryGetValue(line.B,out var b) ||
+                    a.Scale<=0 || b.Scale<=0 || a.Village || b.Village)continue;
+                double length=line.Kilometres/6371.0088;
+                if(Separation(a.Location,center)>length+reach+angle)continue;
+                // Endpoints alone would miss the middle of a long line.
+                double distance=Math.Min(Separation(a.Location,center),Separation(b.Location,center));
+                for(int p=1;p<line.Tiles.Count-1;p+=2)
+                    distance=Math.Min(distance,Separation(TrainLocation(line.Tiles[p]),center));
+                if(distance>reach)continue;
+                int at=railArea.Count;
+                while(at>0 && railArea[at-1].Distance>distance)--at;
+                if(at>=PassengerPathBudget)continue;
+                if(railArea.Count>=PassengerPathBudget)railArea.RemoveAt(PassengerPathBudget-1);
+                railArea.Insert(at,new NearbyLine(line,distance));
+            }
+        }
+
+        PlanetLocation TrainLocation(int tile)=>PlanetCoordinateSystem.FromMapUV(
+            (tile%map.Width+.5)/map.Width,(tile/map.Width+.5)/map.Height);
+
+        static PlanetLocation Terminus(TownSite site,CityStreetAccess ways)
+        {
+            if(ways?.Station is not CityPoint at)return site.Location;
+            return site.Offset(new Vector2((float)at.X,(float)at.Y)*CityViewTerrain.TownMetresPerCityMetre);
+        }
+
+        void DrapePassengerRails(FlatScrollNavigator nav)
+        {
+            bool made=false;
+            foreach(var near in railArea)
+            {
+                var line=near.Line;
+                var key=(line.A,line.B);
+                var left=StreetMaps.Access(line.A);var right=StreetMaps.Access(line.B);
+                if(!railDrawing.TryGetValue(key,out var entry))railDrawing.Add(key,entry=new PassengerPath());
+                var a=Terminus(railSites[line.A],left);
+                var b=Terminus(railSites[line.B],right);
+                if(!entry.SameTrace(a,b,line.Tiles))
+                {
+                    if(made)continue;
+                    made=true;
+                    entry.Dispose();
+                    entry.A=a; entry.B=b;
+                    entry.PlanRevision=-1;
+                    var path=new PlanetLocation[line.Tiles.Count];
+                    path[0]=a;path[path.Length-1]=b;
+                    for(int j=1;j<path.Length-1;j++)path[j]=TrainLocation(line.Tiles[j]);
+                    var rail=entry.Track=new TownMapRoad(root,map,path,angle,PassengerRailWidth);
+                    rail.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Railway);
+                    rail.SetRenderQueueOffset(2);rail.PrintAs(StreetClass.Rail);
+                }
+                if(entry.Tiles!=line.Tiles || left!=entry.Left || right!=entry.Right)entry.PlanRevision=-1;
+                entry.Tiles=line.Tiles;entry.Left=left;entry.Right=right;
+                var track=entry.Track;
+                if(track==null || !track.HasPath)continue;
+                if(entry.PlanRevision!=StreetMaps.StreetRevision)
+                {
+                    railTowns.Clear();
+                    StreetMaps.Surroundings(track.At(.5f),track.TotalLength*.5+angle,railTowns);
+                    int mask=map.EffectiveTerrainRevision*397^map.TileRevision;
+                    foreach(var town in railTowns)
+                        mask=unchecked(mask*16777619^RuntimeHelpers.GetHashCode(town.access));
+                    if(entry.PlanRevision<0 || entry.MaskRevision!=mask)
+                    {
+                        track.BuryUrbanRail(railTowns);
+                        entry.MaskRevision=mask;
+                    }
+                    entry.PlanRevision=StreetMaps.StreetRevision;
+                }
+                entry.Frame=railFrame;
+                track.Refresh(nav);
+                CoveredRailSpans+=track.PassengerUnderpasses;
+                RegionalRailways++;RailwayCount++;
+            }
+        }
+
+        void DispatchPassengerTrains(FlatScrollNavigator nav,PlanetLocation centre,float radius)
+        {
+            published.Runs(railDay,rolling);
+            foreach(var service in rolling)
+            {
+                if(submittedCars>=PassengerCarBudget)break;
+                DrawService(nav,service,centre,radius,-1);
+            }
+            foreach(var candidate in railArea)
+            {
+                AtStation(candidate.Line.A);
+                AtStation(candidate.Line.B);
+            }
+            void AtStation(int city)
+            {
+                if(submittedCars>=PassengerCarBudget || !railStops.Add(city) ||
+                    !published.CallAt(city,railDay,out var visit))return;
+                DrawService(nav,visit.Run,centre,radius,city);
+            }
+        }
+
+        void DrawService(FlatScrollNavigator nav,IntercityRailRun train,PlanetLocation centre,float radius,int stop)
+        {
+            var line=train.Link;
+            if(!railDrawing.TryGetValue((line.A,line.B),out var entry) || entry.Frame!=railFrame)return;
+            var rail=entry.Track;
+            int count=Math.Min(5,2+Math.Min(3,train.Passengers/32));
+            if(count+submittedCars>PassengerCarBudget)return;
+            float ppm=nav.CityMetresPerTile>0?nav.PixelsPerTile/nav.CityMetresPerTile:0;
+            float fade=Mathf.SmoothStep(1,0,Mathf.InverseLerp(LivingCitySurface.StartPpm,2.15f,ppm));
+            float size=angle*Mathf.Clamp(4.35f/Mathf.Max(12,nav.PixelsPerTile),.018f,.084f)*fade;
+            // size is angular, not measured in map tiles. At 512 columns
+            // omitting this conversion would cull even a four-pixel coach.
+            if(size*nav.PixelsPerTile<.6f*angle)return;
+            size=Mathf.Min(size,(float)(.72*rail.TotalLength/(count*2.72)));
+            float span=(float)(2.72*size/rail.TotalLength);
+            float dir=train.Reverse?-1:1;
+            float along=train.Reverse?1-train.Progress:train.Progress;
+            float margin=(count*.5f+.12f)*span;
+            float middle=Mathf.Lerp(margin,1-margin,along);
+            if(Separation(centre,rail.At(middle))>radius+angle) return;
+            bool drawn=false;
+            for(int car=0;car<count;car++)
+            {
+                float t=middle+dir*((count-1)*.5f-car)*span;
+                if(!rail.PassengerAboveGround(t,span*.49f))continue;
+                int model=(line.Era>=5?0:2)+(car==0?0:1);
+                int slot=usedCar[model];
+                var fleet=trainModels[model];
+                if(slot==fleet.Count)fleet.Add(TownArchitecture.MapPassengerCar(root,model));
+                var item=fleet[slot].transform;
+                float lane=Mathf.Max(PassengerRailWidth*angle*.45f,size*.4f);
+                if(!PlaceAlong(item,nav,rail,t,dir,size,lane))continue;
+                usedCar[model]++;submittedCars++;
+                if(!drawn)
+                {
+                    drawn=true;
+                    if(stop>=0)StoppedTrains++;
+                    ActiveTrainCount++;RegionalTrains++;
+                }
+                trainHits.Add(new TrainHit(train,item.position,rail.At(t),stop));
+            }
+        }
+
+        bool InspectPassenger(Camera camera,Vector2 screen,out string text)
+        {
+            text=null;
+            if(published==null || !root || !root.gameObject.activeInHierarchy)return false;
+            float distance=19*19;
+            TrainHit found=default;
+            foreach(var pick in trainHits)
+            {
+                var p=camera.WorldToScreenPoint(pick.Centre);
+                if(p.z<=0)continue;
+                float d=(new Vector2(p.x,p.y)-screen).sqrMagnitude;
+                if(d>=distance)continue;
+                distance=d;found=pick;
+            }
+            var run=found.Run;
+            if(run.Link==null)return false;
+            var a=railSites[run.From];var b=railSites[run.To];
+            string due=RegionalPassengerService.Clock(published,run.To,run.ArrivalDay,railDay);
+            string position=found.Stop>=0?(found.Stop==run.From?"检票上车":"到站下车"):$"已行 {run.Progress:P0}";
+            text=$"{RegionalPassengerService.Category(run)} {RegionalPassengerService.Number(run)}  ·  {a.Name} → {b.Name}  ·  "+
+                $"{run.Passengers}/{run.Link.Capacity} 人  ·  {position}  ·  {due} 抵达（当地）";
+            return true;
+        }
+
+        void ClearPassengerMap()
+        {
+            published=null;
+            foreach(var entry in railDrawing.Values)entry.Dispose();
+            railDrawing.Clear();
+            foreach(var fleet in trainModels)
+            {
+                foreach(var go in fleet)if(go)UnityEngine.Object.Destroy(go);
+                fleet.Clear();
+            }
+            railArea.Clear();trainHits.Clear();rolling.Clear();
+        }
+    }
+}

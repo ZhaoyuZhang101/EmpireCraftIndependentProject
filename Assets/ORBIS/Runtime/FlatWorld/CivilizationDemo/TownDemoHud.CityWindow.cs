@@ -234,6 +234,7 @@ namespace Orbis.Flat
             visitStation.style.height=30;
             visitStation.style.alignSelf=Align.Stretch;
             visitStation.tooltip="在地图上定位本站，查看客运列车及其停靠站台。";
+            InitializeRailBoard(secMod);
             wbGridModern = new VisualElement { pickingMode = PickingMode.Ignore };
             wbGridModern.AddToClassList("wb-tile-grid");
             secMod.Add(wbGridModern);
@@ -396,6 +397,7 @@ namespace Orbis.Flat
                 HideTraitTooltip();
                 return;
             }
+            if (wbActiveTab==1) RefreshRailBoard(site);
             if (wbActiveTab==4) RefreshCityRegister(site);
             if (wbActiveTab==2) { UpdateShipmentLedger(site); UpdateFarmButton(site,town); }
             if (wbLastSiteKey != site.Key)

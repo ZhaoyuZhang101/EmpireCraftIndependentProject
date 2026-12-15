@@ -82,7 +82,8 @@ namespace Orbis.Flat
         void AdvanceConcourse(int people)
         {
             InteriorFlour=default;
-            bool open=people>0 && InteriorMinute>=interiorRecipe.Open && InteriorMinute<interiorRecipe.Close;
+            bool intercity=ViewingRail && MainlineDwell;
+            bool open=people>0 && (intercity || InteriorMinute>=interiorRecipe.Open && InteriorMinute<interiorRecipe.Close);
             concourse=interiorUse==CityInteriorUse.Metro?MetroAt(OpenRoom):default;
             // A closed subway still has an assigned line. Fall back to a
             // railway only in a city without a surveyed underground route.
@@ -91,27 +92,29 @@ namespace Orbis.Flat
                     rail.Centre-rail.Platform,rail.Doors?rail.Pause:0);
             int state=!concourse.Linked?0:!open || !concourse.Active?1:concourse.Doors?3:2;
             int count=state<2?0:concourse.Passengers,departures=concourse.Departures;
-            if(lastMinute==InteriorMinute && priorRailState==state && priorLine==concourse.Line &&
+            int call=intercity?System.HashCode.Combine(mainline.Run.From,mainline.Run.To,mainline.Run.DepartureDay):-1;
+            if(lastMinute==InteriorMinute && lastCall==call && priorRailState==state && priorLine==concourse.Line &&
                 lastInput==count && lastMade==departures)return;
             lastMinute=InteriorMinute;priorRailState=state;lastInput=count;lastMade=departures;
-            priorLine=concourse.Line;
+            priorLine=concourse.Line;lastCall=call;
             string time=$"{InteriorMinute/60:00}:{InteriorMinute%60:00}";
             string task=state switch
             {
                 0=>"线路未开通",1=>"已收班",2=>"检票候车",
-                _=>(departures&1)==0?"检票上车":"引导换乘"
+                _=>(intercity?StationBoarding:(departures&1)==0)?"检票上车":"引导换乘"
             };
             interiorStatus=time+" · "+interiorRecipe.Job+" · "+task;
             // Read the already running train. A concourse or a ticket
             // gallery must not count a second fictional hourly timetable.
             interiorShift=new CityInteriorShift(count,0,departures,departures,state>=2,state>=2,0);
+            if(intercity){interiorProcess=MainlineSummary();return;}
             string line=concourse.Line==0?"市郊铁路":concourse.Line+" 号线 · 第 "+(concourse.Station+1)+" 站";
             interiorProcess=!concourse.Linked?"等待线路连通":line+" · 车上 "+count+" 人 · 本站已发 "+departures+" 班";
         }
 
         Chore ConcourseTask(int i)
         {
-            bool boarding=(concourse.Departures&1)==0;
+            bool boarding=ViewingRail && MainlineDwell?StationBoarding:(concourse.Departures&1)==0;
             float elapsed=concourse.Doors?CityStreetRail.StationDwell-concourse.Pause:0;
             var p=new CityInteriorMotion.Passenger(i-1,elapsed,boarding);
             // On the ticket gallery passengers head into the stair portal,

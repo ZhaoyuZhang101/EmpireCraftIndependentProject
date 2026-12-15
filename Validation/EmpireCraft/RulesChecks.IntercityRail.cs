@@ -256,6 +256,23 @@ public static partial class RulesChecks
                 $"{maxTransfers} transfers max, peak {peak} simultaneous trains; survey {cold:F2} ms, " +
                 $"cached For+Runs {watch.Elapsed.TotalMilliseconds/frames*1000:F2} us, {allocated} B total/{frames} queries.");
             Check(network.Links.Count>0 && peak>0,"generated campaign has usable real-world geometry");
+            IntercityRail.Invalidate(world);
+            var costs=new List<double>();
+            bool ready;
+            IntercityRailNetwork rendered;
+            do
+            {
+                watch.Restart();
+                ready=IntercityRail.Poll(world,5,out rendered,.78);
+                costs.Add(watch.Elapsed.TotalMilliseconds);
+                Check(costs.Count<50000,"frame-budgeted survey did not converge");
+            }while(!ready);
+            costs.Sort();
+            Check(rendered.Links.Count==network.Links.Count && rendered.Links.Zip(network.Links,(l,r)=>
+                l.A==r.A && l.B==r.B && l.Tiles.SequenceEqual(r.Tiles)).All(same=>same),
+                "time slicing changed the final route geometry");
+            Console.WriteLine($"PassengerRail incremental {width}: slices={costs.Count}, " +
+                $"median={costs[costs.Count/2]:F3} ms p95={costs[(int)(costs.Count*.95)]:F3} ms max={costs.Last():F3} ms.");
             foreach(var link in network.Links)
                 for(int i=1;i<link.Tiles.Count;i++)
                     Check(SettlementGround.RoadTile(map,link.Tiles[i]) &&
