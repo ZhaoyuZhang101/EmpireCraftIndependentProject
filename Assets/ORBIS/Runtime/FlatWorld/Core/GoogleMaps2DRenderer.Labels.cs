@@ -62,6 +62,30 @@ namespace Orbis.Flat
             // anchor on zoom and occupy measured boxes before any UI is made.
             readonly HashSet<string> printed=new HashSet<string>();
             readonly List<CityPoint> streetAnchors=new List<CityPoint>();
+            // Reserve the entire line, including tunnel mouths. A label
+            // overlapping a junction reads as a missing stretch of railway.
+            bool CoversTrack(double x,double y,double w,double h)
+            {
+                double hx=w*.5+3*design,hy=h*.5+3*design;
+                bool Cross(CityPoint start,CityPoint end)
+                {
+                    var a=view.Pixel(start);var b=view.Pixel(end);
+                    if(Math.Min(a.X,b.X)>x+hx || Math.Max(a.X,b.X)<x-hx ||
+                       Math.Min(a.Y,b.Y)>y+hy || Math.Max(a.Y,b.Y)<y-hy)return false;
+                    var axis=b-a;
+                    return Math.Abs(axis.X*(y-a.Y)-axis.Y*(x-a.X))<=Math.Abs(axis.X)*hy+Math.Abs(axis.Y)*hx;
+                }
+                foreach(var route in map.approaches)
+                {
+                    if(route.Points==null)continue;
+                    for(int i=1;i<route.Points.Length;i++)
+                        if(Cross(route.Points[i-1],route.Points[i]))return true;
+                }
+                if(map.city.PassengerTerminal is CityRailTerminal station)
+                    return Cross(station.Stop-station.Axis*station.NegativeReach,station.Stop+station.Axis*station.PositiveReach);
+                return false;
+            }
+
             bool Place(CityPoint p,AtlasSymbol type,string name,int ink,bool once=false)
             {
                 if(string.IsNullOrEmpty(name) || once && printed.Contains(name))return false;
@@ -73,7 +97,7 @@ namespace Orbis.Flat
                 double font=district?16:street?11:12;
                 double w=(font*name.Length+(district?18:street?12:23))*design;
                 double h=(district?28:street?19:23)*design;
-                int count=district || street?1:4;
+                int count=district || street?1:type==AtlasSymbol.Rail?12:4;
                 for(int i=0;i<count;i++)
                 {
                     double offset=(type==AtlasSymbol.Rail?11:station?7:5)*design;
@@ -84,8 +108,14 @@ namespace Orbis.Flat
                         if(i==1)x-=offset+w*.5;
                         if(i==2)y+=offset+h*.5;
                         if(i==3)y-=offset+h*.5;
+                        if(i>=4)
+                        {
+                            x+=((i&1)==0?1:-1)*(w*.5+offset*.48);
+                            y+=((i&2)==0?1:-1)*(h*.5+offset*(i<8?.52:1.78));
+                        }
                     }
                     if(x-w*.5<0 || x+w*.5>width || y-h*.5<0 || y+h*.5>height)continue;
+                    if(CoversTrack(x,y,w,h))continue;
                     var candidate=new CityMapLabel(p,type,name,ink,x,y,w,h);
                     bool clear=true;
                     foreach(var pin in sheet.Labels)
@@ -116,6 +146,7 @@ namespace Orbis.Flat
                 var city=map.city;
                 if(city.Station is CityPoint main)
                     Place(main,AtlasSymbol.Rail,city.PassengerTerminal?.Covered==true?"地下火车站":"火车站",StationInk);
+                NeighbourNames();
                 var names=city.Chronicle;
                 if(names.Port is CityPoint port)Place(port,AtlasSymbol.Ferry,"商港",0x156A93);
                 if(names.Seat is CityPoint seat)Place(seat,AtlasSymbol.Landmark,"历史城心",0x986431);

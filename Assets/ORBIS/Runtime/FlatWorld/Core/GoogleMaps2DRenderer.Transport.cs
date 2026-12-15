@@ -26,6 +26,7 @@ namespace Orbis.Flat
                 for(int pass=0;pass<2;pass++)
                 {
                     bool rim=pass==0;
+                    NeighbourStreets(rim);
                     for(StreetClass kind=StreetClass.Lane;kind<StreetClass.Rail;kind++)
                     {
                         if(kind==StreetClass.Lane && LogicalScale<.125)continue;
@@ -131,6 +132,9 @@ namespace Orbis.Flat
                     foreach(var line in map.trams.Lines)
                         foreach(var stop in line.Stops)Platform(stop.Point,stop.Along,TramInk,stop.Interchange>0?1.21:.95);
                 foreach(var stop in history.Stops)Platform(stop,MetroAxis(stop,out int ink),ink,1);
+                if(map.region!=null)
+                    foreach(var nearby in map.region.Towns)
+                        if(nearby.Station is CityPoint stop)Platform(stop,nearby.Axis,0x3C749D,1.44);
                 if(map.city.Station is CityPoint main)
                     Platform(main,station?.Axis??new CityPoint(1,0),StationInk,1.67);
             }

@@ -1,0 +1,108 @@
+using System;
+using System.Collections.Generic;
+
+namespace Orbis.Flat
+{
+    // All points are measured on the central city's tangent chart. The source
+    // eaves, street survey and terminal are reprojected from their own city,
+    // never shifted by a constant longitude offset. Regional buildings are
+    // passive, so the district brush cannot grant permits across a boundary.
+    public sealed class CityAtlasRegion
+    {
+        public readonly struct Street
+        {
+            public readonly CityPoint A,B;
+            public readonly StreetClass Kind;
+            public readonly bool Bridge,Intercity;
+            public Street(CityPoint a,CityPoint b,StreetClass kind,bool bridge=false,bool intercity=false)
+            {A=a;B=b;Kind=kind;Bridge=bridge;Intercity=intercity;}
+        }
+
+        public readonly struct Town
+        {
+            public readonly string Name;
+            public readonly CityPoint Centre;
+            public readonly CityPoint? Station;
+            public readonly CityPoint Axis;
+            public readonly bool Underground;
+            public Town(string name,CityPoint centre,CityPoint? station,CityPoint axis,bool underground)
+            {Name=name;Centre=centre;Station=station;Axis=axis;Underground=underground;}
+        }
+
+        public readonly List<Town> Towns=new();
+        public readonly List<Street> Streets=new();
+        public readonly List<CityPoint[]> Roofs=new();
+        public readonly List<CityAtlasRail> Rails=new();
+    }
+
+    public sealed partial class GoogleMaps2DRenderer
+    {
+        CityAtlasRegion region;
+
+        // Publishing a distant station must not invalidate a selected home,
+        // re-evaluate its land price, or retrace the coastline. An in-flight
+        // draw and the displayed chart retain independent region references.
+        public GoogleMaps2DRenderer WithRegion(CityAtlasRegion next)
+        {
+            var copy=(GoogleMaps2DRenderer)MemberwiseClone();
+            copy.region=next;
+            copy.approaches=next?.Rails.ToArray()??Array.Empty<CityAtlasRail>();
+            return copy;
+        }
+
+        sealed partial class Paper
+        {
+            // Adjacent towns use a quieter neutral palette on every layer.
+            // They give each route a true destination without implying that
+            // our current tax assessment or development policy applies there.
+            void NeighbourHouses()
+            {
+                if(map.region==null)return;
+                foreach(var roof in map.region.Roofs)
+                {
+                    if(roof.Length<3)continue;
+                    var centre=(roof[0]+roof[roof.Length/2])*.5;
+                    double diagonal=(roof[0]-roof[roof.Length/2]).Length;
+                    if(diagonal*LogicalScale<1.5 || !Visible(centre,diagonal*scale+2))continue;
+                    Fill(roof,0xA5A8A9,.32,design*.68,design*1.18);
+                    Fill(roof,0xE2E1DD,Analytical?.57:1);
+                    if(LogicalScale>.43)Border(roof,.46*design,0xC2C1BD,Analytical?.57:.9);
+                }
+            }
+
+            void NeighbourStreets(bool rim)
+            {
+                if(map.region==null)return;
+                foreach(var road in map.region.Streets)
+                {
+                    var type=road.Kind;
+                    if(type==StreetClass.Lane && LogicalScale<.16)continue;
+                    double r=RoadRadius(type);
+                    bool main=road.Intercity && type>=StreetClass.Arterial || type==StreetClass.Expressway;
+                    int colour=main?(rim?0xDDA367:0xFCD6A4):rim?0xC3CAD0:0xFFFFFF;
+                    double border=Math.Min(r*.43,design*(type>=StreetClass.Arterial?.81:.52));
+                    if(road.Bridge)
+                    {
+                        border=Math.Max(border,design*.86);
+                        if(rim)colour=0x74889E;
+                    }
+                    Line(road.A,road.B,rim?r:Math.Max(r*.42,r-border),colour,road.Intercity?1:.96);
+                }
+            }
+
+            void NeighbourNames()
+            {
+                if(map.region==null)return;
+                foreach(var town in map.region.Towns)
+                {
+                    if(town.Station is CityPoint station)
+                    {
+                        Place(station,AtlasSymbol.Rail,town.Name+(town.Underground?" · 地下站":"站"),0x3C749D);
+                        continue;
+                    }
+                    if(LogicalScale>.105)Place(town.Centre,AtlasSymbol.District,town.Name,0x7A807F);
+                }
+            }
+        }
+    }
+}

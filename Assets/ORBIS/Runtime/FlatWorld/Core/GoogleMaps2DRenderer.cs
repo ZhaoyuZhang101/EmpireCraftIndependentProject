@@ -16,7 +16,7 @@ namespace Orbis.Flat
         readonly bool[] rings;
         readonly Dictionary<long,List<int>> lots=new Dictionary<long,List<int>>();
         readonly FarmSheet fields;
-        readonly CityAtlasRail[] approaches;
+        CityAtlasRail[] approaches;
         // The town survey is immutable. Cache one viewport only, never an
         // unbounded series of textures or a mask from an earlier city.
         sealed class Coast
@@ -33,12 +33,13 @@ namespace Orbis.Flat
         volatile Coast coast;
 
         public GoogleMaps2DRenderer(CityGrowth city,CityLayout layout,ZoningAndLandValueEngine survey,
-            FarmSheet fields=null,CityAtlasRail[] approaches=null)
+            FarmSheet fields=null,CityAtlasRail[] approaches=null,CityAtlasRegion region=null)
         {
             this.city=city??throw new ArgumentNullException(nameof(city));
             this.layout=layout??throw new ArgumentNullException(nameof(layout));
             this.fields=fields;
-            this.approaches=approaches??Array.Empty<CityAtlasRail>();
+            this.region=region;
+            this.approaches=approaches??region?.Rails.ToArray()??Array.Empty<CityAtlasRail>();
             audit=survey??ZoningAndLandValueEngine.Survey(city,layout);
             if(audit.Parcels.Length!=layout.Lots.Count)throw new ArgumentException("Survey does not match parcel layout");
             SurveyDistricts();
@@ -154,6 +155,7 @@ namespace Orbis.Flat
             internal CityMapSheet Render()
             {
                 Land();
+                NeighbourHouses();
                 Parcels();
                 Water();
                 Roads();

@@ -113,6 +113,19 @@ namespace Orbis.Flat
             }
         }
 
+        // Walk populated bins, visiting each footprint in its original
+        // southwest bin exactly once. A long diagonal roof spans many bins.
+        public void VisitFootprints(Action<CityPoint[]> visit)
+        {
+            if(visit==null)throw new ArgumentNullException(nameof(visit));
+            foreach(var bin in occupied)
+            {
+                int x=bin.Key.x,y=bin.Key.y;
+                foreach(var parcel in bin.Value)
+                    if(parcel.FirstOverlap(x,y,left,bottom))visit(parcel.Roof);
+            }
+        }
+
         // One vector to the nearest edge of each nearby convex roof. Callers
         // have already tested the trunk itself and reuse the output list.
         public void NearbyEaves(CityPoint root,double reach,List<CityPoint> offsets)
