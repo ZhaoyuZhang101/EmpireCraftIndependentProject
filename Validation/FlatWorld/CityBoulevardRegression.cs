@@ -20,6 +20,14 @@ internal static class CityBoulevardRegression
         public bool IsSteep(double x,double y)=>x< -305 || (x<-114 && y>67+.12*x);
     }
 
+    sealed class HiddenBrook : ICityCoastalGround
+    {
+        public bool IsWater(double x,double y)=>y>68 && Math.Abs(x-y+50)<2;
+        public bool StopRoad(double x,double y)=>false;
+        public bool IsSea(double x,double y)=>false;
+        public bool IsSteep(double x,double y)=>false;
+    }
+
     public static void Run(string[] args)
     {
         int count=args.Length>1?int.Parse(args[1]):12;
@@ -27,6 +35,22 @@ internal static class CityBoulevardRegression
         // passes the inside test and the annex more than doubles its area.
         CityPoint[] Square(double r)=>new[]{new CityPoint(-r,-r),new CityPoint(r,-r),new CityPoint(r,r),new CityPoint(-r,r)};
         var first=Square(100);
+        var brook=new HiddenBrook();
+        var bank=CityGrowth.DryCircuit(first.ToList(),default,brook);
+        if(CityGeometry.SignedArea(bank)<34000 || !CityGeometry.Contains(bank,default))
+            throw new Exception("a narrow brook deleted the old town");
+        for(int i=0;i<bank.Count;i++)
+        {
+            var a=bank[i];var b=bank[(i+1)%bank.Count];
+            int n=(int)Math.Ceiling((b-a).Length*2);
+            for(int j=0;j<=n;j++)
+            {
+                var q=CityPoint.Lerp(a,b,(double)j/n);
+                if(brook.IsWater(q.X,q.Y))throw new Exception("a wall circuit entered a tributary");
+            }
+        }
+        if(!ReferenceEquals(bank,CityGrowth.DryCircuit(bank,default,brook)))
+            throw new Exception("an already dry quay drifted on re-survey");
         var notch=new[]{new CityPoint(-250,-250),new CityPoint(250,-250),new CityPoint(250,250),
             new CityPoint(68,250),new CityPoint(68,76),new CityPoint(50,76),new CityPoint(50,250),new CityPoint(-250,250)};
         if(!CityGrowth.SeparateRings(first,Square(140),22) || CityGrowth.SeparateRings(first,Square(117),22) ||

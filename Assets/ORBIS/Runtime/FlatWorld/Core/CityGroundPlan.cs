@@ -213,6 +213,8 @@ namespace Orbis.Flat
         List<CityPoint> ShoreWall(List<CityPoint> original,CityWall wall,bool outer)
         {
             original=ShoreBoulevard(original);
+            if(Site.Terrain is ICityRoadSurvey survey && survey.StreetGround!=Site.Terrain)
+                original=DryCircuit(original,C,survey.StreetGround,Site.Terrain);
             int n=original.Count;
             var line=new List<CityPoint>(n);
             var room=new double[n];
