@@ -70,6 +70,41 @@ internal static class CountryRegression
             if(ok)return;
             if(++fail<18)Console.WriteLine(why);
         }
+        int served=0,ruralAddresses=0;
+        foreach(var trade in new[]{CountryTrade.Grain,CountryTrade.Pasture,CountryTrade.Forest,CountryTrade.Fish,CountryTrade.Mine})
+        for(int k=0;k<6;k++)
+        {
+            var site=new CitySite{HalfExtent=350,Terrain=k%2==0?new Plain():new Shore(),
+                Seed=(ulong)(541+k),RuralStage=k%3,Trade=trade};
+            site.AddTrunks(.08+k*.16,Math.PI-.02+k*.16);
+            var village=new CityGrowth(site);
+            village.Grow(1,1000);
+            var plan=CityLayout.Build(village);
+            ZoningAndLandValueEngine Read(int transport,double tilled)=>
+                ZoningAndLandValueEngine.Survey(village,plan,market:new CountryMarket(transport,tilled));
+            var empty=Read(0,0);var ready=Read(0,1);var far=Read(39,1);var near=Read(5,1);
+            var job=near.Parcels.Single(p=>p.Lot.Buildings.Any(b=>b.VillageWork==trade));
+            var use=trade switch { CountryTrade.Grain or CountryTrade.Pasture=>CivicUse.Farming,
+                CountryTrade.Forest or CountryTrade.Mine=>CivicUse.Industry, _=>CivicUse.Shops };
+            string label="rural census "+trade+" "+k;
+            Check(job.Use==use && !job.CanRebuild,label+" lost professional premises");
+            Check(near.MeanValue>far.MeanValue && far.MeanValue>ready.MeanValue,label+" freight distance ignored");
+            Check(ready.Parcels.All(p=>p.Freight==0) && near.Parcels.Any(p=>p.Freight>50),
+                label+" invisible or nonexistent market road");
+            Check(near.Parcels.Select(p=>p.Value).Distinct().Count()>=4,label+" grid census erased differences");
+            Check(near.Parcels.All(p=>!p.CanRebuild),label+" village rights not reserved");
+            Check(near.Parcels.All(p=>p.Pollution<=100 && p.Value<=100 && p.Noise<=100),label+" unbounded");
+            if(trade==CountryTrade.Grain)
+                Check(ready.MeanValue>empty.MeanValue,label+" worked acreage has no benefit");
+            if(trade==CountryTrade.Mine)
+                Check(job.Noise>=40 && job.Pollution>=40,label+" mine not affecting its own yard");
+            if(trade==CountryTrade.Pasture)
+                Check(!near.Parcels.Any(p=>p.Lot.Zone==CityZone.Park && p.Use!=CivicUse.Farming),label+" paddock is a city park");
+            Check(village.Graph.Edges.Any(e=>e.Alive && near.Congestion(e.Id,8)>ready.Congestion(e.Id,8)),
+                label+" working freight road had no traffic");
+            served++;ruralAddresses+=near.Parcels.Length;
+        }
+        Console.WriteLine($"Country appraisals settlements={served} parcels={ruralAddresses}");
         // A terrain edit on the way to market must not roll a fresh set of
         // bends on the opposite road and evict the entire working farm.
         foreach(int turns in new[]{0,1,7,168,539,896})

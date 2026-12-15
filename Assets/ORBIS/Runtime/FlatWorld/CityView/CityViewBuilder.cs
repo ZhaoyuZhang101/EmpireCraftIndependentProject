@@ -379,7 +379,7 @@ namespace Orbis.Flat
         }
 
         // Any thread: replays the plan.
-        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan, CitySizes modelSizes = null, CityFacility[] facilities = null, CityGrowth existing = null, CityConstructionBook contracts = null, CityDistrictPlan planning = null)
+        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan, CitySizes modelSizes = null, CityFacility[] facilities = null, CityGrowth existing = null, CityConstructionBook contracts = null, CityDistrictPlan planning = null, CountryMarket market = default)
         {
             var last = plan[plan.Count - 1];
             var result = new CityViewResult { Era = last.era, Population = last.population, Name = name };
@@ -398,7 +398,7 @@ namespace Orbis.Flat
                 if (existing==null) result.Layout.FinishApproaches(city);
                 result.Layout.SurveyCountryPost(city,citySite.CountryClaim);
                 if(planning!=null)
-                    result.Assessment=ZoningAndLandValueEngine.Survey(city,result.Layout,planning,true);
+                    result.Assessment=ZoningAndLandValueEngine.Survey(city,result.Layout,planning,true,market);
             }
             catch (Exception ex) { result.Error = ex; }
             return result;

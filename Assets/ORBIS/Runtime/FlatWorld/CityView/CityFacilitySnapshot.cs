@@ -12,12 +12,16 @@ namespace Orbis.Flat
         public readonly long Signature;
         public readonly CityConstructionBook Contracts;
         public readonly CityDistrictPlan Districts;
-        CityFacilitySnapshot(List<CityFacility> plots, CityConstructionBook contracts, CityDistrictPlan districts)
+        public readonly CountryMarket Market;
+        static readonly FreightService survey=new();
+        CityFacilitySnapshot(List<CityFacility> plots, CityConstructionBook contracts, CityDistrictPlan districts,CountryMarket market=default)
         {
             Plots = plots.ToArray();
             Contracts = contracts;
             Districts=districts;
+            Market=market;
             long hash = 19;
+            if(market.Measured)Mix(1+market.Steps+64*market.TilledQuarters);
             if(districts?.HasOrders==true)Mix(districts.Signature);
             if (contracts != null) Mix(contracts.Signature);
             foreach (var p in Plots)
@@ -55,6 +59,19 @@ namespace Orbis.Flat
                     if (kind != CityBuildingKind.House && !plots.Exists(p => p.Kind == kind))
                         plots.Add(new CityFacility(kind, construction: lot.Progress < 1 ? Mathf.Clamp(Mathf.CeilToInt(lot.Progress * 3), 1, 3) : 0));
                 }
+            }
+            if(site?.Rural!=null && site.RuralStage<=2 && city?.Alive==true &&
+                city.World!=null && city.World==EmpireWorld.Current)
+            {
+                int steps=CityStyleSystem.Roadless(city)?0:survey.RouteLength(city.World,site.Rural,city);
+                double area=0,tilled=0;
+                if(town?.Cropland!=null)
+                    foreach(var plot in town.Cropland.Plots)
+                    {
+                        area+=plot.Area;
+                        if(plot.Tilled)tilled+=plot.Area;
+                    }
+                return new CityFacilitySnapshot(plots,contracts,districts,new CountryMarket(steps,area>0?tilled/area:0));
             }
             if (site == null || site.Village || city?.Alive != true || city.World == null) return new CityFacilitySnapshot(plots, contracts, districts);
             var profile = EeCityMilitarySystem.GetOrSyncCityProfile(city.World, city);

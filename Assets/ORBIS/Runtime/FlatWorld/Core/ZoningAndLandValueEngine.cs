@@ -6,7 +6,7 @@ namespace Orbis.Flat
     // All values are normalised indices, not currency. A cell is only a
     // neighbourhood index. Addresses, painted boundaries, jobs and buildings
     // belong to the original irregular street lots.
-    public sealed class ZoningAndLandValueEngine
+    public sealed partial class ZoningAndLandValueEngine
     {
         public struct Assessment
         {
@@ -40,10 +40,10 @@ namespace Orbis.Flat
         int Index(CityPoint p)=>Clip((int)Math.Floor((p.Y-south)/Cell),n)*n+Clip((int)Math.Floor((p.X-west)/Cell),n);
         static float Sat(float f)=>Math.Clamp(f,0,1);
         static byte Score(float f)=>(byte)Math.Round(Sat(f)*100);
-        public static ZoningAndLandValueEngine Survey(CityGrowth city,CityLayout lots,CityDistrictPlan districts=null,bool redevelop=false)
+        public static ZoningAndLandValueEngine Survey(CityGrowth city,CityLayout lots,CityDistrictPlan districts=null,bool redevelop=false,CountryMarket market=default)
         {
             if(city==null || lots==null)throw new ArgumentNullException();
-            var survey=new ZoningAndLandValueEngine(city,lots,districts??CityDistrictPlan.Empty);
+            var survey=new ZoningAndLandValueEngine(city,lots,districts??CityDistrictPlan.Empty,market);
             if(!redevelop || city.Era<4 || city.Site.UnwalledVillage || city.Contracts!=null || !survey.Districts.HasOrders)
                 return survey;
             survey.Renew();
@@ -93,9 +93,18 @@ namespace Orbis.Flat
             return CivicUse.Homes;
         }
 
-        ZoningAndLandValueEngine(CityGrowth c,CityLayout layout,CityDistrictPlan plan)
+        ZoningAndLandValueEngine(CityGrowth c,CityLayout layout,CityDistrictPlan plan,CountryMarket market=default)
         {
             city=c;Districts=plan;
+            if(c.Site.UnwalledVillage)
+            {
+                // A 90 m cell can contain the entire hamlet. Measure each
+                // doorstep directly, without a metro-sized diffusion buffer.
+                Parcels=new Assessment[layout.Lots.Count];
+                traffic=new float[c.Graph.Edges.Count];
+                SurveyCountry(layout,market);
+                return;
+            }
             n=Math.Clamp((int)Math.Ceiling(c.Site.HalfExtent*2/Cell),1,256);
             west=c.Site.Centre.X-c.Site.HalfExtent;south=c.Site.Centre.Y-c.Site.HalfExtent;
             cells=new Surroundings[n*n];
