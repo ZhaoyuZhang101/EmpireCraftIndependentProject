@@ -94,7 +94,9 @@ namespace Orbis.Flat
                 CityInteriorUse.Depot or CityInteriorUse.Granary or CityInteriorUse.Construction=>3,
                 _=>2
             };
-            if (!interiorShift.Producing) n=Mathf.Min(n,2);
+            // A pause between pots of soup is still a service period for
+            // tea, conversation and the storyteller. Keep the same guests.
+            if (!interiorShift.Producing && !TeaKitchen) n=Mathf.Min(n,2);
             if (RoomScale.x<.6f || RoomScale.z<.6f)n=Mathf.Min(2,n);
             return n;
         }

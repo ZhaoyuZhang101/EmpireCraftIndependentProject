@@ -61,6 +61,8 @@ namespace Orbis.Flat
 
         internal string TradeCrew()=>string.Join(", ",staff.Take(staffCount).Where(s=>s.Present)
             .Select(s=>$"{s.Slot}:{s.Task}/{s.Label}"));
+        internal int[] ServingGuests()=>staff.Take(staffCount).Where(s=>s.Present)
+            .Select(s=>s.Person.Person.Id).ToArray();
 
         internal bool DeliveryDestination(CityBuilding b)
         {
@@ -393,17 +395,21 @@ namespace Orbis.Flat
                                 (!v.TeaKitchen || v.TradeCrew().Contains("登台说书") &&
                                     v.TradeCrew().Contains("茶楼后厨")),"unaccounted produce or missing kitchen service");
                             Report($"MEALS fresh baskets {v.FreshBaskets} tea kitchen={v.TeaKitchen}");
+                            var diners=v.ServingGuests();
                             int afterBreakfast=530;
                             CityProvisions.Settle(bill,null,0,0,bill.Through,(long)today*1440+afterBreakfast,4);
                             v.InteriorMinuteOverride=afterBreakfast;
                             await Frames(12);
                             var later=bill.At(Counter.Kitchen);
+                            if(v.TeaKitchen)Check(diners.Length==5 && diners.SequenceEqual(v.ServingGuests()) &&
+                                v.CrewIsUnique() && v.TradeCrew().Contains("登台说书") && !v.InteriorWorking,
+                                "tea service guests vanished between cooking batches");
                             Check(v.InteriorShift.Shipped==batch.Sent && later.Made==batch.Made+6 &&
                                 later.Used==batch.Used+1 && v.InteriorInputPacks==later.Input-later.Used &&
                                 v.InteriorFinishedPacks+v.OrdersInHand==later.Made-later.Sent &&
                                 bill.ServedToday==served && bin.Fish==11-bill.Fish && bin.Meat==9-bill.Meat,
                                 "meals on display left the kitchen before service");
-                            Report($"MEALS plates waiting {v.InteriorFinishedPacks}, held {v.OrdersInHand}, baskets {v.FreshBaskets}");
+                            Report($"MEALS plates waiting {v.InteriorFinishedPacks}, held {v.OrdersInHand}, baskets {v.FreshBaskets}, people={v.InteriorStaff}");
                             Shot("meals-plates");
                         }
                         visits++;

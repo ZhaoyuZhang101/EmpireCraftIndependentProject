@@ -64,7 +64,11 @@ namespace Orbis.Flat
                 if(index<bill.Fish){load=Piece.FishBasket;fish++;}
                 else if(index<bill.Fish+bill.Meat){load=Piece.MeatBasket;meat++;}
                 else {load=Piece.ProduceBasket;produce++;}
-                Inbound(load,-4.41f+i%2*.655f,.019f+i/4*.218f,.697f+i/2%2*.527f);
+                // Permanent floor sockets, two baskets per stack. Unpack
+                // from the top. Taking fish never moves an untouched crate.
+                int socket=index/2;
+                bool upper=(index&1)==0 && index+1<interiorShift.Inbound;
+                Inbound(load,-4.41f+socket%2*.655f,upper?.235f:.019f,.047f+socket/2*.514f);
             }
             FreshBaskets=(fish,meat,produce);
             for(int i=0;i<6;i++)Outbound(Piece.Meal,-2.552f+i*.493f,.938f,.749f,.976f);
