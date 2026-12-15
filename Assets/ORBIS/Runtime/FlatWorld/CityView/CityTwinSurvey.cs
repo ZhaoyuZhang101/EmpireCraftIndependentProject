@@ -119,13 +119,36 @@ namespace Orbis.Flat
             var leftHamlet=Hamlet(-1);var rightHamlet=Hamlet(1);
             if(leftHamlet!=default)limits.lo=Math.Min(limits.lo,Mathf.FloorToInt(leftHamlet.y-41));
             if(rightHamlet!=default)limits.hi=Math.Max(limits.hi,Mathf.CeilToInt(rightHamlet.y+41));
-            float Bend(float y)
+            // Reserve the shoulder of the last side lane as well as the
+            // houses. Finish the S bend before the lane reaches the wall.
+            // On a constrained bank keep the earlier, dry alignment.
+            float Stop(Vector2 near)
             {
-                var near=y<0?leftHamlet:rightHamlet;
+                float distance=Math.Abs(near.y);
+                float old=Mathf.Max(32,distance-13);
+                float wide=Mathf.Min(old,Mathf.Max(43,distance-23));
+                if(wide>=old || Math.Abs(near.x)>=44)return old;
+                for(int i=12;i<=old;i++)
+                {
+                    float y=Mathf.Sign(near.y)*i;
+                    var p=mid+along*y;
+                    bool Fits(float stop)
+                    {
+                        var at=p+normal*Offset(near,y,stop);
+                        return Dry(at) && Dry(at-normal*2) && Dry(at+normal*2);
+                    }
+                    if(!Fits(wide) && Fits(old))return old;
+                }
+                return wide;
+            }
+            static float Offset(Vector2 near,float y,float stop)
+            {
                 if(near==default)return 0;
                 float shift=-Mathf.Sign(near.x)*Mathf.Clamp(44-Math.Abs(near.x),0,25);
-                return shift*Mathf.SmoothStep(0,1,Mathf.InverseLerp(11,Mathf.Max(32,Mathf.Abs(near.y)-13),Math.Abs(y)));
+                return shift*Mathf.SmoothStep(0,1,Mathf.InverseLerp(11,stop,Math.Abs(y)));
             }
+            float leftStop=Stop(leftHamlet),rightStop=Stop(rightHamlet);
+            float Bend(float y)=>y<0?Offset(leftHamlet,y,leftStop):Offset(rightHamlet,y,rightStop);
             Vector2 DividerAt(float y)=>mid+along*y+normal*Bend(y);
             CityPoint Here(Vector2 p)
             {
@@ -153,16 +176,45 @@ namespace Orbis.Flat
                 left=i+1;
             }
             if(best==0)return null;
-            var points=new List<CityPoint>();
-            int last=lo;
-            points.Add(Here(DividerAt(last)));
-            for(int y=lo+4;y<hi-2;y+=4)
+            // Build the two copies from identical chord stations. Both
+            // quarter points matter: a symmetric S curve crosses its chord
+            // exactly at its midpoint. Keep the gate throat straight.
+            var points=new List<CityPoint>{Here(DividerAt(lo))};
+            void Arc(float from,float to)
             {
-                if(Math.Abs(y-atGate)<=8)continue;
-                if(Math.Abs(Bend(y)-Bend(last))<.01 && Math.Abs(Bend(y+4)-Bend(y))<.01)continue;
-                points.Add(Here(DividerAt(y)));last=y;
+                float width=to-from;
+                float x=Bend(from),z=Bend(to),half=(from+to)*.5f;
+                if(width>.36f && (to<=atGate-8 || from>=atGate+8))
+                {
+                    float m=Bend(half);
+                    float sag=Mathf.Max(Math.Abs(Bend((from+half)*.5f)-(3*x+z)*.25f),
+                        Math.Abs(Bend((half+to)*.5f)-(x+3*z)*.25f));
+                    float turn=Math.Abs(Mathf.Atan2(2*(m-x),width)-Mathf.Atan2(2*(z-m),width));
+                    if(sag>.022f || turn>.042f)
+                    {
+                        Arc(from,half);
+                        Arc(half,to);
+                        return;
+                    }
+                }
+                points.Add(Here(DividerAt(to)));
             }
-            points.Add(Here(DividerAt(hi)));
+            if(leftHamlet!=default || rightHamlet!=default)
+            {
+                var knots=new List<float>{atGate-8,atGate+8};
+                if(leftHamlet!=default){knots.Add(-leftStop);knots.Add(-11);}
+                if(rightHamlet!=default){knots.Add(11);knots.Add(rightStop);}
+                knots.Sort();
+                float last=lo;
+                foreach(float y in knots)
+                {
+                    if(y<last+.3f || y>hi-.3f || Math.Abs(y-atGate)<8)continue;
+                    Arc(last,y);
+                    last=y;
+                }
+                Arc(last,hi);
+            }
+            else points.Add(Here(DividerAt(hi)));
             if(!owner)points.Reverse();
             var target=Here(DividerAt(atGate));
             double nearest=double.PositiveInfinity;

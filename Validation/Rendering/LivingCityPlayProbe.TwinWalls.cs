@@ -112,6 +112,16 @@ namespace Orbis.Flat
                     double left=Turn(join.Start,-1),right=Turn(join.End,1);
                     Report($"  TANGENT {sheet.Site.Key}->{join.OtherKey} start={left:F2} end={right:F2} deg");
                     if(left>10 || right>10)failed++;
+                    double bend=0;
+                    var line=join.Divider;
+                    for(int i=1;i+1<line.Length;i++)
+                    {
+                        var u=(line[i]-line[i-1]).Normalized;
+                        var v=(line[i+1]-line[i]).Normalized;
+                        bend=Math.Max(bend,Math.Abs(Math.Atan2(CityPoint.Cross(u,v),CityPoint.Dot(u,v)))*180/Math.PI);
+                    }
+                    Report($"  DIVIDER {sheet.Site.Key}->{join.OtherKey} knots={line.Length} max={bend:F2} deg");
+                    if(bend>6)failed++;
                     int conflicts=0;
                     foreach(var lot in sheet.Plan.Layout.Lots)
                     foreach(var house in lot.Buildings)
@@ -125,6 +135,7 @@ namespace Orbis.Flat
                         }
                     }
                     int rural=0,missed=0;
+                    bool yard=false;
                     foreach(var neighbour in sheets)
                     {
                         if(!neighbour.Site.Village || !neighbour.Plan.City.Site.UnwalledVillage)continue;
@@ -138,6 +149,20 @@ namespace Orbis.Flat
                         {
                             if(!road.Alive || road.Class>=StreetClass.Expressway)continue;
                             var u=Local(graph.PA(road));var v=Local(graph.PB(road));
+                            if(sheet.Site.Key==2 && neighbour.Site.Key==-5 && road.Class==StreetClass.Lane)
+                            {
+                                // Locate the courtyard by its position, not an edge
+                                // index which can change as more farms are settled.
+                                var laneEnd=new CityPoint(-87,-41);
+                                var end=(u-laneEnd).Length<(v-laneEnd).Length?u:v;
+                                if((end-laneEnd).Length<5)
+                                {
+                                    yard=true;
+                                    double clear=ring.Spans.Min(s=>CityGeometry.SegmentDistance(end,s.A,s.B,out _));
+                                    Report($"  YARD {neighbour.Site.Key} tip={end} clear={clear:F2} metres");
+                                    if(clear<5)failed++;
+                                }
+                            }
                             bool hits=ring.Blocks(u,v,0,null);
                             bool crossing=CityGeometry.Contains(ring.Wall.Outline,u)!=CityGeometry.Contains(ring.Wall.Outline,v);
                             if(!crossing && !hits)continue;
@@ -147,7 +172,7 @@ namespace Orbis.Flat
                             Report($"  VILLAGE {neighbour.Site.Key} -> {sheet.Site.Key} route {road.Id} {road.Class} {u} to {v} day={!hits} night={watches}");
                         }
                     }
-                    if(missed>0)failed++;
+                    if(missed>0 || sheet.Site.Key==2 && !yard)failed++;
                     Report($"  SITE {sheet.Site.Key} node={node} doors={doors} corners={corners} crosses={conflicts} rural={rural} missed={missed} guestEdges={ring.Wall.VillageRoads.Length} day={open} night={shut} gates={sheet.PortalsDrawn} batches={sheet.PortalBatches()}");
                     if(node<0 || doors!=1 || corners!=2 || !open || !shut || conflicts>0)failed++;
                 }
