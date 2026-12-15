@@ -24,6 +24,9 @@ namespace Orbis.Flat
         public CityLandmarkKind Landmark;
         public CityPoint Centre, Axis;      // Axis: unit vector along the width (the building's front runs along it)
         public double Width, Depth;
+        // Only the founding rural workplace has a specialist role. Other
+        // stores on the same street remain ordinary shops.
+        public CountryTrade VillageWork=CountryTrade.None;
         public CityFacility Facility;
         public bool DistrictWorks;
         // Paid parcel in the settlement ledger. Ordinary generated buildings have no contract.

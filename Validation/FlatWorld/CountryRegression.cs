@@ -117,6 +117,12 @@ internal static class CountryRegression
             Check(map.Lots.SelectMany(l=>l.Outline).SequenceEqual(rebuild.Lots.SelectMany(l=>l.Outline)),$"{seed} non deterministic");
             var herd=CityLayout.Build(Village(CountryTrade.Pasture));
             Check(herd.Lots.All(l=>l.Zone!=CityZone.Field),$"{seed} pasture turned into crops");
+            foreach(var job in new[]{CountryTrade.Grain,CountryTrade.Pasture,CountryTrade.Forest,CountryTrade.Mine,CountryTrade.Fish})
+            {
+                var village=job==CountryTrade.Grain?map:job==CountryTrade.Pasture?herd:CityLayout.Build(Village(job));
+                var yards=village.Lots.SelectMany(l=>l.Buildings).Where(b=>b.VillageWork!=CountryTrade.None).ToArray();
+                Check(yards.Length==1 && yards[0].VillageWork==job,$"{seed} wrong founding workplace in {job} village");
+            }
             fields+=crops.Length;homes+=rows.Length;acres+=area;
             lanes+=city.Graph.Edges.Count(e=>e.Alive && e.Class==StreetClass.Lane);
         }

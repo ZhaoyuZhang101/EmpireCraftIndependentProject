@@ -209,6 +209,7 @@ namespace Orbis.Flat
                         var yard=CityGeometry.Quad(p,axis,front,depth);
                         if(!ClearPlot(p,yard,false))continue;
                         var home=Make(kind,p,axis*(-side),front*2-2,depth*2-2.3,1);
+                        if(built==0)home.VillageWork=site.Trade;
                         var lot=new CityLot { Zone=CityZone.Tribe,Frontage=true,Outline=new List<CityPoint>(yard) };
                         lot.Buildings.Add(home);
                         Lots.Add(lot);occupied.Add(yard);built++;
