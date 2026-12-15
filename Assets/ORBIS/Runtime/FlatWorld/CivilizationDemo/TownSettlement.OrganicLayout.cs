@@ -130,13 +130,8 @@ namespace Orbis.Flat
             else if (!EmpireCraft.Core.SettlementGround.DryWorkPoint(WorkWorld, tile, wrappedGx, gy))
                 return UrbanTerrainKind.River;
 
-            int centerTile = Site.Tile;
-            if (tile != centerTile && (uint)centerTile < (uint)WorkWorld.Count)
-            {
-                double grade = EmpireCraft.Core.SettlementGround.RoadGrade(WorkWorld, centerTile, tile);
-                int deltaH = Math.Abs(WorkWorld.Elevation[tile] - WorkWorld.Elevation[centerTile]);
-                if (grade > 0.22 || deltaH > 340) return UrbanTerrainKind.SteepSlope;
-            }
+            if (CityHillside.Steep(WorkWorld, Site.Tile, tile, wrappedGx, gy))
+                return UrbanTerrainKind.SteepSlope;
             return UrbanTerrainKind.DryFlat;
         }
 

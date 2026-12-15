@@ -32,6 +32,27 @@ static class CityBridgeRegression
             if(!ok)throw new InvalidOperationException(why);
             tests++;
         }
+        // At atlas resolution a habitable upland hundreds of metres above
+        // the seat can still be a gentle hillside. Test east/west wrap, a
+        // real escarpment and a deep inlet next to the same dry ground.
+        {
+            var world=new WorldData(512,256,"terrace",TerrainPreset.Continents);
+            Array.Fill(world.Elevation,(short)2000);
+            Array.Fill(world.Water,WaterKind.Land);
+            int seat=world.Index(511,128),pad=world.Index(0,128);
+            world.Elevation[seat]=1210;
+            Check(!CityHillside.Steep(world,seat,pad,.25,128.5),"long gradual climb cut off by elevation difference");
+            world.Elevation[seat]=-2;
+            Check(CityHillside.Steep(world,seat,pad,.25,128.5),"steep approach from western wrapped neighbour");
+            world.Elevation[seat]=-5000;world.Water[seat]=WaterKind.DeepOcean;
+            Check(!CityHillside.Steep(world,world.Index(510,128),pad,.25,128.5),"quay wrongly inherited ocean bathymetry");
+            int high=world.Index(0,255);
+            world.Elevation[world.Index(511,255)]=1800;
+            Check(CityHillside.Steep(world,world.Index(511,255),high,.25,255.5),"polar cliff lost longitude contraction");
+            world.Elevation[high]=4560;
+            Check(CityHillside.Steep(world,pad,high,.5,255.5),"uninhabitable summit opened to buildings");
+        }
+
         // A planned arterial clipped by the raster on opposite banks and
         // the second avenue approaching the old riverside ring.
         foreach(double width in new[]{8.0,16.0,31.0})
