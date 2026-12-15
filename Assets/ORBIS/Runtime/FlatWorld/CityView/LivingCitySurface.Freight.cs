@@ -21,10 +21,11 @@ namespace Orbis.Flat
         internal float LastWheel;
         readonly List<(OverlandDispatch d, Vector3 centre, Vector3 along)> vehicles=new();
         readonly Dictionary<long,TownCrowdResident> porters=new();
+        readonly Dictionary<long,TownCrowdResident> assistants=new();
         readonly List<long> retiredPorters=new();
         void ClearFreight()
         {
-            porters.Clear(); vehicles.Clear(); retiredPorters.Clear(); approaching.Clear();
+            porters.Clear(); assistants.Clear(); vehicles.Clear(); retiredPorters.Clear(); approaching.Clear();
             TravellersDrawn=PortersDrawn=DriversDrawn=PackagesDrawn=0;
         }
         internal bool HasCarrier(OverlandDispatch d)
@@ -330,14 +331,17 @@ namespace Orbis.Flat
                 foreach(var item in vehicles)if(item.d.Id==pair.Key) {keep=true;break;}
                 if(!keep)retiredPorters.Add(pair.Key);
             }
-            foreach(long key in retiredPorters)porters.Remove(key);
+            foreach(long key in retiredPorters){porters.Remove(key);assistants.Remove(key);}
         }
 
         TownCrowdResident Member(OverlandDispatch trip)
         {
-            if(!porters.TryGetValue(trip.Id,out var worker))
-                porters[trip.Id]=worker=new TownCrowdResident(trip.LeaderName,(uint)trip.Id,TownProfession.Porter,(trip.Id&1)==0);
-            return worker;
+            var captain=site.City?.World?.Lives.FreightCaptain(trip);
+            if(porters.TryGetValue(trip.Id,out var worker) && worker.Record==captain &&
+                (captain!=null || worker.Name==trip.LeaderName))return worker;
+            return porters[trip.Id]=captain!=null ? new TownCrowdResident(site,captain) :
+                new TownCrowdResident(trip.LeaderName,trip.CrewSeed,TownProfession.Porter,trip.CrewFemale,
+                    culture:trip.CultureFamily);
         }
 
         readonly OverlandCargoType[] cargoSlots=new OverlandCargoType[12];
@@ -406,6 +410,27 @@ namespace Orbis.Flat
             }
             if(!handling || actors==null || frame.PixelsPerMetre<3f || PortersDrawn>=4)return;
             var worker=Member(trip);
+            // Supervisors keep their actual face, rank and original rain gear.
+            // Cargo belongs in a labourer's hands, never through an umbrella.
+            if(worker.Record!=null && (!worker.RainGearPref.HandsFree ||
+                (worker.Roles&(LifeRole.Noble|LifeRole.Renowned|LifeRole.Adventurer))!=0))
+            {
+                if(DriversDrawn+PortersDrawn<7 && DrawBudget>1)
+                {
+                    worker.Motion=TownStreetMotion.Idle;
+                    var guard=basis*Matrix4x4.TRS(new Vector3(side*1.62f,.013f,.75f),
+                        Quaternion.LookRotation(new Vector3(-side*.21f,0,-1)),Vector3.one);
+                    actors.Add(worker,DriversDrawn,guard,streetTime);
+                    DriversDrawn++;
+                }
+                if(!assistants.TryGetValue(trip.Id,out worker))
+                {
+                    uint id=TownCrowdResident.Hash(trip.CrewSeed^0x9bbd412bu);
+                    assistants[trip.Id]=worker=new TownCrowdResident("随车搬运工",id,TownProfession.Porter,
+                        (id&1)==0,culture:trip.CultureFamily);
+                }
+            }
+            if(DrawBudget<=0)return;
             float turn=Mathf.Repeat(booked,1f);
             float swing=Mathf.SmoothStep(0,1,turn);
             var position=new Vector3(side*(1.78f-swing*.41f),.013f,-.92f);

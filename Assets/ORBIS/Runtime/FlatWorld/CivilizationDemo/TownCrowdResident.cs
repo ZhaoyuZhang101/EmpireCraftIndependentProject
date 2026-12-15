@@ -135,7 +135,7 @@ namespace Orbis.Flat
         {
             var book=site.City?.World.Lives.For(record);
             var home=book!=null && (uint)book.Home<site.City.World.Cities.Count ?
-                site.City.World.Cities[book.Home] : site.City;
+                site.City.World.Cities[book.Home] : record?.City ?? site.City;
             return HanTownVillager.ResidentSkin(!string.IsNullOrEmpty(book?.AppearanceOrigin) ? book.AppearanceOrigin :
                 home!=null ? Names.PeopleOf(home) : site.Family,style);
         }
@@ -152,10 +152,11 @@ namespace Orbis.Flat
 
         // Render-only member of an existing freight party or work group.
         // This does not add a new person to a city or its population ledger.
-        internal TownCrowdResident(string name,uint seed,TownProfession job,bool female,bool handsFree=false)
+        internal TownCrowdResident(string name,uint seed,TownProfession job,bool female,bool handsFree=false,string culture=null)
         {
             localName=name; localAge=20+(int)(seed%35);
             Appearance=seed; Female=female; Style=(int)(Hash(seed+3)%6);
+            if(!string.IsNullOrEmpty(culture))Skin=HanTownVillager.ResidentSkin(culture,Style);
             Profession=job;
             RainGearPref=new CitizenRainPreference(seed,handsFree || NeedsHands(job));
             duty=job==TownProfession.Porter?TownStreetDuty.Porter:TownStreetDuty.Artisan;

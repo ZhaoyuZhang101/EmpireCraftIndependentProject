@@ -11,6 +11,10 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
+        internal TownCrowdResident ValidationCaptain(EC.OverlandDispatch d)=>
+            porters.TryGetValue(d.Id,out var p) ? p : null;
+        internal TownCrowdResident ValidationLoader(EC.OverlandDispatch d)=>
+            assistants.TryGetValue(d.Id,out var p) ? p : ValidationCaptain(d);
         internal float ValidationCarrierError(EC.OverlandDispatch trip,Orbis.Planet.PlanetLocation marker)
         {
             if(!Visible)return -1;
@@ -374,6 +378,11 @@ namespace Orbis.Flat
                 Check(trip?.Kind==EC.OverlandDispatchKind.ReconstructionAid && trip.Payload.Wood==12 &&
                     trip.Payload.Stone==3 && trip.Payload.Grain==3 && source.Wood==8 && source.Stone==4 &&
                     source.Grain==19 && Work(2,3)==0 && job.Labour==0,"reserving relief should not pay a crew");
+                var captain=world.Lives.FreightCaptain(trip);
+                uint expected=captain==null?trip.CrewSeed:world.Lives.Appearance(captain);
+                Check(captain==null || !world.Lives.IsPresent(captain,target) &&
+                    world.Lives.FreightDuty(captain)==trip && captain.FullName()==trip.LeaderName,
+                    "a booked driver remained on the city roster");
                 if(!link.Dispatches.Contains(trip))link.Dispatches.Add(trip);
                 void Step(float fraction)=>EC.OverlandEconomyDirector.TickDispatch(world,trip,trip.TravelDurationSeconds*fraction,1);
                 float stop=trip.HandlingFraction;
@@ -387,7 +396,8 @@ namespace Orbis.Flat
                     var line=root.Q<Button>("townShipment0");
                     Report($"RELIEF invoice {receipt?.text} | row {line?.text}");
                     Check(receipt?.text.Contains("在途　木 12　石 3　口粮 3　1 队")==true &&
-                        line?.text.Contains("重建援运")==true,"warehouse and freight book disagree");
+                        line?.text.Contains("重建援运")==true && line.tooltip.Contains("领队 "+trip.LeaderName),
+                        "warehouse and freight book disagree");
                     line.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(line);
                     await Frames(9);
                     Check(!root.Query<Label>(className:"town-party-pin").ToList().Any(p=>p.resolvedStyle.display!=DisplayStyle.None),
@@ -400,6 +410,24 @@ namespace Orbis.Flat
                 await Wait(()=>demo.InStreets && demo.Streets.HasCarrier(trip),"loaded recovery carrier",25);
                 await Frames(15);
                 Shot("haul-relief-carrier");
+                Step(1f-.47f*stop-trip.Progress);
+                Check(trip.Stop==EC.FreightStop.Unloading && demo.Roads.LocateShipment(trip,out marker),
+                    "unloading bay is missing");
+                nav.TrackShipment(trip.Id,marker,angle/city.Scale*53,app.CalendarDay);
+                await Wait(()=>demo.InStreets && demo.Streets.HasCarrier(trip) &&
+                    demo.Streets.ValidationCaptain(trip)!=null,"driver and porter at the unloading bay",22);
+                await Frames(16);
+                var lead=demo.Streets.ValidationCaptain(trip);
+                var loader=demo.Streets.ValidationLoader(trip);
+                Report($"RELIEF captain={trip.CaptainId} roster={world.Residents.In(target).Count} name={trip.LeaderName} "+
+                    $"appearance={lead.Appearance} skin={lead.Skin} role={lead.Roles} helper={lead!=loader} "+
+                    $"porters={demo.Streets.PortersDrawn} drivers={demo.Streets.DriversDrawn} parcels={demo.Streets.PackagesDrawn}");
+                Check(lead.Record==captain && lead.Appearance==expected && lead.Name==trip.LeaderName &&
+                    lead.Female==(captain!=null?captain.Sex==EC.Sex.Female:trip.CrewFemale) &&
+                    loader.RainGearPref.HandsFree && demo.Streets.PortersDrawn>0 && demo.Streets.PackagesDrawn>0 &&
+                    (captain==null || !demo.Streets.Residents.Any(r=>r.Record==captain && r.Drawn)),
+                    "driver identity, warehouse shift or assigned rain gear mismatch");
+                Shot("haul-relief-unload");
                 Check(job.Labour==0 && dest.Wood==0,"early unload at a zoom change");
                 Step(1);
                 Check(trip.Returning && trip.Payload.IsEmpty && dest.Wood==12 && dest.Stone==3 &&
@@ -408,7 +436,8 @@ namespace Orbis.Flat
                 Step(1);
                 await Frames(8);
                 Check(trip.IsFinished && !world.OverlandDispatches.Contains(trip) && nav.MovingShipment==0 &&
-                    stores.Camp.Wood==8 && stores.Camp.Stone==4 && stores.Camp.Grain==19,
+                    stores.Camp.Wood==8 && stores.Camp.Stone==4 && stores.Camp.Grain==19 &&
+                    (captain==null || world.Lives.IsPresent(captain,target)),
                     "recovery carrier did not return empty exactly once");
                 Report($"RELIEF delivery=12/3/3 labour={job.Labour} remaining=8/4/19 route={route} pointer=followed");
             }

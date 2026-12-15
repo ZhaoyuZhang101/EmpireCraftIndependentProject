@@ -54,6 +54,7 @@ namespace Orbis.Flat
                 unchecked
                 {
                     hash=hash*31+d.Id.GetHashCode();
+                    hash=hash*31+d.CaptainId;
                     hash=hash*31+(int)d.Stop*4+(int)d.Phase;
                     hash=hash*31+(int)(d.Progress*100);
                 }
