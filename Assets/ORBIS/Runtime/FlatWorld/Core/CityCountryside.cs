@@ -71,6 +71,8 @@ namespace Orbis.Flat
 
     public sealed partial class CityLayout
     {
+        public static double VillageHouseReach(int stage)=>56+stage*17;
+
         // Rectangles in local land-survey coordinates. A common long axis
         // follows each farm road, so neighbouring owners share a headland.
         void SettleVillage(CityGrowth city)
@@ -140,7 +142,7 @@ namespace Orbis.Flat
                     if(pass==1 && built==0)kind=CityBuildingKind.Store;
                     double front=W(kind)*.5+1, depth=D(kind)*.5+1.15;
                     var p=a+axis*d+axis.Perp*(side*(g.PavedHalfWidth(e.Class)+depth+rng.Range(.45,3.3)));
-                    if((p-site.Centre).Length>56+stage*17)continue;
+                    if((p-site.Centre).Length>VillageHouseReach(stage))continue;
                     var yard=CityGeometry.Quad(p,axis,front,depth);
                     if(!ClearPlot(p,yard))continue;
                     var home=Make(kind,p,axis*(-side),front*2-2,depth*2-2.3,1);
