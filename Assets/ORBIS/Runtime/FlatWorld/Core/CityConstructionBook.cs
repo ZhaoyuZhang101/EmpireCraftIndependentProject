@@ -68,7 +68,7 @@ namespace Orbis.Flat
         {
             if (book == null) throw new ArgumentNullException(nameof(book));
             var town = new CitySite {
-                Centre = site.Centre, Seed = site.Seed, Form = site.Form, Terrain = site.Terrain, Soil = site.Soil,
+                Centre = site.Centre, Seed = site.Seed, Form = site.Form, Style = site.Style, Terrain = site.Terrain, Soil = site.Soil,
                 HalfExtent = Math.Min(site.HalfExtent, 40 * Math.Ceiling(11 + Math.Sqrt(book.ParcelCount) * 1.4))
             };
             var city = new CityGrowth(town) {
@@ -117,11 +117,15 @@ namespace Orbis.Flat
                 }
                 if (score > best) { best = score; along = axis; }
             }
+            if(Site.Style!=MetropolitanStyle.Auto)Chronicle.Axis=along;
             var across = along.Perp;
             CityPoint Corner(int x, int y)
             {
-                double u=x*42, v=y*39;
-                if (Site.Form==CityForm.Organic)
+                // A paid camp keeps the exact parcel count and construction
+                // order. Only the continuous street survey changes with style.
+                bool avenue=Site.Style==MetropolitanStyle.Manhattan;
+                double u=x*(avenue?58:42), v=y*(avenue?32:39);
+                if (!avenue && Site.Form==CityForm.Organic)
                 {
                     u+=4*Math.Sin(y*.92+x*.46);
                     v+=5*Math.Sin(x*1.2-y*.37);

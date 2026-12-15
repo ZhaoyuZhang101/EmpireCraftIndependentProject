@@ -302,10 +302,15 @@ namespace Orbis.Flat
         {
             terrainBound=true;
             Core=ShoreWall(ring,wall,false);
-            Graph.Kill(e=>e.Class!=StreetClass.Trunk && e.Era<2 &&
-                CityGeometry.Contains(Core,CityPoint.Lerp(Graph.PA(e),Graph.PB(e),.5)));
-            // Keep gates where the actual trade routes enter the rampart.
-            CutTrunksAt(Core,wall);
+            // The historical replay keeps the paths to the old ford, including
+            // on narrow promontories where the wall changes its orientation.
+            if(Themed)wall.Gates.AddRange(Crossings(Core,StreetClass.Trunk));
+            else
+            {
+                Graph.Kill(e=>e.Class!=StreetClass.Trunk && e.Era<2 &&
+                    CityGeometry.Contains(Core,CityPoint.Lerp(Graph.PA(e),Graph.PB(e),.5)));
+                CutTrunksAt(Core,wall);
+            }
             for(int i=wall.Gates.Count-1;i>=0;i--)
                 for(int j=0;j<i;j++) if(CityPoint.Distance(wall.Gates[i],wall.Gates[j])<26)
                 { wall.Gates.RemoveAt(i); break; }

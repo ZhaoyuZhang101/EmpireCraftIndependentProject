@@ -163,6 +163,7 @@ namespace Orbis.Flat
             CityFacility.Place(city, layout, facilities);
             layout.Enclose(city);
             CityLandmarkPlanner.Place(city,layout);
+            layout.SurveyHeritage(city);
             return layout;
         }
 
@@ -394,8 +395,10 @@ namespace Orbis.Flat
         {
             int era = c.Era; var f = c.Field;
             bool core = f.Has(p, CityField.Core), outer = f.Has(p, CityField.Outer);
-            if (c.Palace != null && era >= 2 && CityGeometry.Contains(c.Palace, p)) return era >= 5 ? CityZone.Park : CityZone.Palace;
-            if (era >= 5 && f.Has(p, CityField.Park)) return CityZone.Park;
+            if (c.Palace != null && era >= 2 && CityGeometry.Contains(c.Palace, p)) return era >= 5 && c.Site.Style==MetropolitanStyle.Auto ? CityZone.Park : CityZone.Palace;
+            if ((era>=5 || era>=4 && c.Site.Style!=MetropolitanStyle.Auto) && f.Has(p, CityField.Park)) return CityZone.Park;
+            if (c.IsHistoric(p)) return CityZone.Old;
+            if (c.IsBusinessCentre(p)) return CityZone.Cbd;
             if (era >= 4 && f.Has(p, CityField.Industry) && !core && !outer) return CityZone.Industry;
             if (era >= 5 && !core && CityPoint.Distance(p, c.CbdCentre) < c.CbdRadius) return CityZone.Cbd;
             if (era >= 4 && f.Has(p, CityField.Grid)) return era >= 5 && redevelop < .45 ? CityZone.Mid : CityZone.Grid;

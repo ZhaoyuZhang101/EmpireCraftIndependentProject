@@ -30,8 +30,22 @@ namespace Orbis.Flat
         // The 10 m planning field cannot distinguish every inlet or parcel
         // boundary. Verify the actual snapped segment before changing the graph.
         internal ICityGroundLimits Survey;
-        bool Allowed(CityPoint a,CityPoint b)
+        // Reserved once when the old hall and park are surveyed. Do not let
+        // either a generated segment or a snapped approach erase a monument.
+        internal CityParcelIndex Reserves;
+        bool HitsReserve(CityPoint a,CityPoint b,StreetClass kind)
         {
+            if(Reserves==null)return false;
+            double width=PavedHalfWidth(kind);
+            // Reserve the eventual carriageway even when the first street
+            // is still a narrow earth lane.
+            if(PlanEra<4 && kind!=StreetClass.Rail)
+                width=Math.Max(width,HalfWidth(kind)+.18);
+            return Reserves.Blocked(a,b,width+.18);
+        }
+        bool Allowed(CityPoint a,CityPoint b,StreetClass kind)
+        {
+            if (HitsReserve(a,b,kind)) return false;
             if (Survey==null) return true;
             int n=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/1.5));
             for(int i=0;i<=n;i++)
@@ -214,13 +228,13 @@ namespace Orbis.Flat
         // Planned insertion (grids, walls-as-roads, rail, expressways): nodes every crossing, no constraints.
         public List<int> Insert(CityPoint a, CityPoint b, StreetClass cls, byte era)
         {
-            if (CityPoint.Distance(a,b)<NodeEps*4 || !Allowed(a,b)) return new List<int>();
+            if (CityPoint.Distance(a,b)<NodeEps*4 || !Allowed(a,b,cls)) return new List<int>();
             return InsertSurveyed(a,b,cls,era);
         }
 
         public List<int> InsertBridge(CityPoint a,CityPoint b,StreetClass cls,byte era)
         {
-            if(!CityBridgeSurvey.CanCross(this,a,b,cls,era))return new List<int>();
+            if(HitsReserve(a,b,cls) || !CityBridgeSurvey.CanCross(this,a,b,cls,era))return new List<int>();
             return InsertSurveyed(a,b,cls,era);
         }
 
@@ -367,7 +381,7 @@ namespace Orbis.Flat
                     if (CityPoint.Distance(end, PA(he)) < 8) finalEnd = PA(he); else if (CityPoint.Distance(end, PB(he)) < 8) finalEnd = PB(he);
                     endA = he.A; endB = he.B;
                 }
-                if (!Allowed(a,finalEnd)) return -1;
+                if (!Allowed(a,finalEnd,cls)) return -1;
                 double fl = CityPoint.Distance(a, finalEnd);
                 for (double sdist = 2; sdist < fl - 1; sdist += 4)
                 {

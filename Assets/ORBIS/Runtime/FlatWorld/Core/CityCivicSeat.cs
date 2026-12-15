@@ -17,6 +17,17 @@ namespace Orbis.Flat
             var g=city.Graph;
             CityBuilding best=null;
             double score=double.PositiveInfinity;
+            bool historic=city.Site.Style!=MetropolitanStyle.Auto;
+            if(historic && city.Chronicle.Seat is CityPoint seat)
+            {
+                var archive=city.Chronicle;
+                var retained=Make(kind,seat,archive.SeatAxis,archive.SeatWidth,archive.SeatDepth,2);
+                if(OnLand(city,seat,retained.Footprint) && !OnRoad(g,retained.Footprint) && !OnWall(city,retained.Footprint))
+                {
+                    best=retained;
+                    score=0;
+                }
+            }
             void Candidate(CityPoint p,CityPoint axis,double w,double d,double penalty)
             {
                 double cost=CityPoint.Distance(p,target)+penalty;
@@ -46,7 +57,7 @@ namespace Orbis.Flat
             }
             // Keep a real street in front of the door and minimise displacement
             // of the original heart of town. Compact courts retain adult height.
-            if(capital && score>17)
+            if((capital || historic) && score>17)
             {
                 foreach (int id in g.EdgesNear(target,target,145))
                 {
@@ -60,6 +71,7 @@ namespace Orbis.Flat
                     {
                         double w=band==0?31:band==1?23:16;
                         double d=band==0?25:band==1?18:12;
+                        if(!capital){w=width;d=depth;}
                         double setback=g.PavedHalfWidth(e.Class)+2.15+d*.5;
                         double margin=Math.Min(w*.5+2,length*.5);
                         double station=Math.Max(margin,Math.Min(length-margin,t*length));

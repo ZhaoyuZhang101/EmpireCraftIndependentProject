@@ -94,6 +94,8 @@ namespace Orbis.Flat
 
         public CityGrowth(CitySite site)
         {
+            if(site.Style!=MetropolitanStyle.Auto && !site.UnwalledVillage)
+                site=CityChronicle.Copy(site,site.Style,false);
             Site = site;
             rng = new CityRng(site.Seed);
             Field = new CityField(site.Centre, site.HalfExtent, 10, site.Terrain);
@@ -152,11 +154,17 @@ namespace Orbis.Flat
                 return;
             }
             while (Era < era) { Era++; Graph.PlanEra=Era; Transition(Era); RestampUrban(); }
+            if(Themed && Era==3 && !portDistrict && Chronicle.Stage==5)DockQuarter();
             Expand();
             if (Era == 3) MaybeOuterWall();
             Graph.TidyDeadEnds((byte)Era); Graph.TidyDeadEnds((byte)Era);
             if (Graph.Survey != null && Era >= 4) JoinApproaches();
             RestampUrban();
+            if(Themed)
+            {
+                if(Era==3)RecordGates();
+                if(Era==5)PlanMetro();
+            }
         }
 
         // ---------------------------------------------------------------- growth engine
@@ -366,8 +374,25 @@ namespace Orbis.Flat
         {
             switch (era)
             {
-                case 0: FoundTribe(); break;
-                case 2: FoundWalledTown(); break;
+                case 0:
+                    if(Themed)SurveyAxis();
+                    FoundTribe();
+                    break;
+                case 1:
+                    if(Themed)Market();
+                    break;
+                case 2:
+                    FoundWalledTown();
+                    if(Themed)
+                    {
+                        if(Site.Style==MetropolitanStyle.CastleRail)CastleSpiral();
+                        CharterSeat();
+                        RecordGates();
+                    }
+                    break;
+                case 3:
+                    if(Themed && Population>=30000)DockQuarter();
+                    break;
                 case 4: Modernise(); break;
                 case 5: Metropolis(); break;
             }
@@ -387,7 +412,12 @@ namespace Orbis.Flat
                 if ((!ok || i == steps) && runStart != null)
                 {
                     var end = ok ? p : prev;
-                    if (CityPoint.Distance(runStart.Value, end) >= minRun) Graph.Insert(runStart.Value, end, cls, (byte)Era);
+                    if (CityPoint.Distance(runStart.Value, end) >= minRun)
+                    {
+                        if(Themed && Era==4 && parkPerimeter!=null)
+                            ClipToPark(runStart.Value,end,cls);
+                        else Graph.Insert(runStart.Value, end, cls, (byte)Era);
+                    }
                     runStart = null;
                 }
                 prev = p;
@@ -456,7 +486,7 @@ namespace Orbis.Flat
             if(wall.Gates.Count==0 && Site.Terrain!=null) wall.Gates.Add(Stockade[0]);
             Walls.Add(wall);
             Func<CityPoint, bool> dry = p => !Field.IsBlocked(p) && CityGeometry.Contains(Stockade, p);
-            foreach (double share in new[] { .26, .53, .75 })
+            foreach (double share in Themed ? new[] { .53 } : new[] { .26, .53, .75 })
             {
                 var ring = new List<CityPoint>();
                 for (int b = 0; b < 32; b++) ring.Add(C + CityPoint.FromAngle(2 * Math.PI * b / 32, r * share));
@@ -529,8 +559,12 @@ namespace Orbis.Flat
                     }
                 double x0 = best.X - w / 2, x1 = best.X + w / 2, y0 = best.Y - h / 2, y1 = best.Y + h / 2;
                 Core = new List<CityPoint> { new CityPoint(x0, y0), new CityPoint(x1, y0), new CityPoint(x1, y1), new CityPoint(x0, y1) };
-                Graph.Kill(e => e.Class != StreetClass.Trunk && CityGeometry.Contains(Core, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)));
-                CutTrunksAt(Core, wall);
+                if(!Themed)
+                {
+                    Graph.Kill(e => e.Class != StreetClass.Trunk && CityGeometry.Contains(Core, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)));
+                    CutTrunksAt(Core, wall);
+                }
+                else wall.Gates.AddRange(Crossings(Core,StreetClass.Trunk));
                 int nx = Math.Max(3, (int)Math.Round(w / 128)), ny = Math.Max(3, (int)Math.Round(h / 104));
                 if (nx % 2 == 0) nx++;
                 if (ny % 2 == 0) ny++;
@@ -578,13 +612,16 @@ namespace Orbis.Flat
                     }
                 }
                 Core = CityGeometry.Chaikin(CityGeometry.Simplify(Core, 8), 1);
-                Graph.Kill(e => e.Class != StreetClass.Trunk && e.Era <= 1 && Site.Form == CityForm.Radial && CityGeometry.Contains(Core, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)));
-                if (Site.Form == CityForm.Radial) CutTrunksAt(Core, wall);
+                if (!Themed && Site.Form == CityForm.Radial)
+                {
+                    Graph.Kill(e => e.Class != StreetClass.Trunk && e.Era <= 1 && CityGeometry.Contains(Core, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)));
+                    CutTrunksAt(Core,wall);
+                }
                 InsertRing(Core, StreetClass.Street);
                 double plaza = Math.Max(30, r * .1);
                 Palace = new List<CityPoint>();
                 for (int b = 0; b < 8; b++) Palace.Add(C + CityPoint.FromAngle(Math.PI * 2 * b / 8 + Math.PI / 8, plaza));
-                if (Site.Form == CityForm.Radial)
+                if (Site.Form == CityForm.Radial && !Themed)
                 {
                     Graph.InsertPolyline(Palace, StreetClass.Street, 2, true);
                     var mid = new List<CityPoint>();
@@ -677,6 +714,8 @@ namespace Orbis.Flat
             foreach (var wall in Walls)
             {
                 wall.Demolished = true;
+                if(Themed && wall.RingStreet!=null)
+                    Chronicle.RingRoads.Add(new List<CityPoint>(wall.RingStreet));
                 foreach (var e in Graph.Edges)
                 {
                     if (!e.Alive || e.Class != StreetClass.Street) continue;
@@ -686,6 +725,7 @@ namespace Orbis.Flat
             OldRadius = Math.Max(OldRadius, UrbanRadius(.9));
             Bridges();
             Railway();
+            if(Themed && Site.Style==MetropolitanStyle.Boulevards)Boulevards();
             GridDistrict();
             // industry along the railway and the riverside downstream of town, outside the old walls
             if (!double.IsNaN(RailBearing))
@@ -806,7 +846,9 @@ namespace Orbis.Flat
                         !DryLine(foot-t*63,foot+t*63,2.2)) continue;
                 }
                 CityPoint p = foot - t * Site.HalfExtent * 1.5, q = foot + t * Site.HalfExtent * 1.5;
-                double cost = 0;
+                // Rail follows the long axis of a peninsula or the bay side
+                // of a river town unless cutting the slope would be too costly.
+                double cost = Themed ? CityGeometry.AngleBetween(t,Chronicle.Axis,false)*82 : 0;
                 for (double s = -Site.HalfExtent; s <= Site.HalfExtent; s += 20)
                 {
                     var x = foot + t * s; int k = Field.Index(x); if (k < 0) continue;
@@ -875,7 +917,13 @@ namespace Orbis.Flat
                         var p = C + CityPoint.FromAngle(a + da, r); int k = Field.Index(p);
                         if (k >= 0 && !Field.Water[k] && !Field.Steep[k] && (Field.Flags[k] & (CityField.Urban | CityField.Outer)) == 0) free++;
                     }
-                if (free > bestScore) { bestScore = free; bestA = a; }
+                double score=free;
+                if(Themed)
+                {
+                    double alignment=CityPoint.Dot(CityPoint.FromAngle(a),Chronicle.Axis);
+                    score*=1+alignment*(Site.Style==MetropolitanStyle.Manhattan?.65:.22);
+                }
+                if (score > bestScore) { bestScore = score; bestA = a; }
             }
             var urban = Field.Mask(k => (Field.Flags[k] & (CityField.Urban | CityField.Outer | CityField.Core)) != 0);
             var keepOut = Field.Morph(urban, 3);
@@ -889,13 +937,15 @@ namespace Orbis.Flat
             }
             // a planned extension follows the old town's grid when there is one, otherwise it faces the town
             double axis = Site.Form == CityForm.Grid ? Math.Round(bestA / (Math.PI / 2)) * (Math.PI / 2) : bestA;
-            CityPoint u = CityPoint.FromAngle(axis), v = u.Perp;
+            bool avenues=Themed && Site.Style==MetropolitanStyle.Manhattan;
+            CityPoint u = avenues?Chronicle.Axis:CityPoint.FromAngle(axis), v = u.Perp;
+            if(avenues)ReserveCentralPark(inner,outer,CityPoint.FromAngle(bestA));
             Func<CityPoint, bool> inGrid = p => Field.Has(p, CityField.Grid);
             int line = 0;
-            for (double s = -outer; s <= outer; s += 125, line++)
+            for (double s = -outer; s <= outer; s += avenues?78:125, line++)
                 InsertClipped(C + u * s - v * outer * 1.2, C + u * s + v * outer * 1.2, line % 3 == 1 ? StreetClass.Arterial : StreetClass.Street, inGrid);
             line = 0;
-            for (double s = -outer * 1.2; s <= outer * 1.2; s += 150, line++)
+            for (double s = -outer * 1.2; s <= outer * 1.2; s += avenues?212:150, line++)
                 InsertClipped(C + v * s - u * outer * 1.2, C + v * s + u * outer * 1.2, line % 3 == 0 ? StreetClass.Arterial : StreetClass.Street, inGrid);
         }
 
@@ -943,8 +993,12 @@ namespace Orbis.Flat
                     Field.Set(k, CityField.Super);
             var oldTown = Field.Morph(Field.Mask(k => (Field.Flags[k] & (CityField.Core | CityField.Grid)) != 0), 2);
             Func<CityPoint, bool> arterialOk = p => { int k = Field.Index(p); return k >= 0 && !Field.Water[k] && !Field.Steep[k] && !oldTown[k] && (Field.Flags[k] & CityField.Ring) != 0 && CityPoint.Distance(p, C) < rr - 25; };
-            for (double s = -rr; s <= rr; s += 460) InsertClipped(C + new CityPoint(s + 230, -rr), C + new CityPoint(s + 230, rr), StreetClass.Arterial, arterialOk, 60);
-            for (double s = -rr; s <= rr; s += 440) InsertClipped(C + new CityPoint(-rr, s + 220), C + new CityPoint(rr, s + 220), StreetClass.Arterial, arterialOk, 60);
+            if(Themed)DistrictArteries(rr,arterialOk);
+            else
+            {
+                for (double s = -rr; s <= rr; s += 460) InsertClipped(C + new CityPoint(s + 230, -rr), C + new CityPoint(s + 230, rr), StreetClass.Arterial, arterialOk, 60);
+                for (double s = -rr; s <= rr; s += 440) InsertClipped(C + new CityPoint(-rr, s + 220), C + new CityPoint(rr, s + 220), StreetClass.Arterial, arterialOk, 60);
+            }
             // CBD next to the old town on the station side
             double bearing = Station.HasValue ? (Station.Value - C).Angle : 0;
             CityPoint cbd = C + CityPoint.FromAngle(bearing, OldRadius * .6);

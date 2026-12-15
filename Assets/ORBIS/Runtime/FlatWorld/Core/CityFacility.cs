@@ -49,6 +49,9 @@ namespace Orbis.Flat
             var reserved = new List<CityBuilding>();
             // A school, mine or armed-services building may not evict a paid home.
             if (city.Frontages != null) reserved.AddRange(city.Frontages);
+            if (city.Site.Style!=MetropolitanStyle.Auto)
+                foreach(var lot in layout.Lots)
+                    if(lot.Zone==CityZone.Palace)reserved.AddRange(lot.Buildings);
             var lots = new Dictionary<CityBuildingKind, CityBuilding>();
             // Allocate each municipal plot even if its building is still on the drawing board.
             // Starting a different project cannot evict an earlier establishment.
