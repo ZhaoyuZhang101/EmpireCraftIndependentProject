@@ -23,6 +23,7 @@ namespace Orbis.Flat
                 CityGeometry.TouchesParcel(a,b,roadHalf+.12,stop.Walk) ||
                 stop.NegativeTerminus && CityGeometry.SegmentDistance(left+stop.Axis,a,b,out _)<clearance ||
                 stop.PositiveTerminus && CityGeometry.SegmentDistance(right-stop.Axis,a,b,out _)<clearance)return true;
+            if(stop.Covered)return false;
             var road=b-a;
             if(road.Length>.01 && Math.Abs(CityPoint.Dot(road.Normalized,stop.Axis))<.43)return false;
             return CityGeometry.Intersect(a,b,left,right,out _,out _) ||
@@ -47,7 +48,7 @@ namespace Orbis.Flat
             for(int j=1;j<line.Tiles.Count-1;j++)way.Add(TrainLocation(line.Tiles[j]));
             way.Add(entry.B);
             entry.Bypasses=0;
-            if(left!=null && right!=null && line.Tiles.Count<=16 &&
+            if(left?.Covered==false && right?.Covered==false && line.Tiles.Count<=16 &&
                 LinkNearbyPlatforms(line,way,left,right))
             {
                 entry.Bypasses=1;
@@ -59,7 +60,7 @@ namespace Orbis.Flat
 
             bool Turnout(TownSite town,CityRailTerminal throat,bool start)
             {
-                if(throat==null)return false;
+                if(throat==null || throat.Covered)return false;
                 var aim=RegionalPassengerService.Approach(town,map,line);
                 var heading=aim-throat.Stop;
                 int direction=throat.ExitDirection(aim);
@@ -72,7 +73,7 @@ namespace Orbis.Flat
                 return true;
             }
 
-            if(way.Count<4)return way.ToArray();
+            if(way.Count<3)return way.ToArray();
             railTowns.Clear();
             StreetMaps.Surroundings(way[way.Count/2],line.Kilometres/6371.0088*.62+angle*2,railTowns);
             foreach(var town in railTowns)
@@ -80,7 +81,68 @@ namespace Orbis.Flat
                 if(town.site.Key==line.A || town.site.Key==line.B || town.access.ObstacleRadius<=0)continue;
                 if(TryPassengerBypass(line,way,town.site,town.access) && ++entry.Bypasses==4)break;
             }
+            entry.Bypasses+=EaseRailReversals(line,way,head,tail);
             return way.ToArray();
+        }
+
+        // A station may be several survey cells beyond the old centre. In
+        // particular, a long trunk with only one platform loaded can point
+        // back along its own approach after the grid has been simplified.
+        // Preserve the platform leads and replace only the offending bend.
+        int EaseRailReversals(IntercityRailLink line,List<PlanetLocation> way,bool head,bool tail)
+        {
+            if(boundWorld==null)return 0;
+            int changes=0;
+            for(int i=1;i<way.Count-1 && changes<4;i++)
+            {
+                var chart=railSites[i<=way.Count/2?line.A:line.B];
+                var pivot=RailLocal(chart,way[i]);
+                var incoming=(pivot-RailLocal(chart,way[i-1])).Normalized;
+                var outgoing=(RailLocal(chart,way[i+1])-pivot).Normalized;
+                if(CityPoint.Dot(incoming,outgoing)>-.13)continue;
+                double unit=angle/chart.Scale;
+                int first=head?1:0,last=way.Count-(tail?2:1);
+                // Start with just the adjacent two spans. A second or third
+                // stale waypoint may otherwise force the new line to U-turn.
+                int done=-1;
+                for(int n=0;n<3 && done<0;n++)
+                {
+                    int f=Math.Max(first,i-1-n),l=Math.Min(last,i+1+n);
+                    if(l<=f)break;
+                    bool bridge=false;
+                    for(int k=f;k<=l && !bridge;k++)
+                    {
+                        int tile=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(way[k])*map.Width,
+                            PlanetCoordinateSystem.MapV(way[k])*map.Height,map.Width,map.Height);
+                        bridge=tile<0 || map.Water[tile]!=WaterKind.Land || map.Buildings[tile]==Structure.Bridge;
+                    }
+                    if(bridge)break;
+                    var a=RailLocal(chart,way[f]);
+                    var b=RailLocal(chart,way[l]);
+                    double span=CityPoint.Distance(a,b);
+                    if(span>unit*11)break;
+                    if(span<unit*.26)continue;
+                    var forward=(b-a).Normalized;
+                    var u=f>0?(a-RailLocal(chart,way[f-1])).Normalized:forward;
+                    var v=l+1<way.Count?(RailLocal(chart,way[l+1])-b).Normalized:forward;
+                    for(int pass=0;pass<4;pass++)
+                    {
+                        double r=unit*(.47-.10*pass);
+                        if(!TangentRoute(a,b,u,v,r,unit,chart,way[f],way[l],out var path,out _,true) ||
+                            !ContinuousDryRail(line,path))continue;
+                        // The helper includes both terminal positions; for a
+                        // middle section the original junctions remain exact.
+                        way.RemoveRange(f+1,l-f-1);
+                        way.InsertRange(f+1,new ArraySegment<PlanetLocation>(path,2,path.Length-4));
+                        done=f+path.Length-4;
+                        changes++;
+                        break;
+                    }
+                    if(f==first && l==last)break;
+                }
+                if(done>=0)i=done;
+            }
+            return changes;
         }
 
         // Adjacent cities may be only a few cells apart. Their surveyed stops
@@ -201,7 +263,8 @@ namespace Orbis.Flat
         }
 
         static bool TangentRoute(CityPoint a,CityPoint b,CityPoint head,CityPoint tail,double r,double unit,
-            TownSite chart,PlanetLocation origin,PlanetLocation destination,out PlanetLocation[] path,out double extra)
+            TownSite chart,PlanetLocation origin,PlanetLocation destination,out PlanetLocation[] path,out double extra,
+            bool returnBend=false)
         {
             path=null;extra=double.MaxValue;
             for(int s=-1;s<=1;s+=2)
@@ -215,12 +278,18 @@ namespace Orbis.Flat
                 var tangent=CityPoint.FromAngle(d.Angle-Math.Asin(cross/d.Length));
                 double headTurn=Math.Atan2(CityPoint.Cross(head,tangent),CityPoint.Dot(head,tangent));
                 double tailTurn=Math.Atan2(CityPoint.Cross(tangent,tail),CityPoint.Dot(tangent,tail));
-                if(s*headTurn<0 || t*tailTurn<0 || Math.Abs(headTurn)>2.68 || Math.Abs(tailTurn)>2.68)continue;
+                if(returnBend)
+                {
+                    if(s*headTurn<0)headTurn+=s*2*Math.PI;
+                    if(t*tailTurn<0)tailTurn+=t*2*Math.PI;
+                    if(Math.Abs(headTurn)+Math.Abs(tailTurn)>4.42)continue;
+                }
+                else if(s*headTurn<0 || t*tailTurn<0 || Math.Abs(headTurn)>2.68 || Math.Abs(tailTurn)>2.68)continue;
                 var enter=left-tangent.Perp*(s*r);
                 var leave=right-tangent.Perp*(t*r);
                 double distance=CityPoint.Distance(enter,leave);
                 double added=(Math.Abs(headTurn)+Math.Abs(tailTurn))*r+distance-CityPoint.Distance(a,b);
-                if(added>=extra || added>CityPoint.Distance(a,b)*.47)continue;
+                if(added>=extra || added>CityPoint.Distance(a,b)*.47+(returnBend?unit*1.53:0))continue;
                 int n=Math.Max(1,(int)Math.Ceiling(Math.Abs(headTurn)/.114));
                 int m=Math.Max(1,(int)Math.Ceiling(Math.Abs(tailTurn)/.114));
                 int k=Math.Max(1,(int)Math.Ceiling(distance/(.15*unit)));

@@ -327,7 +327,7 @@ namespace Orbis.Flat
             for(int i=0;i<staffCount && i<budget;i++)
             {
                 ref var c=ref staff[i];
-                var trip=new CityStreetRail.PlatformWalk(rail.Modern,boarding,i,elapsed);
+                var trip=new CityStreetRail.PlatformWalk(rail.Modern,boarding,i,elapsed,rail.Covered);
                 if(!trip.Visible)continue;
                 var at=anchor+rot*(trip.Feet+Vector3.forward*rail.Platform);
                 if(!frame.Visible(at,2)) continue;

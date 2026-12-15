@@ -22,7 +22,7 @@ Shader "ORBIS/FlatWorld/TownRailStation"
             {
                 Out o;
                 o.pos=UnityObjectToClipPos(v.pos);
-                o.pos.xy+=v.corner.xy*float2(1,_ProjectionParams.x)*(2.0*v.corner.z)*o.pos.w/_ScreenParams.xy;
+                o.pos.xy+=v.corner.xy*float2(1,_ProjectionParams.x)*(2.0*abs(v.corner.z))*o.pos.w/_ScreenParams.xy;
                 o.uv=v.corner;
                 return o;
             }
@@ -37,7 +37,9 @@ Shader "ORBIS/FlatWorld/TownRailStation"
             {
                 float2 p=i.uv.xy;
                 float r=length(p);
-                float aa=.55/i.uv.z;
+                // Negative signed radius tags a covered platform. Its portal
+                // and indigo surround share the surface station mesh batch.
+                float aa=.55/abs(i.uv.z);
                 float edge=1-smoothstep(.96-aa,.96+aa,r);
                 float border=smoothstep(.81-aa,.81+aa,r);
                 float body=Box(p-float2(0,.115),float2(.458,.445),.135);
@@ -46,8 +48,14 @@ Shader "ORBIS/FlatWorld/TownRailStation"
                 float glyph=max(body,-min(window,lamp));
                 float2 foot=float2(abs(p.x)-.282,p.y+.42);
                 glyph=min(glyph,Box(float2(foot.x+.59*foot.y,foot.y),float2(.070,.15),.017));
-                float white=max(border,1-smoothstep(-aa,aa,glyph));
                 half3 blue=lerp(half3(.045,.303,.609),half3(.073,.501,.818),saturate(p.y*.61+.5));
+                if(i.uv.z<0)
+                {
+                    float arch=length(float2(p.x,max(0,p.y-.03)))-.633;
+                    glyph=min(glyph,max(abs(arch)-.047,-p.y-.31));
+                    blue=lerp(half3(.209,.156,.483),half3(.285,.331,.697),saturate(p.y*.61+.5));
+                }
+                float white=max(border,1-smoothstep(-aa,aa,glyph));
                 half3 ink=lerp(blue,half3(.988,.996,1),white);
                 // The map uses the same linear intermediate in either colour
                 // space. Match its blue stroke instead of a washed-out cyan.

@@ -207,6 +207,40 @@ namespace Orbis.Flat
             return false;
         }
 
+        // Station plans and their incoming ribbons are published by different
+        // budgets. A pin can be visible several frames before the first ribbon.
+        internal bool PassengerArmsReady(IntercityRailStation station)
+        {
+            foreach(var link in station.Services)
+                if(!railDrawing.TryGetValue((link.A,link.B),out var arm) || arm.Frame!=railFrame ||
+                    arm.Track==null || arm.Realign || !arm.Track.PassengerLandConnected ||
+                    arm.Left!=StreetMaps.Access(link.A) || arm.Right!=StreetMaps.Access(link.B))return false;
+            return true;
+        }
+
+        internal string PassengerAtlasStatus(FlatScrollNavigator nav,IntercityRailStation station)
+        {
+            string End(int key)
+            {
+                if(railSites==null || !railSites.TryGetValue(key,out var town))return $"#{key} absent";
+                var access=StreetMaps.Access(key);
+                var hint=access==null?"pending":access.Station.HasValue?"station":"no-stop";
+                bool visible=nav.InPassengerWindow(Terminus(town,access),out var screen);
+                return $"#{key} {hint} era={access?.Era} dwellings={access?.Structures} " +
+                    $"visible={visible} pixel={screen:F0} near={StreetMaps.StreetPlan(key)!=null} " +
+                    $"ppm={CityMapLayer.PixelsPerMetre(nav,town,angle):F2}";
+            }
+            var status=new List<string>{ End(station.CityId) };
+            foreach(var link in station.Services)
+            {
+                if(railDrawing.TryGetValue((link.A,link.B),out var arm) && arm.Frame==railFrame)continue;
+                string trace=!railArea.Exists(pair=>pair.Line==link)?"outside":
+                    arm?.Track==null?"unprojected":!arm.Track.PassengerLandConnected?"wet":"stale";
+                status.Add($"{link.A}-{link.B} {trace} "+End(link.A==station.CityId?link.B:link.A));
+            }
+            return string.Join(" | ",status);
+        }
+
         internal int ActiveBranches(int key,HashSet<(int,int)> seen,List<string> findings)
         {
             int n=0;
@@ -261,22 +295,34 @@ namespace Orbis.Flat
             RegionalPassengerService.Query(world,out var network);
             var seen=new HashSet<(int,int)>();
             var findings=new List<string>();
-            int pins=0,served=0,gates=0,active=0,halls=0,squares=0,aligned=0,isolated=0,obstructed=0;
+            var subset=new HashSet<int>((Environment.GetEnvironmentVariable("ORBIS_RAIL_CITIES")??"")
+                .Split(new[]{',',' '},StringSplitOptions.RemoveEmptyEntries).Select(int.Parse));
+            bool Include(int key)=>subset.Count==0 || subset.Contains(key);
+            int expected=network.Stations.Count(s=>Include(s.CityId));
+            int routes=network.Links.Count(s=>Include(s.A)||Include(s.B));
+            Check(expected>0 && (subset.Count==0 || expected==subset.Count),"station filter is absent from the survey");
+            int pins=0,served=0,gates=0,active=0,halls=0,squares=0,aligned=0,isolated=0,obstructed=0,covered=0;
+            VerifyCoveredFlow();
             foreach(var station in network.Stations.OrderBy(s=>s.Tile))
             {
                 int key=station.CityId;
+                if(!Include(key))continue;
                 site=demo.FindSiteForCity(key);
                 if(site==null || site.Scale<=0){findings.Add("absent town "+key);continue;}
                 double day=.5-site.Location.Longitude/(Math.PI*2)-app.CalendarDay;
                 app.World.Day+=day-Math.Floor(day);
                 float unit=Mathf.PI*2/world.Map.Width/site.Scale;
                 await CentreOn(site.Location,Mathf.Clamp(.94f*unit,47,86));
-                for(int i=0;i<520 && demo.CityMaps?.StreetPlan(key)?.Era!=5;i++)await Frames(1);
+                for(int i=0;i<520 && demo.CityMaps?.StreetPlan(key)?.Era!=5;i++)
+                {
+                    if(i==260)await CentreOn(site.Location,Mathf.Clamp(1.21f*unit,51,98));
+                    await Frames(1);
+                }
                 var plan=demo.CityMaps?.StreetPlan(key);
                 var access=demo.CityMaps?.Access(key);
                 if(plan==null || access?.Era!=5)
                 {
-                    findings.Add($"plan unavailable #{key}");
+                    findings.Add($"plan unavailable {roads.PassengerAtlasStatus(nav,station)}");
                     continue;
                 }
                 served++;
@@ -287,10 +333,21 @@ namespace Orbis.Flat
                     WriteCase(site,plan);
                     continue;
                 }
-                for(int i=0;i<32 && !roads.NamedStationPin(key);i++)await Frames(1);
+                int revision=demo.CityMaps.StreetRevision,stable=0;
+                for(int i=0;i<192;i++)
+                {
+                    await Frames(1);
+                    int next=demo.CityMaps.StreetRevision;
+                    stable=next==revision?stable+1:0;
+                    revision=next;
+                    if(stable>=8 && roads.NamedStationPin(key) && roads.PassengerArmsReady(station))break;
+                }
+                if(!roads.NamedStationPin(key) || !roads.PassengerArmsReady(station))
+                    Report("DIAGNOSTIC "+roads.PassengerAtlasStatus(nav,station));
                 if(roads.NamedStationPin(key))pins++;
                 else findings.Add("pin not selectable "+key);
                 int lines=roads.ActiveBranches(key,seen,findings);
+                if(lines!=station.Degree)findings.Add($"incomplete arms #{key} {lines}/{station.Degree}");
                 if(lines==0)isolated++;
                 var train=new CityStreetRail(plan.City,access.Parcels);
                 if(train.CrossingHalfWidth>0)gates++;
@@ -309,17 +366,83 @@ namespace Orbis.Flat
                         access.Parcels.Blocked(plan.City.Graph.PA(edge),plan.City.Graph.PB(edge),1.46))
                         obstructed++;
                 Report($"ATLAS #{key} {site.Name} active={train.Active} arms={train.CrossingHalfWidth:F1} " +
-                    $"lines={lines}/{station.Degree} done={served}/{network.Stations.Count} snapshots={seen.Count}");
+                    $"covered={train.Covered} lines={lines}/{station.Degree} done={served}/{expected} snapshots={seen.Count}");
+                if(train.Covered && ++covered==1)
+                {
+                    Shot("rail-atlas-covered");
+                    await CoveredStopCamera(network,station,stop,unit,findings);
+                }
             }
             foreach(var line in network.Links)
-                if(!seen.Contains((line.A,line.B)))findings.Add($"not observed {line.A}-{line.B}");
+                if((Include(line.A)||Include(line.B)) && !seen.Contains((line.A,line.B)))findings.Add($"not observed {line.A}-{line.B}");
             foreach(var issue in findings)Report("REVIEW "+issue);
-            Report($"CAMPAIGN sites={served}/{network.Stations.Count} pins={pins} operable={active} aligned={aligned} " +
-                $"halls={halls} squares={squares} gates={gates} routes={seen.Count}/{network.Links.Count} " +
+            Report($"CAMPAIGN sites={served}/{expected} pins={pins} operable={active} aligned={aligned} " +
+                $"halls={halls} squares={squares} gates={gates} covered={covered} routes={seen.Count}/{routes} " +
                 $"isolated={isolated} through-lots={obstructed}");
-            Check(served==network.Stations.Count && served==pins && active==aligned && isolated==0 &&
+            Check(served==expected && served==pins && served==active && active==aligned && isolated==0 &&
                 obstructed==0 && findings.Count==0,"incomplete or unsafe campaign rail projection");
             CityMapLayer.PreviewEra=-1;
+        }
+
+        static void VerifyCoveredFlow()
+        {
+            int poses=0,doors=0;
+            foreach(bool boarding in new[]{false,true})
+            for(int n=0;n<8;n++)
+            {
+                bool entered=false;
+                for(int k=0;k<=140;k++)
+                {
+                    float t=k*.05f;
+                    var actor=new CityStreetRail.PlatformWalk(true,boarding,n,t,true);
+                    if(!actor.Visible)continue;
+                    poses++;
+                    Check(actor.Feet.x>=-2.40f && actor.Feet.x<1.44f && Mathf.Abs(actor.Feet.z)<.89f &&
+                        actor.Forward.x*(boarding?1:-1)>.99f,"passenger outside entrance walkway");
+                    if(Mathf.Abs(actor.Feet.x-.064f)>.19f)continue;
+                    Check(t>.68f && t<CityStreetRail.StationDwell-.68f && actor.Exposure<.01f,
+                        "turnstile shut or umbrella open at vestibule");
+                    entered=true;
+                }
+                if(entered)doors++;
+            }
+            Check(doors==16,"not every passenger can enter and exit a covered station");
+            Report($"UNDERGROUND {poses} commuter poses / {doors} two-way turnstile passages");
+        }
+
+        static async Task CoveredStopCamera(IntercityRailNetwork book,IntercityRailStation station,
+            CityRailTerminal plot,float unit,List<string> findings)
+        {
+            int key=station.CityId;
+            var next=new List<IntercityRailRun>();
+            book.Departures(key,app.CalendarDay,next,36);
+            foreach(var run in next)
+            {
+                double day=run.DepartureDay-2.5/1440;
+                double local=day+station.LocalOffset/1440d;
+                local-=Math.Floor(local);
+                if(local<.26 || local>.76 || !book.CallAt(key,day,out var call) || call.Alighting ||
+                    call.Run.DepartureDay!=run.DepartureDay || call.Run.To!=run.To ||
+                    book.CallAt(key,run.DepartureDay+1d/1440,out _))continue;
+                app.World.Day+=day-app.CalendarDay;
+                var location=site.Offset(new Vector2((float)plot.Stop.X,(float)plot.Stop.Y));
+                await CentreOn(location,unit*22);
+                await Frames(32);
+                var live=demo.Streets;
+                Shot("rail-atlas-entrance");
+                if(!demo.InStreets || live.Site?.Key!=key || !live.MainlineDwell || live.Railway?.Covered!=true ||
+                    live.InteriorCommuters<1 || live.CoachesDrawn!=0 || live.Railway.Crossing(live.Railway.Origin,2) ||
+                    live.Railway.Passengers!=run.Passengers)
+                    findings.Add("underground boarding failed "+key);
+                Report($"UNDERGROUND #{key} passengers={live.Railway?.Passengers}/{run.Passengers} " +
+                    $"commuters={live.InteriorCommuters} surface-coaches={live.CoachesDrawn}");
+                app.World.Day+=run.DepartureDay+1d/1440-app.CalendarDay;
+                await Frames(10);
+                if(live.MainlineDwell || live.Railway?.Doors==true || live.CoachesDrawn!=0)
+                    findings.Add("underground vestibule did not close "+key);
+                return;
+            }
+            findings.Add("no daytime covered station call "+key);
         }
 
         // The three original cities occupy the same 67-cell island in the

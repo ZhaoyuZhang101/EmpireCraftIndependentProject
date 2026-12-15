@@ -753,7 +753,14 @@ namespace Orbis.Flat
                     Fill(CityGeometry.Quad(end,axis,h*1.54,w),(64,78,89),land:true);
                     Fill(CityGeometry.Quad(end,axis,h*.72,w*.65),(227,184,139),land:true);
                 }
-                if(detail)
+                if(terminal.Covered)
+                {
+                    Fill(terminal.Walk,(226,223,210),land:true);
+                    Fill(terminal.Plot,(91,98,143),land:true);
+                    Fill(CityGeometry.Quad(at,axis,2.43,1.52),(200,215,236),land:true);
+                    Fill(CityGeometry.Quad(at-outward*.81,axis,1.25,.42),(67,75,124),land:true);
+                }
+                else if(detail)
                 {
                     Fill(terminal.Walk,(222,214,194),land:true);
                     Fill(CityGeometry.Quad(at-outward*3.09,axis,17.7,1.5),(219,214,202),land:true);

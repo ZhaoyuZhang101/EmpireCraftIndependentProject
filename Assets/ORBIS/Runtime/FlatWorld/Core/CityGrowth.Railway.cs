@@ -17,7 +17,7 @@ namespace Orbis.Flat
     {
         public readonly CityPoint Crossing,Stop,Axis,Outward,Entrance;
         public readonly double Offset;
-        public readonly bool Hall;
+        public readonly bool Hall,Covered;
         public CityPoint[] Plot {get;private set;}
         public readonly CityPoint[] Walk;
         public bool Square {get;private set;}
@@ -35,6 +35,18 @@ namespace Orbis.Flat
             double width=hall?15.5:5.6;
             Plot=CityGeometry.Quad(Stop-outward*(width*.5),Axis,18.62,width*.5);
             Walk=CityGeometry.Quad(Entrance+Axis*(offset*.5),Axis,Math.Abs(offset)*.5,1.68);
+        }
+
+        // A narrow street above a tunnel only reserves the head of its
+        // stairwell. No surface railway, crossing or fictitious siding.
+        internal CityRailTerminal(CityPoint kerb,CityPoint outward)
+        {
+            Entrance=kerb;
+            Outward=outward; Axis=outward.Perp;
+            Stop=Crossing=kerb+outward*2.34;
+            Covered=true;
+            Plot=CityGeometry.Quad(Stop,Axis,2.87,1.94);
+            Walk=CityGeometry.Quad(kerb+outward*.32,Axis,1.47,.52);
         }
 
         // Reserve the public forecourt as part of the original station plot.
@@ -151,6 +163,61 @@ namespace Orbis.Flat
                         if(OpenRailway(stop))return;
                     }
                 }
+            }
+            if(corridors is {Length:>0})OpenTunnelStation(radius);
+        }
+
+        // A scheduled mountain stop needs street access even when both
+        // 102 m surface alignments run into the hillside. Place it only on
+        // existing public frontage within walking distance of the centre.
+        void OpenTunnelStation(double radius)
+        {
+            double best=double.MaxValue;
+            CityRailTerminal choice=null;
+            foreach(var edge in Graph.Edges)
+            {
+                if(!edge.Alive || edge.Bridge || edge.Class>=StreetClass.Trunk)continue;
+                var a=Graph.PA(edge);var b=Graph.PB(edge);
+                double length=CityPoint.Distance(a,b);
+                if(length<6 || CityGeometry.SegmentDistance(C,a,b,out _)>Math.Min(radius,108))continue;
+                var normal=(b-a).Normalized.Perp;
+                int samples=Math.Min(18,Math.Max(1,(int)Math.Ceiling((length-6)/7)));
+                for(int i=0;i<samples;i++)
+                {
+                    var middle=CityPoint.Lerp(a,b,(i+.5)/samples);
+                    double d=CityPoint.Distance(C,middle);
+                    double cost=Math.Abs(d-46)+(edge.Class==StreetClass.Lane?14:edge.Class==StreetClass.Street?6:0);
+                    if(cost>=best || d>Math.Min(108,radius) || !DryLine(C,middle))continue;
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        var side=normal*sign;
+                        var candidate=new CityRailTerminal(middle+side*Graph.PavedHalfWidth(edge.Class),side);
+                        if(CityLayout.OnRoad(Graph,candidate.Plot,.18) ||
+                            !ClearFrontage(candidate.Plot) || !ClearFrontage(candidate.Walk))continue;
+                        choice=candidate;
+                        best=cost;
+                        break;
+                    }
+                }
+            }
+            if(choice==null)return;
+            Station=railA=railB=choice.Stop;
+            RailBearing=choice.Outward.Angle;
+            Graph.PassengerTerminal=choice;
+            (Graph.Reserves??=new CityParcelIndex()).Add(choice.Plot);
+            Graph.Reserves.Add(choice.Walk);
+
+            bool ClearFrontage(CityPoint[] plot)
+            {
+                if(!CityLayout.OnLand(this,CityGeometry.Centroid(plot),plot) ||
+                    Palace is {Count:>2} && CityGeometry.ConvexOverlap(Palace,plot))return false;
+                for(int j=0;j<4;j++)
+                {
+                    var p=plot[j];var q=plot[(j+1)&3];
+                    if(!DryLine(p,q) || Graph.Survey?.StopRoad(p.X,p.Y)==true ||
+                        Graph.Reserves?.Blocked(p,q,.25)==true)return false;
+                }
+                return true;
             }
         }
 

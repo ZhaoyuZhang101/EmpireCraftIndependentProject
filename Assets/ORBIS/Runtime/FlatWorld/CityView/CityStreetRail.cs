@@ -21,8 +21,22 @@ namespace Orbis.Flat
             internal readonly Vector3 Feet,Forward;
             internal readonly float Exposure;
 
-            internal PlatformWalk(bool modern,bool boarding,int index,float elapsed)
+            internal PlatformWalk(bool modern,bool boarding,int index,float elapsed,bool covered=false)
             {
+                if(covered)
+                {
+                    // Two queues on the kerb converge on separate turnstiles.
+                    // Beyond the lintel the stair disappears into the tunnel.
+                    float step=elapsed-.89f*(index/2);
+                    float across=boarding?step:3.09f-step;
+                    Visible=across>=0 && across<=3.09f && index<8;
+                    Walking=Visible;
+                    float lane=(index%2==0?1:-1)*Mathf.Lerp(.83f,.52f,Mathf.Clamp01(across));
+                    Feet=new Vector3(-2.39f+across*1.23f,.081f,lane);
+                    Forward=new Vector3(boarding?1:-1,0,0);
+                    Exposure=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.03f,.79f,across));
+                    return;
+                }
                 int side=!modern || (index&1)!=0 ? -1 : 1;
                 int queue=modern?index/2:index;
                 float walk=Mathf.Clamp(elapsed,.72f,StationDwell-.72f);
@@ -46,11 +60,11 @@ namespace Orbis.Flat
         internal readonly float West,East,Platform;
         internal float Centre,Target,Pause,Speed,Metres;
         internal int Departures,Passengers,Side=1;
-        internal bool Active=>East-West>62;
+        internal bool Active=>Covered || East-West>62;
         internal bool Doors=>Target==Platform && Pause>0;
         internal bool AtTerminal=>Pause>0 && Target!=Platform;
         internal float Travel=>Mathf.Abs(Centre-Platform);
-        internal readonly bool Modern,Hall,Square;
+        internal readonly bool Modern,Hall,Square,Covered;
         internal readonly bool WestBuffer,EastBuffer;
         internal readonly float Approach,Forecourt;
         internal readonly float CrossingHalfWidth;
@@ -79,6 +93,13 @@ namespace Orbis.Flat
             var terrain=city.Site.Terrain;
             var side=CityPoint.FromAngle(city.RailBearing);
             Origin=V(anchor); Right=V(side); Axis=V(side.Perp);
+            if(planned?.Covered==true)
+            {
+                // Only the entrance is on the street level. The main-line
+                // timetable drives its turnstiles without a surface shuttle.
+                Covered=!lots.Blocked(planned.Stop,planned.Stop,.25);
+                return;
+            }
             if(planned!=null)
             {
                 foreach(int id in graph.EdgesNear(anchor,anchor,2))
@@ -202,6 +223,7 @@ namespace Orbis.Flat
             if(!Active)return false;
             var delta=point-Origin;
             float x=Vector2.Dot(delta,Right),z=Vector2.Dot(delta,Axis);
+            if(Covered)return x>=-2.37f-radius && x<=1.92f+radius && Mathf.Abs(z)<2.85f+radius;
             if(Hall && Mathf.Abs(z-Platform)<(Square?14.2f:1.81f)+radius &&
                 x> -14.36f-Forecourt-radius && x< -13)return true;
             return x>-(Hall?14.15f:4.6f)-radius && x< -1.61f+radius &&
@@ -211,6 +233,7 @@ namespace Orbis.Flat
         {
             if(!Active)return false;
             // Clear the full crown around the station and swept rail envelope.
+            if(Covered)return InStation(point,Mathf.Min(10.4f,height*.43f));
             // Outside that corridor the usual trunk-only street setback applies.
             var p=point-Origin;
             float z=Vector2.Dot(p,Axis);
@@ -220,7 +243,7 @@ namespace Orbis.Flat
         }
         internal bool Crossing(Vector2 at,float pad)
         {
-            if(!Active)return false;
+            if(!Active || Covered)return false;
             var p=at-Origin;
             if(Warning && Mathf.Abs(Vector2.Dot(p,Right))<StopLine+pad+.25f &&
                 Mathf.Abs(Vector2.Dot(p,Axis))<CrossingHalfWidth+pad)return true;
@@ -264,7 +287,7 @@ namespace Orbis.Flat
         }
         internal void Advance(float dt)
         {
-            if(!Active || dt<=0)return;
+            if(!Active || Covered || dt<=0)return;
             if(Pause>0)
             {
                 float time=Pause;

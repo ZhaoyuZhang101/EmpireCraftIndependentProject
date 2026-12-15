@@ -14,6 +14,45 @@ public static partial class RulesChecks
         public bool StopRoad(double x,double y)=>IsWater(x,y);
     }
 
+    sealed class PassengerValley : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>y>22;
+        public bool IsSteep(double x,double y)=>Math.Abs(x)>24 || y< -90;
+        public bool StopRoad(double x,double y)=>IsSteep(x,y)||IsWater(x,y);
+    }
+
+    static void CheckPassengerValley()
+    {
+        var terrain=new PassengerValley();
+        foreach(bool served in new[]{false,true})
+        {
+            var site=new CitySite{Seed=777,HalfExtent=810,Form=CityForm.Grid,Terrain=terrain,
+                PassengerCorridors=served?new[]{new CityPoint(250,0)}:Array.Empty<CityPoint>()};
+            site.AddTrunks(.3,1.8,3.55,4.7);
+            var city=new CityGrowth(site);
+            int era=0;
+            foreach(int population in new[]{550,1000,6000,15000,32000,62000})city.Grow(era++,population);
+            var buildings=CityLayout.Build(city).Lots.SelectMany(l=>l.Buildings).ToList();
+            var stop=city.PassengerTerminal;
+            Check(!city.Graph.Edges.Any(e=>e.Alive && e.Class==StreetClass.Rail),
+                "a narrow valley must not receive an exposed railway through the hillside");
+            if(!served)
+            {
+                Check(stop==null && !city.Station.HasValue,"no station entrance without campaign rail");
+                continue;
+            }
+            Check(stop?.Covered==true && city.Station?.Equals(stop.Stop)==true &&
+                stop.NegativeReach==0 && stop.PositiveReach==0,"a served valley needs a dry entrance on the street");
+            foreach(var corner in stop.Plot.Concat(stop.Walk))
+                Check(!terrain.StopRoad(corner.X,corner.Y),"entrance outside valley");
+            Check(city.Graph.InPaving(stop.Entrance,.2),"station access must start at an existing kerb");
+            foreach(var b in buildings)
+                Check(!CityGeometry.ConvexOverlap(stop.Plot,b.Footprint) &&
+                    !CityGeometry.ConvexOverlap(stop.Walk,b.Footprint),"station at another building");
+            Console.WriteLine($"Rail valley 48x112: stop={stop.Stop} kerb={stop.Entrance} dwellings={buildings.Count}");
+        }
+    }
+
     static void CheckPassengerFrontages()
     {
         var shore=new PassengerCoast();
@@ -87,6 +126,7 @@ public static partial class RulesChecks
     // dotnet run --project Validation/EmpireCraft -c Release -- --group PassengerRail
     public static void PassengerRail()
     {
+        CheckPassengerValley();
         CheckPassengerFrontages();
         GameData.Folder=DataFolder(); RuleData.Load(); WorldLaws.Reset();
         FrameClock.Reset(); FrameJobs.Reset(); SimulationFrameBudget.Reset();

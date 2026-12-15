@@ -80,6 +80,12 @@ namespace Orbis.Flat
                 }
             }
             visitStart=-1;
+            if(rail.Covered)
+            {
+                if(wasStopped)rail.Departures++;
+                rail.Pause=0;rail.Passengers=0;
+                return;
+            }
             if(wasStopped && rail.Doors)
             {
                 rail.Departures++;

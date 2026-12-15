@@ -102,6 +102,20 @@ namespace Orbis.Flat
             {
                 if(site.Scale<=0 || access==null)continue;
                 int before=PassengerUnderpasses;
+                // The platform is below street level. Keep the lead and
+                // full consist covered even in a gap between two parcels.
+                if(access.Railway?.Covered==true && (site.Key==origin || site.Key==destination))
+                {
+                    bool from=site.Key==origin;
+                    double lead=Math.Max(tileAngle*.88,42*site.Scale);
+                    for(int j=from?1:rows.Length-1;j>0 && j<rows.Length;j+=from?1:-1)
+                    {
+                        if((from?rows[j-1].Distance:length-rows[j].Distance)>=lead)break;
+                        if(!dryJoin[j])continue;
+                        dryJoin[j]=false;
+                        PassengerUnderpasses++;
+                    }
+                }
                 double radius=access.ObstacleRadius;
                 if(radius<=0)continue;
                 double reach=site.Scale*(radius+5)+tileAngle*.2;
@@ -132,7 +146,7 @@ namespace Orbis.Flat
                 railRows[i]=dryJoin[i]?(byte)(Carriage|Ink):(byte)0;
             foreach(var (town,access) in surroundings)
             {
-                if(access?.Railway is not CityRailTerminal stop || (town.Key!=origin && town.Key!=destination))continue;
+                if(access?.Railway is not CityRailTerminal stop || stop.Covered || (town.Key!=origin && town.Key!=destination))continue;
                 // The local street mesh and printed district already paint
                 // the first metres of this alignment. Keep their centreline
                 // until a turnout actually leaves it, without clipping a bend.

@@ -14,7 +14,7 @@ namespace Orbis.Flat
             if(InStreets && streetView.Site.Key==target.Key && streetView.ServingRail)
             {
                 var railway=streetView.Railway;
-                position=railway.Point(railway.Platform,-4f);
+                position=railway.Point(railway.Platform,railway.Covered?0:-4f);
             }
             farmVisit=null;
             CloseCityWindow();
@@ -40,6 +40,7 @@ namespace Orbis.Flat
             label=null;
             if(!ServingRail)return false;
             var p=frame.Ground(screen,1.82f);
+            if(rail.Covered)return TimetableAt(p,out label);
             var d=new Vector2(p.x,p.z)-rail.Point(rail.Centre);
             if(Mathf.Abs(Vector2.Dot(d,rail.Axis))>CityStreetRail.HalfTrain ||
                 Mathf.Abs(Vector2.Dot(d,rail.Right))>1.5f)return TimetableAt(p,out label);
@@ -52,7 +53,7 @@ namespace Orbis.Flat
 
         bool HoldTrain()
         {
-            if(rail.Pause>0)return false;
+            if(rail.Covered || rail.Pause>0)return false;
             if(rail.AwaitBarrier)return true;
             bool InWay(Vector2 at,float radius)
             {
@@ -144,6 +145,18 @@ namespace Orbis.Flat
             AdvanceMainline(calendar);
             rail.SignalCrossing(streetDelta,BarrierOccupied());
             if(culled)return;
+            if(rail.Covered)
+            {
+                if(!frame.Visible(origin,5.3f))return;
+                Enqueue(TownArchitecture.RailVehicle(rail.Modern?RailPart.Underground:RailPart.SubwayHouse),local);
+                float opening=rail.Doors?Mathf.SmoothStep(0,1,Mathf.Clamp01(
+                    Mathf.Min(rail.Pause,CityStreetRail.StationDwell-rail.Pause)/.68f)):0;
+                for(int side=-1;side<=1;side+=2)
+                    Enqueue(TownArchitecture.RailVehicle(RailPart.PortalLeaf),local*Matrix4x4.TRS(
+                        new Vector3(.064f,0,side*(.505f+opening*1.053f)),Quaternion.identity,Vector3.one));
+                if(Town?.IsNight==true)AddLantern(local.MultiplyPoint3x4(new Vector3(-1.74f,2.51f,0)),3.1f);
+                return;
+            }
             DrawRailCrossing(local);
 
             void Part(RailPart part,float x,float y,float z,Quaternion q)

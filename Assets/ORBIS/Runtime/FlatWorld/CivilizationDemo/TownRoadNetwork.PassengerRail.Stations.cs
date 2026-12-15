@@ -60,7 +60,7 @@ namespace Orbis.Flat
                     for(int i=0;i<4;i++)
                     {
                         pinPositions.Add(point);
-                        pinCorners.Add(new Vector4((i&1)==0?-1:1,i<2?-1:1,radius,fade));
+                        pinCorners.Add(new Vector4((i&1)==0?-1:1,i<2?-1:1,plan.Railway.Covered?-radius:radius,fade));
                     }
                     pinIndices.Add(first);pinIndices.Add(first+2);pinIndices.Add(first+1);
                     pinIndices.Add(first+2);pinIndices.Add(first+3);pinIndices.Add(first+1);
@@ -105,6 +105,7 @@ namespace Orbis.Flat
                 if((pin.screen-point).sqrMagnitude>pin.radius*pin.radius)continue;
                 published.Departures(pin.key,railDay,pinBoard,2);
                 text=railSites[pin.key].Name+"站";
+                if(StreetMaps.Access(pin.key)?.Railway?.Covered==true)text+=" · 地下站口";
                 if(pinBoard.Count!=0)
                 {
                     var run=pinBoard[0];

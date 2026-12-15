@@ -3,7 +3,8 @@ using UnityEngine;
 namespace Orbis.Flat
 {
     internal enum RailPart { Boiler, Coach, Motor, Wheel, Rod, Tank, Board, Doors, Buffer, Stairs, Shelter, Semaphore, Apron, HallFront, Clock, Hand, Square,
-        Crossbuck, TimberPost, RoadGate, TimberGate, RedLamp, CrossingDeck, StopStripe, Count }
+        Crossbuck, TimberPost, RoadGate, TimberGate, RedLamp, CrossingDeck, StopStripe,
+        Underground, SubwayHouse, PortalLeaf, Count }
 
     public static partial class TownArchitecture
     {
@@ -19,6 +20,69 @@ namespace Orbis.Flat
                 f.Beam(P(x,y,z),P(x2,y2,z2),d,d,c);
             switch(part)
             {
+                case RailPart.Underground:
+                case RailPart.SubwayHouse:
+                {
+                    // Front is the negative X kerb. The double passage is
+                    // clear from the ticket machines through the sliding doors.
+                    bool modern=part==RailPart.Underground;
+                    uint wall=modern?0xc5d2dcu:0xb67552u;
+                    uint edge=modern?0x39396d:deep;
+                    Box(0,.009f,0,3.84f,.07f,5.67f,0xc5c2b8);
+                    Box(-2.09f,.009f,0,.58f,.07f,2.77f,0xc5c2b8);
+                    Box(1.69f,.08f,0,.39f,2.73f,5.57f,wall);
+                    Box(1.457f,.074f,0,.17f,2.38f,2.32f,0x18212e);
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        float z=sign*1.94f;
+                        Box(.89f,.08f,z,1.32f,2.56f,1.57f,wall);
+                        Box(-.43f,.08f,2.62f*sign,2.75f,.56f,.31f,edge);
+                        Box(-.43f,.64f,2.62f*sign,2.66f,1.81f,.14f,glass);
+                        for(int j=0;j<3;j++)
+                        {
+                            float x=-1.65f+.89f*j;
+                            Box(x,.632f,sign*2.62f,.081f,1.99f,.218f,edge);
+                            Box(x+.39f,.948f,sign*2.62f,.69f,1.42f,.16f,modern?sky:0x607676);
+                        }
+                        Box(-1.71f,.07f,sign*2.47f,.27f,2.65f,.43f,edge);
+                        Box(-1.71f,.07f,sign*2.47f,.36f,.6f,.55f,wall);
+                        Box(-1.72f,2.19f,sign*2.47f,.33f,.346f,.52f,cream);
+                        Box(-.74f,.08f,z,.82f,1.14f,.64f,edge);
+                        Box(-.769f,1.207f,z,.77f,.41f,.57f,wall);
+                        Box(-1.165f,1.235f,z,.07f,.31f,.491f,glass);
+                        Box(-1.188f,.783f,z,.048f,.092f,.42f,gold);
+                        Box(.144f,.08f,sign*1.089f,.22f,2.43f,.176f,edge);
+                        Box(-.93f,.077f,sign*1.126f,2.017f,.012f,.103f,0xe2b952);
+                    }
+                    Box(0,2.566f,0,3.86f,.188f,5.69f,edge);
+                    Box(.11f,2.752f,0,3.49f,.16f,5.31f,wall);
+                    for(int i=-3;i<=3;i++)
+                        Box(.13f,2.904f,.61f*i,2.756f,.075f,.525f,modern?sky:0x607271);
+                    Box(-1.816f,2.41f,0,.16f,.66f,3.75f,edge);
+                    // Train pictogram and separate direction marks are
+                    // readable from either end of the sidewalk.
+                    Box(-1.918f,2.465f,0,.042f,.491f,.621f,white);
+                    Box(-1.953f,2.68f,0,.032f,.189f,.497f,edge);
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        Box(-1.954f,2.525f,.18f*sign,.026f,.092f,.084f,edge);
+                        Box(-1.932f,2.674f,1.11f*sign,.043f,.063f,.82f,white);
+                        for(int hand=-1;hand<=1;hand+=2)
+                            Rod(-1.933f,2.701f,sign*.699f,-1.933f,2.701f+.17f*hand,sign*.955f,.057f,white);
+                    }
+                    if(!modern)
+                    {
+                        for(int i=-2;i<=2;i++)
+                            Box(.1f,3.02f-Mathf.Abs(i)*.082f,i*1.06f,3.66f,.18f,1.11f,deep);
+                        Box(.1f,3.206f,0,3.67f,.09f,.216f,trim);
+                    }
+                    break;
+                }
+                case RailPart.PortalLeaf:
+                    Box(0,.079f,0,.084f,2.303f,1.009f,iron);
+                    Box(-.033f,.714f,0,.041f,1.489f,.88f,sky);
+                    Box(-.059f,1.226f,0,.044f,.087f,.91f,cream);
+                    break;
                 case RailPart.CrossingDeck:
                     // The deck is scaled only along Z. Rail heads stay at
                     // +/- .75 m and their flangeways remain clear of paving.
