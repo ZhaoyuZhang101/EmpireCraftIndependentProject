@@ -76,6 +76,7 @@ namespace Orbis.Flat
         public CityViewTerrain(TownSettlement town,double halfExtent,IReadOnlyList<TownSite> all=null)
             : this(halfExtent,town?.Site,all)
         {
+            CaptureChannels(town);
             int row=0;
             Sample(town,ref row,long.MaxValue);
         }
@@ -135,6 +136,7 @@ namespace Orbis.Flat
                 facts = world?.Facts; shore = world?.GeographicSurface; rivers = facts?.RiverCurves;
                 probe = town.TerrainProbeOverride;
                 terrain = new CityViewTerrain(halfExtent,site,all);
+                terrain.CaptureChannels(town);
             }
 
             internal bool Matches(TownSettlement current) =>

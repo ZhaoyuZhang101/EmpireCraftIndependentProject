@@ -178,7 +178,7 @@ namespace Orbis.Flat
 
         internal static bool OnLand(CityGrowth city,CityPoint centre,IReadOnlyList<CityPoint> corners)
         {
-            var terrain=city.Site.Terrain;
+            var terrain=city.Graph.Survey ?? city.Site.Terrain;
             if(terrain==null) return true;
             bool Dry(CityPoint p)=>!terrain.IsWater(p.X,p.Y) && !terrain.IsSteep(p.X,p.Y);
             if(!Dry(centre)) return false;

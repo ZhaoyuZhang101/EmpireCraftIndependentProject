@@ -385,6 +385,9 @@ namespace Orbis.Flat
                     endA = he.A; endB = he.B;
                 }
                 if (!Allowed(a,finalEnd,cls)) return -1;
+                // A side street has no bridge budget. Snapping its last
+                // metre to a node on the opposite bank still needs a survey.
+                if(PlanEra>=4 && Survey!=null && OverWater(a,finalEnd,false))return -1;
                 double fl = CityPoint.Distance(a, finalEnd);
                 for (double sdist = 2; sdist < fl - 1; sdist += 4)
                 {

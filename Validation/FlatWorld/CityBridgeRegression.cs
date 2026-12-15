@@ -32,6 +32,36 @@ static class CityBridgeRegression
             if(!ok)throw new InvalidOperationException(why);
             tests++;
         }
+        // A planned arterial clipped by the raster on opposite banks and
+        // the second avenue approaching the old riverside ring.
+        foreach(double width in new[]{8.0,16.0,31.0})
+        {
+            var bank=new Coast {Left=-width*.5,Right=width*.5};
+            var g0=new CityStreetGraph {Survey=bank,Water=bank.IsWater,PlanEra=5,Generation=2};
+            var x=new CityPoint(-126,0);var y=new CityPoint(124,0);
+            var left=bank.Left-8;var right=bank.Right+8;
+            int road=g0.Insert(x,new CityPoint(left,0),StreetClass.Arterial,5).Single();
+            g0.Insert(new CityPoint(right,0),y,StreetClass.Arterial,5);
+            g0.Insert(new CityPoint(-125,112),new CityPoint(left,112),StreetClass.Arterial,5);
+            int ring=g0.Insert(new CityPoint(42,54),new CityPoint(42,165),StreetClass.Arterial,2).Single();
+            g0.Edges[ring].Born=1;
+            int tip=g0.NodeAt(new CityPoint(left,0));
+            int result=CityAvenueConnections.Weave(g0,5);
+            Check(result==2 && CityBridgeSurvey.Build(g0,5).Count==2,"a clipped avenue still ends on the bank");
+            Check(g0.Degree(tip)!=1 && g0.Nodes.Any(n=>g0.Degree(n.Id)==3 && (n.P-new CityPoint(42,112)).Length<.06),
+                "bridge without a through route or old-ring junction");
+            Check(!g0.Nodes.Any(n=>g0.Degree(n.Id)>0 && bank.IsWater(n.P.X,n.P.Y)),"wet bridge junction");
+            Check(CityAvenueConnections.Weave(g0,5)==0,"duplicate bridge on second pass");
+            Check(g0.Edges.Count(e=>e.Alive && e.Born==1 && e.Class==StreetClass.Arterial)==2,"older boulevard moved");
+        }
+        foreach(bool seaBarrier in new[]{false,true})
+        {
+            var ground=new Coast {Left=-8,Right=8,Cliff=!seaBarrier,Sea=seaBarrier};
+            var isolated=new CityStreetGraph {Survey=ground,Water=ground.IsWater,PlanEra=5,Generation=1};
+            isolated.Insert(new CityPoint(-126,0),new CityPoint(-14,0),StreetClass.Arterial,5);
+            isolated.Insert(new CityPoint(18,0),new CityPoint(128,0),StreetClass.Arterial,5);
+            Check(CityAvenueConnections.Weave(isolated,5)==0,"a clipped street authorised its own sea bridge or climbed a cliff");
+        }
         // The centreline itself must turn onto a bridge, including a
         // crossing interrupted by an old, submerged waypoint.
         foreach(double skew in new[]{.57,1.0,1.62,-1.25})

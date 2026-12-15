@@ -42,13 +42,21 @@ namespace Orbis.Flat
         { return SampleShore(world,world.Facts,x,y); }
         internal static float SampleShore(WorldData world,FlatTerrainFacts facts,float x,float y)
         {
-            return RefineShore(world,x,y,Sample(facts.ShoreDistance,world.Width,world.Height,x,y));
+            return SampleShore(facts.ShoreDistance,world.Width,world.Height,x,y);
+        }
+        // Road workers keep a reference to the published height survey.
+        // Never look up a replacement world half way through a bridge fit.
+        public static float SampleShore(float[] survey,int width,int height,float x,float y)
+        {
+            return RefineShore(width,height,x,y,Sample(survey,width,height,x,y));
         }
         internal static float RefineShore(WorldData world,float x,float y,float distance)
+            => RefineShore(world.Width,world.Height,x,y,distance);
+        static float RefineShore(int width,int height,float x,float y,float distance)
         {
             float fade=FMath.Clamp((Math.Abs(distance)-.2f)/.7f,0,1);fade=fade*fade*(3-2*fade);
             if(fade==1f)return distance;
-            return distance+ShoreDetail(x,y,world.Width,world.Height)*(1-fade);
+            return distance+ShoreDetail(x,y,width,height)*(1-fade);
         }
         static float Row(float[] values,int w,int h,int x,int y,float t)
         {
