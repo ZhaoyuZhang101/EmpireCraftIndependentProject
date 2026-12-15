@@ -128,6 +128,15 @@ namespace Orbis.Flat
                     "paid panel inventory, dispatch or stoppage at "+i);
             }
             Report("Joinery receipts and pauses checked at 1201 stages of the same paid timber order");
+            float left=1;
+            for(int damage=3;damage>=1;damage--)
+            for(int i=0;i<=200;i++)
+            {
+                float debris=LivingCitySurface.DebrisLevel(damage,i/200f);
+                Check(debris>=0 && debris<=left && (i!=0 || left==debris),"debris reappeared on stage change");
+                left=debris;
+            }
+            Check(left==0,"debris remains after final clearing");
             int samples=0;
             foreach (double longitude in new[]{ -Math.PI,-2.25,0,1.35,Math.PI })
             for (int minute=0;minute<1440;minute++)
@@ -309,6 +318,7 @@ namespace Orbis.Flat
                 Shot("watch-07b-stroke");
                 Check(samples==8 && builder.Drawn && builder.Pose!=start && movement>.07f,"worker at the bench is motionless");
                 int initial=job.Order.Timber+job.Order.Stone+job.Order.Grain;
+                float firstPile=layer.RepairDebris;
                 Check(layer.RepairStock+layer.TimberAtShop==initial && layer.RepairCourses==0 && layer.RepairLift>0,
                     "new invoice has incorrect supplies or premature wall courses");
                 double paidWork=job.Work;
@@ -386,6 +396,9 @@ namespace Orbis.Flat
                 Check(Work(job.Order.Seconds*.67-job.Work,1)>0,"funded rebuild did not advance");
                 Draw();
                 int late=layer.RepairStock,courses=layer.RepairCourses;
+                Check(firstPile>.92f && layer.RepairDebris<firstPile-.24f && layer.RepairDebris>0,
+                    "clearing the site did not lower rubble before rebuilding");
+                Report($"Debris retained {firstPile:P1} -> {layer.RepairDebris:P1} during paid clearance");
                 Check(late>0 && late<initial && courses>=3 && layer.RecoveryLine.Contains("砌筑加固") &&
                     pantry.Wood==500-job.Order.Timber && camp.Stone==500-job.Order.Stone &&
                     regional.Grain==500-job.Order.Grain,"wrong work phase or invoice charged twice");
@@ -404,6 +417,7 @@ namespace Orbis.Flat
                 float parked=layer.RepairLift;
                 for(int i=0;i<14;++i)Draw();
                 Check(parked>0 && parked==layer.RepairLift && layer.RepairStock==late &&
+                    layer.RepairDebris==LivingCitySurface.DebrisLevel(3,.67f) &&
                     layer.RepairCourses==courses && job.Work==paidWork &&
                     !layer.Residents.Any(r=>r.Drawn && r.AtWork==layer.RepairTarget),
                     "work crew or hoist remained active without staff");
@@ -447,7 +461,7 @@ namespace Orbis.Flat
                 Report($"Restored labour={job.Labour:F1}s wood={job.SpentWood} stone={job.SpentStone} rations={job.SpentGrain}");
                 Check(post.damage==0 && post.recovery==null && layer.RuinsDrawn==0 && layer.RepairFrames==0 &&
                     layer.RepairStock==0 && layer.RepairCourses==0 && layer.RepairLift==0 &&
-                    layer.RepairTarget==null && job.Labour>0,"street did not clear after final invoice");
+                    layer.RepairTarget==null && layer.RepairDebris==0 && job.Labour>0,"street did not clear after final invoice");
                 Shot("watch-09-restored");
                 var whole=demo.SiegeMarks(site);
                 Check(whole==null && Differ(intact,Map(parcel,whole,"06-restored"))==0,"restored parcel retained damage");

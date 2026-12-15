@@ -124,10 +124,13 @@ namespace Orbis.Flat
         internal int RepairStock {get;private set;}
         internal int RepairCourses {get;private set;}
         internal float RepairLift {get;private set;}
+        internal float RepairDebris {get;private set;}
+        internal static float DebrisLevel(int level,float progress) =>
+            (level-Mathf.SmoothStep(0,1,Mathf.Clamp01(progress/.215f)))/3f;
         void ClearRepairScene()
         {
             RepairStock=RepairCourses=0;
-            RepairLift=0;
+            RepairLift=RepairDebris=0;
         }
 
         bool MasonryShift => !currentRepair.District && currentRepair.Stone>currentRepair.Timber;

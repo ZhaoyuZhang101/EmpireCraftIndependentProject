@@ -210,17 +210,32 @@ namespace Orbis.Flat
             float h=Mathf.Clamp(1+.36f*(b.Storeys-1),.94f,2.7f);
             var scale=new Vector3(width*.1f,h,depth/9);
             RuinFootprint(b,scar,pos,rotation,scale);
-            Enqueue(WatchModel(model,style,frame.PixelsPerMetre>3.5f),Matrix4x4.TRS(pos,rotation,scale));
+            // Curated variants follow the doorway, never the camera or the
+            // order of a visibility query. Structure and loose debris use the
+            // same pattern. The cellar and its sill stay at their old level.
+            int pattern=style+8*(int)(RoomKey(b)%4u);
+            Enqueue(WatchModel(model,pattern,frame.PixelsPerMetre>3.5f),Matrix4x4.TRS(pos,rotation,scale));
+            bool workingLot=repairTarget==b && recovery?.Funded==true;
+            float progress=workingLot?(float)(recovery.Work/currentRepair.Seconds):0;
+            float remaining=DebrisLevel(scar.Stage,progress);
+            if(workingLot)RepairDebris=remaining;
+            if(remaining>.017f && frame.PixelsPerMetre>=2)
+            {
+                var bed=pos+Vector3.up*(h*.278f);
+                var layer=new Vector3(scale.x,Mathf.Sqrt(h)*remaining,scale.z);
+                Enqueue(WatchModel(WatchPiece.LooseDebris,pattern,frame.PixelsPerMetre>=8),
+                    Matrix4x4.TRS(bed,rotation,layer));
+            }
             ++RuinsDrawn;
             float heat=FlameStrength(scar.Ring,scar.Section,out float smoke);
-            if(repairTarget==b && recovery?.Funded==true && recovery.Workers>0)heat=0;
+            if(workingLot && recovery.Workers>0)heat=0;
             if (heat>.01f)
             {
                 var p=pos+rotation*new Vector3(width*.23f,.44f,depth*.03f);
                 WatchFire(p,scar.Stage*.48f+.73f,pos.x*.064f+pos.z*.37f,true,heat);
             }
             else if(smoke>0)Wreath(pos+Vector3.up,1.25f,pos.z*.37f,smoke);
-            if (repairTarget==b && recovery?.Funded==true)
+            if (workingLot)
             {
                 var frameAt=pos+rotation*new Vector3(0,0,-depth*.38f);
                 var heights=new Vector3(width*.104f,Mathf.Clamp(h,.95f,1.87f),.88f);
