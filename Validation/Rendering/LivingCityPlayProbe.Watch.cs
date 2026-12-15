@@ -247,6 +247,33 @@ namespace Orbis.Flat
                     layer.RepairStock==0 && layer.RepairLift==0 && layer.RepairCourses==0,
                     "missing unfunded ruins or phantom scaffolding or supplies");
                 Shot("watch-06-unfunded");
+                // Keep the old-save adoption path above, then exercise the
+                // public recovery clock on a live incident on that same lot.
+                var recordLoss=typeof(EC.TownWallDefense).GetMethod("RecordLoss",
+                    System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static);
+                int fire0=layer.VisibleFires, smoke0=layer.SmokePlumes;
+                void Ignite()=>recordLoss.Invoke(null,new object[] { post,section });
+                void Age(double seconds)
+                {
+                    Check(EC.TownWallDefense.AdvanceRecovery(city,site.Key,site.Tile,0,0,false,seconds)==0,
+                        "unfunded ageing applied work");
+                    Draw();
+                }
+                Ignite();
+                Draw();
+                int hot=layer.VisibleFires-fire0, activeSmoke=layer.SmokePlumes-smoke0;
+                Check(hot>0 && activeSmoke>0 && job.EmergencySite>0,"missing live parcel fire");
+                Shot("watch-06b-live");
+                Age(EC.TownReconstruction.FireDuration+.1);
+                int cold=layer.SmokePlumes-smoke0;
+                Check(layer.VisibleFires==fire0 && cold>0 && job.EmergencySite==0,"missing smoke-only stage");
+                Shot("watch-06c-smoke");
+                Age(EC.TownReconstruction.SmokeDuration-EC.TownReconstruction.FireDuration);
+                Check(layer.SmokePlumes==smoke0 && layer.VisibleFires==fire0 && !job.Funded && job.Labour==0,
+                    "expired incident still smoking or repaired for free");
+                Report($"Live incident fires={hot} smoke={activeSmoke} residual={cold} expired={layer.SmokePlumes-smoke0}");
+                Ignite();
+                Draw();
                 var unpaid=demo.SiegeMarks(site);
                 Check(unpaid?.Reconstruction?.Funded==false && layer.RepairTarget!=null,"missing damage survey");
                 var parcel=layer.RepairTarget.Centre;
@@ -288,6 +315,8 @@ namespace Orbis.Flat
                 var centre=layer.Frame.Screen(new Vector3((float)focus.X,.3f,(float)focus.Y));
                 Check(layer.RecoveryAt(centre,out var repairTip) && repairTip.Contains("施工") &&
                     !layer.RoomAt(centre,out _),"destroyed home offers a working interior or lacks its repair label");
+                Check(job.FireContained && repairTip.Contains("余烟") && !repairTip.Contains("起火"),
+                    "working crew left an uncontrolled active fire");
                 Report("Construction site hover "+repairTip);
                 int candidates=layer.Residents.Count(r=>r.Record==null && r.AgeClass==0 && r.Age>=18 &&
                     r.Age<=64 && r.RainGearPref.HandsFree);

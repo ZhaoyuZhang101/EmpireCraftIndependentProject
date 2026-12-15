@@ -73,9 +73,8 @@ namespace Orbis.Flat
                 status=RecoveryStatus(recovery)+" · "+percent+"%";
             }
             else status="等待修缮";
-            if(recovery.IncidentAt(scar.Ring,scar.Section,out double age,out bool contained) &&
-                age<EmpireCraft.Core.TownReconstruction.FireDuration && !contained)
-                damage+=" · 起火";
+            if(recovery.IncidentAt(scar.Ring,scar.Section,out double age,out bool contained))
+                damage+=!contained && age<EmpireCraft.Core.TownReconstruction.FireDuration?" · 起火":" · 余烟";
             tip=area+" · "+damage+" · "+status;
             return true;
         }

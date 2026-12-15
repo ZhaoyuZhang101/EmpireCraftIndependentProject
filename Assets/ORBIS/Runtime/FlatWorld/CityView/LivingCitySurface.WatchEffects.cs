@@ -164,22 +164,36 @@ namespace Orbis.Flat
                 var p=root+Vector3.up*((.64f+6.6f*life)*size)+
                     wind*(4.16f*cycle*size)+frame.Right*(Mathf.Sin(t*.91f+life*7.9f+seed)*.41f*life*size);
                 float a=Mathf.SmoothStep(0,1,Mathf.Clamp01((1-life)*2.44f))*density;
-                int color=dark ? life<.26f?0x3a312c:life<.7f?0x514b48:0x756f69 : 0xddd6c3;
+                a*=Mathf.SmoothStep(0,1,life*16);
+                int color=dark ? ((53+(int)(69*life))<<16)|((43+(int)(75*life))<<8)|(37+(int)(74*life)) : 0xddd6c3;
                 WatchQuad(p,frame.Right*radius,frame.Up*radius*1.18f,color,a*.58f,WatchEffect.Smoke,t+seed+i*2.3f);
             }
         }
 
-        void WatchFire(Vector3 basePoint,float size,float seed,bool smoke,float amount=1)
+        // Burn-down keeps one wind field, seed and source point even when
+        // the last flame dies. No sudden restart of a cold smoke emitter.
+        void IncidentEffects(Vector3 p,float size,float seed,float heat,float smoke)
+        {
+            Wreath(p,size,seed,Mathf.Max(heat,smoke));
+            if(heat>.02f)WatchFire(p,size,seed,false,heat,false);
+        }
+
+        void WatchFire(Vector3 basePoint,float size,float seed,bool smoke,float amount=1,bool brazier=true)
         {
             float time=WatchTime;
             if (smoke) Wreath(basePoint,size,seed,amount);
             if (amount<.02f || !frame.Visible(basePoint,3*size)) return;
             VisibleFires++;
             float heat=size*amount*(.92f+.053f*Mathf.Sin(time*8.2f+seed)+.026f*Mathf.Cos(time*11.9f+seed*2.8f));
-            if (frame.PixelsPerMetre>=3.6f)
+            if (brazier && frame.PixelsPerMetre>=3.6f)
                 Enqueue(WatchModel(WatchPiece.Hearth),Matrix4x4.TRS(basePoint,Quaternion.identity,Vector3.one*heat));
-            WatchGlow(basePoint+Vector3.up*(.67f*heat),1.72f*heat,0xff6e22,.67f);
-            if (districtOwner==null) AddLantern(basePoint+Vector3.up*(.67f*heat),Mathf.Max(1.7f,heat*3.35f));
+            var hot=basePoint+Vector3.up*(.67f*heat);
+            WatchGlow(hot,1.72f*heat,0xff6e22,.67f*amount);
+            if (districtOwner==null)
+            {
+                if(brazier)AddLantern(hot,Mathf.Max(1.7f,heat*3.35f));
+                else AddRadiance(hot,heat*3.35f,new Vector4(1,.32f,.064f,heat/size*1.68f));
+            }
             int tongues=frame.PixelsPerMetre>3 ? 4:2;
             var air=SmokeWind(time);
             float drift=Vector3.Dot(frame.Right,air)*.103f;

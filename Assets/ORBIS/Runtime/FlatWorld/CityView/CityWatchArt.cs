@@ -135,8 +135,7 @@ namespace Orbis.Flat
             // the street door stays clear in both detail levels.
             b.Beam(new Vector3(-4.42f,stage==3?2.53f:3.94f,3.74f),
                 new Vector3(.46f+lot*.294f,.393f,1.17f+.32f*lot),.33f,.31f,Soot);
-            b.Beam(new Vector3(1.31f+.286f*lot,.392f,-2.87f),
-                new Vector3(4.54f,.612f+.136f*lot,.31f),.3f,.21f,Charred);
+            b.Beam(FallenBeam(lot,0),FallenBeam(lot,1),.3f,.21f,Charred);
             float partition=-2.67f+.383f*lot;
             for(int i=0;i<(close?5:2);i++)
             {
@@ -182,15 +181,19 @@ namespace Orbis.Flat
             b.Face(c,a,a-t,c-t,color);
         }
 
+        internal static Vector3 FallenBeam(int lot,float phase) => Vector3.Lerp(
+            new Vector3(1.31f+.286f*lot,.392f,-2.87f),new Vector3(4.54f,.612f+.136f*lot,.31f),phase);
+
+        internal static Vector3 BurnMark(int lot,int k) => new(
+            (k==0?-1.88f:2.08f)+.16f*(lot-1),.276f+k*.002f,(k==0?-.08f:1.064f)+.254f*Mathf.Sin(lot+k));
+
         static void BurntFloor(CityStreetCraft b,int lot,int stage)
         {
             // Flat facets are part of the foundation mesh, so they take the
             // same sun, cloud and night lighting as the bricks around them.
             for(int k=0;k<2;k++)
             {
-                float x=(k==0?-1.88f:2.08f)+.16f*(lot-1);
-                float z=(k==0?-.08f:1.064f)+.254f*Mathf.Sin(lot+k);
-                var root=new Vector3(x,.276f+k*.002f,z);
+                var root=BurnMark(lot,k);
                 Vector3 Tip(int i)
                 {
                     float a=(i%11)*.571198664f+.611f*lot;

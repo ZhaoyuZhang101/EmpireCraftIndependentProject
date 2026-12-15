@@ -224,7 +224,8 @@ namespace Orbis.Flat
             // Curated variants follow the doorway, never the camera or the
             // order of a visibility query. Structure and loose debris use the
             // same pattern. The cellar and its sill stay at their old level.
-            int pattern=style+8*(int)(RoomKey(b)%4u)+(scar.Mirrored?32:0);
+            int lot=(int)(RoomKey(b)%4u);
+            int pattern=style+8*lot+(scar.Mirrored?32:0);
             Enqueue(WatchModel(model,pattern,frame.PixelsPerMetre>3.5f),Matrix4x4.TRS(pos,rotation,scale));
             bool workingLot=repairTarget==b && recovery?.Funded==true;
             float progress=workingLot?(float)(recovery.Work/currentRepair.Seconds):0;
@@ -240,12 +241,28 @@ namespace Orbis.Flat
             ++RuinsDrawn;
             float heat=FlameStrength(scar.Ring,scar.Section,out float smoke);
             if(workingLot && recovery.Workers>0)heat=0;
-            if (heat>.01f)
+            if (heat>.01f || smoke>.01f)
             {
-                var p=pos+rotation*new Vector3(scar.Facing*width*.23f,.44f,depth*.03f);
-                WatchFire(p,scar.Stage*.48f+.73f,pos.x*.064f+pos.z*.37f,true,heat);
+                var axes=new Vector3(scale.x*scar.Facing,scale.y,scale.z);
+                Vector3 Place(Vector3 p)=>pos+rotation*Vector3.Scale(axes,p);
+                var root=Place(CityWatchArt.BurnMark(lot,1))+Vector3.up*.08f;
+                float seed=pos.x*.064f+pos.z*.37f;
+                IncidentEffects(root,scar.Stage*.48f+.73f,seed,heat,smoke);
+                // Close up, the same fallen lintel as the shell mesh carries
+                // glowing knots. The timber stays black once the crew arrives.
+                if(heat>.035f && frame.PixelsPerMetre>5)
+                {
+                    float strength=heat*Mathf.InverseLerp(5,12,frame.PixelsPerMetre);
+                    for(int i=0;i<5;i++)
+                    {
+                        float phase=.09f+i*.18f+.042f*Mathf.Sin(seed+i*3.38f);
+                        var point=Place(CityWatchArt.FallenBeam(lot,phase)+Vector3.up*.143f);
+                        float glow=.74f+.23f*Mathf.Sin(WatchTime*3.2f+seed+i*2.8f);
+                        WatchGlow(point,.29f+.14f*glow,0xff5a13,glow*strength);
+                        WatchQuad(point,frame.Right*.083f,frame.Up*.119f,0xff8d25,glow*strength,WatchEffect.Spark);
+                    }
+                }
             }
-            else if(smoke>0)Wreath(pos+Vector3.up,1.25f,pos.z*.37f,smoke);
             if (workingLot)
             {
                 var frameAt=pos+rotation*new Vector3(0,0,-depth*.38f);
@@ -294,8 +311,7 @@ namespace Orbis.Flat
             {
                 var p=pos+rot*new Vector3((float)span.Length*(span.Portal?.43f:.28f),
                     stage<3?CityStreetRampartArt.Height(tier)+.03f:.41f,stage<3?0:-1.1f);
-                if(heat>.02f)WatchFire(p,1+stage*.29f,section*.91f,true,heat);
-                else Wreath(p,1.15f,section*.91f,smoke);
+                IncidentEffects(p,1+stage*.29f,section*.91f,heat,smoke);
             }
             if(!funded)return;
             // Keep the gate entrance and its actual approach clear. The small
