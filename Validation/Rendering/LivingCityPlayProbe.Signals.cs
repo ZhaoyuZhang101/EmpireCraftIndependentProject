@@ -314,6 +314,12 @@ namespace Orbis.Flat
                         await Frames(3);
                         Report($"QUEUE {district.Key}/{arm.Node} edge={arm.Edge} route={car.Route} bus={car.Bus} nose={d:F2} speed={car.Speed:F2} riders={high} clock={view.WalkClock:F2}");
                         Shot("signal-queue");
+                        var wide=focus+arm.Inbound*1.6f-arm.Right;
+                        await CentreOn(district.Offset(wide),angle/district.Scale*36);
+                        await Frames(8);
+                        Shot("signal-queue-wide");
+                        await CentreOn(district.Offset(focus),angle/district.Scale*43);
+                        await Frames(8);
                         break;
                     }
                 }
@@ -331,6 +337,10 @@ namespace Orbis.Flat
                         await Frames(3);
                         Report($"DEPART {district.Key}/{arm.Node} redSamples={stopped} elapsed={elapsed:F1} travelled={progress:F2} speed={held.Speed:F2} clock={view.WalkClock:F2}");
                         Shot("signal-depart");
+                        var wide=focus+arm.Inbound*1.6f-arm.Right;
+                        await CentreOn(district.Offset(wide),angle/district.Scale*36);
+                        await Frames(8);
+                        Shot("signal-depart-wide");
                         return;
                     }
                     elapsed+=.1f;
@@ -528,6 +538,25 @@ namespace Orbis.Flat
                     await CentreOn(town.Offset(new Vector2((float)centre434.X,(float)centre434.Y)),scale*26);
                     await Frames(18);
                     Shot("signal-four-way");
+                    Check(arms==4 && view.StreetSignals.Arms.Count(a=>a.Node==434 && a.HasCrossing)==4,
+                        "incomplete four-way after recentering");
+                    var near=view.StreetSignals.Arms.Where(a=>a.Node==434).OrderByDescending(a=>Vector2.Dot(a.Inbound,look)).First();
+                    Check(Vector2.Dot(near.Inbound,look)>.85f,"no forward lamp");
+                    var shot=near.Pole-near.Right*SignalArt.Reach+near.Inbound*1.3f;
+                    await CentreOn(town.Offset(shot),scale*58);
+                    await Frames(18);
+                    foreach(var state in new[]{CityStreetSignals.Aspect.Green,CityStreetSignals.Aspect.Amber,CityStreetSignals.Aspect.Red})
+                    {
+                        for(int i=0;i<800 && near.Light(view.WalkClock)!=state;i++)
+                        {
+                            view.Tick(nav,demo.CityMaps,town,angle,.125f,view.Town,.125f);
+                            if(i%40==39)await Frames(1);
+                        }
+                        await Frames(3);
+                        Check(view.StreetSignals?.Incoming(near.Edge,near.Node)?.Light(view.WalkClock)==state && view.SignalBatches()>0,
+                            "missing frontal lamp");
+                        Shot("signal-front-"+state.ToString().ToLowerInvariant());
+                    }
                 }
 
             }
