@@ -75,7 +75,25 @@ namespace Orbis.Flat
                 prior=tray;
             }
             Check(Math.Abs(prior.X-1.332f)<.001f && Math.Abs(prior.Y-.847f)<.001f,"missed salting board");
-            Report($"RURAL 5 trades, {timings} paid minutes, 3000 balance and packing samples");
+            var porter=new CityInteriorMotion.StorePorter(0);
+            for(int i=1;i<=3000;i++)
+            {
+                var next=new CityInteriorMotion.StorePorter(i/3000f);
+                Check(Math.Abs(next.Travel-porter.Travel)<.0025f && Math.Abs(next.Heading-porter.Heading)<1.3f,
+                    "warehouse porter skipped across the aisle");
+                Check(next.Pickup>=next.PutDown && (!next.Returning || next.PutDown==1),
+                    "porter returned with a dispatched sack");
+                if(next.Travel>.001f && next.Travel<.999f)
+                    Check(next.Returning?next.Heading==360:next.Heading==180,"porter walks backwards");
+                porter=next;
+            }
+            Check(porter.Travel==0 && porter.Heading==360,"porter did not return to the receiving rack");
+            for(int i=0;i<4;i++)
+            for(int j=0;j<i;j++)
+                Check(Math.Abs(CityInteriorMotion.StorePorter.RackY(i)-CityInteriorMotion.StorePorter.RackY(j))>.41f ||
+                    Math.Abs(CityInteriorMotion.StorePorter.RackX(i)-CityInteriorMotion.StorePorter.RackX(j))>.51f,
+                    "two deliveries share a shelf slot");
+            Report($"RURAL 5 trades, {timings} paid minutes, 3000 balance and 3000 porter samples");
         }
 
         static void CheckInteriorData()

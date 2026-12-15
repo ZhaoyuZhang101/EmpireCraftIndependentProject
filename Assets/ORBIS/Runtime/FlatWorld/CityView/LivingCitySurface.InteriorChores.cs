@@ -81,6 +81,19 @@ namespace Orbis.Flat
                 return i==0 ? new(-.527f,-.018f,0,LabourCycle.Inspect,"核对来料清单") :
                     new(-3.341f,-1.79f,180,LabourCycle.Sort,"整理空货架");
             }
+            if(i==2 && interiorUse is CityInteriorUse.Granary or CityInteriorUse.Depot)
+            {
+                var porter=new CityInteriorMotion.StorePorter(BatchProgress);
+                float end=CityInteriorMotion.StorePorter.Dispatch+.661f/RoomScale.z;
+                float start=CityInteriorMotion.StorePorter.Stack-.661f/RoomScale.z;
+                if(interiorShift.Awaiting==0)
+                    return new(CityInteriorMotion.StorePorter.X,start,0,LabourCycle.Inspect,"检查通风货架");
+                return new(CityInteriorMotion.StorePorter.X,Mathf.Lerp(start,end,porter.Travel),porter.Heading,
+                    porter.Returning?LabourCycle.None:LabourCycle.PushStep,
+                    porter.Returning?"空手返回货架":porter.PutDown>0?"码放出库货物":
+                        interiorUse==CityInteriorUse.Granary?"转运粮袋":"转运料箱",
+                    walking:porter.Returning && porter.Travel>.001f && porter.Travel<.999f,following:true);
+            }
             switch(interiorUse)
             {
                 case CityInteriorUse.Concert:case CityInteriorUse.Athletics:case CityInteriorUse.Observation:
@@ -165,6 +178,14 @@ namespace Orbis.Flat
                 case CityInteriorUse.Farm:
                     return i==0 ? new(-2.788f,.128f,0,LabourCycle.Fodder,"备料投喂") :
                         new(2.701f,.105f,0,LabourCycle.Water,"添水清槽");
+                case CityInteriorUse.Granary:
+                    if(i==0)
+                    {
+                        bool sieving=interiorShift.Used>interiorShift.Made && BatchProgress<.782f;
+                        return new(-2.912f,.629f-.507f/RoomScale.z,0,
+                            sieving?LabourCycle.Sort:LabourCycle.Inspect,sieving?"摇筛除糠":"核验谷物品相");
+                    }
+                    return new(.126f,.299f,0,plan.Era>=4?LabourCycle.SitKeys:LabourCycle.SitWrite,"登记入仓数量");
                 case CityInteriorUse.Construction:
                     if(i==0)return new(-.632f,.168f,0,LabourCycle.Build,"砌筑梁架");
                     if(i==1)return new(-2.984f,-1.674f,180,LabourCycle.Hoist,"搬运建材");

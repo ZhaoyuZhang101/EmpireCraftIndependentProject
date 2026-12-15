@@ -378,9 +378,12 @@ namespace Orbis.Flat
                     }
                     StorageRack(false,-2.932f,-3.127f,2);StorageRack(true,2.932f,-3.127f,2,OrdersInHand);
                     break;
-                case CityInteriorUse.Granary:case CityInteriorUse.Depot:
-                    StorageRack(false,-2.932f,-3.127f,2);StorageRack(true,2.932f,-3.127f,2);
-                    if(active)Put(interiorUse==CityInteriorUse.Granary?Piece.Bag:Piece.Crate,-3.089f,.145f,.269f);
+                case CityInteriorUse.Granary:
+                    WinnowGrain(active,t);break;
+                case CityInteriorUse.Depot:
+                    StorageRack(false,-2.932f,-3.127f,2);
+                    DrawStoreDispatch(Piece.Crate);
+                    if(active && interiorShift.Used>interiorShift.Made)Put(Piece.Crate,-3.089f,.145f,.269f);
                     break;
                 case CityInteriorUse.Farm:
                     StorageRack(false,-3.193f,-2.638f,3);
@@ -388,6 +391,62 @@ namespace Orbis.Flat
                 case CityInteriorUse.Station:case CityInteriorUse.Metro:
                     DrawConcourse();break;
             }
+        }
+
+        void WinnowGrain(bool active,float seconds)
+        {
+            StorageRack(false,-2.932f,-3.127f,2);
+            // Fill the rear bins only from stock left after the receiving rack.
+            for(int j=0;j<9;j++)
+                Inbound(Piece.Bag,-3.283f+.656f*(j%3-1),.166f+j/3*.553f,2.963f,.937f);
+            bool paid=interiorShift.Used>interiorShift.Made;
+            bool moving=paid && active && OnTask(0,LabourCycle.Sort);
+            float shake=moving?.132f*Mathf.Sin(2*Mathf.PI*seconds/LabourPose.Period(LabourCycle.Sort)):0;
+            float progress=BatchProgress;
+            var sieve=new Vector3(-2.912f+shake,.824f,.996f);
+            Put(Piece.GrainSieve,sieve,Quaternion.identity,Vector3.one);
+            if(paid)
+            {
+                float clean=Ease(.238f,.788f,progress);
+                if(clean<.999f)Put(Piece.SiftedGrain,sieve+Vector3.up*.064f,Quaternion.identity,new Vector3(1,1-clean,1));
+                if(moving && progress<.785f)
+                    Put(Piece.Grain,-2.912f,.236f+.023f*Mathf.Sin(seconds*18),.996f,.377f);
+                if(clean>.001f)
+                    Put(Piece.SiftedGrain,new Vector3(-2.912f,.108f,.996f),Quaternion.identity,
+                        new Vector3(.582f,clean*1.92f,.693f));
+            }
+            DrawStoreDispatch(Piece.Bag);
+        }
+
+        void DrawStoreDispatch(Piece cargo)
+        {
+            // Reserve the newest item before drawing the older ones. The
+            // destination stays in precisely the same socket on handoff.
+            int count=Mathf.Min(4,interiorShift.Awaiting);
+            if(count==0)return;
+            bool carried=OrdersInHand>0;
+            Vector3 Shelf(int i)=>new(CityInteriorMotion.StorePorter.RackX(i),
+                CityInteriorMotion.StorePorter.RackY(i),CityInteriorMotion.StorePorter.Dispatch);
+            for(int i=0;i<count-(carried?1:0);i++)
+            {
+                Put(cargo,Shelf(i),Quaternion.identity,Vector3.one*.79f);
+                InteriorFinishedPacks++;
+            }
+            if(!carried)return;
+            ref var carrier=ref staff[2];
+            var lift=new CityInteriorMotion.StorePorter(BatchProgress);
+            var start=new Vector3(CityInteriorMotion.StorePorter.X,.721f,CityInteriorMotion.StorePorter.Stack);
+            var end=Shelf(count-1);
+            LabourPose.Grip(carrier.Task,LabourPose.Playback(carrier.Task,carrier.Stride),out var grip,out _);
+            var palm=Quaternion.Euler(0,carrier.Yaw,0)*grip;
+            var hands=carrier.At+new Vector3(palm.x/RoomScale.x,palm.y-.173f,palm.z/RoomScale.z);
+            var at=Vector3.Lerp(start,hands,lift.Pickup);
+            // Set down at the shelf height before reaching past the timber lip.
+            var receiving=end;
+            receiving.z+=.69f;
+            at=Vector3.Lerp(at,receiving,Ease(0,.65f,lift.PutDown));
+            at=Vector3.Lerp(at,end,Ease(.65f,1,lift.PutDown));
+            Put(cargo,at,Quaternion.identity,Vector3.one*.79f);
         }
 
         void WeighFish(bool active,float seconds)

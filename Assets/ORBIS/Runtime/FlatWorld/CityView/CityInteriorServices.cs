@@ -310,6 +310,26 @@ namespace Orbis.Flat
                         }
                         Box(.052f,1.87f,.947f,.428f,.148f,1.407f,accent);
                     }
+                    else if(use==CityInteriorUse.Granary)
+                    {
+                        LedgerTable(.161f,1.118f);
+                        Stool(.126f,.299f,1);
+                        // A slatted sieve slides on timber rails over a tapered
+                        // hopper. A clear aisle leads to the outbound racks.
+                        int frame=modern?Rail:Walnut;
+                        for(int s=-1;s<=1;s+=2)
+                        {
+                            Post(-2.912f+s*.747f,.598f,.823f,frame,.102f);
+                            Post(-2.912f+s*.747f,1.394f,.823f,frame,.102f);
+                            Box(-2.912f,.762f,.996f+s*.251f,1.691f,.061f,.083f,frame);
+                            Box(-2.912f+s*.764f,.823f,.996f,.092f,.173f,.795f,Pine);
+                        }
+                        m.Box(-2.912f,.452f,.996f,.272f,.302f,.203f,modern?Steel:Oak,1.251f,.672f);
+                        Box(-2.912f,.752f,.996f,1.162f,.006f,.536f,Coal);
+                        Box(-2.912f,.405f,.996f,.241f,.051f,.182f,Rail);
+                        m.Drum(-2.912f,.014f,.996f,.351f,.093f,.355f,Oak,10);
+                        m.Rim(-2.912f,.105f,.996f,.353f,.042f,.158f,Pine,10);
+                    }
                     else
                     {
                         LedgerTable(.161f,1.118f);

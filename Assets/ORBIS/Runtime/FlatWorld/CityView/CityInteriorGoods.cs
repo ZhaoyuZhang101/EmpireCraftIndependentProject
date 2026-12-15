@@ -30,6 +30,22 @@ namespace Orbis.Flat
                     p.Box(0,.269f,0,.187f,.073f,.201f,Cream,.182f,.038f);
                     p.Box(0,.127f,-.1f,.159f,.071f,.018f,Cream);
                     p.Box(0,.084f,-.1f,.113f,.019f,.018f,Cream);break;
+                case Piece.GrainSieve:
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        p.Box(s*.474f,0,0,.057f,.172f,.686f,Walnut);
+                        p.Box(0,0,s*.317f,.911f,.172f,.052f,Oak);
+                        p.Box(s*.257f,.112f,-.392f,.063f,.053f,.152f,Pine);
+                    }
+                    for(int j=0;j<13;j++)p.Box(-.404f+j*.067f,.013f,0,.038f,.027f,.592f,Bronze);
+                    for(int j=0;j<8;j++)p.Box(0,.042f,-.257f+j*.074f,.894f,.018f,.041f,Pine);
+                    break;
+                case Piece.SiftedGrain:
+                    p.Box(0,0,0,.862f,.057f,.531f,Straw,.711f,.431f);
+                    for(int j=0;j<17;j++)
+                        p.Box(Mathf.Cos(j*2.39f)*.318f,.056f,Mathf.Sin(j*1.821f)*.2f,.055f,
+                            .022f+.009f*(j%3),.037f,j%3==0?Flour:0xd39b49);
+                    break;
                 case Piece.QuarryBlock:
                     // A wedge from the seam. Both faces still have a marked
                     // margin to be removed before the block can be stacked.

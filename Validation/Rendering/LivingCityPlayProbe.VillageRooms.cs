@@ -1,0 +1,114 @@
+// -cityMode VillageRooms, using the disposable Unity validation project.
+#if UNITY_EDITOR
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using UnityEngine;
+using EC=EmpireCraft.Core;
+
+namespace Orbis.Flat
+{
+    public static partial class LivingCityPlayProbe
+    {
+        static async Task CheckVillageRooms()
+        {
+            app.SetFieldSaveTestPause(true);
+            CheckRuralWorkrooms();
+            var catalog=new TownSiteCatalog(demo.Empire);
+            catalog.Refresh();
+            var groups=catalog.Sites.Where(s=>s.Village && s.Rural!=null && s.RuralStage>=0 &&
+                s.RuralStage<=2 && s.Population>0 && s.Scale>0)
+                .GroupBy(s=>(CountryTrade)EC.LivelihoodSystem.Of(s.Rural)).OrderBy(g=>g.Key).ToArray();
+            Check(groups.Length>0,"no working hamlet in the selected campaign");
+            Report("SITES "+string.Join(", ",groups.Select(g=>$"{g.Key} ×{g.Count()}")));
+            var stores=FlatHarvestResources.Of(app.World);
+            int visited=0,workers=0;
+            foreach(var group in groups)
+            {
+                site=group.OrderByDescending(v=>v.Population).ThenBy(v=>v.Key).First();
+                double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=noon-Math.Floor(noon);
+                float ppt=Mathf.PI*2/app.World.Width/site.Scale;
+                await CentreOn(site.Location,ppt*6);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.Paved &&
+                    demo.Streets.StreetsOpaque,"enter village "+site.Key,80);
+                var view=demo.Streets;
+                var lots=view.Plan.Layout.Lots.SelectMany(l=>l.Buildings)
+                    .Where(b=>b.VillageWork!=CountryTrade.None).ToArray();
+                Check(lots.Length==1 && lots[0].VillageWork==group.Key,"village industry changed "+group.Key);
+                var shop=lots[0];
+                var key=EC.OverlandEconomyDirector.StockIdForSite(site.Key,true);
+                var target=site.Offset(new Vector2((float)shop.Centre.X,(float)shop.Centre.Y));
+                float zoom=Mathf.Clamp(756f/((float)Math.Max(shop.Width,shop.Depth)+1.42f),43,106);
+                await CentreOn(target,ppt*zoom);
+                await Wait(()=>view.Paved && view.StreetsOpaque && view.ResidentCount>0,"village labour pool",40);
+                var business=view.ValidationUse(shop);
+                var expected=CityInteriorProgram.Choose(shop.Kind,view.Plan.Era,0,1,work:group.Key);
+                Check(business==expected,"wrong trade at inspected workshop "+group.Key);
+                var recipe=CityInteriorProgram.Describe(business);
+                bool saved=stores.Cities.TryGetValue(key,out var inventory);
+                try
+                {
+                    view.InteriorMinuteOverride=720;
+                    view.SetInteriorMode(2);
+                    if(view.OpenRoom!=shop)view.ToggleRoom(shop);
+                    await Wait(()=>view.OpenRoom==shop && view.InteriorReveal>.998f,"opening rural workplace",8);
+                    await Frames(9);
+                    Check(view.InteriorUse==expected && view.InteriorVertices>1000 && view.InteriorFloor==1,
+                        "missing rural furniture "+group.Key);
+                    Report($"LIVE {site.Name} key={site.Key} {shop.Kind}/{group.Key} {shop.Width:F2}×{shop.Depth:F2}m "+
+                        $"{view.InteriorCaption} · {view.InteriorProcess} · {view.InteriorActivity}");
+                    // Only the village account changes. A parent-city stockpile
+                    // must never keep a shop working when its own racks empty.
+                    stores.Cities[key]=new HarvestStockpile();
+                    await Frames(6);
+                    var empty=view.InteriorShift;
+                    Check(!empty.Producing && empty.Used==0 && empty.Made==0 && view.InteriorInputPacks==0 &&
+                        view.InteriorFinishedPacks==0,"borrowed parent inventory "+group.Key);
+                    var supplied=new HarvestStockpile{Grain=2000,Fish=2000,Stone=2000,Wood=2000};
+                    stores.Cities[key]=supplied;
+                    int span=recipe.Close-recipe.Open;
+                    float batch=span/(float)(span/recipe.Minutes);
+                    view.InteriorMinuteOverride=recipe.Open+Mathf.RoundToInt(1.342f*batch);
+                    await Frames(9);
+                    var busy=view.InteriorShift;
+                    Check(busy.Producing && busy.Made==1 && busy.Used==2 && busy.Awaiting==1 &&
+                        view.InteriorInputPacks>0 && view.InteriorInputPacks<=busy.Left &&
+                        view.InteriorFinishedPacks<=1,"unbalanced workshop stock "+business);
+                    Check(view.Indoors>0 && view.ValidationIndoorGear==0 && view.ValidationDuplicateWorkers==0 &&
+                        view.InteriorWorking,"missing village worker "+group.Key);
+                    if(business is CityInteriorUse.FishShop or CityInteriorUse.StoneYard)
+                        Check(view.InteriorEffects>0 && view.InteriorFinishedPacks==1,
+                            "missing rural workpiece "+group.Key);
+                    Shot("village-"+group.Key+"-work");
+                    Report($"CONTROLLED {site.Key} {view.InteriorActivity} · {view.InteriorProcess} "+
+                        $"crew={view.Indoors}, pose={view.InteriorPose}, input={view.InteriorInputPacks}, "+
+                        $"ready={view.InteriorFinishedPacks}, moving={view.InteriorMovingParts}");
+                    workers+=view.Indoors;
+                    view.InteriorMinuteOverride=recipe.Open+Mathf.RoundToInt(1.86f*batch);
+                    await Frames(6);
+                    if(business is CityInteriorUse.FishShop or CityInteriorUse.StoneYard)
+                        Shot("village-"+group.Key+"-finish");
+                    view.InteriorMinuteOverride=recipe.Close;
+                    await Frames(6);
+                    var shut=view.InteriorShift;
+                    Check(!shut.Open && !view.InteriorWorking && view.Indoors==0 && !shut.Producing &&
+                        shut.Used==shut.Made && shut.Shipped==shut.Made && view.InteriorFinishedPacks==0,
+                        "rural crew still working after close "+group.Key);
+                    Check(supplied.Grain==2000 && supplied.Fish==2000 && supplied.Stone==2000 &&
+                        supplied.Wood==2000,"inspecting the room spent stock "+group.Key);
+                    visited++;
+                }
+                finally
+                {
+                    view.InteriorMinuteOverride=-1;
+                    view.SetInteriorMode(1);
+                    if(saved)stores.Cities[key]=inventory;else stores.Cities.Remove(key);
+                }
+            }
+            Check(visited==groups.Length,"skipped village trade");
+            Report($"RURAL VISITS {visited}/{groups.Length} actual campaign trades, {workers} visible workers");
+        }
+    }
+}
+#endif

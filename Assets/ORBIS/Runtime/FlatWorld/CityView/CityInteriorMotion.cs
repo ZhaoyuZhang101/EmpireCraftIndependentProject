@@ -87,6 +87,26 @@ namespace Orbis.Flat
             }
         }
 
+        // One pass per completed batch. The return trip is unladen and the
+        // packet stays at the outbound rack until the inventory is collected.
+        internal readonly struct StorePorter
+        {
+            internal const float X=2.929f,Stack=2.963f,Dispatch=-3.137f;
+            internal readonly float Travel,Heading,Pickup,PutDown;
+            internal readonly bool Returning;
+            internal StorePorter(float t)
+            {
+                Pickup=Ease(.021f,.094f,t);
+                PutDown=Ease(.529f,.611f,t);
+                Travel=Ease(.177f,.527f,t)-Ease(.738f,.974f,t);
+                Heading=180*(Ease(.095f,.173f,t)+Ease(.634f,.731f,t));
+                Returning=t>=.632f;
+            }
+            // The oldest sack never moves to make room for the next one.
+            internal static float RackX(int index)=>X+((index&1)==0?-.281f:.281f);
+            internal static float RackY(int index)=>index<2?.721f:.168f;
+        }
+
         internal readonly struct Landing
         {
             internal readonly float Moored,Reach,Carry,Pass,Empty,Heading;

@@ -24,6 +24,8 @@ namespace Orbis.Flat
             get
             {
                 int moved=0;
+                if(interiorUse is CityInteriorUse.Granary or CityInteriorUse.Depot && interiorShift.Awaiting>0 &&
+                    OnTask(2,LabourCycle.Push))moved++;
                 if(Staffed(CourierSlot) && OnTask(CourierSlot,LabourCycle.Carry))moved++;
                 if(Staffed(CounterSlot) && OnTask(CounterSlot,LabourCycle.Carry))moved++;
                 if(interiorUse is CityInteriorUse.Bakery or CityInteriorUse.Coffee or CityInteriorUse.Restaurant &&
