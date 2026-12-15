@@ -115,6 +115,42 @@ internal static class CountryRegression
             Check(area>2000 && area>rows.Sum(r=>r.Width*r.Depth)*1.5,$"{seed} urban bias {area:F0} m2");
             var rebuild=CityLayout.Build(Village(CountryTrade.Grain));
             Check(map.Lots.SelectMany(l=>l.Outline).SequenceEqual(rebuild.Lots.SelectMany(l=>l.Outline)),$"{seed} non deterministic");
+            double half=CityMapRaster.Extent(city,map);
+            Check(map.Lots.SelectMany(l=>l.Outline).All(p=>Math.Max(Math.Abs(p.X),Math.Abs(p.Y))<half-2),
+                $"village survey cropped a field {seed} limit={half:F1}");
+            if(seed<3)
+            {
+                var granary=rows.Single(item=>item.VillageWork==CountryTrade.Grain);
+                var big=crops.OrderByDescending(l=>CityGeometry.SignedArea(l.Outline)).First();
+                var farm=new CityFarm(new FarmChart(.49,-.3,1e-6),granary.Centre,map);
+                var parcel=farm.Find(FarmPlot.KeyOf(big.Outline));
+                parcel.Plant(6);
+                var ripe=farm.Map(6+CityFarm.CropDays);
+                foreach(bool near in new[]{false,true})
+                {
+                    const int n=512;
+                    int Sample(CityPoint p)
+                    {
+                        int Col(double at)=>Math.Clamp((int)((at+half)*(n/(2*half))),0,n-1);
+                        return (Col(p.X)+n*Col(p.Y))*4;
+                    }
+                    var empty=CityMapRaster.Render(city,map,n,half,near);
+                    var grown=CityMapRaster.Render(city,map,n,half,near,fields:ripe);
+                    int centre=Sample(parcel.Centre);
+                    Check(empty[centre+3]==0 && grown[centre+3]>180 && grown[centre]>grown[centre+2],
+                        $"{seed} field appears before work, or never ripens, detail={near}");
+                    int marked=0;
+                    foreach(var corner in big.Outline)
+                        if(empty[Sample(corner)+3]>100)marked++;
+                    Check(marked>=3,$"{seed} missing survey pegs, detail={near}");
+                    granary.VillageWork=CountryTrade.None;
+                    var plain=CityMapRaster.Render(city,map,n,half,near);
+                    granary.VillageWork=CountryTrade.Grain;
+                    Check(!empty.SequenceEqual(plain),$"{seed} invisible granary, detail={near}");
+                    Check(empty.SequenceEqual(CityMapRaster.Render(city,map,n,half,near,reuse:plain)),
+                        $"{seed} stale field art on recycled tile, detail={near}");
+                }
+            }
             var herd=CityLayout.Build(Village(CountryTrade.Pasture));
             Check(herd.Lots.All(l=>l.Zone!=CityZone.Field),$"{seed} pasture turned into crops");
             foreach(var job in new[]{CountryTrade.Grain,CountryTrade.Pasture,CountryTrade.Forest,CountryTrade.Mine,CountryTrade.Fish})

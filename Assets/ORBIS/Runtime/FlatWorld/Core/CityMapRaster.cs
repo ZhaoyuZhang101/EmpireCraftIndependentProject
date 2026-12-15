@@ -186,7 +186,7 @@ namespace Orbis.Flat
         }
 
         // The square of ground worth painting: the built-up area with a margin, not the whole growth domain.
-        public static double Extent(CityGrowth city)
+        public static double Extent(CityGrowth city,CityLayout layout=null)
         {
             if (city.Contracts != null) return Math.Min(city.Site.HalfExtent, city.FrontageRadius + 14);
             double reach = 120; var c = city.Site.Centre;
@@ -199,7 +199,14 @@ namespace Orbis.Flat
             if (city.Station is CityPoint at)
                 reach=Math.Max(reach,Math.Max(Math.Abs(at.X-c.X),Math.Abs(at.Y-c.Y))+68);
             foreach (var h in city.Hamlets) reach = Math.Max(reach, Math.Max(Math.Abs(h.Centre.X - c.X), Math.Abs(h.Centre.Y - c.Y)) + h.Radius);
-            return Math.Min(city.Site.HalfExtent, reach * 1.12 + 60);
+            double limit=reach*1.12+60;
+            // A rural grant can project beyond the end of the road survey.
+            // Use the same measured corners for the atlas and for access.
+            if(city.Site.UnwalledVillage && layout!=null)
+                foreach(var lot in layout.Lots)
+                    foreach(var p in lot.Outline)
+                        limit=Math.Max(limit,Math.Max(Math.Abs(p.X-c.X),Math.Abs(p.Y-c.Y))+5);
+            return Math.Min(city.Site.HalfExtent,limit);
         }
 
         // RGBA32, row 0 at the south edge (y = centre.y - halfExtent), size x size.
@@ -369,9 +376,136 @@ namespace Orbis.Flat
             // bare in patches; a modern town's ground is harder and paler; and round each building lies its yard
             // of beaten earth or hard paving. Water and steep slopes are left to the terrain.
             bool old = city.Era <= 3;
+            bool rural=city.Site.UnwalledVillage && city.Contracts==null;
             var soil = city.Site.Soil;
             var veil = old ? soil : Mix(soil, ((byte)198, (byte)194, (byte)184), .55);
             var beaten = Mix(soil, ((byte)236, (byte)222, (byte)190), .22);
+            // The map is a survey of the same land as the working 3D village.
+            // Stakes alone are visible until the work ledger reports ploughing.
+            void CountryParcel(CityLot lot)
+            {
+                var q=lot.Outline;
+                if(q.Count!=4)return;
+                bool meadow=lot.Zone==CityZone.Park;
+                var state=fields?.Get(lot)??FarmCover.Survey;
+                bool marked=!meadow && state==FarmCover.Survey;
+                if(meadow)Fill(q,(153,182,104),151,true);
+                if(!marked && !meadow)
+                {
+                    var col=FarmSheet.Colour(state,(FarmPlot.KeyOf(q)&1)==0);
+                    Fill(q,col,240,true);
+                    // Furrows follow the actual direction of the sowing pass.
+                    // Keep them several pixels apart even on the regional map.
+                    double d=(q[3]-q[0]).Length;
+                    int rows=Math.Clamp((int)(d/Math.Max(2.7,4.7*mpp)),1,36);
+                    var earth=Mix(col,(80,66,44),.69);
+                    for(int k=1;k<rows;k++)
+                    {
+                        double s=(double)k/rows;
+                        Line(CityPoint.Lerp(q[0],q[3],s),CityPoint.Lerp(q[1],q[2],s),
+                            .19,earth,.56,state==FarmCover.Soil?120:81);
+                    }
+                    // Ditch on the depot side, matching CityFarm.Direction.
+                    double bank=CityPoint.Cross(q[1]-q[0],fields.Depot-(q[0]+q[2])*.5)>0?1:0;
+                    double inset=(1-2*bank)*Math.Min(.16,Math.Max(1,1.3*mpp)/d);
+                    Line(CityPoint.Lerp(q[0],q[3],bank+inset),CityPoint.Lerp(q[1],q[2],bank+inset),
+                        .29,(95,115,95),.55,201);
+                }
+                for(int k=0;k<4;k++)
+                {
+                    var a=q[k];var b=q[(k+1)%4];
+                    if(marked)
+                    {
+                        int spans=Math.Clamp((int)((b-a).Length/Math.Max(6,6*mpp)),1,20);
+                        for(int j=0;j<spans;j++)
+                            Line(CityPoint.Lerp(a,b,(double)j/spans),CityPoint.Lerp(a,b,(j+.60)/spans),
+                                .075,(219,194,141),.54,171);
+                        Line(a,a,.24,(132,93,56),.99,234);
+                    }
+                    else if(meadow)
+                    {
+                        // Keep an opening on the headland facing the access road.
+                        double gap=Math.Min(.23,1.8/(b-a).Length);
+                        if(k==0 || k==2)
+                        {
+                            Line(a,CityPoint.Lerp(a,b,.5-gap),.16,(128,105,76),.60,195);
+                            Line(CityPoint.Lerp(a,b,.5+gap),b,.16,(128,105,76),.60,195);
+                        }
+                        else Line(a,b,.16,(128,105,76),.60,195);
+                    }
+                    else Line(a,b,.24,(114,97,65),.60,183);
+                }
+            }
+
+            // Keep roofs and yard equipment inside the paid parcel. Their
+            // separate footprints replace the distant solid urban block tint.
+            void CountryRoof(CityBuilding b)
+            {
+                var q=b.Footprint;
+                if(q==null || q.Length!=4)return;
+                var role=b.VillageWork;
+                var u=b.Axis*b.Width;var v=b.Axis.Perp*b.Depth;
+                CityPoint At(double x,double z)=>b.Centre+u*x+v*z;
+                void Rect(double x,double z,double w,double d,(byte,byte,byte) col)
+                    =>Fill(CityGeometry.Quad(At(x,z),b.Axis,w*b.Width*.5,d*b.Depth*.5),col);
+                (byte,byte,byte) timber=(115,83,58),pale=(243,222,174);
+                (byte,byte,byte) roof=role switch
+                {
+                    CountryTrade.Grain=>(207,144,52),
+                    CountryTrade.Mine=>(124,118,113),
+                    CountryTrade.Fish=>(79,126,141),
+                    CountryTrade.Forest=>(143,89,57),
+                    CountryTrade.Pasture=>(159,108,61),
+                    _=>b.Kind==CityBuildingKind.Hut?((byte)181,(byte)139,(byte)86):
+                        old?((byte)180,(byte)116,(byte)89):((byte)147,(byte)140,(byte)130)
+                };
+                double tint=(FarmPlot.KeyOf(q)&3)*.043;
+                roof=Mix(roof,pale,tint);
+                if(role!=CountryTrade.Pasture)
+                    Fill(CityGeometry.Quad(b.Centre+new CityPoint(.57,-.59),b.Axis,b.Width*.5,b.Depth*.5),(73,62,47),93);
+                Fill(q,role==CountryTrade.Pasture?((byte)175,(byte)173,(byte)113):roof);
+                var edge=Mix(roof,(57,44,35),.60);
+                Outline(q,.21,edge,.53);
+                if(Math.Min(b.Width,b.Depth)<mpp*3)return;
+                if(role==CountryTrade.None)
+                {
+                    Rect(0,.21,.91,.43,Mix(roof,pale,.38));
+                    return;
+                }
+                if(role==CountryTrade.Grain)
+                {
+                    // The raised round bin in the hamlet, the silo and
+                    // ventilated long store after the village grows.
+                    bool small=b.Kind==CityBuildingKind.Store;
+                    if(!small)
+                    {
+                        Rect(-.17,.17,.57,.46,Mix(roof,pale,.47));
+                        Rect(-.17,-.24,.57,.28,Mix(roof,timber,.36));
+                    }
+                    double radius=Math.Min(b.Width,b.Depth)*(small?.42:.217);
+                    var centre=small?b.Centre:At(.28,.17);
+                    Line(centre,centre,radius,edge,.94);
+                    Line(centre,centre,radius*.82,pale,.71);
+                    Line(centre,centre,radius*.41,roof,.45);
+                    return;
+                }
+                if(role==CountryTrade.Pasture)
+                {
+                    Rect(.27,.26,.39,.38,roof);
+                    Rect(.27,.35,.39,.14,pale);
+                    Rect(-.36,.04,.11,.36,(99,143,149));
+                    return;
+                }
+                Rect(0,.24,.89,.32,Mix(roof,pale,.26));
+                if(role==CountryTrade.Mine)
+                {
+                    Rect(-.05,-.17,.72,.41,Mix(roof,timber,.59));
+                    Rect(-.08,-.17,.51,.24,Mix(roof,pale,.48));
+                }
+                else for(int row=0;row<3;row++)
+                    Rect(.01,-.37+.14*row,.76,.065,role==CountryTrade.Fish?pale:timber);
+            }
+
             int blockAlpha = 246;
             if(city.Era<=1 && city.Site.Twins.Length>0)
                 foreach(var wall in city.Walls)
@@ -380,7 +514,8 @@ namespace Orbis.Flat
             foreach (var block in layout.Blocks) if(layout.PaveBlock(block))Fill(block, veil, blockAlpha, true);
             foreach (var lot in layout.Lots)
             {
-                if (lot.Zone == CityZone.Park) Fill(lot.Outline, Park, 236, true);
+                if(rural && (lot.Zone==CityZone.Field || lot.Zone==CityZone.Park))CountryParcel(lot);
+                else if (lot.Zone == CityZone.Park) Fill(lot.Outline, Park, 236, true);
                 else if (lot.Zone == CityZone.Tribe) Fill(lot.Outline, beaten, 240, true);
                 else if (lot.Zone == CityZone.Field)
                 {
@@ -406,12 +541,12 @@ namespace Orbis.Flat
                 else if (lot.Frontage && CityLayout.HasYard(lot)) Fill(lot.Outline, veil, blockAlpha, true);
             }
             // far away, where single houses are not drawn, built lots read as a denser tone
-            if (!detail)
+            if (!detail && !rural)
                 foreach (var lot in layout.Lots)
                     if (lot.Buildings.Count > 0 && lot.Zone != CityZone.Park && lot.Zone != CityZone.Field)
                         Fill(lot.Outline, Mix(veil, old ? ((byte)206, (byte)190, (byte)166) : ((byte)206, (byte)200, (byte)196), .36), 250, true);
-            // yards (near)
-            if (detail)
+            // A village has small measured yards around each farmhouse.
+            if (detail && !rural)
             {
                 var yard = new CityPoint[4];
                 foreach (var lot in layout.Lots)
@@ -432,7 +567,9 @@ namespace Orbis.Flat
             }
             // the town's edge: trodden ground does not stop at a surveyed line. It thins out into the land around
             // it along a ragged margin, a little inside the outermost lots and a good way beyond them, and likewise
-            // towards river banks and slopes inside the town.
+            // towards river banks and slopes inside the town. Never grow
+            // this urban halo around an isolated survey peg or crop strip.
+            if(!rural)
             {
                 int ds = Math.Max(1, size / 1024), m = (size + ds - 1) / ds; float cell = (float)(mpp * ds);
                 // Raster jobs own separate scratch buffers. Every used element is initialized
@@ -488,12 +625,13 @@ namespace Orbis.Flat
             CityBuilding restoring=null;
             var losses=repair?.Losses(city,layout,enclosures,out restoring);
 
-            // buildings (near): a flat outline each, a shade darker round the edge
-            if (detail)
+            // Preserve isolated farmsteads even on the regional atlas.
+            if (detail || rural)
                 foreach (var lot in layout.Lots)
                     foreach (var b in lot.Buildings)
                     {
                         if (b.Facility != null || losses!=null && losses.ContainsKey(b)) continue;
+                        if(rural && b.Construction==0){CountryRoof(b);continue;}
                         if (b.Kind == CityBuildingKind.Pen || b.Kind == CityBuildingKind.Hearth) { Outline(b.Footprint, .3, BuildingColour(b.Kind), .5); continue; }
                         if (b.Construction > 0)
                         {

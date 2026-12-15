@@ -9,8 +9,10 @@ namespace Orbis.Flat
     public sealed class FarmSheet
     {
         readonly Dictionary<ulong,FarmCover> parcels;
-        internal FarmSheet(IReadOnlyList<FarmPlot> plots,double day)
+        internal readonly CityPoint Depot;
+        internal FarmSheet(IReadOnlyList<FarmPlot> plots,double day,CityPoint depot)
         {
+            Depot=depot;
             parcels=new Dictionary<ulong,FarmCover>(plots.Count);
             foreach(var plot in plots)
                 if(plot.Tilled)parcels.Add(plot.Key,Stage(plot,day));
@@ -45,7 +47,7 @@ namespace Orbis.Flat
             {
                 if(!p.Tilled)continue;
                 developed=true;
-                if(sheet==null || !sheet.Current(p,day))return sheet=new FarmSheet(plots,day);
+                if(sheet==null || !sheet.Current(p,day))return sheet=new FarmSheet(plots,day,Depot);
             }
             return developed?sheet:null;
         }

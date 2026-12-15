@@ -503,7 +503,7 @@ namespace Orbis.Flat
                     var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts);
                     if (result.Error != null) throw result.Error;
                     if (wantNear || marks != null || retain) painted.Result = result;
-                    double half = CityMapRaster.Extent(result.City);
+                    double half = CityMapRaster.Extent(result.City,result.Layout);
                     if (!nearOnly)
                     {
                         painted.Half = (float)half;
