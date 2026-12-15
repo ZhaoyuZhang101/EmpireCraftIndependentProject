@@ -58,7 +58,7 @@ namespace Orbis.Flat
             var catalogue=new TownSiteCatalog(demo.Empire);
             catalogue.Refresh();
             var towns=catalogue.Sites;
-            Report($"SETTLEMENTS surveyed={towns.Count} rural={towns.Count(s=>s.Village)} farming={towns.Count(s=>s.Rural?.trade==EC.LivelihoodSystem.Farm)}");
+            Report($"SETTLEMENTS surveyed={towns.Count} rural={towns.Count(s=>s.Village)} farming={towns.Count(s=>s.Village && s.Rural!=null && EC.LivelihoodSystem.Of(s.Rural)==EC.LivelihoodSystem.Farm)}");
             async Task<LivingCitySurface> Enter(TownSite town,int era,float ppm,string label)
             {
                 site=town;
@@ -82,7 +82,8 @@ namespace Orbis.Flat
                 return v;
             }
             await Enter(towns.First(s=>s.Key==5),1,4.2f,"banks");
-            TownSite farm=towns.Where(s=>s.Village && s.Rural?.trade==EC.LivelihoodSystem.Farm && s.RuralStage<=1)
+            TownSite farm=towns.FirstOrDefault(s=>s.Key==-11 && EC.LivelihoodSystem.Of(s.Rural)==EC.LivelihoodSystem.Farm)
+                ??towns.Where(s=>s.Village && EC.LivelihoodSystem.Of(s.Rural)==EC.LivelihoodSystem.Farm && s.RuralStage<=1)
                 .OrderByDescending(s=>towns.Where(t=>s.Key!=t.Key).Min(t=>s.LocalMetres(t.Location).sqrMagnitude)).FirstOrDefault();
             if(farm==null)
             {
@@ -118,6 +119,8 @@ namespace Orbis.Flat
             Report($"VILLAGE fields={fields.Length} cultivated={area:F0}m2 houses={occupied} rings={wallCount}");
             Check(wallCount==0 && occupied>=2 && fields.Length>=3 && area>650,
                 "agricultural village received urban walls or lacks farmland");
+            if(Mode=="Clearing"){await CheckClearing(farm);return;}
+            if(Mode=="FarmFilm"){await FieldFilm(farm);return;}
             var atField=CityGeometry.Centroid(fields.OrderByDescending(l=>Math.Abs(CityGeometry.SignedArea(l.Outline))).First().Outline);
             await CentreOn(site.Offset(new Vector2((float)atField.X,(float)atField.Y)),Mathf.PI*2/app.World.Width/site.Scale*14);
             await Frames(25);

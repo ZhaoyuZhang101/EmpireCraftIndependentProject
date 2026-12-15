@@ -181,7 +181,7 @@ namespace Orbis.Flat
         }
 
         int treeNeighbours,workRoots,treeSights;
-        bool streetPoseChanged;
+        bool streetPoseChanged,fallingTree;
 
         // One set of species meshes, harvest identities, weather and motion
         // parameters. Only the final transform changes at street magnification.
@@ -191,10 +191,12 @@ namespace Orbis.Flat
             // A new street plane, harvest location or shadow receiver needs new
             // transforms, but does not invalidate the padded geographic survey.
             int sights=view.RefreshTreeSights();
-            streetPoseChanged=treeSights!=sights || street!=view || treeSite!=view.Site || treeRoom!=view.OpenRoom || treePlan!=view.Plan ||
+            bool moving=view.FieldLumberInMotion;
+            streetPoseChanged=moving || fallingTree || treeSights!=sights || street!=view || treeSite!=view.Site || treeRoom!=view.OpenRoom || treePlan!=view.Plan ||
                 streetOpaque!=view.StreetsOpaque || streetReceives!=view.ReceivesStreetShadows ||
                 treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision || !treeClip.Equals(view.Frame.Clip);
             treeSights=sights;
+            fallingTree=moving;
             streetReceives=view.ReceivesStreetShadows;
             if(treeSite!=view.Site || treePlan!=view.Plan || workRoots!=view.RootRevision)streetRoots.Clear();
             if(treeSite!=view.Site)
@@ -248,6 +250,7 @@ namespace Orbis.Flat
         {
             if (street==null || !IsDrawingModels || !streetCrown) return 0;
             var m=shadows?streetCaster:streetCrown;
+            if(!shadows)street.BindFieldSight(m);
             int calls=0;
             foreach (var group in groups.Values)
                 foreach (var batch in group.Batches)

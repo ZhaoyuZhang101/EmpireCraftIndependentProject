@@ -122,6 +122,18 @@ namespace Orbis.Flat
                     Family=PersonHousehold.Immediate(empire,p), MayReadGenealogy=allowed };
                 return true;
             }
+            if(st.Town.LocalRecord(inspected.Id) is TownSettlement.Resident crew)
+            {
+                var partner=st.Town.LocalRecord(crew.SpouseIndex);
+                string task=found && r.Drawn?st.GrowerActivity(r):null;
+                profile=new TownPersonProfile{Name=crew.Name,Age=crew.Age,
+                    Female=new TownResidentIdentity(st.Site.Key,crew.Index).Female,
+                    Health=crew.Health,Satiety=crew.Satiety,Role=task!=null?"农人":crew.Trade,
+                    Activity=task??activity,
+                    Family=partner==null?"暂无亲属登记":"配偶　"+partner.Name,
+                    Spouse=partner==null?default:TownPersonRef.Local(partner.Index)};
+                return true;
+            }
             var local = st.Town.StreetRecord(inspected.Id);
             if (local == null) return false;
             var spouse = st.Town.StreetRecord(local.SpouseIndex);

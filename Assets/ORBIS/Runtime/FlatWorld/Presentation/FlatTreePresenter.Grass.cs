@@ -379,6 +379,7 @@ namespace Orbis.Flat
                 if (weight < .01f) continue;
                 var loc = new PlanetLocation(site.Longitude,site.Latitude);
                 if(filter && !nav.InTownBounds(loc,window))continue;
+                if(FlatPhysicalTrees.Cultivated(world,loc.Longitude,loc.Latitude))continue;
                 if(checkRoads)
                 {
                     if(grassRoadMask[i]==0)grassRoadMask[i]=GrassOnRoad(site,loc,metre);

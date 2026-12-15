@@ -58,6 +58,7 @@ namespace Orbis.Flat
                 var orientation=Quaternion.FromToRotation(local.ChartEast,frame.ChartEast);
                 n.placement=Matrix4x4.TRS(frame.Centre-orientation*local.Centre*k,orientation,Vector3.one*k);
                 n.drawing=true;
+                n.DrawParcels(Roads?.SettlementOf?.Invoke(adjacent));
                 n.DrawLots();
                 n.DrawWalls(maps.SiegeOf(adjacent.Key),dt);
                 maps.SetPaperOpacity(adjacent.Key,1-fade,nav);

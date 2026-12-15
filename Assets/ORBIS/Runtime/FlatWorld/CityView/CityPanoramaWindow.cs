@@ -42,7 +42,9 @@ namespace EmpireCraft.UI
         readonly Action onClose;
         readonly CityViewStage stage;
         CitySite site;
-        readonly TownSettlement pioneerTown;
+        readonly TownSettlement pioneerTown,settlement;
+        FarmSheet shownFields;
+        FarmSheet CurrentFields=>settlement?.Cropland?.Map(settlement.DevelopmentDay);
         readonly Func<CitySite> previewSite;
         bool showingPioneer;
         int pioneerRevision = -1, pioneerPopulation = -1;
@@ -58,10 +60,11 @@ namespace EmpireCraft.UI
         bool disposed;
 
         public CityPanoramaWindow(CitySite site, string cityName, string family, int era, int population, int[] history, Action onClose,
-            Func<CityFacilitySnapshot> refreshFacilities = null, TownSettlement pioneerTown = null, Func<CitySite> previewSite = null)
+            Func<CityFacilitySnapshot> refreshFacilities = null, TownSettlement pioneerTown = null, Func<CitySite> previewSite = null, TownSettlement settlement = null)
         {
             this.family = family;
             this.pioneerTown = pioneerTown;
+            this.settlement=settlement??pioneerTown;
             this.previewSite = previewSite;
             this.refreshFacilities = refreshFacilities;
             facilities = refreshFacilities?.Invoke();
@@ -188,7 +191,9 @@ namespace EmpireCraft.UI
             site ??= previewSite();
             history ??= CityViewBuilder.History(pioneerTown.Site, liveEra);
             modelSizes ??= CityViewStage.MeasureModels(family);
-            var plan = CityViewBuilder.Plan(history, liveEra, era);
+            var plan = site.UnwalledVillage
+                ? new List<(int era,int population)>{(era,Math.Max(0,settlement?.Site.Population??livePopulation))}
+                : CityViewBuilder.Plan(history, liveEra, era);
             pendingEra = era;
             busyLabel.text = $"正在推演「{CityViewBuilder.EraNames[era]}」的街巷……";
             busyLabel.style.display = DisplayStyle.Flex;
@@ -230,7 +235,8 @@ namespace EmpireCraft.UI
                 Debug.LogException(result.Error ?? new Exception("city view growth failed"));
                 return;
             }
-            stage.Load(result.City, result.Layout, family, keepCamera);
+            shownFields=result.Era==liveEra?CurrentFields:null;
+            stage.Load(result.City, result.Layout, family, keepCamera,shownFields);
             if (!keepCamera) focused = null;
             if (focused.HasValue)
                 foreach (var building in result.Layout.Facilities)
@@ -300,6 +306,7 @@ namespace EmpireCraft.UI
                     facilities = current; grown.Remove(liveEra);
                     if (pending == null) StartGrowth();
                 }
+                else if(pending==null && shown?.Era==liveEra && shownFields!=CurrentFields)Present(shown);
             }
             if (pending != null && pending.IsCompleted)
             {

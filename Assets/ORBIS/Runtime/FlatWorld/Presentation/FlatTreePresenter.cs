@@ -506,6 +506,7 @@ namespace Orbis.Flat
 
         void Place(FlatTreeInstance tree,double lon,double lat,float heightInTiles,float variation,bool fill,float pixels,Rect rect,bool checkedRoad=false)
         {
+            if(fill && FlatPhysicalTrees.Cultivated(world,lon,lat))return;
             float heightPx=heightInTiles*pixels;
             float margin=heightPx*ShadowReach+3;
             if(!fill && street!=null && street.SurveyedTree(tree.Tile,tree.Slot,out var local))
@@ -578,7 +579,10 @@ namespace Orbis.Flat
                 scale=metres;
                 up=Vector3.up;
                 at=planting.Point;
-                batch.Street[index]=matrix=Matrix4x4.TRS(at,Quaternion.Euler(0,(yaw+planting.North)*Mathf.Rad2Deg,0),Vector3.one*scale);
+                var turn=Quaternion.Euler(0,(yaw+planting.North)*Mathf.Rad2Deg,0);
+                if(fallingTree && !fill && !tree.IsStump)
+                    turn=street.TipFieldTree(tree.Tile*FlatPhysicalTrees.SlotsPerTile+tree.Slot)*turn;
+                batch.Street[index]=matrix=Matrix4x4.TRS(at,turn,Vector3.one*scale);
             }
             if(fill)fillCount++;
             drawn.Add(new Drawn{Tree=tree,Fill=fill,Group=group,Batch=batch,BatchIndex=index,Matrix=matrix,Centre=at+up*(scale*.49f),Scale=scale,Life=life,Geo=geo,Flow=flow});

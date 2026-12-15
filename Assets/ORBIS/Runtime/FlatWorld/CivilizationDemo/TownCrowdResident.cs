@@ -143,6 +143,13 @@ namespace Orbis.Flat
             stride=1.16f;
         }
 
+        internal TownCrowdResident(TownSettlement.Resident grower,uint seed,bool female)
+            :this(grower.Name,seed,TownProfession.Farmer,female,true)
+        {
+            Person=TownPersonRef.Local(grower.Index);
+            localAge=grower.Age;
+        }
+
         internal static string LocalName(TownSite site,int local)
         {
             var world=site.City?.World;

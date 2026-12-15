@@ -96,6 +96,8 @@ namespace Orbis.Flat
             public int[] History;
             public CitySiegeMarks Marks; public long Siege, TaskSiege, ShownSiege;
             public CityViewResult Kept; public int KeptEra, KeptStep;
+            public FarmSheet Fields,TaskFields,ShownFields;
+            public int LastPreview=int.MinValue;
             public CityFacilitySnapshot Facilities; public long TaskWorks, ShownWorks, KeptWorks;
             public CityViewTerrain.Survey Survey;
             public List<Entry> Outposts; public CityPoint? Centre;
@@ -330,9 +332,10 @@ namespace Orbis.Flat
 
                 // what stage and size is the town at now? (asked every couple of seconds; it also records its history)
                 bool paidStreets = town.UsesPaidStreets && PreviewEra < 0;
-                if (now >= e.NextCheck || paidStreets &&
+                if (now >= e.NextCheck || e.LastPreview!=PreviewEra || paidStreets &&
                     (e.LastPaid != town.Completed || e.LastPaidSites != town.MaterializedLotCount))
                 {
+                    e.LastPreview=PreviewEra;
                     e.LastPaid = town.Completed; e.LastPaidSites = town.MaterializedLotCount;
                     e.NextCheck = now + (paidStreets && wantNear ? .45f : 2f + (site.Key & 7) * .13f);
                     e.Capital = !site.Village && site.City!=null && site.City.IsCapital();
@@ -348,7 +351,8 @@ namespace Orbis.Flat
                     e.Marks = PreviewSiege ?? siege?.Invoke(site);
                     e.Siege = e.Marks?.Signature ?? 0;
                     e.Facilities = e.Era == e.LiveEra ? CityFacilitySnapshot.Capture(site, town, false) : null;
-                    if (!wantNear && e.Marks == null && e.Task == null && e.ShownSiege == 0)
+                    e.Fields=e.Era==e.LiveEra?town.Cropland?.Map(town.DevelopmentDay):null;
+                    if (!wantNear && e.Marks == null && e.Task == null && e.ShownSiege == 0 && town.Cropland?.Plots.Count is not >0)
                     {
                         if (atEdge && e.Kept != null && edgeTown == null) ReserveEdge(e, e.Kept);
                         e.Kept = null;
@@ -378,7 +382,7 @@ namespace Orbis.Flat
                         ClearEdge();
                     }
                 }
-                bool stale = !e.Far || e.Capital!=e.TaskCapital || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && (!e.Near && !e.WantNear || nearSize > e.TaskNearSize || e.Kept == null);
+                bool stale = !e.Far || e.TaskFields!=e.Fields && e.SceneryWeight>.05f || e.Capital!=e.TaskCapital || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && (!e.Near && !e.WantNear || nearSize > e.TaskNearSize || e.Kept == null);
                 if (e.Task == null && stale && !e.Failed && e.History != null && workers.Count < MaxTasks && !usedSurveyBudget)
                 {
                     usedSurveyBudget = true;
@@ -469,6 +473,7 @@ namespace Orbis.Flat
             e.TaskCapital = citySite.IsCapital;
             e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear; e.TaskSiege = e.Siege;
             var marks = e.Marks; long signature = e.Siege;
+            var fields=e.TaskFields=e.Fields;
             var facilities = e.Facilities;
             long works = e.TaskWorks = facilities?.Signature ?? 0;
             var candidate = e.Kept ?? (edgeTown == e ? edgePlan.Result : null);
@@ -476,8 +481,12 @@ namespace Orbis.Flat
             var kept = candidate != null && candidate.City.Site.IsCapital == citySite.IsCapital &&
                 e.KeptEra == era && e.KeptStep == step && e.KeptWorks == works ? candidate : null;
             var spare = atEdge && marks == null ? ReserveEdge(e) : null;
-            bool nearOnly = wantNear && kept != null && e.Far && e.Access != null && e.ShownEra == era &&
-                e.ShownWorks == works && e.ShownSiege == signature;
+            bool sameGeometry=kept!=null && e.Far && e.Access!=null && e.ShownEra==era &&
+                e.ShownWorks==works && e.ShownSiege==signature;
+            bool nearOnly=wantNear && sameGeometry && fields==e.ShownFields;
+            var access=sameGeometry?e.Access:null;
+            var paving=sameGeometry?e.Paving:null;
+            bool retain=town.Cropland?.Plots.Count>0;
             var pixels = buffers;
             e.Task = Task.Run(() =>
             {
@@ -486,14 +495,14 @@ namespace Orbis.Flat
                 {
                     var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts);
                     if (result.Error != null) throw result.Error;
-                    if (wantNear || marks != null) painted.Result = result;
+                    if (wantNear || marks != null || retain) painted.Result = result;
                     double half = CityMapRaster.Extent(result.City);
                     if (!nearOnly)
                     {
                         painted.Half = (float)half;
-                        painted.Access = new CityStreetAccess(result.City,result.Layout,half);
-                        painted.Paving = CityParcelIndex.Paving(result.City,half);
-                        CityRoadCover.AddBridgeBases(painted.Paving,result.Layout);
+                        painted.Access = access??new CityStreetAccess(result.City,result.Layout,half);
+                        painted.Paving = paving??CityParcelIndex.Paving(result.City,half);
+                        if(paving==null)CityRoadCover.AddBridgeBases(painted.Paving,result.Layout);
                         if (result.City.Contracts != null)
                         {
                             painted.Built = painted.Building = 0;
@@ -509,10 +518,10 @@ namespace Orbis.Flat
                                 Premultiply(CityMapRaster.Render(result.City, result.Layout, 96, radius, true, outpost: work))));
                         }
                         painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, FarSize, half, false, marks,
-                            reuse: pixels.Take(FarSize)));
+                            reuse: pixels.Take(FarSize),fields:fields));
                     }
                     if (wantNear) painted.Near = Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks,
-                        reuse: pixels.Take(nearSize)));
+                        reuse: pixels.Take(nearSize),fields:fields));
                     if (spare != null) spare.Result = result;
                 }
                 catch (Exception ex) { painted.Error = ex; }
@@ -578,6 +587,7 @@ namespace Orbis.Flat
                     // Never pair the replacement with a near map from the old layout.
                     if (e.Near && painted.Near == null)
                     { UnityEngine.Object.Destroy(e.Near); e.Near = null; e.WantNear = false; }
+                    e.ShownFields=e.TaskFields;
                     e.ShownEra = painted.Era; e.ShownSiege = painted.Siege; e.ShownWorks = e.KeptWorks = painted.Works;
                     if (e.Outposts != null) { foreach (var patch in e.Outposts) Release(patch); e.Outposts.Clear(); }
                     if (painted.Outposts != null)

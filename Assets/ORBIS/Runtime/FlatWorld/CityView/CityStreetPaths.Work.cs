@@ -39,7 +39,7 @@ namespace Orbis.Flat
         // Reuse the current navigation window. No temporary graph per worker,
         // no blocking A* call and no edge cutting through a frontage.
         internal bool WorkTo(CityStreetAccess map, WorkRoute leg,Vector2 home,int lane,
-            Func<CityPoint,CityPoint,bool> closed)
+            Func<CityPoint,CityPoint,bool> closed,bool field=false)
         {
             if(disposed || !engine || engine!=AstarPath.active || graph==null || points.Count<2)return false;
             bool Open(Vector2 a,Vector2 b)
@@ -62,11 +62,16 @@ namespace Orbis.Flat
             }
             // Connect the work face to an actual graph node, then to the closest
             // usable loading bay on this connected component of the street graph.
-            var goal=Near(leg.Stance,null,era>=4?14:34);
+            var goal=Near(leg.Stance,null,field?145:era>=4?14:34);
             if(goal==null)return false;
             PointNode start=null;
             double best=double.PositiveInfinity;
-            foreach(var bay in map.Bays)
+            if(field)
+            {
+                start=Near(home,goal,40);
+                if(start!=null){leg.Dock=home;best=-1;}
+            }
+            if(start==null)foreach(var bay in map.Bays)
             {
                 var door=XZ(bay.Kerb);
                 double score=bay.Preference+.2*Vector2.Distance(door,home)+.07*Vector2.Distance(door,leg.Stance);

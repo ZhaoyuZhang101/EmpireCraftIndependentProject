@@ -49,6 +49,11 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
             #endif
             float _TreeClock,_TreeContact,_TreeBlendOp;
             float _ParchmentSceneryWeight;
+            #ifdef CITY_CANOPY
+            int _FieldHands;
+            float4 _FieldStances[4];
+            float _FieldReach;
+            #endif
             UNITY_INSTANCING_BUFFER_START(Forest)
                 UNITY_DEFINE_INSTANCED_PROP(float4,_TreeLife)
                 UNITY_DEFINE_INSTANCED_PROP(float4,_TreeGeo)
@@ -196,6 +201,19 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
             {
                 #ifdef CITY_HEIGHT
                 return half4(max(0,i.local.y),0,0,1);
+                #endif
+                #ifdef CITY_CANOPY
+                UNITY_BRANCH if (_FieldHands>0 && i.street.w>.75 && i.season.x>.5)
+                {
+                    [loop] for(int h=0;h<_FieldHands;h++)
+                    {
+                        float4 limb=_FieldStances[h];
+                        float2 v=limb.zw-limb.xy, q=i.pos.xy-limb.xy;
+                        float2 d=q-v*saturate(dot(q,v)/max(dot(v,v),.1));
+                        float rr=dot(d,d)/max(1,_FieldReach*_FieldReach);
+                        if(rr<1.95)clip(smoothstep(.53,1.95,rr)-TreeCoverageThreshold(i.pos.xy));
+                    }
+                }
                 #endif
                 if(_TreeContact<.5 && _ParchmentSceneryWeight<1)
                     clip(_ParchmentSceneryWeight-TreeCoverageThreshold(i.pos.xy));

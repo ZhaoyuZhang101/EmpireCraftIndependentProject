@@ -27,21 +27,22 @@ namespace Orbis.Flat
         readonly struct WindowKey
         {
             public readonly CityViewResult Plan;
+            public readonly FarmSheet Fields;
             public readonly long Siege;
             public readonly CityPoint Centre;
             public readonly float Half;
 
             public WindowKey(Entry e,Vector2 p,float half)
             {
-                Plan=e.Kept;
+                Plan=e.Kept;Fields=e.ShownFields;
                 Siege=e.ShownSiege;
                 float step=half*.20f;
                 Centre=new CityPoint(Math.Round(p.x/step)*step,Math.Round(p.y/step)*step);
                 Half=half;
             }
-            public bool Matches(WindowKey other) => Plan==other.Plan && Siege==other.Siege &&
+            public bool Matches(WindowKey other) => Plan==other.Plan && Siege==other.Siege && Fields==other.Fields &&
                 Centre.Equals(other.Centre) && Half==other.Half;
-            public bool Current(Entry e) => e!=null && e.Kept==Plan && Siege==e.ShownSiege;
+            public bool Current(Entry e) => e!=null && e.Kept==Plan && Siege==e.ShownSiege && Fields==e.ShownFields;
         }
 
         void ClearFocus()
@@ -130,6 +131,6 @@ namespace Orbis.Flat
         // Keep the worker closure off the per-frame path when the view is unchanged.
         static Task<byte[]> PaintWindow(WindowKey frame, CitySiegeMarks marks, RasterBuffers pixels) =>
             Task.Run(()=>Premultiply(CityMapRaster.Render(frame.Plan.City,frame.Plan.Layout,
-                WindowSize,frame.Half,true,marks,windowCentre:frame.Centre,reuse:pixels.Take(WindowSize))));
+                WindowSize,frame.Half,true,marks,windowCentre:frame.Centre,reuse:pixels.Take(WindowSize),fields:frame.Fields)));
     }
 }

@@ -105,6 +105,7 @@ namespace Orbis.Flat
             AdvanceInteriors(dt);
             DrawFreight(nav.MovingShipment);
             DrawRail(maps);
+            DrawParcels(Town);
             DrawLabour();
             DrawFold();
             DrawLots();
@@ -122,6 +123,7 @@ namespace Orbis.Flat
             DrawCourtyards();
             var previousFootpaths=routes;
             DrawPeople();
+            DrawFieldHands();
             DrawTransit(previousFootpaths!=routes);
             DrawInside();
             BindLanterns();
@@ -250,6 +252,7 @@ namespace Orbis.Flat
             CloseRoom();
             ReleaseInteriors();
             ReleaseSkyline();
+            ReleaseFieldHands();
             ReleaseHouses();
             ReleaseYardModels();
             ClearRoadSigns();

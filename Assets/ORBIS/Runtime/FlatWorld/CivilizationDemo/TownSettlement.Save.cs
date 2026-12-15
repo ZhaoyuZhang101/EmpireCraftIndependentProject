@@ -91,6 +91,7 @@ namespace Orbis.Flat
                 else WriteStreetRegister(w);
             }
             if (PioneerFounded) WritePioneerOutskirts(w);
+            if (Cropland!=null && (Cropland.Plots.Count!=0 || Cropland.Returning)) Cropland.Write(w);
             w.Flush(); return stream.ToArray();
         }
 
@@ -242,6 +243,7 @@ namespace Orbis.Flat
                 }
                 SavedPioneerOutskirts outskirts = null;
                 if (pioneer && !ReadPioneerOutskirts(r, out outskirts)) return;
+                var farm=stream.Position<stream.Length?CityFarm.Read(r,WorkWorld?.Count??int.MaxValue):null;
                 if (!ValidLayoutPlan(plan) || !ValidFortificationTiers(started, wallWork, targetTier, upgradeWork) ||
                     !ValidFortifications(started, wallWork, closed) || !(partial >= 0 && partial < WorkQuantum) || stream.Position != stream.Length) return;
                 var previousNav = navigation;
@@ -279,10 +281,12 @@ namespace Orbis.Flat
                 if (hasDemolition) ApplyWallDemolitionState(savedDemolishedMask, savedInnerDemoP, savedMidDemoP, savedReclaimedLots);
                 else ResetWallDemolition();
                 if (pioneer) RestorePioneerOutskirts(outskirts);
+                RegisterFarm(farm,false);
                 wallPassages = null;
                 previousNav?.BindTown(this);
                 PublishWallWatch();
             }
+            catch (InvalidDataException) { }
             catch (IOException) { }
             catch (FormatException) { }
         }

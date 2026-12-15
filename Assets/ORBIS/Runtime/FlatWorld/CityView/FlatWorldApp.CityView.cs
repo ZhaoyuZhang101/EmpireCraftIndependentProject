@@ -31,7 +31,7 @@ namespace Orbis.Flat
             cityPanorama = new CityPanoramaWindow(citySite, site.Name, site.ArchitectureFamily ?? site.Family, era, population,
                 pioneer ? null : CityViewBuilder.History(site, era), () => { DisposeCityPanorama(); CloseHudWindow(); },
                 () => town?.UsesPioneerCamp == true ? null : CityFacilitySnapshot.Capture(site, town, true), founded ? town : null,
-                pioneer ? () => CityViewBuilder.MakeSite(site, town, all) : null);
+                pioneer ? () => CityViewBuilder.MakeSite(site, town, all) : null, town);
             OpenHudWindow("city_panorama", cityPanorama, 0);
             SetStatus(pioneer ? $"已展开 {site.Name} 的施工现场。" :
                 $"已展开 {site.Name} 的城郭全景（{CityViewBuilder.EraNames[era]}）：街巷按真实尺度铺开，可切换看它各个时期的样子。");

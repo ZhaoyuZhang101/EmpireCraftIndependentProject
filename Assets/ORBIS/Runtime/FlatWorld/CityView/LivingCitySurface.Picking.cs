@@ -42,6 +42,8 @@ namespace Orbis.Flat
 
         internal bool FindResident(TownPersonRef who,out TownCrowdResident result)
         {
+            foreach(var hand in fieldHands)
+                if(hand?.Person.Drawn==true && hand.Person.Person==who){result=hand.Person;return true;}
             if (RoomResident!=null && RoomResident.Person==who) {result=RoomResident;return true;}
             foreach (var r in residents)
             {
@@ -102,6 +104,8 @@ namespace Orbis.Flat
                     return true;
                 }
             }
+            var grower=PickGrower(pixel);
+            if(grower!=null){result=grower.Person;return true;}
             if (WalkersDrawn == 0 && CourtAttendance==0) return false;
             float max = Mathf.Max(5,frame.PixelsPerMetre*.40f);
             float best = max*max;

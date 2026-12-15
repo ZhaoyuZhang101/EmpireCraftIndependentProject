@@ -804,7 +804,8 @@ namespace Orbis.Flat
                     case CityZone.Park:
                         Floor(shape, .028f, C(117, 135, 78), Surface.Grass, east); break;
                     case CityZone.Field:
-                        Floor(shape, .028f, (int)Math.Abs(shape[0].X) % 2 == 0 ? C(161, 153, 80) : C(135, 146, 81), Surface.Crops, axis); break;
+                        // LivingCitySurface follows the paid clearance and crop ledger.
+                        break;
                     case CityZone.Tribe:
                         Floor(shape, .026f, Tint(soil, C(221, 188, 141), .48), Surface.Earth, east); break;
                     case CityZone.Palace:

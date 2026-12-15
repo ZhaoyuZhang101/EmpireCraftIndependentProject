@@ -20,7 +20,6 @@ namespace Orbis.Flat
         static readonly Color32 Land = new Color32(245, 244, 240, 255), Urban = new Color32(238, 235, 229, 255), Water = new Color32(170, 211, 245, 255),
             Hill = new Color32(205, 228, 196, 255), Park = new Color32(197, 231, 201, 255), Rail = new Color32(150, 150, 150, 255),
             Earth = new Color32(226, 211, 182, 255), Track = new Color32(203, 184, 146, 255), Path = new Color32(214, 198, 165, 255), Ditch = new Color32(156, 140, 112, 255),
-            FieldA = new Color32(196, 201, 128, 255), FieldB = new Color32(178, 189, 118, 255),
             WallTop = new Color32(170, 138, 116, 255), WallSide = new Color32(138, 108, 90, 255), StationCol = new Color32(214, 216, 222, 255);
 
         sealed class Batch
@@ -257,7 +256,7 @@ namespace Orbis.Flat
             }
         }
 
-        public void Load(CityGrowth city, CityLayout layout, string architectureFamily = null, bool keepCamera = false)
+        public void Load(CityGrowth city, CityLayout layout, string architectureFamily = null, bool keepCamera = false, FarmSheet fields = null)
         {
             Clear();
             if (city == null || layout == null) return;
@@ -287,12 +286,18 @@ namespace Orbis.Flat
             // blocks and parks
             var flats = new Batch();
             foreach (var face in layout.Ground) flats.Poly(face, .07f, Urban);
-            foreach (var block in layout.Blocks) flats.Poly(block, .1f, Urban);
+            foreach (var block in layout.Blocks) if(layout.PaveBlock(block))flats.Poly(block, .1f, Urban);
             foreach (var lot in layout.Lots)
             {
                 if (lot.Zone == CityZone.Park) flats.Poly(lot.Outline, .18f, Park);
                 else if (lot.Zone == CityZone.Tribe) flats.Poly(lot.Outline, .12f, Earth);          // trodden ground inside the fence, and the pens
-                else if (lot.Zone == CityZone.Field) flats.Poly(lot.Outline, .12f, (lot.Outline.Count + (int)Math.Abs(lot.Outline[0].X)) % 2 == 0 ? FieldA : FieldB);
+                else if (lot.Zone == CityZone.Field)
+                {
+                    var cover=fields?.Get(lot)??FarmCover.Survey;
+                    if(cover==FarmCover.Survey)continue;
+                    var rgb=FarmSheet.Colour(cover,(FarmPlot.KeyOf(lot.Outline)&1)==0);
+                    flats.Poly(lot.Outline,.12f,new Color32(rgb.r,rgb.g,rgb.b,255));
+                }
                 else if (lot.Frontage) flats.Poly(lot.Outline, .1f, Urban);
             }
             // the ditch outside a stockade

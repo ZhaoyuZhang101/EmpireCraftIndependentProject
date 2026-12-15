@@ -262,11 +262,13 @@ namespace Orbis.Flat
                 locations[i] = site.Location; strengths[i] = site.Strength;
             }
             lastTreeFootprintSum = tierSum;
+            nextFarmReview=0;reviewDay=double.NaN;
             evict.Clear();
             foreach (var pair in states) if (!visibleKeys.Contains(pair.Key)) evict.Add(pair.Key);
             foreach (int key in evict)
             {
                 if (workSite?.Key == key) StopWork();
+                states[key].RegisterFarm(null,false);
                 states.Remove(key);
                 empire.Map.TownWork.Remove(key);
             }
@@ -332,7 +334,10 @@ namespace Orbis.Flat
             if(!FlatCityMaps || (known && town.UsesPioneerCamp))
                 return known?town.UrbanOuterRadiusMetres:(s.Village?13f:18f);
             float extent=cityMaps?.StreetRadius(s.Key)??0;
-            return extent>0 ? extent : s.Village ? 145f : 510f;
+            extent=extent>0 ? extent : s.Village ? 145f : 510f;
+            if(known && town.Cropland!=null)
+                foreach(var field in town.Cropland.Plots)extent=Mathf.Max(extent,(float)(field.Centre.Length+field.Radius+3));
+            return extent;
         }
 
         internal void BeforeWheel(Vector2 screen, float delta)
@@ -381,6 +386,11 @@ namespace Orbis.Flat
             {
                 double d=TownRoadNetwork.Separation(s.Location,center);
                 if(!FlatCityMaps) return d;
+                if(d<s.Scale*345 && states.TryGetValue(s.Key,out var town) && town.Cropland?.Plots.Count>0)
+                {
+                    var p=town.Cropland.Chart.Local(center.Longitude,center.Latitude);
+                    foreach(var q in town.Cropland.Plots)if(q.Contains(p,.32))return d-100;
+                }
                 double outside=Math.Max(0,d-s.Scale*ReachMetres(s));
                 return d*(s.Village?1/.38:1/.62)+outside*3;
             }
@@ -586,7 +596,8 @@ namespace Orbis.Flat
         internal void UpdateGatheringHover(Vector2 screen, bool overTerrain)
         {
             string text = null;
-            if (overTerrain && InStreets && streetView.PersonAt(screen,out var resident))
+            if (overTerrain && InStreets && streetView.FieldWorkerAt(screen,out text)) { }
+            else if (overTerrain && InStreets && streetView.PersonAt(screen,out var resident))
                 text = resident.Name + " · " + streetView.Activity(resident);
             else if (overTerrain && InStreets && streetView.FreightAt(screen,out text)) { }
             else if (overTerrain && InStreets && streetView.SignAt(screen,out text)) { }
@@ -614,6 +625,7 @@ namespace Orbis.Flat
             if (catalog.Refresh()) PublishCatalog();
             if (nav.MovingResident>=0) UpdateTrackedResident();
             else UpdateTrackedShipment();
+            AdvanceSurveys();
             AdvanceBackground(host.CalendarDay, sun);
             paths.BeginResidentFrame(MaxResidentPaths);
             int day = (int)Math.Floor(host.CalendarDay);
@@ -1228,6 +1240,7 @@ namespace Orbis.Flat
             released = true;
             TownWatchLighting.Clear();
             CaptureWork();
+            foreach(var town in states.Values)town.RegisterFarm(null,false);
             CloseFieldBattle(returnToMap: false);
             CloseCityWindow();
             SetDetail(null); StopWork(); paths?.Dispose(); gathering?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose(); streetView?.Dispose(); cityMaps?.Dispose();

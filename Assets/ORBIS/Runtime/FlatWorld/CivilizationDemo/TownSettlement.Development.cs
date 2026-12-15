@@ -59,6 +59,8 @@ namespace Orbis.Flat
             ServeMeals(from, day);
             AdvanceBackgroundFields(from, day);
             SyncExpansionSiegeGates(UnderSiegeBlockade);
+            double daylight=-1;
+            FieldShift(from,day,workRate,ref daylight);
             if (navigation != null) return;
             bool modernPending = IsModernMetropolis && !Village && ModernPlannedBlockCount > 0 && ModernCompletedBlocks < ModernTargetBlocks;
             bool expansionPending = modernPending || (CanExpandUrbanRings &&
@@ -66,8 +68,9 @@ namespace Orbis.Flat
                  HasPendingWallDemolitionOrInfill));
             if (Current == null && !expansionPending && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
-            double lit = DaylightDays(from, day, Site.Location.Longitude, Site.Location.Latitude);
-            AdvanceDevelopment(lit * FlatWorldApp.CalendarSecondsPerDay * workRate, Site.Population);
+            if (daylight<0) daylight=DaylightDays(from,day,Site.Location.Longitude,Site.Location.Latitude)
+                * FlatWorldApp.CalendarSecondsPerDay * workRate;
+            AdvanceDevelopment(daylight, Site.Population);
         }
 
         // Off-camera the same shift is represented by one headcount. Entering

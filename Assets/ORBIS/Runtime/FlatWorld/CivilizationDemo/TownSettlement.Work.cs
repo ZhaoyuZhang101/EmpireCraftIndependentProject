@@ -173,7 +173,7 @@ namespace Orbis.Flat
             return false;
         }
 
-        bool HasFieldWorkers() => ShowsPioneerFarmAndStore && Site?.City?.Alive == true && Site.City.PopulationCount() > 0 &&
+        bool HasFieldWorkers() => !ManagedBeds && ShowsPioneerFarmAndStore && Site?.City?.Alive == true && Site.City.PopulationCount() > 0 &&
             Site.Scale > 0 && Land.KindOf(WorkWorld, Site.Tile).CanBeFarm &&
             (!Village || LivelihoodSystem.Of(Site.Rural) == LivelihoodSystem.Farm);
 
