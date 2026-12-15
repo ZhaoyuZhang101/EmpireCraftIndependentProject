@@ -242,6 +242,7 @@ namespace Orbis.Flat
             foreach(var key in retiredRail)railDrawing.Remove(key);
 #if UNITY_EDITOR
             PassengerFrameMs=(System.Diagnostics.Stopwatch.GetTimestamp()-start)*1000d/System.Diagnostics.Stopwatch.Frequency;
+            TraceStationPublication(nav,centre,radius);
 #endif
         }
 
@@ -255,12 +256,18 @@ namespace Orbis.Flat
                 if(!railSites.TryGetValue(line.A,out var a) || !railSites.TryGetValue(line.B,out var b) ||
                     a.Scale<=0 || b.Scale<=0 || a.Village || b.Village)continue;
                 double length=line.Kilometres/6371.0088;
-                if(Separation(a.Location,center)>length+reach+angle)continue;
+                double entry=Separation(a.Location,center);
+                if(entry>length+reach+angle)continue;
                 // Endpoints alone would miss the middle of a long line.
-                double distance=Math.Min(Separation(a.Location,center),Separation(b.Location,center));
+                double stop=Math.Min(entry,Separation(b.Location,center));
+                double distance=stop;
                 for(int p=1;p<line.Tiles.Count-1;p+=2)
                     distance=Math.Min(distance,Separation(TrainLocation(line.Tiles[p]),center));
                 if(distance>reach)continue;
+                // Give the station under the camera all its branches before
+                // distant services that merely pass through this district.
+                // Negative scores are reserved for these local departures.
+                if(stop<angle*1.4)distance=stop-angle*1.4;
                 int at=railArea.Count;
                 while(at>0 && railArea[at-1].Distance>distance)--at;
                 if(at>=PassengerPathBudget)continue;
@@ -282,11 +289,13 @@ namespace Orbis.Flat
         // No callbacks are emitted without the optional validation partial.
         enum RailWork { Begin, Approach, Geometry, Mask }
         partial void TraceRail(int a,int b,RailWork point);
+        partial void TraceStationPublication(FlatScrollNavigator nav,PlanetLocation centre,float radius);
 #endif
 
         void DrapePassengerRails(FlatScrollNavigator nav,PlanetLocation centre,float radius)
         {
-            bool made=false;
+            int made=0;
+            long budget=0;
             int previous=passengerPrint.Count;
             passengerPrint.Clear();
             bool revised=false;
@@ -298,16 +307,21 @@ namespace Orbis.Flat
                 // Far from a station the trunk can still be projected without
                 // loading two cities. Never show a placeholder to a town centre
                 // on screen while its real station is still being surveyed.
-                if(!EndpointReady(line.A,left) || !EndpointReady(line.B,right))continue;
+                if(!EndpointReady(line.A,left,nav,centre,radius) || !EndpointReady(line.B,right,nav,centre,radius))continue;
                 if(!railDrawing.TryGetValue(key,out var entry))railDrawing.Add(key,entry=new PassengerPath());
                 entry.Requested=railFrame;
                 var a=Terminus(railSites[line.A],left);
                 var b=Terminus(railSites[line.B],right);
                 if(!entry.SameTrace(a,b,line.Tiles) || left?.Railway!=entry.Left?.Railway ||
-                    right?.Railway!=entry.Right?.Railway || entry.Realign && !made)
+                    right?.Railway!=entry.Right?.Railway || entry.Realign && made==0)
                 {
-                    if(made)continue;
-                    made=true;
+                    // Only batch cheap approaches at a centred station.
+                    // A slow survey still consumes the whole frame allowance.
+                    if(made!=0 && (near.Distance>=0 || made>=3 ||
+                        System.Diagnostics.Stopwatch.GetTimestamp()>=budget))continue;
+                    if(made==0)budget=System.Diagnostics.Stopwatch.GetTimestamp()+
+                        System.Diagnostics.Stopwatch.Frequency/700;
+                    made++;
                     entry.Dispose();
                     entry.A=a; entry.B=b;
                     entry.PlanRevision=-1;
@@ -398,13 +412,13 @@ namespace Orbis.Flat
                 RailDetours+=entry.Bypasses;
                 RegionalRailways++;RailwayCount++;
             }
+        }
 
-            bool EndpointReady(int key,CityStreetAccess access)
-            {
-                if(access!=null)return access.Station.HasValue;
-                var at=railSites[key].Location;
-                return Separation(at,centre)>radius+angle || !nav.InPassengerWindow(at);
-            }
+        bool EndpointReady(int key,CityStreetAccess access,FlatScrollNavigator nav,PlanetLocation centre,float radius)
+        {
+            if(access!=null)return access.Station.HasValue;
+            var at=railSites[key].Location;
+            return Separation(at,centre)>radius+angle || !nav.InPassengerWindow(at);
         }
 
         void DispatchPassengerTrains(FlatScrollNavigator nav,PlanetLocation centre,float radius)

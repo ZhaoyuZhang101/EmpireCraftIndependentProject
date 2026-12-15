@@ -122,15 +122,24 @@ namespace Orbis.Flat
     internal sealed partial class TownRoadNetwork
     {
         long railSample;
-        int railJobs;
+        int railJobs,railGc,railCollections,railPeakGc;
         double railApproach,railGeometry,railMask,railPeak;
         string railSlowest;
+        IntercityRailStation watching;
+        int pinFrame,endsFrame,readyFrame,pinMissing,endsMissing;
+        long pinTime,endsTime,readyTime;
+        (int a,int b,double ms) probe;
+        readonly Dictionary<(int,int),double> railCost=new();
 
-        internal void ClearRailTimings()
+        internal void ClearRailTimings(IntercityRailStation station)
         {
-            railJobs=0;
+            railJobs=railCollections=railPeakGc=0;
             railApproach=railGeometry=railMask=railPeak=0;
             railSlowest="none";
+            watching=station;
+            pinFrame=endsFrame=readyFrame=pinMissing=endsMissing=-1;
+            probe=default;
+            railCost.Clear();
         }
 
         partial void TraceRail(int a,int b,RailWork point)
@@ -139,15 +148,78 @@ namespace Orbis.Flat
             long now=System.Diagnostics.Stopwatch.GetTimestamp();
             double ms=(now-railSample)*1000d/System.Diagnostics.Stopwatch.Frequency;
             railSample=now;
-            if(point==RailWork.Begin)return;
-            if(point==RailWork.Approach){railApproach+=ms;railJobs++;}
+            int gc=GC.CollectionCount(0);
+            if(point==RailWork.Begin){railGc=gc;return;}
+            int collections=gc-railGc;
+            railCollections+=collections;railGc=gc;
+            if(point==RailWork.Approach)
+            {
+                railApproach+=ms;railJobs++;
+                if(ms>probe.ms)probe=(a,b,ms);
+                if(!railCost.TryGetValue((a,b),out double old) || ms>old)railCost[(a,b)]=ms;
+            }
             if(point==RailWork.Geometry)railGeometry+=ms;
             if(point==RailWork.Mask)railMask+=ms;
-            if(ms>railPeak){railPeak=ms;railSlowest=$"{a}-{b}/{point}";}
+            if(ms>railPeak){railPeak=ms;railSlowest=$"{a}-{b}/{point}";railPeakGc=collections;}
         }
 
         internal string RailTimings() => $"jobs={railJobs} approach={railApproach:F2}ms geometry={railGeometry:F2} "+
-            $"mask={railMask:F2} peak={railPeak:F2}ms@{railSlowest}";
+            $"mask={railMask:F2} peak={railPeak:F2}ms@{railSlowest} gc={railPeakGc}/{railCollections} "+
+            string.Join(" ",railCost.Select(e=>$"{e.Key.Item1}-{e.Key.Item2}={e.Value:F2}ms"));
+
+        // The camera helper itself waits twelve frames. Observe the first
+        // published pin inside the renderer to include those initial frames.
+        partial void TraceStationPublication(FlatScrollNavigator nav,PlanetLocation centre,float radius)
+        {
+            if(!CityMapLayer.MeasurePublications || watching==null || readyFrame>=0 ||
+                published==null || !nav)return;
+            bool pin=false;
+            foreach(var p in passengerPins)if(p.key==watching.CityId){pin=true;break;}
+            if(!pin)return;
+            int missing=0;
+            bool all=true;
+            foreach(var link in watching.Services)
+            {
+                if(!CurrentRailArm(link))missing++;
+                if(!EndpointReady(link.A,StreetMaps.Access(link.A),nav,centre,radius) ||
+                    !EndpointReady(link.B,StreetMaps.Access(link.B),nav,centre,radius))all=false;
+            }
+            long now=System.Diagnostics.Stopwatch.GetTimestamp();
+            if(pinFrame<0){pinFrame=Time.frameCount;pinTime=now;pinMissing=missing;}
+            if(endsFrame<0 && all){endsFrame=Time.frameCount;endsTime=now;endsMissing=missing;}
+            if(missing==0 && all){readyFrame=Time.frameCount;readyTime=now;}
+        }
+
+        internal string StationLatency()
+        {
+            string Elapsed(int frame,long time)=>frame<0 || readyFrame<0?"pending":
+                $"{readyFrame-frame}f/{(readyTime-time)*1000d/System.Diagnostics.Stopwatch.Frequency:F1}ms";
+            return $"first-missing={pinMissing}/{watching.Degree} pin-to-full={Elapsed(pinFrame,pinTime)} "+
+                $"ends-missing={endsMissing} upload={Elapsed(endsFrame,endsTime)}";
+        }
+
+        // Repeat only the worst approach, after publication and without
+        // creating GPU objects or changing the timetable / visible ribbon.
+        internal string ProfileSlowSurvey()
+        {
+            if(probe.ms<8 || published==null || !railDrawing.TryGetValue((probe.a,probe.b),out var source) ||
+                source.Track==null)return null;
+            var route=published.Links.FirstOrDefault(line=>line.A==probe.a && line.B==probe.b);
+            if(route==null)return null;
+            var scratch=new PassengerPath{A=source.A,B=source.B};
+            var times=new double[9];
+            int gc=GC.CollectionCount(0);
+            int knots=0;
+            for(int i=0;i<times.Length;i++)
+            {
+                long t=System.Diagnostics.Stopwatch.GetTimestamp();
+                knots=SurveyPassengerApproach(route,scratch,source.Left?.Railway,source.Right?.Railway).Length;
+                times[i]=(System.Diagnostics.Stopwatch.GetTimestamp()-t)*1000d/System.Diagnostics.Stopwatch.Frequency;
+            }
+            Array.Sort(times);
+            return $"RESAMPLE {probe.a}-{probe.b} first={probe.ms:F2}ms median={times[4]:F2}ms "+
+                $"max={times[8]:F2}ms n={times.Length} knots={knots} gc={GC.CollectionCount(0)-gc}";
+        }
 
         internal string PassengerClearance(int[] keys,out int faults,double maximumTurn=180)
         {
@@ -312,26 +384,14 @@ namespace Orbis.Flat
         internal bool PassengerArmsReady(IntercityRailStation station)
         {
             foreach(var link in station.Services)
-                if(!railDrawing.TryGetValue((link.A,link.B),out var arm) || arm.Frame!=railFrame ||
-                    arm.Track==null || arm.Realign || !arm.Track.PassengerLandConnected ||
-                    arm.Left!=StreetMaps.Access(link.A) || arm.Right!=StreetMaps.Access(link.B))return false;
+                if(!CurrentRailArm(link))return false;
             return true;
         }
 
-        internal bool WaitingForStations(IntercityRailStation station,FlatScrollNavigator nav)
-        {
-            // A change of survey revision can re-open the timetable budget
-            // after every district is already on screen. Do not treat its
-            // interim empty list as a committed network with zero arms.
-            if(published==null || railArea.Count==0)return true;
-            foreach(var branch in station.Services)
-            {
-                int other=branch.Other(station.CityId);
-                if(StreetMaps.Access(other)==null && railSites.TryGetValue(other,out var town) &&
-                    nav.InPassengerWindow(town.Location))return true;
-            }
-            return false;
-        }
+        bool CurrentRailArm(IntercityRailLink link) =>
+            railDrawing.TryGetValue((link.A,link.B),out var arm) && arm.Frame==railFrame &&
+            arm.Track!=null && !arm.Realign && arm.Track.PassengerLandConnected &&
+            arm.Left==StreetMaps.Access(link.A) && arm.Right==StreetMaps.Access(link.B);
 
         internal string PassengerAtlasStatus(FlatScrollNavigator nav,IntercityRailStation station)
         {
@@ -436,7 +496,7 @@ namespace Orbis.Flat
                 double day=.5-site.Location.Longitude/(Math.PI*2)-app.CalendarDay;
                 app.World.Day+=day-Math.Floor(day);
                 float unit=Mathf.PI*2/world.Map.Width/site.Scale;
-                roads.ClearRailTimings();
+                roads.ClearRailTimings(station);
                 var total=System.Diagnostics.Stopwatch.StartNew();
                 await CentreOn(site.Location,Mathf.Clamp(.94f*unit,47,86));
                 // The street survey runs on worker threads. On a fast empty
@@ -477,7 +537,6 @@ namespace Orbis.Flat
                     stable=next==revision?stable+1:0;
                     revision=next;
                     if(stable>=8 && roads.NamedStationPin(key) && roads.PassengerArmsReady(station))break;
-                    if(i>85 && stable>=16 && !roads.WaitingForStations(station,nav))break;
                 }
                 // A dense cluster keeps only four full near plans. When its
                 // first published object has left the cache, move the camera
@@ -500,9 +559,14 @@ namespace Orbis.Flat
                 {findings.Add($"lost plan #{key} {roads.PassengerAtlasStatus(nav,station)}");continue;}
                 Report($"TIME #{key} focus={focused:F1}ms links={total.Elapsed.TotalMilliseconds-focused:F1}ms "+
                     $"{demo.CityMaps.MapTiming(key)} {roads.RailTimings()}");
+                Report($"LATENCY #{key} {roads.StationLatency()}");
+                if(roads.ProfileSlowSurvey() is string timing)Report(timing);
                 stop=access.Railway;
                 if(!roads.NamedStationPin(key) || !roads.PassengerArmsReady(station))
+                {
                     Report("DIAGNOSTIC "+roads.PassengerAtlasStatus(nav,station));
+                    findings.Add($"publication incomplete #{key}");
+                }
                 if(roads.NamedStationPin(key))pins++;
                 else findings.Add("pin not selectable "+key);
                 int previousIssues=findings.Count;
