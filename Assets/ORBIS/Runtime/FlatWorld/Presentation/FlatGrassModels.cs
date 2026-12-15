@@ -7,7 +7,7 @@ namespace Orbis.Flat
     {
         // Dimensions are metres. Each independently oriented blade has a raised midrib,
         // a tapered cross-section and a rooted bend evaluated by PhysicalGrass.shader.
-        internal static Mesh Build(bool marsh, int variant, bool simple = false)
+        internal static Mesh Build(bool marsh, int variant, bool simple = false, bool clump = false)
         {
             variant = Mathf.Clamp(variant, 0, 2);
             var mesh = new Mesh { name = (marsh ? "Marsh sedge " : "Meadow grass ") + variant, hideFlags = HideFlags.DontSave };
@@ -30,13 +30,14 @@ namespace Orbis.Flat
             }
 
             Vector3 Blade(Vector3 root, Vector3 forward, Vector3 reach, float height, float width,
-                          float flexHeight, float phase, bool spike, Color baseColour, Color tipColour)
+                          float flexHeight, float phase, bool spike, Color baseColour, Color tipColour, bool low=false)
             {
                 int first = positions.Count;
                 Vector3 right = new Vector3(-forward.z, 0, forward.x);
                 float twist = Range(-.68f, .68f), fold = Range(.27f, .52f);
                 float arch = spike ? .03f : Range(.12f, .40f);
-                int rows = simple ? 2 : 3;
+                if(low)arch=1.62f;
+                int rows = (simple ? 2 : 3) - (low ? 1 : 0);
                 for (int row = 0; row < rows; ++row)
                 {
                     float t = row == 0 ? 0 : simple ? .53f : row == 1 ? .42f : .76f;
@@ -67,7 +68,110 @@ namespace Orbis.Flat
 
             float heading = Range(0, Mathf.PI * 2);
             Vector3 sweep = Direction(heading + 1.13f);
-            int count = (simple ? 4 : 5) + (variant == 2 ? 1 : 0);
+            // Crossing the two sides of the culm keeps a solid stalk even
+            // edge-on. The spike starts inside it and shares its bend and phase.
+            void Culm(Vector3 foot, Vector3 axis, Vector3 bend, float height, float head,
+                      float width, float phase, Color baseColour, Color tipColour)
+            {
+                for (int face = 0; face < 2; face++)
+                {
+                    Vector3 wing = (face == 0 ? axis : new Vector3(-axis.z,0,axis.x)) * width;
+                    for (int row = 0; row < 3; row++)
+                    {
+                        float t = .5f * row;
+                        Vector3 center = foot + Vector3.up * (height * t) + bend * (t * (.22f + .78f * t));
+                        Color colour = Color.Lerp(baseColour,tipColour,t);
+                        int n = positions.Count;
+                        Vertex(center - wing,-wing,0,2 * width,height + head,phase,colour);
+                        Vertex(center + wing,wing,2 * width,0,height + head,phase,colour);
+                        if (row == 0) continue;
+                        triangles.Add(n - 2); triangles.Add(n - 1); triangles.Add(n);
+                        triangles.Add(n - 1); triangles.Add(n + 1); triangles.Add(n);
+                    }
+                }
+            }
+
+            // One wildflower among the dry forms. Its centre coincides with
+            // the stem tip even in gusts. Half-alpha marks seasonal colour.
+            void Flower(Vector3 centre,float flexHeight,float phase)
+            {
+                float radius=Range(.088f,.108f), turn=Range(-.5f,.5f);
+                int start=positions.Count;
+                Vertex(centre,Vector3.zero,radius,radius,flexHeight,phase,new Color(.94f,.52f,.105f,.5f));
+                for(int i=0;i<10;i++)
+                {
+                    bool outer=(i&1)==0;
+                    var wing=Direction(phase+turn+i*Mathf.PI*.2f)*(radius*(outer?1:.43f));
+                    var tip=centre+wing+Vector3.up*(outer ? .05f : .023f);
+                    var colour=outer?new Color(1,.949f,.772f,.5f):new Color(.916f,.737f,.324f,.5f);
+                    Vertex(tip,wing,0,2*radius,flexHeight,phase,colour);
+                    triangles.Add(start);triangles.Add(start+1+(i+1)%10);triangles.Add(start+1+i);
+                }
+            }
+
+            // Low fans, upright reeds and arching grasses grow in small colonies.
+            // Their ground contacts, stems and tips are common to both LODs.
+            if (clump)
+            {
+                bool fan = variant == 0, upright = variant == 1;
+                int shoots = fan ? 3 : marsh ? 4 : 3;
+                float stature = marsh ? (fan ? .59f : upright ? .925f : .685f)
+                                      : (fan ? .38f : upright ? .56f : .445f);
+                float spread = (fan ? .94f : upright ? .42f : .74f) * (marsh ? 1 : 1.32f);
+                Color bottom = marsh ? new Color(.215f,.337f,.168f) : new Color(.29f,.365f,.128f);
+                Color tips = marsh ? (fan ? new Color(.56f,.755f,.478f) : upright ? new Color(.65f,.784f,.345f) : new Color(.755f,.786f,.405f))
+                                  : (fan ? new Color(.67f,.753f,.286f) : upright ? new Color(.832f,.747f,.339f) : new Color(.718f,.804f,.364f));
+                for (int k = 0; k < shoots; k++)
+                {
+                    float angle = heading + k * 2.39996f + Range(-.28f,.28f);
+                    var foot = k == 0 ? Vector3.zero : Direction(angle) * Range(.16f,.345f);
+                    float size = k == 0 ? 1 : Range(.52f,.92f);
+                    float stem = stature * size;
+                    int leaves = k == 0 ? 7 : fan ? 5 : 4;
+                    for (int j = 0; j < leaves; j++)
+                    {
+                        var dir = Direction(angle + j * 2.39996f + Range(-.48f,.48f));
+                        var at = foot + dir * Range(.015f,.047f);
+                        float height = stem * Range(fan ? .44f : .53f,.97f);
+                        float width = Range(.054f,.089f) * (fan ? 1.06f : upright ? .82f : .94f);
+                        float reach = spread * Range(.54f,1.28f);
+                        float light = Range(.87f,1.11f);
+                        var shade = bottom * light;
+                        var sun = tips * light;
+                        shade.a = sun.a = 0;
+                        // Fold a few old outer leaves back towards the ground.
+                        // A short blade needs one fewer row, leaving room for
+                        // the seasonal head without enlarging either mesh.
+                        bool low=!marsh && k==0 && (j==1 || (!upright && j==5));
+                        if(low)
+                        {
+                            var age=fan?new Color(.705f,.612f,.245f,0):new Color(.769f,.563f,.234f,0);
+                            Blade(at,dir,dir*(fan ? .363f : upright ? .293f : .347f),j==1 ? .033f : .047f,
+                                width,height,angle+j,false,shade,age,true);
+                        }
+                        else
+                            Blade(at,dir,(dir * reach + sweep * .13f) * height,height,width,height,angle + j,false,shade,sun);
+                    }
+                    if (fan || (k != 0 && !(marsh && upright && k == 2))) continue;
+                    var axis = Direction(angle);
+                    var bend = (axis * (upright ? .07f : .26f) + sweep * .10f) * stem;
+                    float head = marsh ? (upright ? .147f : .11f) : (upright ? .101f : .064f);
+                    Culm(foot,axis,bend,stem,head,marsh ? .019f : .015f,angle,
+                        new Color(.35f,.454f,.21f,0),new Color(.736f,.708f,.38f,0));
+                    if(!marsh && variant==2)
+                    {
+                        Flower(foot+Vector3.up*stem+bend,stem+head,angle);
+                        continue;
+                    }
+                    float overlap = .055f;
+                    var collar = foot + Vector3.up * (stem - overlap) + bend * (1 - 1.39f * overlap / stem);
+                    var spike = bend * (1.39f * (head + overlap) / stem);
+                    var husk = marsh && upright ? new Color(.405f,.236f,.115f,1) : new Color(.65f,.505f,.247f,1);
+                    var grain = marsh && upright ? new Color(.786f,.512f,.24f,1) : new Color(.922f,.837f,.532f,1);
+                    Blade(collar,axis,spike,head + overlap,marsh ? .042f : .033f,stem + head,angle,true,husk,grain);
+                }
+            }
+            int count = clump ? 0 : (simple ? 4 : 5) + (variant == 2 ? 1 : 0);
             for (int blade = 0; blade < count; ++blade)
             {
                 bool flowering = marsh && variant == 1 && blade == 0;
@@ -97,7 +201,7 @@ namespace Orbis.Flat
                 }
             }
 
-            if(!simple)
+            if(!simple && !clump)
             {
                 // Young blades share the established root's visibility and wind.
                 // They add a low skirt, not more sites, colliders or draw groups.
@@ -144,7 +248,8 @@ namespace Orbis.Flat
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateNormals();
             // Include wind and the furthest grazing cast, which share this instanced mesh.
-            float radius = marsh ? 2.35f : 1.51f, top = marsh ? .75f : .44f;
+            float radius = clump ? 4f : marsh ? 2.35f : 1.51f;
+            float top = clump ? 1.10f : marsh ? .75f : .44f;
             mesh.bounds = new Bounds(Vector3.up * (top * .5f), new Vector3(2 * radius, top + .02f, 2 * radius));
             return mesh;
         }

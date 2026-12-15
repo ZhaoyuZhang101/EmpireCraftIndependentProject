@@ -24,8 +24,8 @@ namespace Orbis.Flat
         readonly List<long> retiredPorters=new();
         void ClearFreight()
         {
-            porters.Clear(); vehicles.Clear(); retiredPorters.Clear();
-            PortersDrawn=DriversDrawn=PackagesDrawn=0;
+            porters.Clear(); vehicles.Clear(); retiredPorters.Clear(); approaching.Clear();
+            TravellersDrawn=PortersDrawn=DriversDrawn=PackagesDrawn=0;
         }
         internal bool HasCarrier(OverlandDispatch d)
         {
@@ -51,9 +51,83 @@ namespace Orbis.Flat
             return TransitAt(screen,out text);
         }
 
-        Vector3 FreightPosition(TownRoadNetwork.Link link,float t)
+        // Overland cargo retains its own clock. A vehicle beyond this frame
+        // can reach a crossing before somebody stepping off the kerb clears it.
+        internal float FreightDelta;
+        readonly List<(TownRoadNetwork.CarrierPath path,OverlandDispatch trip,Vector2 point)> approaching=new();
+
+        bool HaulConflict(TownCrowdResident walker,float edge,float travel,float lane,bool returning)
         {
-            var loc=link.TravelAt(t);
+            float end=walker.Route.PavementStop(travel,!returning);
+            if(!walker.Route.CrossingAhead(edge,end,lane,out var from,out var to))return false;
+            if(returning)(from,to)=(to,from);
+            float length=Mathf.Abs(end-edge);
+            var walk=(to-from)/length;
+            float entered=Mathf.Abs(travel-edge);
+            // A slower walker in front can shorten the next stride. QueueOnStreet
+            // keeps a moving queue at or above 0.54 m/s on a marked crossing.
+            float slow=walker.Stride;
+            for(int i=0;i<residents.Count;i++)
+            {
+                ref var other=ref walkers[i];
+                if(residents[i]==walker || !other.CanQueue || Vector2.Dot(other.Direction,walk)<.32f)continue;
+                var diff=other.Point-from;
+                float ahead=Vector2.Dot(diff,walk);
+                if(ahead>=-.4f && ahead<length && Mathf.Abs(diff.x*walk.y-diff.y*walk.x)<1.2f)
+                { slow=.54f;break; }
+            }
+            float until=(length-entered)/slow;
+            foreach(var (path,trip,point) in approaching)
+            {
+                float stop=trip.HandlingFraction;
+                float rate=FreightDelta/streetDelta*(path.Open ? 1f : .45f)/Mathf.Max(4,trip.TravelDurationSeconds);
+                if(rate<=0)continue;
+                float initial=trip.Returning?1-trip.Progress:trip.Progress;
+                float wait=Mathf.Max(0,(stop-initial)/rate);
+                float speed=path.Scale*rate/(1-2*stop);
+                float metres=(float)(path.Length/site.Scale);
+                float reach=length+4+Mathf.Max(0,until-wait)*speed*metres;
+                if((point-from).sqrMagnitude>reach*reach)continue;
+                bool forward=path.Forward;
+                float t=path.Station;
+                float step=Mathf.Min(.18f,1.8f/(speed*metres));
+                var p=point;
+                for(float start=0;start<until;)
+                {
+                    float finish=Mathf.Min(start+step,until);
+                    float change=speed*Mathf.Max(0,finish-wait);
+                    float next=Mathf.Clamp01(t+(forward?change:-change));
+                    var q=site.LocalMetres(path.At(next));
+                    var axis=q-p;
+                    float distance=axis.magnitude;
+                    if(distance<.0001f)
+                    {
+                        float look=1.17f/metres;
+                        axis=site.LocalMetres(path.At(next+look))-site.LocalMetres(path.At(next-look));
+                        if(!forward)axis=-axis;
+                    }
+                    // Intersect swept bodies over the same slice of time.
+                    // A truck that has already passed must not block the kerb.
+                    var a=from+walk*(entered+slow*start);
+                    var b=from+walk*Mathf.Min(length,entered+walker.Stride*finish);
+                    if(AcrossVehicle(a,b,p,axis.normalized,3.02f,3.48f+distance,1.39f))return true;
+                    if((forward && next>=1 || !forward && next<=0) || finish<=wait)
+                    {
+                        float parked=finish<=wait?Mathf.Min(until,wait):until;
+                        b=from+walk*Mathf.Min(length,entered+walker.Stride*parked);
+                        if(AcrossVehicle(a,b,q,axis.normalized,3.02f,3.48f,1.39f))return true;
+                        finish=parked;
+                    }
+                    p=q;
+                    start=finish;
+                }
+            }
+            return false;
+        }
+
+        Vector3 FreightPosition(TownRoadNetwork.CarrierPath path,float t)
+        {
+            var loc=path.At(t);
             var offset=site.LocalMetres(loc);
             var p=new CityPoint(offset.x,offset.y);
             float y=(float)plan.Layout.BridgeHeight(p);
@@ -66,10 +140,53 @@ namespace Orbis.Flat
 
         // On mixed streets pedestrians keep to the clear shoulder. On the
         // sidewalk graph wait at the kerb before a conflicting zebra crossing.
-        void YieldToTraffic(TownCrowdResident r,ref float travel,float lane,bool returning,
+        void YieldToTraffic(TownCrowdResident r,float previous,ref float travel,float lane,bool returning,
             ref Vector2 direction,ref Vector2 across,ref bool stationary)
         {
-            if(vehicles.Count==0)return;
+            // A green indication is permission to enter, never a reason to
+            // stop in the middle. WaitAtKerb accounts for the unused portion
+            // of the step and refuses to pull a pedestrian back onto the kerb.
+            if(!stationary && r.Route.ModernSidewalk && (StreetSignals!=null || Riders.Count>0))
+            {
+                float edge=r.Route.PavementStop(travel,returning);
+                if(edge!=travel && Mathf.Abs(edge-travel)<=streetDelta*r.Stride+.001f &&
+                    r.Route.CrossingAhead(edge,edge+(returning?-3.6f:3.6f),lane,out var a,out var b))
+                {
+                    bool wait=returning ? SignalStopsWalker(b,a) : SignalStopsWalker(a,b);
+                    // An occupied crossing is still unsafe on green.
+                    if(!wait && r.Companion==null)
+                    {
+                        foreach(var car in Riders)
+                        {
+                            float half=car.Half+.36f;
+                            if((r.Position-car.At).sqrMagnitude>64 ||
+                                !AcrossVehicle(a,b,car.At,car.Dir,half,half,car.Width+.36f))continue;
+                            wait=true;
+                            break;
+                        }
+                    }
+                    if(wait && r.WaitAtKerb(previous,ref travel,returning,streetDelta))
+                    {
+                        r.Route.SampleLocal(travel,lane,out r.Position,out direction,out across);
+                        stationary=true;
+                        TrafficYields++;
+                        return;
+                    }
+                }
+            }
+            if(!stationary && r.Route.ModernSidewalk && r.Companion==null && approaching.Count>0 && streetDelta>0)
+            {
+                float edge=r.Route.PavementStop(travel,returning);
+                if(edge!=travel && Mathf.Abs(edge-travel)<=streetDelta*r.Stride+.001f &&
+                    HaulConflict(r,edge,travel,lane,returning) && r.WaitAtKerb(previous,ref travel,returning,streetDelta))
+                {
+                    r.Route.SampleLocal(travel,lane,out r.Position,out direction,out across);
+                    stationary=true;
+                    TrafficYields++;
+                    return;
+                }
+            }
+            if(vehicles.Count==0 || r.Route.ModernSidewalk)return;
             foreach(var item in vehicles)
             {
                 Vector2 pos=new Vector2(item.centre.x,item.centre.z);
@@ -80,20 +197,6 @@ namespace Orbis.Flat
                 var side=new Vector2(f.y,-f.x);
                 float perpendicular=Vector2.Dot(d,side);
                 if(Mathf.Abs(perpendicular)>2.12f)continue;
-                if(r.Route.ModernSidewalk)
-                {
-                    if(stationary || front< -2.6f || front>6f || r.Companion!=null)continue;
-                    float approach=returning?-1:1;
-                    float edge=r.Route.PavementStop(travel+approach*.35f,returning);
-                    if(Mathf.Abs(edge-(travel+approach*.35f))<.001f || Mathf.Abs(travel-edge)>.51f)continue;
-                    travel=edge;
-                    r.Route.SampleLocal(travel,lane,out r.Position,out direction,out across);
-                    stationary=true;
-                    r.TrafficWait+=streetDelta;
-                    r.Motion=TownStreetMotion.Idle;
-                    TrafficYields++;
-                    continue;
-                }
                 float ahead=item.d.Stop==FreightStop.OnRoad ? 7f : 4.75f;
                 if(front< -4.1f || front>ahead)continue;
                 float ease=Mathf.Min(Mathf.SmoothStep(0,1,Mathf.InverseLerp(-4.1f,-2.36f,front)),
@@ -131,8 +234,10 @@ namespace Orbis.Flat
             following=false;
             TrafficYields=0;
             vehicles.Clear();
-            PortersDrawn=DriversDrawn=PackagesDrawn=0;
+            approaching.Clear();
+            TravellersDrawn=PortersDrawn=DriversDrawn=PackagesDrawn=0;
             if(Roads==null || frame.PixelsPerMetre<1.72f)return;
+            Roads.StreetHouseholds(this);
             foreach(var link in Roads.Links)
             {
                 if(link.Dispatches.Count==0 || link.TripLength<=.001*site.Scale)continue;
@@ -140,13 +245,16 @@ namespace Orbis.Flat
                 foreach(var d in link.Dispatches)
                 {
                     if(!d.IsFreight || d.IsFinished)continue;
-                    float t=d.LinkProgress;
-                    Vector3 pos=FreightPosition(link,t);
+                    var path=Roads.ProjectCarrier(link,d);
+                    float t=path.Station;
+                    Vector3 pos=FreightPosition(path,t);
+                    if(plan.Era>=4 && FreightDelta>0 && frame.PixelsPerMetre>=2.8f)
+                        approaching.Add((path,d,new Vector2(pos.x,pos.z)));
                     if(!frame.Visible(pos,4.5f))continue;
                     // Sample both sides: a parked vehicle at t=0 or t=1 must
                     // use its actual last road heading rather than atan2(0,0).
-                    float look=(float)(1.17*site.Scale/link.TripLength)*(d.ForwardOnLink!=d.Returning?1:-1);
-                    var vector=FreightPosition(link,t+look)-FreightPosition(link,t-look);
+                    float look=(float)(1.17*site.Scale/path.Length)*(path.Forward?1:-1);
+                    var vector=FreightPosition(path,t+look)-FreightPosition(path,t-look);
                     if(vector.sqrMagnitude<1e-8f)continue;
                     var along=vector.normalized;
                     var rot=Quaternion.LookRotation(along);
@@ -154,8 +262,7 @@ namespace Orbis.Flat
                     vehicles.Add((d,pos+Vector3.up,along));
                     if(tracking==d.Id){ following=true;focusVehicle=pos+Vector3.up*1.2f; }
                     var stop=d.Stop;
-                    float metres=(float)((d.ForwardOnLink?t:1f-t)*link.TripLength/site.Scale);
-                    if(d.Returning)metres=(float)(2*link.TripLength/site.Scale)-metres;
+                    float metres=(float)(path.Rolled/site.Scale);
                     float phase=metres*2.56f;
                     void Part(FreightPart kind,Vector3 at,Quaternion pivot) =>
                         Enqueue(TownArchitecture.Carrier(kind),basis*Matrix4x4.TRS(at,pivot,Vector3.one));

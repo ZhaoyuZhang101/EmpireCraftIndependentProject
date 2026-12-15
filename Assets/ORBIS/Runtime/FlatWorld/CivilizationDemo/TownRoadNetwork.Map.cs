@@ -8,6 +8,24 @@ namespace Orbis.Flat
     internal sealed partial class TownRoadNetwork
     {
         internal CityMapLayer StreetMaps;
+        readonly List<CityStreetJoin> borderStreets=new();
+        readonly List<CityStreetJoin> completedStreets=new();
+
+        internal void StreetConnections(int key,List<CityStreetJoin> into)
+        {
+            into.Clear();
+            if(StreetMaps==null)return;
+            Append(completedStreets);
+            Append(borderStreets);
+            void Append(List<CityStreetJoin> joins)
+            {
+                foreach(var s in joins)
+                {
+                    if(s.A!=key && s.B!=key || StreetMaps.Access(s.A)!=s.Left || StreetMaps.Access(s.B)!=s.Right)continue;
+                    if(StreetMaps.StreetPlan(s.Other(key))!=null)into.Add(s);
+                }
+            }
+        }
 
         // Facing streets in a continuous built-up neighbourhood can share a
         // short apron. These are local intersections only, never trade links,
@@ -32,6 +50,7 @@ namespace Orbis.Flat
         internal void DrawDistrictJoins(FlatScrollNavigator nav,IReadOnlyList<TownSite> visible)
         {
             DistrictJoins=0;
+            borderStreets.Clear();
             if(StreetMaps==null || nav.ParchmentSceneryWeight<=0)
             {
                 ClearDistrictJoins();
@@ -69,7 +88,12 @@ namespace Orbis.Flat
                     }
                     joint.Seen=stamp;
                     DistrictJoins+=joint.Surfaces.Count;
-                    foreach (var surface in joint.Surfaces) surface.Refresh(nav);
+                    foreach (var surface in joint.Surfaces)
+                    {
+                        surface.SurveyStreet(StreetMaps,a,b,left,right,true,corridor);
+                        if(surface.StreetJoin!=null)borderStreets.Add(surface.StreetJoin);
+                        surface.Refresh(nav);
+                    }
                 }
             }
             expired.Clear();
@@ -86,6 +110,8 @@ namespace Orbis.Flat
         {
             foreach(var joint in junctions.Values)joint.Dispose();
             junctions.Clear();
+            borderStreets.Clear();
+            completedStreets.Clear();
             DistrictJoins=0;
         }
 
@@ -325,9 +351,24 @@ namespace Orbis.Flat
             {
                 Meet(A,a,true);
                 Meet(B,b,false);
-                if(leftSet && rightSet && Separation(way[0],way[1])<angle*1.9)
+                if(leftSet && rightSet && Separation(way[0],way[1])<angle*1.9 &&
+                    !(a.StoneGates && b.StoneGates))
                     return (Fillet(A,left,B,right),start,end);
             }
+            // Keep a short, straight threshold on the outside of a stone
+            // gate. The approach may turn sharply onto a retained A* waypoint.
+            // Subdivide the apron so corner smoothing cannot shave the doorway.
+            void Threshold(TownSite site,CityStreetAccess.Entry gate,bool first)
+            {
+                int at=first?0:way.Count-1;
+                double gap=Separation(way[at],way[at+(first?1:-1)])/site.Scale;
+                if(gap<8 || gap>100)return;
+                double reach=Math.Min(6,gap*.31);
+                for(int j=1;j<=3;j++)
+                    way.Insert(first?j:way.Count-j,gate.World(site,reach*j/3));
+            }
+            if(leftSet && a.StoneGates)Threshold(A,left,true);
+            if(rightSet && b.StoneGates)Threshold(B,right,false);
             // The gateway has a short straight throat before the first bend.
             if (leftSet && a.Pioneer && Separation(way[0],way[1])>A.Scale*6)
                 way.Insert(1,left.World(A,3));

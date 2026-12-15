@@ -12,6 +12,9 @@ namespace Orbis.Flat
         EmpireWorld registerWorld;
         TownSite registerFrom, visitCity;
         Person visitPerson;
+        TownCrowdResident framedResident;
+        Vector2 visitCentre;
+        float settleUntil;
         internal bool ReadingRegister => registerWorld != null && registerWorld == empire;
         internal bool HasRegisterParent => ReadingRegister && (backPages.Count != 0 || registerFrom != null);
 
@@ -109,6 +112,8 @@ namespace Orbis.Flat
         {
             visitCity=null;
             visitPerson=null;
+            framedResident=null;
+            visitCentre=default;
         }
 
         // Keep the record open. No resident or job is created by a visit.
@@ -121,6 +126,7 @@ namespace Orbis.Flat
             CloseCityWindow();
             nav.EndPartyTracking();
             registerWorld=empire;
+            CancelPersonVisit();
             visitPerson=p;
             visitCity=FindSiteForCity(p.City.Id);
             visitTimeout=Time.unscaledTime+8;
@@ -139,9 +145,9 @@ namespace Orbis.Flat
                 streetView.Plan?.Layout==null || streetView.ResidentCount==0) return false;
             var target=visitCity;
             var p=visitPerson;
-            CancelPersonVisit();
             if (!streetView.VisitPoint(p,palace,out var metres))
             {
+                CancelPersonVisit();
                 host.SetTownStatus(palace ? "本城暂无落成的王宫。" :
                     streetView.Town.IsNight ? "此人已经歇息，天亮后再来寻访。" : "此人目前没有出现在街上。");
                 return true;
@@ -150,8 +156,18 @@ namespace Orbis.Flat
             var view=streetView.Frame;
             var right=new Vector2(view.Right.x,view.Right.z);
             metres+=right*(hud.VisitShift(view.Viewport.width)/zoom);
-            nav.BeginTownView(target.Offset(metres*CityViewTerrain.TownMetresPerCityMetre),
-                tileAngle/target.Scale*zoom,host.CalendarDay);
+            // Opening a new neighbour may finish the A* survey a few frames
+            // after this zoom. Reframe only if the very same record receives
+            // a replacement body. Do not follow ordinary walking or user input.
+            visitZoom=tileAngle/target.Scale*zoom;
+            visitCentre=metres*CityViewTerrain.TownMetresPerCityMetre;
+            nav.BeginTownView(target.Offset(visitCentre),visitZoom,host.CalendarDay);
+            if(palace || !streetView.FindResident(inspected,out var body) || body.Record!=p)CancelPersonVisit();
+            else
+            {
+                if(framedResident==null)settleUntil=Time.unscaledTime+1.25f;
+                framedResident=body;
+            }
             hudIn=0;
             return true;
         }
@@ -165,8 +181,16 @@ namespace Orbis.Flat
                 !MayVisitPerson(visitPerson,out bool palace) || visitCity.City!=visitPerson.City ||
                 IsCityWindowOpen || !nav.IsFlat || nav.IsAtlas ||
                 Mathf.Abs(nav.PixelsPerTile-visitZoom)>1.5f ||
-                visitCity.LocalMetres(nav.ChartCentre).sqrMagnitude>9)
+                (visitCity.LocalMetres(nav.ChartCentre)-visitCentre).sqrMagnitude>(framedResident==null ? 9 : .0025f))
             { CancelPersonVisit(); return; }
+            if(framedResident!=null)
+            {
+                if(Time.unscaledTime>settleUntil || palace || !InStreets || streetView.Site.Key!=visitCity.Key)
+                { CancelPersonVisit(); return; }
+                if(!streetView.FindResident(inspected,out var body) || body==framedResident || body.Record!=visitPerson)return;
+                ReadyForPerson(false);
+                return;
+            }
             if (Time.unscaledTime>visitTimeout)
             {
                 CancelPersonVisit();

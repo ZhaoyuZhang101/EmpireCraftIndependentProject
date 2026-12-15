@@ -44,6 +44,7 @@ namespace Orbis.Flat
         internal readonly TownCrowdRoute Route;
         readonly TownStreetDuty duty;
         readonly float start, end, stride, stop, phase, lane, pairedSide;
+        internal float Stride=>stride;
         internal float ActiveLane { get; private set; }
         internal readonly float PoseOffset;
         internal readonly int AgeClass;              // 0 adult, 1 child, 2 teen, 3 small child
@@ -102,6 +103,25 @@ namespace Orbis.Flat
             }
         }
 
+        static int SkinOf(TownSite site,Person record,int style)
+        {
+            var book=site.City?.World.Lives.For(record);
+            var home=book!=null && (uint)book.Home<site.City.World.Cities.Count ?
+                site.City.World.Cities[book.Home] : site.City;
+            return HanTownVillager.ResidentSkin(!string.IsNullOrEmpty(book?.AppearanceOrigin) ? book.AppearanceOrigin :
+                home!=null ? Names.PeopleOf(home) : site.Family,style);
+        }
+
+        // The itinerary belongs to this walker. Keep it on a neighbour's
+        // birthday or household change, but never transfer it to a new person.
+        internal bool Continues(TownSite site,Person record,Person companion,TownCrowdRoute path,uint seed)
+        {
+            if(Record!=record || Companion!=companion || Route!=path || Appearance!=seed)return false;
+            return record==null || (Roles==PersonRegister.Roles(site.City.World,record) &&
+                Female==(record.Sex==Sex.Female) && AgeClass==HanTownVillager.AgeClassFor(record.Age()) &&
+                Skin==SkinOf(site,record,Style));
+        }
+
         // Render-only member of an existing freight party or work group.
         // This does not add a new person to a city or its population ledger.
         internal TownCrowdResident(string name,uint seed,TownProfession job,bool female)
@@ -114,8 +134,32 @@ namespace Orbis.Flat
             stride=1.16f;
         }
 
+        internal static string LocalName(TownSite site,int local)
+        {
+            var world=site.City?.World;
+            if(world==null)return "居民 " + (local+1);
+            var identity=new TownResidentIdentity(site.Key,local);
+            string family=site.Family;
+            string surname=Names.Surname(world,identity.Subject,family);
+            string given=Names.Given(world,identity.Female ? Sex.Female : Sex.Male,identity.Subject,family);
+            bool joined=given.EndsWith("·",StringComparison.Ordinal) || given.EndsWith("・",StringComparison.Ordinal);
+            return CultureNames.GivenFirst(family) ? given+(joined ? "" : " ")+surname : surname+given;
+        }
+
         internal TownCrowdResident(TownSite site, int slot, Person record, TownCrowdRoute route, uint seed, bool meeting,
-            int routeRank = 0, int routeBudget = 1, int preferredSide = 0, Person companion = null, float meetAt = 0)
+            int routeRank = 0, int routeBudget = 1, int preferredSide = 0, Person companion = null, float meetAt = 0,
+            string preparedName = null)
+            : this(site,slot,record,route ?? throw new ArgumentNullException(nameof(route)),seed,meeting,
+                routeRank,routeBudget,preferredSide,companion,meetAt,false,preparedName) { }
+
+        // This person already has a household itinerary. Reuse their appearance
+        // and outfit without assigning a second daily route in the host town.
+        internal TownCrowdResident(TownSite site,Person traveller)
+            : this(site,0,traveller ?? throw new ArgumentNullException(nameof(traveller)),null,
+                site.City.World.Lives.Appearance(traveller),false,0,1,0,null,0,true) { }
+
+        TownCrowdResident(TownSite site,int slot,Person record,TownCrowdRoute route,uint seed,bool meeting,
+            int routeRank,int routeBudget,int preferredSide,Person companion,float meetAt,bool travelling,string preparedName=null)
         {
             int local = TownSettlement.MaxCrew + slot;
             Person = record == null ? TownPersonRef.Local(local) : TownPersonRef.Recorded(record.Id);
@@ -129,32 +173,13 @@ namespace Orbis.Flat
             // Roughly one street local in five is a child (small children, children and teens).
             bool youngster = record == null && !meeting && Fraction(seed + 21) < .2f;
             localAge = youngster ? 4 + (int)(seed % 12) : 18 + (int)(seed % 42);
-            if (record == null)
-            {
-                var world = site.City?.World;
-                if (world == null) localName = "居民 " + (local + 1);
-                else
-                {
-                    string family = site.Family;
-                    string surname = Names.Surname(world, identity.Subject, family);
-                    string given = Names.Given(world, Female ? Sex.Female : Sex.Male, identity.Subject, family);
-                    bool joined = given.EndsWith("·", StringComparison.Ordinal) || given.EndsWith("・", StringComparison.Ordinal);
-                    localName = CultureNames.GivenFirst(family) ? given + (joined ? "" : " ") + surname : surname + given;
-                }
-            }
+            if(record==null)localName=preparedName ?? LocalName(site,local);
             Route = route;
             Style = (int)(Hash(seed + 3) % 6);
-            if (record!=null)
-            {
-                var book=site.City?.World.Lives.For(record);
-                var home=book!=null && (uint)book.Home<site.City.World.Cities.Count ?
-                    site.City.World.Cities[book.Home] : site.City;
-                Skin=HanTownVillager.ResidentSkin(!string.IsNullOrEmpty(book?.AppearanceOrigin) ? book.AppearanceOrigin :
-                    home!=null ? Names.PeopleOf(home) : site.Family,Style);
-            }
+            if(record!=null)Skin=SkinOf(site,record,Style);
             stride = .82f + .43f * Fraction(seed + 4);
             PoseOffset = 3.9f * Fraction(seed + 5);
-            duty = meeting ? TownStreetDuty.Neighbour : route.District switch
+            duty = travelling ? TownStreetDuty.Errand : meeting ? TownStreetDuty.Neighbour : route.District switch
             {
                 TownDistrict.Trade => TownStreetDuty.Market, TownDistrict.Production => (seed & 1) == 0 ? TownStreetDuty.Porter : TownStreetDuty.Artisan,
                 TownDistrict.Farming => TownStreetDuty.Farmer, TownDistrict.Housing => TownStreetDuty.Errand,
@@ -172,6 +197,7 @@ namespace Orbis.Flat
                 duty=companion!=null ? TownStreetDuty.Neighbour : TownStreetDuty.Errand;
             Profession = AgeClass != 0 ? TownProfession.Child : IsRoyal || IsOfficial || IsScholar
                 ? TownProfession.Scholar : HanTownVillager.ProfessionOf(Trade, (int)(seed >> 3));
+            if (travelling) return;
             // The ends of a street may be gate leaves or doorsteps. Stop indoors of
             // both gate lines and distribute destinations cleanly along the entire usable street.
             float inset = Mathf.Min(route.Length * .2f, 1.65f);
@@ -187,6 +213,18 @@ namespace Orbis.Flat
                 start = inset + usable * (.04f + .20f * Fraction(schedule + 11));
                 end = Mathf.Clamp(meetCenter + pairedSide * halfGap, inset, route.Length - inset);
                 if (end < start + .8f) start = Mathf.Max(inset, end - Mathf.Min(usable * .45f, 3.2f));
+            }
+            else if (route.HasPassingRoom && route.PavementLength>4f)
+            {
+                // Stagger both doorsteps as well as starting phases. Interleave
+                // destinations so the next walker does not copy the same trip.
+                int rank=(routeRank&1)==0 ? routeRank/2 : routeBudget-1-routeRank/2;
+                float first=(routeRank+.33f+.34f*Fraction(schedule+11))/routeBudget;
+                float last=(rank+.33f+.34f*Fraction(schedule+12))/routeBudget;
+                inset=Mathf.Min(inset,route.PavementLength*.2f);
+                usable=route.PavementLength-2*inset;
+                start=route.PavementPosition(inset+usable*(.02f+.30f*first));
+                end=route.PavementPosition(inset+usable*(.54f+.44f*last));
             }
             else
             {
@@ -228,7 +266,7 @@ namespace Orbis.Flat
             {
                 // Both ends share the same clock and pavement. They approach from
                 // opposite directions and face each other while talking.
-                float reach=Mathf.Min(5.6f,Mathf.Min(meetAt,route.Length-meetAt)-.40f);
+                float reach=route.MeetingReach(meetAt);
                 end=meetAt+TalkSide*.54f;
                 start=route.PavementStop(meetAt+TalkSide*reach,TalkSide>0);
                 // Pause near the edge of an older shared street. Both
@@ -239,6 +277,29 @@ namespace Orbis.Flat
                 stop=6.4f;
                 phase=Fraction(unchecked((uint)(Math.Min(record.Id,companion.Id)*97+Math.Max(record.Id,companion.Id))))*(reach*2+stop);
             }
+        }
+
+        // Never reserve a zebra beyond the errand's actual destination.
+        internal float NextStride(float travel,bool returning)
+        {
+            return returning ? Mathf.Max(Mathf.Min(start,end),travel-stride)
+                             : Mathf.Min(Mathf.Max(start,end),travel+stride);
+        }
+
+        // Only the step that enters a crossing can be stopped. Charge the
+        // unused part of that step. A queue may have consumed some time already.
+        internal bool WaitAtKerb(float previous,ref float travel,bool returning,float dt)
+        {
+            float edge=Route.PavementStop(travel,returning);
+            // A newly populated street has no previous foot sample. Only
+            // consider a crossing reached within this very first stride.
+            if(previous==0)previous=edge;
+            if (travel==edge || Mathf.Abs(travel-previous)>dt*stride+.001f ||
+                (returning ? previous<edge : previous>edge)) return false;
+            TrafficWait+=Mathf.Min(dt,Mathf.Abs(travel-edge)/stride);
+            travel=edge;
+            Motion=TownStreetMotion.Idle;
+            return true;
         }
 
         internal static uint Hash(uint x)

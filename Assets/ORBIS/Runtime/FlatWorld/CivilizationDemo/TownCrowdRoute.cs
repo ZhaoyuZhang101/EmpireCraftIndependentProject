@@ -13,19 +13,34 @@ namespace Orbis.Flat
             internal Vector2 Local;
             internal Vector2 Across, Heading;
             internal PlanetLocation Location;
-            internal float Distance, Room;
+            internal float Distance, Room, Limit;
             internal Vector3 Ground;
             internal Quaternion Frame;
-            internal bool Placed;
+            internal bool Placed, Interior, Marked;
         }
 
-        internal const float FootwayTaper = .88f;
+        internal const float FootwayTaper = .55f, LaneWidth = .275f;
+        const float HeadingBlend = .88f;
         internal bool HasPassingRoom { get; }
         readonly Node[] nodes;
         internal readonly TownDistrict District;
         internal readonly float Width, VisualHalfWidth, Length;
         internal readonly bool ModernSidewalk;
         readonly List<(float start, float end)> crossings;
+
+        // Measure errands by available pavement. Several evenly spaced stops
+        // would otherwise collapse to the same kerb when they fall on a zebra.
+        internal float PavementLength { get; }
+        internal float PavementPosition(float distance)
+        {
+            if (crossings!=null)
+                foreach (var c in crossings)
+                {
+                    if (distance<c.start) break;
+                    distance+=c.end-c.start;
+                }
+            return distance;
+        }
 
         // End a scheduled errand on the raised pavement. Move the two stops
         // away from each other, keeping even a short through-route walkable.
@@ -35,6 +50,18 @@ namespace Orbis.Flat
                 foreach (var c in crossings)
                     if (distance>c.start && distance<c.end) return outbound ? c.end : c.start;
             return distance;
+        }
+
+        // A scheduled pair must meet on the same pavement. Keep both
+        // approaches within a shared clear span instead of synchronising two
+        // people on opposite sides of a traffic light.
+        internal float MeetingReach(float centre)
+        {
+            float reach=Mathf.Min(5.6f,Mathf.Min(centre,Length-centre)-.40f);
+            if(crossings!=null)
+                foreach(var c in crossings)
+                    reach=Mathf.Min(reach,Mathf.Max(c.start-centre,centre-c.end)-.08f);
+            return Mathf.Max(.56f,reach);
         }
 
         // Find enough level footway for two stationary people. Spread
@@ -62,6 +89,24 @@ namespace Orbis.Flat
             return best<float.MaxValue;
         }
 
+        // Clip a short look-ahead to the next marked crossing. A walker
+        // about to turn across a road still faces along the pavement.
+        internal bool CrossingAhead(float travel,float goal,float lane,out Vector2 entry,out Vector2 exit)
+        {
+            if(crossings!=null)
+                foreach(var c in crossings)
+                {
+                    float from=Mathf.Max(c.start,Mathf.Min(travel,goal));
+                    float to=Mathf.Min(c.end,Mathf.Max(travel,goal));
+                    if(to<=from)continue;
+                    SampleLocal(from,lane,out entry,out _,out _);
+                    SampleLocal(to,lane,out exit,out _,out _);
+                    return true;
+                }
+            entry=exit=default;
+            return false;
+        }
+
         internal float SurfaceHeight(float distance)
         {
             if (!ModernSidewalk) return .061f;
@@ -80,7 +125,7 @@ namespace Orbis.Flat
         }
 
         internal TownCrowdRoute(Vector2[] points, TownDistrict district, float logicalHalfWidth, float visualHalfWidth,
-            TownSite site, bool modernSidewalk, bool[] painted = null, float[] passingRoom = null)
+            TownSite site, bool modernSidewalk, bool[] painted = null, (float room,float limit)[] passingRoom = null, bool[] interior = null)
         {
             HasPassingRoom = passingRoom!=null;
             District = district;
@@ -89,7 +134,7 @@ namespace Orbis.Flat
             ModernSidewalk = modernSidewalk;
             var result = new List<Node>();
             result.Add(new Node { Local = points[0], Location = site?.Offset(points[0]) ?? default });
-            float distance = 0;
+            float distance = 0, roadLength = 0;
             for (int i = 1; i < points.Length; i++)
             {
                 Vector2 a = points[i - 1], b = points[i];
@@ -103,16 +148,20 @@ namespace Orbis.Flat
                     float t = j / (float)pieces;
                     var local = Vector2.LerpUnclamped(a, b, t);
                     result.Add(new Node { Local = local, Distance = distance + t * span,
-                        Room = passingRoom?[i] ?? 0f, Location = site?.Offset(local) ?? default });
+                        Room = passingRoom?[i].room ?? 0f, Limit = passingRoom?[i].limit ?? 0f,
+                        Interior = interior?[i] == true, Marked = painted?[i] == true,
+                        Location = site?.Offset(local) ?? default });
                 }
                 if (painted != null && painted[i])
                 {
                     crossings ??= new List<(float,float)>();
                     crossings.Add((distance,distance+span));
+                    roadLength+=span;
                 }
                 distance += span;
             }
             Length = distance;
+            PavementLength=distance-roadLength;
             nodes = result.ToArray();
             for (int i = 0; i < nodes.Length && nodes.Length > 1; i++)
             {
@@ -124,6 +173,26 @@ namespace Orbis.Flat
                 nodes[i].Heading = heading;
                 nodes[i].Across = new Vector2(heading.y, -heading.x) / Mathf.Max(.72f, Vector2.Dot(heading, approach));
             }
+        }
+
+        // Read only the local survey. A detached walk never owns graph nodes.
+        internal int StopCount => nodes.Length;
+        internal (Vector2 at,float room,float limit,bool marked,bool interior) Stop(int i)
+        {
+            ref var n=ref nodes[i];
+            return (n.Local,n.Room,n.Limit,n.Marked,n.Interior);
+        }
+
+        internal bool SameWalk(TownCrowdRoute other)
+        {
+            // The A* point index (and its default errand district) can be
+            // renumbered by a new alley elsewhere. A matching physical trip
+            // keeps its existing trade and appointment.
+            if (Length!=other.Length || nodes.Length!=other.nodes.Length ||
+                Width!=other.Width || VisualHalfWidth!=other.VisualHalfWidth) return false;
+            for(int i=0;i<nodes.Length;i++)
+                if(!Stop(i).Equals(other.Stop(i)))return false;
+            return true;
         }
 
         internal void Project(FlatScrollNavigator nav)
@@ -147,16 +216,30 @@ namespace Orbis.Flat
             ref var a = ref nodes[lo];
             ref var b = ref nodes[hi];
             float t = Mathf.InverseLerp(a.Distance, b.Distance, distance);
-            forward = Vector2.LerpUnclamped(a.Heading, b.Heading, t).normalized;
-            acrossDir = Vector2.LerpUnclamped(a.Across, b.Across, t);
             position = Vector2.LerpUnclamped(a.Local, b.Local, t);
             if (HasPassingRoom)
             {
                 var axis = (b.Local-a.Local).normalized;
-                float taper = Mathf.Clamp01(Mathf.Min(distance-a.Distance,b.Distance-distance)/FootwayTaper);
-                position += new Vector2(axis.y,-axis.x)*(b.Room*lane*taper);
+                // A* may split one long convex pavement into several legs.
+                // Keep the lane at those interior samples, taper at the real edges.
+                while (lo>0 && nodes[lo].Interior) lo--;
+                while (hi+1<nodes.Length && nodes[hi].Interior) hi++;
+                float depth=Mathf.Max(0,Mathf.Min(distance-nodes[lo].Distance,nodes[hi].Distance-distance));
+                float room=Mathf.Min(b.Limit,b.Room*depth/FootwayTaper);
+                position += new Vector2(axis.y,-axis.x)*(room*lane);
+                // Turn near the corner. Interpolating two corner headings for
+                // the full block makes even a straight walk appear sideways.
+                float blend=Mathf.Clamp01(Mathf.Min(distance-a.Distance,b.Distance-distance)/
+                    Mathf.Min(HeadingBlend,(b.Distance-a.Distance)*.5f));
+                forward=blend>=1f ? axis : Vector2.LerpUnclamped(t<.5f ? a.Heading : b.Heading,axis,blend).normalized;
+                acrossDir=new Vector2(forward.y,-forward.x);
             }
-            else position += acrossDir * lane;
+            else
+            {
+                forward=Vector2.LerpUnclamped(a.Heading,b.Heading,t).normalized;
+                acrossDir=Vector2.LerpUnclamped(a.Across,b.Across,t);
+                position+=acrossDir*lane;
+            }
         }
 
         internal bool Sample(float distance, float lane, float scale, out Vector2 position, out Vector2 forward,

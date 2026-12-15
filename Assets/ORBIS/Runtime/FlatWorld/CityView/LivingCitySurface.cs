@@ -31,6 +31,7 @@ namespace Orbis.Flat
         bool attached;
 
         internal bool Visible => attached && fade > .001f;
+        internal float StreetOpacity => attached ? fade : 0;
         internal int HousesDrawn { get; private set; }
         internal int Batches { get; private set; }
         internal CityStreetFrame Frame => frame;
@@ -77,6 +78,7 @@ namespace Orbis.Flat
             site = focus;
             Town = town ?? Town;
             frame = new CityStreetFrame(nav, camera, site, ppm);
+            StageOutfits();
             PrepareStreets();
             if (!streetBed && !pavingFailed) return;
             float target = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StartPpm, 2.15f, ppm));
@@ -92,6 +94,7 @@ namespace Orbis.Flat
             surface.SetMatrix(ClipId, frame.Clip);
             surface.SetVector(RadialId, frame.Radial);
             composite.SetFloat(OpacityId, fade * nav.ParchmentSceneryWeight);
+            StreetWeather(nav,tileAngle,seconds);
 
             commands.Clear();
             Batches = HousesDrawn = 0;
@@ -105,7 +108,14 @@ namespace Orbis.Flat
             DrawLots();
             DrawWalls(maps.SiegeOf(site.Key),dt);
             DrawNeighbours(nav,maps,tileAngle,dt);
+            DrawRoadSigns();
             // Rebuild only after adjacent sites have supplied their street and lot masks.
+            // Tree submission happens before the caster pass. Publish this
+            // frame's actual capability instead of consulting the previous RT.
+            useStreetShadows=SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RHalf);
+#if UNITY_EDITOR
+            useStreetShadows &= !SkipShadows;
+#endif
             trees?.TickStreets(this);
             DrawCourtyards();
             var previousFootpaths=routes;
@@ -134,16 +144,14 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
         internal bool SkipShadows;
 #endif
+        bool useStreetShadows;
         internal int ShadowResolution { get; private set; }
         bool RecordSunShadows()
         {
             // Quantising the footprint and its centre keeps the shadow grid anchored
             // in street space during a drag, even when the map camera is oblique.
             int n = frame.PixelsPerMetre < 1 ? 1024 : Mathf.Clamp(Mathf.NextPowerOfTwo(camera.pixelWidth),1024,2048);
-            bool enabled = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RHalf);
-#if UNITY_EDITOR
-            enabled &= !SkipShadows;
-#endif
+            bool enabled = useStreetShadows;
             ShadowResolution = enabled ? n : 0;
             float span = Mathf.Ceil((frame.Radius*2 + 16) / 8) * 8;
             float step = span / n;
@@ -169,6 +177,12 @@ namespace Orbis.Flat
             if (bridgeCasters)
             {
                 commands.DrawMesh(bridgeCasters,Matrix4x4.identity,surface,0,1);
+                Batches++;
+            }
+            foreach(var peer in adjoining)
+            {
+                if(!peer.drawing || !peer.bridgeCasters)continue;
+                commands.DrawMesh(peer.bridgeCasters,peer.placement,surface,0,1);
                 Batches++;
             }
             if (trees!=null) Batches+=trees.SubmitStreets(commands,true);
@@ -233,6 +247,8 @@ namespace Orbis.Flat
             CloseRoom();
             ReleaseHouses();
             ReleaseYardModels();
+            ClearRoadSigns();
+            ResetStreetWeather();
             if(lowNeighbour) UnityEngine.Object.Destroy(lowNeighbour);
             lowNeighbour=null;
             ClearFreight();

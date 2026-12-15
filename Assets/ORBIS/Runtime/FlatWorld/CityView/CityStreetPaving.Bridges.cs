@@ -73,7 +73,7 @@ namespace Orbis.Flat
             // its cross-section when the projected diameter falls below a pixel.
             if(width<=.18f && depth<=.18f)
             {
-                markings ??=new System.Collections.Generic.List<Vector4>(vertices.Capacity);
+                markings ??= PaintStream();
                 while(markings.Count<begin)markings.Add(default);
                 for(int i=begin;i<vertices.Count;i++)
                 {
@@ -130,7 +130,7 @@ namespace Orbis.Flat
                 Point(a,x); Point(b,x); Point(b,z); Point(a,z);
                 Fan(start);
                 if(!painted)return;
-                markings ??=new System.Collections.Generic.List<Vector4>(vertices.Capacity);
+                markings ??= PaintStream();
                 while(markings.Count<start)markings.Add(default);
                 var mark=new Vector4((float)car,-1,-1,span.Class==StreetClass.Street?1:2);
                 for(int j=0;j<4;j++)markings.Add(mark);

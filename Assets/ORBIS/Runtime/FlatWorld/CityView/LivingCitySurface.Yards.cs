@@ -6,7 +6,8 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
-        readonly Dictionary<(CityYardKind,bool,int,bool),Mesh> yardModels=new();
+        readonly Dictionary<(CityYardKind,int,TownArchitecture.YardCraft,int,bool),Mesh> yardModels=new();
+        TownArchitecture.YardCraft yardCraft;
         List<CityYard> yards;
         struct YardLocation
         {
@@ -31,18 +32,24 @@ namespace Orbis.Flat
         void DrawYards(LivingCitySurface district)
         {
             if(district.yards==null) return;
-            bool modern=district.plan.Era>=4;
+            int era=district.plan.Era;
             float ppm=district.frame.PixelsPerMetre;
             bool close=ppm>=8;
             int version=trees?.CourtyardRoadVersion ?? -1;
-            district.yardGeo??=new YardLocation[district.yards.Count];
+            if(district.yardGeo==null)
+            {
+                district.yardGeo=new YardLocation[district.yards.Count];
+                district.yardCraft=era>=5 ? default : TownArchitecture.YardCraftOf(district.family);
+            }
             for(int index=0;index<district.yards.Count;index++)
             {
                 var item=district.yards[index];
                 bool tree=item.Kind==CityYardKind.Tree;
                 if(!tree && ppm*item.Radius<2.1f) continue;
-                var pos=P(item.Centre,.085f);
-                if(!district.frame.Visible(pos,tree?9:3))continue;
+                var pos=P(item.Centre,tree || era>=5 ? .085f : .012f);
+                var treePoint=tree && district!=this ? district.placement.MultiplyPoint3x4(pos) : pos;
+                if(tree ? trees==null || !trees.CourtyardVisible(district.site.Tile,treePoint,
+                    ppm/frame.PixelsPerMetre,item.Variant) : !district.frame.Visible(pos,3))continue;
                 if(OpenRoom!=null && district==this &&
                     MasksFloor(pos,tree?7f:2.6f,(float)item.Radius*2,(float)item.Radius*2,item.Axis))continue;
                 // A new survey connection can run over formerly vacant ground.
@@ -57,8 +64,7 @@ namespace Orbis.Flat
                 if(geo.Blocked)continue;
                 if(tree)
                 {
-                    var point=district==this ? pos : district.placement.MultiplyPoint3x4(pos);
-                    if(trees!=null && trees.CourtyardTree(district.site.Tile,geo.Where,point,
+                    if(trees!=null && trees.CourtyardTree(district.site.Tile,geo.Where,treePoint,
                         ppm/frame.PixelsPerMetre,item.Variant))
                     {
                         YardTreesDrawn++;
@@ -66,14 +72,24 @@ namespace Orbis.Flat
                     }
                     continue;
                 }
-                int dye=item.Kind==CityYardKind.Bench || item.Kind==CityYardKind.Well ? 0 : (int)(item.Variant>>7)&1;
-                var key=(item.Kind,modern,dye,close);
+                var scale=1f;
+                if(era<5 && trees!=null)
+                {
+                    var ownerPoint=district==this ? pos : district.placement.MultiplyPoint3x4(pos);
+                    var shifted=ownerPoint;
+                    float ratio=ppm/frame.PixelsPerMetre;
+                    if(!trees.FitYardRoots(ownerPoint,(float)item.Radius*ratio,ref shifted,ref scale))continue;
+                    if(scale<1)pos=district==this ? shifted : district.placement.inverse.MultiplyPoint3x4(shifted);
+                }
+                var key=TownArchitecture.YardKey(item.Kind,item.Variant,era,district.yardCraft,close);
                 if(!yardModels.TryGetValue(key,out var mesh))
                 {
-                    mesh=TownArchitecture.YardModel(item.Kind,modern,dye,close);
+                    mesh=TownArchitecture.YardModel(key);
                     yardModels.Add(key,mesh);
                 }
-                district.Enqueue(mesh,Matrix4x4.TRS(pos,Alignment(item.Axis),Vector3.one));
+                // A narrow stall still needs headroom. Keep awnings, counters,
+                // the well winch and seats at their original working height.
+                district.Enqueue(mesh,Matrix4x4.TRS(pos,Alignment(item.Axis),new Vector3(scale,1,scale)));
                 YardsDrawn++;
             }
         }

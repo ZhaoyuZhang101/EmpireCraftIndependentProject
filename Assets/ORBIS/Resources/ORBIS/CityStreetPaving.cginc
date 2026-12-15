@@ -45,7 +45,7 @@ float CityPavingBlocks(float2 uv, float2 pixel, float2 size, float joint, float 
     return 1 + lod * (tone * (.077 + .104 * uneven) + bevel * .066 - seam * .235);
 }
 
-half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb)
+half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 city)
 {
     float2 pixel = max(fwidth(uv), .001);
     float edgeAA = max(fwidth(data.y), .002);
@@ -53,11 +53,43 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb)
     float surface = data.x;
     if (surface < .5) return srgb;
 
-    float coarse = (CityPavingNoise(uv * .137) - .5) * (1 - smoothstep(2, 7, footprint));
-    float fine = (CityPavingNoise(uv * .94) - .5) * (1 - smoothstep(.34, 1.18, footprint));
-    float flecks = (CityPavingHash(floor(uv * 8.1)) - .5) * (1 - smoothstep(.038, .155, footprint));
+    // Road markings follow stationing. Aggregate has no preferred bearing:
+    // sampling that texture in each short bend's local axes produces radial
+    // wedges. Use the shared city plane for mineral grain on both sheets.
+    float2 grain = (surface > 9.5 && surface < 13.5) ? city : uv;
+    float2 grad = fwidth(grain);
+    float grainPixel = max(grad.x, grad.y);
+    float coarse = (CityPavingNoise(grain * .137) - .5) * (1 - smoothstep(2, 7, grainPixel));
+    float fine = (CityPavingNoise(grain * .94) - .5) * (1 - smoothstep(.34, 1.18, grainPixel));
+    float flecks = (CityPavingHash(floor(grain * 8.1)) - .5) * (1 - smoothstep(.038, .155, grainPixel));
     float wear = .65 * coarse + .35 * fine;
     float tone = 1 + .114 * coarse + .088 * fine + .075 * flecks;
+
+    // An unlined alley gets a course of contrasting pavers where it
+    // crosses a main sidewalk. Mark the actual surveyed span, including on
+    // inherited stone lanes. No highway median or turn arrows on an alley.
+    if (marks.w > 2.5)
+    {
+        float2 d=abs(data.y+float2(uv.x,-uv.x)-marks.yz);
+        float along=min(d.x+(marks.y<.01?1000:0),d.y+(marks.z<.01?1000:0));
+        float table=CityPavingStripe(along,1.23,pixel.x);
+        float rim=CityPavingStripe(along-1.17,.073,pixel.x);
+        float gutter=CityPavingStripe(along-1.31,.045,pixel.x);
+        float3 base=srgb*tone;
+        if(surface<7.5)
+        {
+            float joints=CityPavingBlocks(uv+float2(.049*wear,.041*fine),pixel,
+                                          float2(.56,.35),.016,1,wear);
+            base*=joints*(1-.17*CityPavingStripe(abs(uv.y)-marks.x+.129,.128,pixel.y));
+        }
+        float blocks=CityPavingBlocks(uv.yx,pixel.yx,float2(.48,.39),.012,.32,wear);
+        float band=CityPavingStripe((frac(uv.y/.76+.5)-.5)*.76,.185,pixel.y);
+        band=lerp(band,.49,smoothstep(.29,.63,pixel.y));
+        float3 apron=lerp(float3(.63,.56,.46),float3(.89,.86,.79),band)*blocks*tone;
+        base=lerp(base,apron,table);
+        base=lerp(base,float3(.86,.79,.65),rim*.78);
+        return saturate(base*(1-.25*gutter));
+    }
 
     if (surface < 3.5) // packed soil, park, cultivated plots
     {
@@ -105,7 +137,10 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb)
         if (surface < 10.5 || marks.w < .5) return saturate(base);
         float lateral = abs(uv.y);
         float2 along = data.y + float2(uv.x,-uv.x);
-        float2 crossing = marks.yz;
+        // Positive distances are zebras. A short signal-controlled
+        // approach can carry a stop bar alone (negative station, seam = -1).
+        float2 zebraMask = step(.01,marks.yz);
+        float2 crossing = lerp(marks.yz,-marks.yz,step(1.5,-marks.yz));
         float highway = step(12.5, surface);
         float2 has = step(.01, crossing);
         float2 margin = lerp((4.0 + 7.0*highway).xx, crossing + 2.6, has);
@@ -128,8 +163,8 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb)
             float2 arm = along - crossing;
             float bars = CityPavingStripe((frac(uv.y/.86)-.5)*.86, .227, pixel.y);
             bars = lerp(bars, .528, smoothstep(.29,.72,pixel.y));
-            float zebra = has.x*CityPavingStripe(arm.x,1.40,pixel.x)
-                        + has.y*CityPavingStripe(arm.y,1.40,pixel.x);
+            float zebra = zebraMask.x*CityPavingStripe(arm.x,1.40,pixel.x)
+                        + zebraMask.y*CityPavingStripe(arm.y,1.40,pixel.x);
             white += zebra*bars*smoothstep(.06,.30,marks.x-lateral);
             // Right-hand traffic. Each stop bar controls its own approaching lanes.
             float2 side = uv.y > 0 ? float2(1,0) : float2(0,1);

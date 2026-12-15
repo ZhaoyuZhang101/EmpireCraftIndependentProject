@@ -129,7 +129,8 @@ namespace Orbis.Flat
             if(d==null || d.IsFinished)return false;
             if(projected.TryGetValue(Pair(d.FromSiteKey,d.ToSiteKey),out var link))
             {
-                location=link.TravelAt(d.FromSiteKey==link.A.Key ? d.RoadProgress : 1f-d.RoadProgress);
+                var carrier=d.IsFreight?ProjectCarrier(link,d):null;
+                location=carrier?.At(carrier.Station) ?? link.TravelAt(d.FromSiteKey==link.A.Key ? d.RoadProgress : 1f-d.RoadProgress);
                 return true;
             }
             // A distant map may not have a mesh yet. Centre on the paid plan

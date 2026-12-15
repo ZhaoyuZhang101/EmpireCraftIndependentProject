@@ -25,13 +25,25 @@ namespace Orbis.Flat
                 .5f - (float)centre.Y / (2 * half), .5f / (half * units), 1));
         }
 
+        // Mesh.Set* copies the arrays synchronously on the main thread. All towns
+        // can share one scratch patch instead of retaining a growing copy per sheet.
+        // Cells above the half-disc limit borrow the actual terrain mesh.
+        const int PatchCells = Rings * Sectors / 2;
+        Vector3[] cityLattice;
+        CityPatchScratch cityPatch;
+
+        sealed class CityPatchScratch
+        {
+            const int Capacity = PatchCells + Rings + Sectors + 1;
+            public readonly Vector3[] Vertices = new Vector3[Capacity];
+            public readonly Vector2[] UV = new Vector2[Capacity];
+            public readonly int[] Faces = new int[PatchCells * 6];
+        }
+
         internal sealed class CityDrape
         {
             RectInt window;
             bool initialized;
-            Vector3[] vertices;
-            Vector2[] uv;
-            int[] faces;
 
             // Cache a sector of the actual terrain mesh for small towns. A close city
             // covering the screen borrows the original mesh without copying it.
@@ -59,7 +71,7 @@ namespace Orbis.Flat
                     left = (Mathf.FloorToInt(angle - width) - 1) & ~3;
                     columns = Mathf.Min(Sectors, ((Mathf.CeilToInt(angle + width) + 4) & ~3) - left);
                 }
-                if (columns * (last - first) > Sectors * Rings / 2)
+                if (columns * (last - first) > PatchCells)
                 {
                     if (filter.sharedMesh != nav.mesh) filter.sharedMesh = nav.mesh;
                     return;
@@ -71,30 +83,40 @@ namespace Orbis.Flat
                 initialized = true;
                 int rows = last - first, stride = columns + 1;
                 int n = (rows + 1) * stride, count = 6 * rows * columns;
-                bool resize = vertices == null || vertices.Length < n || faces.Length < count;
-                if (resize)
-                {
-                    int capacity = Mathf.NextPowerOfTwo(n);
-                    vertices = new Vector3[capacity];
-                    uv = new Vector2[capacity];
-                    faces = new int[capacity * 6];
-                }
-                int i = 0, k = 0;
-                for (int r = 0; r <= rows; r++)
-                for (int c = 0; c <= columns; c++, i++)
-                {
-                    int sector = (left + c) & (Sectors - 1);
-                    if (sector == 0 && c == columns) sector = Sectors;
-                    var coord = nav.lattice[(first + r) * (Sectors + 1) + sector];
-                    vertices[i] = uv[i] = coord;
-                    if (c == columns || r == rows) continue;
-                    faces[k++] = i; faces[k++] = i + stride; faces[k++] = i + 1;
-                    faces[k++] = i + 1; faces[k++] = i + stride; faces[k++] = i + stride + 1;
-                }
                 patch.Clear();
-                patch.SetVertices(vertices,0,n);
-                patch.SetUVs(0,uv,0,n);
-                patch.SetTriangles(faces,0,k,0,false);
+                if (columns == Sectors && left == 0)
+                {
+                    // Complete rings are contiguous in the original lattice. Their
+                    // indices start at zero even when the first visible ring is not.
+                    if (nav.cityLattice == null)
+                    {
+                        nav.cityLattice = new Vector3[nav.lattice.Length];
+                        for (int i = 0; i < nav.lattice.Length; ++i) nav.cityLattice[i] = nav.lattice[i];
+                    }
+                    patch.SetVertices(nav.cityLattice, first * stride, n);
+                    patch.SetUVs(0, nav.lattice, first * stride, n);
+                    patch.SetTriangles(nav.triangles, 0, count, 0, false);
+                }
+                else
+                {
+                    var scratch = nav.cityPatch ??= new CityPatchScratch();
+                    var faces = scratch.Faces;
+                    int i = 0, k = 0;
+                    for (int r = 0; r <= rows; r++)
+                    for (int c = 0; c <= columns; c++, i++)
+                    {
+                        int sector = (left + c) & (Sectors - 1);
+                        if (sector == 0 && c == columns) sector = Sectors;
+                        var coord = nav.lattice[(first + r) * (Sectors + 1) + sector];
+                        scratch.Vertices[i] = scratch.UV[i] = coord;
+                        if (c == columns || r == rows) continue;
+                        faces[k++] = i; faces[k++] = i + stride; faces[k++] = i + 1;
+                        faces[k++] = i + 1; faces[k++] = i + stride; faces[k++] = i + stride + 1;
+                    }
+                    patch.SetVertices(scratch.Vertices, 0, n);
+                    patch.SetUVs(0, scratch.UV, 0, n);
+                    patch.SetTriangles(faces, 0, count, 0, false);
+                }
                 patch.bounds = nav.mesh.bounds;
             }
         }

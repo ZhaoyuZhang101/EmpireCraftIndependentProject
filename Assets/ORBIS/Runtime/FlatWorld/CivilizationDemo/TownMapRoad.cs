@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 namespace Orbis.Flat
 {
     /// <summary>A road on the current ORBIS terrain. The same geographic polyline drives its traffic.</summary>
-    public sealed class TownMapRoad : IDisposable
+    public sealed partial class TownMapRoad : IDisposable
     {
         const double EarthRadius = 1.0;
         const float GroundProbeStep = .018f;
@@ -811,7 +811,7 @@ namespace Orbis.Flat
                     blend=Mathf.Max(blend,Mathf.SmoothStep(0,1,Mathf.InverseLerp(4f,10f,WorksiteScale*nav.PixelsPerTile)));
                 material.SetFloat(MapStreetId,localPaving ? 1f : blend);
             }
-            float widthScale = nav.CityMetresPerTile > 0
+            float widthScale = StreetJoin==null && nav.CityMetresPerTile > 0
                 ? Mathf.Pow(Mathf.Clamp(3.8f/(FlatPhysicalTrees.CartRoadHalfWidthInTiles*nav.CityMetresPerTile), .01f,1f),nav.StreetScaleBlend)
                 : 1f;
             if (!nav.IsAtlas && projectedChart==nav && projectedRevision==nav.TownSurfaceRevision && projectedWidth == widthScale

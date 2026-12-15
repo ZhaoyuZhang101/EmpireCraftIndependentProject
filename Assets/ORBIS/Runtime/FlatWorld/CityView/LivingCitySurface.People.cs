@@ -12,9 +12,46 @@ namespace Orbis.Flat
         internal int HanSubmitted => actors?.SubmittedPeople ?? 0;
         internal bool HanWardrobe => actors?.FullSize == true;
         internal int GearPieces=>actors?.GearPieces??0;
+        internal int RainGearDrawn=>actors?.RainGearDrawn??0;
+        internal int RainUmbrellasDrawn=>actors?.RainUmbrellasDrawn??0;
+        internal int RainCapesDrawn=>actors?.RainCapesDrawn??0;
+        internal int RainHatsDrawn=>actors?.RainHatsDrawn??0;
+        internal int RainChildrenDrawn=>actors?.RainChildrenDrawn??0;
+        internal int RainTravellersDrawn=>actors?.RainTravellersDrawn??0;
+        internal string RainGearStyle=>actors?.RainGearStyle??"";
+#if UNITY_EDITOR
+        // A depth-tested actor may be fully behind a roof. Inspect a visible
+        // wearer with the same occlusion test used to pick a person in play.
+        (TownCrowdResident person,Vector3 grip,Vector3 top) RainSubject()
+        {
+            if(actors==null)return default;
+            var best=(actors.RainGearSubject,actors.RainGrip,actors.RainCanopy);
+            float score=float.NegativeInfinity;
+            foreach(var candidate in actors.RainSubjects)
+            {
+                var r=candidate.person;
+                if(!r.Drawn || (actors.RainUmbrellasDrawn>0 && candidate.top==default))continue;
+                var palm=candidate.grip-r.Feet;
+                palm.y=0;
+                float rank=candidate.top!=default ? -Vector3.Dot(palm,frame.Forward) :
+                    r.IsRoyal || r.IsOfficial || r.AgeClass!=0 ? 0 : 1;
+                rank-=(r.Feet-frame.Centre).magnitude/Mathf.Max(1,frame.Radius)*.13f;
+                if(rank<=score || !PersonAt(frame.Screen(Vector3.Lerp(r.Feet,r.Head,.62f)),out var torso) ||
+                    torso!=r || !PersonAt(frame.Screen(Vector3.Lerp(r.Feet,r.Head,.13f)),out var legs) || legs!=r)continue;
+                score=rank;
+                best=candidate;
+            }
+            return best;
+        }
+        internal TownCrowdResident RainGearSubject=>RainSubject().person;
+        internal Vector3 RainGrip=>RainSubject().grip;
+        internal Vector3 RainCanopy=>RainSubject().top;
+#endif
         internal Vector3 CrownPosition=>actors?.CrownPosition??Vector3.zero;
         readonly List<TownCrowdResident> residents = new List<TownCrowdResident>(TownCrowdPopulation.Capacity);
         CityStreetPaths routes;
+        readonly HashSet<TownCrowdRoute> continuingWalks=new(CityStreetPaths.MaxRoutes);
+        readonly List<TownCrowdRoute> occupiedWalks=new(CityStreetPaths.MaxRoutes);
         int censusMonth = -1, censusRevision;
         float streetTime, streetDelta;
 
@@ -26,12 +63,25 @@ namespace Orbis.Flat
         internal float WalkClock => streetTime;
         internal IReadOnlyList<TownCrowdResident> Residents => residents;
 
+        HanTownVillager.StreetArt.Outfits loadingOutfits;
+        void StageOutfits()
+        {
+            if(Town==null || actors!=null || loadingOutfits!=null || frame.PixelsPerMetre<1.6f)return;
+            // A direct jump into an already-paved city takes the synchronous
+            // path. Never enqueue a new job just to wait on it this frame.
+            if(streetBed && frame.PixelsPerMetre>=2.8f)return;
+            loadingOutfits=new HanTownVillager.StreetArt.Outfits(site.Family??family);
+        }
+
         void BeginPeople(float seconds)
         {
             streetDelta=Mathf.Clamp(seconds,0,.16f);
             streetTime+=streetDelta;
             if (frame.PixelsPerMetre>=2.8f && Town!=null && actors==null)
-                actors=new HanTownVillager.StreetArt(site.Family??family) { GearQueue=Enqueue };
+            {
+                actors=new HanTownVillager.StreetArt(site.Family??family,loadingOutfits) { GearQueue=Enqueue };
+                loadingOutfits=null;
+            }
             actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4);
         }
 
@@ -48,18 +98,66 @@ namespace Orbis.Flat
                 city.World.Lives.For(p)?.MayReadTree==true);
         }
 
-        // The same bounded street register as the pioneer-town view. Visiting a city
-        // does not create economic workers or retrofit a 3D object to every citizen.
-        void Census()
+        int TargetResidents()
         {
-            var ledger = site.City;
-            int count = Mathf.Min(TownCrowdPopulation.Capacity,Mathf.Max(0,site.Population - Town.People.Length));
-            count = Mathf.Min(count,Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1,site.Population))*(site.Village ? 1.55f : 4f)));
+            int population=site.Population;
+            int count = Mathf.Min(TownCrowdPopulation.Capacity,Mathf.Max(0,population - Town.People.Length));
+            count = Mathf.Min(count,Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1,population))*(site.Village ? 1.55f : 4f)));
             // A large parent population may arrive before its first street exists.
             // Four or five passers-by per occupied plot, plus the paid crew, is
             // enough to populate that street without filling every doorstep.
             if (plan.City.Contracts is CityConstructionBook book)
                 count=Mathf.Min(count,Mathf.Max(6,book.Finished*5+book.Active*3));
+            return count;
+        }
+
+        // The word lists are main-thread data. Use the spare frames while the
+        // initial walking requests are outstanding. No people, occupations or
+        // households are registered until Census sees a completed route set.
+        string[] pendingNames;
+        TownSettlement namingTown;
+        EmpireWorld namingWorld;
+        int namingSlot,namingMonth,namingSite;
+        string namingFamily;
+        bool SameNamingContext() => namingTown==Town && namingWorld==site.City?.World &&
+            namingMonth==(namingWorld?.Month??0) && namingSite==site.Key && namingFamily==site.Family;
+
+        void PrepareNames()
+        {
+            if(!SameNamingContext())
+            {
+                ForgetNames();
+                namingTown=Town;
+                namingWorld=site.City?.World;
+                namingMonth=namingWorld?.Month??0;
+                namingSite=site.Key;
+                namingFamily=site.Family;
+            }
+            int end=Math.Min(TargetResidents(),namingSlot+32);
+            for(;namingSlot<end;namingSlot++)
+            {
+                int id=TownSettlement.MaxCrew+namingSlot;
+                if(Town.StreetRecord(id)!=null)continue;
+                pendingNames??=new string[TownCrowdPopulation.Capacity];
+                pendingNames[namingSlot]=TownCrowdResident.LocalName(site,id);
+            }
+        }
+
+        void ForgetNames()
+        {
+            if(namingSlot>0 && pendingNames!=null)Array.Clear(pendingNames,0,namingSlot);
+            namingSlot=0;
+            namingWorld=null;
+            namingTown=null;
+            namingFamily=null;
+        }
+
+        // The same bounded street register as the pioneer-town view. Visiting a city
+        // does not create economic workers or retrofit a 3D object to every citizen.
+        void Census()
+        {
+            var ledger=site.City;
+            int count=TargetResidents();
             int revision=ledger?.World.Residents.Revision(ledger)??0;
             int lives=ledger?.World.Lives.Revision??0;
             if (residents.Count == count && censusMonth == (ledger?.World.Month ?? 0) && revision==censusRevision && lives==livesRevision) return;
@@ -67,27 +165,46 @@ namespace Orbis.Flat
             represented.Clear();
             censusRevision=revision;
             censusMonth = ledger?.World.Month ?? 0;
-            RoomResident=null;
-            residents.Clear();
-            ClearWalkers();
-            int n = routes.Routes.Count;
-            if (n == 0 || count == 0) return;
+            int n=routes.Routes.Count;
+            if(n==0 || count==0)
+            {
+                RoomResident=null;
+                residents.Clear();
+                Array.Clear(walkers,0,walkers.Length);
+                ClearWalkers();
+                return;
+            }
+            bool useNames=namingSlot>0 && pendingNames!=null && SameNamingContext();
+            int filled=0,previous=residents.Count;
+            bool changed=count!=previous;
             AllocateWalks(count);
 
             void Resident(Person record,TownCrowdRoute together=null,Person companion=null,float spot=0)
             {
-                int slot = residents.Count;
+                int slot = filled++;
                 int key = record?.Id ?? TownSettlement.MaxCrew+slot;
                 uint seed = record!=null ? ledger.World.Lives.Appearance(record) :
                     TownCrowdResident.Hash(unchecked((uint)site.Key * 2654435761u + (uint)key * 251u));
                 int rank = streetRank[slot];
                 int perRoute = walkingSlots[streetSlots[slot]];
                 var route = together ?? routes.Routes[streetSlots[slot]];
-                var who = new TownCrowdResident(site,slot,record,route,seed,companion!=null,rank,perRoute,(rank&1)==0 ? 1 : -1,companion,spot);
-                if (record != null) represented.Add(record.Id);
+                if (record!=null)represented.Add(record.Id);
+                if(slot<previous)
+                {
+                    var old=residents[slot];
+                    if(old.Continues(site,record,companion,route,seed) &&
+                        (record!=null || Town.StreetRecord(old.Person.Id)==old.Household))return;
+                    if(RoomResident==old)RoomResident=null;
+                }
+                changed=true;
+                walkers[slot]=default;
+                string name=record==null ? Town.StreetRecord(key)?.Name ??
+                    (useNames && slot<namingSlot ? pendingNames[slot] : null) : null;
+                var who = new TownCrowdResident(site,slot,record,route,seed,companion!=null,rank,perRoute,(rank&1)==0 ? 1 : -1,companion,spot,name);
                 if (record == null)
                     who.Household = Town.RegisterStreetResident(who.Person.Id,who.Name,who.Age,who.Female,who.Trade);
-                residents.Add(who);
+                if(slot<previous)residents[slot]=who;
+                else residents.Add(who);
             }
             if (!site.Village && ledger != null)
             {
@@ -98,18 +215,24 @@ namespace Orbis.Flat
                 PersonRegister.Collect(world,ledger,prominent);
                 foreach (var p in prominent)
                 {
-                    if (residents.Count>=civilSlots) break;
+                    if (filled>=civilSlots) break;
                     if (represented.Contains(p.Id) || !Eligible(p,ledger)) continue;
                     var record=world.Lives.For(p);
-                    if (record!=null && record.LastContact==world.Month && residents.Count+1<civilSlots)
+                    if (record!=null && record.LastContact==world.Month && filled+1<civilSlots)
                     {
                         var friend=world.PersonByKey(record.Friend);
                         if (friend!=null && world.Lives.For(friend)?.Friend==p.Id &&
                             !represented.Contains(friend.Id) && Eligible(friend,ledger))
                         {
+                            int start=filled;
+                            if(filled<previous && residents[filled].Record==p && residents[filled].Companion==friend)
+                            {
+                                int meeting=routes.Routes.IndexOf(residents[filled].Route);
+                                if(meeting>=0)start=meeting;
+                            }
                             for (int i=0;i<n;i++)
                             {
-                                var path=routes.Routes[(residents.Count+i)%n];
+                                var path=routes.Routes[(start+i)%n];
                                 if (!path.ConversationSpot(out float where)) continue;
                                 Resident(p,path,friend,where);
                                 Resident(friend,path,p,where);
@@ -121,14 +244,50 @@ namespace Orbis.Flat
                     Resident(p);
                 }
                 var present=world.Residents.In(ledger);
-                for(int i=0;i<present.Count && residents.Count<civilSlots;i++)
+                for(int i=0;i<present.Count && filled<civilSlots;i++)
                 {
                     var p=present[i];
                     if (!represented.Contains(p.Id) && Eligible(p,ledger)) Resident(p);
                 }
             }
-            while (residents.Count < count) Resident(null);
+            while (filled < count) Resident(null);
+            if(previous>filled)
+            {
+                for(int i=filled;i<previous;i++)if(residents[i]==RoomResident)RoomResident=null;
+                residents.RemoveRange(filled,previous-filled);
+                Array.Clear(walkers,filled,previous-filled);
+            }
+            // Hash chains refer to slot numbers. Keep each continuing walker's
+            // travel sample and kerb delay, but drop references to vacant slots.
+            if(changed)ClearWalkers();
             Town.RegisterStreetHouseholds();
+        }
+
+        // Only a junction shared with another active pavement sheet has
+        // through traffic. Respect the normal realm and blockade checks.
+        bool OnApproach(Vector2 at)
+        {
+            var p=new CityPoint(at.x,at.y);
+            foreach(var link in surveyed)
+            foreach(var (peer,_) in walkSheets)
+            {
+                if(link.Other(site.Key)!=peer.site.Key || Array.IndexOf(peer.surveyed,link)<0)continue;
+                var line=link.Path(site.Key);
+                double half=link.A==site.Key ? link.HalfA : link.HalfB;
+                for(int j=1;j<line.Length;j++)
+                    if(CityGeometry.SegmentDistance(p,line[j-1],line[j],out _)<=half)return true;
+            }
+            return false;
+        }
+
+        bool CollectWalks()
+        {
+            foreach(var r in residents)
+                if(r.Drawn && !occupiedWalks.Contains(r.Route))occupiedWalks.Add(r.Route);
+            if(occupiedWalks.Count==CityStreetPaths.MaxRoutes)return true;
+            foreach(var r in residents)
+                if(!r.Drawn && !occupiedWalks.Contains(r.Route))occupiedWalks.Add(r.Route);
+            return false;
         }
 
         void DrawPeople()
@@ -139,14 +298,56 @@ namespace Orbis.Flat
                 ReleaseRoutes();
                 return;
             }
-            if (routes == null || !routes.HasCentre(frame.Centre))
+            if (refreshFootways || routes == null || !routes.HasCentre(frame.Centre))
             {
-                ReleaseRoutes();
-                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,SealedByWall,footways,crossings);
+                // Give visible households first claim on unchanged pavement.
+                // A blockade or a move to a different town starts from scratch.
+                bool allVisible=false;
+                if(refreshFootways && routes!=null && routes.HasCentre(frame.Centre) &&
+                    residents.Count!=0 && !Town.UnderSiegeBlockade)
+                {
+                    allVisible=CollectWalks();
+                    ReleaseSurvey();
+                    ClearWalkers();
+                }
+                else ReleaseRoutes();
+                // Joined footways follow our own in the shared sheet. If a
+                // frontage has several entrances use the conservative bounds.
+                float min=1,max=1;
+                if (walkSheets.Count>0)
+                    foreach(var link in surveyed)
+                    {
+                        float scale=(float)link.Into(site.Key).Scale;
+                        min=Mathf.Min(min,scale);
+                        max=Mathf.Max(max,scale);
+                    }
+                IndexStreetWalls();
+                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,BlockedFootpath,footways,crossings,
+                    walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible);
+                occupiedWalks.Clear();
+                continuingWalks.Clear();
+                // Before Step, only walks verified on the new graph are here.
+                foreach(var walk in routes.Routes)continuingWalks.Add(walk);
             }
             routes.Step();
-            if (!routes.Ready || routes.Routes.Count == 0) return;
-            Census();
+            bool pending=!routes.Ready;
+            if(pending)
+            {
+                if(continuingWalks.Count==0)
+                {
+                    if(residents.Count==0 && routes.Searches>=6)PrepareNames();
+                    foreach(var r in residents)r.Drawn=false;
+                    return;
+                }
+            }
+            else
+            {
+                if(routes.Routes.Count==0 && residents.Count==0){ForgetNames();return;}
+                Census();
+                if(namingTown!=null)ForgetNames();
+                continuingWalks.Clear();
+                if(residents.Count==0)return;
+            }
             ReserveIndoorRoles();
             bool night = Town.IsNight;
             if(hadBuilders) foreach(var r in residents)r.AtWork=null;
@@ -160,15 +361,22 @@ namespace Orbis.Flat
             for (int i=0;i<residents.Count;i++)
             {
                 var r = residents[i];
+                bool held=walkers[i].Held || (streetDelta<=0 && walkers[i].CanQueue && !walkers[i].Walking);
+                walkers[i].Held=false;
                 if(r.AtWork!=null || r==Keeper)continue;
                 r.Drawn = false;
+                if (pending && !continuingWalks.Contains(r.Route)) { walkers[i]=default; continue; }
                 if (r==RoomResident || r.AtCourt || i>=cap || (night && (r.AgeClass!=0 || r.Companion!=null)) ||
                     (r.Record != null && !Eligible(r.Record,site.City))) continue;
                 r.AtNight = night;
                 r.InNightMarket = nightMarket;
                 r.ComputeScheduledState(streetTime-r.TrafficWait,out float travel,out float lane,out bool returning,out bool stationary);
+                bool rest=stationary;
+                if (held && !rest) { stationary=true; r.Motion=TownStreetMotion.Idle; }
                 r.Route.SampleLocal(travel,lane,out r.Position,out var facing,out var across);
-                YieldToTraffic(r,ref travel,lane,returning,ref facing,ref across,ref stationary);
+                var streetCentre=r.Route.ModernSidewalk ? default : r.Position-across*lane;
+                YieldToTraffic(r,walkers[i].Travel,ref travel,lane,returning,ref facing,ref across,ref stationary);
+                if(!r.Route.ModernSidewalk)KeepInsideStreet(r,streetCentre);
                 if(ServingRail && rail.Crossing(r.Position,.65f))
                 {
                     // Wait a short distance back along this same sidewalk.
@@ -183,20 +391,20 @@ namespace Orbis.Flat
                     r.Motion=TownStreetMotion.Idle;
                 }
                 if (returning) facing = -facing;
-                RememberWalker(i,r,facing,!stationary && r.Companion==null &&
-                    (!r.Route.ModernSidewalk || r.Route.SurfaceHeight(travel)>.103f));
-                if (stationary && !r.Conversing) facing = lane<0 ? -across : across;
-                Vector3 at = new Vector3(r.Position.x, r.Route.SurfaceHeight(travel),r.Position.y);
+                float height=r.Route.SurfaceHeight(travel);
+                RememberWalker(i,r,facing,travel,r.Route.ModernSidewalk && height<.103f,rest,returning,lane);
+                if (rest && !r.Conversing) facing = lane<0 ? -across : across;
+                Vector3 at = new Vector3(r.Position.x,height,r.Position.y);
                 if(plan.Layout.Bridges.Count>0)
                     at.y+=(float)plan.Layout.BridgeHeight(new CityPoint(at.x,at.z));
                 if (!frame.Visible(at,2.6f)) continue;
                 float size = r.AgeClass switch { 1 => .70f, 2 => .88f, 3 => .56f, _ => 1f };
-                if (WalkersDrawn+LabourersDrawn+PortersDrawn+DriversDrawn>=actors.Limit) continue;
+                if (WalkersDrawn+LabourersDrawn+PortersDrawn+DriversDrawn+TravellersDrawn>=actors.Limit) continue;
                 var rot = Quaternion.LookRotation(new Vector3(facing.x,0,facing.y),Vector3.up);
                 var craft=frame.PixelsPerMetre>=8f?r.Craft:LabourCycle.None;
                 float clipTime=craft==LabourCycle.None ? streetTime :
                     craft==LabourCycle.Converse ? r.ConversationClock : streetTime+r.PoseOffset;
-                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),clipTime,craft);
+                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),clipTime,craft,StreetRainAmount,plan.Era);
                 r.Drawn = walkers[i].InView = true;
                 r.Feet = at;
                 r.Head = at + Vector3.up*(1.68f*size);
@@ -204,15 +412,25 @@ namespace Orbis.Flat
             }
         }
 
+        void ReleaseSurvey()
+        {
+            refreshFootways=false;
+            if(namingTown!=null)ForgetNames();
+            ClearSurveys();
+            construction.Clear();
+            routes?.Dispose();
+            routes=null;
+            censusMonth=-1;
+        }
+
         void ReleaseRoutes()
         {
             ClearWalkers();
-            ClearSurveys(); construction.Clear(); hadBuilders=false;
-            routes?.Dispose();
-            routes = null;
+            ReleaseSurvey();
+            continuingWalks.Clear();
+            hadBuilders=false;
             ClearCourt();
             represented.Clear(); prominent.Clear();
-            censusMonth = -1;
             RoomResident=null;
             residents.Clear();
             WalkersDrawn = 0;
@@ -221,6 +439,8 @@ namespace Orbis.Flat
         void ReleasePeople()
         {
             ReleaseRoutes();
+            streetWalls=null;
+            loadingOutfits=null;
             actors?.Dispose();
             actors=null;
             Town=null;

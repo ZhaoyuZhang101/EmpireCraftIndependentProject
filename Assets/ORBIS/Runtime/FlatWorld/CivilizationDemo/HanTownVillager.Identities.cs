@@ -47,12 +47,31 @@ namespace Orbis.Flat
                 }
             }
 
-            private void LoadIdentities()
+            // A distant crowd needs the six tailoring curves to align hands
+            // and headwear, without copying all the detailed costumes.
+            internal void PrepareShapes()
             {
-                var file = Resources.Load<TextAsset>(ResourcePath + "ResidentIdentities");
-                if (!file) throw new InvalidOperationException("Missing town resident identity wardrobe.");
-                var bytes = file.bytes;
-                using var reader = new BinaryReader(new MemoryStream(bytes, false));
+                if(bodyShapes!=null)return;
+                var file=Resources.Load<TextAsset>(ResourcePath+"ResidentIdentities");
+                if(!file)throw new InvalidOperationException("Missing town resident identity wardrobe.");
+                try
+                {
+                    var source=file.GetData<byte>();
+                    byte[] header=new byte[12];
+                    Unity.Collections.NativeArray<byte>.Copy(source,header,header.Length);
+                    int bands=BitConverter.ToInt32(header,8);
+                    int length=checked(12+bands*(1+6*3)*sizeof(float));
+                    if(bands<2 || length>source.Length)throw new InvalidDataException("Invalid tailoring curve.");
+                    byte[] curves=new byte[length];
+                    Unity.Collections.NativeArray<byte>.Copy(source,curves,length);
+                    using var reader=new BinaryReader(new MemoryStream(curves,false));
+                    ReadShapes(reader);
+                }
+                finally { Resources.UnloadAsset(file); }
+            }
+
+            int ReadShapes(BinaryReader reader)
+            {
                 if (reader.ReadUInt32() != 0x31504952u) throw new InvalidDataException("Unknown resident identity format.");
                 int count = reader.ReadInt32(), bands = reader.ReadInt32();
                 shapeHeights = new float[bands];
@@ -63,6 +82,16 @@ namespace Orbis.Flat
                     var curve = bodyShapes[look] = new Vector3[bands];
                     for (int i = 0; i < bands; i++) curve[i] = Read3(reader);
                 }
+                return count;
+            }
+
+            private void LoadIdentities()
+            {
+                var file = Resources.Load<TextAsset>(ResourcePath + "ResidentIdentities");
+                if (!file) throw new InvalidOperationException("Missing town resident identity wardrobe.");
+                var bytes = file.bytes;
+                using var reader = new BinaryReader(new MemoryStream(bytes, false));
+                int count=ReadShapes(reader);
                 var records = new Dictionary<(string, int), IdentityOutfit>(count);
                 for (int i = 0; i < count; i++)
                 {

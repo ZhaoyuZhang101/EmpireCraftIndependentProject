@@ -132,6 +132,7 @@ namespace Orbis.Flat
         Texture2D townPaving;
         internal Texture2D TownPavingMask => townPaving;
         static readonly int townFootprintId = Shader.PropertyToID("_TownFootprint");
+        static readonly int townBankDetailId = Shader.PropertyToID("_TownBankDetail");
         static readonly int townGroundPlotId = Shader.PropertyToID("_TownGroundPlot");
         static readonly int townGroundEastId = Shader.PropertyToID("_TownGroundEast");
         static readonly int townPavingId = Shader.PropertyToID("_TownPaving");
@@ -178,6 +179,9 @@ namespace Orbis.Flat
             // Otherwise each pixel of a regional reed symbol grows as large as a worker.
             if (groundScale.w == 0 && pixels > 96 && world != null)
                 groundScale.w = (float)(world.Width / (2 * Math.PI * EmpireCraft.Core.SettlementGround.MetreInTiles));
+            // SyncMaterials copies the regional map's values first. Rebind
+            // local-only artwork just like the plot and its metre scale.
+            material.SetFloat(townBankDetailId,1f);
             material.SetVector(townFootprintId, groundScale);
             material.SetVector(townGroundPlotId, townGroundPlot);
             material.SetVector(townGroundEastId, townGroundEast);
@@ -354,6 +358,100 @@ namespace Orbis.Flat
             Rect b = FlatGlobeGeometry.ReliefBounds(projected + direction * hi, relief, minMetres, maxMetres);
             return Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin),
                 Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
+        }
+
+        // Inverse window for a large group of trees. The rendered terrain
+        // triangle lies within a slab normal to the local chart. Intersect the
+        // padded viewport rays with its near and far faces, including the fold.
+        internal bool TryTownBounds(Camera viewer,Rect viewport,float margin,out Vector2 half)
+        {
+            half=default;
+            if(viewer!=viewCamera || !viewer || morph<.7f || atlasMode || townSurfaceRadius<=0)return false;
+            if(viewport!=viewer.pixelRect || viewport.width<=0 || viewport.height<=0)return false;
+            // The fold mixes orthographic and perspective matrices. Intersect
+            // the actual clip planes, without assuming a pinhole projection.
+            var vp=viewer.projectionMatrix*viewer.worldToCameraMatrix;
+            var w=vp.GetRow(3);
+            float edgeX=1+2*margin/viewport.width,edgeY=1+2*margin/viewport.height;
+            float radius=townSurfaceRadius;
+            float low=HeightBands.MinimumBed*FlatGlobeGeometry.HeightScale;
+            float high=HeightBands.MaximumBed*FlatGlobeGeometry.HeightScale;
+            // A flat chart uses only the bilinear height field under its
+            // lattice. During the fold the coarser spherical field can also
+            // contribute, so retain the global bounds until the fold ends.
+            bool local=false;
+            for(int pass=0;pass<2;pass++)
+            {
+                if(!local && morph>=1 && FlatGlobeGeometry.TryLocalHeightRange(world,projection.Center,
+                    radius+2e-5,poles,out var metres))
+                {
+                    low=metres.x*FlatGlobeGeometry.HeightScale;
+                    high=metres.y*FlatGlobeGeometry.HeightScale;
+                    local=true;
+                }
+                half=default;
+                float angle=radius*(1-morph)+2*morph*Mathf.Atan(radius*.5f);
+                float cosine=Mathf.Cos(angle);
+                float globeMin=cosine*(1+(cosine<0 ? high : low));
+                var relief=townSurfaceRelief;
+                float near=Mathf.Lerp(1+high,1+high*relief.w,morph)+1e-5f;
+                float far=Mathf.Lerp(globeMin,1+low*relief.w,morph)-1e-5f;
+                float sign=0;
+                for(int corner=0;corner<4;corner++)
+                {
+                    float x=(corner&1)==0 ? -edgeX : edgeX;
+                    float y=(corner&2)==0 ? -edgeY : edgeY;
+                    var a=vp.GetRow(0)-w*x;
+                    var b=vp.GetRow(1)-w*y;
+                    float ax=Vector3.Dot(a,east),ay=Vector3.Dot(a,north),az=Vector3.Dot(a,normal);
+                    float bx=Vector3.Dot(b,east),by=Vector3.Dot(b,north),bz=Vector3.Dot(b,normal);
+                    float det=ax*by-ay*bx;
+                    if(Mathf.Abs(det)<1e-6f || det*sign<0)return false;
+                    sign=det;
+                    for(int side=0;side<2;side++)
+                    {
+                        float height=side==0 ? near : far;
+                        float u=-a.w-height*az,v=-b.w-height*bz;
+                        float right=(by*u-ay*v)/det,up=(ax*v-bx*u)/det;
+                        if(Vector3.Dot(w,normal*height+east*right+north*up)+w.w<=0)return false;
+                        half.x=Mathf.Max(half.x,Mathf.Abs(right));
+                        half.y=Mathf.Max(half.y,Mathf.Abs(up));
+                    }
+                }
+                // Along either chart axis the spherical scale is sin(theta)/r,
+                // decreasing to the last ring. The flat part has positive relief
+                // perspective and an extra northward displacement.
+                // The smoothed centre height can lag behind a quick pan.
+                float reliefSpan=Mathf.Max(Mathf.Abs(high-relief.y),Mathf.Abs(low-relief.y))*relief.w;
+                float ratio=reliefSpan/FlatGlobeGeometry.ReliefCameraHeight;
+                float minimum=Mathf.Lerp((1+low)*Mathf.Sin(angle)/radius,1/(1+ratio),morph);
+                if(!(minimum>.1f))return false;
+                half.y+=morph*reliefSpan*Mathf.Abs(relief.z)/(1-ratio);
+                float cell=townSurfaceRadius/Rings+radius*Tau/Sectors+1e-5f;
+                float maximum=Mathf.Lerp(1+high,1/(1-ratio),morph);
+                // Clip-W reweights each corner. Subtract the midpoint of
+                // the coefficient range: the original weighted offsets to
+                // the root sum to zero. The remainder is bounded by half
+                // the spread times the longest edge, divided by the minimum.
+                float spread=maximum*(1+ratio*morph)/(minimum*(1-ratio*morph))-1;
+                half=half/minimum+Vector2.one*(cell*Mathf.Min(1,.5f*spread)+1e-5f);
+                // A visible triangle can now be no farther out than the
+                // rectangle's extreme corner plus one neighbouring edge.
+                float next=half.magnitude+cell;
+                if(next>=radius*.8f)break;
+                radius=next;
+            }
+            return half.x>0 && half.y>0;
+        }
+
+        internal bool InTownBounds(PlanetLocation location,Vector2 half)
+        {
+            // sin(theta) <= chart radius. This cheap conservative test avoids
+            // the iterative chart inverse for offscreen trees during the fold.
+            var root=PlanetCoordinateSystem.SurfaceNormal(location);
+            var frame=projection.Frame;
+            return Math.Abs(PlanetVector.Dot(root,frame.East))<=half.x &&
+                   Math.Abs(PlanetVector.Dot(root,frame.North))<=half.y;
         }
 
         void BindTownSurface(float radius, Vector4 relief)

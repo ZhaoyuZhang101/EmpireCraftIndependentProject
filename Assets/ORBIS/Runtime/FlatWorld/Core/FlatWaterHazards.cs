@@ -129,7 +129,7 @@ namespace Orbis.Flat
         public readonly FlatShallowWater Solver;
 
         readonly WorldData boundWorld;
-        readonly FlatMoistureCloudBudget fallbackPrecipBudget;
+        FlatMoistureCloudBudget fallbackPrecipBudget;
         readonly bool[] isMarineCell, isRiverCell, isCatchmentSlope;
         readonly int[] upstreamEntryCells;
         readonly double[] tsunamiTargetDeltaBed;
@@ -164,7 +164,6 @@ namespace Orbis.Flat
             float rainScale, float dischargeScale)
         {
             boundWorld = world;
-            fallbackPrecipBudget = liveWeatherDriven && kind != FlatHazardKind.Tsunami ? new FlatMoistureCloudBudget() : null;
             Kind = kind;
             LiveWeatherDriven = liveWeatherDriven;
             WorldWidth = worldWidth;
@@ -334,12 +333,18 @@ namespace Orbis.Flat
             double bestScore = -1.0;
             int w = world.Width, h = world.Height;
             int marginY = Math.Min(8, h / 8);
+            bool flood = kind == FlatHazardKind.RainFlood;
             for (int y = marginY; y < h - marginY; y++)
-            for (int x = 0; x < w; x++)
             {
-                int i = y * w + x;
-                double score = ScoreTile(world, i, kind, avoidTile);
-                if (score > bestScore) { bestScore = score; bestTile = i; }
+                int row = y * w;
+                if (Math.Abs(world.Latitude(row)) > 66.0) continue;
+                for (int i = row; i < row + w; i++)
+                {
+                    // Cheap exclusions from ScoreTile. Preserve row order for ties.
+                    if (flood ? world.Water[i] != WaterKind.River : world.CoastDistance[i] > 2) continue;
+                    double score = ScoreTile(world, i, kind, avoidTile);
+                    if (score > bestScore) { bestScore = score; bestTile = i; }
+                }
             }
             return bestTile;
         }
@@ -355,18 +360,21 @@ namespace Orbis.Flat
             if (kind == FlatHazardKind.RainFlood)
             {
                 if (world.Water[tile] != WaterKind.River || world.CoastDistance[tile] < 2) return -1.0;
-                int lowPlain = 0, riverCount = 0, oceanCount = 0;
-                for (int dy = -4; dy <= 4; dy++)
-                for (int dx = -4; dx <= 4; dx++)
+                int lowPlain = 0, riverCount = 0;
+                int first = FMath.Wrap(tx - 4, w);
+                for (int row = Math.Max(0, ty - 4); row <= Math.Min(h - 1, ty + 4); row++)
                 {
-                    int ny = ty + dy;
-                    if (ny < 0 || ny >= h) continue;
-                    int n = world.Index(tx + dx, ny);
-                    if (FlatTerrainAnalysis.Ocean(world.Water[n])) oceanCount++;
-                    else if (world.Water[n] == WaterKind.River) riverCount++;
-                    else if (world.Water[n] == WaterKind.Land && facts.Hand[n] <= 65f && world.Elevation[n] < 900) lowPlain++;
+                    int begin = row * w, end = begin + w, n = begin + first;
+                    for (int k = 0; k < 9; k++)
+                    {
+                        var water = world.Water[n];
+                        if (FlatTerrainAnalysis.Ocean(water)) return -1.0;
+                        if (water == WaterKind.River) riverCount++;
+                        else if (water == WaterKind.Land && facts.Hand[n] <= 65f && world.Elevation[n] < 900) lowPlain++;
+                        if (++n == end) n = begin;
+                    }
                 }
-                if (oceanCount > 0 || lowPlain < 18 || riverCount < 4) return -1.0;
+                if (lowPlain < 18 || riverCount < 4) return -1.0;
                 double runoffScore = Math.Min(4.0, Math.Sqrt(Math.Max(0, world.Runoff[tile])) * 0.28);
                 double plainScore = Math.Min(3.0, lowPlain / 18.0);
                 double gentleBonus = 1.5 / (1.0 + facts.Gradient[tile] / 120.0);
@@ -540,6 +548,53 @@ namespace Orbis.Flat
             return CreateAtPatch(world, kind, patchX, patchY, focusTile, liveWeatherDriven, applyInitialForcing, initialCalendarDay, initialSurfaceRainKgM2Per6h);
         }
 
+        // FlatSurfaceSampling.Sample uses a four-by-four cubic stencil. All
+        // subcells in a column share the same horizontal weights. Keep only
+        // those row interpolants, including two source rows beyond each edge.
+        internal readonly struct PatchGround
+        {
+            const int N = DefaultResolution;
+            const int Rows = DefaultSpanTiles + 4;
+            readonly int originY;
+            readonly float[] heights, handRows, shoreRows;
+
+            internal PatchGround(WorldData world, int x0, int y0)
+            {
+                originY = y0;
+                heights = new float[N * Rows];
+                handRows = new float[N * Rows];
+                shoreRows = new float[N * Rows];
+                var shore = world.Facts.ShoreDistance;
+                var bed = world.Elevation;
+                var hand = world.Facts.Hand;
+                for (int x = 0; x < N; x++)
+                {
+                    float wx = x0 + (x + .5f) * DefaultSpanTiles / N;
+                    int bx = (int)Math.Floor(wx - .5f);
+                    float tx = wx - .5f - bx;
+                    int a = FMath.Wrap(bx - 1, world.Width), b = FMath.Wrap(bx, world.Width);
+                    int c = FMath.Wrap(bx + 1, world.Width), d = FMath.Wrap(bx + 2, world.Width);
+                    for (int y = 0; y < Rows; y++)
+                    {
+                        int row = FMath.Clamp(y0 + y - 2, 0, world.Height - 1) * world.Width;
+                        heights[y * N + x] = FlatSurfaceSampling.Cubic(bed[row + a], bed[row + b], bed[row + c], bed[row + d], tx);
+                        handRows[y * N + x] = FlatSurfaceSampling.Cubic(hand[row + a], hand[row + b], hand[row + c], hand[row + d], tx);
+                        shoreRows[y * N + x] = FlatSurfaceSampling.Cubic(shore[row + a], shore[row + b], shore[row + c], shore[row + d], tx);
+                    }
+                }
+            }
+
+            internal void Sample(int x, float wy, out float elevation, out float hand, out float shore)
+            {
+                int by = (int)Math.Floor(wy - .5f);
+                float ty = wy - .5f - by;
+                int i = (by - originY + 1) * N + x;
+                elevation = FlatSurfaceSampling.Cubic(heights[i], heights[i + N], heights[i + 2 * N], heights[i + 3 * N], ty);
+                hand = FlatSurfaceSampling.Cubic(handRows[i], handRows[i + N], handRows[i + 2 * N], handRows[i + 3 * N], ty);
+                shore = FlatSurfaceSampling.Cubic(shoreRows[i], shoreRows[i + N], shoreRows[i + 2 * N], shoreRows[i + 3 * N], ty);
+            }
+        }
+
         public static FlatWaterHazardSession CreateAtPatch(
             WorldData world, FlatHazardKind kind, int patchX, int patchY, int focusTile = -1,
             bool liveWeatherDriven = false, bool applyInitialForcing = true,
@@ -554,8 +609,7 @@ namespace Orbis.Flat
             patchY = FMath.Clamp(patchY, 0, Math.Max(0, world.Height - span));
             if (focusTile < 0) focusTile = world.Index(patchX + span / 2, patchY + span / 2);
 
-            var elevations = new float[world.Count];
-            for (int i = 0; i < world.Count; i++) elevations[i] = world.Elevation[i];
+            var ground = new PatchGround(world, patchX, patchY);
 
             bool hasOcean = false;
             float minRiverWaterLevel = float.MaxValue, maxRiverWaterLevel = float.MinValue;
@@ -593,6 +647,12 @@ namespace Orbis.Flat
             var survey = world.GeographicSurface;
             bool useSurvey = survey != null && survey.Prepared(world);
             double cellsPerKm = world.Width / 40030.2;
+            // Earth may widen reaches or omit shore-defined banks. Only reuse the
+            // mean-stage map distance when that ribbon is also the physical one.
+            var curves = world.Facts.RiverCurves;
+            bool separateBanks = curves != null && curves.SegmentCount > 0 && (curves.HasSurvey || curves.MapWidthScale != 1f);
+            // The 4x4 subcells of each source tile share one nearest lake or sea.
+            short[] lakeStage = hasOcean || useSurvey ? new short[span * span] : null;
 
             for (int sy = 0; sy < res; sy++)
             for (int sx = 0; sx < res; sx++)
@@ -602,7 +662,9 @@ namespace Orbis.Flat
                 float wy = patchY + (sy + 0.5f) * span / res;
                 int ix = (int)Math.Floor(wx), iy = FMath.Clamp((int)Math.Floor(wy), 0, world.Height - 1);
                 int tile = world.Index(ix, iy);
-                float sd = FlatSurfaceSampling.SampleShore(world, wx, wy);
+                ground.Sample(sx, wy, out float rawElev, out float rawHand, out float shore);
+                float coarseShore = FlatSurfaceSampling.RefineShore(world, wx, wy, shore);
+                float sd = coarseShore;
                 bool surveyed = false;
                 WaterKind basinKind = world.Water[tile];
                 if (useSurvey)
@@ -615,10 +677,10 @@ namespace Orbis.Flat
                         sd = (float)(signedKm * cellsPerKm);
                     }
                 }
-                float rawElev = FlatSurfaceSampling.Sample(elevations, world.Width, world.Height, wx, wy);
-                float rawHand = FlatSurfaceSampling.Sample(world.Facts.Hand, world.Width, world.Height, wx, wy);
-                float cov = FlatWaterGeometry.Coverage(world, wx, wy, out float geomDepth);
                 bool areaBasin = surveyed ? FlatTerrainAnalysis.AreaWater(basinKind) : sd > 0.02f;
+                // Coverage still uses the coarse shore even when a survey overrides the basin.
+                float cov = FlatWaterGeometry.PatchCoverage(world, tile, wx, wy, coarseShore,
+                    !surveyed && !areaBasin, out float geomDepth, out float meanDistance);
                 // The coarse basin coverage can include surveyed land. Only a
                 // resolved river can supply an open channel on those subcells.
                 bool isChannel = !areaBasin && (surveyed
@@ -630,8 +692,14 @@ namespace Orbis.Flat
 
                 if (surveyedOcean || (hasOcean && (kind != FlatHazardKind.RainFlood || FlatTerrainAnalysis.Ocean(basinKind) || sd > -1.5f)))
                 {
-                    WaterKind nearestBasinKind = FindNearestAreaWaterKind(world, ix, iy, out short nearestBasinLevel);
-                    bool nearPerchedLake = nearestBasinKind == WaterKind.Lake && nearestBasinLevel > 0;
+                    int cell = (sy * span / res) * span + sx * span / res;
+                    if (lakeStage[cell] == 0)
+                    {
+                        var nearest = FindNearestAreaWaterKind(world, ix, iy, out short level);
+                        lakeStage[cell] = nearest == WaterKind.Lake && level > 0 ? level : (short)-1;
+                    }
+                    short nearestBasinLevel = lakeStage[cell];
+                    bool nearPerchedLake = nearestBasinLevel > 0;
                     double perchedStage = nearPerchedLake ? LocalLandHeight(nearestBasinLevel, 0.0, 0.0) : 0.0;
 
                     if (areaBasin)
@@ -706,7 +774,7 @@ namespace Orbis.Flat
                     }
                     else
                     {
-                        double lateralDist = NearestRiverSubcellDistance(world, wx, wy);
+                        double lateralDist = Math.Max(0.0, separateBanks ? curves.Sample(wx, wy).Distance : meanDistance);
                         double floodplain = 0.42 + 1.95 * (posHand / (posHand + 36.0)) + Math.Min(1.8, lateralDist * 0.22);
                         double hillWall = posHand > 48.0 ? Math.Min(38.0, (posHand - 48.0) * 0.095) : 0.0;
                         double gentleValleyGrade = Math.Min(1.1, alongDrop * 0.42);
@@ -776,10 +844,9 @@ namespace Orbis.Flat
                         session.LastPrecipitationFromPublishedSnapshot = true;
                         session.LastSurfacePrecipKgM2Per6h = (float)sfcRain6h;
                     }
-                    else if (session.fallbackPrecipBudget != null)
+                    else
                     {
-                        session.fallbackPrecipBudget.Solve(world, startDay, initialStorms);
-                        sfcRain6h = session.fallbackPrecipBudget.SamplePrecipitation(session.FocusU, session.FocusV).SurfacePrecipKgM2Per6h;
+                        sfcRain6h = session.LocalPrecipitation(startDay, initialStorms);
                         session.LastPrecipitationFromPublishedSnapshot = false;
                         session.LastSurfacePrecipKgM2Per6h = (float)sfcRain6h;
                     }
@@ -842,16 +909,6 @@ namespace Orbis.Flat
             }
             level = bestLevel;
             return bestKind;
-        }
-
-        static double NearestRiverSubcellDistance(WorldData world, float wx, float wy)
-        {
-            var curves = world.Facts?.RiverCurves;
-            if (curves != null && curves.SegmentCount > 0)
-                return Math.Max(0.0, curves.Sample(wx, wy).Distance);
-            int ix = (int)Math.Floor(wx), iy = FMath.Clamp((int)Math.Floor(wy), 0, world.Height - 1);
-            int tile = world.Index(ix, iy);
-            return Math.Max(0.0, FlatWaterGeometry.RiverDistance(world, tile, wx - ix, wy - iy));
         }
 
         static double LocalLandHeight(double posElev, double posHand, double inland)
@@ -1117,6 +1174,14 @@ namespace Orbis.Flat
             return delta;
         }
 
+        // A published sky sample, including zero rain, needs no second cloud model.
+        double LocalPrecipitation(double calendarDay, FlatCycloneWeather storms)
+        {
+            fallbackPrecipBudget ??= new FlatMoistureCloudBudget();
+            fallbackPrecipBudget.Solve(boundWorld, calendarDay, storms);
+            return fallbackPrecipBudget.SamplePrecipitation(FocusU, FocusV).SurfacePrecipKgM2Per6h;
+        }
+
         public void Step(double dtSimSeconds, FlatCycloneTrack liveCyclone = default, int maxSubsteps = 24) =>
             Step(dtSimSeconds, liveCyclone, maxSubsteps, externalSurfaceRainKgM2Per6h: -1.0);
 
@@ -1143,10 +1208,9 @@ namespace Orbis.Flat
                     LastPrecipitationFromPublishedSnapshot = true;
                     LastSurfacePrecipKgM2Per6h = (float)sfcRain6h;
                 }
-                else if (fallbackPrecipBudget != null && boundWorld != null)
+                else
                 {
-                    fallbackPrecipBudget.Solve(boundWorld, calendarDay, immutableStormsSnapshot);
-                    sfcRain6h = fallbackPrecipBudget.SamplePrecipitation(FocusU, FocusV).SurfacePrecipKgM2Per6h;
+                    sfcRain6h = LocalPrecipitation(calendarDay, immutableStormsSnapshot);
                     LastPrecipitationFromPublishedSnapshot = false;
                     LastSurfacePrecipKgM2Per6h = (float)sfcRain6h;
                 }

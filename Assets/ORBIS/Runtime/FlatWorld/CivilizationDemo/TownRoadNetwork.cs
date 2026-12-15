@@ -50,6 +50,7 @@ namespace Orbis.Flat
             public HanTownVillager[] Workers;
             public Transform WorkerCart;
             public readonly List<OverlandDispatch> Dispatches = new List<OverlandDispatch>();
+            internal readonly Dictionary<OverlandDispatch,CarrierPath> Carriers = new();
             public readonly Dictionary<long, Transform> DispatchActors = new Dictionary<long, Transform>();
             public readonly Dictionary<long, MeshFilter> CargoModels = new();
             public readonly Dictionary<long, bool> DispatchModern = new Dictionary<long, bool>();
@@ -346,6 +347,7 @@ namespace Orbis.Flat
             MaxActiveRoadCrewScaleRatio = 0f;
             BeginModernFrame();
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
+            completedStreets.Clear();
             JoinPublishedStreets();
             StepApproaches();
             if (boundWorld != null) { SyncEmpireLinks(); PollFreight(boundWorld,simDt); }
@@ -374,6 +376,12 @@ namespace Orbis.Flat
                 if (!link.Building && link.Workers != null) ReleaseRoadWorkers(link);
                 if (proj?.Completed == true) link.Road.SetBuildProgress(1f);
 
+                if(nearby)
+                {
+                    link.Road.SurveyStreet(StreetMaps,link.A,link.B,link.AccessA,link.AccessB,
+                        link.Open && !link.Building && link.RejectedA==null && link.RejectedB==null,corridor,StreetView);
+                    if(link.Road.StreetJoin!=null)completedStreets.Add(link.Road.StreetJoin);
+                }
                 link.Road.Refresh(nearby ? nav : null);
                 // Industrial railways & modern expressways paralleling the old post road
                 DrawModernTransport(link, nav, nearby, simDt, showParties);
@@ -403,6 +411,7 @@ namespace Orbis.Flat
                                 link.DispatchModern.Remove(d.Id);
                                 link.CargoModels.Remove(d.Id);
                             }
+                            link.Carriers.Remove(d);
                             link.Dispatches.RemoveAt(di);
                         }
                         continue;
@@ -432,6 +441,10 @@ namespace Orbis.Flat
                     for (int di = link.Dispatches.Count - 1; di >= 0; di--)
                     {
                         var d = link.Dispatches[di];
+                        // The near layer and the follower have sampled this clock
+                        // already. Keep that same pose while advancing the ledger.
+                        var carrier=nearby && showParties && d.IsFreight ? ProjectCarrier(link,d) : null;
+                        bool loaded=carrier!=null && d.LoadFraction>.35f;
                         if (simDt > 0f)
                             OverlandEconomyDirector.TickDispatch(empire, d, simDt, roadMul);
 
@@ -445,6 +458,7 @@ namespace Orbis.Flat
                                 link.DispatchModern.Remove(d.Id);
                                 link.CargoModels.Remove(d.Id);
                             }
+                            link.Carriers.Remove(d);
                             link.Dispatches.RemoveAt(di);
                             continue;
                         }
@@ -468,11 +482,11 @@ namespace Orbis.Flat
                         if (!link.DispatchActors.TryGetValue(d.Id, out var actor) || !actor) continue;
                         if (d.IsFreight && link.CargoModels.TryGetValue(d.Id,out var filter) && filter)
                         {
-                            var visual=TownArchitecture.CarrierIcon(wantModern,d.LoadFraction>.35f);
+                            var visual=TownArchitecture.CarrierIcon(wantModern,loaded);
                             if(filter.sharedMesh!=visual)filter.sharedMesh=visual;
                         }
-                        float prog = Mathf.Clamp01(d.LinkProgress);
-                        var loc = link.TravelAt(prog);
+                        float prog = carrier?.Station ?? Mathf.Clamp01(d.LinkProgress);
+                        var loc = carrier?.At(prog) ?? link.TravelAt(prog);
                         float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
                         if (townScale <= 0f) townScale = angle / 65f;
                         // Cap regional map icons relative to real settlement scale so zoomed-out carts never balloon and clip villages!
@@ -484,15 +498,16 @@ namespace Orbis.Flat
                         scale = nav.StreetModelScale(scale,angle,wantModern ? 1.8f : 1.24f);
                         if (!TownDemoView.Place(actor, nav, loc, scale)) continue;
 
-                        bool movingIncreasing = (d.ForwardOnLink && d.Phase == OverlandPhase.Outbound) ||
-                                                (!d.ForwardOnLink && d.Phase == OverlandPhase.Returning);
-                        var ahead = link.TravelAt(prog + (movingIncreasing ? .003f : -.003f));
-                        var behind = link.TravelAt(prog + (movingIncreasing ? -.003f : .003f));
+                        bool increasing = carrier?.Forward ?? (d.ForwardOnLink!=d.Returning);
+                        float look = carrier==null ? .003f : (float)(1.17*townScale/Math.Max(1e-10,carrier.Length));
+                        if(!increasing)look=-look;
+                        var ahead = carrier?.At(prog+look) ?? link.TravelAt(prog+look);
+                        var behind = carrier?.At(prog-look) ?? link.TravelAt(prog-look);
                         var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
                         var dir = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead));
                         var tail = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(behind));
                         actor.rotation *= Quaternion.Euler(0f, (float)Math.Atan2(dir.X-tail.X, dir.Y-tail.Y) * Mathf.Rad2Deg, 0f);
-                        float laneOff = wantModern ? DispatchLaneOffsetRadians(link) : 0f;
+                        float laneOff = wantModern && carrier==null ? DispatchLaneOffsetRadians(link) : 0f;
                         if (laneOff != 0f) actor.position += actor.right * laneOff;
 
                         if (labels)
@@ -686,6 +701,7 @@ namespace Orbis.Flat
             // remains in transit at its saved progress and can attach to the new strip.
             foreach (var dispatch in link.Dispatches) if (!dispatch.IsFinished) awaitingRoad.Add(dispatch);
             link.Dispatches.Clear();
+            link.Carriers.Clear();
         }
 
         public void Clear()

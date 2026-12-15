@@ -17,9 +17,9 @@ namespace Orbis.Flat
         Entry windowEntry;
         CityMapTextureUpload windowUpload;
         Task<byte[]> windowTask;
-        byte[] windowPixels;
         WindowKey displayed, pending, wanted;
         int stableFrames;
+        float lastWindowPpm;
         bool windowFailed;
         internal int WindowTown => windowEntry?.Site.Key ?? int.MinValue;
         internal float WindowHalf => displayed.Half;
@@ -70,7 +70,11 @@ namespace Orbis.Flat
                 if(half<e.Half*.90f && Mathf.Max(Mathf.Abs(centre.x),Mathf.Abs(centre.y))<e.Half+half*.5f)
                     next=new WindowKey(e,centre,half);
             }
-            if(!wanted.Matches(next)) { wanted=next; stableFrames=0; }
+            // A moving wheel can spend many frames in the same half-octave.
+            // Wait for the scale itself to settle before launching a new image.
+            bool zooming=Mathf.Abs(ppm-lastWindowPpm)>.002f*Mathf.Max(ppm,lastWindowPpm);
+            lastWindowPpm=ppm;
+            if(zooming || !wanted.Matches(next)) { wanted=next; stableFrames=0; }
             else if(stableFrames<4) stableFrames++;
             if(windowEntry!=null && (next.Plan==null || !displayed.Current(e) ||
                 (window is RenderTexture texture && !texture.IsCreated())))ClearFocus();
@@ -78,6 +82,7 @@ namespace Orbis.Flat
             if(windowTask!=null)
             {
                 if(!windowTask.IsCompleted) return;
+                byte[] windowPixels = null;
                 try
                 {
                     windowPixels=windowTask.GetAwaiter().GetResult();
@@ -110,18 +115,21 @@ namespace Orbis.Flat
                     ClearFocus();
                     Debug.LogWarning("City detail unavailable: "+ex.GetBaseException().Message);
                 }
+                buffers.Return(windowPixels);
                 windowUpload?.Dispose();
                 windowUpload=null;
                 windowTask=null;
                 pending=default;
             }
             if(wanted.Plan==null || stableFrames<3 || workers.Count>=MaxTasks || displayed.Matches(wanted) || windowFailed)return;
-            var frame=pending=wanted;
-            var marks=e.Marks;
-            var buffer=windowPixels;
-            windowTask=Task.Run(()=>Premultiply(CityMapRaster.Render(frame.Plan.City,frame.Plan.Layout,
-                WindowSize,frame.Half,true,marks,windowCentre:frame.Centre,reuse:buffer)));
+            pending=wanted;
+            windowTask=PaintWindow(pending,e.Marks,buffers);
             workers.Add(windowTask);
         }
+
+        // Keep the worker closure off the per-frame path when the view is unchanged.
+        static Task<byte[]> PaintWindow(WindowKey frame, CitySiegeMarks marks, RasterBuffers pixels) =>
+            Task.Run(()=>Premultiply(CityMapRaster.Render(frame.Plan.City,frame.Plan.Layout,
+                WindowSize,frame.Half,true,marks,windowCentre:frame.Centre,reuse:pixels.Take(WindowSize))));
     }
 }

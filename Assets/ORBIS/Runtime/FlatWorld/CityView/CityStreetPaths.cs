@@ -13,18 +13,37 @@ namespace Orbis.Flat
         readonly PointGraph graph;
         readonly Vector2 centre;
         readonly List<PointNode> points = new List<PointNode>();
-        readonly Dictionary<GraphNode,float> clearance = new Dictionary<GraphNode,float>();
-        readonly List<(int start,int end)> pairs = new List<(int,int)>();
-        readonly Dictionary<int,PointNode> bySurvey = new Dictionary<int,PointNode>();
+        IEnumerator<(int start,int end)> pairs;
         internal readonly List<TownCrowdRoute> Routes = new List<TownCrowdRoute>();
         readonly int era;
-        readonly HashSet<(GraphNode a,GraphNode b)> marked = new();
-        readonly Dictionary<(GraphNode,GraphNode),float> passing = new();
+        // Only the survey needs per-node widths and per-edge demand. Workers
+        // continue to share the live point graph after the initial trips finish.
+        sealed class TripSurvey
+        {
+            internal readonly Func<Vector2,bool> onApproach;
+            internal HashSet<long> occupied;
+            internal TownCrowdRoute lastWalk;
+            internal readonly Dictionary<GraphNode,float> clearance;
+            internal readonly HashSet<(GraphNode,GraphNode)> marked = new();
+            internal readonly HashSet<GraphNode> interior = new();
+            internal readonly Dictionary<(GraphNode,GraphNode),(float room,float limit)> passing;
+            internal readonly Dictionary<long,int> tripsOnEdge = new();
+            internal readonly List<(long edge,int route,float metres)> stretches = new();
+
+            internal TripSurvey(int nodes,bool modern,Func<Vector2,bool> onApproach)
+            {
+                clearance=new(nodes);
+                passing=new(modern ? nodes : 0);
+                this.onApproach=onApproach;
+            }
+        }
+        TripSurvey survey;
+        readonly float[] walkingMetres = new float[MaxRoutes];
         int pending, sent;
         bool disposed;
         internal int Nodes => points.Count;
         internal int Searches => sent;
-        internal bool Ready => pending == 0 && (sent >= pairs.Count || Routes.Count >= MaxRoutes);
+        internal bool Ready => pending == 0 && pairs == null;
         internal bool HasCentre(Vector3 focus) => (centre - new Vector2(focus.x,focus.z)).sqrMagnitude < 210*210;
         internal const int MaxRoutes = 22;
 
@@ -47,7 +66,9 @@ namespace Orbis.Flat
         }
 
         internal CityStreetPaths(AstarPath engine, CityGrowth city, Vector3 focus, Func<CityPoint,CityPoint,bool> closed,
-            IReadOnlyList<(CityPoint a, CityPoint b, float room)> footways, IReadOnlyList<(CityPoint a, CityPoint b)> crossings)
+            IReadOnlyList<(CityPoint a, CityPoint b, float room)> footways, IReadOnlyList<(CityPoint a, CityPoint b)> crossings,
+            Func<Vector2,bool> onApproach=null, (int own,float min,float max) projection=default,
+            IReadOnlyList<TownCrowdRoute> occupied=null,bool allVisible=false)
         {
             this.engine = engine;
             era = city.Era;
@@ -55,8 +76,15 @@ namespace Orbis.Flat
             var source = city.Graph;
             var origin = new CityPoint(centre.x,centre.y);
             if (!engine || engine != AstarPath.active) return;
-            var candidates=new List<(int id,Vector2 at,uint area,float radius)>();
-            int capacity=Math.Max(128,Math.Min(4096,footways?.Count??0));
+            // Headroom for split long pavements and crossing ends. The
+            // pre-sidewalk eras visit street nodes directly. Keep allocation
+            // bounded for a small window looking into a much larger plan.
+            int segments=era>=4 ? (footways?.Count??0) : source.Nodes.Count;
+            int capacity=Math.Clamp(segments+(segments+7)/8,128,era>=4 ? 4096 : 1024);
+            var candidates=new List<(int id,Vector2 at,uint area,float radius)>(capacity);
+            points.Capacity=capacity;
+            survey=new TripSurvey(capacity,era>=4,onApproach);
+            var bySurvey=era<4 ? new Dictionary<int,PointNode>(capacity) : null;
             graph=BuildGraph(engine,capacity,g =>
             {
                 g.name = "ORBIS · residential footpaths";
@@ -64,13 +92,13 @@ namespace Orbis.Flat
                 {
                     if (key >= 0 && bySurvey.TryGetValue(key, out var old))
                     {
-                        clearance[old] = Mathf.Min(clearance[old],width);
+                        survey.clearance[old] = Mathf.Min(survey.clearance[old],width);
                         return old;
                     }
                     var pos = XZ(at);
                     var node = g.AddNode((Int3)new Vector3(pos.x,0,pos.y));
                     if (key >= 0) bySurvey[key] = node;
-                    clearance[node] = width;
+                    survey.clearance[node] = width;
                     if ((pos-centre).sqrMagnitude <= 420*420)
                     {
                         var atNode=Point(node);
@@ -83,7 +111,7 @@ namespace Orbis.Flat
                 {
                     // A* runs directly on the pavement, never via a median or a
                     // shortcut between different sidewalks at an intersection.
-                    var vertices = new Dictionary<Int3,PointNode>();
+                    var vertices = new Dictionary<Int3,PointNode>(capacity);
                     PointNode WalkPoint(CityPoint p)
                     {
                         var key = (Int3)new Vector3((float)p.X,0,(float)p.Y);
@@ -91,11 +119,18 @@ namespace Orbis.Flat
                         return vertices[key] = At(-1,p,0);
                     }
                     if (footways == null) return;
+                    int index=0;
                     foreach (var (a,b,room) in footways)
                     {
+                        // Projected widths are in our metres. Undo the scale
+                        // for the opening angle only, keeping the projected cap.
+                        bool shared=index++>=projection.own && projection.max>0;
+                        var width=shared ? (room/projection.max,TownCrowdRoute.LaneWidth*projection.min)
+                                         : (room,TownCrowdRoute.LaneWidth);
                         if (CityGeometry.SegmentDistance(origin,a,b,out _) > 550) continue;
                         int steps = Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/22));
                         var last = a;
+                        PointNode previous=null;
                         for (int j=1;j<=steps;j++)
                         {
                             var p = CityPoint.Lerp(a,b,j/(double)steps);
@@ -107,7 +142,9 @@ namespace Orbis.Flat
                                 if (x != y)
                                 {
                                     GraphNode.Connect(x,y,(uint)Math.Max(1,Math.Ceiling(CityPoint.Distance(last,p)*1000)));
-                                    passing[(x,y)] = room;
+                                    survey.passing[(x,y)] = width;
+                                    if(x==previous)survey.interior.Add(x);
+                                    previous=y;
                                 }
                             }
                             last = p;
@@ -122,7 +159,19 @@ namespace Orbis.Flat
                                 x==y || (closed!=null && closed(a,b))) continue;
                             // A small waiting cost favours staying on the same kerb.
                             GraphNode.Connect(x,y,(uint)Math.Ceiling((CityPoint.Distance(a,b)+2.5)*1000));
-                            marked.Add((x,y)); marked.Add((y,x));
+                            survey.marked.Add((x,y)); survey.marked.Add((y,x));
+                        }
+                    }
+                    if(occupied!=null)
+                    {
+                        // Keep actual trips on their newly validated pavement.
+                        // Offer the last slot to a new departure unless
+                        // every single trip still has a walker in view.
+                        foreach(var walk in occupied)
+                        {
+                            if(!StillWalkable(walk,vertices))continue;
+                            if(!allVisible && Routes.Count==MaxRoutes-1){survey.lastWalk=walk;break;}
+                            KeepWalk(walk,vertices);
                         }
                     }
                     return;
@@ -153,7 +202,7 @@ namespace Orbis.Flat
                     }
                 }
             });
-            if (points.Count < 2) return;
+            if (points.Count < 2 || Routes.Count==MaxRoutes) return;
             // Survey points are very dense around joins and crossings. Distribute
             // trips by metres of street instead of by the order of nearby vertices.
             int n = candidates.Count;
@@ -162,33 +211,98 @@ namespace Orbis.Flat
             // after the work item, not twice per trip and target candidate.
             var stops=candidates.ToArray();
             for (int i=0;i<n;i++) stops[i].area=points[stops[i].id].Area;
-            Array.Sort(stops,(a,b) =>
+            // Keep survey id order. Compare radii only for tied distances,
+            // so the selected pair is stable without sorting the entire town.
+            pairs=SelectTrips(stops);
+        }
+
+        bool StillWalkable(TownCrowdRoute route,Dictionary<Int3,PointNode> vertices)
+        {
+            if(!route.ModernSidewalk || !route.HasPassingRoom || route.StopCount<2)return false;
+            PointNode last=null;
+            for(int i=0;i<route.StopCount;i++)
             {
-                int byDistance=a.radius.CompareTo(b.radius);
-                return byDistance!=0 ? byDistance : a.id.CompareTo(b.id);
-            });
+                var stop=route.Stop(i);
+                if(!vertices.TryGetValue((Int3)new Vector3(stop.at.x,0,stop.at.y),out var at))return false;
+                if(i>0)
+                {
+                    bool marked=survey.marked.Contains((last,at));
+                    if(marked!=stop.marked)return false;
+                    if(!marked)
+                    {
+                        if(!survey.passing.TryGetValue((last,at),out var width) &&
+                           !survey.passing.TryGetValue((at,last),out width))return false;
+                        if(width.room<stop.room || width.limit<stop.limit)return false;
+                    }
+                    // A new branch at a formerly straight subdivision needs
+                    // the shorter turning clearance of a genuine corner.
+                    if(stop.interior && (!survey.interior.Contains(at) || at.connections.Length!=2))return false;
+                }
+                last=at;
+            }
+            return true;
+        }
+
+        // A retained route owns local metre samples only. Charge every
+        // shared edge to the replacement graph's capacity, exactly as for
+        // a fresh search. Never retain any nodes from the previous graph.
+        void KeepWalk(TownCrowdRoute route,Dictionary<Int3,PointNode> vertices)
+        {
+            PointNode Vertex(Vector2 p)=>vertices[(Int3)new Vector3(p.x,0,p.y)];
+            var previous=Vertex(route.Stop(0).at);
+            var last=Vertex(route.Stop(route.StopCount-1).at);
+            survey.occupied??=new HashSet<long>();
+            if(!survey.occupied.Add(Endpoints(previous,last)))return;
+            for(int i=1;i<route.StopCount;i++)
+            {
+                var next=Vertex(route.Stop(i).at);
+                ChargeWalk(previous,next,Point(previous),Point(next));
+                previous=next;
+            }
+            Routes.Add(route);
+        }
+
+        // Only choose trips as the two A* slots become available. A failed
+        // request can still use the same fallback sequence as a sparse street.
+        IEnumerator<(int start,int end)> SelectTrips((int id,Vector2 at,uint area,float radius)[] stops)
+        {
+            int n=stops.Length;
             var used = new HashSet<long>();
+            // At the edge of a town many samples fall outside the street grid.
+            // Keep the first local trips, then favour nearby unused pavements
+            // over repeatedly snapping to the very same stretch of the ring.
+            var demand = era>=4 ? new float[n] : null;
+            const float spread=32f, costPerTrip=24f;
             for (int i=0;i<MaxRoutes*3;i++)
             {
                 float a = i*2.39996323f;
                 var direction = new Vector2(Mathf.Cos(a),Mathf.Sin(a));
                 float radius = i < 10 ? i * 8f : 92f + 155f * TownCrowdResident.Fraction((uint)i+673);
                 var start = centre + direction * radius;
-                float score = float.MaxValue;
+                float score = float.MaxValue, tiedRadius=float.MaxValue;
                 int pick = 0;
                 for (int j=0;j<n;j++)
                 {
                     float dx=stops[j].at.x-start.x, dy=stops[j].at.y-start.y;
                     float dist=dx*dx+dy*dy;
-                    if (dist >= score) continue;
+                    if (dist > score) continue;
+                    if (demand!=null && i>=3 && demand[j]>0)
+                    {
+                        float cost=Mathf.Sqrt(dist)+demand[j];
+                        dist=cost*cost;
+                        if (dist>score) continue;
+                    }
+                    if(dist==score && stops[j].radius>=tiedRadius)continue;
                     pick = j;
                     score = dist;
+                    tiedRadius=stops[j].radius;
                 }
                 int from=stops[pick].id;
                 var here=stops[pick].at;
                 uint area=stops[pick].area;
                 int best = -1;
                 score = float.MaxValue;
+                tiedRadius=float.MaxValue;
                 float turn = i < 10 ? 2.38f : 1.73f;
                 float minimum = i >= 3 && i < MaxRoutes*2 ? 41f : 14f;
                 var target = here + new Vector2(Mathf.Cos(a+turn),Mathf.Sin(a+turn))*Mathf.Lerp(68,174,TownCrowdResident.Fraction((uint)i+77));
@@ -201,23 +315,103 @@ namespace Orbis.Flat
                     if (dx*dx+dy*dy < minimum*minimum) continue;
                     dx=p.x-target.x; dy=p.y-target.y;
                     float d=dx*dx+dy*dy;
-                    if (d >= score || used.Contains(Pair(from,to))) continue;
+                    if (d > score || (d==score && stops[j].radius>=tiedRadius) || used.Contains(Pair(from,to))) continue;
+                    tiedRadius=stops[j].radius;
                     best = to; score = d;
                 }
-                if (best >= 0) { used.Add(Pair(from,best)); pairs.Add((from,best)); }
+                if (best<0) continue;
+                used.Add(Pair(from,best));
+                if (survey.onApproach!=null && survey.onApproach(here))
+                {
+                    int door=EarlierDoor(from,best);
+                    if(door>=0 && used.Add(Pair(door,best)))from=door;
+                }
+                // Account for the original candidate in the demand field,
+                // without re-querying a trip already seated on this graph.
+                if(survey.occupied==null || !survey.occupied.Contains(Endpoints(points[from],points[best])))
+                    yield return (from,best);
+                if (demand==null || i>=MaxRoutes) continue;
+                var there=Point(points[best]);
+                for (int j=0;j<n;j++)
+                {
+                    if (stops[j].area!=area) continue;
+                    var at=stops[j].at;
+                    float x=at.x-here.x, y=at.y-here.y, u=at.x-there.x, v=at.y-there.y;
+                    float d=Mathf.Min(x*x+y*y,u*u+v*v);
+                    if (d<spread*spread) demand[j]+=costPerTrip*(1f-d/(spread*spread));
+                }
             }
         }
 
+        // A municipal link has no doors. Treat a departure picked on the
+        // connector as a point along the walk. Look back one short block
+        // on the same kerb and let the regular A* query choose its full path.
+        int EarlierDoor(int from,int to)
+        {
+            var origin=points[from];
+            var here=origin;
+            var away=Point(origin)-Point(points[to]);
+            float reach=Mathf.Min(42f,away.magnitude*.4f), walked=0;
+            PointNode last=null;
+            for(int k=0;k<32 && walked<reach && here.connections!=null;k++)
+            {
+                PointNode next=null;
+                float best=0;
+                foreach(var c in here.connections)
+                {
+                    if(!c.isOutgoing || c.node==last || c.node is not PointNode node ||
+                        !survey.passing.ContainsKey((here,node)) && !survey.passing.ContainsKey((node,here)))continue;
+                    if(last!=null && next!=null) { next=null; break; }
+                    float projection=last==null ? Vector2.Dot((Point(node)-Point(here)).normalized,away) : 1;
+                    if(projection<=best)continue;
+                    next=node; best=projection;
+                }
+                if(next==null || next==origin || next==points[to])break;
+                walked+=Vector2.Distance(Point(here),Point(next));
+                last=here; here=next;
+            }
+            return walked>8 && !survey.onApproach(Point(here)) ? points.IndexOf(here) : -1;
+        }
+
         static long Pair(int a,int b) => ((long)Math.Min(a,b)<<32) | (uint)Math.Max(a,b);
+        static long Endpoints(GraphNode a,GraphNode b)=>Pair((int)a.NodeIndex,(int)b.NodeIndex);
+
+        void ChargeWalk(GraphNode a,GraphNode b,Vector2 from,Vector2 to)
+        {
+            long edge=Endpoints(a,b);
+            survey.tripsOnEdge.TryGetValue(edge,out int count);
+            survey.tripsOnEdge[edge]=count+1;
+            // Keep local foot traffic visible in a close view.
+            var mid=(from+to)*.5f;
+            float proximity=Mathf.Clamp01(1f-(mid-centre).sqrMagnitude/(44f*44f));
+            survey.stretches.Add((edge,Routes.Count,Vector2.Distance(from,to)*(1f+proximity)));
+        }
+
+        // Trips that use the same physical pavement in either direction share
+        // its capacity. Only a finished A* window reaches the census.
+        void FinishSurvey()
+        {
+            foreach (var s in survey.stretches) walkingMetres[s.route]+=s.metres/survey.tripsOnEdge[s.edge];
+            survey=null;
+        }
+
+        internal void WalkingCapacity(float[] metres)
+        {
+            if(Ready && survey!=null)FinishSurvey();
+            Array.Copy(walkingMetres,metres,Routes.Count);
+        }
+
         internal void Step()
         {
-            if (disposed || Ready || !engine || engine!=AstarPath.active) return;
+            if (disposed || survey==null || !engine || engine!=AstarPath.active) return;
             // Non-blocking. At most two requests in flight. Unity may deliver their callbacks
             // after the camera has returned to the map or the town has changed.
-            int limit = Math.Min(sent+2, pairs.Count);
-            while (sent < limit && pending < 2 && pending + Routes.Count < MaxRoutes)
+            int limit = sent+2;
+            while (sent < limit && pending < 2 && pending + Routes.Count < MaxRoutes && pairs!=null)
             {
-                var pair = pairs[sent++];
+                if (!pairs.MoveNext()) { EndSelection(); break; }
+                var pair = pairs.Current;
+                sent++;
                 var start = points[pair.start]; var goal = points[pair.end];
                 var query = ABPath.Construct((Vector3)start.position,(Vector3)goal.position,p =>
                 {
@@ -225,33 +419,48 @@ namespace Orbis.Flat
                     if (disposed || p.error || p.path.Count < 2 || p.path[0] != start || p.path[p.path.Count-1] != goal) return;
                     float half = 10;
                     var way = new Vector2[p.path.Count];
-                    bool[] cross = null;
-                    var space = era>=4 ? new float[way.Length] : null;
+                    bool[] cross = null, interior = null;
+                    var space = era>=4 ? new (float room,float limit)[way.Length] : null;
                     for (int i=0;i<way.Length;i++)
                     {
                         var at = p.path[i];
-                        if (!clearance.TryGetValue(at,out float width)) return;
+                        if (!survey.clearance.TryGetValue(at,out float width)) return;
                         half = Mathf.Min(half,width);
                         way[i] = Point(at);
-                        if (i>0 && marked.Contains((p.path[i-1],at)))
+                        if(i>0 && i+1<way.Length && survey.interior.Contains(at) &&
+                            at is PointNode middle && middle.connections.Length==2)
+                        {
+                            interior ??= new bool[way.Length];
+                            interior[i]=true;
+                        }
+                        if (i>0 && survey.marked.Contains((p.path[i-1],at)))
                         {
                             cross ??= new bool[way.Length];
                             cross[i] = true;
-                            space[i] = .27f;
+                            space[i] = (.27f,.27f);
                         }
                         else if (space!=null && i>0)
                         {
                             var prev = p.path[i-1];
-                            if (!passing.TryGetValue((prev,at),out space[i]))
-                                passing.TryGetValue((at,prev),out space[i]);
+                            if (!survey.passing.TryGetValue((prev,at),out space[i]))
+                                survey.passing.TryGetValue((at,prev),out space[i]);
                         }
+                    }
+                    if (era>=4)
+                    {
+                        for (int i=1;i<way.Length;i++)
+                            ChargeWalk(p.path[i-1],p.path[i],way[i-1],way[i]);
                     }
                     TownDistrict district = (pair.start % 5) switch
                     {
                         0 => TownDistrict.Trade, 1 => TownDistrict.Housing,
                         2 => TownDistrict.Civic, _ => TownDistrict.Production
                     };
-                    Routes.Add(new TownCrowdRoute(way,district,half,half,null,era>=4,cross,space));
+                    var route=new TownCrowdRoute(way,district,half,half,null,era>=4,cross,space,interior);
+                    // The last free slot can rediscover the very same walk.
+                    if(survey.lastWalk?.SameWalk(route)==true)route=survey.lastWalk;
+                    Routes.Add(route);
+                    if (Routes.Count==MaxRoutes) EndSelection();
                 });
                 query.nnConstraint.graphMask = GraphMask.FromGraph(graph);
                 query.heuristic = Heuristic.Euclidean;
@@ -259,11 +468,21 @@ namespace Orbis.Flat
                 pending++;
                 AstarPath.StartPath(query);
             }
+            if(Ready)FinishSurvey();
         }
+
+        void EndSelection()
+        {
+            pairs?.Dispose();
+            pairs=null;
+        }
+
         public void Dispose()
         {
             if (disposed) return;
             disposed = true;
+            EndSelection();
+            survey=null;
             FlatPlanetPathfinder.ReleasePointGraph(engine,graph);
             Routes.Clear();
         }

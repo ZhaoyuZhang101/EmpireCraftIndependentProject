@@ -99,7 +99,9 @@ namespace Orbis.Flat
                     if(model==1) { Box(0,1.413f,0,.57f,.14f,.226f,black); Box(0,1.535f,0,.547f,.068f,.205f,gold); }
                     break;
             }
-            var mesh=f.Finish("Street transport · "+model);
+            // The second UV channel component identifies painted bodywork and
+            // glazing in the shared street material. Wheels and stops stay matte.
+            var mesh=f.Finish("Street transport · "+model,model<=6 ? -4f : 0f);
             mesh.hideFlags=HideFlags.HideAndDontSave;
             return streetCars[model]=mesh;
         }

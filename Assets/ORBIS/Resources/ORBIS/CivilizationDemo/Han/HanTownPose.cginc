@@ -3,6 +3,7 @@
 sampler2D _HanAtlas;
 float4 _HanAtlas_TexelSize;
 float4x4 _HanWatchUpper, _HanWatchFore, _HanWatchHand;
+float4x4 _HanRainUpper, _HanRainFore, _HanRainHand;
 UNITY_INSTANCING_BUFFER_START(HanPeople)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanPose)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanImpact)
@@ -68,7 +69,7 @@ float sampledFrame(float4 playback, float elapsed)
 float4 currentPose()
 {
     float4 pose = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanPose);
-    if (pose.w == 0) return pose; // Fixed inspection frame, including prefab previews.
+    if (pose.w <= 0) return pose; // Fixed atlas sample. A negative flag raises the umbrella arm.
     float elapsed = max(0, _Time.y - pose.x);
     float current = sampledFrame(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanClip), elapsed);
     float blend = saturate(pose.z + elapsed * pose.y);
@@ -81,6 +82,16 @@ void applyPose(inout HanVertex v, float4 pose)
     float4 x, y, z;
     float4 impact = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanImpact);
     float handle = v.part.x;
+    float bindHeight = v.vertex.y;
+    // Fit the right arm in bind space, then follow the ordinary chest
+    // transform. The other arm, stride and pose cross-fade are untouched.
+    UNITY_BRANCH if (pose.w<0 && handle>=28 && handle<=32)
+    {
+        float4x4 raised = handle<30 ? _HanRainUpper : (handle<32 ? _HanRainFore : _HanRainHand);
+        v.vertex=mul(raised,v.vertex);
+        v.normal=mul((float3x3)raised,v.normal);
+        handle=18;
+    }
     bool holdingTorch = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanNightWatch) > .5;
     // Staff equipment has its own handle. The watch swaps it for the torch in the raised fist.
     if (holdingTorch && handle == 302) v.part.w = -1;
@@ -115,7 +126,6 @@ void applyPose(inout HanVertex v, float4 pose)
             z = lerp(previousZ, z, pose.z);
         }
     }
-    float bindHeight = v.vertex.y;
     gHanBindHeight = bindHeight;
     v.vertex = float4(dot(x, v.vertex), dot(y, v.vertex), dot(z, v.vertex), 1);
     UNITY_BRANCH if (any(impact.zw != 0))

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -11,6 +12,7 @@ namespace Orbis.Flat
         static readonly int PoseId=Shader.PropertyToID("_FaunaPose"), GeoId=Shader.PropertyToID("_FaunaGeo"),
             HeadingId=Shader.PropertyToID("_FaunaHeading"), TrailId=Shader.PropertyToID("_FaunaTrail"), AtlasId=Shader.PropertyToID("_FaunaBones");
         readonly Shape[] shapes=new Shape[5];
+        readonly Task<PreparedShape>[] preparing=new Task<PreparedShape>[5];
         readonly Transform root;
         readonly Shader shader;
         readonly MaterialPropertyBlock block=new MaterialPropertyBlock();
@@ -28,6 +30,38 @@ namespace Orbis.Flat
             internal float Blend, FromPrevious, Switched;
         }
 
+        const int Rows=Frames*(int)Motion.Count, Stride=3*Joints;
+
+        // Species geometry and poses depend only on the authored dimensions.
+        // Workers never touch actors, cameras, materials or other Unity objects.
+        sealed class PreparedShape
+        {
+            internal readonly Art Art;
+            internal readonly Matrix4x4[] Poses;
+            internal readonly Vector3[] Rest;
+            internal readonly int[] Bones, Triangles;
+            internal readonly Color[] Pixels;
+
+            internal PreparedShape(WildlifeSpecies species)
+            {
+                Art=new Art(species);
+                Rest=Art.Points.ToArray(); Bones=new int[Rest.Length];
+                for(int i=0;i<Bones.Length;i++) Bones[i]=(int)Art.Tags[i].x;
+                Triangles=new int[Art.BodyIndices]; Art.Indices.CopyTo(0,Triangles,0,Triangles.Length);
+                Poses=new Matrix4x4[Rows*Joints];
+                Pixels=new Color[Rows*Stride];
+                for(int row=0;row<Rows;row++)
+                {
+                    Art.Pose(row/Frames,(float)(row%Frames)/Frames,Poses,row*Joints);
+                    for(int j=0;j<Joints;j++) for(int axis=0;axis<3;axis++)
+                    {
+                        var r=Poses[row*Joints+j].GetRow(axis);
+                        Pixels[row*Stride+j*3+axis]=new Color(r.x,r.y,r.z,r.w);
+                    }
+                }
+            }
+        }
+
         sealed class Shape
         {
             internal readonly Art Art;
@@ -40,27 +74,14 @@ namespace Orbis.Flat
             internal readonly int[] Bones, Triangles;
             internal int Used;
 
-            internal Shape(WildlifeSpecies species, Shader shader)
+            internal Shape(PreparedShape source, Shader shader)
             {
-                Art=new Art(species);
-                Rest=Art.Points.ToArray(); Scratch=new Vector3[Rest.Length]; Bones=new int[Rest.Length];
-                for(int i=0;i<Bones.Length;i++) Bones[i]=(int)Art.Tags[i].x;
-                Triangles=Art.Indices.GetRange(0,Art.BodyIndices).ToArray();
-                int rows=Frames*(int)Motion.Count, stride=3*Joints;
-                Poses=new Matrix4x4[rows*Joints];
-                var pixels=new Color[rows*stride];
-                for(int row=0;row<rows;row++)
-                {
-                    Art.Pose(row/Frames,(float)(row%Frames)/Frames,Poses,row*Joints);
-                    for(int j=0;j<Joints;j++) for(int axis=0;axis<3;axis++)
-                    {
-                        var r=Poses[row*Joints+j].GetRow(axis);
-                        pixels[row*stride+j*3+axis]=new Color(r.x,r.y,r.z,r.w);
-                    }
-                }
-                Atlas=new Texture2D(stride,rows,TextureFormat.RGBAFloat,false,true) { name=species+" joint poses",
+                Art=source.Art; Rest=source.Rest; Bones=source.Bones; Triangles=source.Triangles; Poses=source.Poses;
+                Scratch=new Vector3[Rest.Length];
+                var species=Art.Species;
+                Atlas=new Texture2D(Stride,Rows,TextureFormat.RGBAFloat,false,true) { name=species+" joint poses",
                     wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Point,hideFlags=HideFlags.DontSave };
-                Atlas.SetPixels(pixels); Atlas.Apply(false,true);
+                Atlas.SetPixels(source.Pixels); Atlas.Apply(false,true);
                 Mesh=new Mesh { name=species+" · articulated field model",hideFlags=HideFlags.DontSave };
                 Mesh.SetVertices(Art.Points); Mesh.SetNormals(Art.Normals); Mesh.SetColors(Art.Colors);
                 Mesh.SetUVs(0,Art.Tags); Mesh.SetTriangles(Art.Indices,0);
@@ -96,6 +117,30 @@ namespace Orbis.Flat
             for(int j=1;j<shapes.Length;j++) if(shapes[j]!=null) shapes[j].Used=0;
         }
 
+        internal void Warm(WildlifeSpecies species)
+        {
+            int id=(int)species;
+            if(id<=0 || id>=shapes.Length || shapes[id]!=null || preparing[id]!=null)return;
+            preparing[id]=Schedule(species);
+        }
+
+        static Task<PreparedShape> Schedule(WildlifeSpecies species)
+        {
+            var task=Task.Run(()=>new PreparedShape(species));
+            // A direct jump or world switch can release the result before the worker finishes.
+            task.ContinueWith(t=>{ _=t.Exception; },TaskContinuationOptions.OnlyOnFaulted);
+            return task;
+        }
+
+        PreparedShape Take(WildlifeSpecies species)
+        {
+            int id=(int)species;
+            var job=preparing[id];
+            preparing[id]=null;
+            // A direct jump still shows the complete articulated animal on its first frame.
+            return job!=null && job.IsCompletedSuccessfully ? job.Result : new PreparedShape(species);
+        }
+
         static Motion ChooseMotion(WildlifeActor a,byte storm)
         {
             if(storm==FlatWildlifePresenter.StormModeSheltered) return Motion.Shelter;
@@ -111,7 +156,7 @@ namespace Orbis.Flat
         {
             int id=(int)actor.Species;
             if(id<=0 || id>=shapes.Length) return;
-            Shape shape=shapes[id] ?? (shapes[id]=new Shape(actor.Species,shader));
+            Shape shape=shapes[id] ?? (shapes[id]=new Shape(Take(actor.Species),shader));
             int index=shape.Used++;
             if(index==0)
             {
@@ -216,6 +261,7 @@ namespace Orbis.Flat
 
         public void Dispose()
         {
+            Array.Clear(preparing,0,preparing.Length);
             if(root) { root.gameObject.SetActive(false); UnityEngine.Object.Destroy(root.gameObject); }
             foreach(var shape in shapes) if(shape!=null)
             {

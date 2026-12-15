@@ -238,7 +238,11 @@ namespace Orbis
                 }
                 m.SetVector(MapIds[0],c0);m.SetVector(MapIds[1],c1);m.SetVector(MapIds[2],c2);m.SetVector(MapIds[3],c3);
                 bool local=!scroll.IsAtlas;
-                if(m==view.CloudMaterial?HasMarkleyProperty(m):m.HasTexture(IdMarkleyDirections))Orbis.Planet.MarkleyProjection.Bind(m);
+                // Local rays use the tangent frame below. Loading the full
+                // inverse atlas on the first city zoom-out needlessly copies
+                // two 7 MB tables while the camera leaves the street.
+                if(!local && (m==view.CloudMaterial?HasMarkleyProperty(m):m.HasTexture(IdMarkleyDirections)))
+                    Orbis.Planet.MarkleyProjection.Bind(m);
                 m.SetFloat(IdMarkleyMap,local?0:1);
                 m.SetFloat(IdLocalCloudMap,local?1:0);
                 if(local)

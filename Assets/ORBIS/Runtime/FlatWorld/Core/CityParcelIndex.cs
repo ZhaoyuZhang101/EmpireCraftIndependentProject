@@ -28,6 +28,12 @@ namespace Orbis.Flat
                 }
             }
 
+            internal bool Overlaps(double left,double right,double bottom,double top) =>
+                x1>=left && x0<=right && y1>=bottom && y0<=top;
+
+            internal bool FirstOverlap(int x,int y,int firstX,int firstY) =>
+                (x==firstX || x0>=x*Cell) && (y==firstY || y0>=y*Cell);
+
             internal bool Covers(CityPoint p,double radius)
             {
                 if(p.X<x0-radius || p.Y<y0-radius || p.X>x1+radius || p.Y>y1+radius)return false;
@@ -102,14 +108,48 @@ namespace Orbis.Flat
             }
         }
 
+        // One vector to the nearest edge of each nearby convex roof. Callers
+        // have already tested the trunk itself and reuse the output list.
+        public void NearbyEaves(CityPoint root,double reach,List<CityPoint> offsets)
+        {
+            offsets.Clear();
+            int x0=Math.Max(left,Bin(root.X-reach)), x1=Math.Min(right,Bin(root.X+reach));
+            int y0=Math.Max(bottom,Bin(root.Y-reach)), y1=Math.Min(top,Bin(root.Y+reach));
+            for(int x=x0;x<=x1;x++)
+            for(int y=y0;y<=y1;y++)
+            {
+                if(!occupied.TryGetValue((x,y),out var list))continue;
+                foreach(var parcel in list)
+                {
+                    // Multi-bin parcels belong to the first shared bin only.
+                    if(!parcel.FirstOverlap(x,y,x0,y0) ||
+                        !parcel.Overlaps(root.X-reach,root.X+reach,root.Y-reach,root.Y+reach))continue;
+                    var p=parcel.Roof[parcel.Roof.Length-1];
+                    double best=reach;
+                    CityPoint delta=default;
+                    foreach(var q in parcel.Roof)
+                    {
+                        double distance=CityGeometry.SegmentDistance(root,p,q,out double t);
+                        if(distance<best)
+                        {
+                            best=distance;
+                            delta=(p-root)+(q-p)*t;
+                        }
+                        p=q;
+                    }
+                    if(best<reach)offsets.Add(delta);
+                }
+            }
+        }
+
         public bool Blocked(CityPoint a, CityPoint b, double halfWidth) => FirstHit(a,b,halfWidth)!=null;
 
         public CityPoint[] FirstHit(CityPoint a, CityPoint b, double halfWidth)
         {
-            int x0=Math.Max(left,Bin(Math.Min(a.X,b.X)-halfWidth));
-            int x1=Math.Min(right,Bin(Math.Max(a.X,b.X)+halfWidth));
-            int y0=Math.Max(bottom,Bin(Math.Min(a.Y,b.Y)-halfWidth));
-            int y1=Math.Min(top,Bin(Math.Max(a.Y,b.Y)+halfWidth));
+            double minX=Math.Min(a.X,b.X)-halfWidth, maxX=Math.Max(a.X,b.X)+halfWidth;
+            double minY=Math.Min(a.Y,b.Y)-halfWidth, maxY=Math.Max(a.Y,b.Y)+halfWidth;
+            int x0=Math.Max(left,Bin(minX)), x1=Math.Min(right,Bin(maxX));
+            int y0=Math.Max(bottom,Bin(minY)), y1=Math.Min(top,Bin(maxY));
             if (x1<x0 || y1<y0) return null;
             bool point=a.Equals(b) && halfWidth>=0;
             for(int x=x0;x<=x1;x++)
@@ -117,8 +157,13 @@ namespace Orbis.Flat
             {
                 if (!occupied.TryGetValue((x,y),out var list)) continue;
                 foreach (var parcel in list)
+                {
+                    // A lane often shares a bin with dozens of unrelated roofs.
+                    // Keep boundary contacts and the original first-hit ordering.
+                    if (!point && halfWidth>=0 && !parcel.Overlaps(minX,maxX,minY,maxY)) continue;
                     if (point ? parcel.Covers(a,halfWidth) : CityGeometry.TouchesParcel(a,b,halfWidth,parcel.Roof))
                         return parcel.Roof;
+                }
             }
             return null;
         }

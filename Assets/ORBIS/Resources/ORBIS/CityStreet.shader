@@ -39,6 +39,9 @@ Shader "ORBIS/CityStreet"
             #endif
             #include "CityStreetLighting.cginc"
             float4 _CityWindowLight;
+            // Liquid, surface film, retained depressions, geographic weather time.
+            float4 _CityRain;
+            #include "CityStreetWet.cginc"
             struct Input
             {
                 float4 vertex : POSITION;
@@ -95,7 +98,8 @@ Shader "ORBIS/CityStreet"
                 o.paint = 0;
                 // A pane shares its key at all four vertices. Local building
                 // coordinates remain fixed as the camera moves or crosses LODs.
-                if (v.uv.y <= -256 && _CityWindowLight.x > 0)
+                if(v.uv.y == -4) o.paint=float4(v.vertex.xyz,-1);
+                else if (v.uv.y <= -256 && _CityWindowLight.x > 0)
                 {
                     float2 house = mul(unity_ObjectToWorld,float4(0,0,0,1)).xz;
                     float key = frac(dot(round(house*.25),float2(.56984,.43829))-v.uv.y*.618034);
@@ -131,18 +135,39 @@ Shader "ORBIS/CityStreet"
                     // The bridge has a transparent water receiver below the
                     // deck, carrying only the local sun shadow into the scene.
                     if(i.pigment.a<.01h)return half4(0,0,0,shadow*.44h);
-                    albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, i.marks, albedo);
+                    albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, i.marks, albedo, i.city.xz);
                     occlusion = .94h;
                 #endif
                 half3 pigment = GammaToLinearSpace(GongbiPigment(albedo));
                 half3 result = pigment * shade * occlusion;
                 result += pigment * CityLanternLight(i.city,i.normal);
                 #ifndef CITY_PAVING
-                result += i.paint.rgb;
+                if(i.paint.w>=0)result += i.paint.rgb;
+                // Dedicated coloured diodes. Torches keep their separate amber flicker.
+                if (abs(i.pigment.a-.062745h)<.005h)
+                    result = GammaToLinearSpace(i.pigment.rgb)*(1.12h+.15h*i.night);
                 #endif
                 if (abs(i.pigment.a-.62745h)<.01h)
                     result += half3(1,.35,.05)*(.24+.77*i.night)*(.96+.04*sin(_CityClock*11));
-                return half4(result,1);
+                half coverage=1;
+                [branch] if(_CityRain.y>0 || _CityRain.x>0)
+                {
+                    #ifdef CITY_PAVING
+                    float pool=CityPavementRain(result,shade,i.city,i.normal,i.paint,i.marks);
+                    // Streets are opaque in this floating point target. Reserve
+                    // a small over-one range for the puddle response. The final
+                    // composer decodes this before applying street opacity.
+                    if(pool>.005)coverage=1.086+pool*.116;
+                    #else
+                    if(abs(i.pigment.a-.062745h)>.005h && abs(i.pigment.a-.62745h)>.01h)
+                        CityModelRain(result,shade,i.city,i.normal,i.paint,i.pigment.rgb);
+                    // Encode height only on opaque geometry. A wet patch sees
+                    // stationary architecture, lit windows and moving cars.
+                    if(i.city.y>.10 && _CityRain.z>.025)
+                        coverage=1.002+i.city.y/(i.city.y+4)*.066;
+                    #endif
+                }
+                return half4(result,coverage);
             }
             ENDCG
         }

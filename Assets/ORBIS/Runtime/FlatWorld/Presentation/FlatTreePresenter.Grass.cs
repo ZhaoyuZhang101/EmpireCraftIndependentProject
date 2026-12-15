@@ -11,7 +11,7 @@ namespace Orbis.Flat
         const int MaxGrassTufts = 2048;
         static readonly int GrassClockId = Shader.PropertyToID("_GrassClock"), GrassGeoId = Shader.PropertyToID("_GrassGeo"),
             GrassLifeId = Shader.PropertyToID("_GrassLife"), GrassFlowId = Shader.PropertyToID("_GrassFlow");
-        readonly Group[] grassGroups = new Group[12];
+        readonly Group[] grassGroups = new Group[24];
         readonly List<FlatGrassSite> grassSites = new List<FlatGrassSite>();
         readonly Dictionary<int,Vector3> grassSeason = new Dictionary<int,Vector3>();
         Material grassMaterial, grassShadow;
@@ -25,12 +25,66 @@ namespace Orbis.Flat
         // visibility, blade density, season and wind are always evaluated live.
         byte[] grassRoadMask = Array.Empty<byte>();
         CityRoadCover grassRoads;
-        int grassRoadRevision;
+        int grassRoadRevision,warmStep,warmRoot;
+        float grassRoadMetre;
+        bool grassRoadBanks;
+        bool StreetBanks => street!=null && nav.StreetCover!=null && !nav.StreetCover.Empty;
         FlatGrassSites.RootSurvey grassSurvey;
-        void ClearGrassRoadMask()
+        // A zoom step can add a rank band and reorder the site list. Keep the
+        // previous terrain addresses as well as the faster per-list mask. A
+        // hash collision only costs a fresh survey; both coordinates must match.
+        struct GrassBorder
+        {
+            internal double Lon,Lat;
+            internal byte Answer;
+            internal int Revision;
+            internal bool Patch;
+        }
+        GrassBorder[] grassBorders;
+        byte GrassOnRoad(FlatGrassSite site,PlanetLocation location,float metre)
+        {
+            grassBorders??=new GrassBorder[8192];
+            int index=(int)(site.Variation*grassBorders.Length)&(grassBorders.Length-1);
+            ref var entry=ref grassBorders[index];
+            // Keep larger colonies together without tying them to the camera.
+            uint block = unchecked((uint)(PlanetCoordinateSystem.MapU(location)*world.Width*7)*0x9e3779b9u +
+                                   (uint)(PlanetCoordinateSystem.MapV(location)*world.Height*7)*0x85ebca6bu);
+            bool patch=grassRoadBanks && (site.Bank || (!site.Sedge && site.LodRank < .18f+.26f*FMath.Unit(block)));
+            if(entry.Answer!=0 && entry.Lon==site.Longitude && entry.Lat==site.Latitude && entry.Patch==patch &&
+                !grassRoads.ChangedNear(location,(patch?.52:.12)*metre,entry.Revision))
+            {
+                entry.Revision=grassRoadRevision;
+                return entry.Answer;
+            }
+            entry.Revision=grassRoadRevision;
+            entry.Patch=patch;
+            entry.Lon=site.Longitude;
+            entry.Lat=site.Latitude;
+            // Ordinary tufts still fit along tight kerbs. Check the larger
+            // rosette only if there is room for a root in the first place.
+            if(grassRoads.Covers(location,.12*metre))entry.Answer=1;
+            else entry.Answer=patch && !grassRoads.Covers(location,.52*metre)?(byte)3:(byte)2;
+            return entry.Answer;
+        }
+        bool GrassOverlayChanged(float metre) => grassRoadBanks!=StreetBanks || grassRoadMetre!=metre || grassRoads!=nav.StreetCover;
+        bool GrassSurveyChanged(float metre) => GrassOverlayChanged(metre) || grassRoadRevision!=(nav.StreetCover?.Revision??0);
+        bool SameGrassSurvey(float pixels)
+        {
+            float metre=GrassMetre(pixels);
+            if(GrassOverlayChanged(metre) || grassRadius<=0)return false;
+            if(grassRoads==null || grassRoadRevision==grassRoads.Revision)return true;
+            if(grassRoads.ChangedNear(grassCentre,grassRadius/tileAngle+.52*metre,grassRoadRevision))return false;
+            grassRoadRevision=grassRoads.Revision;
+            return true;
+        }
+        void ClearGrassRoadMask(float metre)
         {
             if(grassRoadMask.Length<grassSites.Count)grassRoadMask=new byte[Mathf.NextPowerOfTwo(grassSites.Count)];
             else Array.Clear(grassRoadMask,0,grassSites.Count);
+            if(grassBorders!=null && GrassOverlayChanged(metre))Array.Clear(grassBorders,0,grassBorders.Length);
+            warmRoot=0;
+            grassRoadBanks=StreetBanks;
+            grassRoadMetre=metre;
             grassRoads=nav.StreetCover;
             grassRoadRevision=grassRoads?.Revision??0;
         }
@@ -118,24 +172,22 @@ namespace Orbis.Flat
             }
             if (pixelsPerMetre<=6) return 0;
             // Below two screen pixels per blade the ground colour carries the coverage.
-            return grassMaterial ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,15,pixelsPerMetre)) : 0;
+            float weight=grassMaterial ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,15,pixelsPerMetre)) : 0;
+            // RebuildGrass skips every tuft below this threshold, even at full rank.
+            return weight>=.01f ? weight : 0;
         }
 
-        float GrassMetre(float pixels) => StreetScale(pixels,streetMetres,TilesPerTownMetre,1f,.84f);
+        float GrassMetre(float pixels) => street!=null ? 1/streetMetres :
+            StreetScale(pixels,streetMetres,TilesPerTownMetre,1f,.84f);
 
         // Keep the original sparse meadow and grow successively finer layers at street zoom.
         // A stable per-root rank thins only the last layer, independent of the camera position.
-        void RebuildGrass(PlanetLocation centre,float pixels,bool changedState)
+        void GrassLayers(float pixels,Rect rect,out int bands,out float admitted,out float ramp,out float tier)
         {
-            var rect = camera.pixelRect;
             float area = Mathf.Max(1,rect.width * rect.height);
-            float metre = GrassMetre(pixels);
-            float pixelsPerMetre = pixels * metre;
-            bool simple = pixelsPerMetre < 15f;
-            grassCastsShadows = !simple;
             float density = pixels / 1500f * Mathf.Min(1,Mathf.Sqrt(1440f*900f/area));
-            int bands = FlatGrassSites.BandsPerTile;
-            float admitted = Mathf.Min(1.08f,density*density);
+            bands = FlatGrassSites.BandsPerTile;
+            admitted = Mathf.Min(1.08f,density*density);
             if (streetMetres > 0 && pixels > StreetStart)
             {
                 float target = Mathf.Min(streetMetres * .66f, density * FlatGrassSites.BandsPerTile);
@@ -145,8 +197,117 @@ namespace Orbis.Flat
             }
             // A fixed rank ramp is wider than the entire lottery on a large display at low zoom.
             // Narrow it there so a dense wetland does not exhaust the draw budget in scanline order.
-            float ramp = Mathf.Clamp(admitted*.35f,.002f,.08f);
-            float tier = Mathf.Min(1,Mathf.Ceil((admitted+ramp)*32)/32f);
+            ramp = Mathf.Clamp(admitted*.35f,.002f,.08f);
+            tier = Mathf.Min(1,Mathf.Ceil((admitted+ramp)*32)/32f);
+        }
+
+        void PrepareGrassSurvey()
+        {
+            grassSurvey??=new FlatGrassSites.RootSurvey();
+            grassSurvey.StreetBanks=StreetBanks;
+        }
+
+        void CollectGrass(PlanetLocation centre,double radius,int bands,float tier)
+        {
+            PrepareGrassSurvey();
+            FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,radius,grassSites,bands,tier,grassSurvey);
+        }
+
+        Group GrassGroup(int key) => grassGroups[key] ??= new Group
+        {
+            Mesh = FlatGrassModels.Build(key%6>=3,key%3,key%12>=6,key>=12)
+        };
+
+        // Distribute cold mesh uploads over wheel steps. Building a mesh
+        // does not admit a root or submit a batch before its normal rank.
+        void WarmGrassShape(bool simple)
+        {
+            for(int i=0;i<12;i++)
+            {
+                int key=(simple?6:0)+(i<6?12:0)+i%6;
+                if(grassGroups[key]!=null || (key>=12 && !StreetBanks))continue;
+                GrassGroup(key);
+                break;
+            }
+        }
+
+        // Spread the first cold bank/river survey over approaching wheel frames.
+        // Partial surveys seed only the terrain memo. Publish the entire ordered
+        // cap at once, and use the normal synchronous path for a direct jump.
+        void WarmGrass(PlanetLocation centre,float pixels,bool changedState)
+        {
+            if(changedState){grassRadius=0;warmStep=0;}
+            if(street==null || !grassMaterial || pixels<=lastPixels || pixels<2.75f*streetMetres)return;
+#if UNITY_EDITOR
+            if(suppressGrass)return;
+#endif
+            var rect=camera.pixelRect;
+            float first=6.85f*streetMetres;
+            GrassLayers(first,rect,out int bands,out _,out _,out float tier);
+            if(bands!=FlatGrassSites.BandsPerTile)return;
+            double radius=tileAngle*Math.Min(FlatGrassSites.LocalRadiusInTiles(bands,tier),
+                .90*rect.size.magnitude/first+4/streetMetres);
+            if(grassSurvey?.StreetBanks==StreetBanks && cachedBands==bands && cachedRank>=tier && grassRadius>=radius*.9 &&
+                Distance(grassCentre,centre)<radius*.15)
+            {
+                // The terrain list is complete. Use the remaining approach
+                // frames to spread the first road queries over small batches.
+                WarmGrassShape(true);
+                float metre=1/streetMetres;
+                if(GrassSurveyChanged(metre) && !SameGrassSurvey(pixels))ClearGrassRoadMask(metre);
+                if(grassRoads==null || grassRoads.Empty)return;
+                int end=Math.Min(grassSites.Count,warmRoot+256);
+                for(;warmRoot<end;warmRoot++)
+                {
+                    if(grassRoadMask[warmRoot]!=0)continue;
+                    var site=grassSites[warmRoot];
+                    grassRoadMask[warmRoot]=GrassOnRoad(site,new PlanetLocation(site.Longitude,site.Latitude),metre);
+                }
+                return;
+            }
+            // Reserve one adjacent rank if the cap and the candidate budget
+            // can contain it. Actual visual admission still uses GrassLayers.
+            float initial=tier;
+            float next=tier+1f/32;
+            double cells=radius/tileAngle*bands;
+            if(next<=tier*1.6f && Math.PI*cells*cells*next<FlatGrassSites.MaxLocalSites &&
+                radius<tileAngle*FlatGrassSites.LocalRadiusInTiles(bands,next))tier=next;
+            grassRadius=0;
+            const int steps=6;
+            if(++warmStep<steps)
+            {
+                // Reserve the common first cap once. Growing from four slots
+                // at publication used to copy every preceding buffer too.
+                if(grassSites.Capacity<4096)grassSites.Capacity=4096;
+                PrepareGrassSurvey();
+                FlatGrassSites.PrimeRows(world,centre.Longitude,centre.Latitude,radius,tier,grassSurvey,warmStep-1,steps);
+                return;
+            }
+            CollectGrass(centre,radius,bands,tier);
+            if(tier>initial && grassSites.Count==FlatGrassSites.MaxLocalSites)
+            {
+                tier=initial;
+                CollectGrass(centre,radius,bands,tier);
+            }
+            warmStep=0;
+            grassCentre=centre;
+            grassRadius=radius;
+            cachedRank=tier;
+            cachedBands=bands;
+            grassSeason.Clear();
+            ClearGrassRoadMask(1/streetMetres);
+        }
+
+        void RebuildGrass(PlanetLocation centre,float pixels,bool changedState)
+        {
+            warmStep=0;
+            var rect = camera.pixelRect;
+            float metre = GrassMetre(pixels);
+            float pixelsPerMetre = pixels * metre;
+            bool simple = pixelsPerMetre < 15f;
+            grassCastsShadows = !simple;
+            if(street!=null && simple && pixelsPerMetre>=8 && pixels>lastPixels)WarmGrassShape(false);
+            GrassLayers(pixels,rect,out int bands,out float admitted,out float ramp,out float tier);
             double diagonal = rect.size.magnitude / pixels;
             double viewRadius = tileAngle*(2.65*metre + .55*diagonal);
             var footprint = nav.MinimapProjection();
@@ -161,20 +322,35 @@ namespace Orbis.Flat
             // the projected diagonal as well as by the geographic layer's candidate budget.
             double maxRadius = tileAngle * FlatGrassSites.LocalRadiusInTiles(bands,tier);
             viewRadius = Math.Min(viewRadius,tileAngle * (1.12*diagonal + 2.65*metre));
-            if (changedState || bands != cachedBands || tier > cachedRank || tier*1.6f < cachedRank ||
+            if (changedState || grassSurvey?.StreetBanks!=StreetBanks || bands != cachedBands || tier > cachedRank || tier*1.6f < cachedRank ||
                 Distance(centre,grassCentre)+Math.Min(viewRadius,maxRadius*.9) >= grassRadius || viewRadius < grassRadius*.50)
             {
                 grassCentre = centre;
                 grassRadius = Math.Min(maxRadius,viewRadius*1.22 + tileAngle*metre);
                 cachedRank = tier;
                 cachedBands = bands;
-                FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,grassRadius,grassSites,bands,cachedRank,
-                    grassSurvey??=new FlatGrassSites.RootSurvey());
+                // The wheel can cross one rank per frame. Survey a few future
+                // ranks together only when their cap still spans the whole view.
+                // Admission and draw order below stay on the current rank.
+                if(street!=null && pixels>lastPixels && bands==FlatGrassSites.BandsPerTile && tier>=.125f && tier<1)
+                {
+                    float next=Mathf.Min(1,tier+Mathf.Min(.125f,tier*.25f));
+                    double cells=grassRadius/tileAngle*bands;
+                    if(Math.PI*cells*cells*next<FlatGrassSites.MaxLocalSites &&
+                        grassRadius<tileAngle*FlatGrassSites.LocalRadiusInTiles(bands,next))cachedRank=next;
+                }
+                CollectGrass(centre,grassRadius,bands,cachedRank);
+                if(cachedRank>tier && grassSites.Count==FlatGrassSites.MaxLocalSites)
+                {
+                    // A full list may have lost roots at its far edge.
+                    cachedRank=tier;
+                    CollectGrass(centre,grassRadius,bands,tier);
+                }
                 grassSeason.Clear();
-                ClearGrassRoadMask();
+                ClearGrassRoadMask(metre);
             }
-            else if(grassRoads!=nav.StreetCover || grassRoadRevision!=(nav.StreetCover?.Revision??0))
-                ClearGrassRoadMask();
+            else if(GrassSurveyChanged(metre) && !SameGrassSurvey(pixels))
+                ClearGrassRoadMask(metre);
 
             grassCount = 0;
             foreach (var group in grassGroups)
@@ -185,35 +361,61 @@ namespace Orbis.Flat
                 }
             // Include the longest projected sedge shadow at the largest instance scale.
             float margin = 3 + 2.56f*pixelsPerMetre;
+            float clumpMargin=3+4.4f*pixelsPerMetre;
+            Vector2 window=default;
+            bool filter=grassSites.Count>=192 && nav.TryTownBounds(camera,rect,clumpMargin,out window);
+#if UNITY_EDITOR
+            if(unfilteredWindow)filter=false;
+#endif
+            bool checkRoads=grassRoads!=null && !grassRoads.Empty;
             for (int i=0;i<grassSites.Count && grassCount<MaxGrassTufts;i++)
             {
                 var site = grassSites[i];
+                if(site.Bands==bands && site.LodRank>tier)continue;
+                if(checkRoads && grassRoadMask[i]==1)continue;
                 float weight = grassWeight;
                 if (site.Bands == bands)
                     weight *= Mathf.SmoothStep(0,1,Mathf.InverseLerp(site.LodRank-ramp,site.LodRank+ramp,admitted));
                 if (weight < .01f) continue;
                 var loc = new PlanetLocation(site.Longitude,site.Latitude);
-                if(grassRoads!=null)
+                if(filter && !nav.InTownBounds(loc,window))continue;
+                if(checkRoads)
                 {
-                    if(grassRoadMask[i]==0)grassRoadMask[i]=grassRoads.Covers(loc,.002)?(byte)1:(byte)2;
+                    if(grassRoadMask[i]==0)grassRoadMask[i]=GrassOnRoad(site,loc,metre);
                     if(grassRoadMask[i]==1)continue;
                 }
-                if (!nav.TryTownSurface(loc,camera,rect,margin,out var at,out var frame)) continue;
+                bool clump=checkRoads && grassRoadMask[i]==3;
+                float reach=clump ? 3+4.4f*pixelsPerMetre : margin;
+                if (!nav.TryTownSurface(loc,camera,rect,reach,out var at,out var frame)) continue;
+                // Broad leaves resolve several zoom steps before individual
+                // blades. Keep the original admission rank and fade from zero.
+                if(clump)weight=Mathf.Max(weight,Mathf.SmoothStep(0,1,Mathf.InverseLerp(.01f,.26f,weight)));
                 bool marsh = site.Sedge;
                 int variant = Math.Min(2,(int)(site.Variation*3));
-                int key = (simple ? 6 : 0)+(marsh ? 3 : 0)+variant;
-                var group = grassGroups[key];
-                if (group == null)
-                    grassGroups[key] = group = new Group { Mesh = FlatGrassModels.Build(marsh,variant,simple) };
+                int key = (clump ? 12 : 0)+(simple ? 6 : 0)+(marsh ? 3 : 0)+variant;
+                var group = GrassGroup(key);
                 int block = group.Count / BatchSize, index = group.Count % BatchSize;
                 if (block == group.Batches.Count) group.Batches.Add(new Batch());
                 var batch = group.Batches[block];
                 float yaw = Mathf.Repeat(site.Variation*7.17f+site.LodRank,1)*2*Mathf.PI;
-                float scale = tileAngle*metre*Mathf.Lerp(.86f,1.09f,site.Variation);
+                float size = clump ? Mathf.Repeat(site.Variation*31.7f+site.LodRank,1) : site.Variation;
+                float scale = tileAngle*metre*Mathf.Lerp(.86f,1.09f,size);
                 batch.Matrices[index] = Matrix4x4.TRS(at,frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
                 if (!grassSeason.TryGetValue(site.Tile,out var season))
                 {
-                    FlatEcology.SampleSurfaceSeason(world,site.Tile,world.Day,out float growth,out _,out float snow,out float wetness);
+                    int soil=site.Tile;
+                    // On the land sliver of a mixed coastal cell the centre's
+                    // seasonal samples may describe open water. Use its landward
+                    // neighbour for the growing season, keeping the local wind.
+                    if(site.Bank && FlatTerrainAnalysis.AreaWater(world.Water[soil]))
+                        for(int n=0;n<4;n++)
+                        {
+                            int adj=world.Neighbor(site.Tile,n);
+                            if(adj>=0 && !FlatTerrainAnalysis.AreaWater(world.Water[adj]) &&
+                                world.Facts.Vegetation[adj] is not (VegetationCover.Bare or VegetationCover.Ice))
+                            {soil=adj;break;}
+                        }
+                    FlatEcology.SampleSurfaceSeason(world,soil,world.Day,out float growth,out _,out float snow,out float wetness);
                     grassSeason[site.Tile] = season = new Vector3(growth,snow,wetness);
                 }
                 var flow = GrassWind(site.Tile,yaw);
@@ -277,9 +479,14 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             if (hideGrass) return;
 #endif
-            foreach (var group in grassGroups)
+            // The wider leaves remain resolvable between 6 and 15 px/m.
+            int start=drawMaterial==grassShadow && !grassCastsShadows ? 12 : 0;
+            for(int i=start;i<grassGroups.Length;i++)
+            {
+                var group=grassGroups[i];
                 if (group != null) foreach (var batch in group.Batches)
                     if (batch.Count > 0) forest.DrawMeshInstanced(group.Mesh,0,drawMaterial,0,batch.Matrices,batch.Count,batch.Properties);
+            }
         }
 
         void DisposeGrass()

@@ -16,11 +16,27 @@ namespace Orbis.Flat
         internal int PortalsDrawn { get; private set; }
         internal IReadOnlyList<CityStreetWallPlan> Rings => rings;
 
+        Mesh WallMesh(WallPart part,int tier,bool detail)
+        {
+            var cache=districtOwner!=null && districtOwner.region==region ? districtOwner.wallArt : wallArt;
+            int key=((int)part*8+tier)*2+(detail?1:0);
+            if (cache.TryGetValue(key,out var model)) return model;
+            BuiltModel();
+            return cache[key]=CityStreetRampartArt.Make(part,tier,region,detail);
+        }
+
         Mesh Part(WallPart part,int tier)
         {
-            int key=((int)part*8+tier)*2+(finest?1:0);
-            if (wallArt.TryGetValue(key,out var model)) return model;
-            return wallArt[key]=CityStreetRampartArt.Make(part,tier,CityStreetHouses.RegionOf(family),finest);
+            // Rubble and wooden towers/gates have no extra close-up geometry.
+            bool changes=part!=WallPart.Rubble && !(tier==1 && part is WallPart.Tower or WallPart.Gate);
+            var model=WallMesh(part,tier,finest && changes);
+            if (primeDetail && changes)
+            {
+                WallMesh(part,tier,true);
+                if (primeDetail && tier>1 && part==WallPart.Tower) WallMesh(WallPart.Steps,tier,true);
+                if (primeDetail && tier>1 && part==WallPart.Gate) WallMesh(WallPart.Standard,tier,true);
+            }
+            return model;
         }
         int Tier(CityStreetWallPlan ring) => ring.Timber ? 1 :
             ring.Wall.Era>=3 || (Town?.CompletedFortificationTier??0)>=3 ? 3 : 2;
@@ -111,7 +127,7 @@ namespace Orbis.Flat
         }
         void ReleaseWalls()
         {
-            foreach (var mesh in wallArt.Values) if (mesh) UnityEngine.Object.Destroy(mesh);
+            foreach (var mesh in wallArt.Values) ReleaseModel(mesh);
             wallArt.Clear();
             ClearAssault();
             wallSignature=0;

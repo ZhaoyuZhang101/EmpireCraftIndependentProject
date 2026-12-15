@@ -17,7 +17,7 @@ using UnityEngine.UIElements;
 namespace Orbis.Flat
 {
     [InitializeOnLoad]
-    public static class LivingCityPlayProbe
+    public static partial class LivingCityPlayProbe
     {
         const string Key = "Orbis.LivingCityProbe.";
         static string Folder => SessionState.GetString(Key + "out", "");
@@ -213,6 +213,20 @@ namespace Orbis.Flat
             nav.BeginTownView(site.Offset(new Vector2(at.x,at.z)*CityViewTerrain.TownMetresPerCityMetre),ppt*52,app.CalendarDay);
             await Frames(22);
             Shot("scale-door");
+            Report($"Gate scale positions={layer.HanSubmitted} real wardrobe={layer.HanWardrobe} site={layer.Site?.Key}");
+            Check(layer.HanWardrobe,"gate view lost the Han wardrobe");
+            // The two gates can share a camera footprint. A gate outside a
+            // resident's route need not have a passer-by during this exact tick.
+            // Verify a real visible adult at the same zoom, without spawning one.
+            await CentreOn(site.Location,ppt*6);
+            await Wait(()=>layer.Site?.Key==site.Key && layer.Residents.Any(r=>r.Drawn && r.Age>=18 && !r.AtCourt && r.AtWork==null),
+                "daytime pedestrian after the gate handoff",18);
+            var person=layer.Residents.Where(r=>r.Drawn && r.Age>=18 && !r.AtCourt && r.AtWork==null)
+                .OrderBy(r=>r.Position.sqrMagnitude).First();
+            await CentreOn(site.Offset(person.Position*CityViewTerrain.TownMetresPerCityMetre),ppt*52);
+            await Frames(20);
+            Check(layer.Site?.Key==site.Key && person.Drawn && layer.Frame.PixelsPerMetre>=51.9f,"street adult absent at close range");
+            Shot("scale-resident");
             Report($"Han RT positions={layer.HanSubmitted} real wardrobe={layer.HanWardrobe}");
             Check(layer.HanWardrobe && layer.HanSubmitted>0,"original Han RT wardrobe missing");
         }
@@ -361,8 +375,7 @@ namespace Orbis.Flat
         static async Task CheckFootfalls(LivingCitySurface layer,float angle,string id)
         {
             await Wait(()=>layer.WalkersDrawn>0 && layer.ResidentCount>0,"modern pedestrians in "+id,35);
-            var at=layer.Frame.Centre;
-            var pavement=CityStreetPaving.Bake(layer.Plan.City,layer.Plan.Layout,new CityPoint(at.x,at.z),440).CreateMesh();
+            var pavement=layer.ValidationWalkSurface();
             var v=pavement.vertices;var t=pavement.triangles;
             var u=pavement.uv;var paint=pavement.uv2;
             var strips=new System.Collections.Generic.List<Vector4>();
@@ -2186,6 +2199,8 @@ namespace Orbis.Flat
             var street=demo.Streets;
             var cursor=cam.pixelRect.center+new Vector2(-12,6);
             const int leg=152, pan=196, n=leg*2+pan;
+            bool oldAtlas=Orbis.Planet.MarkleyProjection.Directions;
+            bool atlasVisited=nav.IsAtlas;
             var frames=new double[n];
             var scales=new float[n];
             var heads=new int[n];
@@ -2228,6 +2243,7 @@ namespace Orbis.Flat
                 travel+=(centre-loc).magnitude;
                 centre=loc;
                 scales[j]=nav.PixelsPerTile/ppt;
+                atlasVisited|=nav.IsAtlas;
                 heads[j]=street.WalkersDrawn;
                 ids[j]=demo.InStreets ? street.Site.Key : -1;
                 houses[j]=street.HousesDrawn;
@@ -2245,6 +2261,9 @@ namespace Orbis.Flat
                 Report($"DRIVE {target.Key} {target.Population} {tag} frames={count} ppm={scales[at]:F1}..{scales[at+count-1]:F1} fps={1000/dt.Average():F1} p50={dt[count/2]:F2} p95={dt[count*95/100]:F2} max={dt.Last():F2}@{worst} >16.67={dt.Count(x=>x>1000.0/60)} >33.33={dt.Count(x=>x>1000.0/30)} >47={dt.Count(x=>x>47)}");
             }
             Leg("wheel-in",0,leg); Leg("pan",leg,pan); Leg("wheel-out",leg+pan,leg);
+            bool newAtlas=Orbis.Planet.MarkleyProjection.Directions;
+            Report($"PROJECTION before={oldAtlas} after={newAtlas} visited={atlasVisited}");
+            Check(oldAtlas || atlasVisited || !newAtlas,"city wheel loaded the global atlas lookup");
             Report($"SIM travel={travel:F1}m days={app.CalendarDay-hour:F3} night={street.Town?.IsNight} visible={heads.Max()} collections={gen[n-1]} uniqueSites={string.Join(",",ids.Distinct())}");
             Check(scales.Max()>34 && scales.Last()<4 && travel>12 && heads.Max()>0 && app.CalendarDay>hour,"drive missed the active street");
         }
@@ -2457,10 +2476,20 @@ namespace Orbis.Flat
             var seek=root.Q<Button>("townVisitResident");
             Check(seek!=null && seek.resolvedStyle.display!=DisplayStyle.None && seek.text.Contains("寻"),
                 "the resident's street visit is unavailable");
+            void ReportSeek(string phase)
+            {
+                var visitorBody=At(visitor);
+                var centre=new Vector2(layer.Frame.Centre.x,layer.Frame.Centre.z);
+                float gap=visitorBody==null?float.NaN:Vector2.Distance(visitorBody.Position,centre);
+                Report($"SEEK {phase} frame={Time.frameCount} time={Time.unscaledTime:F3} selected={demo.Inspected.Id}/{visitor.Id} drawn={visitorBody?.Drawn} record={visitorBody?.Record==visitor} model={visitorBody==b} style={visitorBody?.Style}/{b.Style} position={visitorBody?.Position} feet={visitorBody?.Feet} centre={centre} gap={gap:F3}m ppm={layer.Frame.PixelsPerMetre:F2} parties={demo.Roads.VisibleHouseholds} travellers={layer.TravellersDrawn}");
+            }
+            ReportSeek("before");
             Press(seek);
             await Wait(()=>At(visitor)?.Drawn==true && layer.Frame.PixelsPerMetre>20,"visit a resident at their street location");
+            ReportSeek("zoom");
             await Frames(14);
             var found=At(visitor);
+            ReportSeek("settled");
             Check(found.Drawn && found.Record==visitor && found.Style==b.Style && demo.Inspected.Id==visitor.Id &&
                 Vector2.Distance(found.Position,new Vector2(layer.Frame.Centre.x,layer.Frame.Centre.z))<4,"visitor was replaced or the camera went to the wrong feet");
             Report($"SEEK resident={found.Record.Id} offset={Vector2.Distance(found.Position,new Vector2(layer.Frame.Centre.x,layer.Frame.Centre.z)):F2} m");
@@ -2759,6 +2788,10 @@ namespace Orbis.Flat
             Report($"PROJECTED NORTH {count} centres, poles and date line, maximum unit error={worst:E3}");
         }
 
+        // Optional suites live beside this file. The ordinary probe can also
+        // be copied on its own into a disposable project.
+        static partial void TryAdditionalSuite(string name,ref Task test);
+
         static async Task Observe()
         {
             int code = 1;
@@ -2766,7 +2799,7 @@ namespace Orbis.Flat
             try
             {
                 Report($"{Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}");
-                if(Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive")
+                if(Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive" || Mode=="Junctions" || Mode=="Crowd" || Mode=="Planting" || Mode=="CrossTown" || Mode=="Verge" || Mode=="Stream" || Mode=="Rain" || Mode=="StreetRain")
                 {
                     var ui=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()?.GetComponentInChildren<UIDocument>();
                     ui?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
@@ -2810,6 +2843,9 @@ namespace Orbis.Flat
                 var contours = root.Q<Toggle>("contours");
                 if (contours != null) contours.value = false;
                 app.GetComponentInChildren<FlatMapRenderer>().CompleteLayerWarmup();
+                Task extra=null;
+                TryAdditionalSuite(Mode,ref extra);
+                if (extra!=null) { await extra; Report("PASS"); code=0; return; }
                 if (Mode=="Reel")
                 {
                     await RecordReel(); Report("PASS"); code=0; return;

@@ -149,11 +149,29 @@ namespace Orbis.Flat
 
         public IEnumerable<int> EdgesNear(CityPoint p, CityPoint q, double pad)
         {
-            var seen = new HashSet<int>();
-            for (int i = C(Math.Min(p.X, q.X) - pad); i <= C(Math.Max(p.X, q.X) + pad); i++)
-                for (int j = C(Math.Min(p.Y, q.Y) - pad); j <= C(Math.Max(p.Y, q.Y) + pad); j++)
-                    if (edgeCells.TryGetValue(Key(i, j), out var list))
-                        foreach (int e in list) if (Edges[e].Alive && seen.Add(e)) yield return e;
+            // AddEdge puts the ID in every cell of its bounding rectangle.
+            // The first cell shared with the query is unique. Visiting it in
+            // insertion order reproduces the old first-hit order without a
+            // temporary set per street, including across splits and reloads.
+            int left=C(Math.Min(p.X,q.X)-pad), right=C(Math.Max(p.X,q.X)+pad);
+            int bottom=C(Math.Min(p.Y,q.Y)-pad), top=C(Math.Max(p.Y,q.Y)+pad);
+            for(int i=left;i<=right;i++)
+            for(int j=bottom;j<=top;j++)
+            {
+                if(!edgeCells.TryGetValue(Key(i,j),out var list))continue;
+                foreach(int id in list)
+                {
+                    var edge=Edges[id];
+                    if(!edge.Alive)continue;
+                    if(i!=left || j!=bottom)
+                    {
+                        var a=PA(edge);var b=PB(edge);
+                        if(i!=left && i!=C(Math.Min(a.X,b.X)))continue;
+                        if(j!=bottom && j!=C(Math.Min(a.Y,b.Y)))continue;
+                    }
+                    yield return id;
+                }
+            }
         }
 
         public bool Connected(int a, int b)

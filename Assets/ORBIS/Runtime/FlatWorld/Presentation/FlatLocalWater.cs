@@ -150,7 +150,7 @@ namespace Orbis.Flat
             stopped = false;
             boundTerrainRevision = world.TerrainRevision;
             double initDay = FlatSkyCalendar.ResolveDay(calendarDay, world.Day);
-            var (_, _, resolvedFocus) = FlatWaterHazardSession.FindBestSite(world, kind, preferredTile, Span);
+            var (patchX, patchY, resolvedFocus) = FlatWaterHazardSession.FindBestSite(world, kind, preferredTile, Span);
             double initSkyRain6h = -1.0;
             if (liveWeather && kind != FlatHazardKind.Tsunami && resolvedFocus >= 0 && sky != null)
             {
@@ -160,8 +160,9 @@ namespace Orbis.Flat
                 if (sky.TrySampleRegionalPrecipitationForTick(world, expectedTick, uF, vF, out var skyDiag))
                     initSkyRain6h = skyDiag.SurfacePrecipKgM2Per6h;
             }
-            activeSession = FlatWaterHazardSession.Create(
-                world, kind, preferredTile, liveWeather,
+            // Use the patch whose centre supplied this precipitation sample.
+            activeSession = FlatWaterHazardSession.CreateAtPatch(
+                world, kind, patchX, patchY, resolvedFocus, liveWeather,
                 applyInitialForcing: true, initialCalendarDay: initDay, initialSurfaceRainKgM2Per6h: initSkyRain6h);
             passiveSolver = null;
             lastLiveCalendarDay = initDay;

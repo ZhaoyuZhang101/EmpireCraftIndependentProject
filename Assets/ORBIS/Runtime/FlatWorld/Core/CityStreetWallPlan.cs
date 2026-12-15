@@ -38,24 +38,42 @@ namespace Orbis.Flat
         readonly Span[] impact = new Span[20];
         readonly double winding;
         readonly double cx, cy, hx, hy;
+        const int GroupSize=12;
+        readonly (double x0,double y0,double x1,double y1)[] groupBounds=Array.Empty<(double,double,double,double)>();
 
-        public static List<CityStreetWallPlan> Build(CityGrowth city)
+        static List<CityWall> MainWalls(CityGrowth city,List<CityWall> minor)
         {
             var main = new List<CityWall>();
-            var minor = new List<CityWall>();
             foreach (var ring in city.Walls)
             {
                 if (ring.Demolished || ring.Outline==null || ring.Outline.Count<3) continue;
-                (CityGeometry.Contains(ring.Outline,city.Site.Centre) ? main : minor).Add(ring);
+                (CityGeometry.Contains(ring.Outline,city.Site.Centre) ? main : minor)?.Add(ring);
             }
             main.Sort((x,y)=>Math.Abs(CityGeometry.SignedArea(y.Outline)).CompareTo(Math.Abs(CityGeometry.SignedArea(x.Outline))));
+            return main;
+        }
+
+        // A distant map only needs the outer road crossings. Use the same
+        // chord and gate spacing as the street mesh, without subdividing
+        // walls, surveying siege approaches or retaining the growth graph.
+        public static IReadOnlyList<Portal> OuterPortals(CityGrowth city)
+        {
+            var main=MainWalls(city,null);
+            if(main.Count==0)return Array.Empty<Portal>();
+            return new CityStreetWallPlan(main[0],0,city.Graph,null,portalsOnly:true).Portals;
+        }
+
+        public static List<CityStreetWallPlan> Build(CityGrowth city)
+        {
+            var minor = new List<CityWall>();
+            var main = MainWalls(city,minor);
             var rings = new List<CityStreetWallPlan>();
             for (int i=0;i<main.Count;i++) rings.Add(new CityStreetWallPlan(main[i],i,city.Graph,city.Site.Terrain));
             foreach (var hamlet in minor) rings.Add(new CityStreetWallPlan(hamlet,-1,city.Graph,city.Site.Terrain));
             return rings;
         }
 
-        CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets,ICityTerrain terrain)
+        CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets,ICityTerrain terrain,bool portalsOnly=false)
         {
             Wall=wall;
             Rank=rank;
@@ -112,6 +130,7 @@ namespace Orbis.Flat
                 int section=SectionAt(centre);
                 Portals.Add(new Portal(centre,u,u.Perp*winding,station,section/5,section,(right-left).Length));
             }
+            if(portalsOnly)return;
             // Split at the corners and the exact threshold of every opening. No
             // segment straddles a door leaf, irrespective of the zoom level.
             var cuts=new List<double>(vertex);
@@ -133,6 +152,24 @@ namespace Orbis.Flat
                     var outward=(b-a).Normalized.Perp*winding;
                     Spans.Add(new Span(a,b,outward,GateAt(begin+size*(j+.5)/n,HalfGate),SectionAt((a+b)*.5)));
                 }
+            }
+            // Neighbouring pieces follow the same outline. Bound short runs
+            // once so a street query need not intersect the entire perimeter.
+            groupBounds=new (double,double,double,double)[(Spans.Count+GroupSize-1)/GroupSize];
+            for(int k=0;k<groupBounds.Length;k++)
+            {
+                int start=k*GroupSize, end=Math.Min(start+GroupSize,Spans.Count);
+                var corner=Spans[start].A;
+                double left=corner.X, right=corner.X, bottom=corner.Y, top=corner.Y;
+                for(int j=start;j<end;j++)
+                {
+                    var piece=Spans[j];
+                    left=Math.Min(left,Math.Min(piece.A.X,piece.B.X));
+                    right=Math.Max(right,Math.Max(piece.A.X,piece.B.X));
+                    bottom=Math.Min(bottom,Math.Min(piece.A.Y,piece.B.Y));
+                    top=Math.Max(top,Math.Max(piece.A.Y,piece.B.Y));
+                }
+                groupBounds[k]=(left-1e-6,bottom-1e-6,right+1e-6,top+1e-6);
             }
             // Each campaign sector can be hundreds of metres long. Pick one piece
             // for the hole, away from the doors, with the widest continuous deck.
@@ -216,9 +253,19 @@ namespace Orbis.Flat
                 var half=gate.Along*(gate.Width*.5);
                 if (CityGeometry.Intersect(a,b,gate.Centre-half,gate.Centre+half,out _,out _)) return true;
             }
-            foreach (var span in Spans)
-                if (span.Gate<0 && CityGeometry.Intersect(a,b,span.A,span.B,out _,out _) && SpanStage(span,damage)<3)
-                    return true;
+            double x0=Math.Min(a.X,b.X), x1=Math.Max(a.X,b.X), y0=Math.Min(a.Y,b.Y), y1=Math.Max(a.Y,b.Y);
+            for(int k=0;k<groupBounds.Length;k++)
+            {
+                var box=groupBounds[k];
+                if(x1<box.x0 || y1<box.y0 || x0>box.x1 || y0>box.y1)continue;
+                int start=k*GroupSize, end=Math.Min(start+GroupSize,Spans.Count);
+                for(int j=start;j<end;j++)
+                {
+                    var span=Spans[j];
+                    if(span.Gate<0 && CityGeometry.Intersect(a,b,span.A,span.B,out _,out _) && SpanStage(span,damage)<3)
+                        return true;
+                }
+            }
             return false;
         }
     }

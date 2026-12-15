@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Orbis.Planet;
 using UnityEngine;
@@ -24,7 +25,56 @@ namespace Orbis.Flat
         static readonly long SurveyBudgetTicks = Math.Max(1L, System.Diagnostics.Stopwatch.Frequency * 2 / 1000);
         const float NearFrom = .10f, NearFull = .22f;   // pixels per city metre at which the near picture fades in
 
-        sealed class Painted { public int Built = -1, Building = -1; public CityStreetAccess Access; public CityParcelIndex Paving; public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
+        sealed class Painted { public bool NearOnly; public int Built = -1, Building = -1; public CityStreetAccess Access; public CityParcelIndex Paving; public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
+
+        // A finished upload relinquishes its CPU image. One spare per common
+        // resolution bounds idle storage to 17 MiB, shared with the moving window.
+        // Workers take exclusive ownership; an in-flight strip never returns here.
+        sealed class RasterBuffers
+        {
+            byte[] far, near;
+
+            public byte[] Take(int size)
+            {
+                if (size == NearSize) return Interlocked.Exchange(ref near, null);
+                if (size == FarSize) return Interlocked.Exchange(ref far, null);
+                return null;
+            }
+
+            public void Return(byte[] pixels)
+            {
+                if (pixels == null) return;
+                if (pixels.Length == NearSize * NearSize * 4) Interlocked.CompareExchange(ref near, pixels, null);
+                else if (pixels.Length == FarSize * FarSize * 4) Interlocked.CompareExchange(ref far, pixels, null);
+            }
+
+            public void Clear()
+            {
+                Interlocked.Exchange(ref near, null);
+                Interlocked.Exchange(ref far, null);
+            }
+        }
+
+        readonly RasterBuffers buffers = new RasterBuffers();
+
+        // One spare plan for the town just outside the four near sheets. A worker
+        // writes only its own slot. Replacing the slot also releases a superseded
+        // result, even if its completed map stays offscreen until eviction.
+        sealed class EdgePlan { public CityViewResult Result; }
+        EdgePlan edgePlan;
+        Entry edgeTown;
+
+        EdgePlan ReserveEdge(Entry e, CityViewResult plan = null)
+        {
+            edgeTown = e;
+            return edgePlan = new EdgePlan { Result = plan };
+        }
+
+        void ClearEdge()
+        {
+            edgeTown = null;
+            edgePlan = null;
+        }
 
         sealed class Entry
         {
@@ -40,7 +90,8 @@ namespace Orbis.Flat
             public bool PublishedFirstFar;
             public float Half, BoundHalf;
             public GameObject Go; public MeshFilter Filter; public FlatScrollNavigator.CityDrape Terrain; public Mesh Mesh; public Material Mat;
-            public float SceneryWeight = 1;
+            public MeshRenderer Renderer;
+            public float SceneryWeight = 1, PaperWeight = 1, Blend;
             public int Revision = -1; public DrapeGrid Grid; public float LastSeen, NextCheck; public bool Failed;
             public int[] History;
             public CitySiegeMarks Marks; public long Siege, TaskSiege, ShownSiege;
@@ -110,6 +161,7 @@ namespace Orbis.Flat
         readonly Transform parent;
         readonly Shader shader;
         readonly List<int> evict = new List<int>();
+        readonly List<Entry> sheets = new List<Entry>();
         static readonly int FarId = Shader.PropertyToID("_Far"), NearId = Shader.PropertyToID("_Near"), BlendId = Shader.PropertyToID("_Blend");
         static readonly int SceneryWeightId = Shader.PropertyToID("_ParchmentSceneryWeight");
         readonly List<Task> workers = new(MaxTasks);
@@ -184,14 +236,7 @@ namespace Orbis.Flat
         internal void SetPaperOpacity(int key, float opacity, FlatScrollNavigator nav)
         {
             if (!entries.TryGetValue(key, out var entry) || !entry.Mat) return;
-            entry.SceneryWeight = Mathf.Clamp01(opacity) * nav.ParchmentSceneryWeight;
-            entry.Mat.SetFloat(SceneryWeightId, entry.SceneryWeight);
-            if(entry.Outposts!=null) foreach(var o in entry.Outposts)
-            {
-                if(!o.Mat) continue;
-                o.SceneryWeight=entry.SceneryWeight;
-                o.Mat.SetFloat(SceneryWeightId,entry.SceneryWeight);
-            }
+            entry.PaperWeight = Mathf.Clamp01(opacity) * nav.ParchmentSceneryWeight;
         }
         internal int PioneerBuildingCount(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.PioneerBuildings : -1;
         internal int PioneerConstructionCount(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.PioneerConstruction : -1;
@@ -241,6 +286,8 @@ namespace Orbis.Flat
                 }
                 float ppm = PixelsPerMetre(nav, site, tileAngle);
                 bool wantNear = rank < MaxNear && ppm > NearFrom * .7f;
+                bool atEdge = rank == MaxNear && ppm > NearFrom * .7f;
+                if (e == edgeTown && !wantNear && !atEdge) ClearEdge();
                 if (pioneer)
                 {
                     e.Marks = PreviewSiege ?? siege?.Invoke(site);
@@ -296,7 +343,11 @@ namespace Orbis.Flat
                     e.Marks = PreviewSiege ?? siege?.Invoke(site);
                     e.Siege = e.Marks?.Signature ?? 0;
                     e.Facilities = e.Era == e.LiveEra ? CityFacilitySnapshot.Capture(site, town, false) : null;
-                    if (!wantNear && e.Marks == null && e.Task == null && e.ShownSiege == 0) e.Kept = null;
+                    if (!wantNear && e.Marks == null && e.Task == null && e.ShownSiege == 0)
+                    {
+                        if (atEdge && e.Kept != null && edgeTown == null) ReserveEdge(e, e.Kept);
+                        e.Kept = null;
+                    }
                 }
                 if (e.Facilities?.Contracts is CityConstructionBook book)
                     nearSize = book.Count <= 2 ? 512 : book.Count <= 24 ? 1024 : NearSize;
@@ -305,55 +356,101 @@ namespace Orbis.Flat
                     // The detached worker only owns its old snapshot and still counts against MaxTasks.
                     // Keep displaying the previous picture until the replacement is complete.
                     DiscardUpload(e);
+                    if (edgeTown == e) ClearEdge();
                     e.Survey = null; e.Task = null; e.Kept = null;
                     e.TaskStep = e.KeptStep = -1; e.Failed = false;
                 }
                 if (e.Task != null && e.Task.IsCompleted) Finish(e, ref usedUploadBudget);
+                // Only read a worker's slot after its matching far map was published.
+                if (e == edgeTown && e.Task == null)
+                {
+                    if (e.Failed || !e.Far || e.Capital != e.TaskCapital || e.KeptEra != e.Era ||
+                        e.KeptStep != e.Step || e.KeptWorks != (e.Facilities?.Signature ?? 0) || e.ShownSiege != e.Siege)
+                        ClearEdge();
+                    else if (wantNear && e.Near && e.NearSize >= nearSize)
+                    {
+                        e.Kept = edgePlan.Result;
+                        ClearEdge();
+                    }
+                }
                 bool stale = !e.Far || e.Capital!=e.TaskCapital || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && (!e.Near && !e.WantNear || nearSize > e.TaskNearSize || e.Kept == null);
                 if (e.Task == null && stale && !e.Failed && e.History != null && workers.Count < MaxTasks && !usedSurveyBudget)
                 {
                     usedSurveyBudget = true;
                     e.Survey ??= new CityViewTerrain.Survey(town, CityViewTerrain.MapHalfExtent, all);
                     if (e.Survey.Advance(System.Diagnostics.Stopwatch.GetTimestamp() + SurveyBudgetTicks))
-                        Start(e, town, all, wantNear, nearSize);
+                        Start(e, town, all, wantNear, nearSize, atEdge);
                 }
                 if (!e.Far || hidden != null && hidden(site)) { if (e.Go && e.Go.activeSelf) e.Go.SetActive(false); continue; }
-                EnsureMesh(e, nav, tileAngle);
+                // StreetPlan needs an active sheet, including on a first publication.
+                // Reprojection of an existing sheet waits for this frame's street opacity.
+                if (!e.Go) EnsureMesh(e, nav, tileAngle);
                 if (!e.Go.activeSelf) e.Go.SetActive(true);
-                if (e.Outposts != null)
-                    foreach (var outpost in e.Outposts)
-                    {
-                        EnsureMesh(outpost, nav, tileAngle, e.Go.transform);
-                        BindCityLighting(nav, outpost);
-                    }
-                e.Mat.SetFloat(BlendId, e.Near ? Mathf.SmoothStep(0, 1, Mathf.InverseLerp(NearFrom, NearFull, ppm)) : 0);
+                float blend = e.Near ? Mathf.SmoothStep(0, 1, Mathf.InverseLerp(NearFrom, NearFull, ppm)) : 0;
+                if (e.Blend != blend) { e.Blend = blend; e.Mat.SetFloat(BlendId, blend); }
                 if (wantNear && detailCandidate==null && e.Kept!=null && e.Near && e.SceneryWeight>.05f &&
                     ppm*2*e.Half > e.NearSize*1.32f && !nav.IsAtlas)
                 {
                     detailCandidate=e;
                     detailPpm=ppm;
                 }
-                BindCityLighting(nav, e);
             }
             FocusWindow(nav,detailCandidate,detailPpm,ref usedUploadBudget);
             // forget towns long out of view, and the near pictures of all but the closest few
             evict.Clear();
-            int near = 0;
+            sheets.Clear();
+            int near = 0, plans = 0;
             foreach (var pair in entries)
             {
                 var e = pair.Value;
                 if (now - e.LastSeen > 20f && (e.Task == null || e.Task.IsCompleted)) { evict.Add(pair.Key); continue; }
                 if ((fullyPrinted || now - e.LastSeen > .5f) && e.Go && e.Go.activeSelf) e.Go.SetActive(false);
-                Register(e,e.Go && e.Go.activeSelf ? nav.StreetCover : null);
+                bool active = e.Go && e.Go.activeSelf;
+                Register(e, active ? nav.StreetCover : null);
+                if (active && !e.PioneerMode)
+                {
+                    e.PaperWeight = nav.ParchmentSceneryWeight;
+                    sheets.Add(e);
+                }
                 if (e.Near) near++;
+                if (e.Kept != null) plans++;
             }
             foreach (int key in evict) { Release(entries[key]); entries.Remove(key); }
+            if (edgeTown != null && (fullyPrinted || now - edgeTown.LastSeen > .5f || plans >= MaxNear + 2))
+                ClearEdge();
             if (near > MaxNear + 2)
                 foreach (var e in entries.Values)
                     if (e.Near && now - e.LastSeen > 1f) { UnityEngine.Object.Destroy(e.Near); e.Near = null; e.WantNear = false; if (e.Mat) e.Mat.SetTexture(NearId, e.Far); }
         }
 
-        void Start(Entry e, TownSettlement town, IReadOnlyList<TownSite> all, bool wantNear, int nearSize)
+        // Commit the street and satellite fades once. An invisible full-screen map
+        // still costs all its terrain vertex and texture samples at zero alpha.
+        // Keep its object active for picking, coverage and the shared street plan.
+        internal void FinishDraw(FlatScrollNavigator nav, float tileAngle)
+        {
+            foreach (var sheet in sheets)
+            {
+                Present(sheet, sheet.PaperWeight, null);
+                if (sheet.Outposts == null) continue;
+                foreach (var outpost in sheet.Outposts)
+                    Present(outpost, sheet.PaperWeight, sheet.Go.transform);
+            }
+
+            void Present(Entry e, float weight, Transform owner)
+            {
+                if (weight > 0)
+                {
+                    EnsureMesh(e, nav, tileAngle, owner);
+                    FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial, e.Mat);
+                }
+                if (!e.Renderer || e.SceneryWeight == weight) return;
+                if ((e.SceneryWeight > 0) != (weight > 0)) e.Renderer.enabled = weight > 0;
+                e.SceneryWeight = weight;
+                e.Mat.SetFloat(SceneryWeightId, weight);
+            }
+        }
+
+        void Start(Entry e, TownSettlement town, IReadOnlyList<TownSite> all, bool wantNear, int nearSize, bool atEdge)
         {
             e.TaskNearSize = wantNear ? nearSize : 0;
             var site = e.Site;
@@ -367,35 +464,49 @@ namespace Orbis.Flat
             var marks = e.Marks; long signature = e.Siege;
             var facilities = e.Facilities;
             long works = e.TaskWorks = facilities?.Signature ?? 0;
-            var kept = e.Kept != null && e.Kept.City.Site.IsCapital==citySite.IsCapital && e.KeptEra == era && e.KeptStep == step && e.KeptWorks == works ? e.Kept : null;
+            var candidate = e.Kept ?? (edgeTown == e ? edgePlan.Result : null);
+            if (edgeTown == e) ClearEdge();
+            var kept = candidate != null && candidate.City.Site.IsCapital == citySite.IsCapital &&
+                e.KeptEra == era && e.KeptStep == step && e.KeptWorks == works ? candidate : null;
+            var spare = atEdge && marks == null ? ReserveEdge(e) : null;
+            bool nearOnly = wantNear && kept != null && e.Far && e.Access != null && e.ShownEra == era &&
+                e.ShownWorks == works && e.ShownSiege == signature;
+            var pixels = buffers;
             e.Task = Task.Run(() =>
             {
-                var painted = new Painted { Era = era, Step = step, NearSize = nearSize, Siege = signature, Works = works };
+                var painted = new Painted { NearOnly = nearOnly, Era = era, Step = step, NearSize = nearSize, Siege = signature, Works = works };
                 try
                 {
                     var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts);
                     if (result.Error != null) throw result.Error;
                     if (wantNear || marks != null) painted.Result = result;
                     double half = CityMapRaster.Extent(result.City);
-                    painted.Half = (float)half;
-                    painted.Access = new CityStreetAccess(result.City,result.Layout,half);
-                    painted.Paving = CityParcelIndex.Paving(result.City,half);
-                    if (result.City.Contracts != null)
+                    if (!nearOnly)
                     {
-                        painted.Built = painted.Building = 0;
-                        foreach (var b in result.City.Frontages)
-                            if (b.Construction > 0) painted.Building++; else painted.Built++;
+                        painted.Half = (float)half;
+                        painted.Access = new CityStreetAccess(result.City,result.Layout,half);
+                        painted.Paving = CityParcelIndex.Paving(result.City,half);
+                        CityRoadCover.AddBridgeBases(painted.Paving,result.Layout);
+                        if (result.City.Contracts != null)
+                        {
+                            painted.Built = painted.Building = 0;
+                            foreach (var b in result.City.Frontages)
+                                if (b.Construction > 0) painted.Building++; else painted.Built++;
+                        }
+                        foreach (var work in result.Layout.Facilities)
+                        {
+                            if (Math.Max(Math.Abs(work.Centre.X), Math.Abs(work.Centre.Y)) + work.Width < half) continue;
+                            painted.Outposts ??= new List<(CityPoint, float, byte[])>();
+                            float radius = (float)Math.Max(work.Width, work.Depth);
+                            painted.Outposts.Add((work.Centre, radius,
+                                Premultiply(CityMapRaster.Render(result.City, result.Layout, 96, radius, true, outpost: work))));
+                        }
+                        painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, FarSize, half, false, marks,
+                            reuse: pixels.Take(FarSize)));
                     }
-                    foreach (var work in result.Layout.Facilities)
-                    {
-                        if (Math.Max(Math.Abs(work.Centre.X), Math.Abs(work.Centre.Y)) + work.Width < half) continue;
-                        painted.Outposts ??= new List<(CityPoint, float, byte[])>();
-                        float radius = (float)Math.Max(work.Width, work.Depth);
-                        painted.Outposts.Add((work.Centre, radius,
-                            Premultiply(CityMapRaster.Render(result.City, result.Layout, 96, radius, true, outpost: work))));
-                    }
-                    painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, FarSize, half, false, marks));
-                    if (wantNear) painted.Near = Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks));
+                    if (wantNear) painted.Near = Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks,
+                        reuse: pixels.Take(nearSize)));
+                    if (spare != null) spare.Result = result;
                 }
                 catch (Exception ex) { painted.Error = ex; }
                 return painted;
@@ -409,6 +520,7 @@ namespace Orbis.Flat
             {
                 int a = rgba[k + 3];
                 if (a == 255) continue;
+                if (a == 0) { rgba[k] = rgba[k + 1] = rgba[k + 2] = 0; continue; }
                 rgba[k] = (byte)(rgba[k] * a / 255); rgba[k + 1] = (byte)(rgba[k + 1] * a / 255); rgba[k + 2] = (byte)(rgba[k + 2] * a / 255);
             }
             return rgba;
@@ -418,7 +530,7 @@ namespace Orbis.Flat
         {
             var task = e.Task;
             var painted = task.Status == TaskStatus.RanToCompletion ? task.Result : new Painted { Error = task.Exception };
-            if (painted.Error != null || painted.Far == null)
+            if (painted.Error != null || (painted.NearOnly ? painted.Near == null : painted.Far == null))
             {
                 e.Task = null;
                 DiscardUpload(e);
@@ -428,9 +540,11 @@ namespace Orbis.Flat
             }
             try
             {
-                if (painted.Era != e.Era || painted.Step != e.Step || painted.Siege != e.Siege ||
+                if (painted.NearOnly && !e.Far || e.TaskCapital != e.Capital ||
+                    painted.Era != e.Era || painted.Step != e.Step || painted.Siege != e.Siege ||
                     painted.Works != (e.Facilities?.Signature ?? 0))
                 {
+                    if (e == edgeTown) ClearEdge();
                     e.Task = null;
                     DiscardUpload(e);
                     return;
@@ -451,24 +565,30 @@ namespace Orbis.Flat
                     if (!e.Upload.Advance(painted.Near)) return;
                 }
                 e.Task = null;
-                if (e.Near && painted.Near == null && (e.ShownEra != painted.Era || e.ShownWorks != painted.Works || e.ShownSiege != painted.Siege || e.KeptStep != painted.Step))
-                { UnityEngine.Object.Destroy(e.Near); e.Near = null; e.WantNear = false; }
-                e.ShownEra = painted.Era; e.ShownSiege = painted.Siege; e.ShownWorks = e.KeptWorks = painted.Works;
-                if (e.Outposts != null) { foreach (var patch in e.Outposts) Release(patch); e.Outposts.Clear(); }
-                if (painted.Outposts != null)
-                    foreach (var source in painted.Outposts)
-                    {
-                        e.Outposts ??= new List<Entry>();
-                        e.Outposts.Add(new Entry { Site = e.Site, Centre = source.at, Half = source.half,
-                            Far = Upload(null, source.rgba, 96, e.Site.Name + " worksite") });
-                    }
-                if (e.Access != painted.Access) StreetRevision++;
-                e.Access = painted.Access; e.Paving = painted.Paving;
-                e.PioneerBuildings = painted.Built;
-                e.PioneerConstruction = painted.Building;
-                e.Kept = painted.Result; e.KeptEra = painted.Era; e.KeptStep = painted.Step;
-                e.Half = painted.Half;
-                if (!e.PublishedFirstFar) e.Far = Upload(e.Far, painted.Far, FarSize, e.Site.Name + " far");
+                if (!painted.NearOnly)
+                {
+                    // A far-only repaint can also follow a new capital or terrain survey.
+                    // Never pair the replacement with a near map from the old layout.
+                    if (e.Near && painted.Near == null)
+                    { UnityEngine.Object.Destroy(e.Near); e.Near = null; e.WantNear = false; }
+                    e.ShownEra = painted.Era; e.ShownSiege = painted.Siege; e.ShownWorks = e.KeptWorks = painted.Works;
+                    if (e.Outposts != null) { foreach (var patch in e.Outposts) Release(patch); e.Outposts.Clear(); }
+                    if (painted.Outposts != null)
+                        foreach (var source in painted.Outposts)
+                        {
+                            e.Outposts ??= new List<Entry>();
+                            e.Outposts.Add(new Entry { Site = e.Site, Centre = source.at, Half = source.half,
+                                Far = Upload(null, source.rgba, 96, e.Site.Name + " worksite") });
+                        }
+                    if (e.Access != painted.Access) StreetRevision++;
+                    e.Access = painted.Access; e.Paving = painted.Paving;
+                    e.PioneerBuildings = painted.Built;
+                    e.PioneerConstruction = painted.Building;
+                    e.KeptEra = painted.Era; e.KeptStep = painted.Step;
+                    e.Half = painted.Half;
+                    if (!e.PublishedFirstFar) e.Far = Upload(e.Far, painted.Far, FarSize, e.Site.Name + " far");
+                }
+                e.Kept = painted.Result;
                 if (painted.Near != null)
                 {
                     if (e.Upload != null)
@@ -488,6 +608,15 @@ namespace Orbis.Flat
                 DiscardUpload(e);
                 e.Failed = true;
                 Debug.LogWarning($"City map of {e.Site.Name} could not be shown: {ex.Message}");
+            }
+            finally
+            {
+                if (e.Task != task)
+                {
+                    buffers.Return(painted.Far);
+                    buffers.Return(painted.Near);
+                    painted.Far = painted.Near = null;
+                }
             }
         }
 
@@ -519,7 +648,9 @@ namespace Orbis.Flat
                 e.Mat.SetTexture(FarId, e.Far); e.Mat.SetTexture(NearId, e.Near ? e.Near : e.Far);
                 e.Filter = e.Go.GetComponent<MeshFilter>();
                 e.Filter.sharedMesh = e.Mesh;
-                var renderer = e.Go.GetComponent<MeshRenderer>();
+                e.Blend = 0;
+                e.SceneryWeight = 1;
+                var renderer = e.Renderer = e.Go.GetComponent<MeshRenderer>();
                 renderer.sharedMaterial = e.Mat; renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
                 renderer.lightProbeUsage = LightProbeUsage.Off;
                 e.Revision = -1;
@@ -590,6 +721,9 @@ namespace Orbis.Flat
 
         public void Hide()
         {
+            sheets.Clear();
+            ClearEdge();
+            buffers.Clear();
             ClearFocus();
             foreach (var e in entries.Values)
             {
@@ -605,8 +739,9 @@ namespace Orbis.Flat
             e.PublishedFirstFar = false;
         }
 
-        static void Release(Entry e)
+        void Release(Entry e)
         {
+            if (edgeTown == e) ClearEdge();
             Register(e,null);
             DiscardUpload(e);
             if (e.Outposts != null) foreach (var patch in e.Outposts) Release(patch);
@@ -623,7 +758,10 @@ namespace Orbis.Flat
             windowUpload?.Dispose();
             foreach (var e in entries.Values) Release(e);
             entries.Clear();
+            sheets.Clear();
             workers.Clear();
+            ClearEdge();
+            buffers.Clear();
         }
     }
 }

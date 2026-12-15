@@ -63,6 +63,7 @@ namespace Orbis.Flat
                 maps.SetPaperOpacity(adjacent.Key,1-fade,nav);
                 AdjacentSites++;
             }
+            JoinFootways();
         }
 
         void ReleaseDistricts()

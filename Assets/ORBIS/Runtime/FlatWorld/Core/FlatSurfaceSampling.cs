@@ -42,7 +42,10 @@ namespace Orbis.Flat
         { return SampleShore(world,world.Facts,x,y); }
         internal static float SampleShore(WorldData world,FlatTerrainFacts facts,float x,float y)
         {
-            float distance=Sample(facts.ShoreDistance,world.Width,world.Height,x,y);
+            return RefineShore(world,x,y,Sample(facts.ShoreDistance,world.Width,world.Height,x,y));
+        }
+        internal static float RefineShore(WorldData world,float x,float y,float distance)
+        {
             float fade=FMath.Clamp((Math.Abs(distance)-.2f)/.7f,0,1);fade=fade*fade*(3-2*fade);
             if(fade==1f)return distance;
             return distance+ShoreDetail(x,y,world.Width,world.Height)*(1-fade);

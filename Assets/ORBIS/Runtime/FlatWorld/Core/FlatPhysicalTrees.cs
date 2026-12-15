@@ -303,15 +303,33 @@ namespace Orbis.Flat
         // surveyed banks and settlement clearings as the standing timber.
         internal static bool AllowsGrass(WorldData w,int tile,double x,double y,double lon,double lat)
         {
-            const float margin = .006f;
+            float riverDistance=float.PositiveInfinity;
+            return AllowsGrass(w,tile,x,y,lon,lat,ref riverDistance);
+        }
+
+        const float GrassMargin = .006f;
+
+        internal static bool GrassAboveShore(WorldData w,double x,double y,double lon,double lat) =>
+            InlandBounds(w,x,y,x,y,GrassMargin) || DryCrown(w,lon,lat,GrassMargin);
+
+        // The ground-cover pass may already have sampled the static shore.
+        // Only reuse the river distance within the same water stage.
+        internal static bool AllowsGrass(WorldData w,int tile,double x,double y,double lon,double lat,ref float riverDistance,
+            bool? aboveShore=null)
+        {
+            const float margin = GrassMargin;
             var structure = w.Buildings[tile];
             if ((structure != Structure.None && structure != Structure.Road) || FlatTerrainAnalysis.AreaWater(w.Water[tile])) return false;
             double fx = x - (tile % w.Width), fy = y - (tile / w.Width);
             if (structure == Structure.Road && RoadCoversTrunk(ConnectedRoadArms(w,tile),(fx - .5)*Math.Cos(lat),fy - .5,.04f,Math.Cos(lat))) return false;
             var rivers = w.Facts.RiverCurves;
-            if ((rivers == null || rivers.SegmentCount == 0 || rivers.TileSegmentCount(tile) > 0) &&
-                FlatWaterGeometry.RiverDistance(w,tile,(float)fx,(float)fy) <= margin) return false;
-            if (!InlandBounds(w,x,y,x,y,margin) && !DryCrown(w,lon,lat,margin)) return false;
+            if (rivers == null || rivers.SegmentCount == 0 || rivers.TileSegmentCount(tile) > 0)
+            {
+                if(float.IsPositiveInfinity(riverDistance))
+                    riverDistance=FlatWaterGeometry.RiverDistance(w,tile,(float)fx,(float)fy);
+                if(riverDistance<=margin)return false;
+            }
+            if (!(aboveShore ?? GrassAboveShore(w,x,y,lon,lat))) return false;
             if (Worlds.TryGetValue(w,out var state)) lock (state)
             {
                 if (InsideTown(state,tile,lon,lat,margin*Tau/w.Width)) return false;

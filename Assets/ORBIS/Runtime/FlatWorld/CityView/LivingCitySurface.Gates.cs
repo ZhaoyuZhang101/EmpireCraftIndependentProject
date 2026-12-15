@@ -108,12 +108,15 @@ namespace Orbis.Flat
             }
         }
 
-        internal bool GateAt(Vector2 screen,out int side)
+        internal bool GateAt(Vector2 screen,out int side) =>
+            HitGate(screen,out side,out float d) && (HouseAt(screen,out var roof)==null || d<roof);
+
+        bool HitGate(Vector2 screen,out int side,out float nearest)
         {
             side=-1;
+            nearest=float.MaxValue;
             if (rings==null || !Visible || frame.PixelsPerMetre < 1.2f) return false;
             var ray=new Ray(frame.Ground(screen,1024),frame.Forward);
-            float nearest=float.MaxValue;
             foreach (var ring in rings)
             {
                 if (Fallen(ring)) continue;
@@ -129,7 +132,7 @@ namespace Orbis.Flat
                     side=gate.Face;
                 }
             }
-            return side>=0 && (HouseAt(screen,out var roof)==null || nearest < roof);
+            return side>=0;
         }
         internal string GateTip(int side)
         {

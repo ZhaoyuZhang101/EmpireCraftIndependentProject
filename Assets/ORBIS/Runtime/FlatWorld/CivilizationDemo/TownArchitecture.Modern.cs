@@ -253,7 +253,7 @@ namespace Orbis.Flat
             {
                 int mullions = Mathf.Max(2, Mathf.RoundToInt(w / .55f));
                 for (int i = 0; i <= mullions; i++)
-                    a.Box(cx - w * .46f + w * .92f * i / mullions, .06f, zFront - .08f, .035f, h * .72f, .04f, MDarkMetal);
+                    a.Box(cx - w * .46f + w * .92f * i / mullions, .06f, zFront - .08f, .035f, h * .72f + .012f, .04f, MDarkMetal);
                 a.Box(cx - w * .30f, .06f, zFront - .09f, w * .18f, h * .66f, .03f, MDarkMetal); // door frame
             }
             // Sloped canvas awning + glowing signboard band
@@ -362,141 +362,316 @@ namespace Orbis.Flat
 
         // ---------------------------------------------------------------- commercial
 
+        // All four elevations use the same exterior plane. Thin glazing and
+        // painted trim need one face each, leaving solids for projecting eaves.
+        readonly struct ShopWall
+        {
+            readonly Form form;
+            readonly Vector3 origin, along, outward;
+
+            internal ShopWall(Form form, float x, float z, int sign, bool side = false)
+            {
+                this.form = form;
+                origin = P(x, 0, z);
+                along = side ? Vector3.forward : Vector3.right;
+                outward = side ? Vector3.right * sign : Vector3.forward * sign;
+            }
+
+            internal void Panel(float centre, float y, float width, float height, float relief, uint paint)
+            {
+                var a = origin + along * (centre - width * .5f) + Vector3.up * y + outward * relief;
+                var dx = along * width;
+                var up = Vector3.up * height;
+                form.Quad(a, a + dx, a + dx + up, a + up, outward, paint);
+            }
+
+            internal void Window(float centre, float y, float width, float height, uint glass = MGlassDark)
+            {
+                if (form.simple)
+                {
+                    Panel(centre, y, width, height, .012f, glass);
+                    return;
+                }
+                // Recess, transom, mullion and light stone sill. Keep the
+                // offsets inside the roof drip line even on the narrow walls.
+                Panel(centre, y - .026f, width + .056f, height + .052f, .009f, 0x263439);
+                Panel(centre, y, width, height, .014f, glass);
+                Panel(centre, y + height * .73f, width, height * .27f, .017f, MGlass);
+                Panel(centre, y + height * .69f, width, .024f, .020f, 0xa3aba4);
+                Panel(centre, y, .027f, height, .022f, 0xb8bab0);
+                Panel(centre, y - .047f, width + .094f, .048f, .026f, 0xc5b79f);
+                var centrePoint = origin + along * centre + outward * .021f;
+                GlowPane(centrePoint.x, y, centrePoint.z,
+                    along.x != 0 ? width : .012f, height, along.x != 0 ? .012f : width, along.x != 0);
+            }
+
+            internal void ServiceDoor(float x, float width, uint paint)
+            {
+                Panel(x, 0, width, .98f, .011f, MDarkMetal);
+                Panel(x, .025f, width - .065f, .92f, .016f, paint);
+                if (form.simple) return;
+                Panel(x, .59f, width - .15f, .238f, .019f, MGlassDark);
+                Panel(x + width * .28f, .377f, .036f, .133f, .022f, 0xdec08c);
+                Panel(x, .966f, width + .09f, .057f, .026f, 0xae9779);
+                for (int i = 0; i < 3; i++)
+                    Panel(x, .129f + .072f * i, width - .145f, .026f, .023f, MDarkMetal);
+            }
+        }
+
         static void ConvenienceStreet(Form a, bool twoStorey = false)
         {
-            const float w = 3.10f, d = 1.94f, cx = 0f, cz = .18f;
-            float groundH = 1.30f;
-            float h = twoStorey ? groundH + 1.20f : groundH + .30f;
-            float front=cz-d*.5f;
-            uint fabric=twoStorey ? 0x486e50u : 0xb64e38u;
-            uint keepsign=twoStorey ? MWhite : 0xd3a654u;
-            a.Box(cx, 0, cz, w, h, d, twoStorey ? MBeige : MTile);
-            GroundShopfront(a, cx - w * .25f, front, w * .48f, groundH, fabric, keepsign);
-            GroundShopfront(a, cx + w * .25f, front, w * .48f, groundH, 0x346179, 0x527d89);
-            if (twoStorey) WindowGrid(a, cx, cz, w, d, groundH, 1, 1.20f, 4, 2, MGlass, MDarkMetal, winH: .62f);
-            a.Box(cx, h, cz, w + .08f, .10f, d + .08f, MRoofDark);
-            // Same silhouette on the approach. Put the grocer's produce symbol
-            // and the roof equipment on the detailed instance only.
-            float board=cz+d*.3f;
-            a.Box(cx,h+.23f,board,1.50f,.47f,.065f,0x395950);
-            for (int side=-1;side<=1;side+=2)
-                a.Box(side*.57f,h+.10f,board+.055f,.043f,.60f,.045f,MDarkMetal);
+            const float w = 3.10f, d = 1.94f, cz = .18f, ground = 1.30f;
+            float h = twoStorey ? ground + 1.20f : ground + .30f;
+            float front = cz - d * .5f, back = cz + d * .5f;
+            uint fabric = twoStorey ? 0x486e50u : 0xb64e38u;
+            a.Box(0, 0, cz, w, h, d, twoStorey ? MBeige : MTile);
+            GroundShopfront(a, -w * .25f, front, w * .48f, ground, fabric, twoStorey ? MWhite : 0xd3a654u);
+            GroundShopfront(a, w * .25f, front, w * .48f, ground, 0x346179, 0x527d89);
+            // A delivery door and high windows leave floor space for shelves.
+            var rear = new ShopWall(a, 0, back, 1);
+            rear.Panel(0, 0, w, .22f, .006f, 0x927b65);
+            rear.ServiceDoor(-.975f, .48f, 0x45665a);
+            for (int i = 0; i < 3; i++) rear.Window(-.285f + i * .667f, .54f, .462f, .49f);
+            if (twoStorey)
+            {
+                var street = new ShopWall(a, 0, front, -1);
+                for (int i = 0; i < 4; i++)
+                {
+                    float x = (i - 1.5f) * w / 4;
+                    street.Window(x, 1.60f, .493f, .715f);
+                    rear.Window(x, 1.60f, .493f, .715f);
+                }
+                if (!a.simple) a.Box(0, 1.291f, cz, w + .064f, .079f, d + .066f, 0x9b7353);
+            }
+            // Keep the same roof, downpipes and roadside silhouette at both LODs.
+            a.Box(0, h, cz, w + .146f, .10f, d + (twoStorey ? .10f : .08f), MRoofDark);
+            float board = cz + d * .3f;
+            a.Box(0, h + .23f, board, 1.50f, .47f, .065f, 0x395950);
+            if (a.simple)
+            {
+                var facade = new ShopWall(a, 0, front, -1);
+                facade.Panel(0, ground * .80f - .16f, 2.962f, .04f, .533f, 0x6d5c48);
+            }
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var wall = new ShopWall(a, side * w * .5f, cz, side, true);
+                wall.Panel(0, 0, d, .22f, .005f, 0xa9957b);
+                for (int i = -1; i <= 1; i++) wall.Window(i * .51f, .60f, .329f, .42f);
+                if (twoStorey)
+                    for (int i = -1; i <= 1; i += 2) wall.Window(i * .46f, 1.60f, .535f, .715f);
+                if (!a.simple)
+                {
+                    a.Box(side * 1.585f, .18f, back - .11f, .058f, h - .18f, .058f, MSteel);
+                    a.Box(side * .57f, h + .10f, board + .055f, .043f, .60f, .045f, MDarkMetal);
+                }
+                // The produce emblem is readable from either street.
+                var sign = new ShopWall(a, 0, board, side);
+                sign.Panel(0, h + .285f, 1.39f, .36f, .04f, 0xeaddbb);
+                if (a.simple)
+                {
+                    sign.Panel(0, h + .10f, 1.115f, .13f, .026f, MDarkMetal);
+                    continue;
+                }
+                for (int item = -1; item <= 1; item++)
+                {
+                    float x = item * .36f;
+                    uint fruit = item == 0 ? 0xb44f2bu : item > 0 ? 0xd0902fu : 0x9ea448u;
+                    sign.Panel(x, h + .345f, .169f, .138f, .049f, fruit);
+                    sign.Panel(x, h + .375f, .214f, .088f, .050f, fruit);
+                    sign.Panel(x - .044f, h + .481f, .116f, .057f, .051f, 0x4a7642);
+                }
+                for (int stripe = -2; stripe <= 2; stripe++)
+                {
+                    float x = side * w * .25f + stripe * .274f;
+                    var p = P(x - .0455f, ground * .80f + .009f, front);
+                    var across = Vector3.right * .091f;
+                    var tip = p - Vector3.forward * .533f;
+                    a.Quad(p, p + across, tip + across, tip, Vector3.up, 0xf0e2c9);
+                    a.Quad(tip, tip + across, tip + across - Vector3.up * .169f, tip - Vector3.up * .169f,
+                        Vector3.back, 0xf0e2c9);
+                }
+            }
             if (a.simple) return;
-            for(int side=-1;side<=1;side+=2)
+            a.Box(.04f, h + .106f, cz - .13f, 1.68f, .035f, .082f, MSteel);
+            for (int i = 0; i < 2; i++)
             {
-                float z=board+side*.044f;
-                a.Box(0,h+.285f,z,1.39f,.36f,.03f,0xeaddbb);
-                for(int item=-1;item<=1;item++)
+                float x = -1.06f + i * .49f;
+                a.Box(x, h + .1f, cz - .19f, .42f, .217f, .44f, 0xb4b7b2);
+                a.Round(x, h + .31f, cz - .19f, .157f, .157f, .037f, 1, MDarkMetal, 8);
+                for (int rib = -2; rib <= 2; rib++)
                 {
-                    float x=item*.36f;
-                    a.Box(x,h+.345f,z+side*.023f,.169f,.112f,.028f,
-                        item==0?0xb44f2bu:item>0?0xd0902fu:0x9ea448u);
-                    a.Box(x,h+.375f,z+side*.023f,.214f,.088f,.028f,item==0?0xb44f2bu:item>0?0xd0902fu:0x9ea448u);
-                    a.Box(x-.044f,h+.481f,z+side*.024f,.116f,.057f,.025f,0x4a7642);
-                }
-                // High side lights above a tiled base, rain pipes at the back.
-                float edge=side*(w*.5f+.012f);
-                a.Box(edge,0,cz,.04f,.22f,d,0xa9957b);
-                a.Box(edge,.22f,cz+d*.44f,.057f,h-.22f,.058f,MSteel);
-                for(int n=-1;n<=1;n++)
-                {
-                    float at=cz+n*.51f;
-                    a.Box(edge,.56f,at,.04f,.49f,.39f,MDarkMetal);
-                    a.Box(edge+side*.019f,.60f,at,.044f,.41f,.33f,MGlass);
-                    a.Box(edge+side*.044f,.79f,at,.022f,.028f,.35f,MTile);
-                    a.Box(edge+side*.019f,.51f,at,.084f,.055f,.45f,0xb6a081);
-                }
-                float shop=side*w*.25f;
-                for(int n=-2;n<=2;n++)
-                {
-                    float x=shop+n*.274f;
-                    a.Box(x,groundH*.80f+.002f,front-.265f,.091f,.016f,.52f,0xf0e2c9);
-                    a.Box(x,groundH*.80f-.165f,front-.523f,.091f,.156f,.02f,0xf0e2c9);
+                    var p = P(x + rib * .055f, h + .354f, cz - .307f);
+                    var dx = Vector3.right * .019f;
+                    var dz = Vector3.forward * .235f;
+                    a.Quad(p, p + dx, p + dx + dz, p + dz, Vector3.up, MSteel);
                 }
             }
-            // A pair of rooftop condensers, with a short pipe to the service wall.
-            a.Box(.04f,h+.106f,cz-.13f,1.68f,.035f,.082f,MSteel);
-            for (int i=0;i<2;i++)
+            float machine = w * .445f;
+            a.Box(machine, 0, front - .22f, .26f, .59f, .22f, 0x944637);
+            var face = new ShopWall(a, machine, front - .33f, -1);
+            face.Panel(0, .265f, .208f, .265f, .009f, 0xf3e6bf);
+            face.Panel(0, .067f, .178f, .08f, .009f, MDarkMetal);
+            for (int i = 0; i < 3; i++)
             {
-                float x=-1.06f+i*.49f;
-                a.Box(x,h+.1f,cz-.19f,.42f,.217f,.44f,0xb4b7b2);
-                a.Round(x,h+.31f,cz-.19f,.157f,.157f,.037f,1,MDarkMetal,10);
-                for(int rib=-2;rib<=2;rib++)
-                    a.Box(x+rib*.055f,h+.35f,cz-.19f,.019f,.016f,.235f,MSteel);
-            }
-            float machine=w*.445f;
-            a.Box(machine,0,front-.22f,.26f,.59f,.22f,0x944637);
-            a.Box(machine,.265f,front-.336f,.208f,.265f,.014f,0xf3e6bf);
-            a.Box(machine,.067f,front-.336f,.178f,.08f,.014f,MDarkMetal);
-            for(int i=0;i<3;i++)
-                a.Box(machine-.066f+i*.066f,.30f,front-.35f,.042f,.134f,.028f,i==0?0x598493u:i==1?0xc55a43u:0xcdb258u);
-            for(int i=0;i<3;i++)
-            {
-                float x=-.9f+i*.3f;
-                a.Box(x,0,front-.22f,.28f,.18f,.228f,MWood);
-                a.Box(x,.115f,front-.22f,.285f,.048f,.234f,0xb88453);
-                for(int n=-1;n<=1;n++)
-                    a.Round(x+n*.078f,.18f,front-.22f,.051f,.08f,.067f,.63f,
-                        i==0?0xe4a13du:i==1?0x70a044u:0xc74c39u,5);
+                face.Panel((i - 1) * .066f, .30f, .042f, .134f, .019f,
+                    i == 0 ? 0x598493u : i == 1 ? 0xc55a43u : 0xcdb258u);
+                float x = -.9f + i * .3f;
+                a.Box(x, 0, front - .22f, .28f, .18f, .228f, MWood);
+                a.Box(x, .115f, front - .22f, .285f, .048f, .234f, 0xb88453);
+                for (int n = -1; n <= 1; n++)
+                    a.Round(x + n * .078f, .18f, front - .22f, .051f, .08f, .067f, .63f,
+                        i == 0 ? 0xe4a13du : i == 1 ? 0x70a044u : 0xc74c39u, 5);
             }
         }
 
         static void DepartmentMall(Form a)
         {
-            const float w = 3.20f, d = 2.04f, cx = 0f, cz = .18f, fh = 1.30f;
-            const int floors = 3;
-            float h = floors * fh + .30f;
-            a.Box(cx, 0, cz, w, h, d, MTile);
-            // Full-height glazed atrium bay at the centre of the facade
-            a.Box(cx, .10f, cz - d * .5f - .04f, w * .36f, h - .30f, .08f, MGlassLight);
-            if (!a.simple)
-                for (int f = 1; f < floors; f++)
-                    a.Box(cx, f * fh, cz - d * .5f - .09f, w * .38f, .05f, .04f, MDarkMetal);
-            // Horizontal ribbon windows on the flanks
-            for (int f = 0; f < floors; f++)
-                for (int s = -1; s <= 1; s += 2)
+            const float w = 3.20f, d = 2.04f, cz = .18f, fh = 1.30f, h = 3 * fh + .30f;
+            const float front = cz - d * .5f, back = cz + d * .5f;
+            a.Box(0, 0, cz, w, h, d, 0xe1d6c3);
+            var street = new ShopWall(a, 0, front, -1);
+            var rear = new ShopWall(a, 0, back, 1);
+            rear.Panel(0, 0, w, .244f, .006f, 0x786c5d);
+            rear.ServiceDoor(0, .58f, 0x496661);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                // Mount the windows on the exterior wall. Both flanks share
+                // the three-storey cornice with the entrance and loading side.
+                var wall = new ShopWall(a, side * w * .5f, cz, side, true);
+                wall.Panel(0, 0, d, .244f, .006f, 0x786c5d);
+                for (int f = 0; f < 3; f++)
                 {
-                    a.Box(cx + s * w * .32f, f * fh + fh * .30f, cz - d * .5f - .03f, w * .28f, fh * .40f, .05f, MGlass);
-                    if (glowSink != null) glowSink.Box(cx + s * w * .32f, f * fh + fh * .32f, cz - d * .5f - .065f, w * .26f, fh * .36f, .02f, 0xfff0c8);
+                    float y = f * fh + .38f;
+                    for (int i = -1; i <= 1; i++) wall.Window(i * .63f, y, .425f, .668f);
+                    street.Window(side * 1.03f, y, .786f, .668f);
+                    if (f == 0) rear.Window(side * .966f, .53f, .692f, .47f);
+                    else
+                        for (int i = 0; i < 2; i++) rear.Window(side * (.369f + i * .753f), y, .537f, .668f);
+                    if (!a.simple)
+                        wall.Panel(0, y + .701f, d, .075f, .007f, 0xbba286);
                 }
-            if (glowSink != null) glowSink.Box(cx, .14f, cz - d * .5f - .09f, w * .34f, h - .40f, .02f, 0xffe3a6); // lit atrium
-            WindowGrid(a, cx, cz, w * .9f, d, 0f, floors, fh, 0, 2, MGlass, MDarkMetal, sides: true);
-            // Grand entrance canopy & golden brand lettering
-            a.Box(cx, 1.35f, cz - d * .5f - .40f, w * .48f, .08f, .80f, MDarkMetal);
-            a.Box(cx, h - .62f, cz - d * .5f - .06f, w * .30f, .30f, .04f, MSignYellow);
-            // Rooftop: LED billboard tower + skylight
-            a.Box(cx, h, cz, w + .06f, .10f, d + .06f, MRoofDark);
+                if (!a.simple)
+                {
+                    rear.Panel(side * 1.514f, .244f, .078f, h - .244f, .016f, 0xbba286);
+                    street.Panel(side * 1.514f, 0, .078f, h, .016f, 0xbba286);
+                }
+            }
+            a.Box(0, .10f, front - .04f, w * .36f, h - .30f, .08f, MGlassLight);
+            for (int f = 1; f <= 3; f++)
+            {
+                a.Box(0, f * fh - .043f, cz, w + .055f, .085f, d + .058f, 0x596462);
+                if (!a.simple) street.Panel(0, f * fh - .043f, 1.18f, .087f, .096f, MDarkMetal);
+            }
             if (!a.simple)
             {
-                a.Box(cx + w * .30f, h + .10f, cz + d * .25f, .80f, 1.10f, .10f, MSignRed);
-                a.Box(cx + w * .30f, h + .26f, cz + d * .25f - .06f, .62f, .78f, .02f, 0xffd36a);
-                Taper(a, cx - w * .18f, h + .10f, cz, w * .30f, d * .40f, .28f, w * .30f, .02f, MGlassLight);
+                for (int i = -1; i <= 1; i++)
+                    street.Panel(i * .52f, .10f, .037f, h - .3f, .101f, MDarkMetal);
+                street.Panel(0, 0, .866f, 1.07f, .111f, MDarkMetal);
+                for (int side = -1; side <= 1; side += 2)
+                    street.Panel(side * .203f, .052f, .363f, .943f, .116f, MGlassDark);
+                street.Panel(0, h - .65f, .892f, .202f, .107f, 0xc5a464);
+            }
+            if (glowSink != null)
+                glowSink.Box(0, .14f, front - .124f, w * .32f, h - .40f, .012f, 0xffe3a6);
+            a.Box(0, 1.35f, front - .40f, w * .48f, .08f, .80f, 0x345049);
+            a.Box(0, h, cz, w + .06f, .10f, d + .06f, MRoofDark);
+
+            // A muted enamel shopping bag, repeated on the service side.
+            const float sx = .96f, sy = h + .1f, sz = cz + d * .25f;
+            a.Box(sx, sy, sz, .8f, 1.10f, .10f, 0x723e34);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var panel = new ShopWall(a, sx, sz, side);
+                panel.Panel(0, sy + .058f, .68f, .986f, .058f, 0x9e513c);
+                panel.Panel(0, sy + .236f, .419f, .438f, .069f, 0xe8cc8b);
+                if (a.simple) continue;
+                panel.Panel(0, sy + .645f, .256f, .198f, .065f, 0xe8cc8b);
+                panel.Panel(0, sy + .669f, .146f, .119f, .077f, 0x9e513c);
+                panel.Panel(0, sy + .579f, .418f, .04f, .078f, 0xbf9656);
+            }
+            if (a.simple) return;
+            Taper(a, -.576f, sy, cz, .96f, d * .4f, .28f, .96f, .02f, MGlassLight);
+            for (int i = -1; i <= 1; i++)
+            {
+                var p = P(-.591f + .24f * i, sy + .294f, cz);
+                var dx = Vector3.right * .031f;
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    var q = p + P(0, -.28f, side * d * .20f);
+                    a.Quad(p, q, q + dx, p + dx, Vector3.up, MDarkMetal);
+                }
             }
         }
 
         static void CornerCafe(Form a)
         {
-            const float w = 3.00f, d = 1.90f, cx = 0f, cz = .32f;
-            float h = 1.65f;
-            a.Box(cx, 0, cz, w * .78f, h, d * .82f, 0xe9dcc0);
-            a.Box(cx, .06f, cz - d * .41f - .04f, w * .70f, h * .74f, .06f, MGlassLight);
-            Taper(a, cx, h * .82f, cz - d * .41f - .28f, w * .80f, .56f, -.18f, w * .80f, .56f, 0x2d5e48);
-            a.Box(cx, h * .86f, cz - d * .41f - .05f, w * .60f, h * .14f, .06f, MWood);
-            // Upper loft with timber louvres
-            a.Box(cx + w * .12f, h, cz + d * .05f, w * .48f, 1.15f, d * .62f, MWood);
-            WindowGrid(a, cx + w * .12f, cz + d * .05f, w * .48f, d * .62f, h, 1, 1.15f, 2, 1, MGlassDark, MDarkMetal, winH: .64f);
-            a.Box(cx + w * .12f, h + 1.15f, cz + d * .05f, w * .52f, .07f, d * .66f, MDarkMetal);
-            // Pavement terrace: parasols, tables & potted trees
-            if (!a.simple)
-                for (int i = -1; i <= 1; i++)
+            const float w = 3f, d = 1.90f, cz = .32f, h = 1.65f;
+            const float front = cz - d * .41f, back = cz + d * .41f - .030f;
+            a.Box(0, 0, cz - .015f, w * .78f, h - .113f, back - front, 0xe9dcc0);
+            var shop = new ShopWall(a, 0, front, -1);
+            var rear = new ShopWall(a, 0, back, 1);
+            shop.Panel(0, .06f, w * .70f, h * .74f, .071f, MGlass);
+            rear.Panel(0, 0, 2.34f, .28f, .006f, 0x94593d);
+            rear.ServiceDoor(-.603f, .51f, 0x79533d);
+            rear.Window(.399f, .58f, .831f, .625f);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var wall = new ShopWall(a, side * 1.17f, cz - .015f, side, true);
+                wall.Panel(0, 0, back - front, .28f, .006f, 0x94593d);
+                for (int i = -1; i <= 1; i += 2)
+                    wall.Window(i * .356f, .45f, .452f, .757f);
+                if (a.simple) continue;
+                wall.Panel(0, 1.31f, back - front, .125f, .013f, 0x44624b);
+                rear.Panel(side * 1.086f, 0, .077f, h, .019f, MWood);
+                shop.Panel(side * .287f, .04f, .058f, 1.22f, .081f, 0x61432d);
+                shop.Panel(side * .78f, .04f, .032f, 1.22f, .081f, 0x61432d);
+            }
+            // End the sloping canvas before the nearest parasol. The timber
+            // cornice is also the floor of the loft, with one exposed top.
+            var eave = P(-1.13f, 1.342f, front);
+            var lip = eave + P(0, -.134f, -.319f);
+            var across = Vector3.right * 2.26f;
+            a.Quad(eave, lip, lip + across, eave + across, Vector3.up, 0x385f4d);
+            a.Quad(lip, lip + across, lip + across - Vector3.up * .097f, lip - Vector3.up * .097f,
+                Vector3.back, 0x284839);
+            a.Box(0, 1.364f, front - .025f, w * .60f, .162f, .072f, MWood);
+            a.Box(0, h - .113f, cz - .015f, 2.42f, .113f, d * .82f + .03f, 0x674c35);
+            float topX = w * .12f, topZ = cz + d * .05f;
+            a.Box(topX, h, topZ, w * .48f, 1.15f, d * .62f, MWood);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var top = new ShopWall(a, topX, topZ + side * d * .31f, side);
+                var wall = new ShopWall(a, topX + side * w * .24f, topZ, side, true);
+                top.Window(-.343f, h + .26f, .38f, .62f);
+                top.Window(.343f, h + .26f, .38f, .62f);
+                wall.Window(0, h + .26f, .628f, .62f);
+                if (!a.simple)
+                    for (int i = -2; i <= 2; i++)
+                        top.Panel(i * .048f, h + .087f, .025f, 1.04f, .037f, 0x704830);
+            }
+            a.Box(topX, h + 1.15f, topZ, w * .52f, .07f, d * .66f, MDarkMetal);
+            // Even from the regional street approach the parasols reserve the
+            // terrace, keeping the main walls fixed over the same foundation.
+            for (int i = -1; i <= 1; i++)
+            {
+                float x = i * w * .30f, z = cz - d * .5f - .52f;
+                a.Box(x, 0, z, .05f, 1.30f, .05f, MDarkMetal);
+                var centre = P(x, 1.28f, z);
+                var previous = centre + Vector3.right * .34f;
+                int count = a.simple ? 4 : 8;
+                for (int k = 1; k <= count; k++)
                 {
-                    float x = cx + i * w * .30f, z = cz - d * .5f - .52f;
-                    a.Box(x, 0, z, .05f, 1.30f, .05f, MDarkMetal);
-                    a.Round(x, 1.28f, z, .34f, .34f, .16f, .05f, i == 0 ? MAwnRed : MParasol, 8);
-                    a.Round(x, 0, z, .17f, .17f, .40f, 1f, MWood, 6);
+                    float angle = (k % count) * Mathf.PI * 2 / count;
+                    var next = centre + P(Mathf.Cos(angle) * .34f, 0, Mathf.Sin(angle) * .34f);
+                    uint cloth = (k & 1) == 0 ? MParasol : i == 0 ? 0xbb503eu : 0xdfc590u;
+                    a.Tri(centre, previous, next, Vector3.down, MParasol);
+                    a.Tri(centre + Vector3.up * .16f, previous, next, Vector3.up, cloth);
+                    previous = next;
                 }
-            a.Round(cx + w * .46f, 0, cz - d * .2f, .14f, .14f, .24f, 1f, MConcrete, 6);
-            a.Round(cx + w * .46f, .24f, cz - d * .2f, .24f, .24f, .44f, .15f, 0x4e8a3e, 6);
+                if (!a.simple) a.Round(x, 0, z, .17f, .17f, .40f, 1f, MWood, 6);
+            }
+            if (!a.simple) a.Round(w * .46f, 0, cz - d * .2f, .14f, .14f, .24f, 1f, MConcrete, 6);
+            a.Round(w * .46f, a.simple ? 0 : .24f, cz - d * .2f, .24f, .24f, a.simple ? .68f : .44f, .15f, 0x4e8a3e, a.simple ? 4 : 6);
         }
 
         // ---------------------------------------------------------------- offices
@@ -650,26 +825,101 @@ namespace Orbis.Flat
 
         static void LogisticsDepot(Form a)
         {
-            const float w = 3.40f, d = 2.08f, cx = 0f, cz = .16f;
-            float h = 2.05f;
-            a.Box(cx, 0, cz, w, h, d, 0xc7ccd0);
-            for (int i = -2; i <= 2; i++)
-                a.Box(cx + i * w * .2f, 0, cz - d * .5f - .03f, w * .16f, 1.40f, .05f, i == 0 ? MSignYellow : 0x8d969c); // roller doors
-            // Corrugated barrel roof
-            int ribs = a.simple ? 4 : 9;
-            for (int i = 0; i < ribs; i++)
+            // The arch, cladding and service door all fit inside the old
+            // loading-yard envelope. High lights leave the racks usable.
+            const float w = 3.32f, d = 2.04f, cz = .14f, h = 2.05f;
+            const float front = cz - d * .5f, back = cz + d * .5f;
+            a.Box(0, 0, cz, w, h, d, 0xabb2ae);
+            var street = new ShopWall(a, 0, front, -1);
+            var rear = new ShopWall(a, 0, back, 1);
+            rear.Panel(0, 0, w, .293f, .006f, 0x88614e);
+            rear.ServiceDoor(-1.151f, .474f, 0x4d646a);
+            for (int side = -1; side <= 1; side += 2)
             {
-                float t0 = i / (float)ribs * Mathf.PI, t1 = (i + 1) / (float)ribs * Mathf.PI;
-                Vector3 p0 = P(cx - Mathf.Cos(t0) * w * .5f, h + Mathf.Sin(t0) * .55f, cz - d * .5f);
-                Vector3 p1 = P(cx - Mathf.Cos(t1) * w * .5f, h + Mathf.Sin(t1) * .55f, cz - d * .5f);
-                a.Quad(p0, p1, p1 + Vector3.forward * d, p0 + Vector3.forward * d, Vector3.up, (i & 1) == 0 ? MSteel : 0x8a9399);
+                var wall = new ShopWall(a, side * w * .5f, cz, side, true);
+                wall.Panel(0, 0, d, .293f, .006f, 0x88614e);
+                for (int i = -1; i <= 1; i++) wall.Window(i * .638f, 1.347f, .431f, .317f);
+                if (a.simple) continue;
+                for (int i = 0; i < 4; i++)
+                    wall.Panel((i - 1.5f) * .638f, .293f, .06f, h - .293f, .019f, 0x687777);
+                wall.Panel(0, 1.805f, d, .104f, .02f, 0x536262);
+                rear.Panel(side * 1.604f, 0, .079f, h, .022f, 0x687777);
             }
-            a.Box(cx, h - .30f, cz - d * .5f - .06f, w * .50f, .26f, .04f, MSignBlue);
+            for (int i = -2; i <= 2; i++)
+            {
+                float x = i * .648f;
+                rear.Window(x, 1.347f, .445f, .317f);
+                street.Panel(x, 0, .569f, 1.492f, .012f, 0x3b454b);
+                street.Panel(x, .035f, .497f, 1.405f, .017f, i == 0 ? 0xca913fu : 0x808e93u);
+                street.Panel(x, 1.053f, .431f, .175f, .020f, MGlassDark);
+                if (a.simple) continue;
+                for (int j = 1; j <= 4; j++) street.Panel(x, j * .219f, .494f, .022f, .023f, 0x59696f);
+                if (i < 2) rear.Panel(x + .324f, .293f, .046f, h - .293f, .013f, 0x687777);
+            }
+            street.Panel(0, 1.666f, 1.372f, .23f, .019f, 0x355865);
             if (!a.simple)
             {
-                // Delivery van parked at the loading dock
-                a.Box(cx + w * .2f, 0, cz - d * .5f - .55f, .90f, .52f, .42f, MWhite);
-                a.Box(cx + w * .2f - .52f, 0, cz - d * .5f - .55f, .26f, .40f, .40f, MSignBlue);
+                a.Box(0, 1.487f, front - .133f, 3.252f, .068f, .277f, 0x526468);
+                for (int i = 0; i < 3; i++)
+                    street.Panel(-.344f + i * .344f, 1.724f, .227f, .11f, .026f, 0xd9be79);
+                for (int i = 0; i < 2; i++)
+                {
+                    float x = .935f + i * .296f;
+                    rear.Panel(x, .514f, .267f, .312f, .012f, 0x445459);
+                    for (int j = 0; j < 3; j++) rear.Panel(x, .551f + j * .088f, .248f, .036f, .019f, MSteel);
+                }
+            }
+
+            // Close both ends of the barrel vault with fans. Raised standing
+            // seams and two translucent strips follow the actual roof facets.
+            const float tip = front - .04f, run = d + .08f;
+            int ribs = a.simple ? 4 : 8;
+            var left = P(-1.70f, h, tip);
+            var ridge = P(0, h, tip);
+            var length = Vector3.forward * run;
+            for (int i = 0; i < ribs; i++)
+            {
+                float angle = (i + 1) * Mathf.PI / ribs;
+                var right = P(-Mathf.Cos(angle) * 1.70f, h + Mathf.Sin(angle) * (a.simple ? .55f : .542f), tip);
+                var normal = Vector3.Cross(length, right - left).normalized;
+                a.Quad(left, right, right + length, left + length, normal, (i & 1) == 0 ? 0x637574u : 0x6e807fu);
+                a.Tri(ridge, left, right, Vector3.back, 0x87928c);
+                a.Tri(ridge + length, left + length, right + length, Vector3.forward, 0x87928c);
+                if (!a.simple)
+                {
+                    for (int j = 0; j < 4; j++)
+                    {
+                        var delta = Vector3.forward * (.052f + j * .65f) + normal * .008f;
+                        var across = Vector3.forward * .039f;
+                        var p = (i == 0 ? Vector3.Lerp(left, right, .06f) : left) + delta;
+                        var q = (i == ribs - 1 ? Vector3.Lerp(right, left, .06f) : right) + delta;
+                        a.Quad(p, q, q + across, p + across, normal, 0x435657);
+                    }
+                    if (i == 2 || i == 5)
+                        for (int j = 0; j < 3; j++)
+                        {
+                            var pane = length * (.071f + .306f * j) + normal * .009f;
+                            var u = Vector3.Lerp(left, right, .17f) + pane;
+                            var v = Vector3.Lerp(left, right, .84f) + pane;
+                            var span = Vector3.forward * .479f;
+                            a.Quad(u, v, v + span, u + span, normal, 0x99b6bb);
+                        }
+                }
+                left = right;
+            }
+            // Same van location at both levels so its parking space doesn't
+            // get absorbed into the depot when the camera pulls back.
+            float z = front - .55f;
+            float baseY = a.simple ? 0 : .056f;
+            a.Box(.68f, baseY, z, .90f, .52f - baseY, a.simple ? .42f : .41f, 0xe5dfcd);
+            a.Box(.16f, baseY, z, .26f, .40f - baseY, .391f, 0x3e6773);
+            if (a.simple) return;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var van = new ShopWall(a, 0, z + side * .196f, side);
+                van.Panel(.137f, .227f, .168f, .122f, .004f, MGlassDark);
+                van.Panel(.66f, .199f, .758f, .058f, .013f, 0x3e6773);
+                for (int i = 0; i < 2; i++) van.Panel(.158f + i * .766f, 0, .134f, .133f, .014f, MDarkMetal);
             }
         }
 

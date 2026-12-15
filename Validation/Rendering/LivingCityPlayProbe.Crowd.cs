@@ -1,0 +1,627 @@
+// Run with the Junctions and base probes under -cityMode Crowd.
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        // A geometry-only sheet isolates the test pair from the live census.
+        // Exercise both a merge and a simultaneous arrival on a marked lane.
+        internal (float close,float moved,int stops) ValidationFollow(bool marked)
+        {
+            var test=new LivingCitySurface(this){streetDelta=.1f};
+            for(int i=0;i<2;i++)
+            {
+                const float angle=.20943951f; // 12 degrees on each approach
+                float join=marked ? 0 : (i==0 ? 20 : -20)*Mathf.Sin(angle);
+                var way=new[]{new Vector2(marked ? -20 : -20*Mathf.Cos(angle),join),Vector2.zero,new Vector2(16,0),new Vector2(36,0)};
+                var route=new TownCrowdRoute(way,TownDistrict.Housing,0,0,null,true,
+                    new[]{false,false,marked,false},new[]{(0f,0f),(.275f,.275f),(.27f,.27f),(.275f,.275f)});
+                test.residents.Add(new TownCrowdResident(site,i,null,route,marked?88u:32u,false,i,2));
+            }
+            int near=0,longest=0,stops=0;
+            float moved=20;
+            for(int step=0;step<=60;step++)
+            {
+                test.QueueOnStreet();
+                test.ClearWalkers();
+                for(int i=0;i<2;i++)
+                {
+                    var r=test.residents[i];
+                    float advance=(step*test.streetDelta-r.TrafficWait)*r.Stride;
+                    float at=(marked?22:17-i*.15f)+advance;
+                    r.Route.SampleLocal(at,1,out r.Position,out var dir,out _);
+                    if(test.walkers[i].Held)stops++;
+                    r.Motion=TownStreetMotion.Walk;
+                    test.RememberWalker(i,r,dir,at,marked,false,false,1);
+                    if(step==60)moved=Mathf.Min(moved,advance);
+                }
+                float gap=Vector2.Distance(test.residents[0].Position,test.residents[1].Position);
+                near=gap<.38f ? near+1 : 0;
+                longest=Math.Max(longest,near);
+            }
+            return (longest*test.streetDelta,moved,stops);
+        }
+
+        // Same distance from the driver, opposite directions of travel.
+        // Only the receding walker outside the shoulder margin releases
+        // the stop bar. The emergency buffer still applies at short range.
+        internal bool ValidationReceding(bool mirror)
+        {
+            var test=new LivingCitySurface(this);
+            var bus=new Commuter {Bus=true,Dir=new Vector2(1,0)};
+            test.Riders.Add(bus);
+            var route=new TownCrowdRoute(new[]{new Vector2(-20,-4),new Vector2(0,-4),
+                new Vector2(0,4),new Vector2(20,4)},TownDistrict.Housing,0,0,null,true,
+                new[]{false,false,true,false},new[]{(0f,0f),(.275f,.275f),(.27f,.27f),(.275f,.275f)});
+            var walker=new TownCrowdResident(site,0,null,route,80,false){Motion=TownStreetMotion.Walk};
+            bool Blocks(float distance,float margin,bool away)
+            {
+                bus.At=new Vector2(-distance,0);
+                bool returning=mirror==away;
+                float lane=returning?-1:1;
+                float at=24+(mirror?-1:1)*(bus.Width+margin);
+                route.SampleLocal(at,lane,out walker.Position,out var dir,out _);
+                test.ClearWalkers();
+                test.RememberWalker(0,walker,returning?-dir:dir,at,true,false,returning,lane);
+                test.walkers[0].InView=true;
+                return test.PedestrianAhead(bus.At,bus.Dir,bus.Half,bus.Width);
+            }
+            bool keep=Blocks(5,.27f,false) && Blocks(5,.08f,true) && Blocks(3.8f,.27f,true);
+            bool release=!Blocks(5,.27f,true);
+            test.Riders.Clear();
+            return keep && release && !Blocks(5,.27f,false) && test.zebraCount==0;
+        }
+
+        internal float ValidationVehicleGap(Vector2 foot)
+        {
+            float gap=float.MaxValue;
+            foreach(var car in Riders)
+            {
+                var d=foot-car.At;
+                float ahead=Mathf.Abs(Vector2.Dot(d,car.Dir))-car.Half;
+                float across=Mathf.Abs(d.x*car.Dir.y-d.y*car.Dir.x)-car.Width;
+                gap=Mathf.Min(gap,Mathf.Max(ahead,across));
+            }
+            return gap;
+        }
+
+        // Exercise the production driver and foot queues in a detached
+        // crossing, including a reverse walk and a rotated carriageway.
+        internal (float separation,float passed,float held,bool braked,int onRoad,float? stop,int reserved,bool released) ValidationVehicle(
+            bool bus,bool returning,float distance)
+        {
+            var test=new LivingCitySurface(this);
+            var axis=returning ? new Vector2(-.8f,.6f) : new Vector2(1,0);
+            Vector2 V(float x,float z)=>axis*x+new Vector2(-axis.y,axis.x)*z;
+            var line=new CityStreetTransit.Line();
+            line.Add(V(-120,0));line.Add(V(120,0));line.Add(V(-120,0));
+            float cruise=bus?7.22f:9.56f;
+            var car=new Commuter {Line=line,Bus=bus,Paint=2,Speed=cruise,S=120-distance,ToStop=200};
+            line.Sample(car.S,out car.At,out car.Dir);
+            test.Riders.Add(car);
+            var points=new[]{V(-20,-1.79f),V(0,-1.79f),V(0,4.12f),V(20,4.12f)};
+            if(returning)Array.Reverse(points);
+            var route=new TownCrowdRoute(points,TownDistrict.Housing,0,0,null,true,
+                new[]{false,false,true,false},new[]{(0f,0f),(.275f,.275f),(.27f,.27f),(.275f,.275f)});
+            var r=new TownCrowdResident(site,0,null,route,80,false);
+            float lane=returning?-1:1;
+            float separation=20,time=0,advance=0;
+            bool braked=false;
+            int onRoad=0,reserved=0;
+            float stop=float.MaxValue;
+            bool released=false;
+            var steps=new[]{.16f,.015f,.04f,.08f};
+            for(int i=0;i<140;i++)
+            {
+                float dt=test.streetDelta=steps[i%4];
+                time+=dt;
+                float travel=18.8f+(time-r.TrafficWait)*r.Stride;
+                if(returning)travel=route.Length-travel;
+                r.Motion=TownStreetMotion.Walk;
+                bool stationary=false;
+                route.SampleLocal(travel,lane,out r.Position,out var dir,out var side);
+                test.YieldToTraffic(r,test.walkers[0].Travel,ref travel,lane,returning,ref dir,ref side,ref stationary);
+                bool crossing=route.SurfaceHeight(travel)<.103f;
+                if(stationary && crossing)onRoad++;
+                test.ClearWalkers();
+                test.RememberWalker(0,r,returning?-dir:dir,travel,crossing,false,returning,lane);
+                test.walkers[0].InView=true;
+                if(test.zebraCount>0)reserved++;
+                test.TickCommute(dt);
+                if(car.Speed<cruise-.5f)braked=true;
+                if(car.Speed<.01f)stop=Mathf.Min(stop,-Vector2.Dot(car.At,axis)-car.Half);
+                separation=Mathf.Min(separation,test.ValidationVehicleGap(r.Position));
+                advance=(returning?route.Length-travel:travel)-25.91f;
+                if(advance>.1f)
+                {
+                    if(test.zebraCount!=0){released=false;break;}
+                    released=true;
+                }
+                if(Vector2.Dot(car.At,axis)>car.Half+2 && advance>.5f)break;
+            }
+            return (separation,Mathf.Min(Vector2.Dot(car.At,axis)-car.Half,advance),r.TrafficWait,braked,onRoad,
+                stop<float.MaxValue ? stop : (float?)null,reserved,released);
+        }
+
+        internal CityStreetPaths ValidationPedestrianPaths=>routes;
+        internal float ValidationTravel(int i)=>walkers[i].Travel;
+        internal string ValidationWalker(int i)
+        {
+            ref var state=ref walkers[i];
+            var r=residents[i];
+            return $"#{i} route={routes.Routes.IndexOf(r.Route)} at={state.Travel:F2}m " +
+                $"pos={state.Point} dir={state.Direction} stride={r.Stride:F2} wait={r.TrafficWait:F2} " +
+                $"motion={r.Motion} crossing={state.Crossing} queue={state.CanQueue} companion={r.Companion!=null}";
+        }
+    }
+
+    internal sealed partial class CityStreetPaths
+    {
+        internal IEnumerable<(Vector2 a,Vector2 b)> ValidationWalkEdges()
+        {
+            foreach(var a in points)
+            {
+                if(!a.Walkable || a.connections==null)continue;
+                foreach(var c in a.connections)
+                {
+                    var b=c.node;
+                    if(c.isOutgoing && a.NodeIndex<b.NodeIndex && b.Walkable && b.ContainsOutgoingConnection(a))
+                        yield return (Point(a),Point(b));
+                }
+            }
+        }
+    }
+
+    public static partial class LivingCityPlayProbe
+    {
+        static async Task CheckJunctionCrowd()
+        {
+            // Let the funded project and its own survey finish before freezing
+            // the clock. The renderer may replace either link while we zoom.
+            app.SetFieldSaveTestPause(false);
+            CheckKerbHolds();
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            var dam=catalogue.Sites.First(s=>s.Key==55);
+            TownRoadNetwork.Link Current()=>demo.Roads.Links.FirstOrDefault(l=>
+                (l.A.Key==55 && l.B.Key==-11)||(l.B.Key==55 && l.A.Key==-11));
+            bool Completed()=>Current() is { Open:true, Building:false, Road:{ StreetJoin:not null } };
+            void LinkState(string label,TownRoadNetwork.Link before=null,TownMapRoad road=null)
+            {
+                var l=Current();
+                if(l==null) { Report($"LINK {label} missing"); return; }
+                Report($"LINK {label} {l.A.Key}/{l.B.Key} open={l.Open} building={l.Building} " +
+                    $"work={l.WorkFraction:F6} built={l.Road.BuiltProgress:F6} printed={l.Road.IsPrinted} " +
+                    $"access={l.AccessA?.Era}/{l.AccessB?.Era} rejected={l.RejectedA!=null}/{l.RejectedB!=null} " +
+                    $"revision={l.StreetRevision} join={l.Road.StreetJoin!=null} " +
+                    $"replaced={before!=null && before!=l}/{road!=null && road!=l.Road}");
+            }
+            float angle=Mathf.PI*2/app.World.Width;
+            var centre=site.Offset(new Vector2(98,-126));
+            CityMapLayer.PreviewEra=4;
+            await CentreOn(centre,61);
+            await Wait(()=>catalogue.Sites.Count(s=>s.Scale>0 && site.LocalMetres(s.Location).magnitude<500 &&
+                demo.CityMaps?.ShownEra(s.Key)==Math.Max(CityViewBuilder.EraOf(s),4))>=4,"neighbourhood",50);
+            await Frames(142);
+            await CentreOn(centre,61);
+            await CentreOn(dam.Location,72);
+            await Frames(110);
+            LinkState("approach");
+            try { await Wait(Completed,"completed street project and survey",45); }
+            finally { LinkState("survey"); }
+            var link=Current();
+            var road=link.Road;
+            await CentreOn(road.At(.5f),694.5f);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==55 && demo.Streets.AdjacentSites>0 &&
+                demo.Streets.ResidentCount>0,"junction pedestrians",45);
+            await Frames(85);
+            LinkState("street",link,road);
+            Check(Completed(),"completed project lost its survey at street scale");
+            app.SetFieldSaveTestPause(true);
+            double noon=.5-dam.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+            app.World.Day+=noon-Math.Floor(noon);
+            await Frames(12);
+            site=demo.Streets.Site;
+            Shot("crowd-approach");
+            LinkState("sampling",link,road);
+            var join=Current()?.Road.StreetJoin;
+            Check(join!=null && demo.Streets.ValidationJoined(join),"completed street absent from active survey");
+            foreach(bool marked in new[]{false,true})
+            {
+                var pair=demo.Streets.ValidationFollow(marked);
+                Report($"FOLLOW marked={marked} maxClose={pair.close:F2}s smallerAdvance={pair.moved:F2}m held={pair.stops}");
+                Check(pair.close<3 && pair.moved>3 && pair.stops==0,"paired pedestrians stuck or stopped in crossing");
+            }
+            var gate=new JunctionGate(demo.Streets,join);
+            bool junction=SampleFootTraffic("approach",demo.Streets,angle,gate);
+            gate.Write();
+            Shot("crowd-after");
+
+            CityMapLayer.PreviewEra=5;
+            await CentreOn(site.Location,angle/site.Scale*8.5f);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==55 && demo.Streets.Plan.Era==5 &&
+                demo.Streets.ResidentCount>0,"urban pedestrians",50);
+            var urbanLayer=demo.Streets;
+            int gap=0;
+            object lastGraph=null;
+            for(int i=0;i<90;i++)
+            {
+                await Frames(1);
+                if(urbanLayer.ResidentCount==0 || urbanLayer.WalkersDrawn==0)gap++;
+                if(lastGraph==urbanLayer.ValidationRoutes && i!=0 && i!=89)continue;
+                lastGraph=urbanLayer.ValidationRoutes;
+                Report($"URBAN +{i+1} site={urbanLayer.Site?.Key} era={urbanLayer.Plan?.Era} bed={urbanLayer.ValidationStreetID} neighbours={urbanLayer.ValidationShared} streets={urbanLayer.ValidationOpen} residents={urbanLayer.ResidentCount} drawn={urbanLayer.WalkersDrawn} trips={urbanLayer.RoutedPaths}/{urbanLayer.RouteSearches} gap={gap}");
+            }
+            Check(gap==0 && urbanLayer.ResidentCount>0 && urbanLayer.RoutedPaths>0,
+                "a working urban street lost its pedestrians during neighbour publication");
+            bool urban=SampleFootTraffic("urban",demo.Streets,angle);
+            Shot("crowd-urban");
+            bool clear=true;
+            foreach(bool mirror in new[]{false,true})
+            {
+                bool released=demo.Streets.ValidationReceding(mirror);
+                Report($"RELEASE mirror={mirror} clear={released}");
+                clear &= released;
+            }
+            foreach(bool bus in new[]{false,true})
+            foreach(bool reverse in new[]{false,true})
+            foreach(float distance in new[]{1.6f,5.5f,38f})
+            {
+                var test=demo.Streets.ValidationVehicle(bus,reverse,distance);
+                Report($"YIELD bus={bus} returning={reverse} approach={distance:F1}m " +
+                    $"separation={test.separation:F3}m clear={test.passed:F2}m wait={test.held:F2}s " +
+                    $"braked={test.braked} stoppedOnRoad={test.onRoad} " +
+                    $"noseAtStop={test.stop?.ToString("F2")??"rolling"} reserved={test.reserved} released={test.released}");
+                clear &= test.separation>.2f && test.passed>.45f && test.onRoad==0 &&
+                    test.reserved>0 && test.released &&
+                    (distance<2 ? test.held>0 : test.held==0 && test.braked==(distance<10)) &&
+                    (distance!=5.5f || test.stop.HasValue && test.stop.Value>=2.299f);
+            }
+            var day=app.World.Day;
+            try
+            {
+                app.World.Day+=.5;
+                await Frames(72);
+                var view=demo.Streets;
+                int seen=0,crossed=0,waiting=0,hits=0;
+                for(int i=0;i<180;i++)
+                {
+                    view.Tick(nav,demo.CityMaps,view.Site,angle,.1f,view.Town,.1f);
+                    foreach(var r in view.Residents)
+                    {
+                        if(!r.Drawn || r.AtWork!=null || r.AtCourt || r==view.Keeper)continue;
+                        seen++;
+                        if(r.Feet.y>=.103f)continue;
+                        crossed++;
+                        if(r.Motion!=TownStreetMotion.Walk)waiting++;
+                        if(view.ValidationVehicleGap(r.Position)<0)hits++;
+                    }
+                }
+                Report($"NIGHT active={view.Town.IsNight} seen={seen} vehicles={view.Riders.Count} " +
+                    $"crossing={crossed} stoppedOnRoad={waiting} inVehicle={hits}");
+                Shot("crowd-night");
+                clear &= view.Town.IsNight && seen>0 && waiting==0 && hits==0;
+            }
+            finally { app.World.Day=day; }
+            Check(clear,"vehicle and pedestrian conflict or blocked crossing");
+            Check(junction && urban,"overlapping, stalled or missing pedestrians, step discontinuity or allocation");
+        }
+
+        // Alternate short and long frames. A truck arriving after commitment
+        // must not pull someone out of the road, and releasing a queue must
+        // never restore the unapplied fraction of a previous frame.
+        static void CheckKerbHolds()
+        {
+            var route=new TownCrowdRoute(new[]
+                {
+                    new Vector2(-20,0),new Vector2(0,0),new Vector2(0,8),new Vector2(20,8)
+                },TownDistrict.Housing,0,0,null,true,
+                new[]{false,false,true,false},new[]{(0f,0f),(.275f,.275f),(.27f,.27f),(.275f,.275f)});
+            var steps=new[]{.16f,.015f,.04f,.08f};
+            Check(Mathf.Abs(route.PavementLength-40)<.001f && route.PavementPosition(21)==29,
+                "a crossing occupies a scheduled doorstep");
+            route.SampleLocal(15,1,out _,out var direction,out _);
+            Check(direction.x>.999f,"a straight approach faces the upcoming turn");
+            var block=new TownCrowdRoute(new[]{Vector2.zero,new Vector2(18,0),new Vector2(36,0),new Vector2(36,10)},
+                TownDistrict.Housing,0,0,null,true,null,new[]{(0f,0f),(.275f,.275f),(.275f,.275f),(.275f,.275f)},new[]{false,true,false,false});
+            block.SampleLocal(18,1,out var first,out _,out _);
+            block.SampleLocal(18,-1,out var second,out _,out _);
+            Check(Vector2.Distance(first,second)>.54f,"opposing lanes converge at an interior A* sample");
+            block.SampleLocal(36,1,out var bend,out _,out _);
+            Check(bend==new Vector2(36,0),"cut the corner at a pavement boundary");
+            // A skew corner limits how fast the lanes can separate, not
+            // how far apart they can be several metres inside the same cell.
+            var skew=new TownCrowdRoute(new[]{Vector2.zero,new Vector2(18,0),new Vector2(36,0)},
+                TownDistrict.Housing,0,0,null,true,null,new[]{(0f,0f),(.06f,.275f),(.06f,.275f)},
+                new[]{false,true,false});
+            skew.SampleLocal(TownCrowdRoute.FootwayTaper,1,out var edgeLane,out _,out _);
+            skew.SampleLocal(7,1,out var middleLane,out _,out _);
+            Check(Mathf.Abs(edgeLane.y+.06f)<.001f && Mathf.Abs(middleLane.y+.275f)<.001f,
+                "a skew corner clips a whole block or opens too far at its edge");
+            int cases=0;
+            foreach(bool returning in new[]{false,true})
+            foreach(bool late in new[]{false,true})
+            foreach(float delay in new[]{0f,.72f})
+            {
+                var r=new TownCrowdResident(site,0,null,route,56,false,1,3);
+                float sign=returning?-1:1, edge=returning?28:20;
+                float time=0, previous=edge-.65f*sign;
+                int holds=0;
+                for(int i=0;i<90;i++)
+                {
+                    float dt=steps[i%steps.Length];
+                    time+=dt;
+                    if(!late && i<57)r.TrafficWait+=dt*delay;
+                    float travel=edge+sign*((time-r.TrafficWait)*r.Stride-.65f);
+                    if(i<57 && (!late || (previous-edge)*sign>.07f) &&
+                        r.WaitAtKerb(previous,ref travel,returning,dt))
+                    {
+                        Check(travel==edge,"stopped inside a zebra");
+                        holds++;
+                    }
+                    float progress=(travel-previous)*sign;
+                    Check(progress>=-.001f && progress<=r.Stride*dt+.001f,"kerb slide or skipped step");
+                    previous=travel;
+                }
+                Check((late ? holds==0 : holds>0) && (previous-edge)*sign>.5f,"invalid hold or blocked exit");
+                cases++;
+            }
+            Report($"KERB {cases} variable timestep approaches, both directions, with and without queueing");
+        }
+
+        // Use a transverse cut through the surveyed arc, in the active city's
+        // metre coordinates. Check the actual two-way A* edges separately from
+        // the selected trips and from observed people walking through the cut.
+        sealed class JunctionGate
+        {
+            readonly CityStreetJoin join;
+            readonly CityStreetPaving owner;
+            readonly CityPoint centre,axis;
+            readonly int[] links=new int[2],trips=new int[2],inbound=new int[2],outbound=new int[2];
+            int invalid;
+
+            internal JunctionGate(LivingCitySurface view,CityStreetJoin survey)
+            {
+                join=survey;
+                Check(join.B==view.Site.Key,"gate survey needs the B coordinate frame");
+                var path=join.PathB;
+                double length=0;
+                for(int i=1;i<path.Length;i++)length+=CityPoint.Distance(path[i-1],path[i]);
+                CityPoint Along(double d)
+                {
+                    for(int i=1;i<path.Length;i++)
+                    {
+                        double span=CityPoint.Distance(path[i-1],path[i]);
+                        if(d<=span && span>0)return CityPoint.Lerp(path[i-1],path[i],d/span);
+                        d-=span;
+                    }
+                    return path[path.Length-1];
+                }
+                centre=Along(length*.5);
+                axis=(Along(length*.5+.4)-Along(length*.5-.4)).Normalized;
+                owner=view.ValidationSheet(join.A)?.ValidationBake(join.IntoA.Apply(centre));
+                Check(owner!=null,"missing owner sheet at pedestrian gate");
+                foreach(var (a,b) in view.ValidationPedestrianPaths.ValidationWalkEdges())
+                {
+                    int side=Side(a,b,out _);
+                    if(side>=0)links[side]++;
+                }
+                const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+                var start=typeof(TownCrowdResident).GetField("start",flags);
+                var end=typeof(TownCrowdResident).GetField("end",flags);
+                foreach(var pathTaken in view.ValidationPedestrianPaths.Routes)
+                {
+                    int mask=0;
+                    pathTaken.SampleLocal(0,0,out var before,out _,out _);
+                    for(float d=.2f;d<pathTaken.Length+.2f;d+=.2f)
+                    {
+                        pathTaken.SampleLocal(Mathf.Min(d,pathTaken.Length),0,out var at,out _,out _);
+                        int side=Side(before,at,out _);
+                        if(side>=0 && (mask&(1<<side))==0)
+                        {
+                            mask|=1<<side;
+                            int assigned=0,active=0,through=0;
+                            float lo=pathTaken.Length,hi=0;
+                            foreach(var r in view.Residents)
+                            {
+                                if(r.Route!=pathTaken)continue;
+                                assigned++;
+                                if(r.AtWork!=null || r.AtCourt || r==view.Keeper)continue;
+                                active++;
+                                float a=(float)start.GetValue(r),b=(float)end.GetValue(r);
+                                lo=Mathf.Min(lo,Mathf.Min(a,b)); hi=Mathf.Max(hi,Mathf.Max(a,b));
+                                if(Mathf.Min(a,b)<d-.1f && Mathf.Max(a,b)>d-.1f)through++;
+                            }
+                            Report($"TRIP side={side} route={view.ValidationPedestrianPaths.Routes.IndexOf(pathTaken)} " +
+                                $"at={d-.1f:F2}/{pathTaken.Length:F2}m assigned={assigned} inStreet={active} " +
+                                $"doorsteps={lo:F2}..{hi:F2}m serving={through}");
+                        }
+                        before=at;
+                    }
+                    for(int i=0;i<2;i++) if((mask&(1<<i))!=0)trips[i]++;
+                }
+            }
+
+            int Side(Vector2 a,Vector2 b,out bool towardsB)
+            {
+                var u=new CityPoint(a.x,a.y)-centre;
+                var v=new CityPoint(b.x,b.y)-centre;
+                double s=CityPoint.Dot(u,axis),t=CityPoint.Dot(v,axis);
+                towardsB=t>s;
+                if((s<0)==(t<0))return -1;
+                var hit=CityPoint.Lerp(u,v,s/(s-t));
+                double offset=CityPoint.Dot(hit,axis.Perp);
+                if(Math.Abs(offset)>join.HalfB+.5)return -1;
+                if(owner.ValidationRoad(join.IntoA.Apply(centre+hit))!=2){invalid++;return -1;}
+                return offset>0?0:1;
+            }
+
+            internal void Observe(Vector3 before,Vector3 after)
+            {
+                int side=Side(new Vector2(before.x,before.z),new Vector2(after.x,after.z),out bool towardsB);
+                if(side>=0)(towardsB?inbound:outbound)[side]++;
+            }
+
+            internal void Write()
+            {
+                Report($"GATE {join.A}/{join.B} centreB={centre} axis={axis} half={join.HalfB:F2}m left/right " +
+                    $"twoWay={links[0]}/{links[1]} routes={trips[0]}/{trips[1]} toB={inbound[0]}/{inbound[1]} " +
+                    $"toA={outbound[0]}/{outbound[1]} offPavement={invalid}");
+                Check(links[0]>0 && links[1]>0 && invalid==0,"invalid or disconnected pedestrian link");
+            }
+        }
+
+        // Sample shared sidewalks once. Count distinct routes in each 4 m cell,
+        // without counting a bend in the same route twice.
+        static void CountSharedPavement(LivingCitySurface view)
+        {
+            var uses=new Dictionary<(int,int),int>();
+            var cells=new HashSet<(int,int)>();
+            int sum=0;
+            foreach(var path in view.Residents.Select(r=>r.Route).Distinct())
+            {
+                cells.Clear();
+                for(float s=0;s<path.Length;s+=.5f)
+                {
+                    path.SampleLocal(s,0,out var at,out _,out _);
+                    cells.Add((Mathf.FloorToInt(at.x/4),Mathf.FloorToInt(at.y/4)));
+                }
+                foreach(var cell in cells)
+                {
+                    uses.TryGetValue(cell,out int n);
+                    uses[cell]=n+1;
+                    sum++;
+                }
+            }
+            Report($"ROUTES site={view.Site.Key} E{view.Plan.Era} A*={view.RouteSearches}/{view.RoutedPaths} " +
+                $"residents={view.ResidentCount} 4m cells={uses.Count} references={sum} busiest={uses.Values.Max()}");
+        }
+
+        static bool SampleFootTraffic(string id,LivingCitySurface view,float angle,JunctionGate gate=null)
+        {
+            CountSharedPavement(view);
+            const int samples=300;
+            const float dt=.10f;
+            int n=view.ResidentCount;
+            var last=new Vector3[n];
+            var velocity=new Vector3[n];
+            var onScreen=new bool[n];
+            var moving=new bool[n];
+            var stuck=new int[n];
+            var groups=new int[n];
+            var together=new int[n*n];
+            var times=new double[samples];
+            int seen=0,walk=0,hits=0,overlap=0,atRest=0,longest=0,longestStop=0,reverse=0;
+            int crossed=0,waiting=0,maxGroup=0,overlapRest=0,overlapShared=0,overlapFacing=0;
+            int pinched=0,continuous=0,inVehicle=0,nearVehicle=0;
+            static float Separation(TownCrowdRoute path,float d)
+            {
+                path.SampleLocal(d,1,out var a,out _,out _);
+                path.SampleLocal(d,-1,out var b,out _,out _);
+                return Vector2.Distance(a,b);
+            }
+            float jump=0;
+            long bytes=0;
+            for(int tick=-30;tick<samples;tick++)
+            {
+                long mem=GC.GetAllocatedBytesForCurrentThread();
+                long start=System.Diagnostics.Stopwatch.GetTimestamp();
+                view.Tick(nav,demo.CityMaps,view.Site,angle,dt,view.Town,dt);
+                long end=System.Diagnostics.Stopwatch.GetTimestamp();
+                if(tick<0)continue;
+                bytes+=GC.GetAllocatedBytesForCurrentThread()-mem;
+                times[tick]=(end-start)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+                Check(view.ResidentCount==n,"census changed during crowd sample");
+                for(int i=0;i<n;i++)
+                {
+                    var r=view.Residents[i];
+                    bool visible=r.Drawn && r.AtWork==null && !r.AtCourt && r!=view.Keeper &&
+                        view.Frame.Viewport.Contains(view.Frame.Screen(r.Feet+Vector3.up*.8f));
+                    bool walking=r.Motion==TownStreetMotion.Walk;
+                    var delta=r.Feet-last[i];
+                    bool step=visible && onScreen[i];
+                    if(step)
+                    {
+                        jump=Mathf.Max(jump,delta.magnitude);
+                        gate?.Observe(last[i],r.Feet);
+                        // A right-angle corner is not a reversal.
+                        float dot=Vector3.Dot(delta,velocity[i]);
+                        if(walking && moving[i] && dot<-.001f &&
+                            dot*dot>.64f*delta.sqrMagnitude*velocity[i].sqrMagnitude)reverse++;
+                    }
+                    stuck[i]=step && walking && delta.sqrMagnitude<.0001f ? stuck[i]+1 : 0;
+                    longestStop=Math.Max(longestStop,stuck[i]);
+                    last[i]=r.Feet;
+                    velocity[i]=step && walking && moving[i] ? delta : default;
+                    onScreen[i]=visible;
+                    moving[i]=walking;
+                    if(!visible)
+                    {
+                        Array.Clear(together,i*n,i);
+                        continue;
+                    }
+                    seen++;
+                    if(walking)walk++;
+                    if(r.Feet.y<.103f)
+                    {
+                        crossed++;
+                        if(!walking)waiting++;
+                        float gap=view.ValidationVehicleGap(r.Position);
+                        if(gap<2)nearVehicle++;
+                        if(gap<0)inVehicle++;
+                    }
+                    groups[i]=1;
+                    bool close=false;
+                    for(int j=0;j<i;j++)
+                    {
+                        int key=i*n+j;
+                        float d=onScreen[j] ? (r.Feet-last[j]).sqrMagnitude : float.MaxValue;
+                        if(d<4f){groups[i]++;maxGroup=Math.Max(maxGroup,++groups[j]);}
+                        if(d>=.38f*.38f){together[key]=0;continue;}
+                        longest=Math.Max(longest,++together[key]);
+                        if(together[key]==20 || together[key]==30)
+                            Report($"PAIR {id} tick={tick} span={dt*together[key]:F1}s d={Mathf.Sqrt(d):F3}m " +
+                                $"first={view.ValidationWalker(i)} second={view.ValidationWalker(j)}");
+                        if(d<.23f*.23f)
+                        {
+                            overlap++;
+                            if(!moving[j] || !walking)overlapRest++;
+                            if(r.Route==view.Residents[j].Route)overlapShared++;
+                            if(Vector3.Dot(delta,velocity[j])<0)overlapFacing++;
+                            float at=view.ValidationTravel(i);
+                            if(Separation(r.Route,at)<.23f)
+                            {
+                                pinched++;
+                                if(Separation(r.Route,at-1)<.23f && Separation(r.Route,at+1)<.23f)continuous++;
+                            }
+                        }
+                        if(!moving[j] || !walking)atRest++;
+                        close=true;
+                    }
+                    if(close)hits++;
+                    maxGroup=Math.Max(maxGroup,groups[i]);
+                }
+            }
+            Array.Sort(times);
+            Report($"CROWD {id} seen={seen} average={seen/(float)samples:F1} walk={walk} close={hits} " +
+                $"({100.0*hits/Math.Max(1,seen):F2}%) overlapPairs={overlap} stationaryPairs={atRest} " +
+                $"maxClose={longest*dt:F1}s maxStillWalk={longestStop*dt:F1}s reverse={reverse} " +
+                $"group2m={maxGroup} crossing={crossed} stoppedOnRoad={waiting} maxStep={jump:F3}m/{dt}s " +
+                $"tick={times[150]:F3}/{times[285]:F3}ms alloc={bytes}B " +
+                $"overlapRest={overlapRest} onSameTrip={overlapShared} headOn={overlapFacing} " +
+                $"narrowAtFoot={pinched} narrowBothEnds={continuous} " +
+                $"vehicles={view.Riders.Count} nearVehicle={nearVehicle} inVehicle={inVehicle}");
+            return view.RoutedPaths<=22 && n==240 && seen>10*samples && walk>.55f*seen && hits<.022f*seen &&
+                overlap<.007f*seen && maxGroup<=8 && longest*dt<3 && longestStop*dt<1.6f &&
+                jump<.40f && waiting==0 && inVehicle==0 && (view.Plan.Era<5 || crossed>0) && bytes==0;
+        }
+    }
+}
+#endif

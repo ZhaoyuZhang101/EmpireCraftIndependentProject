@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 namespace Orbis.Flat
 {
     // The city as a flat street map (the look of an online map): built-up ground, streets by class, building
@@ -81,42 +82,106 @@ namespace Orbis.Flat
         static (byte, byte, byte) Mix((byte r, byte g, byte b) a, (byte r, byte g, byte b) b, double t) =>
             ((byte)(a.r + (b.r - a.r) * t), (byte)(a.g + (b.g - a.g) * t), (byte)(a.b + (b.b - a.b) * t));
 
-        // Two-pass chamfer distance over a square grid: every cell ends up with its distance to the nearest zero cell.
+        // Positive cells are painted, negative cells are bare. An opposite
+        // neighbour has distance zero in this cell's field. Both sides of the
+        // edge can therefore use one signed grid and the same two passes.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static float Relax(float current, float neighbour, float sign, float step)
+        {
+            float same = neighbour * sign;
+            float distance = same > 0 ? same + step : step;
+            return distance < current ? distance : current;
+        }
+
         static void Chamfer(float[] dist, int n, float cell)
         {
             float d1 = cell, d2 = cell * 1.41421356f;
-            for (int j = 0; j < n; j++)
-                for (int i = 0; i < n; i++)
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                int step = pass == 0 ? 1 : -1;
+                int first = pass == 0 ? 0 : n - 1, end = pass == 0 ? n : -1;
+                for (int j = first; j != end; j += step)
+                for (int i = first; i != end; i += step)
                 {
-                    int k = j * n + i; float v = dist[k];
-                    if (i > 0) v = Math.Min(v, dist[k - 1] + d1);
-                    if (j > 0) { v = Math.Min(v, dist[k - n] + d1); if (i > 0) v = Math.Min(v, dist[k - n - 1] + d2); if (i < n - 1) v = Math.Min(v, dist[k - n + 1] + d2); }
-                    dist[k] = v;
+                    int k = j * n + i;
+                    float sign = dist[k] > 0 ? 1f : -1f;
+                    float v = dist[k] * sign;
+                    if (i != first) v = Relax(v, dist[k - step], sign, d1);
+                    if (j != first)
+                    {
+                        int above = k - n * step;
+                        v = Relax(v, dist[above], sign, d1);
+                        if (i != first) v = Relax(v, dist[above - step], sign, d2);
+                        if (i + step != end) v = Relax(v, dist[above + step], sign, d2);
+                    }
+                    dist[k] = v * sign;
                 }
-            for (int j = n - 1; j >= 0; j--)
-                for (int i = n - 1; i >= 0; i--)
-                {
-                    int k = j * n + i; float v = dist[k];
-                    if (i < n - 1) v = Math.Min(v, dist[k + 1] + d1);
-                    if (j < n - 1) { v = Math.Min(v, dist[k + n] + d1); if (i < n - 1) v = Math.Min(v, dist[k + n + 1] + d2); if (i > 0) v = Math.Min(v, dist[k + n - 1] + d2); }
-                    dist[k] = v;
-                }
+            }
         }
 
-        static double Hash(int x, int y)
+        // A band uses exactly the same world-space hash and interpolation at
+        // every zoom. Precompute the two axes once instead of dividing, flooring
+        // and smoothing both coordinates again for each overlapping lot.
+        readonly struct Grain : IDisposable
         {
-            uint h = unchecked((uint)(x * 374761393 + y * 668265263));
-            h = unchecked((h ^ (h >> 13)) * 1274126177u);
-            return ((h ^ (h >> 16)) & 0xffff) / 65535.0;
-        }
+            const uint X = 374761393u, Y = 668265263u;
+            readonly struct Coord
+            {
+                public readonly uint XCode, YCode;
+                public readonly double Tx, Ty;
 
-        // Smooth 0..1 noise: the uneven wear of trodden ground.
-        static double Wear(double x, double y)
-        {
-            double fx = Math.Floor(x), fy = Math.Floor(y); int ix = (int)fx, iy = (int)fy;
-            double tx = x - fx, ty = y - fy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
-            double a = Hash(ix, iy), b = Hash(ix + 1, iy), c = Hash(ix, iy + 1), d = Hash(ix + 1, iy + 1);
-            return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
+                public Coord(double x, double y)
+                {
+                    double fx = Math.Floor(x), fy = Math.Floor(y);
+                    XCode = unchecked((uint)(int)fx * X);
+                    YCode = unchecked((uint)(int)fy * Y);
+                    double tx = x - fx, ty = y - fy;
+                    Tx = tx * tx * (3 - 2 * tx);
+                    Ty = ty * ty * (3 - 2 * ty);
+                }
+            }
+
+            readonly Coord[] axis;
+            readonly int size;
+
+            public Grain(int size, double ox, double oy, double mpp)
+            {
+                this.size = size;
+                axis = size > 0 ? ArrayPool<Coord>.Shared.Rent(size * 6) : null;
+                for (int i = 0; i < size; ++i)
+                {
+                    double x = ox + (i + .5) * mpp, y = oy + (i + .5) * mpp;
+                    axis[i]          = new Coord(x / 17, y / 17);
+                    axis[i + size]   = new Coord(x / 2.3, y / 2.3);
+                    axis[i + size*2] = new Coord(x / 26 + 31.7, y / 26 - 12.3);
+                    axis[i + size*3] = new Coord(x / 7 - 5.1, y / 7 + 44.9);
+                    axis[i + size*4] = new Coord(x / 23 + 7.3, y / 23 - 3.1);
+                    axis[i + size*5] = new Coord(x / 6.5 - 9.2, y / 6.5 + 2.4);
+                }
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            static double Hash(uint h)
+            {
+                h = unchecked((h ^ (h >> 13)) * 1274126177u);
+                return ((h ^ (h >> 16)) & 0xffff) / 65535.0;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public double Sample(int band, int i, int j)
+            {
+                int start = band * size;
+                ref readonly var x = ref axis[start + i];
+                ref readonly var y = ref axis[start + j];
+                uint h = unchecked(x.XCode + y.YCode);
+                double a = Hash(h), b = Hash(unchecked(h + X)), c = Hash(unchecked(h + Y)), d = Hash(unchecked(h + X + Y));
+                return a + (b - a) * x.Tx + (c - a) * y.Ty + (a - b - c + d) * x.Tx * y.Ty;
+            }
+
+            public void Dispose()
+            {
+                if (axis != null) ArrayPool<Coord>.Shared.Return(axis);
+            }
         }
 
         // The square of ground worth painting: the built-up area with a margin, not the whole growth domain.
@@ -155,6 +220,7 @@ namespace Orbis.Flat
                 img[k + 3] = (byte)Math.Max(alpha, img[k + 3]);
             }
             var xs = new List<double>();
+            using var grain = new Grain(outpost == null ? size : 0, ox, oy, mpp);
             // ground tints go on dry, level land only, so rivers, shores and hillsides keep showing through the town
             var field = city.Field;
             var survey = city.Site.Terrain as ICityGroundLimits;
@@ -169,33 +235,47 @@ namespace Orbis.Flat
             // ground is never one flat colour: broad stains and a fine grain, the same in the far and near pictures
             (byte, byte, byte) Worn((byte r, byte g, byte b) col, int i, int j)
             {
-                double wx = ox + (i + .5) * mpp, wy = oy + (j + .5) * mpp;
-                double f = 1 + (Wear(wx / 17, wy / 17) - .5) * .15 + (Wear(wx / 2.3, wy / 2.3) - .5) * .07;
+                double f = 1 + (grain.Sample(0, i, j) - .5) * .15 + (grain.Sample(1, i, j) - .5) * .07;
                 return ((byte)Math.Min(255, col.r * f), (byte)Math.Min(255, col.g * f), (byte)Math.Min(255, col.b * f));
             }
             // vacant ground is worn bare in patches, with the land's own cover left between them
             int Patch(int alpha, int i, int j)
             {
-                double wx = ox + (i + .5) * mpp, wy = oy + (j + .5) * mpp;
-                double t = Math.Max(0, Math.Min(1, (Wear(wx / 26 + 31.7, wy / 26 - 12.3) * .65 + Wear(wx / 7 - 5.1, wy / 7 + 44.9) * .35 - .30) / .35));
+                double t = Math.Max(0, Math.Min(1, (grain.Sample(2, i, j) * .65 + grain.Sample(3, i, j) * .35 - .30) / .35));
                 return (int)(alpha * (.42 + .58 * t * t * (3 - 2 * t)));
             }
             void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col, int alpha = 255, bool land = false, bool patchy = false)
             {
-                double y0 = double.MaxValue, y1 = double.MinValue; foreach (var p in poly) { y0 = Math.Min(y0, p.Y); y1 = Math.Max(y1, p.Y); }
+                double y0 = double.MaxValue, y1 = double.MinValue;
+                double x0 = double.MaxValue, x1 = double.MinValue;
+                int count = poly.Count;
+                for (int k = 0; k < count; ++k)
+                {
+                    var pt = poly[k];
+                    y0 = Math.Min(y0, pt.Y); y1 = Math.Max(y1, pt.Y);
+                    x0 = Math.Min(x0, pt.X); x1 = Math.Max(x1, pt.X);
+                }
+                if (x1 < ox || x0 > ox + size * mpp) return;
                 int j0 = Math.Max(0, (int)((y0 - oy) / mpp)), j1 = Math.Min(size - 1, (int)((y1 - oy) / mpp) + 1);
                 for (int j = j0; j <= j1; j++)
                 {
                     double y = oy + (j + .5) * mpp; xs.Clear();
-                    for (int a = 0, b = poly.Count - 1; a < poly.Count; b = a++)
+                    for (int a = 0, b = count - 1; a < count; b = a++)
                     { var p = poly[a]; var q = poly[b]; if ((p.Y > y) != (q.Y > y)) xs.Add(p.X + (y - p.Y) * (q.X - p.X) / (q.Y - p.Y)); }
                     xs.Sort();
                     for (int n = 0; n + 1 < xs.Count; n += 2)
-                        for (int i = Math.Max(0, (int)Math.Ceiling((xs[n] - ox) / mpp - .5)); i <= Math.Min(size - 1, (int)Math.Floor((xs[n + 1] - ox) / mpp - .5)); i++)
+                    {
+                        int lo = Math.Max(0, (int)Math.Ceiling((xs[n] - ox) / mpp - .5));
+                        int hi = Math.Min(size - 1, (int)Math.Floor((xs[n + 1] - ox) / mpp - .5));
+                        for (int i = lo; i <= hi; i++)
                         {
                             if (!land) Px(i, j, col, alpha);
-                            else if (Open(i, j)) Px(i, j, Worn(col, i, j), patchy ? Patch(alpha, i, j) : alpha);
+                            // All ground passes precede buildings and streets. An
+                            // earlier tint has already checked this pixel for dry land.
+                            else if (img[(j * size + i) * 4 + 3] != 0 || Open(i, j))
+                                Px(i, j, Worn(col, i, j), patchy ? Patch(alpha, i, j) : alpha);
                         }
+                    }
                 }
             }
             void Line(CityPoint a, CityPoint b, double halfMetres, (byte, byte, byte) col, double minPx, int alpha = 255)
@@ -205,9 +285,24 @@ namespace Orbis.Flat
                 int i0 = (int)Math.Floor(Math.Min(ax, bx) - r), i1 = (int)Math.Ceiling(Math.Max(ax, bx) + r), j0 = (int)Math.Floor(Math.Min(ay, by) - r), j1 = (int)Math.Ceiling(Math.Max(ay, by) + r);
                 if (i1 < 0 || j1 < 0 || i0 >= size || j0 >= size) return;
                 var pa = new CityPoint(ax, ay); var pb = new CityPoint(bx, by);
+                // Intersect long diagonal outlines with the scanline first. Keep
+                // the original point-to-segment test at both caps and edges.
+                bool diagonal = Math.Abs(bx - ax) > 8 && Math.Abs(by - ay) > 8;
+                double slope = diagonal ? (bx - ax) / (by - ay) : 0;
+                double pad = diagonal ? r * Math.Sqrt(1 + slope * slope) + 1 : 0;
+                i0 = Math.Max(0, i0); i1 = Math.Min(size - 1, i1);
                 for (int j = Math.Max(0, j0); j <= Math.Min(size - 1, j1); j++)
-                    for (int i = Math.Max(0, i0); i <= Math.Min(size - 1, i1); i++)
+                {
+                    int lo = i0, hi = i1;
+                    if (diagonal)
+                    {
+                        double centre = ax + (j + .5 - ay) * slope;
+                        lo = Math.Max(lo, (int)Math.Floor(centre - pad));
+                        hi = Math.Min(hi, (int)Math.Ceiling(centre + pad));
+                    }
+                    for (int i = lo; i <= hi; i++)
                         if (CityGeometry.SegmentDistance(new CityPoint(i + .5, j + .5), pa, pb, out _) <= r) Px(i, j, col, alpha);
+                }
             }
             void Outline(IReadOnlyList<CityPoint> poly, double halfMetres, (byte, byte, byte) col, double minPx)
             {
@@ -320,28 +415,34 @@ namespace Orbis.Flat
                 // Raster jobs own separate scratch buffers. Every used element is initialized
                 // before the chamfer passes, so even overlapping cities can reuse the pool.
                 var inside = ArrayPool<float>.Shared.Rent(m * m);
-                var outside = ArrayPool<float>.Shared.Rent(m * m);
+                var sample = ArrayPool<double>.Shared.Rent(size);
                 try
                 {
+                    bool mixed = false;
                     for (int j = 0; j < m; j++)
-                        for (int i = 0; i < m; i++)
-                        {
-                            bool on = img[(Math.Min(size - 1, j * ds + ds / 2) * size + Math.Min(size - 1, i * ds + ds / 2)) * 4 + 3] > 0;
-                            inside[j * m + i] = on ? 1e6f : 0; outside[j * m + i] = on ? 0 : 1e6f;
-                        }
-                    Chamfer(inside, m, cell); Chamfer(outside, m, cell);
-                    for (int k = 0; k < m * m; k++) inside[k] -= outside[k];
+                    for (int i = 0; i < m; i++)
+                    {
+                        bool on = img[(Math.Min(size - 1, j * ds + ds / 2) * size + Math.Min(size - 1, i * ds + ds / 2)) * 4 + 3] > 0;
+                        inside[j * m + i] = on ? 1e6f : -1e6f;
+                        mixed |= inside[j * m + i] != inside[0];
+                    }
+                    if (mixed) Chamfer(inside, m, cell);
                     double rOut = Math.Max(10, Math.Min(42, (windowCentre.HasValue ? Extent(city) : halfExtent) * .036)), rIn = rOut * .55, ragged = rOut * .6;
-                    for (int j = 0; j < size; j++)
+                    for (int i = 0; i < size; ++i)
+                        sample[i] = Math.Max(0, Math.Min(m - 1.001, (i + .5) / ds - .5));
+                    for (int j = 0; mixed && j < size; j++)
+                    {
+                        int j0 = (int)sample[j];
+                        double ty = sample[j] - j0;
+                        int lower = j0 * m, upper = Math.Min(m - 1, j0 + 1) * m;
                         for (int i = 0; i < size; i++)
                         {
-                            double fx = Math.Max(0, Math.Min(m - 1.001, (i + .5) / ds - .5)), fy = Math.Max(0, Math.Min(m - 1.001, (j + .5) / ds - .5));
-                            int i0 = (int)fx, j0 = (int)fy, k0 = j0 * m + i0, i1 = Math.Min(m - 1, i0 + 1), j1 = Math.Min(m - 1, j0 + 1);
-                            double tx = fx - i0, ty = fy - j0;
-                            double sd = (inside[k0] * (1 - tx) + inside[j0 * m + i1] * tx) * (1 - ty) + (inside[j1 * m + i0] * (1 - tx) + inside[j1 * m + i1] * tx) * ty;
+                            int i0 = (int)sample[i], i1 = Math.Min(m - 1, i0 + 1);
+                            double tx = sample[i] - i0;
+                            double sd = (inside[lower + i0] * (1 - tx) + inside[lower + i1] * tx) * (1 - ty)
+                                + (inside[upper + i0] * (1 - tx) + inside[upper + i1] * tx) * ty;
                             if (sd > rIn + ragged || sd < -rOut - ragged) continue;
-                            double wx = ox + (i + .5) * mpp, wy = oy + (j + .5) * mpp;
-                            double noise = (Wear(wx / 23 + 7.3, wy / 23 - 3.1) * .68 + Wear(wx / 6.5 - 9.2, wy / 6.5 + 2.4) * .32 - .5) * 2 * ragged;
+                            double noise = (grain.Sample(4, i, j) * .68 + grain.Sample(5, i, j) * .32 - .5) * 2 * ragged;
                             double t = Math.Max(0, Math.Min(1, (sd + noise + rOut) / (rIn + rOut))), f = t * t * (3 - 2 * t);
                             int k = (j * size + i) * 4;
                             if (img[k + 3] > 0) img[k + 3] = (byte)(img[k + 3] * f);
@@ -351,10 +452,11 @@ namespace Orbis.Flat
                                 img[k] = col.Item1; img[k + 1] = col.Item2; img[k + 2] = col.Item3; img[k + 3] = (byte)(236 * f);
                             }
                         }
+                    }
                 }
                 finally
                 {
-                    ArrayPool<float>.Shared.Return(outside);
+                    ArrayPool<double>.Shared.Return(sample);
                     ArrayPool<float>.Shared.Return(inside);
                 }
             }

@@ -26,8 +26,161 @@ namespace Orbis.Flat
         }
 #endif
         Material streetCrown,streetCaster;
-        bool streetOpaque;
-        int treeNeighbours,workRoots;
+        bool streetOpaque,streetReceives;
+        TownSite treeSite;
+        PlanetTangentFrame treeBasis;
+        static readonly int TreeSunId=Shader.PropertyToID("_FlatSun"),TreeDayId=Shader.PropertyToID("_FlatDayNight");
+
+        // Rounded-up maximum wood radius (below 0.1 height) across both
+        // street meshes and all variants. Buttress roots and bark rings must
+        // already reserve their space before the 32 px detail transition.
+        internal static float StreetRootRatio(TreeSpecies species,bool stump) => stump ? .151f : species switch
+        {
+            TreeSpecies.Tropical => .122f,
+            TreeSpecies.Shrub => .081f,
+            TreeSpecies.Birch => .029f,
+            TreeSpecies.Palm or TreeSpecies.Pine => .034f,
+            _ => .035f
+        };
+
+        // CITY_HEIGHT permits a 2.96:1 solar projection. The tallest wind-blown
+        // tips reach 4.14 model heights including their horizontal offset.
+        internal const float StreetShadowReach=4.2f;
+        // Maximum horizontal tip, including the wind envelope of PhysicalTrees.
+        // These dimensions are independent of whether the high LOD is loaded.
+        internal static float StreetCrownRatio(TreeSpecies species) => species switch
+        {
+            TreeSpecies.Pine => .44f, TreeSpecies.Birch => .63f,
+            TreeSpecies.Palm => .65f, TreeSpecies.Acacia => .87f,
+            TreeSpecies.Willow => .72f, TreeSpecies.Shrub => .82f,
+            TreeSpecies.Tropical => .77f, _ => .75f
+        };
+
+        float GeographicNorth(PlanetLocation where)
+        {
+            var geo=PlanetCoordinateSystem.LocalFrame(where,default,1);
+            var north=FlatScrollNavigator.ChartNorth(geo,treeBasis);
+            return Mathf.Atan2(north.x,north.y);
+        }
+
+        // A camera pan or detail change does not move a surveyed trunk.
+        // Keep only fixed geography and published road/parcel occupancy here.
+        // Stations, work plots, rooms and other live exclusions are still
+        // checked through the current street view at every placement.
+        struct StreetFooting
+        {
+            internal Vector3 Point;
+            internal float North,Radius;
+            internal Vector4 WallA,WallB;
+            internal bool Blocked,Trimmed;
+            internal int Revision,SightRevision;
+        }
+        readonly Dictionary<int,StreetFooting> streetRoots=new();
+
+        readonly List<(CityPoint offset,PlanetTangentFrame chart)> nearbyWalls=new(8);
+        static readonly int WallAId=Shader.PropertyToID("_TreeWallA"),WallBId=Shader.PropertyToID("_TreeWallB");
+
+        // A line through the closest point of a convex eave separates the
+        // trunk from the whole building. Express the line in the original
+        // local coordinates of the tree so both detail meshes use it.
+        internal static void FitStreetCrown(CityRoadCover cover,PlanetLocation root,float heightInTiles,
+            float reach,float yaw,List<(CityPoint offset,PlanetTangentFrame chart)> walls,out Vector4 a,out Vector4 b)
+        {
+            a=b=default;
+            cover.CrownWalls(root,heightInTiles*reach,walls);
+            if(walls.Count==0)return;
+            var geo=PlanetCoordinateSystem.LocalFrame(root,default,1);
+            Vector2 first=default,second=default,third=default;
+            float extra=0;
+            foreach(var wall in walls)
+            {
+                var north=FlatScrollNavigator.ChartNorth(geo,wall.chart);
+                double d2=CityPoint.Dot(wall.offset,wall.offset);
+                if(d2<1e-20)continue;
+                var normal=wall.offset.Rotate(yaw+Mathf.Atan2(north.x,north.y))*(heightInTiles/d2);
+                var q=new Vector2((float)normal.X,(float)normal.Y);
+                // Reserve the three closest faces. In a tight courtyard the
+                // fourth and more distant roofs bound only the outermost tips.
+                if(q.sqrMagnitude>first.sqrMagnitude)(first,q)=(q,first);
+                if(q.sqrMagnitude>second.sqrMagnitude)(second,q)=(q,second);
+                if(q.sqrMagnitude>third.sqrMagnitude)(third,q)=(q,third);
+                extra=Mathf.Max(extra,q.sqrMagnitude);
+            }
+            a=new Vector4(first.x,first.y,second.x,second.y);
+            b=new Vector4(third.x,third.y,Mathf.Sqrt(extra),1);
+        }
+
+        // Mirror PhysicalTrees after seasonal expansion and wind. Ease only
+        // the tips approaching a wall and keep the stem, height and far side.
+        internal static Vector3 FitStreetTip(Vector3 p,Vector4 a,Vector4 b)
+        {
+            if(b.w==0 || p.y<=.1f)return p;
+            float q=Mathf.Max(p.x*a.x+p.z*a.y,p.x*a.z+p.z*a.w);
+            q=Mathf.Max(q,p.x*b.x+p.z*b.y);
+            if(b.z>0)q=Mathf.Max(q,b.z*Mathf.Sqrt(p.x*p.x+p.z*p.z));
+            if(q>.78f)
+            {
+                float k=(1-.0484f/(q-.56f))/q;
+                p.x*=k;
+                p.z*=k;
+            }
+            return p;
+        }
+
+        bool StreetPlant(FlatTreeInstance tree,PlanetLocation where,float height,float variation,bool fill,out StreetFooting footing)
+        {
+            int key=tree.Tile*FlatPhysicalTrees.SlotsPerTile+tree.Slot;
+            bool cache=!fill && (uint)tree.Slot<FlatPhysicalTrees.SlotsPerTile;
+            float radius=.09f+height*StreetRootRatio(tree.Species,tree.IsStump);
+            bool update=false;
+            // A new road in a distant district cannot change this trunk or its
+            // eaves. Include the full wind envelope, beyond the root margin.
+            if(!cache || !streetRoots.TryGetValue(key,out footing) || footing.Radius!=radius ||
+                (footing.Revision!=roadRevision && roadCover!=null && roadCover.ChangedNear(where,
+                    Mathf.Max(radius/streetMetres,height/streetMetres*StreetCrownRatio(tree.Species)),footing.Revision)))
+            {
+                footing=new StreetFooting { Point=street.TreeRoot(where),Radius=radius };
+                if(!street.Frame.Visible(footing.Point,height*StreetShadowReach+1))return false;
+                footing.Blocked=roadCover?.Covers(where,footing.Radius/streetMetres)==true;
+                if(!footing.Blocked)
+                {
+                    footing.North=GeographicNorth(where);
+                    if(!tree.IsStump && roadCover!=null)
+                        FitStreetCrown(roadCover,where,height/streetMetres,StreetCrownRatio(tree.Species),
+                            variation*Mathf.PI*2,nearbyWalls,out footing.WallA,out footing.WallB);
+                }
+                update=true;
+            }
+            else if(!street.Frame.Visible(footing.Point,height*StreetShadowReach+1))return false;
+            else if(footing.Revision!=roadRevision)update=true;
+            if(!footing.Blocked && !tree.IsStump && footing.SightRevision!=treeSights)
+            {
+                // Recover the original eave limits only where a previous
+                // street fixture actually cut the canopy. A light cycle never
+                // invalidates the survey, even at a stationary camera.
+                float reach=StreetCrownRatio(tree.Species),yaw=variation*Mathf.PI*2;
+                if(footing.Trimmed)
+                {
+                    footing.WallA=footing.WallB=default;
+                    if(roadCover!=null)FitStreetCrown(roadCover,where,height/streetMetres,reach,
+                        yaw,nearbyWalls,out footing.WallA,out footing.WallB);
+                }
+                footing.Trimmed=street.FitStreetSight(footing.Point,height,height*reach,yaw+footing.North,
+                    ref footing.WallA,ref footing.WallB);
+                footing.SightRevision=treeSights;
+                update=true;
+            }
+            if(update && cache)
+            {
+                footing.Revision=roadRevision;
+                if(streetRoots.Count>=8192)streetRoots.Clear();
+                streetRoots[key]=footing;
+            }
+            return !footing.Blocked && street.CanRoot(where,footing.Point,footing.Radius,height) &&
+                !street.MasksFloor(footing.Point,height,height*.62f,height*.62f,new CityPoint(1,0));
+        }
+
+        int treeNeighbours,workRoots,treeSights;
         bool streetPoseChanged;
 
         // One set of species meshes, harvest identities, weather and motion
@@ -35,11 +188,21 @@ namespace Orbis.Flat
         internal void TickStreets(LivingCitySurface view)
         {
             if (disposed) return;
-            if (street!=view || treeRoom!=view.OpenRoom || treePlan!=view.Plan || streetOpaque!=view.StreetsOpaque ||
-                treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision)hasView=false;
-            // A changing street matrix needs fresh instance transforms. It
-            // does not invalidate the padded spherical candidate survey.
-            streetPoseChanged=!treeClip.Equals(view.Frame.Clip);
+            // A new street plane, harvest location or shadow receiver needs new
+            // transforms, but does not invalidate the padded geographic survey.
+            int sights=view.RefreshTreeSights();
+            streetPoseChanged=treeSights!=sights || street!=view || treeSite!=view.Site || treeRoom!=view.OpenRoom || treePlan!=view.Plan ||
+                streetOpaque!=view.StreetsOpaque || streetReceives!=view.ReceivesStreetShadows ||
+                treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision || !treeClip.Equals(view.Frame.Clip);
+            treeSights=sights;
+            streetReceives=view.ReceivesStreetShadows;
+            if(treeSite!=view.Site || treePlan!=view.Plan || workRoots!=view.RootRevision)streetRoots.Clear();
+            if(treeSite!=view.Site)
+            {
+                treeBasis=PlanetCoordinateSystem.LocalFrame(view.Site.Location,default,1);
+                yardSurvey.Clear();
+            }
+            treeSite=view.Site;
             treeClip=view.Frame.Clip;
             workRoots=view.RootRevision;
             street=view;
@@ -106,9 +269,92 @@ namespace Orbis.Flat
         // A planted sapling is scenery. Keep it out of the geographic harvest
         // and picking lists, but use the same wind, seasons, mesh and shadows.
         readonly Dictionary<int,Group> courtyardTrees=new();
+        readonly Dictionary<(double,double),(float eaves,float north,int revision,int sights,Vector4 a,Vector4 b)> yardSurvey=new();
+        CityRoadCover yardCover;
+        int yardRevision,plantingRevision;
+        Vector3 courtyardShadow;
+
+        // Lazy per-draw spatial index: one copy of each street-space root.
+        // The canopy may overhang a booth without touching its footprint.
+        readonly Dictionary<Vector2Int,int> yardBins=new();
+        readonly List<(Vector3 root,int next)> yardRoots=new();
+        bool yardIndexed;
+        float yardPadding;
+        static int RootBin(float x)=>Mathf.FloorToInt(x*.125f);
+        void IndexYardRoots()
+        {
+            yardBins.Clear();
+            yardRoots.Clear();
+            yardPadding=0;
+            foreach(var d in drawn)
+            {
+                if(d.Batch.Street==null)continue;
+                var m=d.Batch.Street[d.BatchIndex];
+                float wood=.105f+d.Scale*StreetRootRatio(d.Tree.Species,d.Tree.IsStump);
+                var key=new Vector2Int(RootBin(m.m03),RootBin(m.m23));
+                yardBins.TryGetValue(key,out int head);
+                yardRoots.Add((new Vector3(m.m03,wood,m.m23),head));
+                yardBins[key]=yardRoots.Count;
+                yardPadding=Mathf.Max(wood,yardPadding);
+            }
+            yardIndexed=true;
+        }
+
+        internal bool FitYardRoots(Vector3 centre,float radius,ref Vector3 at,ref float scale)
+        {
+            if(street==null || !IsDrawingModels || drawn.Count==0)return true;
+            if(!yardIndexed)IndexYardRoots();
+            // All possible placements remain in the original reserved disc.
+            float extent=radius+yardPadding;
+            int x0=RootBin(centre.x-extent),x1=RootBin(centre.x+extent);
+            int z0=RootBin(centre.z-extent),z1=RootBin(centre.z+extent);
+            for(int pass=0;pass<2;pass++)
+            {
+                for(int i=x0;i<=x1;i++)
+                for(int j=z0;j<=z1;j++)
+                {
+                    if(!yardBins.TryGetValue(new Vector2Int(i,j),out var head))continue;
+                    while(head!=0)
+                    {
+                        var entry=yardRoots[head-1];
+                        head=entry.next;
+                        var root=entry.root;
+                        float dx=at.x-root.x,dz=at.z-root.z;
+                        float reach=radius*scale+root.y;
+                        if(dx*dx+dz*dz>=reach*reach)continue;
+                        // A second trunk can invalidate a shift made for the first.
+                        if(pass!=0)return false;
+                        float x=centre.x-root.x,z=centre.z-root.z;
+                        float r=Mathf.Sqrt(x*x+z*z);
+                        if(r<.001f)return false;
+                        float fit=Mathf.Min(scale,(radius+r-root.y-.03f)/(2*radius));
+                        if(fit<.5f)return false;
+                        float move=(1-fit)*radius/r;
+                        at=centre+new Vector3(x*move,0,z*move);
+                        scale=fit;
+                    }
+                }
+                if(scale>=1)return true;
+            }
+            return true;
+        }
 
         internal void BeginCourtyardTrees()
         {
+            yardIndexed=false;
+            // Match CITY_HEIGHT's local sun and minimum solar elevation. Test
+            // the projected shadow only on the side it can actually reach.
+            var ground=nav.SurfaceMaterial;
+            if(ground)
+            {
+                var light=ground.GetVector(TreeSunId);
+                var local=treeBasis.DirectionToLocal(new PlanetVector(light.x,light.y+1e-7,light.z));
+                var sun=new Vector3((float)local.X,(float)local.Z,(float)local.Y).normalized;
+                var key=new Vector3(-.45f,.75f,.60f).normalized;
+                var ray=Vector3.LerpUnclamped(key,sun,ground.GetFloat(TreeDayId)).normalized;
+                courtyardShadow=ray.y>.012f ? new Vector3(-ray.x,0,-ray.z)/Mathf.Max(.32f,ray.y) : Vector3.zero;
+            }
+            else courtyardShadow=Vector3.zero;
             foreach(var group in courtyardTrees.Values)
             {
                 group.Count=0;
@@ -116,7 +362,47 @@ namespace Orbis.Flat
             }
         }
 
-        internal int CourtyardRoadVersion => nav.StreetCover?.Revision ?? -1;
+        static float YardHeight(TreeSpecies species,uint hash)
+        {
+            float metres=species==TreeSpecies.Shrub ? 1.6f : species==TreeSpecies.Palm ? 5.8f : 4.1f;
+            return metres*(.9f+.22f*((hash&65535)/65536f));
+        }
+
+        internal bool CourtyardVisible(int tile,Vector3 position,float scale,uint hash)
+        {
+            if(street==null || !IsDrawingModels || (uint)tile>=world.Count)return false;
+            var species=world.Facts.Trees[tile];
+            float height=YardHeight(species,hash)*scale;
+            var frame=street.Frame;
+            if(frame.Visible(position,1.5f*height+.2f))return true;
+            if(courtyardShadow==Vector3.zero)return false;
+            // Bounds of a swept vertical stem in the ground plane. The colour
+            // and shadow submissions share this list, even off the screen edge.
+            var half=courtyardShadow*((position.y+1.21f*height)*.5f);
+            var delta=position+half-frame.Centre;
+            float pad=height*StreetCrownRatio(species)+.5f;
+            return Mathf.Abs(Vector3.Dot(delta,frame.Right)) <= frame.Viewport.width*.5f/frame.PixelsPerMetre+
+                       pad+Mathf.Abs(Vector3.Dot(half,frame.Right)) &&
+                   Mathf.Abs(Vector3.Dot(delta,frame.Up)) <= frame.Viewport.height*.5f/frame.PixelsPerMetre+
+                       pad+Mathf.Abs(Vector3.Dot(half,frame.Up));
+        }
+
+        internal int CourtyardRoadVersion
+        {
+            get
+            {
+                var cover=nav.StreetCover;
+                int version=cover?.Revision ?? -1;
+                if(cover!=yardCover || version!=yardRevision)
+                {
+                    if(cover!=yardCover)yardSurvey.Clear();
+                    yardCover=cover;
+                    yardRevision=version;
+                    unchecked { plantingRevision++; }
+                }
+                return plantingRevision;
+            }
+        }
         internal bool CourtyardOnRoad(PlanetLocation where,float radians) =>
             nav.StreetCover?.Covers(where,radians/tileAngle)==true;
 
@@ -125,8 +411,26 @@ namespace Orbis.Flat
             if (!IsDrawingModels || !streetCrown || (uint)tile>=world.Count)return false;
             var species=world.Facts.Trees[tile];
             float phase=(hash&65535)/65536f;
-            float metres=species==TreeSpecies.Shrub ? 1.6f : species==TreeSpecies.Palm ? 5.8f : 4.1f;
-            float height=metres*(.9f+.22f*phase)*scale;
+            float height=YardHeight(species,hash)*scale;
+            // A decorative sapling keeps its roots and entire mesh. Only its
+            // mature size is limited by a nearby eave, never by the pavement.
+            _=CourtyardRoadVersion;
+            var address=(where.Longitude,where.Latitude);
+            if(!yardSurvey.TryGetValue(address,out var survey) ||
+                (survey.revision!=yardRevision && yardCover?.ChangedNear(where,.08,survey.revision)==true))
+            {
+                // The largest sapling spans under .08 tile, including gusts.
+                survey=((float)(yardCover?.RoofClearance(where,.08) ?? .08),GeographicNorth(where),yardRevision,0,default,default);
+                if(yardSurvey.Count>=4096)yardSurvey.Clear();
+                yardSurvey[address]=survey;
+            }
+            else if(survey.revision!=yardRevision)
+            {
+                survey.revision=yardRevision;
+                yardSurvey[address]=survey;
+            }
+            height=Mathf.Min(height,survey.eaves*streetMetres/StreetCrownRatio(species));
+            if(height<=0)return false;
             bool close=height*street.Frame.PixelsPerMetre>=32;
             int variant=(int)(hash>>19)%2;
             int key=4*(int)species+variant*2+(close?1:0);
@@ -140,7 +444,22 @@ namespace Orbis.Flat
             if(k==group.Batches.Count)group.Batches.Add(new Batch {Street=new Matrix4x4[BatchSize]});
             var set=group.Batches[k];
             float yaw=phase*Mathf.PI*2;
-            set.Street[i]=Matrix4x4.TRS(position,Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*height);
+            if(survey.sights!=treeSights)
+            {
+                survey.a=survey.b=default;
+                street.FitStreetSight(position,height,height*StreetCrownRatio(species),yaw+survey.north,
+                    ref survey.a,ref survey.b);
+                survey.sights=treeSights;
+                yardSurvey[address]=survey;
+            }
+            if(survey.b.w!=0 || set.WallA!=null)
+            {
+                set.WallA??=new Vector4[BatchSize];
+                set.WallB??=new Vector4[BatchSize];
+                set.WallA[i]=survey.a;
+                set.WallB[i]=survey.b;
+            }
+            set.Street[i]=Matrix4x4.TRS(position,Quaternion.Euler(0,(yaw+survey.north)*Mathf.Rad2Deg,0),Vector3.one*height);
             var climate=Weather(tile);
             var wind=LocalWind(tile,yaw)*.10f;
             set.Life[i]=new Vector4(climate.x,climate.y,0,phase);
@@ -160,6 +479,11 @@ namespace Orbis.Flat
                         batch.Properties.SetVectorArray(LifeId,batch.Life);
                         batch.Properties.SetVectorArray(GeoId,batch.Geo);
                         batch.Properties.SetVectorArray(FlowId,batch.Flow);
+                        if(batch.WallA!=null)
+                        {
+                            batch.Properties.SetVectorArray(WallAId,batch.WallA);
+                            batch.Properties.SetVectorArray(WallBId,batch.WallB);
+                        }
                     }
         }
 
@@ -169,7 +493,10 @@ namespace Orbis.Flat
             street=null;
             treePlan=null;
             treeRoom=null;
-            streetOpaque=false;
+            treeSite=null;
+            streetRoots.Clear();
+            yardSurvey.Clear();
+            streetOpaque=streetReceives=false;
             hasView=false;
         }
     }

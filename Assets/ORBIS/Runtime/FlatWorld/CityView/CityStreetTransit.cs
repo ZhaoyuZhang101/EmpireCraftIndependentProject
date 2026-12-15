@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Pathfinding;
 using UnityEngine;
 
@@ -7,7 +8,7 @@ namespace Orbis.Flat
 {
     // Each point in the plugin graph represents one direction on one block.
     // The lane and the pavement use the same street survey, in city metres.
-    internal sealed class CityStreetTransit : IDisposable,ITraversalProvider
+    internal sealed partial class CityStreetTransit : IDisposable,ITraversalProvider
     {
         internal readonly struct Stop
         {
@@ -39,6 +40,66 @@ namespace Orbis.Flat
                 }
                 return Vector2.Lerp(pts[left],pts[right],(s-metres[left])/(metres[right]-metres[left]));
             }
+            // The ribbon may already be rounding the corner at the stop bar.
+            // Measure the intersection on the final curve, once per pavement.
+            readonly List<(int edge,int node,int last)> legs=new();
+            CityStreetSignals boundSignals;
+            List<(CityStreetSignals.Arm arm,float at)> controls;
+            internal void NoteApproach(int edge,int node)=>legs.Add((edge,node,pts.Count-1));
+            void BindSignals(CityStreetSignals signals)
+            {
+                boundSignals=signals;
+                controls?.Clear();
+                int previous=0;
+                foreach(var (edge,node,last) in legs)
+                {
+                    int first=previous;
+                    previous=last;
+                    var arm=signals.Incoming(edge,node);
+                    if(arm==null)continue;
+                    // A short block can begin after the stop bar because
+                    // its entrance curve was trimmed back from the corner.
+                    // Follow that curve to the bar, wrapping at the loop seam.
+                    int end=last;
+                    if(Vector2.Dot(pts[first]-arm.StopBar,arm.Inbound)>0)
+                    {
+                        end=first==0?pts.Count-1:first;
+                        first=end;
+                        while(first>0 && metres[end]-metres[first]<10 &&
+                            Vector2.Dot(pts[first]-arm.StopBar,arm.Inbound)>0)first--;
+                    }
+                    for(int i=first+1;i<=end;i++)
+                    {
+                        float a=Vector2.Dot(pts[i-1]-arm.StopBar,arm.Inbound);
+                        float b=Vector2.Dot(pts[i]-arm.StopBar,arm.Inbound);
+                        if(a>0 || b<=0)continue;
+                        float t=-a/(b-a);
+                        float side=Vector2.Dot(Vector2.Lerp(pts[i-1],pts[i],t)-arm.StopBar,arm.Right);
+                        if(side<=0 || side>arm.Drive+.15f)continue;
+                        (controls??=new()).Add((arm,Mathf.Lerp(metres[i-1],metres[i],t)));
+                        break;
+                    }
+                }
+            }
+            internal float SignalRoom(CityStreetSignals signals,float clock,float nose,float speed)
+            {
+                if(signals==null)return float.PositiveInfinity;
+                if(boundSignals!=signals)BindSignals(signals);
+                float room=float.PositiveInfinity;
+                if(controls==null)return room;
+                foreach(var (arm,at) in controls)
+                {
+                    // A nose beyond the line is committed to clearing the turn.
+                    float d=Mathf.Repeat(at-nose,Length);
+                    if(d>30)continue;
+                    var phase=arm.Light(clock);
+                    if(phase==CityStreetSignals.Aspect.Green)continue;
+                    float gap=Mathf.Max(0,d-.38f);
+                    if(phase==CityStreetSignals.Aspect.Amber && gap<speed*speed/9.6f+speed*.12f)continue;
+                    room=Mathf.Min(room,gap);
+                }
+                return room;
+            }
             internal void Sample(float s,out Vector2 at,out Vector2 dir)
             {
                 at=Point(s);
@@ -52,25 +113,45 @@ namespace Orbis.Flat
             internal Vector2 Source,End,Axis,Side;
             internal bool Shelter,MayTurn;
             internal PointNode Node;
-            internal readonly List<Lane> Next=new(3);
+            internal Lane Sibling;
+            internal int FirstTurn,TurnCount;
         }
         static Vector2 V(CityPoint p)=>new((float)p.X,(float)p.Y);
         static CityPoint P(Vector2 p)=>new(p.x,p.y);
         readonly AstarPath engine;
         readonly CityStreetGraph streets;
         readonly CityParcelIndex lots;
-        readonly PointGraph graph;
+        PointGraph graph;
         readonly List<Lane> entries=new();
-        readonly Dictionary<GraphNode,Lane> directions=new();
+        sealed class LaneNode : PointNode
+        {
+            internal readonly int Slot;
+            internal LaneNode(AstarPath engine,int slot) : base(engine) { Slot=slot; }
+        }
+        // The shared engine also holds footpaths and neighbouring services.
+        // Slots are stable after sorting. Check node identity even for a valid slot.
+        bool TryDirection(GraphNode node,out Lane lane)
+        {
+            if(node is LaneNode point && (uint)point.Slot<(uint)entries.Count)
+            {
+                lane=entries[point.Slot];
+                if(ReferenceEquals(lane.Node,node))return true;
+            }
+            lane=null;
+            return false;
+        }
+        Dictionary<int,Lane> pendingLanes;
+        readonly List<Lane> turns=new();
+        readonly int surveyFrame;
         readonly HashSet<int> reservedJunctions=new();
         // One outstanding ABPath at a time. Only its completion callback writes
         // reservations, so worker reads have a stable set for the whole job.
         bool Open(Lane lane)=>!reservedJunctions.Contains(lane.A) && !reservedJunctions.Contains(lane.B);
         public bool CanTraverse(Pathfinding.Path request,GraphNode node)=>
-            DefaultITraversalProvider.CanTraverse(request,node) && directions.TryGetValue(node,out var lane) && Open(lane);
-        readonly HashSet<(Lane,Lane)> tried=new();
+            DefaultITraversalProvider.CanTraverse(request,node) && TryDirection(node,out var lane) && Open(lane);
+        bool[] tried;
         readonly Vector2 anchor;
-        readonly List<(CityPoint a,CityPoint b,float room)> walks;
+        List<(CityPoint a,CityPoint b,float room)> walks;
         int noPath,overlap,noStops,unsafeRoad,shortRoad;
         internal string Diagnostics=>$"lanes={entries.Count} scc={components} invalid={noPath} used={overlap} no-stop={noStops} unsafe={unsafeRoad} length={shortRoad}";
         internal readonly List<Line> Lines=new();
@@ -79,76 +160,177 @@ namespace Orbis.Flat
         bool waiting,disposed;
         int attempt,turn,components;
 
+        const int Radius=325, Margin=32;
+        struct Candidate
+        {
+            internal StreetEdge Edge;
+            internal double Distance;
+            internal Lane Forward,Reverse;
+        }
+
+        // Only the published street plan and roof index are read in the worker.
+        // Every lane is handed to at most one service. A missed deadline, changed
+        // frontage or a large camera move takes the normal synchronous path.
+        internal sealed class LaneSurvey
+        {
+            readonly CityViewResult plan;
+            readonly CityParcelIndex lots;
+            readonly CityPoint origin;
+            Task<List<Candidate>> work;
+            internal bool Complete=>work!=null && work.IsCompleted;
+            internal LaneSurvey(CityViewResult plan,CityParcelIndex lots,Vector3 centre)
+            {
+                this.plan=plan;
+                this.lots=lots;
+                var here=new CityPoint(centre.x,centre.z);
+                origin=here;
+                // Leave one metre beyond tangency for floating point roundoff.
+                work=Task.Run(()=>FindRoads(plan,here,Radius+Margin+1,lots));
+            }
+            internal bool Covers(CityViewResult current,CityParcelIndex parcels,CityPoint here)=>
+                current==plan && parcels==lots && CityPoint.Distance(origin,here)<=Margin;
+
+            internal bool TryFill(CityStreetTransit service,CityViewResult current,Func<CityPoint,CityPoint,bool> sealedRoad)
+            {
+                var here=P(service.anchor);
+                if(work==null || !work.IsCompletedSuccessfully || !Covers(current,service.lots,here))return false;
+                var roads=work.Result;
+                work=null;
+                if(roads==null)return false;
+                // Never cap, order or reserve junctions relative to the old centre.
+                var g=service.streets;
+                int count=0;
+                for(int i=0;i<roads.Count;i++)
+                {
+                    var item=roads[i];
+                    item.Distance=CityGeometry.SegmentDistance(here,g.PA(item.Edge),g.PB(item.Edge),out _);
+                    if(item.Distance<=Radius)roads[count++]=item;
+                }
+                roads.RemoveRange(count,roads.Count-count);
+                service.Fill(roads,true,sealedRoad);
+                return true;
+            }
+        }
+
+        static List<Candidate> FindRoads(CityViewResult plan,CityPoint here,int reach,CityParcelIndex prepare)
+        {
+            var streets=plan.City.Graph;
+            var spans=new HashSet<int>();
+            foreach(var span in plan.Layout.Bridges)spans.Add(span.Edge);
+            var candidates=new List<Candidate>();
+            foreach(int index in streets.EdgesNear(here,here,reach))
+            {
+                var e=streets.Edges[index];
+                if(!e.Alive || e.Class==StreetClass.Lane || e.Class==StreetClass.Rail ||
+                    (e.Bridge && !spans.Contains(e.Id)))continue;
+                var a=streets.PA(e);var b=streets.PB(e);
+                double d=CityGeometry.SegmentDistance(here,a,b,out _);
+                if(!(d<=reach && CityPoint.Distance(a,b)>.25))continue;
+                var candidate=new Candidate{Edge=e,Distance=d};
+                if(prepare!=null)
+                {
+                    // Bound speculative allocations. Never use a truncated survey.
+                    if(candidates.Count>=1024)return null;
+                    Shape(streets,prepare,ref candidate);
+                }
+                candidates.Add(candidate);
+            }
+            return candidates;
+        }
+
+        static void Shape(CityStreetGraph streets,CityParcelIndex lots,ref Candidate item)
+        {
+            var edge=item.Edge;
+            float half=(float)streets.PavedHalfWidth(edge.Class);
+            float drive=half-(.32f+.163f*half);
+            if(drive<2.4f)return;
+            // Use the outside lane, clear of the median and footway.
+            int lanes=Mathf.Clamp(Mathf.FloorToInt((drive-.18f)/2.91f),1,4);
+            float offset=(drive-.18f)*(1-.5f/lanes);
+            var va=V(streets.PA(edge));var vb=V(streets.PB(edge));
+            float length=(vb-va).magnitude;
+            bool ordinary=!edge.Bridge && edge.Class!=StreetClass.Expressway;
+            Lane Direction(int start,int end,Vector2 x,Vector2 y)
+            {
+                var dir=(y-x).normalized;
+                var side=new Vector2(dir.y,-dir.x);
+                var source=x+side*offset;var target=y+side*offset;
+                if(lots.Blocked(P(source),P(target),1.07))return null;
+                int degree=ordinary && offset>3.65f && length>=25 ? streets.Degree(end) : 0;
+                return new Lane{A=start,B=end,Id=edge.Id,Source=source,End=target,
+                    Axis=dir,Side=side,Half=half,Drive=drive,Length=length,Offset=offset,Shelter=ordinary && length>=28,
+                    MayTurn=degree==1 || degree>=3};
+            }
+            item.Forward=Direction(edge.A,edge.B,va,vb);
+            item.Reverse=Direction(edge.B,edge.A,vb,va);
+        }
+
+        void Fill(List<Candidate> candidates,bool prepared,Func<CityPoint,CityPoint,bool> sealedRoad)
+        {
+            candidates.Sort((a,b)=>a.Distance!=b.Distance?a.Distance.CompareTo(b.Distance):a.Edge.Id.CompareTo(b.Edge.Id));
+            entries.Capacity=Math.Min(candidates.Count*2,768);
+            foreach(var item in candidates)
+            {
+                if(entries.Count>=768)break;
+                var a=streets.PA(item.Edge);var b=streets.PB(item.Edge);
+                if(sealedRoad(a,b)) continue;
+                var road=item;
+                if(!prepared)Shape(streets,lots,ref road);
+                var lane=road.Forward??road.Reverse;
+                if(lane==null)continue;
+                float priority=(float)item.Distance+(lane.Shelter?0:45)+Mathf.Abs(lane.Length-64)*.18f;
+                if(road.Forward!=null){road.Forward.Priority=priority;entries.Add(road.Forward);}
+                if(road.Reverse!=null){road.Reverse.Priority=priority;entries.Add(road.Reverse);}
+            }
+        }
+
         internal CityStreetTransit(AstarPath engine,CityViewResult plan,CityStreetAccess access,
-            Vector3 centre,Func<CityPoint,CityPoint,bool> sealedRoad,List<(CityPoint a,CityPoint b,float room)> walks)
+            Vector3 centre,Func<CityPoint,CityPoint,bool> sealedRoad,List<(CityPoint a,CityPoint b,float room)> walks,
+            LaneSurvey survey=null)
         {
             this.engine=engine;
             this.walks=walks;
             streets=plan.City.Graph;
             lots=access.Parcels;
             anchor=new Vector2(centre.x,centre.z);
-            var spans=new HashSet<int>();
-            foreach(var span in plan.Layout.Bridges) spans.Add(span.Edge);
-            var candidates=new List<(double distance,StreetEdge edge)>();
-            var here=P(anchor);
-            foreach(int index in streets.EdgesNear(here,here,325))
-            {
-                var e=streets.Edges[index];
-                if(!e.Alive || e.Class==StreetClass.Lane || e.Class==StreetClass.Rail ||
-                    (e.Bridge && !spans.Contains(e.Id))) continue;
-                var a=streets.PA(e); var b=streets.PB(e);
-                double d=CityGeometry.SegmentDistance(here,a,b,out _);
-                if(d<=325 && CityPoint.Distance(a,b)>.25)
-                    candidates.Add((d,e));
-            }
-            candidates.Sort((a,b)=>a.distance!=b.distance?a.distance.CompareTo(b.distance):a.edge.Id.CompareTo(b.edge.Id));
-            var outgoing=new Dictionary<int,List<Lane>>();
-            foreach(var item in candidates)
-            {
-                if(entries.Count>=768)break;
-                var edge=item.edge;
-                var a=streets.PA(edge);var b=streets.PB(edge);
-                if(sealedRoad(a,b)) continue;
-                float half=(float)streets.PavedHalfWidth(edge.Class);
-                float drive=half-(.32f+.163f*half);
-                if(drive<2.4f)continue;
-                void AddLane(int start,int end)
-                {
-                    var x=V(streets.P(start)); var y=V(streets.P(end));
-                    var dir=(y-x).normalized;
-                    var side=new Vector2(dir.y,-dir.x);
-                    // Outside lane for buses, leaving the median and footway free.
-                    int lanes=Mathf.Clamp(Mathf.FloorToInt((drive-.18f)/2.91f),1,4);
-                    float offset=(drive-.18f)*(1-.5f/lanes);
-                    if(lots.Blocked(P(x+side*offset),P(y+side*offset),1.07))return;
-                    float length=(y-x).magnitude;
-                    bool shelter=!edge.Bridge && edge.Class!=StreetClass.Expressway && length>=28;
-                    float priority=(float)item.distance+(shelter?0:45)+Mathf.Abs(length-64)*.18f;
-                    var lane=new Lane{A=start,B=end,Id=edge.Id,Source=x+side*offset,End=y+side*offset,
-                        Axis=dir,Side=side,Half=half,Drive=drive,Length=length,Offset=offset,Priority=priority,Shelter=shelter,
-                        MayTurn=!edge.Bridge && edge.Class!=StreetClass.Expressway && offset>3.65f &&
-                            length>=25 && (streets.Degree(end)==1 || streets.Degree(end)>=3)};
-                    entries.Add(lane);
-                    if(!outgoing.TryGetValue(start,out var list))outgoing.Add(start,list=new List<Lane>());
-                    list.Add(lane);
-                }
-                AddLane(edge.A,edge.B); AddLane(edge.B,edge.A);
-            }
+            if(survey==null || !survey.TryFill(this,plan,sealedRoad))
+                Fill(FindRoads(plan,P(anchor),Radius,null),false,sealedRoad);
             if(entries.Count<3) { Ready=true;return; }
+            var outgoing=new Dictionary<int,Lane>(entries.Capacity/2);
+            // Preserve survey order at each junction even after sorting the
+            // route candidates. Avoid a list and backing array for every node.
+            for(int i=entries.Count-1;i>=0;i--)
+            {
+                var lane=entries[i];
+                outgoing.TryGetValue(lane.A,out lane.Sibling);
+                outgoing[lane.A]=lane;
+            }
             entries.Sort((a,b)=>a.Priority!=b.Priority?a.Priority.CompareTo(b.Priority):a.Id!=b.Id?a.Id.CompareTo(b.Id):a.A.CompareTo(b.A));
+            // Do the parcel and gate survey before taking the shared A* write lock.
+            // A cancelled view can now discard the lanes without installing a graph.
+            pendingLanes=outgoing;
+            surveyFrame=Time.frameCount;
+        }
+
+        void InstallGraph(Dictionary<int,Lane> outgoing)
+        {
+            turns.Capacity=entries.Count*3;
             graph=CityStreetPaths.BuildGraph(engine,entries.Count,g=>
             {
                 g.name="ORBIS · streets / right-hand traffic";
-                foreach(var lane in entries)
+                for(int i=0;i<entries.Count;i++)
                 {
+                    var lane=entries[i];
                     var mid=(lane.Source+lane.End)*.5f;
-                    lane.Node=g.AddNode((Int3)new Vector3(mid.x,0,mid.y));
-                    directions.Add(lane.Node,lane);
+                    lane.Node=g.AddNode(new LaneNode(engine,i),(Int3)new Vector3(mid.x,0,mid.y));
                 }
                 foreach(var lane in entries)
                 {
                     if(!outgoing.TryGetValue(lane.B,out var next))continue;
-                    foreach(var other in next)
+                    // Keep the original traversal order. Ordinary exits precede
+                    // turnarounds, newest ordinary exit first.
+                    lane.FirstTurn=turns.Count;
+                    for(var other=next;other!=null;other=other.Sibling)
                     {
                         if(lane.A==other.B)
                         {
@@ -158,18 +340,21 @@ namespace Orbis.Flat
                             if(!other.MayTurn || lane.A<lane.B)
                                 GraphNode.Connect(lane.Node,other.Node,(uint)Mathf.CeilToInt((lane.Length+155)*1000),
                                     other.MayTurn?OffMeshLinks.Directionality.TwoWay:OffMeshLinks.Directionality.OneWay);
-                            lane.Next.Add(other);
+                            turns.Add(other);
                             continue;
                         }
                         if(Vector2.Dot(lane.Axis,other.Axis)<-.74f)continue;
                         float cost=(lane.Length+other.Length)*.5f+Vector2.Distance(lane.End,other.Source);
                         GraphNode.Connect(lane.Node,other.Node,(uint)Mathf.CeilToInt(cost*1000),OffMeshLinks.Directionality.OneWay);
-                        lane.Next.Insert(0,other);
+                        turns.Insert(lane.FirstTurn,other);
                     }
+                    lane.TurnCount=turns.Count-lane.FirstTurn;
                 }
             });
+            tried=new bool[turns.Count];
             Partition();
         }
+        Lane[] partitionStack;
         void Partition()
         {
             // A clipped coastal road may have no way back. Reserving a junction
@@ -177,13 +362,15 @@ namespace Orbis.Flat
             int visit=0;
             components=0;
             foreach(var lane in entries)lane.Index=lane.Low=lane.Group=0;
-            var stack=new Stack<Lane>();
+            var stack=partitionStack??=new Lane[entries.Count];
+            int top=0;
             void Index(Lane lane)
             {
                 lane.Index=lane.Low=++visit;
-                stack.Push(lane);
-                foreach(var other in lane.Next)
+                stack[top++]=lane;
+                for(int i=lane.FirstTurn;i<lane.FirstTurn+lane.TurnCount;i++)
                 {
+                    var other=turns[i];
                     if(!Open(other))continue;
                     if(other.Index==0) { Index(other);lane.Low=Math.Min(lane.Low,other.Low); }
                     else if(other.Group==0)lane.Low=Math.Min(lane.Low,other.Index);
@@ -191,7 +378,7 @@ namespace Orbis.Flat
                 if(lane.Low!=lane.Index)return;
                 ++components;
                 Lane tail;
-                do { tail=stack.Pop();tail.Group=components; } while(tail!=lane);
+                do { tail=stack[--top];tail.Group=components; } while(tail!=lane);
             }
             foreach(var lane in entries)if(lane.Index==0 && Open(lane))Index(lane);
         }
@@ -199,13 +386,22 @@ namespace Orbis.Flat
         internal void Step()
         {
             if(Ready || waiting || disposed)return;
+            if(pendingLanes!=null)
+            {
+                if(Time.frameCount==surveyFrame)return;
+                InstallGraph(pendingLanes);
+                pendingLanes=null;
+                return;
+            }
             while(attempt<entries.Count && Queries<40 && Lines.Count<5)
             {
                 var start=entries[attempt];
-                if(turn>=start.Next.Count || !Open(start))
+                if(turn>=start.TurnCount || !Open(start))
                 { attempt++;turn=0; continue; }
-                var from=start.Next[turn++];
-                if(from.Group!=start.Group || !Open(from) || !tried.Add((start,from)))continue;
+                int exit=start.FirstTurn+turn++;
+                var from=turns[exit];
+                if(from.Group!=start.Group || !Open(from) || tried[exit])continue;
+                tried[exit]=true;
                 var request=ABPath.Construct((Vector3)from.Node.position,(Vector3)start.Node.position,p=>
                 {
                     waiting=false;
@@ -215,13 +411,18 @@ namespace Orbis.Flat
                     int used=0;
                     foreach(var n in p.path)
                     {
-                        if(!directions.TryGetValue(n,out var lane))return;
+                        if(!TryDirection(n,out var lane))return;
                         if(!Open(lane))used++;
                         tour.Add(lane);
                     }
                     // Rotating the same cheapest cycle by one block cannot
                     // fix an overlap or a missing platform. Skip those turns.
-                    for(int i=1;i<tour.Count;i++)tried.Add((tour[i-1],tour[i]));
+                    for(int i=1;i<tour.Count;i++)
+                    {
+                        var previous=tour[i-1];
+                        for(int j=previous.FirstTurn;j<previous.FirstTurn+previous.TurnCount;j++)
+                            if(turns[j]==tour[i])tried[j]=true;
+                    }
                     if(used>0){overlap++;return;}
                     var line=Survey(tour);
                     if(line==null)return;
@@ -239,6 +440,19 @@ namespace Orbis.Flat
             }
             Ready=true;
         }
+        // Lines follow this plan's lane centres. A new neighbouring pavement
+        // does not reroute a bus. Only a door that lost its boarding surface
+        // needs a new stop survey. Wall, blockade and plan changes still tear
+        // down the entire service through their existing invalidation paths.
+        internal bool UpdateFootways(List<(CityPoint a,CityPoint b,float room)> next)
+        {
+            walks=next;
+            foreach(var line in Lines)
+            foreach(var stop in line.Stops)
+                if(!HasFootway(stop.Kerb+stop.Ahead*2.35f,stop.Ahead))return false;
+            return true;
+        }
+
         bool HasFootway(Vector2 door,Vector2 along)
         {
             var p=P(door);
@@ -279,6 +493,7 @@ namespace Orbis.Flat
                     float t=j/(float)steps, u=1-t;
                     line.Add(u*u*u*start+3*u*u*t*c1+3*u*t*t*c2+t*t*t*end);
                 }
+                line.NoteApproach(a.Id,a.B);
             }
             if(line.Length<76 || line.Length>1950) {shortRoad++;return null;}
             if(Lines.Count==0 && line.Stops.Count==0) {noStops++;return null;}
@@ -293,6 +508,7 @@ namespace Orbis.Flat
         public void Dispose()
         {
             disposed=true;
+            pendingLanes=null;
             FlatPlanetPathfinder.ReleasePointGraph(engine,graph);
         }
     }

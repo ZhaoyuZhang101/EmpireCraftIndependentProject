@@ -45,6 +45,54 @@ internal static class CityGrowthRegression
         public bool StopRoad(double x,double y)=>IsWater(x,y);
     }
 
+    static void CheckEdgeWindows()
+    {
+        var g=new CityStreetGraph();
+        for(int i=-5;i<=5;i++)
+        {
+            double a=i*64;
+            g.Insert(new CityPoint(-320,a),new CityPoint(320,a),StreetClass.Street,4);
+        }
+        g.Insert(new CityPoint(-160,-320),new CityPoint(160,320),StreetClass.Arterial,4);
+        g.Insert(new CityPoint(0,-320),new CityPoint(0,320),StreetClass.Trunk,4);
+        g.Kill(e=>e.Id%7==5);
+        var bytes=g.Encode();
+        var restored=CityStreetGraph.Decode(bytes);
+        int Bin(double x)=>(int)Math.Floor(x/CityStreetGraph.Cell);
+        foreach(var graph in new[]{g,restored})
+        {
+            // Reference order: increasing bins, insertion order within each,
+            // first occurrence of every living piece. Include exact seams.
+            foreach(double x in new[]{-320d,-256,-64.01,-64,0,64,207})
+            foreach(double y in new[]{-256d,-64,0,64,192})
+            foreach(double pad in new[]{0d,1,64})
+            {
+                var a=new CityPoint(x,y);
+                var b=new CityPoint(-y,x);
+                var expected=new List<int>();
+                for(int i=Bin(Math.Min(a.X,b.X)-pad);i<=Bin(Math.Max(a.X,b.X)+pad);i++)
+                for(int j=Bin(Math.Min(a.Y,b.Y)-pad);j<=Bin(Math.Max(a.Y,b.Y)+pad);j++)
+                foreach(var edge in graph.Edges)
+                {
+                    if(!edge.Alive)continue;
+                    var u=graph.PA(edge);var v=graph.PB(edge);
+                    if(i<Bin(Math.Min(u.X,v.X)) || i>Bin(Math.Max(u.X,v.X)) ||
+                       j<Bin(Math.Min(u.Y,v.Y)) || j>Bin(Math.Max(u.Y,v.Y)))continue;
+                    if(!expected.Contains(edge.Id))expected.Add(edge.Id);
+                }
+                Check(graph.EdgesNear(a,b,pad).SequenceEqual(expected),"edge window order at "+x+","+y);
+            }
+        }
+        long begin=GC.GetAllocatedBytesForCurrentThread();
+        int hits=0;
+        for(int i=0;i<256;i++)foreach(int id in g.EdgesNear(default,default,512))hits++;
+        long allocated=GC.GetAllocatedBytesForCurrentThread()-begin;
+        Check(hits==256*g.Edges.Count(e=>e.Alive) && allocated<512*256,
+            "edge lookup allocates per edge: "+allocated+" bytes for "+hits+" results");
+        Check(restored.Encode().SequenceEqual(bytes),"window query changed serialized graph");
+        Console.WriteLine($"Street index 210 ordered windows, {hits} edge visits, {allocated} bytes");
+    }
+
     static void CheckPavingClearance()
     {
         var g=new CityStreetGraph();
@@ -400,6 +448,7 @@ internal static class CityGrowthRegression
         VerifyHeadland();
         CheckRoadCanopy();
         CheckPavingClearance();
+        CheckEdgeWindows();
         CheckPioneerBlocks();
         VerifyHarbour();
         VerifySeats();
@@ -588,6 +637,15 @@ internal static class CityGrowthRegression
         Check(farPainted > 200 && nearPainted >= farPainted * .97 && differ > 100, $"era {era}: flat map painted (far {farPainted}, near {nearPainted} pixels, {differ} differ), extent {half:0} m");
         if (era == 5)
         {
+            // Finished strips return their RGBA arrays to the next worker. Repainting
+            // a different image must also clear dry pixels, water and uncovered margins.
+            var farBuffer = (byte[])near.Clone();
+            var nearBuffer = (byte[])far.Clone();
+            var left = System.Threading.Tasks.Task.Run(() => CityMapRaster.Render(c, layout, size, half, false, reuse: farBuffer));
+            var right = CityMapRaster.Render(c, layout, size, half, true, reuse: nearBuffer);
+            Check(ReferenceEquals(left.GetAwaiter().GetResult(), farBuffer) && ReferenceEquals(right, nearBuffer)
+                && far.SequenceEqual(farBuffer) && near.SequenceEqual(nearBuffer), "concurrent reused city sheets changed pixels");
+
             // Offset crops should sample identical streets and buildings at the same
             // world points. The irregular faded land margin can differ at the crop edge.
             var focus=c.Site.Centre+new CityPoint(half*.125,-half*.125);
