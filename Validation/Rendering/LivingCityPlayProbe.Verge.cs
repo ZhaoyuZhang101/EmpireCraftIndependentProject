@@ -176,6 +176,49 @@ namespace Orbis.Flat
         static void CheckVergeModels()
         {
             float maxRoot=0,maxReach=0;
+            int lowTips=0,blooms=0;
+            float maxLow=0;
+            void CheckDryForm(Mesh mesh,int variant,bool simple)
+            {
+                int maxVertices=simple?(variant==0?119:124):(variant==0?170:172);
+                int maxTriangles=simple?(variant==0?102:104):(variant==0?170:168);
+                Check(mesh.vertexCount<=maxVertices && mesh.GetIndexCount(0)<=maxTriangles*3,
+                    "dry grass exceeded its original mesh budget");
+                var vertices=mesh.vertices;
+                var colours=mesh.colors32;
+                var margins=new List<Vector4>();
+                mesh.GetUVs(0,margins);
+                int tips=0,flower=-1,petals=0;
+                for(int i=0;i<vertices.Length;i++)
+                {
+                    var p=vertices[i];
+                    if(p.y>0 && p.y<.055f)
+                    {
+                        float r=Mathf.Sqrt(p.x*p.x+p.z*p.z);
+                        maxLow=Mathf.Max(maxLow,1.09f*(r+p.y*.684f*Mathf.Clamp01(p.y*margins[i].z)));
+                        if(r>.23f)tips++;
+                    }
+                    if(Math.Abs(colours[i].a-128)>2)continue;
+                    if(flower<0)flower=i;
+                    else
+                    {
+                        Check(margins[flower].z==margins[i].z && margins[flower].w==margins[i].w,
+                            "petal separated from its stem in wind");
+                        petals++;
+                    }
+                }
+                Check(tips>0 && maxLow<=.52f,"missing old outer leaf or leaf crossed kerb");
+                lowTips+=tips;
+                if(variant!=2){Check(flower<0,"unexpected flowering grass");return;}
+                Check(flower>=0 && petals==10,"seasonal flower missing");
+                int attached=0;
+                for(int i=0;i<flower-1;i++)
+                    if(margins[i].z==margins[flower].z && margins[i].w==margins[flower].w &&
+                       ((vertices[i]+vertices[i+1])*.5f-vertices[flower]).sqrMagnitude<1e-10f)attached++;
+                Check(attached==2,"flower does not share both stem faces");
+                blooms++;
+            }
+
             foreach(bool marsh in new[]{false,true})
             {
                 float[] heights=new float[3];
@@ -185,6 +228,14 @@ namespace Orbis.Flat
                     var near=FlatGrassModels.Build(marsh,variant,false,true);
                     try
                     {
+                        if(!marsh)
+                        {
+                            CheckDryForm(far,variant,true);
+                            CheckDryForm(near,variant,false);
+                            var a=far.colors32;var b=near.colors32;
+                            Check(far.vertices.Where((_,i)=>Math.Abs(a[i].a-128)<=2).SequenceEqual(
+                                  near.vertices.Where((_,i)=>Math.Abs(b[i].a-128)<=2)),"flower moved across detail levels");
+                        }
                         var roots=near.vertices.Where(p=>p.y==0);
                         Check(roots.SequenceEqual(far.vertices.Where(p=>p.y==0)),"verge root moved with zoom");
                         Check(far.vertexCount<near.vertexCount && near.vertexCount<=240,"verge mesh budget");
@@ -209,6 +260,7 @@ namespace Orbis.Flat
                     "verge growth forms indistinguishable or out of bounds");
                 Report($"VERGE-MODELS marsh={marsh} heights={heights[0]:F3}/{heights[1]:F3}/{heights[2]:F3} root<={maxRoot:F3}m cast<={maxReach:F3}m");
             }
+            Report($"VERGE-DRY low tips={lowTips} max low reach={maxLow:F3}m flowering meshes={blooms}");
             Check(maxRoot<=.52f && maxReach<=4.4f,"verge exceeds road or culling margin");
         }
 

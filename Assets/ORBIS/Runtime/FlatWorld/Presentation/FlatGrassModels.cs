@@ -30,13 +30,14 @@ namespace Orbis.Flat
             }
 
             Vector3 Blade(Vector3 root, Vector3 forward, Vector3 reach, float height, float width,
-                          float flexHeight, float phase, bool spike, Color baseColour, Color tipColour)
+                          float flexHeight, float phase, bool spike, Color baseColour, Color tipColour, bool low=false)
             {
                 int first = positions.Count;
                 Vector3 right = new Vector3(-forward.z, 0, forward.x);
                 float twist = Range(-.68f, .68f), fold = Range(.27f, .52f);
                 float arch = spike ? .03f : Range(.12f, .40f);
-                int rows = simple ? 2 : 3;
+                if(low)arch=1.62f;
+                int rows = (simple ? 2 : 3) - (low ? 1 : 0);
                 for (int row = 0; row < rows; ++row)
                 {
                     float t = row == 0 ? 0 : simple ? .53f : row == 1 ? .42f : .76f;
@@ -90,6 +91,24 @@ namespace Orbis.Flat
                 }
             }
 
+            // One wildflower among the dry forms. Its centre coincides with
+            // the stem tip even in gusts. Half-alpha marks seasonal colour.
+            void Flower(Vector3 centre,float flexHeight,float phase)
+            {
+                float radius=Range(.088f,.108f), turn=Range(-.5f,.5f);
+                int start=positions.Count;
+                Vertex(centre,Vector3.zero,radius,radius,flexHeight,phase,new Color(.94f,.52f,.105f,.5f));
+                for(int i=0;i<10;i++)
+                {
+                    bool outer=(i&1)==0;
+                    var wing=Direction(phase+turn+i*Mathf.PI*.2f)*(radius*(outer?1:.43f));
+                    var tip=centre+wing+Vector3.up*(outer ? .05f : .023f);
+                    var colour=outer?new Color(1,.949f,.772f,.5f):new Color(.916f,.737f,.324f,.5f);
+                    Vertex(tip,wing,0,2*radius,flexHeight,phase,colour);
+                    triangles.Add(start);triangles.Add(start+1+(i+1)%10);triangles.Add(start+1+i);
+                }
+            }
+
             // Low fans, upright reeds and arching grasses grow in small colonies.
             // Their ground contacts, stems and tips are common to both LODs.
             if (clump)
@@ -120,7 +139,18 @@ namespace Orbis.Flat
                         var shade = bottom * light;
                         var sun = tips * light;
                         shade.a = sun.a = 0;
-                        Blade(at,dir,(dir * reach + sweep * .13f) * height,height,width,height,angle + j,false,shade,sun);
+                        // Fold a few old outer leaves back towards the ground.
+                        // A short blade needs one fewer row, leaving room for
+                        // the seasonal head without enlarging either mesh.
+                        bool low=!marsh && k==0 && (j==1 || (!upright && j==5));
+                        if(low)
+                        {
+                            var age=fan?new Color(.705f,.612f,.245f,0):new Color(.769f,.563f,.234f,0);
+                            Blade(at,dir,dir*(fan ? .363f : upright ? .293f : .347f),j==1 ? .033f : .047f,
+                                width,height,angle+j,false,shade,age,true);
+                        }
+                        else
+                            Blade(at,dir,(dir * reach + sweep * .13f) * height,height,width,height,angle + j,false,shade,sun);
                     }
                     if (fan || (k != 0 && !(marsh && upright && k == 2))) continue;
                     var axis = Direction(angle);
@@ -128,6 +158,11 @@ namespace Orbis.Flat
                     float head = marsh ? (upright ? .147f : .11f) : (upright ? .101f : .064f);
                     Culm(foot,axis,bend,stem,head,marsh ? .019f : .015f,angle,
                         new Color(.35f,.454f,.21f,0),new Color(.736f,.708f,.38f,0));
+                    if(!marsh && variant==2)
+                    {
+                        Flower(foot+Vector3.up*stem+bend,stem+head,angle);
+                        continue;
+                    }
                     float overlap = .055f;
                     var collar = foot + Vector3.up * (stem - overlap) + bend * (1 - 1.39f * overlap / stem);
                     var spike = bend * (1.39f * (head + overlap) / stem);
