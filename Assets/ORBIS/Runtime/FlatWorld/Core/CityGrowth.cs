@@ -7,7 +7,7 @@ namespace Orbis.Flat
 
     public enum MetropolitanStyle : byte { Auto, Imperial, Boulevards, CastleRail, Manhattan }
 
-    public sealed class CitySite
+    public sealed partial class CitySite
     {
         public CityPoint Centre;
         public ulong Seed;
@@ -55,12 +55,13 @@ namespace Orbis.Flat
         }
     }
 
-    public sealed class CityWall
+    public sealed partial class CityWall
     {
         public List<CityPoint> Outline;     // closed, on the outside of its ring street
         public List<CityPoint> RingStreet;  // the street that runs inside the wall (顺城街); becomes the ring road
         public byte Era;
         public bool Demolished;
+        public CityTwinJoin[] Twins = Array.Empty<CityTwinJoin>();
         public readonly List<CityPoint> Gates = new List<CityPoint>();
     }
 
@@ -94,8 +95,9 @@ namespace Orbis.Flat
 
         public CityGrowth(CitySite site)
         {
-            if(site.Style!=MetropolitanStyle.Auto && !site.UnwalledVillage)
+            if((site.Style!=MetropolitanStyle.Auto || site.Twins.Length!=0) && !site.UnwalledVillage)
                 site=CityChronicle.Copy(site,site.Style,false);
+            if (site.Twins.Length!=0) PlanTwinDrives(site);
             Site = site;
             rng = new CityRng(site.Seed);
             Field = new CityField(site.Centre, site.HalfExtent, 10, site.Terrain);
@@ -105,6 +107,7 @@ namespace Orbis.Flat
             var trunkCells = new bool[Field.W * Field.H];
             foreach (var whole in site.Trunks)
             {
+                if (InstallTwinDrive(whole,trunkCells)) continue;
                 // a road to a neighbour across the sea ends at the shore; rivers are forded and later bridged
                 var kept = new List<CityPoint> { whole[0] }; bool sea = false;
                 for (int i = 0; i + 1 < whole.Length && !sea; i++)
@@ -486,6 +489,7 @@ namespace Orbis.Flat
             if (Constrained(r+5))
                 Stockade=Foothold(r,true,out _) ?? Stockade;
             var wall = new CityWall { Era = 0, Outline = Stockade };
+            if (Site.Twins.Length!=0) JoinStockades(wall);
             wall.Gates.AddRange(Crossings(Stockade, StreetClass.Trunk));
             if(wall.Gates.Count==0 && Site.Terrain!=null) wall.Gates.Add(Stockade[0]);
             Walls.Add(wall);

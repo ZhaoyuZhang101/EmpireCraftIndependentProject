@@ -238,7 +238,9 @@ namespace Orbis.Flat
             return InsertSurveyed(a,b,cls,era);
         }
 
-        List<int> InsertSurveyed(CityPoint a, CityPoint b, StreetClass cls, byte era)
+        // Bridges and shared thresholds have already been checked against the physical
+        // shoreline on both sides of a municipal limit. Keep all graph splitting here.
+        internal List<int> InsertSurveyed(CityPoint a, CityPoint b, StreetClass cls, byte era)
         {
             var made = new List<int>();
             var cuts = new List<(double t, int edge, CityPoint p)>();

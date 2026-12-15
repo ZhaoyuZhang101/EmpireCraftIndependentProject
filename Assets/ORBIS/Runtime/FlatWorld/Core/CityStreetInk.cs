@@ -116,7 +116,13 @@ namespace Orbis.Flat
                         for (int x=lo;x<=hi;x++)
                         {
                             double coverage = r+.5-CityGeometry.SegmentDistance(new CityPoint(x+.5,y+.5),a,b,out _);
-                            if (coverage<=0 || survey!=null && survey.StopRoad(ox+(x+.5)*mpp,oy+(y+.5)*mpp)) continue;
+                            if(coverage<=0)continue;
+                            if(survey!=null)
+                            {
+                                var p=new CityPoint(ox+(x+.5)*mpp,oy+(y+.5)*mpp);
+                                if(survey.StopRoad(p.X,p.Y) && !(cls==StreetClass.Trunk &&
+                                    city.TwinApproach(p,Math.Max(3.65,(outer+.5)*mpp))))continue;
+                            }
                             paint(x,y,colour,(int)(255*Math.Min(coverage,1)));
                         }
                     }

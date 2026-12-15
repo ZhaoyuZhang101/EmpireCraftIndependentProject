@@ -229,7 +229,7 @@ namespace Orbis.Flat
                 // Prefer the high resolution shore over the growth field's
                 // coarser cell mask; otherwise the last land cell leaves a stair step.
                 return survey == null ? !field.IsBlocked(p) :
-                    field.Inside(p) && !survey.IsWater(p.X,p.Y) && !survey.IsSteep(p.X,p.Y);
+                    field.Inside(p) && !survey.IsWater(p.X,p.Y) && (!survey.IsSteep(p.X,p.Y) || city.TwinApproach(p,5));
             }
             // ground is never one flat colour: broad stains and a fine grain, the same in the far and near pictures
             (byte, byte, byte) Worn((byte r, byte g, byte b) col, int i, int j)
@@ -371,6 +371,9 @@ namespace Orbis.Flat
             var veil = old ? soil : Mix(soil, ((byte)198, (byte)194, (byte)184), .55);
             var beaten = Mix(soil, ((byte)236, (byte)222, (byte)190), .22);
             int blockAlpha = 246;
+            if(city.Era<=1 && city.Site.Twins.Length>0)
+                foreach(var wall in city.Walls)
+                    if(!wall.Demolished && wall.Twins.Length>0)Fill(wall.Outline,beaten,104,true,true);
             foreach (var face in layout.Ground) Fill(face, veil, 240, true, true);
             foreach (var block in layout.Blocks) if(layout.PaveBlock(block))Fill(block, veil, blockAlpha, true);
             foreach (var lot in layout.Lots)
@@ -600,8 +603,12 @@ namespace Orbis.Flat
                     // Round line ends would protrude back across a narrow gate.
                     // The ribbon shares its mitres and trim with the street mesh.
                     double radius=Math.Max(fence?1:3.5,mpp*(fence?.8:1.3));
-                    ribbon[0]=p-span.StartOffset*radius; ribbon[1]=p+span.StartOffset*radius;
-                    ribbon[2]=q+span.EndOffset*radius; ribbon[3]=q-span.EndOffset*radius;
+                    // Two adjoining sheets print the inside half each. Keep a
+                    // fractional overlap so mip filtering does not cut a slit
+                    // down the middle when both district textures are visible.
+                    double outside=wall.AtTwin(span.Centre)==null ? radius : .25*radius;
+                    ribbon[0]=p-span.StartOffset*radius; ribbon[1]=p+span.StartOffset*outside;
+                    ribbon[2]=q+span.EndOffset*outside; ribbon[3]=q-span.EndOffset*radius;
                     Fill(ribbon,col);
                 }
                 if(!detail || fallen)continue;

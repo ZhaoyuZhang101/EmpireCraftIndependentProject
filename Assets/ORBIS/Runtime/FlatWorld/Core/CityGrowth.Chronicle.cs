@@ -59,6 +59,7 @@ namespace Orbis.Flat
                 Centre=source.Centre, Seed=source.Seed, Terrain=source.Terrain, Soil=source.Soil,
                 HalfExtent=source.HalfExtent, FoundingScale=source.FoundingScale, IsCapital=source.IsCapital,
                 RuralStage=preview?-1:source.RuralStage, Trade=preview?CountryTrade.None:source.Trade,
+                Twins=preview ? Array.Empty<CityTwinJoin>() : source.Twins,
                 Style=style, Form=style switch
                 {
                     MetropolitanStyle.Imperial=>CityForm.Grid,
