@@ -3,6 +3,13 @@ using System.Collections.Generic;
 
 namespace Orbis.Flat
 {
+    public sealed partial class CityGrowth
+    {
+        // A layout with retired survey arms is the published plan, not
+        // the input to a fresh subdivision of the same historical streets.
+        public bool ReshapedFrontage { get; internal set; }
+    }
+
     public sealed partial class CityLayout
     {
         // A growth axis is a reservation, not a constructed road all the way
@@ -12,7 +19,12 @@ namespace Orbis.Flat
         public int FinishApproaches(CityGrowth city)
         {
             if(city.Contracts!=null || city.Site.Style!=MetropolitanStyle.Auto)return 0;
-            if(city.Era>=4)return OpenGreenways(city);
+            if(city.Era>=4)
+            {
+                int changes=OpenGreenways(city);
+                if(changes>0)city.ReshapedFrontage=true;
+                return changes;
+            }
             var g=city.Graph;
             var centre=city.Site.Centre;
             var targets=new List<(CityPoint p,double radius)>();
@@ -88,7 +100,11 @@ namespace Orbis.Flat
                     at=next;
                 }
             }
-            if(count!=0)Bridges=CityBridgeSurvey.Build(g,city.Era);
+            if(count!=0)
+            {
+                Bridges=CityBridgeSurvey.Build(g,city.Era);
+                city.ReshapedFrontage=true;
+            }
             return count;
         }
     }

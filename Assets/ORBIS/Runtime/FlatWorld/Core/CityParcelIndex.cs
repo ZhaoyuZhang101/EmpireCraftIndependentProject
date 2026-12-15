@@ -149,6 +149,31 @@ namespace Orbis.Flat
 
         public bool Blocked(CityPoint a, CityPoint b, double halfWidth) => FirstHit(a,b,halfWidth)!=null;
 
+        // Furthest occupied eave along a terminal street, measured from
+        // its parent. Use the full footprint so a long shop, field corner
+        // or frontage at a bin edge never loses its entrance.
+        internal double LastAddress(CityPoint a,CityPoint b,double reach)
+        {
+            var u=(b-a).Normalized;
+            int loX=Math.Max(left,Bin(Math.Min(a.X,b.X)-reach));
+            int hiX=Math.Min(right,Bin(Math.Max(a.X,b.X)+reach));
+            int loY=Math.Max(bottom,Bin(Math.Min(a.Y,b.Y)-reach));
+            int hiY=Math.Min(top,Bin(Math.Max(a.Y,b.Y)+reach));
+            double last=-1;
+            for(int x=loX;x<=hiX;x++)
+            for(int y=loY;y<=hiY;y++)
+            {
+                if(!occupied.TryGetValue((x,y),out var parcels))continue;
+                foreach(var parcel in parcels)
+                {
+                    if(!parcel.FirstOverlap(x,y,loX,loY) ||
+                       !CityGeometry.TouchesParcel(a,b,reach,parcel.Roof))continue;
+                    foreach(var p in parcel.Roof)last=Math.Max(last,CityPoint.Dot(p-a,u));
+                }
+            }
+            return last;
+        }
+
         public CityPoint[] FirstHit(CityPoint a, CityPoint b, double halfWidth)
         {
             double minX=Math.Min(a.X,b.X)-halfWidth, maxX=Math.Max(a.X,b.X)+halfWidth;

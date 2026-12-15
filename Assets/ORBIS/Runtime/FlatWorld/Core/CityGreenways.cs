@@ -10,6 +10,88 @@ namespace Orbis.Flat
         readonly List<CityPoint[]> greenways=new List<CityPoint[]>();
         public IReadOnlyList<CityPoint[]> Greenways=>greenways;
 
+        // The metropolitan grid may stop on a headland with just two
+        // shops. Retain their access as a local street. Never touch a
+        // through road, historic alignment, station, gate or bridge throat.
+        int FinishShoreStreets(CityGrowth city,CityParcelIndex property)
+        {
+            var g=city.Graph;
+            int count=0;
+            int nodes=g.Nodes.Count;
+            double half=g.PavedHalfWidth(StreetClass.Street);
+            for(int leaf=0;leaf<nodes;leaf++)
+            {
+                if(g.Degree(leaf)!=1)continue;
+                StreetEdge edge=null;
+                foreach(int i in g.Nodes[leaf].Edges)if(g.Edges[i].Alive){edge=g.Edges[i];break;}
+                if(edge==null || edge.Era<4 || edge.Bridge || edge.Class!=StreetClass.Arterial)continue;
+                int parent=edge.A==leaf?edge.B:edge.A;
+                if(g.Degree(parent)<2)continue;
+                var a=g.P(parent);var b=g.P(leaf);
+                double len=(b-a).Length;
+                if(len<23 || len>128)continue;
+                if(city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<48 ||
+                   g.Reserves!=null && g.Reserves.Blocked(a,b,half+3))continue;
+                bool shore=false;
+                for(int k=0;k<16;k++)
+                {
+                    var test=b+CityPoint.FromAngle(k*Math.PI/8,30);
+                    if(g.Survey.IsWater(test.X,test.Y)){shore=true;break;}
+                }
+                if(!shore)continue;
+                bool reserve=false;
+                foreach(var wall in city.Walls)
+                {
+                    if(!wall.Demolished)
+                        foreach(var gate in wall.Gates)
+                            if(CityGeometry.SegmentDistance(gate,a,b,out _)<24)reserve=true;
+                }
+                foreach(var other in city.Site.Twins)
+                    if(CityGeometry.SegmentDistance(other.Centre,a,b,out _)<25)reserve=true;
+                foreach(int id in g.Nodes[parent].Edges)
+                    if(g.Edges[id].Alive && (g.Edges[id].Bridge || g.Edges[id].Class>=StreetClass.Trunk))reserve=true;
+                if(reserve)continue;
+                double last=property.LastAddress(a,b,g.RoadHalfWidth(edge.Class)+11);
+                if(last<13)continue;
+                double kept=last+Math.Max(3.5,.82*half);
+                if(kept<len-5.5)
+                {
+                    var tip=a+(b-a).Normalized*kept;
+                    bool clear=!property.Blocked(tip,tip,half+.42);
+                    for(int k=0;k<16 && clear;k++)
+                    {
+                        var point=tip+CityPoint.FromAngle(k*Math.PI/8,half+.42);
+                        if(g.Survey.StopRoad(point.X,point.Y) || g.Survey.IsWater(point.X,point.Y))clear=false;
+                    }
+                    // Split in place. Never snap the shortening to another
+                    // path and introduce an unsurveyed cross-junction.
+                    if(clear && g.FindNode(tip,.2)<0)
+                    {
+                        int split=g.Split(edge.Id,tip);
+                        if(split==parent || split==leaf)continue;
+                        foreach(int id in g.Nodes[split].Edges)
+                        {
+                            var piece=g.Edges[id];
+                            if(!piece.Alive)continue;
+                            if(piece.A==leaf || piece.B==leaf)piece.Alive=false;
+                            else piece.Class=StreetClass.Street;
+                        }
+                    }
+                }
+                if(edge.Alive)edge.Class=StreetClass.Street;
+                // Carry the local finish around a short curved mouth.
+                if(g.Degree(parent)==2)
+                    foreach(int id in g.Nodes[parent].Edges)
+                    {
+                        var neck=g.Edges[id];
+                        if(neck.Alive && neck.Era>=4 && !neck.Bridge && neck.Class==StreetClass.Arterial &&
+                           (g.PB(neck)-g.PA(neck)).Length<13)neck.Class=StreetClass.Street;
+                    }
+                count++;
+            }
+            return count;
+        }
+
         int OpenGreenways(CityGrowth city)
         {
             var g=city.Graph;
@@ -26,7 +108,7 @@ namespace Orbis.Flat
                 property.Add(stop.Plot);
                 property.Add(stop.Walk);
             }
-            int removed=0;
+            int removed=FinishShoreStreets(city,property);
             bool Minor(StreetEdge e)=>e.Alive && e.Era>=4 && !e.Bridge && e.Class<=StreetClass.Street;
             // A secondary fork which immediately rejoins the same avenue
             // must enclose a usable block. Otherwise it only consumes the

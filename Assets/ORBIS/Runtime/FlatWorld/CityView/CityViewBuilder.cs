@@ -385,6 +385,10 @@ namespace Orbis.Flat
             var result = new CityViewResult { Era = last.era, Population = last.population, Name = name };
             try
             {
+                // Reuse only an untrimmed input graph. Otherwise the next
+                // permit could change the parcel grid beneath existing shops
+                // and lose the promenade cut from a retired waterfront spur.
+                if(existing?.ReshapedFrontage==true)existing=null;
                 var city = contracts != null ? CityGrowth.FromContracts(citySite, contracts, last.era, modelSizes) :
                     existing ?? new CityGrowth(citySite);
                 if (contracts != null) result.Population = contracts.Population;

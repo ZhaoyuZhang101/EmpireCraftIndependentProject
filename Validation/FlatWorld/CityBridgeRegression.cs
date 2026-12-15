@@ -240,6 +240,40 @@ static class CityBridgeRegression
                 "heritage road displaced");
             Check(lots.FinishApproaches(district)==0,"unstable right of way on second pass");
         }
+        // Two stores were served by an unfinished grid reservation drawn
+        // as a full avenue to the shore. A local forecourt still needs a
+        // turning head and access to the last frontage in either direction.
+        foreach(int sign in new[]{-1,1})
+        foreach(bool through in new[]{false,true})
+        {
+            var plain=new Coast {Left=82,Right=140,Sea=true};
+            var newDistrict=new CityGrowth(new CitySite {HalfExtent=180,Terrain=plain}) {Era=5};
+            var localGraph=newDistrict.Graph;
+            localGraph.PlanEra=5;
+            localGraph.Insert(new CityPoint(0,-100),new CityPoint(0,100),StreetClass.Arterial,2);
+            var tip=new CityPoint(67,0);
+            localGraph.Insert(sign>0?default:tip,sign>0?tip:default,StreetClass.Arterial,5);
+            if(through)localGraph.Insert(new CityPoint(67,-90),new CityPoint(67,90),StreetClass.Arterial,5);
+            var court=new CityLayout();
+            foreach(int side in new[]{-1,1})
+            {
+                var centre=new CityPoint(side>0?42:24,side*19);
+                var ground=CityGeometry.Quad(centre,new CityPoint(1,0),7,6);
+                var parcel=new CityLot{Frontage=true,Outline=ground.ToList()};
+                parcel.Buildings.Add(new CityBuilding{Centre=centre,Width=14,Depth=12,
+                    Footprint=ground,Kind=CityBuildingKind.Market});
+                court.Lots.Add(parcel);
+            }
+            court.FinishApproaches(newDistrict);
+            var link=localGraph.Edges.Single(e=>e.Alive && Math.Abs(localGraph.PB(e).X-localGraph.PA(e).X)>1);
+            var reach=Math.Max(localGraph.PA(link).X,localGraph.PB(link).X);
+            Check(through?link.Class==StreetClass.Arterial && reach==67:
+                link.Class==StreetClass.Street && reach>=49 && reach<60,
+                $"same blind avenue or lost final stop, reach={reach:F2} class={link.Class}");
+            Check(court.FinishApproaches(newDistrict)==0,"second finishing pass shortened a built shop frontage");
+            Check(localGraph.Edges.Where(e=>e.Alive && e.Era<5).All(e=>e.Class==StreetClass.Arterial),
+                "parent avenue lost priority");
+        }
         // The centreline itself must turn onto a bridge, including a
         // crossing interrupted by an old, submerged waypoint.
         foreach(double skew in new[]{.57,1.0,1.62,-1.25})
