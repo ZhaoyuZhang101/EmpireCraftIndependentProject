@@ -8,6 +8,7 @@ namespace EmpireCraft.Core
     public struct RecoverySupply
     {
         internal int Timber,Stone,Food,FirstTimber,FirstStone,FirstFood,ReservedTimber;
+        internal TownReconstruction Priority;
         public int NeedTimber { get; internal set; }
         public int NeedStone { get; internal set; }
         public int NeedFood { get; internal set; }
@@ -17,6 +18,16 @@ namespace EmpireCraft.Core
         public int Deliveries { get; internal set; }
         public bool Active => Timber>0 || Stone>0 || Food>0;
         public bool Short => NeedTimber>0 || NeedStone>0 || NeedFood>0;
+
+        // Housing expansion can use real surplus. A repair crew can also use
+        // its own reserved share, leaving the next more urgent shift intact.
+        internal bool CanIssue(HarvestStockpile stock,int heldWood,int wood,int stone,int food,TownReconstruction crew)
+        {
+            if(!Active || crew!=null && (Priority==null || Priority==crew))return true;
+            return (wood==0 || stock.Wood-heldWood-wood>=(crew==null?Timber:FirstTimber)) &&
+                (stone==0 || stock.Stone-stone>=(crew==null?Stone:FirstStone)) &&
+                (food==0 || (long)stock.Grain+stock.Fruit+stock.Fish+stock.Meat-food>=(crew==null?Food:FirstFood));
+        }
 
         // Do not sell an unissued local invoice to a passing trader. Any
         // combination of the four edible goods can provide a worker's ration.
@@ -43,14 +54,14 @@ namespace EmpireCraft.Core
         internal const int ReliefCapacity=18;
         [ThreadStatic] static FreightService reliefLanes;
 
-        public static RecoverySupply SurveyRepairs(City city)
+        internal static RecoverySupply RepairInvoices(City city)
         {
             RecoverySupply result=default;
             var world=city?.World;
             if(world==null || world!=EmpireWorld.Current || city.Realm==null || !city.Alive ||
                 !ExtensionManager<City,CityExtension.CityExtraData>._table.TryGetValue(city,out var data) ||
                 data.town_wall_posts==null)return result;
-            int first=int.MinValue;
+            int first=int.MinValue,highest=-1;
             foreach(var pair in data.town_wall_posts)
             {
                 var post=pair.Value;
@@ -60,17 +71,30 @@ namespace EmpireCraft.Core
                 result.Timber+=bill.Timber;
                 result.Stone+=bill.Stone;
                 result.Food+=bill.Food;
-                // Capital seat, then oldest founded hamlet. The choice must
-                // not depend on the dictionary order after a save round trip.
-                if(ledger.Funded || post.site_key<=first)continue;
-                first=post.site_key;
+                // A ready crew handling a live fire goes first. Compare the
+                // same severity and shelter rules as the individual stake,
+                // using the seat and oldest hamlet as deterministic tie breaks.
+                if(ledger.Funded)continue;
                 var due=ledger.Order;
+                int rank=(ledger.State is TownRepairState.Alarm or TownRepairState.NoHands?0:16)+
+                    (ledger.EmergencySite>0?8:0)+due.Stage*2+(due.District?1:0);
+                if(rank<highest || rank==highest && post.site_key<=first)continue;
+                first=post.site_key;
+                highest=rank;
+                result.Priority=ledger;
                 result.FirstTimber=due.Timber;
                 result.FirstStone=due.Stone;
                 result.FirstFood=due.Grain;
             }
-            if(!result.Active)return result;
             result.ReservedTimber=Math.Max(0,city.PioneerTimberReserve);
+            return result;
+        }
+
+        public static RecoverySupply SurveyRepairs(City city)
+        {
+            var result=RepairInvoices(city);
+            if(!result.Active)return result;
+            var world=city.World;
             HarvestStockpile stock=null;
             if(FlatHarvestResources.TryGetExisting(world.Map,out var h))h.Cities.TryGetValue(city.Id,out stock);
             long timber=0,stone=0,food=0;

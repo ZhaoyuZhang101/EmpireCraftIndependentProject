@@ -162,6 +162,7 @@ public static partial class RulesChecks
         Check(trip.IsFinished && world.OverlandDispatches.Count==0 && !Needs().Short && Work(1000,3)>0 &&
             Ledger()==null,"restored cart completes once after the road survey republishes");
         CheckVillageRelief();
+        CheckSharedRepairPriority();
     }
 
     static void CheckVillageRelief()
@@ -198,8 +199,55 @@ public static partial class RulesChecks
         map.Buildings[route[2]]=Structure.Road;
         trip=Next(); Tick(trip);Tick(trip);
         Check(town.Wood==12 && town.Stone==3 && town.Fish==3 &&
+            !EeCityWorks.TrySpend(home,1,0,0,0) && !EeCityWorks.TrySpend(home,0,1,0,0) &&
+            !EeCityWorks.TrySpend(home,0,0,1,0) && town.Wood==12 && town.Stone==3 && town.Fish==3,
+            "ordinary construction cannot spend the delivery between unloading and the first civic shift");
+        Check(town.Wood==12 && town.Stone==3 && town.Fish==3 &&
             TownWallDefense.AdvanceRecovery(home,home.Id,home.Tile,100,3,false)>0 &&
             post.recovery==null && stocks.Camp.Wood==8 && stocks.Camp.Fish==19,
             "rural reserves supply the parent's labour and paid building materials");
+    }
+
+    static void CheckSharedRepairPriority()
+    {
+        var w=CommerceFixture(CountryTrade.Grain,out var rural);
+        var home=w.Cities[0];
+        var map=w.Map;
+        int satellite=-rural.id,tile=map.Index(rural.x,rural.y);
+        var stores=FlatHarvestResources.Of(map);
+        var local=stores.CityStock(home.Id);
+        void Store(int wood,int stone,int grain,int fish=0)=>FlatHarvestResources.StoreCargo(map,home.Realm.Id,home.Id,
+            new TownCargo{Wood=wood,Stone=stone,Grain=grain,Fish=fish});
+        void Damage(int id,int at,ulong damage)
+        {
+            TownWallDefense.Sync(home,id,at,1,0,1);
+            var post=home.GetOrCreate().town_wall_posts[at];
+            post.damage=damage;
+            TownWallDefense.RecordLoss(post,0);
+            if(damage>3)TownWallDefense.RecordLoss(post,1);
+        }
+        Damage(home.Id,home.Tile,1);
+        Damage(satellite,tile,3);
+        double Shift(bool village,double time)=>TownWallDefense.AdvanceRecovery(home,
+            village?satellite:home.Id,village?tile:home.Tile,time,3,false);
+        Store(6,2,0,2);
+        Check(Shift(false,1)==0 && local.Wood==6 && local.Fish==2 && Shift(true,1)==1 &&
+            local.Wood==0 && local.Fish==0 && TownWallDefense.RecoveryAt(home,satellite,tile).Labour==3,
+            "the more severely damaged settlement gets the first material pack, regardless of camera order");
+        Store(43,10,10);
+        Check(EeCityWorks.TrySpend(home,1,0,0,0) && local.Wood==42 && !EeCityWorks.TrySpend(home,0,1,0,0) &&
+            !EeCityWorks.TrySpend(home,1,0,0,0) && !EeCityWorks.TrySpend(home,0,0,1,0),
+            "an unfunded civic invoice protects only its unpaid part and permits real surplus");
+        Check(Shift(false,500)>0 && Shift(true,500)>0 && !OverlandEconomyDirector.SurveyRepairs(home).Active &&
+            local.Wood==0 && local.Stone==0 && local.Grain==0 && stores.Camp.Wood==0,
+            "repair priority releases all commitments after completion");
+        var route=Enumerable.Range(18,5).Select(x=>map.Index(x,16)).ToArray();
+        var lane=RoadConstructionProject.Create(1,map,home.Id,satellite,home.Name,rural.name,home.Realm.Name,"Huaxia",route);
+        lane.Tick(map,90);
+        Damage(home.Id,home.Tile,15);
+        Store(0,0,18);
+        var list=new List<OverlandDispatch>();
+        new FreightService().Poll(w,1,list);
+        Check(list.Count==0 && local.Grain==18,"no pointless empty procurement trip to a depot with only emergency rations");
     }
 }

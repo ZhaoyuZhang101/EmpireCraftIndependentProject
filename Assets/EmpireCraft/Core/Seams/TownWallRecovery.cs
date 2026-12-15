@@ -277,7 +277,7 @@ namespace EmpireCraft.Core
                 if (order.Stage==0) break;
                 if (!Funded)
                 {
-                    if (!EeCityWorks.TrySpend(city,order.Timber,order.Grain,order.Stone,0))
+                    if (!EeCityWorks.TrySpendRepair(city,this,order))
                     {
                         State=TownRepairState.ShortStock;
                         Workers=0;

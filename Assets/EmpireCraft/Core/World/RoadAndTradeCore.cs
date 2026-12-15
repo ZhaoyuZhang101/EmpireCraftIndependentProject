@@ -785,11 +785,14 @@ namespace EmpireCraft.Core
                         (active.FromSiteKey == vKey || active.ToSiteKey == vKey)) return null;
 
                 var profile = ProvincialEconomy.Describe(world,ruralRec);
+                var held = vIsA ? repairsB : repairsA;
+                bool grainAvailable=!held.Active || cStock.Grain>held.Keep(cStock,OverlandCargoType.Grain);
+                bool timberAvailable=!held.Active || cStock.Wood>held.Keep(cStock,OverlandCargoType.Wood);
                 OverlandCargoBundle haul = LoadVillageShipment(vStock,cStock,profile,ruralRec);
                 if (!haul.IsEmpty)
                 {
-                    var wantBack = TotalFood(vStock) < 12 && cStock.Grain >= 8 && haul.Grain==0
-                        ? OverlandCargoType.Grain : vStock.Wood < 6 && cStock.Wood >= 8 && haul.Wood==0
+                    var wantBack = TotalFood(vStock) < 12 && cStock.Grain >= 8 && haul.Grain==0 && grainAvailable
+                        ? OverlandCargoType.Grain : vStock.Wood < 6 && cStock.Wood >= 8 && haul.Wood==0 && timberAvailable
                         ? OverlandCargoType.Wood : OverlandCargoType.None;
                     string role = profile.Label + (profile.Market ? "·集市" : "") + (profile.Transit ? "·转运" : "");
                     string exchange = wantBack==OverlandCargoType.None ? "" : "，购回"+OverlandCargoBundle.NameOf(wantBack);
@@ -814,7 +817,7 @@ namespace EmpireCraft.Core
                 }
 
                 // Case 1B: Village is short of food or timber while the parent city has surplus -> villagers walk into city to buy!
-                if (TotalFood(vStock) < 8 && cStock.Grain >= 14)
+                if (TotalFood(vStock) < 8 && cStock.Grain >= 14 && grainAvailable)
                 {
                     return new OverlandDispatch
                     {
@@ -876,7 +879,7 @@ namespace EmpireCraft.Core
             if (villageA || villageB) return null;
 
             // 2. Inter-City Trade Caravan (城际跑商：真实盈余换对方缺口)
-            if (TryPickBestTradeLeg(stA, stB, repairsA, out var sendTypeA, out int sendAmtA, out var buyBackA))
+            if (TryPickBestTradeLeg(stA, stB, repairsA, repairsB, out var sendTypeA, out int sendAmtA, out var buyBackA))
             {
                 var bundle = default(OverlandCargoBundle);
                 bundle.Add(sendTypeA, TakeStock(stA, sendTypeA, sendAmtA));
@@ -902,7 +905,7 @@ namespace EmpireCraft.Core
                     };
                 }
             }
-            if (TryPickBestTradeLeg(stB, stA, repairsB, out var sendTypeB, out int sendAmtB, out var buyBackB))
+            if (TryPickBestTradeLeg(stB, stA, repairsB, repairsA, out var sendTypeB, out int sendAmtB, out var buyBackB))
             {
                 var bundle = default(OverlandCargoBundle);
                 bundle.Add(sendTypeB, TakeStock(stB, sendTypeB, sendAmtB));
@@ -961,7 +964,7 @@ namespace EmpireCraft.Core
             }
 
             // 4. Urgent City Procurement (单城紧缺木料/口粮，赴邻城采买)
-            if (stA.Wood < 6 && stB.Wood >= 18)
+            if (stA.Wood < 6 && stB.Wood >= 18 && (!repairsB.Active || stB.Wood>repairsB.Keep(stB,OverlandCargoType.Wood)))
             {
                 return new OverlandDispatch
                 {
@@ -980,7 +983,7 @@ namespace EmpireCraft.Core
                     TravelDurationSeconds = Math.Max(16f, travelSeconds)
                 };
             }
-            if (stB.Wood < 6 && stA.Wood >= 18)
+            if (stB.Wood < 6 && stA.Wood >= 18 && (!repairsA.Active || stA.Wood>repairsA.Keep(stA,OverlandCargoType.Wood)))
             {
                 return new OverlandDispatch
                 {
@@ -1151,7 +1154,7 @@ namespace EmpireCraft.Core
             $"{from}盈余{load.Summary()}，运赴{to}" +
                 (desired==OverlandCargoType.None ? "" : "置换"+OverlandCargoBundle.NameOf(desired));
 
-        static bool TryPickBestTradeLeg(HarvestStockpile from, HarvestStockpile to,RecoverySupply repairs,
+        static bool TryPickBestTradeLeg(HarvestStockpile from, HarvestStockpile to,in RecoverySupply repairs,in RecoverySupply other,
             out OverlandCargoType sendType, out int sendAmt, out OverlandCargoType returnType)
         {
             sendType = OverlandCargoType.None;
@@ -1179,7 +1182,9 @@ namespace EmpireCraft.Core
             foreach (var kind in TradeOrder)
             {
                 if (kind == sendType) continue;
-                int diff = ReadStock(to, kind) - ReadStock(from, kind);
+                int have=ReadStock(to,kind);
+                if(other.Active && have<=other.Keep(to,kind))continue;
+                int diff = have - ReadStock(from, kind);
                 if (diff > bestBack) { bestBack = diff; returnType = kind; }
             }
             return true;
