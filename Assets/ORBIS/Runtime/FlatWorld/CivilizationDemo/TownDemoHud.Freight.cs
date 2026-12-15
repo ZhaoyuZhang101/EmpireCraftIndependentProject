@@ -87,7 +87,8 @@ namespace Orbis.Flat
                 string cargo=type==OverlandCargoType.None ? (d.Returning?"空车":"采购") :
                     $"{OverlandCargoBundle.NameOf(type)} {d.Payload.Get(type)}";
                 if (d.Payload.TotalUnits>d.Payload.Get(type)) cargo+=" 等";
-                button.text=$"{(inbound?"来自":"发往")} {far}   ·   {cargo}   ·   {state}";
+                string prefix=d.Kind==OverlandDispatchKind.ReconstructionAid?"重建援运 · ":"";
+                button.text=$"{prefix}{(inbound?"来自":"发往")} {far}   ·   {cargo}   ·   {state}";
                 button.tooltip=d.Manifest();
             }
         }

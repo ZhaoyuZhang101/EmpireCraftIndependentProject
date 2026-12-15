@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using EC = EmpireCraft.Core;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
@@ -324,6 +325,103 @@ namespace Orbis.Flat
             await Frames(6);
             Check(trip.IsFinished && nav.MovingShipment==0 && !demo.Empire.OverlandDispatches.Contains(trip),
                 "in-transit order was not cleared after settlement");
+            await CheckReliefHaul(link,city,village,angle);
+        }
+
+        // Follow a completely new order from a real village warehouse to the
+        // city's repair site. Only this disposable, paused Play copy is changed.
+        static async Task CheckReliefHaul(TownRoadNetwork.Link link,TownSite city,TownSite village,float angle)
+        {
+            var world=demo.Empire;
+            var target=city.City;
+            var a=link.A;var b=link.B;
+            int route=new EC.FreightService().RouteLength(world,village.Rural,target);
+            Report($"RELIEF lane {city.Key}/{village.Key} stamped={route} site={city.Tile} parent={target.Tile}");
+            Check(route>0,"the displayed village drive has no stamped all-weather lane");
+            foreach(var prior in world.OverlandDispatches.Where(d=>d.IsFreight && !d.IsFinished &&
+                (d.FromSiteKey==city.Key || d.ToSiteKey==city.Key)).ToArray())
+            {
+                for(int i=0;i<2 && !prior.IsFinished;i++)
+                    EC.OverlandEconomyDirector.TickDispatch(world,prior,prior.TravelDurationSeconds+1,1);
+                Check(prior.IsFinished,"other paid cargo pending on the test city's account");
+            }
+            var ext=EC.CityExtension.GetOrCreate(target);
+            var old=ext.town_wall_posts;
+            int reserve=target.PioneerTimberReserve;
+            int villageId=EC.OverlandEconomyDirector.StockIdForSite(village.Key,true);
+            int realmId=target.Realm.Id;
+            var stores=FlatHarvestResources.Of(app.World);
+            var oldCity=stores.CityStock(city.Key);
+            var oldVillage=stores.CityStock(villageId);
+            bool oldRealm=stores.Realms.TryGetValue(realmId,out var regional);
+            int wood=stores.Camp.Wood,stone=stores.Camp.Stone,grain=stores.Camp.Grain;
+            var post=new EC.CityExtension.TownWallPost{site_key=city.Key,tier=2,standing_rings_mask=1,damage=1};
+            EC.OverlandDispatch trip=null;
+            double Work(double seconds,int hands)=>EC.TownWallDefense.AdvanceRecovery(target,city.Key,city.Tile,seconds,hands,false);
+            try
+            {
+                target.PioneerTimberReserve=0;
+                ext.town_wall_posts=new System.Collections.Generic.Dictionary<int,EC.CityExtension.TownWallPost>{{city.Tile,post}};
+                var source=stores.Cities[villageId]=new HarvestStockpile();
+                var dest=stores.Cities[city.Key]=new HarvestStockpile();
+                stores.Realms[realmId]=new HarvestStockpile();
+                stores.Camp.Wood=stores.Camp.Grain=stores.Camp.Stone=0;
+                FlatHarvestResources.StoreCargo(app.World,realmId,villageId,new TownCargo{Wood=20,Stone=7,Grain=22});
+                Check(Work(2,3)==0 && post.recovery?.State==EC.TownRepairState.ShortStock,"missing initial shortage");
+                var job=post.recovery;
+                trip=EC.OverlandEconomyDirector.TryCreateDemandDispatch(world,a.Key,a.Village,a.Name,a.City.Id,a.Realm,a.Family,
+                    b.Key,b.Village,b.Name,b.City.Id,b.Realm,b.Family,24,freightOnly:true);
+                Check(trip?.Kind==EC.OverlandDispatchKind.ReconstructionAid && trip.Payload.Wood==12 &&
+                    trip.Payload.Stone==3 && trip.Payload.Grain==3 && source.Wood==8 && source.Stone==4 &&
+                    source.Grain==19 && Work(2,3)==0 && job.Labour==0,"reserving relief should not pay a crew");
+                if(!link.Dispatches.Contains(trip))link.Dispatches.Add(trip);
+                void Step(float fraction)=>EC.OverlandEconomyDirector.TickDispatch(world,trip,trip.TravelDurationSeconds*fraction,1);
+                float stop=trip.HandlingFraction;
+                Step(stop+(1-2*stop)*.92f);
+                Check(demo.Roads.LocateShipment(trip,out var marker),"unprojected recovery freight");
+                await OnCityPanel(async (root,capture)=>
+                {
+                    demo.OpenCityWindow(city,2);
+                    await Frames(22);
+                    var receipt=root.Q<Label>("townRepairAccount");
+                    var line=root.Q<Button>("townShipment0");
+                    Report($"RELIEF invoice {receipt?.text} | row {line?.text}");
+                    Check(receipt?.text.Contains("在途　木 12　石 3　口粮 3　1 队")==true &&
+                        line?.text.Contains("重建援运")==true,"warehouse and freight book disagree");
+                    line.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(line);
+                    await Frames(9);
+                    capture("haul-relief-ledger");
+                    Press(line);
+                    await Wait(()=>nav.MovingShipment==trip.Id,"following the relief order",10);
+                });
+                nav.TrackShipment(trip.Id,marker,angle/city.Scale*18,app.CalendarDay);
+                await Wait(()=>demo.InStreets && demo.Streets.HasCarrier(trip),"loaded recovery carrier",25);
+                await Frames(15);
+                Shot("haul-relief-carrier");
+                Check(job.Labour==0 && dest.Wood==0,"early unload at a zoom change");
+                Step(1);
+                Check(trip.Returning && trip.Payload.IsEmpty && dest.Wood==12 && dest.Stone==3 &&
+                    dest.Grain==3 && Work(100,3)>0 && Math.Abs(job.Labour-88)<.001 && post.recovery==null &&
+                    dest.Wood==0 && dest.Stone==0 && dest.Grain==0,"paid recovery did not consume exactly one delivery");
+                Step(1);
+                await Frames(8);
+                Check(trip.IsFinished && !world.OverlandDispatches.Contains(trip) && nav.MovingShipment==0 &&
+                    stores.Camp.Wood==8 && stores.Camp.Stone==4 && stores.Camp.Grain==19,
+                    "recovery carrier did not return empty exactly once");
+                Report($"RELIEF delivery=12/3/3 labour={job.Labour} remaining=8/4/19 route={route} pointer=followed");
+            }
+            finally
+            {
+                if(trip!=null && !trip.IsFinished)EC.OverlandEconomyDirector.AbortForSiegeBlockade(world,trip);
+                demo.CloseCityWindow();
+                ext.town_wall_posts=old;
+                target.PioneerTimberReserve=reserve;
+                stores.Cities[villageId]=oldVillage;
+                stores.Cities[city.Key]=oldCity;
+                if(oldRealm)stores.Realms[realmId]=regional;
+                else stores.Realms.Remove(realmId);
+                stores.Camp.Wood=wood;stores.Camp.Stone=stone;stores.Camp.Grain=grain;
+            }
         }
     }
 }

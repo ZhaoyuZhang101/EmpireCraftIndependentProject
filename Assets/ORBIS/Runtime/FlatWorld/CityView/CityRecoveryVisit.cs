@@ -139,6 +139,11 @@ namespace Orbis.Flat
             string text=$"战后重建 · {state}　剩余工序　街区 {left.Homes} 道　城墙 {left.Walls} 道\n"+
                 $"已领　木 {job.SpentWood}　石 {job.SpentStone}　口粮 {job.SpentGrain}　已投入 {job.Labour:0.#} 人秒\n"+
                 $"待领　木 {left.Timber}　石 {left.Stone}　口粮 {left.Food}　尚需 {System.Math.Ceiling(left.Seconds)} 人秒";
+            var supply=OverlandEconomyDirector.SurveyRepairs(site.City);
+            if(supply.Deliveries>0)
+                text+=$"\n在途　木 {supply.ArrivingTimber}　石 {supply.ArrivingStone}　口粮 {supply.ArrivingFood}　{supply.Deliveries} 队 · 见货运簿";
+            if(supply.Short)
+                text+=$"\n{(site.Village?"母城仓":"城仓")}尚缺　木 {supply.NeedTimber}　石 {supply.NeedStone}　口粮 {supply.NeedFood}";
             if(repairAccount.text!=text)repairAccount.text=text;
             Visible(repairAccount,true);
             Visible(repairLocation,site.Scale>0 && !town.UsesPioneerCamp);
