@@ -660,6 +660,17 @@ namespace Orbis.Flat
                         (int)(255*Math.Clamp((1.05-d)*radius,0,1)));
                 }
             }
+            if(layout.CountryPost is CountryLookout post)
+            {
+                var centre=post.Centre;
+                double radius=Math.Max(3.16,Math.Min(4.5,mpp*1.9));
+                Line(post.Road,centre,1.0,(183,158,123),.61,255);
+                Fill(CityGeometry.Quad(centre+new CityPoint(.48,-.58),post.Axis,radius,radius),(45,40,34),104);
+                Fill(CityGeometry.Quad(centre,post.Axis,radius,radius),(83,71,58));
+                Fill(CityGeometry.Quad(centre,post.Axis,radius*.79,radius*.79),(224,203,157));
+                var flag=post.Colour;
+                Fill(CityGeometry.Quad(centre,post.Axis,radius*.52,radius*.52),((byte)(flag>>16),(byte)(flag>>8),(byte)flag));
+            }
             return img;
         }
     }

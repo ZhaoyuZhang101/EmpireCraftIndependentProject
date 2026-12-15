@@ -150,6 +150,7 @@ namespace Orbis.Flat
                     Structures++;
                     if(b.Footprint!=null) BuildingFootprint+=Math.Abs(CityGeometry.SignedArea(b.Footprint));
                 }
+            if(layout.CountryPost!=null)Parcels.Add(layout.CountryPost.Footprint);
             SurveyDepots(layout);
             // Both a timber stockade and a stone curtain must accept regional
             // roads at a measured threshold. A dry approach can belong to the

@@ -143,6 +143,7 @@ namespace Orbis.Flat
             }
             DrawAssault();
             DrawMunicipalLights();
+            DrawCountryPost();
             if(signalGates && PortalsDrawn>0 && plan.Era<4)
                 WatchSound(WatchTone.Bell);
         }
@@ -170,6 +171,7 @@ namespace Orbis.Flat
         void ReleaseWalls()
         {
             ReleaseWallJoins();
+            ReleaseCountryPost();
             ResetGateWorks();
             ResetCanal();
             farmGround=null;

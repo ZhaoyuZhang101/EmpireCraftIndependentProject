@@ -352,6 +352,7 @@ namespace Orbis.Flat
                         e.Step=unchecked((e.Step+64*(1+site.RuralStage)+512*(1+trade))*397 ^ site.Rural.seed.GetHashCode());
                     }
                     e.Marks = PreviewSiege ?? siege?.Invoke(site);
+                    e.Step=unchecked(e.Step*397 ^ CountryPostSurvey.Stamp(site));
                     e.Siege = e.Marks?.Signature ?? 0;
                     e.Facilities = e.Era == e.LiveEra ? CityFacilitySnapshot.Capture(site, town, false) : null;
                     e.Fields=e.Era==e.LiveEra?town.Cropland?.Map(town.DevelopmentDay):null;

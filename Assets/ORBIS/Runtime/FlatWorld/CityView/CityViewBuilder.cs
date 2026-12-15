@@ -246,6 +246,7 @@ namespace Orbis.Flat
                 Terrain = terrain ?? new CityViewTerrain(town, CityViewTerrain.MapHalfExtent, all),
                 Soil = SoilOf(site, town)
             };
+            CountryPostSurvey.Bind(citySite,site);
             CityTwinSurvey.Bind(citySite,site,town,all);
             CityFarmSurvey.Bind(citySite,site,town,all);
             // trunk roads lead to the nearest other cities
@@ -349,6 +350,7 @@ namespace Orbis.Flat
                 else if (existing == null) foreach (var (e, population) in plan) city.Grow(e, population);
                 if(citySite.UnwalledVillage)result.Population=city.Population;
                 result.City = city; result.Layout = CityLayout.Build(city, modelSizes, facilities);
+                result.Layout.SurveyCountryPost(city,citySite.CountryClaim);
             }
             catch (Exception ex) { result.Error = ex; }
             return result;

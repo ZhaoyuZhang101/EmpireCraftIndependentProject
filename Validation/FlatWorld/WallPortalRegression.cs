@@ -188,6 +188,53 @@ internal static class WallPortalRegression
         }
     }
 
+    static void CountryPosts()
+    {
+        var village=new CitySite {HalfExtent=290,Terrain=new Terrain(0),RuralStage=1,Seed=74};
+        village.Trunks.Add(new[]{new CityPoint(0,0),new CityPoint(150,0)});
+        village.Trunks.Add(new[]{new CityPoint(0,0),new CityPoint(-150,0)});
+        var city=new CityGrowth(village);
+        city.Grow(0,215);
+        var plan=CityLayout.Build(city);
+        CountryPostClaim Claim(int residents,Func<CityPoint,int> tile) =>
+            new CountryPostClaim(19,7,0x3f4e8f,residents,0,tile);
+        plan.SurveyCountryPost(city,Claim(0,p=>19));
+        Check(plan.CountryPost==null,"abandoned village staffed a road post");
+        plan.SurveyCountryPost(city,Claim(215,p=>-1));
+        Check(plan.CountryPost==null,"post landed in a different province");
+        var permit=Claim(215,p=>p.X<=90 && p.X>=-90?19:-1);
+        var before=city.Graph.Encode();
+        plan.SurveyCountryPost(city,permit);
+        var post=plan.CountryPost;
+        Check(post!=null,"no country post on settled land");
+        if(post==null)return;
+        Check(post.Province==19 && post.Realm==7 && post.Tile==19,"wrong post owner");
+        Check(post.Footprint.All(p=>p.X>=-90 && p.X<=90),"post straddles land boundary");
+        Check(!city.Graph.InPaving(post.Centre,3.5) && city.Graph.InPaving(post.Road,.03),"post path is disconnected");
+        foreach(var lot in plan.Lots)
+        {
+            if(lot.Zone==CityZone.Field)Check(!CityGeometry.ConvexOverlap(lot.Outline,post.Footprint),"post in wheat");
+            foreach(var b in lot.Buildings)Check(!CityGeometry.ConvexOverlap(b.Footprint,post.Footprint),"post in a building");
+        }
+        plan.SurveyCountryPost(city,permit);
+        Check(post.Centre.Equals(plan.CountryPost?.Centre??default) && before.SequenceEqual(city.Graph.Encode()),
+            "survey is not replayable or changed the public graph");
+        Check(CountryLookout.Shift(5.99)!=CountryLookout.Shift(6) &&
+            CountryLookout.Shift(17.99)!=CountryLookout.Shift(18),"lookout failed to hand over");
+        var isolated=new CityGrowth(new CitySite{HalfExtent=220,Terrain=new Terrain(0)});
+        var empty=new CityLayout();
+        empty.SurveyCountryPost(isolated,permit);
+        Check(empty.CountryPost==null,"unserved land received an isolated post");
+        isolated.Era=0;
+        isolated.Graph.Insert(new CityPoint(-79,40),new CityPoint(82,40),StreetClass.Lane,0);
+        empty.SurveyCountryPost(isolated,permit);
+        Check(empty.CountryPost==null,"a detached road was mistaken for a village route");
+        var beforeInk=CityMapRaster.Render(city,plan,448,193,true);
+        plan.SurveyCountryPost(city,null);
+        var without=CityMapRaster.Render(city,plan,448,193,true);
+        Check(!beforeInk.SequenceEqual(without),"missing country post on the regional map");
+    }
+
     static void Edges()
     {
         var city=new CityGrowth(new CitySite{HalfExtent=330,Terrain=new Terrain(0)}){Era=2};
@@ -471,6 +518,7 @@ internal static class WallPortalRegression
         VillageApproaches();
         PairedVillageGates();
         PairedStockades();
+        CountryPosts();
         Edges();
         Seam();
         ForkByStockade();
