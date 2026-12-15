@@ -12,20 +12,38 @@ namespace Orbis.Flat
             {
                 int j=(i+1)%requests.Count;
                 var a=requests[i];var b=requests[j];
-                if(a.Edge<0 || a.Edge!=b.Edge || graph.Edges[a.Edge].Class!=StreetClass.Lane)continue;
+                if(a.Edge<0 || b.Edge<0 || graph.Edges[a.Edge].Class!=StreetClass.Lane ||
+                    graph.Edges[b.Edge].Class!=StreetClass.Lane)continue;
+                // A street can be split into two graph edges at a bend. Treat
+                // the two cuts as a single through-lane only if no side street
+                // reaches that vertex and the route carries on through it.
+                bool bent=a.Edge!=b.Edge;
+                if(bent)
+                {
+                    var x=graph.Edges[a.Edge]; var y=graph.Edges[b.Edge];
+                    int vertex=x.A==y.A || x.A==y.B ? x.A : x.B==y.A || x.B==y.B ? x.B : -1;
+                    if(vertex<0 || graph.Degree(vertex)!=2)continue;
+                    var elbow=graph.P(vertex);
+                    if(CityPoint.Dot((elbow-a.At).Normalized,(b.At-elbow).Normalized)<.8)continue;
+                }
                 double arc=b.Station-a.Station+(j==0?Length:0);
                 // The two compact piers must clear each other even on a
                 // very sharp turn. A metre of return is left between them.
                 double separation=2*(Timber?.94:1.8)+1;
                 if(arc<6 || arc>18 || (a.At-b.At).Length<separation || a.Radius+b.Radius<arc-1.1)continue;
                 int occurrences=0;
-                foreach(var request in requests)if(request.Edge==a.Edge)occurrences++;
+                foreach(var request in requests)if(request.Edge==a.Edge || request.Edge==b.Edge)occurrences++;
                 if(occurrences!=2)continue;
                 // Only a genuinely parallel roof needs the pair. If a single
                 // rotated opening fits the projected lane, retain that fit.
                 var previous=At(a.Station-a.Radius);
                 var next=At(b.Station+b.Radius);
-                if(Math.Abs(CityPoint.Cross((next-previous).Normalized,a.Axis))>.17)continue;
+                if(bent)
+                {
+                    if(CityGeometry.Intersect(previous,next,a.A,a.B,out _,out _) &&
+                        CityGeometry.Intersect(previous,next,b.A,b.B,out _,out _))continue;
+                }
+                else if(Math.Abs(CityPoint.Cross((next-previous).Normalized,a.Axis))>.17)continue;
                 // An almost parallel spur at a street tip has no room for
                 // a return between the second wicket and the next junction.
                 if(Math.Abs(CityPoint.Cross((At(a.Station+.05)-At(a.Station-.05)).Normalized,a.Axis))<.20 ||

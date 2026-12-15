@@ -315,6 +315,47 @@ internal static class WallPortalRegression
         }
     }
 
+    // In the E2 river district a single lane turns just after entering a
+    // projecting return. Its two distinct edges leave on opposite sides of
+    // their shared vertex, so a chord along the lane cannot close either end.
+    static void BentLane()
+    {
+        foreach(bool reverse in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite { HalfExtent=260, Terrain=new Terrain(0) }){Era=2};
+            CityPoint P(double x,double y)=>new CityPoint(x-441,y-91);
+            var wall=new CityWall{Era=2,Outline=new List<CityPoint>{
+                P(459.12,81.86),P(453.67,89.66),P(453.66,105.76),P(449.9,126.3),P(420,150),
+                P(410,47),P(523,45),P(507,135),P(472.58,97.7),P(465.75,83.79),P(463.66,82.12)}};
+            if(reverse)wall.Outline.Reverse();
+            city.Walls.Add(wall);
+            var graph=city.Graph;graph.PlanEra=2;
+            var start=P(447.76,110.06); var elbow=P(454.06,97.74); var end=P(458.28,76.26);
+            graph.Insert(start,elbow,StreetClass.Lane,2);
+            graph.Insert(elbow,end,StreetClass.Lane,2);
+            graph.Insert(P(448.24,86.95),P(447.23,92.55),StreetClass.Street,2);
+            graph.Insert(P(447.23,92.55),P(446.99,103.66),StreetClass.Street,2);
+            graph.Insert(P(446.99,103.66),P(444.27,116.97),StreetClass.Street,2);
+            var before=graph.Encode();
+            var ring=CityStreetWallPlan.Build(city).Single();
+            Check(ring.Portals.SequenceEqual(CityStreetWallPlan.OuterPortals(city)),"bent lane map and street disagree");
+            Check(graph.Encode().SequenceEqual(before),"gate survey moved the lane");
+            foreach(var e in graph.Edges.Where(r=>r.Alive))
+            {
+                var a=graph.PA(e);var b=graph.PB(e);
+                var u=(b-a).Normalized;var verge=u.Perp*(graph.PavedHalfWidth(e.Class)*.95);
+                Check(!ring.Blocks(a,b,0,null) && !ring.Blocks(a+verge,b+verge,0,null) &&
+                    !ring.Blocks(a-verge,b-verge,0,null),"bent lane clips a verge "+e.Id);
+                if(e.Class!=StreetClass.Lane)continue;
+                Check(ring.Blocks(a,b,15,null),"bent lane misses a closed gate "+e.Id);
+                Check(ring.Portals.Any(g=>CityGeometry.Intersect(a,b,g.Centre-g.Along*(g.Width*.5),
+                    g.Centre+g.Along*(g.Width*.5),out _,out var f) &&
+                    Math.Min(f,1-f)*g.Width*Math.Abs(CityPoint.Dot(u,g.Outside))>=graph.PavedHalfWidth(e.Class)),
+                    "bent lane lost a shoulder "+e.Id);
+            }
+        }
+    }
+
     static void Corners()
     {
         foreach(bool timber in new[]{false,true})
@@ -522,6 +563,7 @@ internal static class WallPortalRegression
         Edges();
         Seam();
         ForkByStockade();
+        BentLane();
         Corners();
         Shoreline();
         int count=args.Length>1 && int.TryParse(args[1],out int n)?Math.Max(0,n):128;
