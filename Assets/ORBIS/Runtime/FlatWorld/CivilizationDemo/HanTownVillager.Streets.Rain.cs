@@ -153,7 +153,6 @@ namespace Orbis.Flat
 
             bool Shelter(TownCrowdResident p,Matrix4x4 model,LabourCycle job,Batch batch,int i,int fit,int era)
             {
-                if(p.AtCourt)return false;
                 if(RainGearDrawn==0)
                 {
                     assets.PrepareShapes();
