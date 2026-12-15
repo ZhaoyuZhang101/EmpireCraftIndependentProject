@@ -25,7 +25,7 @@ namespace Orbis.Flat
         // visibility, blade density, season and wind are always evaluated live.
         byte[] grassRoadMask = Array.Empty<byte>();
         CityRoadCover grassRoads;
-        int grassRoadRevision,warmStep;
+        int grassRoadRevision,warmStep,warmRoot;
         float grassRoadMetre;
         FlatGrassSites.RootSurvey grassSurvey;
         // A zoom step can add a rank band and reorder the site list. Keep the
@@ -57,6 +57,7 @@ namespace Orbis.Flat
             if(grassRoadMask.Length<grassSites.Count)grassRoadMask=new byte[Mathf.NextPowerOfTwo(grassSites.Count)];
             else Array.Clear(grassRoadMask,0,grassSites.Count);
             if(grassBorders!=null && GrassSurveyChanged(metre))Array.Clear(grassBorders,0,grassBorders.Length);
+            warmRoot=0;
             grassRoadMetre=metre;
             grassRoads=nav.StreetCover;
             grassRoadRevision=grassRoads?.Revision??0;
@@ -197,7 +198,22 @@ namespace Orbis.Flat
             double radius=tileAngle*Math.Min(FlatGrassSites.LocalRadiusInTiles(bands,tier),
                 .90*rect.size.magnitude/first+4/streetMetres);
             if(cachedBands==bands && cachedRank>=tier && grassRadius>=radius*.9 &&
-                Distance(grassCentre,centre)<radius*.15)return;
+                Distance(grassCentre,centre)<radius*.15)
+            {
+                // The terrain list is complete. Use the remaining approach
+                // frames to spread the first road queries over small batches.
+                float metre=1/streetMetres;
+                if(GrassSurveyChanged(metre))ClearGrassRoadMask(metre);
+                if(grassRoads==null || grassRoads.Empty)return;
+                int end=Math.Min(grassSites.Count,warmRoot+256);
+                for(;warmRoot<end;warmRoot++)
+                {
+                    if(grassRoadMask[warmRoot]!=0)continue;
+                    var site=grassSites[warmRoot];
+                    grassRoadMask[warmRoot]=GrassOnRoad(site,new PlanetLocation(site.Longitude,site.Latitude),metre);
+                }
+                return;
+            }
             grassRadius=0;
             const int steps=6;
             double reach=radius*Math.Sqrt(++warmStep/(double)steps);
@@ -242,7 +258,23 @@ namespace Orbis.Flat
                 grassRadius = Math.Min(maxRadius,viewRadius*1.22 + tileAngle*metre);
                 cachedRank = tier;
                 cachedBands = bands;
+                // The wheel can cross one rank per frame. Survey a few future
+                // ranks together only when their cap still spans the whole view.
+                // Admission and draw order below stay on the current rank.
+                if(street!=null && pixels>lastPixels && bands==FlatGrassSites.BandsPerTile && tier>=.125f && tier<1)
+                {
+                    float next=Mathf.Min(1,tier+Mathf.Min(.125f,tier*.25f));
+                    double cells=grassRadius/tileAngle*bands;
+                    if(Math.PI*cells*cells*next<FlatGrassSites.MaxLocalSites &&
+                        grassRadius<tileAngle*FlatGrassSites.LocalRadiusInTiles(bands,next))cachedRank=next;
+                }
                 CollectGrass(centre,grassRadius,bands,cachedRank);
+                if(cachedRank>tier && grassSites.Count==FlatGrassSites.MaxLocalSites)
+                {
+                    // A full list may have lost roots at its far edge.
+                    cachedRank=tier;
+                    CollectGrass(centre,grassRadius,bands,tier);
+                }
                 grassSeason.Clear();
                 ClearGrassRoadMask(metre);
             }
@@ -262,6 +294,7 @@ namespace Orbis.Flat
             for (int i=0;i<grassSites.Count && grassCount<MaxGrassTufts;i++)
             {
                 var site = grassSites[i];
+                if(site.Bands==bands && site.LodRank>tier)continue;
                 float weight = grassWeight;
                 if (site.Bands == bands)
                     weight *= Mathf.SmoothStep(0,1,Mathf.InverseLerp(site.LodRank-ramp,site.LodRank+ramp,admitted));

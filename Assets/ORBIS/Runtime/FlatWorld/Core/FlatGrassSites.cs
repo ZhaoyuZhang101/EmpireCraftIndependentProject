@@ -30,7 +30,7 @@ namespace Orbis.Flat
         // apart before thinning by vegetation, roads, shore and level of detail.
         public const int BandsPerTile = 40;
         public const int MaxBands = BandsPerTile * 128;
-        internal const int MaxLocalSites = 12288;
+        public const int MaxLocalSites = 12288;
 
         // Jittered geographic bands have fewer sites near the poles. The camera only
         // selects a cap from this fixed population; it never seeds or reorients it.
