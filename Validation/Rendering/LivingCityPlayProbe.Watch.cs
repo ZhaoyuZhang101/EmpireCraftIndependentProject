@@ -57,11 +57,14 @@ namespace Orbis.Flat
         internal string RepairTestReport()
         {
             var key=RepairTarget;
-            bool placed=key!=null && construction.TryGetValue(key,out var reserved) && reserved!=null;
+            BuildingShift reserved=null;
+            bool found=key!=null && construction.TryGetValue(key,out reserved);
+            bool dry=reserved!=null && Town.IsUrbanDrySegment(reserved.Carpenter,reserved.Carpenter);
             int eligible=residents.Count(r=>r.Record==null && r.AgeClass==0 && r.Age>=18 && r.Age<=64 &&
                 !r.AtCourt && r.Companion==null && r!=RoomResident && r.RainGearPref.HandsFree);
             return $"ready={routes?.Ready} routes={RoutedPaths} searches={RouteSearches} registered={ResidentCount} eligible={eligible} "+
-                $"staffed={StaffingRepair()} station={placed} visible={BuildersDrawn} ceiling={actors?.Limit} ppm={frame.PixelsPerMetre:F2}";
+                $"staffed={StaffingRepair()} cached={found} station={reserved!=null} deck={reserved?.Deck} dryTile={dry} "+
+                $"visible={BuildersDrawn} ceiling={actors?.Limit} ppm={frame.PixelsPerMetre:F2}";
         }
     }
 

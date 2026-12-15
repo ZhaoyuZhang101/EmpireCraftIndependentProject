@@ -12,6 +12,7 @@ namespace Orbis.Flat
             public CityStreetPaths.WorkRoute Delivery;
             public int Hands;
             public bool AwaitRoute;
+            public float Deck;
         }
 
         readonly List<CityBuilding> workOrders=new();
@@ -21,6 +22,35 @@ namespace Orbis.Flat
 
         static Vector2 Plane(CityPoint at)=>new((float)at.X,(float)at.Y);
         static CityPoint OnLot(Vector2 at)=>new(at.x,at.y);
+
+        // The street plan uses the surveyed river channel. The old broad
+        // strategic river tile can include a whole dry block beside the bank.
+        bool DryBuilderStance(Vector2 from,Vector2 to)
+        {
+            int count=Mathf.Max(1,Mathf.CeilToInt((to-from).magnitude/.83f));
+            for(int i=0;i<=count;++i)
+                if(Town.SurveyTerrain(Vector2.Lerp(from,to,i/(float)count),true)!=UrbanTerrainKind.DryFlat)
+                    return false;
+            return true;
+        }
+
+        // Where a bank or an adjoining house precludes a ground bench the
+        // mason works from the upper deck. The timber and posts are part of
+        // the same scaffold drawn at the paid site, including a narrow jamb.
+        BuildingShift RaisedMasonry()
+        {
+            if(masonryPlatform is not Matrix4x4 deck)return null;
+            var point=deck.MultiplyPoint3x4(new Vector3(-1.075f,3.70f,.61f));
+            var centre=new CityPoint(point.x,point.z);
+            var access=Roads?.StreetMaps?.Access(site.Key);
+            if(access==null || access.Parcels.Blocked(centre,centre,.26))return null;
+            var facing=-deck.MultiplyVector(Vector3.forward).normalized;
+            return new BuildingShift {
+                Carpenter=new Vector2(point.x,point.z), Towards=new Vector2(facing.x,facing.z),
+                Hands=1, Deck=point.y,
+                Bench=Matrix4x4.TRS(point+facing*.47f,Quaternion.LookRotation(facing),Vector3.one)
+            };
+        }
 
         BuildingShift PrepareShift(CityBuilding lot,CityStreetAccess access)
         {
@@ -38,7 +68,7 @@ namespace Orbis.Flat
                     var bench=at-outward*.678f;
                     bool Clear(Vector2 a,Vector2 b,double margin)
                         => !access.Parcels.Blocked(OnLot(a),OnLot(b),margin) &&
-                           !SealedByWall(OnLot(a),OnLot(b)) && Town.IsUrbanDrySegment(a,b);
+                           !SealedByWall(OnLot(a),OnLot(b)) && DryBuilderStance(a,b);
                     if(!Clear(at,bench,.31) || !Clear(bench-side*.82f,bench+side*.82f,.27))continue;
                     var shift=new BuildingShift{
                         Carpenter=at,Shoulder=side,Towards=-outward,Hands=1,
@@ -79,10 +109,12 @@ namespace Orbis.Flat
                 if(!frame.Visible(P(lot.Centre),Mathf.Max((float)lot.Width,(float)lot.Depth)+4f))continue;
                 if(!construction.TryGetValue(lot,out var shift) || shift?.AwaitRoute==true && routes?.Ready==true)
                     construction[lot]=shift=PrepareShift(lot,access);
-                if(shift==null)continue;
+                if(shift==null && repair!=null && !currentRepair.District && masonryPlatform.HasValue)
+                    construction[lot]=shift=RaisedMasonry();
+                if(shift==null || shift.Deck>0 && !masonryPlatform.HasValue)continue;
                 var bench=shift.Bench;
                 if(repair!=null)bench*=Matrix4x4.Scale(new Vector3(1,.634f,1));
-                Enqueue(TownArchitecture.Plot(WorkPlot.Hurdle),bench);
+                if(shift.Deck<=0)Enqueue(TownArchitecture.Plot(WorkPlot.Hurdle),bench);
                 int capacity=Mathf.Min(shift.Hands,budget);
                 if(lot.Facility?.Workers>0)capacity=Mathf.Min(capacity,lot.Facility.Workers);
                 for(int hand=0;hand<capacity;hand++)
@@ -140,7 +172,8 @@ namespace Orbis.Flat
                     who.Assignment=cycle;
                     hadBuilders=true;
                     budget--;
-                    var feet=new Vector3(who.Position.x,.056f+(float)plan.Layout.BridgeHeight(OnLot(who.Position)),who.Position.y);
+                    float floor=shift.Deck>0?shift.Deck:.056f+(float)plan.Layout.BridgeHeight(OnLot(who.Position));
+                    var feet=new Vector3(who.Position.x,floor,who.Position.y);
                     if(!frame.Visible(feet,2.4f) || WalkersDrawn+LabourersDrawn+PortersDrawn+DriversDrawn>=actors.Limit)continue;
                     var rot=Quaternion.LookRotation(new Vector3(direction.x,0,direction.y));
                     if(repair!=null && hand==0)rot*=Quaternion.Euler(0,14,0);

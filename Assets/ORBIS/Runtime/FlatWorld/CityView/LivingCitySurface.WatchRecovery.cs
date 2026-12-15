@@ -15,6 +15,7 @@ namespace Orbis.Flat
         TownReconstruction recovery;
         TownRepairOrder currentRepair;
         CityBuilding repairTarget, recentIncident;
+        Matrix4x4? masonryPlatform;
         int surveyedIncident;
         bool reserveRepairCrew;
         readonly Dictionary<CityBuilding,Scar> ruins=new();
@@ -84,6 +85,7 @@ namespace Orbis.Flat
 
         void BeginRecoveryLots()
         {
+            masonryPlatform=null;
             BeginWatchEffects();
             ShopLights=AviationBeacons=0;
             RuinsDrawn=RepairFrames=0;
@@ -262,7 +264,9 @@ namespace Orbis.Flat
                 0,CityStreetRampartArt.Width(tier)*.5f+.15f);
             var scale=new Vector3(Mathf.Clamp((float)span.WorkWidth/9,span.Portal?.24f:.56f,1.07f),
                 CityStreetRampartArt.Height(tier)/4.22f,.91f);
-            Enqueue(WatchModel(WatchPiece.Scaffold,0,finest),Matrix4x4.TRS(frameAt,rot,scale));
+            var platform=Matrix4x4.TRS(frameAt,rot,scale);
+            masonryPlatform=platform;
+            Enqueue(WatchModel(WatchPiece.Scaffold,0,finest),platform);
             ScaffoldFootprint(frameAt,rot,scale);
             DrawRestoration(frameAt,rot,scale,1.09f*scale.z,(float)span.WorkWidth,tier==1,span.Portal);
             ++RepairFrames;
