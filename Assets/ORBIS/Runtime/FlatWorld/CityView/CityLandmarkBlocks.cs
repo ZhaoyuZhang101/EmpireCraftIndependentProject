@@ -23,7 +23,8 @@ namespace Orbis.Flat
             bool curtain=high || !spec.Industrial && variant%6==4;
             float ground=.102f;
             Wing(0,ground,0,width,depth,1,baseHeight,arcade?Slate:Fade(body,.817f),glass,false,true,bevel);
-            Porch(corner?-width*.157f:0,ground,-depth*.5f,Mathf.Min(5.298f,width*.488f),
+            if(spec.Metro)MetroExit(corner?-width*.157f:0,ground,-depth*.5f,Mathf.Min(4.95f,width*.482f));
+            else Porch(corner?-width*.157f:0,ground,-depth*.5f,Mathf.Min(5.298f,width*.488f),
                 1.235f,Accent,arcade);
             if(arcade && medium && width>10)
             {

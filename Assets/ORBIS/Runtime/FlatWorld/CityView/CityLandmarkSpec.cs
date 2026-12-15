@@ -11,11 +11,11 @@ namespace Orbis.Flat
         internal readonly CityLandmarkKind Landmark;
         internal readonly CityModernModels.ModernStyle Style;
         internal readonly int Width,Depth,Floors,Variant,Corner,Level;
-        internal readonly bool Industrial;
+        internal readonly bool Industrial,Metro;
         internal readonly ulong Key;
 
         internal CityLandmarkSpec(CityBuilding b,int variant,int corner,int detail,
-            CityModernModels.ModernStyle style,bool industrial)
+            CityModernModels.ModernStyle style,bool industrial,bool metro=false)
         {
             Kind=b.Kind;
             Landmark=b.Landmark;
@@ -25,11 +25,13 @@ namespace Orbis.Flat
             Level=Mathf.Clamp(detail,0,2);
             Floors=Mathf.Clamp(b.Storeys,1,128);
             Industrial=industrial;
+            Metro=metro && !industrial && Landmark==CityLandmarkKind.None;
             Width=Mathf.Clamp(Mathf.RoundToInt((float)b.Width),6,420);
             Depth=Mathf.Clamp(Mathf.RoundToInt((float)b.Depth),6,420);
             Key=(ulong)(uint)Width | (ulong)(uint)Depth<<9 | (ulong)(uint)Floors<<18 |
                 (ulong)(uint)Variant<<26 | (ulong)(uint)Corner<<30 | (ulong)(uint)Level<<33 |
-                (ulong)Kind<<35 | (ulong)Landmark<<43 | (ulong)Style<<51 | (industrial?1ul<<54:0);
+                (ulong)Kind<<35 | (ulong)Landmark<<43 | (ulong)Style<<51 | (industrial?1ul<<54:0) |
+                (Metro?1ul<<55:0);
         }
 
         CityLandmarkSpec(CityLandmarkSpec original,int detail)

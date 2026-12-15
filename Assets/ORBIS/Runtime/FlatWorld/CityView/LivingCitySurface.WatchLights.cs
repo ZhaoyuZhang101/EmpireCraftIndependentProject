@@ -254,7 +254,7 @@ namespace Orbis.Flat
                     ++AviationBeacons;
                 }
             }
-            if(landmark || frame.PixelsPerMetre<3.8f)return;
+            if(landmark || frame.PixelsPerMetre<3.8f || MetroEntrance(building))return;
             var front=at+rot*new Vector3(0,.63f,-depth*.5f-.03f);
             if (building.Kind==CityBuildingKind.Factory)
             {

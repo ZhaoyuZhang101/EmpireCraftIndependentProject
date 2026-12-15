@@ -31,9 +31,40 @@ namespace Orbis.Flat
             CityLandmarkSpec.HeightBound(b.Landmark,b.Storeys) : Mathf.Max(10,b.Storeys*3.5f);
 
         float skylineRise,skylineFooting;
+        CityBuilding stationAnnex;
+        bool purposeBuiltMetro;
+        bool MetroAnnex(CityBuilding b)=>!purposeBuiltMetro && b!=null && b==stationAnnex;
+        bool MetroEntrance(CityBuilding b)=>plan.Era>=5 && b.Landmark==CityLandmarkKind.None &&
+            (b==stationAnnex || b.Kind==CityBuildingKind.Highrise) && ProgramOf(b,1)==CityInteriorUse.Metro;
+
+        // On the industrial fringe most station approaches have no towers.
+        // Put one transfer hall on the ground floor nearest the terminal, and
+        // only in an ordinary residential podium. Retain homes above it and
+        // every existing shop, office, landmark or school. This piggybacks
+        // the single lot-index pass, never the per-frame / per-floor lookup.
+        void ConsiderStation(CityBuilding b)
+        {
+            if(purposeBuiltMetro || plan.Era<5 || plan.City.Station is not CityPoint terminal ||
+                b.Landmark!=CityLandmarkKind.None || b.Storeys<3 || b.Width<9.2 || b.Depth<7 ||
+                b.Kind is not (CityBuildingKind.Slab or CityBuildingKind.Midrise or CityBuildingKind.Highrise) ||
+                CityLandmarkPlanner.AdaptedShop(b))return;
+            double d=(b.Centre-terminal).Length;
+            if(d>185)return;
+            var use=CityInteriorProgram.Choose(b.Kind,plan.Era,RoomKey(b),1);
+            if(use==CityInteriorUse.Metro)
+            {
+                purposeBuiltMetro=true;
+                stationAnnex=null;
+                return;
+            }
+            if(use!=CityInteriorUse.Residence)return;
+            if(stationAnnex==null || d<(stationAnnex.Centre-terminal).Length)stationAnnex=b;
+        }
+
         void IndexSkyline(CityBuilding b)
         {
             if(!IsSkyline(b))return;
+            ConsiderStation(b);
             skylineRise=Mathf.Max(skylineRise,CityLandmarkSpec.HeightBound(b.Landmark,b.Storeys));
             skylineFooting=Mathf.Max(skylineFooting,.5f*(float)Math.Sqrt(b.Width*b.Width+b.Depth*b.Depth));
         }
@@ -125,13 +156,15 @@ namespace Orbis.Flat
             int corner=b.Landmark==CityLandmarkKind.CornerScreen ||
                 b.Landmark==CityLandmarkKind.None && b.Kind!=CityBuildingKind.Highrise ? FrontCorner(b) : 0;
             int level=casterOnly ? 0:skylineNear?2:finest?1:0;
-            var spec=new CityLandmarkSpec(b,look,corner,level,skylineStyle.Value,plan.Era==4);
+            var spec=new CityLandmarkSpec(b,look,corner,level,skylineStyle.Value,plan.Era==4,MetroEntrance(b));
             return (districtOwner??this).RequestModel(spec);
         }
 
         void ReleaseSkyline()
         {
             ClearSkylineCache();
+            stationAnnex=null;
+            purposeBuiltMetro=false;
             skylineRise=skylineFooting=0;
             skylineCorners.Clear();
             dialMinute=-1;
