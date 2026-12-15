@@ -64,6 +64,20 @@ Shader "ORBIS/FlatWorld/PhysicalGrass"
                 half4 colour : COLOR;
             };
 
+            // Depth precision is coarser than the millimetre contact
+            // offset at some zoom levels. Bias only projected shadows by
+            // a few depth-buffer steps. Solid geometry keeps its depth.
+            float4 GrassContactDepth(float4 pos)
+            {
+                float bias = 0.00000048 * pos.w * _GrassContact;
+                #if defined(UNITY_REVERSED_Z)
+                    pos.z += bias;
+                #else
+                    pos.z -= bias;
+                #endif
+                return pos;
+            }
+
             GrassFragment vert(GrassVertex v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
@@ -88,22 +102,22 @@ Shader "ORBIS/FlatWorld/PhysicalGrass"
                         float3 sun=mul(cast.xyz,frame);
                         half lit=cast.w*smoothstep(.01,.19,sun.y);
                         q.xz-=sun.xz*max(0,q.y)/max(.32,sun.y)*saturate(lit*5);
-                        q.y=.003;
-                        rock.colour=half4(0,0,0,geo.w*(.063h+.22h*lit));
+                        q.y=.012;
+                        rock.colour=half4(0,0,0,geo.w*(.035h+.133h*lit));
                     }
                     else
                     {
                         FlatModelLight sun=FlatModelLighting(radial,uv);
                         half3 indirect,direct;
-                        half up=v.normal.y;
+                        half up=dot(v.normal,frame[1]);
                         FlatModelDiffuseParts(sun,up,dot(v.normal,mul(sun.key,frame)),indirect,direct);
                         half3 pigment=lerp(half3(.39,.414,.433),half3(.67,.56,.435),life.w);
-                        pigment*=v.colour.r*lerp(.74h,1.0h,smoothstep(-.02,.15,q.y));
+                        pigment*=v.colour.r*lerp(.90h,1.0h,smoothstep(-.02,.15,q.y));
                         pigment*=lerp(1.0h,.79h,saturate(life.z));
                         pigment=lerp(pigment,half3(.826,.847,.846),life.y*smoothstep(.25,.89,up));
                         rock.colour=half4(GammaToLinearSpace(pigment)*(indirect+direct),geo.w);
                     }
-                    rock.pos=UnityObjectToClipPos(float4(q,1));
+                    rock.pos=GrassContactDepth(UnityObjectToClipPos(float4(q,1)));
                     rock.margins=1;
                     return rock;
                 }
@@ -132,7 +146,7 @@ Shader "ORBIS/FlatWorld/PhysicalGrass"
                     float3 key = mul(cast.xyz, frame);
                     float sunlight = cast.w * smoothstep(.01, .18, key.y);
                     p.xz -= key.xz * (p.y / max(.46, key.y)) * saturate(sunlight * 5);
-                    p.y = .004;
+                    p.y = .009;
                     // Diffuse contact is confined to the foot. Only direct light casts a long shadow.
                     o.colour = half4(0, 0, 0, geo.w * (.048 * (1 - t) + .22 * sunlight));
                 }
@@ -165,7 +179,7 @@ Shader "ORBIS/FlatWorld/PhysicalGrass"
                     o.colour = half4(GammaToLinearSpace(saturate(pigment)) * illumination, geo.w);
                 }
 
-                o.pos = UnityObjectToClipPos(float4(p,1));
+                o.pos = GrassContactDepth(UnityObjectToClipPos(float4(p,1)));
                 o.margins = v.margins.xy;
                 // Extend the existing two wings by up to a pixel so thin leaves still reach
                 // neighbouring pixel centres at 1x MSAA. Keep the true physical edges at distance zero.
