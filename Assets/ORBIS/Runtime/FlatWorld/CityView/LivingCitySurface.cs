@@ -140,6 +140,7 @@ namespace Orbis.Flat
             if (trees!=null) Batches+=trees.SubmitStreets(commands,false);
             Batches += actors?.SubmitStreet(commands,false,frame.PixelsPerMetre>6) ?? 0;
             SubmitClearRain();
+            SubmitWatchEffects();
             ReceiveOnTerrain();
             commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
             commands.ReleaseTemporaryRT(SceneId);
@@ -252,7 +253,6 @@ namespace Orbis.Flat
             CloseRoom();
             ReleaseInteriors();
             ReleaseSkyline();
-            ReleaseFieldHands();
             ReleaseHouses();
             ReleaseYardModels();
             ClearRoadSigns();
@@ -264,6 +264,7 @@ namespace Orbis.Flat
             ClearRail();
             ClearFold();
             ForgetPlotLocations();
+            ReleaseFieldHands();
             ReleasePeople();
             ReleaseWalls();
             ReleaseStreets();

@@ -11,10 +11,15 @@ namespace Orbis.Flat
         CitySiegeMarks marks;
         int taken;
         int closedSides;
-        long wallSignature;
+        readonly ulong[] wallOpenings=new ulong[3];
+        int wallsLost;
         internal int CurtainsDrawn { get; private set; }
         internal int PortalsDrawn { get; private set; }
         internal IReadOnlyList<CityStreetWallPlan> Rings => rings;
+        partial void DrawWallJoins(CityStreetWallPlan ring,int tier,bool fallen,CitySiegeMarks attacks);
+        partial void ReleaseWallJoins();
+        partial void BentCurtain(CityStreetWallPlan.Span span,ref bool handled);
+        partial void CompactGate(CityStreetWallPlan.Portal gate,ref bool compact);
 
         Mesh WallMesh(WallPart part,int tier,bool detail)
         {
@@ -27,8 +32,7 @@ namespace Orbis.Flat
 
         Mesh Part(WallPart part,int tier)
         {
-            // Rubble and wooden towers/gates have no extra close-up geometry.
-            bool changes=part!=WallPart.Rubble && !(tier==1 && part is WallPart.Tower or WallPart.Gate);
+            bool changes=!(tier==1 && part is WallPart.Tower or WallPart.Gate);
             var model=WallMesh(part,tier,finest && changes);
             if (primeDetail && changes)
             {
@@ -41,26 +45,38 @@ namespace Orbis.Flat
         int Tier(CityStreetWallPlan ring) => ring.Timber ? 1 :
             ring.Wall.Era>=3 || (Town?.CompletedFortificationTier??0)>=3 ? 3 : 2;
         bool Fallen(CityStreetWallPlan ring) => ring.Rank>=0 && ring.Rank<taken;
-        CitySiegeMarks Damage(CityStreetWallPlan ring) => ring.Rank==taken ? marks : null;
+        CitySiegeMarks Damage(CityStreetWallPlan ring) => DamageFor(ring);
         bool SealedByWall(CityPoint a,CityPoint b)
         {
             foreach (var ring in rings)
                 if (!Fallen(ring) && ring.Blocks(a,b,closedSides,Damage(ring))) return true;
-            return false;
+            return CrossesGateCourt(a,b);
         }
         void DrawWalls(CitySiegeMarks active,float dt)
         {
             rings ??= CityStreetWallPlan.Build(plan.City);
             marks=ReadAssault(active,dt);
-            bool changed=wallSignature!=(marks?.Signature??0);
-            wallSignature=marks?.Signature??0;
             int count=0;
             foreach (var r in rings) if (r.Rank>=0) count++;
             taken=marks==null ? 0 : Math.Min(marks.FallenWalls,
                 marks.Remaining>0 || marks.FallenWalls==0 ? Math.Max(0,count-1) : count);
+            // Only stage 3 changes the graph. Chipped blocks, smoke and
+            // masonry work must not evict the citizens building that wall.
+            bool changed=wallsLost!=taken;
+            wallsLost=taken;
+            foreach(var ring in rings)
+            {
+                if((uint)ring.Rank>=wallOpenings.Length)continue;
+                ulong sections=Damage(ring)?.Damage??0;
+                ulong gaps=sections & (sections>>1) & 0x5555555555UL;
+                changed|=wallOpenings[ring.Rank]!=gaps;
+                wallOpenings[ring.Rank]=gaps;
+            }
             CurtainsDrawn=PortalsDrawn=0;
             int previous=closedSides;
             UpdateGates(dt);
+            PrepareGateWorks();
+            BeginMarketVisits();
             if (previous!=closedSides || changed) { ReleaseRoutes(); ClearTransit(); }
             AlignAssault();
             foreach (var ring in rings)
@@ -82,55 +98,90 @@ namespace Orbis.Flat
                     var part=stage switch { 3=>WallPart.Rubble, 2=>WallPart.Ruined, 1=>WallPart.Chipped, _=>WallPart.Curtain };
                     var rot=Quaternion.LookRotation(P(span.Outside)*-1,Vector3.up);
                     float w=(float)span.Length;
-                    Enqueue(Part(part,tier),Matrix4x4.TRS(at,rot,new Vector3(w*.1f,1,1)));
+                    bool joined=false;
+                    if (stage==0) BentCurtain(span,ref joined);
+                    if (!joined) Enqueue(Part(part,tier),Matrix4x4.TRS(at,rot,new Vector3(w*.1f,1,1)));
                     CurtainsDrawn++;
+                    if(stage>0) DrawWallLoss(ring,span.Section,span.Centre,at,rot,stage,tier);
                     if (!tower || stage>=2 || w<4.5f || (Engaged && ring==front && contact.Centre.Equals(span.Centre))) continue;
                     bool nearGate=false;
                     foreach (var gate in ring.Portals)
-                        if (CityPoint.Distance(gate.Centre,span.Centre)<13) { nearGate=true; break; }
-                    if (!nearGate)
-                    {
-                        Enqueue(Part(WallPart.Tower,tier),Matrix4x4.TRS(at,rot,Vector3.one));
-                        if (!ring.Timber && finest)
-                            Enqueue(Part(WallPart.Steps,tier),Matrix4x4.TRS(at-P(span.Outside)*5.3f,rot,Vector3.one));
-                    }
+                        if (CityPoint.Distance(gate.Centre,span.Centre)<gate.Width*.5+10) { nearGate=true; break; }
+                    if (!nearGate) DrawWatchTower(ring,span,at,rot,tier);
                 }
+                DrawWallJoins(ring,tier,fallen,attacks);
+                DrawCanal(ring,tier,attacks);
                 foreach (var gate in ring.Portals)
                 {
-                    var at=P(gate.Centre);
-                    if(!frame.Visible(at+Vector3.up*height,20)) continue;
+                    var at=P(gate.Centre,(float)plan.Layout.BridgeHeight(gate.Centre));
+                    if(!frame.Visible(at+Vector3.up*height,28)) continue;
                     var rot=Quaternion.LookRotation(-P(gate.Outside),Vector3.up);
                     bool broken=fallen || ring.GateLost(gate,attacks);
                     float k=(float)gate.Width/(ring.Timber?5.5f:8.4f);
                     Enqueue(Part(broken?WallPart.Rubble:WallPart.Gate,tier),Matrix4x4.TRS(at,rot,new Vector3(k,1,1)));
+                    if (attacks!=null && ring.HitSpan(gate.Section).Length<=0)
+                        DrawWallLoss(ring,gate.Section,gate.Centre,at,rot,CityStreetWallPlan.Stage(attacks,gate.Section),tier);
                     if (broken) continue;
+                    bool compact=false;
+                    CompactGate(gate,ref compact);
+                    if (!ring.Timber)
+                    {
+                        var pier=compact ? WatchModel(WatchPiece.Pier,tier) : Part(WallPart.GateTower,tier);
+                        float offset=(float)gate.Width*.5f+(compact?.63f:2.46f);
+                        for (int sign=-1;sign<=1;sign+=2)
+                            Enqueue(pier,Matrix4x4.TRS(at+rot*(Vector3.right*(sign*offset)),rot,Vector3.one));
+                    }
                     PortalsDrawn++;
                     if (finest && !ring.Timber)
                         Enqueue(Part(WallPart.Standard,tier),Matrix4x4.TRS(at+Vector3.up*(height+5.6f),rot,Vector3.one));
-                    DrawLeaves(gate,at,rot,tier,k,Opening(gate.Face));
+                    DrawGateGear(gate,at,rot,tier,k);
                     DrawWatch(gate,at,rot,tier);
+                    if(ring.Rank==0)DrawGateVisits(gate,tier);
                 }
             }
             DrawAssault();
+            DrawMunicipalLights();
+            if(signalGates && PortalsDrawn>0 && plan.Era<4)
+                WatchSound(WatchTone.Bell);
         }
 
         void DrawLeaves(CityStreetWallPlan.Portal gate,Vector3 at,Quaternion rot,int tier,float scale,float t)
         {
+            // A broad joint outlet can be more than twenty metres across.
+            // Fold each wing back on itself instead of sweeping a neighbouring
+            // dwelling or sticking a twelve-metre plank down its approach.
+            float half=(float)gate.Width*.5f;
+            int panels=Mathf.Max(1,Mathf.CeilToInt(half/4.41f));
+            float leaf=half/panels;
             for (int sign=-1;sign<=1;sign+=2)
             {
-                float half=(float)gate.Width*.5f;
                 var hinge=at+rot*(Vector3.right*(sign*half));
-                var spin=rot*Quaternion.Euler(0,sign*89*t,0);
-                var centre=hinge-spin*(Vector3.right*(sign*half*.50f));
-                Enqueue(Part(WallPart.Leaf,tier),Matrix4x4.TRS(centre,spin,new Vector3(scale,1,1)));
+                for (int j=0;j<panels;j++)
+                {
+                    var spin=rot*Quaternion.Euler(0,sign*(j%2==0?1:-1)*(panels==1?89:86)*t,0);
+                    var along=spin*(Vector3.right*(-sign*leaf));
+                    Enqueue(Part(WallPart.Leaf,tier),Matrix4x4.TRS(hinge+along*.50f,spin,new Vector3(scale/panels,1,1)));
+                    hinge+=along;
+                }
             }
         }
         void ReleaseWalls()
         {
+            ReleaseWallJoins();
+            ResetGateWorks();
+            ResetCanal();
+            farmGround=null;
+            surveyedFarms=false;
+            ReleaseRecovery();
+            ReleaseWatchArt();
+            ReleaseWatchEffects();
+            ReleaseLighting();
+            ReleaseWatchAudio();
             foreach (var mesh in wallArt.Values) ReleaseModel(mesh);
             wallArt.Clear();
             ClearAssault();
-            wallSignature=0;
+            Array.Clear(wallOpenings,0,wallOpenings.Length);
+            wallsLost=0;
             rings=null;
             marks=null;
             CurtainsDrawn=PortalsDrawn=closedSides=0;

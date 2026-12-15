@@ -300,15 +300,16 @@ namespace Orbis.Flat
                 }
                 else if (lot.Frontage) flats.Poly(lot.Outline, .1f, Urban);
             }
-            // the ditch outside a stockade
-            foreach (var wall in city.Walls)
-                if (wall.Era == 0 && !wall.Demolished)
-                    for (int i = 0; i < wall.Outline.Count; i++)
+            // A ditch and its openings follow the same measured bends as the
+            // stockade. A daughter settlement has its own outward normals.
+            var enclosures=CityStreetWallPlan.Build(city);
+            foreach(var ring in enclosures)
+                if(ring.Timber)
+                    foreach(var s in ring.Spans)
                     {
-                        CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
-                        CityPoint outA = a + (a - city.Site.Centre).Normalized * 5, outB = b + (b - city.Site.Centre).Normalized * 5;
-                        bool gate = false; foreach (var gatePoint in wall.Gates) gate |= CityPoint.Distance(CityPoint.Lerp(a, b, .5), gatePoint) < 6;
-                        if (!gate) flats.Quad(P(a + (a - city.Site.Centre).Normalized * 1.5, .13f), P(b + (b - city.Site.Centre).Normalized * 1.5, .13f), P(outB, .13f), P(outA, .13f), Ditch);
+                        if(s.Gate>=0)continue;
+                        flats.Quad(P(s.Trace(0,1.5),.13f),P(s.Trace(1,1.5),.13f),
+                            P(s.Trace(1,5),.13f),P(s.Trace(0,5),.13f),Ditch);
                     }
             // before the town is founded the roads are trodden tracks
             bool tracks = city.Era <= 1 && city.Contracts==null;
@@ -426,53 +427,71 @@ namespace Orbis.Flat
             }
             BuildingCount = count;
 
-            // standing walls from the game's curtain and gatehouse pieces, with a plain ribbon for the far view
-            foreach (var wall in city.Walls)
+            // Both detail levels use exactly the same wall openings as the
+            // live street. Batch the near courses per existing culling cell.
+            var wallRegion=CityStreetHouses.RegionOf(family);
+            foreach(var ring in enclosures)
             {
-                if (wall.Demolished || wall.Outline == null) continue;
-                // a tribe's stockade is its own model in metres; town walls are the game's pieces scaled up
-                bool stockade = wall.Era == 0;
-                int tier = wall.Era <= 2 ? 2 : 1;
-                float unit = stockade ? 1f : ModelScale;
-                float piece = stockade ? CityModernModels.StockadePiece : 10f * ModelScale, gateClear = stockade ? 4.6f : TownFortifications.GateHalf * ModelScale + 2f;
-                Mesh curtain = stockade ? CityModernModels.Stockade() : TownArchitecture.FortMesh(family, false, TownArchitecture.FortPart.Curtain, 10f, true, tier);
-                Mesh gatehouse = stockade ? CityModernModels.StockadeGate() : TownArchitecture.FortMesh(family, false, TownArchitecture.FortPart.Gatehouse, TownFortifications.GateHalf * 2, true, tier);
-                float wallHeight = stockade ? 3.2f : (tier == 2 ? 3.6f : 3.2f) * ModelScale;
-                foreach (var gate in wall.Gates)
+                int tier=ring.Timber?1:ring.Wall.Era>=3?3:2;
+                float height=CityStreetRampartArt.Height(tier);
+                float half=ring.Timber?.31f:CityStreetRampartArt.Width(tier)*.5f;
+                var (stone,_,cap)=CityStreetRampartArt.Palette(wallRegion);
+                var wallCol=CityStreetCraft.Ink(ring.Timber?0x795236:stone);
+                var topCol=CityStreetCraft.Ink(ring.Timber?0xb88853:cap);
+                var sweeps=new Dictionary<Bucket,CityWallSweep>();
+                for(int i=0;i<ring.Spans.Count;i++)
                 {
-                    // the gatehouse stands across the wall line where the road passes
-                    CityPoint nearest = gate, along = new CityPoint(1, 0); double best = double.MaxValue;
-                    for (int i = 0; i < wall.Outline.Count; i++)
-                    {
-                        CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
-                        double dd = CityGeometry.SegmentDistance(gate, a, b, out double t);
-                        if (dd < best && CityPoint.Distance(a, b) > .1) { best = dd; nearest = CityPoint.Lerp(a, b, t); along = (b - a).Normalized; }
-                    }
-                    if (field.IsWater(nearest)) continue;
-                    AddBuilding(BucketAt(nearest), gatehouse, P(nearest, 0), FacingInward(nearest, along, city.Site.Centre), unit, false);
+                    var span=ring.Spans[i];
+                    if(span.Gate>=0)continue;
+                    var bucket=BucketAt(span.Centre);
+                    if(!sweeps.TryGetValue(bucket,out var sweep))
+                        sweeps.Add(bucket,sweep=new CityWallSweep(tier,wallRegion,true));
+                    int spanCount=ring.Spans.Count;
+                    sweep.Add(ring.Spans,i,ring.Spans[(i+spanCount-1)%spanCount].Gate>=0,ring.Spans[(i+1)%spanCount].Gate>=0);
+                    var p0=StageOrigin+P(span.Trace(0,-half),0);
+                    var p1=StageOrigin+P(span.Trace(0,half),0);
+                    var q0=StageOrigin+P(span.Trace(1,-half),0);
+                    var q1=StageOrigin+P(span.Trace(1,half),0);
+                    var up=Vector3.up*height;
+                    var outward=P(span.Outside,0);
+                    bucket.ProxyBatch.Face(p0+up,p1+up,q1+up,q0+up,Vector3.up,topCol);
+                    bucket.ProxyBatch.Face(p0,q0,q0+up,p0+up,-outward,wallCol);
+                    bucket.ProxyBatch.Face(p1,q1,q1+up,p1+up,outward,wallCol);
                 }
-                for (int i = 0; i < wall.Outline.Count; i++)
+                foreach(var pair in sweeps)
                 {
-                    CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
-                    double len = CityPoint.Distance(a, b); if (len < .5) continue;
-                    CityPoint dir = (b - a).Normalized, side = dir.Perp;
-                    int pieces = Math.Max(1, (int)Math.Round(len / piece));
-                    for (int k = 0; k < pieces; k++)
+                    var mesh=pair.Value.Finish();
+                    meshes.Add(mesh);
+                    AddModel(pair.Key,mesh,Vector3.zero,Quaternion.identity,1f);
+                }
+                if(ring.Portals.Count==0)continue;
+                var gateway=CityStreetRampartArt.Make(WallPart.Gate,tier,wallRegion,true);
+                meshes.Add(gateway);
+                Mesh tower=null,pier=null;
+                foreach(var gate in ring.Portals)
+                {
+                    var bucket=BucketAt(gate.Centre);
+                    var at=P(gate.Centre,(float)layout.BridgeHeight(gate.Centre));
+                    var rot=Quaternion.LookRotation(-P(gate.Outside,0),Vector3.up);
+                    float width=(float)gate.Width;
+                    float stretch=width/(ring.Timber?5.5f:8.4f);
+                    AddModel(bucket,gateway,at,rot,new Vector3(stretch,1,1));
+                    if(!ring.Timber)
                     {
-                        CityPoint p = CityPoint.Lerp(a, b, (double)k / pieces), q = CityPoint.Lerp(a, b, (double)(k + 1) / pieces), mid = CityPoint.Lerp(p, q, .5);
-                        bool gate = false; foreach (var gatePoint in wall.Gates) gate |= CityPoint.Distance(mid, gatePoint) < gateClear;
-                        if (gate || field.IsWater(mid)) continue;
-                        var bucket = BucketAt(mid);
-                        float stretch = (float)(CityPoint.Distance(p, q) / piece);
-                        AddModel(bucket, curtain, P(mid, 0), FacingInward(mid, dir, city.Site.Centre), new Vector3(unit * stretch, unit, unit));
-                        float hw = stockade ? .3f : 2f;
-                        var (wallCol, topCol) = ColoursOf(curtain);
-                        Vector3 o = StageOrigin, p0 = o + P(p - side * hw, 0), p1 = o + P(p + side * hw, 0), q0 = o + P(q - side * hw, 0), q1 = o + P(q + side * hw, 0), up = Vector3.up * wallHeight;
-                        Vector3 sideDir = new Vector3((float)side.X, 0, (float)side.Y);
-                        bucket.ProxyBatch.Face(p0 + up, p1 + up, q1 + up, q0 + up, Vector3.up, topCol);
-                        bucket.ProxyBatch.Face(p0, q0, q0 + up, p0 + up, -sideDir, wallCol);
-                        bucket.ProxyBatch.Face(p1, q1, q1 + up, p1 + up, sideDir, wallCol);
+                        if(gate.Compact && !pier){pier=CityWatchArt.Build(WatchPiece.Pier,tier,wallRegion,true);meshes.Add(pier);}
+                        if(!gate.Compact && !tower){tower=CityStreetRampartArt.Make(WallPart.GateTower,tier,wallRegion,true);meshes.Add(tower);}
                     }
+                    float post=ring.Timber?.49f*stretch:gate.Compact?.63f:2.46f;
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        var foot=at+rot*(Vector3.right*(sign*(width*.5f+post)));
+                        if(!ring.Timber)AddModel(bucket,gate.Compact?pier:tower,foot,rot,1f);
+                        bucket.ProxyBatch.Block(Matrix4x4.TRS(StageOrigin+foot,rot,Vector3.one),Vector3.zero,
+                            new Vector3(2*post,height+2,ring.Timber?1.86f:gate.Compact?3.5f:6.7f),false,wallCol,topCol);
+                    }
+                    var lintel=StageOrigin+at+Vector3.up*(ring.Timber?4.33f:height+1.1f);
+                    bucket.ProxyBatch.Block(Matrix4x4.TRS(lintel,rot,Vector3.one),Vector3.zero,
+                        new Vector3(width+.7f,ring.Timber?1.2f:2.8f,ring.Timber?2.4f:half*2+.8f),true,wallCol,topCol);
                 }
             }
             if (city.Station.HasValue)
@@ -610,14 +629,6 @@ namespace Orbis.Flat
             Measure(CityBuildingKind.Pen, 1, CityModernModels.Pen()); Measure(CityBuildingKind.Store, 1, CityModernModels.Store());
             Measure(CityBuildingKind.Hearth, 1, CityModernModels.Hearth()); Measure(CityBuildingKind.Totem, 1, CityModernModels.Totem());
             return sizes;
-        }
-
-        // Wall pieces run along X with their outer face towards -Z: turn that face away from the city centre.
-        static Quaternion FacingInward(CityPoint at, CityPoint along, CityPoint centre)
-        {
-            CityPoint inward = along.Perp;
-            if (CityPoint.Dot(inward, centre - at) < 0) inward = inward * -1;
-            return Quaternion.LookRotation(new Vector3((float)inward.X, 0, (float)inward.Y), Vector3.up);
         }
 
         // Park trees on a jittered grid inside the lot.

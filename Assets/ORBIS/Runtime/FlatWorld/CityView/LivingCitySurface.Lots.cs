@@ -58,6 +58,7 @@ namespace Orbis.Flat
 
         void DrawLots()
         {
+            BeginRecoveryLots();
             lotsInFront.Clear();
             ForegroundRoofs=0;
             if (OpenRoom!=null && (frame.PixelsPerMetre<7 ||
@@ -80,6 +81,7 @@ namespace Orbis.Flat
                     var pos = P(b.Centre, .10f);
                     float h = SkylineHeight(b);
                     if (!frame.Visible(pos + Vector3.up * (.5f*h), (width+depth+h)*.6f)) continue;
+                    if (DrawRecoveryLot(b,pos)) { HousesDrawn++; continue; }
                     if (b==OpenRoom || b==closingRoom)
                     {
                         DrawRoom(b,pos);
@@ -124,6 +126,7 @@ namespace Orbis.Flat
                         anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
                     }
                     Enqueue(mesh, Matrix4x4.TRS(anchor,rotation,scale));
+                    if(Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
                     if (primeDetail && house) HouseMesh(b.Kind,variant,true);
                     if (frame.PixelsPerMetre >= 1.5f)
                         lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));
