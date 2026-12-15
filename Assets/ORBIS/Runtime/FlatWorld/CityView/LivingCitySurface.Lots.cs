@@ -10,13 +10,32 @@ namespace Orbis.Flat
         readonly Dictionary<Vector2Int,List<CityBuilding>> blocks = new Dictionary<Vector2Int,List<CityBuilding>>();
         readonly Dictionary<(TownBuildingKind,string,int,bool,bool),Mesh> sharedModels = new();
 
-        readonly Dictionary<(CityBuildingKind,int,bool),Mesh> houses = new Dictionary<(CityBuildingKind,int,bool),Mesh>();
-        bool finest;
+        // House, rowhouse and villa each have six variants at two detail levels.
+        const int HouseVariants = 6, HousesPerLevel = 3*HouseVariants;
+        readonly Mesh[] houses = new Mesh[2*HousesPerLevel];
+        CityStreetHouses.Region region;
+        bool finest, primeDetail;
+        int modelFrame = -1;
+
+        // One extra build per camera frame across all visible districts. A required
+        // build also consumes that allowance, so cold entry does no speculative work.
+        void BuiltModel()
+        {
+            (districtOwner ?? this).modelFrame = Time.frameCount;
+            primeDetail = false;
+        }
+
+        void ReleaseModel(Mesh mesh)
+        {
+            if (!mesh) return;
+            districtOwner?.groups.Remove(mesh);
+            UnityEngine.Object.Destroy(mesh);
+        }
 
         void ReleaseHouses()
         {
-            foreach (var mesh in houses.Values) if (mesh) UnityEngine.Object.Destroy(mesh);
-            houses.Clear();
+            foreach (var mesh in houses) ReleaseModel(mesh);
+            Array.Clear(houses,0,houses.Length);
         }
 
         static Vector3 P(CityPoint p, float y = 0) => new Vector3((float)p.X, y, (float)p.Y);
@@ -25,6 +44,7 @@ namespace Orbis.Flat
 
         void IndexLots()
         {
+            region = CityStreetHouses.RegionOf(family);
             foreach (var lot in plan.Layout.Lots)
             foreach (var b in lot.Buildings)
             {
@@ -44,6 +64,9 @@ namespace Orbis.Flat
             // Use the same variant and envelope on both sides of the switch. Hysteresis
             // keeps roof detail from blinking when the wheel spring comes to rest.
             finest = frame.PixelsPerMetre > (finest ? 2.25f : 2.65f);
+            var owner = districtOwner ?? this;
+            primeDetail = !finest && frame.PixelsPerMetre >= 2.15f &&
+                owner.fade >= .999f && owner.modelFrame != Time.frameCount;
             float r = frame.Radius + 160;
             var at = frame.Centre;
             for (int iz=Block(at.z-r); iz<=Block(at.z+r); ++iz)
@@ -63,14 +86,16 @@ namespace Orbis.Flat
                         continue;
                     }
                     uint hash = unchecked((uint)(int)(b.Centre.X*10) * 2654435761u ^ (uint)(int)(b.Centre.Y*10)*2246822519u);
-                    Mesh mesh = Model(b, (int)((hash ^ (hash>>13)) % 6));
+                    int variant = (int)((hash ^ (hash>>13)) % HouseVariants);
+                    Mesh mesh = Model(b, variant);
                     if (!mesh) continue;
                     var bounds = mesh.bounds;
                     // The local model origin need not be the lot centre (notably animal pens and kilns).
                     float x = width / Mathf.Max(.001f,bounds.size.x);
                     float z = depth / Mathf.Max(.001f,bounds.size.z);
                     float y = b.Facility != null || b.Construction > 0 ? 1 : Mathf.Min(x,z);
-                    if (StreetHouse(b)) y = Mathf.Clamp(y,.90f,1.13f);
+                    bool house = StreetHouse(b);
+                    if (house) y = Mathf.Clamp(y,.90f,1.13f);
                     var scale = new Vector3(x,y,z);
                     var rotation = Alignment(b.Axis);
                     if (OpenRoom!=null && MasksFloor(pos,bounds.size.y*y,width,depth,b.Axis) ||
@@ -97,6 +122,7 @@ namespace Orbis.Flat
                         anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
                     }
                     Enqueue(mesh, Matrix4x4.TRS(anchor,rotation,scale));
+                    if (primeDetail && house) HouseMesh(b.Kind,variant,true);
                     if (frame.PixelsPerMetre >= 1.5f)
                         lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));
                     HousesDrawn++;
@@ -125,13 +151,7 @@ namespace Orbis.Flat
         Mesh Model(CityBuilding b, int v)
         {
             if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family);
-            if (StreetHouse(b))
-            {
-                var k = (b.Kind,v,finest);
-                if (!houses.TryGetValue(k,out var mesh))
-                    houses.Add(k, mesh = CityStreetHouses.Build(family,plan.Era,b.Kind,v,finest));
-                return mesh;
-            }
+            if (StreetHouse(b)) return HouseMesh(b.Kind,v,finest);
             if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family);
             switch (b.Kind)
             {
@@ -152,6 +172,23 @@ namespace Orbis.Flat
                 case CityBuildingKind.Totem: return CityModernModels.Totem();
                 default: return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,v,family,finest);
             }
+        }
+
+        Mesh HouseMesh(CityBuildingKind kind,int variant,bool detail)
+        {
+            if ((uint)variant >= HouseVariants) return null;
+            // Borrow only identical geometry. Re-evaluate on lookup because a
+            // neighbouring plan can outlive a change of the active city.
+            var cache = districtOwner != null && districtOwner.region == region && districtOwner.plan.Era == plan.Era
+                ? districtOwner.houses : houses;
+            int style = kind == CityBuildingKind.House ? 0 : kind == CityBuildingKind.Rowhouse ? 1 : 2;
+            int key = style*HouseVariants + variant + (detail ? HousesPerLevel : 0);
+            if (cache[key] is null)
+            {
+                cache[key] = CityStreetHouses.Build(family,plan.Era,kind,variant,detail);
+                BuiltModel();
+            }
+            return cache[key];
         }
     }
 }
