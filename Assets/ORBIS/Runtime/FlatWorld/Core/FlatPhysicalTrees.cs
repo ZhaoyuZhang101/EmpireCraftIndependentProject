@@ -29,7 +29,7 @@ namespace Orbis.Flat
     }
 
     /// <summary>Procedural standing trees have stable geographic addresses. Only harvest dates enter a save.</summary>
-    public static class FlatPhysicalTrees
+    public static partial class FlatPhysicalTrees
     {
         public const int SlotsPerTile = 9;
         public const float CartRoadHalfWidthInTiles = .019f;
@@ -60,6 +60,7 @@ namespace Orbis.Flat
         }
         sealed class State
         {
+            public readonly Dictionary<int,List<FarmPlot>> Fields=new();
             public readonly Dictionary<int, Dates> Dates = new Dictionary<int, Dates>();
             public readonly Dictionary<int, List<FlatTreeFootprint>> Towns = new Dictionary<int, List<FlatTreeFootprint>>();
             public readonly Dictionary<int, Stand> Stands = new Dictionary<int, Stand>();
@@ -479,6 +480,7 @@ namespace Orbis.Flat
         static bool Resolve(WorldData w,State s,FlatHarvestState stock,FlatTreeInstance[] stand,ref FlatTreeInstance tree)
         {
             int key=tree.Tile*SlotsPerTile+tree.Slot;
+            if(InField(s,tree,key))return false;
             s.Dates.TryGetValue(key,out var dates);
             tree.IsStump=dates.Regrow>w.Day;
             if (!tree.IsStump && stock!=null && stock.MaxWood[tree.Tile]>0)

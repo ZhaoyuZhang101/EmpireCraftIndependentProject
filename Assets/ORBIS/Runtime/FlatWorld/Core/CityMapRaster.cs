@@ -37,8 +37,7 @@ namespace Orbis.Flat
 
     public static class CityMapRaster
     {
-        static readonly (byte r, byte g, byte b) FieldA = (196, 201, 128), FieldB = (178, 189, 118),
-            Park = (197, 231, 201), Wall = (150, 118, 98), Stockade = (110, 84, 60);
+        static readonly (byte r, byte g, byte b) Park = (197, 231, 201), Wall = (150, 118, 98), Stockade = (110, 84, 60);
 
         public static (byte r, byte g, byte b) BuildingColour(CityBuildingKind kind) => kind switch
         {
@@ -203,7 +202,7 @@ namespace Orbis.Flat
 
         // RGBA32, row 0 at the south edge (y = centre.y - halfExtent), size x size.
         public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null, CityBuilding outpost = null,
-            CityPoint? windowCentre = null, byte[] reuse = null)
+            CityPoint? windowCentre = null, byte[] reuse = null, FarmSheet fields = null)
         {
             int bytes = checked(size * size * 4);
             var img = reuse != null && reuse.Length == bytes ? reuse : new byte[bytes];
@@ -373,13 +372,32 @@ namespace Orbis.Flat
             var beaten = Mix(soil, ((byte)236, (byte)222, (byte)190), .22);
             int blockAlpha = 246;
             foreach (var face in layout.Ground) Fill(face, veil, 240, true, true);
-            foreach (var block in layout.Blocks) Fill(block, veil, blockAlpha, true);
-            int fieldIndex = 0;
+            foreach (var block in layout.Blocks) if(layout.PaveBlock(block))Fill(block, veil, blockAlpha, true);
             foreach (var lot in layout.Lots)
             {
                 if (lot.Zone == CityZone.Park) Fill(lot.Outline, Park, 236, true);
                 else if (lot.Zone == CityZone.Tribe) Fill(lot.Outline, beaten, 240, true);
-                else if (lot.Zone == CityZone.Field) Fill(lot.Outline, fieldIndex++ % 2 == 0 ? FieldA : FieldB, 236, true);
+                else if (lot.Zone == CityZone.Field)
+                {
+                    var cover=fields?.Get(lot)??FarmCover.Survey;
+                    var q=lot.Outline;
+                    if(q.Count!=4)continue;
+                    if(cover==FarmCover.Survey)
+                    {
+                        if(detail && mpp<1.25)
+                            for(int k=0;k<4;k++)Line(q[k],q[(k+1)%4],.045,(154,129,87),.42,150);
+                        continue;
+                    }
+                    var colour=FarmSheet.Colour(cover,(FarmPlot.KeyOf(q)&1)==0);
+                    Fill(q,colour,238,true);
+                    if(!detail || mpp>1.8)continue;
+                    int n=Math.Clamp((int)((q[3]-q[0]).Length/Math.Max(2.2,4*mpp)),1,32);
+                    for(int k=1;k<n;k++)
+                    {
+                        double s=(double)k/n;
+                        Line(CityPoint.Lerp(q[0],q[3],s),CityPoint.Lerp(q[1],q[2],s),.12,(108,101,70),.43,55);
+                    }
+                }
                 else if (lot.Frontage) Fill(lot.Outline, veil, blockAlpha, true);
             }
             // far away, where single houses are not drawn, built lots read as a denser tone

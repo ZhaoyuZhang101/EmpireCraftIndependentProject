@@ -8,6 +8,11 @@ namespace Orbis.Flat
         // A street face and an inhabited courtyard are not interchangeable.
         // Streets can continue on both sides of an older stockade. Re-parcel
         // the affected yards around the existing houses without moving them.
+        // Keep graph faces for census and zoning, but never paint a pad
+        // across the rampart even when its face spans two neighbourhoods.
+        HashSet<List<CityPoint>> divided;
+        public bool PaveBlock(List<CityPoint> block)=>divided==null || !divided.Contains(block);
+
         void Enclose(CityGrowth city)
         {
             var rims=new List<(CityPoint a, CityPoint b, double clear)>();
@@ -46,7 +51,12 @@ namespace Orbis.Flat
             }
             // Leave an unpaved strip between back gardens and the rampart.
             // Never flood-fill a whole block across a gate.
-            if(rims.Count!=0)Ground.RemoveAll(poly=>Meets(poly,1.1));
+            if(rims.Count!=0)
+            {
+                Ground.RemoveAll(poly=>Meets(poly,1.1));
+                foreach(var block in Blocks)
+                    if(Meets(block,1.1))(divided??=new HashSet<List<CityPoint>>()).Add(block);
+            }
             int n=Lots.Count;
             var fields=new List<CityLot>();
             for(int i=n-1;i>=0;i--)
