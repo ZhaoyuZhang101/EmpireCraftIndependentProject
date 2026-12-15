@@ -59,7 +59,7 @@ namespace Orbis.Flat
             if(Town==null || person==null || !person.Alive || !Visible)return false;
             var offset=site.LocalMetres(location);
             var here=new CityPoint(offset.x,offset.y);
-            var feet=new Vector3(offset.x,(float)plan.Layout.BridgeHeight(here)+height,offset.y);
+            var feet=new Vector3(offset.x,GateDeck(here,(float)plan.Layout.BridgeHeight(here)+height),offset.y);
             if(!frame.Visible(feet,1.9f) || Roads.StreetMaps?.Access(site.Key)?.Parcels.Blocked(here,here,.24)==true)return false;
             if(actors==null)
             {

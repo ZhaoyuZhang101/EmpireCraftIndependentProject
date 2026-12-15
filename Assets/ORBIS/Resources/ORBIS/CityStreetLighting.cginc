@@ -6,6 +6,7 @@ float3 _CityRadial;
 float4 _CityShadowGrid;
 float _CityShadowUnit;
 float4 _CityLanterns[8];
+float4 _CityLanternTint[8];
 int _CityLightCount;
 float _CityClock;
 sampler2D _CityShadowHeights;
@@ -43,8 +44,10 @@ half3 CityLanternLight(float3 city, half3 normal)
         float3 toFlame = _CityLanterns[l].xyz-city;
         float fall = saturate(1-dot(toFlame,toFlame)*_CityLanterns[l].w);
         half face = .28h+.72h*saturate(dot(normal,toFlame*rsqrt(.01+dot(toFlame,toFlame))));
-        float flame = .93+.07*sin(_CityClock*9+l*2)+.03*sin(_CityClock*17+l);
-        result += half3(1,.39,.11)*face*fall*fall*flame*1.56;
+        // The CPU has already sampled each source's colour and intensity.
+        // Keep oil flicker out of electric lamps and the per-pixel loop.
+        half4 light = _CityLanternTint[l];
+        result += light.rgb*(light.w*face*fall*fall);
     }
     return result;
 }

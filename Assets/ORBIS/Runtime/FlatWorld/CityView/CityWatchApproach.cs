@@ -1,0 +1,146 @@
+using System;
+using System.Collections.Generic;
+
+namespace Orbis.Flat
+{
+    // On small enclosures one gate can occupy an entire survey sector.
+    // Use its real threshold then, placing the works against the jamb so
+    // that people still have a way through the open centre.
+    internal readonly struct CityWatchDamageSite
+    {
+        internal readonly CityPoint Centre,Outside;
+        internal readonly double Length;
+        internal readonly bool Portal;
+        internal CityPoint Bench => Portal ? Centre+Outside.Perp*(Length*.48) : Centre;
+        internal double WorkWidth => Portal ? Math.Min(2.4,Length*.32) : Length;
+
+        internal CityWatchDamageSite(CityStreetWallPlan ring,int section)
+        {
+            var span=ring?.HitSpan(section)??default;
+            Centre=span.Centre; Outside=span.Outside; Length=span.Length;
+            Portal=false;
+            if(Length>0 || ring==null)return;
+            foreach(var gate in ring.Portals)
+            {
+                if (gate.Section!=section)continue;
+                Centre=gate.Centre; Outside=gate.Outside; Length=gate.Width;
+                Portal=true;
+                break;
+            }
+        }
+    }
+
+    // The last few metres of a scheduled market visit. Use the surveyed street
+    // through an actual outer gate and keep the entire axle inside its throat.
+    // A short alley can admit a runner even when a cart will not fit.
+    internal readonly struct CityWatchApproach
+    {
+        const double AxlePitch=6.39;
+        const double SecondsPerHour=FlatSolarClock.SecondsPerDayAtNormalSpeed/24d;
+        public readonly CityPoint Origin,Out;
+        public readonly double Inner,Outer,Park;
+        public readonly int Carts;
+        public bool Available => Outer>0;
+        public CityPoint Point(double station) => Origin+Out*station;
+
+        CityWatchApproach(CityPoint origin,CityPoint along,double inner,double outer,double stop)
+        {
+            Origin=origin; Out=along; Inner=inner; Outer=outer;
+            Park=stop+3.41;
+            Carts=Math.Max(0,Math.Min(3,1+(int)Math.Floor((outer-2.02-Park)/AxlePitch)));
+        }
+
+        internal static CityWatchApproach Measure(CityGrowth city,CityLayout layout,CityParcelIndex parcels,
+            List<CityStreetWallPlan> rings,CityStreetWallPlan.Portal gate,double apron)
+        {
+            if(parcels==null || gate.Width<3.55)return default;
+            var graph=city.Graph;
+            var terrain=city.Site.Terrain;
+            var centre=gate.Centre;
+            var half=gate.Along*(gate.Width*.5);
+            double best=0;
+            CityWatchApproach lane=default;
+
+            bool Dry(CityPoint p)=>terrain==null || !terrain.IsSteep(p.X,p.Y) && !terrain.IsWater(p.X,p.Y);
+
+            double Trace(CityPoint origin,CityPoint dir,double maximum)
+            {
+                var previous=origin;
+                double length=0;
+                for(int n=1;n*1.38<=maximum;++n)
+                {
+                    var p=origin+dir*(n*1.38);
+                    if(!graph.InPaving(p,-.81) || !Dry(p) || !Dry(p+dir.Perp) || !Dry(p-dir.Perp) ||
+                        layout.BridgeHeight(p)>.08 || parcels.Blocked(previous,p,1.11))break;
+                    length=n*1.38;
+                    previous=p;
+                }
+                return length;
+            }
+
+            void Survey(CityPoint origin,CityPoint dir,double priority)
+            {
+                double cosine=CityPoint.Dot(dir,gate.Outside);
+                if(cosine<.52 || !Dry(origin) || !graph.InPaving(origin,-.81))return;
+                double shift=CityPoint.Dot(origin-centre,gate.Along);
+                double slope=CityPoint.Dot(dir,gate.Along)/cosine;
+                double side=Math.Max(Math.Abs(shift+slope*apron),Math.Abs(shift-slope*3.99));
+                if(side>gate.Width*.5-1.44)return;
+                double inner=Trace(origin,dir*(-1),19.9);
+                if(inner<5.4)return;
+                double stop=apron/cosine;
+                double outer=Trace(origin,dir,Math.Min(42,stop+22.9));
+                if(outer<Math.Max(5.4,stop+.57))return;
+                var a=origin-dir*inner; var b=origin+dir*outer;
+                foreach(var ring in rings)
+                    if(ring.Blocks(a,b,ring.Rank==0?0:15,null))return;
+                var candidate=new CityWatchApproach(origin,dir,inner,outer,stop);
+                double score=priority+candidate.Carts*7+inner*.12+outer*.11-side*.22;
+                if(score<=best)return;
+                lane=candidate; best=score;
+            }
+
+            foreach(int id in graph.EdgesNear(centre-half,centre+half,1.4))
+            {
+                var e=graph.Edges[id];
+                if(!e.Alive || e.Bridge || e.Class==StreetClass.Rail)continue;
+                var a=graph.PA(e); var b=graph.PB(e);
+                if(!CityGeometry.Intersect(a,b,centre-half,centre+half,out double t,out _))continue;
+                var dir=(b-a).Normalized;
+                if(CityPoint.Dot(dir,gate.Outside)<0)dir=dir*(-1);
+                var origin=CityPoint.Lerp(a,b,t);
+                Survey(origin,dir,1.24);
+                if(CityPoint.Dot(dir,gate.Outside)<.98)Survey(origin,gate.Outside,.23);
+            }
+            Survey(centre,gate.Outside,0);
+            return lane;
+        }
+
+        internal readonly struct VisitStep
+        {
+            public readonly bool Visible,Returning,Waiting;
+            public readonly double Distance;
+            public VisitStep(double distance,bool returning,bool waiting)
+            { Visible=true; Distance=distance; Returning=returning; Waiting=waiting; }
+        }
+
+        internal VisitStep Visit(double hour,int slot,bool pass,double opened)
+        {
+            if(!Available || (uint)slot>=3)return default;
+            if(hour>=14 && hour<19 && pass)
+            {
+                // The last family clears the inner sill before the evening bell.
+                double walk=(18.96-hour)*SecondsPerHour*3.31;
+                double at=-Inner+.62+walk-slot*2.4;
+                return at>=-Inner+.58 && at<=Outer-.48 ? new VisitStep(at,true,false) : default;
+            }
+            if(hour<4.4 || hour>10 || slot>=Carts)return default;
+            double park=Park+slot*AxlePitch;
+            double incoming=Math.Max(0,5.41-hour)*SecondsPerHour*3.53;
+            double release=pass ? Math.Max(0,hour-Math.Max(6,opened)-slot*.143-.07)*SecondsPerHour*3.91 : 0;
+            double distance=park+incoming-release;
+            if(distance>Outer-2 || distance< -Inner+3.21)return default;
+            return new VisitStep(distance,false,incoming==0 && release==0);
+        }
+    }
+}

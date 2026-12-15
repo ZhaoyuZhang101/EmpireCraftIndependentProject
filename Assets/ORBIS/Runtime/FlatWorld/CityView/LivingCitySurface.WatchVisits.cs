@@ -1,0 +1,172 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        // A local market visit is a street performance on the measured end
+        // of a road. Only the overland dispatch system owns paid consignments.
+        sealed class MarketGate
+        {
+            internal readonly CityWatchApproach Lane;
+            internal readonly TownCrowdResident[] Trades;
+            internal readonly TownCrowdResident Inspector;
+            internal readonly CityPoint Booth;
+            internal double Opened=6, LastTime;
+            internal bool Blocked;
+
+            internal MarketGate(CityWatchApproach lane,CityStreetWallPlan.Portal gate,
+                TownSite home,CityGrowth city,CityStreetAccess access)
+            {
+                Lane=lane;
+                if(!lane.Available)return;
+                Trades=new TownCrowdResident[6];
+                uint key=TownCrowdResident.Hash(unchecked((uint)(home.Key*31847+gate.Section*79)+(uint)(gate.Station*32)));
+                for(int i=0;i<3;++i)
+                {
+                    uint seed=TownCrowdResident.Hash(key+(uint)i*1531);
+                    if(i<lane.Carts)
+                        Trades[i]=new TownCrowdResident("赶集车夫",seed,TownProfession.Merchant,(seed&3)==0,true);
+                    Trades[i+3]=new TownCrowdResident("晚归行人",TownCrowdResident.Hash(seed+37),
+                        i==1 ? TownProfession.Farmer : TownProfession.Commoner,(seed&1)==0);
+                }
+                if(lane.Carts==0)return;
+                for(int sign=-1;sign<=1;sign+=2)
+                {
+                    var offset=lane.Out.Perp*(1.54*sign);
+                    var p=lane.Point(lane.Park-.49)+offset;
+                    var terrain=city.Site.Terrain;
+                    if(terrain!=null && (terrain.IsWater(p.X,p.Y) || terrain.IsSteep(p.X,p.Y)) ||
+                        access.Parcels.Blocked(p,p,.4)) continue;
+                    Inspector=new TownCrowdResident("验货吏",TownCrowdResident.Hash(key+89),TownProfession.Merchant,false,true);
+                    Booth=p;
+                    break;
+                }
+            }
+        }
+
+        readonly Dictionary<CityPoint,MarketGate> marketGates=new();
+        int marketSurveys;
+        internal int MarketCartsDrawn {get;private set;}
+        internal int MarketChecks {get;private set;}
+        internal int WaitingCarts {get;private set;}
+        internal int ReturningDrawn {get;private set;}
+        internal Vector3 FirstMarketCart {get;private set;}
+        internal Vector3 FirstHomebound {get;private set;}
+
+#if UNITY_EDITOR
+        internal CityWatchApproach MarketApproach(CityStreetWallPlan ring,CityStreetWallPlan.Portal gate)
+        {
+            if(!surveyedGates.TryGetValue(gate.Centre,out var works) || works.Water)return default;
+            marketSurveys=0;
+            return MarketAt(gate,Tier(ring),works)?.Lane ?? default;
+        }
+#endif
+
+        void BeginMarketVisits()
+        {
+            MarketCartsDrawn=ReturningDrawn=MarketChecks=WaitingCarts=0;
+            marketSurveys=0;
+        }
+
+        MarketGate MarketAt(CityStreetWallPlan.Portal gate,int tier,GateWorks works)
+        {
+            if(marketGates.TryGetValue(gate.Centre,out var market))return market;
+            var access=Roads?.StreetMaps?.Access(site.Key);
+            if(access==null || marketSurveys>=2)return null;
+            marketSurveys++;
+            double apron=works.Bridge ? works.DeckStart+6.31 : works.Court ? works.DeckStart :
+                tier==1 ? 1.44 : CityStreetRampartArt.Width(tier)*.5+1.7;
+            var lane=CityWatchApproach.Measure(plan.City,plan.Layout,access.Parcels,rings,gate,apron);
+            return marketGates[gate.Centre]=new MarketGate(lane,gate,site,plan.City,access);
+        }
+
+        void DrawGateVisits(CityStreetWallPlan.Portal gate,int tier)
+        {
+            if(!CityWatchPresentation.MarketVisits || actors==null || districtOwner!=null || Town==null || plan.Era>=4 || Town.WallsAreCeremonial ||
+                martialLaw || site.Population<60 || frame.PixelsPerMetre<3.2f ||
+                MarketCartsDrawn+ReturningDrawn>=6 ||
+                !surveyedGates.TryGetValue(gate.Centre,out var works) || works.Water)return;
+            double hour=FortificationGateController.Hour(Town.GameDay,site.Location.Longitude);
+            if(hour<4.4 || hour>10 && hour<14 || hour>=19)return;
+            var entry=MarketAt(gate,tier,works);
+            if(entry==null || !entry.Lane.Available)return;
+            bool pass=(closedSides&(1<<gate.Face))==0;
+            if(hour<entry.LastTime || hour<6)entry.Opened=6;
+            else if(pass && entry.Blocked && entry.LastTime>=6)entry.Opened=hour;
+            entry.Blocked=!pass;
+            entry.LastTime=hour;
+            var lane=entry.Lane;
+            var inward=-P(lane.Out);
+            var rotation=Quaternion.LookRotation(inward);
+            int density=Mathf.Min(3,1+site.Population/330);
+            for(int slot=0;slot<density && ReturningDrawn+MarketCartsDrawn<6;++slot)
+            {
+                var step=lane.Visit(hour,slot,pass,entry.Opened);
+                if (!step.Visible)continue;
+                var station=lane.Point(step.Distance);
+                if(WatchReserved(station,step.Returning?.43f:1.31f))continue;
+                var at=P(station,GateDeck(station,.061f));
+                if(!frame.Visible(at,step.Returning?2.4f:4.4f))continue;
+                bool conflict=false;
+                foreach(var item in vehicles)
+                    if((item.centre-at).sqrMagnitude<34) { conflict=true; break; }
+                if(conflict)continue;
+                var member=entry.Trades[slot+(step.Returning?3:0)];
+                var pose=Matrix4x4.TRS(at,rotation,Vector3.one);
+                if(step.Returning)
+                {
+                    if(ReturningDrawn==0)FirstHomebound=at;
+                    member.Motion=TownStreetMotion.Walk;
+                    actors.Add(member,984+ReturningDrawn,pose*Matrix4x4.Rotate(Quaternion.Euler(6,0,0)),
+                        streetTime*1.88f+member.PoseOffset);
+                    ++ReturningDrawn;
+                    continue;
+                }
+                if(MarketCartsDrawn==0)FirstMarketCart=at;
+                DrawMarketCart(pose,member,(float)(lane.Park+slot*6.39-step.Distance),step.Waiting,slot);
+                ++MarketCartsDrawn;
+                if (!step.Waiting)continue;
+                ++WaitingCarts;
+                if(slot!=0 || entry.Inspector==null || WatchReserved(entry.Booth,.4f))continue;
+                var position=P(entry.Booth,.061f);
+                var facing=Quaternion.LookRotation((at-position).normalized);
+                var inspector=entry.Inspector;
+                inspector.Motion=TownStreetMotion.Work;
+                actors.Add(inspector,974+MarketChecks,Matrix4x4.TRS(position,facing,Vector3.one),
+                    streetTime+inspector.PoseOffset,LabourCycle.Inspect);
+                ++MarketChecks;
+            }
+        }
+
+        void DrawMarketCart(Matrix4x4 basis,TownCrowdResident driver,float metres,bool waiting,int slot)
+        {
+            void Part(FreightPart kind,Vector3 at,Quaternion pivot) =>
+                Enqueue(TownArchitecture.Carrier(kind),basis*Matrix4x4.TRS(at,pivot,Vector3.one));
+            Part(FreightPart.Cart,Vector3.zero,Quaternion.identity);
+            var spin=Quaternion.AngleAxis(metres/.571f*Mathf.Rad2Deg,Vector3.right)*Quaternion.Euler(0,0,90);
+            for(int side=-1;side<=1;side+=2)
+                Part(FreightPart.CartWheel,new Vector3(side*.872f,.571f,-.83f),spin);
+            float gait=metres*2.56f;
+            float breath=Mathf.Sin(streetTime*2.3f+driver.PoseOffset);
+            float lift=waiting ? .011f*breath : .033f*Mathf.Abs(Mathf.Sin(gait*2));
+            Part(FreightPart.DraftHorse,new Vector3(0,lift,1.5f),Quaternion.identity);
+            Part(FreightPart.Tail,new Vector3(0,1.344f+lift,.646f),Quaternion.Euler(9+6*breath,0,12*Mathf.Sin(gait+streetTime)));
+            for(int flank=-1;flank<=1;flank+=2)
+            for(int sign=-1;sign<=1;sign+=2)
+            {
+                float t=gait+(flank<0?Mathf.PI:0)+(sign<0?Mathf.PI*.5f:0);
+                float kick=waiting?0:Mathf.Sin(t);
+                Part(sign>0?FreightPart.NearLeg:FreightPart.FarLeg,
+                    new Vector3(.21f*flank,.961f+(waiting?0:.041f*Mathf.Max(0,Mathf.Cos(t))),1.5f+sign*.516f),
+                    Quaternion.Euler(22*kick,0,0));
+                var load=slot==1?FreightPart.Fruit:slot==2?FreightPart.Leather:FreightPart.Grain;
+                Part(load,new Vector3(.316f*flank,.813f,-.85f+.486f*sign),Quaternion.identity);
+            }
+            driver.Motion=TownStreetMotion.Idle;
+            actors.Add(driver,964+MarketCartsDrawn,basis*Matrix4x4.Translate(new Vector3(0,.776f,.41f)),streetTime);
+        }
+    }
+}

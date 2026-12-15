@@ -56,6 +56,7 @@ SHADERS = [
     "Assets/EmpireCraft/UI/Resources/EmpireCraft/Shaders/EmpireRoadOverlay.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/BattleWater.shader",
     "Assets/ORBIS/Resources/ORBIS/CityStreet.shader",
+    "Assets/ORBIS/Resources/ORBIS/CityWatchEffects.shader",
     "Assets/ORBIS/Resources/ORBIS/CityStreetComposite.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/PhysicalTrees.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/PhysicalGrass.shader",

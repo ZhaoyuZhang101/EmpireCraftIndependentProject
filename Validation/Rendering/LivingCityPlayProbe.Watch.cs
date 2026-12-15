@@ -1,0 +1,514 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using UnityEngine;
+using EC = EmpireCraft.Core;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        internal (bool Court,bool Bridge) PortalWorks(CityStreetWallPlan.Portal gate) =>
+            surveyedGates.TryGetValue(gate.Centre,out var p) ? (p.Court,p.Bridge) : default;
+        internal float StreetHeightAtPortal(CityStreetWallPlan.Portal gate)
+        {
+            if(!surveyedGates.TryGetValue(gate.Centre,out var p) || !p.Bridge)return -1;
+            var point=gate.Centre+gate.Outside*(p.DeckStart+3.1f);
+            return GateDeck(point,.056f);
+        }
+        internal bool CanalSample(out CityPoint point)
+        {
+            point=default;
+            if(!CanalReady || ditch.Banks.Count==0)return false;
+            var sample=ditch.Banks.OrderByDescending(b=>b.Drain).ThenByDescending(b=>!b.Start && !b.End)
+                .ThenBy(b=>b.Span.Outside.Y).First();
+            point=sample.At(.5,.5);
+            return true;
+        }
+        internal bool LampVisit(out Vector3 pole,out double service)
+        {
+            pole=default;service=0;
+            foreach(var lamp in visibleLights.OrderBy(l=>(l.Pole-frame.Centre).sqrMagnitude))
+            {
+                if(lamp.Style!=1)continue;
+                pole=lamp.Pole;
+                service=DayNightPatrolLighting.ServiceHour(lamp.Circuit,lamp.Station);
+                return true;
+            }
+            return false;
+        }
+    }
+
+    public static partial class LivingCityPlayProbe
+    {
+        sealed class WatchTestPlain : ICityTerrain
+        {
+            public bool IsWater(double x,double z)=>false;
+            public bool IsSteep(double x,double z)=>false;
+        }
+
+        static void CheckSmallGateLoss()
+        {
+            int tiny=0;
+            foreach(int span in new[]{9,11,16,19,21,25,33,44})
+            foreach(byte era in new byte[]{0,2,3})
+            {
+                var chart=new CitySite{Centre=new CityPoint(0,0),Seed=544,HalfExtent=175,Terrain=new WatchTestPlain()};
+                var city=new CityGrowth(chart);
+                var wall=new CityWall{Era=era,Outline=new List<CityPoint>{
+                    new(-span,-span),new(span,-span),new(span,span),new(-span,span)}};
+                wall.Gates.Add(new CityPoint(0,-span));
+                city.Walls.Add(wall);
+                var ring=CityStreetWallPlan.Build(city).First();
+                foreach(var gate in ring.Portals)
+                {
+                    if(ring.HitSpan(gate.Section).Length>0)continue;
+                    var work=new CityWatchDamageSite(ring,gate.Section);
+                    Check(work.Portal && work.Centre.Equals(gate.Centre) && work.Length==gate.Width &&
+                        CityPoint.Distance(work.Bench,gate.Centre)>gate.Width*.41 && work.WorkWidth<=2.5,
+                        "missing gate repair site or workbench in the opening");
+                    ++tiny;
+                }
+            }
+            Check(tiny>0,"tiny stockade sample did not exercise a gate-only sector");
+            Report($"Tiny enclosure gate-only repair sites={tiny}");
+        }
+
+        static void CheckWatchCalendar()
+        {
+            CheckSmallGateLoss();
+            int samples=0;
+            foreach (double longitude in new[]{ -Math.PI,-2.25,0,1.35,Math.PI })
+            for (int minute=0;minute<1440;minute++)
+            {
+                double day=861+minute/1440d-longitude/(2*Math.PI);
+                double local=FortificationGateController.Hour(day,longitude);
+                float progress=FortificationGateController.Schedule(local);
+                float expected=Mathf.Clamp01(Mathf.Min((minute-330)/30f,(1200-minute)/60f));
+                Check(Mathf.Abs(progress-expected)<.00001f,"gate calendar drifts at "+minute+" "+longitude);
+                var motion=FortificationGateController.Sample(progress);
+                Check(!motion.CanCross || motion.Bridges>.999f && motion.Leaves>.999f && motion.Grille>.999f,
+                    "gate admitted pedestrians before all stages cleared");
+                ++samples;
+            }
+            Check(FortificationGateController.Target(.45f,false,true,true)==0 &&
+                FortificationGateController.Target(.45f,true,false,false)==0 &&
+                FortificationGateController.Target(0,false,false,false)==1,"alarm/manual order precedence");
+            Check(FortificationGateController.CrossedDawn(1.91,4.28) &&
+                !FortificationGateController.CrossedDawn(2.91,3.19),"overnight pass lifetime");
+            for(int step=1;step<=29;step++)
+            {
+                int bells=0;
+                float before=0;
+                for(int minute=0;minute<1440;minute+=step)
+                {
+                    float progress=FortificationGateController.Schedule(minute/60d);
+                    if(FortificationGateController.DepartedStop(before,progress))bells++;
+                    before=progress;
+                }
+                Check(bells==2,"opening or closing bell was missed or repeated");
+            }
+            double service=DayNightPatrolLighting.ServiceHour(7,0);
+            Check(!DayNightPatrolLighting.Lit(1,service-.01,true,7,0) &&
+                DayNightPatrolLighting.Lit(1,service+.01,true,7,0) &&
+                !DayNightPatrolLighting.Lit(1,service+.01,true,7,1) &&
+                DayNightPatrolLighting.Lit(1,service+1.7,true,7,1),"gas lamps switched simultaneously");
+            Report($"Watch calendar checked {samples} minute/longitude pairs and timed lamp service");
+        }
+
+        // Only the disposable, paused playscene receives these accounts.
+        // Give the asynchronous street graph real frames to submit its residents.
+        static async Task CheckRecoverySite(LivingCitySurface layer,int section,float angle)
+        {
+            var city=site.City;
+            var ext=EC.CityExtension.GetOrCreate(city);
+            var posts=ext.town_wall_posts;
+            var stock=FlatHarvestResources.Of(city.World.Map);
+            bool oldLocal=stock.Cities.TryGetValue(city.Id,out var local);
+            bool oldRealm=stock.Realms.TryGetValue(city.Realm.Id,out var realm);
+            var camp=stock.Camp;
+            int wood=camp.Wood,stone=camp.Stone,grain=camp.Grain;
+            var post=new EC.CityExtension.TownWallPost
+            {
+                site_key=site.Key,tier=2,standing_rings_mask=1,damage=3UL<<(2*section)
+            };
+            double Work(double seconds,int crew,bool alarm=false) =>
+                EC.TownWallDefense.AdvanceRecovery(city,site.Key,site.Tile,seconds,crew,alarm);
+            void Draw() => layer.Tick(nav,demo.CityMaps,site,angle,.1f,layer.Town,.1f);
+            try
+            {
+                ext.town_wall_posts=new Dictionary<int,EC.CityExtension.TownWallPost>{{site.Tile,post}};
+                var pantry=stock.Cities[city.Id]=new HarvestStockpile();
+                var regional=stock.Realms[city.Realm.Id]=new HarvestStockpile();
+                Check(Work(4,2)==0 && post.recovery?.State==EC.TownRepairState.ShortStock,"depleted stores still repaired damage");
+                var job=post.recovery;
+                Draw();
+                Report($"Unfunded district section={section} visible ruins={layer.RuinsDrawn} work={layer.RecoveryLine}");
+                Check(job.Order.District && layer.RuinsDrawn>0 && layer.RepairFrames==0,"missing unfunded ruins or phantom scaffolding");
+                Shot("watch-06-unfunded");
+                foreach(var pile in new[]{camp,regional,pantry}) pile.Wood=pile.Stone=pile.Grain=500;
+                Check(Work(10,0)==0 && Work(10,3,true)==0 && !job.Funded && pantry.Wood==500,"idle workers consumed material");
+                Check(Work(1,2)==1 && job.Work>0 && job.Workers>0 && job.Funded &&
+                    pantry.Wood==500-job.SpentWood && camp.Stone==500-job.SpentStone &&
+                    regional.Grain==500-job.SpentGrain,"repair did not reserve the same invoice in all three ledgers");
+                Draw();
+                Check(layer.RepairFrames>0 && layer.RepairTarget!=null,"no scaffolding at funded homes");
+                var focus=layer.RepairTarget.Centre;
+                float ppm=angle/site.Scale;
+                await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)),ppm*30);
+                await Frames(100);
+                Draw();
+                int candidates=layer.Residents.Count(r=>r.Record==null && r.AgeClass==0 && r.Age>=18 &&
+                    r.Age<=64 && r.RainGearPref.HandsFree);
+                Report($"Funded district section={section} works={layer.RecoveryLine} builders={layer.BuildersDrawn} " +
+                    $"roster={layer.ResidentCount} eligible={candidates} atNight={layer.Town.IsNight} frames={layer.RepairFrames}");
+                Shot("watch-07-rebuild");
+                var builder=layer.Residents.FirstOrDefault(r=>r.Drawn && r.AtWork==layer.RepairTarget && r.Assignment==LabourCycle.Build);
+                Check(builder!=null && layer.BuildersDrawn>0 && layer.BuildersDrawn<=job.Workers && !builder.IsRoyal &&
+                    builder.Age>=18 && builder.Age<=64 && layer.Activity(builder).Contains("施工"),
+                    "no eligible resident physically repairing the funded home");
+                Check(layer.PersonAt(layer.Frame.Screen((builder.Head+builder.Feet)*.5f),out var hit) && hit==builder,
+                    "a builder at the repair site cannot be selected");
+                int identity=builder.Person.Id;
+                var start=builder.Pose;
+                LabourPose.Grip(builder.Assignment,start,out var a,out _);
+                float movement=0;
+                int samples=0;
+                // The A* route survey and GPU pose batches advance on real
+                // editor frames. Reacquire by persistent ID across a recensus.
+                for(int i=0;i<90 && samples<8;++i)
+                {
+                    await Frames(1);
+                    Draw();
+                    var live=layer.Residents.FirstOrDefault(r=>r.Drawn && r.Person.Id==identity &&
+                        r.AtWork==layer.RepairTarget && r.Assignment==LabourCycle.Build);
+                    if(live==null)
+                    {
+                        if(i==0 || i%20==0)Report($"Rebind frame={i} roster={layer.ResidentCount} workers={layer.BuildersDrawn} masks={layer.BlockMask} status={layer.RecoveryLine}");
+                        samples=0;
+                        continue;
+                    }
+                    builder=live;
+                    ++samples;
+                    LabourPose.Grip(builder.Assignment,builder.Pose,out var b,out _);
+                    movement=Mathf.Max(movement,(b-a).magnitude);
+                }
+                Report($"Restorer {builder.Name} id={identity} age={builder.Age} task={layer.Activity(builder)} pose={start} -> {builder.Pose} grip travel={movement:F3}m continuous={samples}");
+                Shot("watch-07b-stroke");
+                Check(samples==8 && builder.Drawn && builder.Pose!=start && movement>.07f,"worker at the bench is motionless");
+                await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)),ppm*9);
+                for(int stage=0;stage<3 && job.Order.District;++stage)
+                    Check(Work(job.Order.Seconds-job.Work,1)>0,"district repair stalled");
+                Work(2,1);
+                Draw();
+                Check(job.DistrictStage(section)==2 && layer.RuinsDrawn>0 && layer.RepairFrames>0 &&
+                    !job.Order.District,"an entire district cleared before staged wall work began");
+                await Frames(84);
+                Draw();
+                Report($"Masonry workers={layer.BuildersDrawn}, scaffold={layer.RepairFrames}, works={layer.RecoveryLine}");
+                Check(layer.BuildersDrawn>0 && layer.Residents.Any(r=>r.AtWork==layer.RepairTarget && r.Drawn),
+                    "no visible workers repairing the wall");
+                Shot("watch-08-masonry");
+                Work(9999,3);
+                Draw();
+                Report($"Restored labour={job.Labour:F1}s wood={job.SpentWood} stone={job.SpentStone} rations={job.SpentGrain}");
+                Check(post.damage==0 && post.recovery==null && layer.RuinsDrawn==0 && layer.RepairFrames==0 &&
+                    layer.RepairTarget==null && job.Labour>0,"street did not clear after final invoice");
+                Shot("watch-09-restored");
+            }
+            finally
+            {
+                ext.town_wall_posts=posts;
+                if(oldLocal)stock.Cities[city.Id]=local; else stock.Cities.Remove(city.Id);
+                if(oldRealm)stock.Realms[city.Realm.Id]=realm; else stock.Realms.Remove(city.Realm.Id);
+                camp.Wood=wood; camp.Stone=stone; camp.Grain=grain;
+            }
+        }
+
+        // The main recovery case has only short street ends. Look for another
+        // real town where the outer road has room for an entire cart and horse.
+        static async Task CheckWatchRoutes()
+        {
+            int originalEra=CityMapLayer.PreviewEra;
+            var original=site;
+            var day=app.World.Day;
+            var catalogue=new TownSiteCatalog(demo.Empire);
+            catalogue.Refresh();
+            var mat=nav.SurfaceMaterial;
+            var sun=mat.GetVector("_FlatSun");
+            int ferries=0,arches=0,carts=0,canals=0,gas=0;
+            app.SetFieldSaveTestPause(true);
+            float angle=Mathf.PI*2/app.World.Width;
+            try
+            {
+                foreach(var (key,era) in new[]{(5,3),(53,2),(4,2),(5,1),(53,3),(4,3),(5,4)})
+                {
+                    if(era!=4 && carts>0 && canals>0 && ferries>0 && arches>0)continue;
+                    site=catalogue.Sites.FirstOrDefault(s=>s.Key==key);
+                    if(site==null)continue;
+                    CityMapLayer.PreviewEra=era;
+                    double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                    app.World.Day+=noon-Math.Floor(noon);
+                    float unit=angle/site.Scale;
+                    await CentreOn(site.Location,unit*6);
+                    await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==key && demo.Streets.Paved &&
+                        demo.Streets.StreetsOpaque && demo.Streets.Plan?.Era==era,"market survey "+key,80);
+                    var layer=demo.Streets;
+                    var town=layer.Town;
+                    if(town==null)continue;
+                    var savedStage=town.NightStageOverride;
+                    double previous=town.GameDay,zero=Math.Floor(previous)+2-site.Location.Longitude/(2*Math.PI);
+                    Vector2 At(CityPoint p)=>new Vector2((float)p.X,(float)p.Y);
+                    bool Focused()=>demo.InStreets && layer.Site?.Key==key && layer.Town==town && layer.Plan?.Era==era;
+                    void Clock(double hour,bool dark=false)
+                    {
+                        Check(Focused(),"clock sampled while focused in another town");
+                        var light=layer.Frame.Radial*(dark?-1:1);
+                        mat.SetVector("_FlatSun",light);
+                        town.SampleNightWatch(zero+hour/24,light);
+                        layer.Tick(nav,demo.CityMaps,site,angle,1,town,.08f);
+                    }
+                    try
+                    {
+                        town.WatchClockPreview=true;
+                        town.NightStageOverride=era==4?(int)TownNightStage.OilLamps:0;
+                        await Frames(48);
+                        if(!Focused())continue;
+                        if(era==4)
+                        {
+                            await Wait(()=>layer.LampSurveyReady,"gas lamp survey",45);
+                            if(!layer.LampVisit(out var lamp,out var service))continue;
+                            await CentreOn(site.Offset(new Vector2(lamp.x,lamp.z)),unit*21);
+                            if(!Focused())continue;
+                            Clock(service-.008,true);
+                            int before=layer.LampsOn;
+                            Shot("watch-gas-arrival");
+                            Clock(service+.008,true);
+                            gas=layer.LampLighters;
+                            Report($"Gas circuit at {service:F3}, fitters={gas}, lit {before}->{layer.LampsOn}/{layer.LampFittings}");
+                            Check(layer.LampsOn>before && gas>0,"lamplighter did not ignite the surveyed post");
+                            Shot("watch-gas-lit");
+                            continue;
+                        }
+                        var ring=layer.Rings?.FirstOrDefault(r=>r.Rank==0);
+                        if(ring==null)continue;
+                        var gates=ring.Portals.Select(g=>(Gate:g,Lane:layer.MarketApproach(ring,g),Works:layer.PortalWorks(g)))
+                            .OrderByDescending(x=>x.Lane.Carts).ThenByDescending(x=>x.Works.Court)
+                            .ThenByDescending(x=>x.Works.Bridge).ThenBy(x=>x.Gate.Outside.Y).ToArray();
+                        int bridges=gates.Count(g=>g.Works.Bridge),courts=gates.Count(g=>g.Works.Court);
+                        Report($"Market site={key} E{era} gates={gates.Length} cart roads={gates.Count(g=>g.Lane.Carts>0)} " +
+                            $"drawbridges={bridges} courts={courts} canal ready={layer.CanalReady}");
+                        if(canals==0 && layer.CanalSample(out var channel))
+                        {
+                            await CentreOn(site.Offset(At(channel)),unit*16);
+                            await Frames(36);
+                            if(!Focused())continue;
+                            Clock(5.45);
+                            canals=layer.CanalBanksDrawn;
+                            Report($"Bank site={key} spans={canals} grates={layer.WaterGates}");
+                            if(canals>0)Shot("watch-canal");
+                        }
+                        foreach(var entry in gates)
+                        {
+                            bool queue=carts==0 && entry.Lane.Carts>0;
+                            bool opening=ferries==0 && entry.Works.Bridge || arches==0 && entry.Works.Court;
+                            if(!queue && !opening)continue;
+                            var centre=entry.Gate.Centre+entry.Gate.Outside*(entry.Works.Court?13:6);
+                            await CentreOn(site.Offset(At(centre)),unit*16);
+                            if(!Focused())break;
+                            Clock(5.65);
+                            if (entry.Works.Bridge)
+                                Check(Mathf.Abs(layer.StreetHeightAtPortal(entry.Gate)-.056f)<.0001f,
+                                    "raised bridge left a walkable deck");
+                            int waiting=layer.WaitingCarts;
+                            var held=layer.FirstMarketCart;
+                            Report($"Before bell gate={entry.Gate.Section} capacity={entry.Lane.Carts} waiting={waiting} " +
+                                $"inspectors={layer.MarketChecks} bridges={layer.Drawbridges} courts={layer.GateCourts}");
+                            if(queue && waiting>0)Shot("watch-market-line");
+                            if(opening)Shot(entry.Works.Court?"watch-court-up":"watch-bridge-up");
+                            Clock(5.90);
+                            if(opening)Shot(entry.Works.Court?"watch-court-turn":"watch-bridge-turn");
+                            Clock(6.01);
+                            Check(layer.GateMotion(entry.Gate.Face).CanCross,"market gate has not opened");
+                            if(entry.Works.Bridge)
+                                Check(Mathf.Abs(layer.StreetHeightAtPortal(entry.Gate)-.241f)<.0001f,
+                                    "street users have not been placed on the deck");
+                            if(opening)
+                            {
+                                ferries+=layer.Drawbridges;
+                                arches+=layer.GateCourts;
+                                Shot(entry.Works.Court?"watch-court-down":"watch-bridge-down");
+                            }
+                            if(!queue || waiting==0)continue;
+                            Clock(6.32);
+                            float travel=Vector3.Distance(held,layer.FirstMarketCart);
+                            Report($"After bell carts={layer.MarketCartsDrawn}, travel={travel:F2}m");
+                            Check(layer.MarketCartsDrawn>0 && travel>.4f,"cart remains stationary");
+                            carts=layer.MarketCartsDrawn;
+                            Shot("watch-market-admission");
+                        }
+                    }
+                    finally
+                    {
+                        town.NightStageOverride=savedStage;
+                        town.WatchClockPreview=false;
+                        mat.SetVector("_FlatSun",sun);
+                        town.SampleNightWatch(previous,sun);
+                    }
+                }
+                Report($"Route totals carts={carts} banks={canals} bridges={ferries} courts={arches} lamplighters={gas}");
+                Check(carts>0 && canals>0 && gas>0,"no evidence for market, ditch or lamplighter");
+            }
+            finally
+            {
+                CityMapLayer.PreviewEra=originalEra;
+                site=original;
+                app.World.Day=day;
+                mat.SetVector("_FlatSun",sun);
+            }
+        }
+
+        static async Task CheckWatch()
+        {
+            CheckWatchCalendar();
+            app.SetFieldSaveTestPause(true);
+            int originalEra=CityMapLayer.PreviewEra;
+            var originalDay=app.World.Day;
+            double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+            app.World.Day+=midday-Math.Floor(midday);
+            float angle=Mathf.PI*2/app.World.Width;
+            float ppt=angle/site.Scale;
+            var mat=nav.SurfaceMaterial;
+            Vector4 originalSun=mat.GetVector("_FlatSun");
+            CityMapLayer.PreviewEra=2;
+            await CentreOn(site.Location,ppt*6);
+            await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==site.Key &&
+                demo.Streets.Rings?.Any(r=>r.Rank==0 && r.Portals.Count>0)==true && demo.Streets.Town!=null,
+                "watch district",75);
+            var layer=demo.Streets;
+            var town=layer.Town;
+            int originalStage=town.NightStageOverride;
+            double previous=town.GameDay;
+            double localMidnight=Math.Floor(previous)+1-site.Location.Longitude/(2*Math.PI);
+            void Clock(double hour,bool night)
+            {
+                Vector3 light=layer.Frame.Radial*(night?-1:1);
+                mat.SetVector("_FlatSun",light);
+                town.SampleNightWatch(localMidnight+hour/24,light);
+                layer.Tick(nav,demo.CityMaps,site,angle,1,town,.08f);
+            }
+            try
+            {
+                var ring=layer.Rings.First(r=>r.Rank==0);
+                // Do not use a decorative gate at a dead end to test a caravan.
+                // Rank existing roads, preferring one with the longest queue.
+                var approaches=ring.Portals.Select(g=>(Gate:g,Lane:layer.MarketApproach(ring,g))).ToArray();
+                var gate=approaches.OrderByDescending(x=>x.Lane.Carts)
+                    .ThenByDescending(x=>x.Lane.Available).ThenBy(x=>x.Gate.Compact)
+                    .ThenBy(x=>x.Gate.Outside.Y).First().Gate;
+                Report($"Surveyed {approaches.Length} portals, {approaches.Count(x=>x.Lane.Available)} " +
+                    $"walkable, {approaches.Count(x=>x.Lane.Carts>0)} cart lanes");
+                Vector2 At(CityPoint p)=>new Vector2((float)p.X,(float)p.Y);
+                await CentreOn(site.Offset(At(gate.Centre-gate.Outside*3)),ppt*15);
+                await Wait(()=>layer.Site?.Key==site.Key && layer.PortalsDrawn>0 &&
+                    layer.Rings?.Any(r=>r.Rank==0 && r.Portals.Count>0)==true,"surveyed portal inside district",35);
+                ring=layer.Rings.First(r=>r.Rank==0);
+                var door=gate.Centre;
+                gate=ring.Portals.OrderBy(g=>CityPoint.Distance(g.Centre,door)).First();
+                var lane=layer.MarketApproach(ring,gate);
+                town.NightStageOverride=0;
+                town.WatchClockPreview=true;
+                int mask=1<<gate.Face;
+                Clock(5.40,true);
+                Check(layer.Opening(gate.Face)==0 && (layer.BlockMask&mask)!=0,"pre-dawn route open");
+                Clock(5.75,false);
+                var half=layer.GateMotion(gate.Face);
+                Check(half.Grille>.999 && Mathf.Abs(half.Leaves-.5f)<.005f && half.Bridges==0 &&
+                    (layer.BlockMask&mask)!=0,"05:45 gate mechanism out of order");
+                Shot("watch-01-daybreak");
+                Report($"Gate visits capacity={lane.Carts} wait={layer.WaitingCarts} inspectors={layer.MarketChecks} " +
+                    $"inside={lane.Inner:F2}m outside={lane.Outer:F2}m");
+                var queueStart=layer.FirstMarketCart;
+                int waiting=layer.WaitingCarts;
+                Clock(6.04,false);
+                Check(layer.GateMotion(gate.Face).CanCross && (layer.BlockMask&mask)==0,"entry stayed blocked after 06:00");
+                Report($"Open side={gate.Face} grilles={layer.LiftedGrilles} bridges={layer.Drawbridges} outer courts={layer.GateCourts}");
+                Shot("watch-02-open");
+                if(waiting>0)
+                {
+                    Clock(6.32,false);
+                    bool drove=layer.MarketCartsDrawn>0 && Vector3.Distance(queueStart,layer.FirstMarketCart)>.4f;
+                    Report($"Market queue released={drove}, carts moving={layer.MarketCartsDrawn-layer.WaitingCarts}");
+                    Check(drove,"queue failed to move after the door cleared");
+                    Shot("watch-02b-market");
+                }
+                // Observe the front pedestrian at the threshold on short streets too.
+                double returning=lane.Available ? 18.96-(lane.Inner-.62)/(3.31*FlatSolarClock.SecondsPerDayAtNormalSpeed/24) : 18.34;
+                Clock(returning,false);
+                Report($"Late returns={layer.ReturningDrawn}");
+                if(layer.ReturningDrawn>0)Shot("watch-02c-return");
+                Clock(19.5,false);
+                Check(layer.ReturningDrawn==0,"visits continue through closed doors");
+                Check(Mathf.Abs(layer.Opening(gate.Face)-.5f)<.005f && (layer.BlockMask&mask)!=0,
+                    "19:30 reversed gate lost its closing reservation");
+                Shot("watch-03-dusk");
+                Clock(20.02,true);
+                Check(layer.Opening(gate.Face)==0 && layer.LitTorches>0 && layer.WatchDrawn>0,"night watch not at gate");
+                Report($"Closed gate side={gate.Face}, guards={layer.WatchDrawn}, lights={layer.LitTorches}, " +
+                    $"quads={layer.WatchEffectQuads}, canals ready={layer.CanalReady} banks={layer.CanalBanksDrawn}, drains={layer.WaterGates}");
+                Shot("watch-04-night");
+                Clock(36,false);
+                var part=Enumerable.Range(0,20).Select(k=>ring.HitSpan(k)).Where(layer.CanPractice)
+                    .OrderByDescending(s=>s.Length-Math.Abs(s.Outside.Y+1)*3).First();
+                await CentreOn(site.Offset(At(part.Centre-part.Outside*10)),ppt*7);
+                await Wait(()=>layer.Site?.Key==site.Key && layer.Rings!=null,"damaged street",30);
+                Clock(36,false);
+                var originalLedger=town.Recovery;
+                Check(layer.ToggleExercise(part.Section),"damage exercise unavailable");
+                for(int i=0;i<142;++i) layer.Tick(nav,demo.CityMaps,site,angle,.1f,town,.1f);
+                Report($"Preview section={part.Section}, stage={layer.ContactStage}, ruins={layer.RuinsDrawn}, flames={layer.VisibleFires}, smoke={layer.SmokePlumes}");
+                Shot("watch-05-ruins");
+                Check(layer.RuinsDrawn>0 && layer.SmokePlumes>0 && layer.VisibleFires>0 &&
+                    layer.WatchEffectQuads>0 && town.Recovery==originalLedger,"preview did not stay local or omitted debris/fire");
+                await CentreOn(site.Offset(At(part.Centre-part.Outside*10)),ppt*19);
+                Clock(36,false);
+                Shot("watch-05b-aftershock");
+                Check(layer.ToggleExercise(part.Section),"unable to leave damage preview");
+                await CentreOn(site.Offset(At(part.Centre-part.Outside*10)),ppt*7);
+                Clock(36,false);
+                Check(layer.RuinsDrawn==0 && town.Recovery==originalLedger,"preview left permanent scars");
+                await CheckRecoverySite(layer,part.Section,angle);
+
+                town.NightStageOverride=(int)TownNightStage.ElectricNight;
+                CityMapLayer.PreviewEra=5;
+                await CentreOn(site.Location,ppt*4.6f);
+                await Wait(()=>demo.InStreets && layer.Site?.Key==site.Key && layer.Plan?.Era==5 &&
+                    layer.Riders.Any(r=>r.Patrol) && layer.LampSurveyReady,"night service survey",90);
+                var patrol=layer.Riders.First(r=>r.Patrol);
+                await CentreOn(site.Offset(patrol.At),ppt*10);
+                await Wait(()=>layer.LampSurveyReady,"lamp survey at patrol",30);
+                Clock(46.1,true);
+                Report($"Patrol cars={layer.PatrolCarsDrawn}, road beams={layer.RoadBeams}, fittings={layer.LampFittings}, lamps on={layer.LampsOn}, shop lights={layer.ShopLights}");
+                Shot("watch-10-patrol");
+                Check(layer.PatrolCarsDrawn>0 && layer.RoadBeams>0 && layer.LampsOn>0 &&
+                    layer.LampsOn==layer.LampFittings,"unlit modern street or missing night patrol");
+                Clock(51,true);
+                Check(layer.LampsOn==layer.LampFittings && layer.LampsOn>0,"premature switch-off");
+                Clock(60,false);
+                Check(layer.LampsOn==0,"street lamps left on at noon");
+            }
+            finally
+            {
+                CityMapLayer.PreviewEra=originalEra;
+                app.World.Day=originalDay;
+                town.NightStageOverride=originalStage;
+                town.WatchClockPreview=false;
+                mat.SetVector("_FlatSun",originalSun);
+                town.SampleNightWatch(previous,originalSun);
+            }
+        }
+    }
+}
+#endif

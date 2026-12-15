@@ -11,6 +11,7 @@ namespace Orbis.Flat
             public Matrix4x4 Bench;
             public CityStreetPaths.WorkRoute Delivery;
             public int Hands;
+            public bool AwaitRoute;
         }
 
         readonly List<CityBuilding> workOrders=new();
@@ -50,7 +51,8 @@ namespace Orbis.Flat
                         if(!Clear(at,unload,.34))continue;
                         shift.Hands=2;shift.Shoulder=shoulder;
                         var delivery=new CityStreetPaths.WorkRoute { Resource=bench, Stance=unload };
-                        if(routes.WorkTo(access,delivery,origin,lot.ContractIndex&7,SealedByWall))
+                        shift.AwaitRoute=routes==null || !routes.Ready;
+                        if(!shift.AwaitRoute && routes.WorkTo(access,delivery,origin,lot.ContractIndex&7,SealedByWall))
                             shift.Delivery=delivery;
                         if(Clear(at,at-shoulder*1.031f,.34))shift.Hands=3;
                         break;
@@ -61,22 +63,26 @@ namespace Orbis.Flat
             return null;
         }
 
-        void AssignBuilders()
+        void AssignBuilders(CityBuilding repair=null,int hands=0)
         {
             var access=Roads?.StreetMaps?.Access(site.Key);
             if(access==null)return;
             // The register is bounded. Drawing a shift never spawns additional
             // population or advances a bill. Offscreen no routes are requested.
-            int budget=Town.ConstructionShift(site.Population);
-            foreach(var lot in workOrders)
+            int budget=repair!=null ? hands : Town.ConstructionShift(site.Population);
+            int entries=repair!=null ? 1 : workOrders.Count;
+            for (int j=0;j<entries;++j)
             {
+                var lot=repair ?? workOrders[j];
                 if(budget<=0)break;
-                if(lot.ContractIndex<0 && lot.Facility==null)continue;
+                if(repair==null && lot.ContractIndex<0 && lot.Facility==null)continue;
                 if(!frame.Visible(P(lot.Centre),Mathf.Max((float)lot.Width,(float)lot.Depth)+4f))continue;
-                if(!construction.TryGetValue(lot,out var shift))
-                    construction.Add(lot,shift=PrepareShift(lot,access));
+                if(!construction.TryGetValue(lot,out var shift) || shift?.AwaitRoute==true && routes?.Ready==true)
+                    construction[lot]=shift=PrepareShift(lot,access);
                 if(shift==null)continue;
-                Enqueue(TownArchitecture.Plot(WorkPlot.Hurdle),shift.Bench);
+                var bench=shift.Bench;
+                if(repair!=null)bench*=Matrix4x4.Scale(new Vector3(1,.634f,1));
+                Enqueue(TownArchitecture.Plot(WorkPlot.Hurdle),bench);
                 int capacity=Mathf.Min(shift.Hands,budget);
                 if(lot.Facility?.Workers>0)capacity=Mathf.Min(capacity,lot.Facility.Workers);
                 for(int hand=0;hand<capacity;hand++)
@@ -86,7 +92,7 @@ namespace Orbis.Flat
                     {
                         var r=residents[k];
                         if(r.AtWork!=null || r.AtCourt || r==RoomResident || r.Companion!=null ||
-                           r.Record!=null || r.AgeClass!=0 || r.Age<18 || r.Age>64)continue;
+                           r.Record!=null || r.AgeClass!=0 || r.Age<18 || r.Age>64 || !r.RainGearPref.HandsFree)continue;
                         int rank=hand==1 && r.Profession==TownProfession.Porter?3:
                             r.Profession is TownProfession.Mason or TownProfession.Carpenter?2:
                             r.Profession is TownProfession.Smith or TownProfession.Commoner?1:0;
@@ -137,14 +143,31 @@ namespace Orbis.Flat
                     var feet=new Vector3(who.Position.x,.056f+(float)plan.Layout.BridgeHeight(OnLot(who.Position)),who.Position.y);
                     if(!frame.Visible(feet,2.4f) || WalkersDrawn+LabourersDrawn+PortersDrawn+DriversDrawn>=actors.Limit)continue;
                     var rot=Quaternion.LookRotation(new Vector3(direction.x,0,direction.y));
+                    if(repair!=null && hand==0)rot*=Quaternion.Euler(0,14,0);
                     var matrix=Matrix4x4.TRS(feet,rot,Vector3.one);
                     actors.Add(who,slot,matrix,streetTime+who.PoseOffset,cycle);
+                    if(repair!=null && hand==0)DrawRepairStroke(who,bench);
                     if(who.Carrying)Enqueue(TownArchitecture.WorkMesh(TownWorkArt.TimberLoad),matrix);
                     who.Feet=feet;who.Head=feet+Vector3.up*1.68f;
                     who.Drawn=true;
                     WalkersDrawn++;
                     BuildersDrawn++;
                 }
+            }
+        }
+
+        void DrawRepairStroke(TownCrowdResident hand,Matrix4x4 bench)
+        {
+            if(frame.PixelsPerMetre<8)return;
+            float phase=Mathf.Repeat((streetTime+hand.PoseOffset)/LabourPose.Period(LabourCycle.Build),1);
+            if(phase<.58f || phase>.934f)return;
+            float age=(phase-.58f)/.354f;
+            var root=bench.MultiplyPoint3x4(new Vector3(.352f,1.054f,.006f));
+            for(int i=-1;i<=1;i++)
+            {
+                var at=root+frame.Right*(age*i*.235f)+Vector3.up*(age*(1-age)*(.64f+.17f*i));
+                WatchQuad(at,frame.Right*.043f,frame.Up*.044f,i==0?0xc79557:0xf3d299,
+                    .8f*(1-age),WatchEffect.Spark);
             }
         }
     }

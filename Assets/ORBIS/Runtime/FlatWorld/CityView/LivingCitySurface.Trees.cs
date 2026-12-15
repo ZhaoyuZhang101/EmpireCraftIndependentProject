@@ -20,6 +20,7 @@ namespace Orbis.Flat
 
         internal bool CanRoot(PlanetLocation location,Vector3 position,float radius,float height)
         {
+            if (WatchGround(new CityPoint(position.x,position.z),radius)) return false;
             if (Occupied(position,radius)) return false;
             var point=new Vector2(position.x,position.z);
             if (InFold(point,radius) || rail?.TreeConflict(point,height)==true) return false;

@@ -131,7 +131,7 @@ namespace Orbis.Flat
             var offset=site.LocalMetres(loc);
             var p=new CityPoint(offset.x,offset.y);
             float y=(float)plan.Layout.BridgeHeight(p);
-            return new Vector3(offset.x,y+.045f,offset.y);
+            return new Vector3(offset.x,GateDeck(p,y+.045f),offset.y);
         }
 
         bool following;

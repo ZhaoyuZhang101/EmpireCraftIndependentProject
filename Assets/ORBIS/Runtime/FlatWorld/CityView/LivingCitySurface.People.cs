@@ -216,7 +216,7 @@ namespace Orbis.Flat
                 var world=ledger.World;
                 // Reserve a few local slots for the active shifts. A scholar or
                 // a visiting child cannot fill a carpenter's slot by accident.
-                int civilSlots = count-Mathf.Min(count/2,workOrders.Count*5);
+                int civilSlots = count-Mathf.Min(count/2,(workOrders.Count+(reserveRepairCrew?1:0))*5);
                 PersonRegister.Collect(world,ledger,prominent);
                 foreach (var p in prominent)
                 {
@@ -342,6 +342,7 @@ namespace Orbis.Flat
                 {
                     if(residents.Count==0 && routes.Searches>=6)PrepareNames();
                     foreach(var r in residents)r.Drawn=false;
+                    DrawPendingRepairShift();
                     return;
                 }
             }
@@ -357,7 +358,7 @@ namespace Orbis.Flat
             bool night = Town.IsNight;
             if(hadBuilders) foreach(var r in residents)r.AtWork=null;
             hadBuilders=false;
-            if(!night && workOrders.Count>0 && !Town.UnderSiegeBlockade) AssignBuilders();
+            if(!night && !Town.UnderSiegeBlockade && !AssignRecoveryBuilders() && workOrders.Count>0) AssignBuilders();
             AttendFold();
             bool nightMarket = night && Town.HasNightMarket;
             int cap = !night ? residents.Count : nightMarket ? (residents.Count+1)/2 : (residents.Count+7)/8;
@@ -402,6 +403,7 @@ namespace Orbis.Flat
                 Vector3 at = new Vector3(r.Position.x,height,r.Position.y);
                 if(plan.Layout.Bridges.Count>0)
                     at.y+=(float)plan.Layout.BridgeHeight(new CityPoint(at.x,at.z));
+                if(decks.Count>0)at.y=GateDeck(new CityPoint(at.x,at.z),at.y);
                 if (!frame.Visible(at,2.6f)) continue;
                 float size = r.AgeClass switch { 1 => .70f, 2 => .88f, 3 => .56f, _ => 1f };
                 if (WalkersDrawn+LabourersDrawn+PortersDrawn+DriversDrawn+TravellersDrawn>=actors.Limit) continue;

@@ -14,13 +14,16 @@ namespace Orbis.Flat
             internal float Wait,Odometer,S,Speed,ToStop;
             internal Vector2 At,Dir;
             internal bool Bus,Board;
+            internal bool Patrol,Responding,AtScene,BridgeDuty;
+            internal float ToIncident;
             internal float Half=>Bus?3.14f:1.98f;
             internal float Width=>Bus?1.04f:.87f;
             internal CityStreetTransit.Stop Stop=>Line.Stops[Next];
             internal TownCrowdResident Passenger;
             internal string Describe()
             {
-                string vehicle=Bus?$"公交 {Route+1} 线 · {Occupants}/28 人":Paint==1?"出租车":"小客车";
+                string vehicle=Bus?$"公交 {Route+1} 线 · {Occupants}/28 人":Patrol?
+                    AtScene?"警车 · 现场值守":BridgeDuty?"警车 · 暴雨巡桥":Responding?"警车 · 赶赴火场":"警车 · 日常巡逻":Paint==1?"出租车":"小客车";
                 if(Wait>0)return vehicle+" · 到站上下客";
                 return vehicle+" · "+(Speed<.05f?"等候":$"{Speed*3.6f:F0} 公里/时");
             }
@@ -44,6 +47,9 @@ namespace Orbis.Flat
 
         void ClearTransit()
         {
+            CancelPatrolCall();
+            bridgeWeather=default;
+            PatrolCarsDrawn=RoadBeams=Responses=0;
             laneSurvey=null;
             transit?.Dispose();
             transit=null;
@@ -54,6 +60,7 @@ namespace Orbis.Flat
         {
             int quota=Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(site.Population)*.32f),3,32);
             int number=Mathf.Min(quota-Riders.Count,Mathf.Clamp((int)(line.Length/47),3,6));
+            bool duty=route%4==0;
             for(int k=0;k<number;k++)
             {
                 bool bus=k==0 && line.Stops.Count>0 && (route==0 || site.Population>=1500);
@@ -62,6 +69,12 @@ namespace Orbis.Flat
                     Paint=bus?0:1+(route*5+k+1)%5,S=Mathf.Repeat(first+line.Length*k/number,line.Length)};
                 line.Sample(car.S,out car.At,out car.Dir);
                 if(Obstructed(car,car.At,car.Dir,false))continue;
+                if(duty && !bus)
+                {
+                    car.Patrol=true;
+                    car.Paint=3;
+                    duty=false;
+                }
                 if(bus)
                 {
                     car.ToStop=19f;
@@ -109,6 +122,7 @@ namespace Orbis.Flat
             if(dt<=0)return;
             foreach(var car in Riders)
             {
+                if(car.AtScene)continue;
                 if(car.Wait>0)
                 {
                     float wait=car.Wait;
@@ -126,9 +140,9 @@ namespace Orbis.Flat
                     }
                     continue;
                 }
-                float remain=car.Bus?car.ToStop:float.PositiveInfinity;
+                float remain=car.Bus?car.ToStop:car.Responding?car.ToIncident:float.PositiveInfinity;
                 var ahead=car.Line.Point(car.S+6)-car.At;
-                float cruise=car.Bus?7.22f:8.8f+car.Paint*.38f;
+                float cruise=car.Bus?7.22f:car.Responding?12f:car.Patrol?5.14f:8.8f+car.Paint*.38f;
                 if(Vector2.Dot(ahead,car.Dir)<4.6f) cruise=3.7f;
                 float target=Mathf.Min(cruise,Mathf.Sqrt(6.2f*remain));
                 float limit=car.Line.SignalRoom(StreetSignals,streetTime,car.S+car.Half,car.Speed);
@@ -144,17 +158,28 @@ namespace Orbis.Flat
                 car.Line.Sample(s,out var pos,out var dir);
                 if(Obstructed(car,pos,dir,true)) { car.Speed=0;continue; }
                 if(car.Bus)car.ToStop-=d;
+                if(car.Responding)car.ToIncident-=d;
                 car.S=s; car.Odometer+=d; car.At=pos; car.Dir=dir;
                 if(remain-d<=.01f)
                 {
+                    if(car.Responding)
+                    {
+                        car.AtScene=true;
+                        car.Speed=0;
+                        continue;
+                    }
                     car.Wait=Dwell;
                     car.Board=car.Occupants==0 || (car.Occupants<28 && car.Changes%3!=2);
                     car.Speed=0;
                 }
             }
         }
-        float RoadBed(Vector2 at)=>plan.Layout.Bridges.Count==0?.047f:
-            .047f+(float)plan.Layout.BridgeHeight(new CityPoint(at.x,at.y));
+        float RoadBed(Vector2 at)
+        {
+            if(plan.Layout.Bridges.Count==0 && decks.Count==0)return .047f;
+            var p=new CityPoint(at.x,at.y);
+            return GateDeck(p,.047f+(float)plan.Layout.BridgeHeight(p));
+        }
         Vector3 OnRoad(Vector2 at)=>new(at.x,RoadBed(at),at.y);
         bool TransitAt(Vector2 cursor,out string text)
         {
@@ -174,6 +199,7 @@ namespace Orbis.Flat
         }
         void DrawTransit(bool footpathsChanged)
         {
+            PatrolCarsDrawn=RoadBeams=0;
             DrawSignals();
             float ppm=frame.PixelsPerMetre;
             bool retreating=ppm<lastTransitScale;
@@ -208,6 +234,7 @@ namespace Orbis.Flat
                 EnterService(transit.Lines[served],served);
                 served++;
             }
+            DispatchPatrol();
             TickCommute(streetDelta);
             foreach(var car in Riders)
             {
@@ -243,7 +270,7 @@ namespace Orbis.Flat
                     Enqueue(TownArchitecture.RoadVehicle(6),
                         basis*Matrix4x4.Translate(new Vector3(1.042f+slide*.068f,0,2.35f+side*(.25f+slide*.47f))));
                 }
-                if(Town.IsNight)AddLantern(centre+axis*(car.Half+1.1f)+Vector3.up*.65f,3.55f);
+                DrawRoadLights(car,basis);
                 if(!car.Bus || car.Wait<=.72f || car.Wait>=Dwell-.72f || actors==null ||
                     frame.PixelsPerMetre<8 || actors.SubmittedPeople>=actors.Limit)continue;
                 bool boarding=car.Board;
