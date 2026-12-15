@@ -223,7 +223,8 @@ namespace Orbis.Flat
                 : this(e.Id,graph.PA(e),graph.PB(e),e.Class,graph.PavedHalfWidth(e.Class),e.Bridge,e.Era,era,soil,false,graph) { }
 
             public Road(int id,CityPoint start,CityPoint end,StreetClass kind,double half,bool bridge,
-                int built,int era,Color32 soil,bool join,CityStreetGraph graph=null)
+                int built,int era,Color32 soil,bool join,CityStreetGraph graph=null,
+                double unit=1,int tipA=0,int tipB=0)
             {
                 Kind=kind;
                 Join=join;
@@ -235,7 +236,7 @@ namespace Orbis.Flat
                 Half = half;
                 ChainLength=Length;
                 if (Rail || Length <= .001) return;
-                Walk = Tracks ? Half : .32 + Half * .163;
+                Walk = Tracks ? Half : .32 * unit + Half * .163;
                 bool lane = kind == StreetClass.Lane, local = kind == StreetClass.Street;
                 if (Tracks)
                 {
@@ -261,8 +262,8 @@ namespace Orbis.Flat
                 // Only a bend's exposed arc needs extra facets. The buried side of
                 // each cap keeps its original four clipping planes. At most 30
                 // facets per road, including both sides (see Subtract's bitset).
-                Start=InspectBend(graph,this,false);
-                End=InspectBend(graph,this,true);
+                Start=tipA>0 ? new Bend(tipA) : InspectBend(graph,this,false);
+                End=tipB>0 ? new Bend(tipB) : InspectBend(graph,this,true);
                 Side=End.Count+1;
                 Sectors=Side+Start.Count+1;
                 Rim = new CityPoint[Sectors]; Planes = new Plane[Sectors];

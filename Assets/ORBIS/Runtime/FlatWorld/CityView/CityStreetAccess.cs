@@ -13,10 +13,11 @@ namespace Orbis.Flat
         {
             internal readonly CityPoint A, B;
             internal readonly StreetClass Kind;
-            internal readonly bool TipA, TipB;
+            internal readonly bool TipA, TipB, ClippedA, ClippedB;
 
-            internal Edge(CityPoint a, CityPoint b, StreetClass kind, bool tipA, bool tipB)
-            { A=a; B=b; Kind=kind; TipA=tipA; TipB=tipB; }
+            internal Edge(CityPoint a, CityPoint b, StreetClass kind, bool tipA, bool tipB,
+                bool clippedA=false,bool clippedB=false)
+            { A=a; B=b; Kind=kind; TipA=tipA; TipB=tipB; ClippedA=clippedA; ClippedB=clippedB; }
         }
 
         internal readonly struct Entry
@@ -131,7 +132,7 @@ namespace Orbis.Flat
                 if(!Crop(a.X,b.X) || !Crop(a.Y,b.Y))continue;
                 var from=CityPoint.Lerp(a,b,t0);
                 var to=CityPoint.Lerp(a,b,t1);
-                roads.Add(new Edge(from,to,e.Class,t0>0 || g.Degree(e.A)==1,t1<1 || g.Degree(e.B)==1));
+                roads.Add(new Edge(from,to,e.Class,t0>0 || g.Degree(e.A)==1,t1<1 || g.Degree(e.B)==1,t0>0,t1<1));
                 Reach=Math.Max(Reach,Math.Max(from.Length,to.Length));
             }
             // Join only real outgoing streets. Degree-two corners and facade

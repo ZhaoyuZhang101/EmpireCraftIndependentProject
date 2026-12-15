@@ -32,6 +32,8 @@ namespace Orbis.Flat
             }
         }
 
+        static int EndFacets(double half)=>half>=14?14:half>=7?12:8;
+
         static Bend InspectBend(CityStreetGraph graph,Road road,bool end)
         {
             if(graph==null || road.Tracks || road.Kind==StreetClass.Lane)return default;
@@ -39,7 +41,7 @@ namespace Orbis.Flat
             int node=end?edge.B:edge.A;
             if(CityPoint.Distance(graph.P(node),end?road.B:road.A)>.0001)return default;
             int degree=graph.Degree(node);
-            int facets=road.Half>=14?14:road.Half>=7?12:8;
+            int facets=EndFacets(road.Half);
             if(degree==1 && !road.Bridge)return new Bend(facets);
             if(degree==2 || degree==3)
             {

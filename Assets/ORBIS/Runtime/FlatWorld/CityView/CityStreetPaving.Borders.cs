@@ -31,7 +31,8 @@ namespace Orbis.Flat
                 for(int i=1;i<path.Length;i++)chain+=CityPoint.Distance(path[i-1],path[i]);
                 for(int i=1;i<path.Length;i++)
                 {
-                    var leg=new Road(segment++,path[i-1],path[i],join.Kind,radius,false,join.Era,join.Era,soil,true);
+                    var leg=new Road(segment++,path[i-1],path[i],join.Kind,radius,false,join.Era,join.Era,soil,true,
+                        unit:owns?1:join.IntoB.Scale);
                     if(leg.Length<=.001)continue;
                     leg.Curve=paint;
                     leg.StartMouth=i==1;
@@ -50,15 +51,26 @@ namespace Orbis.Flat
                 {
                     var e=streets[i];
                     if(e.Kind>=StreetClass.Expressway)continue;
-                    var a=projection.Apply(join.Trim(farKey,e.A));
-                    var b=projection.Apply(join.Trim(farKey,e.B));
-                    double half=peer.HalfWidth(e.Kind)*projection.Scale;
+                    var from=join.Trim(farKey,e.A);
+                    var to=join.Trim(farKey,e.B);
+                    var a=projection.Apply(from);
+                    var b=projection.Apply(to);
+                    double nativeHalf=peer.HalfWidth(e.Kind);
+                    double half=nativeHalf*projection.Scale;
                     if(CityGeometry.SegmentDistance(pivot,a,b,out _)>radius+half+CornerReach ||
                         !added.Add((farKey,i)))continue;
                     // In a collinear overlap the lower town key wins on both
                     // sheets, regardless of which one the camera is tracking.
                     int id=(farKey<key?-1000000000:1000000000)+border.Count;
-                    var arm=new Road(id,a,b,e.Kind,half,false,peer.Era,peer.Era,soil,false);
+                    // This clipping arm must be tessellated like its actual
+                    // street. A four-sided cutter against an eight-sided cap
+                    // leaves the two sidewalk centrelines several cm apart.
+                    // A paper crop or a withdrawn road end is not a cul-de-sac.
+                    int facets=e.Kind==StreetClass.Lane || peer.Era<=1 ? 0 : EndFacets(nativeHalf);
+                    var arm=new Road(id,a,b,e.Kind,half,false,peer.Era,peer.Era,soil,false,
+                        unit:projection.Scale,
+                        tipA:e.TipA && !e.ClippedA && CityPoint.Distance(e.A,from)<=.0001?facets:0,
+                        tipB:e.TipB && !e.ClippedB && CityPoint.Distance(e.B,to)<=.0001?facets:0);
                     if(arm.Length>.001)border.Add(arm);
                 }
             }
