@@ -12,6 +12,13 @@ namespace Orbis.Flat
     {
         static async Task CheckModernJunctions()
         {
+            string fixture=Environment.GetEnvironmentVariable("ORBIS_QA_SLOT");
+            if(!string.IsNullOrEmpty(fixture))
+            {
+                await RestoreCampaign(fixture);
+                site=demo.DemonstrationSite;
+                app.SetFieldSaveTestPause(false);
+            }
             var catalogue=new TownSiteCatalog(site.City.World);
             catalogue.Refresh();
             var delta=catalogue.Sites.Where(s=>s.Scale>0 && site.LocalMetres(s.Location).magnitude<500)
