@@ -605,6 +605,56 @@ namespace Orbis.Flat
             int taken=siege==null ? 0 : Math.Min(siege.FallenWalls,
                 siege.Remaining>0 || siege.FallenWalls==0 ? Math.Max(0,standing-1) : standing);
             var ribbon=new CityPoint[4];
+            // Use the same mitred footprint as the intact curtain. A round
+            // warning stroke spills across the neighbouring road, moat or
+            // doorway at both atlas scales. Retire alarms when fighting ends.
+            void DamagedSpan(CityStreetWallPlan.Span span,int stage,double inner,double outer)
+            {
+                CityPoint On(double t,double side)
+                {
+                    double width=side<0?side*inner:side*outer;
+                    return CityPoint.Lerp(span.A+span.StartOffset*width,span.B+span.EndOffset*width,t);
+                }
+                void Facet(double from,double to,double a,double b,(byte,byte,byte) colour)
+                {
+                    ribbon[0]=On(from,a);ribbon[1]=On(from,b);
+                    ribbon[2]=On(to,b);ribbon[3]=On(to,a);
+                    Fill(ribbon,colour);
+                }
+                if(stage<3)
+                {
+                    if(siege.UnderAttack)
+                        Facet(0,1,-1,1,stage==1?((byte)202,(byte)132,(byte)72):((byte)184,(byte)77,(byte)46));
+                    else Facet(0,1,-1,1,stage==1?((byte)139,(byte)97,(byte)72):((byte)107,(byte)71,(byte)56));
+                    if(!detail || span.Length<3*mpp)return;
+                    Facet(.12,.37,-1,-.5,(89,64,53));
+                    Facet(.32,.68,.45,.73,(185,143,103));
+                    if(stage==1)return;
+                    Facet(.54,.79,-.92,.25,(78,59,49));
+                    Facet(.72,.9,.1,.68,(86,67,58));
+                    return;
+                }
+                // Keep the lost centre open. Short shoulders, charred sill
+                // and scattered pieces remain in place until funding arrives.
+                if(siege.UnderAttack)
+                {
+                    Facet(0,.31,-1,1,(206,48,36));
+                    Facet(.66,1,-1,1,(206,48,36));
+                }
+                else
+                {
+                    Facet(0,.18,-1,1,(92,64,49));
+                    Facet(.77,1,-1,1,(104,73,57));
+                }
+                if(!detail || span.Length<3*mpp)return;
+                Facet(.16,.31,-.62,.25,(120,87,63));
+                Facet(.65,.79,.2,.88,(135,98,73));
+                Facet(.27,.43,.45,.75,(149,116,92));
+                Facet(.51,.64,-.86,-.56,(111,77,55));
+                Facet(.67,.74,-.53,-.3,(167,138,116));
+                Facet(.12,.2,.59,.82,(187,148,108));
+                Facet(.81,.94,-.79,-.67,(185,143,103));
+            }
             foreach (var ring in enclosures)
             {
                 var wall=ring.Wall;
@@ -642,37 +692,21 @@ namespace Orbis.Flat
                         continue;
                     }
                     int stage=scar!=null ? ring.SpanStage(span,scar) : 0;
-                    if(stage==3)
+                    double radius=Math.Max(fence?1:3.5,mpp*(fence?.8:1.3));
+                    double outside=wall.AtTwin(span.Centre)==null ? radius : .25*radius;
+                    if(stage>0)
                     {
-                        Line(p,q,fence?2.4:7,(214,44,32),fence?1.4:2.4,200);
-                        if((i&1)==0)Line(p,CityPoint.Lerp(p,q,.4),fence?.8:2.4,(92,60,48),fence?.6:1.0);
+                        DamagedSpan(span,stage,radius,outside);
                         continue;
                     }
-                    if(stage==2 && i%3==0){Line(p,q,fence?1.6:5,(226,120,60),fence?1.0:1.8,170);continue;}
-                    var col=stage==0 ? (fence?Stockade:Wall) : stage==1 ?
-                        ((byte)150,(byte)84,(byte)48) : ((byte)120,(byte)44,(byte)30);
-                    if(stage>0)Line(p,q,fence?1.8:5.5,(236,150,70),fence?1.2:2.0,stage==1?110:160);
                     // Round line ends would protrude back across a narrow gate.
                     // The ribbon shares its mitres and trim with the street mesh.
-                    double radius=Math.Max(fence?1:3.5,mpp*(fence?.8:1.3));
                     // Two adjoining sheets print the inside half each. Keep a
                     // fractional overlap so mip filtering does not cut a slit
                     // down the middle when both district textures are visible.
-                    double outside=wall.AtTwin(span.Centre)==null ? radius : .25*radius;
                     ribbon[0]=p-span.StartOffset*radius; ribbon[1]=p+span.StartOffset*outside;
                     ribbon[2]=q+span.EndOffset*outside; ribbon[3]=q-span.EndOffset*radius;
-                    Fill(ribbon,col);
-                }
-                if(repair?.Funded==true && !repair.District && detail && mpp<=2.4 &&
-                    rank==CityDamageSurvey.Rank(repair.StandingMask,enclosures,repair.Ring))
-                {
-                    var site=new CityWatchDamageSite(ring,repair.Section);
-                    if(site.Length>0)
-                    {
-                        var half=site.Outside.Perp*(site.WorkWidth*.48);
-                        var bench=site.Portal?site.Bench+half:site.Bench;
-                        Rebuild(bench-half,bench+half);
-                    }
+                    Fill(ribbon,fence?Stockade:Wall);
                 }
                 if(!detail || fallen)continue;
                 foreach(var portal in ring.Portals)
@@ -684,6 +718,22 @@ namespace Orbis.Flat
                         var at=portal.Centre+portal.Along*(side*(portal.Width*.5+jamb));
                         Fill(CityGeometry.Quad(at,portal.Along,jamb,fence?1.35:3.95),
                             fence?((byte)95,(byte)70,(byte)46):((byte)120,(byte)87,(byte)67));
+                    }
+                }
+            }
+            // A younger ring can share an older foundation. Draw the one
+            // paid workbench after all curtains so neither hides progress.
+            if(repair?.Funded==true && !repair.District && detail && mpp<=2.4)
+            {
+                int active=CityDamageSurvey.Rank(repair.StandingMask,enclosures,repair.Ring);
+                if(active>=taken && active<enclosures.Count && enclosures[active].Rank==active)
+                {
+                    var site=new CityWatchDamageSite(enclosures[active],repair.Section);
+                    if(site.Length>0)
+                    {
+                        var half=site.Outside.Perp*(site.WorkWidth*.48);
+                        var bench=site.Portal?site.Bench+half:site.Bench;
+                        Rebuild(bench-half,bench+half);
                     }
                 }
             }

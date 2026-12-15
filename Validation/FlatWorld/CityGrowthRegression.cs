@@ -621,8 +621,59 @@ internal static class CityGrowthRegression
 
     // The flat street map laid on the world map: something painted, nothing painted on water, the near level
     // shows the houses the far one leaves out.
+    static void CheckMasonrySheet(CityGrowth c,CityLayout layout,int era,string outDir)
+    {
+        var ring=CityStreetWallPlan.Build(c,false).First(r=>r.Rank==0);
+        var focus=Enumerable.Range(0,20).Select(ring.HitSpan).OrderByDescending(p=>p.Length).First();
+        Check(focus.Length>0,"missing wall for damage map inspection");
+        const int size=320;
+        foreach(bool detail in new[]{true,false})
+        {
+            byte[] Print(int loss,bool funded=false,float work=0,bool alert=false)
+            {
+                ulong bits=(ulong)loss<<(2*focus.Section);
+                var marks=new CitySiegeMarks {Damage=bits,Remaining=1,UnderAttack=alert,
+                    Reconstruction=new CityDamageSurvey(1,bits,0,0,0,0,0,1,focus.Section,false,funded,work)};
+                return CityMapRaster.Render(c,layout,size,detail?32:158,detail,marks,windowCentre:focus.Centre);
+            }
+            var clear=Print(0);
+            int touched=0,overflow=0,alarm=0,warning=0;
+            foreach(bool fighting in new[]{false,true})
+            {
+                var baseSheet=fighting?Print(0,alert:true):clear;
+                for(int level=1;level<=3;level++)
+                {
+                    var scar=Print(level,alert:fighting);
+                    for(int i=0;i<scar.Length;i+=4)
+                    {
+                        if(baseSheet[i]==scar[i] && baseSheet[i+1]==scar[i+1] && baseSheet[i+2]==scar[i+2] && baseSheet[i+3]==scar[i+3])continue;
+                        touched++;
+                        if(clear[i]!=(ring.Timber?110:150) || clear[i+1]!=(ring.Timber?84:118) ||
+                            clear[i+2]!=(ring.Timber?60:98))overflow++;
+                        if(scar[i]>180 && scar[i+1]<110 && scar[i+2]<100)
+                        {
+                            if(fighting)warning++;else alarm++;
+                        }
+                    }
+                }
+            }
+            Check(touched>4 && overflow==0 && alarm==0 && warning>0,
+                $"wall overprint era={era} detail={detail} changed={touched} overflow={overflow} alarm={alarm} warning={warning}");
+            if(!detail)continue;
+            var first=Print(3,true); var masonry=Print(3,true,.76f);
+            Check(!first.SequenceEqual(masonry) && clear.SequenceEqual(Print(0)),"post-siege stone courses or clean restoration missing");
+            if(outDir!=null)
+            {
+                Directory.CreateDirectory(outDir);
+                File.WriteAllBytes(Path.Combine(outDir,$"era{era}-wall-masonry.png"),OrbisRasterCodec.RGBA8(size,size,masonry));
+            }
+            Console.WriteLine($"Wall works era={era} changed={touched} outside={overflow} false alarm={alarm}");
+        }
+    }
+
     static void CheckFlatMap(CityGrowth c, CityLayout layout, int era, string outDir)
     {
+        if(era==0 || era==3)CheckMasonrySheet(c,layout,era,outDir);
         double half = CityMapRaster.Extent(c);
         const int size = 512;
         var far = CityMapRaster.Render(c, layout, size, half, false);
