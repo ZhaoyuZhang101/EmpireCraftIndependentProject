@@ -58,6 +58,89 @@ namespace Orbis.Flat
             return $"BUILDER unfit=0 night=0 resumed={dawn:F5}";
         }
 
+        // The small legacy plots remain in use while a permanent survey is
+        // unavailable. Their work and grain must be tied to the local crew.
+        internal static string ValidateFieldCrew()
+        {
+            var map=new WorldData(64,32,"farmer shifts",TerrainPreset.Continents);
+            int tile=map.Index(32,16);
+            for(int i=0;i<map.Count;i++)
+            {
+                map.DrainOrder[i]=i;
+                map.Biomes[i]=Biome.Grassland;
+                map.Climates[i]=Koppen.Cfb;
+                map.Elevation[i]=map.WaterLevel[i]=100;
+            }
+            if(!EC.SettlementGround.TryFooting(map,tile,true,out var ground))
+                throw new InvalidOperationException("no farm ground");
+            var rural=new EC.RuralSettlement{id=7,trade=EC.LivelihoodSystem.Farm,trade_manual=true};
+            var parent=new EC.City{Id=3,Tile=tile,Population=3};
+            var site=new TownSite(-7,tile,"田庄","农户",true,1,ground,parent,rural:rural);
+            TownSettlement Restore(byte[] bytes)
+            {
+                var town=new TownSettlement(site.Name,Vector2.zero,true,true,site.Key);
+                town.BindWorksite(map,site,2,parent.Id);
+                if(bytes!=null)town.RestoreWork(bytes);
+                return town;
+            }
+            var farm=Restore(null);
+            farm.roster=new[]
+            {
+                new Resident("罗","农户",36,0){Health=0},
+                new Resident("梁","商贩",17,1),
+                new Resident("宋","居民",65,2)
+            };
+            int key=EC.OverlandEconomyDirector.StockIdForSite(site.Key,true);
+            var stock=FlatHarvestResources.Of(map).CityStock(key);
+            farm.AdvanceBackgroundFields(0,48);
+            if(stock.Grain!=0 || farm.Beds.Any(b=>b.Sown))
+                throw new InvalidOperationException("absent farmers produced "+stock.Grain+" grain");
+            farm.roster[0].Health=60;
+            farm.AdvanceBackgroundFields(48,54);
+            if(stock.Grain!=0 || farm.Beds.Count(b=>b.Sown)!=1)
+                throw new InvalidOperationException("one field hand must sow exactly one bed");
+            farm.roster[0].Health=0;
+            farm=Restore(farm.CaptureWork());
+            farm.AdvanceBackgroundFields(54,96);
+            if(stock.Grain!=0 || farm.Beds.Count(b=>b.Sown)!=1)
+                throw new InvalidOperationException("mature grain credited before the farmer returned");
+            farm.roster[0].Health=60;
+            farm.AdvanceBackgroundFields(96,102);
+            if(stock.Grain!=7 || farm.Beds.Any(b=>b.Sown))
+                throw new InvalidOperationException("one reoccupied bed paid "+stock.Grain);
+            // A new census can repopulate an existing permanent survey while
+            // the player is elsewhere. No camera bind or resurvey may be needed.
+            FlatTerrainAnalysis.Build(map,default,false);
+            var seat=new TownSite(parent.Id,tile,"农场","农户",false,1,ground,parent);
+            var fields=new TownSettlement(seat.Name,Vector2.zero,true,false,seat.Key);
+            fields.BindWorksite(map,seat,2,parent.Id);
+            var layout=new CityLayout();
+            layout.Lots.Add(new CityLot{Zone=CityZone.Field,
+                Outline=CityGeometry.Quad(default,CityPoint.FromAngle(.3),6,5).ToList()});
+            var survey=new CityFarm(new FarmChart(seat.Location.Longitude,seat.Location.Latitude,seat.Scale),
+                new CityPoint(-12,12),layout);
+            parent.Population=0;
+            fields.RegisterFarm(survey,false);
+            var plot=survey.Plots[0];
+            double slice=.5;
+            fields.FieldShift(.5,.5,1,ref slice);
+            if(plot.Worker!=-1 || fields.roster.Length!=0)throw new InvalidOperationException("unoccupied survey hired a farmer");
+            parent.Population=1;
+            fields.FieldShift(.5,.5,1,ref slice);
+            if(plot.Worker!=0 || plot.Elapsed!=.5 || fields.roster.Length!=1 || fields.FarmResident(0)!=fields.roster[0])
+                throw new InvalidOperationException("a resettled field waited for a new survey");
+            parent.Population=0;
+            fields.FieldShift(.5,.5,1,ref slice);
+            if(plot.Elapsed!=.5 || fields.FarmResident(0)!=null)
+                throw new InvalidOperationException("abandoned survey advanced its job");
+            parent.Population=1;
+            fields.FieldShift(.5,.5,1,ref slice);
+            if(plot.Elapsed!=1 || fields.People.Length!=0 || fields.FarmResident(0)!=fields.roster[0])
+                throw new InvalidOperationException("returning farmer did not resume the original trip");
+            fields.RegisterFarm(null,false);
+            return "FIELD vacant=0 returned=1 reload=1 delivered=7 survey=0/0.5/0.5/1";
+        }
+
         internal static string ValidateOffscreenCrew()
         {
             var failed=new List<string>();
@@ -885,6 +968,7 @@ namespace Orbis.Flat
             Report(TownSettlement.ValidateBuildingCrew());
             Report(TownSettlement.ValidateOnSiteCrew());
             Report(TownSettlement.ValidateOffscreenCrew());
+            Report(TownSettlement.ValidateFieldCrew());
             CheckWatchCalendar();
             app.SetFieldSaveTestPause(true);
             int originalEra=CityMapLayer.PreviewEra;

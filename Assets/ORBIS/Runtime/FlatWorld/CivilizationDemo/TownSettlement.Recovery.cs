@@ -15,11 +15,13 @@ namespace Orbis.Flat
 
         // The census caps the active part of a saved roster, including after
         // emigration. Don't spawn agents to count still-unvisited households.
-        int AvailableCrew(int population,bool avoidBusy)
+        int AvailableCrew(int population,bool avoidBusy) =>
+            CountWorkers(population,Village || population<100?1:population<1000?2:3,avoidBusy);
+
+        int CountWorkers(int population,int limit,bool avoidBusy)
         {
-            int shift=Village || population<100?1:population<1000?2:3;
             int count=CrewSize(Village,population), available=0;
-            for (int i=0; i<count && available<shift; ++i)
+            for (int i=0; i<count && available<limit; ++i)
             {
                 if (i>=roster.Length)
                 {

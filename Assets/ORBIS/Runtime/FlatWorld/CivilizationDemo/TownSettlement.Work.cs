@@ -173,9 +173,16 @@ namespace Orbis.Flat
             return false;
         }
 
-        bool HasFieldWorkers() => !ManagedBeds && ShowsPioneerFarmAndStore && Site?.City?.Alive == true && Site.City.PopulationCount() > 0 &&
-            Site.Scale > 0 && Land.KindOf(WorkWorld, Site.Tile).CanBeFarm &&
-            (!Village || LivelihoodSystem.Of(Site.Rural) == LivelihoodSystem.Farm);
+        int BedWorkers()
+        {
+            if (ManagedBeds || !ShowsPioneerFarmAndStore || Site?.City?.Alive != true ||
+                Site.Scale <= 0 || !Land.KindOf(WorkWorld, Site.Tile).CanBeFarm ||
+                Village && LivelihoodSystem.Of(Site.Rural) != LivelihoodSystem.Farm) return 0;
+            // Campaign villages have their own census. A detached worksite
+            // without a campaign register only has the local city headcount.
+            int population = Site.City.World == null ? Site.City.PopulationCount() : Site.Population;
+            return CountWorkers(population, Beds.Length, false);
+        }
 
         static int GrainPerBed(int index, float harvestFactor) =>
             (int)Math.Floor((7 + index) * harvestFactor + .5f);
@@ -210,8 +217,9 @@ namespace Orbis.Flat
             double noon = Math.Round((.5 - Site.Location.Longitude / (2 * Math.PI)) * 65536) / 65536;
             double phase = noon + FMath.Hash(unchecked((uint)Site.Key)) % FieldShiftDays;
             double first = phase + (Math.Floor((from - phase) / FieldShiftDays) + 1) * FieldShiftDays;
-            if (first > until || !HasFieldWorkers()) return;
-            int bedsWorked = Math.Min(Beds.Length, Site.City.PopulationCount());
+            if (first > until) return;
+            int bedsWorked = BedWorkers();
+            if (bedsWorked == 0) return;
             int grain = 0;
             float factor = DisasterSystem.HarvestFactor(Site.City);
             // A cut frees the bed. It is next sown one shift later, so even a long
@@ -233,7 +241,7 @@ namespace Orbis.Flat
 
         bool StartFarm(Resident person)
         {
-            if (!HasFieldWorkers() || SharesUrbanFields && CityGatheringSites.HasParty(Site.City,CityWorkKind.Grain)) return false;
+            if (BedWorkers() == 0 || SharesUrbanFields && CityGatheringSites.HasParty(Site.City,CityWorkKind.Grain)) return false;
             SyncUrbanFields();
             for (int j = 0; j < Beds.Length; j++)
             {
@@ -463,7 +471,7 @@ namespace Orbis.Flat
             {
                 SyncUrbanFields();
                 var bed = Beds[person.Bed];
-                if (HasFieldWorkers())
+                if (BedWorkers() > 0)
                 {
                     if (!bed.Sown) bed.SownDay = GameDay;
                     else if (GameDay >= bed.SownDay + CropDays)
