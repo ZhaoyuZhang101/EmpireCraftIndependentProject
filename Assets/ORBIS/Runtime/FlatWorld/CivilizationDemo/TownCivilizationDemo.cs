@@ -1200,15 +1200,25 @@ namespace Orbis.Flat
         TownSite panoramaSite;
         internal CityMapLayer CityMaps => cityMaps;
         // What the campaign's siege has done to a town: null when it is at peace with whole walls.
-        CitySiegeMarks SiegeMarks(TownSite site)
+        internal CitySiegeMarks SiegeMarks(TownSite site)
         {
             if (site?.City == null || !states.TryGetValue(site.Key, out var town)) return null;
             ulong damage = TownWallDefense.DamageStages(site.City, site.Key, site.Tile);
             int captured = TownWallDefense.CapturedRingsMask(site.City, site.Key, site.Tile);
             int fallen = (captured & 1) + ((captured >> 1) & 1) + ((captured >> 2) & 1);
             bool attacked = town.UnderSiegeBlockade;
-            if (damage == 0 && fallen == 0 && !attacked) return null;
-            return new CitySiegeMarks { Damage = damage, FallenWalls = fallen, UnderAttack = attacked,
+            var ledger=town.Recovery;
+            CityDamageSurvey repair=null;
+            if (ledger?.HasLoss==true)
+            {
+                var order=ledger.Order;
+                repair=new CityDamageSurvey(TownWallDefense.StandingRingsMask(site.City,site.Key,site.Tile),
+                    ledger.Wall(1),ledger.Wall(2),ledger.Wall(3),ledger.District(1),ledger.District(2),ledger.District(3),
+                    order.Ring,order.Section,order.District,ledger.Funded,
+                    order.Seconds>0?(float)(ledger.Work/order.Seconds):0);
+            }
+            if (damage == 0 && fallen == 0 && !attacked && repair==null) return null;
+            return new CitySiegeMarks { Damage = damage, FallenWalls = fallen, UnderAttack = attacked, Reconstruction = repair,
                 Remaining = TownWallDefense.RemainingRingCount(site.City, site.Key, site.Tile) };
         }
 

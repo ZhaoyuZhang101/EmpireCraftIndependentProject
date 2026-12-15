@@ -10,7 +10,7 @@ namespace Orbis.Flat
         // rebuilding a render cache cannot consume a second resource or hour.
         readonly struct RepairSurvey
         {
-            public const int Rows=6;
+            public const int Rows=CityDamageSurvey.Rows;
             public readonly int Timber,Stone,Grain,Courses;
             public readonly float Fraction;
             public string Task => Fraction<.17f ? "清场备料" : Fraction<.52f ? "支模架梁" :
@@ -22,7 +22,7 @@ namespace Orbis.Flat
                 Timber=order.Timber-Mathf.FloorToInt(order.Timber*Mathf.Clamp01(Fraction/.85f));
                 Stone=order.Stone-Mathf.FloorToInt(order.Stone*Mathf.InverseLerp(.17f,1,Fraction));
                 Grain=order.Grain-Mathf.FloorToInt(order.Grain*Fraction);
-                Courses=Mathf.FloorToInt(Rows*Mathf.InverseLerp(.08f,.91f,Fraction));
+                Courses=CityDamageSurvey.FinishedRows(Fraction);
             }
         }
 

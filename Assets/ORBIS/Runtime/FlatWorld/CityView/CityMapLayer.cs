@@ -487,8 +487,10 @@ namespace Orbis.Flat
                 e.KeptEra == era && e.KeptStep == step && e.KeptWorks == works ? candidate : null;
             var spare = atEdge && marks == null ? ReserveEdge(e) : null;
             bool sameGeometry=kept!=null && e.Far && e.Access!=null && e.ShownEra==era &&
-                e.ShownWorks==works && e.ShownSiege==signature;
-            bool nearOnly=wantNear && sameGeometry && fields==e.ShownFields;
+                e.ShownWorks==works;
+            // Repair progress repaints both maps without changing parcel access
+            // or paving. Do not invalidate routes on every new course of brick.
+            bool nearOnly=wantNear && sameGeometry && fields==e.ShownFields && e.ShownSiege==signature;
             var access=sameGeometry?e.Access:null;
             var paving=sameGeometry?e.Paving:null;
             bool retain=town.Cropland?.Plots.Count>0;

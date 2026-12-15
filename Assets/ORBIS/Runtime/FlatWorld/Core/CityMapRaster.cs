@@ -13,7 +13,9 @@ namespace Orbis.Flat
     public sealed class CitySiegeMarks
     {
         public ulong Damage; public int FallenWalls, Remaining; public bool UnderAttack;
-        public long Signature => unchecked((long)Damage * 31 + FallenWalls * 7 + Remaining * 3 + (UnderAttack ? 1 : 0));
+        public CityDamageSurvey Reconstruction;
+        public long Signature => unchecked((long)Damage * 31 + FallenWalls * 7 + Remaining * 3 +
+            (UnderAttack ? 1 : 0) + (Reconstruction?.Signature ?? 0));
         public int Stage(int face, int stretch) => (int)(Damage >> ((face * 5 + stretch) * 2)) & 3;
         public int Worst(int face) { int w = 0; for (int i = 0; i < 5; i++) w = Math.Max(w, Stage(face, i)); return w; }
 
@@ -481,12 +483,17 @@ namespace Orbis.Flat
                     ArrayPool<float>.Shared.Return(inside);
                 }
             }
+            var repair=siege?.Reconstruction;
+            var enclosures=CityStreetWallPlan.Build(city,repair==null && (siege==null || siege.Damage==0));
+            CityBuilding restoring=null;
+            var losses=repair?.Losses(city,layout,enclosures,out restoring);
+
             // buildings (near): a flat outline each, a shade darker round the edge
             if (detail)
                 foreach (var lot in layout.Lots)
                     foreach (var b in lot.Buildings)
                     {
-                        if (b.Facility != null) continue;
+                        if (b.Facility != null || losses!=null && losses.ContainsKey(b)) continue;
                         if (b.Kind == CityBuildingKind.Pen || b.Kind == CityBuildingKind.Hearth) { Outline(b.Footprint, .3, BuildingColour(b.Kind), .5); continue; }
                         if (b.Construction > 0)
                         {
@@ -498,6 +505,43 @@ namespace Orbis.Flat
                         Fill(b.Footprint, col);
                         if (mpp < 3.2) Outline(b.Footprint, .35, ((byte)(col.r * .8), (byte)(col.g * .8), (byte)(col.b * .8)), .5);
                     }
+            // Render the exact footprint even on a district overview. Keep the
+            // fragmented outline and timberwork inside it so roads remain clear.
+            if(losses!=null)
+                foreach(var loss in losses)
+                {
+                    var b=loss.Key; var q=b.Footprint;
+                    if(q==null || q.Length<3)continue;
+                    int level=loss.Value;
+                    var soot=Mix(BuildingColour(b.Kind),(66,54,49),level*.30);
+                    Fill(q,soot);
+                    if(!detail || mpp>2.4 || q.Length!=4)continue;
+                    for(int j=0;j<4;++j)
+                    {
+                        var a=q[j]; var z=q[(j+1)%4];
+                        Line(a,CityPoint.Lerp(a,z,j%2==0?.84:.48),.29,(106,74,54),.54);
+                        if(level>1)Line(CityPoint.Lerp(z,a,.19),z,.19,(210,173,135),.41);
+                    }
+                    var rafters=level==1?2:level==2?3:4;
+                    for(int j=1;j<rafters;++j)
+                    {
+                        double at=(double)j/rafters;
+                        var end=CityPoint.Lerp(q[2],q[3],at);
+                        Line(CityPoint.Lerp(q[0],q[1],at),CityPoint.Lerp(b.Centre,end,.76),
+                            .21,(147,108,82),.43);
+                    }
+                    if(b==restoring)
+                        Rebuild(CityPoint.Lerp(q[0],q[3],.19),CityPoint.Lerp(q[1],q[2],.19));
+                }
+            void Rebuild(CityPoint a,CityPoint b)
+            {
+                var start=CityPoint.Lerp(a,b,.08); var finish=CityPoint.Lerp(a,b,.92);
+                Line(start,finish,.69,(78,55,40),.89);
+                Line(start,finish,.45,(186,138,64),.61);
+                if(repair.Courses>0)
+                    Line(start,CityPoint.Lerp(start,finish,(double)repair.Courses/CityDamageSurvey.Rows),
+                        .45,(255,232,160),.64);
+            }
             foreach (var facility in layout.Facilities) Facility(facility);
             // Shared line work, with all casings laid down before the centres so a
             // joining street never has a dark bar across its mouth.
@@ -556,7 +600,6 @@ namespace Orbis.Flat
             }
             // walls and stockades with gaps at the gates; under siege, the outer walls already taken are drawn
             // broken and faded, and the wall being fought over shows its battered stretches and breaches
-            var enclosures=CityStreetWallPlan.Build(city,siege==null || siege.Damage==0);
             int standing=0;
             foreach(var ring in enclosures) if(ring.Rank>=0)standing++;
             int taken=siege==null ? 0 : Math.Min(siege.FallenWalls,
@@ -569,6 +612,8 @@ namespace Orbis.Flat
                 int rank=ring.Rank;
                 bool fallen=rank>=0 && rank<taken;
                 bool fought=siege!=null && rank==taken && (siege.Damage!=0 || siege.UnderAttack);
+                ulong registered=repair?.DamageAt(enclosures,rank)??0;
+                var scar=registered!=0 ? new CitySiegeMarks { Damage=registered } : fought ? siege : null;
                 double bx0 = double.MaxValue, bx1 = double.MinValue, by0 = double.MaxValue, by1 = double.MinValue;
                 if (fought) foreach (var q in wall.Outline) { bx0 = Math.Min(bx0, q.X); bx1 = Math.Max(bx1, q.X); by0 = Math.Min(by0, q.Y); by1 = Math.Max(by1, q.Y); }
                 double wcx = (bx0 + bx1) * .5, wcy = (by0 + by1) * .5;
@@ -596,7 +641,7 @@ namespace Orbis.Flat
                         if((i&1)==0)Line(p,q,fence?.8:2.6,(132,104,94),fence?.7:1.0);
                         continue;
                     }
-                    int stage=fought ? ring.SpanStage(span,siege) : 0;
+                    int stage=scar!=null ? ring.SpanStage(span,scar) : 0;
                     if(stage==3)
                     {
                         Line(p,q,fence?2.4:7,(214,44,32),fence?1.4:2.4,200);
@@ -618,10 +663,21 @@ namespace Orbis.Flat
                     ribbon[2]=q+span.EndOffset*outside; ribbon[3]=q-span.EndOffset*radius;
                     Fill(ribbon,col);
                 }
+                if(repair?.Funded==true && !repair.District && detail && mpp<=2.4 &&
+                    rank==CityDamageSurvey.Rank(repair.StandingMask,enclosures,repair.Ring))
+                {
+                    var site=new CityWatchDamageSite(ring,repair.Section);
+                    if(site.Length>0)
+                    {
+                        var half=site.Outside.Perp*(site.WorkWidth*.48);
+                        var bench=site.Portal?site.Bench+half:site.Bench;
+                        Rebuild(bench-half,bench+half);
+                    }
+                }
                 if(!detail || fallen)continue;
                 foreach(var portal in ring.Portals)
                 {
-                    if(fought && ring.GateLost(portal,siege))continue;
+                    if(scar!=null && ring.GateLost(portal,scar))continue;
                     double jamb=fence?.45:portal.Compact?.64:1.35;
                     for(int side=-1;side<=1;side+=2)
                     {

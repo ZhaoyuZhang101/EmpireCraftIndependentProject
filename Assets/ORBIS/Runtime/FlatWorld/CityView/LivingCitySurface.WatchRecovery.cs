@@ -53,24 +53,7 @@ namespace Orbis.Flat
             }
         }
 
-        int RankOfRing(int era)
-        {
-            int rank=0;
-            if (era<3 && (recoveryMask&4)!=0) ++rank;
-            if (era<2 && (recoveryMask&2)!=0) ++rank;
-            while (rank>0 && (rank>=rings.Count || rings[rank].Rank<0)) --rank;
-            return rank;
-        }
-
-        // A city may have fewer geographical outlines than recorded defensive
-        // rings. Preserve the worst damage where two old outlines coincide.
-        static ulong OverlayStage(ulong a,ulong b)
-        {
-            if(a==0 || b==0)return a|b;
-            for(int i=0;i<40;i+=2)
-                if(((b>>i)&3)>((a>>i)&3)) a=(a & ~(3UL<<i)) | (b & (3UL<<i));
-            return a;
-        }
+        int RankOfRing(int era) => CityDamageSurvey.Rank(recoveryMask,rings,era);
 
         CitySiegeMarks DamageFor(CityStreetWallPlan ring)
         {
@@ -153,7 +136,7 @@ namespace Orbis.Flat
                 if(surveyedWalls[n]!=0)
                 {
                     var scar=damagedRings[rank]??=new CitySiegeMarks();
-                    scar.Damage=OverlayStage(scar.Damage,surveyedWalls[n]);
+                    scar.Damage=CityDamageSurvey.OverlayStage(scar.Damage,surveyedWalls[n]);
                 }
                 for (int sector=0;sector<20;++sector)
                 {
@@ -175,34 +158,7 @@ namespace Orbis.Flat
         {
             // The damage register stores survey sectors, not transient lot
             // indices. Rebuild this association only on a new loss/repair or plan.
-            var centre=plan.City.Site.Centre;
-            var direction=(scar.Section/5) switch
-            {
-                0=>new CityPoint(0,-1),1=>new CityPoint(1,0),2=>new CityPoint(0,1),_=>new CityPoint(-1,0)
-            };
-            var target=span.Length>0 ? span.Centre-span.Outside*18 : centre+direction*30;
-            CityBuilding a=null,b=null,c=null;
-            double d1=double.MaxValue,d2=double.MaxValue,d3=double.MaxValue;
-            void Consider(CityBuilding lot)
-            {
-                if (lot.Facility!=null || lot.Construction>0 || lot.Kind is not
-                    (CityBuildingKind.House or CityBuildingKind.Rowhouse or CityBuildingKind.Villa or CityBuildingKind.Hut
-                    or CityBuildingKind.Longhouse or CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Workshop
-                    or CityBuildingKind.Store or CityBuildingKind.Granary or CityBuildingKind.Warehouse)) return;
-                double dist=CityPoint.Distance(lot.Centre,target);
-                if(span.Length>0 && CityPoint.Dot(lot.Centre-span.Centre,span.Outside)>0) dist+=26;
-                if (dist<d1) { c=b;d3=d2;b=a;d2=d1;a=lot;d1=dist; }
-                else if (dist<d2) { c=b;d3=d2;b=lot;d2=dist; }
-                else if (dist<d3) { c=lot;d3=dist; }
-            }
-            int x=Block((float)target.X),y=Block((float)target.Y);
-            for(int i=x-1;i<=x+1;++i)
-            for(int j=y-1;j<=y+1;++j)
-                if(blocks.TryGetValue(new Vector2Int(i,j),out var lots))
-                    foreach(var lot in lots) Consider(lot);
-            if(a==null)
-                foreach(var group in blocks.Values)
-                foreach(var lot in group) Consider(lot);
+            var (a,b,c)=CityDamageSurvey.Parcels(plan.Layout,plan.City.Site.Centre,scar.Section,span);
             if(a==null) return;
             void Mark(CityBuilding lot,int level)
             {
@@ -221,8 +177,8 @@ namespace Orbis.Flat
             }
             Mark(a,scar.Stage);
             if(surveyedIncident==20*scar.Ring+scar.Section) recentIncident=a;
-            if (d2<d1+19) Mark(b,scar.Stage-1);
-            if (d3<d1+25) Mark(c,scar.Stage-1);
+            Mark(b,scar.Stage-1);
+            Mark(c,scar.Stage-1);
             if(currentRepair.District && currentRepair.Ring==scar.Ring && currentRepair.Section==scar.Section)
                 repairTarget=a;
         }

@@ -3,33 +3,6 @@ using System.Collections.Generic;
 
 namespace Orbis.Flat
 {
-    // On small enclosures one gate can occupy an entire survey sector.
-    // Use its real threshold then, placing the works against the jamb so
-    // that people still have a way through the open centre.
-    internal readonly struct CityWatchDamageSite
-    {
-        internal readonly CityPoint Centre,Outside;
-        internal readonly double Length;
-        internal readonly bool Portal;
-        internal CityPoint Bench => Portal ? Centre+Outside.Perp*(Length*.48) : Centre;
-        internal double WorkWidth => Portal ? Math.Min(2.4,Length*.32) : Length;
-
-        internal CityWatchDamageSite(CityStreetWallPlan ring,int section)
-        {
-            var span=ring?.HitSpan(section)??default;
-            Centre=span.Centre; Outside=span.Outside; Length=span.Length;
-            Portal=false;
-            if(Length>0 || ring==null)return;
-            foreach(var gate in ring.Portals)
-            {
-                if (gate.Section!=section)continue;
-                Centre=gate.Centre; Outside=gate.Outside; Length=gate.Width;
-                Portal=true;
-                break;
-            }
-        }
-    }
-
     // The last few metres of a scheduled market visit. Use the surveyed street
     // through an actual outer gate and keep the entire axle inside its throat.
     // A short alley can admit a runner even when a cart will not fit.

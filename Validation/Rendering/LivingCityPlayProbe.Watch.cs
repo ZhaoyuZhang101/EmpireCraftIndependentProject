@@ -152,6 +152,35 @@ namespace Orbis.Flat
             double Work(double seconds,int crew,bool alarm=false) =>
                 EC.TownWallDefense.AdvanceRecovery(city,site.Key,site.Tile,seconds,crew,alarm);
             void Draw() => layer.Tick(nav,demo.CityMaps,site,angle,.1f,layer.Town,.1f);
+            var plan=layer.Plan;
+            byte[] Map(CityPoint at,CitySiegeMarks marks,string label,bool detail=true)
+            {
+                const int size=384;
+                var chart=CityMapRaster.Render(plan.City,plan.Layout,size,detail?32:180,detail,marks,windowCentre:at);
+                if(label==null)return chart;
+                var t=new Texture2D(size,size,TextureFormat.RGBA32,false,false);
+                try
+                {
+                    t.LoadRawTextureData(chart);
+                    t.Apply();
+                    System.IO.File.WriteAllBytes(System.IO.Path.Combine(Folder,"watch-map-"+label+".png"),t.EncodeToPNG());
+                }
+                finally { UnityEngine.Object.Destroy(t); }
+                return chart;
+            }
+            int Differ(byte[] a,byte[] b)
+            {
+                int different=0;
+                for(int i=0;i<a.Length;i+=4)
+                    if(a[i]!=b[i] || a[i+1]!=b[i+1] || a[i+2]!=b[i+2] || a[i+3]!=b[i+3])++different;
+                return different;
+            }
+            async Task Published(CitySiegeMarks snapshot)
+            {
+                long key=snapshot?.Signature??0;
+                await Wait(()=>demo.CityMaps.ShownSiege(site.Key)==key,"damage map publication "+key,18);
+                Check(layer.Plan==plan,"repair repainted a different street plan");
+            }
             try
             {
                 ext.town_wall_posts=new Dictionary<int,EC.CityExtension.TownWallPost>{{site.Tile,post}};
@@ -165,6 +194,16 @@ namespace Orbis.Flat
                     layer.RepairStock==0 && layer.RepairLift==0 && layer.RepairCourses==0,
                     "missing unfunded ruins or phantom scaffolding or supplies");
                 Shot("watch-06-unfunded");
+                var unpaid=demo.SiegeMarks(site);
+                Check(unpaid?.Reconstruction?.Funded==false && layer.RepairTarget!=null,"missing damage survey");
+                var parcel=layer.RepairTarget.Centre;
+                var intact=Map(parcel,null,null);
+                var ruined=Map(parcel,unpaid,"01-ruins");
+                var wallOnly=new CitySiegeMarks { Damage=unpaid.Damage, FallenWalls=unpaid.FallenWalls,
+                    Remaining=unpaid.Remaining, UnderAttack=unpaid.UnderAttack };
+                int closeLost=Differ(ruined,Map(parcel,wallOnly,null));
+                int farLost=Differ(Map(parcel,unpaid,null,false),Map(parcel,wallOnly,null,false));
+                Check(closeLost>10 && farLost>0,"ruins missing from close or distant sheets");
                 foreach(var pile in new[]{camp,regional,pantry}) pile.Wood=pile.Stone=pile.Grain=500;
                 Check(Work(10,0)==0 && Work(10,3,true)==0 && !job.Funded && pantry.Wood==500,"idle workers consumed material");
                 Check(Work(1,2)==1 && job.Work>0 && job.Workers>0 && job.Funded &&
@@ -173,6 +212,10 @@ namespace Orbis.Flat
                 Draw();
                 Check(layer.RepairFrames>0 && layer.RepairTarget!=null,"no scaffolding at funded homes");
                 var focus=layer.RepairTarget.Centre;
+                var first=demo.SiegeMarks(site);
+                var stocked=Map(focus,first,"02-timber");
+                Check(first.Signature!=unpaid.Signature && first.Reconstruction.Courses==0 &&
+                    focus.Equals(parcel) && Differ(ruined,stocked)>5,"funded scaffold not on the ruined home");
                 float ppm=angle/site.Scale;
                 var ui=app.GetComponentInChildren<UIDocument>().rootVisualElement;
                 Button visit=null;
@@ -186,6 +229,8 @@ namespace Orbis.Flat
                 Check(error<1.5 && layer.Frame.PixelsPerMetre>=12,"work order did not locate the funded site");
                 await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)),ppm*30);
                 await Frames(100);
+                await Published(first);
+                var heldAccess=demo.CityMaps.Access(site.Key);
                 Draw();
                 var centre=layer.Frame.Screen(new Vector3((float)focus.X,.3f,(float)focus.Y));
                 Check(layer.RecoveryAt(centre,out var repairTip) && repairTip.Contains("施工") &&
@@ -250,6 +295,12 @@ namespace Orbis.Flat
                     pantry.Wood==500-job.Order.Timber && camp.Stone==500-job.Order.Stone &&
                     regional.Grain==500-job.Order.Grain,"wrong work phase or invoice charged twice");
                 Shot("watch-07c-worksite");
+                var raised=demo.SiegeMarks(site);
+                var progress=Map(focus,raised,"03-courses");
+                int newCourses=Differ(stocked,progress);
+                Check(raised.Reconstruction.Courses==courses && first.Reconstruction.Courses==0 &&
+                    raised.Signature!=first.Signature && newCourses>4 && Differ(stocked,Map(focus,first,null))==0,
+                    "city map missed a course or retained a mutable payroll record");
                 Check(layer.RecoveryAt(centre,out var laterTip) && laterTip.Contains("砌筑加固") &&
                     laterTip!=repairTip,"progress and inspector are out of sync");
                 paidWork=job.Work;
@@ -262,6 +313,10 @@ namespace Orbis.Flat
                     !layer.Residents.Any(r=>r.Drawn && r.AtWork==layer.RepairTarget),
                     "work crew or hoist remained active without staff");
                 Report($"Rebuilding supplies {initial} -> {late}, courses={courses}, hoist travel={high-low:F3}m, parked={parked:F3}m, labour={job.Work:F1}s");
+                await Published(raised);
+                Check(heldAccess!=null && demo.CityMaps.Access(site.Key)==heldAccess &&
+                    demo.SiegeMarks(site).Signature==raised.Signature,
+                    "wait for workers invalidated streets or changed the worksite");
                 await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)),ppm*9);
                 for(int stage=0;stage<3 && job.Order.District;++stage)
                     Check(Work(job.Order.Seconds-job.Work,1)>0,"district repair stalled");
@@ -275,11 +330,15 @@ namespace Orbis.Flat
                 Check(layer.BuildersDrawn>0 && layer.Residents.Any(r=>r.AtWork==layer.RepairTarget && r.Drawn),
                     "no visible workers repairing the wall");
                 Shot("watch-08-masonry");
+                var pier=layer.RepairTarget.Centre;
+                var scaffolds=Map(pier,demo.SiegeMarks(site),"04-wall");
                 Check(Work(job.Order.Seconds*.78-job.Work,1)>0,"masonry invoice did not advance");
                 Draw();
                 Check(layer.RepairStock>0 && layer.RepairCourses>=4 && layer.RepairLift>0,
                     "masonry lift and repaired shoulders missing");
                 Shot("watch-08b-bonded");
+                int bonded=Differ(scaffolds,Map(pier,demo.SiegeMarks(site),"05-masonry"));
+                Check(bonded>2,"map did not show the new masonry at the wall");
                 Work(9999,3);
                 Draw();
                 Report($"Restored labour={job.Labour:F1}s wood={job.SpentWood} stone={job.SpentStone} rations={job.SpentGrain}");
@@ -287,6 +346,10 @@ namespace Orbis.Flat
                     layer.RepairStock==0 && layer.RepairCourses==0 && layer.RepairLift==0 &&
                     layer.RepairTarget==null && job.Labour>0,"street did not clear after final invoice");
                 Shot("watch-09-restored");
+                var whole=demo.SiegeMarks(site);
+                Check(whole==null && Differ(intact,Map(parcel,whole,"06-restored"))==0,"restored parcel retained damage");
+                await Published(whole);
+                Report($"Damage chart pixels near/far={closeLost}/{farLost}, new courses={newCourses}, stone={bonded}, restored exact, retained access");
                 await Wait(()=>visit.resolvedStyle.display==DisplayStyle.None,"remove completed work control",10);
                 Check(!layer.RecoveryAt(layer.Frame.Screen(new Vector3((float)focus.X,.3f,(float)focus.Y)),out _),
                     "stale damage picking after the final invoice");
