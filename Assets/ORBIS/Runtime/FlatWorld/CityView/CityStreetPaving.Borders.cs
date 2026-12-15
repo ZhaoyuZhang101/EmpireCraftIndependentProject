@@ -50,8 +50,8 @@ namespace Orbis.Flat
                 {
                     var e=streets[i];
                     if(e.Kind>=StreetClass.Expressway)continue;
-                    var a=projection.Apply(e.A);
-                    var b=projection.Apply(e.B);
+                    var a=projection.Apply(join.Trim(farKey,e.A));
+                    var b=projection.Apply(join.Trim(farKey,e.B));
                     double half=peer.HalfWidth(e.Kind)*projection.Scale;
                     if(CityGeometry.SegmentDistance(pivot,a,b,out _)>radius+half+CornerReach ||
                         !added.Add((farKey,i)))continue;

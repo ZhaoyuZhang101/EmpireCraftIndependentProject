@@ -11,6 +11,8 @@ namespace Orbis.Flat
         // centre, no second population and no extra pathfinder per neighbour.
         const double WalkApron=118;
         readonly List<(LivingCitySurface sheet,object source)> walkSheets=new(4);
+        readonly List<(CityStreetJoin join,LivingCitySurface peer,(int,ulong,ulong,ulong) walls,int closed,bool open)> trunkSources=new(2);
+        readonly List<CityStreetPaths.TrunkWalk> trunkWalks=new(2);
         List<(CityPoint a,CityPoint b,float room)> ownWalks, combinedWalks;
         List<(CityPoint a,CityPoint b)> ownStripes, combinedStripes;
 
@@ -38,6 +40,8 @@ namespace Orbis.Flat
             spareWalks?.Clear();
             spareStripes?.Clear();
             walkSheets.Clear();
+            trunkSources.Clear();
+            trunkWalks.Clear();
             ownWalks=null;
             ownStripes=null;
             combinedWalks?.Clear();
@@ -77,7 +81,8 @@ namespace Orbis.Flat
 
         void JoinFootways()
         {
-            if(ownWalks==null || plan.Era<4 || frame.PixelsPerMetre<2.8f)return;
+            if(plan.Era<4){JoinTrunks();return;}
+            if(ownWalks==null || frame.PixelsPerMetre<2.8f)return;
             if(waitForPeer>0 && AwaitingNeighbour()){waitForPeer--;return;}
             waitForPeer=0;
             int count=0;
@@ -126,6 +131,85 @@ namespace Orbis.Flat
             if(routes!=null && (!SameSegments(footways,next) || !SameSegments(crossings,stripes)))refreshFootways=true;
             footways=next;
             crossings=stripes;
+        }
+
+        // A historic street has no raised pavement. Its mouth can already be
+        // aligned while the funded link is unfinished. Pass through only once
+        // both districts have uploaded the same survey and the road is open.
+        void JoinTrunks()
+        {
+            bool changed=false;
+            int n=0;
+            foreach(var join in surveyed)
+            {
+                if(!join.TipA.HasValue || !join.TipB.HasValue)continue;
+                LivingCitySurface peer=null;
+                foreach(var other in adjoining)
+                    if(other.drawing && other.site.Key==join.Other(site.Key) && other.plan.Era<4 &&
+                        Array.IndexOf(other.surveyed,join)>=0){peer=other;break;}
+                bool open=peer!=null && join.Passable && site.City?.Realm!=null && site.City.Realm==peer.site.City?.Realm &&
+                    Town?.UnderSiegeBlockade!=true && Roads?.SettlementOf?.Invoke(peer.site)?.UnderSiegeBlockade!=true;
+                var walls=peer==null?default:(peer.taken,peer.wallOpenings[0],peer.wallOpenings[1],peer.wallOpenings[2]);
+                var state=(join,peer,walls,peer?.closedSides??0,open);
+                if(n==trunkSources.Count)
+                {
+                    trunkSources.Add(state);
+                    trunkWalks.Add(TrunkWalk(join,peer,open));
+                    changed=true;
+                }
+                else if(!trunkSources[n].Equals(state))
+                {
+                    trunkSources[n]=state;
+                    trunkWalks[n]=TrunkWalk(join,peer,open);
+                    changed=true;
+                }
+                n++;
+            }
+            if(n<trunkSources.Count)
+            {
+                trunkSources.RemoveRange(n,trunkSources.Count-n);
+                trunkWalks.RemoveRange(n,trunkWalks.Count-n);
+                changed=true;
+            }
+            if(changed && routes!=null)refreshFootways=true;
+        }
+
+        CityStreetPaths.TrunkWalk TrunkWalk(CityStreetJoin join,LivingCitySurface peer,bool open)
+        {
+            bool first=join.A==site.Key;
+            var tip=(first?join.TipA:join.TipB).Value;
+            var spine=join.Path(site.Key);
+            float half=(float)(first?join.HalfA:join.HalfB);
+            var line=new List<CityPoint>(spine.Length+4){first?spine[0]:spine[spine.Length-1]};
+            if(open)
+            {
+                for(int i=1;i<spine.Length;i++)line.Add(first?spine[i]:spine[spine.Length-1-i]);
+                var far=(first?join.TipB:join.TipA).Value;
+                var projection=join.Into(site.Key);
+                var from=join.Trim(peer.site.Key,far);
+                foreach(var arm in (first?join.Right:join.Left).PublicRoads)
+                {
+                    if(arm.Kind!=StreetClass.Trunk)continue;
+                    CityPoint to;
+                    if(arm.TipA && arm.A.Equals(far))to=arm.B;
+                    else if(arm.TipB && arm.B.Equals(far))to=arm.A;
+                    else continue;
+                    double length=CityPoint.Distance(from,to);
+                    if(length<.1)break;
+                    if(length>45)to=from+(to-from)*(45/length);
+                    int count=(int)Math.Ceiling(CityPoint.Distance(from,to)/12);
+                    var prev=from;
+                    for(int i=1;i<=count;i++)
+                    {
+                        var p=CityPoint.Lerp(from,to,(double)i/count);
+                        if(peer.SealedByWall(prev,p))break;
+                        line.Add(projection.Apply(p));
+                        prev=p;
+                    }
+                    break;
+                }
+            }
+            return new CityStreetPaths.TrunkWalk(tip,line.ToArray(),half);
         }
 
         void AppendWalks(LivingCitySurface peer)

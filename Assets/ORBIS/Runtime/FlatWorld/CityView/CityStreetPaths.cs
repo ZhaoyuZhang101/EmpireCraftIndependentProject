@@ -47,6 +47,19 @@ namespace Orbis.Flat
         internal bool HasCentre(Vector3 focus) => (centre - new Vector2(focus.x,focus.z)).sqrMagnitude < 210*210;
         internal const int MaxRoutes = 22;
 
+        // Pre-sidewalk districts meet along a shared strip of an existing
+        // trunk. Use the same bend as the street mesh and include only its
+        // first neighbouring block, retaining a single bounded A* graph.
+        internal readonly struct TrunkWalk
+        {
+            internal readonly CityPoint Tip;
+            internal readonly CityPoint[] Path;
+            internal readonly float Half;
+            internal TrunkWalk(CityPoint tip,CityPoint[] path,float half)
+            { Tip=tip; Path=path; Half=half; }
+        }
+        internal int JoinedWalks { get; private set; }
+
         static Vector2 XZ(Vector3 p) => new Vector2(p.x,p.z);
         static Vector2 XZ(CityPoint p) => new Vector2((float)p.X,(float)p.Y);
         static Vector2 Point(GraphNode n) => XZ((Vector3)n.position);
@@ -68,7 +81,7 @@ namespace Orbis.Flat
         internal CityStreetPaths(AstarPath engine, CityGrowth city, Vector3 focus, Func<CityPoint,CityPoint,bool> closed,
             IReadOnlyList<(CityPoint a, CityPoint b, float room)> footways, IReadOnlyList<(CityPoint a, CityPoint b)> crossings,
             Func<Vector2,bool> onApproach=null, (int own,float min,float max) projection=default,
-            IReadOnlyList<TownCrowdRoute> occupied=null,bool allVisible=false)
+            IReadOnlyList<TownCrowdRoute> occupied=null,bool allVisible=false,IReadOnlyList<TrunkWalk> trunkWalks=null)
         {
             this.engine = engine;
             era = city.Era;
@@ -88,7 +101,7 @@ namespace Orbis.Flat
             graph=BuildGraph(engine,capacity,g =>
             {
                 g.name = "ORBIS · residential footpaths";
-                PointNode At(int key,CityPoint at,float width)
+                PointNode At(int key,CityPoint at,float width,bool stop=true)
                 {
                     if (key >= 0 && bySurvey.TryGetValue(key, out var old))
                     {
@@ -99,7 +112,7 @@ namespace Orbis.Flat
                     var node = g.AddNode((Int3)new Vector3(pos.x,0,pos.y));
                     if (key >= 0) bySurvey[key] = node;
                     survey.clearance[node] = width;
-                    if ((pos-centre).sqrMagnitude <= 420*420)
+                    if (stop && (pos-centre).sqrMagnitude <= 420*420)
                     {
                         var atNode=Point(node);
                         candidates.Add((points.Count,atNode,0,(atNode-centre).sqrMagnitude));
@@ -178,12 +191,37 @@ namespace Orbis.Flat
                 }
                 // Split long roads so the urban traffic can also stop between junctions.
                 // Roads leading out of a closed gate are cut on either side of its actual leaves.
+                TrunkWalk Tail(CityPoint p)
+                {
+                    if(trunkWalks!=null)
+                        for(int i=0;i<trunkWalks.Count;i++)
+                            if(CityPoint.Distance(p,trunkWalks[i].Tip)<.0001)return trunkWalks[i];
+                    return default;
+                }
+                void ContinueRoad(TrunkWalk walk,int id)
+                {
+                    if(walk.Path==null || walk.Path.Length<2 || !bySurvey.TryGetValue(id,out var previous))return;
+                    for(int j=1;j<walk.Path.Length;j++)
+                    {
+                        var p=walk.Path[j];var last=walk.Path[j-1];
+                        if((p-origin).Length>610 || closed!=null && closed(last,p))return;
+                        var next=At(-1,p,walk.Half,j==walk.Path.Length-1);
+                        GraphNode.Connect(previous,next,(uint)Math.Max(1,Math.Ceiling(CityPoint.Distance(last,p)*1000)));
+                        previous=next;
+                    }
+                    JoinedWalks++;
+                }
                 foreach (var i in source.EdgesNear(origin,origin,550))
                 {
                     var e = source.Edges[i];
                     if (e.Class == StreetClass.Rail || e.Class == StreetClass.Expressway) continue;
                     var a = source.PA(e);
                     var b = source.PB(e);
+                    bool trunk=e.Class==StreetClass.Trunk && !e.Bridge;
+                    var start=trunk?Tail(a):default;
+                    var end=trunk?Tail(b):default;
+                    if(start.Path!=null)a=start.Path[0];
+                    if(end.Path!=null)b=end.Path[0];
                     float width = (float)source.RoadHalfWidth(e.Class);
                     double span = CityPoint.Distance(a,b);
                     if (span < .015) continue;
@@ -200,6 +238,8 @@ namespace Orbis.Flat
                         last = p;
                         prev = here;
                     }
+                    ContinueRoad(start,e.A);
+                    ContinueRoad(end,e.B);
                 }
             });
             if (points.Count < 2 || Routes.Count==MaxRoutes) return;

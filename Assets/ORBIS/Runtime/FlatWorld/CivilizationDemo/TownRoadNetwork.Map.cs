@@ -34,6 +34,9 @@ namespace Orbis.Flat
         {
             internal CityStreetAccess Left, Right;
             internal TownMapRoad Paid;
+            internal CityStreetJoin Seam;
+            internal bool Passable;
+            internal int SurveyVersion;
             internal readonly List<TownMapRoad> Surfaces = new();
             internal void Dispose()
             {
@@ -62,31 +65,47 @@ namespace Orbis.Flat
             {
                 var x=visible[i];
                 var ax=StreetMaps.Access(x.Key);
-                if(ax==null || ax.Era<4 || x.City?.Realm==null)continue;
+                if(ax==null || ax.Pioneer || x.City?.Realm==null)continue;
                 for(int j=i+1;j<visible.Count;j++)
                 {
                     var y=visible[j];
                     if(x.City.Realm!=y.City?.Realm)continue;
                     var ay=StreetMaps.Access(y.Key);
-                    if(ay==null || ay.Era<4)continue;
+                    if(ay==null || ay.Pioneer)continue;
+                    bool historic=ax.Era<4 || ay.Era<4;
+                    if(historic && (ax.Ends.Count==0 || ay.Ends.Count==0))continue;
                     double reach=ax.Reach*x.Scale + ay.Reach*y.Scale + Math.Max(x.Scale,y.Scale)*42;
                     if(Separation(x.Location,y.Location)>reach)continue;
                     var link=FindLink(x.Key,y.Key);
-                    if(link!=null && (!link.Open || link.Building))continue;
+                    bool passable=link==null ? !historic : link.Open && !link.Building &&
+                        link.RejectedA==null && link.RejectedB==null && link.Road?.BuiltProgress>=.99999f;
+                    if(!passable && !historic)continue;
                     bool stable=x.Key<y.Key;
                     var left=stable?ax:ay;var right=stable?ay:ax;
                     var a=stable?x:y;var b=stable?y:x;
                     var key=(a.Key,b.Key);
-                    if(!junctions.TryGetValue(key,out var joint) || joint.Left!=left || joint.Right!=right || joint.Paid!=link?.Road)
+                    bool rebuild=!junctions.TryGetValue(key,out var joint) || joint.Left!=left || joint.Right!=right ||
+                        joint.Paid!=link?.Road || joint.Passable!=passable;
+                    if(!rebuild && historic && joint.Seam!=null && joint.SurveyVersion!=StreetMaps.StreetRevision)
+                    {
+                        // Publishing a distant town need not invalidate both
+                        // paving meshes and their shared walking graph.
+                        joint.SurveyVersion=StreetMaps.StreetRevision;
+                        rebuild=ThirdPartyObstruction(a,b,joint.Seam);
+                    }
+                    if(rebuild)
                     {
                         if(budget<=0)continue;
                         budget--;
                         joint?.Dispose();
-                        joint=new Joint { Left=left,Right=right,Paid=link?.Road };
-                        JoinCorners(a,b,joint);
+                        joint=new Joint { Left=left,Right=right,Paid=link?.Road,Passable=passable,
+                            SurveyVersion=StreetMaps.StreetRevision };
+                        if(historic)joint.Seam=MeetTrunks(a,b,left,right,passable);
+                        else JoinCorners(a,b,joint);
                         junctions[key]=joint;
                     }
                     joint.Seen=stamp;
+                    if(joint.Seam!=null){borderStreets.Add(joint.Seam);DistrictJoins++;}
                     DistrictJoins+=joint.Surfaces.Count;
                     foreach (var surface in joint.Surfaces)
                     {
@@ -113,6 +132,112 @@ namespace Orbis.Flat
             borderStreets.Clear();
             completedStreets.Clear();
             DistrictJoins=0;
+        }
+
+        // Adjacent surveys stop at opposite sides of their allocation line.
+        // The narrow band between them is often smaller than a carriageway.
+        // Where the two end caps already overlap, trim just the two dead-end
+        // arms and share a tangent bend. Never add a free bridge or corridor.
+        CityStreetJoin MeetTrunks(TownSite a,TownSite b,CityStreetAccess left,CityStreetAccess right,bool passable)
+        {
+            if(left.Pioneer || right.Pioneer || a.Scale<=0 || b.Scale<=0 ||
+                a.City?.Realm==null || a.City.Realm!=b.City?.Realm)return null;
+            var town=SettlementOf?.Invoke(a);
+            if(town==null)return null;
+            var kind=StreetClass.Trunk;
+            double halfA=left.HalfWidth(kind),halfB=right.HalfWidth(kind)*b.Scale/a.Scale;
+            double half=Math.Min(halfA,halfB);
+            CityPoint Local(TownSite site,PlanetLocation location)
+            {
+                var p=site.LocalMetres(location);
+                return new CityPoint(p.x,p.y);
+            }
+            bool Dry(CityPoint p)=>town.SurveyTerrain(new Vector2((float)p.X,(float)p.Y),true)==UrbanTerrainKind.DryFlat;
+            double best=double.MaxValue;
+            CityStreetJoin match=null;
+            foreach(var p in left.Ends)
+            foreach(var q in right.Ends)
+            {
+                if(p.Kind!=kind || q.Kind!=kind)continue;
+                var tail=Local(a,q.World(b));
+                var delta=tail-p.Point;
+                double gap=delta.Length;
+                if(gap>halfA+halfB+.001)continue;
+                var dir=(Local(a,q.World(b,1))-tail).Normalized;
+                double facing=-CityPoint.Dot(p.Out,dir);
+                if(facing<.72 || CityPoint.Dot(delta,p.Out)<-half || CityPoint.Dot(delta,dir)>half)continue;
+                double cost=gap+8*(1-facing);
+                if(cost>=best)continue;
+                double u=left.TailLength(p),v=right.TailLength(q);
+                var start=p.Point-p.Out*u;
+                var end=Local(a,q.World(b,-v));
+                double reach=CityPoint.Distance(start,end);
+                if(reach<.5 || CityPoint.Dot(end-start,p.Out)<.5*reach ||
+                    CityPoint.Dot(start-end,dir)<.5*reach)continue;
+                var control=start+p.Out*(reach/3);
+                var finish=end+dir*(reach/3);
+                int steps=Math.Clamp((int)Math.Ceiling(reach/2.3),4,12);
+                var path=new CityPoint[steps+1];
+                path[0]=start;
+                for(int i=1;i<=steps;i++)
+                {
+                    double t=i/(double)steps,s=1-t;
+                    path[i]=start*(s*s*s)+control*(3*s*s*t)+finish*(3*s*t*t)+end*(t*t*t);
+                }
+                var entryB=Local(b,p.World(a,-u));
+                var exitB=q.Point-q.Out*v;
+                var join=new CityStreetJoin(a,b,left,right,kind,half*a.Scale,path,entryB,exitB,p.Point,q.Point,passable);
+                bool clear=true;
+                for(int i=1;i<path.Length && clear;i++)
+                {
+                    var x=path[i-1];var y=path[i];
+                    var r=join.PathB[i-1];var s=join.PathB[i];
+                    if(left.Parcels.Blocked(x,y,half+.10) || left.Curtains?.Blocked(x,y,half+.08)==true ||
+                        right.Parcels.Blocked(r,s,join.HalfB+.10) || right.Curtains?.Blocked(r,s,join.HalfB+.08)==true)
+                    {clear=false;break;}
+                    var edge=(y-x).Normalized.Perp*half;
+                    int count=Math.Max(1,(int)Math.Ceiling((y-x).Length));
+                    for(int j=i==1?0:1;j<=count;j++)
+                    {
+                        var z=CityPoint.Lerp(x,y,(double)j/count);
+                        if(!Dry(z) || !Dry(z+edge) || !Dry(z-edge)){clear=false;break;}
+                    }
+                }
+                if(clear && !ThirdPartyObstruction(a,b,join)){match=join;best=cost;}
+            }
+            return match;
+        }
+
+        // A third town can grow onto a previously clear junction. A local
+        // bend must not be allowed to substitute for a gate on that sheet.
+        bool ThirdPartyObstruction(TownSite a,TownSite b,CityStreetJoin join)
+        {
+            if(StreetMaps==null)return false;
+            var path=join.PathA;
+            var centre=path[path.Length/2];
+            double radius=0;
+            foreach(var p in path)radius=Math.Max(radius,CityPoint.Distance(centre,p));
+            PlanetLocation World(CityPoint p)=>a.Offset(new Vector2((float)p.X,(float)p.Y));
+            var nearby=new List<(TownSite site,CityStreetAccess access)>();
+            StreetMaps.Surroundings(World(centre),(radius+join.HalfA+.35)*a.Scale,nearby);
+            foreach(var (site,access) in nearby)
+            {
+                if(site.Key==a.Key || site.Key==b.Key)continue;
+                double width=(join.HalfA+.10)*a.Scale/site.Scale;
+                CityPoint Local(CityPoint p)
+                {
+                    var v=site.LocalMetres(World(p));
+                    return new CityPoint(v.x,v.y);
+                }
+                var from=Local(path[0]);
+                for(int i=1;i<path.Length;i++)
+                {
+                    var to=Local(path[i]);
+                    if(access.Parcels.Blocked(from,to,width) || access.Curtains?.Blocked(from,to,width)==true)return true;
+                    from=to;
+                }
+            }
+            return false;
         }
 
         void JoinCorners(TownSite a,TownSite b,Joint joint)
@@ -309,6 +434,29 @@ namespace Orbis.Flat
         (PlanetLocation[] Path,int Start,int End) Approach(Link link,int[] tiles,CityStreetAccess a,CityStreetAccess b)
         {
             var A=link.A; var B=link.B;
+            // A local road between a farm and its own market sometimes has
+            // an obsolete waypoint behind the farm. Follow the shared dry
+            // mouth into the measured gate instead of bisecting its fields.
+            if(link.Plan==null && tiles.Length<=5 && a!=null && b!=null && (a.Era<4 || b.Era<4))
+            {
+                var seam=MeetTrunks(A,B,a,b,false);
+                if(seam!=null)
+                {
+                    var path=new List<PlanetLocation>(seam.PathA.Length+2);
+                    if(a.ThresholdBehind(seam.PathA[0],out var first))path.Add(first.World(A));
+                    foreach(var p in seam.PathA)path.Add(A.Offset(new Vector2((float)p.X,(float)p.Y)));
+                    if(b.ThresholdBehind(seam.PathB[seam.PathB.Length-1],out var last))path.Add(last.World(B));
+                    if(link.Road.FitsRoute(path,.034f,.034f,.034f,corridor))
+                    {
+                        // The two approaches replace every old tile centre
+                        // on this short local survey. Keep the old symbols
+                        // attached to their visible ends, including the bend
+                        // no longer touched by a vertex of the new road.
+                        int head=(tiles.Length+1)/2;
+                        return(path.ToArray(),head,tiles.Length-head);
+                    }
+                }
+            }
             CityStreetAccess.Entry left=default,right=default;
             bool leftSet=false,rightSet=false;
             int start=1,end=1;
@@ -352,23 +500,23 @@ namespace Orbis.Flat
                 Meet(A,a,true);
                 Meet(B,b,false);
                 if(leftSet && rightSet && Separation(way[0],way[1])<angle*1.9 &&
-                    !(a.StoneGates && b.StoneGates))
+                    !a.MeasuredGates && !b.MeasuredGates)
                     return (Fillet(A,left,B,right),start,end);
             }
-            // Keep a short, straight threshold on the outside of a stone
+            // Keep a short, straight threshold on the outside of a measured
             // gate. The approach may turn sharply onto a retained A* waypoint.
             // Subdivide the apron so corner smoothing cannot shave the doorway.
             void Threshold(TownSite site,CityStreetAccess.Entry gate,bool first)
             {
                 int at=first?0:way.Count-1;
                 double gap=Separation(way[at],way[at+(first?1:-1)])/site.Scale;
-                if(gap<8 || gap>100)return;
+                if(gap<8)return;
                 double reach=Math.Min(6,gap*.31);
                 for(int j=1;j<=3;j++)
                     way.Insert(first?j:way.Count-j,gate.World(site,reach*j/3));
             }
-            if(leftSet && a.StoneGates)Threshold(A,left,true);
-            if(rightSet && b.StoneGates)Threshold(B,right,false);
+            if(leftSet && a.MeasuredGates)Threshold(A,left,true);
+            if(rightSet && b.MeasuredGates)Threshold(B,right,false);
             // The gateway has a short straight throat before the first bend.
             if (leftSet && a.Pioneer && Separation(way[0],way[1])>A.Scale*6)
                 way.Insert(1,left.World(A,3));

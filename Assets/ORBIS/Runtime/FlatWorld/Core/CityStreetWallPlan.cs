@@ -6,25 +6,74 @@ namespace Orbis.Flat
     // A measured, read-only view of one surveyed outline. The generator marks gates
     // on the ring street; that street can be several metres inside the actual wall.
     // Cutting intervals on the perimeter also handles a portal crossing vertex zero.
-    public sealed class CityStreetWallPlan
+    public sealed partial class CityStreetWallPlan
     {
         public readonly struct Portal
         {
             public readonly CityPoint Centre, Along, Outside;
-            public readonly double Station, Width;
+            // The door is a chord. At a bend its width is less than the
+            // corresponding arc removed from the curtain.
+            public readonly double Station, Width, HalfArc;
             public readonly int Face, Section;
-            internal Portal(CityPoint p,CityPoint along,CityPoint outside,double s,int face,int section,double width)
-            { Centre=p; Along=along; Outside=outside; Station=s; Face=face; Section=section; Width=width; }
+            public readonly bool Compact;
+            internal Portal(CityPoint p,CityPoint along,CityPoint outside,double s,int section,
+                double width,double halfArc,bool compact)
+            {
+                Centre=p; Along=along; Outside=outside; Station=s;
+                Face=section/5; Section=section; Width=width; HalfArc=halfArc; Compact=compact;
+            }
         }
         public readonly struct Span
         {
             public readonly CityPoint A, B, Centre, Outside;
+            public readonly CityPoint StartOffset, EndOffset;
+            public bool Bends => CityPoint.Dot(StartOffset-Outside,StartOffset-Outside)>1e-9 ||
+                CityPoint.Dot(EndOffset-Outside,EndOffset-Outside)>1e-9;
             public readonly int Gate, Section;
             public readonly double Length;
+            readonly double runAt,runLength,turnAt,turnLength;
             internal Span(CityPoint a,CityPoint b,CityPoint outside,int gate,int section)
+                : this(a,b,outside,gate,section,outside,outside) {}
+            internal Span(CityPoint a,CityPoint b,CityPoint outside,int gate,int section,
+                CityPoint startOffset,CityPoint endOffset,double runAt=0,double runLength=0,
+                double turnAt=0,double turnLength=0)
             {
                 A=a; B=b; Centre=(a+b)*.5; Outside=outside;
+                StartOffset=startOffset; EndOffset=endOffset;
                 Gate=gate; Section=section; Length=CityPoint.Distance(a,b);
+                this.runAt=runAt;this.runLength=runLength;
+                this.turnAt=turnAt;this.turnLength=turnLength;
+            }
+
+            // Projected chainage along a course at a signed offset. Its inner
+            // and outer rows can have different counts of full-sized stones.
+            // Neither a sector boundary nor a mesh batch restarts the spacing.
+            public double Course(double outward,double nominal,out double station,out double pitch)
+            {
+                double width=Length+CityPoint.Dot(EndOffset-StartOffset,(B-A).Normalized)*outward;
+                station=runAt+outward*turnAt;
+                double length=runLength+outward*turnLength;
+                pitch=length/Math.Max(1,Math.Round(length/nominal));
+                return width;
+            }
+
+            // Follow the shared cross sections. A short Hermite transition
+            // softens survey corners without displacing an actual doorway,
+            // spreading a sharp turn into a neighbouring street, or lifting
+            // the masonry off the ground. Parameter t is monotone along AB.
+            public CityPoint Trace(double t,double outward)
+            {
+                var p=A+StartOffset*outward;
+                var q=B+EndOffset*outward;
+                if(t<=0)return p;
+                if(t>=1)return q;
+                var delta=q-p;
+                double d0=-CityPoint.Dot(delta,StartOffset)/Math.Max(.5,CityPoint.Dot(Outside,StartOffset));
+                double d1=-CityPoint.Dot(delta,EndOffset)/Math.Max(.5,CityPoint.Dot(Outside,EndOffset));
+                double cap=Math.Min(1.1,Length*.36);
+                d0=Math.Max(-cap,Math.Min(cap,d0));
+                d1=Math.Max(-cap,Math.Min(cap,d1));
+                return p+delta*t+Outside*(t*(1-t)*((1-t)*d0-t*d1));
             }
         }
 
@@ -60,20 +109,25 @@ namespace Orbis.Flat
         {
             var main=MainWalls(city,null);
             if(main.Count==0)return Array.Empty<Portal>();
-            return new CityStreetWallPlan(main[0],0,city.Graph,null,portalsOnly:true).Portals;
+            return new CityStreetWallPlan(main[0],0,city.Graph,city.Site.Terrain,portalsOnly:true).Portals;
         }
 
-        public static List<CityStreetWallPlan> Build(CityGrowth city)
+        public static List<CityStreetWallPlan> Build(CityGrowth city) => Build(city,false);
+
+        // A static overview has no paths and no active damage. Keep its spans
+        // identical, but skip the collision index and walkability samples.
+        internal static List<CityStreetWallPlan> Build(CityGrowth city,bool mapOnly)
         {
             var minor = new List<CityWall>();
             var main = MainWalls(city,minor);
             var rings = new List<CityStreetWallPlan>();
-            for (int i=0;i<main.Count;i++) rings.Add(new CityStreetWallPlan(main[i],i,city.Graph,city.Site.Terrain));
-            foreach (var hamlet in minor) rings.Add(new CityStreetWallPlan(hamlet,-1,city.Graph,city.Site.Terrain));
+            for (int i=0;i<main.Count;i++) rings.Add(new CityStreetWallPlan(main[i],i,city.Graph,city.Site.Terrain,mapOnly:mapOnly));
+            foreach (var hamlet in minor) rings.Add(new CityStreetWallPlan(hamlet,-1,city.Graph,city.Site.Terrain,mapOnly:mapOnly));
             return rings;
         }
 
-        CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets,ICityTerrain terrain,bool portalsOnly=false)
+        CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets,ICityTerrain terrain,
+            bool portalsOnly=false,bool mapOnly=false)
         {
             Wall=wall;
             Rank=rank;
@@ -92,67 +146,62 @@ namespace Orbis.Flat
             hx=Math.Max(1,(x1-x0)*.5); hy=Math.Max(1,(y1-y0)*.5);
             Length=vertex[p.Count];
             if (Length<.01) return;
-            foreach (var mark in Wall.Gates)
-            {
-                double closest=double.MaxValue, station=0;
-                var entry=mark;
-                // Prefer the point where a through-road crosses the curtain. A
-                // radial projection of the ring-street marker would miss oblique roads.
-                foreach (int id in streets.EdgesNear(mark,mark,18))
-                {
-                    var e=streets.Edges[id];
-                    if (e.Class==StreetClass.Rail || e.Class==StreetClass.Expressway) continue;
-                    var a=streets.PA(e); var b=streets.PB(e);
-                    if (CityGeometry.SegmentDistance(mark,a,b,out _)>1) continue;
-                    for (int k=0;k<p.Count;k++)
-                    {
-                        if (!CityGeometry.Intersect(a,b,p[k],p[(k+1)%p.Count],out double t,out _)) continue;
-                        var candidate=CityPoint.Lerp(a,b,t);
-                        double d=CityPoint.Distance(candidate,mark);
-                        if (d<18 && d<closest) { closest=d; entry=candidate; }
-                    }
-                }
-                closest=double.MaxValue;
-                for (int k=0;k<p.Count;k++)
-                {
-                    double d=CityGeometry.SegmentDistance(entry,p[k],p[(k+1)%p.Count],out double t);
-                    if (d>=closest) continue;
-                    closest=d;
-                    station=vertex[k]+t*(vertex[k+1]-vertex[k]);
-                }
-                // Leave room for both flanking towers and an actual section of
-                // wall. Several road segments can mark the very same land gate.
-                if (GateAt(station,Timber?10:24)>=0) continue;
-                var left=At(station-HalfGate); var right=At(station+HalfGate);
-                var u=(right-left).Normalized;
-                if (u.Length<.9) continue;
-                var centre=(left+right)*.5;
-                int section=SectionAt(centre);
-                Portals.Add(new Portal(centre,u,u.Perp*winding,station,section/5,section,(right-left).Length));
-            }
+            var crossings=SurveyPortals(streets,terrain);
             if(portalsOnly)return;
             // Split at the corners and the exact threshold of every opening. No
             // segment straddles a door leaf, irrespective of the zoom level.
             var cuts=new List<double>(vertex);
             foreach (var g in Portals)
             {
-                cuts.Add(Wrap(g.Station-HalfGate));
-                cuts.Add(Wrap(g.Station+HalfGate));
+                cuts.Add(Wrap(g.Station-g.HalfArc));
+                cuts.Add(Wrap(g.Station+g.HalfArc));
             }
             cuts.Sort();
-            for (int k=1;k<cuts.Count;k++)
+            // Start in masonry rather than the middle of a portal which
+            // straddles station zero. Each door gets exactly one straight
+            // threshold plus, for oblique streets, two short return walls.
+            int first=0;
+            for(int i=0;i+1<cuts.Count;i++)
+                if(cuts[i+1]-cuts[i]>1e-6 && GateAt((cuts[i+1]+cuts[i])*.5)<0){first=i;break;}
+            int previous=-1;
+            for (int k=0;k+1<cuts.Count;k++)
             {
-                double begin=cuts[k-1], size=cuts[k]-begin;
-                if (size<1e-6) continue;
-                int n=(int)Math.Ceiling(size/(Timber?6:12));
-                for (int j=0;j<n;j++)
+                int i=(first+k)%(cuts.Count-1);
+                double begin=cuts[i],end=cuts[i+1];
+                if(end-begin<1e-6)continue;
+                int index=GateAt((begin+end)*.5);
+                if(index<0)Append(At(begin),At(end),-1);
+                else if(index!=previous)
                 {
-                    var a=At(begin+size*j/n); var b=At(begin+size*(j+1)/n);
-                    if ((b-a).Length<1e-6) continue;
-                    var outward=(b-a).Normalized.Perp*winding;
-                    Spans.Add(new Span(a,b,outward,GateAt(begin+size*(j+.5)/n,HalfGate),SectionAt((a+b)*.5)));
+                    var door=Portals[index];
+                    var half=door.Along*(door.Width*.5);
+                    Append(At(door.Station-door.HalfArc),door.Centre-half,-1);
+                    Append(door.Centre-half,door.Centre+half,index);
+                    Append(door.Centre+half,At(door.Station+door.HalfArc),-1);
+                }
+                previous=index;
+            }
+            void Append(CityPoint start,CityPoint end,int gate)
+            {
+                double distance=CityPoint.Distance(start,end);
+                if(distance<1e-6)return;
+                int count=(int)Math.Ceiling(distance/(Timber?6:12));
+                var outward=(end-start).Normalized.Perp*winding;
+                var a=start;
+                for(int j=1;j<=count;j++)
+                {
+                    var b=j==count?end:CityPoint.Lerp(start,end,(double)j/count);
+                    Spans.Add(new Span(a,b,outward,gate,SectionAt((a+b)*.5)));
+                    a=b;
                 }
             }
+            ClearReturns(streets,terrain,crossings);
+            RoundReturns(streets,terrain);
+            double measured=0;
+            foreach(var piece in Spans)measured+=piece.Length;
+            Length=measured;
+            JoinSpans();
+            if(mapOnly)return;
             // Neighbouring pieces follow the same outline. Bound short runs
             // once so a street query need not intersect the entire perimeter.
             groupBounds=new (double,double,double,double)[(Spans.Count+GroupSize-1)/GroupSize];
@@ -232,12 +281,12 @@ namespace Orbis.Flat
             i=Math.Max(0,~i-1);
             return CityPoint.Lerp(pts[i],pts[(i+1)%pts.Count],(s-vertex[i])/(vertex[i+1]-vertex[i]));
         }
-        int GateAt(double s,double radius)
+        int GateAt(double s)
         {
             for (int i=0;i<Portals.Count;i++)
             {
                 double d=Math.Abs(Portals[i].Station-s);
-                if (Math.Min(d,Length-d)<radius) return i;
+                if (Math.Min(d,Length-d)<Portals[i].HalfArc) return i;
             }
             return -1;
         }

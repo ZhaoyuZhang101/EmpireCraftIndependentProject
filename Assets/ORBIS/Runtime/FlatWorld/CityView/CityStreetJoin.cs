@@ -7,7 +7,6 @@ namespace Orbis.Flat
     {
         readonly double[] widths;
         internal double HalfWidth(StreetClass kind) => widths[(int)kind];
-        // A short paid road may already run from one stone gate to another.
         // Only pave an existing entrance, never a new opening in a curtain.
         internal bool StoneMouth(TownSite site, PlanetLocation at, out StreetClass kind, out double half)
         {
@@ -38,10 +37,54 @@ namespace Orbis.Flat
             half=widths[(int)kind];
             return half>0;
         }
+
+        // Do not move a through junction, bridge, house entrance or gate.
+        // Only the free end of the final dry length may be drawn back.
+        internal double TailLength(Entry end)
+        {
+            foreach(var e in roads)
+            {
+                if(e.Kind!=end.Kind || !(e.TipA && e.A.Equals(end.Point)) &&
+                    !(e.TipB && e.B.Equals(end.Point)))continue;
+                double room=CityPoint.Distance(e.A,e.B)*.72;
+                foreach(var gate in gates)
+                {
+                    double d=CityPoint.Distance(end.Point,gate.Point);
+                    if(d<room+4)room=d-4;
+                }
+                return Math.Max(0,Math.Min(10,room));
+            }
+            return 0;
+        }
+
+        internal bool ThresholdBehind(CityPoint mouth,out Entry entrance)
+        {
+            entrance=default;
+            double best=22;
+            foreach(var gate in gates)
+            {
+                var delta=mouth-gate.Point;
+                if(gate.Kind!=StreetClass.Trunk || delta.Length>=best ||
+                    CityPoint.Dot(delta,gate.Out)<delta.Length*.7)continue;
+                bool same=false;
+                foreach(var edge in roads)
+                {
+                    if(edge.Kind!=gate.Kind ||
+                        CityGeometry.SegmentDistance(gate.Point,edge.A,edge.B,out _)>.01 ||
+                        CityGeometry.SegmentDistance(mouth,edge.A,edge.B,out _)>.01)continue;
+                    same=true;
+                    break;
+                }
+                if(!same)continue;
+                entrance=gate;
+                best=delta.Length;
+            }
+            return best<22;
+        }
     }
 
-    // A detached survey of an existing, fully open connection. It has no
-    // construction state, ownership or pathfinding rights of its own.
+    // A detached survey of an existing connection. Two overlapping road caps
+    // can be joined visually before the funded works open to through traffic.
     internal sealed class CityStreetJoin
     {
         internal readonly int A, B, Era;
@@ -50,6 +93,8 @@ namespace Orbis.Flat
         internal readonly double HalfA, HalfB;
         internal readonly CityPoint[] PathA, PathB;
         internal readonly Transform IntoA, IntoB;
+        internal readonly CityPoint? TipA,TipB;
+        internal readonly bool Passable;
 
         // Fit the two true mouths, not two projected pixels. A change of chart
         // near a pole or at the date line must not reverse the side of a street.
@@ -75,9 +120,11 @@ namespace Orbis.Flat
         }
 
         internal CityStreetJoin(TownSite a,TownSite b,CityStreetAccess left,CityStreetAccess right,
-            StreetClass kind,double halfAngle,CityPoint[] path,CityPoint firstB,CityPoint lastB)
+            StreetClass kind,double halfAngle,CityPoint[] path,CityPoint firstB,CityPoint lastB,
+            CityPoint? tipA=null,CityPoint? tipB=null,bool passable=true)
         {
             A=a.Key; B=b.Key;
+            TipA=tipA;TipB=tipB;Passable=passable;
             Left=left; Right=right;
             Era=Math.Min(left.Era,right.Era);
             Kind=kind;
@@ -93,5 +140,11 @@ namespace Orbis.Flat
         internal int Other(int key)=>key==A?B:A;
         internal CityPoint[] Path(int key)=>key==A?PathA:PathB;
         internal Transform Into(int key)=>key==A?IntoA:IntoB;
+        internal CityPoint Trim(int key,CityPoint p)
+        {
+            var tip=key==A?TipA:TipB;
+            if(!tip.HasValue || CityPoint.Distance(p,tip.Value)>.0001)return p;
+            return key==A?PathA[0]:PathB[PathB.Length-1];
+        }
     }
 }

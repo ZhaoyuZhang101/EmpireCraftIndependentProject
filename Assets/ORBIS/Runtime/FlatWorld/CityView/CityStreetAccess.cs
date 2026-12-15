@@ -40,9 +40,12 @@ namespace Orbis.Flat
         internal readonly double BuildingFootprint;
         internal readonly List<Entry> Ends = new();
         internal readonly CityParcelIndex Parcels=new();
+        internal readonly CityParcelIndex Curtains;
+        internal double ObstacleRadius=>Math.Max(Parcels.Radius,Curtains?.Radius??0);
         readonly List<Edge> roads = new();
         readonly List<Entry> gates = new();
         internal readonly bool StoneGates;
+        internal readonly bool MeasuredGates;
         internal bool HasStreets => roads.Count>0;
         internal readonly double Reach;
 
@@ -129,14 +132,11 @@ namespace Orbis.Flat
             }
             // Join only real outgoing streets. Degree-two corners and facade
             // outlines are never used as free-standing road ends.
-            if (Era>=4)
+            foreach(var e in roads)
             {
-                foreach(var e in roads)
-                {
-                    if(e.Kind==StreetClass.Expressway)continue;
-                    if(e.TipA)Ends.Add(new Entry(e.A,(e.A-e.B).Normalized,e.Kind));
-                    if(e.TipB)Ends.Add(new Entry(e.B,(e.B-e.A).Normalized,e.Kind));
-                }
+                if(e.Kind==StreetClass.Expressway || Era<4 && e.Kind!=StreetClass.Trunk)continue;
+                if(e.TipA)Ends.Add(new Entry(e.A,(e.A-e.B).Normalized,e.Kind));
+                if(e.TipB)Ends.Add(new Entry(e.B,(e.B-e.A).Normalized,e.Kind));
             }
             foreach(var lot in layout.Lots)
                 foreach(var b in lot.Buildings)
@@ -148,31 +148,47 @@ namespace Orbis.Flat
                     if(b.Footprint!=null) BuildingFootprint+=Math.Abs(CityGeometry.SignedArea(b.Footprint));
                 }
             SurveyDepots(layout);
-            // A ring-street marker may still be several metres inside the
-            // curtain. Match the real road crossing used by the gate mesh,
-            // so wagons and their paving leave along the portal normal.
-            if(Era>=2 && Era<=3 && city.Walls.Count>0)
+            // Both a timber stockade and a stone curtain must accept regional
+            // roads at a measured threshold. A dry approach can belong to the
+            // same graph edge as a bridge: the whole edge was excluded above
+            // so a carriageway could not be joined in the middle of the water.
+            if(Era>3 || city.Walls.Count==0)return;
+            Curtains=new CityParcelIndex();
+            var entrances=CityStreetWallPlan.RoadFrontage(city,Curtains);
+            foreach(var gate in entrances)
             {
-                foreach(var gate in CityStreetWallPlan.OuterPortals(city))
+                double best=double.MaxValue;
+                Entry found=default;
+                foreach(int id in g.EdgesNear(gate.Centre,gate.Centre,2))
                 {
-                    if(!Nearest(gate.Centre,true,out var road,2) ||
-                        CityPoint.Distance(road.Point,gate.Centre)>1.35 || road.Kind>=StreetClass.Expressway)continue;
-                    gates.Add(new Entry(road.Point,gate.Outside,road.Kind));
+                    var edge=g.Edges[id];
+                    if(edge.Class>=StreetClass.Expressway || edge.Bridge && !spans.Contains(id))continue;
+                    var a=g.PA(edge);var b=g.PB(edge);
+                    double d=CityGeometry.SegmentDistance(gate.Centre,a,b,out var t);
+                    if(d>1.35)continue;
+                    var point=CityPoint.Lerp(a,b,t);
+                    if(Math.Max(Math.Abs(point.X),Math.Abs(point.Y))>extent-3 ||
+                        city.Site.Terrain?.IsWater(point.X,point.Y)==true)continue;
+                    double facing=Math.Abs(CityPoint.Dot((b-a).Normalized,gate.Outside));
+                    double score=d+(1-facing)*.9+(edge.Class==StreetClass.Lane?.36:0);
+                    if(score>=best)continue;
+                    found=new Entry(point,gate.Outside,edge.Class);
+                    best=score;
                 }
-                if(gates.Count>0){ StoneGates=true; return; }
+                if(best<double.MaxValue)gates.Add(found);
             }
-            // Keep legacy ring-street stops for trade. They do not certify a
-            // portal for widening the strip or laying a joint stone pavement.
-            // Only the outermost standing perimeter accepts traffic from outside.
-            for(int i=city.Walls.Count-1;i>=0;i--)
+            if(gates.Count>0)
             {
-                var wall=city.Walls[i];
-                if(wall.Demolished || wall.Outline==null || !CityGeometry.Contains(wall.Outline,city.Site.Centre))continue;
-                foreach(var gate in wall.Gates)
-                    if(Nearest(gate,true,out var found) && CityPoint.Distance(gate,found.Point)<12)
-                        gates.Add(new Entry(found.Point,gate.Normalized,found.Kind));
-                if(gates.Count!=0)break;
+                MeasuredGates=true;
+                StoneGates=Era>=2;
+                return;
             }
+            // A planned entrance which has not yet acquired a through street
+            // can still receive a narrow trade path. Its real mouth remains
+            // authoritative even if the nearest stop is on the inner ring.
+            foreach(var gate in entrances)
+                if(Nearest(gate.Centre,true,out var found,12) && CityPoint.Distance(gate.Centre,found.Point)<12)
+                    gates.Add(new Entry(gate.Centre,gate.Outside,found.Kind));
         }
 
         bool Nearest(CityPoint target,bool exact,out Entry found, double range=double.PositiveInfinity)

@@ -193,10 +193,115 @@ namespace Orbis.Flat
             return refine && Good(raw) ? raw : null;
         }
 
+        // A coast can leave room for a wall but no room to offset it six
+        // metres further out. Allocate that corridor before cutting the
+        // streets and lots. One failed shoulder must not place the entire
+        // curtain on the centreline of the ring street.
+        List<CityPoint> ShoreWall(List<CityPoint> original,CityWall wall,bool outer)
+        {
+            int n=original.Count;
+            var line=new List<CityPoint>(n);
+            var room=new double[n];
+            var normals=new CityPoint[n];
+            // The exposed footings are 1.88 and 2.28 metres from the
+            // centreline. Reserve the actual shoulder in half-metre steps.
+            double clearance=outer?2.35:2.0;
+            bool fit=true;
+            for(int i=0;i<n;i++)
+            {
+                var a=original[(i+n-1)%n];var p=original[i];var b=original[(i+1)%n];
+                var normal=(outer?(b-a).Normalized:((p-a).Normalized+(b-p).Normalized).Normalized).Perp*(-1);
+                normals[i]=normal;
+                var q=p+normal*6.5;
+                line.Add(q);
+                room[i]=6.5;
+                while(room[i]>.001 && !Clear(p+normal*room[i],clearance))
+                { fit=false;room[i]=Math.Max(0,room[i]-.5); }
+            }
+            for(int i=0;i<n;i++)
+            {
+                int j=(i+1)%n;
+                if(CityPoint.Dot(line[j]-line[i],original[j]-original[i])<=0 || !DryLine(line[i],line[j],2))
+                {fit=false;break;}
+            }
+            if(fit){wall.Outline=line;return original;}
+
+            // Spread a setback gradually rather than introducing a new
+            // hairpin at the last unconstrained survey post. Limit the
+            // displacement at a concave turn before the inner offset flips.
+            for(int pass=0;pass<10;pass++)
+            {
+                bool changed=false;
+                for(int i=0;i<n;i++)
+                {
+                    int j=(i+1)%n;
+                    var a=original[i];var b=original[j];
+                    double allowance=CityPoint.Distance(a,b)*.47;
+                    double change=CityPoint.Dot(normals[i]-normals[j],(b-a).Normalized);
+                    if(change>.001)
+                    {
+                        double limit=allowance*1.72/change;
+                        if(room[i]>limit || room[j]>limit)
+                        {room[i]=Math.Min(room[i],limit);room[j]=Math.Min(room[j],limit);changed=true;}
+                    }
+                    if(room[i]>room[j]+allowance){room[i]=room[j]+allowance;changed=true;}
+                    if(room[j]>room[i]+allowance){room[j]=room[i]+allowance;changed=true;}
+                    if(!DryLine(a+normals[i]*room[i],b+normals[j]*room[j],2) && room[i]+room[j]>.001)
+                    {
+                        room[i]=Math.Max(0,room[i]-.5);
+                        room[j]=Math.Max(0,room[j]-.5);
+                        changed=true;
+                    }
+                }
+                if(!changed)break;
+            }
+            var street=new List<CityPoint>(n);
+            for(int i=0;i<n;i++)
+            {
+                var p=original[i];var normal=normals[i];
+                line[i]=p+normal*room[i];
+                // A half-metre allowance keeps the paved shoulder clear on
+                // the inside of a bend when the two offset lengths differ.
+                double inset=7-room[i];
+                while(inset>.001 && !Clear(p-normal*inset,2))
+                    inset=Math.Max(0,inset-1);
+                street.Add(p-normal*inset);
+            }
+            // Tight inlets can bend back on themselves as the inner course
+            // is offset. Clip only the short loop, leaving the main body and
+            // the old crossing axes intact.
+            void ClipReturns(List<CityPoint> points)
+            {
+                for(int i=0;i<points.Count && points.Count>4;i++)
+                {
+                    int count=points.Count;
+                    for(int k=2;k<=Math.Min(24,count-3);k++)
+                    {
+                        int j=(i+k)%count;
+                        var a=points[i];var b=points[(i+1)%count];
+                        if(!CityGeometry.Intersect(a,b,points[j],points[(j+1)%count],out double t,out _))continue;
+                        var cut=CityPoint.Lerp(a,b,t);
+                        if(CityPoint.Distance(cut,C)<.1)continue;
+                        points[(i+1)%count]=cut;
+                        int start=(i+2)%count;
+                        int tail=Math.Min(k-1,count-start);
+                        points.RemoveRange(start,tail);
+                        if(tail<k-1)points.RemoveRange(0,k-1-tail);
+                        i=Math.Max(-1,i-k);
+                        break;
+                    }
+                }
+            }
+            ClipReturns(line);
+            ClipReturns(street);
+            wall.Outline=line;
+            return CityGeometry.Contains(street,C)?street:original;
+        }
+
         void PlanByShore(CityWall wall, List<CityPoint> ring, CityPoint axis)
         {
             terrainBound=true;
-            Core=ring;
+            Core=ShoreWall(ring,wall,false);
             Graph.Kill(e=>e.Class!=StreetClass.Trunk && e.Era<2 &&
                 CityGeometry.Contains(Core,CityPoint.Lerp(Graph.PA(e),Graph.PB(e),.5)));
             // Keep gates where the actual trade routes enter the rampart.
@@ -207,17 +312,6 @@ namespace Orbis.Flat
             InsertRing(Core,StreetClass.Street);
             Field.FillPolygon(CityField.Core,Core);
             wall.RingStreet=Core;
-            wall.Outline=new List<CityPoint>(Core.Count);
-            for(int i=0;i<Core.Count;i++)
-            {
-                CityPoint a=Core[(i+Core.Count-1)%Core.Count], b=Core[i], c=Core[(i+1)%Core.Count];
-                var normal=((b-a).Normalized+(c-b).Normalized).Normalized.Perp*(-1);
-                var q=b+normal*6.5;
-                wall.Outline.Add(Clear(q,2.8)?q:b);
-            }
-            for(int i=0;i<Core.Count;i++)
-                if(!DryLine(wall.Outline[i],wall.Outline[(i+1)%Core.Count],2))
-                { wall.Outline=new List<CityPoint>(Core); break; }
             Walls.Add(wall);
             OldRadius=MaxDistance(Core);
             CityPoint mid=CityGeometry.Centroid(Core);

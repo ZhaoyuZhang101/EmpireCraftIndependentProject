@@ -61,7 +61,7 @@ namespace Orbis.Flat
         void PrepareStreets()
         {
             connected.Clear();
-            if(plan.Era>=2)(districtOwner??this).Roads?.StreetConnections(site.Key,connected);
+            (districtOwner??this).Roads?.StreetConnections(site.Key,connected);
             PrepareStreetBed();
         }
 

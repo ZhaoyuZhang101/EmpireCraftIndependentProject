@@ -105,7 +105,7 @@ namespace Orbis.Flat
         void IndexStreetWalls()
         {
             streetWalls?.Clear();
-            if(plan.Era>=4 || rings.Count==0)return;
+            if(plan.Era>=4 || rings.Count==0 && trunkSources.Count==0)return;
             streetWalls??=new();
             void Add(CityPoint a,CityPoint b,float half)
             {
@@ -133,6 +133,30 @@ namespace Orbis.Flat
                     if((closedSides&(1<<gate.Face))==0 || ring.GateLost(gate,damage))continue;
                     var width=gate.Along*(gate.Width*.5);
                     Add(gate.Centre-width,gate.Centre+width,.15f);
+                }
+            }
+            foreach(var source in trunkSources)
+            {
+                if(!source.open)continue;
+                var peer=source.peer;
+                var chart=source.join.Into(site.Key);
+                var spine=source.join.Path(peer.site.Key);
+                var at=source.join.A==peer.site.Key?spine[0]:spine[spine.Length-1];
+                foreach(var ring in peer.rings)
+                {
+                    if(peer.Fallen(ring))continue;
+                    var damage=peer.Damage(ring);
+                    float half=CityStreetRampartArt.Width(peer.Tier(ring))*.5f*(float)chart.Scale;
+                    foreach(var span in ring.Spans)
+                        if(span.Gate<0 && CityPoint.Distance(span.Centre,at)<62 && ring.SpanStage(span,damage)<3)
+                            Add(chart.Apply(span.A),chart.Apply(span.B),half);
+                    foreach(var gate in ring.Portals)
+                    {
+                        if((peer.closedSides&(1<<gate.Face))==0 || ring.GateLost(gate,damage) ||
+                            CityPoint.Distance(gate.Centre,at)>62)continue;
+                        var width=gate.Along*(gate.Width*.5);
+                        Add(chart.Apply(gate.Centre-width),chart.Apply(gate.Centre+width),.15f);
+                    }
                 }
             }
         }
