@@ -8,6 +8,30 @@ namespace Orbis.Flat
 {
     internal sealed partial class TownRoadNetwork
     {
+        // The station survey survives culling and changes of magnification.
+        // Only these stretches have a permanent above-ground easement. A
+        // rendered inter-city ribbon can be culled, tunnelled or shared.
+        internal bool ConflictsWithRail(TownSite site,CityPoint a,CityPoint b,double roadHalf)
+        {
+            if(site==null || StreetMaps?.Access(site.Key)?.Railway is not CityRailTerminal stop)return false;
+            double clearance=roadHalf+1.72;
+            var left=stop.Stop-stop.Axis*stop.NegativeReach;
+            var right=stop.Stop+stop.Axis*stop.PositiveReach;
+            if(CityGeometry.SegmentDistance(stop.Stop,a,b,out _)>
+                Math.Max(52,Math.Max(stop.NegativeReach,stop.PositiveReach))+clearance)return false;
+            if(CityGeometry.TouchesParcel(a,b,roadHalf+.12,stop.Plot) ||
+                CityGeometry.TouchesParcel(a,b,roadHalf+.12,stop.Walk) ||
+                stop.NegativeTerminus && CityGeometry.SegmentDistance(left+stop.Axis,a,b,out _)<clearance ||
+                stop.PositiveTerminus && CityGeometry.SegmentDistance(right-stop.Axis,a,b,out _)<clearance)return true;
+            var road=b-a;
+            if(road.Length>.01 && Math.Abs(CityPoint.Dot(road.Normalized,stop.Axis))<.43)return false;
+            return CityGeometry.Intersect(a,b,left,right,out _,out _) ||
+                CityGeometry.SegmentDistance(a,left,right,out _)<clearance ||
+                CityGeometry.SegmentDistance(b,left,right,out _)<clearance ||
+                CityGeometry.SegmentDistance(left,a,b,out _)<clearance ||
+                CityGeometry.SegmentDistance(right,a,b,out _)<clearance;
+        }
+
         static PlanetLocation RailGeo(TownSite town,CityPoint p) =>
             town.Offset(new Vector2((float)p.X,(float)p.Y));
 
@@ -83,64 +107,133 @@ namespace Orbis.Flat
             bool negative=b.ExitDirection(RegionalPassengerService.Approach(to,map,line))<0;
             if(!positive)head*= -1;
             if(!negative)tail*= -1;
-            if(CityPoint.Dot(head,along)<.14 || CityPoint.Dot(tail,along)<.14)return false;
+            // A through service and a diverging service can leave by the
+            // same end of a terminal. Allow a broad turn beyond its switch.
+            // A strict forward-only projection forced the branch to return
+            // via the old central city cell and left a kink at the station.
+            if(CityPoint.Dot(head,along)<-.64 || CityPoint.Dot(tail,along)<-.64)return false;
             double reachA=positive?a.PositiveReach:a.NegativeReach;
             double reachB=(negative?b.NegativeReach:b.PositiveReach)*to.Scale/from.Scale;
-            var start=p+head*Math.Min(distance*.24,Math.Max(6,reachA-1));
-            var end=q-tail*Math.Min(distance*.24,Math.Max(6,reachB-from.Scale/to.Scale));
+            double share=Math.Min(1,distance*.71/(reachA+reachB));
+            var start=p+head*Math.Max(6,(reachA-1)*share);
+            var end=q-tail*Math.Max(6,(reachB-to.Scale/from.Scale)*share);
             double length=CityPoint.Distance(start,end);
+            if(length<unit*.45)return false;
             var u=start+head*(length*.31);
             var v=end-tail*(length*.31);
             railTowns.Clear();
             StreetMaps.Surroundings(RailGeo(from,(p+q)*.5),distance*.67*from.Scale+angle,railTowns);
-            int count=Math.Clamp((int)Math.Ceiling(length/(unit*.23)),10,52);
+            int count=Math.Clamp((int)Math.Ceiling(length/(unit*.16)),14,64);
             var track=new PlanetLocation[count+3];
             track[0]=way[0];track[track.Length-1]=way[way.Count-1];
             double best=double.MaxValue;
             bool found=false;
+            var chord=(end-start).Normalized;
+            // A cubic whose control points both face back along the chord
+            // can make a cusp immediately outside a common throat. Join two
+            // circular arcs by their common tangent instead. Keep this small
+            // search off the ordinary, forward facing station path.
+            if(Math.Min(CityPoint.Dot(head,chord),CityPoint.Dot(tail,chord))<.18)
+            {
+                for(int trial=0;trial<5;trial++)
+                {
+                    double radius=unit*(.46+.066*((trial+1)/2)*(trial%2==0?1:-1));
+                    if(!TangentRoute(start,end,head,tail,radius,unit,from,way[0],way[way.Count-1],
+                        out var turn,out double extra))continue;
+                    Score(turn,extra*.15+unit*unit*.066/radius);
+                }
+                if(found)return true;
+            }
             for(int trial=0;trial<9;trial++)
             {
                 double bend=unit*.145*((trial+1)/2)*(trial%2==1?-1:1);
                 if(Math.Abs(bend)>.25*length)break;
                 var before=p;
+                var previous=head;
                 double penalty=Math.Abs(bend)*.12;
                 bool valid=true;
                 for(int j=0;j<=count;j++)
                 {
                     double t=(double)j/count,h=1-t;
                     var at=start*(h*h*h)+u*(3*h*h*t)+v*(3*h*t*t)+end*(t*t*t)+along.Perp*(bend*16*h*h*t*t);
-                    if(CityPoint.Dot(at-before,along)<0){valid=false;break;}
+                    var direction=(at-before).Normalized;
+                    double turn=CityPoint.Dot(direction,previous);
+                    if(turn<.78 || j==count && CityPoint.Dot(direction,tail)<.78)
+                    {valid=false;break;}
+                    penalty+=unit*1.12*(1-turn);
+                    previous=direction;
                     track[j+1]=RailGeo(from,at);
                     before=at;
                 }
                 if(!valid)continue;
+                Score(track,penalty);
+                if(best==0)break;
+            }
+            return found;
+
+            void Score(PlanetLocation[] candidate,double penalty)
+            {
                 bool underground=false;
-                for(int i=1;i<track.Length;i++)
+                for(int i=1;i<candidate.Length;i++)
                 {
                     bool covered=false;
                     foreach(var (town,access) in railTowns)
                     {
                         bool seat=town==from || town==to;
-                        var x=RailLocal(town,track[i-1]);
-                        var y=RailLocal(town,track[i]);
+                        var x=RailLocal(town,candidate[i-1]);
+                        var y=RailLocal(town,candidate[i]);
                         double w=angle*(seat?.04:.068)/town.Scale+.14;
                         if(access.Parcels.Blocked(x,y,w) || access.Curtains?.Blocked(x,y,w)==true ||
                             access.Crops?.Blocked(x,y,w+CityLayout.FieldVerge)==true){covered=true;break;}
                     }
                     if(covered)
                     {
-                        penalty+=Separation(track[i-1],track[i])/from.Scale;
+                        penalty+=Separation(candidate[i-1],candidate[i])/from.Scale;
                         if(!underground)penalty+=unit*.75;
                     }
                     underground=covered;
-                    if(penalty>=best)break;
+                    if(penalty>=best)return;
                 }
-                if(penalty>=best || !ContinuousDryRail(line,track))continue;
+                if(penalty>=best || !ContinuousDryRail(line,candidate))return;
                 best=penalty;
-                way.Clear();way.AddRange(track);found=true;
-                if(penalty==0)break;
+                way.Clear();way.AddRange(candidate);found=true;
             }
-            return found;
+        }
+
+        static bool TangentRoute(CityPoint a,CityPoint b,CityPoint head,CityPoint tail,double r,double unit,
+            TownSite chart,PlanetLocation origin,PlanetLocation destination,out PlanetLocation[] path,out double extra)
+        {
+            path=null;extra=double.MaxValue;
+            for(int s=-1;s<=1;s+=2)
+            for(int t=-1;t<=1;t+=2)
+            {
+                var left=a+head.Perp*(s*r);
+                var right=b+tail.Perp*(t*r);
+                var d=right-left;
+                double cross=(t-s)*r;
+                if(d.Length<=Math.Abs(cross)+unit*.16)continue;
+                var tangent=CityPoint.FromAngle(d.Angle-Math.Asin(cross/d.Length));
+                double headTurn=Math.Atan2(CityPoint.Cross(head,tangent),CityPoint.Dot(head,tangent));
+                double tailTurn=Math.Atan2(CityPoint.Cross(tangent,tail),CityPoint.Dot(tangent,tail));
+                if(s*headTurn<0 || t*tailTurn<0 || Math.Abs(headTurn)>2.68 || Math.Abs(tailTurn)>2.68)continue;
+                var enter=left-tangent.Perp*(s*r);
+                var leave=right-tangent.Perp*(t*r);
+                double distance=CityPoint.Distance(enter,leave);
+                double added=(Math.Abs(headTurn)+Math.Abs(tailTurn))*r+distance-CityPoint.Distance(a,b);
+                if(added>=extra || added>CityPoint.Distance(a,b)*.47)continue;
+                int n=Math.Max(1,(int)Math.Ceiling(Math.Abs(headTurn)/.114));
+                int m=Math.Max(1,(int)Math.Ceiling(Math.Abs(tailTurn)/.114));
+                int k=Math.Max(1,(int)Math.Ceiling(distance/(.15*unit)));
+                var points=new PlanetLocation[n+k+m+3];
+                points[0]=origin;
+                points[1]=RailGeo(chart,a);
+                for(int j=1;j<=n;j++)points[j+1]=RailGeo(chart,left+(a-left).Rotate(headTurn*j/n));
+                for(int j=1;j<=k;j++)points[n+j+1]=RailGeo(chart,CityPoint.Lerp(enter,leave,(double)j/k));
+                for(int j=1;j<=m;j++)points[n+k+j+1]=RailGeo(chart,right+(leave-right).Rotate(tailTurn*j/m));
+                points[points.Length-1]=destination;
+                extra=added;path=points;
+            }
+            return path!=null;
         }
 
         bool ContinuousDryRail(IntercityRailLink line,PlanetLocation[] points)
