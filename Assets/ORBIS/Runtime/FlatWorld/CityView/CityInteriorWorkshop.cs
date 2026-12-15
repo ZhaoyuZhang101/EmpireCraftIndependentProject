@@ -104,6 +104,76 @@ namespace Orbis.Flat
             LedgerTable(3.204f,2.809f);Stool(3.19f,2.011f,1);
         }
 
+        // A fitted joiner's shop. These are fixtures in the floor mesh:
+        // saleable boards and doors only exist in CarpenterStock, which
+        // reads the order. The central aisle and assembly top stay clear.
+        void JoineryFittings()
+        {
+            int frame=modern?InkBlue:Walnut,rule=modern?Steel:Straw;
+            // A freestanding tool rail against the solid bay beside the
+            // window. Do not attach tools to an independently lowered wall.
+            for(int s=-1;s<=1;s+=2)
+                Post(3.258f+s*.816f,3.574f,2.169f,frame,.11f);
+            Box(3.258f,.816f,3.491f,1.732f,1.322f,.128f,modern?Teal:Oak);
+            Box(3.258f,2.126f,3.47f,1.858f,.086f,.251f,frame);
+            Box(3.273f,1.488f,3.361f,1.625f,.101f,.157f,Walnut);
+            for(int i=0;i<4;i++)
+            {
+                float x=2.602f+i*.194f;
+                Box(x,1.168f+i*.053f,3.351f,.061f+i*.013f,.387f-i*.053f,.044f,Steel);
+                m.Drum(x,1.566f,3.351f,.055f,.301f,.072f,(i&1)==0?Pine:Straw,6);
+                m.Drum(x,1.571f,3.351f,.065f,.045f,.062f,Bronze,6);
+            }
+            // Wooden mallet, marking square and the graduated bench edge.
+            Box(3.474f,1.169f,3.34f,.071f,.654f,.071f,Pine);
+            Box(3.474f,1.718f,3.34f,.318f,.175f,.161f,Straw);
+            Box(3.955f,1.157f,3.347f,.072f,.735f,.045f,rule);
+            Box(3.838f,1.153f,3.347f,.296f,.077f,.083f,frame);
+            Box(0,.823f,1.536f,2.654f,.018f,.098f,rule);
+            for(int i=-9;i<=9;i++)
+                Box(i*.135f,.841f,1.516f,.012f,.006f,i%3==0?.073f:.036f,Coal);
+            for(int s=-1;s<=1;s+=2)
+            {
+                Box(s*.678f,.332f,1.092f,1.334f,.332f,.872f,Oak);
+                Box(s*.678f,.368f,.642f,1.264f,.24f,.051f,Pine);
+                Box(s*.678f,.465f,.592f,.327f,.062f,.078f,frame);
+            }
+            // Window drafting desk. Draw the stiles and rails on a rolled
+            // pattern in pre-industrial shops or a blueprint in later eras.
+            Table(-.196f,3.259f,3.418f,.855f,.789f,modern?InkBlue:Oak);
+            int paper=modern?0x386484:Cream,ink=modern?Porcelain:Walnut;
+            Box(-.338f,.789f,3.254f,1.834f,.014f,.68f,paper);
+            for(int s=-1;s<=1;s+=2)
+            {
+                Box(-.338f+s*.713f,.803f,3.254f,.047f,.005f,.552f,ink);
+                Box(-.338f,.803f,3.254f+s*.252f,1.413f,.005f,.046f,ink);
+                if(!modern)Box(-.338f+s*.897f,.809f,3.254f,.072f,.065f,.727f,Canvas);
+            }
+            Box(-.338f,.803f,3.254f,.046f,.005f,.456f,ink);
+            Book(-1.561f,.791f,3.187f,Terra);
+            Cup(.961f,.789f,3.339f,true);
+            for(int i=-1;i<=1;i++)
+                Bar(.961f,.865f,3.339f,.958f+i*.056f,1.098f+i*.036f,3.308f,.026f,i==0?Coal:Straw);
+            // A shallow offcut basket and brush sit beside the clamp,
+            // outside the worker's stance and the route to the doorway.
+            m.Drum(-2.163f,0,1.159f,.231f,.442f,.333f,Oak,10,Pine);
+            m.Rim(-2.163f,.113f,1.159f,.261f,.036f,.051f,frame,10);
+            m.Rim(-2.163f,.438f,1.159f,.334f,.039f,.065f,Straw,10);
+            m.Drum(-2.163f,.443f,1.159f,.308f,.007f,.308f,Walnut,10);
+            Bar(-2.211f,.454f,1.111f,-2.358f,.826f,1.224f,.058f,Pine);
+            Box(-2.184f,.451f,1.099f,.247f,.084f,.102f,Canvas);
+            // Tag the two empty racks without faking warehouse contents.
+            for(int side=-1;side<=1;side+=2)
+            {
+                float x=side<0?-3.608f:3.167f,z=side<0?-2.766f:-3.017f;
+                int label=side<0?Terra:Teal;
+                Box(x,1.271f,z,.797f,.014f,.512f,label);
+                Box(x,1.286f,z,.562f,.008f,.347f,Cream);
+                for(int i=0;i<3;i++)Box(x-.047f,1.294f,z+(i-1)*.082f,.342f-.053f*i,.006f,.024f,Walnut);
+                Book(x+.564f,1.271f,z+.104f,label);
+            }
+        }
+
         void Workshop()
         {
             Rack(-3.608f,-2.766f,1.996f,2);
@@ -239,7 +309,7 @@ namespace Orbis.Flat
                     for(int j=0;j<3;j++)Box(i*.657f+(j%2)*.302f,j*.29f,1.006f,.643f,.278f,.387f,modern?Steel:Terra);
                     break;
 
-                default:
+                case CityInteriorUse.Carpentry:
                     Table(0,1.088f,3.28f,1.1f,.822f);
                     for(int i=-1;i<=1;i+=2)Box(i*1.466f,.824f,1.274f,.211f,.188f,.494f,Walnut);
                     // Bench dogs and screw stops hold a panel, not a
@@ -253,6 +323,7 @@ namespace Orbis.Flat
                     }
                     Box(-3.691f,1.537f,3.405f,1.918f,.173f,.092f,Walnut);
                     Table(3.14f,2.839f,1.98f,1.049f);
+                    JoineryFittings();
                     break;
             }
         }
