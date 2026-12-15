@@ -253,7 +253,7 @@ namespace Orbis.Flat
             {
                 int mullions = Mathf.Max(2, Mathf.RoundToInt(w / .55f));
                 for (int i = 0; i <= mullions; i++)
-                    a.Box(cx - w * .46f + w * .92f * i / mullions, .06f, zFront - .08f, .035f, h * .72f, .04f, MDarkMetal);
+                    a.Box(cx - w * .46f + w * .92f * i / mullions, .06f, zFront - .08f, .035f, h * .72f + .012f, .04f, MDarkMetal);
                 a.Box(cx - w * .30f, .06f, zFront - .09f, w * .18f, h * .66f, .03f, MDarkMetal); // door frame
             }
             // Sloped canvas awning + glowing signboard band
@@ -397,8 +397,8 @@ namespace Orbis.Flat
                 Panel(centre, y - .026f, width + .056f, height + .052f, .009f, 0x263439);
                 Panel(centre, y, width, height, .014f, glass);
                 Panel(centre, y + height * .73f, width, height * .27f, .017f, MGlass);
-                Panel(centre, y + height * .69f, width, .023f, .020f, MDarkMetal);
-                Panel(centre, y, .024f, height, .022f, MSteel);
+                Panel(centre, y + height * .69f, width, .024f, .020f, 0xa3aba4);
+                Panel(centre, y, .027f, height, .022f, 0xb8bab0);
                 Panel(centre, y - .047f, width + .094f, .048f, .026f, 0xc5b79f);
                 var centrePoint = origin + along * centre + outward * .021f;
                 GlowPane(centrePoint.x, y, centrePoint.z,
@@ -607,7 +607,7 @@ namespace Orbis.Flat
         {
             const float w = 3f, d = 1.90f, cz = .32f, h = 1.65f;
             const float front = cz - d * .41f, back = cz + d * .41f - .030f;
-            a.Box(0, 0, cz - .015f, w * .78f, h, back - front, 0xe9dcc0);
+            a.Box(0, 0, cz - .015f, w * .78f, h - .113f, back - front, 0xe9dcc0);
             var shop = new ShopWall(a, 0, front, -1);
             var rear = new ShopWall(a, 0, back, 1);
             shop.Panel(0, .06f, w * .70f, h * .74f, .071f, MGlass);
@@ -626,8 +626,15 @@ namespace Orbis.Flat
                 shop.Panel(side * .287f, .04f, .058f, 1.22f, .081f, 0x61432d);
                 shop.Panel(side * .78f, .04f, .032f, 1.22f, .081f, 0x61432d);
             }
-            Taper(a, 0, h * .82f, front - .28f, w * .80f, .56f, -.18f, w * .80f, .56f, 0x2d5e48);
-            a.Box(0, h * .86f, front - .05f, w * .60f, h * .14f, .06f, MWood);
+            // End the sloping canvas before the nearest parasol. The timber
+            // cornice is also the floor of the loft, with one exposed top.
+            var eave = P(-1.13f, 1.342f, front);
+            var lip = eave + P(0, -.134f, -.319f);
+            var across = Vector3.right * 2.26f;
+            a.Quad(eave, lip, lip + across, eave + across, Vector3.up, 0x385f4d);
+            a.Quad(lip, lip + across, lip + across - Vector3.up * .097f, lip - Vector3.up * .097f,
+                Vector3.back, 0x284839);
+            a.Box(0, 1.364f, front - .025f, w * .60f, .162f, .072f, MWood);
             a.Box(0, h - .113f, cz - .015f, 2.42f, .113f, d * .82f + .03f, 0x674c35);
             float topX = w * .12f, topZ = cz + d * .05f;
             a.Box(topX, h, topZ, w * .48f, 1.15f, d * .62f, MWood);
@@ -649,7 +656,18 @@ namespace Orbis.Flat
             {
                 float x = i * w * .30f, z = cz - d * .5f - .52f;
                 a.Box(x, 0, z, .05f, 1.30f, .05f, MDarkMetal);
-                a.Round(x, 1.28f, z, .34f, .34f, .16f, 0, i == 0 ? MAwnRed : MParasol, a.simple ? 4 : 8);
+                var centre = P(x, 1.28f, z);
+                var previous = centre + Vector3.right * .34f;
+                int count = a.simple ? 4 : 8;
+                for (int k = 1; k <= count; k++)
+                {
+                    float angle = (k % count) * Mathf.PI * 2 / count;
+                    var next = centre + P(Mathf.Cos(angle) * .34f, 0, Mathf.Sin(angle) * .34f);
+                    uint cloth = (k & 1) == 0 ? MParasol : i == 0 ? 0xbb503eu : 0xdfc590u;
+                    a.Tri(centre, previous, next, Vector3.down, MParasol);
+                    a.Tri(centre + Vector3.up * .16f, previous, next, Vector3.up, cloth);
+                    previous = next;
+                }
                 if (!a.simple) a.Round(x, 0, z, .17f, .17f, .40f, 1f, MWood, 6);
             }
             if (!a.simple) a.Round(w * .46f, 0, cz - d * .2f, .14f, .14f, .24f, 1f, MConcrete, 6);

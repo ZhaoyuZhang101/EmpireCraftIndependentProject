@@ -90,6 +90,43 @@ namespace Orbis.Flat
             return (glass/(float)samples.Length,counts.Values.Max()/(float)samples.Length,counts.Count);
         }
 
+        // Coincident flat roof caps can alternate with each other at grazing
+        // angles. Only compare differently painted horizontal top triangles.
+        static int ConflictingCaps(Mesh mesh)
+        {
+            var v=mesh.vertices;
+            var t=mesh.triangles;
+            var n=mesh.normals;
+            var c=mesh.colors32;
+            int conflicts=0;
+            bool Separate(int i,int j)
+            {
+                for(int k=0;k<3;k++)
+                {
+                    var a=v[t[i+k]];
+                    var edge=v[t[i+(k+1)%3]]-a;
+                    bool outside=true;
+                    for(int l=0;l<3;l++)
+                    {
+                        var p=v[t[j+l]]-a;
+                        if(edge.z*p.x-edge.x*p.z>.000001f){outside=false;break;}
+                    }
+                    if(outside)return true;
+                }
+                return false;
+            }
+            for(int i=0;i<t.Length;i+=3)
+            {
+                if(n[t[i]].y<.99999f)continue;
+                for(int j=0;j<i;j+=3)
+                {
+                    if(n[t[j]].y<.99999f || Math.Abs(v[t[i]].y-v[t[j]].y)>.0001f || c[t[i]].Equals(c[t[j]]))continue;
+                    if(!Separate(i,j) && !Separate(j,i))conflicts++;
+                }
+            }
+            return conflicts;
+        }
+
         static async Task CheckFrontages()
         {
             app.SetFieldSaveTestPause(true);
@@ -124,7 +161,8 @@ namespace Orbis.Flat
                 var far=TownArchitecture.ModernMesh(kind,true,spec.v);
                 var group=demo.Streets.ValidationShop(near,spec.p);
                 int close=(int)near.GetIndexCount(0)/3,distant=(int)far.GetIndexCount(0)/3;
-                Report($"FORM {spec.id} near={close} far={distant} bounds={near.bounds.size}/{far.bounds.size} " +
+                int atRisk=ConflictingCaps(near)+ConflictingCaps(far);
+                Report($"FORM {spec.id} caps={atRisk} near={close} far={distant} bounds={near.bounds.size}/{far.bounds.size} " +
                     $"visible={group.count} groups={group.draws} centre={group.at} pixel={group.pixel}");
                 if(group.count>0)views.Add((spec.id,group.at));
                 buildings+=group.count;
@@ -133,7 +171,7 @@ namespace Orbis.Flat
                 reduced+=distant*group.count;
                 nearSum+=close;
                 farSum+=distant;
-                if(near.subMeshCount!=1 || far.subMeshCount!=1 || near==far || close<=distant ||
+                if(atRisk>0 || near.subMeshCount!=1 || far.subMeshCount!=1 || near==far || close<=distant ||
                     near!=TownArchitecture.ModernMesh(kind,false,spec.v) || close>1200 || distant>200 ||
                     (near.bounds.min-far.bounds.min).sqrMagnitude>.000001f ||
                     (near.bounds.max-far.bounds.max).sqrMagnitude>.000001f ||
