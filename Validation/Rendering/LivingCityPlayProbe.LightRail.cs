@@ -14,7 +14,8 @@ namespace Orbis.Flat
     {
         internal (string car,string stop) ValidationTramPick(StreetTram train,int index)
         {
-            var cab=CoachPose(train,1).MultiplyPoint3x4(new Vector3(0,2.41f,.27f));
+            // Probe the exposed part of the coach between the two canopies.
+            var cab=CoachPose(train,1).MultiplyPoint3x4(new Vector3(0,2.41f,-2.65f));
             var platform=PlatformBasis(train,train.Line.Stops[index]);
             var totem=platform.MultiplyPoint3x4(new Vector3(2.82f,4.08f,7.84f));
             LightRailAt(frame.Screen(cab),out var a);
@@ -203,7 +204,8 @@ namespace Orbis.Flat
             var label=v.ValidationTramPick(train,index);
             Report($"LRT {tag} station={label.stop} car={label.car} doors={trip.DoorTravel:F2}");
             Check(trip.Boarding && trip.Doors && trip.DoorTravel<.25 && v.TramCoaches==2 && v.TramLamps==2 &&
-                label.car?.Contains("人")==true && label.stop?.Contains("站")==true,"invalid rolling stock or picking");
+                label.car?.Contains("人")==true && label.stop?.Contains($"第 {index+1} 站")==true,
+                "invalid rolling stock or picking");
             if(stop.Interchange>0)Check(label.stop.Contains("换乘地铁"),"missing metro transfer");
             if(!high)Check(v.ValidationTramPriority(train),"tram blocked an unrelated crossing");
             var first=capture(tag+"-opening");

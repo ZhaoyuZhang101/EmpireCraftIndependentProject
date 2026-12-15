@@ -215,12 +215,13 @@ namespace Orbis.Flat
                 float baseY=service.Deck;
                 var location=frame.Ground(pixel,baseY+2.41f);
                 if(!service.Near(location,21))continue;
+                bool coach=false;
                 for(int end=-1;end<=1;end+=2)
                 {
                     var local=CoachPose(service,end).inverse.MultiplyPoint3x4(location);
                     if(Mathf.Abs(local.x)>1.43f || Mathf.Abs(local.z)>4.536f)continue;
-                    text=service.Status();
-                    return true;
+                    coach=true;
+                    break;
                 }
                 for(int i=0;i<service.Line.Stops.Count;i++)
                 {
@@ -229,16 +230,23 @@ namespace Orbis.Flat
                     var basis=PlatformBasis(service,stop).inverse;
                     var floor=basis.MultiplyPoint3x4(frame.Ground(pixel,baseY+Floor));
                     var roof=basis.MultiplyPoint3x4(frame.Ground(pixel,baseY+4.08f));
-                    bool picked=floor.x>=1.39f && floor.x<=4.19f && Mathf.Abs(floor.z)<CityLightRail.PlatformHalf ||
-                        roof.x>=1.42f && roof.x<=4.17f && Mathf.Abs(roof.z)>4.45f && Mathf.Abs(roof.z)<11.24f;
+                    // At oblique headings a canopy projects onto the train.
+                    // Pick visible layers in height order: roof, coach, floor.
+                    bool picked=roof.x>=1.42f && roof.x<=4.17f && Mathf.Abs(roof.z)>4.45f && Mathf.Abs(roof.z)<11.24f ||
+                        !coach && floor.x>=1.39f && floor.x<=4.19f && Mathf.Abs(floor.z)<CityLightRail.PlatformHalf;
                     if(!picked && service.Line.Elevated)
                     {
                         var lift=basis.MultiplyPoint3x4(P(stop.Access,baseY));
                         picked=Mathf.Abs(roof.x-lift.x)<1.39f && Mathf.Abs(roof.z-lift.z)<1.61f ||
-                            floor.x>4.01f && floor.x<lift.x+1.27f && Mathf.Abs(floor.z-lift.z)<1.347f;
+                            !coach && floor.x>4.01f && floor.x<lift.x+1.27f && Mathf.Abs(floor.z-lift.z)<1.347f;
                     }
                     if(!picked)continue;
                     text=service.Status(i);
+                    return true;
+                }
+                if(coach)
+                {
+                    text=service.Status();
                     return true;
                 }
             }
