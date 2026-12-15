@@ -171,23 +171,52 @@ namespace Orbis.Flat
 
         internal readonly struct Emergency
         {
-            internal const float Entrance=-1.739f;
-            internal readonly float Van,Doors,TrolleyX,TrolleyZ,Admission,Transfer;
+            internal const float Entrance=-1.739f,BedX=2.779f,BedZ=2.265f,Admitted=.542f,
+                Discharge=.774f,Handle=1.067f;
+            internal readonly float Van,Doors,TrolleyX,TrolleyZ,Yaw,Wheels,Admission,Rise,ExitX,ExitZ,ExitHeading;
+            readonly float standBy;
             internal readonly bool Boarding,Unloading,WalkingOut,Flash;
             internal Emergency(float t)
             {
-                float drive=Ease(.019f,.123f,t)-Ease(.305f,.438f,t);
+                // Unload along the vehicle axis. The rear hinge and the
+                // folding undercarriage must both clear the loading deck
+                // before the porter pivots towards the ward. Retrace the
+                // corridor in reverse to return the empty stretcher.
+                float drive=Ease(.004f,.105f,t)-Ease(.903f,.986f,t);
                 Van=2.872f-.464f*drive;
-                Doors=Ease(.127f,.178f,t)-Ease(.248f,.291f,t);
-                float push=Ease(.254f,.466f,t)-Ease(.614f,.849f,t);
-                TrolleyX=1.746f*push;
-                TrolleyZ=Entrance+3.953f*push;
-                Transfer=Ease(.174f,.243f,t);
-                Admission=Ease(.48f,.596f,t);
-                Boarding=t>=.156f && t<.596f;
-                Unloading=t>=.156f && t<.254f;
-                WalkingOut=t>=.746f && t<.968f;
-                Flash=t>=.008f && t<.415f;
+                Doors=Ease(.11f,.152f,t)-Ease(.26f,.31f,t)+Ease(.71f,.751f,t)-Ease(.855f,.896f,t);
+                float slide=Ease(.158f,.255f,t)-Ease(.756f,.85f,t);
+                float turn=Ease(.274f,.355f,t)-Ease(.677f,.75f,t);
+                float aisle=Ease(.326f,.442f,t)-Ease(.612f,.701f,t);
+                float side=Ease(.385f,.485f,t)-Ease(.554f,.64f,t);
+                const float pivot=-1.354f;
+                TrolleyX=(Van-.73f)*(1-slide)+pivot*slide+(1.655f-pivot)*side;
+                TrolleyZ=Entrance+.514f*turn+(BedZ-Entrance-.514f)*aisle;
+                Yaw=90*(1-turn);
+                Wheels=Ease(.674f,.927f,slide);
+                Admission=Ease(.485f,Admitted,t);
+                Boarding=t<Admitted;
+                Unloading=t<.274f;
+                WalkingOut=t>=Discharge && t<.993f;
+                Flash=t>=.008f && t<.313f || t>.864f && t<.995f;
+                standBy=-1.723f+.877f*(Ease(.055f,.149f,t)-Ease(.834f,.894f,t));
+                Rise=Ease(.712f,Discharge,t);
+                ExitX=1.916f-2.286f*Ease(Discharge,.88f,t)+.37f*Ease(.907f,.958f,t);
+                ExitZ=1.228f-6.135f*Ease(.813f,.997f,t);
+                ExitHeading=270-90*Ease(.806f,.881f,t);
+            }
+
+            // Furnishings follow the plot's aspect ratio. Han residents
+            // retain a physical height and reach, even during a corner.
+            internal (float x,float z,float heading) AlongBed(float sx,float sz,bool porter)
+            {
+                double turn=Yaw*(Math.PI/180);
+                float dx=(float)Math.Sin(turn),dz=(float)Math.Cos(turn);
+                float length=(float)Math.Sqrt(dx*dx*sx*sx+dz*dz*sz*sz);
+                float reach=porter?Handle+.543f/length:.829f/length;
+                float x=TrolleyX-dx*reach,z=TrolleyZ-dz*reach;
+                if(porter && Yaw>=90)x=Math.Min(x,standBy);
+                return (x,z,(float)(Math.Atan2(sx*dx,sz*dz)*(180/Math.PI)));
             }
         }
 

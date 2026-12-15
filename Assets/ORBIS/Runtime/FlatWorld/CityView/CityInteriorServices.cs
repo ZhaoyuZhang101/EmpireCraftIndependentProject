@@ -122,7 +122,7 @@ namespace Orbis.Flat
 
                 case CityInteriorUse.Hospital:
                     Mattress(-3.246f,2.264f,1.239f,true);
-                    Mattress(2.779f,2.265f,1.241f,true);
+                    Mattress(CityInteriorMotion.Emergency.BedX,CityInteriorMotion.Emergency.BedZ,1.241f,true);
                     for (int side=-1;side<=1;side+=2)
                     {
                         float x=side<0?-1.839f:3.731f;
@@ -147,8 +147,8 @@ namespace Orbis.Flat
                         Stool(1.054f,-2.812f,1);
                         Plant(4.139f,.004f,-1.1f,.291f);
                     }
-                    Table(-3.711f,-.206f,1.712f,.718f,.813f,Porcelain);
-                    Computer(-3.441f,-.195f,.82f);
+                    Table(-3.711f,-.018f,1.712f,.718f,.813f,Porcelain);
+                    Computer(-3.914f,-.011f,.82f);
                     for(int i=0;i<2;i++)
                     {
                         float x=i==0?-3.251f:2.766f;

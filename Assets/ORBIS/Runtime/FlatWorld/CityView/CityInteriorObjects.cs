@@ -13,7 +13,7 @@ namespace Orbis.Flat
         Apples,Greens,Lemons,CartonBlue,CartonRed,CartonGreen,Roll,FlourSack,CoffeeBag,Takeaway,MedicDoor,ScrubCap,Booster,Chalk,Ink,ScreenRow,CarVestibule,CarCab,FishBasket,Hawser,
         Timber,Panel,WoodCurl,CarvedDoor,Ingot,Spindle,MeatBasket,ProduceBasket,
         QuarryBlock,Ashlar,StoneChip,GrainSieve,SiftedGrain,
-        MillPulley,MillCog,BeltStitch,RaceFoam,FlourStream,
+        MillPulley,MillCog,BeltStitch,RaceFoam,FlourStream,StretcherLegs,
         Count
     }
 

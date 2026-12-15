@@ -47,8 +47,11 @@ namespace Orbis.Flat
                     bool ambulance=part==CityInteriorPart.Ambulance;
                     int paint=ambulance ? Porcelain:Teal;
                     B(0,.306f,0,1.566f,.317f,3.718f,InkBlue);
-                    B(0,.556f,0,1.618f,ambulance?.579f:.216f,3.72f,paint);
-                    if(!ambulance)B(0,.769f,1.171f,1.612f,.365f,1.371f,paint);
+                    // Real load space above the deck, from the rear threshold
+                    // to the cab partition. No body box across the stretcher.
+                    B(0,.556f,0,1.618f,ambulance?.091f:.216f,3.72f,paint);
+                    if(ambulance)B(0,.645f,1.142f,1.612f,.49f,1.434f,paint);
+                    else B(0,.769f,1.171f,1.612f,.365f,1.371f,paint);
                     m.Box(0,1.074f,1.185f,1.629f,.746f,1.22f,Glass,1.442f,.904f);
                     B(0,1.813f,1.153f,1.503f,.142f,.973f,paint);
                     B(0,1.127f,1.624f,.067f,.686f,.117f,InkBlue);
@@ -63,7 +66,7 @@ namespace Orbis.Flat
                     }
                     if (ambulance)
                     {
-                        B(0,1.038f,.483f,1.614f,1.062f,.141f,Porcelain);
+                        B(0,.647f,.483f,1.614f,1.453f,.141f,Porcelain);
                         B(0,2.104f,-.666f,1.522f,.091f,2.321f,Porcelain);
                         B(0,1.951f,1.181f,1.069f,.094f,.262f,InkBlue);
                         for(int s=-1;s<=1;s+=2)
@@ -72,7 +75,8 @@ namespace Orbis.Flat
                             B(s*.811f,1.286f,-.072f,.052f,.578f,.167f,0x31898c);
                             B(s*.811f,1.491f,-.072f,.052f,.171f,.649f,0x31898c);
                             B(s*.812f,1.307f,-1.204f,.045f,.47f,.877f,Glass);
-                            B(s*.762f,1.038f,-.663f,.091f,1.062f,2.421f,Porcelain);
+                            B(s*.762f,.647f,-.663f,.091f,1.453f,2.421f,Porcelain);
+                            B(s*.248f,.646f,-.725f,.091f,.036f,2.235f,Steel);
                         }
                     }
                     else
@@ -88,19 +92,22 @@ namespace Orbis.Flat
                     }
                     break;
                 case CityInteriorPart.MedicDoor:
-                    B(.379f,0,0,.757f,1.017f,.067f,Porcelain);
+                    B(.379f,-.418f,0,.757f,1.435f,.067f,Porcelain);
                     B(.379f,.188f,0,.683f,.474f,.104f,0x69909c);
                     B(.38f,.771f,0,.759f,.109f,.088f,Teal);
                     B(.653f,.058f,0,.081f,.096f,.094f,Steel);
                     break;
-                case CityInteriorPart.Stretcher:
+                case CityInteriorPart.StretcherLegs:
                     for(int s=-1;s<=1;s+=2)
-                    {
                         for(int j=-1;j<=1;j+=2)
                         {
                             B(s*.279f,.027f,j*.623f,.103f,.124f,.138f,InkBlue);
                             Line(s*.279f,.134f,j*.629f,s*.279f,.693f,-j*.666f,.056f,Steel);
                         }
+                    break;
+                case CityInteriorPart.Stretcher:
+                    for(int s=-1;s<=1;s+=2)
+                    {
                         B(s*.326f,.686f,-.083f,.064f,.068f,2.036f,Steel);
                         B(s*.326f,.718f,-1.067f,.048f,.249f,.047f,Steel);
                     }

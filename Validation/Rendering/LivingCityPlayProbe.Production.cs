@@ -9,6 +9,7 @@ using UnityEngine;
 using UnityEngine.UIElements;
 using EC=EmpireCraft.Core;
 using Counter=Orbis.Flat.CityProvisions.Station;
+using Emergency=Orbis.Flat.CityInteriorMotion.Emergency;
 
 namespace Orbis.Flat
 {
@@ -194,6 +195,62 @@ namespace Orbis.Flat
             Check(contacts>2000 && lifts>2400 && Math.Abs(last.TipX-new CityInteriorMotion.Weld(0).TipX)<.0001f &&
                 Math.Abs(oldLift.Cab-CityInteriorMotion.Lift.Park)<.0001f,"work cycle never closed");
             Report($"FACTORY samples=6000 contacts={contacts} load={lifts} drift<0.1mm");
+        }
+
+        static void CheckEmergencyMotion()
+        {
+            // Project the entire rotating stretcher, including its handle.
+            // The only allowed intersection with the van is a straight
+            // transfer above the deck through fully opened rear doors.
+            int loading=0,unloading=0,turns=0,handovers=0;
+            float gap=float.PositiveInfinity;
+            var old=new Emergency(0);
+            float[] scales={.6f,.7f,.75f,.82f,1,1.32f};
+            for(int i=0;i<=7200;i++)
+            {
+                float t=i/7200f;
+                var m=new Emergency(t);
+                float s=Mathf.Sin(m.Yaw*Mathf.Deg2Rad),c=Mathf.Cos(m.Yaw*Mathf.Deg2Rad);
+                float xmin=m.TrolleyX-1.103f*s-.367f*c,xmax=m.TrolleyX+.946f*s+.367f*c;
+                float zmin=m.TrolleyZ-1.103f*c-.367f*s,zmax=m.TrolleyZ+.946f*c+.367f*s;
+                float rear=m.Van-1.914f;
+                Check(Math.Abs(m.Yaw-old.Yaw)<.3f && Math.Abs(m.TrolleyX-old.TrolleyX)<.01f &&
+                    Math.Abs(m.TrolleyZ-old.TrolleyZ)<.01f,"trolley jumped");
+                if(zmin<Emergency.Entrance+.811f)
+                {
+                    if(xmin<rear+.051f && xmax>rear-.051f)
+                    {
+                        Check(m.Doors>.998f && m.Yaw==90 && Math.Abs(m.TrolleyZ-Emergency.Entrance)<.001f,
+                            "stretcher crossed a hinge, a shut door or a side wall");
+                        if(m.Boarding)unloading++;else loading++;
+                    }
+                    if(m.Wheels>.001f)
+                        Check(m.TrolleyX+.694f*s+.327f*c<m.Van-1.86f,"stretcher wheel through loading deck");
+                    if(m.Yaw<90)Check(xmax<rear-.79f*m.Doors,"stretcher turned before clearing the rear doors");
+                }
+                if(m.Yaw>0 && m.Yaw<90)turns++;
+                if(zmax>1.18f)Check(xmin>-2.625f && xmax<2.158f && zmax<3.565f,"stretcher in bed or monitor");
+                if(m.Admission>0 && m.Admission<1)
+                {
+                    Check(m.Yaw==0 && Math.Abs(m.TrolleyX-1.655f)<.001f &&
+                        Math.Abs(m.TrolleyZ-Emergency.BedZ)<.001f,"moving trolley during handoff");
+                    handovers++;
+                }
+                foreach(float sx in scales)
+                foreach(float sz in scales)
+                {
+                    var worker=m.AlongBed(sx,sz,true);
+                    Check(worker.z> -3.5f && worker.x> -3.53f,"porter hit entry wall or stairs");
+                    if(!m.WalkingOut)continue;
+                    float dx=(m.ExitX-worker.x)*sx,dz=(m.ExitZ-worker.z)*sz;
+                    gap=Math.Min(gap,Mathf.Sqrt(dx*dx+dz*dz));
+                    if(m.ExitZ< -3.5f)Check(Math.Abs(m.ExitX)<.4f,"patient missed exit");
+                }
+                old=m;
+            }
+            Check(gap>.6f && turns>800 && loading>300 && unloading>300 && handovers>350 &&
+                old.Doors==0 && old.Wheels==0,"incomplete emergency call or blocked discharge");
+            Report($"WARD samples=7201 plots=36 door-out={unloading} door-back={loading} turns={turns} handover={handovers} gap={gap:F3}m");
         }
 
         static void CheckRetailMotion()
@@ -471,6 +528,7 @@ namespace Orbis.Flat
             CheckRainTickets();
             CheckFlourTransfers();
             CheckIndustrialMotion();
+            CheckEmergencyMotion();
             CheckRetailMotion();
             CheckStudyMotion();
             CheckStationMotion();
@@ -638,8 +696,13 @@ namespace Orbis.Flat
                         }
                         if(use==CityInteriorUse.Hospital)
                         {
-                            v.SeekProduction(13.24f);Step(0);Shot(shot+"-in");
-                            v.SeekProduction(23.8f);Step(0);Shot(shot+"-empty");
+                            foreach(var beat in new[]{(9.38f,"clear"),(11.43f,"turn"),(14.56f,"in"),
+                                (17.57f,"ward"),(19.96f,"admitted"),(23.8f,"empty"),(29.12f,"return"),(32.63f,"exit")})
+                            {
+                                v.SeekProduction(beat.Item1);Step(0);Shot(shot+"-"+beat.Item2);
+                                Check(v.CrewIsUnique() && v.InteriorWorking && v.InteriorStaff>=5,
+                                    "missing or duplicate emergency crew during "+beat.Item2);
+                            }
                         }
                         if(use==CityInteriorUse.Factory)
                         {

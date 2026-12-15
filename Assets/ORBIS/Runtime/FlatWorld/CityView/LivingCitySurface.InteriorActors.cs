@@ -235,7 +235,13 @@ namespace Orbis.Flat
                 bool seated=LabourPose.Seated(job), sleeping=job==LabourCycle.Rest;
                 var facing=roomRotation*Quaternion.Euler(0,cast.Yaw,0);
                 var at=interiorUse==CityInteriorUse.Palace?station:bay.MultiplyPoint3x4(cast.At);
-                if (sleeping) facing*=Quaternion.LookRotation(Vector3.up,Vector3.forward);
+                if (sleeping)
+                {
+                    var rest=Quaternion.LookRotation(Vector3.up,Vector3.forward);
+                    if(interiorUse==CityInteriorUse.Hospital && roomLevel==1 && i==2 && staffCount>=5)
+                        rest=Quaternion.Slerp(rest,Quaternion.identity,new CityInteriorMotion.Emergency(MedicalRun).Rise);
+                    facing*=rest;
+                }
                 if (seated)
                 {
                     float h=LabourPose.HeightFor(r.AgeClass);

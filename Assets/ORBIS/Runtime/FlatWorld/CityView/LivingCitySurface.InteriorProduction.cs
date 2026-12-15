@@ -399,7 +399,12 @@ namespace Orbis.Flat
                     if(roomLevel!=1)break;
                     bool responding=active && OnTask(4,LabourCycle.Push);
                     var visit=new CityInteriorMotion.Emergency(responding?MedicalRun:0);
-                    Put(Piece.Stretcher,visit.TrolleyX,.017f,visit.TrolleyZ);
+                    var trolley=new Vector3(visit.TrolleyX,.017f,visit.TrolleyZ);
+                    var heading=Quaternion.Euler(0,visit.Yaw,0);
+                    Put(Piece.Stretcher,trolley,heading,Vector3.one);
+                    if(visit.Wheels>.002f)
+                        Put(Piece.StretcherLegs,trolley+Vector3.up*(.693f*(1-visit.Wheels)),heading,
+                            new Vector3(1,visit.Wheels,1));
                     var van=new Vector3(visit.Van,.016f,CityInteriorMotion.Emergency.Entrance);
                     var face=Quaternion.Euler(0,90,0);
                     Put(Piece.Ambulance,van,face,Vector3.one);

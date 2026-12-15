@@ -100,7 +100,7 @@ namespace Orbis.Flat
             for(int unit=0;unit<2;unit++)
             {
                 if(!OnTask(unit+1,LabourCycle.Rest))continue;
-                if(unit==1 && roomLevel==1 && staffCount>=5 && MedicalRun<.596f)continue;
+                if(unit==1 && roomLevel==1 && staffCount>=5 && MedicalRun<CityInteriorMotion.Emergency.Admitted)continue;
                 float x=unit==0?-3.251f:2.766f;
                 float phase=Mathf.Repeat(seconds*(unit==0?.938f:1.074f)+unit*.317f,1);
                 for(int j=0;j<9;j++)

@@ -1,5 +1,6 @@
 using UnityEngine;
 using Drive=Orbis.Flat.CityInteriorMotion.MillDrive;
+using Emergency=Orbis.Flat.CityInteriorMotion.Emergency;
 
 namespace Orbis.Flat
 {
@@ -302,38 +303,42 @@ namespace Orbis.Flat
         Chore MedicalTask(int i)
         {
             float t=MedicalRun;
-            var job=new CityInteriorMotion.Emergency(t);
+            var job=new Emergency(t);
             if(roomLevel>1 && i>=4)
                 return i==4?new(2.912f,-1.056f,180,LabourCycle.Sort,"巡房配药"):
                     new(1.054f,-2.812f,0,LabourCycle.SitRest,"陪护等候");
-            if(i==0)return t<.323f || t>.736f ?
+            if(i==0)return t<.461f || t>.541f ?
                 new(-2.127f,1.933f,-90,LabourCycle.Inspect,"床边查房") :
                 new(.781f,2.268f,90,LabourCycle.Inspect,"接诊检查");
             if(i==1)return new(-3.246f,2.264f-.829f/RoomScale.z,0,LabourCycle.Rest,"病房休养",.856f);
+            if(i==3)return new(-3.914f,-.824f,0,LabourCycle.SitKeys,"病历登记");
+            if(i==5)return new(3.393f,.403f,0,LabourCycle.Sort,"准备接诊");
             if(i==2)
             {
-                float bed=2.265f-.829f/RoomScale.z;
-                if(roomLevel>1 || staffCount<5 || t>=.596f && t<.746f)
-                    return new(2.779f,bed,0,LabourCycle.Rest,"留观休养",.856f,following:true);
+                float bed=Emergency.BedZ-.829f/RoomScale.z;
+                if(roomLevel>1 || staffCount<5)
+                    return new(Emergency.BedX,bed,0,LabourCycle.Rest,"留观休养",.856f,following:true);
                 if(job.Boarding)
                 {
-                    float x=Mathf.Lerp(job.TrolleyX,2.779f,job.Admission)+1.239f*(1-job.Transfer);
-                    float z=Mathf.Lerp(job.TrolleyZ-.829f/RoomScale.z,bed,job.Admission);
-                    float y=Mathf.Lerp(1.026f,.856f,job.Admission)+.252f*(1-job.Transfer);
-                    return new(x,z,0,LabourCycle.Rest,job.Unloading?"急诊下车":job.Admission>0?"转入病床":"急诊推床",y,following:true);
+                    var patient=job.AlongBed(RoomScale.x,RoomScale.z,false);
+                    float x=Mathf.Lerp(patient.x,Emergency.BedX,job.Admission);
+                    float z=Mathf.Lerp(patient.z,bed,job.Admission);
+                    float y=Mathf.Lerp(1.026f,.856f,job.Admission)+.29f*job.Admission*(1-job.Admission);
+                    return new(x,z,patient.heading,LabourCycle.Rest,job.Unloading?"急诊下车":job.Admission>0?"转入病床":"急诊推床",y,following:true);
                 }
-                if(job.WalkingOut)
+                if(t<Emergency.Discharge)
                 {
-                    float x=2.073f-1.184f*Ease(.746f,.811f,t)-.704f*Ease(.811f,.938f,t);
-                    float z=Mathf.Lerp(1.213f,-4.907f,Ease(.746f,.961f,t));
-                    return new(x,z,180,LabourCycle.None,"离开留观室",walking:true);
+                    float lower=Ease(.61f,1,job.Rise);
+                    return new(Mathf.Lerp(Emergency.BedX,job.ExitX,Ease(0,.79f,job.Rise)),
+                        Mathf.Lerp(bed,job.ExitZ,job.Rise),-90*job.Rise,LabourCycle.Rest,
+                        job.Rise>0?"起身出院":"留观休养",Mathf.Lerp(.856f,.012f,lower),following:true);
                 }
+                if(job.WalkingOut)return new(job.ExitX,job.ExitZ,job.ExitHeading,LabourCycle.None,"离开留观室",walking:true);
                 return new(0,0,0,LabourCycle.None,"院外",hidden:true);
             }
-            if(i==3)return new(-3.453f,-1.012f,0,LabourCycle.SitKeys,"病历登记");
-            if(i==5)return new(3.393f,.403f,0,LabourCycle.Sort,"准备接诊");
-            return new(job.TrolleyX,job.TrolleyZ-1.067f-.543f/RoomScale.z,0,LabourCycle.PushStep,
-                job.Boarding?"推床前往病房":t<.614f?"急诊接车":"空床回位",following:true);
+            var porter=job.AlongBed(RoomScale.x,RoomScale.z,true);
+            return new(porter.x,porter.z,porter.heading,LabourCycle.PushStep,
+                job.Unloading?"急诊接车":job.Boarding?"推床前往病房":"空床回位",following:true);
         }
     }
 }
