@@ -90,6 +90,8 @@ namespace Orbis.Flat
             float scale=Mathf.PI*2/app.World.Width/village.Scale;
             int before=warehouse.Wood;
             var original=app.World;
+            var market=village.Rural.market_road;
+            Check(market!=null && market.steps>0 && market.Matches(village.Rural.seed),"village market was never registered");
             // The calendar fixture enters at noon. Back up to 08:38 local so
             // a complete first cut is observable before the winter sunset.
             app.World.Day-=.14;
@@ -185,6 +187,10 @@ namespace Orbis.Flat
             town=demo.DevelopmentAt(key);
             site=village=town.Site;
             farm=town.Cropland;
+            var recorded=site.Rural.market_road;
+            Check(recorded!=null && recorded.Matches(site.Rural.seed) && recorded.first==market.first &&
+                recorded.second==market.second && recorded.steps==market.steps,"market bearings changed on reload");
+            Report($"MARKET route={recorded.first:F5}/{recorded.second:F5} steps={recorded.steps}");
             clearing=farm?.Find(plotId);
             warehouse=demo.StockpileFor(site);
             Report($"DISK {check} farm={farm?.Plots.Count} order={clearing?.Phase} cargo={clearing?.Cargo.Wood} elapsed={elapsed:F3}/{clearing?.Elapsed:F3} wood={before}/{warehouse.Wood} resident={town.FarmResident(who)?.Name}");
