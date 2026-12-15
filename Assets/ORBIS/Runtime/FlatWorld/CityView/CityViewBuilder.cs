@@ -247,6 +247,7 @@ namespace Orbis.Flat
                 Soil = SoilOf(site, town)
             };
             CityTwinSurvey.Bind(citySite,site,town,all);
+            CityFarmSurvey.Bind(citySite,site,town,all);
             // trunk roads lead to the nearest other cities
             var near = new List<(float distance, double bearing)>();
             if (all != null)

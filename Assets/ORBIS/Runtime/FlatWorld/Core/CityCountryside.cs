@@ -11,7 +11,11 @@ namespace Orbis.Flat
         internal CityPoint RuralAxis;
         void GrowVillage(int era)
         {
-            Graph.PlanEra=Math.Min(1,era);
+            // The market road is still the same narrow village road in
+            // the pre-industrial periods. When the adjoining town paves it,
+            // reserve a two-lane collector and its walks before field grants.
+            Graph.PlanEra=era<4?Math.Min(1,era):era;
+            Graph.LimitedFrontage=era>=4;
             if(Era>=0){Era=Math.Max(Era,era);return;}
             Era=era;
             double longest=0;
@@ -135,7 +139,8 @@ namespace Orbis.Flat
             var occupied=new List<CityPoint[]>();
             bool ClearPlot(CityPoint at,CityPoint[] shape,bool field=true)
             {
-                if(!city.Field.Inside(at) || !OnLand(city,at,shape) || OnRoad(g,shape,field ? FieldVerge : .12))return false;
+                if(!city.Field.Inside(at) || !OnLand(city,at,shape))return false;
+                if(field ? !FieldAccess(city,shape) : site.Interferes(shape) || OnRoad(g,shape))return false;
                 foreach(var other in occupied)if(CityGeometry.ConvexOverlap(other,shape))return false;
                 // The outline can enclose a pond. Also check the interior.
                 if(site.Terrain!=null)

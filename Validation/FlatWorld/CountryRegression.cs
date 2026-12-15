@@ -79,6 +79,21 @@ internal static class CountryRegression
             }
             var city=Village(CountryTrade.Grain);
             var map=CityLayout.Build(city);
+            if(seed<24)
+            {
+                // Reopen the survey with an oblique road and a second town's
+                // curtain across a previously occupied field. No camera needed.
+                var home=map.Lots.First(l=>l.Zone==CityZone.Field).Outline;
+                var middle=(home[0]+home[2])*.5;
+                var offset=CityPoint.FromAngle(.41*seed,64);
+                city.Site.ReserveRightOfWay(middle-offset,middle+offset,3.2);
+                city.Site.ReserveRightOfWay(middle-offset.Perp*.38,middle+offset.Perp*.38,1.4);
+                var next=CityLayout.Build(city);
+                var beds=next.Lots.Where(l=>l.Zone==CityZone.Field).ToArray();
+                Check(beds.Length>=3,$"{seed} lost the village when a shared gate opened");
+                foreach(var field in beds)
+                    Check(!city.Site.Interferes(field.Outline.ToArray()),$"{seed} field reissued across the neighbouring gate");
+            }
             Check(city.Stockade==null && city.Walls.Count==0,$"{seed} unexpected city walls");
             var crops=map.Lots.Where(l=>l.Zone==CityZone.Field).ToArray();
             var rows=map.Lots.SelectMany(l=>l.Buildings).ToArray();
