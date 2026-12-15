@@ -72,13 +72,24 @@ namespace Orbis.Flat
                     }
                     continue;
                 }
+                var scale=1f;
+                if(era<5 && trees!=null)
+                {
+                    var ownerPoint=district==this ? pos : district.placement.MultiplyPoint3x4(pos);
+                    var shifted=ownerPoint;
+                    float ratio=ppm/frame.PixelsPerMetre;
+                    if(!trees.FitYardRoots(ownerPoint,(float)item.Radius*ratio,ref shifted,ref scale))continue;
+                    if(scale<1)pos=district==this ? shifted : district.placement.inverse.MultiplyPoint3x4(shifted);
+                }
                 var key=TownArchitecture.YardKey(item.Kind,item.Variant,era,district.yardCraft,close);
                 if(!yardModels.TryGetValue(key,out var mesh))
                 {
                     mesh=TownArchitecture.YardModel(key);
                     yardModels.Add(key,mesh);
                 }
-                district.Enqueue(mesh,Matrix4x4.TRS(pos,Alignment(item.Axis),Vector3.one));
+                // A narrow stall still needs headroom. Keep awnings, counters,
+                // the well winch and seats at their original working height.
+                district.Enqueue(mesh,Matrix4x4.TRS(pos,Alignment(item.Axis),new Vector3(scale,1,scale)));
                 YardsDrawn++;
             }
         }

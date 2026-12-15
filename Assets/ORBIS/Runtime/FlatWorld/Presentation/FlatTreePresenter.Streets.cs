@@ -274,8 +274,74 @@ namespace Orbis.Flat
         int yardRevision,plantingRevision;
         Vector3 courtyardShadow;
 
+        // Lazy per-draw spatial index: one copy of each street-space root.
+        // The canopy may overhang a booth without touching its footprint.
+        readonly Dictionary<Vector2Int,int> yardBins=new();
+        readonly List<(Vector3 root,int next)> yardRoots=new();
+        bool yardIndexed;
+        float yardPadding;
+        static int RootBin(float x)=>Mathf.FloorToInt(x*.125f);
+        void IndexYardRoots()
+        {
+            yardBins.Clear();
+            yardRoots.Clear();
+            yardPadding=0;
+            foreach(var d in drawn)
+            {
+                if(d.Batch.Street==null)continue;
+                var m=d.Batch.Street[d.BatchIndex];
+                float wood=.105f+d.Scale*StreetRootRatio(d.Tree.Species,d.Tree.IsStump);
+                var key=new Vector2Int(RootBin(m.m03),RootBin(m.m23));
+                yardBins.TryGetValue(key,out int head);
+                yardRoots.Add((new Vector3(m.m03,wood,m.m23),head));
+                yardBins[key]=yardRoots.Count;
+                yardPadding=Mathf.Max(wood,yardPadding);
+            }
+            yardIndexed=true;
+        }
+
+        internal bool FitYardRoots(Vector3 centre,float radius,ref Vector3 at,ref float scale)
+        {
+            if(street==null || !IsDrawingModels || drawn.Count==0)return true;
+            if(!yardIndexed)IndexYardRoots();
+            // All possible placements remain in the original reserved disc.
+            float extent=radius+yardPadding;
+            int x0=RootBin(centre.x-extent),x1=RootBin(centre.x+extent);
+            int z0=RootBin(centre.z-extent),z1=RootBin(centre.z+extent);
+            for(int pass=0;pass<2;pass++)
+            {
+                for(int i=x0;i<=x1;i++)
+                for(int j=z0;j<=z1;j++)
+                {
+                    if(!yardBins.TryGetValue(new Vector2Int(i,j),out var head))continue;
+                    while(head!=0)
+                    {
+                        var entry=yardRoots[head-1];
+                        head=entry.next;
+                        var root=entry.root;
+                        float dx=at.x-root.x,dz=at.z-root.z;
+                        float reach=radius*scale+root.y;
+                        if(dx*dx+dz*dz>=reach*reach)continue;
+                        // A second trunk can invalidate a shift made for the first.
+                        if(pass!=0)return false;
+                        float x=centre.x-root.x,z=centre.z-root.z;
+                        float r=Mathf.Sqrt(x*x+z*z);
+                        if(r<.001f)return false;
+                        float fit=Mathf.Min(scale,(radius+r-root.y-.03f)/(2*radius));
+                        if(fit<.5f)return false;
+                        float move=(1-fit)*radius/r;
+                        at=centre+new Vector3(x*move,0,z*move);
+                        scale=fit;
+                    }
+                }
+                if(scale>=1)return true;
+            }
+            return true;
+        }
+
         internal void BeginCourtyardTrees()
         {
+            yardIndexed=false;
             // Match CITY_HEIGHT's local sun and minimum solar elevation. Test
             // the projected shadow only on the side it can actually reach.
             var ground=nav.SurfaceMaterial;

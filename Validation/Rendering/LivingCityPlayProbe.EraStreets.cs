@@ -21,6 +21,7 @@ namespace Orbis.Flat
             return ()=>cells[index]=old;
         }
 
+        internal Matrix4x4 EraPlacement;
         internal Mesh EraYardDrawn(CityYard item)
         {
             var key=TownArchitecture.YardKey(item.Kind,item.Variant,plan.Era,yardCraft,frame.PixelsPerMetre>=8);
@@ -28,7 +29,8 @@ namespace Orbis.Flat
             foreach(var matrix in batch)
             {
                 var at=matrix.MultiplyPoint3x4(Vector3.zero);
-                if(Math.Abs(at.x-item.Centre.X)<.001 && Math.Abs(at.z-item.Centre.Y)<.001)return mesh;
+                if(Math.Abs(at.x-item.Centre.X)<=item.Radius && Math.Abs(at.z-item.Centre.Y)<=item.Radius)
+                { EraPlacement=matrix;return mesh; }
             }
             return null;
         }
@@ -73,8 +75,8 @@ namespace Orbis.Flat
             var pixels=new bool[w*h];
             var axis=new Vector3((float)target.Axis.X,0,(float)target.Axis.Y);
             var forward=new Vector3(-axis.z,0,axis.x);
-            var origin=new Vector3((float)target.Centre.X,.012f,(float)target.Centre.Y);
-            var screen=mesh.vertices.Select(p=>v.Frame.Screen(origin+axis*p.x+Vector3.up*p.y+forward*p.z)).ToArray();
+            var transform=v.EraPlacement;
+            var screen=mesh.vertices.Select(p=>v.Frame.Screen(transform.MultiplyPoint3x4(p))).ToArray();
             var indices=mesh.triangles;
             int projected=0,visible=0;
             static float Cross(Vector2 a,Vector2 b)=>a.x*b.y-a.y*b.x;
@@ -132,7 +134,20 @@ namespace Orbis.Flat
                     await Frames(10);
                     if(!demo.InStreets || v.Site?.Key!=town.Key || v.Plan.Era!=era || !v.Paved)continue;
                     var mesh=v.EraYardDrawn(target);
-                    if(!mesh || EraYardVisibility(v,target,mesh)<.55f)continue;
+                    if(!mesh)continue;
+                    var actual=v.EraPlacement.MultiplyPoint3x4(Vector3.zero);
+                    float size=v.EraPlacement.GetColumn(0).magnitude;
+                    Check(Mathf.Abs(v.EraPlacement.GetColumn(1).magnitude-1)<.0001f,"scaled working height");
+                    float shift=Vector2.Distance(at,new Vector2(actual.x,actual.z));
+                    Check(shift+size*target.Radius<=target.Radius+.001,"prop left original reservation");
+                    if(file=="reeds" && town.Key==5 && Vector2.Distance(at,new Vector2(45.05f,2.29f))<.2f)
+                    {
+                        float gap=Vector2.Distance(new Vector2(actual.x,actual.z),new Vector2(45.380745f,1.663563f));
+                        Report($"PALM 65384/3 start={at} fitted={actual} size={size:F3} clearance={gap-target.Radius*size:F3}");
+                        Check(gap>target.Radius*size+.42,"palm inside reed shelter");
+                        Shot("palm-and-shelter");
+                    }
+                    if(EraYardVisibility(v,target,mesh)<.55f)continue;
                     float radius=mesh.vertices.Max(p=>Mathf.Sqrt(p.x*p.x+p.z*p.z));
                     Check(radius<=target.Radius+.001 && mesh.bounds.max.y<=2.6f &&
                         !occupied.Blocked(target.Centre,target.Centre,radius+.15),
