@@ -350,6 +350,7 @@ namespace Orbis.Flat
                 else if (existing == null) foreach (var (e, population) in plan) city.Grow(e, population);
                 if(citySite.UnwalledVillage)result.Population=city.Population;
                 result.City = city; result.Layout = CityLayout.Build(city, modelSizes, facilities);
+                if (existing==null) result.Layout.FinishApproaches(city);
                 result.Layout.SurveyCountryPost(city,citySite.CountryClaim);
             }
             catch (Exception ex) { result.Error = ex; }

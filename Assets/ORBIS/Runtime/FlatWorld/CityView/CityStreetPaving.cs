@@ -162,6 +162,7 @@ namespace Orbis.Flat
                 mesh.PaveStreet(g,r,neighbours,nearby,city.Era,soil);
             }
             if(border!=null && city.Era>=5)mesh.MarkJoinedCrossings(border);
+            mesh.PaveGreenways(city,layout,centre,halfExtent);
             mesh.bridgeStart=mesh.vertices.Count;
             mesh.bridgeIndex=mesh.triangles.Count;
             foreach(var span in layout.Bridges)

@@ -62,6 +62,83 @@ static class CityBridgeRegression
             isolated.Insert(new CityPoint(18,0),new CityPoint(128,0),StreetClass.Arterial,5);
             Check(CityAvenueConnections.Weave(isolated,5)==0,"a clipped street authorised its own sea bridge or climbed a cliff");
         }
+        // A rail-free industrial grid on the far bank may have no axial
+        // avenue. Finish the last block between two quays first, then tee
+        // the river crossing into that collector.
+        {
+            var reach=new Coast{Left=0,Right=16};
+            var g1=new CityStreetGraph{Survey=reach,Water=reach.IsWater,PlanEra=4,Generation=5};
+            g1.Insert(new CityPoint(155,-77),new CityPoint(39,-77),StreetClass.Street,4);
+            g1.Insert(new CityPoint(155,77),new CityPoint(40,77),StreetClass.Street,4);
+            g1.Insert(new CityPoint(155,-77),new CityPoint(155,77),StreetClass.Street,4);
+            CityAvenueConnections.Weave(g1,4);
+            g1.PlanEra=5; g1.Generation++;
+            g1.Insert(new CityPoint(-160,0),new CityPoint(-18,0),StreetClass.Arterial,5);
+            CityAvenueConnections.Weave(g1,5);
+            Check(CityBridgeSurvey.Build(g1,5).Count==1 && g1.Nodes.Any(n=>g1.Degree(n.Id)==3 && n.P.X>38 && n.P.X<41),
+                "rail-free industrial shore never reaches the old town");
+        }
+        // A frontage is split into three segments by adjacent older lanes.
+        // The projected junction falls between them. Sliding along that
+        // frontage is better than a left-only spur ending at the water.
+        foreach(int sign in new[]{-1,1})
+        {
+            var bank=new Coast{Left=0,Right=17};
+            var z=new CityStreetGraph{Survey=bank,Water=bank.IsWater,PlanEra=5,Generation=2};
+            var origin=new CityPoint(-14,0);
+            z.Insert(new CityPoint(-110,0),origin,StreetClass.Arterial,5);
+            z.Insert(new CityPoint(40,-82),new CityPoint(40,81),StreetClass.Street,4);
+            foreach(double offset in new[]{-15d,8d})
+                z.Insert(new CityPoint(40,offset*sign),new CityPoint(98,offset*sign),StreetClass.Street,4);
+            int joins=CityAvenueConnections.Weave(z,5);
+            var decks=CityBridgeSurvey.Build(z,5);
+            Check(joins==1 && decks.Count==1,"partial quay junction blocked the bridge");
+            var deck=decks[0];
+            Check(deck.WaterLength<19.4 && !z.Edges.Any(e=>e.Alive && !e.Bridge &&
+                CityPoint.Distance(z.PA(e),z.PB(e))<8),"skewed deck or leftover microblock beside quay");
+        }
+        // The blind end of a modern quay street must retain a dry
+        // turning head. Two dry parallel kerbs alone are insufficient.
+        foreach(var extent in new[]{16d,20d})
+        {
+            var bank=new Coast{Left=0,Right=17};
+            var quay=new CityStreetGraph{Survey=bank,Water=bank.IsWater,Blocked=bank.StopRoad,PlanEra=4};
+            var root=quay.NodeAt(new CityPoint(43,0));
+            int turn=quay.Grow(root,new CityPoint(-1,0),extent,StreetClass.Street,4,out _);
+            Check((turn<0)==(extent>=20),"a turning head would hang in the river");
+        }
+        // A spur with no address on a narrow floodplain should become
+        // a walk from the real kerb. A street serving a house must stay.
+        foreach(bool serving in new[]{true,false})
+        {
+            var plain=new Coast {Left=71,Right=88};
+            var district=new CityGrowth(new CitySite {HalfExtent=180,Terrain=plain}) {Era=5};
+            var network=district.Graph;
+            network.PlanEra=5;
+            var k=new CityPoint(0,0);var turn=new CityPoint(54,0);var tail=new CityPoint(54,48);
+            network.Insert(new CityPoint(0,-100),new CityPoint(0,100),StreetClass.Arterial,2);
+            network.Insert(k,turn,StreetClass.Lane,5);
+            network.Insert(turn,tail,StreetClass.Lane,5);
+            // Tiny, redundant diagonal into the same junction.
+            int shortcut=network.Insert(new CityPoint(20,0),new CityPoint(0,14),StreetClass.Street,5).Single();
+            var lots=new CityLayout();
+            if(serving)
+            {
+                var yard=new CityLot();
+                yard.Buildings.Add(new CityBuilding{Centre=new CityPoint(44,36),
+                    Footprint=CityGeometry.Quad(new CityPoint(44,36),new CityPoint(1,0),4,4)});
+                lots.Lots.Add(yard);
+            }
+            int retired=lots.FinishApproaches(district);
+            Check(!network.Edges[shortcut].Alive && retired>0,"paved triangle left in front of the bridge");
+            Check((network.Degree(network.NodeAt(tail))==1)==serving,"unserved tip or lost a house entrance");
+            Check(lots.Greenways.Count==(serving?0:1),"promenade entitlement mismatch");
+            if(!serving)Check(lots.GardenParts.Count>0 && lots.Greenways[0].Length>=5 &&
+                lots.Greenways[0].All(q=>!plain.IsWater(q.X,q.Y)),"riverside walk is missing trees, smooth bends or dry ground");
+            Check(network.Edges.Where(x=>x.Alive && x.Era==2).All(e=>Math.Abs(network.PA(e).X)<.01),
+                "heritage road displaced");
+            Check(lots.FinishApproaches(district)==0,"unstable right of way on second pass");
+        }
         // The centreline itself must turn onto a bridge, including a
         // crossing interrupted by an old, submerged waypoint.
         foreach(double skew in new[]{.57,1.0,1.62,-1.25})

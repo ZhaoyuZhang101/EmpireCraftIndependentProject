@@ -156,6 +156,10 @@ namespace Orbis.Flat
             await Frames(120);Shot("peninsula-66");
             Check(total>10 && cut==0 && wet==0,"unconnected river avenue or deck missing");
             var owner=sectors.First(s=>s.Site.Key==city.Key);
+            var waterfront=owner.Plan.Layout;
+            Report($"RIVERSIDE walks={waterfront.Greenways.Count} trees={waterfront.GardenParts.Count}");
+            var testBake=CityStreetPaving.Bake(owner.Plan.City,waterfront,focus,300);
+            Report($"Walks connected to A* pavements={testBake.ParkConnections}");
             int crossings=0;
             foreach(var deck in owner.Plan.Layout.Bridges)
             {

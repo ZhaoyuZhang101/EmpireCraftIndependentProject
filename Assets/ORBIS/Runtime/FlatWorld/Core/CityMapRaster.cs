@@ -501,6 +501,13 @@ namespace Orbis.Flat
             foreach (var facility in layout.Facilities) Facility(facility);
             // Shared line work, with all casings laid down before the centres so a
             // joining street never has a dark bar across its mouth.
+            if(mpp<3.5)
+                foreach(var trail in layout.Greenways)
+                    for(int i=1;i<trail.Length;i++)
+                    {
+                        Line(trail[i-1],trail[i],3.8,(149,186,131),.72,207);
+                        Line(trail[i-1],trail[i],1.11,(234,223,198),.46,245);
+                    }
             CityStreetInk.Paint(city, size, mpp, ox, oy, detail, Px);
             foreach (var bridge in layout.Bridges)
             {
