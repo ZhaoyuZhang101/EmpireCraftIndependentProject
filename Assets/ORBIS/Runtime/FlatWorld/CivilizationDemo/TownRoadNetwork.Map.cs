@@ -411,6 +411,8 @@ namespace Orbis.Flat
                 float firstWidth=End(link.A,a), lastWidth=End(link.B,b);
                 if (printed && corridor.Count>0)
                     FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth);
+                if(printed && link.Plan!=null)
+                    pts=link.Road.FitRiverSites(pts,width,firstWidth,lastWidth,corridor);
                 var replacement = new TownMapRoad(root,map,pts,angle,mapRenderer,tiles,width,firstWidth,lastWidth,
                     link.Plan!=null,startCount,endCount);
                 if (printed && (a?.Pioneer==true || b?.Pioneer==true))
