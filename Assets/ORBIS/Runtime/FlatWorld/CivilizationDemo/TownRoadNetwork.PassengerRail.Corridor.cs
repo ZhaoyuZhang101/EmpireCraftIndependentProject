@@ -126,6 +126,7 @@ namespace Orbis.Flat
             if(map.Buildings[cell]==Structure.Bridge || map.Water[cell]!=WaterKind.Land)return false;
             double unit=angle/town.Scale;
             var u=delta.Normalized;
+            const double bankLead=.63,bankRadius=.155;
             if(dogleg && (SmoothDogleg() || ReturnToTrunk()))return true;
             if(turn>-.13 && dry)return false;
             var trunk=(after-grid).Normalized;
@@ -146,14 +147,14 @@ namespace Orbis.Flat
                 if(anchor>=3 && !Dry(end))continue;
                 for(int i=0;i<4;i++)
                 {
-                    double reach=Math.Min(delta.Length,unit*(i==0?3.1:i==1?.63:i==2?.31:.16));
+                    double reach=Math.Min(delta.Length,unit*(i==0?3.1:i==1?bankLead:i==2?.31:.16));
                     if(i>0 && reach>=delta.Length)continue;
                     var start=p+u*reach;
                     double length=CityPoint.Distance(start,end);
                     if(length<.37*unit || length>8*unit)continue;
                     for(int attempt=0;attempt<7;attempt++)
                     {
-                        double r=unit*(.593-.073*attempt);
+                        double r=unit*(attempt==6?bankRadius:.593-.073*attempt);
                         if(!TangentRoute(start,end,u,v,r,unit,town,origin,next,out var curve,out _,true,
                                 stationLoop:turn<-.94) ||
                             !ContinuousDryRail(line,curve) || !ShouldersFit(curve))continue;
@@ -178,6 +179,28 @@ namespace Orbis.Flat
                 if(turn>-.66 && rejoin>-.66 || delta.Length<19.5)return false;
                 double span=(after-grid).Length;
                 if(span<unit*.83 || span>unit*7 || !ContinuousDryRail(line,new[]{next,Point(3)}))return false;
+                var v=(after-grid).Normalized;
+                // At a single-ended junction the two services need one
+                // approach round the bank. Use the same lead and curvature
+                // as the compact through alignment above. Search towards
+                // the farthest dry merge on this straight so they separate
+                // once, instead of splitting early and crossing again.
+                if(turn<-.94 && dry && unit*bankLead>=19.5 &&
+                    StreetMaps.Access(town.Key)?.Railway is CityRailTerminal stop &&
+                    stop.NegativeTerminus!=stop.PositiveTerminus &&
+                    published.TryStation(town.Key,out var station) && station.Degree>1)
+                {
+                    var start=p+u*Math.Min(delta.Length,unit*bankLead);
+                    PlanetLocation[] joint=null;
+                    double lo=.4,hi=.8;
+                    for(int i=0;i<5;i++)
+                    {
+                        double at=(lo+hi)*.5;
+                        if(Fit(start,at,unit*bankRadius,out var candidate)){lo=at;joint=candidate;}
+                        else hi=at;
+                    }
+                    if(joint!=null)return Insert(joint);
+                }
                 for(int i=0;i<2;i++)
                 {
                     double reach=Math.Min(delta.Length,i==0?26:19.5);
@@ -188,17 +211,23 @@ namespace Orbis.Flat
                     {
                         double r=unit*(.465-.05*j);
                         double fraction=.66+((trial+1)/2)*(trial%2==0?1:-1)*.105;
-                        var end=CityPoint.Lerp(grid,after,fraction);
-                        if(!TangentRoute(start,end,u,(after-grid).Normalized,r,unit,town,origin,Point(3),
-                            out var curve,out _,true,true) || !ContinuousDryRail(line,curve) || !ShouldersFit(curve))continue;
-                        int at=head?1:way.Count-3;
-                        way.RemoveRange(at,2);
-                        if(!head)Array.Reverse(curve);
-                        way.InsertRange(at,new ArraySegment<PlanetLocation>(curve,1,curve.Length-2));
-                        return true;
+                        if(Fit(start,fraction,r,out var curve))return Insert(curve);
                     }
                 }
                 return false;
+
+                bool Fit(CityPoint start,double t,double radius,out PlanetLocation[] curve) =>
+                    TangentRoute(start,CityPoint.Lerp(grid,after,t),u,v,radius,unit,town,origin,Point(3),
+                        out curve,out _,true,true) && ContinuousDryRail(line,curve) && ShouldersFit(curve);
+
+                bool Insert(PlanetLocation[] curve)
+                {
+                    int at=head?1:way.Count-3;
+                    way.RemoveRange(at,2);
+                    if(!head)Array.Reverse(curve);
+                    way.InsertRange(at,new ArraySegment<PlanetLocation>(curve,1,curve.Length-2));
+                    return true;
+                }
             }
 
             // An outlying platform may already be beyond the first town

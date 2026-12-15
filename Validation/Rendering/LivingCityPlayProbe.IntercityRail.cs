@@ -851,7 +851,10 @@ namespace Orbis.Flat
                 float b=roads.SharedRailCells(5,53,28,out var offsetB);
                 Report($"LIVE SWITCH #5={a:F2} #28={b:F2} cells, maximum offset={Math.Max(offsetA,offsetB):F6}");
                 Check(active==3 && absent==0 && missing==0 && faults==0,"live island lost a stop or rail clearance");
-                Check(a>=.24 && b>=.24 && a<1.25 && b<1.25,"live junction failed to share and diverge beyond the platform");
+                // The through station diverges just beyond the platform.
+                // At the terminal both trains must first round the same
+                // bend; splitting on the platform crosses the sibling again.
+                Check(a>=.24 && a<1.25 && b>=1.4 && b<2.5,"live junction failed to share and diverge beyond the platform");
             }
             finally {CityMapLayer.PreviewEra=-1;}
         }
