@@ -27,6 +27,11 @@ namespace Orbis.Flat
 
         sealed class Painted { public CitySite SurveyedSite; public bool NearOnly; public int Built = -1, Building = -1; public CityStreetAccess Access; public CityParcelIndex Paving; public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
 
+        // A worker owns this slot, never a live map entry. Once signalled,
+        // Far, Access, Paving, Half and the version keys are immutable.
+        // The near picture and the result stay private until task completion.
+        sealed class FirstSheet { public volatile Painted Ready; }
+
         // A finished upload relinquishes its CPU image. One spare per common
         // resolution bounds idle storage to 17 MiB, shared with the moving window.
         // Workers take exclusive ownership; an in-flight strip never returns here.
@@ -84,7 +89,7 @@ namespace Orbis.Flat
         {
             readonly System.Diagnostics.Stopwatch watch=System.Diagnostics.Stopwatch.StartNew();
             internal double Age=>watch.Elapsed.TotalMilliseconds;
-            internal double Survey,Launch,Worker,Layout,Index,Paint,Publish;
+            internal double Survey,Launch,Worker,Layout,Index,First,Paint,Publish;
         }
 #endif
 
@@ -102,6 +107,7 @@ namespace Orbis.Flat
             public Texture2D Far;
             public Texture Near;
             public CityMapTextureUpload Upload;
+            public FirstSheet Initial;
             public bool PublishedFirstFar;
             public float Half, BoundHalf;
             public GameObject Go; public MeshFilter Filter; public FlatScrollNavigator.CityDrape Terrain; public Mesh Mesh; public Material Mat;
@@ -302,7 +308,7 @@ namespace Orbis.Flat
             float detailPpm = 0;
             bool fullyPrinted = nav.ParchmentSceneryWeight <= 0;
             int visibleCount = fullyPrinted ? 0 : visible.Count;
-            bool usedSurveyBudget = false, usedUploadBudget = false;
+            bool usedSurveyBudget = false, usedUploadBudget = false, usedFirstSheet = false;
             RankConnections(visible, visibleCount);
             for (int index = 0; index < visibleCount; index++)
             {
@@ -435,6 +441,22 @@ namespace Orbis.Flat
                     e.TaskStep = e.KeptStep = -1; e.Failed = false;
                 }
                 if (e.Task != null && e.Task.IsCompleted) Finish(e, ref usedUploadBudget);
+                // A large near picture need not hold back the first surveyed
+                // streets and station. One early 512 sheet at most per frame.
+                // Never change the upload budget for the 2048 detail view.
+                if (!usedFirstSheet && e.Task != null && !e.Far && e.Initial?.Ready is Painted first &&
+                    MatchesDrawing(e,first))
+                {
+                    usedFirstSheet = true;
+                    e.Initial = null;
+                    try { PublishFirstSheet(e, first); }
+                    catch (Exception ex)
+                    {
+                        // Finish still owns the task and the buffers. Leave
+                        // them intact so the regular upload can retry.
+                        Debug.LogWarning($"City map preview of {e.Site.Name} deferred: {ex.Message}");
+                    }
+                }
                 // Only read a worker's slot after its matching far map was published.
                 if (e == edgeTown && e.Task == null)
                 {
@@ -563,6 +585,7 @@ namespace Orbis.Flat
             var paving=sameGeometry?e.Paving:null;
             bool retain=town.Cropland?.Plots.Count>0;
             var pixels = buffers;
+            var initial = e.Initial = !e.Far && wantNear && CityMapTextureUpload.Supported ? new FirstSheet() : null;
 #if UNITY_EDITOR
             var timing=e.Pending;
             if(timing!=null)timing.Launch=timing.Age;
@@ -609,6 +632,7 @@ namespace Orbis.Flat
                         }
                         painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, FarSize, half, false, marks,
                             reuse: pixels.Take(FarSize),fields:fields));
+                        if (initial != null) initial.Ready = painted;
                     }
                     if (wantNear) painted.Near = Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks,
                         reuse: pixels.Take(nearSize),fields:fields));
@@ -635,6 +659,22 @@ namespace Orbis.Flat
             return rgba;
         }
 
+        static bool MatchesDrawing(Entry e, Painted p) =>
+            e.TaskCapital == e.Capital && p.Era == e.Era && p.Step == e.Step && p.Siege == e.Siege &&
+            p.Works == (e.Facilities?.Signature ?? 0);
+
+        void PublishFirstSheet(Entry e, Painted p)
+        {
+            e.Far = Upload(null, p.Far, FarSize, e.Site.Name + " far");
+            e.Half = p.Half;
+            e.Access = p.Access; e.Paving = p.Paving;
+            StreetRevision++;
+            e.PublishedFirstFar = true;
+#if UNITY_EDITOR
+            if (e.Pending != null) e.Pending.First = e.Pending.Age;
+#endif
+        }
+
         void Finish(Entry e, ref bool usedUploadBudget)
         {
             var task = e.Task;
@@ -649,9 +689,7 @@ namespace Orbis.Flat
             }
             try
             {
-                if (painted.NearOnly && !e.Far || e.TaskCapital != e.Capital ||
-                    painted.Era != e.Era || painted.Step != e.Step || painted.Siege != e.Siege ||
-                    painted.Works != (e.Facilities?.Signature ?? 0))
+                if (painted.NearOnly && !e.Far || !MatchesDrawing(e, painted))
                 {
                     if (e == edgeTown) ClearEdge();
                     e.Task = null;
@@ -663,14 +701,7 @@ namespace Orbis.Flat
                     if (usedUploadBudget) return;
                     usedUploadBudget = true;
                     e.Upload ??= new CityMapTextureUpload(painted.NearSize, "City map " + e.Site.Name + " near");
-                    if (!e.Far)
-                    {
-                        e.Far = Upload(null, painted.Far, FarSize, e.Site.Name + " far");
-                        e.Half = painted.Half;
-                        e.Access = painted.Access; e.Paving = painted.Paving;
-                        StreetRevision++;
-                        e.PublishedFirstFar = true;
-                    }
+                    if (!e.Far) PublishFirstSheet(e, painted);
                     if (!e.Upload.Advance(painted.Near)) return;
                 }
                 e.Task = null;
@@ -731,6 +762,7 @@ namespace Orbis.Flat
             {
                 if (e.Task != task)
                 {
+                    e.Initial = null;
 #if UNITY_EDITOR
                     e.Pending=null;
 #endif
@@ -855,6 +887,7 @@ namespace Orbis.Flat
 
         static void DiscardUpload(Entry e)
         {
+            e.Initial = null;
             e.Upload?.Dispose();
             e.Upload = null;
             e.PublishedFirstFar = false;

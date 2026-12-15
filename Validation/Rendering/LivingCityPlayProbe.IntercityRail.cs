@@ -168,7 +168,8 @@ namespace Orbis.Flat
             double index=p.Index==0?p.Layout:p.Index;
             return $"publication={p.Publish:F1}ms queued={p.Survey:F1} survey={p.Launch-p.Survey:F1} "+
                 $"pool={p.Worker-p.Launch:F1} growth={p.Layout-p.Worker:F1} parcel={index-p.Layout:F1} "+
-                $"paint={p.Paint-index:F1} upload={p.Publish-p.Paint:F1}";
+                $"paint={p.Paint-index:F1} upload={p.Publish-p.Paint:F1} first-sheet={p.First:F1}ms " +
+                $"early={(p.First>0?Math.Max(0,p.Paint-p.First):0):F1}ms";
         }
 
         internal string RailPublication(int key)
