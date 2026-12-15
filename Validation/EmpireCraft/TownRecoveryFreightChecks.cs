@@ -163,6 +163,65 @@ public static partial class RulesChecks
             Ledger()==null,"restored cart completes once after the road survey republishes");
         CheckVillageRelief();
         CheckSharedRepairPriority();
+        CheckFoundingStock();
+    }
+
+    static void CheckFoundingStock()
+    {
+        // A new town need not have erected its first wall yet. When the
+        // builders reserve timber, a previously ordered purchase must be
+        // re-priced at the till and a new village cart must see the same hold.
+        var w=CommerceFixture(CountryTrade.Grain,out var rural);
+        var town=w.Cities[0];
+        var stock=FlatHarvestResources.Of(w.Map);
+        int id=OverlandEconomyDirector.StockIdForSite(-rural.id,true);
+        var city=stock.CityStock(town.Id);
+        var field=stock.CityStock(id);
+        void Store(int at,TownCargo cargo)=>FlatHarvestResources.StoreCargo(w.Map,town.Realm.Id,at,cargo);
+        void Step(OverlandDispatch d)=>OverlandEconomyDirector.TickDispatch(w,d,60,1);
+        Store(town.Id,new TownCargo{Wood=16});
+        Store(id,new TownCargo{Grain=84});
+        var trip=VillageCart(w,rural);
+        Check(trip?.DesiredBuyType==OverlandCargoType.Wood && trip.Payload.Grain==18,
+            "the village asks to collect unreserved wood");
+        town.PioneerTimberReserve=16;
+        Step(trip);Step(trip);
+        Check(trip.IsFinished && field.Wood==0 && city.Wood==16 && city.Grain==18,
+            "an order signed before the next cottage was staked cannot buy the earmarked timber");
+        trip=VillageCart(w,rural);
+        Check(trip?.DesiredBuyType==OverlandCargoType.None && trip.Payload.Grain>0,
+            "a village can deliver produce without buying its parent's building stock");
+        Step(trip);Step(trip);
+        Store(town.Id,new TownCargo{Wood=4});
+        trip=VillageCart(w,rural);
+        Check(trip?.DesiredBuyType==OverlandCargoType.Wood,"surplus remains available for village buyers");
+        Step(trip);Step(trip);
+        Check(field.Wood==4 && city.Wood==16 && stock.Camp.Wood==20 && city.Grain+field.Grain==84,
+            "when stock is mixed only genuinely free timber is exported to the village");
+
+        var map=RoadMap("Pioneer stock");
+        w=new EmpireWorld(map,902); w.Activate();
+        var realm=RoadRealm(w,31,15,"河岸");
+        town=realm.Capital;
+        var buyer=WorldOps.FoundCity(w,map.Index(41,15),realm,"松林");
+        town.Population=buyer.Population=50;
+        stock=FlatHarvestResources.Of(map);
+        city=stock.CityStock(town.Id);
+        field=stock.CityStock(buyer.Id);
+        Store(town.Id,new TownCargo{Wood=19});
+        OverlandDispatch Trade(City a,City b)=>OverlandEconomyDirector.TryCreateDemandDispatch(w,
+            a.Id,false,a.Name,a.Id,realm.Name,"Huaxia",b.Id,false,b.Name,b.Id,realm.Name,"Huaxia",18);
+        town.PioneerTimberReserve=16;
+        trip=Trade(town,buyer);
+        Check(trip?.Payload.Wood==3 && city.Wood==16,"send only the free part of a pioneer wagon");
+        Step(trip);Step(trip);
+        Check(field.Wood==3 && Trade(buyer,town)==null && city.Wood==16 &&
+            !OverlandEconomyDirector.SurveyRepairs(town).Active,"no ghost invoice or procurement against a pioneer-only hold");
+        town.PioneerTimberReserve=0;
+        trip=Trade(buyer,town);
+        Check(trip?.Payload.Wood>0 && trip.FromCityId==town.Id,"completing the reserve makes timber tradable again");
+        Step(trip);Step(trip);
+        Check(city.Wood+field.Wood==19 && stock.Camp.Wood==19,"pioneer reserve is a hold and never a second debit");
     }
 
     static void CheckVillageRelief()

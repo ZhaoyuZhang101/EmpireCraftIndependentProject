@@ -787,7 +787,7 @@ namespace EmpireCraft.Core
                 var profile = ProvincialEconomy.Describe(world,ruralRec);
                 var held = vIsA ? repairsB : repairsA;
                 bool grainAvailable=!held.Active || cStock.Grain>held.Keep(cStock,OverlandCargoType.Grain);
-                bool timberAvailable=!held.Active || cStock.Wood>held.Keep(cStock,OverlandCargoType.Wood);
+                bool timberAvailable=cStock.Wood>held.Keep(cStock,OverlandCargoType.Wood);
                 OverlandCargoBundle haul = LoadVillageShipment(vStock,cStock,profile,ruralRec);
                 if (!haul.IsEmpty)
                 {
@@ -964,7 +964,7 @@ namespace EmpireCraft.Core
             }
 
             // 4. Urgent City Procurement (单城紧缺木料/口粮，赴邻城采买)
-            if (stA.Wood < 6 && stB.Wood >= 18 && (!repairsB.Active || stB.Wood>repairsB.Keep(stB,OverlandCargoType.Wood)))
+            if (stA.Wood < 6 && stB.Wood >= 18 && stB.Wood>repairsB.Keep(stB,OverlandCargoType.Wood))
             {
                 return new OverlandDispatch
                 {
@@ -983,7 +983,7 @@ namespace EmpireCraft.Core
                     TravelDurationSeconds = Math.Max(16f, travelSeconds)
                 };
             }
-            if (stB.Wood < 6 && stA.Wood >= 18 && (!repairsA.Active || stA.Wood>repairsA.Keep(stA,OverlandCargoType.Wood)))
+            if (stB.Wood < 6 && stA.Wood >= 18 && stA.Wood>repairsA.Keep(stA,OverlandCargoType.Wood))
             {
                 return new OverlandDispatch
                 {
@@ -1111,7 +1111,7 @@ namespace EmpireCraft.Core
             {
                 int have = ReadStock(destStock, d.DesiredBuyType);
                 int reserve = d.DesiredBuyType == OverlandCargoType.Pelts ? 1 : 6;
-                if(repairs.Active)reserve=Math.Max(reserve,repairs.Keep(destStock,d.DesiredBuyType));
+                reserve=Math.Max(reserve,repairs.Keep(destStock,d.DesiredBuyType));
                 if (have > reserve)
                 {
                     int bought = TakeStock(destStock, d.DesiredBuyType, Math.Min(d.DesiredBuyAmount, have - reserve));
@@ -1127,7 +1127,7 @@ namespace EmpireCraft.Core
                 {
                     if(outbound.Get(kind)>0)continue;
                     int reserve = Math.Max(kind == OverlandCargoType.Pelts ? 2 : 12,ReadStock(home,kind));
-                    if(repairs.Active)reserve=Math.Max(reserve,repairs.Keep(destStock,kind));
+                    reserve=Math.Max(reserve,repairs.Keep(destStock,kind));
                     int have = ReadStock(destStock, kind);
                     if (have > reserve)
                     {
@@ -1170,7 +1170,7 @@ namespace EmpireCraft.Core
                 if (f >= minHave && spread >= minSpread && spread > bestSpread)
                 {
                     int sell=Math.Min(kind == OverlandCargoType.Pelts ? 4 : 20, Math.Max(2, spread / 2));
-                    if(repairs.Active)sell=Math.Min(sell,f-repairs.Keep(from,kind));
+                    sell=Math.Min(sell,f-repairs.Keep(from,kind));
                     if(sell<=0)continue;
                     bestSpread = spread;
                     sendType = kind;
@@ -1183,7 +1183,7 @@ namespace EmpireCraft.Core
             {
                 if (kind == sendType) continue;
                 int have=ReadStock(to,kind);
-                if(other.Active && have<=other.Keep(to,kind))continue;
+                if(have<=other.Keep(to,kind))continue;
                 int diff = have - ReadStock(from, kind);
                 if (diff > bestBack) { bestBack = diff; returnType = kind; }
             }

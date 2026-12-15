@@ -35,7 +35,7 @@ namespace EmpireCraft.Core
         {
             if(kind==OverlandCargoType.Wood)return (int)Math.Min(int.MaxValue,(long)Timber+ReservedTimber);
             if(kind==OverlandCargoType.Stone)return Stone;
-            if(kind is not (OverlandCargoType.Grain or OverlandCargoType.Fruit or
+            if(Food<=0 || kind is not (OverlandCargoType.Grain or OverlandCargoType.Fruit or
                 OverlandCargoType.Fish or OverlandCargoType.Meat))return 0;
             int held=kind switch
             {
@@ -58,7 +58,11 @@ namespace EmpireCraft.Core
         {
             RecoverySupply result=default;
             var world=city?.World;
-            if(world==null || world!=EmpireWorld.Current || city.Realm==null || !city.Alive ||
+            if(world==null || city.Realm==null || !city.Alive)return result;
+            // New settlements reserve their next building before they even
+            // have a wall ledger. This hold never creates a relief request.
+            result.ReservedTimber=Math.Max(0,city.PioneerTimberReserve);
+            if(world!=EmpireWorld.Current ||
                 !ExtensionManager<City,CityExtension.CityExtraData>._table.TryGetValue(city,out var data) ||
                 data.town_wall_posts==null)return result;
             int first=int.MinValue,highest=-1;
@@ -86,7 +90,6 @@ namespace EmpireCraft.Core
                 result.FirstStone=due.Stone;
                 result.FirstFood=due.Grain;
             }
-            result.ReservedTimber=Math.Max(0,city.PioneerTimberReserve);
             return result;
         }
 
