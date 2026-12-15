@@ -90,14 +90,19 @@ public static class WaterHazardsRegression
             {
                 float wx = x0 + (x + .5f) * span / n;
                 float wy = y0 + (y + .5f) * span / n;
-                patch.Sample(x, wy, out float height, out float hand);
+                patch.Sample(x, wy, out float height, out float hand, out float rawShore);
                 float expected = FlatSurfaceSampling.Sample(elevation, world.Width, world.Height, wx, wy);
                 float drainage = FlatSurfaceSampling.Sample(world.Facts.Hand, world.Width, world.Height, wx, wy);
                 Check(SameBits(height, expected) && SameBits(hand, drainage), "Water patch interpolation changed at an edge.");
                 float shore = FlatSurfaceSampling.SampleShore(world, wx, wy);
+                Check(SameBits(shore, FlatSurfaceSampling.RefineShore(world, wx, wy, rawShore)),
+                    "Water patch lost a shore detail at a tile edge.");
                 float coverage = FlatWaterGeometry.Coverage(world, wx, wy, out float depth);
                 float reduced = FlatWaterGeometry.PatchCoverage(world, world.Index((int)wx, (int)wy), wx, wy, shore,
-                    shore <= .02f, out float patchDepth);
+                    shore <= .02f, out float patchDepth, out float meanDistance);
+                var curves = world.Facts.RiverCurves;
+                if (curves != null && curves.SegmentCount > 0)
+                    Check(SameBits(meanDistance, curves.SampleMap(wx, wy).Distance), "Water patch changed the mean-stage ribbon.");
                 Check(SameBits(coverage, reduced) && (shore <= .02f && coverage <= .50f || SameBits(depth, patchDepth)),
                     "Water patch lost a channel or an area-water depth.");
                 cells++;

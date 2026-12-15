@@ -205,16 +205,26 @@ namespace Orbis.Flat
         }
 
         internal static float PatchCoverage(WorldData w,int i,float x,float y,float sd,bool skipDryDepth,out float depth)
+            => PatchCoverage(w,i,x,y,sd,skipDryDepth,out depth,out _);
+
+        internal static float PatchCoverage(WorldData w,int i,float x,float y,float sd,bool skipDryDepth,out float depth,out float meanDistance)
         {
+            meanDistance=8f;
             float area=Smooth(-BankBlend,BankBlend,sd);
             var curves=w.Facts.RiverCurves;
             bool cached=curves!=null&&curves.SegmentCount>0;
-            var sample=cached?curves.SampleMapAtDay(x,y,w.Day):default;
+            if(skipDryDepth && cached && area<=.50f && curves.TileSegmentCount(i)==0)
+            {
+                depth=0;
+                return area;
+            }
+            var sample=cached?curves.SampleMapAtDay(x,y,w.Day,out meanDistance):default;
             float legacyDepth=0,distance=sample.Distance;
             if(!cached)
             {
                 float fx=x-(int)Math.Floor(x),fy=y-(int)Math.Floor(y);
                 distance=LegacyRiver(w,i,fx,fy,out legacyDepth);
+                meanDistance=distance;
                 if(sd<=1.25f)distance=Math.Min(distance,MouthDistance(w,i,fx,fy));
             }
             float river=1-Smooth(-BankBlend,BankBlend,distance);

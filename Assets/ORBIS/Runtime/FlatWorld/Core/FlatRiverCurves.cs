@@ -247,6 +247,14 @@ namespace Orbis.Flat
         public FlatRiverSample SampleMapAtDay(float x,float y,double day)
             => AtStage(SampleMap(x,y),x,y,day,MapWidthScale);
 
+        // Keep the mapped bank at mean stage before applying seasonal widths.
+        internal FlatRiverSample SampleMapAtDay(float x,float y,double day,out float meanDistance)
+        {
+            var mapped=SampleMap(x,y);
+            meanDistance=mapped.Distance;
+            return AtStage(mapped,x,y,day,MapWidthScale);
+        }
+
         FlatRiverSample AtStage(FlatRiverSample sample,float x,float y,double day,float widthScale)
         {
             if(Seasons==null||sample.HalfWidth<=0)return sample;
