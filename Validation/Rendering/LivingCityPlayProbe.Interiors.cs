@@ -93,7 +93,26 @@ namespace Orbis.Flat
                 Check(Math.Abs(CityInteriorMotion.StorePorter.RackY(i)-CityInteriorMotion.StorePorter.RackY(j))>.41f ||
                     Math.Abs(CityInteriorMotion.StorePorter.RackX(i)-CityInteriorMotion.StorePorter.RackX(j))>.51f,
                     "two deliveries share a shelf slot");
-            Report($"RURAL 5 trades, {timings} paid minutes, 3000 balance and 3000 porter samples");
+            Check(CityInteriorMotion.MillDrive.Height-CityInteriorMotion.MillDrive.Paddle<CityInteriorMotion.MillDrive.Race,
+                "lower paddles miss the mill race");
+            foreach(int side in new[]{-1,1})
+            for(int i=0;i<=1800;i++)
+            {
+                var drive=new CityInteriorMotion.MillDrive(i/30f,side<0);
+                Check(Math.Abs(drive.WheelAngle*CityInteriorMotion.MillDrive.Large-
+                    drive.StoneAngle*CityInteriorMotion.MillDrive.Small)<.00013f,"mill pulley slip");
+                float pos=CityInteriorMotion.MillDrive.BeltLength*i/1800;
+                float x=CityInteriorMotion.MillDrive.TangentX(pos);
+                float y=CityInteriorMotion.MillDrive.TangentY(pos,side)-CityInteriorMotion.MillDrive.Height;
+                for(int end=0;end<2;end++)
+                {
+                    float dx=x-(end==0?CityInteriorMotion.MillDrive.Wheel:CityInteriorMotion.MillDrive.Runner);
+                    float gap=(float)Math.Sqrt(dx*dx+y*y)-
+                        (end==0?CityInteriorMotion.MillDrive.Large:CityInteriorMotion.MillDrive.Small);
+                    Check(gap>=-.0001f && (i!=end*1800 || gap<.0001f),"belt misses its pitch circle");
+                }
+            }
+            Report($"RURAL 5 trades, {timings} paid minutes, 3000 balance, 3000 porter and 3602 water/wind drive samples");
         }
 
         static void CheckInteriorData()
@@ -175,6 +194,12 @@ namespace Orbis.Flat
                     var m=kit.Furnish();
                     Check(m && m.vertexCount>=1000 && m.GetIndexCount(0)>=1300 &&
                         m.bounds.size.x>=9.9f && m.bounds.size.z>=7.9f && m.bounds.size.y>.9f,"empty or invalid room "+use);
+                    if(use==CityInteriorUse.Mill)
+                    {
+                        var race=new CityInteriorArt(use,era,TownArchitecture.AcademyStyle.Huaxia,74,1,3,true).Furnish();
+                        Check(race && race.vertexCount>m.vertexCount+200,"water channel absent or also under dry sails");
+                        UnityEngine.Object.Destroy(race);models++;
+                    }
                     UnityEngine.Object.Destroy(m);
                     models++;
                 }
@@ -207,6 +232,27 @@ namespace Orbis.Flat
                     motions++;
                 }
             }
+            int pouring=0;
+            foreach(float metres in new[]{.46f,.55f,.9f,1f,1.32f})
+            {
+                var scale=new Vector3(metres,1,metres);
+                var feet=new Vector3(CityInteriorMotion.MillDrive.HopperX,.012f,
+                    CityInteriorMotion.MillDrive.HopperZ-CityInteriorMotion.MillDrive.Reach/metres);
+                int tilted=0;
+                for(int k=0;k<600;k++)
+                {
+                    float t=k*(LabourPose.Period(LabourCycle.Pour)/600f);
+                    float flow=LivingCitySurface.MillMouth(t,feet,0,scale,out var top);
+                    if(flow<=.02f)continue;
+                    Check(k>90 && k<510 && top.y>CityInteriorMotion.MillDrive.ThroatY+.04f,
+                        "upright sack leaks or misses hopper");
+                    Check(LivingCitySurface.MillMouth(t,feet,180,scale,out _)==0,"pour before facing hopper");
+                    tilted++;
+                }
+                Check(tilted>117,"no transfer at storey width "+metres);
+                pouring+=tilted;
+            }
+            Report($"MILL 3000 poses, 5 lot scales, {pouring} tilted pours");
             var last=LivingCitySurface.CourtPass(0);
             for(int k=1;k<=1200;k++)
             {

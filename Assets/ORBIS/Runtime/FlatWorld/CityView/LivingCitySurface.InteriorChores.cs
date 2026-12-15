@@ -1,4 +1,5 @@
 using UnityEngine;
+using Drive=Orbis.Flat.CityInteriorMotion.MillDrive;
 
 namespace Orbis.Flat
 {
@@ -100,9 +101,11 @@ namespace Orbis.Flat
                     return VenueTask(i);
                 case CityInteriorUse.Mill:
                     if(i>0)return new(3.19f,2.011f,0,LabourCycle.SitWrite,"登记面粉批次");
-                    if(opening)return new(-.769f,.57f,49,LabourCycle.Pour,"抬麦袋入斗");
-                    return closing ? new(.064f,-.145f,0,LabourCycle.Hoist,"接粉封袋") :
-                        new(-1.229f,1.441f,72,LabourCycle.Sort,"查验磨盘与落粉");
+                    if(opening || !MillLoaded)
+                        return new(Drive.HopperX,Drive.HopperZ-Drive.Reach/RoomScale.z,0,
+                            MillLoaded?LabourCycle.Pour:LabourCycle.Inspect,MillLoaded?"抬麦袋入斗":"检查进料口");
+                    return closing ? new(Drive.Runner,.267f-.493f/RoomScale.z,0,LabourCycle.Hoist,"接粉封袋") :
+                        new(-1.332f,.547f,46,LabourCycle.Sort,"查验磨盘与落粉");
                 case CityInteriorUse.Carpentry:
                     if(i>0)return new(3.363f,1.96f,0,LabourCycle.Sort,"打磨装配");
                     float centre=opening?-.899f:closing?.796f:-.16f;

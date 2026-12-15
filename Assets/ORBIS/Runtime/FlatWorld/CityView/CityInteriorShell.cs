@@ -13,7 +13,7 @@ namespace Orbis.Flat
         readonly CityInteriorUse use;
         readonly uint seed;
         readonly int era, floor, floors;
-        readonly bool modern, timber;
+        readonly bool modern, timber, waterMill;
         readonly int trim, body, accent, textile, floorA, floorB;
         const int Pine=0xb27a4b, Oak=0x855336, Walnut=0x53352b, Straw=0xdbac64, InkBlue=0x364953,
             Porcelain=0xe6e5da, Canvas=0xe2cbae, Bronze=0xbf8840, Rail=0x505862, Steel=0x85959b,
@@ -26,9 +26,10 @@ namespace Orbis.Flat
             0x29786f,0xaf733b,0x913855,0x4d7270,0x447c78,0xb56239,0x687343};
 
         internal CityInteriorArt(CityInteriorUse program,int age,TownArchitecture.AcademyStyle style,uint lotSeed,
-            int level,int total)
+            int level,int total,bool waterDriven=false)
         {
             use=program;era=age;seed=lotSeed;floor=level;floors=total;
+            waterMill=waterDriven;
             modern=age>=4;
             timber=!modern && style is TownArchitecture.AcademyStyle.Huaxia or TownArchitecture.AcademyStyle.Japan
                 or TownArchitecture.AcademyStyle.Viking or TownArchitecture.AcademyStyle.Slavonic;

@@ -1,4 +1,5 @@
 using UnityEngine;
+using Drive=Orbis.Flat.CityInteriorMotion.MillDrive;
 
 namespace Orbis.Flat
 {
@@ -33,6 +34,74 @@ namespace Orbis.Flat
                 }
                 Cup(x+.083f,.773f,z+.212f);
             }
+        }
+
+        void FurnishMill()
+        {
+            const float x=Drive.Wheel, y=Drive.Height, z=Drive.BeltZ;
+            const float runner=Drive.Runner, stone=Drive.StoneZ;
+            // An undershot wheel sits inside the headrace. An inland
+            // sailshaft rests on dry timber sleepers with no water tray.
+            for(int side=-1;side<=1;side+=2)
+            {
+                float post=x+1.241f*side;
+                Post(post,3.237f,y,Oak,.202f);
+                Bar(post,1.411f,3.237f,x+side*.504f,.251f,3.237f,.115f,Walnut);
+                if(waterMill)
+                {
+                    Box(x,.012f,2.741f+side*.552f,3.853f,.495f,.174f,0x73695f);
+                    for(int i=0;i<8;i++)
+                        Box(x+(i-3.5f)*.479f,.508f,2.741f+side*.552f,.465f,.066f,.202f,
+                            i%2==0?0xa69785:0x908672);
+                }
+                else Box(post,.013f,2.812f,.324f,.12f,1.3f,Walnut);
+                float span=Drive.BeltLength;
+                m.Beam(new Vector3(Drive.TangentX(0),Drive.TangentY(0,side),z),
+                    new Vector3(Drive.TangentX(span),Drive.TangentY(span,side),z),.032f,.098f,Coal);
+            }
+            if(waterMill)
+            {
+                Box(x,.013f,2.741f,3.796f,Drive.Race-.013f,.953f,CityStreetCraft.Water|0x548b97);
+                for(int side=-1;side<=1;side+=2)
+                {
+                    float end=x+side*1.821f;
+                    Box(end,.012f,2.741f,.146f,.585f,.951f,Walnut);
+                    for(int i=-3;i<=3;i++)
+                        Box(end-side*.086f,.316f,2.741f+i*.121f,.042f,.258f,.051f,Pine);
+                }
+            }
+            Box(x,y-.061f,3.237f,2.63f,.125f,.134f,Oak);
+            Box(x,y-.064f,2.697f,.127f,.128f,1.183f,Rail);
+            Box(x,y-.169f,3.237f,.339f,.338f,.212f,Bronze);
+            Box(runner,y-.048f,1.979f,.096f,.096f,.692f,Rail);
+            Post(runner,2.321f,1.562f,Oak,.144f);
+            Box(runner,y-.087f,2.318f,.192f,.173f,.144f,Bronze);
+            m.Drum(runner,.01f,stone,.871f,.653f,.808f,0x8c7054,12,0x907858);
+            m.Rim(runner,.173f,stone,.858f,.056f,.046f,Rail);
+            m.Rim(runner,.539f,stone,.824f,.056f,.046f,Rail);
+            m.Drum(runner,.661f,stone,.885f,.173f,.884f,0x878984,16);
+            m.Drum(runner,1.145f,stone,.057f,.184f,.057f,Bronze);
+            // The hopper is beside the crown wheel, with a short wooden
+            // shoe to feed the central eye of the stone.
+            const float hx=Drive.HopperX,hz=Drive.HopperZ,lip=Drive.ThroatY;
+            for(int side=-1;side<=1;side+=2)
+            {
+                Post(-.991f,hz+side*.254f,lip,Oak,.093f);
+                Box(hx-.017f,lip-.059f,hz+side*.291f,.838f,.066f,.066f,Walnut);
+                Box(hx+side*.335f,lip-.059f,hz,.064f,.066f,.529f,Oak);
+            }
+            m.Box(hx,1.126f,hz,.184f,lip-1.154f,.169f,Pine,.665f,.551f);
+            Box(hx,lip-.025f,hz,.577f,.008f,.479f,Walnut);
+            Bar(hx,1.154f,hz,-.123f,1.105f,1.336f,.092f,Oak);
+            // The flour spout sits above an open receiving sack.
+            Box(runner,.573f,.506f,.322f,.108f,.549f,Oak);
+            for(int side=-1;side<=1;side+=2)
+                Box(runner+side*.151f,.681f,.506f,.039f,.094f,.549f,Pine);
+            m.Drum(runner,.013f,.267f,.184f,.237f,.227f,Canvas,10,Straw);
+            m.Drum(runner,.249f,.267f,.227f,.073f,.191f,Canvas,10,Straw);
+            m.Rim(runner,.322f,.267f,.194f,.024f,.037f,Walnut,10);
+            m.Drum(runner,.319f,.267f,.179f,.006f,.178f,Walnut,10);
+            LedgerTable(3.204f,2.809f);Stool(3.19f,2.011f,1);
         }
 
         void Workshop()
@@ -75,21 +144,7 @@ namespace Orbis.Flat
                     break;
 
                 case CityInteriorUse.Mill:
-                    // Overshot water wheel or a timber windmill transmission.
-                    for(int i=-1;i<=1;i+=2)
-                    {
-                        Post(-2.764f+1.241f*i,3.179f,1.545f,Oak,.202f);
-                        Bar(-2.764f+i*1.19f,1.485f,3.179f,-2.761f,1.489f,3.178f,.137f,Walnut);
-                    }
-                    Box(-2.769f,.01f,2.845f,3.265f,.183f,1.204f,0x5c8490);
-                    m.Drum(.015f,.01f,1.431f,.871f,.653f,.808f,0x8c7054,12,0x907858);
-                    m.Drum(.015f,.661f,1.431f,.885f,.173f,.884f,0x878984,16);
-                    for(int i=-1;i<=1;i+=2)Post(.015f+.877f*i,1.421f,1.871f,Oak,.118f);
-                    Box(.015f,1.777f,1.421f,1.901f,.121f,.131f,Walnut);
-                    m.Box(.015f,1.181f,1.616f,.19f,.613f,.173f,Pine,.981f,.73f);
-                    Box(.015f,1.796f,1.616f,.82f,.017f,.565f,Straw);
-                    Box(.027f,.292f,.542f,.452f,.174f,.538f,Oak);
-                    LedgerTable(3.204f,2.809f);Stool(3.19f,2.011f,1);
+                    FurnishMill();
                     break;
 
                 case CityInteriorUse.Forge:

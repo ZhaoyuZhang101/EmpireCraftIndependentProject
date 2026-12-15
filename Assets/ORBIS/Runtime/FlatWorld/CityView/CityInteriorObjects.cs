@@ -13,6 +13,7 @@ namespace Orbis.Flat
         Apples,Greens,Lemons,CartonBlue,CartonRed,CartonGreen,Roll,FlourSack,CoffeeBag,Takeaway,MedicDoor,ScrubCap,Booster,Chalk,Ink,ScreenRow,CarVestibule,CarCab,FishBasket,Hawser,
         Timber,Panel,WoodCurl,CarvedDoor,Ingot,Spindle,MeatBasket,ProduceBasket,
         QuarryBlock,Ashlar,StoneChip,GrainSieve,SiftedGrain,
+        MillPulley,MillCog,BeltStitch,RaceFoam,FlourStream,
         Count
     }
 
@@ -139,11 +140,12 @@ namespace Orbis.Flat
                     B(.112f,.251f,-.202f,.192f,.091f,.022f,Cream);break;
                 case CityInteriorPart.Dough:
                     p.Drum(0,0,0,.271f,.16f,.203f,Flour,10);break;
-                case CityInteriorPart.Grain:
+                case CityInteriorPart.Grain:case CityInteriorPart.FlourStream:
                     for(int j=0;j<11;j++)
                     {
                         float y=j*.043f;
-                        B(.068f*Mathf.Sin(j*1.614f),y,.05f*Mathf.Cos(j*1.57f),.046f,.037f,.041f,Straw);
+                        B(.068f*Mathf.Sin(j*1.614f),y,.05f*Mathf.Cos(j*1.57f),.046f,.037f,.041f,
+                            part==CityInteriorPart.Grain?Straw:Flour);
                     }
                     break;
                 case CityInteriorPart.Apron:

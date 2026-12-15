@@ -12,6 +12,27 @@ namespace Orbis.Flat
             return u*u*(3-2*u);
         }
 
+        // Open belt between two unequal pitch circles. The wheel, belt
+        // stitches, pinion and runner all sample the same angular position.
+        internal readonly struct MillDrive
+        {
+            internal const float Wheel=-2.766f,Runner=.013f,Height=1.528f,BeltZ=2.135f,
+                Race=.443f,Paddle=1.186f,Large=.318f,Small=.120f,Cog=.204f,StoneZ=1.426f,
+                HopperX=-.603f,HopperZ=1.051f,ThroatY=1.375f,Reach=.731f;
+            internal const float NormalX=(Large-Small)/(Runner-Wheel);
+            internal static readonly float NormalY=(float)Math.Sqrt(1-NormalX*NormalX);
+            internal static readonly float BeltLength=NormalY*(Runner-Wheel);
+            internal readonly float WheelAngle,StoneAngle,Travel;
+            internal MillDrive(float seconds,bool water)
+            {
+                WheelAngle=(water?-33.4f:47.2f)*seconds;
+                StoneAngle=WheelAngle*Large/Small;
+                Travel=WheelAngle*Large*((float)Math.PI/180f);
+            }
+            internal static float TangentX(float at)=>Wheel+NormalX*Large+at*NormalY;
+            internal static float TangentY(float at,int side)=>Height+side*(NormalY*Large-at*NormalX);
+        }
+
         internal readonly struct Weld
         {
             internal const float Link=.356f;

@@ -1,5 +1,6 @@
 using UnityEngine;
 using Piece=Orbis.Flat.CityInteriorPart;
+using Drive=Orbis.Flat.CityInteriorMotion.MillDrive;
 
 namespace Orbis.Flat
 {
@@ -12,7 +13,9 @@ namespace Orbis.Flat
         internal bool PanelOnBench {get;private set;}
         bool AtPost(int slot) => !commuters && slot<staffCount && staff[slot].Present;
         bool OnTask(int slot,LabourCycle job) => AtPost(slot) && LabourPose.Stationary(staff[slot].Task)==job;
-        bool WetMill => plan.City.Field.WaterDistanceAt(OpenRoom.Centre)<128f;
+        bool waterMill;
+        float millSeconds;
+        bool MillLoaded=>interiorShift.Used*interiorRecipe.Yield>interiorShift.Made*interiorRecipe.Cost;
         bool ForkDispatch => interiorShift.Producing && interiorShift.Awaiting>0 && staffCount>=4;
         float ForkPosition => ForkDispatch?new CityInteriorMotion.Lift(DispatchRun).Cab:CityInteriorMotion.Lift.Park;
 
@@ -20,7 +23,7 @@ namespace Orbis.Flat
         {
             var item=dispatch ? interiorUse switch
             {
-                CityInteriorUse.Weave=>Piece.Cloth, CityInteriorUse.Mill=>Piece.Bag,
+                CityInteriorUse.Weave=>Piece.Cloth, CityInteriorUse.Mill=>Piece.FlourSack,
                 CityInteriorUse.StoneYard=>Piece.Ashlar,
                 CityInteriorUse.Forge or CityInteriorUse.Factory=>Piece.Metal, CityInteriorUse.Pottery=>Piece.Pot,
                 CityInteriorUse.Parcel=>Piece.Parcel, CityInteriorUse.Construction=>Piece.Brick, _=>Piece.Crate
@@ -86,15 +89,7 @@ namespace Orbis.Flat
             switch(interiorUse)
             {
                 case CityInteriorUse.Mill:
-                    float angle=(WetMill ? -33.4f:47.2f)*t;
-                    Put(WetMill?Piece.WaterWheel:Piece.WindWheel,new Vector3(-2.766f,1.528f,2.741f),
-                        Quaternion.Euler(0,0,angle),Vector3.one);
-                    Put(Piece.Millstone,new Vector3(.013f,.841f,1.426f),Quaternion.Euler(0,-angle*2.65f,0),Vector3.one);
-                    if (!active)break;
-                    if(OnTask(0,LabourCycle.Pour))
-                        Put(Piece.Grain,-.383f,1.509f+.12f*Mathf.Sin(t*14),1.238f,.87f);
-                    Put(Piece.Grain,.019f,.131f+.048f*Mathf.Sin(t*24.71f),.281f,.702f);
-                    Put(Piece.Bag,.06f,.018f,.25f,.674f);
+                    DriveMill(active,t);
                     break;
                 case CityInteriorUse.Forge:
                     Put(Piece.Bellows,new Vector3(-3.879f,.428f,2.425f),Quaternion.identity,
@@ -173,6 +168,72 @@ namespace Orbis.Flat
                 InteriorInputPacks++;
             }
             for(int i=0;i<4;i++)Outbound(Piece.CarvedDoor,3.156f,.772f+i*.141f,2.85f);
+        }
+
+        void DriveMill(bool active,float seconds)
+        {
+            // Keep the drive in the same notch when work stops or resumes.
+            // The sacks and grain stream below use the ledger separately.
+            if(active)millSeconds+=streetDelta;
+            var drive=new Drive(millSeconds,waterMill);
+            var slow=Quaternion.Euler(0,0,drive.WheelAngle);
+            var fast=Quaternion.Euler(0,0,drive.StoneAngle);
+            Put(waterMill?Piece.WaterWheel:Piece.WindWheel,new Vector3(Drive.Wheel,Drive.Height,2.741f),slow,Vector3.one);
+            Put(Piece.MillPulley,new Vector3(Drive.Wheel,Drive.Height,Drive.BeltZ),slow,
+                new Vector3(Drive.Large,Drive.Large,1));
+            Put(Piece.MillPulley,new Vector3(Drive.Runner,Drive.Height,Drive.BeltZ),fast,
+                new Vector3(Drive.Small,Drive.Small,1));
+            Put(Piece.MillCog,new Vector3(Drive.Runner,Drive.Height,Drive.StoneZ+Drive.Cog),
+                fast*Quaternion.Euler(-90,0,0),Vector3.one);
+            Put(Piece.MillCog,new Vector3(Drive.Runner,Drive.Height-Drive.Cog,Drive.StoneZ),
+                Quaternion.Euler(0,drive.StoneAngle+15,0),Vector3.one);
+            Put(Piece.Millstone,new Vector3(Drive.Runner,.841f,Drive.StoneZ),
+                Quaternion.Euler(0,drive.StoneAngle,0),Vector3.one);
+            for(int s=-1;s<=1;s+=2)
+            {
+                float at=Mathf.Repeat((s<0?.59f:.16f)*Drive.BeltLength-s*drive.Travel,Drive.BeltLength);
+                Put(Piece.BeltStitch,new Vector3(Drive.TangentX(at),Drive.TangentY(at,s),Drive.BeltZ),
+                    Quaternion.Euler(0,0,-s*Mathf.Rad2Deg*Mathf.Asin(Drive.NormalX)),Vector3.one);
+            }
+            if(waterMill)
+            {
+                float distance=drive.Travel*Drive.Paddle/Drive.Large;
+                for(int j=0;j<7;j++)
+                {
+                    float along=Mathf.Repeat(j*.432f-distance,3.229f);
+                    float fade=Mathf.Clamp01(Mathf.Min(along,3.229f-along)*4);
+                    if(fade>.01f)Put(Piece.RaceFoam,Drive.Wheel+1.617f-along,Drive.Race+.006f,
+                        2.741f+((j*5)%7-3)*.111f,fade);
+                }
+            }
+            if(!active || !MillLoaded)return;
+            Put(Piece.SiftedGrain,new Vector3(Drive.HopperX,Drive.ThroatY-.019f,Drive.HopperZ),
+                Quaternion.identity,new Vector3(.66f,.51f,.855f));
+            if(OnTask(0,LabourCycle.Pour))
+            {
+                // Follow the actual Han sack between the two sampled rig
+                // frames. Neither hands nor falling grain stretch with the lot.
+                float flow=MillMouth(seconds,staff[0].At,staff[0].Yaw,RoomScale,out var top);
+                float bottom=Drive.ThroatY+.018f+.009f*Mathf.Sin(seconds*27);
+                if(flow>.02f && top.y>bottom)
+                    Put(Piece.Grain,new Vector3(top.x,bottom,top.z),Quaternion.Euler(0,seconds*224,0),
+                        new Vector3(.555f*flow/RoomScale.x,(top.y-bottom)/.467f,.555f*flow/RoomScale.z));
+            }
+            Put(Piece.FlourStream,new Vector3(Drive.Runner,.334f,.269f),Quaternion.Euler(0,seconds*264,0),
+                new Vector3(.489f,.529f,.489f));
+            Put(Piece.SiftedGrain,new Vector3(Drive.Runner,.326f,.267f),Quaternion.identity,
+                new Vector3(.328f,Mathf.Max(.01f,BatchProgress),.389f));
+        }
+
+        internal static float MillMouth(float seconds,Vector3 feet,float yaw,Vector3 scale,out Vector3 top)
+        {
+            var pose=LabourPose.Playback(LabourCycle.Pour,seconds);
+            LabourPose.Grip(LabourCycle.Pour,pose,out var hand,out var rotation);
+            var axis=rotation*Vector3.up;
+            var mouth=Quaternion.Euler(0,yaw,0)*(hand+axis*.301f);
+            top=feet+new Vector3(mouth.x/scale.x,mouth.y,mouth.z/scale.z);
+            if(Mathf.Abs(top.x-Drive.HopperX)>.282f || Mathf.Abs(top.z-Drive.HopperZ)>.231f)return 0;
+            return Ease(.817f,.94f,axis.z);
         }
 
         void PlanePanel(float seconds)

@@ -185,7 +185,9 @@ namespace Orbis.Flat
             // rather than giant beds and doors stretched to the entire lot.
             bool venue=interiorUse is CityInteriorUse.Concert or CityInteriorUse.Athletics or CityInteriorUse.Observation;
             RoomScale=new Vector3(Mathf.Min(venue?1:1.34f,lotSize.x/10),1,Mathf.Min(venue?1:1.32f,lotSize.z/8));
-            var art=new CityInteriorArt(interiorUse,plan.Era,interiorStyle,interiorKey,roomLevel,FloorCount(b));
+            millSeconds=0;
+            waterMill=interiorUse==CityInteriorUse.Mill && plan.City.Field.WaterDistanceAt(b.Centre)<128f;
+            var art=new CityInteriorArt(interiorUse,plan.Era,interiorStyle,interiorKey,roomLevel,FloorCount(b),waterMill);
             roomMesh=art.Furnish();
             int sections=art.ServiceSide!=0?4:3;
             for(int i=0;i<sections;i++)upperWalls[i]=art.UpperWall(i);

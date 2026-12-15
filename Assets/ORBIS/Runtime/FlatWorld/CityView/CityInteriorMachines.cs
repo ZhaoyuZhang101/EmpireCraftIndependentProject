@@ -1,4 +1,5 @@
 using UnityEngine;
+using Drive=Orbis.Flat.CityInteriorMotion.MillDrive;
 
 namespace Orbis.Flat
 {
@@ -26,7 +27,9 @@ namespace Orbis.Flat
                                 m.Beam(a*1.006f+z,b*1.006f+z,.112f,.109f,Oak);
                                 if(i%2==0)m.Beam(z,a+z,.073f,.078f,Pine);
                             }
-                            m.Beam(a*.868f,a*1.186f,.499f,.091f,i%2==0?Pine:Oak);
+                            // Span the two rims along the axle, leaving an
+                            // open gap between the leading faces of the blades.
+                            m.Beam(a*.868f,a*Drive.Paddle,.091f,.513f,i%2==0?Pine:Oak);
                         }
                         else if(i%5==0)
                         {
@@ -45,6 +48,33 @@ namespace Orbis.Flat
                     }
                     B(0,-.175f,0,.35f,.35f,.72f,Walnut);
                     B(0,-.085f,-.381f,.17f,.17f,.078f,Bronze);break;
+                case CityInteriorPart.MillPulley:
+                    for(int i=0;i<20;i++)
+                    {
+                        float t=i*(Mathf.PI*.1f);
+                        var a=new Vector3(Mathf.Sin(t),Mathf.Cos(t),0);
+                        var b=new Vector3(Mathf.Sin(t+.314159f),Mathf.Cos(t+.314159f),0);
+                        m.Beam(a*.931f,b*.931f,.153f,.119f,Oak);
+                        if(i%4==0)m.Beam(Vector3.zero,a*.96f,.145f,.069f,i==0?Bronze:Pine);
+                    }
+                    B(0,-.164f,0,.328f,.328f,.176f,Bronze);
+                    B(0,-.082f,-.099f,.164f,.164f,.031f,Rail);break;
+                case CityInteriorPart.MillCog:
+                    m.Drum(0,-.061f,0,.171f,.069f,.157f,Walnut,12,Oak);
+                    m.Drum(0,-.028f,0,.088f,.057f,.063f,Bronze,8);
+                    for(int i=0;i<12;i++)
+                    {
+                        var tooth=Quaternion.Euler(0,i*30,0)*Vector3.forward;
+                        m.Beam(tooth*.134f,tooth*(Drive.Cog+.019f),.046f,.051f,i%3==0?Pine:Oak);
+                    }
+                    break;
+                case CityInteriorPart.BeltStitch:
+                    B(0,-.023f,0,.062f,.046f,.123f,Bronze);
+                    B(0,-.014f,-.065f,.023f,.028f,.017f,Canvas);break;
+                case CityInteriorPart.RaceFoam:
+                    B(0,0,0,.338f,.014f,.041f,0xa9d9da);
+                    B(.118f,0,.08f,.137f,.014f,.032f,0x82c2c8);
+                    B(-.156f,0,-.076f,.088f,.014f,.046f,0xc6e9df);break;
                 case CityInteriorPart.Millstone:
                     m.Drum(0,0,0,.817f,.211f,.827f,0x90908a,16,0x848580);
                     for(int i=0;i<8;i++)
