@@ -14,7 +14,7 @@ namespace Orbis.Flat
         List<(CityPoint a,CityPoint b,float room)> ownWalks, combinedWalks;
         List<(CityPoint a,CityPoint b)> ownStripes, combinedStripes;
 
-        bool localWalksChanged;
+        bool localWalksChanged, refreshFootways;
         int waitForPeer;
         // Keep one spare buffer for comparison on a neighbouring upload.
         // A refreshed mesh can cut a far corner without moving a single
@@ -33,7 +33,7 @@ namespace Orbis.Flat
 
         void ResetWalkSheets()
         {
-            localWalksChanged=false;
+            localWalksChanged=refreshFootways=false;
             waitForPeer=0;
             spareWalks?.Clear();
             spareStripes?.Clear();
@@ -123,7 +123,7 @@ namespace Orbis.Flat
             }
             var next=count==0 ? ownWalks : combinedWalks;
             var stripes=count==0 ? ownStripes : combinedStripes;
-            if(routes!=null && (!SameSegments(footways,next) || !SameSegments(crossings,stripes)))ReleaseRoutes();
+            if(routes!=null && (!SameSegments(footways,next) || !SameSegments(crossings,stripes)))refreshFootways=true;
             footways=next;
             crossings=stripes;
         }

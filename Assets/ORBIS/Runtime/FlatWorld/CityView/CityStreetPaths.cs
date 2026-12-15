@@ -21,6 +21,7 @@ namespace Orbis.Flat
         sealed class TripSurvey
         {
             internal readonly Func<Vector2,bool> onApproach;
+            internal HashSet<TownCrowdRoute> continuing;
             internal readonly Dictionary<GraphNode,float> clearance;
             internal readonly HashSet<(GraphNode,GraphNode)> marked = new();
             internal readonly HashSet<GraphNode> interior = new();
@@ -65,7 +66,8 @@ namespace Orbis.Flat
 
         internal CityStreetPaths(AstarPath engine, CityGrowth city, Vector3 focus, Func<CityPoint,CityPoint,bool> closed,
             IReadOnlyList<(CityPoint a, CityPoint b, float room)> footways, IReadOnlyList<(CityPoint a, CityPoint b)> crossings,
-            Func<Vector2,bool> onApproach=null, (int own,float min,float max) projection=default)
+            Func<Vector2,bool> onApproach=null, (int own,float min,float max) projection=default,
+            HashSet<TownCrowdRoute> continuing=null)
         {
             this.engine = engine;
             era = city.Era;
@@ -115,7 +117,7 @@ namespace Orbis.Flat
                         if (vertices.TryGetValue(key,out var node)) return node;
                         return vertices[key] = At(-1,p,0);
                     }
-                    if (footways == null) return;
+                    if (footways == null) { continuing?.Clear(); return; }
                     int index=0;
                     foreach (var (a,b,room) in footways)
                     {
@@ -159,6 +161,13 @@ namespace Orbis.Flat
                             survey.marked.Add((x,y)); survey.marked.Add((y,x));
                         }
                     }
+                    if(continuing!=null && continuing.Count!=0)
+                    {
+                        // Validate against the clipped, gate-filtered graph before the
+                        // first new request. No old GraphNode survives the work item.
+                        continuing.RemoveWhere(w=>!StillWalkable(w,vertices));
+                        survey.continuing=continuing;
+                    }
                     return;
                 }
                 // Split long roads so the urban traffic can also stop between junctions.
@@ -199,6 +208,33 @@ namespace Orbis.Flat
             // Keep survey id order. Compare radii only for tied distances,
             // so the selected pair is stable without sorting the entire town.
             pairs=SelectTrips(stops);
+        }
+
+        bool StillWalkable(TownCrowdRoute route,Dictionary<Int3,PointNode> vertices)
+        {
+            if(!route.ModernSidewalk || !route.HasPassingRoom || route.StopCount<2)return false;
+            PointNode last=null;
+            for(int i=0;i<route.StopCount;i++)
+            {
+                var stop=route.Stop(i);
+                if(!vertices.TryGetValue((Int3)new Vector3(stop.at.x,0,stop.at.y),out var at))return false;
+                if(i>0)
+                {
+                    bool marked=survey.marked.Contains((last,at));
+                    if(marked!=stop.marked)return false;
+                    if(!marked)
+                    {
+                        if(!survey.passing.TryGetValue((last,at),out var width) &&
+                           !survey.passing.TryGetValue((at,last),out width))return false;
+                        if(width.room<stop.room || width.limit<stop.limit)return false;
+                    }
+                    // A new branch at a formerly straight subdivision needs
+                    // the shorter turning clearance of a genuine corner.
+                    if(stop.interior && (!survey.interior.Contains(at) || at.connections.Length!=2))return false;
+                }
+                last=at;
+            }
+            return true;
         }
 
         // Only choose trips as the two A* slots become available. A failed
@@ -388,7 +424,11 @@ namespace Orbis.Flat
                         0 => TownDistrict.Trade, 1 => TownDistrict.Housing,
                         2 => TownDistrict.Civic, _ => TownDistrict.Production
                     };
-                    Routes.Add(new TownCrowdRoute(way,district,half,half,null,era>=4,cross,space,interior));
+                    var route=new TownCrowdRoute(way,district,half,half,null,era>=4,cross,space,interior);
+                    if(survey.continuing!=null)
+                        foreach(var prior in survey.continuing)
+                            if(prior.SameWalk(route)){route=prior;break;}
+                    Routes.Add(route);
                     if (Routes.Count==MaxRoutes) EndSelection();
                 });
                 query.nnConstraint.graphMask = GraphMask.FromGraph(graph);

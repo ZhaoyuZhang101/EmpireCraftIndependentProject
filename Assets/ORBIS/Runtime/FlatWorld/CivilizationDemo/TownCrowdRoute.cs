@@ -16,7 +16,7 @@ namespace Orbis.Flat
             internal float Distance, Room, Limit;
             internal Vector3 Ground;
             internal Quaternion Frame;
-            internal bool Placed, Interior;
+            internal bool Placed, Interior, Marked;
         }
 
         internal const float FootwayTaper = .55f, LaneWidth = .275f;
@@ -137,7 +137,8 @@ namespace Orbis.Flat
                     var local = Vector2.LerpUnclamped(a, b, t);
                     result.Add(new Node { Local = local, Distance = distance + t * span,
                         Room = passingRoom?[i].room ?? 0f, Limit = passingRoom?[i].limit ?? 0f,
-                        Interior = interior?[i] == true, Location = site?.Offset(local) ?? default });
+                        Interior = interior?[i] == true, Marked = painted?[i] == true,
+                        Location = site?.Offset(local) ?? default });
                 }
                 if (painted != null && painted[i])
                 {
@@ -160,6 +161,26 @@ namespace Orbis.Flat
                 nodes[i].Heading = heading;
                 nodes[i].Across = new Vector2(heading.y, -heading.x) / Mathf.Max(.72f, Vector2.Dot(heading, approach));
             }
+        }
+
+        // Read only the local survey. A detached walk never owns graph nodes.
+        internal int StopCount => nodes.Length;
+        internal (Vector2 at,float room,float limit,bool marked,bool interior) Stop(int i)
+        {
+            ref var n=ref nodes[i];
+            return (n.Local,n.Room,n.Limit,n.Marked,n.Interior);
+        }
+
+        internal bool SameWalk(TownCrowdRoute other)
+        {
+            // The A* point index (and its default errand district) can be
+            // renumbered by a new alley elsewhere. A matching physical trip
+            // keeps its existing trade and appointment.
+            if (Length!=other.Length || nodes.Length!=other.nodes.Length ||
+                Width!=other.Width || VisualHalfWidth!=other.VisualHalfWidth) return false;
+            for(int i=0;i<nodes.Length;i++)
+                if(!Stop(i).Equals(other.Stop(i)))return false;
+            return true;
         }
 
         internal void Project(FlatScrollNavigator nav)

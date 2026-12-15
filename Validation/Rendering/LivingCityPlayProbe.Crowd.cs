@@ -248,7 +248,19 @@ namespace Orbis.Flat
             await CentreOn(site.Location,angle/site.Scale*8.5f);
             await Wait(()=>demo.InStreets && demo.Streets.Site.Key==55 && demo.Streets.Plan.Era==5 &&
                 demo.Streets.ResidentCount>0,"urban pedestrians",50);
-            await Frames(90);
+            var urbanLayer=demo.Streets;
+            int gap=0;
+            object lastGraph=null;
+            for(int i=0;i<90;i++)
+            {
+                await Frames(1);
+                if(urbanLayer.ResidentCount==0 || urbanLayer.WalkersDrawn==0)gap++;
+                if(lastGraph==urbanLayer.ValidationRoutes && i!=0 && i!=89)continue;
+                lastGraph=urbanLayer.ValidationRoutes;
+                Report($"URBAN +{i+1} site={urbanLayer.Site?.Key} era={urbanLayer.Plan?.Era} bed={urbanLayer.ValidationStreetID} neighbours={urbanLayer.ValidationShared} streets={urbanLayer.ValidationOpen} residents={urbanLayer.ResidentCount} drawn={urbanLayer.WalkersDrawn} trips={urbanLayer.RoutedPaths}/{urbanLayer.RouteSearches} gap={gap}");
+            }
+            Check(gap==0 && urbanLayer.ResidentCount>0 && urbanLayer.RoutedPaths>0,
+                "a working urban street lost its pedestrians during neighbour publication");
             bool urban=SampleFootTraffic("urban",demo.Streets,angle);
             Shot("crowd-urban");
             bool clear=true;

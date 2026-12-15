@@ -59,6 +59,7 @@ namespace Orbis.Flat
         internal int ValidationShared=>walkSheets.Count;
         internal int ValidationOpen=>surveyed.Length;
         internal object ValidationRoutes=>routes;
+        internal int ValidationRetained=>continuingWalks.Count;
         internal object ValidationService=>transit;
         internal object ValidationPlan=>plan;
         internal int ValidationVertexCount=>streetBed ? streetBed.vertexCount : 0;
@@ -91,6 +92,8 @@ namespace Orbis.Flat
             int maxShared=0,maxOpen=0,loss=0,moved=0,started=0;
             LivingCitySurface.Commuter original=null;
             int repeated=0,originalCount=0,previousGraph=-100,rapid=0;
+            TownCrowdResident[] walkers=null;
+            int absent=0,empty=0,first=-1,active=0,updates=0,retained=int.MaxValue;
             for(int i=0;i<340;i++)
             {
                 await Frames(1);
@@ -104,6 +107,27 @@ namespace Orbis.Flat
                 {
                     if(i-previousGraph<=2)rapid++;
                     previousGraph=i;
+                }
+                if(walkers==null && layer.ResidentCount>0 && layer.WalkersDrawn>0)
+                {
+                    first=i;
+                    walkers=layer.Residents.ToArray();
+                }
+                if(walkers!=null)
+                {
+                    if(layer.ResidentCount==0)absent++;
+                    if(layer.WalkersDrawn==0)empty++;
+                    if(!layer.ValidationPedestrianPaths.Ready && layer.WalkersDrawn>0)active++;
+                    if(graph || (layer.ValidationPedestrianPaths.Ready && layer.RouteSearches>0 && updates<paths.Count))
+                    {
+                        int kept=0;
+                        for(int j=0;j<Math.Min(walkers.Length,layer.ResidentCount);j++)
+                            if(walkers[j]==layer.Residents[j])kept++;
+                        if(i>first)retained=Math.Min(kept,retained);
+                        if(layer.ValidationPedestrianPaths.Ready)updates=paths.Count;
+                        int reused=layer.ValidationPedestrianPaths.Routes.Count(t=>walkers.Any(w=>w.Route==t));
+                        Report($"WALK {i} graph={paths.Count} ready={layer.ValidationPedestrianPaths.Ready} valid={layer.ValidationRetained} reused={reused} kept={kept}/{walkers.Length} residents={layer.ResidentCount} drawn={layer.WalkersDrawn} routes={layer.RoutedPaths} searches={layer.RouteSearches}");
+                    }
                 }
                 if(graph || route || maxShared<layer.ValidationShared || maxOpen<layer.ValidationOpen)
                     Report($"PUBLICATION {i} street={layer.Site.Key} opened={layer.ValidationOpen} neighbours={layer.ValidationShared} walks={paths.Count} traffic={services.Count} cars={layer.Riders.Count}");
@@ -122,6 +146,7 @@ namespace Orbis.Flat
             int before=layer.ValidationStreetID,vertex=layer.ValidationVertexCount;
             foreach(var n in layer.ValidationVisible())uploaded[n.Site.Key]=n.ValidationStreetID;
             Report($"STABLE root={site.Key} sheets={uploaded.Count} shared={maxShared} links={maxOpen} plans={plans.Count} graph={paths.Count} rapid={rapid} service={services.Count} first={started}/{originalCount} staleFrames={loss} moved={moved} dist={original?.Odometer:F2}");
+            Report($"FOOT first={first} newGraphs={updates} residentGap={absent} blankFrames={empty} visibleDuringResurvey={active} fewestOriginals={retained}");
             var burst=layer.ValidationAccessBurst();
             Report($"BURST starts={burst.starts} extra={burst.waits} retained={burst.retained} closures={burst.closures}");
             Check(burst.starts==1 && burst.waits<=2 && burst.retained==2 && burst.closures==3,
@@ -147,6 +172,8 @@ namespace Orbis.Flat
             Report($"ZOOM root mesh retained={before==layer.ValidationStreetID} vertices={vertex}/{layer.ValidationVertexCount} replacementSheets={repeated}");
             Check(plans.Count==1 && maxShared>=1 && maxOpen>=2,"fixture did not publish the adjacent municipality");
             Check(originalCount>0 && moved>0 && loss==0 && services.Count==1,"valid local service lost during link publication");
+            Check(first>=0 && updates>1 && absent==0 && empty==0 && active>0 && retained>0,
+                "a neighbouring pavement publication cleared the occupied street");
             Check(before==layer.ValidationStreetID && vertex==layer.ValidationVertexCount,"complete main paving uploaded repeatedly");
         }
     }

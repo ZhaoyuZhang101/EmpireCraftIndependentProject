@@ -15,6 +15,7 @@ namespace Orbis.Flat
         internal Vector3 CrownPosition=>actors?.CrownPosition??Vector3.zero;
         readonly List<TownCrowdResident> residents = new List<TownCrowdResident>(TownCrowdPopulation.Capacity);
         CityStreetPaths routes;
+        readonly HashSet<TownCrowdRoute> continuingWalks=new(CityStreetPaths.MaxRoutes);
         int censusMonth = -1, censusRevision;
         float streetTime, streetDelta;
 
@@ -195,9 +196,20 @@ namespace Orbis.Flat
                 ReleaseRoutes();
                 return;
             }
-            if (routes == null || !routes.HasCentre(frame.Centre))
+            if (refreshFootways || routes == null || !routes.HasCentre(frame.Centre))
             {
-                ReleaseRoutes();
+                // An adjacent sheet arriving in the same city is not a move to
+                // a different town. Let validated walkers finish their strides
+                // while A* budgets the new 22 trips over the next few frames.
+                if(refreshFootways && routes!=null && routes.HasCentre(frame.Centre) &&
+                    residents.Count!=0 && !Town.UnderSiegeBlockade)
+                {
+                    continuingWalks.Clear();
+                    foreach(var resident in residents)continuingWalks.Add(resident.Route);
+                    ReleaseSurvey();
+                    ClearWalkers();
+                }
+                else ReleaseRoutes();
                 // Joined footways follow our own in the shared sheet. If a
                 // frontage has several entrances use the conservative bounds.
                 float min=1,max=1;
@@ -209,11 +221,25 @@ namespace Orbis.Flat
                         max=Mathf.Max(max,scale);
                     }
                 routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,SealedByWall,footways,crossings,
-                    walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max));
+                    walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),continuingWalks);
             }
             routes.Step();
-            if (!routes.Ready || routes.Routes.Count == 0) return;
-            Census();
+            bool pending=!routes.Ready;
+            if(pending)
+            {
+                if(continuingWalks.Count==0)
+                {
+                    foreach(var r in residents)r.Drawn=false;
+                    return;
+                }
+            }
+            else
+            {
+                if(routes.Routes.Count==0 && residents.Count==0)return;
+                Census();
+                continuingWalks.Clear();
+                if(residents.Count==0)return;
+            }
             ReserveIndoorRoles();
             bool night = Town.IsNight;
             if(hadBuilders) foreach(var r in residents)r.AtWork=null;
@@ -231,6 +257,7 @@ namespace Orbis.Flat
                 walkers[i].Held=false;
                 if(r.AtWork!=null || r==Keeper)continue;
                 r.Drawn = false;
+                if (pending && !continuingWalks.Contains(r.Route)) { walkers[i]=default; continue; }
                 if (r==RoomResident || r.AtCourt || i>=cap || (night && (r.AgeClass!=0 || r.Companion!=null)) ||
                     (r.Record != null && !Eligible(r.Record,site.City))) continue;
                 r.AtNight = night;
@@ -275,15 +302,24 @@ namespace Orbis.Flat
             }
         }
 
+        void ReleaseSurvey()
+        {
+            refreshFootways=false;
+            ClearSurveys();
+            construction.Clear();
+            routes?.Dispose();
+            routes=null;
+            censusMonth=-1;
+        }
+
         void ReleaseRoutes()
         {
             ClearWalkers();
-            ClearSurveys(); construction.Clear(); hadBuilders=false;
-            routes?.Dispose();
-            routes = null;
+            ReleaseSurvey();
+            continuingWalks.Clear();
+            hadBuilders=false;
             ClearCourt();
             represented.Clear(); prominent.Clear();
-            censusMonth = -1;
             RoomResident=null;
             residents.Clear();
             WalkersDrawn = 0;

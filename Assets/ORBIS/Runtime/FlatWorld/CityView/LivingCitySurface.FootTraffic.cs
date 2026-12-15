@@ -12,6 +12,7 @@ namespace Orbis.Flat
         readonly int[] streetRank = new int[TownCrowdPopulation.Capacity];
         readonly int[] walkingSlots = new int[CityStreetPaths.MaxRoutes];
         readonly float[] cadence = new float[CityStreetPaths.MaxRoutes];
+        readonly int[] reservations = new int[CityStreetPaths.MaxRoutes];
 
         void AllocateWalks(int count)
         {
@@ -38,6 +39,44 @@ namespace Orbis.Flat
                 }
                 streetSlots[slot]=next;
                 streetRank[slot]=walkingSlots[next]++;
+            }
+            if (residents.Count==0)return;
+
+            // Keep the weights and capacities above, but claim each surviving
+            // walk for its own households before handing vacant slots to new
+            // itineraries. A route gaining one passenger must not shift every
+            // subsequent resident to the next street.
+            Array.Clear(reservations,0,n);
+            int existing=Math.Min(residents.Count,count);
+            for(int slot=0;slot<count;slot++)
+            {
+                int original=slot<existing ? routes.Routes.IndexOf(residents[slot].Route) : -1;
+                if(original<0 || reservations[original]>=walkingSlots[original])
+                {
+                    streetRank[slot]=-1;
+                    continue;
+                }
+                streetSlots[slot]=original;
+                streetRank[slot]=reservations[original]++;
+            }
+            for(int slot=0;slot<count;slot++)
+            {
+                if(streetRank[slot]>=0)continue;
+                int next=streetSlots[slot];
+                if(reservations[next]>=walkingSlots[next])
+                {
+                    float best=float.MaxValue;
+                    for(int i=0;i<n;i++)
+                    {
+                        if(reservations[i]>=walkingSlots[i])continue;
+                        float score=(reservations[i]+.5f)*cadence[i];
+                        if(score>=best)continue;
+                        next=i;
+                        best=score;
+                    }
+                }
+                streetSlots[slot]=next;
+                streetRank[slot]=reservations[next]++;
             }
         }
 
