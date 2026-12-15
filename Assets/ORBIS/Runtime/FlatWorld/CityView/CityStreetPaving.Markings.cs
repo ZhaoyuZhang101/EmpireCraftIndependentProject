@@ -145,6 +145,17 @@ namespace Orbis.Flat
                     a = Crossing(r, nearby, sidewalkStart, false, 0, r.StartMouth && throughB);
                 if (r.EndMouth || graph.Degree(edge.B) >= 3)
                     b = Crossing(r, nearby, sidewalkStart, true, a, r.EndMouth && throughA);
+                // A primary street often has a short link between the last
+                // curve sample and the side road. Retain existing crossings
+                // first, then retry with the two buried end caps discounted.
+                if(a<=0 && b<=0 && !r.OpenStart && !r.OpenEnd &&
+                    r.Kind is StreetClass.Arterial or StreetClass.Trunk)
+                {
+                    if(a==0 && !r.StartMouth && graph.Degree(edge.A)>=3)
+                        a=Crossing(r,nearby,sidewalkStart,false,0,false,true);
+                    if(b==0 && !r.EndMouth && graph.Degree(edge.B)>=3)
+                        b=Crossing(r,nearby,sidewalkStart,true,a,false,true);
+                }
             }
             SignalMouth(graph,edge,r,nearby,a,b,false,vertexStart);
             SignalMouth(graph,edge,r,nearby,b,a,true,vertexStart);
@@ -177,7 +188,7 @@ namespace Orbis.Flat
         // Search out from the junction until the entire stripe is beyond the
         // turning radius of every other arm. Use the final, trimmed sidewalks
         // so A* never gets a crossing between two kerbs that no longer exist.
-        float Crossing(Road r, List<Road> nearby, int first, bool fromB, double other, bool through)
+        float Crossing(Road r, List<Road> nearby, int first, bool fromB, double other, bool through,bool compact=false)
         {
             CityPoint origin = fromB ? r.B : r.A;
             CityPoint forward = fromB ? r.U * -1 : r.U;
@@ -191,6 +202,12 @@ namespace Orbis.Flat
                 bool clear = true;
                 foreach (var road in nearby)
                 {
+                    if(compact && !road.Bridge && !road.Join && road.Kind==r.Kind)
+                    {
+                        double dot=CityPoint.Dot(r.U,road.U);
+                        if(dot>.96 && (r.A.Equals(road.B) || r.B.Equals(road.A)) ||
+                           dot<-.96 && (r.A.Equals(road.A) || r.B.Equals(road.B)))continue;
+                    }
                     // The next segment of the same through street is not
                     // another incoming lane. Require the true pair of clipped
                     // sidewalks below even across a very gentle bend.
@@ -205,6 +222,12 @@ namespace Orbis.Flat
                 if (!clear) continue;
                 int i = TrackAt(left, first), j = TrackAt(right, first);
                 if (i < 0 || j < 0 || i == j) continue;
+                if(compact)
+                {
+                    var wing=forward*1.55;
+                    if(TrackAt(left-wing,first)<0 || TrackAt(left+wing,first)<0 ||
+                       TrackAt(right-wing,first)<0 || TrackAt(right+wing,first)<0)continue;
+                }
                 Cut(i,left); Cut(j,right);
                 Crossings.Add((left,right));
                 return (float)d;

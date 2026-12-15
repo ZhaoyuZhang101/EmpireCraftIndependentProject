@@ -130,6 +130,26 @@ namespace Orbis.Flat
             Check(junction.Crossings.Count==4,"lost four-arm crossing");
             var paint=junction.BendSample(new CityPoint(2,.11));
             Check(paint.a>0 || paint.b>0,"lost zebra station");
+            // A harmless split sixteen metres before the junction used to
+            // remove both zebras on the avenue by treating its own end caps
+            // as cross traffic. Both street mouths must remain reachable.
+            var splitCity=new CityGrowth(new CitySite{HalfExtent=220,Seed=77,Terrain=new BendGround()}){Era=5};
+            splitCity.Graph.InsertPolyline(new[]{-64,-16,0,16,64}.Select(x=>new CityPoint(x,0)).ToArray(),
+                StreetClass.Arterial,5);
+            splitCity.Graph.Insert(new CityPoint(0,-58),new CityPoint(0,58),StreetClass.Street,5);
+            var split=Bake(splitCity,new CityLayout(),default,120);
+            Check(split.Crossings.Count==4,"avenue split suppressed zebras "+split.Crossings.Count);
+            foreach(var (u,v) in split.Crossings)
+            {
+                var axis=(u-v).Normalized.Perp;
+                foreach(var point in new[]{u,v})
+                {
+                    Check(split.Footways.Any(f=>CityPoint.Distance(f.a,point)<.0001 ||
+                        CityPoint.Distance(f.b,point)<.0001),"zebra missing an A* endpoint");
+                    Check(split.ValidationRoad(point+axis*1.45)==2 && split.ValidationRoad(point-axis*1.45)==2,
+                        "warning stripe beyond the corner");
+                }
+            }
             int cornerSamples=0;
             foreach(var kind in new[]{StreetClass.Street,StreetClass.Trunk,StreetClass.Arterial})
             {
