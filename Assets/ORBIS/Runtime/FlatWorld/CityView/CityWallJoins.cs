@@ -127,8 +127,8 @@ namespace Orbis.Flat
             {
                 double a=((i+.055)*pitch-at)/length;
                 double b=((i+.945)*pitch-at)/length;
-                if(capA && a<0)a=0;
-                if(capB && b>1)b=1;
+                if((capA || span.RowStarts) && a<0)a=0;
+                if((capB || span.RowEnds) && b>1)b=1;
                 if(b-a<1e-5)continue;
                 float shoulder=height+.61f+(i*7%5)*.095f;
                 Course(.035f,shoulder,0,.31,i%3==0?0x795033:0x976744,start:a,end:b);
@@ -179,7 +179,7 @@ namespace Orbis.Flat
             internal int Start,End,Tier,Ready;
             internal Vector3 Centre;
             internal float Radius;
-            internal ulong Sectors,Damage;
+            internal ulong Sectors,Damage,HiddenTwins;
             internal readonly Mesh[] Models=new Mesh[2];
         }
 
@@ -242,18 +242,19 @@ namespace Orbis.Flat
             {
                 if(!frame.Visible(batch.Centre,batch.Radius))continue;
                 ulong damage=(attacks?.Damage??0)&batch.Sectors;
-                if(batch.Tier!=tier || batch.Damage!=damage)
+                if(batch.Tier!=tier || batch.Damage!=damage || batch.HiddenTwins!=hiddenTwins)
                 {
                     FreeBends(batch);
                     batch.Tier=tier;
                     batch.Damage=damage;
+                    batch.HiddenTwins=hiddenTwins;
                 }
                 if((batch.Ready&(1<<level))==0)
                 {
                     BuiltModel();
                     var sweep=new CityWallSweep(tier,region,finest);
                     int n=ring.Spans.Count;
-                    bool Joined(Span s)=>s.Gate<0 && ring.SpanStage(s,attacks)==0;
+                    bool Joined(Span s)=>s.Gate<0 && !SharedElsewhere(ring,s.Centre) && ring.SpanStage(s,attacks)==0;
                     for(int i=batch.Start;i<batch.End;i++)
                     {
                         var s=ring.Spans[i];

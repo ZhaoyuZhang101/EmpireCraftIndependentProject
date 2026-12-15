@@ -81,6 +81,7 @@ namespace Orbis.Flat
             AlignAssault();
             foreach (var ring in rings)
             {
+                UpdateTwinVisibility(ring);
                 int tier=Tier(ring);
                 float height=CityStreetRampartArt.Height(tier);
                 bool fallen=Fallen(ring);
@@ -89,7 +90,7 @@ namespace Orbis.Flat
                 foreach (var span in ring.Spans)
                 {
                     watch+=span.Length;
-                    if (span.Gate>=0) { watch=0; continue; }
+                    if (span.Gate>=0 || SharedElsewhere(ring,span.Centre)) { watch=0; continue; }
                     bool tower=watch>(ring.Timber?69:84);
                     if (tower) watch=0;
                     var at=P(span.Centre);
@@ -113,6 +114,7 @@ namespace Orbis.Flat
                 DrawCanal(ring,tier,attacks);
                 foreach (var gate in ring.Portals)
                 {
+                    if(SharedElsewhere(ring,gate.Centre))continue;
                     var at=P(gate.Centre,(float)plan.Layout.BridgeHeight(gate.Centre));
                     if(!frame.Visible(at+Vector3.up*height,28)) continue;
                     var rot=Quaternion.LookRotation(-P(gate.Outside),Vector3.up);

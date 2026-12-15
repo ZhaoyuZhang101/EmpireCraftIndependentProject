@@ -165,6 +165,7 @@ namespace Orbis.Flat
                 }
                 n++;
             }
+            JoinTwinWalks(ref n,ref changed);
             if(n<trunkSources.Count)
             {
                 trunkSources.RemoveRange(n,trunkSources.Count-n);

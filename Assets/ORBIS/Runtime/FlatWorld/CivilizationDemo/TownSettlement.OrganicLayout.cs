@@ -85,6 +85,13 @@ namespace Orbis.Flat
         internal UrbanTerrainKind SurveyTerrain(Vector2 position,bool useChannel)
         {
             if (TerrainProbeOverride != null) return TerrainProbeOverride(position);
+            return SurveyTerrain(Site,WorkWorld,position,useChannel);
+        }
+
+        // A shared boundary may be surveyed from a third village. Use the
+        // actual founder's map tile for both projection and relative grade.
+        internal static UrbanTerrainKind SurveyTerrain(TownSite Site,WorldData WorkWorld,Vector2 position,bool useChannel)
+        {
             if (Site == null || WorkWorld == null || Site.Scale <= 0f) return UrbanTerrainKind.DryFlat;
 
             var loc = Site.Offset(position);

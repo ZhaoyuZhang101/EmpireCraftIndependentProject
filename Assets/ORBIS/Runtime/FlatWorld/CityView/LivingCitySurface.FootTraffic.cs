@@ -139,9 +139,25 @@ namespace Orbis.Flat
             {
                 if(!source.open)continue;
                 var peer=source.peer;
-                var chart=source.join.Into(site.Key);
-                var spine=source.join.Path(peer.site.Key);
-                var at=source.join.A==peer.site.Key?spine[0]:spine[spine.Length-1];
+                CityStreetJoin.Transform chart;
+                CityPoint at;
+                if(source.join!=null)
+                {
+                    chart=source.join.Into(site.Key);
+                    var spine=source.join.Path(peer.site.Key);
+                    at=source.join.A==peer.site.Key?spine[0]:spine[spine.Length-1];
+                }
+                else
+                {
+                    // A common gate has no intercity road. Its matching end
+                    // points give a well-conditioned chart even for a zero
+                    // length crossing. Include the partner's walls as usual.
+                    var here=TwinThreshold(peer.site.Key);
+                    var there=peer.TwinThreshold(site.Key);
+                    if(here==null || there==null)continue;
+                    chart=new CityStreetJoin.Transform(there.Centre,there.Approach,here.Centre,here.Centre+here.Across*12);
+                    at=there.Centre;
+                }
                 foreach(var ring in peer.rings)
                 {
                     if(peer.Fallen(ring))continue;
