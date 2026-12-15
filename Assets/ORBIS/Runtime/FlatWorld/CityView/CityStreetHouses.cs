@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -13,7 +14,34 @@ namespace Orbis.Flat
             if (era < 1 || era > 5 || variant < 0 || variant > 5 ||
                 (kind != CityBuildingKind.House && kind != CityBuildingKind.Rowhouse && kind != CityBuildingKind.Villa))
                 return null;
-            return new House(RegionOf(family), era, kind, variant, detailed).Build();
+            using var buffers = MeshBuffers.Rent();
+            return new House(RegionOf(family), era, kind, variant, detailed, buffers).Build();
+        }
+
+        // SetVertices/SetTriangles and the other mesh setters copy their input.
+        // Keep at most one idle set of staging lists, never a mesh or a city.
+        sealed class MeshBuffers : IDisposable
+        {
+            const int VertexLimit = 4096, IndexLimit = VertexLimit*3/2, PaneLimit = 64;
+            static MeshBuffers idle;
+            internal readonly List<Vector3> Vertices = new(VertexLimit), Normals = new(VertexLimit);
+            internal readonly List<Color32> Colours = new(VertexLimit);
+            internal readonly List<Vector2> UV = new(VertexLimit);
+            internal readonly List<int> Triangles = new(IndexLimit);
+            internal readonly List<(int start,int key)> Panes = new(PaneLimit);
+
+            // Nested builds and concurrent callers always get distinct storage.
+            internal static MeshBuffers Rent() => Interlocked.Exchange(ref idle,null) ?? new MeshBuffers();
+
+            public void Dispose()
+            {
+                if (Vertices.Capacity > VertexLimit || Normals.Capacity > VertexLimit ||
+                    Colours.Capacity > VertexLimit || UV.Capacity > VertexLimit ||
+                    Triangles.Capacity > IndexLimit || Panes.Capacity > PaneLimit) return;
+                Vertices.Clear(); Normals.Clear(); Colours.Clear();
+                UV.Clear(); Triangles.Clear(); Panes.Clear();
+                Interlocked.CompareExchange(ref idle,this,null);
+            }
         }
 
         internal enum Region { Timber, North, Mediterranean, East, Japan, Terrace, Earth, Steppe }
@@ -66,7 +94,8 @@ namespace Orbis.Flat
             readonly List<Vector3> vertices, normals;
             readonly List<Color32> colours;
             readonly List<int> triangles;
-            readonly List<(int start,int key)> panes=new();
+            readonly List<(int start,int key)> panes;
+            readonly List<Vector2> uv;
             readonly Region region;
             readonly CityBuildingKind kind;
             readonly int era, v, floors;
@@ -77,7 +106,7 @@ namespace Orbis.Flat
             static readonly Color32 Shadow = C(0x392d2a), Linen = C(0xf2dfb3);
             static readonly Vector3 Up = Vector3.up;
 
-            internal House(Region region, int era, CityBuildingKind kind, int variant, bool detailed)
+            internal House(Region region, int era, CityBuildingKind kind, int variant, bool detailed, MeshBuffers buffers)
             {
                 this.region = region;
                 this.kind = kind;
@@ -143,11 +172,12 @@ namespace Orbis.Flat
                 accent = C(paint);
                 stone = terrace || region == Region.Mediterranean ? C(0xba9d7b) : C(0x998775);
                 trim = C(terrace ? 0xf3dbab : 0xefd9b5);
-                int count = detail ? 2100 : 350;
-                vertices = new List<Vector3>(count);
-                normals = new List<Vector3>(count);
-                colours = new List<Color32>(count);
-                triangles = new List<int>(count * 3 / 2);
+                vertices = buffers.Vertices;
+                normals = buffers.Normals;
+                colours = buffers.Colours;
+                triangles = buffers.Triangles;
+                panes = buffers.Panes;
+                uv = buffers.UV;
             }
 
             internal Mesh Build()
@@ -157,7 +187,6 @@ namespace Orbis.Flat
                 else PitchedRoof();
                 float peak = 0;
                 foreach (var p in vertices) peak = Mathf.Max(peak, p.y);
-                var uv = new List<Vector2>(vertices.Count);
                 foreach (var p in vertices) uv.Add(new Vector2(p.y / peak, 0));
                 // Only the glass quad carries a room key. Use the same keys in
                 // both mesh resolutions so the house never changes at a zoom stop.
