@@ -67,43 +67,73 @@ namespace Orbis.Flat
 
             float heading = Range(0, Mathf.PI * 2);
             Vector3 sweep = Direction(heading + 1.13f);
-            // One established clump has several shoots sharing the same wind
-            // field. Their rosettes, bends and seed stalks stay in the same
-            // places when the LOD adds a row to the folded leaves.
-            if(clump)
+            // Crossing the two sides of the culm keeps a solid stalk even
+            // edge-on. The spike starts inside it and shares its bend and phase.
+            void Culm(Vector3 foot, Vector3 axis, Vector3 bend, float height, float head,
+                      float width, float phase, Color baseColour, Color tipColour)
             {
-                int shoots=marsh?4:3;
-                for(int k=0;k<shoots;k++)
+                for (int face = 0; face < 2; face++)
                 {
-                    float angle=heading+k*2.39996f+Range(-.28f,.28f);
-                    var foot=k==0?Vector3.zero:Direction(angle)*Range(.18f,.34f);
-                    float size=k==0?1:Range(.63f,.92f);
-                    float stem=(marsh?Range(.71f,.95f):Range(.36f,.58f))*size;
-                    int leaves=k==0?6:4;
-                    for(int j=0;j<leaves;j++)
+                    Vector3 wing = (face == 0 ? axis : new Vector3(-axis.z,0,axis.x)) * width;
+                    for (int row = 0; row < 3; row++)
                     {
-                        var dir=Direction(angle+j*2.39996f+Range(-.42f,.42f));
-                        var at=foot+dir*Range(.015f,.047f);
-                        float height=stem*Range(.55f,.96f);
-                        float width=Range(.052f,.083f)*(j<2?1:.84f);
-                        float reach=marsh?Range(.18f,.52f):Range(.44f,.85f);
-                        float light=Range(.91f,1.09f);
-                        var shade=marsh?new Color(.24f,.36f,.17f):new Color(.26f,.35f,.13f);
-                        var sun=marsh?new Color(.58f,.72f,.35f):new Color(.61f,.67f,.28f);
-                        shade*=light; sun*=light;
-                        shade.a=sun.a=0;
-                        Blade(at,dir,(dir*reach+sweep*.13f)*height,height,width,height,angle+j, false,shade,sun);
+                        float t = .5f * row;
+                        Vector3 center = foot + Vector3.up * (height * t) + bend * (t * (.22f + .78f * t));
+                        Color colour = Color.Lerp(baseColour,tipColour,t);
+                        int n = positions.Count;
+                        Vertex(center - wing,-wing,0,2 * width,height + head,phase,colour);
+                        Vertex(center + wing,wing,2 * width,0,height + head,phase,colour);
+                        if (row == 0) continue;
+                        triangles.Add(n - 2); triangles.Add(n - 1); triangles.Add(n);
+                        triangles.Add(n - 1); triangles.Add(n + 1); triangles.Add(n);
                     }
-                    if(k==0 || (marsh && k==2))
+                }
+            }
+
+            // Low fans, upright reeds and arching grasses grow in small colonies.
+            // Their ground contacts, stems and tips are common to both LODs.
+            if (clump)
+            {
+                bool fan = variant == 0, upright = variant == 1;
+                int shoots = fan ? 3 : marsh ? 4 : 3;
+                float stature = marsh ? (fan ? .59f : upright ? .925f : .685f)
+                                      : (fan ? .38f : upright ? .56f : .445f);
+                float spread = (fan ? .94f : upright ? .42f : .74f) * (marsh ? 1 : 1.32f);
+                Color bottom = marsh ? new Color(.215f,.337f,.168f) : new Color(.29f,.365f,.128f);
+                Color tips = marsh ? (fan ? new Color(.56f,.755f,.478f) : upright ? new Color(.65f,.784f,.345f) : new Color(.755f,.786f,.405f))
+                                  : (fan ? new Color(.67f,.753f,.286f) : upright ? new Color(.832f,.747f,.339f) : new Color(.718f,.804f,.364f));
+                for (int k = 0; k < shoots; k++)
+                {
+                    float angle = heading + k * 2.39996f + Range(-.28f,.28f);
+                    var foot = k == 0 ? Vector3.zero : Direction(angle) * Range(.16f,.345f);
+                    float size = k == 0 ? 1 : Range(.52f,.92f);
+                    float stem = stature * size;
+                    int leaves = k == 0 ? 7 : fan ? 5 : 4;
+                    for (int j = 0; j < leaves; j++)
                     {
-                        var dir=Direction(angle);
-                        var bend=(dir*.075f+sweep*.083f)*stem;
-                        float head=marsh?.13f:.084f;
-                        var end=Blade(foot,dir,bend,stem,.023f,stem+head,angle,true,
-                            new Color(.31f,.399f,.18f,0),new Color(.69f,.67f,.363f,0));
-                        Blade(end-Vector3.up*.018f,dir,bend*.16f,head+.018f,marsh?.038f:.029f,stem+head,angle,true,
-                            new Color(.424f,.292f,.134f,1),new Color(.81f,.683f,.406f,1));
+                        var dir = Direction(angle + j * 2.39996f + Range(-.48f,.48f));
+                        var at = foot + dir * Range(.015f,.047f);
+                        float height = stem * Range(fan ? .44f : .53f,.97f);
+                        float width = Range(.054f,.089f) * (fan ? 1.06f : upright ? .82f : .94f);
+                        float reach = spread * Range(.54f,1.28f);
+                        float light = Range(.87f,1.11f);
+                        var shade = bottom * light;
+                        var sun = tips * light;
+                        shade.a = sun.a = 0;
+                        Blade(at,dir,(dir * reach + sweep * .13f) * height,height,width,height,angle + j,false,shade,sun);
                     }
+                    if (fan || (k != 0 && !(marsh && upright && k == 2))) continue;
+                    var axis = Direction(angle);
+                    var bend = (axis * (upright ? .07f : .26f) + sweep * .10f) * stem;
+                    float head = marsh ? (upright ? .147f : .11f) : (upright ? .101f : .064f);
+                    Culm(foot,axis,bend,stem,head,marsh ? .019f : .015f,angle,
+                        new Color(.35f,.454f,.21f,0),new Color(.736f,.708f,.38f,0));
+                    float overlap = .055f;
+                    var collar = foot + Vector3.up * (stem - overlap) + bend * (1 - 1.39f * overlap / stem);
+                    var spike = bend * (1.39f * (head + overlap) / stem);
+                    var husk = marsh && upright ? new Color(.405f,.236f,.115f,1) : new Color(.65f,.505f,.247f,1);
+                    var grain = marsh && upright ? new Color(.786f,.512f,.24f,1) : new Color(.922f,.837f,.532f,1);
+                    Blade(collar,axis,spike,head + overlap,marsh ? .042f : .033f,stem + head,angle,true,husk,grain);
                 }
             }
             int count = clump ? 0 : (simple ? 4 : 5) + (variant == 2 ? 1 : 0);

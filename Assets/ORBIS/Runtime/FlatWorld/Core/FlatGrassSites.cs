@@ -58,7 +58,7 @@ namespace Orbis.Flat
             {
                 internal int Row,Column;
                 internal ushort Spacing;
-                internal byte Kind; // 1 excluded, 2 grass, 3 sedge, 4 street bank
+                internal byte Kind; // 1 excluded, 2 grass, 3 sedge, 4 lower bank, 5 upper bank
             }
             internal readonly Entry[] Cells=new Entry[32768];
             // Only a street renderer with a registered parcel/road overlay can
@@ -161,13 +161,13 @@ namespace Orbis.Flat
                         }
                         else
                         {
-                            if(bank && OnBank(world,tile,x,y,lon,lat,seed))kind=4;
-                            else kind=native?GroundCover(world,tile,x,y,lon,lat):(byte)1;
+                            kind=bank?BankCover(world,tile,x,y,lon,lat,seed,draw):(byte)1;
+                            if(kind==1 && native)kind=GroundCover(world,tile,x,y,lon,lat);
                             e=new RootSurvey.Entry{Row=row,Column=col,Spacing=(ushort)bandsPerTile,Kind=kind};
                         }
                     }
                     if(kind==1)continue;
-                    sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank, bandsPerTile, kind>=3, kind==4));
+                    sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank, bandsPerTile, kind==3 || kind==4, kind>=4));
                     if (sites.Count >= limit) return;
                 }
             }
@@ -177,22 +177,43 @@ namespace Orbis.Flat
         // cells can contain a strip of real land well above the waterline.
         // The street presenter still tests every root against the actual lot,
         // kerb and bridge footprints. No simulation or harvest mask is changed.
-        static bool OnBank(WorldData w,int tile,double x,double y,double lon,double lat,uint seed)
+        static byte BankCover(WorldData w,int tile,double x,double y,double lon,double lat,uint seed,float draw)
         {
             var facts=w.Facts;
             if(w.Buildings[tile]==Structure.Farm || w.Buildings[tile]==Structure.Bridge ||
                 facts.Vegetation[tile]==VegetationCover.Ice || facts.GroundedIceMeters[tile]>0 ||
-                w.Biomes[tile]==Biome.Desert)return false;
+                w.Biomes[tile]==Biome.Desert)return 1;
             float bank=-FlatSurfaceSampling.SampleShore(w,(float)x,(float)y);
-            if(bank<.019f)return false;
+            if(bank<.019f)return 1;
             if(facts.HalfWidth[tile]>.01f || facts.RiverCurves?.TileSegmentCount(tile)>0)
                 bank=Math.Min(bank,FlatWaterGeometry.RiverDistance(w,tile,(float)(x-Math.Floor(x)),(float)(y-Math.Floor(y))));
-            // Vary the upper limit in rooted patches, leaving open ground at the
-            // waterline. Use a geographic block shared by several neighbouring roots.
-            uint patch=unchecked((uint)(x*6)*0x9e3779b9u+(uint)(y*6)*0x85ebca6bu);
-            if(bank<.019f || bank>.075f+.107f*FMath.Unit(seed^patch))return false;
-            return w.GeographicSurface==null || FlatGeographicSurface.IsGroundAt(w,
-                new FlatSeaPoint(lon*180/Math.PI,lat*180/Math.PI));
+            if(bank<.019f || bank>.27f)return 1;
+
+            // Vary the moisture line over neighbouring roots. Reed beds give
+            // way to smaller grasses before the ordinary inland population.
+            uint patch=unchecked((uint)(x*7)*0x9e3779b9u+(uint)(y*7)*0x85ebca6bu);
+            bool reeds=bank<=.062f+.087f*FMath.Unit(seed^patch);
+            if(!reeds && (bank>.19f+.08f*FMath.Unit(seed^patch^0x720fu) ||
+                draw>.25f+.42f*FMath.Unit(seed^patch^0x238fu)))return 1;
+
+            // A dry sliver of a water cell inherits its landward vegetation.
+            // A barren or frozen coast has no neighbouring growth to extend.
+            if(facts.Vegetation[tile]==VegetationCover.Bare)
+            {
+                bool adjoining=false;
+                for(int n=0;n<4;n++)
+                {
+                    int adj=w.Neighbor(tile,n);
+                    if(adj>=0 && !FlatTerrainAnalysis.AreaWater(w.Water[adj]) && w.Biomes[adj]!=Biome.Desert &&
+                        facts.Vegetation[adj]!=VegetationCover.Bare && facts.Vegetation[adj]!=VegetationCover.Ice &&
+                        facts.GroundedIceMeters[adj]<=0)
+                    {adjoining=true;break;}
+                }
+                if(!adjoining)return 1;
+            }
+            if(w.GeographicSurface!=null && !FlatGeographicSurface.IsGroundAt(w,
+                new FlatSeaPoint(lon*180/Math.PI,lat*180/Math.PI)))return 1;
+            return reeds?(byte)4:(byte)5;
         }
 
         static byte GroundCover(WorldData world,int tile,double x,double y,double lon,double lat)

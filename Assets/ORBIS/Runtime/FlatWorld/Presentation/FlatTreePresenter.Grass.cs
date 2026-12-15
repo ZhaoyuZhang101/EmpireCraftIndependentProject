@@ -45,17 +45,18 @@ namespace Orbis.Flat
             grassBorders??=new GrassBorder[8192];
             int index=(int)(site.Variation*grassBorders.Length)&(grassBorders.Length-1);
             ref var entry=ref grassBorders[index];
-            bool patch=grassRoadBanks && (site.Bank || (!site.Sedge && site.LodRank<.28f));
+            // Keep larger colonies together without tying them to the camera.
+            uint block = unchecked((uint)(PlanetCoordinateSystem.MapU(location)*world.Width*7)*0x9e3779b9u +
+                                   (uint)(PlanetCoordinateSystem.MapV(location)*world.Height*7)*0x85ebca6bu);
+            bool patch=grassRoadBanks && (site.Bank || (!site.Sedge && site.LodRank < .18f+.26f*FMath.Unit(block)));
             if(entry.Answer!=0 && entry.Lon==site.Longitude && entry.Lat==site.Latitude && entry.Patch==patch)return entry.Answer;
             entry.Patch=patch;
             entry.Lon=site.Longitude;
             entry.Lat=site.Latitude;
-            // The root skirt reaches 8.7 cm plus folded blade width and
-            // per-instance variation. Keep this margin in street metres.
-            // Keep an ordinary tuft at tighter kerbs. A multi-shoot rosette
-            // requires its own additional clearance, including all basal leaves.
-            if(patch && !grassRoads.Covers(location,.52*metre))entry.Answer=3;
-            else entry.Answer=grassRoads.Covers(location,.12*metre)?(byte)1:(byte)2;
+            // Ordinary tufts still fit along tight kerbs. Check the larger
+            // rosette only if there is room for a root in the first place.
+            if(grassRoads.Covers(location,.12*metre))entry.Answer=1;
+            else entry.Answer=patch && !grassRoads.Covers(location,.52*metre)?(byte)3:(byte)2;
             return entry.Answer;
         }
         bool GrassSurveyChanged(float metre) => grassRoadBanks!=StreetBanks || grassRoadMetre!=metre || grassRoads!=nav.StreetCover ||
@@ -318,7 +319,9 @@ namespace Orbis.Flat
                 bool clump=checkRoads && grassRoadMask[i]==3;
                 float reach=clump ? 3+4.4f*pixelsPerMetre : margin;
                 if (!nav.TryTownSurface(loc,camera,rect,reach,out var at,out var frame)) continue;
-                if(clump)weight=Mathf.Sqrt(weight);
+                // Broad leaves resolve several zoom steps before individual
+                // blades. Keep the original admission rank and fade from zero.
+                if(clump)weight=Mathf.Max(weight,Mathf.SmoothStep(0,1,Mathf.InverseLerp(.01f,.26f,weight)));
                 bool marsh = site.Sedge;
                 int variant = Math.Min(2,(int)(site.Variation*3));
                 int key = (clump ? 12 : 0)+(simple ? 6 : 0)+(marsh ? 3 : 0)+variant;
@@ -329,7 +332,8 @@ namespace Orbis.Flat
                 if (block == group.Batches.Count) group.Batches.Add(new Batch());
                 var batch = group.Batches[block];
                 float yaw = Mathf.Repeat(site.Variation*7.17f+site.LodRank,1)*2*Mathf.PI;
-                float scale = tileAngle*metre*Mathf.Lerp(.86f,1.09f,site.Variation);
+                float size = clump ? Mathf.Repeat(site.Variation*31.7f+site.LodRank,1) : site.Variation;
+                float scale = tileAngle*metre*Mathf.Lerp(.86f,1.09f,size);
                 batch.Matrices[index] = Matrix4x4.TRS(at,frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
                 if (!grassSeason.TryGetValue(site.Tile,out var season))
                 {

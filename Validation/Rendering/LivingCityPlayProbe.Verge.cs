@@ -11,7 +11,17 @@ namespace Orbis.Flat
 {
     public sealed partial class FlatTreePresenter
     {
-        internal string VergeSurvey()
+        // Once street meshes own the trees, this buffer contains only grass.
+        // Toggle just its contact pass for a same-clock pixel comparison.
+        internal void VergeContact(bool enabled)
+        {
+            if(!streetOpaque || !streetReceives)throw new InvalidOperationException("street shadow handoff incomplete");
+            forest.Clear();
+            if(enabled)RecordGrass(grassShadow);
+            RecordGrass(grassMaterial);
+        }
+
+        internal string VergeSurvey(float span,out int fringe,out int reeds,out int upper)
         {
             GrassLayers(nav.PixelsPerTile,camera.pixelRect,out int bands,out float admitted,out float ramp,out _);
             int ranked=0,blocked=0,marsh=0;
@@ -24,11 +34,23 @@ namespace Orbis.Flat
                 if(grassRoadMask[i]==1)blocked++;
             }
             int bank=0,green=0;
+            fringe=reeds=upper=0;
             for(int i=12;i<grassGroups.Length;i++)
             {
                 if(grassGroups[i]==null)continue;
                 if(i%6>=3)bank+=grassGroups[i].Count;
                 else green+=grassGroups[i].Count;
+                foreach(var batch in grassGroups[i].Batches)
+                    for(int n=0;n<batch.Count;n++)
+                    {
+                        var site=grassSites[(int)batch.Flow[n].z];
+                        if(nav.StreetCover.Covers(new PlanetLocation(site.Longitude,site.Latitude),.519/span))fringe++;
+                        if(site.Bank)
+                        {
+                            if(site.Sedge)reeds++;
+                            else upper++;
+                        }
+                    }
             }
             return $"sites={grassSites.Count} accepted={ranked} sedges={marsh} blocked={blocked} weight={grassWeight:F2} clumps={green}/{bank}";
         }
@@ -98,9 +120,13 @@ namespace Orbis.Flat
                 trees.HideGrassGeometryForValidation=false;
                 trees.TickStreets(view);
                 var still=Shot(label,true);
+                Color32[] unshaded;
+                trees.VergeContact(false);
+                try { unshaded=Shot(null,true); }
+                finally { trees.VergeContact(true); }
                 trees.GrassClockForValidation=1.88f;
                 var breeze=Shot(label+"-wind",true);
-                int visible=0,wind=0,shore=0,water=0,road=0;
+                int visible=0,wind=0,shore=0,water=0,road=0,contact=0,leaves=0;
                 var calm=trees.GrassWindForValidation;
                 int motionless=0;
                 try
@@ -115,6 +141,8 @@ namespace Orbis.Flat
                 finally { trees.GrassWindForValidation=calm;trees.TickStreets(view); }
                 for(int i=0;i<still.Length;i++)
                 {
+                    if(unshaded[i].g-still[i].g>=2)contact++;
+                    if(Math.Abs(bare[i].g-unshaded[i].g)>=6)leaves++;
                     if(Math.Abs(bare[i].g-still[i].g)<6)continue;
                     visible++;
                     if(Math.Abs(breeze[i].g-still[i].g)>=2)wind++;
@@ -128,9 +156,14 @@ namespace Orbis.Flat
                     else if(dist<=7)shore++;
                     if(nav.StreetCover.Covers(at,.119/span))road++;
                 }
-                Report($"VERGE {label} {trees.VergeSurvey()} drawn={trees.GrassTuftsInView} roots={roots.Count} " +
-                    $"sedge={trees.SedgesInView} banks={shore} water={water} road={road} batches={trees.GrassBatchesInView} pixels={visible} wind={wind} calm={motionless}");
-                Check(road==0 && trees.GrassTuftsInView<=2048,"grass on registered paving or over budget");
+                var survey=trees.VergeSurvey(span,out int fringe,out int reeds,out int upper);
+                Report($"VERGE {label} {survey} drawn={trees.GrassTuftsInView} roots={roots.Count} " +
+                    $"sedge={trees.SedgesInView} banks={shore} water={water} road={road} batches={trees.GrassBatchesInView} pixels={visible} wind={wind} calm={motionless} " +
+                    $"contact={contact} leaves={leaves} fringe={fringe} lower={reeds} upper={upper}");
+                Check(road==0 && fringe==0 && water==0,"grass on registered paving or open water");
+                Check(roots.Count==trees.GrassTuftsInView && roots.Count<=2048,"grass duplicated or over budget");
+                Check(reeds>0 && upper>0 && shore>0,"missing wet or dry bank");
+                Check(motionless==0 && leaves>=20 && wind>0 && contact>0,"missing blades, wind or contact shadow");
             }
             finally
             {
@@ -140,8 +173,48 @@ namespace Orbis.Flat
             }
         }
 
+        static void CheckVergeModels()
+        {
+            float maxRoot=0,maxReach=0;
+            foreach(bool marsh in new[]{false,true})
+            {
+                float[] heights=new float[3];
+                for(int variant=0;variant<3;variant++)
+                {
+                    var far=FlatGrassModels.Build(marsh,variant,true,true);
+                    var near=FlatGrassModels.Build(marsh,variant,false,true);
+                    try
+                    {
+                        var roots=near.vertices.Where(p=>p.y==0);
+                        Check(roots.SequenceEqual(far.vertices.Where(p=>p.y==0)),"verge root moved with zoom");
+                        Check(far.vertexCount<near.vertexCount && near.vertexCount<=240,"verge mesh budget");
+                        foreach(var mesh in new[]{near,far})
+                        foreach(var v in mesh.vertices)
+                        {
+                            float r=Mathf.Sqrt(v.x*v.x+v.z*v.z);
+                            if(v.y==0)maxRoot=Mathf.Max(maxRoot,r*1.09f);
+                            heights[variant]=Mathf.Max(heights[variant],v.y);
+                            // PhysicalGrass wind envelope and minimum sun slope.
+                            maxReach=Mathf.Max(maxReach,(r+v.y*(.684f+1/.46f))*1.09f);
+                        }
+                    }
+                    finally
+                    {
+                        UnityEngine.Object.Destroy(far);
+                        UnityEngine.Object.Destroy(near);
+                    }
+                }
+                Array.Sort(heights);
+                Check(heights[1]-heights[0]>.07f && heights[2]-heights[1]>.07f && heights[2]<=1.10f,
+                    "verge growth forms indistinguishable or out of bounds");
+                Report($"VERGE-MODELS marsh={marsh} heights={heights[0]:F3}/{heights[1]:F3}/{heights[2]:F3} root<={maxRoot:F3}m cast<={maxReach:F3}m");
+            }
+            Check(maxRoot<=.52f && maxReach<=4.4f,"verge exceeds road or culling margin");
+        }
+
         static async Task CheckStreetVerge()
         {
+            CheckVergeModels();
             var catalogue=new TownSiteCatalog(site.City.World);
             catalogue.Refresh();
             var delta=catalogue.Sites.Where(s=>s.Scale>0 && site.LocalMetres(s.Location).magnitude<500).ToArray();
