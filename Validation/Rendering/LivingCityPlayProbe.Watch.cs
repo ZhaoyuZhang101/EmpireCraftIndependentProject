@@ -54,6 +54,13 @@ namespace Orbis.Flat
             return false;
         }
         internal bool CurrentServiceCovers(Vector2 point)=>transit!=null && transit.Near(new Vector3(point.x,0,point.y));
+        internal string NightSurveyReport()
+        {
+            var access=site==null ? null : Roads?.StreetMaps?.Access(site.Key);
+            return $"site={site?.Key} pop={site?.Population} era={plan?.Era} ppm={frame.PixelsPerMetre:F2} centre={frame.Centre} "+
+                $"paved={Paved} walks={ownWalks?.Count} graph={access?.HasStreets} closure={Town?.UnderSiegeBlockade} "+
+                $"lanesReady={laneSurvey?.Complete} tourReady={transit?.Ready} lampsReady={LampSurveyReady} fittings={LampFittings} {ReportBuses()}";
+        }
         internal string RepairTestReport()
         {
             var key=RepairTarget;
@@ -640,8 +647,15 @@ namespace Orbis.Flat
                 town.NightStageOverride=(int)TownNightStage.ElectricNight;
                 CityMapLayer.PreviewEra=5;
                 await CentreOn(site.Location,ppt*4.6f);
-                await Wait(()=>demo.InStreets && layer.Site?.Key==site.Key && layer.Plan?.Era==5 &&
-                    layer.Riders.Any(r=>r.Patrol) && layer.LampSurveyReady,"night service survey",90);
+                int survey=0;
+                await Wait(()=>
+                {
+                    if(survey++%240==0)
+                        Report($"Night survey {survey} streets={demo.InStreets} same={layer==demo.Streets} "+
+                            $"shown={demo.CityMaps.ShownEra(site.Key)} target={site.Key} {layer.NightSurveyReport()}");
+                    return demo.InStreets && layer.Site?.Key==site.Key && layer.Plan?.Era==5 &&
+                        layer.Riders.Any(r=>r.Patrol) && layer.LampSurveyReady;
+                },"night service survey",90);
                 var patrol=layer.Riders.First(r=>r.Patrol);
                 Report($"Patrol survey target {patrol.At} inside old anchor={layer.CurrentServiceCovers(patrol.At)} {layer.ReportBuses()}");
                 await CentreOn(site.Offset(patrol.At),ppt*10);
