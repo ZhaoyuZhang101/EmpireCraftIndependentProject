@@ -132,6 +132,7 @@ namespace Orbis.Flat
         Texture2D townPaving;
         internal Texture2D TownPavingMask => townPaving;
         static readonly int townFootprintId = Shader.PropertyToID("_TownFootprint");
+        static readonly int townBankDetailId = Shader.PropertyToID("_TownBankDetail");
         static readonly int townGroundPlotId = Shader.PropertyToID("_TownGroundPlot");
         static readonly int townGroundEastId = Shader.PropertyToID("_TownGroundEast");
         static readonly int townPavingId = Shader.PropertyToID("_TownPaving");
@@ -178,6 +179,9 @@ namespace Orbis.Flat
             // Otherwise each pixel of a regional reed symbol grows as large as a worker.
             if (groundScale.w == 0 && pixels > 96 && world != null)
                 groundScale.w = (float)(world.Width / (2 * Math.PI * EmpireCraft.Core.SettlementGround.MetreInTiles));
+            // SyncMaterials copies the regional map's values first. Rebind
+            // local-only artwork just like the plot and its metre scale.
+            material.SetFloat(townBankDetailId,1f);
             material.SetVector(townFootprintId, groundScale);
             material.SetVector(townGroundPlotId, townGroundPlot);
             material.SetVector(townGroundEastId, townGroundEast);

@@ -25,6 +25,7 @@
    #include "FlatErosionDetail.cginc"
 #ifdef ORBIS_LOCAL_SURFACE
    #include "TownGroundDetail.cginc"
+   #include "TownBankDetail.cginc"
    float4 _LocalFocus,_LocalEditFootprint;
    float FlatFocusCorners(float2 pixels,float radius)
    {
@@ -372,6 +373,11 @@
      col=lerp(col,FlatColor(float3(118,123,113)/255),surveyStrait*(1-naturalView)*(1-waterMask));
      col=FlatWaterBanks(cell,col,terrainRelief.rgb,channel,sediment,field.g,(1-waterMask)*_ShowBanks,aa,1/max(1,_PixelsPerTile),beachScale);
      col=lerp(col,coast.albedo*terrainRelief.rgb,coast.coverage*_ShowBanks*naturalView*(1-inundatedWeight));
+     #ifdef ORBIS_LOCAL_SURFACE
+     float3 bankRadial=LocalDirection(chartCoordinate);
+     TownBank bank=TownBankSample(bankRadial,edgeDistance,_PixelsPerTile,naturalView*(1-inundatedWeight)*(1-frozen));
+     col=TownLooseEarth(bank,bankRadial,col,waterMask,surfaceWetness,sediment);
+     #endif
      // SWE wet-shore capillary darkening & sheen band on dry lowlands bordering floodwater (zero effect outside active SWE).
      float sweWetShore=0;
      #ifndef ORBIS_FLAT_NO_SWE
@@ -416,6 +422,9 @@
        waterHeight+=swe.deltaEta;
        float reflectionDetail=_DetailWeight*naturalView*(1-waterIce)*waterMask;
        waterColor=FlatReflectWater(waterColor,cell,field,waterHeight,waterView,waterLight,illumination,waterSurface,_FlatClouds*_SkyReady,reflectionDetail);
+       #ifdef ORBIS_LOCAL_SURFACE
+       waterColor=TownBankRipples(bank,bankRadial,waterColor,illumination,waterLight,channel.flow,channel.influence,_WaveAmount);
+       #endif
       }
      }
      col=FlatGongbiWash(col,cell,_PixelsPerTile,naturalView);
