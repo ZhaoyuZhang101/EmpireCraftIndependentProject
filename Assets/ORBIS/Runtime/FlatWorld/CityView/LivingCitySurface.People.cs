@@ -62,11 +62,8 @@ namespace Orbis.Flat
                 city.World.Lives.For(p)?.MayReadTree==true);
         }
 
-        // The same bounded street register as the pioneer-town view. Visiting a city
-        // does not create economic workers or retrofit a 3D object to every citizen.
-        void Census()
+        int TargetResidents()
         {
-            var ledger = site.City;
             int population=site.Population;
             int count = Mathf.Min(TownCrowdPopulation.Capacity,Mathf.Max(0,population - Town.People.Length));
             count = Mathf.Min(count,Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1,population))*(site.Village ? 1.55f : 4f)));
@@ -75,6 +72,56 @@ namespace Orbis.Flat
             // enough to populate that street without filling every doorstep.
             if (plan.City.Contracts is CityConstructionBook book)
                 count=Mathf.Min(count,Mathf.Max(6,book.Finished*5+book.Active*3));
+            return count;
+        }
+
+        // The word lists are main-thread data. Use the spare frames while the
+        // initial walking requests are outstanding. No people, occupations or
+        // households are registered until Census sees a completed route set.
+        string[] pendingNames;
+        TownSettlement namingTown;
+        EmpireWorld namingWorld;
+        int namingSlot,namingMonth,namingSite;
+        string namingFamily;
+        bool SameNamingContext() => namingTown==Town && namingWorld==site.City?.World &&
+            namingMonth==(namingWorld?.Month??0) && namingSite==site.Key && namingFamily==site.Family;
+
+        void PrepareNames()
+        {
+            if(!SameNamingContext())
+            {
+                ForgetNames();
+                namingTown=Town;
+                namingWorld=site.City?.World;
+                namingMonth=namingWorld?.Month??0;
+                namingSite=site.Key;
+                namingFamily=site.Family;
+            }
+            int end=Math.Min(TargetResidents(),namingSlot+32);
+            for(;namingSlot<end;namingSlot++)
+            {
+                int id=TownSettlement.MaxCrew+namingSlot;
+                if(Town.StreetRecord(id)!=null)continue;
+                pendingNames??=new string[TownCrowdPopulation.Capacity];
+                pendingNames[namingSlot]=TownCrowdResident.LocalName(site,id);
+            }
+        }
+
+        void ForgetNames()
+        {
+            if(namingSlot>0 && pendingNames!=null)Array.Clear(pendingNames,0,namingSlot);
+            namingSlot=0;
+            namingWorld=null;
+            namingTown=null;
+            namingFamily=null;
+        }
+
+        // The same bounded street register as the pioneer-town view. Visiting a city
+        // does not create economic workers or retrofit a 3D object to every citizen.
+        void Census()
+        {
+            var ledger=site.City;
+            int count=TargetResidents();
             int revision=ledger?.World.Residents.Revision(ledger)??0;
             int lives=ledger?.World.Lives.Revision??0;
             if (residents.Count == count && censusMonth == (ledger?.World.Month ?? 0) && revision==censusRevision && lives==livesRevision) return;
@@ -91,6 +138,7 @@ namespace Orbis.Flat
                 ClearWalkers();
                 return;
             }
+            bool useNames=namingSlot>0 && pendingNames!=null && SameNamingContext();
             int filled=0,previous=residents.Count;
             bool changed=count!=previous;
             AllocateWalks(count);
@@ -114,7 +162,9 @@ namespace Orbis.Flat
                 }
                 changed=true;
                 walkers[slot]=default;
-                var who = new TownCrowdResident(site,slot,record,route,seed,companion!=null,rank,perRoute,(rank&1)==0 ? 1 : -1,companion,spot);
+                string name=record==null ? Town.StreetRecord(key)?.Name ??
+                    (useNames && slot<namingSlot ? pendingNames[slot] : null) : null;
+                var who = new TownCrowdResident(site,slot,record,route,seed,companion!=null,rank,perRoute,(rank&1)==0 ? 1 : -1,companion,spot,name);
                 if (record == null)
                     who.Household = Town.RegisterStreetResident(who.Person.Id,who.Name,who.Age,who.Female,who.Trade);
                 if(slot<previous)residents[slot]=who;
@@ -229,14 +279,16 @@ namespace Orbis.Flat
             {
                 if(continuingWalks.Count==0)
                 {
+                    if(residents.Count==0 && routes.Searches>=6)PrepareNames();
                     foreach(var r in residents)r.Drawn=false;
                     return;
                 }
             }
             else
             {
-                if(routes.Routes.Count==0 && residents.Count==0)return;
+                if(routes.Routes.Count==0 && residents.Count==0){ForgetNames();return;}
                 Census();
+                if(namingTown!=null)ForgetNames();
                 continuingWalks.Clear();
                 if(residents.Count==0)return;
             }
@@ -305,6 +357,7 @@ namespace Orbis.Flat
         void ReleaseSurvey()
         {
             refreshFootways=false;
+            if(namingTown!=null)ForgetNames();
             ClearSurveys();
             construction.Clear();
             routes?.Dispose();

@@ -134,10 +134,23 @@ namespace Orbis.Flat
             stride=1.16f;
         }
 
+        internal static string LocalName(TownSite site,int local)
+        {
+            var world=site.City?.World;
+            if(world==null)return "居民 " + (local+1);
+            var identity=new TownResidentIdentity(site.Key,local);
+            string family=site.Family;
+            string surname=Names.Surname(world,identity.Subject,family);
+            string given=Names.Given(world,identity.Female ? Sex.Female : Sex.Male,identity.Subject,family);
+            bool joined=given.EndsWith("·",StringComparison.Ordinal) || given.EndsWith("・",StringComparison.Ordinal);
+            return CultureNames.GivenFirst(family) ? given+(joined ? "" : " ")+surname : surname+given;
+        }
+
         internal TownCrowdResident(TownSite site, int slot, Person record, TownCrowdRoute route, uint seed, bool meeting,
-            int routeRank = 0, int routeBudget = 1, int preferredSide = 0, Person companion = null, float meetAt = 0)
+            int routeRank = 0, int routeBudget = 1, int preferredSide = 0, Person companion = null, float meetAt = 0,
+            string preparedName = null)
             : this(site,slot,record,route ?? throw new ArgumentNullException(nameof(route)),seed,meeting,
-                routeRank,routeBudget,preferredSide,companion,meetAt,false) { }
+                routeRank,routeBudget,preferredSide,companion,meetAt,false,preparedName) { }
 
         // This person already has a household itinerary. Reuse their appearance
         // and outfit without assigning a second daily route in the host town.
@@ -146,7 +159,7 @@ namespace Orbis.Flat
                 site.City.World.Lives.Appearance(traveller),false,0,1,0,null,0,true) { }
 
         TownCrowdResident(TownSite site,int slot,Person record,TownCrowdRoute route,uint seed,bool meeting,
-            int routeRank,int routeBudget,int preferredSide,Person companion,float meetAt,bool travelling)
+            int routeRank,int routeBudget,int preferredSide,Person companion,float meetAt,bool travelling,string preparedName=null)
         {
             int local = TownSettlement.MaxCrew + slot;
             Person = record == null ? TownPersonRef.Local(local) : TownPersonRef.Recorded(record.Id);
@@ -160,19 +173,7 @@ namespace Orbis.Flat
             // Roughly one street local in five is a child (small children, children and teens).
             bool youngster = record == null && !meeting && Fraction(seed + 21) < .2f;
             localAge = youngster ? 4 + (int)(seed % 12) : 18 + (int)(seed % 42);
-            if (record == null)
-            {
-                var world = site.City?.World;
-                if (world == null) localName = "居民 " + (local + 1);
-                else
-                {
-                    string family = site.Family;
-                    string surname = Names.Surname(world, identity.Subject, family);
-                    string given = Names.Given(world, Female ? Sex.Female : Sex.Male, identity.Subject, family);
-                    bool joined = given.EndsWith("·", StringComparison.Ordinal) || given.EndsWith("・", StringComparison.Ordinal);
-                    localName = CultureNames.GivenFirst(family) ? given + (joined ? "" : " ") + surname : surname + given;
-                }
-            }
+            if(record==null)localName=preparedName ?? LocalName(site,local);
             Route = route;
             Style = (int)(Hash(seed + 3) % 6);
             if(record!=null)Skin=SkinOf(site,record,Style);

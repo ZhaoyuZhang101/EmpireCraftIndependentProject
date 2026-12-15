@@ -9,6 +9,28 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
+        internal int ValidationStaged=>namingSlot;
+        internal int ValidationBadNames()
+        {
+            int wrong=0;
+            for(int i=0;i<namingSlot;i++)
+            {
+                int id=TownSettlement.MaxCrew+i;
+                if(Town.StreetRecord(id)!=null)continue;
+                if(pendingNames?[i]!=TownCrowdResident.LocalName(site,id))wrong++;
+            }
+            var world=site.City.World;
+            int month=world.Month;
+            try
+            {
+                if(!SameNamingContext())wrong++;
+                world.Month++;
+                if(SameNamingContext())wrong++;
+            }
+            finally {world.Month=month;}
+            return wrong;
+        }
+
         internal void ValidationRefreshHouseholds()
         {
             livesRevision=unchecked(livesRevision-1);
@@ -26,8 +48,24 @@ namespace Orbis.Flat
             double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
             app.World.Day+=midday-Math.Floor(midday);
             await CentreOn(site.Location,span*8.5f);
-            await Wait(()=>demo.InStreets && demo.Streets.Plan.Era==5 && demo.Streets.ResidentCount>100,
-                "census district",55);
+            int staged=0,bad=0,slices=0,writes=0;
+            await Wait(()=>
+            {
+                if(!demo.InStreets || demo.Streets.Plan.Era!=5)return false;
+                var layer=demo.Streets;
+                if(layer.ValidationStaged>staged)
+                {
+                    Check(layer.ValidationStaged-staged<=32,"unbounded name slice");
+                    staged=layer.ValidationStaged;
+                    bad+=layer.ValidationBadNames();
+                    slices++;
+                    for(int i=0;i<staged;i++)if(layer.Town.StreetRecord(TownSettlement.MaxCrew+i)!=null)writes++;
+                }
+                return layer.ResidentCount>100;
+            },"census district",55);
+            Report($"NAMES staged={staged} slices={slices} wrong={bad} registeredEarly={writes} released={demo.Streets.ValidationStaged==0}");
+            Check(staged>=100 && slices>=4 && bad==0 && writes==0 && demo.Streets.ValidationStaged==0,
+                "name preparation changed household data or retained an obsolete word list");
             await Frames(130);
             var street=demo.Streets;
             var city=street.Site.City;
