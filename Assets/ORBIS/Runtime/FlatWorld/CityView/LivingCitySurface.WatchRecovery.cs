@@ -27,6 +27,16 @@ namespace Orbis.Flat
         internal int RepairFrames {get;private set;}
         internal CityBuilding RepairTarget => repairTarget;
 
+        string RecoveryStatus(TownReconstruction ledger)=>Town.UnderSiegeBlockade ? "戒严停工" :
+            Town.IsNight ? "夜间停工" : ledger.State switch
+            {
+                TownRepairState.Alarm => "戒严停工",
+                TownRepairState.NoHands => "待工匠",
+                TownRepairState.ShortStock => "材料不足",
+                TownRepairState.Working => ledger.Workers+" 人施工 · "+new RepairSurvey(ledger).Task,
+                _ => "待排班"
+            };
+
         internal string RecoveryLine
         {
             get
@@ -35,15 +45,7 @@ namespace Orbis.Flat
                 var ledger=Town?.Recovery;
                 if (ledger==null || !ledger.HasLoss) return null;
                 var order=ledger.Order;
-                string status=Town.UnderSiegeBlockade ? "戒严停工" :
-                    Town.IsNight ? "夜间停工" : ledger.State switch
-                    {
-                        TownRepairState.Alarm => "戒严停工",
-                        TownRepairState.NoHands => "待工匠",
-                        TownRepairState.ShortStock => "材料不足",
-                        TownRepairState.Working => ledger.Workers+" 人施工 · "+new RepairSurvey(ledger).Task,
-                        _ => "待排班"
-                    };
+                string status=RecoveryStatus(ledger);
                 string face=(order.Section/5) switch { 0=>"南",1=>"东",2=>"北",_=>"西" };
                 string place=order.District ? "街区" : "城垣";
                 string issued=ledger.Funded ? "已领" : "需";
@@ -93,6 +95,7 @@ namespace Orbis.Flat
             currentRepair=default;
             RuinsDrawn=RepairFrames=0;
             ClearRepairScene();
+            debris.Clear();
             repairClock=0;
         }
 
@@ -102,6 +105,7 @@ namespace Orbis.Flat
             ShopLights=AviationBeacons=0;
             RuinsDrawn=RepairFrames=0;
             ClearRepairScene();
+            debris.Clear();
             var ledger=Town?.Recovery;
             if (ledger==null && districtOwner!=null && site.City!=null)
                 ledger=TownWallDefense.RecoveryAt(site.City,site.Key,site.Tile);
@@ -243,6 +247,7 @@ namespace Orbis.Flat
             float width=(float)b.Width,depth=(float)b.Depth;
             float h=Mathf.Clamp(1+.36f*(b.Storeys-1),.94f,2.7f);
             var scale=new Vector3(width*.1f,h,depth/9);
+            RuinFootprint(b,scar,pos,rotation,scale);
             Enqueue(WatchModel(model,style,frame.PixelsPerMetre>3.5f),Matrix4x4.TRS(pos,rotation,scale));
             ++RuinsDrawn;
             float heat=FlameStrength(scar.Ring,scar.Section,out float smoke);
@@ -258,6 +263,7 @@ namespace Orbis.Flat
                 var frameAt=pos+rotation*new Vector3(0,0,-depth*.38f);
                 var heights=new Vector3(width*.104f,Mathf.Clamp(h,.95f,1.87f),.88f);
                 Enqueue(WatchModel(WatchPiece.Scaffold,0,finest),Matrix4x4.TRS(frameAt,rotation,heights));
+                ScaffoldFootprint(frameAt,rotation,heights);
                 DrawRestoration(frameAt,rotation,heights,depth*.12f,width,style==0,false);
                 ++RepairFrames;
             }
@@ -301,6 +307,7 @@ namespace Orbis.Flat
             var scale=new Vector3(Mathf.Clamp((float)span.WorkWidth/9,span.Portal?.24f:.56f,1.07f),
                 CityStreetRampartArt.Height(tier)/4.22f,.91f);
             Enqueue(WatchModel(WatchPiece.Scaffold,0,finest),Matrix4x4.TRS(frameAt,rot,scale));
+            ScaffoldFootprint(frameAt,rot,scale);
             DrawRestoration(frameAt,rot,scale,1.09f*scale.z,(float)span.WorkWidth,tier==1,span.Portal);
             ++RepairFrames;
         }

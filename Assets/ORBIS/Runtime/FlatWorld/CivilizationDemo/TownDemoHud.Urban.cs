@@ -9,7 +9,7 @@ namespace Orbis.Flat
         LivingCitySurface observedStreets;
         VisualElement streetControls, floorRow, interiorReadout;
         Label storey, roomPurpose, roomProcess, recoveryBill;
-        Button roofFull, roofAuto, roofManual, floorUp, floorDown;
+        Button roofFull, roofAuto, roofManual, floorUp, floorDown, visitReconstruction;
         int shownFloor=-1, shownFloors=-1, shownMode=-1;
         float nextStreetText;
         CityBuilding shownRoom;
@@ -40,6 +40,11 @@ namespace Orbis.Flat
             roomPurpose=Text(interiorReadout,"town-street-purpose");
             roomProcess=Text(interiorReadout,"town-street-process");
             recoveryBill=Text(streetControls,"town-street-repair");
+            visitReconstruction=Action(streetControls,"查看重建现场",()=>wbOwner?.VisitReconstruction());
+            visitReconstruction.name="townVisitReconstruction";
+            visitReconstruction.tooltip="定位本次工单对应的房屋或城墙，悬停查看损毁及施工进度。";
+            visitReconstruction.style.marginTop=3;
+            Visible(visitReconstruction,false);
         }
 
         internal void ShowStreetControls(LivingCitySurface view)
@@ -88,6 +93,7 @@ namespace Orbis.Flat
             }
             string repair=view.RecoveryLine;
             Visible(recoveryBill,!string.IsNullOrEmpty(repair));
+            Visible(visitReconstruction,view.RepairTarget!=null && view.Town?.Recovery?.HasLoss==true);
             if(recoveryBill.text!=repair)recoveryBill.text=repair;
         }
     }

@@ -82,6 +82,7 @@ namespace Orbis.Flat
         {
             building=null;
             if (InteriorMode==1 || !Visible || frame.PixelsPerMetre<7 || !frame.Viewport.Contains(pixel)) return false;
+            if(DebrisHit(pixel,out _,out _))return false;
             var b=HouseAt(pixel,out _);
             if (!HasInterior(b)) return false;
             building=b;

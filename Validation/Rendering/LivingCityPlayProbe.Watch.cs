@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.UIElements;
 using EC = EmpireCraft.Core;
 
 namespace Orbis.Flat
@@ -160,9 +161,23 @@ namespace Orbis.Flat
                 Check(layer.RepairFrames>0 && layer.RepairTarget!=null,"no scaffolding at funded homes");
                 var focus=layer.RepairTarget.Centre;
                 float ppm=angle/site.Scale;
+                var ui=app.GetComponentInChildren<UIDocument>().rootVisualElement;
+                Button visit=null;
+                await Wait(()=>(visit??=ui.Q<Button>("townVisitReconstruction"))!=null && visit.resolvedStyle.display!=DisplayStyle.None &&
+                    visit.worldBound.width>20,"visible reconstruction control",12);
+                Press(visit);
+                await Frames(20);
+                var landed=site.LocalMetres(nav.ChartCentre);
+                double error=CityPoint.Distance(focus,new CityPoint(landed.x,landed.y));
+                Report($"Reconstruction pointer error={error:F3}m scale={layer.Frame.PixelsPerMetre:F2}");
+                Check(error<1.5 && layer.Frame.PixelsPerMetre>=12,"work order did not locate the funded site");
                 await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)),ppm*30);
                 await Frames(100);
                 Draw();
+                var centre=layer.Frame.Screen(new Vector3((float)focus.X,.3f,(float)focus.Y));
+                Check(layer.RecoveryAt(centre,out var repairTip) && repairTip.Contains("施工") &&
+                    !layer.RoomAt(centre,out _),"destroyed home offers a working interior or lacks its repair label");
+                Report("Construction site hover "+repairTip);
                 int candidates=layer.Residents.Count(r=>r.Record==null && r.AgeClass==0 && r.Age>=18 &&
                     r.Age<=64 && r.RainGearPref.HandsFree);
                 Report($"Funded district section={section} works={layer.RecoveryLine} builders={layer.BuildersDrawn} " +
@@ -222,6 +237,8 @@ namespace Orbis.Flat
                     pantry.Wood==500-job.Order.Timber && camp.Stone==500-job.Order.Stone &&
                     regional.Grain==500-job.Order.Grain,"wrong work phase or invoice charged twice");
                 Shot("watch-07c-worksite");
+                Check(layer.RecoveryAt(centre,out var laterTip) && laterTip.Contains("砌筑加固") &&
+                    laterTip!=repairTip,"progress and inspector are out of sync");
                 paidWork=job.Work;
                 Check(Work(2,0)==0,"unstaffed site advanced");
                 Draw();
@@ -257,6 +274,9 @@ namespace Orbis.Flat
                     layer.RepairStock==0 && layer.RepairCourses==0 && layer.RepairLift==0 &&
                     layer.RepairTarget==null && job.Labour>0,"street did not clear after final invoice");
                 Shot("watch-09-restored");
+                await Wait(()=>visit.resolvedStyle.display==DisplayStyle.None,"remove completed work control",10);
+                Check(!layer.RecoveryAt(layer.Frame.Screen(new Vector3((float)focus.X,.3f,(float)focus.Y)),out _),
+                    "stale damage picking after the final invoice");
             }
             finally
             {
