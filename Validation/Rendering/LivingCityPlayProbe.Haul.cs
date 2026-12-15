@@ -18,10 +18,10 @@ namespace Orbis.Flat
             return -1;
         }
 
-        // A detached crossing uses a geographic strip and the real dispatch
-        // clock. The test party has no stock, settlements or live world owner.
+        // Keep the detached crossing on a separate, valid stock ledger. A
+        // missing ledger deliberately pauses a dispatch until a world is bound.
         internal (float gap,float wait,int asphalt,float passed,float drift) ValidationHaul(
-            TownRoadNetwork.Link link,bool returning,bool walkBack,float pace,float ratio,float lead)
+            EC.EmpireWorld ledger,TownRoadNetwork.Link link,bool returning,bool walkBack,float pace,float ratio,float lead)
         {
             var test=new LivingCitySurface(this){site=site,plan=plan,Roads=Roads};
             var pts=new[]{new Vector2(-20,-4),new Vector2(0,-4),new Vector2(0,4),new Vector2(20,4)};
@@ -38,6 +38,9 @@ namespace Orbis.Flat
             float at=(4.65f/walker.Stride-lead)*ratio;
             float sign=returning?-1:1;
             d.Progress=.5f-sign*at/d.TravelDurationSeconds;
+            float parked=d.Progress;
+            EC.OverlandEconomyDirector.TickDispatch(null,d,.125f,1);
+            if(d.Progress!=parked)throw new InvalidOperationException("cargo moved without a bound ledger");
             float lane=walkBack?-1:1,edge=walkBack?28:20;
             float previous=edge-lane*.65f,clock=0,gap=100,passed=0,drift=0;
             var steps=new[]{.05f,.16f,.015f,.04f,.08f};
@@ -46,7 +49,7 @@ namespace Orbis.Flat
             {
                 float dt=test.streetDelta=steps[i%steps.Length];
                 clock+=dt;
-                EC.OverlandEconomyDirector.TickDispatch(null,d,ratio*dt,1);
+                EC.OverlandEconomyDirector.TickDispatch(ledger,d,ratio*dt,1);
                 path.Sample(d,true,0);
                 var hub=test.FreightPosition(path,path.Station);
                 test.FreightDelta=ratio*dt;
@@ -129,6 +132,7 @@ namespace Orbis.Flat
             using var road=new TownMapRoad(null,app.World,new[]{site.Offset(new Vector2(-190,0)),
                 site.Offset(new Vector2(190,0))},angle);
             var link=new TownRoadNetwork.Link{A=site,B=site,Road=road};
+            var ledger=new EC.EmpireWorld(new WorldData(64,32,"detached-haul",TerrainPreset.Continents),37);
             int cases=0,fail=0;
             foreach(bool returning in new[]{false,true})
             foreach(bool walkBack in new[]{false,true})
@@ -136,7 +140,7 @@ namespace Orbis.Flat
             foreach(float ratio in new[]{1,1/3f})
             foreach(float lead in new[]{0,4.1f,-5.25f})
             {
-                var result=demo.Streets.ValidationHaul(link,returning,walkBack,pace,ratio,lead);
+                var result=demo.Streets.ValidationHaul(ledger,link,returning,walkBack,pace,ratio,lead);
                 bool valid=result.asphalt==0 && result.gap>.14f && result.passed>.48f &&
                     (lead==0 ? result.wait>0 : result.wait==0) && result.drift<.02f;
                 cases++;
@@ -195,14 +199,33 @@ namespace Orbis.Flat
             var a=link.A;var b=link.B;
             var village=a.Village?a:b;
             var city=a.Village?b:a;
+            // Background freight can have reserved this village before the
+            // camera arrived. Settle that order through its normal clock before
+            // booking the controlled round trip. Never evict a paid dispatch.
+            var earlier=demo.Empire.OverlandDispatches.Where(d=>d.IsFreight && !d.IsFinished &&
+                (d.FromSiteKey==village.Key || d.ToSiteKey==village.Key)).ToArray();
+            Check(earlier.Length<=1,"village was double-booked before opening its depot");
+            foreach(var prior in earlier)
+            {
+                for(int i=0;i<2 && !prior.IsFinished;i++)
+                    EC.OverlandEconomyDirector.TickDispatch(demo.Empire,prior,prior.TravelDurationSeconds+1,1);
+                Check(prior.IsFinished && prior.DestinationSettled && prior.HomeSettled,
+                    "existing order did not settle both ends of the village road");
+            }
             var stocks=FlatHarvestResources.Of(app.World);
             var supply=stocks.CityStock(EC.OverlandEconomyDirector.StockIdForSite(village.Key,true));
             var warehouse=stocks.CityStock(city.Key);
-            supply.Wood=Math.Max(40,supply.Wood);
-            warehouse.Grain=Math.Max(40,warehouse.Grain);
+            supply.Wood=40; supply.Grain=2;
+            supply.Meat=supply.Fish=supply.Fruit=supply.Pelts=supply.Stone=supply.Iron=supply.Gold=0;
+            warehouse.Grain=40; warehouse.Wood=3;
             var trip=EC.OverlandEconomyDirector.TryCreateDemandDispatch(demo.Empire,a.Key,a.Village,a.Name,a.City.Id,a.Realm,a.Family,
-                b.Key,b.Village,b.Name,b.City.Id,b.Realm,b.Family,24);
-            Check(trip!=null && trip.IsFreight && !trip.Payload.IsEmpty && trip.ToSiteKey==city.Key,"no real loaded cargo");
+                b.Key,b.Village,b.Name,b.City.Id,b.Realm,b.Family,24,freightOnly:true);
+            Check(trip!=null && trip.IsFreight && trip.Payload.Wood>0 && trip.ToSiteKey==city.Key,"no real loaded cargo");
+            int wood=trip.Payload.Wood;
+            Check(supply.Wood+wood==40 && warehouse.Wood==3,"dispatch did not reserve the outbound timber once");
+            var duplicate=EC.OverlandEconomyDirector.TryCreateDemandDispatch(demo.Empire,b.Key,b.Village,b.Name,b.City.Id,b.Realm,b.Family,
+                a.Key,a.Village,a.Name,a.City.Id,a.Realm,a.Family,24,freightOnly:true);
+            Check(duplicate==null && supply.Wood+wood==40,"reverse discovery duplicated a village reservation");
             link.Dispatches.Add(trip);
             void Step(float seconds)=>EC.OverlandEconomyDirector.TickDispatch(demo.Empire,trip,seconds,1);
             float stop=trip.HandlingFraction;
@@ -256,7 +279,13 @@ namespace Orbis.Flat
                 if(ppm==9)Shot("haul-in-transit");
             }
             Step(trip.TravelDurationSeconds);
+            int grain=trip.Payload.Grain;
+            Check(trip.Returning && trip.DestinationSettled && warehouse.Wood==3+wood && grain>0 && warehouse.Grain+grain==40,
+                "tracked order did not deliver timber and collect its return load");
             Step(trip.TravelDurationSeconds);
+            Check(trip.HomeSettled && supply.Grain==2+grain && supply.Wood==40-wood,
+                "tracked order did not return grain to the village");
+            Report($"HAUL ledger prior={earlier.Length} timber={wood} grain={grain} reservation=single");
             await Frames(6);
             Check(trip.IsFinished && nav.MovingShipment==0 && !demo.Empire.OverlandDispatches.Contains(trip),
                 "in-transit order was not cleared after settlement");
