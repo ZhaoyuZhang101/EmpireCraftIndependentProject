@@ -94,6 +94,8 @@ namespace Orbis.Flat
             Era=city.Era;
             Station=city.Station;
             var g=city.Graph;
+            widths=new double[(int)StreetClass.Expressway];
+            for(int i=0;i<widths.Length;i++)widths[i]=g.PavedHalfWidth((StreetClass)i);
             var spans=new HashSet<int>();
             foreach(var bridge in layout.Bridges) spans.Add(bridge.Edge);
             foreach (var e in g.Edges)

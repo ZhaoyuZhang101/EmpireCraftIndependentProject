@@ -98,6 +98,13 @@ namespace Orbis.Flat
                 Report($"SEAM {j.a}/{j.b} paid={j.paid} style={road.Style} d={item.distance:F1}px span={span:F2}m " +
                     $"len={road.TotalLength/focus.Scale:F2}m path={Screen(road.At(0)):F1} {Screen(road.At(.5f)):F1} {Screen(road.At(1)):F1}");
                 Report(Description(j.a,road.At(0))+" -> "+Description(j.b,road.At(1)));
+                var join=road.StreetJoin;
+                if(join!=null && delta.ContainsKey(j.a))
+                {
+                    Report($"JOIN {j.a}/{j.b} E{join.Era} {join.Kind} halves={join.HalfA:F2}/{join.HalfB:F2}m segments={join.PathA.Length-1}");
+                    Check(!road.CrossesParcels(delta[j.a],join.Left) && road.HasContinuousGround(),"widening through terrain or facade");
+                    if(delta.TryGetValue(j.b,out var peer))Check(!road.CrossesParcels(peer,join.Right),"right facade overlap");
+                }
             }
             Check(candidates.Length>0 && candidates[0].distance<25,"photo site did not match");
             var hit=candidates[0].j;
@@ -131,6 +138,8 @@ namespace Orbis.Flat
                 }
             }
             Report($"RIBBON {hit.a}/{hit.b} changed={changed}/{count} channelSumMax={peak}");
+            Check(hit.strip.StreetJoin is { HalfA: >=4.5 } && hit.strip.Style==TownMapRoad.SurfaceStyle.UrbanCollector,
+                "street classification/width lost at a funded road");
             Check(count>=900 && changed<=count/100,"a terrain ribbon still fills the space between two clipped street sheets");
         }
     }

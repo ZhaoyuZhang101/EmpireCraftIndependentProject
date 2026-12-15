@@ -8,6 +8,24 @@ namespace Orbis.Flat
     internal sealed partial class TownRoadNetwork
     {
         internal CityMapLayer StreetMaps;
+        readonly List<CityStreetJoin> borderStreets=new();
+        readonly List<CityStreetJoin> completedStreets=new();
+
+        internal void StreetConnections(int key,List<CityStreetJoin> into)
+        {
+            into.Clear();
+            if(StreetMaps==null)return;
+            Append(completedStreets);
+            Append(borderStreets);
+            void Append(List<CityStreetJoin> joins)
+            {
+                foreach(var s in joins)
+                {
+                    if(s.A!=key && s.B!=key || StreetMaps.Access(s.A)!=s.Left || StreetMaps.Access(s.B)!=s.Right)continue;
+                    if(StreetMaps.StreetPlan(s.Other(key))!=null)into.Add(s);
+                }
+            }
+        }
 
         // Facing streets in a continuous built-up neighbourhood can share a
         // short apron. These are local intersections only, never trade links,
@@ -32,6 +50,7 @@ namespace Orbis.Flat
         internal void DrawDistrictJoins(FlatScrollNavigator nav,IReadOnlyList<TownSite> visible)
         {
             DistrictJoins=0;
+            borderStreets.Clear();
             if(StreetMaps==null || nav.ParchmentSceneryWeight<=0)
             {
                 ClearDistrictJoins();
@@ -69,7 +88,12 @@ namespace Orbis.Flat
                     }
                     joint.Seen=stamp;
                     DistrictJoins+=joint.Surfaces.Count;
-                    foreach (var surface in joint.Surfaces) surface.Refresh(nav);
+                    foreach (var surface in joint.Surfaces)
+                    {
+                        surface.SurveyStreet(StreetMaps,a,b,left,right,true,corridor);
+                        if(surface.StreetJoin!=null)borderStreets.Add(surface.StreetJoin);
+                        surface.Refresh(nav);
+                    }
                 }
             }
             expired.Clear();
@@ -86,6 +110,8 @@ namespace Orbis.Flat
         {
             foreach(var joint in junctions.Values)joint.Dispose();
             junctions.Clear();
+            borderStreets.Clear();
+            completedStreets.Clear();
             DistrictJoins=0;
         }
 

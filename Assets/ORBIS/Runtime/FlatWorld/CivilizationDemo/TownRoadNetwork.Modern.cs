@@ -153,6 +153,8 @@ namespace Orbis.Flat
             bool anyModern = a >= TownModernStage.Metropolis || b >= TownModernStage.Metropolis;
             bool asphalt = link.Plan == null ? anyModern : link.EmpireRoad.grade >= 5;
             var baseStyle = asphalt ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic;
+            if(link.Road.StreetJoin is CityStreetJoin street)
+                baseStyle=street.Era>=5 ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.UrbanCollector;
             if (link.Road.Style != baseStyle) link.Road.SetSurfaceStyle(baseStyle);
 
             if (!link.Open) { RemoveModern(link); return; }

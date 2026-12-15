@@ -346,6 +346,7 @@ namespace Orbis.Flat
             MaxActiveRoadCrewScaleRatio = 0f;
             BeginModernFrame();
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
+            completedStreets.Clear();
             JoinPublishedStreets();
             StepApproaches();
             if (boundWorld != null) { SyncEmpireLinks(); PollFreight(boundWorld,simDt); }
@@ -374,6 +375,12 @@ namespace Orbis.Flat
                 if (!link.Building && link.Workers != null) ReleaseRoadWorkers(link);
                 if (proj?.Completed == true) link.Road.SetBuildProgress(1f);
 
+                if(nearby)
+                {
+                    link.Road.SurveyStreet(StreetMaps,link.A,link.B,link.AccessA,link.AccessB,
+                        link.Open && !link.Building && link.RejectedA==null && link.RejectedB==null,corridor);
+                    if(link.Road.StreetJoin!=null)completedStreets.Add(link.Road.StreetJoin);
+                }
                 link.Road.Refresh(nearby ? nav : null);
                 // Industrial railways & modern expressways paralleling the old post road
                 DrawModernTransport(link, nav, nearby, simDt, showParties);
