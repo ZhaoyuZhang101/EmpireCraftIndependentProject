@@ -9,9 +9,9 @@ namespace Orbis.Flat
         public readonly double Longitude, Latitude;
         public readonly float Variation, LodRank;
         public readonly int Bands;
-        public readonly bool Sedge;
+        public readonly bool Sedge, Bank;
 
-        internal FlatGrassSite(int tile, double longitude, double latitude, float variation, float lodRank, int bands, bool sedge)
+        internal FlatGrassSite(int tile, double longitude, double latitude, float variation, float lodRank, int bands, bool sedge, bool bank=false)
         {
             Tile = tile;
             Longitude = longitude;
@@ -20,6 +20,7 @@ namespace Orbis.Flat
             LodRank = lodRank;
             Bands = bands;
             Sedge = sedge;
+            Bank = bank;
         }
     }
 
@@ -57,9 +58,14 @@ namespace Orbis.Flat
             {
                 internal int Row,Column;
                 internal ushort Spacing;
-                internal byte Kind; // 1 excluded, 2 grass, 3 sedge
+                internal byte Kind; // 1 excluded, 2 grass, 3 sedge, 4 street bank
             }
             internal readonly Entry[] Cells=new Entry[32768];
+            // Only a street renderer with a registered parcel/road overlay can
+            // plant on the dry part of a mixed water or settlement cell.
+            public bool StreetBanks { get; set; }
+            bool sampledBanks;
+            double bankSeason;
             WorldData world;
             int land,terrain,forest;
             internal int Hits;
@@ -67,7 +73,11 @@ namespace Orbis.Flat
             {
                 Hits=0;
                 int version=FlatPhysicalTrees.Revision(next);
-                if(world==next && land==next.TileRevision && terrain==next.EffectiveTerrainRevision && forest==version)return;
+                double stage=StreetBanks && next.Facts?.RiverCurves?.Seasons!=null ? Math.Floor(next.Day*2) : 0;
+                if(world==next && land==next.TileRevision && terrain==next.EffectiveTerrainRevision &&
+                    forest==version && sampledBanks==StreetBanks && bankSeason==stage)return;
+                sampledBanks=StreetBanks;
+                bankSeason=stage;
                 world=next; land=next.TileRevision; terrain=next.EffectiveTerrainRevision; forest=version;
                 Array.Clear(Cells,0,Cells.Length);
             }
@@ -133,7 +143,12 @@ namespace Orbis.Flat
                     double x = pointU * world.Width, y = pointV * world.Height;
                     int tile = (int)y * world.Width + (int)x;
                     float density = Density(world.Facts.Vegetation[tile]);
-                    if (FMath.Unit(id ^ 0xa3e1u) >= density) continue;
+                    float draw=FMath.Unit(id ^ 0xa3e1u);
+                    bool native=draw<density;
+                    bool bank=survey?.StreetBanks==true && draw<.72f &&
+                        (Math.Abs(world.Facts.ShoreDistance[tile])<1.14f || world.Facts.HalfWidth[tile]>.01f ||
+                         world.Facts.RiverCurves?.TileSegmentCount(tile)>0);
+                    if(!native && !bank)continue;
                     byte kind;
                     if(survey==null)kind=GroundCover(world,tile,x,y,lon,lat);
                     else
@@ -146,15 +161,38 @@ namespace Orbis.Flat
                         }
                         else
                         {
-                            kind=GroundCover(world,tile,x,y,lon,lat);
+                            if(bank && OnBank(world,tile,x,y,lon,lat,seed))kind=4;
+                            else kind=native?GroundCover(world,tile,x,y,lon,lat):(byte)1;
                             e=new RootSurvey.Entry{Row=row,Column=col,Spacing=(ushort)bandsPerTile,Kind=kind};
                         }
                     }
                     if(kind==1)continue;
-                    sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank, bandsPerTile, kind==3));
+                    sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank, bandsPerTile, kind>=3, kind==4));
                     if (sites.Count >= limit) return;
                 }
             }
+        }
+
+        // Read the same signed ground field as the map. Coarse area-water
+        // cells can contain a strip of real land well above the waterline.
+        // The street presenter still tests every root against the actual lot,
+        // kerb and bridge footprints. No simulation or harvest mask is changed.
+        static bool OnBank(WorldData w,int tile,double x,double y,double lon,double lat,uint seed)
+        {
+            var facts=w.Facts;
+            if(w.Buildings[tile]==Structure.Farm || w.Buildings[tile]==Structure.Bridge ||
+                facts.Vegetation[tile]==VegetationCover.Ice || facts.GroundedIceMeters[tile]>0 ||
+                w.Biomes[tile]==Biome.Desert)return false;
+            float bank=-FlatSurfaceSampling.SampleShore(w,(float)x,(float)y);
+            if(bank<.019f)return false;
+            if(facts.HalfWidth[tile]>.01f || facts.RiverCurves?.TileSegmentCount(tile)>0)
+                bank=Math.Min(bank,FlatWaterGeometry.RiverDistance(w,tile,(float)(x-Math.Floor(x)),(float)(y-Math.Floor(y))));
+            // Vary the upper limit in rooted patches, leaving open ground at the
+            // waterline. Use a geographic block shared by several neighbouring roots.
+            uint patch=unchecked((uint)(x*6)*0x9e3779b9u+(uint)(y*6)*0x85ebca6bu);
+            if(bank<.019f || bank>.075f+.107f*FMath.Unit(seed^patch))return false;
+            return w.GeographicSurface==null || FlatGeographicSurface.IsGroundAt(w,
+                new FlatSeaPoint(lon*180/Math.PI,lat*180/Math.PI));
         }
 
         static byte GroundCover(WorldData world,int tile,double x,double y,double lon,double lat)

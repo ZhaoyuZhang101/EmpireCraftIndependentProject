@@ -7,7 +7,7 @@ namespace Orbis.Flat
     {
         // Dimensions are metres. Each independently oriented blade has a raised midrib,
         // a tapered cross-section and a rooted bend evaluated by PhysicalGrass.shader.
-        internal static Mesh Build(bool marsh, int variant, bool simple = false)
+        internal static Mesh Build(bool marsh, int variant, bool simple = false, bool clump = false)
         {
             variant = Mathf.Clamp(variant, 0, 2);
             var mesh = new Mesh { name = (marsh ? "Marsh sedge " : "Meadow grass ") + variant, hideFlags = HideFlags.DontSave };
@@ -67,7 +67,46 @@ namespace Orbis.Flat
 
             float heading = Range(0, Mathf.PI * 2);
             Vector3 sweep = Direction(heading + 1.13f);
-            int count = (simple ? 4 : 5) + (variant == 2 ? 1 : 0);
+            // One established clump has several shoots sharing the same wind
+            // field. Their rosettes, bends and seed stalks stay in the same
+            // places when the LOD adds a row to the folded leaves.
+            if(clump)
+            {
+                int shoots=marsh?4:3;
+                for(int k=0;k<shoots;k++)
+                {
+                    float angle=heading+k*2.39996f+Range(-.28f,.28f);
+                    var foot=k==0?Vector3.zero:Direction(angle)*Range(.18f,.34f);
+                    float size=k==0?1:Range(.63f,.92f);
+                    float stem=(marsh?Range(.71f,.95f):Range(.36f,.58f))*size;
+                    int leaves=k==0?6:4;
+                    for(int j=0;j<leaves;j++)
+                    {
+                        var dir=Direction(angle+j*2.39996f+Range(-.42f,.42f));
+                        var at=foot+dir*Range(.015f,.047f);
+                        float height=stem*Range(.55f,.96f);
+                        float width=Range(.052f,.083f)*(j<2?1:.84f);
+                        float reach=marsh?Range(.18f,.52f):Range(.44f,.85f);
+                        float light=Range(.91f,1.09f);
+                        var shade=marsh?new Color(.24f,.36f,.17f):new Color(.26f,.35f,.13f);
+                        var sun=marsh?new Color(.58f,.72f,.35f):new Color(.61f,.67f,.28f);
+                        shade*=light; sun*=light;
+                        shade.a=sun.a=0;
+                        Blade(at,dir,(dir*reach+sweep*.13f)*height,height,width,height,angle+j, false,shade,sun);
+                    }
+                    if(k==0 || (marsh && k==2))
+                    {
+                        var dir=Direction(angle);
+                        var bend=(dir*.075f+sweep*.083f)*stem;
+                        float head=marsh?.13f:.084f;
+                        var end=Blade(foot,dir,bend,stem,.023f,stem+head,angle,true,
+                            new Color(.31f,.399f,.18f,0),new Color(.69f,.67f,.363f,0));
+                        Blade(end-Vector3.up*.018f,dir,bend*.16f,head+.018f,marsh?.038f:.029f,stem+head,angle,true,
+                            new Color(.424f,.292f,.134f,1),new Color(.81f,.683f,.406f,1));
+                    }
+                }
+            }
+            int count = clump ? 0 : (simple ? 4 : 5) + (variant == 2 ? 1 : 0);
             for (int blade = 0; blade < count; ++blade)
             {
                 bool flowering = marsh && variant == 1 && blade == 0;
@@ -97,7 +136,7 @@ namespace Orbis.Flat
                 }
             }
 
-            if(!simple)
+            if(!simple && !clump)
             {
                 // Young blades share the established root's visibility and wind.
                 // They add a low skirt, not more sites, colliders or draw groups.
@@ -144,7 +183,8 @@ namespace Orbis.Flat
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateNormals();
             // Include wind and the furthest grazing cast, which share this instanced mesh.
-            float radius = marsh ? 2.35f : 1.51f, top = marsh ? .75f : .44f;
+            float radius = clump ? 4f : marsh ? 2.35f : 1.51f;
+            float top = clump ? 1.10f : marsh ? .75f : .44f;
             mesh.bounds = new Bounds(Vector3.up * (top * .5f), new Vector3(2 * radius, top + .02f, 2 * radius));
             return mesh;
         }

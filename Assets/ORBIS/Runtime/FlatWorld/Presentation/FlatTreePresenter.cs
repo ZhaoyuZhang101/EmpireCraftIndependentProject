@@ -309,7 +309,7 @@ namespace Orbis.Flat
                 if(!streetOpaque || !streetReceives)
                     foreach(var group in groups.Values)
                         foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,castShadow);
-                if (grassCastsShadows) RecordGrass(grassShadow);
+                if (grassCastsShadows || street!=null) RecordGrass(grassShadow);
                 RecordGrass(grassMaterial);
                 if (!streetOpaque)
                     foreach(var group in groups.Values)

@@ -11,7 +11,7 @@ namespace Orbis.Flat
         const int MaxGrassTufts = 2048;
         static readonly int GrassClockId = Shader.PropertyToID("_GrassClock"), GrassGeoId = Shader.PropertyToID("_GrassGeo"),
             GrassLifeId = Shader.PropertyToID("_GrassLife"), GrassFlowId = Shader.PropertyToID("_GrassFlow");
-        readonly Group[] grassGroups = new Group[12];
+        readonly Group[] grassGroups = new Group[24];
         readonly List<FlatGrassSite> grassSites = new List<FlatGrassSite>();
         readonly Dictionary<int,Vector3> grassSeason = new Dictionary<int,Vector3>();
         Material grassMaterial, grassShadow;
@@ -27,6 +27,8 @@ namespace Orbis.Flat
         CityRoadCover grassRoads;
         int grassRoadRevision,warmStep,warmRoot;
         float grassRoadMetre;
+        bool grassRoadBanks;
+        bool StreetBanks => street!=null && nav.StreetCover!=null && !nav.StreetCover.Empty;
         FlatGrassSites.RootSurvey grassSurvey;
         // A zoom step can add a rank band and reorder the site list. Keep the
         // previous terrain addresses as well as the faster per-list mask. A
@@ -35,6 +37,7 @@ namespace Orbis.Flat
         {
             internal double Lon,Lat;
             internal byte Answer;
+            internal bool Patch;
         }
         GrassBorder[] grassBorders;
         byte GrassOnRoad(FlatGrassSite site,PlanetLocation location,float metre)
@@ -42,15 +45,20 @@ namespace Orbis.Flat
             grassBorders??=new GrassBorder[8192];
             int index=(int)(site.Variation*grassBorders.Length)&(grassBorders.Length-1);
             ref var entry=ref grassBorders[index];
-            if(entry.Answer!=0 && entry.Lon==site.Longitude && entry.Lat==site.Latitude)return entry.Answer;
+            bool patch=grassRoadBanks && (site.Bank || (!site.Sedge && site.LodRank<.28f));
+            if(entry.Answer!=0 && entry.Lon==site.Longitude && entry.Lat==site.Latitude && entry.Patch==patch)return entry.Answer;
+            entry.Patch=patch;
             entry.Lon=site.Longitude;
             entry.Lat=site.Latitude;
             // The root skirt reaches 8.7 cm plus folded blade width and
             // per-instance variation. Keep this margin in street metres.
-            entry.Answer=grassRoads.Covers(location,.12*metre)?(byte)1:(byte)2;
+            // Keep an ordinary tuft at tighter kerbs. A multi-shoot rosette
+            // requires its own additional clearance, including all basal leaves.
+            if(patch && !grassRoads.Covers(location,.52*metre))entry.Answer=3;
+            else entry.Answer=grassRoads.Covers(location,.12*metre)?(byte)1:(byte)2;
             return entry.Answer;
         }
-        bool GrassSurveyChanged(float metre) => grassRoadMetre!=metre || grassRoads!=nav.StreetCover ||
+        bool GrassSurveyChanged(float metre) => grassRoadBanks!=StreetBanks || grassRoadMetre!=metre || grassRoads!=nav.StreetCover ||
             grassRoadRevision!=(nav.StreetCover?.Revision??0);
         void ClearGrassRoadMask(float metre)
         {
@@ -58,6 +66,7 @@ namespace Orbis.Flat
             else Array.Clear(grassRoadMask,0,grassSites.Count);
             if(grassBorders!=null && GrassSurveyChanged(metre))Array.Clear(grassBorders,0,grassBorders.Length);
             warmRoot=0;
+            grassRoadBanks=StreetBanks;
             grassRoadMetre=metre;
             grassRoads=nav.StreetCover;
             grassRoadRevision=grassRoads?.Revision??0;
@@ -177,8 +186,9 @@ namespace Orbis.Flat
 
         void CollectGrass(PlanetLocation centre,double radius,int bands,float tier)
         {
-            FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,radius,grassSites,bands,tier,
-                grassSurvey??=new FlatGrassSites.RootSurvey());
+            grassSurvey??=new FlatGrassSites.RootSurvey();
+            grassSurvey.StreetBanks=StreetBanks;
+            FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,radius,grassSites,bands,tier,grassSurvey);
         }
 
         // Spread the first cold bank/river survey over approaching wheel frames.
@@ -197,7 +207,7 @@ namespace Orbis.Flat
             if(bands!=FlatGrassSites.BandsPerTile)return;
             double radius=tileAngle*Math.Min(FlatGrassSites.LocalRadiusInTiles(bands,tier),
                 .90*rect.size.magnitude/first+4/streetMetres);
-            if(cachedBands==bands && cachedRank>=tier && grassRadius>=radius*.9 &&
+            if(grassSurvey?.StreetBanks==StreetBanks && cachedBands==bands && cachedRank>=tier && grassRadius>=radius*.9 &&
                 Distance(grassCentre,centre)<radius*.15)
             {
                 // The terrain list is complete. Use the remaining approach
@@ -251,7 +261,7 @@ namespace Orbis.Flat
             // the projected diagonal as well as by the geographic layer's candidate budget.
             double maxRadius = tileAngle * FlatGrassSites.LocalRadiusInTiles(bands,tier);
             viewRadius = Math.Min(viewRadius,tileAngle * (1.12*diagonal + 2.65*metre));
-            if (changedState || bands != cachedBands || tier > cachedRank || tier*1.6f < cachedRank ||
+            if (changedState || grassSurvey?.StreetBanks!=StreetBanks || bands != cachedBands || tier > cachedRank || tier*1.6f < cachedRank ||
                 Distance(centre,grassCentre)+Math.Min(viewRadius,maxRadius*.9) >= grassRadius || viewRadius < grassRadius*.50)
             {
                 grassCentre = centre;
@@ -305,13 +315,16 @@ namespace Orbis.Flat
                     if(grassRoadMask[i]==0)grassRoadMask[i]=GrassOnRoad(site,loc,metre);
                     if(grassRoadMask[i]==1)continue;
                 }
-                if (!nav.TryTownSurface(loc,camera,rect,margin,out var at,out var frame)) continue;
+                bool clump=checkRoads && grassRoadMask[i]==3;
+                float reach=clump ? 3+4.4f*pixelsPerMetre : margin;
+                if (!nav.TryTownSurface(loc,camera,rect,reach,out var at,out var frame)) continue;
+                if(clump)weight=Mathf.Sqrt(weight);
                 bool marsh = site.Sedge;
                 int variant = Math.Min(2,(int)(site.Variation*3));
-                int key = (simple ? 6 : 0)+(marsh ? 3 : 0)+variant;
+                int key = (clump ? 12 : 0)+(simple ? 6 : 0)+(marsh ? 3 : 0)+variant;
                 var group = grassGroups[key];
                 if (group == null)
-                    grassGroups[key] = group = new Group { Mesh = FlatGrassModels.Build(marsh,variant,simple) };
+                    grassGroups[key] = group = new Group { Mesh = FlatGrassModels.Build(marsh,variant,simple,clump) };
                 int block = group.Count / BatchSize, index = group.Count % BatchSize;
                 if (block == group.Batches.Count) group.Batches.Add(new Batch());
                 var batch = group.Batches[block];
@@ -320,7 +333,19 @@ namespace Orbis.Flat
                 batch.Matrices[index] = Matrix4x4.TRS(at,frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
                 if (!grassSeason.TryGetValue(site.Tile,out var season))
                 {
-                    FlatEcology.SampleSurfaceSeason(world,site.Tile,world.Day,out float growth,out _,out float snow,out float wetness);
+                    int soil=site.Tile;
+                    // On the land sliver of a mixed coastal cell the centre's
+                    // seasonal samples may describe open water. Use its landward
+                    // neighbour for the growing season, keeping the local wind.
+                    if(site.Bank && FlatTerrainAnalysis.AreaWater(world.Water[soil]))
+                        for(int n=0;n<4;n++)
+                        {
+                            int adj=world.Neighbor(site.Tile,n);
+                            if(adj>=0 && !FlatTerrainAnalysis.AreaWater(world.Water[adj]) &&
+                                world.Facts.Vegetation[adj] is not (VegetationCover.Bare or VegetationCover.Ice))
+                            {soil=adj;break;}
+                        }
+                    FlatEcology.SampleSurfaceSeason(world,soil,world.Day,out float growth,out _,out float snow,out float wetness);
                     grassSeason[site.Tile] = season = new Vector3(growth,snow,wetness);
                 }
                 var flow = GrassWind(site.Tile,yaw);
@@ -384,9 +409,14 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             if (hideGrass) return;
 #endif
-            foreach (var group in grassGroups)
+            // The wider leaves remain resolvable between 6 and 15 px/m.
+            int start=drawMaterial==grassShadow && !grassCastsShadows ? 12 : 0;
+            for(int i=start;i<grassGroups.Length;i++)
+            {
+                var group=grassGroups[i];
                 if (group != null) foreach (var batch in group.Batches)
                     if (batch.Count > 0) forest.DrawMeshInstanced(group.Mesh,0,drawMaterial,0,batch.Matrices,batch.Count,batch.Properties);
+            }
         }
 
         void DisposeGrass()
