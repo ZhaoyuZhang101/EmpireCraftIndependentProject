@@ -283,20 +283,27 @@ namespace Orbis.Flat
             Check(storm.Active,"stowed the umbrella before eight dry seconds");
             storm.Advance(.10f,.001);
             Check(!storm.Active,"did not stow the umbrella after eight dry seconds");
-            foreach(var citizen in site.City.World.Residents.In(site.City).Take(12))
+            // The camera may start over a settlement with no named people.
+            // Take actual residents of other towns and compare their home
+            // routes with the same person rendered on a visit here.
+            foreach(var citizen in site.City.World.Living.Where(p=>p.City?.Alive==true &&
+                p.City!=site.City && demo.FindSiteForCity(p.City.Id)!=null).Take(12))
             {
+                var home=demo.FindSiteForCity(citizen.City.Id);
                 var guest=new TownCrowdResident(site,citizen);
                 foreach(var route in routes)
                 {
-                    var r=new TownCrowdResident(site,0,citizen,route,site.City.World.Lives.Appearance(citizen),false);
-                    Check(guest.Profession==r.Profession && Match(guest.RainGearPref,r.RainGearPref),
+                    var r=new TownCrowdResident(home,0,citizen,route,site.City.World.Lives.Appearance(citizen),false);
+                    Check(guest.Profession==r.Profession && guest.Appearance==r.Appearance &&
+                        Match(guest.RainGearPref,r.RainGearPref),
                         "changing trains replaced the citizen's rainwear");
                     travel++;
                 }
             }
             Check(umbrellas>0 && manual>0 && closing>0 && opening>0,"incomplete rain sample");
             Report($"WARDROBE local={count} sampled={count*frames} seconds=60 replans={replans} " +
-                $"umbrellas={umbrellas} manual={manual} closing={closing} opening={opening} travellers={travel} swaps=0 dry=8");
+                $"umbrellas={umbrellas} manual={manual} closing={closing} opening={opening} " +
+                $"travellers={travel/routes.Length} guestRoutes={travel} swaps=0 dry=8");
         }
 
         static async Task CheckStreetShowers()
