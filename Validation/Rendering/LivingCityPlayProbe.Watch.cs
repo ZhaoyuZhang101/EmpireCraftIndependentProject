@@ -708,8 +708,17 @@ namespace Orbis.Flat
                         locate.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(locate);
                         await Frames(7);
                     }
-                    Report($"Repair receipt at regional scale inStreets={demo.InStreets} {receipt?.text}");
+                    Report($"Repair receipt at regional scale inStreets={demo.InStreets} region={demo.RegionVisible} "+
+                        $"ppt={nav.PixelsPerTile:F2} site={site.Key} selected={demo.CityWindowSite?.Key} "+
+                        $"town={demo.ActiveUiTown?.Site?.Key} current={demo.ActiveUiTown?.Recovery==job} "+
+                        $"direct={EC.TownWallDefense.RecoveryAt(site.City,site.Key,site.Tile)==job} left={job.HasLoss} "+
+                        $"receipt={receipt?.resolvedStyle.display} button={locate?.resolvedStyle.display} {receipt?.text}");
+                    if(!Ready())capture("watch-09a-failure");
                     Check(!demo.InStreets && Ready(),"missing off-screen invoice");
+                    Press(root.Q<Button>("townCityTab0"));
+                    await Wait(Cleared,"invoice leaked onto the overview",8);
+                    Press(root.Q<Button>("townCityTab2"));
+                    await Wait(Ready,"failed to restore warehouse after tab change",8);
                     for(int i=0;i<3;i++)
                     {
                         demo.OpenCityWindow(other,2);
@@ -728,6 +737,16 @@ namespace Orbis.Flat
                     await Wait(()=>!demo.InStreets,"return to map after cancellation",10);
                     await Reopen();
                     Press(locate);
+                    Check(demo.PendingRepairVisit,"expected a pending visit before hand navigation");
+                    Vector2 elsewhere=new Vector2(17,-11);
+                    nav.BeginTownView(site.Offset(elsewhere),ppm*6,app.CalendarDay);
+                    await Frames(12);
+                    Check(!demo.PendingRepairVisit && (site.LocalMetres(nav.ChartCentre)-elsewhere).sqrMagnitude<2.25f,
+                        "manual camera movement was overwritten by the survey");
+                    await CentreOn(site.Location,ppm*.93f);
+                    await Wait(()=>!demo.InStreets,"return to map after panning",10);
+                    await Reopen();
+                    Press(locate);
                     await Wait(()=>!demo.PendingRepairVisit && !demo.IsCityWindowOpen &&
                         demo.InStreets && layer.Site?.Key==site.Key && layer.RepairTarget!=null &&
                         layer.Frame.PixelsPerMetre>=12,"regional warehouse to active repair",30);
@@ -736,7 +755,7 @@ namespace Orbis.Flat
                     double error=CityPoint.Distance(new CityPoint(p.x,p.y),layer.RepairTarget.Centre);
                     Check(error<1.5 && job.Labour==labour && job.RemainingCosts()==left,
                         "inspecting the invoice moved the clock, spent resources or selected the wrong street");
-                    Report($"Warehouse visit error={error:F3} m swaps=3 cancelled=1 paid work stayed {job.Labour:F1} s");
+                    Report($"Warehouse visit error={error:F3} m swaps=3 tabs=2 cancelled=2 paid work stayed {job.Labour:F1} s");
                     complete();
                     demo.OpenCityWindow(site,2);
                     await Frames(14);

@@ -91,6 +91,7 @@ namespace Orbis.Flat
 
         internal void CloseCityWindow()
         {
+            repairVisit=null;
             cityWindowKey = null;
             showStore = false;
             hudIn = 0f;
@@ -648,6 +649,7 @@ namespace Orbis.Flat
             hud.BeginBattlePins();
             if (!local)
             {
+                repairVisit=null;
                 if (advancing) roads.AdvanceOffscreenJourneys(dt * rate);
                 gathering.Hide(); hud.ShowGatheringTip(default, null);
                 if (geometryLast)
@@ -925,7 +927,9 @@ namespace Orbis.Flat
                 detailed==null && activeBattle==null ? streetView : null);
             if ((hudIn -= dt) <= 0 || !names)
             {
-                var winSite = names ? CityWindowSite : null;
+                // The explicit selection stays open while the chart folds.
+                // Only street pins are tied to the regional label threshold.
+                var winSite = showHud ? CityWindowSite : null;
                 var winTown = winSite != null && states.TryGetValue(winSite.Key, out var wst) ? wst : null;
                 var winView = winSite != null && views.TryGetValue(winSite.Key, out var wv) ? wv : null;
                 var winStock = winSite != null

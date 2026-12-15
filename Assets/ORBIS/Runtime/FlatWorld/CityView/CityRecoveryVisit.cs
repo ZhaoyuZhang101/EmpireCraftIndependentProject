@@ -142,7 +142,10 @@ namespace Orbis.Flat
             if(repairAccount.text!=text)repairAccount.text=text;
             Visible(repairAccount,true);
             Visible(repairLocation,site.Scale>0 && !town.UsesPioneerCamp);
-            repairLocation.SetEnabled(wbOwner.MayVisitCity);
+            bool ready=wbOwner.MayVisitRepair;
+            repairLocation.SetEnabled(ready);
+            repairLocation.tooltip=ready?"定位实地施工或待修地块，查看不会扣料或推进工期。":
+                "请先回到带有城市街景的地表或版图。";
         }
     }
 
@@ -156,10 +159,11 @@ namespace Orbis.Flat
             internal float Zoom,Deadline;
         }
         RepairVisit repairVisit;
+        internal bool MayVisitRepair=>MayVisitCity && map!=null && FlatPalette.UsesNaturalScenery(map.VisibleLayer);
 
         internal void LocateRepair(TownSite target)
         {
-            if(!MayVisitCity || target==null || target.Scale<=0 || CityWindowSite?.Key!=target.Key ||
+            if(!MayVisitRepair || target==null || target.Scale<=0 || CityWindowSite?.Key!=target.Key ||
                 !states.TryGetValue(target.Key,out var town) || town.UsesPioneerCamp)return;
             var job=town.Recovery;
             if(job?.HasLoss!=true)return;
@@ -186,7 +190,8 @@ namespace Orbis.Flat
             var visit=repairVisit;
             if(visit==null)return;
             var target=visit.Site;
-            if(!MayVisitCity || !nav.IsFlat || nav.IsAtlas || IsCityWindowOpen || farmVisit!=null ||
+            if(!MayVisitRepair || !nav.IsFlat || nav.IsAtlas || IsCityWindowOpen || farmVisit!=null ||
+                visitPerson!=null || nav.TrackingParty || nav.IsPointerDragging || !visit.Ledger.HasLoss ||
                 target.City?.World!=empire || Mathf.Abs(nav.PixelsPerTile-visit.Zoom)>1.5f ||
                 target.LocalMetres(nav.ChartCentre).sqrMagnitude>9 ||
                 !states.TryGetValue(target.Key,out var town) || town.Recovery!=visit.Ledger)
