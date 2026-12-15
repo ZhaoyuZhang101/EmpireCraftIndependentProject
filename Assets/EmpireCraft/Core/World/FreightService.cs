@@ -175,7 +175,8 @@ namespace EmpireCraft.Core
             }
         }
 
-        int RouteLength(EmpireWorld world,RuralSettlement rural,City parent)
+        // Used by the settlement survey as well as the freight scheduler. Caller must have a live rural settlement and its parent.
+        public int RouteLength(EmpireWorld world,RuralSettlement rural,City parent)
         {
             var map=world.Map;
             int start=map.Index(rural.x,rural.y), end=parent.Tile;
