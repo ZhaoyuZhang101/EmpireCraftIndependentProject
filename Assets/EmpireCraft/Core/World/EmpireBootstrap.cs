@@ -39,6 +39,7 @@ namespace EmpireCraft.Core
             var sites=new List<int>();float spacing=(float)Math.Sqrt(land/(cityCount*1.5));
             var taken=new bool[m.Count];
             var seatProvinces = new HashSet<int>();
+            var seats = new HashSet<int>();
             // The last pass still needs two founding stockades, a street and
             // room to shift both seats to dry ground within their own cells.
             float minimum = localFounding ? MinimumCapitalSpacing : 4f;
@@ -54,6 +55,11 @@ namespace EmpireCraft.Core
                     if(near)continue;
                     taken[t]=true;
                     if(localFounding && !PioneerLand.ValidDestination(w,t,-1))continue;
+                    // Capitals are sampled before any claims appear in TileCity.
+                    // Test the sub-tile positions of already reserved seats too.
+                    if(!SettlementGround.TryFooting(m,t,false,out var foot) ||
+                        !SettlementSpacing.Town(w,t,foot,seats,null))continue;
+                    seats.Add(t);
                     sites.Add(t);
                     if (province > 0) seatProvinces.Add(province);
                 }
@@ -112,6 +118,7 @@ namespace EmpireCraft.Core
 
         static void FoundNearbyCities(EmpireWorld world, int cityCount, List<int> candidates)
         {
+            const float MaxReserve = 10f;
             var frontier = new Queue<City>(world.Cities);
             int nextCandidate = 0;
             while (world.Cities.Count < cityCount)
@@ -123,7 +130,24 @@ namespace EmpireCraft.Core
                     while (nextCandidate < candidates.Count && !PioneerLand.ValidDestination(world, candidates[nextCandidate], -1))
                         nextCandidate++;
                     if (nextCandidate == candidates.Count) break;
-                    frontier.Enqueue(FoundHouse(world, candidates[nextCandidate++]).Capital);
+                    // Do not seed an isolated valley at the first patch of
+                    // admissible ground just across a river. Among comparable
+                    // soils prefer a real hinterland on both sides of the seat.
+                    int best = nextCandidate;
+                    float baseScore = SiteScore(world, candidates[best]), bestRoom = 0;
+                    for (int j = best; j < candidates.Count && j < nextCandidate + 32; j++)
+                    {
+                        int tile = candidates[j];
+                        if (SiteScore(world, tile) < baseScore - .02f) break;
+                        float room = MaxReserve;
+                        foreach (var established in world.Cities)
+                            room = Math.Min(room, world.Distance(established.Tile, tile));
+                        if (room <= bestRoom + .5f || j != nextCandidate && !PioneerLand.ValidDestination(world, tile, -1)) continue;
+                        best = j;
+                        bestRoom = room;
+                        if (room >= MaxReserve) break;
+                    }
+                    frontier.Enqueue(FoundHouse(world, candidates[best]).Capital);
                     continue;
                 }
 

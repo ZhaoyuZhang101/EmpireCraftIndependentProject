@@ -63,7 +63,7 @@ public static partial class RulesChecks
         }
         int villages = plots.Count - towns;
         Check(villages > 0 && villages <= (world.Cities.Count + 4) / 5, "Retain separate farms within the opening budget.");
-        double least = double.MaxValue;
+        double least = double.MaxValue, between = double.MaxValue;
         for (int i = 0; i < plots.Count; i++)
         for (int j = 0; j < i; j++)
         {
@@ -73,12 +73,31 @@ public static partial class RulesChecks
                 + Math.Sin(fa.Latitude) * Math.Sin(fb.Latitude);
             double free = (Math.Acos(Math.Clamp(dot, -1, 1)) - fa.Scale * a.radius - fb.Scale * b.radius)
                 / Math.Min(fa.Scale, fb.Scale);
-            double minimum = i < towns ? 10 : 24;
+            // Two independent compounds need enough unbuilt land for at
+            // least one early town diameter between them, even on a parallel.
+            double minimum = i < towns ? 2 * palisade : 24;
+            if (i < towns && free < minimum - .001)
+            {
+                int u = world.Cities[a.id].Tile, v = world.Cities[b.id].Tile;
+                int dx = (v % map.Width - u % map.Width + 3 * map.Width / 2) % map.Width - map.Width / 2;
+                int dy = v / map.Width - u / map.Width;
+                int steps = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                bool barrier = Enumerable.Range(1, Math.Max(0, steps - 1))
+                    .Select(n => map.Index(u%map.Width + (int)Math.Round((double)n*dx/steps),
+                        u/map.Width + (int)Math.Round((double)n*dy/steps)))
+                    .Any(k => map.Water[k]==WaterKind.River && map.Buildings[k]!=Structure.Bridge);
+                int Water(int tile) => Enumerable.Range(-2,5).Sum(row=>Enumerable.Range(-2,5)
+                    .Select(column=>map.Index(tile%map.Width+column,tile/map.Width+row))
+                    .Count(k=>k>=0 && map.Water[k]!=WaterKind.Land));
+                if (barrier) minimum = 95;
+                else if (Water(u)>=6 && Water(v)>=6) minimum -= .5 / SettlementGround.MetreInTiles;
+            }
             Check(free >= minimum - .001,
                 $"{map.Preset}: seats {a.id} and {b.id} have {free:F2} m between their plots, expected {minimum} m.");
             if (i >= towns) least = Math.Min(free, least);
+            else between = Math.Min(free, between);
         }
-        Console.WriteLine($"{map.Preset}: {towns} towns and {villages} villages, narrowest farm clearance {least:F1} m.");
+        Console.WriteLine($"{map.Preset}: {towns} towns and {villages} villages, town clearance {between:F1} m, narrowest farm clearance {least:F1} m.");
     }
 
     static void OpeningRiverValleys()
@@ -102,6 +121,7 @@ public static partial class RulesChecks
             map.Water[map.Index(x, y)] = x == 17 ? WaterKind.River : WaterKind.Land;
         var world = new EmpireWorld(map, 37);
         EmpireBootstrap.Seed(world, 12, 1);
+        Console.WriteLine("Valley sites: " + string.Join(", ", world.Cities.Select(c=>$"{c.Tile%map.Width}/{c.Tile/map.Width}")));
         Check(world.Cities.Count >= 4 && world.Cities.Count < 12 && world.Realms.Count == 2,
             "Two small unbridged valleys found separate houses and stop when the viable land runs out: " +
             world.Cities.Count + " cities in " + world.Realms.Count + " realms.");

@@ -208,8 +208,10 @@ public static partial class RulesChecks
             ModClass.CITY_MAX_ZONES = 16;
             for (int x = 17; x >= 3; x--)
             {
-                WorldOps.ClaimTile(world, source, world.Map.Index(x, 16));
-                WorldOps.ClaimTile(world, colony, world.Map.Index(x, 11));
+                // Start adjacent to the actual seat; larger founding
+                // clearances can move the colony beyond the fifth row.
+                WorldOps.ClaimTile(world, source, world.Map.Index(x, source.Tile / world.Map.Width));
+                WorldOps.ClaimTile(world, colony, world.Map.Index(x, colony.Tile / world.Map.Width));
             }
             AdvanceFrontier(world, 48);
             Check(source.Tiles.Count == 16 && colony.Tiles.Count == 16 && relief.Tiles.Count > 1 &&

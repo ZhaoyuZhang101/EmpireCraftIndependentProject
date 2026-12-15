@@ -11,6 +11,10 @@ namespace EmpireCraft.Core
     {
         static readonly double Stockade = Math.Sqrt(CityGrowth.TargetArea(0, 600) / Math.PI);
         const double Street = 10, Headland = 24, Yard = 7;
+        // A pair of independent stockades needs an unbuilt belt at least
+        // as wide as a third stockade. This is a founding rule only. Later
+        // suburbs are allowed to meet, and no saved town is relocated.
+        static readonly double TownBelt = Stockade * 2;
 
         static double Radius(SubordinateSettlementStage stage)
         {
@@ -37,7 +41,8 @@ namespace EmpireCraft.Core
             double unit = 2 * Math.PI / map.Width;
             // Include the sub-tile displacement chosen by TryFooting on each
             // shore. At a pole this band may cover every longitude in a row.
-            int reach = (int)Math.Ceiling((radius + Stockade + Headland) * SettlementGround.MetreInTiles + 1);
+            double widestGap = village ? Headland : TownBelt;
+            int reach = (int)Math.Ceiling((radius + Stockade + widestGap) * SettlementGround.MetreInTiles + 1);
             double lat = Math.Min(Math.PI * .5, Math.Abs(foot.Latitude) + (reach + 1) * unit);
             int east = Math.Min(map.Width / 2, (int)Math.Ceiling(reach / Math.Max(.0001, Math.Cos(lat))) + 1);
             for (int dy = -reach; dy <= reach; dy++)
@@ -63,17 +68,55 @@ namespace EmpireCraft.Core
                     // with the parent, but not with another independent town.
                     bool attached = city && owner == suburbOf;
                     double ours = attached ? CityLayout.VillageHouseReach(0) : radius;
-                    double gap = attached || !farm && !village ? Street : Headland;
+                    double gap = attached ? Street : farm || village ? Headland : TownBelt;
                     double minimum = ours * foot.Scale + theirRadius * other.Scale +
                         gap * Math.Min(foot.Scale, other.Scale);
                     double a = Math.Sin((foot.Latitude - other.Latitude) * .5);
                     double b = Math.Sin((foot.Longitude - other.Longitude) * .5);
                     double limit = Math.Sin(minimum * .5);
-                    if (a*a + b*b * Math.Cos(foot.Latitude) * Math.Cos(other.Latitude) < limit*limit)
-                        return false;
+                    double distance = a*a + b*b * Math.Cos(foot.Latitude) * Math.Cos(other.Latitude);
+                    if (distance >= limit*limit) continue;
+                    // On separate banks an unbridged channel is itself a
+                    // boundary. Keep two 47.5 m riverfronts even here.
+                    if (gap != TownBelt) return false;
+                    // On a narrow coastal strip the stockades retreat from
+                    // water on both sides. Permit up to one half survey cell
+                    // of latitude, but never trade the belt away for crowding.
+                    double clearance;
+                    if (OppositeBanks(map, x, y, dx, dy)) clearance = 95;
+                    else if (Confined(map, tile) && Confined(map, near))
+                        clearance = TownBelt - .5 / SettlementGround.MetreInTiles;
+                    else return false;
+                    double reduced = Math.Sin((minimum - (TownBelt - clearance) * Math.Min(foot.Scale, other.Scale)) * .5);
+                    if (distance < reduced * reduced) return false;
                 }
             }
             return true;
+        }
+
+        static bool Confined(WorldData map, int tile)
+        {
+            int water = 0;
+            for (int y = -2; y <= 2; y++)
+            for (int x = -2; x <= 2; x++)
+            {
+                int cell = map.Index(tile % map.Width + x, tile / map.Width + y);
+                if (cell >= 0 && map.Water[cell] != WaterKind.Land && ++water >= 6) return true;
+            }
+            return false;
+        }
+
+        static bool OppositeBanks(WorldData map, int x, int y, int dx, int dy)
+        {
+            int steps = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            for (int i = 1; i < steps; i++)
+            {
+                int tile = map.Index(x + (int)Math.Round(dx * (double)i / steps),
+                    y + (int)Math.Round(dy * (double)i / steps));
+                if (tile >= 0 && map.Water[tile] == WaterKind.River && map.Buildings[tile] != Structure.Bridge)
+                    return true;
+            }
+            return false;
         }
     }
 }
