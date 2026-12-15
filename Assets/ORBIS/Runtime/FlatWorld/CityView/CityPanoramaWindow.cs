@@ -12,7 +12,7 @@ namespace EmpireCraft.UI
     /// network grown from its history is laid out in metres. Drag to move, right-drag to turn, wheel to zoom.
     /// The stage chips replay earlier and later stages of the same city (same seed, so the old streets stay).
     /// </summary>
-    internal sealed class CityPanoramaWindow : IHudWindow, IDisposable
+    internal sealed partial class CityPanoramaWindow : IHudWindow, IDisposable
     {
         static readonly Color32 BgDark = new Color32(22, 17, 15, 255), BorderMuted = new Color32(94, 76, 62, 255),
             TextIvory = new Color32(246, 237, 218, 255), TextGold = new Color32(238, 198, 108, 255), TextMuted = new Color32(176, 160, 142, 255);
@@ -24,7 +24,7 @@ namespace EmpireCraft.UI
         internal CityViewStage Stage => stage;
         internal bool Ready => showingPioneer || shown != null;
         internal int ShownEra => showingPioneer ? liveEra : shown?.Era ?? 0;
-        internal bool Showing(int era) => showingPioneer && era == liveEra || shown != null && shown.Era == era && shown.City != null && pending == null;
+        internal bool Showing(int era) => showingPioneer && era == liveEra || shownKey==era && shown?.City != null && pending == null && !waitingForRail;
         internal string Facts => factsLabel.text;
         internal CityViewResult Shown => shown;
         internal CitySizes ModelSizes => modelSizes;
@@ -60,9 +60,12 @@ namespace EmpireCraft.UI
         bool disposed;
 
         public CityPanoramaWindow(CitySite site, string cityName, string family, int era, int population, int[] history, Action onClose,
-            Func<CityFacilitySnapshot> refreshFacilities = null, TownSettlement pioneerTown = null, Func<CitySite> previewSite = null, TownSettlement settlement = null)
+            Func<CityFacilitySnapshot> refreshFacilities = null, TownSettlement pioneerTown = null, Func<CitySite> previewSite = null, TownSettlement settlement = null,
+            TownCivilizationDemo demo=null,TownSite focusSite=null,bool streets=true)
         {
             this.family = family;
+            this.demo=demo; this.focusSite=focusSite??settlement?.Site;
+            presentation=streets?CityPresentation.Auto:CityPresentation.Plan;
             this.pioneerTown = pioneerTown;
             this.settlement=settlement??pioneerTown;
             this.previewSite = previewSite;
@@ -93,8 +96,8 @@ namespace EmpireCraft.UI
             body.style.flexGrow = 1; body.style.flexDirection = FlexDirection.Column;
             body.style.paddingLeft = 10; body.style.paddingRight = 10; body.style.paddingTop = 8; body.style.paddingBottom = 8;
 
-            stageHost = new VisualElement();
-            stageHost.style.position = Position.Relative; stageHost.style.height = 608;
+            stageHost = new VisualElement{name="city-canvas"};
+            stageHost.style.position = Position.Relative; stageHost.style.height = 564; stageHost.style.flexShrink=0;
             stageHost.style.backgroundColor = (Color)BgDark; stageHost.style.overflow = Overflow.Hidden; stageHost.style.marginBottom = 8;
             Border(stageHost, 2, BorderMuted);
             var image = new Image { image = stage.Texture, scaleMode = ScaleMode.ScaleAndCrop };
@@ -105,30 +108,42 @@ namespace EmpireCraft.UI
             busyLabel.style.fontSize = 13; busyLabel.style.color = (Color)TextGold;
             busyLabel.style.backgroundColor = new Color(.08f, .07f, .06f, .8f);
             busyLabel.style.paddingLeft = 8; busyLabel.style.paddingRight = 8; busyLabel.style.paddingTop = 3; busyLabel.style.paddingBottom = 3;
+            BuildAtlas(body);
             stageHost.Add(busyLabel);
 
             stageHost.RegisterCallback<PointerDownEvent>(evt =>
             {
                 if (evt.button != 0 && evt.button != 1) return;
-                dragButton = evt.button; lastPointer = evt.position;
+                dragButton = evt.button; lastPointer = pressedAt = evt.position;
                 stageHost.CapturePointer(evt.pointerId); evt.StopPropagation();
             });
             stageHost.RegisterCallback<PointerMoveEvent>(evt =>
             {
                 if (dragButton < 0) return;
                 Vector2 cur = evt.position, delta = cur - lastPointer; lastPointer = cur;
-                if (dragButton == 0) stage.Pan(delta * (stage.Texture.height / Mathf.Max(1f, stageHost.resolvedStyle.height)));
+                if (PlanVisible)
+                {
+                    if(dragButton==0)MoveAtlas(delta);
+                }
+                else if (dragButton == 0) stage.Pan(delta * (stage.Texture.height / Mathf.Max(1f, stageHost.resolvedStyle.height)));
                 else stage.Orbit(delta.x * .3f, delta.y * .2f);
                 evt.StopPropagation();
             });
             stageHost.RegisterCallback<PointerUpEvent>(evt =>
             {
                 if (dragButton < 0) return;
+                if(dragButton==0 && PlanVisible && ((Vector2)evt.position-pressedAt).sqrMagnitude<12)
+                    InspectAt(stageHost.WorldToLocal(evt.position));
                 dragButton = -1;
                 if (stageHost.HasPointerCapture(evt.pointerId)) stageHost.ReleasePointer(evt.pointerId);
                 evt.StopPropagation();
             });
-            stageHost.RegisterCallback<WheelEvent>(evt => { stage.Zoom(-evt.delta.y * .35f); evt.StopPropagation(); });
+            stageHost.RegisterCallback<PointerCaptureOutEvent>(_=>dragButton=-1);
+            stageHost.RegisterCallback<WheelEvent>(evt =>
+            {
+                ZoomCity(-evt.delta.y*.35f,stageHost.WorldToLocal(evt.mousePosition));
+                evt.StopPropagation();
+            });
             body.Add(stageHost);
 
             controls = new VisualElement();
@@ -139,8 +154,8 @@ namespace EmpireCraft.UI
             {
                 if (shown?.Layout == null) return;
                 foreach (var building in shown.Layout.Facilities)
-                    if (FacilityName(building) == evt.newValue) { focused = building.Kind; stage.Focus(building); return; }
-                focused = null; stage.Frame(300);
+                    if (FacilityName(building) == evt.newValue) { focused = building.Kind; stage.Focus(building); UseFrame(); return; }
+                focused = null; stage.Frame(overviewRadius); UseFrame();
             });
             body.Add(controls);
             factsLabel = new Label("");
@@ -171,8 +186,16 @@ namespace EmpireCraft.UI
 
         internal void Request(int era)
         {
-            wantedEra = Mathf.Clamp(era, 0, 5);
-            if (pioneerTown?.UsesPioneerCamp == true && wantedEra == liveEra)
+            story=MetropolitanStyle.Auto;
+            chapter=0; playing=false;
+            RequestView(Mathf.Clamp(era,0,5));
+        }
+
+        void RequestView(int era)
+        {
+            wantedEra=era;
+            waitingForRail=false;
+            if (pioneerTown?.UsesPioneerCamp == true && WantedKey == liveEra)
             {
                 PresentPioneer();
                 RebuildControls();
@@ -180,7 +203,7 @@ namespace EmpireCraft.UI
             }
             showingPioneer = false;
             RebuildControls();
-            if (grown.TryGetValue(wantedEra, out var have)) { Present(have); return; }
+            if (grown.TryGetValue(WantedKey, out var have)) { Present(have); return; }
             if (pending != null) return;   // one growth at a time; Tick starts the next
             StartGrowth();
         }
@@ -191,17 +214,29 @@ namespace EmpireCraft.UI
             site ??= previewSite();
             history ??= CityViewBuilder.History(pioneerTown.Site, liveEra);
             modelSizes ??= CityViewStage.MeasureModels(family);
-            var plan = site.UnwalledVillage
+            pendingKey=WantedKey;
+            bool script=story!=MetropolitanStyle.Auto;
+            if(pendingKey==liveEra && era>=4 && focusSite!=null && site.PassengerCorridors==null &&
+                !RegionalPassengerService.BindCorridors(site,focusSite))
+            {
+                waitingForRail=true;
+                busyLabel.text="正在测绘进站线路……";
+                busyLabel.style.display=DisplayStyle.Flex;
+                return;
+            }
+            waitingForRail=false;
+            var plan=script?CityChronicle.Plan(chapter):site.UnwalledVillage
                 ? new List<(int era,int population)>{(era,Math.Max(0,settlement?.Site.Population??livePopulation))}
                 : CityViewBuilder.Plan(history, liveEra, era);
             pendingEra = era;
-            busyLabel.text = $"正在推演「{CityViewBuilder.EraNames[era]}」的街巷……";
+            busyLabel.text = $"正在推演「{(script?CityChronicle.StageName(chapter):CityViewBuilder.EraNames[era])}」的街巷……";
             busyLabel.style.display = DisplayStyle.Flex;
-            var s = site; string name = cityName;
-            var sizes = modelSizes; var current = era == liveEra ? facilities : null;
+            var s = script?CityChronicle.Preview(site,story):site;
+            string name = cityName;
+            var sizes = modelSizes; var current = pendingKey == liveEra ? facilities : null;
             pendingWorks = current?.Signature ?? 0;
-            var existing = shown?.Era == era ? shown.City : null;
-            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan, sizes, current?.Plots, existing, current?.Contracts, current?.Districts??CityDistrictPlan.Empty));
+            var existing = !script && pendingKey==shownKey ? shown?.City : null;
+            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan, sizes, current?.Plots, existing, current?.Contracts, current?.Districts??CityDistrictPlan.Empty, market: current?.Market ?? default));
         }
 
         void PresentPioneer()
@@ -210,6 +245,7 @@ namespace EmpireCraft.UI
             int population = pioneerTown.Site.Population;
             bool changed = !showingPioneer || pioneerRevision != picture.Revision || pioneerPopulation != population;
             shown = null; focused = null; showingPioneer = true;
+            if(changed){shownKey=liveEra; ClearSheet();}
             stage.LoadPioneer(pioneerTown);
             busyLabel.style.display = DisplayStyle.None;
             if (!changed) return;
@@ -225,9 +261,10 @@ namespace EmpireCraft.UI
 
         void Present(CityViewResult result)
         {
-            bool keepCamera = shown?.Era == result.Era;
+            bool keepCamera=shown!=null && shownKey==WantedKey;
             showingPioneer = false;
-            shown = result;
+            shownKey=WantedKey; shown=result;
+            if(!keepCamera)ClearSheet();
             busyLabel.style.display = DisplayStyle.None;
             if (result.Error != null || result.City == null)
             {
@@ -235,7 +272,7 @@ namespace EmpireCraft.UI
                 Debug.LogException(result.Error ?? new Exception("city view growth failed"));
                 return;
             }
-            shownFields=result.Era==liveEra?CurrentFields:null;
+            shownFields=shownKey==liveEra?CurrentFields:null;
             stage.Load(result.City, result.Layout, family, keepCamera,shownFields);
             if (!keepCamera) focused = null;
             if (focused.HasValue)
@@ -243,7 +280,9 @@ namespace EmpireCraft.UI
                     if (building.Kind == focused.Value && building.Kind == CityBuildingKind.FishingBoat) stage.Focus(building);
             var m = CityMetrics.Measure(result.City.Graph);
             int walls = 0; foreach (var w in result.City.Walls) if (!w.Demolished) walls++;
-            subtitleLabel.text = result.City.Contracts != null ?
+            subtitleLabel.text = story!=MetropolitanStyle.Auto ?
+                $"{CityChronicle.StyleName(story)} · {chapter}/8  {CityChronicle.StageName(chapter)} · 约 {result.Population:N0} 人  ·  预演" :
+                result.City.Contracts != null ?
                 $"{pioneerTown.PioneerRank} · {CityViewBuilder.EraNames[result.Era]} · 人口 {pioneerTown.Site.Population:N0}" :
                 pioneerTown != null ? $"{CityViewBuilder.EraNames[result.Era]} · 阶段推演 · 约 {result.Population:N0} 人" :
                 result.Era == liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 人口 {livePopulation:N0}"
@@ -252,6 +291,7 @@ namespace EmpireCraft.UI
                 + (stage.PioneerConstructionCount > 0 ? $" · 在建 {stage.PioneerConstructionCount} 处" : "")
                 + (walls > 0 ? (result.City.Stockade != null ? " · 寨栅一圈" : $" · 城墙 {walls} 道") : "") + (result.City.Station.HasValue ? " · 已通铁路" : "")
                 + "　　左键拖动平移，右键拖动旋转，滚轮缩放";
+            ViewLoaded(keepCamera);
             RebuildControls();
         }
 
@@ -265,6 +305,12 @@ namespace EmpireCraft.UI
         void RebuildControls()
         {
             controls.Clear();
+            UpdateToolbar();
+            if(story!=MetropolitanStyle.Auto)
+            {
+                AddChapters();
+                return;
+            }
             var hint = new Label("看这座城的");
             hint.style.fontSize = 12; hint.style.color = (Color)TextMuted; hint.style.marginRight = 6;
             controls.Add(hint);
@@ -290,14 +336,15 @@ namespace EmpireCraft.UI
         public void Tick(float dt)
         {
             if (disposed) return;
-            if (pioneerTown?.UsesPioneerCamp == true && wantedEra == liveEra)
+            if(waitingForRail && pending==null)StartGrowth();
+            if (pioneerTown?.UsesPioneerCamp == true && WantedKey == liveEra)
             {
                 if (!IsCollapsed) PresentPioneer();
                 grown.Remove(liveEra);
                 facilities = null;
             }
-            else if (showingPioneer && wantedEra == liveEra && pending == null) nextSurvey = 0;
-            if (wantedEra == liveEra && pioneerTown?.UsesPioneerCamp != true && refreshFacilities != null && Time.unscaledTime >= nextSurvey)
+            else if (showingPioneer && WantedKey == liveEra && pending == null) nextSurvey = 0;
+            if (WantedKey == liveEra && pioneerTown?.UsesPioneerCamp != true && refreshFacilities != null && Time.unscaledTime >= nextSurvey)
             {
                 nextSurvey = Time.unscaledTime + (pioneerTown != null ? .5f : 2.5f);
                 var current = refreshFacilities();
@@ -306,28 +353,28 @@ namespace EmpireCraft.UI
                     facilities = current; grown.Remove(liveEra);
                     if (pending == null) StartGrowth();
                 }
-                else if(pending==null && shown?.Era==liveEra && shownFields!=CurrentFields)Present(shown);
+                else if(pending==null && shown!=null && shownKey==liveEra && shownFields!=CurrentFields)Present(shown);
             }
             if (pending != null && pending.IsCompleted)
             {
                 var result = pending.Status == TaskStatus.RanToCompletion ? pending.Result
                     : new CityViewResult { Era = pendingEra, Error = pending.Exception };
                 pending = null;
-                if (pendingEra == liveEra && pendingWorks != (facilities?.Signature ?? 0))
-                { StartGrowth(); return; }
-                grown[pendingEra] = result;
-                if (pioneerTown?.UsesPioneerCamp == true && wantedEra == liveEra) PresentPioneer();
-                else if (pendingEra == wantedEra) Present(result);
-                else if (!grown.ContainsKey(wantedEra)) StartGrowth();
-                else Present(grown[wantedEra]);
+                bool expired=pendingKey==liveEra && pendingWorks!=(facilities?.Signature??0);
+                if(!expired && result.Error==null)CacheResult(pendingKey,result);
+                if (pioneerTown?.UsesPioneerCamp == true && WantedKey == liveEra) PresentPioneer();
+                else if (!expired && pendingKey == WantedKey) Present(result);
+                else if (!grown.TryGetValue(WantedKey,out var wanted)) StartGrowth();
+                else if (shown!=wanted)Present(wanted);
             }
-            if (!IsCollapsed) stage.Tick();
+            if (!IsCollapsed) TickPresentation();
         }
 
         public void Dispose()
         {
             if (disposed) return;
             disposed = true;
+            ReleaseAtlas();
             stage?.Dispose();
         }
     }

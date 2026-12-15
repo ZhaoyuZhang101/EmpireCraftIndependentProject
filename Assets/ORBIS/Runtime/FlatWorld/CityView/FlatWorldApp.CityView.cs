@@ -26,12 +26,17 @@ namespace Orbis.Flat
             DisposeCityPanorama();
             bool pioneer = town?.UsesPioneerCamp == true;
             bool founded = town?.PioneerFounded == true;
-            var citySite = pioneer ? null : CityViewBuilder.MakeSite(site, town, all);
             int era = CityViewBuilder.StreetEra(site, town), population = CityViewBuilder.PopulationOf(site);
+            var history=pioneer?null:CityViewBuilder.History(site,era);
+            var region=townDemo?.FindSiteForCity(site.Key);
+            if(region!=null && region.City==site.City && TownDemoView.SameGround(region,site))
+                all=townDemo.ChartSites??all;
+            var citySite = pioneer ? null : townDemo?.CityMaps?.ChartInput(site,town,era,history)
+                ?? CityViewBuilder.MakeSite(site, town, all);
             cityPanorama = new CityPanoramaWindow(citySite, site.Name, site.ArchitectureFamily ?? site.Family, era, population,
-                pioneer ? null : CityViewBuilder.History(site, era), () => { DisposeCityPanorama(); CloseHudWindow(); },
+                history, () => { DisposeCityPanorama(); CloseHudWindow(); },
                 () => town?.UsesPioneerCamp == true ? null : CityFacilitySnapshot.Capture(site, town, true), founded ? town : null,
-                pioneer ? () => CityViewBuilder.MakeSite(site, town, all) : null, town);
+                pioneer ? () => CityViewBuilder.MakeSite(site, town, all) : null, town, townDemo,site,StreetViewEnabled);
             OpenHudWindow("city_panorama", cityPanorama, 0);
             SetStatus(pioneer ? $"已展开 {site.Name} 的施工现场。" :
                 $"已展开 {site.Name} 的城郭全景（{CityViewBuilder.EraNames[era]}）：街巷按真实尺度铺开，可切换看它各个时期的样子。");
