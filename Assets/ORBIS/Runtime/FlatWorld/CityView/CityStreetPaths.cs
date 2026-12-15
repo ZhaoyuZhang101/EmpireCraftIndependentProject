@@ -73,7 +73,11 @@ namespace Orbis.Flat
             var source = city.Graph;
             var origin = new CityPoint(centre.x,centre.y);
             if (!engine || engine != AstarPath.active) return;
-            int capacity=Math.Max(128,Math.Min(4096,footways?.Count??0));
+            // Headroom for split long pavements and crossing ends. The
+            // pre-sidewalk eras visit street nodes directly. Keep allocation
+            // bounded for a small window looking into a much larger plan.
+            int segments=era>=4 ? (footways?.Count??0) : source.Nodes.Count;
+            int capacity=Math.Clamp(segments+(segments+7)/8,128,era>=4 ? 4096 : 1024);
             var candidates=new List<(int id,Vector2 at,uint area,float radius)>(capacity);
             points.Capacity=capacity;
             survey=new TripSurvey(capacity,era>=4,onApproach);
