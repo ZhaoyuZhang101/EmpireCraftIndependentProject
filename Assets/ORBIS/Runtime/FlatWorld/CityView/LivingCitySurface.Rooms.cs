@@ -88,7 +88,7 @@ namespace Orbis.Flat
             who!=null && (OpenRoom!=null || commuters) && (who==RoomResident || who.AtCourt) ?
                 audience ? (who==RoomResident?"宫殿室内 · 接见来访者":"在王宫参加朝会") :
                 StaffActivity(who)
-            : who?.Activity;
+            : PatronDuty(who);
 
         internal void CloseRoom()
         {
@@ -187,7 +187,7 @@ namespace Orbis.Flat
 
         void ReserveIndoorRoles()
         {
-            if (OpenRoom==null || !audience) { ReserveIndoorStaff(); return; }
+            if (OpenRoom==null || !audience) { ReserveIndoorStaff(); ReservePatrons(); return; }
             ClearCourt();
             if (Town!=null && !Town.IsNight)
             {

@@ -4,7 +4,7 @@ namespace Orbis.Flat
 {
     internal enum CityInteriorPart : byte
     {
-        Awning,Blind,Clothes,ClothesRail,DoorLeaf,Candle,Pendant,Amber,Flame,Steam,Sparks,Drop,Quilt,Screen,
+        DoorLeaf,Candle,Pendant,Amber,Flame,Steam,Sparks,Drop,Quilt,Screen,
         Rug,Crate,Bag,Packet,Cloth,Bread,Meal,Tureen,Paper,Metal,Parcel,Dough,Grain,Apron,Chef,Medic,Overalls,
         Cap,Pack,FlashRed,FlashBlue,WindWheel,WaterWheel,Millstone,Bellows,Shuttle,Pot,
         Robot,Joint,WeldTip,WeldGlow,Belt,Scale,ScaleBowl,Escalator,Scanner,QueueCart,
@@ -25,37 +25,6 @@ namespace Orbis.Flat
                 p.Beam(new Vector3(x,y,z),new Vector3(a,b,c),size,size,color);
             switch(part)
             {
-                case CityInteriorPart.Awning:
-                case CityInteriorPart.Blind:
-                    for(int j=0;j<11;j++)
-                    {
-                        int color=(j&1)==0 ? part==CityInteriorPart.Awning?Terra:Teal : Cream;
-                        B((j-5)*.28f,-.044f,-.614f,.281f,.049f,1.246f,color);
-                        B((j-5)*.28f,-.216f,-1.217f,.283f,.214f,.046f,color);
-                        p.Box((j-5)*.28f,-.278f,-1.22f,.154f,.085f,.051f,color,.277f,.05f);
-                    }
-                    for(int i=-1;i<=1;i+=2)
-                        Rod(i*1.446f,-.58f,0,i*1.446f,-.051f,-1.168f,.042f,Walnut);
-                    B(0,-.055f,-1.158f,3.13f,.063f,.061f,Oak);
-                    break;
-                case CityInteriorPart.ClothesRail:
-                    for(int s=-1;s<=1;s+=2)Rod(s*1.514f,-.119f,.438f,s*1.514f,.003f,-.043f,.063f,Rail);
-                    B(0,-.019f,0,3.18f,.041f,.038f,Rail);
-                    break;
-                case CityInteriorPart.Clothes:
-                    for(int j=-2;j<=2;j++)
-                    {
-                        int color=(j+2) switch { 0=>Cream,1=>Teal,2=>Terra,3=>Canvas,_=>0x71879f };
-                        float x=j*.547f,h=.489f+.089f*(j&1);
-                        B(x,-h,.004f,.311f,h,.043f,color);
-                        B(x,-h+.029f,-.021f,.311f,.039f,.014f,Porcelain);
-                        for(int i=-1;i<=1;i+=2)
-                        {
-                            B(x+i*.107f,-.024f,-.008f,.041f,.078f,.051f,Straw);
-                            if((j&1)==0)B(x+i*.183f,-.196f,.006f,.109f,.153f,.039f,color);
-                        }
-                    }
-                    break;
                 case CityInteriorPart.DoorLeaf:
                     B(.371f,0,0,.726f,.786f,.093f,Oak);
                     B(.372f,.115f,-.049f,.568f,.556f,.023f,Pine);

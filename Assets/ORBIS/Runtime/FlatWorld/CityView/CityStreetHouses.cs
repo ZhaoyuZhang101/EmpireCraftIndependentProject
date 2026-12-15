@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -9,6 +10,19 @@ namespace Orbis.Flat
     // The caller owns the returned mesh and decides how to instance it.
     internal static class CityStreetHouses
     {
+        // Animated connections are authored with the wall itself. Roof extents
+        // and an asymmetrical porch can move a bounds-based anchor by metres.
+        // A weak key lets borrowed district models and their fittings age out together.
+        internal sealed class Fittings
+        {
+            internal Vector3 Cloth,Shade;
+            internal float Span,Projection,ShadeWidth;
+            internal float HalfWidth,HalfDepth;
+            internal bool Shop;
+        }
+        static readonly ConditionalWeakTable<Mesh,Fittings> fittings = new();
+        internal static bool TryFittings(Mesh mesh,out Fittings item) => fittings.TryGetValue(mesh,out item);
+
         internal static Mesh Build(string family, int era, CityBuildingKind kind, int variant, bool detailed)
         {
             if (era < 1 || era > 5 || variant < 0 || variant > 5 ||
@@ -91,6 +105,7 @@ namespace Orbis.Flat
 
         sealed class House
         {
+            readonly Fittings brackets=new Fittings();
             readonly List<Vector3> vertices, normals;
             readonly List<Color32> colours;
             readonly List<int> triangles;
@@ -219,6 +234,7 @@ namespace Orbis.Flat
                 mesh.SetColors(colours);
                 mesh.SetUVs(0, uv);
                 mesh.SetTriangles(triangles, 0, true);
+                if(detail) fittings.Add(mesh,brackets);
                 return mesh;
             }
 
@@ -374,10 +390,19 @@ namespace Orbis.Flat
                                     Flowers(w, u, baseY, width);
                             }
                         }
-                        if (front && level==1 && (terrace || region==Region.Mediterranean) && v%3!=0)
-                            Balcony(w,y,pitch);
+                        if (front && level==1)
+                        {
+                            bool balcony=(terrace || region==Region.Mediterranean) && v%3!=0;
+                            if(balcony) Balcony(w,y,pitch);
+                            brackets.Cloth=w.P(balcony?(v%2==0?1:-1)*pitch*.68f:0,y+1.986f);
+                            brackets.Span=Mathf.Min(pitch*(balcony?1.73f:1.41f),3.51f);
+                            brackets.Projection=balcony?.763f:.486f;
+                        }
                         if (front && level == 0)
                         {
+                            brackets.Shop=shop;
+                            brackets.HalfWidth=w.width*.5f;
+                            brackets.HalfDepth=CentreZ-w.centre.z;
                             if (era < 5) PeriodFront(w,pitch,doorBay);
                             if (era == 2) continue;
                             if (shop) Awning(w, doorBay == 0 ? pitch * .5f : doorBay == 2 ? -pitch * .5f : 0,
@@ -609,7 +634,22 @@ namespace Orbis.Flat
 
             void Awning(Wall w, float u, float width)
             {
-                int count = detail ? 9 : 3;
+                if (detail)
+                {
+                    // The roller and rails remain when the retractable fabric is put away.
+                    brackets.Shade=w.P(u,2.85f);
+                    brackets.ShadeWidth=width;
+                    Block(w.P(u,2.813f,.073f),width+.096f,.104f,.117f,wood,wood,true);
+                    Block(w.P(u,2.34f,.86f),width+.13f,.09f,.11f,wood,wood,true);
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        float x=u+s*(width*.5f-.075f);
+                        Block(w.P(x,0,.86f),.095f,2.41f,.095f,wood,wood);
+                        Block(w.P(x,2.32f,.945f),.132f,.054f,.044f,wood,accent);
+                    }
+                    return;
+                }
+                const int count=3;
                 float step = width / count;
                 for (int i = 0; i < count; i++)
                 {
@@ -617,15 +657,7 @@ namespace Orbis.Flat
                     Color32 fabric = (i & 1) == 0 ? accent : Linen;
                     Face(w.P(x, 2.85f), w.P(x + step, 2.85f), w.P(x + step, 2.42f, .96f), w.P(x, 2.42f, .96f), Up, fabric);
                     Panel(w, x + step * .5f, 2.23f, step, .19f, .96f, Tone(fabric, .89f));
-                    if (detail) Tri(w.P(x, 2.23f, .96f), w.P(x + step, 2.23f, .96f), w.P(x + step * .5f, 2.145f, .96f),
-                        w.normal, Tone(fabric, .89f));
                 }
-                if (!detail) return;
-                Face(w.P(u - width * .5f, 2.85f), w.P(u + width * .5f, 2.85f), w.P(u + width * .5f, 2.42f, .96f),
-                    w.P(u - width * .5f, 2.42f, .96f), -Up, Tone(Linen, .65f));
-                Block(w.P(u, 2.34f, .86f), width + .13f, .09f, .11f, wood, wood, true);
-                for (int s = -1; s <= 1; s += 2)
-                    Block(w.P(u + s * (width * .5f - .075f), 0, .86f), .095f, 2.41f, .095f, wood, wood);
             }
 
             void Porch(Wall w, float u)

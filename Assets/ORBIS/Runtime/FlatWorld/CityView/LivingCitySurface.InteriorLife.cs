@@ -38,63 +38,6 @@ namespace Orbis.Flat
             Put(piece,lower,Quaternion.FromToRotation(Vector3.up,v),new Vector3(1,v.magnitude,1));
         }
 
-        // Awnings are attached to the facade and fold over a local-time
-        // interval. Cloth ripples around its real rail, not the lot centre.
-        void DrawShopfront(CityBuilding b,Vector3 pos,Quaternion rotation,float width,float depth,float height)
-        {
-            if (b.Landmark!=CityLandmarkKind.None || CityLandmarkPlanner.AdaptedShop(b) || IsSiteWork(b) || width<3.6f || depth<3.4f || height<2.2f) return;
-            bool stalls=b.Kind is CityBuildingKind.Market or CityBuildingKind.TradeMarket or CityBuildingKind.Store;
-            bool home=b.Kind is CityBuildingKind.House or CityBuildingKind.Rowhouse or CityBuildingKind.Villa or
-                CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Longhouse;
-            bool chimney=b.Kind is CityBuildingKind.Kiln or CityBuildingKind.Workshop;
-            if(!stalls && !home && !chimney) return;
-            uint k=RoomKey(b);
-            if(home && (k&3)!=0 && k%9!=0)return;
-            int minute=LocalMinute();
-            float phase=(k&255)*.086f;
-            if(stalls)
-            {
-                int begin=320+(int)(k%47),end=1115+(int)((k>>6)%52);
-                float opened=Ease(begin,begin+23,minute)-Ease(end,end+26,minute);
-                var at=pos+rotation*new Vector3(.046f*width,Mathf.Min(2.386f,height*.72f),-.5f*depth+.096f);
-                if (frame.Visible(at,2.75f))
-                {
-                    float pitch=2.77f*Mathf.Sin(streetTime*2.16f+phase);
-                    var q=rotation*Quaternion.Euler(-78+64*opened+pitch*opened,0,0);
-                    var s=new Vector3(Mathf.Min(1.664f,width*.28f),.75f,.211f+.75f*opened);
-                    Enqueue(InteriorProp(k%2==0?Piece.Blind:Piece.Awning),Matrix4x4.TRS(at,q,s));
-                    ShopAwnings++;
-                }
-            }
-            else if(home && (k&3)==0 && height>=3.64f && minute>=417 && minute<1110 && StreetRainAmount<.18f)
-            {
-                float h=Mathf.Min(height*.618f,b.Storeys>1 ? 5.12f:2.745f);
-                var at=pos+rotation*new Vector3(-.073f*width,h,-.5f*depth-.263f);
-                if(frame.Visible(at,2.12f))
-                {
-                    var line=Matrix4x4.TRS(at,rotation,Vector3.one);
-                    float gust=Mathf.Sin(streetTime*1.72f+phase)*9f+Mathf.Sin(streetTime*2.51f+phase*.6f)*3.1f;
-                    Enqueue(InteriorProp(Piece.ClothesRail),line);
-                    Enqueue(InteriorProp(Piece.Clothes),line*Matrix4x4.Rotate(Quaternion.Euler(11+gust,0,0)));
-                    HangingLaundry++;
-                }
-            }
-            if ((chimney && minute>=360 && minute<1080 || home && k%9==0 && plan.Era<4 &&
-                CityInteriorProgram.Day(minute,k)==CityInteriorRoutine.Cook) && frame.PixelsPerMetre>=10)
-            {
-                var root=pos+rotation*new Vector3(width*.184f,height-.098f,depth*.046f);
-                if(!frame.Visible(root,2.84f)) return;
-                for(int j=0;j<3;j++)
-                {
-                    float t=Mathf.Repeat(streetTime*.3f+phase+j/3f,1f);
-                    var puff=root+new Vector3(t*t*(.763f+.143f*Mathf.Sin(streetTime+phase)),t*1.854f,.158f*t);
-                    var s=Vector3.one*(Mathf.Sin(t*3.14159f)*1.01f+.052f);
-                    Enqueue(InteriorProp(Piece.Steam),Matrix4x4.TRS(puff,Quaternion.Euler(0,t*129,-t*32),s));
-                }
-                KitchenPlumes++;
-            }
-        }
-
         partial void DrawUniform(int index,Matrix4x4 model,LabourCycle job)
         {
             var resident=staff[index].Person;

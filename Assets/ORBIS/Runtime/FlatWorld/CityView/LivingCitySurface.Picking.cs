@@ -106,7 +106,10 @@ namespace Orbis.Flat
             }
             var grower=PickGrower(pixel);
             if(grower!=null){result=grower.Person;return true;}
-            if (WalkersDrawn == 0 && CourtAttendance==0) return false;
+            // A quiet square or an open classroom can have no through-traffic
+            // at all. These real residents still own a pickable Han pose.
+            if(WalkersDrawn==0 && Indoors==0 && InteriorCommuters==0 && PatronsDrawn==0 &&
+                LabourersDrawn==0 && Keeper?.Drawn!=true)return false;
             float max = Mathf.Max(5,frame.PixelsPerMetre*.40f);
             float best = max*max;
             float front = float.MaxValue;

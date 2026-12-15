@@ -82,6 +82,11 @@ namespace Orbis.Flat
                     if(scale<1)pos=district==this ? shifted : district.placement.inverse.MultiplyPoint3x4(shifted);
                 }
                 var key=TownArchitecture.YardKey(item.Kind,item.Variant,era,district.yardCraft,close);
+                if(DrawPlaza(district,item,key.kind,pos,scale,close))
+                {
+                    YardsDrawn++;
+                    continue;
+                }
                 if(!yardModels.TryGetValue(key,out var mesh))
                 {
                     mesh=TownArchitecture.YardModel(key);
@@ -98,6 +103,7 @@ namespace Orbis.Flat
         {
             foreach(var mesh in yardModels.Values) if(mesh) UnityEngine.Object.Destroy(mesh);
             yardModels.Clear();
+            ReleaseStreetLife();
             YardsDrawn=YardTreesDrawn=0;
         }
     }

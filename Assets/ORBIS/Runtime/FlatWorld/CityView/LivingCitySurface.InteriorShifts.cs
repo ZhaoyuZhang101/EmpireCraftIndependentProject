@@ -106,14 +106,16 @@ namespace Orbis.Flat
             AdvanceShift();
         }
 
-        int LocalMinute()
+        int LocalMinute() => Mathf.FloorToInt(SolarMinute());
+
+        float SolarMinute()
         {
 #if UNITY_EDITOR
             if(InteriorMinuteOverride>=0) return InteriorMinuteOverride%1440;
 #endif
             if(Town==null || site==null) return 720;
             double day=Town.GameDay+site.Location.Longitude/(2*Math.PI);
-            return Math.Min(1439,(int)(1440*(day-Math.Floor(day))));
+            return Mathf.Min(1439.9998f,(float)(1440*(day-Math.Floor(day))));
         }
 
         static int Goods(Dictionary<string,float> ledger,string resource)
