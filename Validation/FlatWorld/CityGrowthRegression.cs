@@ -588,6 +588,15 @@ internal static class CityGrowthRegression
         Check(farPainted > 200 && nearPainted >= farPainted * .97 && differ > 100, $"era {era}: flat map painted (far {farPainted}, near {nearPainted} pixels, {differ} differ), extent {half:0} m");
         if (era == 5)
         {
+            // Finished strips return their RGBA arrays to the next worker. Repainting
+            // a different image must also clear dry pixels, water and uncovered margins.
+            var farBuffer = (byte[])near.Clone();
+            var nearBuffer = (byte[])far.Clone();
+            var left = System.Threading.Tasks.Task.Run(() => CityMapRaster.Render(c, layout, size, half, false, reuse: farBuffer));
+            var right = CityMapRaster.Render(c, layout, size, half, true, reuse: nearBuffer);
+            Check(ReferenceEquals(left.GetAwaiter().GetResult(), farBuffer) && ReferenceEquals(right, nearBuffer)
+                && far.SequenceEqual(farBuffer) && near.SequenceEqual(nearBuffer), "concurrent reused city sheets changed pixels");
+
             // Offset crops should sample identical streets and buildings at the same
             // world points. The irregular faded land margin can differ at the crop edge.
             var focus=c.Site.Centre+new CityPoint(half*.125,-half*.125);

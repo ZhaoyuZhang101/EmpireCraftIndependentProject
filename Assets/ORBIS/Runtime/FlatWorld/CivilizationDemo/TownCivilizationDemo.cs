@@ -28,6 +28,9 @@ namespace Orbis.Flat
 
         readonly Dictionary<int, TownDemoView> views = new Dictionary<int, TownDemoView>();
         readonly List<TownSite> visible = new List<TownSite>();
+        Func<TownSite, TownSettlement> mapTown;
+        Func<TownSite, bool> mapHidden;
+        Func<TownSite, CitySiegeMarks> mapSiege;
         readonly List<int> evict = new List<int>();
         readonly Dictionary<int, TownSite> byKey = new Dictionary<int, TownSite>();
         readonly HashSet<int> visibleKeys = new HashSet<int>();
@@ -796,7 +799,10 @@ namespace Orbis.Flat
             if (FlatCityMaps)
             {
                 cityMaps ??= new CityMapLayer(transform);
-                cityMaps.Draw(nav, visible, s => states[s.Key], catalog.Sites, s => detailed != null && detailed.Site == s, SiegeMarks, tileAngle, Time.unscaledTime);
+                mapTown ??= s => states[s.Key];
+                mapHidden ??= s => detailed != null && detailed.Site == s;
+                mapSiege ??= SiegeMarks;
+                cityMaps.Draw(nav, visible, mapTown, catalog.Sites, mapHidden, mapSiege, tileAngle, Time.unscaledTime);
                 // with the camera on a town, a button under its name opens the real-scale view
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
                 if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > LivingCitySurface.StartPpm)
@@ -806,6 +812,7 @@ namespace Orbis.Flat
                 if (enter && streetView != null) states[focus.Key].SampleNightWatch(host.CalendarDay,sun);
                 streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,
                     enter ? states[focus.Key] : null, advancing ? dt * Mathf.Min(3,host.TownClockRate * rate) : 0);
+                cityMaps.FinishDraw(nav, tileAngle);
                 FinishFarmVisit();
                 FinishPersonVisit();
                 if (InStreets && names) hud.PinStreetPerson(streetView,inspected);

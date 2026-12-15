@@ -17,7 +17,6 @@ namespace Orbis.Flat
         Entry windowEntry;
         CityMapTextureUpload windowUpload;
         Task<byte[]> windowTask;
-        byte[] windowPixels;
         WindowKey displayed, pending, wanted;
         int stableFrames;
         bool windowFailed;
@@ -78,6 +77,7 @@ namespace Orbis.Flat
             if(windowTask!=null)
             {
                 if(!windowTask.IsCompleted) return;
+                byte[] windowPixels = null;
                 try
                 {
                     windowPixels=windowTask.GetAwaiter().GetResult();
@@ -110,18 +110,21 @@ namespace Orbis.Flat
                     ClearFocus();
                     Debug.LogWarning("City detail unavailable: "+ex.GetBaseException().Message);
                 }
+                buffers.Return(windowPixels);
                 windowUpload?.Dispose();
                 windowUpload=null;
                 windowTask=null;
                 pending=default;
             }
             if(wanted.Plan==null || stableFrames<3 || workers.Count>=MaxTasks || displayed.Matches(wanted) || windowFailed)return;
-            var frame=pending=wanted;
-            var marks=e.Marks;
-            var buffer=windowPixels;
-            windowTask=Task.Run(()=>Premultiply(CityMapRaster.Render(frame.Plan.City,frame.Plan.Layout,
-                WindowSize,frame.Half,true,marks,windowCentre:frame.Centre,reuse:buffer)));
+            pending=wanted;
+            windowTask=PaintWindow(pending,e.Marks,buffers);
             workers.Add(windowTask);
         }
+
+        // Keep the worker closure off the per-frame path when the view is unchanged.
+        static Task<byte[]> PaintWindow(WindowKey frame, CitySiegeMarks marks, RasterBuffers pixels) =>
+            Task.Run(()=>Premultiply(CityMapRaster.Render(frame.Plan.City,frame.Plan.Layout,
+                WindowSize,frame.Half,true,marks,windowCentre:frame.Centre,reuse:pixels.Take(WindowSize))));
     }
 }
