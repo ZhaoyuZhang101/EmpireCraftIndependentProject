@@ -129,7 +129,8 @@ namespace EmpireCraft.Core
         static bool HasSpaceAndFooting(EmpireWorld world, int tile, HashSet<int> reserved, HashSet<int> rural)
         {
             return WorldOps.CanFoundAt(world, tile) && !ProtectedLand(world, tile) && HasSpacing(world, tile, reserved, rural) && SettlementGround.RoadTile(world.Map, tile) &&
-                HasHinterland(world, tile, rural) && SettlementGround.TryFooting(world.Map, tile, false, out _);
+                HasHinterland(world, tile, rural) && SettlementGround.TryFooting(world.Map, tile, false, out var foot) &&
+                SettlementSpacing.Town(world, tile, foot, reserved, rural);
         }
 
         public static bool TryPlan(EmpireWorld world, City source, out int[] route)

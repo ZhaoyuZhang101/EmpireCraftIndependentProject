@@ -39,9 +39,12 @@ namespace EmpireCraft.Core
             var sites=new List<int>();float spacing=(float)Math.Sqrt(land/(cityCount*1.5));
             var taken=new bool[m.Count];
             var seatProvinces = new HashSet<int>();
-            while (sites.Count < cityCount && (localFounding || spacing >= 1.5f))
+            // The last pass still needs two founding stockades, a street and
+            // room to shift both seats to dry ground within their own cells.
+            float minimum = localFounding ? MinimumCapitalSpacing : 4f;
+            while (sites.Count < cityCount)
             {
-                float separation = localFounding ? Math.Max(MinimumCapitalSpacing, spacing) : spacing;
+                float separation = Math.Max(minimum, spacing);
                 foreach(int t in candidates)
                 {
                     if(sites.Count>=cityCount)break;if(taken[t])continue;
@@ -54,7 +57,7 @@ namespace EmpireCraft.Core
                     sites.Add(t);
                     if (province > 0) seatProvinces.Add(province);
                 }
-                if (sites.Count == 0 || (localFounding && separation == MinimumCapitalSpacing)) break;
+                if (sites.Count == 0 || separation == minimum) break;
                 spacing*=.85f;
             }
             if(sites.Count==0)return;

@@ -18,6 +18,7 @@ public static partial class RulesChecks
         {
             var map = FlatGenerator.Generate(256, 128, seed, preset, default);
             var world = EmpireRunner.Open(map, FMath.Seed(seed));
+            CheckOpeningClearance(world);
             int secondaries = world.Cities.Count - world.Realms.Count;
             int connected = 0, local = 0;
             foreach (var realm in world.Realms)
@@ -39,6 +40,45 @@ public static partial class RulesChecks
                 failures.Add(result);
         }
         Check(failures.Count == 0, "Random opening settlement placement failed: " + string.Join(" | ", failures));
+    }
+
+    // Deliberately independent of the placement search. Survey all pairs
+    // across the date line, including unrelated villages on the far bank.
+    static void CheckOpeningClearance(EmpireWorld world)
+    {
+        var map = world.Map;
+        var plots = new List<(int id, SettlementGround.Footing foot, double radius)>();
+        double palisade = Math.Sqrt(CityGrowth.TargetArea(0, 600) / Math.PI);
+        foreach (var city in world.Cities)
+            if (SettlementGround.TryFooting(map, city.Tile, false, out var seat))
+                plots.Add((city.Id, seat, palisade));
+        int towns = plots.Count;
+        foreach (var rural in RuralSettlementSystem.Save())
+        {
+            int tile = map.Index(rural.x, rural.y);
+            Check(world.CityAt(tile) != null && SettlementGround.RoadTile(map, tile),
+                $"Village {rural.id} needs an inhabited, walkable province.");
+            Check(SettlementGround.TryFooting(map, tile, true, out var farm), "A village needs a dry plot.");
+            plots.Add((-rural.id, farm, CityLayout.VillageHouseReach((int)ProvinceSettlementSystem.StageOf(rural)) + 7));
+        }
+        int villages = plots.Count - towns;
+        Check(villages > 0 && villages <= (world.Cities.Count + 4) / 5, "Retain separate farms within the opening budget.");
+        double least = double.MaxValue;
+        for (int i = 0; i < plots.Count; i++)
+        for (int j = 0; j < i; j++)
+        {
+            var a = plots[i]; var b = plots[j];
+            var fa = a.foot; var fb = b.foot;
+            double dot = Math.Cos(fa.Latitude) * Math.Cos(fb.Latitude) * Math.Cos(fa.Longitude - fb.Longitude)
+                + Math.Sin(fa.Latitude) * Math.Sin(fb.Latitude);
+            double free = (Math.Acos(Math.Clamp(dot, -1, 1)) - fa.Scale * a.radius - fb.Scale * b.radius)
+                / Math.Min(fa.Scale, fb.Scale);
+            double minimum = i < towns ? 10 : 24;
+            Check(free >= minimum - .001,
+                $"{map.Preset}: seats {a.id} and {b.id} have {free:F2} m between their plots, expected {minimum} m.");
+            if (i >= towns) least = Math.Min(free, least);
+        }
+        Console.WriteLine($"{map.Preset}: {towns} towns and {villages} villages, narrowest farm clearance {least:F1} m.");
     }
 
     static void OpeningRiverValleys()

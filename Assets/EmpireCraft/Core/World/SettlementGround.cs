@@ -299,9 +299,21 @@ namespace EmpireCraft.Core
         {
             if (!ReferenceEquals(core, EmpireWorld.Current)) throw new InvalidOperationException("Activate the opening world first.");
             var map = core.Map;
-            foreach (var city in core.Cities)
+            // Preserve the one-in-five opening budget. A narrow coastal
+            // province can lack space for two distinct settlements. Try the
+            // other seats in its cohort, then leave this allotment unused.
+            for (int first = 0; first < core.Cities.Count; first += 5)
             {
-                if (!city.Alive || city.Id % 5 != 0 || !RoadTile(map, city.Tile)) continue;
+                int end = Math.Min(first + 5, core.Cities.Count);
+                for (int i = first; i < end; i++)
+                {
+                    var city = core.Cities[i];
+                    if (city.Alive && RoadTile(map, city.Tile) && TryFound(city)) break;
+                }
+            }
+
+            bool TryFound(City city)
+            {
                 var reached = new HashSet<int> { city.Tile };
                 var open = new Queue<int>();
                 var options = new List<int>();
@@ -340,14 +352,15 @@ namespace EmpireCraft.Core
                 foreach (int candidate in options)
                 {
                     if (RuralSettlementSystem.At(candidate % map.Width, candidate / map.Width) != null ||
-                        !TryFooting(map, candidate, true, out _)) continue;
+                        !SettlementSpacing.Village(core, candidate, SubordinateSettlementStage.Village)) continue;
                     // Found the anchored, saveable rural settlement before extending its
                     // parent city's territory. All eligibility checks have already passed.
                     var record = RuralSettlementSystem.Add(candidate % map.Width, candidate / map.Width, false, 0, false);
                     if (core.TileCity[candidate] < 0) WorldOps.ClaimTile(core, city, candidate);
                     RuralSettlementSystem.Label(record); // Persist its culture's opening name once, while this world is active.
-                    break;
+                    return true;
                 }
+                return false;
             }
         }
 
@@ -484,7 +497,7 @@ namespace EmpireCraft.Core
                         if (core.Distance(cand, oc.Tile) < 3.0f) { crowded = true; break; }
                     }
                     if (crowded) continue;
-                    if (!TryFooting(map, cand, true, out _)) continue;
+                    if (!SettlementSpacing.Village(core, cand, SubordinateSettlementStage.Village, city.Id)) continue;
 
                     float dist = core.Distance(city.Tile, cand);
                     float idealDist = isModernMetropolis ? 4.8f : 3.4f;

@@ -375,20 +375,19 @@ namespace EmpireCraft.Core
                     if (crowded) continue;
 
                     float score = EmpireBootstrap.SiteScore(world, tile) + map.Fertility[tile] * 1.5f;
-                    if (score < 0f) continue;
-                    if (!candidateByProvince.TryGetValue(pid, out var cur) || score > cur.score)
+                    if (score < 0f || (candidateByProvince.TryGetValue(pid, out var cur) && score <= cur.score)) continue;
+                    if (SettlementSpacing.Village(world, tile, SubordinateSettlementStage.Hamlet))
                         candidateByProvince[pid] = (tile, score);
                 }
 
                 if (candidateByProvince.Count == 0) continue;
 
-                // Pick the best unseated province and verify dry footing
+                // Each winning candidate already has dry footing and enough room.
                 int bestTile = -1;
                 float bestScore = float.NegativeInfinity;
                 foreach (var kv in candidateByProvince)
                 {
                     if (kv.Value.score <= bestScore) continue;
-                    if (!SettlementGround.TryFooting(map, kv.Value.tile, true, out _)) continue;
                     bestScore = kv.Value.score;
                     bestTile = kv.Value.tile;
                 }
