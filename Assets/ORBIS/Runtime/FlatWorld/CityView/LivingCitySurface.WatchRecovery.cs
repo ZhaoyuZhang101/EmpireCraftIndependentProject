@@ -55,8 +55,13 @@ namespace Orbis.Flat
                 if(WorkshopShift().Open)status+=$" · 木作坊 1 人，现场 {HandsOnSite} 人";
                 string face=(order.Section/5) switch { 0=>"南",1=>"东",2=>"北",_=>"西" };
                 string place=order.District ? "街区" : "城垣";
-                string issued=ledger.Funded ? "已领" : "需";
-                return $"重建 · {face}{place} · {status} · {ledger.Work:0}/{order.Seconds} 工秒 · {issued}木{order.Timber} 石{order.Stone} 粮{order.Grain} · 余{ledger.Outstanding}道工序";
+                var left=ledger.RemainingCosts();
+                string issued=ledger.Funded ? "已领" : "需领";
+                string supply=left.Timber+left.Stone+left.Food==0 ? "物料已全部领齐" :
+                    $"全城待领　木 {left.Timber}　石 {left.Stone}　口粮 {left.Food}";
+                return $"重建 · {face}{place} · {status}\n"+
+                    $"本单 {ledger.Work:0}/{order.Seconds} 人秒 · {issued}木{order.Timber} 石{order.Stone} 粮{order.Grain}\n"+
+                    $"剩余工序　街区 {left.Homes}　城墙 {left.Walls}　共 {Math.Ceiling(left.Seconds)} 人秒\n"+supply;
             }
         }
 

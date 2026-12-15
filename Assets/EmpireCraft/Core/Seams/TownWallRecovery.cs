@@ -165,6 +165,39 @@ namespace EmpireCraft.Core
             }
         }
 
+        // Read the same per-step prices as Advance. A paid invoice removes
+        // materials once, while its unfinished labour still belongs to this
+        // street. Computing only when observed keeps intact cities free of
+        // forecast state and avoids stale totals after another loss.
+        public (int Homes,int Walls,int Timber,int Stone,int Food,double Seconds) RemainingCosts()
+        {
+            int homes=0,walls=0,timber=0,stone=0,food=0;
+            double seconds=0;
+            for(int n=0;n<6;n++)
+            {
+                ulong bits=Entry(n);
+                for(int slot=0;bits!=0 && slot<20;slot++,bits>>=2)
+                {
+                    int index=20*n+slot,stage=(int)(bits&3);
+                    for(int step=stage;step>0;step--)
+                    {
+                        var order=new TownRepairOrder(index,step);
+                        if(order.District)homes++; else walls++;
+                        if(index==paid && step==stage)
+                        {
+                            seconds+=Math.Max(0,order.Seconds-Work);
+                            continue;
+                        }
+                        seconds+=order.Seconds;
+                        timber+=order.Timber;
+                        stone+=order.Stone;
+                        food+=order.Grain;
+                    }
+                }
+            }
+            return (homes,walls,timber,stone,food,seconds);
+        }
+
         static int Stage(ulong bits,int section) => (int)((bits >> (section*2)) & 3);
         ulong Entry(int n) => n < 3 ? Wall(n+1) : District(n-2);
 

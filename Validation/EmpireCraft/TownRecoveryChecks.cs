@@ -46,6 +46,9 @@ public static partial class RulesChecks
             TownWallDefense.AdvanceRecovery(city,id+1,tile,60,1,false)==0,"wrong site never consumes another site's shift");
         int orders=Ledger().Outstanding;
         var bill=Ledger().Order;
+        var initial=Ledger().RemainingCosts();
+        Check(initial==(3,3,27,24,15,336d) && initial.Homes+initial.Walls==orders,
+            "three home and three outer wall steps use distinct material and labour rates");
         Check(orders>=4 && bill.Section==first && bill.Timber>0 && bill.Stone>0 && bill.Grain>0,"persistent work order at real incident");
         Supply(bill.Timber,bill.Stone-1,bill.Grain);
         Check(Tick(100)==0 && !Ledger().Funded && Stock().Wood==bill.Timber && Stock().Stone==bill.Stone-1 &&
@@ -58,8 +61,12 @@ public static partial class RulesChecks
             Stock().Stone==0 && FlatHarvestResources.Of(world.Map).RealmStock(city.Realm.Id).Wood==0 &&
             FlatHarvestResources.Of(world.Map).Camp.Stone==0,"one real warehouse transaction buys the active stage");
         Check(Ledger().FireContained,"a funded crew cannot build inside active flames");
+        var partial=Ledger().RemainingCosts();
+        Check(partial==(3,3,21,22,13,334d) && Stock().Wood==0 && Stock().Grain==0,
+            "remaining costs exclude issued material but include all unfinished paid work");
         var old=city;
         Reload();
+        Check(Ledger().RemainingCosts()==partial,"a reload cannot duplicate the active invoice");
         Check(Ledger().FireContained,"reload preserves contained fire");
         Check(TownWallDefense.RecoveryAt(old,id,tile)==null && Ledger().Work==2 && Ledger().Funded && Ledger().Outstanding==orders &&
             Ledger().Wall(3)==Post().damage && Ledger().DistrictStage(first)==3,"real map and campaign save preserve invoice, work and damage");
@@ -86,7 +93,14 @@ public static partial class RulesChecks
             "change of owner carries the paid works and wreckage");
         Reload();
         var active=Ledger();
+        var forecast=active.RemainingCosts();
+        int finalWood=active.SpentWood+forecast.Timber,finalStone=active.SpentStone+forecast.Stone,
+            finalFood=active.SpentGrain+forecast.Food;
+        double finalLabour=active.Labour+forecast.Seconds;
         Tick(100000,3);
+        Check(active.RemainingCosts()==(0,0,0,0,0,0d) && active.SpentWood==finalWood &&
+            active.SpentStone==finalStone && active.SpentGrain==finalFood && active.Labour==finalLabour,
+            "projected invoice matches all charges after renewed damage and a change of owner");
         Check(Ledger()==null && Post().damage==0 && active.Outstanding==0 && active.SpentWood>paid && active.SpentStone>0 &&
             active.SpentGrain>0 && active.Labour>bill.Seconds && Tick(100,3)==0,"full rebuilding takes paid shifts and stops at completion");
         // Old saves store only the packed wall levels. A read has no side effects.
@@ -95,6 +109,8 @@ public static partial class RulesChecks
         Tick(.25);
         Check(Ledger()?.DistrictStage(other)==3 && Ledger().Work>.0,"first simulation step adopts legacy damage");
         TownWallDefense.Sync(city,id,tile,0,0);
+        var heritage=Ledger().RemainingCosts();
+        Check(heritage==(3,0,12,4,4,131.75d),"heritage conversion drops wall costs, keeps paid residential work");
         Check(TownWallDefense.DamageStages(city,id,tile)==0 && Ledger()?.DistrictStage(other)==3,"demolition cannot erase adjacent ruined homes");
         Tick(100000,3);
         Check(Ledger()==null,"civilian recovery can finish after gates become heritage");
@@ -115,6 +131,10 @@ public static partial class RulesChecks
         Check(Ledger().FireContained,"the crew secures its current street first");
         Loss(first,2);
         Check(!Ledger().FireContained && Ledger().Funded,"damaging a paid street reopens the incident");
+        var reopened=Ledger().RemainingCosts();
+        Check(reopened.Homes==2 && reopened.Walls==2 && reopened.Timber==12 && reopened.Stone==14 &&
+            reopened.Food==8 && Math.Abs(reopened.Seconds-223.9)<1e-8,
+            "fresh damage adds new work without charging the original invoice again");
         Tick(.1);
         Check(Ledger().FireContained && Ledger().SpentWood==reserved && Math.Abs(Ledger().Work-.2)<1e-7,
             "a returning crew secures the same street without billing twice");
