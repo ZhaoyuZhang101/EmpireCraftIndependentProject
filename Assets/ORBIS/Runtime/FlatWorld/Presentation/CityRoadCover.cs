@@ -10,11 +10,14 @@ namespace Orbis.Flat
     // at both poles. Each road row spans <= .16 tile, making a chord sufficient.
     internal sealed class CityRoadCover
     {
-        const double MaxFringe=.10;
+        // Pre-expand the road bins for ordinary trunks/tufts. Larger callers
+        // (e.g. a 9.13 m paddock) must search the overhang, not lose it.
+        const double BinFringe=.10;
         readonly double scale;
         readonly Dictionary<(int,int,int),List<Span>> cells=new();
         internal int Revision { get; private set; }
         internal int CellCount => cells.Count;
+        internal bool Empty => cells.Count==0 && districts.Count==0;
         internal CityRoadCover(int worldWidth) => scale=worldWidth/(2*Math.PI);
 
         readonly struct Span
@@ -46,7 +49,7 @@ namespace Orbis.Flat
             var a=PlanetCoordinateSystem.SurfaceNormal(start)*scale;
             var b=PlanetCoordinateSystem.SurfaceNormal(end)*scale;
             var strip=new Span(owner,row,a,b,radius);
-            double pad=MaxFringe+radius;
+            double pad=BinFringe+radius;
             int x1=Bin(Math.Max(a.X,b.X)+pad),y1=Bin(Math.Max(a.Y,b.Y)+pad),z1=Bin(Math.Max(a.Z,b.Z)+pad);
             for(int x=Bin(Math.Min(a.X,b.X)-pad);x<=x1;x++)
             for(int y=Bin(Math.Min(a.Y,b.Y)-pad);y<=y1;y++)
@@ -80,17 +83,18 @@ namespace Orbis.Flat
         {
             internal object Owner;
             internal PlanetLocalProjection Chart;
-            internal double ExtentSquared, RadiansPerMetre;
+            internal double Extent, RadiansPerMetre;
             internal CityParcelIndex Lots, Streets;
 
-            internal bool Covers(PlanetVector radial,double fringe)
+            internal bool Local(PlanetVector radial,double fringe,out CityPoint point)
             {
                 var d=radial-Chart.Frame.Up;
-                if(PlanetVector.Dot(d,d)>ExtentSquared)return false;
+                double reach=Extent+fringe;
+                point=default;
+                if(PlanetVector.Dot(d,d)>reach*reach)return false;
                 var offset=Chart.Log(radial);
-                var p=new CityPoint(offset.X/RadiansPerMetre,offset.Y/RadiansPerMetre);
-                double radius=fringe/RadiansPerMetre;
-                return Lots.Blocked(p,p,radius) || Streets.Blocked(p,p,radius);
+                point=new CityPoint(offset.X/RadiansPerMetre,offset.Y/RadiansPerMetre);
+                return true;
             }
         }
         readonly List<District> districts=new();
@@ -100,9 +104,9 @@ namespace Orbis.Flat
         {
             RemoveDistrict(owner);
             if (radiansPerMetre<=0 || lots==null || streets==null)return;
-            double extent=Math.Max(lots.Radius,streets.Radius)*radiansPerMetre+MaxFringe/scale;
+            double extent=Math.Max(lots.Radius,streets.Radius)*radiansPerMetre;
             districts.Add(new District { Owner=owner,Chart=new PlanetLocalProjection(origin),
-                ExtentSquared=extent*extent,RadiansPerMetre=radiansPerMetre,Lots=lots,Streets=streets });
+                Extent=extent,RadiansPerMetre=radiansPerMetre,Lots=lots,Streets=streets });
             unchecked { Revision++; }
         }
 
@@ -116,15 +120,64 @@ namespace Orbis.Flat
             }
         }
 
+        // Available crown radius in tiles. A branch can overhang the paving;
+        // only eaves constrain it. FirstHit returns an arbitrary nearby roof,
+        // so tighten the radius until there is no closer polygon.
+        internal double RoofClearance(PlanetLocation root,double limit)
+        {
+            if(districts.Count==0 || limit<=0)return limit;
+            var radial=PlanetCoordinateSystem.SurfaceNormal(root);
+            double reach=limit/scale;
+            foreach(var district in districts)
+            {
+                if(!district.Local(radial,reach,out var p))continue;
+                double radius=reach/district.RadiansPerMetre;
+                while(district.Lots.FirstHit(p,p,radius) is CityPoint[] roof)
+                {
+                    if(CityGeometry.Contains(roof,p))return 0;
+                    double next=radius;
+                    var b=roof[roof.Length-1];
+                    foreach(var a in roof)
+                    {
+                        next=Math.Min(next,CityGeometry.SegmentDistance(p,b,a,out _));
+                        b=a;
+                    }
+                    if(next<=0)return 0;
+                    if(next>=radius)break;
+                    radius=next;
+                    reach=radius*district.RadiansPerMetre;
+                }
+            }
+            return reach*scale;
+        }
+
         internal bool Covers(PlanetLocation root,double fringe)
         {
-            if (cells.Count==0 && districts.Count==0) return false;
-            fringe=Math.Max(0,Math.Min(MaxFringe,fringe));
+            if(Empty)return false;
+            fringe=Math.Max(0,fringe);
             var radial=PlanetCoordinateSystem.SurfaceNormal(root);
+            double radians=fringe/scale;
             foreach(var district in districts)
-                if(district.Covers(radial,fringe/scale))return true;
+            {
+                if(!district.Local(radial,radians,out var point))continue;
+                double radius=radians/district.RadiansPerMetre;
+                if(district.Lots.Blocked(point,point,radius) || district.Streets.Blocked(point,point,radius))return true;
+            }
+            if(cells.Count==0)return false;
             var p=radial*scale;
-            if(!cells.TryGetValue((Bin(p.X),Bin(p.Y),Bin(p.Z)),out var bucket))return false;
+            if(fringe<=BinFringe)return CoveredIn((Bin(p.X),Bin(p.Y),Bin(p.Z)),p,fringe);
+            double extra=fringe-BinFringe;
+            int x1=Bin(p.X+extra),y1=Bin(p.Y+extra),z1=Bin(p.Z+extra);
+            for(int x=Bin(p.X-extra);x<=x1;x++)
+            for(int y=Bin(p.Y-extra);y<=y1;y++)
+            for(int z=Bin(p.Z-extra);z<=z1;z++)
+                if(CoveredIn((x,y,z),p,fringe))return true;
+            return false;
+        }
+
+        bool CoveredIn((int,int,int) key,PlanetVector p,double fringe)
+        {
+            if(!cells.TryGetValue(key,out var bucket))return false;
             foreach(var span in bucket)
                 if(span.Covers(p,fringe))return true;
             return false;

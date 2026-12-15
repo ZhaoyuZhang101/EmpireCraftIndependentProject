@@ -1,6 +1,7 @@
 // Run alongside LivingCityPlayProbe.cs in the isolated street test project.
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Orbis.Planet;
@@ -9,6 +10,49 @@ using UnityEngine.Rendering;
 
 namespace Orbis.Flat
 {
+    public sealed partial class FlatTreePresenter
+    {
+        // Recover each submitted tuft's full-precision address from its wind
+        // source index. Shader coordinates are floats and can alias at high zoom.
+        internal HashSet<(double lon,double lat)> ProbePlantingGrass()
+        {
+            var result=new HashSet<(double,double)>();
+            if(grassWeight<=0)return result;
+            foreach(var group in grassGroups)
+            {
+                if(group==null)continue;
+                foreach(var batch in group.Batches)
+                    for(int i=0;i<batch.Count;i++)
+                    {
+                        var p=grassSites[(int)batch.Flow[i].z];
+                        result.Add((p.Longitude,p.Latitude));
+                    }
+            }
+            return result;
+        }
+
+        // Read the submitted transform and the actual street mesh. The next
+        // Tick restores the normal courtyard batches before rendering.
+        internal float ProbePlantingSpan(int tile,PlanetLocation where,Vector3 p)
+        {
+            BeginCourtyardTrees();
+            if(!CourtyardTree(tile,where,p,1,1))return 0;
+            foreach(var group in courtyardTrees.Values)
+            {
+                if(group.Count==0)continue;
+                var matrix=group.Batches[0].Street[0];
+                float radius=0;
+                foreach(var vertex in group.Shape.Vertices)
+                {
+                    var delta=matrix.MultiplyPoint3x4(vertex)-p;
+                    radius=Mathf.Max(radius,Mathf.Sqrt(delta.x*delta.x+delta.z*delta.z));
+                }
+                return radius;
+            }
+            return 0;
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         static void CheckPlantingCover()
@@ -56,6 +100,26 @@ namespace Orbis.Flat
         static async Task CheckStreetPlanting()
         {
             CheckPlantingCover();
+            float maxCast=0;
+            for(int s=0;s<8;s++)
+            for(int v=0;v<3;v++)
+            foreach(bool detail in new[]{false,true})
+            foreach(bool stump in new[]{false,true})
+            {
+                var species=(TreeSpecies)s;
+                var shape=FlatTreeModels.Build(species,v,detail,stump,true);
+                Check(shape.RootRadius<=FlatTreePresenter.StreetRootRatio(species,stump),"wood exceeds reserved root "+species);
+                foreach(var p in shape.Vertices)
+                {
+                    // Upper envelope of the vertex shader at max published wind.
+                    float y=p.y+.018f;
+                    float tip=Mathf.Sqrt(p.x*p.x+p.z*p.z)+.018f+.27f*Mathf.Pow(Mathf.Max(0,y-.1f),2);
+                    Check(tip<=FlatTreePresenter.StreetCrownRatio(species) && y<1.21f,"projected tree exceeds its courtyard envelope");
+                    maxCast=Mathf.Max(maxCast,tip+y*2.962f);
+                }
+            }
+            Check(maxCast<FlatTreePresenter.StreetShadowReach,"street clips wind-blown shadows");
+            Report($"BOUNDS 96 forms, maximum grazing cast <= {maxCast:F3} heights");
             float angle=Mathf.PI*2/app.World.Width;
             float span=angle/site.Scale;
             CityMapLayer.PreviewEra=4;
@@ -67,7 +131,8 @@ namespace Orbis.Flat
             var trees=app.TerrainTrees;
             var cover=nav.StreetCover;
             const float h=8;
-            const int slot=988;
+            int slot=Enumerable.Range(0,FlatPhysicalTrees.SlotsPerTile)
+                .First(n=>!FlatPhysicalTrees.TryGet(app.World,site.Tile,n,out _));
             // A real clear verge, away from buildings and dynamic farm reservations.
             Vector2 seed=default;
             bool found=false;
@@ -133,6 +198,21 @@ namespace Orbis.Flat
                 Shot("verge-restored");
                 Check(farPixels<32 && nearPixels>=32 && !far && !near && released,"trunk crossed the kerb when LOD changed");
                 Check(street==0 && fallback>0 && restored==0,"duplicate terrain shadow or missing fallback");
+
+                int palm=Array.IndexOf(app.World.Facts.Trees,TreeSpecies.Palm);
+                Check(palm>=0,"no palm species in this world");
+                var at=view.TreeRoot(root);
+                float open=trees.ProbePlantingSpan(palm,root,at);
+                var lots=new CityParcelIndex();
+                lots.Add(CityGeometry.Quad(new CityPoint(4,0),new CityPoint(1,0),1.90,6));
+                float beside;
+                cover.AddDistrict(row,root,view.Site.Scale,lots,new CityParcelIndex());
+                try { beside=trees.ProbePlantingSpan(palm,root,at); }
+                finally { cover.RemoveDistrict(row); }
+                float reopened=trees.ProbePlantingSpan(palm,root,at);
+                Report($"EAVE palm mesh radius clear={open:F3} beside wall(2.10m)={beside:F3} reopened={reopened:F3}");
+                Check(open>2.10f && beside<=2.10f && beside>1.50f && Mathf.Abs(open-reopened)<.001f,
+                    "eave clipped the tree, removed it, or retained the previous shape after demolition");
             }
             finally
             {
@@ -142,6 +222,36 @@ namespace Orbis.Flat
                 view.SkipOpenGround=savedReceiver;
                 Draw();
             }
+
+            // Pick a real grass root present at both ranks. Overlay a short
+            // road on it, change rank again, and then remove that same row.
+            await CentreOn(site.Location,span*8.5f);
+            Draw();
+            var low=trees.ProbePlantingGrass();
+            await CentreOn(site.Location,span*13);
+            Draw();
+            var high=trees.ProbePlantingGrass();
+            var both=low.Intersect(high).ToArray();
+            Check(both.Length>0,"no shared meadow roots at street zoom");
+            var picked=both.OrderBy(p=>site.LocalMetres(new PlanetLocation(p.lon,p.lat)).sqrMagnitude).First();
+            var tuft=new PlanetLocation(picked.lon,picked.lat);
+            Check(!cover.Covers(tuft,.12/span),"submitted grass inside existing paving");
+            cover.Change(row,2,tuft,tuft,.2/span,true);
+            try
+            {
+                Draw();
+                Check(!trees.ProbePlantingGrass().Contains(picked),"grass remained on a new road");
+                await CentreOn(site.Location,span*8.5f);
+                Draw();
+                Check(!trees.ProbePlantingGrass().Contains(picked),"rank change restored grass through paving");
+            }
+            finally { cover.Change(row,2,tuft,tuft,.2/span,false); }
+            Draw();
+            var releasedGrass=trees.ProbePlantingGrass();
+            Check(releasedGrass.Contains(picked),"demolition left a stale bare verge");
+            Check(!releasedGrass.Any(p=>cover.Covers(new PlanetLocation(p.lon,p.lat),.119/span)),
+                "submitted tuft on a road or in a building");
+            Report($"GRASS roots={low.Count}/{high.Count}, shared={both.Length}, after demolition={releasedGrass.Count}");
         }
     }
 }

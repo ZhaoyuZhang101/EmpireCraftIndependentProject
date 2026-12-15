@@ -42,7 +42,9 @@ namespace Orbis.Flat
                 bool tree=item.Kind==CityYardKind.Tree;
                 if(!tree && ppm*item.Radius<2.1f) continue;
                 var pos=P(item.Centre,.085f);
-                if(!district.frame.Visible(pos,tree?9:3))continue;
+                var treePoint=tree && district!=this ? district.placement.MultiplyPoint3x4(pos) : pos;
+                if(tree ? trees==null || !trees.CourtyardVisible(district.site.Tile,treePoint,
+                    ppm/frame.PixelsPerMetre,item.Variant) : !district.frame.Visible(pos,3))continue;
                 if(OpenRoom!=null && district==this &&
                     MasksFloor(pos,tree?7f:2.6f,(float)item.Radius*2,(float)item.Radius*2,item.Axis))continue;
                 // A new survey connection can run over formerly vacant ground.
@@ -57,8 +59,7 @@ namespace Orbis.Flat
                 if(geo.Blocked)continue;
                 if(tree)
                 {
-                    var point=district==this ? pos : district.placement.MultiplyPoint3x4(pos);
-                    if(trees!=null && trees.CourtyardTree(district.site.Tile,geo.Where,point,
+                    if(trees!=null && trees.CourtyardTree(district.site.Tile,geo.Where,treePoint,
                         ppm/frame.PixelsPerMetre,item.Variant))
                     {
                         YardTreesDrawn++;

@@ -33,7 +33,7 @@ namespace Orbis.Flat
         const CameraEvent ForestPass = CameraEvent.BeforeForwardAlpha;
         bool vegetationRequested;
         static readonly int SceneryWeightId=Shader.PropertyToID("_ParchmentSceneryWeight");
-        float lastSceneryWeight=1;
+        float lastSceneryWeight=1,lastShadowWeight=1;
         readonly Dictionary<int,Group> groups=new Dictionary<int,Group>();
         readonly List<FlatTreeInstance> candidates=new List<FlatTreeInstance>();
         // Atlas crowns have a fixed footprint until either the surveyed roots,
@@ -56,6 +56,7 @@ namespace Orbis.Flat
         Vector4 northWind,southWind;
         float previousMode,mode,timeDrawn,lastPixels,lastMorph,queryMorph,lastCityMetres,streetMetres;
         int roadRevision;
+        CityRoadCover roadCover;
         int revision=-1,terrainRevision,lastTileRevision,projectedRevision,lastCullingMask;
         double seasonStamp,queryRadius;
         PlanetLocation queryCentre;
@@ -73,7 +74,7 @@ namespace Orbis.Flat
         internal FlatTreeInstance? ProbeTree
         {
             get => testTree;
-            set { testTree=value; hasView=false; }
+            set { testTree=value; streetRoots.Clear(); hasView=false; }
         }
         FlatTreeInstance? testTree;
         internal void IsolateTreePixels(int tile,int slot,bool hidden)
@@ -157,7 +158,7 @@ namespace Orbis.Flat
             ConfigureShadowTarget();
             // Canvas resizing, explicit captures and zoom can change projection
             // between simulation Update and camera culling.
-            if (!hasView || roadRevision!=(nav.StreetCover?.Revision??0) || !(camera.projectionMatrix*camera.worldToCameraMatrix).Equals(lastVP) ||
+            if (!hasView || roadCover!=nav.StreetCover || roadRevision!=(nav.StreetCover?.Revision??0) || !(camera.projectionMatrix*camera.worldToCameraMatrix).Equals(lastVP) ||
                 queryRect!=camera.pixelRect || lastCullingMask!=camera.cullingMask || lastCityMetres!=nav.CityMetresPerTile) PrepareView(vegetationRequested);
             previousMode=Shader.GetGlobalFloat(ModeId);Shader.SetGlobalFloat(ModeId,mode);bound=true;
         }
@@ -220,7 +221,7 @@ namespace Orbis.Flat
             float nextGrassWeight=GrassVisibility(pixels)*sceneryWeight;
             bool grassChanged=grassWeight!=nextGrassWeight;
             grassWeight=nextGrassWeight;
-            if (grassWeight <= 0) { grassCount=0; grassRadius=0; }
+            if (grassWeight <= 0) grassCount=0;
             mode=!vegetationVisible?3:IsDrawingModels?2:1;
             if(!IsDrawingModels){if(hasView||wasModels)forest.Clear();hasView=false;return;}
             var vp=camera.projectionMatrix*camera.worldToCameraMatrix;
@@ -232,18 +233,20 @@ namespace Orbis.Flat
             bool changedState=treeRevision!=revision||terrainRevision!=world.EffectiveTerrainRevision||
                 lastTileRevision!=world.TileRevision||seasonStamp!=stamp;
             int nextRoad=nav.StreetCover?.Revision??0;
-            bool changedView=!hasView||streetPoseChanged||nextRoad!=roadRevision||wasModels!=IsDrawingModels||!vp.Equals(lastVP)||centre!=lastCentre||pixels!=lastPixels||
+            bool changedView=!hasView||streetPoseChanged||roadCover!=nav.StreetCover||nextRoad!=roadRevision||wasModels!=IsDrawingModels||!vp.Equals(lastVP)||centre!=lastCentre||pixels!=lastPixels||
                 grassChanged||lastCityMetres!=nav.CityMetresPerTile||queryRect!=camera.pixelRect||lastCullingMask!=camera.cullingMask
                 ||nav.Morph!=lastMorph||projectedRevision!=nav.TownSurfaceRevision;
             if(changedState||changedView)
             {
+                if(changedState || roadCover!=nav.StreetCover || nextRoad!=roadRevision)streetRoots.Clear();
+                roadCover=nav.StreetCover;
                 roadRevision=nextRoad;
                 var loc=nav.ChartCentre;
                 // At street magnification an entire screen is a small fraction of one tile.
                 // Only keep enough offscreen land for the widest original grove and its shadow.
                 float stature=CloseStature(pixels,streetMetres);
                 double diagonal=camera.pixelRect.size.magnitude/Math.Max(1,pixels);
-                double padding=.21+stature*.94;
+                double padding=.21+stature*(street!=null ? 1.1 : .94);
                 double desired=tileAngle*(padding+.71*diagonal);
                 bool wider=Distance(loc,queryCentre)+desired>queryRadius*.96;
                 bool differentChart=queryRect!=camera.pixelRect||Quaternion.Angle(camera.transform.rotation,queryRotation)>5 ||
@@ -271,6 +274,7 @@ namespace Orbis.Flat
                 }
                 Rebuild(pixels,stature);
                 if (grassWeight > 0) RebuildGrass(loc,pixels,changedState);
+                else WarmGrass(loc,pixels,changedState);
                 revision=treeRevision;terrainRevision=world.EffectiveTerrainRevision;lastTileRevision=world.TileRevision;seasonStamp=stamp;
                 lastCityMetres=nav.CityMetresPerTile;
                 lastVP=vp;lastCentre=centre;lastPixels=pixels;lastMorph=nav.Morph;projectedRevision=nav.TownSurfaceRevision;lastCullingMask=camera.cullingMask;hasView=true;
@@ -285,16 +289,26 @@ namespace Orbis.Flat
             if(sceneryWeight!=lastSceneryWeight)
             {
                 material.SetFloat(SceneryWeightId,sceneryWeight);
-                castShadow.SetFloat(SceneryWeightId,sceneryWeight);
                 lastSceneryWeight=sceneryWeight;
+            }
+            // Once the street receiver owns open ground, a second flat contact
+            // pass would cast the same crown along a different ray. Cross-fade
+            // the map shadow with the street sheet, retaining the full fallback
+            // when the height target or its ground receiver is unavailable.
+            float shadowWeight=streetReceives ? sceneryWeight*(1-street.StreetOpacity) : sceneryWeight;
+            if(shadowWeight!=lastShadowWeight)
+            {
+                castShadow.SetFloat(SceneryWeightId,shadowWeight);
+                lastShadowWeight=shadowWeight;
             }
             material.SetFloat(ClockId,timeDrawn);castShadow.SetFloat(ClockId,timeDrawn);
             if (grassWeight > 0) SetGrassClock(timeDrawn);
             if(changedState || changedView || windChanged)
             {
                 forest.Clear();
-                foreach(var group in groups.Values)
-                    foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,castShadow);
+                if(!streetOpaque || !streetReceives)
+                    foreach(var group in groups.Values)
+                        foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,castShadow);
                 if (grassCastsShadows) RecordGrass(grassShadow);
                 RecordGrass(grassMaterial);
                 if (!streetOpaque)
@@ -471,24 +485,32 @@ namespace Orbis.Flat
             // In the atlas crowns may not obscure the route symbol. At street
             // level allow branches above the pavement; only the trunk must clear it.
             if(!checkedRoad && street==null && nav.StreetCover?.Covers(location,heightInTiles*.32)==true)return;
-            Vector3 streetRoot=default;
+            StreetFooting planting=default;
             float metres=0;
             if(street!=null)
             {
-                streetRoot=street.TreeRoot(location);
                 // A camera pre-cull can see this frame's tile size while the
                 // street clip still belongs to the previous wheel position.
                 // Keep physical height independent of both screen scales.
                 metres=heightInTiles*streetMetres;
-                if (!street.Frame.Visible(streetRoot,metres*ShadowReach+1)) return;
+                if(!StreetPlant(tree,location,metres,fill,out planting))return;
             }
-            // A root rejected in street coordinates cannot contribute even
-            // its longest shadow. Avoid a second projection into the map.
-            if(!nav.TryTownSurface(location,camera,rect,margin,out var at,out var frame))return;
+            float scale=heightInTiles*tileAngle,yaw=variation*Mathf.PI*2;
+            var at=planting.Point;
+            var up=Vector3.up;
+            var matrix=default(Matrix4x4);
+            if(!streetOpaque || !streetReceives)
+            {
+                // The street and terrain projections can disagree on slopes and
+                // near the viewport edges. The street plane already culled its
+                // own roots. Only the map-only case needs the second rectangle.
+                if(!nav.TryTownSurface(location,street==null?camera:null,rect,margin,out at,out var frame))return;
+                up=frame*Vector3.up;
+                if(!nav.IsFlat&&Vector3.Dot(up,camera.transform.position-at)<=0)return;
+                matrix=Matrix4x4.TRS(at+up*(scale*.006f),frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
+            }
             bool compact=street==null && heightPx<14f;
             bool detailed=heightPx>=32f;
-            Vector3 up=frame*Vector3.up;
-            if(!nav.IsFlat&&Vector3.Dot(up,camera.transform.position-at)<=0)return;
             int variant=Math.Min(2,(int)(variation*3));
             // The smallest trees share one form per species, with orientation, life and wind per instance.
             // Keep the exact same geometry for picking at every scale.
@@ -504,15 +526,6 @@ namespace Orbis.Flat
                 group=new Group{Shape=shape,Mesh=mesh};
                 groups.Add(key,group);
             }
-            if (street!=null)
-            {
-                float root=.09f+metres*group.Shape.RootRadius;
-                if(nav.StreetCover?.Covers(location,heightInTiles*root/Mathf.Max(.01f,metres))==true ||
-                    !street.CanRoot(location,streetRoot,root,metres) ||
-                    street.MasksFloor(streetRoot,metres,metres*.62f,metres*.62f,new CityPoint(1,0)))return;
-            }
-            float scale=heightInTiles*tileAngle,yaw=variation*Mathf.PI*2;
-            var matrix=Matrix4x4.TRS(at+up*(scale*.006f),frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
             var weather=Weather(tree.Tile);var localWind=LocalWind(tree.Tile,yaw)*.10f;
             var geo=new Vector4((float)lon,(float)lat,yaw,(int)tree.Species);
             var life=new Vector4(weather.x,weather.y,!fill&&tree.FruitReady?1:0,variation);
@@ -526,8 +539,8 @@ namespace Orbis.Flat
                 batch.Street ??= new Matrix4x4[BatchSize];
                 scale=metres;
                 up=Vector3.up;
-                at=streetRoot;
-                batch.Street[index]=matrix=Matrix4x4.TRS(at,Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
+                at=planting.Point;
+                batch.Street[index]=matrix=Matrix4x4.TRS(at,Quaternion.Euler(0,(yaw+planting.North)*Mathf.Rad2Deg,0),Vector3.one*scale);
             }
             if(fill)fillCount++;
             drawn.Add(new Drawn{Tree=tree,Fill=fill,Group=group,Batch=batch,BatchIndex=index,Matrix=matrix,Centre=at+up*(scale*.49f),Scale=scale,Life=life,Geo=geo,Flow=flow});
