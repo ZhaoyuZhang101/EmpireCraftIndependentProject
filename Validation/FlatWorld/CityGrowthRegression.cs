@@ -626,6 +626,7 @@ internal static class CityGrowthRegression
         var ring=CityStreetWallPlan.Build(c,false).First(r=>r.Rank==0);
         var focus=Enumerable.Range(0,20).Select(ring.HitSpan).OrderByDescending(p=>p.Length).First();
         Check(focus.Length>0,"missing wall for damage map inspection");
+        CheckRuinSheet(c,layout,era,focus.Section,outDir);
         const int size=320;
         foreach(bool detail in new[]{true,false})
         {
@@ -669,6 +670,59 @@ internal static class CityGrowthRegression
             }
             Console.WriteLine($"Wall works era={era} changed={touched} outside={overflow} false alarm={alarm}");
         }
+    }
+
+    static void CheckRuinSheet(CityGrowth city,CityLayout layout,int era,int sector,string outDir)
+    {
+        var walls=CityStreetWallPlan.Build(city,false);
+        CityDamageSurvey Damage(int level,bool paid=false,float progress=0)=>new(1,0,0,0,
+            (ulong)level<<(sector*2),0,0,1,sector,true,paid,progress);
+        var homes=Damage(3,true).Losses(city,layout,walls,out var primary);
+        Check(primary!=null && homes!=null && homes.Count>0,"missing residential recovery survey");
+        if(primary==null || homes==null || homes.Count==0)return;
+        var centre=primary.Centre;
+        Check(homes[primary].Mirrored==CityDamageSurvey.MirrorFirst(city,primary) &&
+            (homes.Count==1 || homes.Values.Select(x=>x.Mirrored).Distinct().Count()==2),
+            "neighbouring roof bearings lost their alternating sides");
+        const int size=240;
+        int touched=0,overflow=0;
+        foreach(double half in new[]{20d,64d,156d})
+        {
+            byte[] Print(CityDamageSurvey loss)=>CityMapRaster.Render(city,layout,size,half,true,
+                new CitySiegeMarks {Remaining=1,Reconstruction=loss},windowCentre:centre);
+            var clear=Print(Damage(0));
+            var prior=clear;
+            double mpp=2*half/size;
+            foreach(var state in new[]{Damage(1),Damage(2),Damage(3),Damage(3,true),Damage(3,true,.84f)})
+            {
+                var after=Print(state);
+                if(half<64)Check(!after.SequenceEqual(prior),"missing roof or paid course transition");
+                prior=after;
+                for(int i=0;i<after.Length;i+=4)
+                {
+                    if(clear.AsSpan(i,4).SequenceEqual(after.AsSpan(i,4)))continue;
+                    touched++;
+                    var p=centre+new CityPoint((i/4%size+.5)*mpp-half,(i/4/size+.5)*mpp-half);
+                    bool inside=false;
+                    foreach(var b in homes.Keys)
+                    {
+                        var offset=p-b.Centre;
+                        if(Math.Abs(CityPoint.Dot(offset,b.Axis))>b.Width*.5+.001 ||
+                            Math.Abs(CityPoint.Dot(offset,b.Axis.Perp))>b.Depth*.5+.001)continue;
+                        inside=true;
+                        break;
+                    }
+                    if(!inside)overflow++;
+                }
+            }
+            if(outDir!=null && half<64)
+            {
+                Directory.CreateDirectory(outDir);
+                File.WriteAllBytes(Path.Combine(outDir,$"era{era}-broken-roofs.png"),OrbisRasterCodec.RGBA8(size,size,prior));
+            }
+        }
+        Check(touched>80 && overflow==0,$"residential damage era={era} changed={touched} outside={overflow}");
+        Console.WriteLine($"Roof works era={era} changed={touched} outside={overflow}");
     }
 
     static void CheckFlatMap(CityGrowth c, CityLayout layout, int era, string outDir)

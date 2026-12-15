@@ -630,7 +630,9 @@ namespace Orbis.Flat
                 foreach (var lot in layout.Lots)
                     foreach (var b in lot.Buildings)
                     {
-                        if (b.Facility != null || losses!=null && losses.ContainsKey(b)) continue;
+                        // Keep the survey's original keyline and cast shadow.
+                        // Damage is an overprint strictly inside the footprint.
+                        if (b.Facility != null) continue;
                         if(rural && b.Construction==0){CountryRoof(b);continue;}
                         if (b.Kind == CityBuildingKind.Pen || b.Kind == CityBuildingKind.Hearth) { Outline(b.Footprint, .3, BuildingColour(b.Kind), .5); continue; }
                         if (b.Construction > 0)
@@ -650,27 +652,88 @@ namespace Orbis.Flat
                 {
                     var b=loss.Key; var q=b.Footprint;
                     if(q==null || q.Length<3)continue;
-                    int level=loss.Value;
+                    int level=loss.Value.Stage;
                     var soot=Mix(BuildingColour(b.Kind),(66,54,49),level*.30);
                     Fill(q,soot);
                     if(!detail || mpp>2.4 || q.Length!=4)continue;
-                    for(int j=0;j<4;++j)
+                    double span=Math.Min(b.Width,b.Depth);
+                    if(span>=7*mpp && span>=2.7)
+                        DamagedRoof(b,level,loss.Value.Mirrored,span);
+                    if(b==restoring && span>=2.2*Math.Max(.7,.9*mpp))
                     {
-                        var a=q[j]; var z=q[(j+1)%4];
-                        Line(a,CityPoint.Lerp(a,z,j%2==0?.84:.48),.29,(106,74,54),.54);
-                        if(level>1)Line(CityPoint.Lerp(z,a,.19),z,.19,(210,173,135),.41);
+                        double inset=Math.Max(.72,.94*mpp);
+                        double z=Math.Max(.19,inset/b.Depth);
+                        var a=CityPoint.Lerp(q[0],q[3],z);var end=CityPoint.Lerp(q[1],q[2],z);
+                        double margin=inset/b.Width;
+                        Rebuild(CityPoint.Lerp(a,end,margin),CityPoint.Lerp(end,a,margin));
                     }
-                    var rafters=level==1?2:level==2?3:4;
-                    for(int j=1;j<rafters;++j)
-                    {
-                        double at=(double)j/rafters;
-                        var end=CityPoint.Lerp(q[2],q[3],at);
-                        Line(CityPoint.Lerp(q[0],q[1],at),CityPoint.Lerp(b.Centre,end,.76),
-                            .21,(147,108,82),.43);
-                    }
-                    if(b==restoring)
-                        Rebuild(CityPoint.Lerp(q[0],q[3],.19),CityPoint.Lerp(q[1],q[2],.19));
                 }
+            void DamagedRoof(CityBuilding b,int level,bool reverse,double span)
+            {
+                // Use the same gable, lintel and post bearings as the model.
+                // Both eaves are read left to right. Indexing opposite polygon
+                // edges in winding order instead would draw a series of Xs.
+                var front=b.Axis*(reverse?-b.Width:b.Width);
+                var depth=b.Axis.Perp*b.Depth;
+                double pad=Math.Max(.047,Math.Max(.29,.54*mpp)/span);
+                CityPoint At(double x,double z)=>b.Centre+front*(Math.Clamp(x,pad,1-pad)-.5)
+                    +depth*(Math.Clamp(z,pad,1-pad)-.5);
+                int pattern=(int)(CityLandmarkPlanner.DoorKey(city.Site.Seed,b.Centre)%4u);
+                (byte,byte,byte) timber=(88,62,44), coal=(58,44,38), stone=(175,145,114);
+                var tile=Mix(BuildingColour(b.Kind),old?((byte)163,(byte)97,(byte)69):((byte)99,(byte)94,(byte)90),.71);
+                Line(At(.04,.03),At(.04,.96),.255,timber,.51);
+                Line(At(.04,.94),At(.74-.069*level,.94),.251,stone,.51);
+                Line(At(.06,.06),At(.341,.06),.183,stone,.43);
+                Line(At(.61,.06),At(.923,.06),.19,timber,.43);
+                if(span<13*mpp)return;
+                if(level==3)
+                {
+                    // The outer partition, hearth and collapsed floorboards
+                    // remain legible on a fully opened roof at street scale.
+                    double split=.233+.0383*pattern;
+                    Line(At(split,.607),At(split,.927),.132,stone,.47);
+                    Line(At(.057,.365),At(.335,.365),.148,timber,.47);
+                    Line(At(pattern%2==0?.138:.228,.251),At(pattern%2==0?.138:.228,.251),
+                        Math.Min(.47,.072*span),stone,.61);
+                    for(int i=0;i<6;i++)
+                    {
+                        double z=.344+i*.082;
+                        Line(At(.117+.0293*(i%3),z),At(.369+.0087*pattern,z+.0637),
+                            i%3==1?.102:.087,i%3==2?timber:coal,.39);
+                    }
+                }
+                Line(At(.058,.916),At(.546+.0294*pattern,.63+.036*pattern),.173,coal,.49);
+                Line(At(.631+.0286*pattern,.181),At(.954,.534),.17,timber,.49);
+                if(level<3)
+                {
+                    double surviving=level==1?.445:.192;
+                    Line(At(.058,.50),At(.841,.50),.13,coal,.48);
+                    for(int k=1;k<4;k++)
+                    {
+                        double x=.058+.261*k;
+                        Line(At(x,.05+.069*((k+pattern)%3)),At(x,.945-.035*((2*k+pattern)%3)),.109,timber,.48);
+                    }
+                    var row=new CityPoint[4];
+                    int bands=span>31*mpp?7:3;
+                    for(int sign=-1;sign<=1;sign+=2)
+                    for(int i=0;i<bands;++i)
+                    {
+                        double a=.5+sign*i*.46/bands,end=.5+sign*(i+1)*.46/bands;
+                        double length=surviving+.0347*((i*3+sign+7+pattern)%4);
+                        row[0]=At(.04,a);row[1]=At(length,a);
+                        row[2]=At(length,end);row[3]=At(.04,end);
+                        Fill(row,Mix(tile,coal,(i+pattern)%4==1?.44:sign<0?.23:.04));
+                    }
+                    Line(At(.04,.5),At(surviving,.5),.121,stone,.45);
+                }
+                if(span<22*mpp)return;
+                for(int i=0;i<6+level*2;i++)
+                {
+                    int n=(i*13+pattern*9)%31;
+                    double x=.567+.097*(n%4),z=.147+.127*((n*5)%6);
+                    Line(At(x,z),At(x+.033,z+.013),.124,i%3==0?stone:coal,.39);
+                }
+            }
             void Rebuild(CityPoint a,CityPoint b)
             {
                 var start=CityPoint.Lerp(a,b,.08); var finish=CityPoint.Lerp(a,b,.92);

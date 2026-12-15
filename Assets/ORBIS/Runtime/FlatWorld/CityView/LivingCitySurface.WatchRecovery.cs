@@ -186,6 +186,9 @@ namespace Orbis.Flat
                 if (lot==null || level<=0)return;
                 if (ruins.TryGetValue(lot,out var previous))
                 {
+                    // Priority can change with an incident. Keep the surveyed
+                    // side fixed if two sectors meet at this same building.
+                    mirrored=previous.Mirrored;
                     if (20*previous.Ring+previous.Section==surveyedIncident ||
                         previous.Stage>=level && 20*scar.Ring+scar.Section!=surveyedIncident)
                     {
@@ -199,7 +202,7 @@ namespace Orbis.Flat
             // Neighbouring roofs rarely break on exactly the same side.
             // Stable survey order keeps the fallen rafters, the fire and the
             // reconstructed bay on their original side through every zoom.
-            bool reverse=(RoomKey(a)&4u)!=0;
+            bool reverse=CityDamageSurvey.MirrorFirst(plan.City,a);
             Mark(a,scar.Stage,reverse);
             if(surveyedIncident==20*scar.Ring+scar.Section) recentIncident=a;
             Mark(b,scar.Stage-1,!reverse);

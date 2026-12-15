@@ -95,16 +95,20 @@ namespace Orbis.Flat
             return (a,d2<d1+19?b:null,d3<d1+25?c:null);
         }
 
-        internal Dictionary<CityBuilding,int> Losses(CityGrowth city,CityLayout layout,
+        public static bool MirrorFirst(CityGrowth city,CityBuilding primary) =>
+            primary!=null && (CityLandmarkPlanner.DoorKey(city.Site.Seed,primary.Centre)&4u)!=0;
+
+        internal Dictionary<CityBuilding,(int Stage,bool Mirrored)> Losses(CityGrowth city,CityLayout layout,
             List<CityStreetWallPlan> rings,out CityBuilding active)
         {
             active=null;
             if((homesInner|homesMid|homesOuter)==0)return null;
-            var losses=new Dictionary<CityBuilding,int>();
-            void Mark(CityBuilding b,int stage)
+            var losses=new Dictionary<CityBuilding,(int Stage,bool Mirrored)>();
+            void Mark(CityBuilding b,int stage,bool mirrored)
             {
-                if(b!=null && stage>0 && (!losses.TryGetValue(b,out int existing) || stage>existing))
-                    losses[b]=stage;
+                if(b==null || stage<=0)return;
+                if(!losses.TryGetValue(b,out var prior))losses[b]=(stage,mirrored);
+                else if(stage>prior.Stage)losses[b]=(stage,prior.Mirrored);
             }
             for(int era=3;era>0;--era)
             {
@@ -118,9 +122,10 @@ namespace Orbis.Flat
                     if(level==0)continue;
                     var span=new CityWatchDamageSite(ring,sector);
                     var targets=Parcels(layout,city.Site.Centre,sector,span);
-                    Mark(targets.first,level);
-                    Mark(targets.second,level-1);
-                    Mark(targets.third,level-1);
+                    bool reverse=MirrorFirst(city,targets.first);
+                    Mark(targets.first,level,reverse);
+                    Mark(targets.second,level-1,!reverse);
+                    Mark(targets.third,level-1,reverse);
                     if(Funded && District && Ring==era && Section==sector)active=targets.first;
                 }
             }
