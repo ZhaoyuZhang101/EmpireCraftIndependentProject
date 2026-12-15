@@ -25,6 +25,7 @@ namespace Orbis.Flat
         public CityPoint Centre, Axis;      // Axis: unit vector along the width (the building's front runs along it)
         public double Width, Depth;
         public CityFacility Facility;
+        public bool DistrictWorks;
         // Paid parcel in the settlement ledger. Ordinary generated buildings have no contract.
         public int ContractIndex = -1, FrontageSlot = -1, Construction;
     }

@@ -35,23 +35,35 @@ namespace Orbis.Flat
     {
         public const int Complete=160,Limit=32;
         public const int Header=0x31545a44; // DZT1
+        public const int RenewalHeader=0x32545a44; // DZT2, includes municipal renewal
         public static readonly CityDistrictPlan Empty=new CityDistrictPlan(Array.Empty<CityDistrict>());
         readonly CityDistrict[] zones;
         public int Count=>zones.Length;
         public CityDistrict this[int i]=>zones[i];
         public readonly long Signature;
         public readonly bool Pending;
-        CityDistrictPlan(CityDistrict[] input)
+        public readonly double AutomaticWork, Remaining;
+        public readonly bool Renewal;
+        public bool HasOrders=>Renewal || zones.Length>0;
+        public CityDistrictPlan BeginRenewal()=>Renewal ? this : new CityDistrictPlan(zones,true,0);
+
+        CityDistrictPlan(CityDistrict[] input,bool renewal=false,double automaticWork=0)
         {
+            if(!(automaticWork>=0 && automaticWork<=Complete))throw new InvalidDataException("Invalid redevelopment progress");
+            Renewal=renewal;
+            AutomaticWork=automaticWork;
+            Remaining=renewal ? Complete-automaticWork : 0;
             zones=input;
             long key=0;
             void Add(long v)=>key=unchecked(key*1000033+v);
+            if(renewal){Add(RenewalHeader);Add((int)automaticWork/10);}
             foreach(var z in zones)
             {
                 Add(BitConverter.DoubleToInt64Bits(z.Centre.X));Add(BitConverter.DoubleToInt64Bits(z.Centre.Y));
                 Add(BitConverter.DoubleToInt64Bits(z.Radius));Add((int)z.Policy);Add((int)z.Work/10);
-                Pending|=z.Work<Complete;
+                Remaining+=Complete-z.Work;
             }
+            Pending=Remaining>0;
             Signature=key;
         }
         public CityDistrict At(CityPoint centre)
@@ -76,12 +88,12 @@ namespace Orbis.Flat
                 if(next.Count>=Limit)throw new InvalidOperationException("片区已满，可先撤销一处政策。");
                 next.Add(new CityDistrict(centre,radius,policy,0));
             }
-            return next.Count==0?Empty:new CityDistrictPlan(next.ToArray());
+            return next.Count==0 && !Renewal ? Empty : new CityDistrictPlan(next.ToArray(),Renewal,AutomaticWork);
         }
         public CityDistrictPlan Advance(double labourDays)
         {
             if(!Pending || !(labourDays>0) || double.IsInfinity(labourDays))return this;
-            var next=(CityDistrict[])zones.Clone();
+            var next=zones.Length==0 ? zones : (CityDistrict[])zones.Clone();
             // Work orders are funded in chronological order. Finishing one
             // batch gives its unused fraction to the next, never to all at once.
             for(int i=0;i<next.Length && labourDays>0;i++)
@@ -91,11 +103,14 @@ namespace Orbis.Flat
                 if(delta<=0)continue;
                 next[i]=new CityDistrict(z.Centre,z.Radius,z.Policy,z.Work+delta);labourDays-=delta;
             }
-            return new CityDistrictPlan(next);
+            double resumed=Renewal ? Math.Min(Complete,AutomaticWork+labourDays) : 0;
+            return new CityDistrictPlan(next,Renewal,resumed);
         }
         public void Write(BinaryWriter w)
         {
-            w.Write(Header);w.Write((byte)zones.Length);
+            w.Write(Renewal ? RenewalHeader : Header);
+            if(Renewal)w.Write(AutomaticWork);
+            w.Write((byte)zones.Length);
             foreach(var z in zones)
             {
                 w.Write(z.Centre.X);w.Write(z.Centre.Y);w.Write(z.Radius);
@@ -104,13 +119,16 @@ namespace Orbis.Flat
         }
         public static CityDistrictPlan Read(BinaryReader r)
         {
-            if(r.ReadInt32()!=Header)throw new InvalidDataException("Unknown district data");
+            int tag=r.ReadInt32();
+            if(tag!=Header && tag!=RenewalHeader)throw new InvalidDataException("Unknown district data");
+            bool renewal=tag==RenewalHeader;
+            double automaticWork=renewal ? r.ReadDouble() : 0;
             int n=r.ReadByte();
             if(n>Limit)throw new InvalidDataException("Excess municipal districts");
             var zones=new CityDistrict[n];
             for(int i=0;i<n;i++)
                 zones[i]=new CityDistrict(new CityPoint(r.ReadDouble(),r.ReadDouble()),r.ReadDouble(),(DistrictPolicy)r.ReadByte(),r.ReadDouble());
-            return n==0?Empty:new CityDistrictPlan(zones);
+            return n==0 && !renewal ? Empty : new CityDistrictPlan(zones,renewal,automaticWork);
         }
     }
 }

@@ -38,6 +38,73 @@ internal static class CityZoningRegression
         Test(bytes.Position==bytes.Length && back.Signature==plan.Signature,"district save");
         return back;
     }
+    static void FixedCensus(CityGrowth city,ZoningAndLandValueEngine original,CityPoint core,CityPoint industry)
+    {
+        int census=city.Population;
+        var start=CityDistrictPlan.Empty;
+        var noWorkers=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),start,true);
+        Test(noWorkers.Building==0 && noWorkers.Relocated==0 && noWorkers.Enhanced==0,
+            "no automatic redevelopment or factory transfers before the first shift");
+        var pending=CityDistrictPlan.Empty.BeginRenewal();
+        var first=pending.Advance(60.625);
+        var half=Reload(first).Advance(19.375);
+        Test(pending.Pending && first.Pending && half.Pending && first.Count==0,
+            "automatic construction lost without a painted zone");
+        Test(first.AutomaticWork==60.625 && half.AutomaticWork==80,"automatic labour lost across save");
+        Test(pending.Advance(80).Signature==half.Signature,"different work across save");
+        using(var bad=new MemoryStream())
+        {
+            using var output=new BinaryWriter(bad);
+            using var input=new BinaryReader(bad);
+            foreach(var value in new[]{double.NaN,double.NegativeInfinity,-1,160.1})
+            {
+                bad.Position=0;
+                output.Write(CityDistrictPlan.RenewalHeader);output.Write(value);output.Write((byte)0);
+                bad.Position=0;
+                bool invalid=false;
+                try{CityDistrictPlan.Read(input);}catch(InvalidDataException){invalid=true;}
+                Test(invalid,"corrupt automatic work ledger was accepted");
+            }
+        }
+        var work=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),half,true);
+        var done=Reload(half.Advance(230));
+        var after=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),done,true);
+        Test(!done.Pending && done.AutomaticWork==160 && done.BeginRenewal().Signature==done.Signature,"finished programme restarted");
+        Test(city.Population==census && work.Building>0 && work.Building<after.Enhanced &&
+            work.Enhanced>0 && work.Enhanced<after.Enhanced && after.Building==0 && after.Enhanced>0,
+            "fixed census leaves projects permanently scaffolded");
+        int Units(ZoningAndLandValueEngine survey)=>survey.Parcels.Sum(p=>p.Lot.Buildings.Count(b=>b.Kind==CityBuildingKind.Factory));
+        Test(Units(work)==Units(original) && Units(after)==Units(work),"industrial capacity changed in transition");
+        var manual=first.Assign(core,200,DistrictPolicy.Finance);
+        var queue=Reload(manual.Advance(155.5));
+        Test(queue.AutomaticWork==first.AutomaticWork && queue[0].Work==155.5,"two orders spent the same shift");
+        Test(queue.Advance(14.5).AutomaticWork==first.AutomaticWork+10,"shift remainder lost");
+        Test(queue.Assign(core,200,DistrictPolicy.Inherit).AutomaticWork==first.AutomaticWork,"cancellation erased unrelated works");
+        var freeze=CityDistrictPlan.Empty.Assign(core,400,DistrictPolicy.Historic);
+        var critical=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),freeze.Advance(60),true);
+        Test(critical.Building>0 && critical.Enhanced==0,"instant historic roof change");
+        var moving=CityDistrictPlan.Empty.Assign(industry,465,DistrictPolicy.Relocate);
+        var underway=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),moving.Advance(60),true);
+        var moved=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),moving.Advance(160),true);
+        int newPlants=0,cleared=0;
+        for(int i=0;i<original.Parcels.Length;i++)
+        {
+            var old=original.Parcels[i];
+            var now=moved.Parcels[i];
+            for(int j=0;j<old.Lot.Buildings.Count;j++)
+            {
+                var pre=old.Lot.Buildings[j];
+                var post=now.Lot.Buildings[j];
+                Test(pre.Centre.Equals(post.Centre) && pre.Width==post.Width && pre.Depth==post.Depth,"replot moved a frontage");
+                if(pre.Kind!=post.Kind && post.Kind==CityBuildingKind.Factory)newPlants++;
+                if(pre.Kind!=post.Kind && pre.Kind==CityBuildingKind.Factory)cleared++;
+            }
+        }
+        Test(underway.Relocated==0 && underway.Building>=2*moved.Relocated && Units(underway)==Units(moved),"missing receiving site");
+        Test(newPlants==moved.Relocated && newPlants==cleared && cleared>0,"plant moved more than once");
+        Test(moved.Parcels.Zip(original.Parcels,(a,b)=>a.Pollution<b.Pollution).Any(v=>v),"relocation left old smokestack pollution behind");
+        Console.WriteLine($"Fixed census {census} half-built={work.Building} renewed={after.Enhanced} relocated={newPlants} receivers={underway.Building}");
+    }
     public static void Run()
     {
         var city=Make(8);
@@ -90,6 +157,7 @@ internal static class CityZoningRegression
         Test(Factories(freight)==Factories(a),"industry vanished without replacement");
         Console.WriteLine($"Zoning parcels={a.Parcels.Length} improved={greener} quieter={quieter} protected={protectedCount} works={permits} towers={highrises} moved={relocated}");
         Test(greener>0 && quieter>0 && permits>0 && highrises>0 && relocated>0 && protectedCount>0,"policy has no physical effect");
+        FixedCensus(city,a,home.Centre,industry.Centre);
         var early=Make(2);
         var rural=ZoningAndLandValueEngine.Survey(early,CityLayout.Build(early),finish,true);
         Test(!rural.Parcels.Any(p=>p.Lot.Buildings.Any(b=>b.Kind==CityBuildingKind.Highrise)),"modern model in antiquity");

@@ -44,9 +44,18 @@ namespace Orbis.Flat
         {
             if(city==null || lots==null)throw new ArgumentNullException();
             var survey=new ZoningAndLandValueEngine(city,lots,districts??CityDistrictPlan.Empty);
-            if(redevelop && city.Era>=4 && !city.Site.UnwalledVillage && city.Contracts==null)
-                survey.Renew();
-            return survey;
+            if(!redevelop || city.Era<4 || city.Site.UnwalledVillage || city.Contracts!=null || !survey.Districts.HasOrders)
+                return survey;
+            survey.Renew();
+            if(survey.Relocated==0 && survey.Enhanced==0)return survey;
+            // Commuters, services and pollution must follow the completed
+            // addresses. Use the original pre-works appraisal to select them
+            // and survey the new fabric once; never run renewal recursively.
+            return new ZoningAndLandValueEngine(city,lots,survey.Districts)
+            {
+                Approved=survey.Approved, Building=survey.Building,
+                Enhanced=survey.Enhanced, Relocated=survey.Relocated
+            };
         }
 
         static CivicUse Classify(CityGrowth c,CityLot lot,CityPoint at,out bool mutable)
@@ -67,7 +76,7 @@ namespace Orbis.Flat
                         CityLandmarkKind.CornerScreen=>CivicUse.Commerce,
                         CityLandmarkKind.OperaHouse or CityLandmarkKind.Stadium or CityLandmarkKind.RailHall or CityLandmarkKind.Observatory=>CivicUse.Civic,
                         _=>CivicUse.Office};
-                if(b.ContractIndex>=0 || b.Facility!=null || b.Construction>0)
+                if(b.ContractIndex>=0 || b.Facility!=null || b.Construction>0 && !b.DistrictWorks)
                     return b.Kind==CityBuildingKind.TradeMarket?CivicUse.Commerce:CivicUse.Civic;
                 if(b.Kind is CityBuildingKind.Factory or CityBuildingKind.Warehouse or CityBuildingKind.Kiln or CityBuildingKind.Workshop)
                     kind=CivicUse.Industry;
@@ -78,7 +87,7 @@ namespace Orbis.Flat
             mutable=c.Era>=4 && c.Contracts==null && lot.Buildings.Count>0;
             if(kind!=CivicUse.Homes)return kind;
             if(lot.Zone==CityZone.Cbd)return CivicUse.Office;
-            if(lot.Zone==CityZone.Industry)return CivicUse.Industry;
+            if(lot.Zone==CityZone.Industry && levels<3)return CivicUse.Industry;
             if(levels>8)return CivicUse.Towers;
             if(levels>=3)return CivicUse.Flats;
             return CivicUse.Homes;
@@ -181,7 +190,8 @@ namespace Orbis.Flat
             {
                 ref var p=ref Parcels[i];
                 ref var q=ref cells[Index(p.Centre)];
-                bool conservation=p.CanRebuild && p.District.Policy==DistrictPolicy.Historic;
+                bool conservation=p.District.Policy==DistrictPolicy.Historic &&
+                    (p.CanRebuild || c.Era<4 && p.Use is CivicUse.Homes or CivicUse.Flats or CivicUse.Shops);
                 bool ecology=p.District.Policy==DistrictPolicy.Eco;
                 bool finance=p.CanRebuild && p.District.Policy==DistrictPolicy.Finance;
                 float effective=Math.Min(1,(int)p.District.Work/10*.1f);
@@ -228,8 +238,22 @@ namespace Orbis.Flat
 
         void Renew()
         {
-            // Keep every original footprint. Transfer industry by exchanging
-            // two adaptable buildings only after a real outer plot is found.
+            // Only the saved work ledger can advance a building. Repainting
+            // a frozen census, zooming or changing a policy never grants time.
+            int Progress(Assessment parcel)=>(int)(parcel.District.Policy==DistrictPolicy.Inherit
+                ? Districts.AutomaticWork : parcel.District.Work)/10*10;
+            bool Ready(CityBuilding b,int worked,int lag,int phase=30)
+            {
+                Approved++;
+                if(worked<=lag)return false;
+                if(worked>=lag+phase*3+5)return true;
+                b.Construction=Math.Min(3,(worked-lag-1)/phase+1);
+                b.DistrictWorks=true; Building++;
+                return false;
+            }
+            // Pair worksites before processing either lot. A newly opened
+            // factory cannot become a source in the same reconstruction.
+            var reserved=new HashSet<CityBuilding>();
             var receivers=new List<(int index,CityBuilding shell,double score)>();
             for(int i=0;i<Parcels.Length;i++)
             {
@@ -244,63 +268,61 @@ namespace Orbis.Flat
             }
             receivers.Sort((x,y)=>x.score==y.score?x.index.CompareTo(y.index):y.score.CompareTo(x.score));
             int destination=0;
-            for(int i=0;i<Parcels.Length;i++)
+            foreach(var p in Parcels)
             {
-                ref var p=ref Parcels[i];if(!p.CanRebuild)continue;
-                var rule=p.District.Policy;
-                int worked=(int)p.District.Work/10*10;
+                if(!p.CanRebuild || destination>=receivers.Count)continue;
+                bool required=p.District.Policy==DistrictPolicy.Relocate;
+                if(!required && (p.District.Policy!=DistrictPolicy.Inherit || !Districts.Renewal || p.Value<69))continue;
                 foreach(var b in p.Lot.Buildings)
                 {
-                    if(b.Construction!=0 || b.ContractIndex>=0 || b.Landmark!=0 || b.Facility!=null)continue;
+                    if(destination>=receivers.Count)break;
+                    if(b.Kind!=CityBuildingKind.Factory || reserved.Contains(b))continue;
+                    var target=receivers[destination];
+                    ref var suburban=ref Parcels[target.index];
+                    if((suburban.Centre-city.Site.Centre).Length<=(p.Centre-city.Site.Centre).Length+100)continue;
+                    destination++;
+                    reserved.Add(target.shell);reserved.Add(b);
+                    int worked=Progress(p);
+                    bool built=Ready(target.shell,worked,20);
+                    if(!Ready(b,worked,20) || !built)continue;
+                    target.shell.Kind=CityBuildingKind.Factory;target.shell.Storeys=2;
+                    b.Kind=CityBuildingKind.Midrise;b.Storeys=city.Era>=5?6:3;
+                    Relocated++;
+                }
+            }
+            foreach(var p in Parcels)
+            {
+                if(!p.CanRebuild)continue;
+                var rule=p.District.Policy;
+                if(rule==DistrictPolicy.Inherit && !Districts.Renewal)continue;
+                int worked=Progress(p);
+                foreach(var b in p.Lot.Buildings)
+                {
+                    if(reserved.Contains(b) || b.Construction!=0 || b.ContractIndex>=0 || b.Landmark!=0 || b.Facility!=null)continue;
                     if(rule==DistrictPolicy.Historic)
                     {
-                        if(worked>=100 && b.Storeys>4){b.Storeys=4;b.Kind=CityBuildingKind.Midrise;Enhanced++;}
+                        if(b.Storeys>4 && Ready(b,worked,0))
+                        {b.Storeys=4;b.Kind=CityBuildingKind.Midrise;Enhanced++;}
                         continue;
                     }
-                    if(b.Kind==CityBuildingKind.Factory && destination<receivers.Count &&
-                        (rule==DistrictPolicy.Relocate || p.Value>=69 && rule==DistrictPolicy.Inherit))
-                    {
-                        var target=receivers[destination];
-                        ref var suburban=ref Parcels[target.index];
-                        if((suburban.Centre-city.Site.Centre).Length<=(p.Centre-city.Site.Centre).Length+100)continue;
-                        if(rule!=DistrictPolicy.Inherit && worked<120)
-                        {if(worked>=20){b.Construction=Math.Min(3,1+(worked-20)/34);Building++;}continue;}
-                        destination++;
-                        target.shell.Kind=CityBuildingKind.Factory;target.shell.Storeys=2;
-                        suburban.Use=CivicUse.Industry;b.Kind=CityBuildingKind.Midrise;
-                        b.Storeys=city.Era>=5?6:3;p.Use=CivicUse.Flats;Relocated++;
-                        continue;
-                    }
-                    if(p.Use==CivicUse.Industry || b.Kind is not (CityBuildingKind.Villa or CityBuildingKind.Rowhouse or
-                        CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Highrise))continue;
+                    if(rule==DistrictPolicy.Relocate || p.Use==CivicUse.Industry ||
+                       b.Kind is not (CityBuildingKind.Villa or CityBuildingKind.Rowhouse or CityBuildingKind.Midrise or
+                                      CityBuildingKind.Slab or CityBuildingKind.Highrise))continue;
                     bool business=rule==DistrictPolicy.Finance;
                     int targetFloors=city.Era==4 ? 4 : business ? 10+(p.Value-40)/6 :
                         p.Value>=80 ? 12 : p.Value>=69 ? 7 : p.Value>=59 ? 4 : 2;
                     if(rule==DistrictPolicy.Eco)targetFloors=Math.Min(5,targetFloors);
                     if(b.Width<11 || b.Depth<9)targetFloors=Math.Min(5,targetFloors);
                     if(targetFloors<=b.Storeys || !business && p.Value<59)continue;
-                    int lag=(int)(CityRng.Hash(city.Site.Seed,(long)b.Centre.X,(long)b.Centre.Y)%5)*10;
-                    if(rule==DistrictPolicy.Inherit)
-                    {
-                        // The founding growth history predates the current
-                        // census. Last step's high-value lots are still being
-                        // worked while older lots have finished construction.
-                        if(city.Era<5 || p.Value<74)continue;
-                        int census=Math.Clamp((int)((long)city.Population/7000),0,100);
-                        if(census<lag/2)continue;
-                        if(census<lag/2+4)
-                        {b.Construction=Math.Min(3,1+census-lag/2);Building++;continue;}
-                    }
-                    else
-                    {
-                        Approved++;
-                        if(worked<=lag)continue;
-                        if(worked<lag+95)
-                        {b.Construction=Math.Min(3,(worked-lag-1)/30+1);Building++;continue;}
-                    }
+                    if(rule==DistrictPolicy.Inherit && (city.Era<5 || p.Value<74))continue;
+                    // Spread large municipal programmes across the whole
+                    // construction season. Neighbouring addresses have stable
+                    // starts; small painted orders retain the longer site cycle.
+                    bool citywide=rule==DistrictPolicy.Inherit;
+                    int lag=(int)(CityRng.Hash(city.Site.Seed,(long)b.Centre.X,(long)b.Centre.Y)%(citywide?13u:5u))*10;
+                    if(!Ready(b,worked,lag,citywide?10:30))continue;
                     b.Storeys=targetFloors;
                     b.Kind=targetFloors>=8?CityBuildingKind.Highrise:CityBuildingKind.Midrise;
-                    if(!business)p.Use=targetFloors>=8?CivicUse.Towers:CivicUse.Flats;
                     Enhanced++;
                 }
             }
