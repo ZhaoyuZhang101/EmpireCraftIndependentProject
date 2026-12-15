@@ -30,6 +30,28 @@ namespace Orbis.Flat
             var clear=pos-axis*36;
             return occupied && !TramCrossing(clear-kerb,clear+kerb);
         }
+
+        internal (int piers,int stripes,double closest,double longest) ValidationTramFeet()
+        {
+            int supports=0;
+            double closest=double.PositiveInfinity,longest=0;
+            foreach(var train in streetTrams)
+            {
+                if(!train.Line.Elevated)continue;
+                var positions=tramSupports[train.Line.Number-1];
+                double last=0;
+                foreach(double d in positions)
+                {
+                    var p=train.Line.At(d);
+                    foreach(var stripe in ownStripes)
+                        closest=Math.Min(closest,CityGeometry.SegmentDistance(p,stripe.a,stripe.b,out _));
+                    longest=Math.Max(longest,d-last);
+                    last=d;
+                    supports++;
+                }
+            }
+            return (supports,ownStripes.Count,closest,longest);
+        }
     }
 
     public static partial class LivingCityPlayProbe
@@ -103,6 +125,13 @@ namespace Orbis.Flat
                 $"position={stop.Point} stops={v.TramStops} spans={v.TramSupports} portal={v.TramPortals} pieces={v.TramPieces}");
             Check(high==line.Elevated && (high?v.TramPortals==v.TramStops:v.TramPortals==0),
                 "wrong generation of station");
+            if(high)
+            {
+                var seats=v.ValidationTramFeet();
+                Report($"LRT foundations={seats.piers}, live crossings={seats.stripes}, nearest={seats.closest:F3}m, max span={seats.longest:F2}m");
+                Check(seats.piers>0 && seats.stripes>0 && seats.closest>=CityLightRailPiers.Setback &&
+                    seats.longest<=46,"a viaduct footing blocks the live crossings");
+            }
             capture(tag+"-district");
             CityPoint Focus(CityLightRail.Stop station)
             {
@@ -168,6 +197,48 @@ namespace Orbis.Flat
                 $"arrival={trip.Station+1} clock={v.WalkClock:F2}");
             Check(trip.Passengers==before-2 && v.TramCustomers>=2,"alighting failed");
             capture(tag+"-alighting");
+            // Keep following the same two people to the pavement. Do not
+            // move the train or the actors by setting a world transform.
+            if(high)
+            {
+                target.Centre=line.Stops[next].Access;
+                await aim(target,31);
+            }
+            else
+            {
+                target.Centre=line.Stops[next].Point;
+                await aim(target,24);
+            }
+            if(!trip.Doors)Arrive(next,4.38);
+            double stopClock=CityLightRail.Run.Dwell*.5-trip.Pause;
+            async Task Follow(double metres)
+            {
+                double when=(metres-.673)/1.22;
+                trip.Advance(when-stopClock);
+                stopClock=when;
+                await tick(0);
+            }
+            if(high)
+            {
+                var alighting=line.Stops[next];
+                double liftZ=Math.Abs(CityPoint.Dot(alighting.Access-alighting.Point,alighting.Along));
+                double longest=11.311+liftZ-.341+CityLightRail.CoachCentre-CityLightRailArt.DoorOffset;
+                await Follow(longest-.42);
+                Check(v.TramDoorsAtLift==1 && v.TramCustomers>0,"lift never opened on platform");
+                capture(tag+"-concourse");
+                await Follow(longest+7.84);
+                Check(v.TramDoorsAtLift==1 && v.TramWalksAtStreet==2,"lift did not carry passengers to street");
+            }
+            else
+            {
+                await Follow(16.56);
+                Check(v.TramWalksAtStreet==2,"tram passengers did not use the stairs");
+            }
+            Report($"LRT {tag} street transfers={v.TramWalksAtStreet} open lift landings={v.TramDoorsAtLift}");
+            capture(tag+"-pavement");
+            target.Centre=Focus(line.Stops[next]);
+            await aim(target,36);
+            Arrive(next,4.38);
             double day=app.World.Day;
             try
             {

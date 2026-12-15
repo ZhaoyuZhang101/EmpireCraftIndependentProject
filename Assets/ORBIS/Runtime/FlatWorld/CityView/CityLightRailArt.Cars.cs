@@ -173,6 +173,35 @@ namespace Orbis.Flat
             g.Box(0,Power-.069f,-1.377f,1.558f,.069f,.122f,0x394246);
         }
 
+        // Behind the mullions and the moving doors. Emissive panes are a
+        // separate instanced insert so a parked train can switch them off.
+        static void Cabin(CityStreetCraft g,bool high,bool detail)
+        {
+            for(int s=-1;s<=1;s+=2)
+            {
+                void Window(float from,float to,int count)
+                {
+                    float pitch=(to-from)/count;
+                    for(int k=0;k<count;k++)
+                    {
+                        float z=from+(k+.5f)*pitch;
+                        bool dim=((k+s+4)%3)==1;
+                        int colour=high?(dim?0x9d906c:0xf6d89a):(dim?0xa36731:0xefaa62);
+                        g.Box(s*1.262f,1.976f,z,.012f,.92f,pitch-.181f,colour|LED);
+                        if(!detail)continue;
+                        g.Box(s*1.268f,2.708f,z,.017f,.052f,pitch-.182f,0x4c5354);
+                        if(dim)continue;
+                        float seat=z-.056f;
+                        g.Box(s*1.275f,1.954f,seat,.015f,.332f,.356f,Dark,.014f,.224f);
+                        g.Box(s*1.275f,2.267f,seat,.013f,.219f,.204f,Dark);
+                    }
+                }
+                Window(-4.238f,-2.789f,high?1:2);
+                Window(-1.491f,1.491f,high?2:4);
+                Window(2.789f,3.574f,1);
+            }
+        }
+
         static void Lamps(CityStreetCraft g,bool high,bool head)
         {
             for(int s=-1;s<=1;s+=2)

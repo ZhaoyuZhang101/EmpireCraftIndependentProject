@@ -6,7 +6,7 @@ namespace Orbis.Flat
     internal enum LightRailPart
     {
         Way, Support, Terminal, Platform, Walkway, Lift, Rail,
-        Body, Truck, Door, Collector, Joint, Head, Tail
+        Body, Truck, Door, Collector, Joint, Head, Tail, Cabin, LiftDoor
     }
 
     // Metre-authored kit. +Z follows the rail, +X points from the track to
@@ -40,6 +40,8 @@ namespace Orbis.Flat
                 case LightRailPart.Joint: Joint(g,detail);break;
                 case LightRailPart.Head: Lamps(g,high,true);break;
                 case LightRailPart.Tail: Lamps(g,high,false);break;
+                case LightRailPart.Cabin: Cabin(g,high,detail);break;
+                case LightRailPart.LiftDoor: LiftDoor(g,detail);break;
             }
             return g.Finish($"City / {(high?"viaduct":"tram")} {part} {number} {(detail?"close":"district")}");
         }
@@ -142,7 +144,7 @@ namespace Orbis.Flat
 
         // Black field and line number also remain legible to players who
         // cannot distinguish the three route hues. The face reads from +Z.
-        static void Number(CityStreetCraft g,float x,float y,float z,int id,float size,int colour)
+        static void Number(CityStreetCraft g,float x,float y,float z,int id,float size,int colour,bool reverse=false)
         {
             int mask=id==2?0x5b:id==3?0x4f:0x06;
             for(int i=0;i<7;i++)
@@ -151,7 +153,9 @@ namespace Orbis.Flat
                 bool bar=i==0 || i==3 || i==6;
                 float along=bar?0:(i<=2?.245f:-.245f);
                 float up=i switch {0=>.46f,1 or 5=>.23f,2 or 4=>-.23f,3=>-.46f,_=>0};
-                g.Box(x+along*size,y+(up-(bar?.049f:.217f))*size,z,
+                // From +Z, viewer-right is local -X. Keep the back panel
+                // legible too when looking back along the opposite track.
+                g.Box(x+(reverse?along:-along)*size,y+(up-(bar?.049f:.217f))*size,z,
                     (bar?.496f:.091f)*size,(bar?.098f:.434f)*size,.023f,colour);
             }
         }
@@ -174,8 +178,18 @@ namespace Orbis.Flat
             {
                 g.Box(2.71f,0,0,2.62f,Floor-.091f,length,Brick|Masonry);
                 for(int side=-1;side<=1;side+=2)
-                for(int step=0;step<5;step++)
-                    g.Box(2.71f,0,side*(length*.5f+.161f+step*.307f),2.32f,(5-step)*Floor/6,.311f,Stone);
+                {
+                    for(int step=0;step<5;step++)
+                        g.Box(2.71f,0,side*(length*.5f+.161f+step*.307f),2.32f,.12f+(5-step)*(Floor-.12f)/6,.311f,Stone);
+                    // Flush setts from the stair foot to the pedestrian kerb.
+                    // Industrial streets predate painted zebra crossings.
+                    float apron=side*14.061f;
+                    g.Box(5.291f,.117f,apron,7.546f,.021f,1.362f,0xb7b3a4|Masonry);
+                    for(int end=-1;end<=1;end+=2)
+                        g.Box(5.291f,.129f,apron+end*.669f,7.55f,.014f,.059f,0x6f6e65);
+                    if(detail)
+                        for(int k=0;k<18;k++)g.Box(1.794f+k*.412f,.137f,apron,.014f,.006f,1.271f,0x918f83);
+                }
             }
             g.Box(2.733f,Floor-.115f,0,2.667f,.115f,length,high?0xc7ccca:0xcabfac);
             g.Box(1.652f,Floor,0,.288f,.022f,length-.22f,Amber);
@@ -197,7 +211,7 @@ namespace Orbis.Flat
                 float roof=s*7.85f;
                 for(int end=-1;end<=1;end+=2)
                 {
-                    float z=roof+end*3.019f;
+                    float z=roof+end*3.296f;
                     g.Box(3.72f,Floor,z,.16f,3.12f,.16f,metal);
                     if(!detail)continue;
                     g.Beam(new Vector3(3.72f,3.22f,z),new Vector3(1.68f,4.045f,z),.082f,.084f,metal);
@@ -221,8 +235,11 @@ namespace Orbis.Flat
             g.Box(3.64f,3.482f,0,1.194f,1.236f,.167f,line);
             if(detail)
             {
-                g.Box(3.64f,3.566f,.086f,.91f,1.041f,.04f,Dark);
-                Number(g,3.64f,4.079f,.117f,number,.734f,0xfff7de|LED);
+                for(int sign=-1;sign<=1;sign+=2)
+                {
+                    g.Box(3.64f,3.566f,sign*.086f,.91f,1.041f,.04f,Dark);
+                    Number(g,3.64f,4.079f,sign*.117f,number,.734f,0xfff7de|LED,sign<0);
+                }
                 g.Box(3.64f,3.421f,0,1.213f,.062f,.204f,Silver);
             }
         }
@@ -273,8 +290,6 @@ namespace Orbis.Flat
                 float y=floor==0?bottom:Floor;
                 g.Box(-1.294f,y,0,.097f,2.462f,1.889f,Dark);
                 g.Box(-1.372f,y+2.299f,0,.106f,.138f,1.729f,0xffefd6|CityStreetCraft.Light);
-                for(int s=-1;s<=1;s+=2)
-                    g.Box(-1.346f,y,s*.392f,.069f,2.146f,.746f,0x829398);
             }
             if(!detail)return;
             for(int i=0;i<8;i++)g.Box(0,bottom+height+.266f,-1.083f+i*.314f,1.83f,.065f,.089f,Steel);
@@ -282,6 +297,15 @@ namespace Orbis.Flat
             Number(g,0,bottom+3.51f,1.562f,number,.928f,0xfff4db|LED);
             g.Box(0,Floor+.14f,1.517f,1.372f,1.428f,.079f,Dark);
             Number(g,0,Floor+.85f,1.568f,number,.892f,0xfff4db|LED);
+        }
+
+        static void LiftDoor(CityStreetCraft g,bool detail)
+        {
+            g.Box(0,0,0,.068f,2.146f,.746f,0x829398);
+            if(!detail)return;
+            g.Box(-.031f,1.043f,0,.022f,.859f,.462f,0x304d60);
+            g.Box(-.046f,1.8f,0,.011f,.069f,.46f,0x96bbc5);
+            g.Box(-.039f,.672f,0,.013f,.073f,.602f,Silver);
         }
     }
 }

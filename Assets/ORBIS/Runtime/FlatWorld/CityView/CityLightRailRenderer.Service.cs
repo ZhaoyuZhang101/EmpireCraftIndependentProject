@@ -49,6 +49,7 @@ namespace Orbis.Flat
                 }
                 if(service.Parked)continue;
                 TramPiece(head?LightRailPart.Head:LightRailPart.Tail,unit,high,close);
+                if(night)TramPiece(LightRailPart.Cabin,unit,high,close);
                 TramLamps++;
                 if(!night && StreetRainAmount<.51f)continue;
                 var forward=unit.MultiplyVector(Vector3.forward);
@@ -71,15 +72,15 @@ namespace Orbis.Flat
         // The two visible fares walk the same measured path in reverse.
         // Their stride through the threshold coincides with the load change,
         // only once the two sliding leaves have fully cleared the entrance.
-        void DrawTramFares(StreetTram service,int index,Matrix4x4 platform,Vector3 lift)
+        static bool TramExchange(StreetTram service,int index,out bool boarding,out float travelled)
         {
-            if(actors.SubmittedPeople>=actors.Limit)return;
+            boarding=false;
+            travelled=-1;
             var trip=service.Trip;
-            bool boarding;
             double seconds;
             if(trip.Station==index)
             {
-                if(!trip.Doors && !trip.Boarding)return;
+                if(!trip.Doors && !trip.Boarding)return false;
                 boarding=trip.Boarding;
                 seconds=trip.Doors?CityLightRail.Run.Dwell*.5-trip.Pause:
                     -trip.SecondsToPlatform-CityLightRail.Run.Dwell*.5;
@@ -89,9 +90,45 @@ namespace Orbis.Flat
                 boarding=false;
                 seconds=trip.SecondsOut+CityLightRail.Run.Dwell*.5;
             }
-            else return;
-            float travelled=.673f+(float)seconds*(boarding?-1.22f:1.22f);
-            if(travelled<0 || travelled>24)return;
+            else return false;
+            travelled=.673f+(float)seconds*(boarding?-1.22f:1.22f);
+            return travelled>=0 && travelled<=33;
+        }
+
+        static float LiftThreshold(float z,int side)
+        {
+            float goal=z+side*.341f;
+            float door=side*((float)CityLightRail.CoachCentre-DoorOffset);
+            // The survey places the lift 2.1 m past the outside shoulder.
+            return 11.934f-.623f+Mathf.Abs(goal-door);
+        }
+
+        void DrawTramExchange(StreetTram service,int index,Matrix4x4 platform,Vector3 lift,bool close)
+        {
+            bool high=service.Line.Elevated;
+            bool active=TramExchange(service,index,out bool boarding,out float travelled) && !service.Parked;
+            float liftExit=0;
+            if(high)
+            {
+                float left=LiftThreshold(lift.z,-1),right=LiftThreshold(lift.z,1);
+                // Both passengers use the same lift. It departs after the
+                // second person enters, with a six-second ride between doors.
+                liftExit=Mathf.Max(left,right)+7.32f;
+                static float Gap(float distance)=>Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.91f,.72f,Mathf.Abs(distance)));
+                for(int floor=0;floor<=1;floor++)
+                {
+                    float y=floor==0?.059f-service.Deck:Floor;
+                    float open=active?floor==0?Gap(travelled-liftExit):
+                        Mathf.Max(Gap(travelled-left),Gap(travelled-right)):0;
+                    if(open>.91f)TramDoorsAtLift++;
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        var panel=new Vector3(lift.x-1.346f,y,lift.z+s*(.392f+open*.708f));
+                        TramPiece(LightRailPart.LiftDoor,platform*Matrix4x4.Translate(panel),true,close);
+                    }
+                }
+            }
+            if(!active || actors==null || actors.SubmittedPeople>=actors.Limit || frame.PixelsPerMetre<6.5f)return;
             for(int n=0;n<2;n++)
             {
                 if(actors.SubmittedPeople>=actors.Limit)break;
@@ -99,17 +136,33 @@ namespace Orbis.Flat
                 float z=side*((float)CityLightRail.CoachCentre-DoorOffset);
                 var exit=new Vector3(.623f,Floor+.023f,z);
                 var lane=new Vector3(2.46f+.38f*n,Floor+.023f,z);
-                bool high=service.Line.Elevated;
-                float goal=high?lift.z+side*.375f:side*11.79f;
+                float goal=high?lift.z+side*.341f:side*11.79f;
                 var bend=new Vector3(lane.x,lane.y,goal);
-                var end=high?new Vector3(lift.x-1.536f,lane.y,goal):
-                    new Vector3(lane.x,.137f,side*13.299f);
+                var end=high?new Vector3(lift.x-1.346f,lane.y,goal):
+                    new Vector3(lane.x,.151f,side*14.061f);
                 float a=lane.x-exit.x;
                 float b=a+Mathf.Abs(bend.z-lane.z);
                 float c=b+(end-bend).magnitude;
-                if(travelled>c)continue;
                 Vector3 position,direction;
-                if(travelled<a)
+                if(travelled>c)
+                {
+                    // Complete the walk to the real pavement. A passenger in
+                    // the opaque shaft is absent from the Han drawing budget.
+                    if(high)
+                    {
+                        if(travelled<liftExit || travelled>liftExit+1.90f)continue;
+                        direction=Vector3.left;
+                        position=new Vector3(end.x-(travelled-liftExit),.117f-service.Deck,goal);
+                    }
+                    else
+                    {
+                        if(travelled>c+10.121f-end.x)continue;
+                        direction=Vector3.right;
+                        position=end+direction*(travelled-c);
+                        position.y+=.048f*Mathf.InverseLerp(8.89f,9.19f,position.x);
+                    }
+                }
+                else if(travelled<a)
                 {
                     position=Vector3.Lerp(exit,lane,travelled/a);
                     direction=Vector3.right;
@@ -122,6 +175,7 @@ namespace Orbis.Flat
                 else
                 {
                     position=Vector3.Lerp(bend,end,(travelled-b)/(c-b));
+                    if(!high)position.y=Mathf.Lerp(lane.y,end.y,Mathf.InverseLerp(11.81f,13.44f,Mathf.Abs(position.z)));
                     direction=high?Vector3.right:Vector3.forward*side;
                 }
                 var world=platform.MultiplyPoint3x4(position);
@@ -140,11 +194,13 @@ namespace Orbis.Flat
                 float outside=Mathf.InverseLerp(1.49f,2.37f,position.x);
                 if(Mathf.Abs(position.z)>4.4f && Mathf.Abs(position.z)<11.22f)
                     outside*=Mathf.InverseLerp(3.84f,4.51f,position.x);
-                if(high)outside*=Mathf.InverseLerp(0,.89f,c-travelled);
+                if(high)outside=travelled>c?Mathf.InverseLerp(0,.93f,travelled-liftExit):
+                    outside*Mathf.InverseLerp(0,.89f,c-travelled);
                 fare.RainDoor(outside);
                 var facing=Quaternion.LookRotation(direction*(boarding?-1:1));
                 int pose=548+service.Line.Number*18+slot;
                 actors.Add(fare,pose,platform*Matrix4x4.TRS(position,facing,Vector3.one),streetTime);
+                if(travelled>c)TramWalksAtStreet++;
                 TramCustomers++;
             }
         }

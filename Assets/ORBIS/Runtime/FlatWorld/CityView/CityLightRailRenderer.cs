@@ -57,6 +57,7 @@ namespace Orbis.Flat
         readonly List<StreetTram> streetTrams=new(3);
         readonly Dictionary<(LightRailPart,bool,bool,int),Mesh> tramModels=new();
         Task<CityLightRail> railSurvey;
+        double[][] tramSupports;
         CityLightRail lightRail;
         bool railUnavailable;
         internal IReadOnlyList<StreetTram> StreetTrams=>streetTrams;
@@ -67,6 +68,8 @@ namespace Orbis.Flat
         internal int TramSupports {get;private set;}
         internal int TramPieces {get;private set;}
         internal int TramLamps {get;private set;}
+        internal int TramDoorsAtLift {get;private set;}
+        internal int TramWalksAtStreet {get;private set;}
         bool HasSurfaceTram=>streetTrams.Count>0 && !streetTrams[0].Line.Elevated;
 
         void ReleaseLightRail()
@@ -80,6 +83,7 @@ namespace Orbis.Flat
             tramModels.Clear();
             streetTrams.Clear();
             lightRail=null;
+            tramSupports=null;
             railSurvey=null;
             railUnavailable=false;
         }
@@ -164,6 +168,7 @@ namespace Orbis.Flat
         void DrawLightRail()
         {
             TramCoaches=TramStops=TramCustomers=TramPortals=TramSupports=TramPieces=TramLamps=0;
+            TramDoorsAtLift=TramWalksAtStreet=0;
             if(!ReadLightRail())return;
             int minute=LocalMinute();
             bool night=Town?.IsNight==true || minute<328 || minute>=1152;
@@ -224,8 +229,11 @@ namespace Orbis.Flat
                     TramPiece(LightRailPart.Way,Matrix4x4.TRS(mid,turn,scale),high,close);
                 }
             }
-            foreach(double metres in line.Supports)
+            var piers=high && tramSupports!=null?tramSupports[line.Number-1]:null;
+            int countFeet=piers?.Length??line.Supports.Count;
+            for(int i=0;i<countFeet;i++)
             {
+                double metres=piers==null?line.Supports[i]:piers[i];
                 var centre=P(line.At(metres),deck);
                 if(!frame.Visible(centre,8.9f))continue;
                 int side=1;
@@ -281,8 +289,7 @@ namespace Orbis.Flat
                     AddRadiance(light,4.87f,line.Elevated?new Vector4(.79f,.91f,1,.84f):new Vector4(1,.66f,.33f,.79f));
                 }
             }
-            if(!service.Parked && actors!=null && frame.PixelsPerMetre>=6.5f)
-                DrawTramFares(service,index,platform,landing);
+            DrawTramExchange(service,index,platform,landing,close);
         }
     }
 }

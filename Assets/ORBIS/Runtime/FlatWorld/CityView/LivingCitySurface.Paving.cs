@@ -83,6 +83,7 @@ namespace Orbis.Flat
                     yardGeo=null;
                     ownWalks=baking.Result.Footways;
                     ownStripes=baking.Result.Crossings;
+                    tramSupports=baking.Result.RailFeet;
                     StreetSignals=baking.Result.Signals;
                     if(districtOwner!=null || plan.Era<4)
                     {
