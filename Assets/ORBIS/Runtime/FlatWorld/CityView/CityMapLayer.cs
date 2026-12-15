@@ -11,7 +11,7 @@ namespace Orbis.Flat
     /// <summary>
     /// The towns on the world map as flat street maps (the look of an online map) instead of enlarged models:
     /// each visible town's grown street plan is painted to a picture and laid on the terrain over the ground the
-    /// town covers. Far away the built-up area and main roads show; close in, every street and house outline.
+    /// town covers. Both resolutions preserve the same rooftops and streets. Mips handle the distance.
     /// Growing and painting run on worker threads; a town shows once its picture is ready.
     /// A town under attack is drawn the same way with the siege marked on it: the besiegers' lines, the battered
     /// and breached stretches of the wall fought over, the outer walls already lost. While the siege lasts the
@@ -630,12 +630,15 @@ namespace Orbis.Flat
                             painted.Outposts.Add((work.Centre, radius,
                                 Premultiply(CityMapRaster.Render(result.City, result.Layout, 96, radius, true, outpost: work))));
                         }
-                        painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, FarSize, half, false, marks,
+                        // The first sheet also fills the screen until the close-up finishes. Keep
+                        // the parcel footprints and local streets even on the 512px upload.
+                        painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, FarSize, half, true, marks,
                             reuse: pixels.Take(FarSize),fields:fields));
                         if (initial != null) initial.Ready = painted;
                     }
-                    if (wantNear) painted.Near = Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks,
-                        reuse: pixels.Take(nearSize),fields:fields));
+                    if (wantNear) painted.Near = nearSize == FarSize && painted.Far != null ? painted.Far :
+                        Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks,
+                            reuse: pixels.Take(nearSize),fields:fields));
                     if (spare != null) spare.Result = result;
 #if UNITY_EDITOR
                     if(timing!=null)timing.Paint=timing.Age;
@@ -767,7 +770,7 @@ namespace Orbis.Flat
                     e.Pending=null;
 #endif
                     buffers.Return(painted.Far);
-                    buffers.Return(painted.Near);
+                    if (!ReferenceEquals(painted.Far, painted.Near)) buffers.Return(painted.Near);
                     painted.Far = painted.Near = null;
                 }
             }

@@ -161,6 +161,33 @@ namespace Orbis.Flat
 
     internal sealed partial class CityMapLayer
     {
+        // Read the real first sheet even after the GPU has switched to the
+        // 2K one. A valid station and a non-empty lot do not prove a roof was drawn.
+        internal (int painted,int eligible) RailFirstRoofs(int key,CityViewResult view)
+        {
+            var entry=entries[key];
+            if(!entry.Far || entry.Far.width!=FarSize)return default;
+            var rgba=entry.Far.GetPixelData<Color32>(0);
+            var centre=view.City.Site.Centre;
+            double mpp=2d*entry.Half/FarSize;
+            int painted=0,eligible=0;
+            foreach(var lot in view.Layout.Lots)
+            foreach(var b in lot.Buildings)
+            {
+                if(b.Facility!=null || b.Storeys>=4 || b.Construction>0 ||
+                   b.Kind is CityBuildingKind.Pen or CityBuildingKind.Hearth ||
+                   Math.Min(b.Width,b.Depth)<4*mpp)continue;
+                int x=(int)Math.Floor((b.Centre.X-centre.X)/mpp+FarSize*.5);
+                int y=(int)Math.Floor((b.Centre.Y-centre.Y)/mpp+FarSize*.5);
+                if((uint)x>=FarSize || (uint)y>=FarSize)continue;
+                eligible++;
+                var colour=CityMapRaster.BuildingColour(b.Kind);
+                var ink=rgba[y*FarSize+x];
+                if(ink.r==colour.r && ink.g==colour.g && ink.b==colour.b && ink.a==255)painted++;
+            }
+            return (painted,eligible);
+        }
+
         internal string MapTiming(int key)
         {
             if(!entries.TryGetValue(key,out var item) || item.Last==null)return "no new print";
@@ -804,6 +831,9 @@ namespace Orbis.Flat
                 await CentreOn(centre,71);
                 await Wait(()=>RegionalPassengerService.Query(world,out _),"island timetable",120);
                 await Wait(()=>keys.All(k=>demo.CityMaps?.Access(k)?.Era==5),"three island plans",125);
+                if(fresh)ClearShot("rail-delta-first");
+                await Wait(()=>keys.All(k=>demo.CityMaps.HasNear(k) && demo.CityMaps.StreetPlan(k)?.Era==5),
+                    "three complete island maps",125);
                 await Frames(28);
                 var roads=demo.Roads;
                 foreach(var key in keys)
@@ -811,8 +841,11 @@ namespace Orbis.Flat
                     var town=demo.FindSiteForCity(key);
                     var district=demo.CityMaps.StreetPlan(key);
                     var station=demo.CityMaps.Access(key)?.Railway;
-                    if(district!=null)WriteCase(town,district);
-                    if(station==null || district==null)continue;
+                    Check(station!=null && district!=null,"missing station or street plan "+key);
+                    WriteCase(town,district);
+                    var roofs=demo.CityMaps.RailFirstRoofs(key,district);
+                    Report($"FIRST #{key} visible low-rise roofs={roofs.painted}/{roofs.eligible}");
+                    Check(roofs.eligible>=10 && roofs.painted>=.75*roofs.eligible,"empty first sheet "+key);
                     var homes=district.Layout.Lots.SelectMany(l=>l.Buildings);
                     int close=homes.Count(b=>CityPoint.Distance(station.Stop,b.Centre)<110);
                     Report($"TOWN {key} {town.Name} built within 110m={close}, station={station.Stop}, headhouse={station.Hall} square={station.Square}");
@@ -921,6 +954,8 @@ namespace Orbis.Flat
                 await CentreOn(site.Location,84);
                 await Wait(()=>RegionalPassengerService.Query(demo.Empire,out _),"live timetable",120);
                 await Wait(()=>keys.All(k=>demo.CityMaps?.Access(k)?.Railway!=null),"live island platforms",140);
+                await Wait(()=>keys.All(k=>demo.CityMaps.HasNear(k) && demo.CityMaps.StreetPlan(k)?.Era==5),
+                    "three live island maps",140);
                 await Frames(30);
                 var roads=demo.Roads;
                 var live=Directory.CreateDirectory(Path.Combine(Folder,"live")).FullName;
@@ -930,7 +965,7 @@ namespace Orbis.Flat
                     Report($"LIVE #{k} at={stop.Stop.X:R},{stop.Stop.Y:R} axis={stop.Axis.X:R},{stop.Axis.Y:R} "+
                         $"reach={stop.NegativeReach:F2}/{stop.PositiveReach:F2} ends={stop.NegativeTerminus}/{stop.PositiveTerminus}");
                     var actual=demo.CityMaps.StreetPlan(k);
-                    if(actual==null)continue;
+                    Check(actual!=null,"missing live island plan "+k);
                     WriteCase(demo.FindSiteForCity(k),actual,live);
                     Report($"LIVE #{k} era={actual.Era} pop={actual.Population} graph={actual.City.Graph.Encode().Length} stop={actual.City.Station}");
                 }
