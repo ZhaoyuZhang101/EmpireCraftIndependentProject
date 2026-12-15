@@ -42,8 +42,11 @@ namespace Orbis.Flat
                     var plan=StreetMaps.Access(id);
                     if(plan?.Railway==null || plan.Era<4)return;
                     float ppm=CityMapLayer.PixelsPerMetre(nav,town,angle);
+                    // The street composite already attenuates the entire
+                    // regional sheet. Let the icon stay legible until the
+                    // last part of that transition, then retire its hit box.
                     float fade=Mathf.SmoothStep(0,1,Mathf.InverseLerp(14,28,nav.PixelsPerTile))*
-                        Mathf.SmoothStep(1,0,Mathf.InverseLerp(1.62f,2.13f,ppm))*nav.ParchmentSceneryWeight;
+                        Mathf.SmoothStep(1,0,Mathf.InverseLerp(1.86f,2.13f,ppm))*nav.ParchmentSceneryWeight;
                     if(fade<=.025f)return;
                     var location=Terminus(town,plan);
                     if(!nav.InPassengerWindow(location,out var screen) ||

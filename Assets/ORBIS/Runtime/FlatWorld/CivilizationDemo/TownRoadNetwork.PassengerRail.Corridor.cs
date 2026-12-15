@@ -308,6 +308,51 @@ namespace Orbis.Flat
             return lead>(positive?terminal.PositiveReach:terminal.NegativeReach)+unit*.61?lead:0;
         }
 
+        // Reuse the broad-phase survey and the preceding projected point
+        // across each candidate. No reference to a city survives the survey.
+        struct RailWindow
+        {
+            readonly PlanetVector east,north;
+            readonly double radius,width;
+            int run,row;
+            CityPoint last;
+
+            internal RailWindow(TownSite town,CityStreetAccess access,double width)
+            {
+                var chart=PlanetCoordinateSystem.LocalFrame(town.Location,default,1);
+                east=chart.East;
+                north=chart.North;
+                this.width=width;
+                radius=(access.ObstacleRadius+width)*town.Scale+1e-6;
+                run=row=0;
+                last=default;
+            }
+
+            static bool SameSide(PlanetVector a,PlanetVector b,PlanetVector axis,double limit)
+            {
+                double x=PlanetVector.Dot(a,axis),y=PlanetVector.Dot(b,axis);
+                return x>limit && y>limit || x< -limit && y< -limit;
+            }
+
+            internal bool Blocked(TownSite town,CityStreetAccess access,PlanetVector a,PlanetVector b,
+                PlanetLocation[] candidate,int pass,int i)
+            {
+                // The local map is the tangent-plane projection times
+                // theta/sin(theta) >= 1. Both endpoints outside the same
+                // edge stay outside after projection. If either might be
+                // inside, retain the original exact parcel and field tests.
+                if(SameSide(a,b,east,radius) || SameSide(a,b,north,radius))return false;
+                var x=run==pass && row==i?last:RailLocal(town,candidate[i-1]);
+                var y=RailLocal(town,candidate[i]);
+                run=pass;
+                row=i+1;
+                last=y;
+                return access.Parcels.Blocked(x,y,width) || access.Curtains?.Blocked(x,y,width)==true ||
+                    access.Crops?.Blocked(x,y,width+CityLayout.FieldVerge)==true;
+            }
+        }
+        RailWindow[] railWindows=Array.Empty<RailWindow>();
+
         // Adjacent cities may be only a few cells apart. Their surveyed stops
         // can be well off both city-centre cells, so retaining those centres as
         // waypoints would double back through houses and produce several tiny
@@ -374,6 +419,14 @@ namespace Orbis.Flat
             track[0]=way[0];track[track.Length-1]=way[way.Count-1];
             double best=double.MaxValue;
             bool found=false;
+            if(railWindows.Length<railTowns.Count)railWindows=new RailWindow[Math.Max(8,railTowns.Count*2)];
+            for(int k=0;k<railTowns.Count;k++)
+            {
+                var (town,access)=railTowns[k];
+                bool seat=town==from || town==to;
+                railWindows[k]=new RailWindow(town,access,angle*(seat?.04:.068)/town.Scale+.14);
+            }
+            int pass=0;
             var chord=(end-start).Normalized;
             // A cubic whose control points both face back along the chord
             // can make a cusp immediately outside a common throat. Join two
@@ -425,19 +478,22 @@ namespace Orbis.Flat
                     candidate[1]=switchA;
                     candidate[candidate.Length-2]=switchB;
                 }
+                if(penalty>=best)return;
+                pass++;
+                var before=PlanetCoordinateSystem.SurfaceNormal(candidate[0]);
                 bool underground=false;
                 for(int i=1;i<candidate.Length;i++)
                 {
+                    var after=PlanetCoordinateSystem.SurfaceNormal(candidate[i]);
                     bool covered=false;
-                    foreach(var (town,access) in railTowns)
+                    for(int k=0;k<railTowns.Count;k++)
                     {
-                        bool seat=town==from || town==to;
-                        var x=RailLocal(town,candidate[i-1]);
-                        var y=RailLocal(town,candidate[i]);
-                        double w=angle*(seat?.04:.068)/town.Scale+.14;
-                        if(access.Parcels.Blocked(x,y,w) || access.Curtains?.Blocked(x,y,w)==true ||
-                            access.Crops?.Blocked(x,y,w+CityLayout.FieldVerge)==true){covered=true;break;}
+                        var (town,access)=railTowns[k];
+                        if(!railWindows[k].Blocked(town,access,before,after,candidate,pass,i))continue;
+                        covered=true;
+                        break;
                     }
+                    before=after;
                     if(covered)
                     {
                         penalty+=Separation(candidate[i-1],candidate[i])/from.Scale;

@@ -161,7 +161,10 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                             float mean = .26*(1-smoothstep(radius-pad,radius+pad,edge));
                             coverage = lerp(coverage,mean,far);
                             ink = lerp(ink,half3(.162,.323,.467),far);
-                            coverage *= 1-smoothstep(.68,.995,_CityStreetBlend);
+                            // Keep the tunnel legible through the transition.
+                            // The street composite also fades this entire sheet.
+                            coverage = saturate(coverage*(1+.31*smoothstep(.28,.78,_CityStreetBlend)));
+                            coverage *= 1-smoothstep(.82,.995,_CityStreetBlend);
                             return fixed4(GammaToLinearSpace(ink)*max(i.illumination,.71h),coverage);
                         }
                         float dash = along / max(.001, _RoadShape.w * 6.2);

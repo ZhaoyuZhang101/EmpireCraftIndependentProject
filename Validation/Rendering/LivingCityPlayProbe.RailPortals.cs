@@ -46,6 +46,28 @@ namespace Orbis.Flat
 
         internal int VisibleCoaches(IntercityRailRun run) => trainHits.Count(t=>t.Stop<0 &&
             t.Run.From==run.From && t.Run.To==run.To && t.Run.DepartureDay==run.DepartureDay);
+
+        internal int StationInk(Color32[] pixels,int width,int height)
+        {
+            // A pickable but effectively invisible pin is still a failed
+            // hand-off. Measure blue ink inside each hit circle after the
+            // street camera has been composited, not in the source atlas.
+            int min=int.MaxValue;
+            foreach(var pin in passengerPins)
+            {
+                int blue=0;
+                for(int y=(int)(pin.screen.y-pin.radius);y<pin.screen.y+pin.radius;y++)
+                for(int x=(int)(pin.screen.x-pin.radius);x<pin.screen.x+pin.radius;x++)
+                {
+                    if((uint)x>=(uint)width || (uint)y>=(uint)height ||
+                        (new Vector2(x+.5f,y+.5f)-pin.screen).sqrMagnitude>pin.radius*pin.radius)continue;
+                    var px=pixels[y*width+x];
+                    if(px.b-px.r>35)blue++;
+                }
+                min=Math.Min(min,blue);
+            }
+            return passengerPins.Count==0?0:min;
+        }
     }
 
     public static partial class LivingCityPlayProbe
@@ -76,8 +98,10 @@ namespace Orbis.Flat
                 if(Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)>34)visible++;
             }
             float clearance=roads.StationSymbolClearance();
-            Report($"TUNNEL ppt={nav.PixelsPerTile:F0} marked={visible}/{count} station-gap={clearance:F1}px");
+            int blue=roads.StationInk(with,cam.pixelWidth,cam.pixelHeight);
+            Report($"TUNNEL ppt={nav.PixelsPerTile:F0} marked={visible}/{count} station-gap={clearance:F1}px pin-ink={blue}px");
             Check(clearance>=1 && !float.IsInfinity(clearance),"station pins overlap or disappeared");
+            Check(blue>35,"station pin washed out during street transition");
             Check(count>100 && visible>count*.065 && visible<count*.6,"tunnel vanished or drew continuous surface ink");
         }
 
