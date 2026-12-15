@@ -24,16 +24,17 @@ namespace Orbis.Flat
             _ => rim ? ((byte)194,(byte)190,(byte)179) : ((byte)252,(byte)250,(byte)244)
         };
 
-        readonly struct Segment
+        internal readonly struct Segment
         {
             public readonly CityPoint A, B;
             public readonly StreetClass Class;
-            public Segment(CityPoint a, CityPoint b, StreetClass kind) { A=a; B=b; Class=kind; }
+            public readonly int Edge;
+            public Segment(CityPoint a, CityPoint b, StreetClass kind,int edge) { A=a; B=b; Class=kind; Edge=edge; }
         }
 
         // Trim degree-two bends only. Quadratic fillets fit inside the reserved
         // verge, and an actual T, bridge or gate keeps its surveyed anchor.
-        static List<Segment> Trace(CityStreetGraph g, bool detail)
+        internal static List<Segment> Trace(CityStreetGraph g, bool detail)
         {
             var result = new List<Segment>(g.Edges.Count);
             var trim = new double[g.Nodes.Count];
@@ -67,7 +68,7 @@ namespace Orbis.Flat
                 {
                     double t = i*.2;
                     var next = CityPoint.Lerp(CityPoint.Lerp(p,n.P,t),CityPoint.Lerp(n.P,q,t),t);
-                    result.Add(new Segment(prev,next,a.Class));
+                    result.Add(new Segment(prev,next,a.Class,i<3?a.Id:b.Id));
                     prev = next;
                 }
             }
@@ -76,7 +77,7 @@ namespace Orbis.Flat
                 if (!e.Alive || !detail && e.Class < StreetClass.Arterial) continue;
                 var a = g.PA(e); var b = g.PB(e);
                 var axis = (b-a).Normalized;
-                result.Add(new Segment(a+axis*trim[e.A],b-axis*trim[e.B],e.Class));
+                result.Add(new Segment(a+axis*trim[e.A],b-axis*trim[e.B],e.Class,e.Id));
             }
             return result;
         }

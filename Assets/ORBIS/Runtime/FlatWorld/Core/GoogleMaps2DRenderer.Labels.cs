@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+
+namespace Orbis.Flat
+{
+    public sealed partial class GoogleMaps2DRenderer
+    {
+        sealed partial class Paper
+        {
+            // Captions live above the vector ink. They share the same ground
+            // anchor on zoom and occupy measured boxes before any UI is made.
+            readonly HashSet<string> printed=new HashSet<string>();
+            readonly List<CityPoint> streetAnchors=new List<CityPoint>();
+            bool Place(CityPoint p,AtlasSymbol type,string name,int ink,bool once=false)
+            {
+                if(string.IsNullOrEmpty(name) || once && printed.Contains(name))return false;
+                var centre=view.Pixel(p);
+                if(centre.X<0 || centre.Y<0 || centre.X>=width || centre.Y>=height)return false;
+                bool district=type==AtlasSymbol.District;
+                bool street=type==AtlasSymbol.Street;
+                bool station=type is AtlasSymbol.Rail or AtlasSymbol.LightRail or AtlasSymbol.Metro;
+                double font=district?16:street?11:12;
+                double w=(font*name.Length+(district?18:street?12:23))*design;
+                double h=(district?28:street?19:23)*design;
+                int count=district || street?1:4;
+                for(int i=0;i<count;i++)
+                {
+                    double offset=(type==AtlasSymbol.Rail?11:station?7:5)*design;
+                    double x=centre.X,y=centre.Y;
+                    if(count>1)
+                    {
+                        if(i==0)x+=offset+w*.5;
+                        if(i==1)x-=offset+w*.5;
+                        if(i==2)y+=offset+h*.5;
+                        if(i==3)y-=offset+h*.5;
+                    }
+                    if(x-w*.5<0 || x+w*.5>width || y-h*.5<0 || y+h*.5>height)continue;
+                    var candidate=new CityMapLabel(p,type,name,ink,x,y,w,h);
+                    bool clear=true;
+                    foreach(var pin in sheet.Labels)
+                    {
+                        if(candidate.Overlaps(pin)){clear=false;break;}
+                        // A caption must never cover a previously placed
+                        // station, even when that station's name is offset.
+                        if(pin.Role!=AtlasSymbol.Rail && pin.Role!=AtlasSymbol.Metro && pin.Role!=AtlasSymbol.LightRail)continue;
+                        var q=view.Pixel(pin.Point);
+                        if(Math.Abs(x-q.X)<w*.5+7*design && Math.Abs(y-q.Y)<h*.5+7*design)
+                        {clear=false;break;}
+                    }
+                    if(!clear)continue;
+                    printed.Add(name);
+                    sheet.Labels.Add(candidate);
+                    if(!district && !street && !station)
+                    {
+                        Line(p,p,3.9*design,0xFFFFFF);
+                        Line(p,p,2.64*design,ink);
+                    }
+                    return true;
+                }
+                return false;
+            }
+
+            void Names()
+            {
+                var city=map.city;
+                if(city.Station is CityPoint main)
+                    Place(main,AtlasSymbol.Rail,city.PassengerTerminal?.Covered==true?"地下火车站":"火车站",StationInk);
+                var names=city.Chronicle;
+                if(names.Port is CityPoint port)Place(port,AtlasSymbol.Ferry,"商港",0x156A93);
+                if(names.Seat is CityPoint seat)Place(seat,AtlasSymbol.Landmark,"历史城心",0x986431);
+
+                // Primary districts remain legible down to the regional zoom.
+                Districts();
+                if(LogicalScale<.19)return;
+                if(map.trams!=null)
+                    foreach(var line in map.trams.Lines)
+                        for(int i=0;i<line.Stops.Count;i++)
+                        {
+                            var stop=line.Stops[i];
+                            if(LogicalScale<.6 && stop.Interchange==0)continue;
+                            var name=stop.Interchange>0?"轨交换乘":"轻轨 "+line.Number+"·"+(i+1);
+                            Place(stop.Point,AtlasSymbol.LightRail,name,TramInk);
+                        }
+                if(LogicalScale>.38)
+                    for(int i=0;i<names.Stops.Count;i++)
+                    {
+                        var stop=names.Stops[i];
+                        MetroAxis(stop,out int ink);
+                        Place(stop,AtlasSymbol.Metro,"地铁 "+(i+1),ink);
+                    }
+                foreach(var building in map.layout.Facilities)Poi(building);
+                foreach(var lot in map.layout.Lots)
+                    foreach(var building in lot.Buildings)
+                        if(building.Landmark!=CityLandmarkKind.None || building.VillageWork!=CountryTrade.None ||
+                           building.Kind==CityBuildingKind.Hall || building.Kind==CityBuildingKind.Palace)Poi(building);
+                if(LogicalScale<.31)return;
+                if(LogicalScale>.55)
+                {
+                    foreach(var gate in map.layout.PreservedGates)
+                        Place(gate.Position,AtlasSymbol.Gate,Compass(gate.Position)+"门遗址",0x98613A,true);
+                    foreach(var wall in map.walls)
+                        foreach(var gate in wall.Portals)
+                            Place(gate.Centre,AtlasSymbol.Gate,Compass(gate.Centre)+"门",0x98613A,true);
+                    foreach(var lot in map.layout.Lots)
+                        foreach(var building in lot.Buildings)
+                            if(building.Landmark==CityLandmarkKind.None && building.VillageWork==CountryTrade.None)Poi(building);
+                }
+                RoadNames();
+            }
+
+            void Poi(CityBuilding building)
+            {
+                if(building.Construction>0 || !Visible(building.Centre,0))return;
+                var p=building.Centre;
+                string name=building.Landmark switch
+                {
+                    CityLandmarkKind.DecoTower=>"退台大厦",CityLandmarkKind.HelixTower=>"螺旋塔",
+                    CityLandmarkKind.SkyBridge=>"双塔连廊",CityLandmarkKind.ForestTower=>"空中花园",
+                    CityLandmarkKind.OperaHouse=>"大剧院",CityLandmarkKind.Stadium=>"体育场",
+                    CityLandmarkKind.Observatory=>"观光塔",CityLandmarkKind.CornerScreen=>"商业广场",
+                    CityLandmarkKind.RailHall=>"铁路站厅",_=>null
+                };
+                if(name!=null){Place(p,AtlasSymbol.Landmark,name,0x8A5F32,true);return;}
+                name=building.VillageWork switch
+                {
+                    CountryTrade.Grain=>"粮仓",CountryTrade.Forest=>"木材场",CountryTrade.Mine=>"矿场",
+                    CountryTrade.Pasture=>"牧场",CountryTrade.Fish=>"渔市",_=>null
+                };
+                if(name!=null){Place(p,AtlasSymbol.Work,name,0x80603B,true);return;}
+                switch(building.Kind)
+                {
+                    case CityBuildingKind.Hall:case CityBuildingKind.TownCentre:
+                        Place(p,AtlasSymbol.Landmark,"市政厅",0x7B5E9C,true);break;
+                    case CityBuildingKind.Palace:Place(p,AtlasSymbol.Landmark,"宫城",0x975634,true);break;
+                    case CityBuildingKind.Academy:Place(p,AtlasSymbol.Education,map.city.Era>=4?"学院":"书院",0x495DA5,true);break;
+                    case CityBuildingKind.Market:case CityBuildingKind.TradeMarket:
+                        Place(p,AtlasSymbol.Market,"集市",0xB7642E,true);break;
+                    case CityBuildingKind.FishingDock:Place(p,AtlasSymbol.Ferry,"渔港",0x176E90,true);break;
+                    case CityBuildingKind.FarmGranary:case CityBuildingKind.Granary:
+                        Place(p,AtlasSymbol.Work,"粮仓",0x84643B,true);break;
+                    case CityBuildingKind.Workshop:Place(p,AtlasSymbol.Work,"工坊",0x7C6053,true);break;
+                    case CityBuildingKind.Factory:Place(p,AtlasSymbol.Work,"工厂",0x7C6053,true);break;
+                    case CityBuildingKind.Watchtower:Place(p,AtlasSymbol.Landmark,"瞭望塔",0x8B5E3C,true);break;
+                }
+            }
+
+            string Compass(CityPoint at)
+            {
+                var d=at-map.city.Site.Centre;
+                if(d.Length<52)return "中";
+                if(Math.Abs(d.X)>2.25*Math.Abs(d.Y))return d.X<0?"西":"东";
+                if(Math.Abs(d.Y)>2.25*Math.Abs(d.X))return d.Y<0?"南":"北";
+                return (d.X<0?"西":"东")+(d.Y<0?"南":"北");
+            }
+
+            void Districts()
+            {
+                var labels=new Dictionary<(string,CivicUse),(CityPoint sum,int count)>();
+                foreach(ref readonly var lot in map.audit.Parcels.AsSpan())
+                {
+                    if(!Visible(lot.Centre,20))continue;
+                    var use=lot.Use switch
+                    {
+                        CivicUse.Towers or CivicUse.Flats=>CivicUse.Homes, CivicUse.Shops=>CivicUse.Commerce,_=>lot.Use
+                    };
+                    var key=(Compass(lot.Centre),use);
+                    labels.TryGetValue(key,out var cell);
+                    labels[key]=(cell.sum+lot.Centre,cell.count+1);
+                }
+                var groups=new List<(string dir,CivicUse use,CityPoint centre,int size)>();
+                foreach(var pair in labels)
+                {
+                    var value=pair.Value;
+                    if(value.count<(LogicalScale>.55?4:9) && pair.Key.Item2!=CivicUse.Park)continue;
+                    groups.Add((pair.Key.Item1,pair.Key.Item2,value.sum*(1.0/value.count),value.count));
+                }
+                groups.Sort((a,b)=>b.size.CompareTo(a.size));
+                int max=Math.Max(2,(int)(width*height/(design*design*72000)));
+                var placed=new List<CityPoint>();
+                foreach(var g in groups)
+                {
+                    if(placed.Count>=max)break;
+                    string tail=g.use switch
+                    {
+                        CivicUse.Homes=>"街区",CivicUse.Commerce=>"商圈",CivicUse.Farming=>"田园",
+                        CivicUse.Industry=>"工业区",CivicUse.Office=>"商务区",CivicUse.Heritage=>"旧城",
+                        CivicUse.Park=>"公园",_=>"市政区"
+                    };
+                    string name=g.dir=="中"?"中央"+tail:g.dir+tail;
+                    bool free=true;
+                    foreach(var pos in placed)
+                        if((pos-g.centre).Length*LogicalScale<161){free=false;break;}
+                    if(!free)continue;
+                    int ink=g.use==CivicUse.Park || g.use==CivicUse.Farming?0x47785A:0x586975;
+                    if(Place(g.centre,AtlasSymbol.District,name,ink,true))placed.Add(g.centre);
+                }
+            }
+
+            void RoadNames()
+            {
+                // Deduplicate repeated pieces of a boulevard. Stable names
+                // derive from the direction and role, never from zoom or time.
+                var g=map.city.Graph;
+                for(StreetClass type=StreetClass.Expressway;type>=StreetClass.Street;type--)
+                {
+                    if(type==StreetClass.Street && LogicalScale<1.35)continue;
+                    foreach(var edge in g.Edges)
+                    {
+                        if(!edge.Alive || edge.Class!=type)continue;
+                        var a=g.PA(edge);var b=g.PB(edge);
+                        var d=b-a;var p=(a+b)*.5;
+                        if(d.Length*LogicalScale<26 || !Visible(p,0))continue;
+                        string tail=edge.Bridge?"桥":map.rings[edge.Id]?"环路":type switch
+                        {
+                            StreetClass.Expressway=>"快速路",StreetClass.Trunk=>"大道",
+                            StreetClass.Arterial=>Math.Abs(d.X)>Math.Abs(d.Y)?"横街":"纵街",_=>"支路"
+                        };
+                        bool free=true;
+                        foreach(var mark in streetAnchors)
+                            if((mark-p).Length*LogicalScale<117){free=false;break;}
+                        if(!free)continue;
+                        if(Place(p,AtlasSymbol.Street,Compass(p)+tail,0x626974,true))streetAnchors.Add(p);
+                    }
+                }
+            }
+        }
+    }
+}
