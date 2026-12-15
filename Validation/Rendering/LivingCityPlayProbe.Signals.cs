@@ -38,7 +38,7 @@ namespace Orbis.Flat
                 else if(edges.Length>4){forks++;reason="fork";}
                 else if(edges.Any(e=>(graph.PA(e)-graph.PB(e)).Length<4.65)){shortArms++;reason="stub";}
                 else if(marks.Any(a=>a==null)){bare++;reason="clearance";}
-                else if(zebras<2){few++;reason="zebras";}
+                else if(zebras==0){few++;reason="zebras";}
                 else if(marks.Any(a=>Block(a.Pole) || a.HasCrossing && Block(a.OppositePole))){occupied++;reason="occupied";}
                 else {forks++;reason="angle";}
                 if(edges.Length>=4 || reason=="ok" || (zebras>=1 && reason!="stub"))
@@ -445,7 +445,7 @@ namespace Orbis.Flat
                         p.r>174 && p.g>110 && p.b<95 && p.r>1.07f*p.g)lit++;
                 }
                 Report($"LAMP {name} at={on} pixels={lit} walk={arm.Walk(view.WalkClock)} batches={view.SignalBatches()}");
-                Check(lit>6,"missing coloured signal in the camera");
+                Check(lit>95,"missing coloured signal in the camera");
             }
             foreach(var night in new[]{false,true})
             {
@@ -506,6 +506,8 @@ namespace Orbis.Flat
                 await Wait(()=>demo.InStreets && view.Site.Key==key && view.Plan.Era==5 && view.Paved,"survey "+key,55);
                 await Frames(78);
                 view.SurveySignalRoutes(Report);
+                if(key==33 || key==60)
+                    Check(view.StreetSignals?.Arms.Any(a=>a.HasCrossing)==true,"missing compact crossing in "+key);
                 if(view.StreetSignals==null)continue;
                 var look=new Vector2(view.Frame.Forward.x,view.Frame.Forward.z).normalized;
                 var chosen=view.StreetSignals.Arms.OrderByDescending(a=>Vector2.Dot(a.Inbound,look)).First();
@@ -513,6 +515,21 @@ namespace Orbis.Flat
                 await CentreOn(town.Offset(pt),scale*38);
                 await Frames(22);
                 Shot("signal-approach-"+key);
+                if(key==48)
+                {
+                    // Node 434 is just beyond a centre survey. Move the real
+                    // camera over the junction before deciding it lacks an arm.
+                    var centre434=view.Plan.City.Graph.P(434);
+                    await CentreOn(town.Offset(new Vector2((float)centre434.X,(float)centre434.Y)),scale*4.5f);
+                    await Frames(55);
+                    view.SurveySignalRoutes(Report);
+                    int arms=view.StreetSignals?.Arms.Count(a=>a.Node==434)??0;
+                    Report($"BORDER 48/434 arms={arms}");
+                    await CentreOn(town.Offset(new Vector2((float)centre434.X,(float)centre434.Y)),scale*26);
+                    await Frames(18);
+                    Shot("signal-four-way");
+                }
+
             }
 
         }

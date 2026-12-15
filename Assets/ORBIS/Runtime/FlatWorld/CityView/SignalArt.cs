@@ -21,10 +21,10 @@ namespace Orbis.Flat
                 int i=(int)part-(int)Part.Red;
                 float x=-Reach+(i-1)*Spacing;
                 int lit=i==0?Red:i==1?Amber:Green;
-                Lens(b,x,Height,-.207f,.168f,lit,detail);
-                // A narrow strip on the visor repeats the lens colour when
-                // the orthographic camera sees the hood almost end-on.
-                b.Box(x,Height+.249f,-.218f,.31f,.027f,.081f,lit);
+                Lens(b,x,Height,-.277f,.168f,lit,detail);
+                // A louvred LED inset on the visor stays visible from above.
+                // Drivers still see a separate, vertical traffic face.
+                b.Drum(x,Height+.300f,-.282f,.137f,.018f,.131f,lit,detail?12:8);
             }
             return b.Finish("Street signal / "+part+(detail?"":" distant"));
         }
@@ -64,17 +64,18 @@ namespace Orbis.Flat
                 for(int i=-1;i<=1;i+=2)
                     b.Box(-Reach+i*.51f,5.436f,-.01f,.065f,.239f,.105f,Black);
             }
-            b.Box(-Reach,Height-.288f,-.062f,1.586f,.576f,.204f,Black);
-            b.Box(-Reach,Height-.268f,-.17f,1.547f,.536f,.027f,Band);
-            b.Box(-Reach,Height-.239f,-.19f,1.488f,.478f,.024f,0x101619);
+            b.Box(-Reach,Height-.288f,-.102f,1.586f,.576f,.264f,Black);
+            b.Box(-Reach,Height-.268f,-.24f,1.547f,.536f,.027f,Band);
+            b.Box(-Reach,Height-.239f,-.26f,1.488f,.478f,.024f,0x101619);
+            b.Box(-Reach,Height+.245f,-.269f,1.506f,.055f,.362f,Black);
             if(!detail)return;
             for(int i=0;i<3;i++)
             {
                 float x=-Reach+(i-1)*Spacing;
-                Lens(b,x,Height,-.203f,.18f,i==0?0x4D2529:i==1?0x51462C:0x1F403D,true);
-                b.Box(x,Height+.214f,-.229f,.405f,.035f,.179f,Black);
+                Lens(b,x,Height,-.273f,.18f,i==0?0x4D2529:i==1?0x51462C:0x1F403D,true);
+                b.Drum(x,Height+.300f,-.282f,.148f,.008f,.145f,0x414C53,12);
                 for(int k=-1;k<=1;k+=2)
-                    b.Box(x+k*.203f,Height+.041f,-.218f,.021f,.188f,.126f,Black);
+                    b.Box(x+k*.203f,Height+.041f,-.288f,.021f,.214f,.158f,Black);
             }
         }
 

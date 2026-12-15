@@ -125,7 +125,9 @@ namespace Orbis.Flat
                         if(dot<best){best=dot;p=j;q=k;}
                     }
                 }
-                if(unsuitable || p<0 || crossings<2)continue;
+                // One surveyed zebra is enough to protect a crossing.
+                // Every incoming direction must still have a real stop line.
+                if(unsuitable || p<0 || crossings==0)continue;
                 int other=-1;
                 float first=12,second=12;
                 for(int j=i;j<end;j++)

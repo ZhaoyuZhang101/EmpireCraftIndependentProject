@@ -19,7 +19,12 @@ namespace Orbis.Flat
 
         void ReleaseSignals()
         {
-            if(signalModels!=null)foreach(var m in signalModels)ReleaseModel(m);
+            if(signalModels!=null)foreach(var m in signalModels)
+            {
+                if(!m)continue;
+                groups.Remove(m);
+                ReleaseModel(m);
+            }
             signalModels=null;
             StreetSignals=null;
         }
