@@ -35,6 +35,8 @@ namespace EmpireCraft.Core
         {
             public int site_key, tier, watch;
             public ulong damage;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public TownReconstruction recovery;
             public int last_volley_month = -1, last_volley_section = -1, last_volley_realm = -1;
             // Multi-ring progressive siege (多层城墙逐重攻克):
             // standing_rings_mask: bit 0 = Era 1 inner wall, bit 1 = Era 2 middle wall, bit 2 = Era 3 outer wall.
@@ -91,7 +93,13 @@ namespace EmpireCraft.Core
             if (tier == 0 && mask == 0)
             {
                 if (data?.town_wall_posts == null || !data.town_wall_posts.TryGetValue(tile, out var removed)) return;
-                if (removed != null && removed.site_key == siteKey && removed.last_volley_month == city.World.Month)
+                if (removed != null && removed.site_key == siteKey)
+                {
+                    AdoptLoss(removed);
+                    removed.recovery?.Decommission(0);
+                }
+                if (removed != null && removed.site_key == siteKey &&
+                    (removed.last_volley_month == city.World.Month || removed.recovery?.HasLoss==true))
                 {
                     // A rebuild starts intact but the campaign has already spent this month's volley here.
                     removed.tier = 0; removed.watch = 0; removed.damage = 0;
@@ -104,10 +112,16 @@ namespace EmpireCraft.Core
             var posts = data.town_wall_posts ??= new Dictionary<int,CityExtension.TownWallPost>();
             if (!posts.TryGetValue(tile, out var post) || post == null || post.site_key != siteKey)
                 posts[tile] = post = new CityExtension.TownWallPost { site_key = siteKey };
+            if (mask!=post.standing_rings_mask)
+            {
+                AdoptLoss(post);
+                post.recovery?.Decommission(mask);
+            }
             post.tier = tier; post.watch = watch;
             post.standing_rings_mask = mask;
             post.captured_rings_mask &= mask;
             if (post.captured_rings_mask == 0) post.besieger_realm = -1;
+            ResumeStandingWall(post);
         }
 
         static int EffectiveStandingMask(CityExtension.TownWallPost post)
@@ -125,16 +139,20 @@ namespace EmpireCraft.Core
             var world = city?.World;
             if (world == null || post.besieger_realm < 0)
             {
+                AdoptLoss(post);
                 post.captured_rings_mask = 0;
                 post.besieger_realm = -1;
+                ResumeStandingWall(post);
                 return;
             }
             var besieger = world.RealmByKey(post.besieger_realm);
             var controller = city.SeatCell()?.Zone is Cell seat ? FrontSystem.Controller(seat) : city.Realm;
             if (besieger == null || !besieger.Alive || controller == null || !Hostile(besieger, controller))
             {
+                AdoptLoss(post);
                 post.captured_rings_mask = 0;
                 post.besieger_realm = -1;
+                ResumeStandingWall(post);
             }
         }
 
@@ -196,9 +214,10 @@ namespace EmpireCraft.Core
             foreach (var post in data.town_wall_posts.Values)
             {
                 if (post == null) continue;
+                AdoptLoss(post);
                 post.captured_rings_mask = 0;
                 post.besieger_realm = -1;
-                post.damage = 0;
+                ResumeStandingWall(post);
             }
         }
 
@@ -206,8 +225,10 @@ namespace EmpireCraft.Core
         {
             var post = PostAt(city, tile);
             if (post == null) return;
+            AdoptLoss(post);
             post.captured_rings_mask = 0;
             post.besieger_realm = -1;
+            ResumeStandingWall(post);
         }
 
         static CityExtension.TownWallPost PostAt(City city, int tile)

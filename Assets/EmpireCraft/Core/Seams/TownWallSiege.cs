@@ -68,7 +68,9 @@ namespace EmpireCraft.Core
                             FrontSystem.Friendly(entry.kingdom,city.Realm)) Consider(entry.corps,entry.kingdom);
 
                 if (best == null) continue;
+                AdoptLoss(post);
                 post.damage += 1UL << (section * 2);
+                RecordLoss(post,section);
                 post.last_volley_section = section;
                 post.last_volley_month = world.Month;
                 post.last_volley_realm = (int)best.kingdom_id;
@@ -120,12 +122,14 @@ namespace EmpireCraft.Core
             if (CountRingBits(standing) <= 1) return false;
 
             ValidateBesieger(city, post);
+            AdoptLoss(post);
             // If a different enemy faction takes over the assault, it must start from the outermost wall.
             if (post.besieger_realm != occupier.Id &&
                 (post.besieger_realm < 0 || !occupier.IsOnSameSide(city.World?.RealmByKey(post.besieger_realm))))
             {
                 post.captured_rings_mask = 0;
                 post.besieger_realm = occupier.Id;
+                ResumeStandingWall(post);
             }
             else if (post.besieger_realm < 0)
             {
@@ -144,7 +148,9 @@ namespace EmpireCraft.Core
             // Capture ONLY the outermost remaining ring and halt full city surrender!
             enteredEra = (remaining & 4) != 0 ? 3 : (remaining & 2) != 0 ? 2 : 1;
             post.captured_rings_mask |= 1 << (enteredEra - 1);
-            post.damage = 0; // Fresh inner wall stands intact against the next assault!
+            // A new inner ring starts intact; a previously damaged one retains
+            // its own scars. The outer neighbourhood still needs rebuilding.
+            post.damage = post.recovery?.Wall(RingAtFront(post)) ?? 0;
 
             int afterRemaining = standing & ~post.captured_rings_mask;
             nextEra = (afterRemaining & 4) != 0 ? 3 : (afterRemaining & 2) != 0 ? 2 : 1;

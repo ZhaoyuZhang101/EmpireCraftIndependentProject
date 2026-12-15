@@ -24,6 +24,19 @@ namespace Orbis.Flat
         // corresponding guard post. Keep orders for those doors in this settlement
         // for the session. Never write an invalid construction bit to the save.
         int streetClosing, streetNightPass;
+#if UNITY_EDITOR
+        // The city probe can select a historic curfew without changing its local clock.
+        internal bool WatchClockPreview;
+        bool ClockGates => Site!=null && (NightStageOverride<0 || WatchClockPreview);
+#else
+        bool ClockGates => Site!=null && NightStageOverride<0;
+#endif
+        internal float GateSchedule => ClockGates ?
+            FortificationGateController.Schedule(FortificationGateController.Hour(GameDay,Site.Location.Longitude)) :
+            IsNight ? 0 : 1;
+        internal bool StreetCurfew => !WallsAreCeremonial && GateSchedule<1 && NightLifeStage<=TownNightStage.OilLamps;
+        internal bool ScheduledGate(int side) => GateBuilt(side) ? (nightClosedGates & (1<<side))!=0 :
+            ((streetClosing|streetNightPass) & (1<<side))==0;
         internal int StreetOrders(bool curfew)
         {
             if (WallsAreCeremonial) { streetClosing=streetNightPass=0; return 0; }
@@ -44,11 +57,16 @@ namespace Orbis.Flat
         internal bool SetStreetOrder(int side,bool close)
         {
             if ((uint)side>=TownFortifications.Sides || WallsAreCeremonial) return false;
-            if (GateBuilt(side)) return SetGateClosed(side,close);
             int bit=1<<side;
+            if (GateBuilt(side))
+            {
+                if (!SetGateClosed(side,close)) return false;
+                if (!close && StreetCurfew) nightGateOverrides|=(byte)bit;
+                return true;
+            }
             if (close) streetClosing|=bit;
             else streetClosing&=~bit;
-            if (IsNight && !close) streetNightPass|=bit;
+            if (StreetCurfew && !close) streetNightPass|=bit;
             else streetNightPass&=~bit;
             return true;
         }
@@ -117,15 +135,19 @@ namespace Orbis.Flat
 
         void SampleNightWatch(double day, float altitude)
         {
-            // Two night samples can straddle an entire local daylight window.
-            if (day < GameDay || altitude <= 0 && (nightGateOverrides != 0 || nightWatchFilled || streetNightPass != 0) && ElapsedDaylight(day))
+            // A manual overnight pass expires at the following dawn, including
+            // when a parked settlement is next visited several days later.
+            double offset=ClockGates ? Site.Location.Longitude/(2*System.Math.PI) : 0;
+            bool dawn=ClockGates ? FortificationGateController.CrossedDawn(GameDay+offset,day+offset) :
+                day<GameDay || altitude<=0 && (nightGateOverrides!=0 || nightWatchFilled || streetNightPass!=0) && ElapsedDaylight(day);
+            if (dawn)
             {
                 streetNightPass = 0;
                 nightGateOverrides = 0;
                 nightWatchFilled = false;
             }
             GameDay = day;
-            if (altitude > NightWatchEnd) streetNightPass = 0;
+            if (GateSchedule>=1) streetNightPass = 0;
             if (altitude < NightWatchStart) IsNight = true;
             else if (altitude > NightWatchEnd) IsNight = false;
 
@@ -136,36 +158,23 @@ namespace Orbis.Flat
                 return;
             }
 
-            if (IsNight)
+            if (!FortificationsStarted) return;
+            if (IsNight) TryFillNightWatch();
+            else nightWatchFilled=false;
+            // Residents follow solar light. Gatekeepers follow the local civil
+            // clock, so summer twilight never changes the posted trading hours.
+            if (StreetCurfew || UnderSiegeBlockade)
             {
-                if (!FortificationsStarted) return;
-                TryFillNightWatch();
-                // Strict ancient curfew & early lamp era lock all city gates at nightfall;
-                // once curfew is abolished (NightMarket / ElectricNight) gates stay open for night commerce (unless under siege!).
-                bool lockForCurfew = UnderSiegeBlockade || NightLifeStage <= TownNightStage.OilLamps;
-                if (lockForCurfew)
+                for (int side=0;side<TownFortifications.Sides;side++)
                 {
-                    for (int side = 0; side < TownFortifications.Sides; side++)
-                    {
-                        int bit = 1 << side;
-                        if (((ClosedGateMask | nightGateOverrides) & bit) == 0 && MoveGate(side, true))
-                            nightClosedGates |= (byte)bit;
-                    }
-                }
-                else if (nightClosedGates != 0)
-                {
-                    for (int side = 0; side < TownFortifications.Sides; side++)
-                    {
-                        int bit = 1 << side;
-                        if ((nightClosedGates & bit) != 0 && MoveGate(side, false))
-                            nightClosedGates &= (byte)~bit;
-                    }
+                    int bit=1<<side;
+                    if (((ClosedGateMask|nightGateOverrides)&bit)==0 && MoveGate(side,true))
+                        nightClosedGates|=(byte)bit;
                 }
                 return;
             }
 
             nightGateOverrides = 0;
-            nightWatchFilled = false;
             if (nightClosedGates == 0 || WallContactActive) return;
             // Parked districts have no encounter actors, but the campaign can still
             // report an actual force at the wall.
