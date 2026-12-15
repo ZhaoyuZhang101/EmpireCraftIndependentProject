@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Orbis.Flat;
 
 namespace EmpireCraft.Core
@@ -129,6 +130,93 @@ namespace EmpireCraft.Core
             if(canopy>=.58f*count)return CountryTrade.Forest;
             if(!terrain.CanBeFarm || map.Fertility[seat]<.30f || grazing*2>=count && fertility<.55f*count)return CountryTrade.Pasture;
             return CountryTrade.Grain;
+        }
+
+        // One walk per eligible parent, shared by all its open counties.
+        // No route is funded here. The freight service still requires the
+        // actual road and the saved work order to be complete.
+        internal sealed class CountySurvey : SettlementSpacing.VillageSurvey
+        {
+            readonly Dictionary<int,int> steps=new();
+            readonly Queue<int> frontier=new();
+            City home;
+            int supplies;
+            bool needsGrain,nomadic;
+
+            internal CountySurvey(EmpireWorld world) : base(world) {}
+
+            void Walk(City city,List<RuralSettlement> villages)
+            {
+                var map=world.Map;
+                home=city;
+                steps.Clear();
+                if(!SettlementGround.RoadTile(map,city.Tile))return;
+                frontier.Enqueue(city.Tile);
+                steps.Add(city.Tile,0);
+                while(frontier.Count!=0)
+                {
+                    int tile=frontier.Dequeue(),distance=steps[tile]+1;
+                    for(int edge=0;edge<4;edge++)
+                    {
+                        int next=map.SphereNeighbor(tile,edge);
+                        if(world.TileCity[next]!=city.Id || steps.ContainsKey(next) ||
+                            map.Buildings[next]!=Structure.Bridge && !map.Habitable(next) ||
+                            !SettlementGround.RoadTile(map,next) || !SettlementGround.RoadEdge(map,tile,next))continue;
+                        steps.Add(next,distance);
+                        frontier.Enqueue(next);
+                    }
+                }
+                int count=0,farms=0;
+                supplies=0;
+                foreach(var village in villages)
+                {
+                    if(!steps.ContainsKey(map.Index(village.x,village.y)))continue;
+                    count++;
+                    if(village.trade==LivelihoodSystem.Farm)farms++;
+                    if((uint)village.trade<LivelihoodSystem.Count)supplies|=1<<village.trade;
+                }
+                needsGrain=count==0 || farms*5<count*2;
+                nomadic=RuralSettlementSystem.YurtCity(city);
+            }
+
+            internal float Score(City city,List<RuralSettlement> villages,int tile,int province,float best)
+            {
+                float site=EmpireBootstrap.SiteScore(world,tile);
+                if(site<0)return -1;
+                if(home!=city)Walk(city,villages);
+                if(!steps.TryGetValue(tile,out var distance))return -1;
+                var map=world.Map;
+                float fertility=map.Fertility[tile];
+                float score=site+fertility*1.5f-.008f*Math.Min(24,Math.Max(0,distance-4));
+                const float food=.52f;
+                if(score+food<=best)return -1;
+                if(nomadic && RuralSettlementSystem.YurtGround(tile%map.Width,tile/map.Width,false,0))
+                    return score+food;
+                // If fewer than two in five reachable holdings produce
+                // grain, give good arable land first claim. Once supplied,
+                // new trades can beat a slightly more fertile duplicate.
+                var trade=Survey(world,tile,province);
+                if(!nomadic && needsGrain && trade==CountryTrade.Grain && fertility>=.65f)
+                    return score+food;
+                if((supplies&(1<<(int)trade))!=0)return score;
+                bool local=trade switch
+                {
+                    CountryTrade.Mine=>Land.KindOf(map,tile).Rocks,
+                    CountryTrade.Forest=>map.Facts?.Canopy[tile]>=.58f &&
+                        (!FlatHarvestResources.TryGetExisting(map,out var stock) || stock.StandingWood[tile]>0),
+                    CountryTrade.Fish=>Landing(),
+                    CountryTrade.Pasture=>map.Biomes[tile] is Biome.Steppe or Biome.Grassland or Biome.Tundra,
+                    _=>false
+                };
+                return local ? score+(needsGrain?.12f:.35f) : score;
+
+                bool Landing()
+                {
+                    for(int k=0;k<4;k++)
+                        if(FlatTerrainAnalysis.AreaWater(map.Water[map.SphereNeighbor(tile,k)]))return true;
+                    return false;
+                }
+            }
         }
 
         // The nearest matching holding is a preference for the normal owned

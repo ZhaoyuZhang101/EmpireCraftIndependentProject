@@ -15,6 +15,7 @@ public static partial class RulesChecks
             var world=CommerceFixture(trade,out var village);
             Check(village.trade==(int)trade,$"The founding survey must select {trade} inside its own province before opening any UI. Actual {village.trade}.");
         }
+        CountySites();
         CommerceFreight();
         CommerceTransfers();
         CommerceGates();

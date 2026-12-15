@@ -357,7 +357,7 @@ namespace EmpireCraft.Core
 
             var map = world.Map;
             var provinces = map.NaturalProvinces;
-            SettlementSpacing.VillageSurvey survey = null;
+            ProvincialEconomy.CountySurvey survey = null;
 
             for (int i = 0; i < world.Cities.Count; i++)
             {
@@ -386,8 +386,10 @@ namespace EmpireCraft.Core
                     if (pid > 0) seatedProvinces.Add(pid);
                 }
 
-                // Collect unseated natural provinces currently controlled by this capital
-                var candidateByProvince = new Dictionary<int, (int tile, float score)>();
+                // Every admissible holding already belongs to this capital.
+                // Compare across them in one pass without claiming new land.
+                int bestTile = -1;
+                float bestScore = float.NegativeInfinity;
                 for (int tIdx = 0; tIdx < capital.Tiles.Count; tIdx++)
                 {
                     int tile = capital.Tiles[tIdx];
@@ -395,7 +397,6 @@ namespace EmpireCraft.Core
                     int pid = provinces.ProvinceAt(tile);
                     if (pid <= 0 || seatedProvinces.Contains(pid)) continue;
                     if (world.Distance(capital.Tile, tile) < 2.0f) continue;
-                    if (!SettlementGround.RoadTile(map, tile)) continue;
                     int tx = tile % map.Width, ty = tile / map.Width;
                     if (RuralSettlementSystem.At(tx, ty) != null) continue;
 
@@ -406,23 +407,11 @@ namespace EmpireCraft.Core
                     }
                     if (crowded) continue;
 
-                    float score = EmpireBootstrap.SiteScore(world, tile) + map.Fertility[tile] * 1.5f;
-                    if (score < 0f || (candidateByProvince.TryGetValue(pid, out var cur) && score <= cur.score)) continue;
-                    survey ??= new SettlementSpacing.VillageSurvey(world);
-                    if (survey.Hamlet(tile))
-                        candidateByProvince[pid] = (tile, score);
-                }
-
-                if (candidateByProvince.Count == 0) continue;
-
-                // Each winning candidate already has dry footing and enough room.
-                int bestTile = -1;
-                float bestScore = float.NegativeInfinity;
-                foreach (var kv in candidateByProvince)
-                {
-                    if (kv.Value.score <= bestScore) continue;
-                    bestScore = kv.Value.score;
-                    bestTile = kv.Value.tile;
+                    survey ??= new ProvincialEconomy.CountySurvey(world);
+                    float score = survey.Score(capital, subs, tile, pid, bestScore);
+                    if (score < 0 || score <= bestScore || !survey.Hamlet(tile)) continue;
+                    bestScore = score;
+                    bestTile = tile;
                 }
                 if (bestTile < 0) continue;
 
