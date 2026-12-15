@@ -17,6 +17,19 @@ internal static class ClearingRegression
     {
         int checks=0;
         void Check(bool ok,string label) { ++checks; if(!ok)throw new Exception(label); }
+        for(int k=0;k<32;k++)
+        {
+            var village=new CitySite{Seed=(ulong)(k+5),HalfExtent=360,Terrain=new Plain(),RuralStage=k%3,Trade=CountryTrade.Grain};
+            village.AddTrunks(k*.27,Math.PI+k*.27+.12);
+            var initial=new CityGrowth(village);
+            initial.Grow(0,0);
+            var plots=CityLayout.Build(initial).Lots.Where(l=>l.Zone==CityZone.Field).Select(l=>FarmPlot.KeyOf(l.Outline)).ToArray();
+            initial.Grow(0,2800);
+            var later=CityLayout.Build(initial);
+            Check(plots.Length>=3 && plots.SequenceEqual(later.Lots.Where(l=>l.Zone==CityZone.Field).Select(l=>FarmPlot.KeyOf(l.Outline))),"population growth redrew the farm survey");
+            Check(later.Lots.Where(l=>l.Zone!=CityZone.Field).All(l=>later.Lots.Where(o=>o.Zone==CityZone.Field)
+                .All(o=>!CityGeometry.ConvexOverlap(o.Outline,l.Outline))),"new household encroached on a crop");
+        }
         var w=FlatGenerator.Generate(64,32,"town-warehouse",TerrainPreset.Continents,CancellationToken.None);
         var forest=FlatHarvestResources.Of(w);
         var tree=default(FlatTreeInstance);

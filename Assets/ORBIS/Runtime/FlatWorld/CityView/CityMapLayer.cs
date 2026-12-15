@@ -346,6 +346,9 @@ namespace Orbis.Flat
                     if(site.Rural!=null)
                     {
                         int trade=EmpireCraft.Core.LivelihoodSystem.Of(site.Rural);
+                        // Match the infill thresholds in SettleVillage. Farms keep
+                        // their permanent survey while new households move in.
+                        if(site.RuralStage<=2)e.Step=Math.Min(32,Math.Max(0,site.Population)/130);
                         e.Step=unchecked((e.Step+64*(1+site.RuralStage)+512*(1+trade))*397 ^ site.Rural.seed.GetHashCode());
                     }
                     e.Marks = PreviewSiege ?? siege?.Invoke(site);

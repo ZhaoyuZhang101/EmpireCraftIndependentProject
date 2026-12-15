@@ -125,32 +125,40 @@ namespace Orbis.Flat
             roles.Add(dwelling);roles.Add(dwelling);
             if(stage>=1)roles.Add(CityBuildingKind.Store);
             if(stage>=2)roles.Add(CityBuildingKind.Market);
-            int homes=Math.Min(9+stage*6,5+stage*3+city.Population/130);
+            // Survey the founding households first. Later arrivals take infill
+            // sites between registered fields. A population tick cannot spend
+            // a different number of random draws before the field boundaries.
+            int founding=5+stage*3;
+            int homes=Math.Min(9+stage*6,founding+city.Population/130);
             int built=0;
-            for(int pass=0;pass<2 && built<homes;pass++)
-            foreach(var e in streets)
+            void Houses(int target)
             {
-                var a=g.PA(e);var b=g.PB(e);
-                if((a-site.Centre).Length>(b-site.Centre).Length)(a,b)=(b,a);
-                var axis=(b-a).Normalized;
-                double span=Math.Min(78,(b-a).Length);
-                for(double d=6+rng.Range(0,4);d<=span+1 && built<homes;d+=rng.Range(14,21))
-                for(int side=1;side>=-1 && built<homes;side-=2)
+                for(int pass=0;pass<2 && built<target;pass++)
+                foreach(var e in streets)
                 {
-                    if(pass==0 && built>=3 && rng.Range(0,1)<.31)continue;
-                    var kind=built<roles.Count ? roles[built] : dwelling;
-                    if(pass==1 && built==0)kind=CityBuildingKind.Store;
-                    double front=W(kind)*.5+1, depth=D(kind)*.5+1.15;
-                    var p=a+axis*d+axis.Perp*(side*(g.PavedHalfWidth(e.Class)+depth+rng.Range(.45,3.3)));
-                    if((p-site.Centre).Length>VillageHouseReach(stage))continue;
-                    var yard=CityGeometry.Quad(p,axis,front,depth);
-                    if(!ClearPlot(p,yard))continue;
-                    var home=Make(kind,p,axis*(-side),front*2-2,depth*2-2.3,1);
-                    var lot=new CityLot { Zone=CityZone.Tribe,Frontage=true,Outline=new List<CityPoint>(yard) };
-                    lot.Buildings.Add(home);
-                    Lots.Add(lot);occupied.Add(yard);built++;
+                    var a=g.PA(e);var b=g.PB(e);
+                    if((a-site.Centre).Length>(b-site.Centre).Length)(a,b)=(b,a);
+                    var axis=(b-a).Normalized;
+                    double span=Math.Min(78,(b-a).Length);
+                    for(double d=6+rng.Range(0,4);d<=span+1 && built<target;d+=rng.Range(14,21))
+                    for(int side=1;side>=-1 && built<target;side-=2)
+                    {
+                        if(pass==0 && built>=3 && rng.Range(0,1)<.31)continue;
+                        var kind=built<roles.Count ? roles[built] : dwelling;
+                        if(pass==1 && built==0)kind=CityBuildingKind.Store;
+                        double front=W(kind)*.5+1, depth=D(kind)*.5+1.15;
+                        var p=a+axis*d+axis.Perp*(side*(g.PavedHalfWidth(e.Class)+depth+rng.Range(.45,3.3)));
+                        if((p-site.Centre).Length>VillageHouseReach(stage))continue;
+                        var yard=CityGeometry.Quad(p,axis,front,depth);
+                        if(!ClearPlot(p,yard))continue;
+                        var home=Make(kind,p,axis*(-side),front*2-2,depth*2-2.3,1);
+                        var lot=new CityLot { Zone=CityZone.Tribe,Frontage=true,Outline=new List<CityPoint>(yard) };
+                        lot.Buildings.Add(home);
+                        Lots.Add(lot);occupied.Add(yard);built++;
+                    }
                 }
             }
+            Houses(grain ? founding : homes);
             if(!grain && site.Trade!=CountryTrade.Pasture)return;
             int fields=0;
             int budget=stage==0 ? 10 : stage==1 ? 16 : 22;
@@ -179,6 +187,11 @@ namespace Orbis.Flat
                     Lots.Add(new CityLot { Zone=grain ? CityZone.Field : CityZone.Park, Outline=new List<CityPoint>(rows) });
                     occupied.Add(rows);fields++;
                 }
+            }
+            if(grain && built<homes)
+            {
+                rng=new CityRng(site.Seed^0x5072bd31u);
+                Houses(homes);
             }
         }
     }

@@ -114,7 +114,7 @@ namespace Orbis.Flat
             int pop=s.Population;
             long key=unchecked((((long)s.Tile*1511+town.NeighborRevision)*31+s.RuralStage)*7+era);
             key=unchecked((key*397+town.WorkWorld.EffectiveTerrainRevision)*397+(s.Rural?.seed??0));
-            key=unchecked((key*397+(rural?Math.Min(32,pop/130):CityViewBuilder.StepOf(pop)))*397+
+            key=unchecked((key*397+(rural?0:CityViewBuilder.StepOf(pop)))*397+
                 (s.ArchitectureFamily??s.Family??"").GetHashCode());
             if(key==0)key=1;
             if(key==town.FieldSurveyKey)return;
