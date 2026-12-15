@@ -26,12 +26,25 @@ namespace Orbis.Flat
         internal float WalkClock => streetTime;
         internal IReadOnlyList<TownCrowdResident> Residents => residents;
 
+        HanTownVillager.StreetArt.Outfits loadingOutfits;
+        void StageOutfits()
+        {
+            if(Town==null || actors!=null || loadingOutfits!=null || frame.PixelsPerMetre<1.6f)return;
+            // A direct jump into an already-paved city takes the synchronous
+            // path. Never enqueue a new job just to wait on it this frame.
+            if(streetBed && frame.PixelsPerMetre>=2.8f)return;
+            loadingOutfits=new HanTownVillager.StreetArt.Outfits(site.Family??family);
+        }
+
         void BeginPeople(float seconds)
         {
             streetDelta=Mathf.Clamp(seconds,0,.16f);
             streetTime+=streetDelta;
             if (frame.PixelsPerMetre>=2.8f && Town!=null && actors==null)
-                actors=new HanTownVillager.StreetArt(site.Family??family) { GearQueue=Enqueue };
+            {
+                actors=new HanTownVillager.StreetArt(site.Family??family,loadingOutfits) { GearQueue=Enqueue };
+                loadingOutfits=null;
+            }
             actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4);
         }
 
@@ -254,6 +267,7 @@ namespace Orbis.Flat
         void ReleasePeople()
         {
             ReleaseRoutes();
+            loadingOutfits=null;
             actors?.Dispose();
             actors=null;
             Town=null;

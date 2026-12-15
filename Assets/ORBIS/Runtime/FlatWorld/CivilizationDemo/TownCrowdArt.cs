@@ -1,6 +1,4 @@
 using System;
-using System.IO;
-using System.IO.Compression;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -70,7 +68,7 @@ namespace Orbis.Flat
                 return true;
             }
 
-            internal StreetArt(string family)
+            internal StreetArt(string family, Outfits pending=null)
             {
                 assets ??= new SharedAssets();
                 RetainCache();
@@ -79,7 +77,7 @@ namespace Orbis.Flat
                     assets.Model(family, 0, false, out _, out _, out string name);
                     string normalized = name == "Han RT" ? "Huaxia" : name;
                     wardrobeFamily=normalized;
-                    Load(normalized);
+                    Load(normalized,pending);
                     for (int style = 0; style < 6; style++)
                     {
                         assets.Model(family, style, false, out _, out var look, out _);
@@ -91,43 +89,23 @@ namespace Orbis.Flat
                 catch { Dispose(); throw; }
             }
 
-            void Load(string family)
+            // Keep Resources and mesh uploads on the Unity thread. The job
+            // owns two compressed byte ranges and only returns managed arrays.
+            void Load(string family,Outfits pending)
             {
-                var file = Resources.Load<TextAsset>(ResourcePath + "TownCrowdLod");
-                if (!file) throw new InvalidDataException("Missing street resident meshes");
-                var bytes = file.bytes;
-                Resources.UnloadAsset(file);
-                using var index = new BinaryReader(new MemoryStream(bytes, false));
-                if (index.ReadUInt32() != 0x31445243u) throw new InvalidDataException("Unknown street resident mesh format");
-                int count = index.ReadInt32();
-                for (int i = 0; i < count; i++)
+                var pair=pending!=null && pending.Family==family
+                    ? pending.Result()
+                    : new Outfits(family,false).Result();
+                foreach(var item in pair)
                 {
-                    string name = index.ReadString();
-                    int look = index.ReadByte(), at = index.ReadInt32(), size = index.ReadInt32();
-                    if (name != family) continue;
-                    var batch = batches[look & 1];
-                    using var stream = new MemoryStream(bytes, at, size, false);
-                    using var reader = new BinaryReader(new BufferedStream(new DeflateStream(stream, CompressionMode.Decompress), 16384));
-                    int vertices = reader.ReadInt32(), indices = reader.ReadInt32();
-                    Vector3 V3() => new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
-                    Vector4 V4() => new Vector4(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
-                    var lo = V3(); var hi = V3();
-                    var points = new Vector3[vertices]; var normals = new Vector3[vertices];
-                    var parts = new Vector4[vertices]; var fabrics = new Vector4[vertices];
-                    for (int v = 0; v < vertices; v++)
-                    {
-                        points[v] = V3(); normals[v] = V3(); parts[v] = V4(); fabrics[v] = V4();
-                    }
-                    var faces = new int[indices];
-                    for (int f = 0; f < indices; f++) faces[f] = reader.ReadUInt16();
-                    var mesh = batch.Mesh = new Mesh { name = name + " · street " + look, vertices = points, normals = normals };
-                    mesh.SetUVs(0, parts); mesh.SetUVs(1, fabrics);
-                    mesh.SetTriangles(faces, 0, false);
-                    mesh.bounds = new Bounds((lo + hi) * .5f, hi - lo + Vector3.one * .04f);
+                    var batch=batches[item.Look & 1];
+                    var mesh=batch.Mesh=new Mesh { name=family+" · street "+item.Look, vertices=item.Points, normals=item.Normals };
+                    mesh.SetUVs(0,item.Parts);mesh.SetUVs(1,item.Fabrics);
+                    mesh.SetTriangles(item.Faces,0,false);
+                    mesh.bounds=new Bounds((item.Lo+item.Hi)*.5f,item.Hi-item.Lo+Vector3.one*.04f);
                     mesh.UploadMeshData(true);
-                    batch.Triangles = indices / 3;
+                    batch.Triangles=item.Faces.Length/3;
                 }
-                if (!batches[0].Mesh || !batches[1].Mesh) throw new InvalidDataException("Missing street outfit for " + family);
             }
 
             internal void Begin()

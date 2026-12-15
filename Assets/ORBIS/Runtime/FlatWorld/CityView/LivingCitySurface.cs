@@ -78,6 +78,7 @@ namespace Orbis.Flat
             site = focus;
             Town = town ?? Town;
             frame = new CityStreetFrame(nav, camera, site, ppm);
+            StageOutfits();
             PrepareStreets();
             if (!streetBed && !pavingFailed) return;
             float target = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StartPpm, 2.15f, ppm));
