@@ -28,6 +28,7 @@ namespace Orbis.Flat
         CityParcelIndex farmGround;
         bool surveyedFarms, groupedBanks;
         internal int CanalBanksDrawn {get;private set;}
+        internal int CanalTufts {get;private set;}
         internal bool CanalReady=>ditch?.Ready==true;
 
         bool WatchGround(CityPoint p,float radius) => gateFootprints?.Blocked(p,p,radius)==true ||
@@ -91,13 +92,13 @@ namespace Orbis.Flat
             ditchGroups.Clear();
             ditch=null;
             groupedBanks=false;
-            ditchTier=CanalBanksDrawn=0;
+            ditchTier=CanalBanksDrawn=CanalTufts=0;
         }
 
         void DrawCanal(CityStreetWallPlan ring,int tier,CitySiegeMarks attacks)
         {
             if(ring.Rank!=0 || districtOwner!=null)return;
-            CanalBanksDrawn=0;
+            CanalBanksDrawn=CanalTufts=0;
             if(!CityWatchPresentation.CanalBanks || tier<2 || plan.Era>=4 ||
                 Town?.WallsAreCeremonial==true)
             {
@@ -159,9 +160,12 @@ namespace Orbis.Flat
                     var span=bank.Span;
                     if(frame.PixelsPerMetre>3)
                     {
-                        var start=P(bank.At(0,.5));
-                        var end=P(bank.At(1,.5));
+                        // Keep the rectangular highlight off the curved
+                        // margins, where it would float on the turf.
+                        var start=P(bank.At(bank.Start?bank.Nose:0,.5));
+                        var end=P(bank.At(bank.End?1-bank.Nose:1,.5));
                         Ripple((start+end)*.5f+Vector3.up*.095f,(end-start)*.51f,P(span.Outside)*2.11f);
+                        if(bank.Start||bank.End)DrawRushes(bank,i);
                     }
                     if(!bank.Drain && CityStreetWallPlan.Stage(attacks,span.Section)!=3)continue;
                     var rot=Quaternion.LookRotation(-P(span.Outside));
@@ -200,12 +204,25 @@ namespace Orbis.Flat
                 var bank=ditch.Banks[i];
                 var normal=P(bank.Span.Outside);
                 int count=bank.Span.Bends?3:1;
-                Vector3 At(double t,double across,float y)=>P(bank.At(t,across),y);
+                int edges=count+(bank.Start?5:0)+(bank.End?5:0);
+                double Station(int n)
+                {
+                    double first=bank.Start?bank.Nose:0,last=bank.End?1-bank.Nose:1;
+                    int k=n;
+                    if(bank.Start)
+                    {
+                        if(k<=5)return first*(1-Math.Cos(k*Math.PI/10));
+                        k-=5;
+                    }
+                    if(k<=count)return first+(last-first)*k/count;
+                    return 1-(1-last)*(1-Math.Cos((5-k+count)*Math.PI/10));
+                }
+                Vector3 At(double t,double across,float y)=>P(bank.Shore(t,across),y);
                 void Strip(double t,double u,double a,float y,double b,float h,Vector3 direction,int colour)
                     =>Surface(At(t,a,y),At(u,a,y),At(u,b,h),At(t,b,h),direction,colour);
-                for(int n=0;n<count;++n)
+                for(int n=0;n<edges;++n)
                 {
-                    double t=(double)n/count,u=(double)(n+1)/count;
+                    double t=Station(n),u=Station(n+1);
                     Strip(t,u,.06,.085f,.20,.085f,Vector3.up,CityStreetCraft.Water|0x527e78);
                     Strip(t,u,.20,.085f,.81,.085f,Vector3.up,CityStreetCraft.Water|0x3c706f);
                     Strip(t,u,.81,.085f,.94,.085f,Vector3.up,CityStreetCraft.Water|0x4b7c78);
@@ -218,10 +235,14 @@ namespace Orbis.Flat
                 }
                 // Follow the bank's surveyed bend rather than projecting a
                 // brick grid in screen space. The cap joints recede with zoom.
-                int caps=Math.Max(1,(int)Math.Round(bank.Span.Length/1.42));
+                int caps=Math.Max(edges,(int)Math.Round(bank.Span.Length/1.42));
                 for(int n=0;n<caps;++n)
                 {
-                    double t=(n+.009)/caps,u=(n+.991)/caps;
+                    double t=edges==caps?Station(n):(double)n/caps;
+                    double u=edges==caps?Station(n+1):(double)(n+1)/caps;
+                    double joint=(u-t)*.009;
+                    t+=joint;
+                    u-=joint;
                     Strip(t,u,.003,.187f,.084,.187f,Vector3.up,(n+i)%5==0?stone:cap);
                     Strip(t,u,.924,.168f,.997,.168f,Vector3.up,(n+3*i)%5==1?cap:stone);
                 }
@@ -229,7 +250,7 @@ namespace Orbis.Flat
                 {
                     if(end==0?!bank.Start:!bank.End)continue;
                     double p=end==0?0:1;
-                    double q=end==0?.044:.956;
+                    double q=end==0?Station(1):Station(edges-1);
                     Strip(p,q,.02,.187f,.98,.187f,Vector3.up,stone);
                     var tangent=P((bank.Span.B-bank.Span.A).Normalized)*(end==0?-1:1);
                     Surface(At(p,.02,.021f),At(p,.98,.021f),At(p,.98,.187f),At(p,.02,.187f),tangent,baseStone);

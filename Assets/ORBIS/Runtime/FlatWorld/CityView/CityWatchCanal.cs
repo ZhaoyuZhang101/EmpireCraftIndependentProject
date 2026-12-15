@@ -16,6 +16,19 @@ namespace Orbis.Flat
             public Bank(CityStreetWallPlan.Span span,double near,bool drain,bool start=false,bool end=false)
             { Span=span;this.near=near;Drain=drain;Start=start;End=end; }
             public CityPoint At(double t,double across)=>Span.Trace(t,near+across*5.12);
+            // Round off the blind ends within the original surveyed strip.
+            // Keep the centreline straight and leave a full-width throat for
+            // a drain or plank crossing, even on one short terminal span.
+            public double Nose=>Math.Min(.395,2.39/Span.Length);
+            public double Reach(double t)
+            {
+                if(!Start && !End)return 1;
+                double d=Math.Min(Start?t:1,End?1-t:1);
+                if(d>=Nose)return 1;
+                double q=1-d/Nose;
+                return Math.Sqrt(1-.9744*q*q);
+            }
+            public CityPoint Shore(double t,double across)=>At(t,.5+(across-.5)*Reach(t));
             public Bank Cap(bool first,bool last,bool drain)=>new Bank(Span,near,drain,first,last);
         }
 

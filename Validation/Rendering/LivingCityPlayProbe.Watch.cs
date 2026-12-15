@@ -23,6 +23,19 @@ namespace Orbis.Flat
         {
             point=default;
             if(!CanalReady || ditch.Banks.Count==0)return false;
+            foreach(var bank in ditch.Banks)
+            {
+                if(bank.Reach(.5)!=1 || bank.Start!=(bank.Reach(0)<.2) || bank.End!=(bank.Reach(1)<.2))
+                    throw new InvalidOperationException("canal taper crosses the drain or a shared bank joint");
+                for(int i=0;i<=12;i++)
+                {
+                    double u=i/12d;
+                    double surveyed=CityPoint.Distance(bank.At(u,0),bank.At(u,1));
+                    double wet=CityPoint.Distance(bank.Shore(u,0),bank.Shore(u,1));
+                    if(wet>surveyed+.0001 || wet<surveyed*.145)
+                        throw new InvalidOperationException("canal terminal outside the reserved bank strip");
+                }
+            }
             var sample=ditch.Banks.OrderByDescending(b=>b.Drain).ThenByDescending(b=>!b.Start && !b.End)
                 .ThenBy(b=>b.Span.Outside.Y).First();
             point=sample.At(.5,.5);
@@ -367,7 +380,7 @@ namespace Orbis.Flat
                             if(!Focused())continue;
                             Clock(5.45);
                             canals=layer.CanalBanksDrawn;
-                            Report($"Bank site={key} spans={canals} grates={layer.WaterGates}");
+                            Report($"Bank site={key} spans={canals} grates={layer.WaterGates} reed fans={layer.CanalTufts}");
                             if(canals>0)Shot("watch-canal");
                         }
                         foreach(var entry in gates)

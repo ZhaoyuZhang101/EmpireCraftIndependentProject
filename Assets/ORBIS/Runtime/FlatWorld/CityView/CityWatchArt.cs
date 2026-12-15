@@ -11,7 +11,7 @@ namespace Orbis.Flat
         Grille, Windlass, Bell, Bridge, Chain, Pier, Arcade, Passage, Moat, WaterGate,
         Cresset, Bastion, Keep, BeaconPlinth, DrainArch, SalvagePlanks, WatchFire,
         Pole, Lamp, Lantern, Clapper, Lighter, PatrolTrim, Headlamps, TailLamps, Beacons, Neon, Foundry, RoofLight,
-        Derrick, Sheave, Cable, Sling, Plank, Ashlar, Ration, Course, Hod
+        Derrick, Sheave, Cable, Sling, Plank, Ashlar, Ration, Course, Hod, Rushes
     }
 
     internal static partial class CityWatchArt
@@ -44,6 +44,8 @@ namespace Orbis.Flat
             }
             if(piece>=WatchPiece.Grille && piece<=WatchPiece.WatchFire)
                 Fortification(b,piece,variation,region,close);
+            else if (piece==WatchPiece.Rushes)
+                RiverRushes(b,variation);
             else if (piece>=WatchPiece.Derrick)
                 Reconstruction(b,piece,variation,region,close);
             else if (piece>=WatchPiece.Pole)
