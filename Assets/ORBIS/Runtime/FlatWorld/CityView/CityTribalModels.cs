@@ -19,6 +19,44 @@ namespace Orbis.Flat
             return tribal[key] = b.Build(name);
         }
 
+        // The ring radii follow the original cone. Each course is turned
+        // under the one above it, with a short vertical fringe at its base.
+        static void ReedRoof(Builder b,float y,float radius,float rise,int sides,Color32 straw,int seed)
+        {
+            Vector3 Point(int i,float t) => new Vector3(Mathf.Cos(i*Mathf.PI*2/sides)*radius*(1-t),
+                y+t*rise,Mathf.Sin(i*Mathf.PI*2/sides)*radius*(1-t));
+            int rows=seed+4;
+            for(int j=0;j<rows;j++)
+            {
+                float t=j/(float)rows, next=(j+1)/(float)rows;
+                for(int i=0;i<sides;i++)
+                {
+                    var a=Point(i,t);var c=Point(i+1,t);
+                    var high=Point(i+1,next);var end=Point(i,next);
+                    var tint=Dim(straw,.86f+((i*7+j*3+seed)%5)*.055f);
+                    var normal=new Vector3(a.x,.6f,a.z);
+                    var over=Vector3.up*(j==0?.04f:.091f);
+                    b.Face(a,c,c-over,a-over,normal,Dim(tint,.65f));
+                    if(j+1==rows)b.Tri(a,c,high,normal,tint);
+                    else b.Face(a,c,high,end,normal,tint);
+                    if(j==rows-2)
+                    {
+                        var lift=Vector3.up*.013f;
+                        b.Face(a+lift,c+lift,Vector3.Lerp(c,high,.137f)+lift,
+                            Vector3.Lerp(a,end,.137f)+lift,normal,Timber);
+                    }
+                }
+            }
+        }
+
+        static void EntryFrame(Builder b,float z,float width,float height)
+        {
+            for(int i=-1;i<=1;i+=2)
+                b.Box(i*(width*.5f+.062f),0,z+.079f,.135f,height+.053f,.238f,Timber,Wattle);
+            b.Box(0,height,z+.079f,width+.42f,.155f,.247f,Timber,Wattle);
+        }
+
+
         // A dwelling of the first settlers. East: a pit house, low mud wall under a steep thatch cone with a
         // hooded door. West: a wattle roundhouse. South: a mud-brick box with a flat roof. Earth: a grass
         // beehive down to the ground.
@@ -32,24 +70,38 @@ namespace Orbis.Flat
                 {
                     case ModernStyle.East:
                         b.Prism(0, 0, 0, 3.1f * k, .8f, 10, Mud, Mud);
-                        b.Cone(0, .7f, 0, 3.7f * k, 4.1f * k, 10, thatch);
-                        b.Box(0, 0, -3.2f * k, 1.5f, 1.5f, 1.6f, Mud, thatch);
+                        ReedRoof(b,.7f,3.7f*k,4.1f*k,10,thatch,variant);
+                        b.Box(0, 0, -3.2f * k, 1.5f, 1.5f, 1.6f*k, Mud, thatch);
+                        EntryFrame(b,-4.0f*k,.8f,1.2f);
                         b.Panel(0, 0, -4.0f * k, .8f, 1.2f, true, Soot);
                         break;
                     case ModernStyle.South:
                         b.Box(0, 0, 0, 5.6f * k, 2.5f, 4.8f * k, Mud, Dim(Mud, 1.06f));
                         b.Box(0, 2.5f, 0, 5.9f * k, .35f, 5.1f * k, Dim(Mud, .9f), Dim(Mud, 1.06f));
                         b.Panel(0, 0, -2.4f * k, .9f, 1.7f, true, Soot);
-                        b.Box(2.2f * k, 0, -2.9f * k, .25f, 2.9f, .25f, Timber, Timber);   // ladder to the roof
+                        EntryFrame(b,-2.4f*k,.9f,1.7f);
+                        for(int s=-1;s<=1;s+=2)
+                            b.Box(2.01f*k+s*.34f,0,-2.9f*k,.119f,2.9f,.25f,Timber,Timber);
+                        for(int j=0;j<8;j++)
+                            b.Box(2.01f*k,.251f+j*.344f,-2.9f*k,.684f,.082f,.113f,Wattle,Timber);
+                        for(int i=-3;i<=3;i++)
+                        {
+                            b.Box(i*.78f*k,2.297f,-2.434f*k,.153f,.147f,.22f,Timber,Wattle);
+                            b.Box(i*.623f*k,2.853f,.155f,.569f,.027f,3.02f,Thatch,Dim(thatch,(i&1)==0?.9f:1.05f));
+                        }
+                        for(int i=-1;i<=1;i+=2)
+                            b.Panel(i*1.54f*k,1.42f,-2.4f*k,.52f,.413f,true,Soot);
                         break;
                     case ModernStyle.Earth:
-                        b.Cone(0, 0, 0, 3.3f * k, 4.2f * k, 9, thatch);
+                        ReedRoof(b,.4f,3.3f*k,4.2f*k-.4f,9,thatch,variant);
+                        EntryFrame(b,-3.25f*k,.9f,1.4f);
                         b.Prism(0, 0, 0, 3.3f * k, .5f, 9, Dim(thatch, .85f), thatch);
                         b.Panel(0, 0, -3.25f * k, .9f, 1.4f, true, Soot);
                         break;
                     default:
                         b.Prism(0, 0, 0, 3.0f * k, 1.6f, 10, Wattle, Wattle);
-                        b.Cone(0, 1.5f, 0, 3.8f * k, 3.4f * k, 10, thatch);
+                        ReedRoof(b,1.5f,3.8f*k,3.4f*k,10,thatch,variant);
+                        EntryFrame(b,-3.0f*k,.9f,1.36f);
                         b.Panel(0, 0, -3.0f * k, .9f, 1.5f, true, Soot);
                         break;
                 }
@@ -62,6 +114,30 @@ namespace Orbis.Flat
             b.Box(0, 0, 0, 16f, 1.9f, 8f, Wattle, Wattle);
             b.Gable(0, 1.9f, 0, 16f, 8f, 5.2f, true, Thatch, Wattle, 1.1f);
             b.Panel(0, 0, -4f, 2f, 1.8f, true, Soot);
+            EntryFrame(b,-4.09f,2f,1.74f);
+            for(int side=-1;side<=1;side+=2)
+            {
+                Vector3 Roof(float x,float t)=>new Vector3(x,1.9f+5.2f*t,side*5.1f*(1-t));
+                var normal=new Vector3(0,1,side);
+                for(int j=0;j<6;j++)
+                {
+                    float t=j/6f;
+                    var a=Roof(-9.1f,t);var c=Roof(9.1f,t);
+                    var up=Vector3.up*.041f;
+                    b.Face(a+up,c+up,Roof(9.1f,t+.146f)+up,Roof(-9.1f,t+.146f)+up,normal,
+                        Dim(Thatch,(j&1)==0?.87f:1.02f));
+                    b.Face(a+up,c+up,c-up,a-up,normal,Dim(ThatchDark,.76f));
+                }
+                for(int i=-4;i<=4;i++)
+                {
+                    float x=i*2.065f;
+                    var up=Vector3.up*.075f;
+                    b.Face(Roof(x-.053f,0)+up,Roof(x+.053f,0)+up,
+                        Roof(x+.053f,1)+up,Roof(x-.053f,1)+up,normal,Timber);
+                    if(i!=0 && Mathf.Abs(i)<4)
+                        b.Box(x,0,side*4.05f,.182f,2.63f,.18f,Timber,Wattle);
+                }
+            }
             foreach (int sx in new[] { -1, 1 })
             {
                 b.Box(sx * 8.4f, 0, 0, .6f, 8.2f, .6f, Timber, Ochre);
@@ -78,7 +154,15 @@ namespace Orbis.Flat
             b.Panel(0, 0, -1.6f, .8f, .8f, true, Soot);
             b.Box(0, 2.3f, 0, .5f, .25f, .5f, Soot, Soot);
             b.Box(2.3f, 0, .4f, 1.3f, .9f, 2f, Timber, Dim(Timber, 1.2f));
-            b.Box(-2.1f, 0, -.6f, .9f, .5f, .9f, Clay, Dim(Clay, 1.1f));                    // fired pots
+            for(int i=-1;i<=1;i+=2)
+            {
+                float x=-2.1f+i*.23f;
+                b.Prism(x,0,-.6f,.22f,.39f,8,Clay,Dim(Clay,1.16f));
+                b.Prism(x,.39f,-.6f,.166f,.109f,8,Clay,Soot);
+            }
+            for(int i=0;i<3;i++)
+                b.Box(2.3f,.147f+i*.317f,.4f,1.3f,.038f,2.017f,Soot,Timber);
+            b.Panel(0,.074f,-1.65f,.67f,.431f,true,Ember);
         });
 
         // A stock pen of posts and rails with a lean-to and a few beasts.
