@@ -114,6 +114,20 @@ namespace Orbis.Flat
         static void CheckWatchCalendar()
         {
             CheckSmallGateLoss();
+            for(int i=0;i<=1200;i++)
+            {
+                float work=i/1200f;
+                var s=LivingCitySurface.JoineryShift(6,work,true);
+                var parked=LivingCitySurface.JoineryShift(6,work,false);
+                int remaining=6-Mathf.FloorToInt(6*Mathf.Clamp01(work/.85f));
+                Check(s.Inbound==5 && s.Shipped>=0 && s.Shipped<=s.Made && s.Made<=s.Used &&
+                    s.Used<=s.Inbound && s.Left+s.Awaiting+s.Used-s.Made==5-s.Shipped &&
+                    remaining>=5-s.Shipped && s.Open==(work<.6f) &&
+                    s.Producing==(s.Open && s.Used>s.Made) && !parked.Open && !parked.Producing &&
+                    s.Used==parked.Used && s.Made==parked.Made && s.Shipped==parked.Shipped,
+                    "paid panel inventory, dispatch or stoppage at "+i);
+            }
+            Report("Joinery receipts and pauses checked at 1201 stages of the same paid timber order");
             int samples=0;
             foreach (double longitude in new[]{ -Math.PI,-2.25,0,1.35,Math.PI })
             for (int minute=0;minute<1440;minute++)
@@ -295,7 +309,7 @@ namespace Orbis.Flat
                 Shot("watch-07b-stroke");
                 Check(samples==8 && builder.Drawn && builder.Pose!=start && movement>.07f,"worker at the bench is motionless");
                 int initial=job.Order.Timber+job.Order.Stone+job.Order.Grain;
-                Check(layer.RepairStock==initial && layer.RepairCourses==0 && layer.RepairLift>0,
+                Check(layer.RepairStock+layer.TimberAtShop==initial && layer.RepairCourses==0 && layer.RepairLift>0,
                     "new invoice has incorrect supplies or premature wall courses");
                 double paidWork=job.Work;
                 float low=layer.RepairLift,high=low;
@@ -306,8 +320,69 @@ namespace Orbis.Flat
                     low=Mathf.Min(low,layer.RepairLift);
                     high=Mathf.Max(high,layer.RepairLift);
                 }
-                Check(high-low>1.55f && job.Work==paidWork && layer.RepairStock==initial,
+                Check(high-low>1.55f && job.Work==paidWork && layer.RepairStock+layer.TimberAtShop==initial,
                     "hoist is stationary or street rendering advances construction");
+                var shop=layer.RepairJoinery;
+                if(shop!=null)
+                {
+                    Button visitShop=null;
+                    await Wait(()=>(visitShop??=ui.Q<Button>("townVisitJoinery"))!=null &&
+                        visitShop.resolvedStyle.display!=DisplayStyle.None && visitShop.worldBound.width>20,
+                        "work order to joinery control",12);
+                    Check(layer.HandsOnSite==job.Workers-1 && layer.TimberAtShop==5 &&
+                        layer.BuildersDrawn<=layer.HandsOnSite,"joiner was also working at the scaffold");
+                    int stockedOnSite=layer.RepairStock;
+                    Press(visitShop);
+                    await Wait(()=>layer.OpenRoom==shop && layer.InteriorReveal>.998f &&
+                        layer.MakingFrames && layer.InteriorWorking,"funded carpenter at bench",18);
+                    Check(layer.InteriorUse==CityInteriorUse.Carpentry && layer.InteriorStaff==1 &&
+                        layer.HandsOnSite+layer.InteriorStaff==job.Workers && layer.CrewIsUnique() &&
+                        layer.InteriorInputPacks==4 && layer.InteriorFinishedPacks==0 && layer.PanelOnBench &&
+                        layer.RoomResident?.AtWork==null && layer.RoomResident?.RainGearPref.HandsFree==true &&
+                        job.Work==paidWork && pantry.Wood==500-job.Order.Timber,
+                        "carpenter, timber or wages counted twice");
+                    Report($"Paid joinery {shop.Kind}, {layer.InteriorProcess}, stock at site={stockedOnSite}, " +
+                        $"on duty={layer.HandsOnSite}+{layer.InteriorStaff}, {layer.TradeCrew()}");
+                    Shot("watch-07d-joinery");
+                    Check(Work(2,0)==0,"unstaffed joinery advanced");
+                    Draw();
+                    await Frames(2);
+                    Draw();
+                    Check(!layer.InteriorWorking && layer.InteriorStaff==0 && layer.HandsOnSite==0 &&
+                        layer.TimberAtShop==5 && job.Work==paidWork && layer.InteriorInputPacks==4 &&
+                        layer.PanelOnBench && layer.InteriorEffects==0,
+                        "unattended workbench still working or lost stock");
+                    Check(Work((job.Order.Seconds*.10-job.Work)/2,2)>0,"joinery could not resume");
+                    Draw();
+                    await Frames(2);
+                    Draw();
+                    Check(layer.InteriorShift.Awaiting==1 && layer.InteriorFinishedPacks==1 &&
+                        layer.InteriorShift.Shipped==0 && !layer.PanelOnBench && layer.TimberAtShop==5,
+                        "finished door arrived before collection");
+                    Shot("watch-07e-awaiting-pickup");
+                    Check(Work((job.Order.Seconds*.20-job.Work)/2,2)>0,"paid panel could not be collected");
+                    Draw();
+                    await Frames(2);
+                    Draw();
+                    Check(layer.InteriorShift.Shipped==1 && layer.TimberAtShop==4 &&
+                        layer.InteriorFinishedPacks==0 && pantry.Wood==500-job.Order.Timber,
+                        "door left on shelf after collection or another payment");
+                    Report($"Joinery halted without workers, resumed, one door collected. {layer.InteriorProcess}");
+                    Press(visit);
+                    layer.SetInteriorMode(1);
+                    await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)),ppm*30);
+                    await Frames(30);
+                    Draw();
+                    Check(layer.OpenRoom==null && !layer.MakingFrames &&
+                        layer.RepairStock+layer.TimberAtShop==initial-1,
+                        "returning to the job lost a door or a workbench");
+                }
+                else
+                {
+                    Check(layer.HandsOnSite==job.Workers && layer.TimberAtShop==0,
+                        "unreachable shop claimed crew or stock");
+                    Report("No reachable joinery, all material and labour retained at the scaffold");
+                }
                 Check(Work(job.Order.Seconds*.67-job.Work,1)>0,"funded rebuild did not advance");
                 Draw();
                 int late=layer.RepairStock,courses=layer.RepairCourses;

@@ -20,17 +20,28 @@ namespace Orbis.Flat
             InteriorFlour=default;
         }
 
-        // A catchment survey, not an actor path. One bounded multi-source
-        // street traversal on first opening a bakery. Rail and motorways
-        // do not confer pedestrian access. Real bridges are valid links.
         void SurveyBakeries()
         {
             if(assignedOvens)return;
             assignedOvens=true;
-            if(mills.Count==0 || ovens.Count==0)return;
+            MeasureSupplyLinks(mills,ovens,(bakery,mill,metres)=>
+            {
+                flourStops.TryGetValue(mill,out int stop);
+                flourRoutes[bakery]=(mill,stop,metres);
+                flourStops[mill]=stop+1;
+            });
+        }
+
+        // A catchment survey, not an actor path. One bounded multi-source
+        // street traversal per new trade network. Rail and motorways do not
+        // confer pedestrian access. Real bridges are valid links.
+        void MeasureSupplyLinks(IReadOnlyList<CityBuilding> sources,IReadOnlyList<CityBuilding> destinations,
+            Action<CityBuilding,int,int> link)
+        {
+            if(sources.Count==0 || destinations.Count==0)return;
             var graph=plan.City.Graph;
-            var reaches=new Dictionary<int,(int cost,int mill)>();
-            var frontier=new SortedSet<(int cost,int mill,int node)>();
+            var reaches=new Dictionary<int,(int cost,int place)>();
+            var frontier=new SortedSet<(int cost,int place,int node)>();
             const int limit=9000; // 900 m door-to-door, measured in decimetres
             int Door(CityBuilding b,out int walk)
             {
@@ -51,13 +62,13 @@ namespace Orbis.Flat
             {
                 if(cost>limit)return;
                 if(reaches.TryGetValue(node,out var previous) &&
-                    (previous.cost<cost || previous.cost==cost && previous.mill<=source))return;
+                    (previous.cost<cost || previous.cost==cost && previous.place<=source))return;
                 reaches[node]=(cost,source);
                 frontier.Add((cost,source,node));
             }
-            for(int i=0;i<mills.Count;i++)
+            for(int i=0;i<sources.Count;i++)
             {
-                int node=Door(mills[i],out int cost);
+                int node=Door(sources[i],out int cost);
                 if(node>=0)Reach(node,cost,i);
             }
             while(frontier.Count!=0)
@@ -65,23 +76,21 @@ namespace Orbis.Flat
                 var next=frontier.Min;
                 frontier.Remove(next);
                 var here=reaches[next.node];
-                if(here.cost!=next.cost || here.mill!=next.mill)continue;
+                if(here.cost!=next.cost || here.place!=next.place)continue;
                 foreach(int e in graph.Nodes[next.node].Edges)
                 {
                     var edge=graph.Edges[e];
                     if(!edge.Alive || edge.Class is StreetClass.Rail or StreetClass.Expressway)continue;
                     int to=edge.A==next.node?edge.B:edge.A;
                     int length=(int)Math.Ceiling(10*(graph.P(next.node)-graph.P(to)).Length);
-                    Reach(to,next.cost+length,next.mill);
+                    Reach(to,next.cost+length,next.place);
                 }
             }
-            foreach(var bakery in ovens)
+            foreach(var destination in destinations)
             {
-                int node=Door(bakery,out int tail);
+                int node=Door(destination,out int tail);
                 if(node<0 || !reaches.TryGetValue(node,out var route) || route.cost+tail>limit)continue;
-                flourStops.TryGetValue(route.mill,out int stop);
-                flourRoutes[bakery]=(route.mill,stop,(route.cost+tail+9)/10);
-                flourStops[route.mill]=stop+1;
+                link(destination,route.place,(route.cost+tail+9)/10);
             }
         }
 

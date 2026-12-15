@@ -47,6 +47,7 @@ namespace Orbis.Flat
                 if (ledger==null || !ledger.HasLoss) return null;
                 var order=ledger.Order;
                 string status=RecoveryStatus(ledger);
+                if(WorkshopShift().Open)status+=$" · 木作坊 1 人，现场 {HandsOnSite} 人";
                 string face=(order.Section/5) switch { 0=>"南",1=>"东",2=>"北",_=>"西" };
                 string place=order.District ? "街区" : "城垣";
                 string issued=ledger.Funded ? "已领" : "需";
@@ -71,6 +72,8 @@ namespace Orbis.Flat
             recentIncident=null;
             surveyedIncident=0;
             repairTarget=null;
+            joinery=null;
+            joineryDistance=0;
             ruins.Clear();
             Array.Clear(damagedRings,0,damagedRings.Length);
             Array.Clear(surveyedStreets,0,surveyedStreets.Length);
@@ -117,7 +120,7 @@ namespace Orbis.Flat
             if (!changed)
             {
                 bool working=StaffingRepair();
-                if(working)repairClock+=streetDelta;
+                if(working && HandsOnSite>0)repairClock+=streetDelta;
                 ReserveRepairShift(working);
                 return;
             }
@@ -153,6 +156,7 @@ namespace Orbis.Flat
                 }
             }
             if(OpenRoom!=null && ruins.ContainsKey(OpenRoom)) CloseRoom();
+            SurveyJoinery();
             ReserveRepairShift(StaffingRepair());
         }
 
@@ -291,13 +295,13 @@ namespace Orbis.Flat
                 foreach(var r in residents)r.AtWork=null;
                 hadBuilders=false;
             }
-            if(residents.Count>0 && StaffingRepair())AssignBuilders(repairTarget,recovery.Workers);
+            if(residents.Count>0 && HandsOnSite>0)AssignBuilders(repairTarget,HandsOnSite);
         }
 
         bool AssignRecoveryBuilders()
         {
             if (!StaffingRepair())return false;
-            AssignBuilders(repairTarget,recovery.Workers);
+            if(HandsOnSite>0)AssignBuilders(repairTarget,HandsOnSite);
             return true;
         }
     }

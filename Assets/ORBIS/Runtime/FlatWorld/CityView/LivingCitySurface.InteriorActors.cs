@@ -80,6 +80,7 @@ namespace Orbis.Flat
             if (OpenRoom.Kind==CityBuildingKind.Palace) return 1;
             if (interiorUse==CityInteriorUse.Residence) return routine==CityInteriorRoutine.Work ? 1:2;
             if (!interiorShift.Open) return 0;
+            if(MakingFrames)return 1;
             int n=interiorUse switch
             {
                 CityInteriorUse.Concert=>8,CityInteriorUse.Athletics=>6,CityInteriorUse.Observation=>5,
@@ -102,6 +103,8 @@ namespace Orbis.Flat
         {
             if (r==null || r.AgeClass==3 || r.AgeClass!=0 && !pupil || r.Companion!=null ||
                 r.Carrying || r.AtWork!=null || r==Keeper || r.IsRoyal) return false;
+            if(MakingFrames && !commuters && OpenRoom==joinery &&
+                (r.Record!=null || r.Age<18 || r.Age>64 || !r.RainGearPref.HandsFree))return false;
             return r.Record==null || !commuters && Eligible(r.Record,site.City) &&
                 (interiorUse is CityInteriorUse.Academy or CityInteriorUse.School && r.IsScholar ||
                  interiorUse is CityInteriorUse.Civic or CityInteriorUse.Palace && r.IsOfficial);

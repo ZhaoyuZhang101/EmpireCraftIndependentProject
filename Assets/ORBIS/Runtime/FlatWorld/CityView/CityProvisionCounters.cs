@@ -127,17 +127,28 @@ namespace Orbis.Flat
             if(!MayVisitCity || !InStreets || CityWindowSite?.Key!=streetView.Site.Key)return;
             var bill=streetView.Town?.DailyProvisions;
             if(bill==null || (station==Station.Kitchen ? bill.Produce:bill.Grain)==0)return;
-            var counter=streetView.ProvisionShop(station);
+            VisitWorkshop(streetView.ProvisionShop(station));
+        }
+
+        internal void VisitJoinery()
+        {
+            if(!MayVisitCity || !InStreets)return;
+            VisitWorkshop(streetView.RepairJoinery);
+        }
+
+        void VisitWorkshop(CityBuilding counter)
+        {
             if(counter==null)return;
             var target=streetView.Site;
             var centre=new Vector2((float)counter.Centre.X,(float)counter.Centre.Y);
             float scale=Mathf.Clamp(685f/(Mathf.Max((float)counter.Width,(float)counter.Depth)+4),16,65);
+            float metres=CityViewTerrain.TownMetresPerCityMetre;
             CancelPersonVisit();
             CloseCityWindow();
             ClosePerson();
             farmVisit=null;
             nav.EndPartyTracking();
-            nav.BeginTownView(target.Offset(centre),tileAngle/target.Scale*scale,host.CalendarDay);
+            nav.BeginTownView(target.Offset(centre*metres),tileAngle/(target.Scale*metres)*scale,host.CalendarDay);
             if(streetView.OpenRoom!=counter)streetView.ToggleRoom(counter);
             streetView.SelectInteriorFloor(1);
             streetView.SetInteriorMode(2);

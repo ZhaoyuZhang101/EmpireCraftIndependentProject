@@ -67,6 +67,10 @@ namespace Orbis.Flat
             bool opening=RoomBeat<.28f, closing=RoomBeat>.76f;
             if(!interiorShift.Producing)
             {
+                if(MakingFrames)
+                    return interiorShift.Awaiting>0
+                        ? new(3.363f,1.96f,0,LabourCycle.Sort,"清点封装 · 待运往工地")
+                        : new(-3.86f,1.32f,0,LabourCycle.Inspect,"核对重建用料");
                 if(interiorUse is CityInteriorUse.Coffee or CityInteriorUse.Bakery or CityInteriorUse.Bazaar
                     or CityInteriorUse.Supermarket or CityInteriorUse.Restaurant)
                     return i==0 ? new(.849f,1.724f,180,LabourCycle.Sort,"清洁柜台 · 等候补给") :
@@ -87,7 +91,7 @@ namespace Orbis.Flat
                     if(i>0)return new(3.363f,1.96f,0,LabourCycle.Sort,"打磨装配");
                     float centre=opening?-.899f:closing?.796f:-.16f;
                     return new(centre,.882f-.437f/RoomScale.z,0,opening?LabourCycle.Inspect:LabourCycle.Plane,
-                        opening?"核对板面尺寸":"推刨找平门板");
+                        opening?"核对板面尺寸":MakingFrames?"刨制重建门框":"推刨找平门板");
                 case CityInteriorUse.Weave:
                     if(i>0)return new(3.04f,1.419f,0,LabourCycle.Sort,"量裁卷布");
                     return new(-.08f,.233f,0,LabourCycle.Sort,"推梭过纬");

@@ -9,6 +9,7 @@ namespace Orbis.Flat
         internal int InteriorFinishedPacks {get;private set;}
         internal int InteriorEffects {get;private set;}
         internal bool InteriorWorking => OpenRoom!=null && interiorShift.Producing && AtPost(0);
+        internal bool PanelOnBench {get;private set;}
         bool AtPost(int slot) => !commuters && slot<staffCount && staff[slot].Present;
         bool OnTask(int slot,LabourCycle job) => AtPost(slot) && LabourPose.Stationary(staff[slot].Task)==job;
         bool WetMill => plan.City.Field.WaterDistanceAt(OpenRoom.Centre)<128f;
@@ -40,6 +41,7 @@ namespace Orbis.Flat
         partial void DrawProcessing()
         {
             InteriorEffects=InteriorFinishedPacks=InteriorInputPacks=0;
+            PanelOnBench=false;
             bool active=InteriorWorking;
             float t=active ? streetTime : 0;
             int before=InteriorMovingParts;
@@ -119,9 +121,12 @@ namespace Orbis.Flat
                         new Vector3(1+.097f*Mathf.Sin(3.1f*t),1.391f+.345f*Mathf.Sin(3.37f*t),1));
                     break;
                 case CityInteriorUse.Carpentry:
-                    if(!active)break;
+                    // A partially worked panel stays at the bench through a
+                    // stoppage. Only a worker actually planing it sheds curls.
+                    if(!active && !(MakingFrames && interiorShift.Used>interiorShift.Made))break;
                     Put(Piece.Panel,0,.823f,.931f);
-                    if(OnTask(0,LabourCycle.Plane))PlanePanel(t);
+                    PanelOnBench=true;
+                    if(active && OnTask(0,LabourCycle.Plane))PlanePanel(t);
                     break;
                 case CityInteriorUse.Construction:
                     float rise=active ? Bounce(DispatchRun):0;

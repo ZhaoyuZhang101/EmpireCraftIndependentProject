@@ -9,7 +9,7 @@ namespace Orbis.Flat
         LivingCitySurface observedStreets;
         VisualElement streetControls, floorRow, interiorReadout;
         Label storey, roomPurpose, roomProcess, recoveryBill;
-        Button roofFull, roofAuto, roofManual, floorUp, floorDown, visitReconstruction;
+        Button roofFull, roofAuto, roofManual, floorUp, floorDown, visitReconstruction,visitJoinery;
         int shownFloor=-1, shownFloors=-1, shownMode=-1;
         float nextStreetText;
         CityBuilding shownRoom;
@@ -40,11 +40,21 @@ namespace Orbis.Flat
             roomPurpose=Text(interiorReadout,"town-street-purpose");
             roomProcess=Text(interiorReadout,"town-street-process");
             recoveryBill=Text(streetControls,"town-street-repair");
-            visitReconstruction=Action(streetControls,"查看重建现场",()=>wbOwner?.VisitReconstruction());
+            var repairRow=new VisualElement();
+            repairRow.style.flexDirection=FlexDirection.Row;
+            streetControls.Add(repairRow);
+            visitReconstruction=Action(repairRow,"查看重建现场",()=>wbOwner?.VisitReconstruction());
             visitReconstruction.name="townVisitReconstruction";
             visitReconstruction.tooltip="定位本次工单对应的房屋或城墙，悬停查看损毁及施工进度。";
             visitReconstruction.style.marginTop=3;
+            visitReconstruction.style.flexGrow=1;
             Visible(visitReconstruction,false);
+            visitJoinery=Action(repairRow,"查看木作坊",()=>wbOwner?.VisitJoinery());
+            visitJoinery.name="townVisitJoinery";
+            visitJoinery.tooltip="查看承接这份工单的木作坊及在制、待运、已送出的木料。";
+            visitJoinery.style.marginTop=3;
+            visitJoinery.style.flexGrow=1;
+            Visible(visitJoinery,false);
         }
 
         internal void ShowStreetControls(LivingCitySurface view)
@@ -94,6 +104,7 @@ namespace Orbis.Flat
             string repair=view.RecoveryLine;
             Visible(recoveryBill,!string.IsNullOrEmpty(repair));
             Visible(visitReconstruction,view.RepairTarget!=null && view.Town?.Recovery?.HasLoss==true);
+            Visible(visitJoinery,view.RepairJoinery!=null);
             if(recoveryBill.text!=repair)recoveryBill.text=repair;
         }
     }

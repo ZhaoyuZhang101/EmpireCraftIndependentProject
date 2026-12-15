@@ -24,10 +24,11 @@ namespace Orbis.Flat
 
         uint RoomKey(CityBuilding b) => CityLandmarkPlanner.DoorKey(plan.City.Site.Seed,b.Centre);
 
-        CityInteriorUse ProgramOf(CityBuilding b,int floor)
+        CityInteriorUse ProgramOf(CityBuilding b,int floor,bool includeContract=true)
         {
             if (IsSiteWork(b)) return CityInteriorUse.Construction;
             if(floor==1 && MetroAnnex(b))return CityInteriorUse.Metro;
+            if(floor==1 && includeContract && b==joinery && b==RepairJoinery)return CityInteriorUse.Carpentry;
             // Existing shops keep their business and families upstairs after
             // a rooftop extension, including a sign on a corner facade.
             var role=CityLandmarkPlanner.AdaptedShop(b)?CityLandmarkKind.None:b.Landmark;
@@ -75,7 +76,9 @@ namespace Orbis.Flat
                 int end=CityInteriorProgram.UpperSupplies(shop.Kind,shop.Landmark)?FloorCount(shop):1;
                 for(int floor=1;floor<=end;floor++)
                 {
-                    var role=ProgramOf(shop,floor);
+                    // A temporary workbench is paid for by the repair bill.
+                    // Never let it change shares of the shops' private stock.
+                    var role=ProgramOf(shop,floor,false);
                     var raw=CityInteriorProgram.Input(role);
                     if(raw==CityInteriorInput.People)continue;
                     if(!supplyIndex.TryAdd((shop,floor),(raw,businessCounts[(int)raw])))continue;
@@ -103,7 +106,8 @@ namespace Orbis.Flat
             lastMinute=-1;
             supplyRank=0;
             supplyCount=1;
-            if(interiorRecipe.Commodity!=CityInteriorInput.People)
+            if(interiorRecipe.Commodity!=CityInteriorInput.People &&
+                (roomLevel!=1 || b!=RepairJoinery || ProgramOf(b,1,false)==CityInteriorUse.Carpentry))
             {
                 var key=(b,roomLevel);
                 if(!supplyIndex.TryGetValue(key,out var slot) || slot.material!=interiorRecipe.Commodity)
@@ -186,12 +190,13 @@ namespace Orbis.Flat
             int population=(int)Math.Min(int.MaxValue,Math.Max(0.0,site.Population));
             supplySource="";
             ServingOrder=false;
+            makingFrames=false;
             if(interiorUse is CityInteriorUse.Station or CityInteriorUse.Metro)
             {
                 AdvanceConcourse(population);
                 return;
             }
-            if(!ReadProvision())
+            if(!ReadJoinery() && !ReadProvision())
             {
                 var supplies=interiorRecipe.Commodity==CityInteriorInput.People ? default :
                     ShopStock(interiorUse,supplyRank,supplyCount,population,out supplySource);
@@ -210,6 +215,7 @@ namespace Orbis.Flat
             lastSource=supplySource;
             lastMinute=InteriorMinute; lastUse=interiorShift.Used; lastMade=interiorShift.Made; lastInput=interiorShift.Inbound;
             string time=$"{InteriorMinute/60:00}:{InteriorMinute%60:00}";
+            if(MakingFrames){ShowJoinery(time);return;}
             if (interiorUse==CityInteriorUse.Residence)
             {
                 interiorStatus=time+" · "+RoutineText(routine);

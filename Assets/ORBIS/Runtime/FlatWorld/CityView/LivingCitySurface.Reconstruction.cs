@@ -1,4 +1,6 @@
 using EmpireCraft.Core;
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -29,6 +31,96 @@ namespace Orbis.Flat
         // A single visual clock for an active crew, independent of the bills.
         // Retain the parked position while the city is under curfew or idle.
         float repairClock;
+        CityBuilding joinery;
+        int joineryDistance;
+        bool makingFrames;
+        internal bool MakingFrames=>makingFrames && OpenRoom!=null && OpenRoom==RepairJoinery;
+        internal CityBuilding RepairJoinery=>joinery!=null && recovery?.Funded==true && currentRepair.District &&
+            Town?.Recovery==recovery && !IsSiteWork(joinery) ? joinery:null;
+
+        // One timber stays on site for immediate shoring. The rest of the
+        // paid lot passes through a measured workshop: survey, plane, collect.
+        // At 60% the last frame reaches the site, before the last timber
+        // goes into place at 85%. This is derived entirely from saved labour.
+        internal static CityInteriorShift JoineryShift(int timber,float fraction,bool staffed)
+        {
+            int input=Math.Max(0,timber-1);
+            float t=Mathf.Clamp01(fraction/.6f)*input;
+            int sent=(int)t;
+            float phase=t-sent;
+            int used=sent+(phase>=.14f?1:0);
+            int made=sent+(phase>=.78f?1:0);
+            bool open=staffed && sent<input;
+            return new CityInteriorShift(input,used,made,sent,open,open && used>made,phase);
+        }
+
+        CityInteriorShift WorkshopShift()
+        {
+            if(RepairJoinery==null)return default;
+            return JoineryShift(currentRepair.Timber,(float)(recovery.Work/currentRepair.Seconds),StaffingRepair());
+        }
+        internal int TimberAtShop
+        {
+            get
+            {
+                var shift=WorkshopShift();
+                return shift.Inbound-shift.Shipped;
+            }
+        }
+        internal int HandsOnSite=>!StaffingRepair()?0:recovery.Workers-(WorkshopShift().Open?1:0);
+
+        void SurveyJoinery()
+        {
+            joinery=null;
+            joineryDistance=0;
+            if(repairTarget==null || !currentRepair.District || districtOwner!=null)return;
+            var sources=new List<CityBuilding>();
+            var benches=new List<CityBuilding>();
+            foreach(var lot in plan.Layout.Lots)
+            foreach(var b in lot.Buildings)
+            {
+                if(b.Kind is not (CityBuildingKind.Workshop or CityBuildingKind.TimberYard or
+                    CityBuildingKind.Factory or CityBuildingKind.Warehouse) ||
+                    !HasInterior(b) || IsSiteWork(b) || ruins.ContainsKey(b) ||
+                    CityPoint.Distance(b.Centre,repairTarget.Centre)>900)continue;
+                var use=ProgramOf(b,1,false);
+                if(use==CityInteriorUse.Carpentry)sources.Add(b);
+                // A multipurpose workshop or timber depot may lend its ground
+                // floor. Keep households, public services and food mills open.
+                else if(use is CityInteriorUse.Depot or CityInteriorUse.Factory or CityInteriorUse.Weave or
+                    CityInteriorUse.Forge or CityInteriorUse.Pottery)benches.Add(b);
+            }
+            // No reachable craft shop means the original crew dresses the
+            // timbers at the scaffold. Never invent a road through a river.
+            void Locate(List<CityBuilding> choices)=>MeasureSupplyLinks(choices,new[]{repairTarget},(_,source,metres)=>
+            {
+                joinery=choices[source];
+                joineryDistance=metres;
+            });
+            Locate(sources);
+            if(joinery==null)Locate(benches);
+        }
+
+        bool ReadJoinery()
+        {
+            if(interiorUse!=CityInteriorUse.Carpentry || roomLevel!=1 || OpenRoom==null ||
+                OpenRoom!=RepairJoinery || Town?.Recovery!=recovery)return false;
+            InteriorFlour=default;
+            interiorShift=WorkshopShift();
+            supplySource="重建木作";
+            makingFrames=true;
+            return true;
+        }
+
+        void ShowJoinery(string time)
+        {
+            var s=interiorShift;
+            string task=s.Shipped==s.Inbound?"交付完毕":!s.Open?"留料停工":
+                s.Awaiting>0?"封装待运":s.Producing?"刨平装配":"选料放样";
+            interiorStatus=time+" · 木匠 · "+task;
+            interiorProcess=$"重建木作 · 原木 {s.Used}/{s.Inbound} → 门框 {s.Made} · 已送 {s.Shipped} · 工地 {joineryDistance} 米";
+        }
+
         internal int RepairStock {get;private set;}
         internal int RepairCourses {get;private set;}
         internal float RepairLift {get;private set;}
@@ -75,7 +167,8 @@ namespace Orbis.Flat
                 Enqueue(WatchModel(piece,0,close),stock*Matrix4x4.Translate(at));
                 ++RepairStock;
             }
-            for(int i=0;i<survey.Timber;i++)
+            int onSite=survey.Timber-TimberAtShop;
+            for(int i=0;i<onSite;i++)
                 Bundle(WatchPiece.Plank,new Vector3((i%3-1)*.041f,.149f*i,0));
             for(int i=0;i<survey.Stone;i++)
                 Bundle(WatchPiece.Ashlar,new Vector3((i%2-.5f)*.415f,.261f*(i/2),.426f));
@@ -132,7 +225,7 @@ namespace Orbis.Flat
             Enqueue(WatchModel(WatchPiece.Sling,steel),tray);
             if(t>=.047f && t<.609f)
             {
-                if(MasonryShift || survey.Timber==0 || !timber && survey.Fraction>.52f)
+                if(MasonryShift || onSite==0 || !timber && survey.Fraction>.52f)
                     Enqueue(WatchModel(WatchPiece.Ashlar,0,close),tray*Matrix4x4.Translate(new Vector3(0,.111f,0)));
                 else Enqueue(WatchModel(WatchPiece.Plank,0,close),tray*Matrix4x4.TRS(new Vector3(0,.111f,0),
                     Quaternion.identity,new Vector3(.425f,1,1)));
