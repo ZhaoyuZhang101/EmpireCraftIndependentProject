@@ -109,6 +109,11 @@ namespace Orbis.Flat
                 CityFacility.Place(city, layout, facilities);
                 return layout;
             }
+            if(city.Site.UnwalledVillage)
+            {
+                layout.SettleVillage(city);
+                return layout;
+            }
             var occupied = new Dictionary<long, List<CityPoint[]>>();
             if (city.Stockade != null) Tribe(city, layout);
             foreach (var (raw, face) in Faces(g))

@@ -195,7 +195,8 @@ namespace Orbis.Flat
         public static int StreetEra(TownSite site, TownSettlement town) =>
             town?.PioneerFounded == true ? Math.Max(1, EraOf(site)) : EraOf(site);
 
-        public static int PopulationOf(TownSite site) => site == null || site.Village ? 600 :
+        public static int PopulationOf(TownSite site) => site==null ? 600 :
+            site.Village ? Math.Max(1,site.Population) :
             site.City?.PioneerMotherRealmId >= 0 ? site.Population : Math.Max(800, site.Population);
 
         // Main thread: reads the planet round the site and the directions of neighbouring cities.
@@ -228,9 +229,14 @@ namespace Orbis.Flat
             // stable across runs and machines (string.GetHashCode is not)
             ulong seed = (ulong)(uint)site.Key * 0x9E3779B97F4A7C15UL;
             foreach (char ch in site.Name ?? "") seed = (seed ^ ch) * 0x100000001B3UL;
+            // A village has a permanent survey identity even if the player
+            // renames it or its parent is annexed.
+            if(site.Rural!=null)seed=CityRng.Hash(0xc81a359UL,site.Key,site.Rural.seed);
             var citySite = new CitySite
             {
                 Centre = new CityPoint(0, 0), Seed = seed, HalfExtent = CityViewTerrain.MapHalfExtent,
+                RuralStage=site.RuralStage,
+                Trade=site.Rural!=null ? (CountryTrade)LivelihoodSystem.Of(site.Rural) : CountryTrade.None,
                 IsCapital = !site.Village && site.City != null && site.City.IsCapital(),
                 FoundingScale = !site.Village && site.City != null && site.City.IsCapital() ? 2.5 : 1,
                 // the town art numbers its forms 0 planned grid, 1 organic burg, 2 round/radial city
@@ -254,6 +260,18 @@ namespace Orbis.Flat
                 foreach (double have in bearings) if (Math.Abs(Math.IEEERemainder(have - b, 2 * Math.PI)) < .7) return;
                 bearings.Add(b);
             }
+            if(citySite.UnwalledVillage)
+            {
+                // A hamlet has a through road to market and narrow farm lanes.
+                // Do not grant it all five of a regional capital's trunk roads.
+                double first=near.Count>0 ? near[0].bearing : (seed%360)*Math.PI/180;
+                double reverse=first+Math.PI+.12;
+                foreach(var n in near)
+                    if(Math.Abs(Math.IEEERemainder(n.bearing-reverse,2*Math.PI))<.51)
+                        { reverse=n.bearing; break; }
+                citySite.AddTrunks(first,reverse);
+                return citySite;
+            }
             foreach (var entry in near) { if (bearings.Count >= 5) break; Add(entry.bearing); }
             for (int k = 0; k < 4 && bearings.Count < 4; k++) Add(k * Math.PI / 2 + .12);
             citySite.AddTrunks(bearings.ToArray());
@@ -273,6 +291,15 @@ namespace Orbis.Flat
         public static int[] History(TownSite site, int era)
         {
             int peak = StepOf(PopulationOf(site));
+            // Reading or previewing a village must never read/write the
+            // capital's peak population. Rural stages are already persisted.
+            if(site.Village)
+            {
+                var local=new int[7];
+                local[6]=Math.Min(peak,Math.Max(0,site.RuralStage)*4);
+                for(int e=1;e<=5;e++)local[e]=Math.Min(local[6],StepOf(StagePopulation[e-1]));
+                return local;
+            }
             int[] saved = site.City?.GetGrowthSteps();
             var steps = new int[7];
             if (saved != null && saved.Length == 7) Array.Copy(saved, steps, 7);
@@ -316,6 +343,7 @@ namespace Orbis.Flat
                     existing ?? new CityGrowth(citySite);
                 if (contracts != null) result.Population = contracts.Population;
                 else if (existing == null) foreach (var (e, population) in plan) city.Grow(e, population);
+                if(citySite.UnwalledVillage)result.Population=city.Population;
                 result.City = city; result.Layout = CityLayout.Build(city, modelSizes, facilities);
             }
             catch (Exception ex) { result.Error = ex; }

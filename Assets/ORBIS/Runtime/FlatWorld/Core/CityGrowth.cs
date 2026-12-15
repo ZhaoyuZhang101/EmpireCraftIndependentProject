@@ -14,6 +14,10 @@ namespace Orbis.Flat
         // How grandly the first walled town is laid out (1 ordinary city; a capital is planned larger).
         public double FoundingScale = 1;
         public bool IsCapital;
+        // The settlement ledger, not the owning capital, sets the village scale.
+        public int RuralStage=-1;
+        public CountryTrade Trade;
+        public bool UnwalledVillage=>RuralStage>=0 && RuralStage<=2;
         // The colour of bare soil where the town stands (loam, sand, red earth...): its trodden ground is drawn in it.
         public (byte r, byte g, byte b) Soil = (166, 141, 98);
         public ICityTerrain Terrain;
@@ -139,6 +143,11 @@ namespace Orbis.Flat
             Population = Math.Max(Population, population);
             era = Math.Max(0, Math.Min(5, era));
             Graph.Generation++;
+            if(Site.UnwalledVillage)
+            {
+                GrowVillage(era);
+                return;
+            }
             while (Era < era) { Era++; Graph.PlanEra=Era; Transition(Era); RestampUrban(); }
             Expand();
             if (Era == 3) MaybeOuterWall();
@@ -456,11 +465,11 @@ namespace Orbis.Flat
         void FoundHamlet()
         {
             // a dry spot a few minutes' walk from the first stockade, clear of the tracks and of other hamlets
-            double a = rng.Range(0, 2 * Math.PI), d = StockadeRadius + rng.Range(120, 150 + 60 * Math.Sqrt(Hamlets.Count + 1)), r = rng.Range(42, 60);
+            double a = rng.Range(0, 2 * Math.PI), d = StockadeRadius + rng.Range(230, 270 + 92 * Math.Sqrt(Hamlets.Count + 1)), r = rng.Range(42, 60);
             var centre = C + CityPoint.FromAngle(a, d);
             for (int b = 0; b < 16; b++) if (Field.IsBlocked(centre + CityPoint.FromAngle(2 * Math.PI * b / 16, r + 8))) return;
             if (Field.TrunkDistanceAt(centre) < r + 16) return;
-            foreach (var h in Hamlets) if (CityPoint.Distance(h.Centre, centre) < h.Radius + r + 40) return;
+            foreach (var h in Hamlets) if (CityPoint.Distance(h.Centre, centre) < h.Radius + r + 138) return;
             var outline = new List<CityPoint>();
             for (int b = 0; b < 28; b++) outline.Add(centre + CityPoint.FromAngle(2 * Math.PI * b / 28, r));
             // its gate faces the nearest track, and a path leads there

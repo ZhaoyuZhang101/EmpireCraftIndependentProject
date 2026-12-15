@@ -340,6 +340,11 @@ namespace Orbis.Flat
                     e.Era = PreviewEra >= 0 ? Mathf.Max(e.LiveEra, PreviewEra) : e.LiveEra;
                     e.History = CityViewBuilder.History(site, e.LiveEra);
                     e.Step = e.History[6];
+                    if(site.Rural!=null)
+                    {
+                        int trade=EmpireCraft.Core.LivelihoodSystem.Of(site.Rural);
+                        e.Step=unchecked((e.Step+64*(1+site.RuralStage)+512*(1+trade))*397 ^ site.Rural.seed.GetHashCode());
+                    }
                     e.Marks = PreviewSiege ?? siege?.Invoke(site);
                     e.Siege = e.Marks?.Signature ?? 0;
                     e.Facilities = e.Era == e.LiveEra ? CityFacilitySnapshot.Capture(site, town, false) : null;
@@ -458,7 +463,9 @@ namespace Orbis.Flat
             if (!sizes.TryGetValue(family, out var modelSizes)) sizes[family] = modelSizes = CityViewStage.MeasureModels(family);
             var citySite = CityViewBuilder.MakeSite(site, town, all, e.Survey.Terrain);
             int era = e.Era, step = e.Step; string name = site.Name;
-            var plan = CityViewBuilder.Plan(e.History, e.LiveEra, era);
+            var plan = citySite.UnwalledVillage
+                ? new List<(int era,int population)> { (era,Math.Max(0,site.Population)) }
+                : CityViewBuilder.Plan(e.History, e.LiveEra, era);
             e.TaskCapital = citySite.IsCapital;
             e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear; e.TaskSiege = e.Siege;
             var marks = e.Marks; long signature = e.Siege;
