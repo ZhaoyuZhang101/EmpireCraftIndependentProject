@@ -180,6 +180,9 @@ namespace Orbis.Flat
             ClearInteriorBay();
             interiorKey=RoomKey(b);
             BeginShift(b);
+            roundBin=interiorUse==CityInteriorUse.Granary && b.VillageWork==CountryTrade.Grain &&
+                b.Kind==CityBuildingKind.Store;
+            if(roundBin){BuildGrainBin(b);return;}
             if (b.Kind==CityBuildingKind.Palace) return;
             // A large ward or station contains a walkable human-scale bay,
             // rather than giant beds and doors stretched to the entire lot.
@@ -237,7 +240,7 @@ namespace Orbis.Flat
                     Enqueue(lowerStorey,Matrix4x4.TRS(pos+Vector3.up*(i*2.96f),roomRotation,scale));
                 }
             }
-            chamberOrigin=pos+Vector3.up*(.178f+currentRise);
+            chamberOrigin=roundBin?pos+roomRotation*binOrigin:pos+Vector3.up*(.178f+currentRise);
             bay=Matrix4x4.TRS(chamberOrigin,roomRotation,RoomScale);
             Enqueue(roomMesh,bay);
             for (int i=0;i<4;i++)
@@ -245,11 +248,17 @@ namespace Orbis.Flat
                 if (upperScale[i]<.006f) continue;
                 float y=Mathf.SmoothStep(0,1,upperScale[i]);
                 if(y<.004f) continue;
+                if(roundBin)
+                {
+                    Enqueue(upperWalls[i],bay*Matrix4x4.TRS(Vector3.up*GrainBin.Dado,
+                        Quaternion.identity,new Vector3(1,y,1)));
+                    continue;
+                }
                 var rot=Quaternion.Euler(0,-90*i,0);
                 var centre=new Vector3(0,.865f,0)+rot*Vector3.back*(i%2==0?3.89f:4.885f);
                 Enqueue(upperWalls[i==3 && !upperWalls[3]?1:i],bay*Matrix4x4.TRS(centre,rot,new Vector3(1,y,1)));
             }
-            lotSize.y=currentRise+3.16f;
+            lotSize.y=roundBin?binHeight+binOrigin.y:currentRise+3.16f;
             lotsInFront.Add(new LotHit(b,pos,roomRotation,lotSize));
             // Workpiece placement needs this frame's workers and hand poses.
             // The final pass in DrawInside runs after the street census.

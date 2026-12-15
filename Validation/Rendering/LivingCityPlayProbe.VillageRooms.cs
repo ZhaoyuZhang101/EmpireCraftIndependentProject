@@ -8,6 +8,29 @@ using EC=EmpireCraft.Core;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class LivingCitySurface
+    {
+        internal bool GrainBinAligned()
+        {
+            if(!roundBin || OpenRoom==null || !upperWalls.All(w=>w && w.vertexCount>65))return false;
+            var shell=Model(OpenRoom,0).bounds;
+            var pivot=P(OpenRoom.Centre,.10f);
+            var orientation=Alignment(OpenRoom.Axis);
+            float y=Mathf.Min(RoomScale.x,RoomScale.z);
+            var floor=pivot+orientation*Vector3.Scale(new Vector3(-shell.center.x,
+                (Mathf.Max(plan.Era,OpenRoom.RuralEra)>=4?.28f:.97f)*y,.325f-shell.center.z),RoomScale);
+            if((chamberOrigin-floor).sqrMagnitude>.0001f ||
+                Quaternion.Angle(orientation,roomRotation)>.1f || !UnderInteriorRoof(floor+Vector3.up) ||
+                UnderInteriorRoof(ValidationRoomPoint(2.29f,1,0)))return false;
+            for(int k=0;k<staffCount;k++)
+            {
+                var at=staff[k].At;
+                if(at.x*at.x+at.z*at.z>1.11f*1.11f)return false;
+            }
+            return true;
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         static async Task CheckVillageRooms()
@@ -39,7 +62,9 @@ namespace Orbis.Flat
                 var shop=lots[0];
                 var key=EC.OverlandEconomyDirector.StockIdForSite(site.Key,true);
                 var target=site.Offset(new Vector2((float)shop.Centre.X,(float)shop.Centre.Y));
-                float zoom=Mathf.Clamp(756f/((float)Math.Max(shop.Width,shop.Depth)+1.42f),43,106);
+                // Preserve the same close-up envelope as the production tour.
+                // The live street camera caps the final wheel step at 69 ppm.
+                float zoom=Mathf.Clamp(756f/((float)Math.Max(shop.Width,shop.Depth)+1.42f),43,64);
                 await CentreOn(target,ppt*zoom);
                 await Wait(()=>view.Paved && view.StreetsOpaque && view.ResidentCount>0,"village labour pool",40);
                 var business=view.ValidationUse(shop);
@@ -77,6 +102,11 @@ namespace Orbis.Flat
                         view.InteriorFinishedPacks<=1,"unbalanced workshop stock "+business);
                     Check(view.Indoors>0 && view.ValidationIndoorGear==0 && view.ValidationDuplicateWorkers==0 &&
                         view.InteriorWorking,"missing village worker "+group.Key);
+                    if(shop.Kind==CityBuildingKind.Store && group.Key==CountryTrade.Grain)
+                    {
+                        Check(view.GrainBinAligned() && view.Indoors<=2,"wrong circular granary alignment");
+                        Report("ROUND BIN floor, stair heading, four arcs, dry volume and crew positions match");
+                    }
                     if(business is CityInteriorUse.FishShop or CityInteriorUse.StoneYard)
                         Check(view.InteriorEffects>0 && view.InteriorFinishedPacks==1,
                             "missing rural workpiece "+group.Key);

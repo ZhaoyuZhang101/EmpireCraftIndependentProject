@@ -440,7 +440,8 @@ namespace Orbis.Flat
                     StorageRack(false,-2.932f,-3.127f,2);StorageRack(true,2.932f,-3.127f,2,OrdersInHand);
                     break;
                 case CityInteriorUse.Granary:
-                    WinnowGrain(active,t);break;
+                    if(roundBin)DrawBinGoods(active,t);else WinnowGrain(active,t);
+                    break;
                 case CityInteriorUse.Depot:
                     StorageRack(false,-2.932f,-3.127f,2);
                     DrawStoreDispatch(Piece.Crate);

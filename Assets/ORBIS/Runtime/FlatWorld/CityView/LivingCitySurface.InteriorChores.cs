@@ -65,6 +65,7 @@ namespace Orbis.Flat
 
         Chore OccupationTask(int i)
         {
+            if(roundBin)return BinTask(i);
             if (interiorUse==CityInteriorUse.Palace)return new(0,0,180,LabourCycle.Converse,"接待来客");
             bool opening=RoomBeat<.28f, closing=RoomBeat>.76f;
             if(!interiorShift.Producing)

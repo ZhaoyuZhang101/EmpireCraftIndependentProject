@@ -25,6 +25,11 @@ namespace Orbis.Flat
                     : chamberOrigin+Vector3.up*1.465f;
                 var half=royal ? Vector3.Scale(roomMesh.bounds.extents,RoomScale)
                     : new Vector3(5*RoomScale.x,1.634f,4*RoomScale.z);
+                if(roundBin)
+                {
+                    centre=chamberOrigin+Vector3.up*(binHeight*.5f);
+                    half=new Vector3(GrainBin.Eave*RoomScale.x,binHeight*.5f+.052f,GrainBin.Eave*RoomScale.z);
+                }
                 var x=roomRotation*Vector3.right;
                 rainCentre=new Vector4(centre.x,centre.y,centre.z,half.y+.018f);
                 rainAxes=new Vector4(x.x,x.z,half.x+.016f,half.z+.016f);

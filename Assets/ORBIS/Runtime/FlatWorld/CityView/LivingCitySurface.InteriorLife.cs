@@ -140,6 +140,12 @@ namespace Orbis.Flat
             if(InteriorMinuteOverride>=0)night=InteriorMinute<360 || InteriorMinute>=1110;
 #endif
             bool open=interiorShift.Open && interiorUse!=CityInteriorUse.Residence;
+            if(roundBin)
+            {
+                DrawBinDoors(open,night && open);
+                DrawProcessing();
+                return;
+            }
             float leaf=open?72:InteriorDoor*86f;
             Put(Piece.DoorLeaf,new Vector3(-.744f,.028f,-3.884f),Quaternion.Euler(0,-leaf,0),Vector3.one);
             Put(Piece.DoorLeaf,new Vector3(.744f,.028f,-3.884f),Quaternion.Euler(0,180+leaf,0),Vector3.one);

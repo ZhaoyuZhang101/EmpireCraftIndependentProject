@@ -81,6 +81,7 @@ namespace Orbis.Flat
             if (OpenRoom.Kind==CityBuildingKind.Palace) return 1;
             if (interiorUse==CityInteriorUse.Residence) return routine==CityInteriorRoutine.Work ? 1:2;
             if (!interiorShift.Open) return 0;
+            if(roundBin)return 2;
             if(MakingFrames)return 1;
             int n=interiorUse switch
             {
