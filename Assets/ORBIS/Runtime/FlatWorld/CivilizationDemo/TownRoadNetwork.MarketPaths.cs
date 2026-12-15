@@ -23,7 +23,7 @@ namespace Orbis.Flat
             if(left.Era>1 || right.Era>1 || length<.25*a.Scale || length>520*Math.Min(a.Scale,b.Scale))return null;
             // A gate on a continuous segment is not a free end. Do not
             // shorten a wall approach to make a fake terminal node.
-            if(!left.Ends.Contains(from) || !right.Ends.Contains(into))return null;
+            if(!left.PublicEnd(from) || !right.PublicEnd(into))return null;
             var path=SimplifiedArc(a,rows);
             if(path.Length<2 || (path[0]-path[path.Length-1]).Length<.25)return null;
             path[0]=from.Point;
@@ -34,6 +34,47 @@ namespace Orbis.Flat
 
     internal sealed partial class CityStreetAccess
     {
+        // An old walled town may contain a separate village. Its last
+        // radial road can stop exactly on a ring lane. The graph node has
+        // degree three, but only one trunk touches it, so no turn or
+        // through route needs to move to join the two survey sheets.
+        internal bool PublicEnd(Entry end)
+        {
+            if(Ends.Contains(end))return true;
+            if(TwinPerimeter.Length==0 || end.Kind!=StreetClass.Trunk ||
+                !CityGeometry.Contains(TwinPerimeter,end.Point))return false;
+            bool lane=false;
+            int trunks=0;
+            foreach(var e in roads)
+            {
+                if(!e.A.Equals(end.Point) && !e.B.Equals(end.Point))continue;
+                if(e.Kind==StreetClass.Lane)lane=true;
+                else if(e.Kind==StreetClass.Trunk)trunks++;
+                else return false;
+            }
+            return lane && trunks==1;
+        }
+
+        internal List<Entry> InsideArms(CityPoint village)
+        {
+            if(TwinPerimeter.Length==0 || !CityGeometry.Contains(TwinPerimeter,village))return null;
+            var starts=new List<Entry>();
+            void Add(CityPoint p,CityPoint q)
+            {
+                var u=(p-q).Normalized;
+                if(CityPoint.Dot(village-p,u)<=0 || (village-p).Length>118)return;
+                var arm=new Entry(p,u,StreetClass.Trunk);
+                if(CityGeometry.Contains(TwinPerimeter,p) && PublicEnd(arm))starts.Add(arm);
+            }
+            foreach(var edge in roads)
+            {
+                if(edge.Kind!=StreetClass.Trunk || edge.ClippedA || edge.ClippedB)continue;
+                Add(edge.A,edge.B);
+                Add(edge.B,edge.A);
+            }
+            return starts.Count>0?starts:null;
+        }
+
         // Include the end of a real gate apron first. A field/hamlet turning
         // can be closer than that gate, but must not become a new wall opening.
         internal void MarketExits(List<Entry> into)
@@ -124,7 +165,7 @@ namespace Orbis.Flat
         // A coarse A* cell can lie behind a newly surveyed field. If the
         // old road would cut through a parcel, join the two facing dead ends
         // on this one block. Leave the project, tile stamps and builder intact.
-        TownMapRoad TryFarmMouth(Link link,int[] tiles,CityStreetAccess left,CityStreetAccess right)
+        TownMapRoad TryFarmMouth(Link link,int[] tiles,CityStreetAccess left,CityStreetAccess right,bool inside=false)
         {
             var a=link.A;var b=link.B;
             if(link.Plan!=null || link.Construction==null || link.Construction.UsesMountainPass ||
@@ -135,20 +176,27 @@ namespace Orbis.Flat
             foreach(int t in tiles)
                 if(map.Buildings[t]==Structure.Bridge || map.Water[t] is not (WaterKind.Land or WaterKind.River))return null;
 
+            var starts=left.Ends;var ends=right.Ends;
+            if(inside)
+            {
+                if(a.Village)ends=right.InsideArms(AtSite(b,a.Location));
+                else starts=left.InsideArms(AtSite(a,b.Location));
+                if(starts==null || ends==null)return null;
+            }
             var options=new List<(double score,CityStreetAccess.Entry p,CityStreetAccess.Entry q)>();
-            foreach(var p in left.Ends)
-            foreach(var q in right.Ends)
+            foreach(var p in starts)
+            foreach(var q in ends)
             {
                 if(p.Kind!=StreetClass.Trunk || q.Kind!=StreetClass.Trunk)continue;
                 var end=AtSite(a,q.World(b));
                 var delta=end-p.Point;
                 double gap=delta.Length;
-                if(gap<.5 || gap>175 || gap*a.Scale>Separation(a.Location,b.Location))continue;
+                if(gap<.5 || gap>(inside?54:175) || gap*a.Scale>Separation(a.Location,b.Location))continue;
                 var dir=delta.Normalized;
                 double x=CityPoint.Dot(dir,p.Out);
                 double y=CityPoint.Dot(dir,(end-AtSite(a,q.World(b,1))).Normalized);
                 double farm=a.Village?x:y,city=a.Village?y:x;
-                if(farm<.22 || city<-.48)continue;
+                if(farm<.22 || city<(inside?.25:-.48))continue;
                 // Only an existing, outward gate apron can turn back along
                 // the exterior of a wall. Never project through an interior
                 // junction to reach the shorter side of a narrow headland.
@@ -162,6 +210,8 @@ namespace Orbis.Flat
                 int tile=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(point)*map.Width,
                     PlanetCoordinateSystem.MapV(point)*map.Height,map.Width,map.Height);
                 if(tile<0 || map.Buildings[tile]==Structure.Bridge)return false;
+                if(inside && !CityGeometry.Contains(a.Village?right.TwinPerimeter:left.TwinPerimeter,
+                    AtSite(a.Village?b:a,point)))return false;
                 var owner=boundWorld.RealmAt(tile);
                 return (owner==null || owner==a.City.Realm) &&
                     TownSettlement.SurveyTerrain(a,map,a.LocalMetres(point),true)==UrbanTerrainKind.DryFlat;

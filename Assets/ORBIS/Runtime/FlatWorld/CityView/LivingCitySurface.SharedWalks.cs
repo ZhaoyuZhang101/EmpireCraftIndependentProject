@@ -192,8 +192,10 @@ namespace Orbis.Flat
                 {
                     if(arm.Kind!=StreetClass.Trunk)continue;
                     CityPoint to;
-                    if(arm.TipA && arm.A.Equals(far))to=arm.B;
-                    else if(arm.TipB && arm.B.Equals(far))to=arm.A;
+                    // The unique trunk at a compound's ring lane can
+                    // have two lane neighbours. Follow that trunk too.
+                    if(arm.A.Equals(far))to=arm.B;
+                    else if(arm.B.Equals(far))to=arm.A;
                     else continue;
                     double length=CityPoint.Distance(from,to);
                     if(length<.1)break;

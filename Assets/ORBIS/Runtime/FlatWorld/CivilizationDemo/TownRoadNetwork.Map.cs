@@ -405,23 +405,29 @@ namespace Orbis.Flat
                 var tiles=link.Construction?.Tiles ?? link.Plan?.tiles.ToArray();
                 if(tiles==null || tiles.Length<2)continue;
                 var printed=StreetMaps!=null;
-                var (pts,startCount,endCount)=printed ? Approach(link,tiles,a,b) : (GateRoad(link.A,link.B,tiles),1,1);
-                float width=printed ? (kind==StreetClass.Trunk?.053f:.034f) : FlatPhysicalTrees.CartRoadHalfWidthInTiles;
-                float End(TownSite site,CityStreetAccess access) =>
-                    site.Scale<=0 || printed && access?.Pioneer!=true ? width : Mathf.Min(width,.63f*site.Scale/angle);
-                float firstWidth=End(link.A,a), lastWidth=End(link.B,b);
-                if (printed && corridor.Count>0)
-                    FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth);
-                if(printed && link.Plan!=null)
-                    pts=link.Road.FitRiverSites(pts,width,firstWidth,lastWidth,corridor);
-                var replacement = new TownMapRoad(root,map,pts,angle,mapRenderer,tiles,width,firstWidth,lastWidth,
-                    link.Plan!=null,startCount,endCount);
-                if (printed && (a?.Pioneer==true || b?.Pioneer==true))
-                    replacement.WorksiteScale=(a?.Pioneer==true?link.A:link.B).Scale/angle;
-                if(!replacement.HasPath || !replacement.HasContinuousGround() || CutsBuilding(replacement))
+                // If the stockade already encloses the farm, survey its
+                // funded lane inside before trying the external gate route.
+                var replacement=printed ? TryFarmMouth(link,tiles,a,b,inside:true) : null;
+                if(replacement==null)
                 {
-                    replacement.Dispose();
-                    replacement=printed ? TryFarmMouth(link,tiles,a,b) : null;
+                    var (pts,startCount,endCount)=printed ? Approach(link,tiles,a,b) : (GateRoad(link.A,link.B,tiles),1,1);
+                    float width=printed ? (kind==StreetClass.Trunk?.053f:.034f) : FlatPhysicalTrees.CartRoadHalfWidthInTiles;
+                    float End(TownSite site,CityStreetAccess access) =>
+                        site.Scale<=0 || printed && access?.Pioneer!=true ? width : Mathf.Min(width,.63f*site.Scale/angle);
+                    float firstWidth=End(link.A,a), lastWidth=End(link.B,b);
+                    if (printed && corridor.Count>0)
+                        FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth);
+                    if(printed && link.Plan!=null)
+                        pts=link.Road.FitRiverSites(pts,width,firstWidth,lastWidth,corridor);
+                    replacement = new TownMapRoad(root,map,pts,angle,mapRenderer,tiles,width,firstWidth,lastWidth,
+                        link.Plan!=null,startCount,endCount);
+                    if (printed && (a?.Pioneer==true || b?.Pioneer==true))
+                        replacement.WorksiteScale=(a?.Pioneer==true?link.A:link.B).Scale/angle;
+                    if(!replacement.HasPath || !replacement.HasContinuousGround() || CutsBuilding(replacement))
+                    {
+                        replacement.Dispose();
+                        replacement=printed ? TryFarmMouth(link,tiles,a,b) : null;
+                    }
                 }
                 if(replacement==null)
                 {

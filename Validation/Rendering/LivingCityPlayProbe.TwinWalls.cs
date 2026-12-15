@@ -175,6 +175,66 @@ namespace Orbis.Flat
             }
             Report($"TWIN TOTAL joined={joined} failures={failed}");
             Check(failed==0,"missing twin district, displaced joint or unusable internal road");
+            await CheckInnerMarket(catalogue);
+        }
+
+        // In this save the enclosing stockade grew around a working village.
+        // The nearest arm of the radial town already meets its ring lane.
+        static async Task CheckInnerMarket(TownSiteCatalog catalogue)
+        {
+            site=catalogue.Sites.First(s=>s.Key==25);
+            var farm=catalogue.Sites.First(s=>s.Key==-5);
+            var unit=Mathf.PI*2/app.World.Width/site.Scale;
+            var mid=site.Offset(site.LocalMetres(farm.Location)*.47f);
+            TownRoadNetwork.Link Find()=>demo.Roads.Links.SingleOrDefault(l=>
+                l.A.Key==25 && l.B.Key==-5 || l.A.Key==-5 && l.B.Key==25);
+            await CentreOn(mid,unit*5.1f);
+            await Wait(()=>demo.InStreets && demo.Streets.PortalDistricts().Count(t=>t.Site.Key is 25 or -5)==2 &&
+                Find()?.Road?.IsPrinted==true,"walled village",80);
+            await Frames(85);
+            var link=Find();
+            var left=link.A.Key==25?link.AccessA:link.AccessB;
+            var outline=left.TwinPerimeter;
+            bool inside=CityGeometry.Contains(outline,PortalLocal(site,farm.Location));
+            var road=link.Road;
+            for(int i=0;i<road.SurveyRows;i++)
+            {
+                var row=road.StripAt(i);
+                if(!CityGeometry.Contains(outline,PortalLocal(site,row.left)) ||
+                    !CityGeometry.Contains(outline,PortalLocal(site,row.right)))inside=false;
+            }
+            Report($"COURT planned={road.FarmMouth!=null} inside={inside} open={link.Open} villages={link.A.Key}/{link.B.Key} length={road.TotalLength/site.Scale:F2} ends={PortalLocal(site,road.At(0))}/{PortalLocal(site,road.At(1))}");
+            Shot("inner-market-before");
+            Check(inside && road.FarmMouth!=null && !link.Open && link.Building && road.StreetJoin==null,
+                "a village inside the compound should use its unfinished local lane, not the outer gate");
+            await CentreOn(road.At(.50f),unit*13);
+            app.SetFieldSaveTestPause(false);
+            await Wait(()=>Find()?.Road?.BuiltProgress>.38,"enclosed village crew",70);
+            app.SetFieldSaveTestPause(true);
+            await Frames(32);
+            link=Find();
+            int workers=link.Workers?.Count(w=>w && w.gameObject.activeInHierarchy)??0;
+            Report($"COURT crew={workers} work={link.WorkFraction:F3} walk={link.Road.StreetJoin!=null}");
+            Shot("inner-market-work");
+            Check(workers>0 && link.Building && !link.Open && link.Road.StreetJoin==null,
+                "the market lane opened before its crew finished");
+            app.SetFieldSaveTestPause(false);
+            await Wait(()=>Find()?.Open==true && !Find().Building,"enclosed village connected",75);
+            app.SetFieldSaveTestPause(true);
+            await Frames(86);
+            link=Find();
+            int conflicts=PortalNeighbours(demo.Streets);
+            var seam=link.Road.StreetJoin;
+            var peers=demo.Streets.PortalDistricts().Where(t=>t.Site.Key is 25 or -5).ToArray();
+            int joined=peers.Count(v=>v.PortalSeams.Contains(seam));
+            Report($"COURT complete joined={joined} vehicles={link.DriveA?.Length}/{link.DriveB?.Length} through={demo.Streets.TrunkPaths} trips={demo.Streets.ThroughTrips} conflicts={conflicts}");
+            Shot("inner-market-open");
+            Check(joined==2 && seam?.Passable==true && conflicts==0 &&
+                link.DriveA?.Length>0 && link.DriveB?.Length>0 && demo.Streets.TrunkPaths>0 && demo.Streets.ThroughTrips>0,
+                "enclosed farm has no continuous local walking and freight approach");
+            await CentreOn(mid,unit*4.1f);
+            await Frames(70);
+            Shot("inner-market-district");
         }
     }
 }
