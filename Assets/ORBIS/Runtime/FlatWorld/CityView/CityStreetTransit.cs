@@ -59,9 +59,11 @@ namespace Orbis.Flat
         readonly AstarPath engine;
         readonly CityStreetGraph streets;
         readonly CityParcelIndex lots;
-        readonly PointGraph graph;
+        PointGraph graph;
         readonly List<Lane> entries=new();
-        readonly Dictionary<GraphNode,Lane> directions=new();
+        readonly Dictionary<GraphNode,Lane> directions;
+        Dictionary<int,List<Lane>> pendingLanes;
+        readonly int surveyFrame;
         readonly HashSet<int> reservedJunctions=new();
         // One outstanding ABPath at a time. Only its completion callback writes
         // reservations, so worker reads have a stable set for the whole job.
@@ -102,7 +104,8 @@ namespace Orbis.Flat
                     candidates.Add((d,e));
             }
             candidates.Sort((a,b)=>a.distance!=b.distance?a.distance.CompareTo(b.distance):a.edge.Id.CompareTo(b.edge.Id));
-            var outgoing=new Dictionary<int,List<Lane>>();
+            entries.Capacity=Math.Min(candidates.Count*2,768);
+            var outgoing=new Dictionary<int,List<Lane>>(Math.Min(candidates.Count,768));
             foreach(var item in candidates)
             {
                 if(entries.Count>=768)break;
@@ -134,8 +137,17 @@ namespace Orbis.Flat
                 }
                 AddLane(edge.A,edge.B); AddLane(edge.B,edge.A);
             }
+            directions=new Dictionary<GraphNode,Lane>(entries.Count);
             if(entries.Count<3) { Ready=true;return; }
             entries.Sort((a,b)=>a.Priority!=b.Priority?a.Priority.CompareTo(b.Priority):a.Id!=b.Id?a.Id.CompareTo(b.Id):a.A.CompareTo(b.A));
+            // Do the parcel and gate survey before taking the shared A* write lock.
+            // A cancelled view can now discard the lanes without installing a graph.
+            pendingLanes=outgoing;
+            surveyFrame=Time.frameCount;
+        }
+
+        void InstallGraph(Dictionary<int,List<Lane>> outgoing)
+        {
             graph=CityStreetPaths.BuildGraph(engine,entries.Count,g=>
             {
                 g.name="ORBIS · streets / right-hand traffic";
@@ -199,6 +211,13 @@ namespace Orbis.Flat
         internal void Step()
         {
             if(Ready || waiting || disposed)return;
+            if(pendingLanes!=null)
+            {
+                if(Time.frameCount==surveyFrame)return;
+                InstallGraph(pendingLanes);
+                pendingLanes=null;
+                return;
+            }
             while(attempt<entries.Count && Queries<40 && Lines.Count<5)
             {
                 var start=entries[attempt];
@@ -293,6 +312,7 @@ namespace Orbis.Flat
         public void Dispose()
         {
             disposed=true;
+            pendingLanes=null;
             FlatPlanetPathfinder.ReleasePointGraph(engine,graph);
         }
     }
