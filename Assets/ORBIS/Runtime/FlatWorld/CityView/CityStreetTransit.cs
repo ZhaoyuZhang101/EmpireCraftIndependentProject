@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Pathfinding;
 using UnityEngine;
 
@@ -7,7 +8,7 @@ namespace Orbis.Flat
 {
     // Each point in the plugin graph represents one direction on one block.
     // The lane and the pavement use the same street survey, in city metres.
-    internal sealed class CityStreetTransit : IDisposable,ITraversalProvider
+    internal sealed partial class CityStreetTransit : IDisposable,ITraversalProvider
     {
         internal readonly struct Stop
         {
@@ -99,64 +100,143 @@ namespace Orbis.Flat
         bool waiting,disposed;
         int attempt,turn,components;
 
+        const int Radius=325, Margin=32;
+        struct Candidate
+        {
+            internal StreetEdge Edge;
+            internal double Distance;
+            internal Lane Forward,Reverse;
+        }
+
+        // Only the published street plan and roof index are read in the worker.
+        // Every lane is handed to at most one service. A missed deadline, changed
+        // frontage or a large camera move takes the normal synchronous path.
+        internal sealed class LaneSurvey
+        {
+            readonly CityViewResult plan;
+            readonly CityParcelIndex lots;
+            readonly CityPoint origin;
+            Task<List<Candidate>> work;
+            internal bool Complete=>work!=null && work.IsCompleted;
+            internal LaneSurvey(CityViewResult plan,CityParcelIndex lots,Vector3 centre)
+            {
+                this.plan=plan;
+                this.lots=lots;
+                var here=new CityPoint(centre.x,centre.z);
+                origin=here;
+                // Leave one metre beyond tangency for floating point roundoff.
+                work=Task.Run(()=>FindRoads(plan,here,Radius+Margin+1,lots));
+            }
+            internal bool Covers(CityViewResult current,CityParcelIndex parcels,CityPoint here)=>
+                current==plan && parcels==lots && CityPoint.Distance(origin,here)<=Margin;
+
+            internal bool TryFill(CityStreetTransit service,CityViewResult current,Func<CityPoint,CityPoint,bool> sealedRoad)
+            {
+                var here=P(service.anchor);
+                if(work==null || !work.IsCompletedSuccessfully || !Covers(current,service.lots,here))return false;
+                var roads=work.Result;
+                work=null;
+                if(roads==null)return false;
+                // Never cap, order or reserve junctions relative to the old centre.
+                var g=service.streets;
+                int count=0;
+                for(int i=0;i<roads.Count;i++)
+                {
+                    var item=roads[i];
+                    item.Distance=CityGeometry.SegmentDistance(here,g.PA(item.Edge),g.PB(item.Edge),out _);
+                    if(item.Distance<=Radius)roads[count++]=item;
+                }
+                roads.RemoveRange(count,roads.Count-count);
+                service.Fill(roads,true,sealedRoad);
+                return true;
+            }
+        }
+
+        static List<Candidate> FindRoads(CityViewResult plan,CityPoint here,int reach,CityParcelIndex prepare)
+        {
+            var streets=plan.City.Graph;
+            var spans=new HashSet<int>();
+            foreach(var span in plan.Layout.Bridges)spans.Add(span.Edge);
+            var candidates=new List<Candidate>();
+            foreach(int index in streets.EdgesNear(here,here,reach))
+            {
+                var e=streets.Edges[index];
+                if(!e.Alive || e.Class==StreetClass.Lane || e.Class==StreetClass.Rail ||
+                    (e.Bridge && !spans.Contains(e.Id)))continue;
+                var a=streets.PA(e);var b=streets.PB(e);
+                double d=CityGeometry.SegmentDistance(here,a,b,out _);
+                if(!(d<=reach && CityPoint.Distance(a,b)>.25))continue;
+                var candidate=new Candidate{Edge=e,Distance=d};
+                if(prepare!=null)
+                {
+                    // Bound speculative allocations. Never use a truncated survey.
+                    if(candidates.Count>=1024)return null;
+                    Shape(streets,prepare,ref candidate);
+                }
+                candidates.Add(candidate);
+            }
+            return candidates;
+        }
+
+        static void Shape(CityStreetGraph streets,CityParcelIndex lots,ref Candidate item)
+        {
+            var edge=item.Edge;
+            float half=(float)streets.PavedHalfWidth(edge.Class);
+            float drive=half-(.32f+.163f*half);
+            if(drive<2.4f)return;
+            // Use the outside lane, clear of the median and footway.
+            int lanes=Mathf.Clamp(Mathf.FloorToInt((drive-.18f)/2.91f),1,4);
+            float offset=(drive-.18f)*(1-.5f/lanes);
+            var va=V(streets.PA(edge));var vb=V(streets.PB(edge));
+            float length=(vb-va).magnitude;
+            bool ordinary=!edge.Bridge && edge.Class!=StreetClass.Expressway;
+            Lane Direction(int start,int end,Vector2 x,Vector2 y)
+            {
+                var dir=(y-x).normalized;
+                var side=new Vector2(dir.y,-dir.x);
+                var source=x+side*offset;var target=y+side*offset;
+                if(lots.Blocked(P(source),P(target),1.07))return null;
+                int degree=ordinary && offset>3.65f && length>=25 ? streets.Degree(end) : 0;
+                return new Lane{A=start,B=end,Id=edge.Id,Source=source,End=target,
+                    Axis=dir,Side=side,Half=half,Drive=drive,Length=length,Offset=offset,Shelter=ordinary && length>=28,
+                    MayTurn=degree==1 || degree>=3};
+            }
+            item.Forward=Direction(edge.A,edge.B,va,vb);
+            item.Reverse=Direction(edge.B,edge.A,vb,va);
+        }
+
+        void Fill(List<Candidate> candidates,bool prepared,Func<CityPoint,CityPoint,bool> sealedRoad)
+        {
+            candidates.Sort((a,b)=>a.Distance!=b.Distance?a.Distance.CompareTo(b.Distance):a.Edge.Id.CompareTo(b.Edge.Id));
+            entries.Capacity=Math.Min(candidates.Count*2,768);
+            foreach(var item in candidates)
+            {
+                if(entries.Count>=768)break;
+                var a=streets.PA(item.Edge);var b=streets.PB(item.Edge);
+                if(sealedRoad(a,b)) continue;
+                var road=item;
+                if(!prepared)Shape(streets,lots,ref road);
+                var lane=road.Forward??road.Reverse;
+                if(lane==null)continue;
+                float priority=(float)item.Distance+(lane.Shelter?0:45)+Mathf.Abs(lane.Length-64)*.18f;
+                if(road.Forward!=null){road.Forward.Priority=priority;entries.Add(road.Forward);}
+                if(road.Reverse!=null){road.Reverse.Priority=priority;entries.Add(road.Reverse);}
+            }
+        }
+
         internal CityStreetTransit(AstarPath engine,CityViewResult plan,CityStreetAccess access,
-            Vector3 centre,Func<CityPoint,CityPoint,bool> sealedRoad,List<(CityPoint a,CityPoint b,float room)> walks)
+            Vector3 centre,Func<CityPoint,CityPoint,bool> sealedRoad,List<(CityPoint a,CityPoint b,float room)> walks,
+            LaneSurvey survey=null)
         {
             this.engine=engine;
             this.walks=walks;
             streets=plan.City.Graph;
             lots=access.Parcels;
             anchor=new Vector2(centre.x,centre.z);
-            var spans=new HashSet<int>();
-            foreach(var span in plan.Layout.Bridges) spans.Add(span.Edge);
-            var candidates=new List<(double distance,StreetEdge edge)>();
-            var here=P(anchor);
-            foreach(int index in streets.EdgesNear(here,here,325))
-            {
-                var e=streets.Edges[index];
-                if(!e.Alive || e.Class==StreetClass.Lane || e.Class==StreetClass.Rail ||
-                    (e.Bridge && !spans.Contains(e.Id))) continue;
-                var a=streets.PA(e); var b=streets.PB(e);
-                double d=CityGeometry.SegmentDistance(here,a,b,out _);
-                if(d<=325 && CityPoint.Distance(a,b)>.25)
-                    candidates.Add((d,e));
-            }
-            candidates.Sort((a,b)=>a.distance!=b.distance?a.distance.CompareTo(b.distance):a.edge.Id.CompareTo(b.edge.Id));
-            entries.Capacity=Math.Min(candidates.Count*2,768);
-            var outgoing=new Dictionary<int,Lane>(Math.Min(candidates.Count,768));
-            foreach(var item in candidates)
-            {
-                if(entries.Count>=768)break;
-                var edge=item.edge;
-                var a=streets.PA(edge);var b=streets.PB(edge);
-                if(sealedRoad(a,b)) continue;
-                float half=(float)streets.PavedHalfWidth(edge.Class);
-                float drive=half-(.32f+.163f*half);
-                if(drive<2.4f)continue;
-                // Use the outside lane, clear of the median and footway.
-                // Both directions share the same cross-section and stop priority.
-                int lanes=Mathf.Clamp(Mathf.FloorToInt((drive-.18f)/2.91f),1,4);
-                float offset=(drive-.18f)*(1-.5f/lanes);
-                var va=V(a);var vb=V(b);
-                float length=(vb-va).magnitude;
-                bool ordinary=!edge.Bridge && edge.Class!=StreetClass.Expressway;
-                bool shelter=ordinary && length>=28;
-                float priority=(float)item.distance+(shelter?0:45)+Mathf.Abs(length-64)*.18f;
-                void AddLane(int start,int end,Vector2 x,Vector2 y)
-                {
-                    var dir=(y-x).normalized;
-                    var side=new Vector2(dir.y,-dir.x);
-                    var source=x+side*offset;var target=y+side*offset;
-                    if(lots.Blocked(P(source),P(target),1.07))return;
-                    int degree=ordinary && offset>3.65f && length>=25 ? streets.Degree(end) : 0;
-                    var lane=new Lane{A=start,B=end,Id=edge.Id,Source=source,End=target,
-                        Axis=dir,Side=side,Half=half,Drive=drive,Length=length,Offset=offset,Priority=priority,Shelter=shelter,
-                        MayTurn=degree==1 || degree>=3};
-                    entries.Add(lane);
-                }
-                AddLane(edge.A,edge.B,va,vb); AddLane(edge.B,edge.A,vb,va);
-            }
+            if(survey==null || !survey.TryFill(this,plan,sealedRoad))
+                Fill(FindRoads(plan,P(anchor),Radius,null),false,sealedRoad);
             if(entries.Count<3) { Ready=true;return; }
+            var outgoing=new Dictionary<int,Lane>(entries.Capacity/2);
             // Preserve survey order at each junction even after sorting the
             // route candidates. Avoid a list and backing array for every node.
             for(int i=entries.Count-1;i>=0;i--)

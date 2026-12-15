@@ -27,6 +27,7 @@ namespace Orbis.Flat
         }
         internal readonly List<Commuter> Riders=new();
         CityStreetTransit transit;
+        CityStreetTransit.LaneSurvey laneSurvey;
         int served;
         internal int CityLines=>transit?.Lines.Count??0;
         internal int BusCount
@@ -42,6 +43,7 @@ namespace Orbis.Flat
 
         void ClearTransit()
         {
+            laneSurvey=null;
             transit?.Dispose();
             transit=null;
             Riders.Clear(); served=0;
@@ -168,18 +170,28 @@ namespace Orbis.Flat
         }
         void DrawTransit(bool footpathsChanged)
         {
-            if(plan.Era<5 || Town==null || ownWalks==null || frame.PixelsPerMetre<(transit==null?3.2f:2.8f) ||
+            float ppm=frame.PixelsPerMetre;
+            if(plan.Era<5 || Town==null || ownWalks==null || ppm<(transit==null?2.25f:2.8f) ||
                 Town.UnderSiegeBlockade || site.Population<100)
-            { if(transit!=null)ClearTransit(); return; }
+            { if(transit!=null || laneSurvey!=null)ClearTransit(); return; }
+            bool approaching=transit==null && ppm<3.2f;
             if(transit!=null && !transit.Near(frame.Centre)) ClearTransit();
             if(transit==null)
             {
-                // A new A* graph takes a write lock. Avoid two such flushes on
-                // the same wheel tick while continuing any existing service.
-                if(footpathsChanged)return;
                 var access=Roads?.StreetMaps?.Access(site.Key);
-                if(access==null || !navigation.Engine || !access.HasStreets)return;
-                transit=new CityStreetTransit(navigation.Engine,plan,access,frame.Centre,SealedByWall,ownWalks);
+                if(access==null || !access.HasStreets){laneSurvey=null;return;}
+                // The footpath graph still gets its own frame. Neither the worker
+                // nor its deadline may move the activation of a street service.
+                if(approaching || footpathsChanged)
+                {
+                    var here=new CityPoint(frame.Centre.x,frame.Centre.z);
+                    if(laneSurvey==null || laneSurvey.Complete && !laneSurvey.Covers(plan,access.Parcels,here))
+                        laneSurvey=new CityStreetTransit.LaneSurvey(plan,access.Parcels,frame.Centre);
+                    return;
+                }
+                if(!navigation.Engine)return;
+                transit=new CityStreetTransit(navigation.Engine,plan,access,frame.Centre,SealedByWall,ownWalks,laneSurvey);
+                laneSurvey=null;
             }
             transit.Step();
             while(served<transit.Lines.Count)
