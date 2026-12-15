@@ -107,6 +107,7 @@ namespace Orbis.Flat
                     layout.Lots.Add(plot);
                 }
                 CityFacility.Place(city, layout, facilities);
+                layout.Enclose(city);
                 return layout;
             }
             if(city.Site.UnwalledVillage)
@@ -153,6 +154,7 @@ namespace Orbis.Flat
             Resolve(city, layout);
             FitStreetFronts(city,layout);
             CityFacility.Place(city, layout, facilities);
+            layout.Enclose(city);
             return layout;
         }
 

@@ -8,6 +8,48 @@ using EC=EmpireCraft.Core;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class LivingCitySurface
+    {
+        internal void ReportEnclosure(Action<string> log)
+        {
+            void District(LivingCitySurface n)
+            {
+                var l=n.plan.Layout;
+                var c=n.plan.City;
+                var left=n.frame.Ground(new Vector2(118,Screen.height-692),0);
+                var point=new CityPoint(left.x,left.z);
+                int hits=0,yards=0,baseHits=0;
+                foreach(var lot in l.Lots)
+                {
+                    if(lot.Buildings.Count==0)continue;
+                    var near=CityGeometry.Centroid(lot.Outline);
+                    bool wall=CityLayout.OnWall(c,lot.Outline);
+                    if(wall)yards++;
+                    foreach(var b in lot.Buildings)if(CityLayout.OnWall(c,b.Footprint))hits++;
+                    if((near-point).Length<36)log($"LOT {n.site.Key} zone={lot.Zone} at={near} w={wall} building={string.Join(",",lot.Buildings.Select(b=>b.Kind))}");
+                }
+                foreach(var ground in l.Ground)if(CityLayout.OnWall(c,ground))baseHits++;
+                if(l.Lots.Any(q=>q.Buildings.Count!=0 && CityLayout.OnWall(c,q.Outline)) || hits!=0 || baseHits!=0)
+                    throw new InvalidOperationException($"cross-wall paving {n.site.Key} buildings={hits}, yards={yards}, base={baseHits}");
+                log($"SEAM site={n.site.Key} near={point} housing={hits} yards={yards} base={baseHits} ground={l.Ground.Count} lots={l.Lots.Count}");
+                foreach(var w in c.Walls.Where(w=>!w.Demolished))
+                {
+                    double gap=1e9;
+                    var closest=default(CityPoint);
+                    for(int i=0;i<w.Outline.Count;i++)
+                    {
+                        var a=w.Outline[i];var b=w.Outline[(i+1)%w.Outline.Count];
+                        double d=CityGeometry.SegmentDistance(point,a,b,out var t);
+                        if(d<gap){gap=d;closest=CityPoint.Lerp(a,b,t);}
+                    }
+                    log($"WALL {n.site.Key} {closest} d={gap:F1} year={w.Era}");
+                }
+            }
+            District(this);
+            foreach(var n in adjoining)if(n.drawing)District(n);
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         static async Task CheckCountry()
@@ -30,6 +72,7 @@ namespace Orbis.Flat
                 var v=demo.Streets;
                 await Frames(75);
                 Shot(label);
+                v.ReportEnclosure(Report);
                 Report($"COUNTRY {label} key={site.Key} {site.Name} era={v.Plan.Era} population={site.Population} layoutPop={v.Plan.Population} rural={site.RuralStage} neighbours={v.AdjacentSites} walls={v.Plan.City.Walls.Count(w=>!w.Demolished)} fields={v.Plan.Layout.Lots.Count(l=>l.Zone==CityZone.Field)} buildings={v.Plan.Layout.Lots.Sum(l=>l.Buildings.Count)}");
                 foreach(var n in catalogue.Sites.Where(n=>n.Key!=town.Key).OrderBy(s=>site.LocalMetres(s.Location).magnitude).Take(5))
                 {

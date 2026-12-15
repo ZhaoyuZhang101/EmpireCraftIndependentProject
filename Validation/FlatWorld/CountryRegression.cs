@@ -17,6 +17,42 @@ internal static class CountryRegression
         public bool IsSteep(double x,double y)=>x< -125-.45*y;
         public bool StopRoad(double x,double y)=>y< -74+.16*x || IsSteep(x,y);
     }
+    public static void Enclosures(string[] args)
+    {
+        int count=args.Length>1?int.Parse(args[1]):48;
+        int walls=0,lots=0,baseCuts=0,yards=0,houses=0,farms=0,fieldErrors=0;
+        for(int seed=0;seed<count;seed++)
+        {
+            var site=new CitySite { Seed=(uint)(seed*887+11),HalfExtent=850,
+                Terrain=(seed&1)==0?new Plain():new Shore(), Form=(CityForm)(seed%3) };
+            double a=seed*.042;
+            site.AddTrunks(a,a+1.63,a+3.19,a+4.4);
+            var city=new CityGrowth(site);
+            city.Grow(0,600);
+            for(int era=0;era<=2;era++)
+            {
+                if(era>0)city.Grow(era,era==1?7200:16000);
+                if(!city.Walls.Any(w=>!w.Demolished))continue;
+                var map=CityLayout.Build(city);
+                walls+=city.Walls.Count(w=>!w.Demolished);
+                foreach(var poly in map.Ground)if(CityLayout.OnWall(city,poly))baseCuts++;
+                foreach(var l in map.Lots)
+                {
+                    lots++;
+                    houses+=l.Buildings.Count;
+                    if(l.Buildings.Count>0 && CityLayout.OnWall(city,l.Outline))yards++;
+                    if(l.Zone!=CityZone.Field)continue;
+                    farms++;
+                    if(CityLayout.OnWall(city,l.Outline)||CityLayout.OnRoad(city.Graph,l.Outline.ToArray())||
+                        !CityLayout.OnLand(city,CityGeometry.Centroid(l.Outline),l.Outline)||
+                        map.Lots.Any(o=>o.Buildings.Any(q=>CityGeometry.ConvexOverlap(q.Footprint,l.Outline))))fieldErrors++;
+                }
+            }
+        }
+        Console.WriteLine($"Enclosures settlements={count} standing={walls} lots={lots} buildings={houses} farms={farms} yardsCut={yards} groundCut={baseCuts} badFields={fieldErrors}");
+        if(yards!=0 || baseCuts!=0 || fieldErrors!=0 || houses<count*12 || walls<count || farms==0)throw new Exception("enclosure easements");
+    }
+
     public static void Run(string[] args)
     {
         int count=args.Length>1 ? int.Parse(args[1]):64;
