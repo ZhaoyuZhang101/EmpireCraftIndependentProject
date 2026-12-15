@@ -32,7 +32,7 @@ namespace Orbis.Flat
             streetRegister ??= new StreetPerson[TownCrowdPopulation.Capacity];
             return streetRegister[slot] ??= new StreetPerson { Id = id, Name = name, Age = age, Female = female,
                 Trade = trade ?? "居民", Health = districtHealth, Nutrition = districtNutrition,
-                Satiety = AfterMeals(id, districtNutrition, LocalHour(DevelopmentDay)) };
+                Satiety = HouseholdMeal(id, districtNutrition, LocalHour(DevelopmentDay)) };
         }
 
         internal void RegisterStreetHouseholds()
@@ -54,7 +54,7 @@ namespace Orbis.Flat
             var newcomer = roster[index];
             newcomer.Health = districtHealth;
             newcomer.Nutrition = districtNutrition;
-            newcomer.Satiety = AfterMeals(index, newcomer.Nutrition, LocalHour(DevelopmentDay));
+            newcomer.Satiety = HouseholdMeal(index, newcomer.Nutrition, LocalHour(DevelopmentDay));
             // The founding population includes a married couple for every four new
             // workers. Register both partners once, independently of their names or lot.
             if ((index & 3) != 1 || Site?.City == null) return;
@@ -98,9 +98,9 @@ namespace Orbis.Flat
             double offset = (Site?.Location.Longitude ?? 0) / (2 * Math.PI);
             if (Math.Floor((from + offset) * 96) == Math.Floor((day + offset) * 96)) return;
             double hour = LocalHour(day);
-            foreach (var p in roster) p.Satiety = AfterMeals(p.Index, p.Nutrition, hour);
+            foreach (var p in roster) p.Satiety = HouseholdMeal(p.Index, p.Nutrition, hour);
             if (streetRegister != null)
-                foreach (var p in streetRegister) if (p != null) p.Satiety = AfterMeals(p.Id, p.Nutrition, hour);
+                foreach (var p in streetRegister) if (p != null) p.Satiety = HouseholdMeal(p.Id, p.Nutrition, hour);
         }
 
         internal bool NeedsExtendedStreetRegister
