@@ -73,6 +73,7 @@ namespace Orbis.Flat
             internal float North,Radius;
             internal Vector4 WallA,WallB;
             internal bool Blocked;
+            internal int Revision;
         }
         readonly Dictionary<int,StreetFooting> streetRoots=new();
 
@@ -131,7 +132,11 @@ namespace Orbis.Flat
             int key=tree.Tile*FlatPhysicalTrees.SlotsPerTile+tree.Slot;
             bool cache=!fill && (uint)tree.Slot<FlatPhysicalTrees.SlotsPerTile;
             float radius=.09f+height*StreetRootRatio(tree.Species,tree.IsStump);
-            if(!cache || !streetRoots.TryGetValue(key,out footing) || footing.Radius!=radius)
+            // A new road in a distant district cannot change this trunk or its
+            // eaves. Include the full wind envelope, beyond the root margin.
+            if(!cache || !streetRoots.TryGetValue(key,out footing) || footing.Radius!=radius ||
+                (footing.Revision!=roadRevision && roadCover!=null && roadCover.ChangedNear(where,
+                    Mathf.Max(radius/streetMetres,height/streetMetres*StreetCrownRatio(tree.Species)),footing.Revision)))
             {
                 footing=new StreetFooting { Point=street.TreeRoot(where),Radius=radius };
                 if(!street.Frame.Visible(footing.Point,height*StreetShadowReach+1))return false;
@@ -145,11 +150,17 @@ namespace Orbis.Flat
                 }
                 if(cache)
                 {
+                    footing.Revision=roadRevision;
                     if(streetRoots.Count>=8192)streetRoots.Clear();
                     streetRoots[key]=footing;
                 }
             }
             else if(!street.Frame.Visible(footing.Point,height*StreetShadowReach+1))return false;
+            else if(footing.Revision!=roadRevision)
+            {
+                footing.Revision=roadRevision;
+                streetRoots[key]=footing;
+            }
             return !footing.Blocked && street.CanRoot(where,footing.Point,footing.Radius,height) &&
                 !street.MasksFloor(footing.Point,height,height*.62f,height*.62f,new CityPoint(1,0));
         }
@@ -241,7 +252,7 @@ namespace Orbis.Flat
         // A planted sapling is scenery. Keep it out of the geographic harvest
         // and picking lists, but use the same wind, seasons, mesh and shadows.
         readonly Dictionary<int,Group> courtyardTrees=new();
-        readonly Dictionary<(double,double),(float eaves,float north)> yardSurvey=new();
+        readonly Dictionary<(double,double),(float eaves,float north,int revision)> yardSurvey=new();
         CityRoadCover yardCover;
         int yardRevision,plantingRevision;
         Vector3 courtyardShadow;
@@ -301,9 +312,9 @@ namespace Orbis.Flat
                 int version=cover?.Revision ?? -1;
                 if(cover!=yardCover || version!=yardRevision)
                 {
+                    if(cover!=yardCover)yardSurvey.Clear();
                     yardCover=cover;
                     yardRevision=version;
-                    yardSurvey.Clear();
                     unchecked { plantingRevision++; }
                 }
                 return plantingRevision;
@@ -322,11 +333,17 @@ namespace Orbis.Flat
             // mature size is limited by a nearby eave, never by the pavement.
             _=CourtyardRoadVersion;
             var address=(where.Longitude,where.Latitude);
-            if(!yardSurvey.TryGetValue(address,out var survey))
+            if(!yardSurvey.TryGetValue(address,out var survey) ||
+                (survey.revision!=yardRevision && yardCover?.ChangedNear(where,.08,survey.revision)==true))
             {
                 // The largest sapling spans under .08 tile, including gusts.
-                survey=((float)(yardCover?.RoofClearance(where,.08) ?? .08),GeographicNorth(where));
+                survey=((float)(yardCover?.RoofClearance(where,.08) ?? .08),GeographicNorth(where),yardRevision);
                 if(yardSurvey.Count>=4096)yardSurvey.Clear();
+                yardSurvey[address]=survey;
+            }
+            else if(survey.revision!=yardRevision)
+            {
+                survey.revision=yardRevision;
                 yardSurvey[address]=survey;
             }
             height=Mathf.Min(height,survey.eaves*streetMetres/StreetCrownRatio(species));

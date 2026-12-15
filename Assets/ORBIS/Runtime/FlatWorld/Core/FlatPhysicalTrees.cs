@@ -307,11 +307,17 @@ namespace Orbis.Flat
             return AllowsGrass(w,tile,x,y,lon,lat,ref riverDistance);
         }
 
-        // The ground-cover pass may already have measured this same root.
-        // Keep the measurement local to one visit, never across water stages.
-        internal static bool AllowsGrass(WorldData w,int tile,double x,double y,double lon,double lat,ref float riverDistance)
+        const float GrassMargin = .006f;
+
+        internal static bool GrassAboveShore(WorldData w,double x,double y,double lon,double lat) =>
+            InlandBounds(w,x,y,x,y,GrassMargin) || DryCrown(w,lon,lat,GrassMargin);
+
+        // The ground-cover pass may already have sampled the static shore.
+        // Only reuse the river distance within the same water stage.
+        internal static bool AllowsGrass(WorldData w,int tile,double x,double y,double lon,double lat,ref float riverDistance,
+            bool? aboveShore=null)
         {
-            const float margin = .006f;
+            const float margin = GrassMargin;
             var structure = w.Buildings[tile];
             if ((structure != Structure.None && structure != Structure.Road) || FlatTerrainAnalysis.AreaWater(w.Water[tile])) return false;
             double fx = x - (tile % w.Width), fy = y - (tile / w.Width);
@@ -323,7 +329,7 @@ namespace Orbis.Flat
                     riverDistance=FlatWaterGeometry.RiverDistance(w,tile,(float)fx,(float)fy);
                 if(riverDistance<=margin)return false;
             }
-            if (!InlandBounds(w,x,y,x,y,margin) && !DryCrown(w,lon,lat,margin)) return false;
+            if (!(aboveShore ?? GrassAboveShore(w,x,y,lon,lat))) return false;
             if (Worlds.TryGetValue(w,out var state)) lock (state)
             {
                 if (InsideTown(state,tile,lon,lat,margin*Tau/w.Width)) return false;

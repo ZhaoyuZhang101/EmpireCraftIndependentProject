@@ -246,7 +246,7 @@ namespace Orbis.Flat
             bool changedView=changedGround||streetPoseChanged||roadCover!=nav.StreetCover||nextRoad!=roadRevision;
             if(changedState||changedView)
             {
-                if(changedState || roadCover!=nav.StreetCover || nextRoad!=roadRevision)streetRoots.Clear();
+                if(changedState || roadCover!=nav.StreetCover)streetRoots.Clear();
                 roadCover=nav.StreetCover;
                 roadRevision=nextRoad;
                 var loc=nav.ChartCentre;

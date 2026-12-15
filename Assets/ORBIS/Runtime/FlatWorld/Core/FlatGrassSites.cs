@@ -61,6 +61,98 @@ namespace Orbis.Flat
                 internal byte Kind; // 1 excluded, 2 grass, 3 sedge, 4 lower bank, 5 upper bank
             }
             internal readonly Entry[] Cells=new Entry[32768];
+
+            // A moving camera usually asks for a subset of the previous
+            // coarse rows. Store only columns admitted by their stable rank.
+            // Water levels, draw order and visibility still belong to the
+            // complete survey. Overflow or a wider window just costs a rescan.
+            internal sealed class Approach
+            {
+                internal struct Row
+                {
+                    internal int Latitude,First,Count,Start,End;
+                    internal float Rank;
+                }
+                internal struct Column
+                {
+                    internal ushort Offset,Channel;
+                }
+                struct Channel
+                {
+                    internal FlatRiverSample Mapped;
+                    internal bool? AboveShore;
+                }
+                readonly Row[] rows=new Row[512];
+                internal readonly Column[] Columns=new Column[16384];
+                Channel[] channels;
+                int stored,water;
+
+                internal void Reset()
+                {
+                    stored=water=0;
+                    Array.Clear(rows,0,rows.Length);
+                }
+
+                internal void Start(int row,int first,int count,float rank)
+                {
+                    rows[row%rows.Length]=new Row{Latitude=row,First=first,Count=count,Rank=rank,Start=stored};
+                }
+
+                internal int Add(int offset)
+                {
+                    if(stored>=Columns.Length || offset>ushort.MaxValue)return -1;
+                    Columns[stored]=new Column{Offset=(ushort)offset};
+                    return stored++;
+                }
+
+                internal void Finish(int row)
+                {
+                    ref var span=ref rows[row%rows.Length];
+                    if(stored==Columns.Length || span.Count>ushort.MaxValue)span=default;
+                    else span.End=stored;
+                }
+
+                internal bool Covers(int row,int first,int count,int columns,float rank,out Row span)
+                {
+                    span=rows[row%rows.Length];
+                    return span.Latitude==row && span.Rank>=rank && span.Count>=count &&
+                        FMath.Wrap(first-span.First,columns)<=span.Count-count;
+                }
+
+                // Cache the mean river geometry and the land-only shore test,
+                // never the waterline from an earlier calendar tick.
+                internal void PrimeChannel(int index,WorldData world,int tile,double x,double y,double lon,double lat,bool native)
+                {
+                    if(index<0)return;
+                    channels??=new Channel[2048];
+                    if(water==channels.Length)return;
+                    // Match FlatWaterGeometry.RiverDistance, including its
+                    // conversion to float before adding the tile coordinates.
+                    float px=tile%world.Width+(float)(x-Math.Floor(x)), py=tile/world.Width+(float)(y-Math.Floor(y));
+                    channels[water]=new Channel
+                    {
+                        Mapped=world.Facts.RiverCurves.SampleMap(px,py),
+                        AboveShore=native && !FlatTerrainAnalysis.AreaWater(world.Water[tile])
+                            ? FlatPhysicalTrees.GrassAboveShore(world,x,y,lon,lat) : (bool?)null
+                    };
+                    Columns[index].Channel=(ushort)++water;
+                }
+
+                internal void AtDay(int index,WorldData world,int tile,double x,double y,ref float distance,ref bool? aboveShore)
+                {
+                    int saved=Columns[index].Channel;
+                    if(saved==0)return;
+                    ref var channel=ref channels[saved-1];
+                    float px=tile%world.Width+(float)(x-Math.Floor(x)), py=tile/world.Width+(float)(y-Math.Floor(y));
+                    distance=world.Facts.RiverCurves.MapDistanceAtDay(channel.Mapped,px,py,world.Day);
+                    aboveShore=channel.AboveShore;
+                }
+            }
+            internal Approach Warm;
+            FlatRiverCurves curves;
+            FlatTerrainFacts facts;
+            FlatGeographicSurface ground;
+            string seed;
             // Only a street renderer with a registered parcel/road overlay can
             // plant on the dry part of a mixed water or settlement cell.
             public bool StreetBanks { get; set; }
@@ -73,9 +165,17 @@ namespace Orbis.Flat
             {
                 Hits=0;
                 int version=FlatPhysicalTrees.Revision(next);
-                double stage=StreetBanks && next.Facts?.RiverCurves?.Seasons!=null ? Math.Floor(next.Day*2) : 0;
-                if(world==next && land==next.TileRevision && terrain==next.EffectiveTerrainRevision &&
-                    forest==version && sampledBanks==StreetBanks && bankSeason==stage)return;
+                var rivers=next.Facts?.RiverCurves;
+                double stage=StreetBanks && rivers?.Seasons!=null ? Math.Floor(next.Day*2) : 0;
+                bool sameTerrain=world==next && terrain==next.EffectiveTerrainRevision && land==next.TileRevision &&
+                    facts==next.Facts && ground==next.GeographicSurface && curves==rivers && seed==next.Seed;
+                if(sameTerrain && forest==version &&
+                    sampledBanks==StreetBanks && bankSeason==stage)return;
+                if(!sameTerrain)Warm?.Reset();
+                curves=rivers;
+                facts=next.Facts;
+                ground=next.GeographicSurface;
+                seed=next.Seed;
                 sampledBanks=StreetBanks;
                 bankSeason=stage;
                 world=next; land=next.TileRevision; terrain=next.EffectiveTerrainRevision; forest=version;
@@ -108,12 +208,15 @@ namespace Orbis.Flat
         }
 
         // Seed a disjoint set of latitude bands before the main street survey.
-        // Only the final complete pass publishes roots or sets the draw order.
+        // Preserve their scan order so colliding terrain addresses behave just
+        // like the final pass. Only that pass publishes roots or sets draw order.
         public static void PrimeRows(WorldData world,double longitude,double latitude,double radius,
             float maxLodRank,RootSurvey survey,int slice,int slices)
         {
             if(world?.Facts==null || survey==null || slice<0 || slice>=slices)return;
             survey.Begin(world);
+            survey.Warm??=new RootSurvey.Approach();
+            if(slice==0)survey.Warm.Reset();
             radius=Math.Min(radius,Tau/world.Width*LocalRadiusInTiles(BandsPerTile,maxLodRank));
             CollectBand(world,longitude,latitude,radius,null,maxLodRank,BandsPerTile,MaxLocalSites,survey,slice,slices);
         }
@@ -139,6 +242,10 @@ namespace Orbis.Flat
             double cap = Math.Cos(radius), paddedCap = Math.Cos(Math.Min(Math.PI, radius + step));
             uint seed = FMath.Seed(world.Seed);
             if (bandsPerTile != BandsPerTile) seed ^= FMath.Hash((uint)bandsPerTile ^ 0x7a5193cbu);
+            var warm=bandsPerTile==BandsPerTile ? survey?.Warm : null;
+            bool prime=sites==null;
+            var curves=world.Facts.RiverCurves;
+            bool seasonal=prime && curves?.Seasons!=null;
             for (int row = first; row <= last; row++)
             {
                 double rowLat = (row + .5) * step - Math.PI * .5;
@@ -148,21 +255,47 @@ namespace Orbis.Flat
                 int span = 1 + (int)Math.Ceiling(Math.Acos(Math.Min(1, Math.Max(-1, bound))) * columns / Tau);
                 int count = Math.Min(columns, 2 * span + 1);
                 int col = FMath.Wrap((int)(u * columns) - span, columns);
-                for (int j = 0; j < count; j++, col = col + 1 == columns ? 0 : col + 1)
+                int firstCol=col,start=0,scan=count;
+                RootSurvey.Approach.Row cached=default;
+                bool reuse=!prime && warm!=null && warm.Covers(row,col,count,columns,maxLodRank,out cached);
+                if(prime)
                 {
+                    // A few spare columns cover the slight drift of the wheel anchor.
+                    int pad=Math.Min(3,(columns-count)/2);
+                    col=FMath.Wrap(col-pad,columns);
+                    start=-pad;
+                    scan=count+pad;
+                    warm.Start(row,col,count+pad*2,maxLodRank);
+                }
+                else if(reuse)
+                {
+                    start=cached.Start;
+                    scan=cached.End;
+                }
+                for (int j=start; j<scan; j++, col=col+1==columns?0:col+1)
+                {
+                    if(reuse)
+                    {
+                        col=cached.First+warm.Columns[j].Offset;
+                        if(col>=columns)col-=columns;
+                        int offset=col-firstCol;
+                        if((offset<0?offset+columns:offset)>=count)continue;
+                    }
                     uint id = FMath.Hash(seed ^ unchecked((uint)row * 0x85ebca6bu + (uint)col * 0x9e3779b9u));
                     float lodRank = FMath.Unit(id ^ 0x9637u);
                     if (lodRank > maxLodRank) continue;
+                    int saved=-1;
+                    if(prime)
+                    {
+                        saved=warm.Add(j-start);
+                        if((uint)j>=(uint)count)continue;
+                    }
                     double pointU = (col + .08 + .84 * FMath.Unit(id ^ 0x1073u)) / columns;
                     double pointV = (row + .08 + .84 * FMath.Unit(id ^ 0x66a1u)) / bands;
                     double lon = (pointU - .5) * Tau, lat = (pointV - .5) * Math.PI;
                     if (sin * Math.Sin(lat) + cos * Math.Cos(lat) * Math.Cos(lon - longitude) < cap) continue;
                     double x = pointU * world.Width, y = pointV * world.Height;
                     int tile = (int)y * world.Width + (int)x;
-                    // A river can move even within a half-day cache window.
-                    // Resolve its exact bank at the final survey's calendar time.
-                    if(sites==null && world.Facts.RiverCurves?.Seasons!=null &&
-                        (world.Facts.HalfWidth[tile]>.01f || world.Facts.RiverCurves.TileSegmentCount(tile)>0))continue;
                     float density = Density(world.Facts.Vegetation[tile]);
                     float draw=FMath.Unit(id ^ 0xa3e1u);
                     bool native=draw<density;
@@ -185,8 +318,15 @@ namespace Orbis.Flat
                             // The bank, dry-ground and sedge tests all refer to
                             // this exact root at the same river stage.
                             float riverDistance=float.PositiveInfinity;
+                            bool? aboveShore=null;
+                            if(seasonal && (world.Facts.HalfWidth[tile]>.01f || curves.TileSegmentCount(tile)>0))
+                            {
+                                warm.PrimeChannel(saved,world,tile,x,y,lon,lat,native);
+                                continue;
+                            }
+                            if(reuse)warm.AtDay(j,world,tile,x,y,ref riverDistance,ref aboveShore);
                             kind=bank?BankCover(world,tile,x,y,lon,lat,seed,draw,ref riverDistance):(byte)1;
-                            if(kind==1 && native)kind=GroundCover(world,tile,x,y,lon,lat,riverDistance);
+                            if(kind==1 && native)kind=GroundCover(world,tile,x,y,lon,lat,riverDistance,aboveShore);
                             e=new RootSurvey.Entry{Row=row,Column=col,Spacing=(ushort)bandsPerTile,Kind=kind};
                         }
                     }
@@ -194,6 +334,7 @@ namespace Orbis.Flat
                     sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank, bandsPerTile, kind==3 || kind==4, kind>=4));
                     if (sites.Count >= limit) return;
                 }
+                if(prime)warm.Finish(row);
             }
         }
 
@@ -217,7 +358,8 @@ namespace Orbis.Flat
             if(bank<.019f)return 1;
             if(river)
             {
-                riverDistance=FlatWaterGeometry.RiverDistance(w,tile,(float)(x-Math.Floor(x)),(float)(y-Math.Floor(y)));
+                if(float.IsPositiveInfinity(riverDistance))
+                    riverDistance=FlatWaterGeometry.RiverDistance(w,tile,(float)(x-Math.Floor(x)),(float)(y-Math.Floor(y)));
                 bank=Math.Min(bank,riverDistance);
             }
             if(bank<.019f || bank>.27f)return 1;
@@ -250,9 +392,9 @@ namespace Orbis.Flat
         }
 
         static byte GroundCover(WorldData world,int tile,double x,double y,double lon,double lat,
-            float riverDistance=float.PositiveInfinity)
+            float riverDistance=float.PositiveInfinity,bool? aboveShore=null)
         {
-            if (!FlatPhysicalTrees.AllowsGrass(world,tile,x,y,lon,lat,ref riverDistance))return 1;
+            if (!FlatPhysicalTrees.AllowsGrass(world,tile,x,y,lon,lat,ref riverDistance,aboveShore))return 1;
             if (world.Facts.Vegetation[tile]==VegetationCover.Marsh)return 3;
             var curves=world.Facts.RiverCurves;
             if (world.Facts.HalfWidth[tile]>.01f || (curves!=null && curves.TileSegmentCount(tile)>0))

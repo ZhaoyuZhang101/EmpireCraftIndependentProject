@@ -247,6 +247,11 @@ namespace Orbis.Flat
         public FlatRiverSample SampleMapAtDay(float x,float y,double day)
             => AtStage(SampleMap(x,y),x,y,day,MapWidthScale);
 
+        // Staggered terrain surveys may hold the immutable mapped geometry,
+        // but the waterline must use the day on which the view is published.
+        internal float MapDistanceAtDay(FlatRiverSample mapped,float x,float y,double day)
+            => AtStage(mapped,x,y,day,MapWidthScale).Distance;
+
         // Keep the mapped bank at mean stage before applying seasonal widths.
         internal FlatRiverSample SampleMapAtDay(float x,float y,double day,out float meanDistance)
         {

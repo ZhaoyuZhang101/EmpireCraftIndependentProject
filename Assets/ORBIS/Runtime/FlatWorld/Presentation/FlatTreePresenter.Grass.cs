@@ -254,7 +254,7 @@ namespace Orbis.Flat
                 // frames to spread the first road queries over small batches.
                 WarmGrassShape(true);
                 float metre=1/streetMetres;
-                if(GrassSurveyChanged(metre))ClearGrassRoadMask(metre);
+                if(GrassSurveyChanged(metre) && !SameGrassSurvey(pixels))ClearGrassRoadMask(metre);
                 if(grassRoads==null || grassRoads.Empty)return;
                 int end=Math.Min(grassSites.Count,warmRoot+256);
                 for(;warmRoot<end;warmRoot++)
@@ -276,6 +276,9 @@ namespace Orbis.Flat
             const int steps=6;
             if(++warmStep<steps)
             {
+                // Reserve the common first cap once. Growing from four slots
+                // at publication used to copy every preceding buffer too.
+                if(grassSites.Capacity<4096)grassSites.Capacity=4096;
                 PrepareGrassSurvey();
                 FlatGrassSites.PrimeRows(world,centre.Longitude,centre.Latitude,radius,tier,grassSurvey,warmStep-1,steps);
                 return;
@@ -346,7 +349,7 @@ namespace Orbis.Flat
                 grassSeason.Clear();
                 ClearGrassRoadMask(metre);
             }
-            else if(GrassSurveyChanged(metre))
+            else if(GrassSurveyChanged(metre) && !SameGrassSurvey(pixels))
                 ClearGrassRoadMask(metre);
 
             grassCount = 0;
