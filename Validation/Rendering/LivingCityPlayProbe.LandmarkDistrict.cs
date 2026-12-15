@@ -94,6 +94,11 @@ namespace Orbis.Flat
                     finally{RenderTexture.active=previous;}
                 }
 
+                if(Mode=="LightRail")
+                {
+                    await ObserveLightRail(v,result,AimAt,Tick,file=>Capture(file,true));
+                    return;
+                }
                 if(Mode=="Concourse")
                 {
                     await ObserveConcourse(v,result,AimAt,Tick,file=>Capture(file,true));
