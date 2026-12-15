@@ -82,7 +82,7 @@ namespace Orbis.Flat
         internal bool WholePlan { get; private set; }
 
         internal static CityStreetPaving Bake(CityGrowth city, CityLayout layout, CityPoint centre, double halfExtent,
-            CityStreetJoin[] joins=null,int key=0,StagingPool storage=null)
+            CityStreetJoin[] joins=null,int key=0,StagingPool storage=null,CityParcelIndex parcels=null)
         {
             if (city == null || layout == null || halfExtent <= 0) return new CityStreetPaving(0);
             var g = city.Graph;
@@ -160,6 +160,7 @@ namespace Orbis.Flat
                 }
                 mesh.CrossingDeck(span,GetRoad(g.Edges[span.Edge]),city.Era);
             }
+            if(city.Era>=5)mesh.FinishSignals(g,layout,parcels);
             mesh.FillMarkings();
             return mesh;
         }

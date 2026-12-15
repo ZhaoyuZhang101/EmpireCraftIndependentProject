@@ -72,6 +72,7 @@ namespace Orbis.Flat
                     yardGeo=null;
                     ownWalks=baking.Result.Footways;
                     ownStripes=baking.Result.Crossings;
+                    StreetSignals=baking.Result.Signals;
                     if(districtOwner!=null || plan.Era<4)
                     {
                         footways=ownWalks;
@@ -125,7 +126,8 @@ namespace Orbis.Flat
             int key=site.Key;
             var joins=inFlight=same?surveyed:connected.ToArray();
             var storage=(districtOwner??this).streetBuffers??=new CityStreetPaving.StagingPool();
-            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage));
+            var parcels=snapshot.Era>=5 ? (districtOwner??this).Roads?.StreetMaps?.Access(key)?.Parcels : null;
+            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage,parcels));
         }
 
         void DrawStreets(FlatScrollNavigator nav)
@@ -184,6 +186,7 @@ namespace Orbis.Flat
             connected.Clear();
             yardGeo=null;
             yards=null;
+            ReleaseSignals();
             ResetWalkSheets();
             footways = null;
             crossings = null;

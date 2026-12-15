@@ -154,6 +154,8 @@ namespace Orbis.Flat
                 if (r.EndMouth || graph.Degree(edge.B) >= 3)
                     b = Crossing(r, nearby, sidewalkStart, true, a, r.EndMouth && throughA);
             }
+            SignalMouth(graph,edge,r,nearby,a,b,false,vertexStart);
+            SignalMouth(graph,edge,r,nearby,b,a,true,vertexStart);
             Paint(r,vertexStart,a,b);
         }
 

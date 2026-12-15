@@ -139,6 +139,9 @@ Shader "ORBIS/CityStreet"
                 result += pigment * CityLanternLight(i.city,i.normal);
                 #ifndef CITY_PAVING
                 result += i.paint.rgb;
+                // Dedicated coloured diodes. Torches keep their separate amber flicker.
+                if (abs(i.pigment.a-.062745h)<.005h)
+                    result = GammaToLinearSpace(i.pigment.rgb)*(1.12h+.15h*i.night);
                 #endif
                 if (abs(i.pigment.a-.62745h)<.01h)
                     result += half3(1,.35,.05)*(.24+.77*i.night)*(.96+.04*sin(_CityClock*11));

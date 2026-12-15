@@ -52,6 +52,18 @@ namespace Orbis.Flat
             return distance;
         }
 
+        // A scheduled pair must meet on the same pavement. Keep both
+        // approaches within a shared clear span instead of synchronising two
+        // people on opposite sides of a traffic light.
+        internal float MeetingReach(float centre)
+        {
+            float reach=Mathf.Min(5.6f,Mathf.Min(centre,Length-centre)-.40f);
+            if(crossings!=null)
+                foreach(var c in crossings)
+                    reach=Mathf.Min(reach,Mathf.Max(c.start-centre,centre-c.end)-.08f);
+            return Mathf.Max(.56f,reach);
+        }
+
         // Find enough level footway for two stationary people. Spread
         // rendezvous along the route, keeping both feet clear of a crossing.
         internal bool ConversationSpot(out float centre)

@@ -137,7 +137,10 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
         if (surface < 10.5 || marks.w < .5) return saturate(base);
         float lateral = abs(uv.y);
         float2 along = data.y + float2(uv.x,-uv.x);
-        float2 crossing = marks.yz;
+        // Positive distances are zebras. A short signal-controlled
+        // approach can carry a stop bar alone (negative station, seam = -1).
+        float2 zebraMask = step(.01,marks.yz);
+        float2 crossing = lerp(marks.yz,-marks.yz,step(1.5,-marks.yz));
         float highway = step(12.5, surface);
         float2 has = step(.01, crossing);
         float2 margin = lerp((4.0 + 7.0*highway).xx, crossing + 2.6, has);
@@ -160,8 +163,8 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
             float2 arm = along - crossing;
             float bars = CityPavingStripe((frac(uv.y/.86)-.5)*.86, .227, pixel.y);
             bars = lerp(bars, .528, smoothstep(.29,.72,pixel.y));
-            float zebra = has.x*CityPavingStripe(arm.x,1.40,pixel.x)
-                        + has.y*CityPavingStripe(arm.y,1.40,pixel.x);
+            float zebra = zebraMask.x*CityPavingStripe(arm.x,1.40,pixel.x)
+                        + zebraMask.y*CityPavingStripe(arm.y,1.40,pixel.x);
             white += zebra*bars*smoothstep(.06,.30,marks.x-lateral);
             // Right-hand traffic. Each stop bar controls its own approaching lanes.
             float2 side = uv.y > 0 ? float2(1,0) : float2(0,1);

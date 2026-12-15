@@ -12,10 +12,10 @@ namespace Orbis.Flat
         readonly List<Vector3> normals = new List<Vector3>(512);
         readonly List<Color32> colors = new List<Color32>(512);
         readonly List<int> indices = new List<int>(768);
-        internal const int Masonry=1<<24, Light=2<<24, Leaves=3<<24, Water=4<<24, Grass=5<<24;
+        internal const int Masonry=1<<24, Light=2<<24, Leaves=3<<24, Water=4<<24, Grass=5<<24, LED=6<<24;
         internal static Color32 Ink(int c)
         {
-            byte tag = (c >> 24) switch { 1 => 220, 2 => 160, 3 => 120, 4 => 80, 5 => 40, _ => 255 };
+            byte tag = (c >> 24) switch { 1 => 220, 2 => 160, 3 => 120, 4 => 80, 5 => 40, 6 => 16, _ => 255 };
             return new Color32((byte)(c>>16),(byte)(c>>8),(byte)c,tag);
         }
 

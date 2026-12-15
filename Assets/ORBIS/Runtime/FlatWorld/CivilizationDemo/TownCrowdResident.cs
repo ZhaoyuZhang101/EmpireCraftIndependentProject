@@ -266,7 +266,7 @@ namespace Orbis.Flat
             {
                 // Both ends share the same clock and pavement. They approach from
                 // opposite directions and face each other while talking.
-                float reach=Mathf.Min(5.6f,Mathf.Min(meetAt,route.Length-meetAt)-.40f);
+                float reach=route.MeetingReach(meetAt);
                 end=meetAt+TalkSide*.54f;
                 start=route.PavementStop(meetAt+TalkSide*reach,TalkSide>0);
                 // Pause near the edge of an older shared street. Both

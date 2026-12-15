@@ -40,6 +40,66 @@ namespace Orbis.Flat
                 }
                 return Vector2.Lerp(pts[left],pts[right],(s-metres[left])/(metres[right]-metres[left]));
             }
+            // The ribbon may already be rounding the corner at the stop bar.
+            // Measure the intersection on the final curve, once per pavement.
+            readonly List<(int edge,int node,int last)> legs=new();
+            CityStreetSignals boundSignals;
+            List<(CityStreetSignals.Arm arm,float at)> controls;
+            internal void NoteApproach(int edge,int node)=>legs.Add((edge,node,pts.Count-1));
+            void BindSignals(CityStreetSignals signals)
+            {
+                boundSignals=signals;
+                controls?.Clear();
+                int previous=0;
+                foreach(var (edge,node,last) in legs)
+                {
+                    int first=previous;
+                    previous=last;
+                    var arm=signals.Incoming(edge,node);
+                    if(arm==null)continue;
+                    // A short block can begin after the stop bar because
+                    // its entrance curve was trimmed back from the corner.
+                    // Follow that curve to the bar, wrapping at the loop seam.
+                    int end=last;
+                    if(Vector2.Dot(pts[first]-arm.StopBar,arm.Inbound)>0)
+                    {
+                        end=first==0?pts.Count-1:first;
+                        first=end;
+                        while(first>0 && metres[end]-metres[first]<10 &&
+                            Vector2.Dot(pts[first]-arm.StopBar,arm.Inbound)>0)first--;
+                    }
+                    for(int i=first+1;i<=end;i++)
+                    {
+                        float a=Vector2.Dot(pts[i-1]-arm.StopBar,arm.Inbound);
+                        float b=Vector2.Dot(pts[i]-arm.StopBar,arm.Inbound);
+                        if(a>0 || b<=0)continue;
+                        float t=-a/(b-a);
+                        float side=Vector2.Dot(Vector2.Lerp(pts[i-1],pts[i],t)-arm.StopBar,arm.Right);
+                        if(side<=0 || side>arm.Drive+.15f)continue;
+                        (controls??=new()).Add((arm,Mathf.Lerp(metres[i-1],metres[i],t)));
+                        break;
+                    }
+                }
+            }
+            internal float SignalRoom(CityStreetSignals signals,float clock,float nose,float speed)
+            {
+                if(signals==null)return float.PositiveInfinity;
+                if(boundSignals!=signals)BindSignals(signals);
+                float room=float.PositiveInfinity;
+                if(controls==null)return room;
+                foreach(var (arm,at) in controls)
+                {
+                    // A nose beyond the line is committed to clearing the turn.
+                    float d=Mathf.Repeat(at-nose,Length);
+                    if(d>30)continue;
+                    var phase=arm.Light(clock);
+                    if(phase==CityStreetSignals.Aspect.Green)continue;
+                    float gap=Mathf.Max(0,d-.38f);
+                    if(phase==CityStreetSignals.Aspect.Amber && gap<speed*speed/9.6f+speed*.12f)continue;
+                    room=Mathf.Min(room,gap);
+                }
+                return room;
+            }
             internal void Sample(float s,out Vector2 at,out Vector2 dir)
             {
                 at=Point(s);
@@ -433,6 +493,7 @@ namespace Orbis.Flat
                     float t=j/(float)steps, u=1-t;
                     line.Add(u*u*u*start+3*u*u*t*c1+3*u*t*t*c2+t*t*t*end);
                 }
+                line.NoteApproach(a.Id,a.B);
             }
             if(line.Length<76 || line.Length>1950) {shortRoad++;return null;}
             if(Lines.Count==0 && line.Stops.Count==0) {noStops++;return null;}

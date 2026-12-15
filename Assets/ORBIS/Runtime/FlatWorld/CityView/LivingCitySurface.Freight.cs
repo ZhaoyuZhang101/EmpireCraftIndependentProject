@@ -143,24 +143,36 @@ namespace Orbis.Flat
         void YieldToTraffic(TownCrowdResident r,float previous,ref float travel,float lane,bool returning,
             ref Vector2 direction,ref Vector2 across,ref bool stationary)
         {
-            // If a bus or car is already across the kerb, keep the walker
-            // on the pavement until the vehicle clears the first few steps.
-            if(!stationary && r.Route.ModernSidewalk && r.Companion==null && Riders.Count>0)
+            // A green indication is permission to enter, never a reason to
+            // stop in the middle. WaitAtKerb accounts for the unused portion
+            // of the step and refuses to pull a pedestrian back onto the kerb.
+            if(!stationary && r.Route.ModernSidewalk && (StreetSignals!=null || Riders.Count>0))
             {
                 float edge=r.Route.PavementStop(travel,returning);
                 if(edge!=travel && Mathf.Abs(edge-travel)<=streetDelta*r.Stride+.001f &&
                     r.Route.CrossingAhead(edge,edge+(returning?-3.6f:3.6f),lane,out var a,out var b))
-                    foreach(var car in Riders)
+                {
+                    bool wait=returning ? SignalStopsWalker(b,a) : SignalStopsWalker(a,b);
+                    // An occupied crossing is still unsafe on green.
+                    if(!wait && r.Companion==null)
                     {
-                        float half=car.Half+.36f;
-                        if((r.Position-car.At).sqrMagnitude>64 ||
-                            !AcrossVehicle(a,b,car.At,car.Dir,half,half,car.Width+.36f))continue;
-                        if(!r.WaitAtKerb(previous,ref travel,returning,streetDelta))break;
+                        foreach(var car in Riders)
+                        {
+                            float half=car.Half+.36f;
+                            if((r.Position-car.At).sqrMagnitude>64 ||
+                                !AcrossVehicle(a,b,car.At,car.Dir,half,half,car.Width+.36f))continue;
+                            wait=true;
+                            break;
+                        }
+                    }
+                    if(wait && r.WaitAtKerb(previous,ref travel,returning,streetDelta))
+                    {
                         r.Route.SampleLocal(travel,lane,out r.Position,out direction,out across);
                         stationary=true;
                         TrafficYields++;
                         return;
                     }
+                }
             }
             if(!stationary && r.Route.ModernSidewalk && r.Companion==null && approaching.Count>0 && streetDelta>0)
             {
