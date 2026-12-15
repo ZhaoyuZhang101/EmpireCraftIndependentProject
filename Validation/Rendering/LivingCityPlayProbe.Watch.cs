@@ -137,6 +137,14 @@ namespace Orbis.Flat
                 left=debris;
             }
             Check(left==0,"debris remains after final clearing");
+            float lastHeap=1;
+            for(int i=0;i<=500;i++)
+            {
+                float next=LivingCitySurface.SpoilRemaining(i/500f);
+                Check(next>=0 && next<=lastHeap && (i>20 || next==1),"wall rubble rose during paid clearance");
+                lastHeap=next;
+            }
+            Check(lastHeap==0,"wall rubble remained at completion");
             int samples=0;
             foreach (double longitude in new[]{ -Math.PI,-2.25,0,1.35,Math.PI })
             for (int minute=0;minute<1440;minute++)
@@ -446,6 +454,7 @@ namespace Orbis.Flat
                 Report($"Masonry workers={layer.BuildersDrawn}, scaffold={layer.RepairFrames}, works={layer.RecoveryLine}, continuous={readyFrames}");
                 Check(readyFrames==12 && layer.Residents.Any(r=>r.AtWork==layer.RepairTarget && r.Drawn),
                     "no visible workers repairing the wall");
+                float atPier=layer.WallSpoil;
                 Shot("watch-08-masonry");
                 var pier=layer.RepairTarget.Centre;
                 var scaffolds=Map(pier,demo.SiegeMarks(site),"04-wall");
@@ -453,6 +462,8 @@ namespace Orbis.Flat
                 Draw();
                 Check(layer.RepairStock>0 && layer.RepairCourses>=4 && layer.RepairLift>0,
                     "masonry lift and repaired shoulders missing");
+                Check(atPier>.94f && layer.WallSpoil==0,"paid ground clearance did not retire the heap");
+                Report($"Wall loose fill retained {atPier:P1} -> {layer.WallSpoil:P1} during paid clearance");
                 Shot("watch-08b-bonded");
                 int bonded=Differ(scaffolds,Map(pier,demo.SiegeMarks(site),"05-masonry"));
                 Check(bonded>2,"map did not show the new masonry at the wall");

@@ -26,6 +26,8 @@ namespace Orbis.Flat
         bool practiceInStreet;
         internal int RuinsDrawn {get;private set;}
         internal int RepairFrames {get;private set;}
+        internal float WallSpoil {get;private set;}
+        internal static float SpoilRemaining(float paid)=>1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.045f,.41f,paid));
         internal CityBuilding RepairTarget => repairTarget;
 
         string RecoveryStatus(TownReconstruction ledger)=>Town.UnderSiegeBlockade ? "戒严停工" :
@@ -81,6 +83,7 @@ namespace Orbis.Flat
             practiceInStreet=false;
             currentRepair=default;
             RuinsDrawn=RepairFrames=0;
+            WallSpoil=0;
             ClearRepairScene();
             debris.Clear();
             repairClock=0;
@@ -92,6 +95,7 @@ namespace Orbis.Flat
             BeginWatchEffects();
             ShopLights=AviationBeacons=0;
             RuinsDrawn=RepairFrames=0;
+            WallSpoil=0;
             ClearRepairScene();
             debris.Clear();
             var ledger=Town?.Recovery;
@@ -252,8 +256,19 @@ namespace Orbis.Flat
             if (stage<=0 || ring.Rank<0) return;
             var span=new CityWatchDamageSite(ring,section);
             if (span.Length<=0 || !centre.Equals(span.Centre))return;
+            bool funded=recovery?.Funded==true && !currentRepair.District && repairTarget!=null &&
+                repairTarget.Centre.Equals(span.Bench);
             if(stage>=3 && !span.Portal && frame.PixelsPerMetre>2)
             {
+                // The turf extends beneath a standing wall. Leave a visible
+                // bed of soot above it even after the builders clear the heap.
+                // Hold the middle 45% open and never add a new path blocker.
+                float left=funded?SpoilRemaining((float)(recovery.Work/currentRepair.Seconds)):1;
+                if(funded)WallSpoil=left;
+                int pattern=tier+8*((section+3*ring.Rank)&3)+(span.Length<6.8 || left<=.018f?32:0);
+                var shape=new Vector3((float)span.Length*.1f,Mathf.Max(.028f,left),1);
+                Enqueue(WatchModel(WatchPiece.FallenFooting,pattern,frame.PixelsPerMetre>=8),
+                    Matrix4x4.TRS(pos+Vector3.up*.053f,rot,shape));
                 float half=(float)span.Length*.55f;
                 float width=CityStreetRampartArt.Width(tier)*.63f+1.17f;
                 WatchQuad(pos+Vector3.up*.026f,rot*Vector3.right*half,rot*Vector3.forward*width,
@@ -275,8 +290,7 @@ namespace Orbis.Flat
                 if(heat>.02f)WatchFire(p,1+stage*.29f,section*.91f,true,heat);
                 else Wreath(p,1.15f,section*.91f,smoke);
             }
-            if (recovery?.Funded!=true || currentRepair.District || repairTarget==null ||
-                !repairTarget.Centre.Equals(span.Bench))return;
+            if(!funded)return;
             // Keep the gate entrance and its actual approach clear. The small
             // sector bench is at the jamb, not the middle of its scaffold.
             var frameAt=P(span.Bench,pos.y)+rot*new Vector3(span.Portal?(float)span.WorkWidth*.46f:0,

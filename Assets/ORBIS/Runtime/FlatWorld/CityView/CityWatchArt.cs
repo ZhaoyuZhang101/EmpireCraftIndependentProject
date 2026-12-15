@@ -11,7 +11,7 @@ namespace Orbis.Flat
         Grille, Windlass, Bell, Bridge, Chain, Pier, Arcade, Passage, Moat, WaterGate,
         Cresset, Bastion, Keep, BeaconPlinth, DrainArch, SalvagePlanks, WatchFire,
         Pole, Lamp, Lantern, Clapper, Lighter, PatrolTrim, Headlamps, TailLamps, Beacons, Neon, Foundry, RoofLight,
-        Derrick, Sheave, Cable, Sling, Plank, Ashlar, Ration, Course, Hod, Rushes, LooseDebris
+        Derrick, Sheave, Cable, Sling, Plank, Ashlar, Ration, Course, Hod, Rushes, LooseDebris, FallenFooting
     }
 
     internal static partial class CityWatchArt
@@ -46,6 +46,8 @@ namespace Orbis.Flat
                 Fortification(b,piece,variation,region,close);
             else if(piece==WatchPiece.LooseDebris)
                 LooseDebris(b,variation,region,close);
+            else if(piece==WatchPiece.FallenFooting)
+                FallenFooting(b,variation,region,close);
             else if (piece==WatchPiece.Rushes)
                 RiverRushes(b,variation);
             else if (piece>=WatchPiece.Derrick)
@@ -235,6 +237,64 @@ namespace Orbis.Flat
                 var a=new Vector3(-3.829f+.293f*(i%3),.069f,z);
                 var c=new Vector3(-1.31f+.087f*lot,.41f+.11f*(i%2),z+.573f*Mathf.Sin(i+lot));
                 b.Beam(a,c,.132f,.158f,i%3==0?Charred:Soot);
+            }
+        }
+
+        // A collapsed wall leaves its original footing and two fans of
+        // broken masonry. The centre is ground-level soot that walkers can
+        // cross. The whole pile settles as one instance on the paid clock.
+        static void FallenFooting(CityStreetCraft b,int pattern,Region region,bool close)
+        {
+            int tier=pattern&7,shape=(pattern>>3)&3;
+            bool wood=tier==1,sand=region is Region.Earth or Region.Terrace;
+            float depth=CityStreetRampartArt.Width(tier);
+            var (stone,baseStone,cap)=CityStreetRampartArt.Palette(region);
+            int dust=wood?0x624d3a:sand?0x926c4a:0x756757;
+            int coal=wood?0x35251e:sand?0x533828:0x443832;
+            var root=new Vector3((shape-1.5f)*.133f,.016f,.051f);
+            Vector3 Shore(int index)
+            {
+                float a=index%20*(Mathf.PI*.1f);
+                float r=.947f+.051f*Mathf.Sin(9*a+shape*.81f);
+                return new Vector3(4.89f*r*Mathf.Cos(a),-.009f,
+                    (depth*.55f+.203f)*r*Mathf.Sin(a)+.087f*Mathf.Sin(5*a+shape));
+            }
+            for(int i=0;i<20;i++)
+            {
+                var a=Shore(i);var c=Shore(i+1);
+                var p=Vector3.Lerp(root,a,.66f);var q=Vector3.Lerp(root,c,.66f);
+                b.Face(root,q,p,p,(i+shape)%5==0?Charred:coal);
+                b.Face(p,q,c,a,(i+shape)%4==0?Charred:dust);
+            }
+            // Narrow spans and gate thresholds have no spare shoulder.
+            if((pattern&32)!=0)return;
+            for(int side=-1;side<=1;side+=2)
+            {
+                float bias=(shape+side+2)%3-.86f;
+                float lean=(shape%2==0?1:-1)*side;
+                b.Drum(side*3.54f,-.013f,bias*.131f,.966f,.448f,.42f,coal,7,dust);
+                for(int j=0;j<(close?16:6);j++)
+                {
+                    int k=(j*7+shape*5+side*3+21)%29;
+                    float a=k*2.39f;
+                    float x=side*(2.71f+.266f*(k%6));
+                    float z=Mathf.Sin(a)*(depth*.405f+.32f);
+                    float r=(j<6?.285f:.114f)+(k%4)*.047f;
+                    float rise=(j<6?.38f:.11f)+.047f*(k%5);
+                    int colour=wood?k%3==0?Wood:Charred:k%3==0?stone:k%3==1?baseStone:cap;
+                    b.Drum(x,-.014f,z,r,rise,r*.71f,colour,5,k%2==0?dust:coal);
+                    if(j<6)
+                    {
+                        var p=new Vector3(x,rise+.028f,z);
+                        var axis=new Vector3(.247f*Mathf.Cos(a),.034f,.28f*Mathf.Sin(a));
+                        b.Beam(p-axis,p+axis,.137f,.218f,colour);
+                    }
+                }
+                b.Beam(new Vector3(side*4.012f,.68f+.055f*bias,-depth*.268f*lean),
+                    new Vector3(side*2.53f,.133f,depth*.49f*lean),.185f,.187f,Soot);
+                if(!close)continue;
+                b.Beam(new Vector3(side*3.71f,.52f,-depth*.387f*lean),
+                    new Vector3(side*2.496f,.124f,-depth*.401f*lean),.14f,.113f,Charred);
             }
         }
 
