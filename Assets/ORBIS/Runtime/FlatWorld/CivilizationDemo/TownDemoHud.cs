@@ -232,7 +232,7 @@ namespace Orbis.Flat
         {
             if (site == null || Root.panel == null) return;
             string rank = town?.HasPioneerMilestones == true ? town.PioneerRank : null;
-            PinInternal(true, site.Name, screen, lift, null, onClick, site.Key, rank);
+            PinInternal(true, site.Name, screen, lift, null, onClick, site.Key, rank, site.Village ? site : null);
         }
 
         public void Pin(bool isCity, string caption, Vector2 screen, float lift, AW3ScholarJourneyRecord journey = null) =>
@@ -241,7 +241,7 @@ namespace Orbis.Flat
         internal void PinHousehold(NotableLife life,string caption,Vector2 screen) =>
             PinInternal(false,caption,screen,14f,life,null,0);
 
-        void PinInternal(bool isCity, string caption, Vector2 screen, float lift, object journey, Action onCityClick, int cityKey, string stage = null)
+        void PinInternal(bool isCity, string caption, Vector2 screen, float lift, object journey, Action onCityClick, int cityKey, string stage = null, TownSite village = null)
         {
             if (Root.panel == null) return;
             bool scholar = journey != null;
@@ -270,6 +270,7 @@ namespace Orbis.Flat
                 if (isCity)
                 {
                     BindCityPinLabel(added);
+                    BindVillagePin(added,index);
                     stageBadges.Add(null);
                 }
                 else BindScholarLabel(added);
@@ -278,7 +279,14 @@ namespace Orbis.Flat
             var label = list[index];
             if (isCity)
             {
-                label.name = "townCityPin_" + cityKey;
+                if (villagePins[index]!=village)
+                {
+                    if (index==hoveredVillage) HideVillageTip();
+                    villagePins[index]=village;
+                    if (village!=null) { label.name="townCityPin_"+cityKey; label.tooltip=""; }
+                }
+                if (village==null)
+                    label.name = "townCityPin_" + cityKey;
                 label.userData = onCityClick;
                 label.pickingMode = onCityClick != null ? PickingMode.Position : PickingMode.Ignore;
                 var badge=stageBadges[index];
@@ -299,7 +307,7 @@ namespace Orbis.Flat
                 label.style.width=stage!=null ? new StyleLength(width) : new StyleLength(StyleKeyword.Null);
                 label.style.height=stage!=null ? new StyleLength(height) : new StyleLength(StyleKeyword.Null);
                 label.EnableInClassList("town-city-has-stage",stage!=null);
-                label.tooltip = onCityClick==null ? "" : stage==null ? $"点击查看 {caption} 城市信息窗口" :
+                if (village==null) label.tooltip = onCityClick==null ? "" : stage==null ? $"点击查看 {caption} 城市信息窗口" :
                     $"{caption} · {stage}，点击查看升级条件";
             }
             else
@@ -416,6 +424,7 @@ namespace Orbis.Flat
 
         public void EndPins()
         {
+            RefreshVillageTip();
             if (!monarchPinned) Visible(monarchPin, false);
             if (!streetPersonPinned) Visible(streetPersonPin, false);
             Visible(scholarCard, scholarOnScreen);

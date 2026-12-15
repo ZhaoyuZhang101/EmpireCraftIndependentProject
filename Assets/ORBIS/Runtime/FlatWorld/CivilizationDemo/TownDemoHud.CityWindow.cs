@@ -41,7 +41,7 @@ namespace Orbis.Flat
 
         // Hero 6-stat labels + central crest banner
         Label wbStatPop, wbStatBuildings, wbStatArea, wbStatSuburbs, wbStatOutMig, wbStatTransitOrGarrison;
-        Label wbStatTransitKey;
+        Label wbStatTransitKey, wbStatSuburbKey, wbStatMigrationKey;
         Button visitStation;
         VisualElement wbEmblemBanner;
         Label wbEmblemGlyph, wbEmblemTag;
@@ -175,8 +175,8 @@ namespace Orbis.Flat
             var rightStats = new VisualElement { pickingMode = PickingMode.Ignore };
             rightStats.AddToClassList("wb-stat-col");
             hero.Add(rightStats);
-            wbStatSuburbs = AddHeroStat(rightStats, "卫星村", new Color(0.94f, 0.68f, 0.28f), out _);
-            wbStatOutMig = AddHeroStat(rightStats, "郊区外迁", new Color(0.44f, 0.78f, 0.96f), out _);
+            wbStatSuburbs = AddHeroStat(rightStats, "下辖村镇", new Color(0.94f, 0.68f, 0.28f), out wbStatSuburbKey);
+            wbStatOutMig = AddHeroStat(rightStats, "郊区外迁", new Color(0.44f, 0.78f, 0.96f), out wbStatMigrationKey);
             wbStatTransitOrGarrison = AddHeroStat(rightStats, "车流/守军", new Color(0.84f, 0.52f, 0.86f), out wbStatTransitKey);
 
             // Horizontal Active Trait / Feature Icon Ribbon
@@ -195,6 +195,7 @@ namespace Orbis.Flat
             body.Add(page0);
             wbTabPages[0] = page0;
 
+            BuildVillageOverview(page0);
             var secSummary = MakeSection(page0, "营造与城市概况", out _);
             pioneerLadder = new VisualElement { pickingMode = PickingMode.Ignore, name="pioneerStages" };
             pioneerLadder.AddToClassList("town-stage-list");
@@ -280,9 +281,11 @@ namespace Orbis.Flat
             wbAnnexedNote.style.whiteSpace = WhiteSpace.Normal;
             wbSuburbsSummary = Text(secAnnex, "town-secondary");
 
-            var secSubs = MakeSection(page3, "外围郊区卫星村镇名录", out _);
+            var secSubs = MakeSection(page3, "村镇生计与货运", out villageCounts);
             wbSuburbsList = new VisualElement { pickingMode = PickingMode.Ignore };
             secSubs.Add(wbSuburbsList);
+            villageEmpty=Text(secSubs,"town-secondary");
+            villageEmpty.text="本城还没有下辖村镇。";
             InitializeCityRegister(body);
 
             // Interactive WorldBox Floating Dark Tooltip Card (over lower window area!)
@@ -396,11 +399,13 @@ namespace Orbis.Flat
             if (!open)
             {
                 wbLastSiteKey = int.MinValue;
+                villageWindow = statsSite = null;
                 HideTraitTooltip();
                 return;
             }
             if (wbActiveTab==1) { RefreshLightRailVisit(site); RefreshRailBoard(site); }
             if (wbActiveTab==4) RefreshCityRegister(site);
+            RefreshVillageMarkets(site);
             if (wbActiveTab==2) { UpdateShipmentLedger(site); UpdateFarmButton(site,town); RefreshProvisions(site,town); }
             if (wbLastSiteKey != site.Key)
             {
@@ -457,13 +462,7 @@ namespace Orbis.Flat
                 + (!town.Village && town.UrbanExpansionTier >= 2 ? town.CountCompletedExpansionLots(2) : 0)
                 + town.CountCompletedReclaimedLots()
                 + (town.IsModernMetropolis ? town.ModernSprawlBuildingCount : town.HistoricWardCount);
-            int subCount = 0, outMig = 0;
-            if (!town.Village && site.City != null)
-            {
-                foreach (var r in RuralSettlementSystem.InCity(site.City))
-                    if (r != null && !r.fort && !r.cleared && r.ruined_at < 0d) subCount++;
-                outMig = OverlandEconomyDirector.GetCitySuburbanOutMigrants(site.City.World, site.City.Id);
-            }
+            VillageStats(site,out int subCount,out int outMig);
             wbStatPop.text = pop.ToString("N0");
             var survey=wbOwner.CityMaps?.Access(site.Key);
             bool published=survey is { Pioneer:false };
@@ -475,8 +474,6 @@ namespace Orbis.Flat
             wbStatBuildings.tooltip=published?$"街区实测，另有 {survey.SitesInProgress} 处在建，不计渔船":"据聚落建设账册统计";
             wbStatArea.text = area>10000?$"{area/10000:N2} 公顷":$"{area:N0}㎡";
             wbStatArea.tooltip=published?"已建成建筑的首层占地面积，不含道路与空地":"聚落规划范围面积";
-            wbStatSuburbs.text = town.Village ? "-" : subCount.ToString();
-            wbStatOutMig.text = town.Village ? (site.Rural != null ? OverlandEconomyDirector.GetSuburbanMigrantsOf(site.City?.World, site.Rural.id).ToString() : "0") : outMig.ToString();
             var streets=wbOwner.InStreets && wbOwner.Streets.Site.Key==site.Key ? wbOwner.Streets : null;
             wbStatTransitOrGarrison.tooltip="";
             if (streets?.Plan.Era>=5)
@@ -731,9 +728,10 @@ namespace Orbis.Flat
             string engulfedText = town.EngulfedVillageNames.Count > 0
                 ? $"\n城区已包裹内嵌周边村镇：{string.Join("、", town.EngulfedVillageNames)}"
                 : "";
+            Visible(wbAnnexedNote,!town.Village);
             wbAnnexedNote.text = (town.AnnexedVillageNames.Count > 0
                 ? $"已撤村并区原村落（人口与库存已并入主城）：{string.Join("、", town.AnnexedVillageNames)}"
-                : (town.Village ? "当前为郊区卫星村落，通过高速公路直连主城。" : "尚未发生撤村并区（现代都市扩张时将自动吞并近郊 3.25 格内村落）。"))
+                : "尚未发生撤村并区。")
                 + engulfedText + conurbText;
             string warCaptureText = "";
             if (site.City != null && site.City.HasOccupiedZones())
@@ -746,49 +744,6 @@ namespace Orbis.Flat
             wbSuburbsSummary.text = town.Village
                 ? $"当前等级：{ProvinceSettlementSystem.StageName(site.Rural)} · 常住人口 {site.Population:N0} 人 · 归属首府：{site.City?.Name ?? "无"}{warCaptureText}"
                 : $"{(town.HasPioneerMilestones ? town.PioneerRank : "首府")}人口 {site.Population:N0} 人  |  下辖聚落/县城 {subCount} 处  |  累计外迁落户 {outMig} 人{warCaptureText}";
-
-            wbSuburbsList.Clear();
-            if (!town.Village && site.City != null)
-            {
-                int listed = 0;
-                foreach (var r in RuralSettlementSystem.InCity(site.City))
-                {
-                    if (r == null || r.fort || r.cleared || r.ruined_at >= 0d) continue;
-                    listed++;
-                    var rCopy = r;
-                    int rPop = OverlandEconomyDirector.GetSuburbanPopulation(site.City.World, r, site.City);
-                    int rMig = OverlandEconomyDirector.GetSuburbanMigrantsOf(site.City.World, r.id);
-                    var rZone = site.City.World?.CellAt(r.x, r.y)?.Zone;
-                    var rOcc = rZone != null ? site.City.GetTileZoneOccupier(rZone) : null;
-                    string occTag = rOcc != null ? $" [敌占:{rOcc.Name}]" : "";
-                    var row = new VisualElement { pickingMode = PickingMode.Ignore };
-                    row.AddToClassList("wb-sub-row");
-                    wbSuburbsList.Add(row);
-                    var info = Text(row, "town-summary");
-                    info.text = $"{RuralSettlementSystem.Label(r)}　({ProvinceSettlementSystem.StageName(r)})　人口 {rPop}（外迁 {rMig}）{occTag}";
-                    var jump = Action(row, "聚焦", () =>
-                    {
-                        var foundSite = wbOwner?.FindSiteForRural(rCopy.id);
-                        if (foundSite != null) wbOwner.FocusSite(foundSite);
-                    });
-                    jump.style.marginTop = 0;
-                    jump.style.marginBottom = 0;
-                }
-                if (listed == 0)
-                    Text(wbSuburbsList, "town-secondary").text = "大省内暂无其他下辖聚落（当前仅有首府，扩张自然省块后将逐步演化聚落→村庄→小镇→小城→大城）。";
-            }
-            else if (town.Village && site.City != null)
-            {
-                var row = new VisualElement { pickingMode = PickingMode.Ignore };
-                row.AddToClassList("wb-sub-row");
-                wbSuburbsList.Add(row);
-                Text(row, "town-summary").text = $"归属首府：{site.City.Name}（首府人口 {site.City.PopulationCount():N0}）";
-                Action(row, "打开首府窗口", () =>
-                {
-                    var parentSite = wbOwner?.FindSiteForCity(site.City.Id);
-                    if (parentSite != null) wbOwner.OpenCityWindow(parentSite);
-                });
-            }
         }
 
         void FillTraitGrid(VisualElement grid, Label counter, List<CityTraitSpec> specs)
