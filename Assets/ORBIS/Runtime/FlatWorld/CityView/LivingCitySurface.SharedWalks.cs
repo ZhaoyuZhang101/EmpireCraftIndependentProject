@@ -15,6 +15,7 @@ namespace Orbis.Flat
         List<(CityPoint a,CityPoint b)> ownStripes, combinedStripes;
 
         bool localWalksChanged;
+        int waitForPeer;
         // Keep one spare buffer for comparison on a neighbouring upload.
         // A refreshed mesh can cut a far corner without moving a single
         // pavement, kerb width or zebra in this A* window.
@@ -33,6 +34,7 @@ namespace Orbis.Flat
         void ResetWalkSheets()
         {
             localWalksChanged=false;
+            waitForPeer=0;
             spareWalks?.Clear();
             spareStripes?.Clear();
             walkSheets.Clear();
@@ -54,9 +56,30 @@ namespace Orbis.Flat
             return false;
         }
 
+        // If the neighbour is already paving a newly joined mouth, keep the
+        // previous walk graph until both sheets can be surveyed together.
+        // Never hold a removed, blocked or out-of-window pavement.
+        bool AwaitingNeighbour()
+        {
+            if(routes==null || !routes.HasCentre(frame.Centre))return false;
+            foreach(var (peer,source) in walkSheets)
+                if(!CanShareWalk(peer) || source!=peer.ownWalks)return false;
+            foreach(var peer in adjoining)
+            {
+                if(peer.inFlight==null || peer.plan.Era<4 || site.City?.Realm==null ||
+                    site.City.Realm!=peer.site.City?.Realm)continue;
+                foreach(var link in surveyed)
+                    if(link.Other(site.Key)==peer.site.Key && Array.IndexOf(peer.surveyed,link)<0 &&
+                        Array.IndexOf(peer.inFlight,link)>=0)return true;
+            }
+            return false;
+        }
+
         void JoinFootways()
         {
             if(ownWalks==null || plan.Era<4 || frame.PixelsPerMetre<2.8f)return;
+            if(waitForPeer>0 && AwaitingNeighbour()){waitForPeer--;return;}
+            waitForPeer=0;
             int count=0;
             bool changed=localWalksChanged;
             localWalksChanged=false;
@@ -112,32 +135,33 @@ namespace Orbis.Flat
             {
                 var a=WalkProjection(other,p,out double da);
                 var b=WalkProjection(other,q,out double db);
-                if(Math.Min(da,db)>WalkApron)continue;
+                if(Math.Min(da,db)>WalkApron*WalkApron)continue;
                 combinedWalks.Add((a.Apply(p),b.Apply(q),room*(float)Math.Min(a.Scale,b.Scale)));
             }
             foreach(var (p,q) in peer.ownStripes)
             {
                 var a=WalkProjection(other,p,out double da);
                 var b=WalkProjection(other,q,out double db);
-                if(Math.Min(da,db)<=WalkApron)combinedStripes.Add((a.Apply(p),b.Apply(q)));
+                if(Math.Min(da,db)<=WalkApron*WalkApron)combinedStripes.Add((a.Apply(p),b.Apply(q)));
             }
         }
 
         // A frontage can have several entrances. Transform a given endpoint
         // by its closest surveyed connection on every occurrence, including
         // its zebra link. That keeps A*'s millimetre node keys identical.
-        CityStreetJoin.Transform WalkProjection(int other,CityPoint point,out double distance)
+        CityStreetJoin.Transform WalkProjection(int other,CityPoint point,out double distanceSquared)
         {
             CityStreetJoin.Transform basis=default;
-            distance=double.PositiveInfinity;
+            distanceSquared=double.PositiveInfinity;
             foreach(var link in surveyed)
             {
                 if(link.Other(site.Key)!=other)continue;
                 var path=link.Path(other);
                 var anchor=path[link.A==other ? 0 : path.Length-1];
-                double d=CityPoint.Distance(anchor,point);
-                if(d>=distance)continue;
-                distance=d;
+                var delta=anchor-point;
+                double d=CityPoint.Dot(delta,delta);
+                if(d>=distanceSquared)continue;
+                distanceSquared=d;
                 basis=link.Into(site.Key);
             }
             return basis;

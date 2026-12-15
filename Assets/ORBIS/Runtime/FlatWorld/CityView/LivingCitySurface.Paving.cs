@@ -21,6 +21,18 @@ namespace Orbis.Flat
         CityStreetJoin[] surveyed=Array.Empty<CityStreetJoin>(), inFlight;
         internal int JoinedSpans {get; private set;}
         bool pavingFailed,wholePlan;
+        int accessWait;
+
+        // Joined streets arrive as the map survey publishes each frontage.
+        // Wait at most two displayed frames, and only where the old complete
+        // pavement is usable. Closing a link or replacing it is urgent.
+        bool OnlyAddedAccess()
+        {
+            if(connected.Count<=surveyed.Length)return false;
+            foreach(var link in surveyed)
+                if(!connected.Contains(link))return false;
+            return true;
+        }
 
         bool Matches(CityStreetJoin[] links)
         {
@@ -38,12 +50,19 @@ namespace Orbis.Flat
         {
             connected.Clear();
             if(plan.Era>=4)(districtOwner??this).Roads?.StreetConnections(site.Key,connected);
+            PrepareStreetBed();
+        }
+
+        void PrepareStreetBed()
+        {
             if (baking != null && baking.IsCompleted)
             {
                 if (baking.IsCompletedSuccessfully && Matches(inFlight))
                 {
                     var replacement = baking.Result.CreateMesh();
                     JoinedSpans=baking.Result.JoinedSpans;
+                    if(districtOwner==null && plan.Era>=4)
+                        waitForPeer=routes!=null && OnlyAddedAccess() ? 2 : 0;
                     surveyed=inFlight;
                     if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
                     bridgeCasters=baking.Result.BridgeCasters();
@@ -83,7 +102,12 @@ namespace Orbis.Flat
             float reach = Mathf.Min(frame.Radius,plan.Era < 4 ? 1600f : 1120f);
             float required = Mathf.Max(Mathf.Abs(offset.x), Mathf.Abs(offset.z)) + reach;
             bool same=Matches(surveyed);
-            if (same && streetBed && (wholePlan || required <= bedCoverage-64f)) return;
+            if (streetBed && (wholePlan || required <= bedCoverage-64f))
+            {
+                if(same){accessWait=0;return;}
+                if(accessWait<2 && OnlyAddedAccess()){accessWait++;return;}
+            }
+            accessWait=0;
             bakingAt = frame.Centre;
             bakingCoverage = Mathf.Max(510, reach + 240);
             // A wheel-out crosses the rest of street LOD in just a few frames.
@@ -151,7 +175,7 @@ namespace Orbis.Flat
             if (streetBed) UnityEngine.Object.Destroy(streetBed);
             if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
             streetBed = bridgeCasters = null;
-            DeckCount=JoinedSpans=0;
+            DeckCount=JoinedSpans=accessWait=0;
             surveyed=Array.Empty<CityStreetJoin>();
             inFlight=null;
             connected.Clear();

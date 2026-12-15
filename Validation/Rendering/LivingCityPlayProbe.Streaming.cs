@@ -10,6 +10,51 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
+        // Force three consecutive access publications on an isolated copy of
+        // the live street plan. No changes to traffic rights or the real graph.
+        internal (int starts,int waits,int retained,int closures) ValidationAccessBurst()
+        {
+            if(surveyed.Length<3)throw new InvalidOperationException("need three open approaches");
+            var sheet=new LivingCitySurface(this){site=site,plan=plan,frame=frame};
+            int started=0,waited=0,retained=0,closures=0;
+            void Ready()
+            {
+                if(sheet.baking==null || !sheet.baking.Wait(TimeSpan.FromSeconds(8)))
+                    throw new InvalidOperationException("missing street bake");
+                sheet.PrepareStreetBed();
+                if(sheet.baking!=null || !sheet.Paved || !sheet.Matches(sheet.surveyed))
+                    throw new InvalidOperationException("failed to publish the current survey");
+            }
+            try
+            {
+                sheet.PrepareStreetBed();
+                Ready();
+                var initial=sheet.streetBed;
+                for(int i=0;i<3;i++)
+                {
+                    sheet.connected.Add(surveyed[i]);
+                    sheet.PrepareStreetBed();
+                    if(sheet.baking!=null){started++;Ready();}
+                    else if(sheet.streetBed==initial)retained++;
+                }
+                while(!sheet.Matches(sheet.surveyed) && waited<5)
+                {
+                    waited++;
+                    sheet.PrepareStreetBed();
+                    if(sheet.baking!=null){started++;Ready();}
+                }
+                if(!sheet.Matches(sheet.surveyed))throw new InvalidOperationException("street publication starved");
+                for(int i=2;i>=0;i--)
+                {
+                    sheet.connected.RemoveAt(i);
+                    sheet.PrepareStreetBed();
+                    if(sheet.baking!=null){closures++;Ready();}
+                }
+                return (started,waited,retained,closures);
+            }
+            finally { sheet.ReleaseStreets(); }
+        }
+
         internal int ValidationStreetID=>streetBed ? streetBed.GetInstanceID() : 0;
         internal int ValidationShared=>walkSheets.Count;
         internal int ValidationOpen=>surveyed.Length;
@@ -45,7 +90,7 @@ namespace Orbis.Flat
             var uploaded=new Dictionary<int,int>();
             int maxShared=0,maxOpen=0,loss=0,moved=0,started=0;
             LivingCitySurface.Commuter original=null;
-            int repeated=0,originalCount=0;
+            int repeated=0,originalCount=0,previousGraph=-100,rapid=0;
             for(int i=0;i<340;i++)
             {
                 await Frames(1);
@@ -55,6 +100,11 @@ namespace Orbis.Flat
                 var service=layer.ValidationService;
                 bool graph=path!=null && paths.Add(path);
                 bool route=service!=null && services.Add(service);
+                if(graph)
+                {
+                    if(i-previousGraph<=2)rapid++;
+                    previousGraph=i;
+                }
                 if(graph || route || maxShared<layer.ValidationShared || maxOpen<layer.ValidationOpen)
                     Report($"PUBLICATION {i} street={layer.Site.Key} opened={layer.ValidationOpen} neighbours={layer.ValidationShared} walks={paths.Count} traffic={services.Count} cars={layer.Riders.Count}");
                 maxShared=Math.Max(maxShared,layer.ValidationShared);
@@ -71,7 +121,11 @@ namespace Orbis.Flat
             app.SetFieldSaveTestPause(true);
             int before=layer.ValidationStreetID,vertex=layer.ValidationVertexCount;
             foreach(var n in layer.ValidationVisible())uploaded[n.Site.Key]=n.ValidationStreetID;
-            Report($"STABLE root={site.Key} sheets={uploaded.Count} shared={maxShared} links={maxOpen} plans={plans.Count} graph={paths.Count} service={services.Count} first={started}/{originalCount} staleFrames={loss} moved={moved} dist={original?.Odometer:F2}");
+            Report($"STABLE root={site.Key} sheets={uploaded.Count} shared={maxShared} links={maxOpen} plans={plans.Count} graph={paths.Count} rapid={rapid} service={services.Count} first={started}/{originalCount} staleFrames={loss} moved={moved} dist={original?.Odometer:F2}");
+            var burst=layer.ValidationAccessBurst();
+            Report($"BURST starts={burst.starts} extra={burst.waits} retained={burst.retained} closures={burst.closures}");
+            Check(burst.starts==1 && burst.waits<=2 && burst.retained==2 && burst.closures==3,
+                "rebuilt intermediate street surfaces, postponed a closure or dropped the old paving");
             Shot("before-zoom-out");
             foreach(float scale in new[]{2.35f,1.9f,1.52f,1.37f,2.35f,5f})
             {
