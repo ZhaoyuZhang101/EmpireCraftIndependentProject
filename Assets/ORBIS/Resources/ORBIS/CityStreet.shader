@@ -131,7 +131,7 @@ Shader "ORBIS/CityStreet"
                     // The bridge has a transparent water receiver below the
                     // deck, carrying only the local sun shadow into the scene.
                     if(i.pigment.a<.01h)return half4(0,0,0,shadow*.44h);
-                    albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, i.marks, albedo);
+                    albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, i.marks, albedo, i.city.xz);
                     occlusion = .94h;
                 #endif
                 half3 pigment = GammaToLinearSpace(GongbiPigment(albedo));

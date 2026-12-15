@@ -45,7 +45,7 @@ float CityPavingBlocks(float2 uv, float2 pixel, float2 size, float joint, float 
     return 1 + lod * (tone * (.077 + .104 * uneven) + bevel * .066 - seam * .235);
 }
 
-half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb)
+half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 city)
 {
     float2 pixel = max(fwidth(uv), .001);
     float edgeAA = max(fwidth(data.y), .002);
@@ -53,9 +53,15 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb)
     float surface = data.x;
     if (surface < .5) return srgb;
 
-    float coarse = (CityPavingNoise(uv * .137) - .5) * (1 - smoothstep(2, 7, footprint));
-    float fine = (CityPavingNoise(uv * .94) - .5) * (1 - smoothstep(.34, 1.18, footprint));
-    float flecks = (CityPavingHash(floor(uv * 8.1)) - .5) * (1 - smoothstep(.038, .155, footprint));
+    // Road markings follow stationing. Aggregate has no preferred bearing:
+    // sampling that texture in each short bend's local axes produces radial
+    // wedges. Use the shared city plane for mineral grain on both sheets.
+    float2 grain = (surface > 9.5 && surface < 13.5) ? city : uv;
+    float2 grad = fwidth(grain);
+    float grainPixel = max(grad.x, grad.y);
+    float coarse = (CityPavingNoise(grain * .137) - .5) * (1 - smoothstep(2, 7, grainPixel));
+    float fine = (CityPavingNoise(grain * .94) - .5) * (1 - smoothstep(.34, 1.18, grainPixel));
+    float flecks = (CityPavingHash(floor(grain * 8.1)) - .5) * (1 - smoothstep(.038, .155, grainPixel));
     float wear = .65 * coarse + .35 * fine;
     float tone = 1 + .114 * coarse + .088 * fine + .075 * flecks;
 
