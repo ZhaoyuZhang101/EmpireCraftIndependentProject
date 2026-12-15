@@ -54,6 +54,8 @@ namespace Orbis.Flat
                 Reconstruction(b,piece,variation,region,close);
             else if (piece>=WatchPiece.Pole)
                 Lighting(b,piece,variation,region,close);
+            if((piece<=WatchPiece.Ruin || piece==WatchPiece.LooseDebris) && (variation&32)!=0)
+                b.MirrorLocalX();
             return b.Finish("Town · "+piece+" · "+variation);
         }
 

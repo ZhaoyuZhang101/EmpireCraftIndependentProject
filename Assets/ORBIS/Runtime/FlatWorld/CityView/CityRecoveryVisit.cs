@@ -14,14 +14,22 @@ namespace Orbis.Flat
             if(recovery==null || districtOwner!=null || frame.PixelsPerMetre<3.2f)return;
             void Add(float x,float z,float w,float h,float d)
             {
-                var corner=at+rotation*new Vector3(x*scale.x,0,z*scale.z);
+                var corner=at+rotation*new Vector3(scar.Facing*x*scale.x,0,z*scale.z);
                 var box=new LotHit(lot,corner,rotation,new Vector3(w*scale.x,h*scale.y,d*scale.z));
                 debris.Add((box,scar,lot==repairTarget));
             }
             Add(0,0,9.84f,.313f,8.8f);
             Add(0,4.12f,9.4f,scar.Stage==3?1.35f:3f,.39f);
             Add(-4.59f,0,.38f,scar.Stage==3?.91f:2.28f,8.13f);
-            if(scar.Stage<3)Add(-3.74f,0,scar.Stage==2?1.86f:2.19f,4.39f,8.62f);
+            if(scar.Stage<3)
+            {
+                // Only the continuous part of the roof is a pick target.
+                // A narrower band follows the raised centre of a tiled ridge.
+                float remaining=scar.Stage==2?1.81f:4.34f;
+                float x=-4.89f+remaining*.5f;
+                Add(x,0,remaining,4.39f,8.62f);
+                if(plan.Era<4)Add(x,0,remaining,5.38f,2.16f);
+            }
         }
 
         void ScaffoldFootprint(Vector3 at,Quaternion rotation,Vector3 scale)

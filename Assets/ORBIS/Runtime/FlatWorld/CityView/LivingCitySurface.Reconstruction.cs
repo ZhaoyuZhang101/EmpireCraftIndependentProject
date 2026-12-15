@@ -143,7 +143,8 @@ namespace Orbis.Flat
             return recovery?.Funded==true?"重建施工 · "+new RepairSurvey(recovery).Task:"重建施工 · 待命";
         }
 
-        void DrawRestoration(Vector3 origin,Quaternion rotation,Vector3 scale,float edge,float width,bool timber,bool portal)
+        void DrawRestoration(Vector3 origin,Quaternion rotation,Vector3 scale,float edge,float width,bool timber,bool portal,
+            int facing=1)
         {
             var survey=new RepairSurvey(recovery);
             bool home=currentRepair.District;
@@ -180,11 +181,11 @@ namespace Orbis.Flat
 
             if(survey.Courses>0)
             {
-                // Rebuild the missing right-hand bay on private lots and the
+                // Rebuild the missing end bay on private lots and the
                 // shoulders of the gap on a curtain. The centre remains open
                 // until the campaign changes its corresponding pathing graph.
                 float patchWidth=home?width*.316f:portal?width*.68f:width*.233f;
-                float x=home?width*.285f:portal?0:width*.363f;
+                float x=home?facing*width*.285f:portal?0:width*.363f;
                 float z=home?-edge*.58f:-.37f;
                 float depth=home?.381f:timber?.55f:.835f;
                 float height=home?scale.y*(currentRepair.Stage==3?1.47f:currentRepair.Stage==2?2.88f:4.05f):

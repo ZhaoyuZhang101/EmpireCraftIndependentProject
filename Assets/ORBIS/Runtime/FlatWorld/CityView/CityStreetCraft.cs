@@ -29,6 +29,22 @@ namespace Orbis.Flat
             return m;
         }
 
+        // Bake handed variants before uploading. A negative instance scale
+        // would reverse the visible faces under the street material's culling.
+        internal void MirrorLocalX()
+        {
+            for(int i=0;i<vertices.Count;i++)
+            {
+                var p=vertices[i];p.x=-p.x;vertices[i]=p;
+                var n=normals[i];n.x=-n.x;normals[i]=n;
+            }
+            for(int i=0;i<indices.Count;i+=3)
+            {
+                int other=indices[i+1];
+                indices[i+1]=indices[i+2];indices[i+2]=other;
+            }
+        }
+
         internal void Face(Vector3 a,Vector3 b,Vector3 c,Vector3 d,int color)
         {
             int k=vertices.Count;

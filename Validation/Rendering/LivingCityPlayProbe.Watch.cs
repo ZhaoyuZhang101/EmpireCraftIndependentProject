@@ -11,6 +11,7 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
+        internal int RuinBearings()=>ruins.Values.Aggregate(0,(mask,lot)=>mask|(lot.Mirrored?1:2));
         internal (bool Court,bool Bridge) PortalWorks(CityStreetWallPlan.Portal gate) =>
             surveyedGates.TryGetValue(gate.Centre,out var p) ? (p.Court,p.Bridge) : default;
         internal float StreetHeightAtPortal(CityStreetWallPlan.Portal gate)
@@ -241,6 +242,7 @@ namespace Orbis.Flat
                 var job=post.recovery;
                 Draw();
                 Report($"Unfunded district section={section} visible ruins={layer.RuinsDrawn} work={layer.RecoveryLine}");
+                Check(layer.RuinsDrawn<2 || layer.RuinBearings()==3,"adjacent houses retained the same broken wing");
                 Check(job.Order.District && layer.RuinsDrawn>0 && layer.RepairFrames==0 &&
                     layer.RepairStock==0 && layer.RepairLift==0 && layer.RepairCourses==0,
                     "missing unfunded ruins or phantom scaffolding or supplies");

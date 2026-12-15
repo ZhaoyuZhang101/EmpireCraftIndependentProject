@@ -10,7 +10,10 @@ namespace Orbis.Flat
         readonly struct Scar
         {
             public readonly int Ring, Section, Stage;
-            public Scar(int ring,int section,int stage) { Ring=ring; Section=section; Stage=stage; }
+            public readonly bool Mirrored;
+            public int Facing=>Mirrored?-1:1;
+            public Scar(int ring,int section,int stage,bool mirrored=false)
+            { Ring=ring; Section=section; Stage=stage; Mirrored=mirrored; }
         }
         TownReconstruction recovery;
         TownRepairOrder currentRepair;
@@ -170,7 +173,7 @@ namespace Orbis.Flat
             // indices. Rebuild this association only on a new loss/repair or plan.
             var (a,b,c)=CityDamageSurvey.Parcels(plan.Layout,plan.City.Site.Centre,scar.Section,span);
             if(a==null) return;
-            void Mark(CityBuilding lot,int level)
+            void Mark(CityBuilding lot,int level,bool mirrored)
             {
                 if (lot==null || level<=0)return;
                 if (ruins.TryGetValue(lot,out var previous))
@@ -178,17 +181,21 @@ namespace Orbis.Flat
                     if (20*previous.Ring+previous.Section==surveyedIncident ||
                         previous.Stage>=level && 20*scar.Ring+scar.Section!=surveyedIncident)
                     {
-                        if(level>previous.Stage)ruins[lot]=new Scar(previous.Ring,previous.Section,level);
+                        if(level>previous.Stage)ruins[lot]=new Scar(previous.Ring,previous.Section,level,previous.Mirrored);
                         return;
                     }
                     level=Math.Max(previous.Stage,level);
                 }
-                ruins[lot]=new Scar(scar.Ring,scar.Section,level);
+                ruins[lot]=new Scar(scar.Ring,scar.Section,level,mirrored);
             }
-            Mark(a,scar.Stage);
+            // Neighbouring roofs rarely break on exactly the same side.
+            // Stable survey order keeps the fallen rafters, the fire and the
+            // reconstructed bay on their original side through every zoom.
+            bool reverse=(RoomKey(a)&4u)!=0;
+            Mark(a,scar.Stage,reverse);
             if(surveyedIncident==20*scar.Ring+scar.Section) recentIncident=a;
-            Mark(b,scar.Stage-1);
-            Mark(c,scar.Stage-1);
+            Mark(b,scar.Stage-1,!reverse);
+            Mark(c,scar.Stage-1,reverse);
             if(currentRepair.District && currentRepair.Ring==scar.Ring && currentRepair.Section==scar.Section)
                 repairTarget=a;
         }
@@ -217,7 +224,7 @@ namespace Orbis.Flat
             // Curated variants follow the doorway, never the camera or the
             // order of a visibility query. Structure and loose debris use the
             // same pattern. The cellar and its sill stay at their old level.
-            int pattern=style+8*(int)(RoomKey(b)%4u);
+            int pattern=style+8*(int)(RoomKey(b)%4u)+(scar.Mirrored?32:0);
             Enqueue(WatchModel(model,pattern,frame.PixelsPerMetre>3.5f),Matrix4x4.TRS(pos,rotation,scale));
             bool workingLot=repairTarget==b && recovery?.Funded==true;
             float progress=workingLot?(float)(recovery.Work/currentRepair.Seconds):0;
@@ -235,7 +242,7 @@ namespace Orbis.Flat
             if(workingLot && recovery.Workers>0)heat=0;
             if (heat>.01f)
             {
-                var p=pos+rotation*new Vector3(width*.23f,.44f,depth*.03f);
+                var p=pos+rotation*new Vector3(scar.Facing*width*.23f,.44f,depth*.03f);
                 WatchFire(p,scar.Stage*.48f+.73f,pos.x*.064f+pos.z*.37f,true,heat);
             }
             else if(smoke>0)Wreath(pos+Vector3.up,1.25f,pos.z*.37f,smoke);
@@ -245,7 +252,7 @@ namespace Orbis.Flat
                 var heights=new Vector3(width*.104f,Mathf.Clamp(h,.95f,1.87f),.88f);
                 Enqueue(WatchModel(WatchPiece.Scaffold,0,finest),Matrix4x4.TRS(frameAt,rotation,heights));
                 ScaffoldFootprint(frameAt,rotation,heights);
-                DrawRestoration(frameAt,rotation,heights,depth*.12f,width,style==0,false);
+                DrawRestoration(frameAt,rotation,heights,depth*.12f,width,style==0,false,scar.Facing);
                 ++RepairFrames;
             }
             return true;
