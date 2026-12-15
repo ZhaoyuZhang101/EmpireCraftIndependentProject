@@ -1,0 +1,214 @@
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class CityInteriorArt
+    {
+        void Computer(float x,float z,float h)
+        {
+            Box(x,h,z+.147f,.271f,.053f,.231f,InkBlue);
+            Box(x,h+.038f,z+.147f,.103f,.231f,.073f,Rail);
+            Box(x,h+.193f,z+.14f,.678f,.437f,.073f,Coal);
+            Box(x,h+.231f,z+.099f,.612f,.362f,.024f,0x77a9b6);
+            Box(x,h+.024f,z-.164f,.571f,.034f,.184f,InkBlue);
+            for(int row=0;row<3;row++) Box(x,h+.057f,z-.204f+row*.048f,.485f,.014f,.021f,Steel);
+        }
+        void Desks(bool screen)
+        {
+            for(int row=0;row<2;row++)
+            for(int n=0;n<3;n++)
+            {
+                if(n==2 && row==1 && floors>1) continue;
+                float x=-3.061f+n*2.764f,z=.114f-row*1.998f;
+                Table(x,z,1.862f,.763f,.756f,modern?Canvas:Pine);
+                if(screen)
+                {
+                    Computer(x-.126f,z,.757f);
+                    Box(x,.767f,z+.37f,1.859f,.63f,.062f,accent);
+                    Box(x-.911f,.773f,z-.199f,.056f,.628f,1.114f,accent);
+                }
+                else
+                {
+                    Book(x-.442f,.757f,z+.028f,vols[(n+row)%8]);
+                    Box(x+.172f,.758f,z,.584f,.018f,.34f,Cream);
+                    m.Drum(x+.592f,.764f,z+.15f,.076f,.068f,.069f,Coal);
+                    if(!modern)Box(x+.592f,.819f,z+.15f,.026f,.292f,.026f,Pine);
+                }
+                Stool(x+.037f,z-.843f,1);
+            }
+        }
+
+        void Services()
+        {
+            switch(use)
+            {
+                case CityInteriorUse.Academy: case CityInteriorUse.School:
+                    Desks(false);
+                    if (use==CityInteriorUse.School)
+                    {
+                        Box(-.719f,.86f,3.677f,5.026f,1.325f,.168f,Oak);
+                        Box(-.719f,.94f,3.581f,4.869f,1.152f,.083f,0x275853);
+                        Box(-.719f,.81f,3.454f,4.978f,.109f,.285f,Canvas);
+                        for(int r=0;r<3;r++)
+                        for(int c=0;c<7;c++)
+                        {
+                            float x=-2.79f+c*.6f;
+                            if((r+c)%5==0) continue;
+                            Box(x,1.812f-r*.283f,3.522f,.174f+.042f*((c+r)%6),.035f,.027f,Porcelain);
+                        }
+                        Box(4.138f,.012f,.704f,.312f,.923f,.696f,accent);
+                        Bar(4.137f,.117f,.731f,4.138f,2.306f,.723f,.065f,Steel);
+                        Box(4.069f,1.936f,.423f,.837f,.698f,.093f,Porcelain);
+                        m.Rim(4.074f,2.043f,.045f,.262f,.043f,.038f,Terra);
+                    }
+                    else
+                    {
+                        Books(-3.511f,0,3.492f,1.815f,4); Books(2.923f,0,3.452f,1.997f,4);
+                        for(int s=-1;s<=1;s+=2)
+                        {
+                            Box(s*.668f,.6f,3.608f,.568f,1.724f,.067f,accent);
+                            Box(s*.668f,.74f,3.567f,.404f,1.443f,.035f,Canvas);
+                            for(int i=0;i<4;i++)Box(s*.668f,1.018f+i*.29f,3.534f,.203f,.096f,.038f,InkBlue);
+                        }
+                    }
+                    Table(-.734f,1.547f,1.672f,.669f,.863f);
+                    Book(-.843f,.867f,1.61f,0x304863);Cup(-.164f,.871f,1.636f);
+                    break;
+
+                case CityInteriorUse.Apothecary:
+                    for(int i=0;i<9;i++)
+                    for(int row=0;row<5;row++)
+                    {
+                        float x=-3.851f+i*.555f,y=.036f+row*.337f;
+                        Box(x,y,3.322f,.551f,.332f,.813f,Walnut);
+                        Box(x,y+.031f,2.89f,.49f,.262f,.128f,Oak);
+                        Box(x,y+.094f,2.815f,.194f,.114f,.038f,Cream);
+                        Box(x,y+.04f,2.793f,.061f,.055f,.054f,Bronze);
+                    }
+                    Table(-1.412f,.831f,4.103f,.844f,.844f);
+                    m.Drum(-1.144f,.844f,.791f,.184f,.173f,.237f,Steel);
+                    m.Drum(-1.144f,1.017f,.791f,.187f,.019f,.194f,0x849638);
+                    for(int i=0;i<3;i++)Pot(-2.979f+i*.476f,.843f,.871f,.184f,vols[1+i]);
+                    Stove(3.039f,3.104f);
+                    Table(2.32f,-1.443f,1.161f,.714f);Book(2.592f,.771f,-1.288f,accent);
+                    Stool(2.372f,-2.255f,1);
+                    break;
+
+                case CityInteriorUse.Hospital:
+                    Mattress(-3.246f,2.264f,1.239f,true);
+                    Mattress(2.779f,2.265f,1.241f,true);
+                    for (int side=-1;side<=1;side+=2)
+                    {
+                        float x=side*1.839f;
+                        Post(x,2.719f,2.129f,Steel,.054f);
+                        Box(x,2.081f,2.71f,.424f,.056f,.059f,Rail);
+                        Box(x-side*.16f,1.604f,2.711f,.184f,.466f,.07f,Porcelain);
+                        Box(x-side*.16f,1.615f,2.665f,.17f,.235f,.02f,Glass);
+                        Bar(x-side*.16f,1.605f,2.71f,x+side*.417f,.702f,2.147f,.018f,Steel);
+                    }
+                    Box(-.102f,.621f,3.702f,1.444f,1.57f,.122f,Porcelain);
+                    Box(-.102f,.866f,3.611f,.306f,1.052f,.042f,0x3e9189);
+                    Box(-.102f,1.265f,3.61f,1.051f,.301f,.043f,0x3e9189);
+                    Table(-3.711f,-.206f,1.712f,.718f,.813f,Porcelain);
+                    Computer(-3.441f,-.195f,.82f);
+                    break;
+
+                case CityInteriorUse.Office:
+                    Desks(true);
+                    Table(.065f,2.482f,3.246f,.961f,.802f,Oak);
+                    for(int i=-1;i<=1;i++)
+                    {
+                        Stool(i*1.064f,3.357f,-1);
+                        Book(i*1.072f,.811f,2.656f,Teal);Cup(i*1.043f,.807f,2.306f);
+                    }
+                    Plant(-4.329f,0,3.174f,.353f);Books(3.321f,0,3.36f,2.259f,4);
+                    break;
+
+                default:
+                    Rug(.018f,-.981f,2.354f,5.129f,textile);
+                    Table(0,1.411f,3.016f,.857f,.916f,Oak);
+                    for(int i=0;i<4;i++)Book(-1.08f,.922f+.059f*i,1.327f,vols[i]);
+                    Box(.137f,.918f,1.411f,.922f,.016f,.53f,Cream);
+                    Cup(.882f,.921f,1.282f);
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        Books(s*3.184f,0,3.337f,2.354f,4);
+                        for(int j=0;j<3;j++)Stool(s*2.875f,.256f-j*1.24f);
+                    }
+                    Plant(-4.183f,0,-2.983f,.359f);
+                    break;
+            }
+        }
+
+        void Distribution()
+        {
+            switch(use)
+            {
+                case CityInteriorUse.Station: case CityInteriorUse.Metro:
+                    // The concourse faces the platform. Doors open on the
+                    // platform side only, using the same dwell clock as rail.
+                    Box(0,.004f,2.734f,9.608f,.085f,1.996f,Rail);
+                    for(int i=-1;i<=1;i+=2) Box(0,.089f,2.723f+i*.629f,9.591f,.044f,.101f,Steel);
+                    Box(0,.021f,1.308f,9.571f,.024f,.313f,0xeaad43);
+                    for(int i=-4;i<=4;i++)Box(i*1.052f,.045f,1.301f,.724f,.008f,.079f,0xffda85);
+                    for(int i=-2;i<=2;i++)
+                    {
+                        Box(i*1.167f,.018f,-.949f,.273f,.953f,.872f,Steel);
+                        Box(i*1.167f,.97f,-.948f,.279f,.09f,.911f,InkBlue);
+                        Box(i*1.167f,1.06f,-1.151f,.182f,.025f,.171f,Teal);
+                    }
+                    Box(-3.668f,.023f,-1.457f,1.248f,1.081f,.993f,accent);
+                    Box(-3.668f,1.088f,-1.462f,1.314f,.087f,1.063f,Steel);
+                    Box(-3.668f,1.18f,-1.397f,.665f,.352f,.135f,InkBlue);
+                    for(int i=-1;i<=1;i+=2)
+                    {
+                        Post(i*2.91f,.591f,2.52f,InkBlue,.092f);
+                        Box(i*2.91f,2.091f,.578f,1.726f,.469f,.13f,accent);
+                        for(int j=-2;j<=2;j++)Box(i*2.91f+j*.313f,2.247f,.497f,.186f,.104f,.038f,Cream);
+                    }
+                    break;
+                case CityInteriorUse.Harbour:
+                    // A recessed berth, edge bollards, timber deck and
+                    // crate trolley. Water never extends beyond this lot.
+                    Box(0,.011f,2.41f,9.572f,.018f,2.655f,CityStreetCraft.Water|0x5e9da9);
+                    for(int i=-7;i<=7;i++)Box(i*.639f,.008f,.733f,.62f,.171f,.777f,Pine);
+                    for(int i=-2;i<=2;i++)m.Drum(i*1.783f,.081f,1.173f,.121f,.46f,.112f,Walnut);
+                    Table(-2.961f,-1.019f,2.222f,.971f);
+                    Rack(2.772f,-2.846f,1.728f,2);
+                    break;
+                case CityInteriorUse.Farm:
+                    for(int i=-1;i<=1;i+=2)
+                    {
+                        for(int n=0;n<4;n++)Post(i*(1.373f+n*1.051f),1.764f,1.214f,Oak);
+                        for(int n=0;n<3;n++)Box(i*2.966f,.213f+n*.389f,1.764f,3.205f,.115f,.093f,Pine);
+                        m.Box(i*2.719f,.012f,.97f,2.133f,.517f,.534f,Oak,2.316f,.691f);
+                        Box(i*2.719f,.529f,.971f,2.126f,.026f,.536f,i<0?Straw:Glass);
+                    }
+                    Rack(-3.196f,-2.645f,2.217f,2);
+                    break;
+                default:
+                    for(int i=-1;i<=1;i+=2)
+                    {
+                        Rack(i*3.283f,2.963f,2.497f,3);
+                        Rack(i*2.929f,-3.137f,1.445f,2);
+                    }
+                    if(use==CityInteriorUse.Parcel)
+                    {
+                        Box(-.126f,.067f,.951f,6.718f,.66f,1.078f,InkBlue);
+                        for(int i=-1;i<=1;i+=2)
+                        {
+                            Box(-.126f,.733f,.954f+i*.525f,6.789f,.168f,.092f,Steel);
+                            Post(.051f,.95f+i*.621f,1.961f,0x488b90,.13f);
+                        }
+                        Box(.052f,1.87f,.947f,.428f,.148f,1.407f,accent);
+                    }
+                    else
+                    {
+                        LedgerTable(.161f,1.118f);
+                        m.Drum(-3.083f,.006f,.271f,.577f,.123f,.586f,Steel);
+                    }
+                    break;
+            }
+        }
+    }
+}

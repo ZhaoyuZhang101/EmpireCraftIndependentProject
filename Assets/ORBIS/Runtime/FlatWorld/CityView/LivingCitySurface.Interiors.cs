@@ -1,0 +1,246 @@
+using System;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        // Full roofs are the default. A direct visit (court, scripted tour)
+        // can expose a single house without enabling automatic cuts.
+        internal int InteriorMode { get; private set; } = 1;
+        internal int InteriorFloor => OpenRoom==null ? 0 : roomLevel;
+        internal int InteriorFloors => OpenRoom==null ? 0 : FloorCount(OpenRoom);
+        internal string InteriorCaption => OpenRoom==null ? (InteriorMode==1 ? "完整屋顶" : "选取一栋建筑") : interiorCaption;
+        internal string InteriorActivity => OpenRoom==null ? "" : interiorStatus;
+        internal string InteriorProcess => OpenRoom==null ? "" : interiorProcess;
+        internal float InteriorReveal => roomReveal;
+        internal CityInteriorUse InteriorUse => interiorUse;
+        internal CityInteriorShift InteriorShift => interiorShift;
+        internal int InteriorLights {get; private set;}
+        internal int InteriorMovingParts {get; private set;}
+        internal int InteriorMinute {get; private set;}
+        internal int InteriorVertices => roomMesh ? roomMesh.vertexCount : 0;
+
+        int roomLevel=1;
+        CityBuilding closingRoom, autoCandidate, dismissedRoom;
+        bool automaticRoom;
+        float candidateTime, roomReveal, currentRise;
+        const float AutoEnter=42f, AutoLeave=31f;
+        readonly float[] upperScale=new float[4];
+        readonly Mesh[] upperWalls=new Mesh[3];
+        Mesh lowerStorey, inspectionLanding;
+        Matrix4x4 bay;
+        TownArchitecture.AcademyStyle interiorStyle;
+        uint interiorKey;
+        static int FloorCount(CityBuilding b) => b.Kind==CityBuildingKind.Palace || IsSiteWork(b) ? 1 : Math.Max(1,b.Storeys);
+        static bool IsSiteWork(CityBuilding b) => b.Construction>0 || b.Facility?.Construction>0;
+
+        internal bool SetInteriorMode(int mode)
+        {
+            if ((uint)mode>2) return false;
+            InteriorMode=mode;
+            automaticRoom=false;
+            autoCandidate=dismissedRoom=null;
+            candidateTime=0;
+            if (mode==1) CloseRoom();
+            else if (mode==2 && OpenRoom==null && RoomAt(frame.Viewport.center,out var hit)) ToggleRoom(hit);
+            return true;
+        }
+
+        internal bool SelectInteriorFloor(int oneBased)
+        {
+            if (OpenRoom==null || oneBased<1 || oneBased>InteriorFloors) return false;
+            if (oneBased==roomLevel) return true;
+            ClearIndoorStaff();
+            RoomResident=null;
+            roomLevel=oneBased;
+            BuildInteriorBay(OpenRoom);
+            return true;
+        }
+
+        void DetectCloseup(float dt)
+        {
+            if (InteriorMode!=0 || districtOwner!=null) return;
+            if (frame.PixelsPerMetre<AutoLeave)
+            {
+                if (automaticRoom) CloseRoom();
+                autoCandidate=dismissedRoom=null;
+                candidateTime=0;
+                return;
+            }
+            if (OpenRoom!=null && !automaticRoom || frame.PixelsPerMetre<AutoEnter) return;
+            RoomAt(frame.Viewport.center,out var hit);
+            if (autoCandidate!=hit) { autoCandidate=hit; candidateTime=0; }
+            if (dismissedRoom!=hit) dismissedRoom=null;
+            candidateTime+=dt;
+            if (hit==OpenRoom || hit!=null && hit==dismissedRoom || candidateTime<.27f) return;
+            if (hit==null) CloseRoom();
+            else { ToggleRoom(hit); automaticRoom=true; }
+        }
+
+        void AdvanceInteriors(float dt)
+        {
+            InteriorLights=InteriorMovingParts=ShopAwnings=HangingLaundry=KitchenPlumes=0;
+            if (districtOwner!=null) return;
+            // Camera transitions are allowed while the game calendar is paused.
+            float t=Mathf.Min(.10f,dt>0?dt:Time.unscaledDeltaTime);
+            DetectCloseup(t);
+            if (OpenRoom==null && closingRoom==null) return;
+            roomReveal=Mathf.MoveTowards(roomReveal,OpenRoom!=null?1:0,t*3.7f);
+            if (closingRoom!=null && (roomReveal<=0 || frame.PixelsPerMetre<7))
+            {
+                roomReveal=0;
+                closingRoom=null;
+                ClearRoomArt();
+                return;
+            }
+            if (OpenRoom!=null)
+            {
+                int level=Math.Min(roomLevel,InteriorFloors);
+                if (level!=roomLevel || ProgramOf(OpenRoom,level)!=interiorUse)
+                {
+                    roomLevel=level;
+                    BuildInteriorBay(OpenRoom);
+                }
+                AdvanceShift();
+            }
+            // At most the two storeys below the selected one remain in the
+            // section. This keeps high floors on screen at street-camera zoom.
+            float targetRise=2.96f*Mathf.Min(2,roomLevel-1);
+            currentRise=Mathf.MoveTowards(currentRise,targetRise,t*14.3f);
+            var f=Quaternion.Inverse(roomRotation)*frame.Forward;
+            for(int i=0;i<4;i++)
+            {
+                float facing=i switch { 0=>f.z, 1=>-f.x, 2=>-f.z, _=>f.x };
+                // Keep side choice stable as a cardinal camera drifts past zero.
+                float near=facing>.025f ? 1 : facing<-.025f ? 0 :
+                    Mathf.Abs(facing)<.001f ? (i<2?1:0) : upperScale[i]<.5f ? 1:0;
+                upperScale[i]=Mathf.MoveTowards(upperScale[i],1-roomReveal*near,t*5f);
+            }
+        }
+
+        void BeginRoofReturn()
+        {
+            if (roomReveal>0 && frame.PixelsPerMetre>=7 && attached) closingRoom=OpenRoom;
+            else
+            {
+                roomReveal=0;
+                closingRoom=null;
+                ClearRoomArt();
+            }
+        }
+
+        void ReleaseInteriors()
+        {
+            ClearRoomArt();
+            ReleaseInteriorProps();
+            ClearBusinesses();
+            closingRoom=autoCandidate=dismissedRoom=null;
+            automaticRoom=false;
+            roomLevel=1;
+            roomReveal=candidateTime=currentRise=0;
+            InteriorLights=InteriorMovingParts=0;
+        }
+
+        void DropInteriorMesh(ref Mesh mesh)
+        {
+            if (mesh) { groups.Remove(mesh); ReleaseModel(mesh); }
+            mesh=null;
+        }
+
+        void ClearInteriorBay()
+        {
+            // The palace is a shared TownArchitecture asset.
+            if (interiorUse!=CityInteriorUse.Palace) DropInteriorMesh(ref roomMesh);
+            DropInteriorMesh(ref lowerStorey);
+            DropInteriorMesh(ref inspectionLanding);
+            for(int i=0;i<upperWalls.Length;i++)DropInteriorMesh(ref upperWalls[i]);
+        }
+
+        void BeginInterior(CityBuilding b,TownArchitecture.AcademyStyle style,float width,float depth)
+        {
+            interiorStyle=style;
+            lotSize=new Vector3(width,3.2f,depth);
+            currentRise=InteriorDoor=0;
+            System.Array.Clear(roomLit,0,roomLit.Length);
+            for(int i=0;i<upperScale.Length;i++)upperScale[i]=1f;
+            BuildInteriorBay(b);
+        }
+
+        void BuildInteriorBay(CityBuilding b)
+        {
+            ClearInteriorBay();
+            interiorKey=RoomKey(b);
+            BeginShift(b);
+            if (b.Kind==CityBuildingKind.Palace) return;
+            // A large ward or station contains a walkable human-scale bay,
+            // rather than giant beds and doors stretched to the entire lot.
+            bool venue=interiorUse is CityInteriorUse.Concert or CityInteriorUse.Athletics or CityInteriorUse.Observation;
+            RoomScale=new Vector3(Mathf.Min(venue?1:1.34f,lotSize.x/10),1,Mathf.Min(venue?1:1.32f,lotSize.z/8));
+            var art=new CityInteriorArt(interiorUse,plan.Era,interiorStyle,interiorKey,roomLevel,FloorCount(b));
+            roomMesh=art.Furnish();
+            for(int i=0;i<3;i++)upperWalls[i]=art.UpperWall(i);
+            if (FloorCount(b)>1)lowerStorey=art.Understorey();
+            if (lotSize.x>RoomScale.x*10+.25f || lotSize.z>RoomScale.z*8+.25f)
+                inspectionLanding=art.Landing(lotSize.x,lotSize.z,RoomScale.x*10,RoomScale.z*8);
+        }
+
+        void DrawSinkingRoof(CityBuilding b,Vector3 pos)
+        {
+            if (roomReveal>=1) return;
+            uint hash=unchecked((uint)(int)(b.Centre.X*10)*2654435761u ^ (uint)(int)(b.Centre.Y*10)*2246822519u);
+            int variant=(int)((hash^(hash>>13))%HouseVariants);
+            var exterior=Model(b,variant);
+            if (!exterior) return;
+            var box=exterior.bounds;
+            float x=(float)b.Width/Mathf.Max(.001f,box.size.x), z=(float)b.Depth/Mathf.Max(.001f,box.size.z);
+            float y=b.Facility!=null || b.Construction>0 ? 1 : Mathf.Min(x,z);
+            if (IsSkyline(b)) y=1;
+            else if (StreetHouse(b)) y=Mathf.Clamp(y,.90f,1.13f);
+            var rot=Alignment(b.Axis);
+            if (b.Kind==CityBuildingKind.Palace && b.Construction==0)
+            {
+                x*=.815f; z*=.595f;
+                y=Mathf.Clamp(Mathf.Min(x,z),1.65f,3.35f);
+                pos+=rot*Vector3.forward*((float)b.Depth*.157f);
+            }
+            // Collapse toward the existing foundation. The final few
+            // centimetres slide below the finish floor, avoiding z-fighting.
+            y*=1-Mathf.SmoothStep(0,1,roomReveal);
+            if (y<.003f) return;
+            var scale=new Vector3(x,y,z);
+            var anchor=pos-rot*Vector3.Scale(new Vector3(box.center.x,box.min.y,box.center.z),scale);
+            Enqueue(exterior,Matrix4x4.TRS(anchor,rot,scale));
+        }
+
+        void DrawInteriorBay(CityBuilding b,Vector3 pos)
+        {
+            if (!roomMesh) return;
+            if (inspectionLanding) Enqueue(inspectionLanding,Matrix4x4.TRS(pos,roomRotation,Vector3.one));
+            if (lowerStorey && currentRise>.005f)
+            {
+                for(int i=0;i<2 && currentRise>i*2.96f+.005f;i++)
+                {
+                    float remaining=currentRise-i*2.96f;
+                    var scale=RoomScale; scale.y=Mathf.Min(1,remaining/2.96f);
+                    Enqueue(lowerStorey,Matrix4x4.TRS(pos+Vector3.up*(i*2.96f),roomRotation,scale));
+                }
+            }
+            chamberOrigin=pos+Vector3.up*(.178f+currentRise);
+            bay=Matrix4x4.TRS(chamberOrigin,roomRotation,RoomScale);
+            Enqueue(roomMesh,bay);
+            for (int i=0;i<4;i++)
+            {
+                if (upperScale[i]<.006f) continue;
+                float y=Mathf.SmoothStep(0,1,upperScale[i]);
+                if(y<.004f) continue;
+                var rot=Quaternion.Euler(0,-90*i,0);
+                var centre=new Vector3(0,.865f,0)+rot*Vector3.back*(i%2==0?3.89f:4.885f);
+                Enqueue(upperWalls[i==3?1:i],bay*Matrix4x4.TRS(centre,rot,new Vector3(1,y,1)));
+            }
+            lotSize.y=currentRise+3.16f;
+            lotsInFront.Add(new LotHit(b,pos,roomRotation,lotSize));
+            if (b==OpenRoom && roomReveal>.08f) DrawInteriorLife();
+        }
+    }
+}

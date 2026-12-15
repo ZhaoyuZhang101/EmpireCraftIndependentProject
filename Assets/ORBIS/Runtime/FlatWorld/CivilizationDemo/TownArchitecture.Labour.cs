@@ -10,7 +10,9 @@ namespace Orbis.Flat
         // Tool origins are the grips on the authored civilian skeleton.
         internal static Mesh LabourTool(LabourCycle work)
         {
-            if(work is LabourCycle.None or LabourCycle.Hoist or LabourCycle.Sort or LabourCycle.Converse)return null;
+            if(work is LabourCycle.None or LabourCycle.Hoist or LabourCycle.Sort or LabourCycle.Converse
+                or LabourCycle.SitRest or LabourCycle.SitKeys or LabourCycle.Wash or LabourCycle.Knead
+                or LabourCycle.Push or LabourCycle.Rest or LabourCycle.SetShot or LabourCycle.Rebound or LabourCycle.Survey)return null;
             int id=(int)work;
             if(implements[id])return implements[id];
             var f=new Form(false);
@@ -104,6 +106,48 @@ namespace Orbis.Flat
                     Box(0,-.024f,.025f,.146f,.305f,.022f,rope);
                     for(int n=0;n<3;n++)Box(0,.018f+n*.057f,.007f,.122f,.016f,.01f,tie);
                     break;
+                case LabourCycle.SitMeal:
+                    Stem(P(0,0,-.084f),P(0,0,.112f),.019f,wood);
+                    f.Round(0,-.011f,.125f,.038f,.057f,.019f,1.13f,bright,7);
+                    break;
+                case LabourCycle.SitWrite:
+                    Stem(P(0,-.112f,0),P(0,.132f,0),.023f,wood);
+                    Stem(P(0,-.134f,0),P(0,-.103f,0),.021f,tie);
+                    break;
+                case LabourCycle.Cook:
+                    Stem(P(0,0,-.102f),P(0,0,.287f),.027f,oak);
+                    f.Round(0,-.029f,.308f,.083f,.1f,.061f,1.18f,steel,8);
+                    break;
+                case LabourCycle.Serve:
+                    Box(0,.006f,.017f,.49f,.041f,.316f,wood);
+                    for(int i=-1;i<=1;i+=2)
+                    {
+                        f.Round(i*.12f,.049f,.014f,.084f,.082f,.081f,1.14f,bright,8);
+                        f.Round(i*.12f,.129f,.014f,.077f,.074f,.019f,.93f,reed,8);
+                    }
+                    break;
+                case LabourCycle.Conduct:
+                    Stem(P(0,0,-.037f),P(0,0,.111f),.031f,oak);
+                    Stem(P(0,0,.111f),P(0,0,.372f),.014f,bright);break;
+                case LabourCycle.Teach:
+                    Stem(P(0,0,-.044f),P(0,0,.379f),.026f,reed);
+                    Stem(P(0,0,.364f),P(0,0,.41f),.034f,bright);
+                    break;
+                case LabourCycle.Press:
+                    f.Round(0,-.239f,0,.058f,.056f,.381f,.73f,oak,8);
+                    f.Round(0,-.288f,0,.074f,.074f,.117f,1,wood,8);
+                    break;
+                case LabourCycle.Carry:
+                    Box(0,-.146f,0,.45f,.329f,.343f,wood);
+                    for(int i=-1;i<=1;i+=2)Box(i*.13f,-.155f,0,.035f,.347f,.36f,tie);
+                    Box(0,-.13f,.177f,.175f,.11f,.016f,rope);
+                    break;
+                case LabourCycle.Pour:
+                    f.Round(0,-.27f,0,.19f,.158f,.443f,1.02f,rope,9);
+                    f.Round(0,.173f,0,.197f,.16f,.104f,.47f,reed,9);
+                    f.Round(0,.261f,0,.104f,.08f,.04f,1,tie,9);
+                    break;
+                case LabourCycle.SitRead:
                 case LabourCycle.Read:
                     Box(0,-.042f,0,.288f,.034f,.205f,blue);
                     for(int i=-1;i<=1;i+=2)

@@ -7,7 +7,10 @@ namespace Orbis.Flat
     // The ordinary, guard and campaign atlases keep their native frame indices.
     internal enum LabourCycle : byte
     {
-        None,Till,Sow,Reap,Pick,Fell,Quarry,Pan,Net,Row,Hoist,Build,Sort,Inspect,Read,Track,Converse,Fodder,Water
+        None,Till,Sow,Reap,Pick,Fell,Quarry,Pan,Net,Row,Hoist,Build,Sort,Inspect,Read,Track,Converse,Fodder,Water,
+        // Append only. Saved field and construction cycles retain their indices.
+        SitMeal,SitWrite,SitKeys,SitRest,SitRead,Wash,Cook,Knead,Serve,Teach,Press,Carry,Push,Pour,Rest,
+        Conduct, SetShot, Rebound, Survey
     }
 
     internal readonly struct LabourPose
@@ -25,7 +28,10 @@ namespace Orbis.Flat
         internal readonly float Stroke;
         readonly Matrix4x4 trunk,neck,lower,upperL,foreL,handL,upperR,foreR,handR;
 
-        internal static int Count => (int)LabourCycle.Water*Frames;
+        internal static int Count => (int)LabourCycle.Survey*Frames;
+        internal static bool Seated(LabourCycle job) => job>=LabourCycle.SitMeal && job<=LabourCycle.SitRead;
+        internal static readonly Vector3 SeatOffset=new(0,-.373f,-.386f);
+        readonly bool seated;
         internal static float Period(LabourCycle job) => job switch
         {
             LabourCycle.Till=>1.52f, LabourCycle.Sow=>2.1f, LabourCycle.Reap=>1.46f,
@@ -33,7 +39,13 @@ namespace Orbis.Flat
             LabourCycle.Pan=>1.24f, LabourCycle.Net=>3.5f, LabourCycle.Row=>2.04f,
             LabourCycle.Hoist=>2.08f, LabourCycle.Build=>.93f, LabourCycle.Sort=>2.2f,
             LabourCycle.Inspect=>2.56f, LabourCycle.Read=>4.2f, LabourCycle.Converse=>6.4f,
-            LabourCycle.Fodder=>2.6f, LabourCycle.Water=>3.2f, _=>3.2f
+            LabourCycle.Fodder=>2.6f, LabourCycle.Water=>3.2f, LabourCycle.SitMeal=>3.65f,
+            LabourCycle.SitWrite=>2.2f, LabourCycle.SitKeys=>1.61f, LabourCycle.SitRest=>5.3f,
+            LabourCycle.SitRead=>4.6f, LabourCycle.Wash=>2.8f, LabourCycle.Cook=>1.71f,
+            LabourCycle.Knead=>1.8f, LabourCycle.Serve=>3.6f, LabourCycle.Teach=>3.64f,
+            LabourCycle.Press=>1.6f, LabourCycle.Carry=>2.8f, LabourCycle.Push=>2.1f,
+            LabourCycle.Pour=>3.23f, LabourCycle.Rest=>5.56f, LabourCycle.Conduct=>2.18f,
+            LabourCycle.SetShot or LabourCycle.Rebound=>4.26f, LabourCycle.Survey=>6.8f, _=>3.2f
         };
 
         internal static int Index(LabourCycle job,int frame) => ((int)job-1)*Frames+frame;
@@ -103,6 +115,35 @@ namespace Orbis.Flat
             upper=Bone(a,b,origin,elbow);
             fore=Bone(b,c,elbow,palm);
             hand=Matrix4x4.TRS(palm,grip,Vector3.one)*Matrix4x4.Translate(-c);
+        }
+
+        // Solve once for a chair. Pelvis travels back from the planted
+        // soles. A two-bone knee bend retains each authored leg's lengths
+        // and ankle position, including the asymmetric Han RT bind stance.
+        static class Chair
+        {
+            internal static readonly Matrix4x4[] legs=Build();
+            static Matrix4x4[] Build()
+            {
+                var transforms=new Matrix4x4[18];
+                void Bend(int first,Vector3 hip,Vector3 knee,Vector3 ankle)
+                {
+                    var seat=hip+SeatOffset;
+                    var axis=ankle-seat;
+                    float d=axis.magnitude, upper=(hip-knee).magnitude, lower=(knee-ankle).magnitude;
+                    var unit=axis/d;
+                    float x=(d*d+upper*upper-lower*lower)/(2*d);
+                    var hint=Vector3.ProjectOnPlane(Vector3.forward,unit).normalized;
+                    var at=seat+unit*x+hint*Mathf.Sqrt(Mathf.Max(0,upper*upper-x*x));
+                    var thigh=Bone(hip,knee,seat,at);
+                    var shin=Bone(knee,ankle,at,ankle);
+                    for(int j=0;j<9;j++)transforms[first+j]=j<3 ? thigh :
+                        j==3 ? Matrix4x4.Translate(at-knee) : j<7 ? shin : Matrix4x4.identity;
+                }
+                Bend(0,new(-.081f,.902f,.032f),new(-.129f,.488f,.167f),new(-.121f,.069f,.054f));
+                Bend(9,new(.116f,.89f,.027f),new(.142f,.466f,.146f),new(.111f,.069f,-.011f));
+                return transforms;
+            }
         }
 
         LabourPose(LabourCycle job,float t)
@@ -197,6 +238,101 @@ namespace Orbis.Flat
                     r=l+new Vector3(.271f,.043f+.141f*hit,.014f);
                     grip=Quaternion.Euler(11+61*hit,0,7*swing);
                     break;
+                case LabourCycle.SitMeal:
+                    bend=7+5*rock; head=8*rock;
+                    l=new(-.174f,1.174f+.032f*swing,.399f);
+                    r=new(.147f-.088f*u,1.179f+.277f*u,.454f-.218f*u);
+                    grip=Quaternion.Euler(15-37*u,-14,0);break;
+                case LabourCycle.SitWrite:
+                    bend=14+2*rock; head=12;twist=4*swing;
+                    l=new(-.152f,1.166f,.455f);
+                    r=new(.102f+.076f*swing,1.262f+.025f*Mathf.Sin(a*3),.499f+.05f*rock);
+                    grip=Quaternion.Euler(13,-7,-9);break;
+                case LabourCycle.SitKeys:
+                    bend=5+2*rock; head=2+6*u;
+                    l=new(-.131f+.039f*rock,1.191f+.021f*Mathf.Sin(a*4),.424f+.025f*swing);
+                    r=new(.119f+.027f*swing,1.196f+.021f*Mathf.Cos(a*5),.42f-.033f*rock);break;
+                case LabourCycle.SitRest:
+                    bend=-4+3*rock;head=2*swing;twist=6*rock;
+                    l=new(-.17f,.972f,.268f+.024f*rock);
+                    r=new(.176f,.962f+.061f*u,.258f+.073f*u);break;
+                case LabourCycle.SitRead:
+                    bend=5;head=15+3*rock;
+                    l=new(-.137f,1.161f+.017f*swing,.394f);
+                    r=new(.121f-.077f*Mathf.Pow(u,4),1.169f+.063f*Mathf.Pow(u,4),.393f);
+                    grip=Quaternion.Euler(-31,0,0);break;
+                case LabourCycle.Wash:
+                    bend=21+9*rock;head=9+6*swing;
+                    l=new(-.079f+.025f*swing,.964f+.396f*u,.472f-.146f*u);
+                    r=new(.111f+.022f*rock,.964f+.418f*u,.454f-.141f*u);break;
+                case LabourCycle.Cook:
+                    bend=9+3*rock;twist=6*swing;
+                    l=new(-.189f,1.089f+.055f*rock,.431f);
+                    r=new(.133f+.176f*swing,1.217f+.102f*rock,.441f+.103f*rock);
+                    grip=Quaternion.Euler(28+23*rock,20*swing,0);break;
+                case LabourCycle.Knead:
+                    bend=18+8*swing;
+                    l=new(-.116f,.956f+.079f*rock,.496f+.117f*swing);
+                    r=new(.134f,.956f+.079f*rock,.487f+.117f*swing);break;
+                case LabourCycle.Serve:
+                    bend=1+3*rock;twist=3*swing;
+                    l=new(-.204f,1.11f+.032f*rock,.355f);
+                    r=l+new Vector3(.432f,.008f*swing,0);break;
+                case LabourCycle.Teach:
+                    bend=3;head=5*swing;twist=7*rock;
+                    l=new(-.158f,1.056f,.309f);
+                    r=new(.169f+.188f*swing,1.412f+.196f*Mathf.Sin(2*a),.453f+.045f*rock);
+                    grip=Quaternion.Euler(-19+8*swing,-9+19*swing,0);break;
+                case LabourCycle.Press:
+                    bend=8+8*hit;twist=7*swing;
+                    l=new(-.193f,.998f,.476f);r=new(.038f+.096f*swing,1.343f-.231f*hit,.425f+.1f*rock);
+                    grip=Quaternion.Euler(-8+14*rock,0,-12*swing);break;
+                case LabourCycle.Carry:
+                    bend=5+4*rock;twist=3*swing;
+                    l=new(-.21f,.992f+.044f*rock,.298f);
+                    r=l+new Vector3(.468f,.01f*swing,.021f*rock);break;
+                case LabourCycle.Push:
+                    bend=12+2*rock;
+                    l=new(-.213f,.979f+.016f*swing,.543f);
+                    r=l+new Vector3(.446f,.007f*rock,.013f*swing);break;
+                case LabourCycle.Pour:
+                    bend=9+11*u;twist=6*rock;
+                    l=new(-.167f,1.064f+.523f*u,.349f+.103f*u);
+                    r=l+new Vector3(.374f,.182f*u,.036f*swing);
+                    grip=Quaternion.Euler(8+71*u,0,11*u);break;
+                case LabourCycle.Conduct:
+                    bend=4+5*Mathf.Sin(a*2);twist=9*swing;
+                    l=new(-.301f+.116f*rock,1.266f+.184f*Mathf.Sin(a+.68f),.405f);
+                    r=new(.239f+.227f*swing,1.479f+.239f*Mathf.Cos(2*a),.441f+.047f*rock);
+                    grip=Quaternion.Euler(-17-31*Mathf.Cos(a*2),22*swing,0);break;
+                case LabourCycle.SetShot:
+                {
+                    // The ball detaches on release and comes back on a
+                    // chest pass. Both hands share the same moving centre.
+                    float set=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.128f,.293f,t))*
+                        (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.372f,.593f,t)));
+                    bend=7-10*set; head=-14*set;
+                    l=new(-.104f,1.132f+.602f*set,.409f+.044f*set);
+                    r=l+new Vector3(.242f,.036f*set,.011f);
+                    break;
+                }
+                case LabourCycle.Survey:
+                    bend=11.16f+.88f*rock;
+                    head=-7.5f-.731f*rock;twist=3*swing;
+                    l=new(-.117f+.016f*swing,1.531f,.346f+.026f*swing);
+                    r=new(.151f+.017f*swing,1.529f,.344f-.018f*swing);
+                    break;
+                case LabourCycle.Rebound:
+                {
+                    float recover=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.488f,.644f,t))*
+                        (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.765f,.925f,t)));
+                    bend=5+12*recover;head=7*recover;
+                    l=new(-.109f,1.272f-.284f*recover,.388f+.178f*recover);
+                    r=l+new Vector3(.234f,.008f*rock,0);break;
+                }
+                case LabourCycle.Rest:
+                    bend=1.8f+.95f*swing;head=-2+1.7f*rock;
+                    l=new(-.063f,1.035f,.177f+.016f*rock);r=new(.048f,.924f,.155f+.014f*rock);break;
                 case LabourCycle.Converse:
                     // The other party starts half a cycle later: speak and
                     // illustrate, then relax the hands and nod in reply.
@@ -216,8 +352,12 @@ namespace Orbis.Flat
             }
             var origin=new Vector3(.023f,.947f,.007f);
             var upper=Quaternion.Euler(bend,twist,-1.6f*swing);
-            trunk=Pivot(origin,upper);
-            lower=Pivot(origin,Quaternion.Slerp(Quaternion.identity,upper,.5f));
+            seated=Seated(job);
+            var displacement=seated ? SeatOffset : Vector3.zero;
+            l+=displacement; r+=displacement;
+            var shift=Matrix4x4.Translate(displacement);
+            trunk=shift*Pivot(origin,upper);
+            lower=shift*Pivot(origin,Quaternion.Slerp(Quaternion.identity,upper,.5f));
             neck=trunk*Pivot(new Vector3(.028f,1.424f,0),Quaternion.Euler(head-.49f*bend,-.17f*twist,0));
             Reach(trunk,l,false,Quaternion.identity,out Left,out LeftElbow,out upperL,out foreL,out handL);
             Reach(trunk,r,true,grip,out Right,out RightElbow,out upperR,out foreR,out handR);
@@ -226,13 +366,16 @@ namespace Orbis.Flat
 
         internal Vector3 PropPosition(LabourCycle job) => job switch
         {
-            LabourCycle.Water or LabourCycle.Pan or LabourCycle.Hoist or LabourCycle.Read => (Left+Right)*.5f,
+            LabourCycle.Water or LabourCycle.Pan or LabourCycle.Hoist or LabourCycle.Read or
+            LabourCycle.SitRead or LabourCycle.Serve or LabourCycle.Carry or LabourCycle.Pour or
+            LabourCycle.Push or LabourCycle.SetShot or LabourCycle.Rebound => (Left+Right)*.5f,
             LabourCycle.Sow or LabourCycle.Pick => Left, _=>Right
         };
 
         internal Matrix4x4 Motor(int handle)
         {
-            if(handle<18)return Matrix4x4.identity;
+            if(handle<18)return seated ? Chair.legs[handle] : Matrix4x4.identity;
+            if(handle==20 && seated)return Matrix4x4.Translate(SeatOffset);
             if(handle==18 || handle==21 || handle==33)return trunk;
             if(handle==19 || handle==22 || handle>=218 && handle<226)return lower;
             if(handle==34 || handle==35 || handle>=202 && handle<218 || handle>=226)return neck;
@@ -274,6 +417,8 @@ namespace Orbis.Flat
                 for(int j=0;j<Channels;j++)
                     pixels[offset++]=j switch
                     {
+                        <18 when pose.seated=>new Rows(Chair.legs[j]),
+                        20 when pose.seated=>new Rows(pose.Motor(20)),
                         18 or 21 or 33=>chest,
                         19 or 22 or >=218 and <226=>belt,
                         34 or 35 or >=202 and <218 or >=226=>head,

@@ -41,6 +41,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         #include "HanTownPose.cginc"
         #ifdef HAN_STREET
             #include "../../CityStreetLighting.cginc"
+            #include "../../CityInteriorRain.cginc"
             float3 _StreetEye;
             float _StreetPpm;
         #endif
@@ -59,6 +60,8 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             nointerpolation half3 worldKey : TEXCOORD7;
             #ifdef UNITY_PASS_FORWARDBASE
                 SHADOW_COORDS(8)
+            #endif
+            #if defined(UNITY_PASS_FORWARDBASE) || defined(HAN_STREET)
                 float3 worldPosition : TEXCOORD9;
             #endif
             float bindHeight : TEXCOORD10;
@@ -133,8 +136,8 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                                      clamp(block,1.5,4.0)*smoothstep(2.5,6,pixelsPerMetre),_GongbiInkLine);
                 o.pos.xy+=dir*width*(2/_ScreenParams.xy);
             }
+            o.worldPosition=worldPosition;
             #ifdef UNITY_PASS_FORWARDBASE
-                o.worldPosition=worldPosition;
                 o.streetShadow=CityShadowProjection(worldPosition,ray);
             #endif
             #else
@@ -282,6 +285,9 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 float gloss = dot(n.xyz, halfway) * rsqrt(max(dot(halfway, halfway), 1e-8));
                 colour += .12h * smoothstep(.90, .99, gloss) * direct * shadow;
             }
+            #ifdef HAN_STREET
+                if (CityUnderRoof(i.worldPosition)) return float4(colour,CITY_DRY_PIXEL);
+            #endif
             return float4(colour, 1);
         }
         #endif
@@ -296,6 +302,9 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             rgb = lerp(rgb, GongbiInkColour, .85 * _GongbiInkLine);
             half3 indirect, direct;
             FlatModelDiffuseParts(pixelLight(i), 0, 0, indirect, direct);
+            #ifdef HAN_STREET
+                if (CityUnderRoof(i.worldPosition)) return float4(GammaToLinearSpace(rgb)*indirect,CITY_DRY_PIXEL);
+            #endif
             return float4(GammaToLinearSpace(rgb) * indirect, 1);
         }
         ENDCG

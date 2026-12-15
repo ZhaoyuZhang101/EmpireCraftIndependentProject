@@ -42,6 +42,10 @@ Shader "ORBIS/CityStreet"
             // Liquid, surface film, retained depressions, geographic weather time.
             float4 _CityRain;
             #include "CityStreetWet.cginc"
+            #include "CityInteriorRain.cginc"
+            #ifndef CITY_PAVING
+            #include "CityLandmarkLighting.cginc"
+            #endif
             struct Input
             {
                 float4 vertex : POSITION;
@@ -99,14 +103,17 @@ Shader "ORBIS/CityStreet"
                 // A pane shares its key at all four vertices. Local building
                 // coordinates remain fixed as the camera moves or crosses LODs.
                 if(v.uv.y == -4) o.paint=float4(v.vertex.xyz,-1);
-                else if (v.uv.y <= -256 && _CityWindowLight.x > 0)
+                else if (v.uv.y<=-192 && v.uv.y>=-226) o.paint=CityLandmarkData(v.uv);
+                else if(v.uv.y <= -256)
                 {
                     float2 house = mul(unity_ObjectToWorld,float4(0,0,0,1)).xz;
                     float key = frac(dot(round(house*.25),float2(.56984,.43829))-v.uv.y*.618034);
                     float awake = v.uv.y <= -512 ? _CityWindowLight.y : _CityWindowLight.x;
-                    float glow = smoothstep(key-.036,key+.036,awake) * o.night;
+                    float glow = smoothstep(key-.036,key+.036,awake) * o.night * step(.001,_CityWindowLight.x);
                     glow *= lerp(1.12,.67,v.uv.x) * _CityWindowLight.w;
                     o.paint.rgb = lerp(float3(1,.419,.095),float3(1,.704,.391),_CityWindowLight.z)*glow;
+                    if(abs(v.color.a-.909804)<.001)
+                        o.paint.rgb+=CityFacadeSky(v.uv,n,light.irradiance,o.city.y,o.night);
                 }
                 #endif
                 return o;
@@ -142,7 +149,8 @@ Shader "ORBIS/CityStreet"
                 half3 result = pigment * shade * occlusion;
                 result += pigment * CityLanternLight(i.city,i.normal);
                 #ifndef CITY_PAVING
-                if(i.paint.w>=0)result += i.paint.rgb;
+                [branch] if(i.paint.w>.5)result=CityLandmarkLight(i.paint,result,pigment,i.night);
+                else if(i.paint.w>=0)result += i.paint.rgb;
                 // Dedicated coloured diodes. Torches keep their separate amber flicker.
                 if (abs(i.pigment.a-.062745h)<.005h)
                     result = GammaToLinearSpace(i.pigment.rgb)*(1.12h+.15h*i.night);
@@ -150,6 +158,11 @@ Shader "ORBIS/CityStreet"
                 if (abs(i.pigment.a-.62745h)<.01h)
                     result += half3(1,.35,.05)*(.24+.77*i.night)*(.96+.04*sin(_CityClock*11));
                 half coverage=1;
+                #ifndef CITY_PAVING
+                // Keep lanterns and the same solar exposure indoors. Mask the
+                // finish before residual wetness or individual rain hits.
+                [branch] if(CityUnderRoof(i.city))return half4(result,CITY_DRY_PIXEL);
+                #endif
                 [branch] if(_CityRain.y>0 || _CityRain.x>0)
                 {
                     #ifdef CITY_PAVING

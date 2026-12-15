@@ -1,0 +1,234 @@
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        int HouseholdMinute => (InteriorMinute-(int)(interiorKey%37)+1458)%1440;
+        float RoomBeat => Mathf.Repeat(streetTime*.08333333f,1f);
+        float FoodRun => Mathf.Repeat(streetTime*.05555556f,1f);
+        float DispatchRun => Mathf.Repeat(streetTime*.0625f,1f);
+        float MedicalRun => Mathf.Repeat(streetTime*.04166667f,1f);
+        float SchoolRun => Mathf.Repeat(streetTime*.03333333f,1f);
+        float TrolleyRun => Mathf.Repeat(streetTime/13f,1f);
+        bool ConcourseArrival() => ServingRail && rail.Doors;
+        static float Ease(float start,float end,float t) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(start,end,t));
+        static float Bounce(float t) => .5f-.5f*Mathf.Cos(2*Mathf.PI*t);
+
+        // Only the floor plan stretches. The pillow to toe measurement stays
+        // in metres, just like the Han skin and the quilt.
+        float SleeperFoot => 3.211f-1.532f/RoomScale.z;
+
+        Chore HouseholdTask(int i)
+        {
+            float side=i==0 ? -1 : 1;
+            bool commuter=i==1 || staffCount<2;
+            switch(routine)
+            {
+                case CityInteriorRoutine.Sleep:
+                    return new(2.51f+(staffCount>1?side*.38f:0),SleeperFoot,0,LabourCycle.Rest,"卧室 · 就寝",.856f);
+                case CityInteriorRoutine.Rise:
+                    return new(1.39f+i*1.47f,.896f,0,LabourCycle.Sort,"卧室 · 整理床铺");
+                case CityInteriorRoutine.Wash:
+                    if(i==1)return new(-3.39f,1.315f,180,LabourCycle.Sort,"厨房 · 备菜");
+                    return new(-1.599f,2.399f,0,LabourCycle.Wash,"盥洗台 · 洗漱");
+                case CityInteriorRoutine.Cook:
+                    if(i==1)return new(-3.43f,1.284f,180,LabourCycle.Knead,"厨房 · 揉面");
+                    return new(-3.493f,2.334f,0,LabourCycle.Cook,"厨房 · 掌勺");
+                case CityInteriorRoutine.Breakfast:
+                case CityInteriorRoutine.Dinner:
+                    return new(-2.82f+side*.534f,-3.296f,0,LabourCycle.SitMeal,
+                        routine==CityInteriorRoutine.Breakfast?"堂屋 · 用早餐":"堂屋 · 用晚餐");
+                case CityInteriorRoutine.Depart:
+                case CityInteriorRoutine.Return:
+                    if (commuter)
+                    {
+                        bool leave=routine==CityInteriorRoutine.Depart;
+                        float t=leave ? Mathf.InverseLerp(451,480,HouseholdMinute) : Mathf.InverseLerp(1079,1050,HouseholdMinute);
+                        return new(0,Mathf.Lerp(-.48f,-4.883f,t),leave?180:0,LabourCycle.None,
+                            leave ? "玄关 · 出门通勤" : "玄关 · 下班回家",.012f,true);
+                    }
+                    return new(-1.448f,-1.625f,-104,LabourCycle.Sort,"堂屋 · 收拾餐具");
+                case CityInteriorRoutine.Work:
+                    if (HouseholdMinute<710) return new(-1.52f,2.401f,0,LabourCycle.Wash,"盥洗台 · 清洗餐具");
+                    if (HouseholdMinute<843) return new(-3.453f,1.298f,180,LabourCycle.Knead,"厨房 · 备面");
+                    return new(-2.274f,-3.296f,0,LabourCycle.SitWrite,"堂屋 · 整理账本");
+                default:
+                    if (plan.Era>=4)
+                        return new(1.51f,-1.884f+side*.405f,90,LabourCycle.SitRest,"客厅 · 看电视");
+                    return i==0 ? new(2.493f,-3.34f,0,LabourCycle.SitRead,"书斋 · 挑灯读书") :
+                        new(-2.286f,-3.296f,0,LabourCycle.SitMeal,"堂屋 · 品茶");
+            }
+        }
+
+        Chore OccupationTask(int i)
+        {
+            if (interiorUse==CityInteriorUse.Palace)return new(0,0,180,LabourCycle.Converse,"接待来客");
+            bool opening=RoomBeat<.28f, closing=RoomBeat>.76f;
+            if(!interiorShift.Producing)
+            {
+                if(interiorUse is CityInteriorUse.Coffee or CityInteriorUse.Bakery or CityInteriorUse.Bazaar
+                    or CityInteriorUse.Supermarket or CityInteriorUse.Restaurant)
+                    return i==0 ? new(.849f,1.724f,180,LabourCycle.Sort,"清洁柜台 · 等候补给") :
+                        new(1.036f,-.103f,0,LabourCycle.Converse,"询价等候");
+                return i==0 ? new(-.527f,-.018f,0,LabourCycle.Inspect,"核对来料清单") :
+                    new(-3.341f,-1.79f,180,LabourCycle.Sort,"整理空货架");
+            }
+            switch(interiorUse)
+            {
+                case CityInteriorUse.Concert:case CityInteriorUse.Athletics:case CityInteriorUse.Observation:
+                    return VenueTask(i);
+                case CityInteriorUse.Mill:
+                    if(i>0)return new(3.19f,2.011f,0,LabourCycle.SitWrite,"登记面粉批次");
+                    if(opening)return new(-.769f,.57f,49,LabourCycle.Pour,"抬麦袋入斗");
+                    return closing ? new(.064f,-.145f,0,LabourCycle.Hoist,"接粉封袋") :
+                        new(-1.229f,1.441f,72,LabourCycle.Sort,"查验磨盘与落粉");
+                case CityInteriorUse.Carpentry:
+                    if(i>0)return new(3.363f,1.96f,0,LabourCycle.Sort,"打磨装配");
+                    return new(-.152f,.194f,0,opening?LabourCycle.Inspect:LabourCycle.Build,"榫卯拼装");
+                case CityInteriorUse.Weave:
+                    if(i>0)return new(3.04f,1.419f,0,LabourCycle.Sort,"量裁卷布");
+                    return new(-.08f,.233f,0,LabourCycle.Sort,"推梭过纬");
+                case CityInteriorUse.Forge:
+                    if(i>0)return new(-3.78f,1.373f,0,LabourCycle.Push,"鼓动风箱");
+                    if(opening)return new(-2.136f,1.387f,0,LabourCycle.Cook,"翻动炉料");
+                    return closing ? new(2.067f,.63f,0,LabourCycle.Sort,"入水淬火") :
+                        new(-.094f,.236f,0,LabourCycle.Build,"锤锻农具");
+                case CityInteriorUse.Pottery:
+                    if(i>0)return new(3.133f,1.961f,0,LabourCycle.Sort,"整理陶器");
+                    return new(0,.314f,0,LabourCycle.Knead,"转轮拉坯");
+                case CityInteriorUse.Factory:
+                    return i switch
+                    {
+                        0=>new(-3.447f,2.306f,0,LabourCycle.Sort,"操作焊接工作站"),
+                        1=>new(2.494f,.089f,0,LabourCycle.Inspect,"检验出线组件"),
+                        2=>new(-3.075f,-.116f,180,LabourCycle.Hoist,"装卸原件"),
+                        _=>new(ForkPosition,-1.389f,-90,LabourCycle.SitRest,"驾驶叉车",.216f,following:true)
+                    };
+                case CityInteriorUse.Bakery:case CityInteriorUse.Restaurant:case CityInteriorUse.Coffee:
+                case CityInteriorUse.TeaHouse:case CityInteriorUse.Bazaar:case CityInteriorUse.Supermarket:
+                    return ServiceCounter(i);
+                case CityInteriorUse.Apothecary:
+                    if(i==2)return new(2.372f,-2.255f,0,LabourCycle.SitRest,"候诊听嘱");
+                    if(i==1)return new(3.063f,2.267f,0,LabourCycle.Cook,"煎药");
+                    if(opening)return new(2.325f,-.817f,180,LabourCycle.Sort,"诊脉问症");
+                    return closing ? new(-2.233f,2.339f,0,LabourCycle.Sort,"按方抓药") :
+                        new(-1.171f,1.345f,180,LabourCycle.Press,"研磨药材");
+                case CityInteriorUse.Hospital:
+                    return MedicalTask(i);
+                case CityInteriorUse.School:case CityInteriorUse.Academy:
+                    if(i==0)
+                    {
+                        if (SchoolRun<.54f && interiorUse==CityInteriorUse.School)
+                            return new(-1.787f+.335f*Mathf.Sin(streetTime*.45f),2.785f,0,LabourCycle.Teach,"板书讲解");
+                        float t=Mathf.Repeat(streetTime/11,1);
+                        bool walking=t<.32f || t>.5f && t<.82f;
+                        return new(-1.726f+2.589f*(Ease(0,.32f,t)-Ease(.5f,.82f,t)),2.414f,
+                            walking?(t<.5f?90:-90):180,walking?LabourCycle.None:LabourCycle.Teach,"踱步授课",.012f,walking);
+                    }
+                    if(i==3 && interiorUse==CityInteriorUse.School && SchoolRun>.72f)
+                        return new(3.303f,-.072f,80,LabourCycle.Sort,"课间投篮");
+                    return AtDesk(i,false);
+                case CityInteriorUse.Office:
+                    if(i<2) return new((i==0?-1:1)*1.064f,3.357f,180,
+                        i==0 ? LabourCycle.SitRead:LabourCycle.SitRest,"会议桌 · 讨论方案");
+                    return AtDesk(i-1,true);
+                case CityInteriorUse.Harbour:
+                    return i==0 ? new(-.077f,.081f,0,LabourCycle.Hoist,"接收渔获") :
+                        new(-2.949f,-1.784f,0,LabourCycle.Sort,"分拣鱼筐");
+                case CityInteriorUse.Station: case CityInteriorUse.Metro:
+                    if(i==0) return new(-3.641f,-.603f,180,LabourCycle.Inspect,"查验车票");
+                    float pass=ConcourseArrival()?Mathf.InverseLerp(5.8f,1.3f,rail.Pause):0;
+                    float x=((i-1)%4-1.5f)*1.167f;
+                    float approach=-2.978f+(i<=4?1.141f:0);
+                    return new(x,Mathf.Lerp(approach,1.196f,pass),0,LabourCycle.None,
+                        pass>0?"过闸乘车":"排队候车",.017f,pass>0&&pass<1);
+                case CityInteriorUse.Farm:
+                    return i==0 ? new(-2.788f,.128f,0,LabourCycle.Fodder,"备料投喂") :
+                        new(2.701f,.105f,0,LabourCycle.Water,"添水清槽");
+                case CityInteriorUse.Construction:
+                    if(i==0)return new(-.632f,.168f,0,LabourCycle.Build,"砌筑梁架");
+                    if(i==1)return new(-2.984f,-1.674f,180,LabourCycle.Hoist,"搬运建材");
+                    return new(1.911f,1.965f,180,LabourCycle.Inspect,"脚手架验收",2.62f);
+                case CityInteriorUse.Parcel:
+                    return i switch
+                    {
+                        0=>new(.686f,-.041f,0,LabourCycle.Sort,"扫描分拣"),
+                        1=>DeliveryRunner(),
+                        _=>new(-2.682f,1.861f,180,LabourCycle.Sort,"放件上带")
+                    };
+                case CityInteriorUse.Civic:
+                    if(i==0)return new(-.123f,2.15f,180,LabourCycle.Read,"商议公事");
+                    return new(i%2==0?-2.875f:2.875f,.256f-(i/2)*1.24f,i%2==0?90:-90,LabourCycle.SitRest,"听议");
+                default:
+                    if(i==0)return new(.106f,.324f,0,LabourCycle.Sort,"核对货物账本");
+                    if(i==1)return new(-3.179f,1.166f,180,LabourCycle.Hoist,"验货过秤");
+                    return new(3.046f,2.026f,0,LabourCycle.Carry,"将货物入库");
+            }
+        }
+
+        Chore AtDesk(int n,bool office)
+        {
+            float x=-3.023f+((n-1)%3)*2.764f;
+            float z=-.729f-((n-1)/3)*1.998f;
+            return new(x,z,0,office ? LabourCycle.SitKeys : LabourCycle.SitWrite,
+                office ? "录入文案" : interiorUse==CityInteriorUse.Academy?"研墨习字":"随堂笔记");
+        }
+
+        Chore ServiceCounter(int i)
+        {
+            if (i==0)
+            {
+                switch(interiorUse)
+                {
+                    case CityInteriorUse.Bakery:
+                        return FoodRun<.58f ? new(0,2.104f,0,LabourCycle.Knead,"案前揉面") :
+                            new(-2.811f,1.751f,0,LabourCycle.Sort,"查看炉火与面包");
+                    case CityInteriorUse.Coffee:return new(-1.378f,2.084f,0,LabourCycle.Sort,"萃取咖啡与打奶");
+                    case CityInteriorUse.Restaurant:return new(-2.44f,2.155f,0,LabourCycle.Cook,"翻炒装盘");
+                    case CityInteriorUse.TeaHouse:return new(-2.756f,2.447f,180,LabourCycle.Converse,"登台说书",.194f);
+                    case CityInteriorUse.Supermarket:return new(1.018f,1.796f,180,LabourCycle.Sort,"扫码结账");
+                    default:return new(1.195f,1.526f,180,LabourCycle.Sort,"过秤议价");
+                }
+            }
+            if(i==1)
+            {
+                if(interiorUse==CityInteriorUse.Supermarket)
+                    return new(-2.686f,-.745f,-90,LabourCycle.Sort,"整理生鲜货架");
+                if(interiorUse==CityInteriorUse.TeaHouse)
+                    return new(2.545f,.136f,177,LabourCycle.Serve,"端茶待客");
+                if(interiorUse==CityInteriorUse.Bazaar)
+                    return new(-3.697f,1.125f,180,LabourCycle.Hoist,"运送果篮");
+                return new(.714f,1.593f,180,LabourCycle.Serve,"柜台出餐");
+            }
+            if(i==4 && plan.Era>=5 && interiorUse is CityInteriorUse.Restaurant or CityInteriorUse.Coffee or CityInteriorUse.Bakery)
+                return DeliveryRunner();
+            if(i>=3 && interiorUse is CityInteriorUse.TeaHouse or CityInteriorUse.Restaurant or CityInteriorUse.Coffee or CityInteriorUse.Bakery)
+                return new((i==3?-1:1)*3.064f-.071f,-2.763f,0,LabourCycle.SitMeal,"就座用餐");
+            if(interiorUse==CityInteriorUse.Supermarket && i==2)
+                return new(-1.43f,CartZ(),0,LabourCycle.Push,"推车结账",following:true);
+            float wait=interiorUse==CityInteriorUse.Supermarket ? i-3 : i-2;
+            return new(.987f,-.167f-.95f*wait,0,LabourCycle.Converse,"排队取货");
+        }
+        Chore DeliveryRunner()
+        {
+            float t=DispatchRun;
+            bool leaving=t>=.52f;
+            float z=Mathf.Lerp(-4.938f,-.248f,Ease(0,.381f,t)-Ease(.52f,.907f,t));
+            if (t>.925f)return new(0,z,180,LabourCycle.None,"配送途中",hidden:true);
+            bool walking=t<.381f || leaving;
+            return new(-.332f,z,leaving?180:0,walking?LabourCycle.None:LabourCycle.Carry,
+                leaving?"携货出发送件":"到店取件",.012f,walking);
+        }
+        Chore MedicalTask(int i)
+        {
+            if(i==0)return new(MedicalRun<.54f?-2.127f:1.551f,1.93f,MedicalRun<.54f?-90:90,LabourCycle.Inspect,"查房问诊");
+            if(i==1 || i==2)return new(i==1?-3.233f:2.797f,1.395f,0,LabourCycle.Rest,"病房休养",.856f);
+            if(i==3)return new(-3.453f,-1.012f,0,LabourCycle.SitKeys,"病历登记");
+            float pos=StretcherZ();
+            if(i==5)return new(0,pos-.813f,0,LabourCycle.Rest,"急诊转送",1.026f,following:true);
+            return new(0,pos-1.374f,0,LabourCycle.Push,"推床前往病房",following:true);
+        }
+        float StretcherZ() => Mathf.Lerp(-2.27f,1.978f,Ease(.32f,.68f,MedicalRun)-Ease(.79f,1,MedicalRun));
+    }
+}

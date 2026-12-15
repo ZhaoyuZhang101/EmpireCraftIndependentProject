@@ -34,6 +34,7 @@ Shader "ORBIS/CityStreetComposite"
             #include "UnityCG.cginc"
             #include "FlatWorld/FlatSurfaceField.cginc"
             #include "FlatWorld/FlatSkyComposite.cginc"
+            #include "CityInteriorRain.cginc"
             sampler2D _MainTex;
             float _CityOpacity,_PixelsPerTile;
             float4 _CityRain,_CityRainShift;
@@ -87,6 +88,9 @@ Shader "ORBIS/CityStreetComposite"
             half4 frag(Varyings i) : SV_Target
             {
                 half4 city=tex2D(_MainTex,i.uv);
+                // The cutaway is still sheltered. Alpha identifies the
+                // actual foremost mesh, including the posed Han silhouettes.
+                bool sheltered=abs(city.a-CITY_DRY_PIXEL)<.003h;
                 float pool=saturate((city.a-1.086)/.116);
                 city.a=saturate(city.a);
                 [branch] if(pool>.008 && _CityRainShift.z>2.4 && _CityRainShift.w<.5)
@@ -99,7 +103,7 @@ Shader "ORBIS/CityStreetComposite"
                 // The geographic map has already drawn rain on uncovered
                 // terrain. Only replace the part behind the premultiplied
                 // street image. Do not turn a shadow-only texel into a drop.
-                [branch] if(city.a>.001 && _SkyReady*_FlatRain*_FlatClouds>.001)
+                [branch] if(!sheltered && city.a>.001 && _SkyReady*_FlatRain*_FlatClouds>.001)
                 {
                     float k=dot(i.tangent,i.tangent)*.25;
                     float3 radial=(_LocalCenter*(1-k)+i.tangent)/(1+k);
