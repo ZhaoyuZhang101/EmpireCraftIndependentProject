@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
@@ -77,6 +78,7 @@ namespace Orbis.Flat
         {
             int previous=CityMapLayer.PreviewEra;
             double date=app.World.Day;
+            var original=site;
             app.SetFieldSaveTestPause(true);
             try
             {
@@ -95,12 +97,53 @@ namespace Orbis.Flat
                     Check(layout.Era==era && layout.Layout.PublishedLightRail.Lines.Count>0,"missing light rail layout");
                     await ShowLandmarkDistrict(demo.Streets,layout,Array.Empty<CityBuilding>(),ppt);
                 }
+                await CheckLightRailDirectory();
             }
             finally
             {
                 CityMapLayer.PreviewEra=previous;
                 app.World.Day=date;
+                site=original;
             }
+        }
+
+        static async Task CheckLightRailDirectory()
+        {
+            var root=app.GetComponentInChildren<UIDocument>().rootVisualElement;
+            var world=new TownSiteCatalog(demo.Empire);
+            world.Refresh();
+            foreach(int key in new[]{site.Key,68,12,5,23,16,53})
+            {
+                site=world.Sites.FirstOrDefault(s=>s.Key==key);
+                if(site==null)continue;
+                float ppm=Mathf.PI*2/app.World.Width/site.Scale;
+                await CentreOn(site.Location,ppm*5);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==key && demo.Streets.Paved &&
+                    demo.Streets.Plan.Era==5 && demo.Streets.StreetsOpaque,"tram directory "+key,65);
+                var plan=demo.Streets.Plan;
+                var network=plan.Layout.PublishedLightRail;
+                Report($"LRT live town {key} population={plan.Population}, lines={network?.Lines.Count}");
+                if(!(network?.Lines.Count>0))continue;
+                demo.OpenCityWindow(site,1);
+                await Frames(29);
+                var button=root.Q<Button>("townVisitLightRail");
+                Check(button!=null && button.enabledInHierarchy,"light rail control unavailable");
+                Shot("lrt-directory");
+                Press(button);
+                await Frames(25);
+                Check(!demo.IsCityWindowOpen,"station button ignored pointer");
+                var at=site.LocalMetres(nav.ChartCentre);
+                double d=network.Lines.SelectMany(l=>l.Stations).Min(s=>CityPoint.Distance(
+                    new CityPoint(at.x,at.y),s));
+                Report($"LRT pointer town {key} label={button.text}, target error={d:F3}m");
+                Check(d<1.5,"camera missed the station");
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==key && demo.Streets.TramStops>0,
+                    "station selected in street view",50);
+                await Frames(18);
+                Shot("lrt-live");
+                return;
+            }
+            Check(false,"no live light rail survey");
         }
 
         static async Task ObserveLightRail(LivingCitySurface v,CityViewResult layout,
