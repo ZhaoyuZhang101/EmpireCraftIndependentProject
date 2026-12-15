@@ -17,7 +17,7 @@ namespace Orbis.Flat
         static readonly Vector3 StageOrigin = new Vector3(0f, -30000f, 0f);
         const float StoreyHeight = 3.3f;
 
-        static readonly Color32 Land = new Color32(245, 244, 240, 255), Urban = new Color32(238, 235, 229, 255), Water = new Color32(170, 211, 245, 255),
+        static readonly Color32 Land = new Color32(244, 243, 239, 255), Urban = new Color32(234, 232, 225, 255), Water = new Color32(170, 218, 255, 255),
             Hill = new Color32(205, 228, 196, 255), Park = new Color32(197, 231, 201, 255), Rail = new Color32(150, 150, 150, 255),
             Earth = new Color32(226, 211, 182, 255), Track = new Color32(203, 184, 146, 255), Path = new Color32(214, 198, 165, 255), Ditch = new Color32(156, 140, 112, 255),
             WallTop = new Color32(170, 138, 116, 255), WallSide = new Color32(138, 108, 90, 255), StationCol = new Color32(214, 216, 222, 255);
@@ -283,6 +283,7 @@ namespace Orbis.Flat
             extent = (float)city.Site.HalfExtent;
             var field = city.Field; var g = city.Graph;
             StartPreview(city,layout);
+            shade=new Silhouettes();
 
             // ground: one vertex every 20 m, coloured from the 10 m field
             var ground = new Batch();
@@ -292,8 +293,8 @@ namespace Orbis.Flat
                 {
                     var p = new CityPoint(-extent + i * step, -extent + j * step);
                     int k = field.Index(new CityPoint(Math.Min(extent - 1, Math.Max(-extent + 1, p.X)), Math.Min(extent - 1, Math.Max(-extent + 1, p.Y))));
-                    bool water = k >= 0 && field.Water[k], steep = k >= 0 && field.Steep[k];
-                    ground.V.Add(P(p, water ? -1.2f : 0f)); ground.C.Add(water ? Water : steep ? Hill : Land);
+                    bool steep = k >= 0 && field.Steep[k];
+                    ground.V.Add(P(p,0)); ground.C.Add(steep ? Hill : Land);
                 }
             for (int j = 0; j + 1 < n; j++)
                 for (int i = 0; i + 1 < n; i++)
@@ -320,6 +321,7 @@ namespace Orbis.Flat
                 }
                 else if (lot.Frontage) flats.Poly(lot.Outline, .1f, Urban);
             }
+            Waterfront(flats,city);
             // A ditch and its openings follow the same measured bends as the
             // stockade. A daughter settlement has its own outward normals.
             var enclosures=CityStreetWallPlan.Build(city);
@@ -346,7 +348,7 @@ namespace Orbis.Flat
                     Strip(flats, a, b, side, 2.2f, .8f, Rail);
                     continue;
                 }
-                var (body, casing, y) = RoadStyle(e.Class);
+                var (body, casing, y) = StreetPalette(e.Class,city.Era);
                 float hw = (float)g.RoadHalfWidth(e.Class);
                 if (tracks) { Strip(flats, a, b, side, e.Class == StreetClass.Trunk ? 3.2f : 1.5f, y, e.Class == StreetClass.Trunk ? Track : Path); continue; }
                 if (e.Class != StreetClass.Lane) Strip(flats, a, b, side, hw + (city.Era <= 3 ? .55f : 1.4f), y - .08f, casing);
@@ -357,7 +359,7 @@ namespace Orbis.Flat
             foreach (var kv in nodeClass)
             {
                 if (kv.Value == StreetClass.Lane) continue;
-                var (body, _, y) = RoadStyle(kv.Value);
+                var (body, _, y) = StreetPalette(kv.Value,city.Era);
                 float r = (float)g.RoadHalfWidth(kv.Value);
                 Vector3 c = P(g.P(kv.Key), y + .01f); int i0 = flats.V.Count;
                 flats.V.Add(c); flats.C.Add(body);
@@ -434,6 +436,7 @@ namespace Orbis.Flat
                     var q1=StageOrigin+P(span.Trace(1,half),0);
                     var up=Vector3.up*height;
                     var outward=P(span.Outside,0);
+                    shade.Project(P(span.Trace(0,0),0),P(span.Trace(1,0),0),height,default);
                     bucket.ProxyBatch.Face(p0+up,p1+up,q1+up,q0+up,Vector3.up,topCol);
                     bucket.ProxyBatch.Face(p0,q0,q0+up,p0+up,-outward,wallCol);
                     bucket.ProxyBatch.Face(p1,q1,q1+up,p1+up,outward,wallCol);
@@ -456,6 +459,7 @@ namespace Orbis.Flat
                     float width=(float)gate.Width;
                     float stretch=width/(ring.Timber?5.5f:8.4f);
                     AddModel(bucket,gateway,at,rot,new Vector3(stretch,1,1));
+                    shade.Plot(at,rot,new Vector3(width,height+3.1f,half*2+.6f),default);
                     if(!ring.Timber)
                     {
                         if(gate.Compact && !pier){pier=CityWatchArt.Build(WatchPiece.Pier,tier,wallRegion,true);meshes.Add(pier);}
@@ -475,6 +479,7 @@ namespace Orbis.Flat
                 }
             }
             FurnishRail();
+            SealGroundShadows();
             foreach (var bucket in buckets.Values)
             {
                 if (bucket.ProxyBatch.V.Count > 0)
@@ -611,6 +616,7 @@ namespace Orbis.Flat
                     float size = .8f + ((h >> 20) & 15) / 15f * .5f;
                     var bucket = BucketAt(p); var tree = CityModernModels.Tree((int)((h >> 24) % 3));
                     AddModel(bucket, tree, P(p, 0), Quaternion.Euler(0, (h >> 28) % 360, 0), size);
+                    shade.Plot(P(p,0),Quaternion.identity,new Vector3(3.4f,tree.bounds.size.y,3.4f)*size,default);
                     bucket.ProxyBatch.Cone(StageOrigin + P(p, 0), 2.6f * size, tree.bounds.size.y * size, ColoursOf(tree).roof);
                 }
         }
@@ -718,6 +724,7 @@ namespace Orbis.Flat
             if (material) Free(material);
             if (modelMaterial) Free(modelMaterial);
             if(panorama)Free(panorama);
+            if(shadowInk)Free(shadowInk);
             if(archive)Free(archive);
             if(scaffold)Free(scaffold);
             if (resolveMaterial) Free(resolveMaterial);

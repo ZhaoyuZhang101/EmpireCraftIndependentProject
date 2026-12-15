@@ -12,7 +12,7 @@ namespace Orbis.Flat
 
         // House, rowhouse and villa each have six variants at two detail levels.
         const int HouseVariants = 6, HousesPerLevel = 3*HouseVariants;
-        readonly Mesh[] houses = new Mesh[2*HousesPerLevel];
+        readonly Mesh[] houses = new Mesh[4*HousesPerLevel];
         CityStreetHouses.Region region;
         bool finest, primeDetail;
         int modelFrame = -1;
@@ -88,8 +88,7 @@ namespace Orbis.Flat
                         HousesDrawn++;
                         continue;
                     }
-                    uint hash = unchecked((uint)(int)(b.Centre.X*10) * 2654435761u ^ (uint)(int)(b.Centre.Y*10)*2246822519u);
-                    int variant = (int)((hash ^ (hash>>13)) % HouseVariants);
+                    int variant = CityStreetHouses.Variant(b.Centre);
                     if (plan.Era>=4 && CastOffscreenSkyline(b,pos,h,variant)) continue;
                     Mesh mesh = Model(b, variant);
                     if (!mesh) continue;
@@ -129,7 +128,7 @@ namespace Orbis.Flat
                     if(Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
                     if(frame.PixelsPerMetre>=6f || house && finest)
                         DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,scale);
-                    if (primeDetail && house) HouseMesh(b.Kind,variant,true);
+                    if (primeDetail && house) HouseMesh(b,variant,true);
                     if (frame.PixelsPerMetre >= 1.5f)
                         lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));
                     HousesDrawn++;
@@ -153,13 +152,13 @@ namespace Orbis.Flat
         }
 
         bool StreetHouse(CityBuilding b) => plan.Era >= 1 && b.Facility == null && b.Construction == 0 &&
-            !CityLandmarkPlanner.AdaptedShop(b) &&
+            !CityLandmarkPlanner.AdaptedShop(b) && !IsSkyline(b) &&
             (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Rowhouse || b.Kind == CityBuildingKind.Villa);
 
         Mesh Model(CityBuilding b, int v)
         {
             if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family);
-            if (StreetHouse(b)) return HouseMesh(b.Kind,v,finest);
+            if (StreetHouse(b)) return HouseMesh(b,v,finest);
             if (IsSkyline(b)) return CitySkylineModel(b,v);
             if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family);
             switch (b.Kind)
@@ -183,18 +182,20 @@ namespace Orbis.Flat
             }
         }
 
-        Mesh HouseMesh(CityBuildingKind kind,int variant,bool detail)
+        Mesh HouseMesh(CityBuilding b,int variant,bool detail)
         {
+            var kind=b.Kind;
+            bool protectedBlock=plan.Era>=4 && plan.City.IsHistoric(b.Centre);
             if ((uint)variant >= HouseVariants) return null;
             // Borrow only identical geometry. Re-evaluate on lookup because a
             // neighbouring plan can outlive a change of the active city.
             var cache = districtOwner != null && districtOwner.region == region && districtOwner.plan.Era == plan.Era
                 ? districtOwner.houses : houses;
             int style = kind == CityBuildingKind.House ? 0 : kind == CityBuildingKind.Rowhouse ? 1 : 2;
-            int key = style*HouseVariants + variant + (detail ? HousesPerLevel : 0);
+            int key = style*HouseVariants + variant + (detail ? HousesPerLevel : 0) + (protectedBlock?2*HousesPerLevel:0);
             if (cache[key] is null)
             {
-                cache[key] = CityStreetHouses.Build(family,plan.Era,kind,variant,detail);
+                cache[key] = CityStreetHouses.Build(family,protectedBlock?3:plan.Era,kind,variant,detail);
                 BuiltModel();
             }
             return cache[key];

@@ -18,7 +18,8 @@ namespace Orbis.Flat
         internal CityLandmarkSpec(CityBuilding b,int variant,int corner,int detail,
             CityModernModels.ModernStyle style,bool industrial,bool metro=false,int line=0)
         {
-            Kind=b.Kind;
+            Kind=RedevelopedHome(b)?(b.Storeys>=22?CityBuildingKind.Highrise:
+                b.Storeys>=10?CityBuildingKind.Slab:CityBuildingKind.Midrise):b.Kind;
             Landmark=b.Landmark;
             Style=style;
             Variant=Mathf.Clamp(variant,0,11);
@@ -44,6 +45,35 @@ namespace Orbis.Flat
         }
         internal CityLandmarkSpec Lower(int detail)=>new(this,detail);
 
+        internal static bool NeedsCorner(CityBuilding b)=>b.Landmark==CityLandmarkKind.CornerScreen ||
+            b.Landmark==CityLandmarkKind.None && b.Kind!=CityBuildingKind.Highrise;
+
+        static bool RedevelopedHome(CityBuilding b)=>b.Landmark==CityLandmarkKind.None && b.Storeys>=3 &&
+            b.Kind is CityBuildingKind.House or CityBuildingKind.Villa;
+
+        internal static int CornerIndex(CityBuilding b,CityStreetGraph graph)
+        {
+            int corner=0;
+            double best=20;
+            for(int i=1;i<=4;i++)
+            {
+                var p=b.Centre+b.Axis*(b.Width*.5*(i is 1 or 4?1:-1))+
+                    b.Axis.Perp*(b.Depth*.5*(i<3?-1:1));
+                int id=graph.FindNode(p,best);
+                if(id<0 || graph.Degree(id)<3)continue;
+                int walkable=0;
+                foreach(var s in graph.Nodes[id].Edges)
+                {
+                    var e=graph.Edges[s];
+                    if(e.Alive && e.Class is not (StreetClass.Rail or StreetClass.Expressway))walkable++;
+                }
+                if(walkable<3)continue;
+                best=CityPoint.Distance(graph.P(id),p);
+                corner=i;
+            }
+            return corner;
+        }
+
         // A site too narrow for the public venue keeps its ordinary buildings.
         // The skyline never scales a stadium or glass tower down to a cottage.
         internal static bool Fits(CityBuilding b,int era)
@@ -52,7 +82,8 @@ namespace Orbis.Flat
             if(era>=5 && CityLandmarkPlanner.AdaptedShop(b))return b.Width>=6 && b.Depth>=6;
             if(b.Width<7 || b.Depth<7)return false;
             if (b.Landmark==CityLandmarkKind.None)
-                return b.Kind is CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Highrise;
+                return b.Kind is CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Highrise ||
+                    era>=5 && RedevelopedHome(b);
             if(era<5 && b.Landmark is not (CityLandmarkKind.DecoTower or CityLandmarkKind.OperaHouse))return false;
             var (width,depth,levels)=CityLandmarkPlanner.Minimum(b.Landmark);
             return width>0 && b.Width>=width && b.Depth>=depth && b.Storeys>=levels;

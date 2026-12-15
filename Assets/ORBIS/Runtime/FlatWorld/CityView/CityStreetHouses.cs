@@ -23,6 +23,12 @@ namespace Orbis.Flat
         static readonly ConditionalWeakTable<Mesh,Fittings> fittings = new();
         internal static bool TryFittings(Mesh mesh,out Fittings item) => fittings.TryGetValue(mesh,out item);
 
+        internal static int Variant(CityPoint centre)
+        {
+            uint hash=unchecked((uint)(int)(centre.X*10)*2654435761u ^ (uint)(int)(centre.Y*10)*2246822519u);
+            return (int)((hash^(hash>>13))%6);
+        }
+
         internal static Mesh Build(string family, int era, CityBuildingKind kind, int variant, bool detailed)
         {
             if (era < 1 || era > 5 || variant < 0 || variant > 5 ||
@@ -132,10 +138,11 @@ namespace Orbis.Flat
                 villa = kind == CityBuildingKind.Villa;
                 east = region == Region.East || region == Region.Japan;
                 timber = region == Region.Timber || region == Region.North;
-                terrace = region == Region.Terrace || (region == Region.Earth && era >= 4);
+                terrace = region == Region.Terrace || (region == Region.Earth && era >= 4) ||
+                    (era==5 && !row && (villa?v is 0 or 2 or 4:v is 0 or 4));
                 shop = !villa && era >= 2 && (v == 1 || (row && v == 4));
                 floors = row ? (era >= 3 ? 3 : 2) : villa ? 2 :
-                    era == 1 || (era == 2 && v % 2 == 0) || (v == 2 && era < 4) ? 1 : 2;
+                    era == 1 || era==5 || (era == 2 && v % 2 == 0) || (v == 2 && era < 4) ? 1 : 2;
                 storey = (villa ? 3.22f : row ? 3.1f : era == 1 ? 2.85f : 3f) + (v % 3 - 1) * .07f;
                 hx = row ? (east ? 3.55f : 3.72f) : villa ? 3.85f :
                     v switch { 0 => 2.78f, 1 => 3.37f, 2 => 3.73f, 3 => 3.08f, 4 => 3.53f, _ => 3.21f };
@@ -195,6 +202,18 @@ namespace Orbis.Flat
                         region == Region.Mediterranean ? (v%2==0 ? 0xbb714f : 0xe4c49a) :
                         v%3==0 ? 0x9b5140 : v%3==1 ? 0xb77152 : 0xc6966b;
                     if(!east && !terrace && region!=Region.Mediterranean) tile = v%2==0 ? 0x4f5e67 : 0x605451;
+                }
+
+                // Contemporary materials retain regional masonry and roof
+                // colours. Historic courts request their original era instead.
+                if(era==5 && !row)
+                {
+                    if(v==0 || v==3)wall=east?0xe7e3d8:terrace?0xe8d5bd:0xdad3c6;
+                    if(v==2 || v==5)wall=timber?0xb07b5c:east?0xd1cbbf:0xc9b4a0;
+                    if(terrace)tile=east?0x7d898e:0xb0a696;
+                    else if(!timber && region!=Region.Mediterranean && v%2==1)tile=0x556575;
+                    beam=timber?0x715548:east?0x59483d:0x536066;
+                    paint=v%2==0?0x47706b:east?0x8a5344:0x536579;
                 }
 
                 float patina = .94f + ((v * 3 + era) % 5) * .025f;

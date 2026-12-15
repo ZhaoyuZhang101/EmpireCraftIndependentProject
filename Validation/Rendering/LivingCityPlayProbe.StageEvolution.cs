@@ -46,11 +46,40 @@ namespace Orbis.Flat
             }
         }
 
+        static void CheckHomeTowers()
+        {
+            int models=0;
+            foreach(var culture in new[]{"Huaxia","France","Egypt","Zulu","Japan"})
+            foreach(int variant in new[]{0,1,2,3,4,5})
+            {
+                var low=CityStreetHouses.Build(culture,5,CityBuildingKind.House,variant,true);
+                float lowY=low.bounds.size.y;
+                Check(lowY>2 && lowY<11 && low.bounds.size.x<12 && low.bounds.size.z<12,"invalid single-storey home");
+                UnityEngine.Object.Destroy(low);
+                models++;
+                foreach(int n in new[]{6,14,32})
+                foreach(int level in new[]{0,1,2})
+                {
+                    var plot=new CityBuilding{Kind=CityBuildingKind.House,Storeys=n,Width=32,Depth=16};
+                    Check(CityLandmarkSpec.Fits(plot,5),"renewed domestic plot has no upper storeys");
+                    var spec=new CityLandmarkSpec(plot,variant,0,level,CityModernModels.StyleOf(culture),false);
+                    var mesh=new CityLandmarkGeometry(spec).Build(false);
+                    var size=mesh.bounds.size;
+                    Check(size.x<=32.1f && size.z<=16.1f && size.y>lowY && size.y>=2.8f*n &&
+                        size.y<=spec.MaxHeight+.1f && mesh.vertexCount==mesh.uv.Length,
+                        $"invalid {culture} rise n={n} v={variant} level={level} size={size}");
+                    UnityEngine.Object.Destroy(mesh);models++;
+                }
+            }
+            Report($"home levels=1/6/14/32 models={models} cultures=5 PASS");
+        }
+
         static async Task CheckStageEvolution()
         {
             const string family="Huaxia";
             var source=new CitySite{Terrain=new ChronicleBend(),HalfExtent=3600,Seed=8521,Form=CityForm.Grid};
             source.AddTrunks(-.37,.88,2.6,-1.55);
+            CheckHomeTowers();
             var sizes=CityViewStage.MeasureModels(family);
             var growth=new CityGrowth(CityChronicle.Preview(source,MetropolitanStyle.Imperial));
             using var stage=new CityViewStage(1600,900){ConstructionDuration=1.25f};
@@ -113,7 +142,9 @@ namespace Orbis.Flat
                 stage.Tick();ChronicleShot(stage,$"chapter-{chapter}");
                 if(chapter==6 && layout.PreservedGates.Count>0)
                 {
-                    stage.Focus(layout.PreservedGates[0].Position,95);
+                    var gate=layout.PreservedGates[0];
+                    stage.Focus(gate.Position,56);
+                    stage.Orbit(-17-(float)gate.Along.Angle*Mathf.Rad2Deg,-12);
                     stage.Tick();ChronicleShot(stage,"preserved-gate");
                 }
                 if(chapter==8)
@@ -121,6 +152,20 @@ namespace Orbis.Flat
                     Check(stage.LandmarkCount>0 && stage.MetroCount>0,"missing urban landmarks or station entrances");
                     stage.Focus(centre,115);
                     stage.Tick();ChronicleShot(stage,"historic-hall");
+                    var homes=layout.Lots.SelectMany(x=>x.Buildings).Where(b=>b.Landmark==CityLandmarkKind.None).ToArray();
+                    var court=homes.Where(b=>b.Kind==CityBuildingKind.Midrise && b.Width>21 &&
+                        b.Storeys>=5 && b.Storeys<=8).OrderBy(b=>b.Centre.Length).FirstOrDefault();
+                    var tower=homes.Where(b=>b.Kind==CityBuildingKind.Highrise && b.Storeys>=30)
+                        .OrderByDescending(b=>b.Storeys).FirstOrDefault();
+                    Check(court!=null && tower!=null,"missing courtyard or ordinary tower");
+                    stage.Focus(court.Centre,89);
+                    stage.Orbit(-35-(float)court.Axis.Angle*Mathf.Rad2Deg,-7);
+                    stage.Tick();ChronicleShot(stage,"housing-court");
+                    stage.Focus(tower.Centre,245);
+                    stage.Orbit(-40-(float)tower.Axis.Angle*Mathf.Rad2Deg,-15);
+                    stage.Tick();ChronicleShot(stage,"housing-highrise");
+                    stage.Focus(new CityPoint(0,470),252);
+                    stage.Tick();ChronicleShot(stage,"riverbank");
                     stage.Frame(2050);
                     stage.Tick();ChronicleShot(stage,"distant-skyline");
                     stage.Load(growth,layout,family,true);

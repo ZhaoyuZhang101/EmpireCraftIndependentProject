@@ -7,35 +7,14 @@ namespace Orbis.Flat
 {
     public sealed partial class CityViewStage
     {
-        static int Corner(CityBuilding b,CityStreetGraph graph)
-        {
-            int corner=0;
-            double best=20;
-            for(int i=1;i<=4;i++)
-            {
-                var p=b.Centre+b.Axis*(b.Width*.5*(i is 1 or 4?1:-1))+
-                    b.Axis.Perp*(b.Depth*.5*(i<3?-1:1));
-                int id=graph.FindNode(p,best);
-                if(id<0 || graph.Degree(id)<3)continue;
-                int walkable=0;
-                foreach(var s in graph.Nodes[id].Edges)
-                {
-                    var e=graph.Edges[s];
-                    if(e.Alive && e.Class is not (StreetClass.Rail or StreetClass.Expressway))walkable++;
-                }
-                if(walkable<3)continue;
-                best=CityPoint.Distance(graph.P(id),p);
-                corner=i;
-            }
-            return corner;
-        }
-
         Mesh Skyline(CityGrowth city,CityBuilding b,int variant,uint key,bool entrance)
         {
             bool major=b.Landmark!=CityLandmarkKind.None;
-            int corner=b.Landmark==CityLandmarkKind.CornerScreen?Corner(b,city.Graph):0;
+            int corner=CityLandmarkSpec.NeedsCorner(b)?CityLandmarkSpec.CornerIndex(b,city.Graph):0;
             int look=(variant+6*(int)((key>>13)&1))%12;
-            var spec=new CityLandmarkSpec(b,look,corner,1,CityModernModels.StyleOf(family),city.Era==4,entrance);
+            int line=entrance?metro?.For(b)?.Route.Number??0:0;
+            var spec=new CityLandmarkSpec(b,look,corner,major || entrance || b.Storeys>=22?1:0,
+                CityModernModels.StyleOf(family),city.Era==4,entrance,line);
             if(!skylineKit.TryGetValue(spec.Key,out var model))
             {
                 model=new CityLandmarkGeometry(spec).Build();
@@ -49,8 +28,7 @@ namespace Orbis.Flat
 
         Mesh PlotMesh(CityGrowth city,CityBuilding b,int variant,uint key,bool entrance)
         {
-            if(b.Landmark!=CityLandmarkKind.None || entrance || CityLandmarkPlanner.AdaptedShop(b))
-                if(CityLandmarkSpec.Fits(b,city.Era))return Skyline(city,b,variant,key,entrance);
+            if(CityLandmarkSpec.Fits(b,city.Era))return Skyline(city,b,variant,key,entrance);
             if(city.Era>=1 && b.ContractIndex<0 &&
                 b.Kind is CityBuildingKind.House or CityBuildingKind.Rowhouse or CityBuildingKind.Villa)
             {
@@ -91,8 +69,7 @@ namespace Orbis.Flat
             // The same door and facade hash as the street camera. Traversal
             // indices change every time an adjacent block acquires a building.
             uint seed=CityLandmarkPlanner.DoorKey(city.Site.Seed,b.Centre);
-            uint hash=unchecked((uint)(int)(b.Centre.X*10)*2654435761u ^ (uint)(int)(b.Centre.Y*10)*2246822519u);
-            int variant=(int)((hash^(hash>>13))%6);
+            int variant=CityStreetHouses.Variant(b.Centre);
             bool entrance=metro?.Serves(b)==true;
             Mesh mesh=PlotMesh(city,b,variant,seed,entrance);
             if(!mesh)return;
@@ -100,7 +77,7 @@ namespace Orbis.Flat
             float width=(float)b.Width,depth=(float)b.Depth;
             float x=width/Mathf.Max(.001f,bounds.size.x),z=depth/Mathf.Max(.001f,bounds.size.z);
             bool house=b.Kind is CityBuildingKind.House or CityBuildingKind.Villa or CityBuildingKind.Rowhouse;
-            bool large=b.Kind is CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Highrise
+            bool large=CityLandmarkSpec.Fits(b,city.Era) || b.Kind is CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Highrise
                 or CityBuildingKind.Factory or CityBuildingKind.Warehouse || b.Landmark!=CityLandmarkKind.None ||
                 CityLandmarkPlanner.AdaptedShop(b);
             float y=large?1:house && b.ContractIndex<0?Mathf.Clamp(Mathf.Min(x,z),.90f,1.13f):Mathf.Min(x,z);
@@ -117,12 +94,15 @@ namespace Orbis.Flat
                 position+=rotation*Vector3.forward*(depth*.157f);
             }
             var (wall,roof)=ColoursOf(mesh);
-            bool gable=house || b.Kind is CityBuildingKind.Hall or CityBuildingKind.Market or
+            if(!mesh.isReadable && large)
+                (wall,roof)=CityLandmarkGeometry.Silhouette(b,variant,seed,city.Era==4);
+            bool gable=house && !large || b.Kind is CityBuildingKind.Hall or CityBuildingKind.Market or
                 CityBuildingKind.Workshop or CityBuildingKind.Watchtower or CityBuildingKind.Granary or
                 CityBuildingKind.Longhouse or CityBuildingKind.Warehouse or CityBuildingKind.Palace;
             var now=new Standing(b,Mathf.Max(.25f,bounds.size.y*scale.y),wall,roof,gable,entrance);
             var curve=Programme(b,bucket,seed,now);
             AddModel(bucket,mesh,position-rotation*Vector3.Scale(Foot(bounds),scale),rotation,scale,curve);
+            shade.Plot(foot,rotation,now.Size,curve);
             if(palace)
             {
                 var court=TownArchitecture.PalaceCourtMesh(family);
@@ -143,8 +123,33 @@ namespace Orbis.Flat
             int start=batch.V.Count;
             var size=now.Size;
             size.x*=.94f;size.z*=.94f;
-            batch.Block(Matrix4x4.TRS(StageOrigin+position,rotation,Vector3.one),Vector3.zero,size,gable,wall,roof);
+            var proxy=Matrix4x4.TRS(StageOrigin+position,rotation,Vector3.one);
+            if(large && b.Kind is CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Highrise)
+                SkylineOutline(batch,proxy,b,size,wall,roof,variant);
+            else batch.Block(proxy,Vector3.zero,size,gable,wall,roof);
             batch.Stamp(start,curve);
+        }
+
+        static void SkylineOutline(LitBatch batch,Matrix4x4 proxy,CityBuilding building,Vector3 size,
+            Color32 wall,Color32 roof,int variant)
+        {
+            if(building.Kind==CityBuildingKind.Highrise && building.Storeys>=8)
+            {
+                float baseHeight=Mathf.Min(12,size.y*.28f);
+                batch.Block(proxy,Vector3.zero,new Vector3(size.x,baseHeight,size.z),false,wall,roof);
+                float crown=building.Storeys>=10?Mathf.Min(size.y*.22f,5.7f+3.64f*(variant%4)):2;
+                batch.Block(proxy*Matrix4x4.Translate(Vector3.up*baseHeight),Vector3.zero,
+                    new Vector3(size.x*.82f,size.y-baseHeight-crown,size.z*.76f),false,wall,roof);
+                batch.Block(proxy*Matrix4x4.Translate(Vector3.up*(size.y-crown)),Vector3.zero,
+                    new Vector3(size.x*.64f,crown,size.z*.58f),false,roof,roof);
+            }
+            else
+            {
+                var body=new Vector3(size.x-.62f,size.y-1.27f,size.z-.98f);
+                batch.Block(proxy,Vector3.zero,body,false,wall,roof);
+                batch.Block(proxy*Matrix4x4.Translate(Vector3.up*body.y),Vector3.zero,
+                    new Vector3(size.x*.34f,1.27f,size.z*.42f),false,Shade(wall,.74f),roof);
+            }
         }
 
         void FurnishHeritage(CityGrowth city,CityLayout layout)
@@ -168,6 +173,7 @@ namespace Orbis.Flat
                 var q=Along(gate.Along);
                 var scale=gate.Compact?new Vector3(.54f,.79f,.74f):Vector3.one;
                 AddModel(bucket,Get(Art.Court),p,q,scale);
+                shade.Plot(p,q,Vector3.Scale(scale,new Vector3(18.5f,12.8f,6.2f)),default);
                 AddModel(bucket,Get(Art.Arch),p,q,scale);
                 for(int sign=-1;sign<=1;sign+=2)
                     AddModel(bucket,Get(Art.Pier),p+q*Vector3.right*(sign*6.64f*scale.x),q,scale);
@@ -182,6 +188,7 @@ namespace Orbis.Flat
                 var p=P(part.Position,.21f);
                 float height=tree?.88f+.01f*(part.Variant%24):1;
                 AddModel(bucket,Get(kind),p,q,new Vector3(1,height,1));
+                if(tree || kind==Art.Garden)shade.Plot(p,q,new Vector3(3.6f,7*height,3.6f),default);
                 if(tree || kind==Art.Garden)
                     bucket.ProxyBatch.Cone(StageOrigin+p,2.23f,height*7.38f,
                         CityStreetCraft.Ink(kind==Art.Grove?0x558149:0x739852));

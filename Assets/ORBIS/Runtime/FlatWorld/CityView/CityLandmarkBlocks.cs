@@ -48,6 +48,7 @@ namespace Orbis.Flat
                 TowerBlock(width,depth,y,rise,body,glass);
                 return;
             }
+            if(ResidentialCourt(width,depth,y,rise,body,glass,trim))return;
             int penthouse=floors>=5 && variant%4==1 && !corner ? 1:0;
             int levels=Mathf.Max(0,floors-1-penthouse);
             Wing(0,y,0,width,depth,levels,rise,body,glass,curtain,false,bevel);
@@ -202,6 +203,7 @@ namespace Orbis.Flat
             width*=.787f+(variant%4)*.027f;
             depth*=.729f+(variant%3)*.062f;
             Wing(0,y,0,width,depth,bodyCount,rise,variant%2==1?Steel:Slate,glass,true);
+            TowerEnvelope(width,depth,y,rise,bodyCount,wall);
             float crown=y+rise*bodyCount;
             for(int i=-1;i<=1;i+=2)
             for(int j=-1;j<=1;j+=2)

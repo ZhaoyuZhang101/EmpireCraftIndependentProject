@@ -76,6 +76,7 @@ namespace Orbis.Flat
             var shader=Resources.Load<Shader>("ORBIS/CityViewEvolution");
             panorama=new Material(shader){hideFlags=HideFlags.DontSave,enableInstancing=true};
             panorama.SetVector("_TownChartCenter",Vector4.zero);
+            shadowInk=new Material(Resources.Load<Shader>("ORBIS/CityViewShadows")){hideFlags=HideFlags.DontSave};
             archive=new Material(panorama){hideFlags=HideFlags.DontSave,enableInstancing=false};
             archive.SetFloat("_Archive",1);
             scaffold=new Material(panorama){hideFlags=HideFlags.DontSave,enableInstancing=true};
@@ -145,6 +146,15 @@ namespace Orbis.Flat
         static long PlotKey(CityPoint p)=>((long)Math.Round(p.X*100)<<32) ^ (uint)(int)Math.Round(p.Y*100);
         static Quaternion Along(CityPoint a)=>Quaternion.LookRotation(P(a.Perp,0),Vector3.up);
 
+        float WorksFront(CityPoint centre)
+        {
+            var q=centre-lastCentre;
+            float x=(float)q.X,z=(float)q.Y;
+            // A local wave keeps the old district visible until the crew gets
+            // there. Small radial delays separate neighbouring streets.
+            return .135f*(1+Mathf.Sin(.0065f*x+.0048f*z))+.093f*Mathf.Clamp01((float)q.Length/1400);
+        }
+
         Vector4 Programme(CityBuilding b,Bucket bucket,uint hash,in Standing now)
         {
             if(!preview || b.ContractIndex>=0)return default;
@@ -160,8 +170,8 @@ namespace Orbis.Flat
             // No foundations under a dismantled house until every retiring
             // roof has gone. Work then spreads outwards along the old streets.
             float drift=Mathf.Clamp01((float)(b.Centre-lastCentre).Length/2250);
-            float start=.211f+.21f*drift+.19f*((hash>>9)&255)/255f;
-            float finish=Mathf.Min(.967f,start+.302f+.141f*Mathf.Clamp01(now.Size.y/52)+.099f*(hash&255)/255f);
+            float start=.183f+WorksFront(now.At)+.126f*((hash>>9)&255)/255f;
+            float finish=Mathf.Min(.967f,start+.188f+.165f*Mathf.Clamp01(now.Size.y/52)+.106f*(hash&255)/255f);
             var curve=new Vector4(StageOrigin.y+.12f,now.Size.y+.06f,start,finish);
             ConstructionSites++;
             float priority=now.Size.y/(1+drift*1.5f);
@@ -189,7 +199,10 @@ namespace Orbis.Flat
                 old.Block(Matrix4x4.TRS(StageOrigin+P(prior.At,.12f),Along(prior.Axis),Vector3.one),
                     Vector3.zero,prior.Size*.966f,prior.Gable,prior.Wall,prior.Roof);
                 float t=(item.Key&255)/255f;
-                old.Stamp(first,new Vector4(StageOrigin.y+.12f,prior.Size.y+.05f,.155f+t*.048f,t*.054f));
+                float wave=WorksFront(prior.At);
+                var curve=new Vector4(StageOrigin.y+.12f,prior.Size.y+.05f,wave+.122f+t*.017f,wave+t*.043f);
+                old.Stamp(first,curve);
+                shade.Plot(P(prior.At,.12f),Along(prior.Axis),prior.Size,curve);
             }
             if(ConstructionSites>0 || earlier.Count>0)ConstructionProgress=0;
             earlier=null;
@@ -207,6 +220,7 @@ namespace Orbis.Flat
                 panorama.SetFloat(chapterProgress,ConstructionProgress);
                 archive.SetFloat(chapterProgress,ConstructionProgress);
                 scaffold.SetFloat(chapterProgress,ConstructionProgress);
+                shadowInk.SetFloat(chapterProgress,ConstructionProgress);
             }
             CranesDrawn=ScaffoldsDrawn=0;
             if(railway?.Active==true)railway.Advance(elapsed);
@@ -269,7 +283,7 @@ namespace Orbis.Flat
             if(bucket.Proxy && bucket.Proxy.activeSelf==near)bucket.Proxy.SetActive(!near);
             if(!GeometryUtility.TestPlanesAABB(planes,bucket.Survey))return;
             if(near)detailed++;
-            if(ConstructionProgress<.205f && bucket.Past)
+            if(ConstructionProgress<.503f && bucket.Past)
                 Graphics.DrawMesh(bucket.Past,Matrix4x4.identity,archive,StageLayer,stageCam,0,null,
                     ShadowCastingMode.Off,false,null,LightProbeUsage.Off);
             if(UnderConstruction && ConstructionProgress>=.17f && bucket.Crane.HasValue)
@@ -279,7 +293,7 @@ namespace Orbis.Flat
                 bool kit=mesh==siteKit;
                 if(kit)
                 {
-                    if(!UnderConstruction || ConstructionProgress<.17f)continue;
+                    if(!UnderConstruction || ConstructionProgress<.147f)continue;
                     ScaffoldsDrawn+=matrices.Length;
                 }
                 else if(!near && !hero)continue;

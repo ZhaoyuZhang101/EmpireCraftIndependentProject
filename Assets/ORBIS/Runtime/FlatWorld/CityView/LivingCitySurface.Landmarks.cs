@@ -136,27 +136,7 @@ namespace Orbis.Flat
         int FrontCorner(CityBuilding b)
         {
             if(skylineCorners.TryGetValue(b,out var known))return known;
-            var graph=plan.City.Graph;
-            double best=double.MaxValue;
-            byte picked=0;
-            for(byte i=1;i<=4;i++)
-            {
-                var corner=b.Centre+b.Axis*(b.Width*.5*(i==1 || i==4 ? 1:-1))+
-                    b.Axis.Perp*(b.Depth*.5*(i<=2 ? -1:1));
-                var j=graph.FindNode(corner,20);
-                if(j<0 || graph.Degree(j)<3)continue;
-                int active=0;
-                foreach(int e in graph.Nodes[j].Edges)
-                {
-                    var edge=graph.Edges[e];
-                    if(edge.Alive && edge.Class is not (StreetClass.Rail or StreetClass.Expressway))active++;
-                }
-                if(active<3)continue;
-                double distance=(graph.P(j)-corner).Length;
-                if(distance>=best)continue;
-                best=distance;
-                picked=i;
-            }
+            var picked=(byte)CityLandmarkSpec.CornerIndex(b,plan.City.Graph);
             skylineCorners[b]=picked;
             return picked;
         }
@@ -172,8 +152,7 @@ namespace Orbis.Flat
             }
             uint seed=RoomKey(b);
             int look=(variant+6*(int)((seed>>13)&1))%12;
-            int corner=b.Landmark==CityLandmarkKind.CornerScreen ||
-                b.Landmark==CityLandmarkKind.None && b.Kind!=CityBuildingKind.Highrise ? FrontCorner(b) : 0;
+            int corner=CityLandmarkSpec.NeedsCorner(b)?FrontCorner(b):0;
             int level=casterOnly ? 0:skylineNear?2:finest?1:0;
             bool entry=MetroEntrance(b);
             int line=entry?metro?.For(b)?.Route.Number??0:0;
