@@ -185,7 +185,13 @@ namespace Orbis.Flat
             if (WorkWorld == null) return;
             // Conquest can change the receiver before the next site-catalog refresh.
             var city = Site?.City?.World?.CityAt(Site.Tile);
-            int realmId = city?.Realm?.Id ?? RealmId, cityId = city?.Id ?? CityId;
+            int realmId = city?.Realm?.Id ?? RealmId;
+            // The rural granary follows the village through a takeover. Its
+            // goods reach the capital only via a settled freight order. Match
+            // surveyed field workers and retain the city ID for city labour.
+            int cityId = Village && Site != null
+                ? OverlandEconomyDirector.StockIdForSite(Site.Key, true)
+                : city?.Id ?? CityId;
             if (cargo.Grain > 0)
             {
                 var stores = FlatHarvestResources.Of(WorkWorld);

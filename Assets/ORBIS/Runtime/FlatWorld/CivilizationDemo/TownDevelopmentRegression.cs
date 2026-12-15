@@ -440,13 +440,33 @@ namespace Orbis.Flat
             loaded.Biomes[site.Tile] = Biome.Desert;
             restored.AdvanceTo(120, 1);
             Check(local.Grain == 26, "Non-arable ground produced a crop");
-            var rural = new RuralSettlement { trade = LivelihoodSystem.Pasture, trade_manual = true };
+            var rural = new RuralSettlement { id = 7, trade = LivelihoodSystem.Pasture, trade_manual = true };
             var village = FieldFixture(rural);
             village.AdvanceTo(60, 1);
             Check(village.Beds.All(b => !b.Sown), "A pastoral village was counted as farmland");
             rural.trade = LivelihoodSystem.Farm;
             village.AdvanceTo(84, 1);
-            Check(FlatHarvestResources.Of(village.WorkWorld).CityStock(city.Id).Grain == 24, "A farming village did not supply its parent city");
+            var ruralStores = FlatHarvestResources.Of(village.WorkWorld);
+            int villageKey = OverlandEconomyDirector.StockIdForSite(village.Site.Key, true);
+            Check(ruralStores.CityStock(villageKey).Grain == 24 && ruralStores.CityStock(city.Id).Grain == 0 &&
+                ruralStores.Camp.Grain == 24 && ruralStores.RealmStock(2).Grain == 24,
+                "A village crop bypassed its own granary or the trip to the parent");
+            village.WorkWorld.Day = 84;
+            village.WorkWorld.TownWork[village.Site.Key] = village.CaptureWork();
+            var ruralMap = FlatSave.Decode(FlatSave.Encode(village.WorkWorld));
+            FlatTerrainAnalysis.Build(ruralMap, default, false);
+            var reopened = new TownSettlement(village.Site.Name, Vector2.zero, true, true, village.Site.Key);
+            reopened.BindWorksite(ruralMap, village.Site, 2, city.Id);
+            reopened.RestoreWork(ruralMap.TownWork[village.Site.Key]);
+            reopened.DevelopmentDay = ruralMap.Day;
+            reopened.AdvanceTo(84, 1);
+            var savedStores = FlatHarvestResources.Of(ruralMap);
+            Check(savedStores.CityStock(villageKey).Grain == 24 && savedStores.CityStock(city.Id).Grain == 0,
+                "Village stock was paid twice or moved to the parent on load");
+            reopened.AdvanceTo(108, 1);
+            Check(savedStores.CityStock(villageKey).Grain == 48 && savedStores.Camp.Grain == 48 &&
+                savedStores.RealmStock(2).Grain == 48 && savedStores.CityStock(city.Id).Grain == 0,
+                "The next village harvest did not resume locally exactly once");
             var jumped = FieldFixture(offCenter: true);
             var staggered = FieldFixture(offCenter: true);
             jumped.AdvanceTo(12000, 1);

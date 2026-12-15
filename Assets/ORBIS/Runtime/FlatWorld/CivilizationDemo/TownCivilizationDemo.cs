@@ -462,7 +462,7 @@ namespace Orbis.Flat
             sampleWorkClock = true;
         }
 
-        internal HarvestStockpile Warehouse => workCity >= 0 ? FlatHarvestResources.Of(empire.Map).CityStock(workCity) : null;
+        internal HarvestStockpile Warehouse => StockpileFor(workSite);
 
         void StopWork()
         {
