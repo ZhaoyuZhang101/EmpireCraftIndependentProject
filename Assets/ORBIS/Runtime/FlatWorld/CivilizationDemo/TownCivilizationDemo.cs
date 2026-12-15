@@ -692,9 +692,7 @@ namespace Orbis.Flat
                     hud.HideBattleHud();
                 hud.ShowStreetControls(null);
                 hud.EndPins(); hud.EndBattlePins();
-                var globeWinSite = showHud ? CityWindowSite : null;
-                var globeWinTown = globeWinSite != null && states.TryGetValue(globeWinSite.Key, out var gwSt) ? gwSt : null;
-                hud.Detail(null, globeWinSite, globeWinTown, null, -1, paused, rate, cameraView, StockpileFor(globeWinSite), showStore);
+                RefreshCityInfo(dt,showHud,false);
                 geometryLast = false; wheelSite = null; refreshIn = 0;
                 return;
             }
@@ -925,19 +923,30 @@ namespace Orbis.Flat
             hud.EndBattlePins();
             hud.ShowStreetControls(showHud && InStreets && !IsCityWindowOpen &&
                 detailed==null && activeBattle==null ? streetView : null);
-            if ((hudIn -= dt) <= 0 || !names)
-            {
-                // The explicit selection stays open while the chart folds.
-                // Only street pins are tied to the regional label threshold.
-                var winSite = showHud ? CityWindowSite : null;
-                var winTown = winSite != null && states.TryGetValue(winSite.Key, out var wst) ? wst : null;
-                var winView = winSite != null && views.TryGetValue(winSite.Key, out var wv) ? wv : null;
-                var winStock = winSite != null
-                    ? (detailed != null && detailed.Site.Key == winSite.Key ? Warehouse : StockpileFor(winSite))
-                    : null;
-                hud.Detail(names ? detailed : null, winSite, winTown, winView, person, paused, rate, cameraView, winStock, showStore);
-                hudIn = .1f;
-            }
+            RefreshCityInfo(dt,showHud,names);
+        }
+
+        int? hudWindowKey;
+        int hudWindowTab=-1;
+        bool hudRegional;
+
+        // A selected town stays open at every scale. A change of city,
+        // tab, visibility or projection refreshes immediately. Otherwise
+        // sample expensive household and warehouse totals at street cadence.
+        void RefreshCityInfo(float dt,bool showHud,bool names)
+        {
+            var site=showHud ? CityWindowSite : null;
+            int tab=site!=null ? hud.ActiveCityWindowTab : -1;
+            if((hudIn-=dt)>1e-5f && (names || site!=null) && site?.Key==hudWindowKey &&
+                tab==hudWindowTab && names==hudRegional)return;
+            hudIn=.1f;
+            hudWindowKey=site?.Key;
+            hudWindowTab=tab;
+            hudRegional=names;
+            var town=site!=null && states.TryGetValue(site.Key,out var state) ? state : null;
+            var view=site!=null && views.TryGetValue(site.Key,out var shown) ? shown : null;
+            var stock=site==null ? null : detailed?.Site.Key==site.Key ? Warehouse : StockpileFor(site);
+            hud.Detail(names ? detailed : null,site,town,view,names ? person : -1,paused,rate,cameraView,stock,showStore);
         }
 
         internal bool Pick(Vector2 screen)
