@@ -21,6 +21,12 @@ namespace Orbis.Flat
             CityStreetAccess left, CityStreetAccess right, bool open,
             List<(TownSite site,CityStreetAccess access)> nearby,LivingCitySurface view=null)
         {
+            if(FarmMouth!=null)
+            {
+                StreetJoin=open && IsPrinted && builtProgress>=.99999f &&
+                    left==FarmMouth.Left && right==FarmMouth.Right ? FarmMouth : null;
+                return;
+            }
             double unit=Math.Min(a.Scale,b.Scale);
             if(!open || !HasPath || !IsPrinted || builtProgress<.99999f || maps==null ||
                 left==null || right==null || left.Era<2 || right.Era<2 ||

@@ -81,6 +81,7 @@ namespace Orbis.Flat
                     if(distance>reach && (!historic || distance>angle*15))continue;
                     if(ax.TwinKeys.Contains(y.Key) || ay.TwinKeys.Contains(x.Key))continue;
                     var link=FindLink(x.Key,y.Key);
+                    if(link?.Road?.FarmMouth!=null)continue;
                     bool market=historic && link==null && MarketNeighbours(x,y,ax,ay);
                     if(distance>reach && !market)continue;
                     bool passable=link==null ? !historic || market && ax.Era<=1 && ay.Era<=1 : link.Open && !link.Building &&
@@ -420,6 +421,10 @@ namespace Orbis.Flat
                 if(!replacement.HasPath || !replacement.HasContinuousGround() || CutsBuilding(replacement))
                 {
                     replacement.Dispose();
+                    replacement=printed ? TryFarmMouth(link,tiles,a,b) : null;
+                }
+                if(replacement==null)
+                {
                     // Do not accept or repeatedly rebuild a bad survey. Keep a paid
                     // bridge intact and put the old approach underneath the map.
                     link.RejectedA=a; link.RejectedB=b;

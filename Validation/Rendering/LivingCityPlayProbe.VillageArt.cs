@@ -122,6 +122,76 @@ namespace Orbis.Flat
             Check(kept==firstKeys.Length && planted>0 && town.Cropland.Plots.Any(p=>p.Planted),"working village displaced its crops");
             Check(walls==0,"approach blocks a village road");
             Report($"VILLAGE ART key={key} buildings={plan.Layout.Lots.Sum(l=>l.Buildings.Count)} fields={fields.Length} sown={town.Cropland.Plots.Count(p=>p.Planted)} storage={grain.Kind}/{grain.VillageWork}/{surface.ValidationUse(grain)} centre={centre} footprint={grain.Width:F2}x{grain.Depth:F2}");
+            await CheckFarmGateProgress(key,scale);
+        }
+
+        static async Task CheckFarmGateProgress(int key,float scale)
+        {
+            var found=demo.Roads.Links.Where(l=>l.Construction!=null && (l.A.Key==key || l.B.Key==key))
+                .OrderBy(l=>TownRoadNetwork.Separation(l.A.Location,l.B.Location)).FirstOrDefault();
+            Check(found!=null && found.Building && !found.Open,"no village road works at the initial survey");
+            int other=found.A.Key==key?found.B.Key:found.A.Key;
+            var destination=found.A.Key==key?found.B:found.A;
+            TownRoadNetwork.Link Find()=>demo.Roads.Links.First(l=>l.A.Key==found.A.Key && l.B.Key==found.B.Key);
+            var look=site.Offset(site.LocalMetres(destination.Location)*.48f);
+            await CentreOn(look,scale*8.2f);
+            await Frames(54);
+            bool Joined()=>demo.Streets.PortalDistricts().Any(s=>s.Site.Key==key &&
+                s.PortalSeams.Any(j=>j.Other(key)==other && j.Passable));
+            Check(!Joined(),"a crew appeared on an already passable route");
+            app.SetFieldSaveTestPause(false);
+            await Wait(()=>Find().Road.BuiltProgress>.41f,"work reaches village crossing",65);
+            app.SetFieldSaveTestPause(true);
+            await Frames(32);
+            var partial=Find();
+            int working=partial.Workers?.Count(w=>w && w.gameObject.activeInHierarchy)??0;
+            Report($"CREW {key}->{other} head={site.LocalMetres(partial.Road.At(partial.Roadhead))} progress={partial.Road.BuiltProgress:F3} workers={working} passable={Joined()}");
+            Shot("village-roadworks");
+            Check(working>0 && !Joined() && partial.Building && !partial.Open,"workers or closure missing before completion");
+            app.SetFieldSaveTestPause(false);
+            await Wait(()=>Find().Open && !Find().Building,"village mouth completion",65);
+            app.SetFieldSaveTestPause(true);
+            await Frames(95);
+            var link=Find();
+            int blocked=PortalNeighbours(demo.Streets);
+            bool rejected=link.RejectedA!=null || link.RejectedB!=null;
+            bool visible=link.Road.ValidationMapInk.enabled || Joined();
+            Report($"ROAD OPEN {key}->{other} {link.Road.TotalLength/site.Scale:F2}m from={site.LocalMetres(link.Road.At(0))} to={site.LocalMetres(link.Road.At(1))} passable={Joined()} blocked={blocked} rejected={rejected} shown={visible}");
+            Shot("village-market-gate");
+            Check(!rejected && blocked==0 && visible && Joined() && link.Road.HasContinuousGround(),
+                "completed village road must reach a proper gate and enter the walking graph");
+            double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+            app.World.Day+=noon-Math.Floor(noon);
+            var villageEnd=link.A.Key==key ? link.Road.At(.10f) : link.Road.At(.90f);
+            await CentreOn(villageEnd,scale*16);
+            await Frames(60);
+            var sheet=demo.Streets;
+            Report($"FARM PATHS {sheet.Site.Key} branches={sheet.TrunkPaths} trips={sheet.ThroughTrips} routes={sheet.RoutedPaths} night={demo.DevelopmentAt(key).IsNight}");
+            Shot("village-gate-walk");
+            Check(sheet.Site.Key==key && sheet.TrunkPaths>0 && sheet.ThroughTrips>0,
+                "village road opens without workers and pedestrians being able to use it");
+            await CentreOn(look,scale*.94f);
+            await Wait(()=>!demo.InStreets && demo.CityMaps.HasNear(key) && demo.CityMaps.HasNear(other),
+                "both street plans on the regional sheet",65);
+            await Frames(36);
+            Shot("village-gate-region");
+            var mapRenderer=(FlatMapRenderer)typeof(FlatWorldApp).GetField("map",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(app);
+            int marked=0,missing=0;
+            foreach(int tile in Find().Construction.Tiles)
+            {
+                if(app.World.Buildings[tile]!=Structure.Road)continue;
+                marked++;
+                if(!mapRenderer.HasProjectedRoad(tile) ||
+                    mapRenderer.InfoTexture.GetPixelData<Color32>(0)[tile].b!=FlatMapRenderer.ProjectedRoadCode)missing++;
+            }
+            Report($"REGION {key} -> {other} originalTiles={marked} exposed={missing}");
+            Check(marked>0 && missing==0,"coarse survey remained visible over village fields");
+            await CentreOn(villageEnd,scale*16);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==key && Joined(),"village walk after zoom",65);
+            await Frames(34);
+            Shot("village-gate-return");
+            Check(demo.Streets.TrunkPaths>0 && demo.Streets.ThroughTrips>0,"zoom discarded the village road");
         }
     }
 }

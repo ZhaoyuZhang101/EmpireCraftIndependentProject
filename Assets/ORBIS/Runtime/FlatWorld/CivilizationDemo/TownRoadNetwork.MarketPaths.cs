@@ -8,6 +8,10 @@ namespace Orbis.Flat
 {
     public sealed partial class TownMapRoad
     {
+        // A local builder can own the last stretch from a farm lane to
+        // its own market. Publish that connection only when its crew is done.
+        internal CityStreetJoin FarmMouth;
+
         // Both walkable shoulders must be dry, including the portions of
         // strategic river cells that belong to the bank. No bridge rights.
         internal bool DryMarket(List<(TownSite site,CityStreetAccess access)> neighbours)=>
@@ -92,6 +96,66 @@ namespace Orbis.Flat
             if(!road.HasContinuousGround()){road.Dispose();return null;}
             road.PrintAs(seam.Kind);
             return road;
+        }
+
+        // A coarse A* cell can lie behind a newly surveyed field. If the
+        // old road would cut through a parcel, join the two facing dead ends
+        // on this one block. Leave the project, tile stamps and builder intact.
+        TownMapRoad TryFarmMouth(Link link,int[] tiles,CityStreetAccess left,CityStreetAccess right)
+        {
+            var a=link.A;var b=link.B;
+            if(link.Plan!=null || link.Construction==null || link.Construction.UsesMountainPass ||
+                tiles.Length>12 || boundWorld==null || a.Village==b.Village ||
+                a.City?.Realm==null || a.City!=b.City || left==null || right==null ||
+                left.Pioneer || right.Pioneer || left.Era>1 || right.Era>1 || a.Scale<=0 || b.Scale<=0)
+                return null;
+            foreach(int t in tiles)
+                if(map.Buildings[t]==Structure.Bridge || map.Water[t] is not (WaterKind.Land or WaterKind.River))return null;
+
+            var options=new List<(double score,CityStreetAccess.Entry p,CityStreetAccess.Entry q)>();
+            foreach(var p in left.Ends)
+            foreach(var q in right.Ends)
+            {
+                if(p.Kind!=StreetClass.Trunk || q.Kind!=StreetClass.Trunk)continue;
+                var end=AtSite(a,q.World(b));
+                var delta=end-p.Point;
+                double gap=delta.Length;
+                if(gap<.5 || gap>82)continue;
+                var dir=delta.Normalized;
+                double x=CityPoint.Dot(dir,p.Out);
+                double y=CityPoint.Dot(dir,(end-AtSite(a,q.World(b,1))).Normalized);
+                if(x<.25 || y<.25)continue;
+                options.Add((gap+16*(2-x-y),p,q));
+            }
+            options.Sort((u,v)=>u.score.CompareTo(v.score));
+            bool OnHomeLand(PlanetLocation point)
+            {
+                int tile=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(point)*map.Width,
+                    PlanetCoordinateSystem.MapV(point)*map.Height,map.Width,map.Height);
+                if(tile<0 || map.Buildings[tile]==Structure.Bridge)return false;
+                var owner=boundWorld.RealmAt(tile);
+                return (owner==null || owner==a.City.Realm) &&
+                    TownSettlement.SurveyTerrain(a,map,a.LocalMetres(point),true)==UrbanTerrainKind.DryFlat;
+            }
+            int head=(tiles.Length+1)/2;
+            float width=Mathf.Min(.034f,2.15f*Mathf.Min(a.Scale,b.Scale)/angle);
+            foreach(var (_,p,q) in options)
+            {
+                var path=Fillet(a,p,b,q);
+                if(Array.Exists(path,point=>!OnHomeLand(point)))continue;
+                var road=new TownMapRoad(root,map,path,angle,mapRenderer,tiles,width,width,width,false,head,tiles.Length-head);
+                if(road.DryMarket(corridor))
+                {
+                    var join=road.SurveyMarket(a,b,left,right,p,q,width*angle);
+                    if(join!=null && !ThirdPartyObstruction(a,b,join))
+                    {
+                        road.FarmMouth=join;
+                        return road;
+                    }
+                }
+                road.Dispose();
+            }
+            return null;
         }
 
         TownMapRoad MarketPath(TownSite a,TownSite b,Joint joint)
