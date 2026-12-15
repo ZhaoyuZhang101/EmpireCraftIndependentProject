@@ -76,8 +76,23 @@ namespace Orbis.Flat
             edgePlan = null;
         }
 
+#if UNITY_EDITOR
+        // Optional wall-clock breakdown for a single publication. Keep the
+        // token private to its own worker if a terrain revision supersedes it.
+        internal static bool MeasurePublications {get;set;}
+        sealed class Publication
+        {
+            readonly System.Diagnostics.Stopwatch watch=System.Diagnostics.Stopwatch.StartNew();
+            internal double Age=>watch.Elapsed.TotalMilliseconds;
+            internal double Survey,Launch,Worker,Layout,Index,Paint,Publish;
+        }
+#endif
+
         sealed class Entry
         {
+#if UNITY_EDITOR
+            public Publication Pending,Last;
+#endif
             public CityStreetAccess Access, Registered;
             public CityParcelIndex Paving;
             public CityRoadCover Cover;
@@ -380,6 +395,9 @@ namespace Orbis.Flat
                     DiscardUpload(e);
                     if (edgeTown == e) ClearEdge();
                     e.Survey = null; e.Task = null; e.Kept = null;
+#if UNITY_EDITOR
+                    e.Pending=null;
+#endif
                     e.TaskStep = e.KeptStep = -1; e.Failed = false;
                 }
                 if (e.Task != null && e.Task.IsCompleted) Finish(e, ref usedUploadBudget);
@@ -396,9 +414,16 @@ namespace Orbis.Flat
                     }
                 }
                 bool stale = !e.Far || e.TaskFields!=e.Fields && e.SceneryWeight>.05f || e.Capital!=e.TaskCapital || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && (!e.Near && !e.WantNear || nearSize > e.TaskNearSize || e.Kept == null);
+#if UNITY_EDITOR
+                if (MeasurePublications && e.Task==null && stale && !e.Failed && e.History!=null)
+                    e.Pending??=new Publication();
+#endif
                 if (e.Task == null && stale && !e.Failed && e.History != null && workers.Count < MaxTasks && !usedSurveyBudget)
                 {
                     usedSurveyBudget = true;
+#if UNITY_EDITOR
+                    if(e.Pending!=null && e.Pending.Survey==0)e.Pending.Survey=e.Pending.Age;
+#endif
                     e.Survey ??= new CityViewTerrain.Survey(town, CityViewTerrain.MapHalfExtent, all);
                     if (e.Survey.Advance(System.Diagnostics.Stopwatch.GetTimestamp() + SurveyBudgetTicks))
                         Start(e, town, all, wantNear, nearSize, atEdge);
@@ -504,14 +529,24 @@ namespace Orbis.Flat
             var paving=sameGeometry?e.Paving:null;
             bool retain=town.Cropland?.Plots.Count>0;
             var pixels = buffers;
+#if UNITY_EDITOR
+            var timing=e.Pending;
+            if(timing!=null)timing.Launch=timing.Age;
+#endif
             e.Task = Task.Run(() =>
             {
+#if UNITY_EDITOR
+                if(timing!=null)timing.Worker=timing.Age;
+#endif
                 var painted = new Painted { NearOnly = nearOnly, Era = era, Step = step, NearSize = nearSize, Siege = signature, Works = works };
                 try
                 {
                     var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts,
                         planning: facilities?.Districts?.HasOrders==true ? facilities.Districts : null);
                     if (result.Error != null) throw result.Error;
+#if UNITY_EDITOR
+                    if(timing!=null)timing.Layout=timing.Age;
+#endif
                     if (wantNear || marks != null || retain) painted.Result = result;
                     double half = CityMapRaster.Extent(result.City,result.Layout);
                     if (!nearOnly)
@@ -520,6 +555,9 @@ namespace Orbis.Flat
                         painted.Access = access??new CityStreetAccess(result.City,result.Layout,half);
                         painted.Paving = paving??CityParcelIndex.Paving(result.City,half);
                         if(paving==null)CityRoadCover.AddBridgeBases(painted.Paving,result.Layout);
+#if UNITY_EDITOR
+                        if(timing!=null)timing.Index=timing.Age;
+#endif
                         if (result.City.Contracts != null)
                         {
                             painted.Built = painted.Building = 0;
@@ -540,6 +578,9 @@ namespace Orbis.Flat
                     if (wantNear) painted.Near = Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks,
                         reuse: pixels.Take(nearSize),fields:fields));
                     if (spare != null) spare.Result = result;
+#if UNITY_EDITOR
+                    if(timing!=null)timing.Paint=timing.Age;
+#endif
                 }
                 catch (Exception ex) { painted.Error = ex; }
                 return painted;
@@ -635,6 +676,13 @@ namespace Orbis.Flat
                     e.NearSize = painted.NearSize;
                 }
                 if (e.Mat) { e.Mat.SetTexture(FarId, e.Far); e.Mat.SetTexture(NearId, e.Near ? e.Near : e.Far); }
+#if UNITY_EDITOR
+                if(e.Pending!=null)
+                {
+                    e.Pending.Publish=e.Pending.Age;
+                    e.Last=e.Pending;
+                }
+#endif
             }
             catch (Exception ex)
             {
@@ -647,6 +695,9 @@ namespace Orbis.Flat
             {
                 if (e.Task != task)
                 {
+#if UNITY_EDITOR
+                    e.Pending=null;
+#endif
                     buffers.Return(painted.Far);
                     buffers.Return(painted.Near);
                     painted.Far = painted.Near = null;
