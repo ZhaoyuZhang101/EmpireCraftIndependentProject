@@ -551,6 +551,10 @@ namespace Orbis.Flat
                     candidate[candidate.Length-2]=switchB;
                 }
                 if(penalty>=best)return;
+                // There is no score to beat until a dry route is found.
+                // Never walk thousands of parcels for an impossible crossing.
+                bool surveying=best==double.MaxValue;
+                if(surveying && !ContinuousDryRail(line,candidate))return;
                 pass++;
                 var before=PlanetCoordinateSystem.SurfaceNormal(candidate[0]);
                 bool underground=false;
@@ -574,7 +578,7 @@ namespace Orbis.Flat
                     underground=covered;
                     if(penalty>=best)return;
                 }
-                if(penalty>=best || !ContinuousDryRail(line,candidate))return;
+                if(penalty>=best || !surveying && !ContinuousDryRail(line,candidate))return;
                 best=penalty;
                 way.Clear();way.AddRange(candidate);found=true;
             }
@@ -629,6 +633,19 @@ namespace Orbis.Flat
 
         bool ContinuousDryRail(IntercityRailLink line,PlanetLocation[] points)
         {
+            // Every knot is already an endpoint of a fully sampled leg below.
+            // Reject a wet knot before running the precise bank, grade and
+            // ownership tests. A successful preflight never admits a route.
+            if(points.Length>=8)
+            {
+                for(int j=0;j<points.Length;j++)
+                {
+                    var pt=points[j];
+                    int cell=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(pt)*map.Width,
+                        PlanetCoordinateSystem.MapV(pt)*map.Height,map.Width,map.Height);
+                    if(cell<0 || map.Water[cell]!=WaterKind.Land || map.Buildings[cell]==Structure.Bridge)return false;
+                }
+            }
             var a=railSites[line.A].City?.Realm;
             var b=railSites[line.B].City?.Realm;
             bool Pass(int from,int to)=>SettlementGround.RoadGrade(map,from,to)<=.105 &&
