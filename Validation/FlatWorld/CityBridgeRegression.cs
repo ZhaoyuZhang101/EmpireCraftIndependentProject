@@ -24,6 +24,24 @@ static class CityBridgeRegression
         public bool StopRoad(double x,double y)=>IsSteep(x,y);
     }
 
+    // A stream narrower than the strategic growth lattice runs under the
+    // only circular daughter hamlet in an otherwise level coastal survey.
+    sealed class Coarse : ICityCoastalGround, ICityRoadSurvey
+    {
+        public ICityGroundLimits StreetGround {get;set;}
+        public bool IsWater(double x,double y)=>false;
+        public bool StopRoad(double x,double y)=>false;
+        public bool IsSea(double x,double y)=>false;
+        public bool IsSteep(double x,double y)=>false;
+    }
+    sealed class HiddenStream : ICityCoastalGround
+    {
+        internal CityPoint Centre=new CityPoint(-8000,-8000);
+        public bool IsWater(double x,double y)=>Math.Abs(x-Centre.X)<1.4 && Math.Abs(y-Centre.Y)<86;
+        public bool StopRoad(double x,double y)=>false;
+        public bool IsSea(double x,double y)=>false;
+        public bool IsSteep(double x,double y)=>false;
+    }
     internal static void Run()
     {
         int tests=0;
@@ -51,6 +69,26 @@ static class CityBridgeRegression
             Check(CityHillside.Steep(world,world.Index(511,255),high,.25,255.5),"polar cliff lost longitude contraction");
             world.Elevation[high]=4560;
             Check(CityHillside.Steep(world,pad,high,.5,255.5),"uninhabitable summit opened to buildings");
+        }
+
+        {
+            var brook=new HiddenStream();
+            CityGrowth Found()
+            {
+                var s=new CitySite{Seed=41411,HalfExtent=1500,Terrain=new Coarse{StreetGround=brook}};
+                s.AddTrunks(.21,1.21,2.14,-.84);
+                var town=new CityGrowth(s);town.Grow(0,2600);
+                return town;
+            }
+            var initial=Found();
+            Check(initial.Hamlets.Count==2,"unobstructed founding hamlets");
+            brook.Centre=initial.Hamlets[0].Centre;
+            var planned=Found();
+            Check(planned.Hamlets.Count==2,"stream should move the hamlet, not cancel its households");
+            foreach(var h in planned.Hamlets)
+                Check(!brook.IsWater(h.Centre.X,h.Centre.Y),"ring of houses founded across a narrow creek");
+            Check(!planned.Graph.Edges.Any(e=>e.Alive && e.Class==StreetClass.Lane && e.Bridge),
+                "an unserved hamlet acquired a circular bridge");
         }
 
         // A planned arterial clipped by the raster on opposite banks and

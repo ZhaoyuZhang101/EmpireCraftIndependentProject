@@ -524,6 +524,33 @@ namespace Orbis.Flat
                 if (dist < best) { best = dist; nearest = CityPoint.Lerp(Graph.PA(e), Graph.PB(e), t); }
             }
             var toTrack = (nearest - centre).Normalized;
+            // A 10 m cell can lose a whole tributary. Sample the approach,
+            // the lane ring and the fence before allocating any households.
+            if(Site.Terrain is ICityRoadSurvey chart && chart.StreetGround is ICityGroundLimits shore)
+            {
+                bool ClearRun(CityPoint p,CityPoint q,double setback)
+                {
+                    int n=(int)Math.Ceiling((q-p).Length/1.25);
+                    var side=(q-p).Normalized.Perp*setback;
+                    bool Dry(CityPoint v)=>!shore.IsWater(v.X,v.Y) && !shore.IsSteep(v.X,v.Y);
+                    for(int k=0;k<=n;k++)
+                    {
+                        var at=n==0 ? p : CityPoint.Lerp(p,q,(double)k/n);
+                        if(!Dry(at) || !Dry(at+side) || !Dry(at-side))return false;
+                    }
+                    return true;
+                }
+                if(best==double.MaxValue || !ClearRun(centre,nearest,1.55))return;
+                for(int k=0;k<outline.Count;k++)
+                    if(!ClearRun(outline[k],outline[(k+1)%outline.Count],1.88))return;
+                var previous=centre+new CityPoint(r*.45,0);
+                for(int k=1;k<=20;k++)
+                {
+                    var next=centre+CityPoint.FromAngle(2*Math.PI*k/20,r*.45);
+                    if(!ClearRun(previous,next,1.55))return;
+                    previous=next;
+                }
+            }
             var hamlet = new Hamlet { Centre = centre, Radius = r, Outline = outline, Gate = centre + toTrack * r };
             Hamlets.Add(hamlet);
             var wall = new CityWall { Era = 0, Outline = outline }; wall.Gates.Add(hamlet.Gate);
