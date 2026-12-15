@@ -147,7 +147,8 @@ namespace Orbis.Flat
                     var matrix=Matrix4x4.TRS(feet,rot,Vector3.one);
                     actors.Add(who,slot,matrix,streetTime+who.PoseOffset,cycle);
                     if(repair!=null && hand==0)DrawRepairStroke(who,bench);
-                    if(who.Carrying)Enqueue(TownArchitecture.WorkMesh(TownWorkArt.TimberLoad),matrix);
+                    if(who.Carrying)Enqueue(repair!=null && MasonryShift ? WatchModel(WatchPiece.Hod) :
+                        TownArchitecture.WorkMesh(TownWorkArt.TimberLoad),matrix);
                     who.Feet=feet;who.Head=feet+Vector3.up*1.68f;
                     who.Drawn=true;
                     WalkersDrawn++;

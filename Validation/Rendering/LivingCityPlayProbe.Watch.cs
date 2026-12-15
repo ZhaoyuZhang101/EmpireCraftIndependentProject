@@ -146,7 +146,9 @@ namespace Orbis.Flat
                 var job=post.recovery;
                 Draw();
                 Report($"Unfunded district section={section} visible ruins={layer.RuinsDrawn} work={layer.RecoveryLine}");
-                Check(job.Order.District && layer.RuinsDrawn>0 && layer.RepairFrames==0,"missing unfunded ruins or phantom scaffolding");
+                Check(job.Order.District && layer.RuinsDrawn>0 && layer.RepairFrames==0 &&
+                    layer.RepairStock==0 && layer.RepairLift==0 && layer.RepairCourses==0,
+                    "missing unfunded ruins or phantom scaffolding or supplies");
                 Shot("watch-06-unfunded");
                 foreach(var pile in new[]{camp,regional,pantry}) pile.Wood=pile.Stone=pile.Grain=500;
                 Check(Work(10,0)==0 && Work(10,3,true)==0 && !job.Funded && pantry.Wood==500,"idle workers consumed material");
@@ -198,6 +200,37 @@ namespace Orbis.Flat
                 Report($"Restorer {builder.Name} id={identity} age={builder.Age} task={layer.Activity(builder)} pose={start} -> {builder.Pose} grip travel={movement:F3}m continuous={samples}");
                 Shot("watch-07b-stroke");
                 Check(samples==8 && builder.Drawn && builder.Pose!=start && movement>.07f,"worker at the bench is motionless");
+                int initial=job.Order.Timber+job.Order.Stone+job.Order.Grain;
+                Check(layer.RepairStock==initial && layer.RepairCourses==0 && layer.RepairLift>0,
+                    "new invoice has incorrect supplies or premature wall courses");
+                double paidWork=job.Work;
+                float low=layer.RepairLift,high=low;
+                for(int i=0;i<50;++i)
+                {
+                    if(i%8==0)await Frames(1);
+                    Draw();
+                    low=Mathf.Min(low,layer.RepairLift);
+                    high=Mathf.Max(high,layer.RepairLift);
+                }
+                Check(high-low>1.55f && job.Work==paidWork && layer.RepairStock==initial,
+                    "hoist is stationary or street rendering advances construction");
+                Check(Work(job.Order.Seconds*.67-job.Work,1)>0,"funded rebuild did not advance");
+                Draw();
+                int late=layer.RepairStock,courses=layer.RepairCourses;
+                Check(late>0 && late<initial && courses>=3 && layer.RecoveryLine.Contains("砌筑加固") &&
+                    pantry.Wood==500-job.Order.Timber && camp.Stone==500-job.Order.Stone &&
+                    regional.Grain==500-job.Order.Grain,"wrong work phase or invoice charged twice");
+                Shot("watch-07c-worksite");
+                paidWork=job.Work;
+                Check(Work(2,0)==0,"unstaffed site advanced");
+                Draw();
+                float parked=layer.RepairLift;
+                for(int i=0;i<14;++i)Draw();
+                Check(parked>0 && parked==layer.RepairLift && layer.RepairStock==late &&
+                    layer.RepairCourses==courses && job.Work==paidWork &&
+                    !layer.Residents.Any(r=>r.Drawn && r.AtWork==layer.RepairTarget),
+                    "work crew or hoist remained active without staff");
+                Report($"Rebuilding supplies {initial} -> {late}, courses={courses}, hoist travel={high-low:F3}m, parked={parked:F3}m, labour={job.Work:F1}s");
                 await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)),ppm*9);
                 for(int stage=0;stage<3 && job.Order.District;++stage)
                     Check(Work(job.Order.Seconds-job.Work,1)>0,"district repair stalled");
@@ -211,10 +244,16 @@ namespace Orbis.Flat
                 Check(layer.BuildersDrawn>0 && layer.Residents.Any(r=>r.AtWork==layer.RepairTarget && r.Drawn),
                     "no visible workers repairing the wall");
                 Shot("watch-08-masonry");
+                Check(Work(job.Order.Seconds*.78-job.Work,1)>0,"masonry invoice did not advance");
+                Draw();
+                Check(layer.RepairStock>0 && layer.RepairCourses>=4 && layer.RepairLift>0,
+                    "masonry lift and repaired shoulders missing");
+                Shot("watch-08b-bonded");
                 Work(9999,3);
                 Draw();
                 Report($"Restored labour={job.Labour:F1}s wood={job.SpentWood} stone={job.SpentStone} rations={job.SpentGrain}");
                 Check(post.damage==0 && post.recovery==null && layer.RuinsDrawn==0 && layer.RepairFrames==0 &&
+                    layer.RepairStock==0 && layer.RepairCourses==0 && layer.RepairLift==0 &&
                     layer.RepairTarget==null && job.Labour>0,"street did not clear after final invoice");
                 Shot("watch-09-restored");
             }

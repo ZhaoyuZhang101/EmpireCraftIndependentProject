@@ -41,7 +41,7 @@ namespace Orbis.Flat
                         TownRepairState.Alarm => "戒严停工",
                         TownRepairState.NoHands => "待工匠",
                         TownRepairState.ShortStock => "材料不足",
-                        TownRepairState.Working => ledger.Workers+" 人施工",
+                        TownRepairState.Working => ledger.Workers+" 人施工 · "+new RepairSurvey(ledger).Task,
                         _ => "待排班"
                     };
                 string face=(order.Section/5) switch { 0=>"南",1=>"东",2=>"北",_=>"西" };
@@ -92,6 +92,8 @@ namespace Orbis.Flat
             practiceInStreet=false;
             currentRepair=default;
             RuinsDrawn=RepairFrames=0;
+            ClearRepairScene();
+            repairClock=0;
         }
 
         void BeginRecoveryLots()
@@ -99,6 +101,7 @@ namespace Orbis.Flat
             BeginWatchEffects();
             ShopLights=AviationBeacons=0;
             RuinsDrawn=RepairFrames=0;
+            ClearRepairScene();
             var ledger=Town?.Recovery;
             if (ledger==null && districtOwner!=null && site.City!=null)
                 ledger=TownWallDefense.RecoveryAt(site.City,site.Key,site.Tile);
@@ -122,8 +125,15 @@ namespace Orbis.Flat
                 changed|=surveyedStreets[n]!=homes || surveyedWalls[n]!=wall;
                 surveyedStreets[n]=homes; surveyedWalls[n]=wall;
             }
-            if (!changed) { ReserveRepairShift(StaffingRepair()); return; }
+            if (!changed)
+            {
+                bool working=StaffingRepair();
+                if(working)repairClock+=streetDelta;
+                ReserveRepairShift(working);
+                return;
+            }
             recovery=ledger; currentRepair=order; recoveryMask=mask;
+            repairClock=(float)(ledger?.Work??0);
             practiceInStreet=drill;
             recentIncident=null;
             surveyedIncident=incidentKey;
@@ -248,8 +258,7 @@ namespace Orbis.Flat
                 var frameAt=pos+rotation*new Vector3(0,0,-depth*.38f);
                 var heights=new Vector3(width*.104f,Mathf.Clamp(h,.95f,1.87f),.88f);
                 Enqueue(WatchModel(WatchPiece.Scaffold,0,finest),Matrix4x4.TRS(frameAt,rotation,heights));
-                var stack=frameAt+rotation*new Vector3(width*.32f,0,-.45f);
-                Enqueue(WatchModel(WatchPiece.Materials),Matrix4x4.TRS(stack,rotation,Vector3.one));
+                DrawRestoration(frameAt,rotation,heights,depth*.12f,width,style==0,false);
                 ++RepairFrames;
             }
             return true;
@@ -285,12 +294,14 @@ namespace Orbis.Flat
             }
             if (recovery?.Funded!=true || currentRepair.District || repairTarget==null ||
                 !repairTarget.Centre.Equals(span.Bench))return;
-            var frameAt=P(span.Bench,pos.y)+rot*Vector3.forward*(CityStreetRampartArt.Width(tier)*.5f+.15f);
+            // Keep the gate entrance and its actual approach clear. The small
+            // sector bench is at the jamb, not the middle of its scaffold.
+            var frameAt=P(span.Bench,pos.y)+rot*new Vector3(span.Portal?(float)span.WorkWidth*.46f:0,
+                0,CityStreetRampartArt.Width(tier)*.5f+.15f);
             var scale=new Vector3(Mathf.Clamp((float)span.WorkWidth/9,span.Portal?.24f:.56f,1.07f),
                 CityStreetRampartArt.Height(tier)/4.22f,.91f);
             Enqueue(WatchModel(WatchPiece.Scaffold,0,finest),Matrix4x4.TRS(frameAt,rot,scale));
-            float side=span.Portal?.46f:2.91f;
-            Enqueue(WatchModel(WatchPiece.Materials),Matrix4x4.TRS(frameAt+rot*new Vector3(side,.086f,1.35f),rot,Vector3.one));
+            DrawRestoration(frameAt,rot,scale,1.09f*scale.z,(float)span.WorkWidth,tier==1,span.Portal);
             ++RepairFrames;
         }
 
