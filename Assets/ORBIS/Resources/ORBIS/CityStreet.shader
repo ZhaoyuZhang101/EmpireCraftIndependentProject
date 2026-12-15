@@ -45,6 +45,7 @@ Shader "ORBIS/CityStreet"
             #include "CityInteriorRain.cginc"
             #ifndef CITY_PAVING
             #include "CityLandmarkLighting.cginc"
+            #include "CityFieldSurface.cginc"
             #endif
             struct Input
             {
@@ -103,6 +104,11 @@ Shader "ORBIS/CityStreet"
                 // A pane shares its key at all four vertices. Local building
                 // coordinates remain fixed as the camera moves or crosses LODs.
                 if(v.uv.y == -4) o.paint=float4(v.vertex.xyz,-1);
+                else if(v.uv.y>=-148 && v.uv.y<=-146)
+                {
+                    float baseSpan=min(length(unity_ObjectToWorld._m00_m10_m20),length(unity_ObjectToWorld._m02_m12_m22));
+                    o.paint=float4(v.vertex.xz,baseSpan,v.uv.y+144);
+                }
                 else if (v.uv.y<=-192 && v.uv.y>=-226) o.paint=CityLandmarkData(v.uv);
                 else if(v.uv.y <= -256)
                 {
@@ -122,7 +128,9 @@ Shader "ORBIS/CityStreet"
             {
                 half3 albedo = i.pigment.rgb;
                 #ifndef CITY_PAVING
-                if (abs(i.pigment.a - .862745h) < .015h && abs(i.normal.y)<.82h)
+                [branch] if(i.paint.w < -1.5)
+                    albedo=CityFieldPigment(albedo,i.city.xz,i.paint);
+                else if (abs(i.pigment.a - .862745h) < .015h && abs(i.normal.y)<.82h)
                 {
                     float along = abs(i.normal.x)>abs(i.normal.z) ? i.city.z : i.city.x;
                     float2 st = float2(along*.86,i.city.y*2.32);

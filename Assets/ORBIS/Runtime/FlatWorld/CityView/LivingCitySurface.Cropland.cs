@@ -58,9 +58,25 @@ namespace Orbis.Flat
                 Part(colour,c-v*(direction*(1-till)*.5),.038f,orient,w,1,d*till);
                 if(plot.Phase==FarmPhase.Reaping && plot.Fraction>.0001)
                     Part(FieldPiece.Bare,c-v*(direction*(1-plot.Fraction)*.5),.054f,orient,w,1,d*(float)plot.Fraction);
-                Part(FieldPiece.Ditch,c-v*.5+axis.Perp*.34f,.046f,orient,w);
+                // Open the head ditch from the actual entry side. Nothing
+                // extends into the unsurveyed part while work is in progress.
                 float ppm=frame.PixelsPerMetre;
-                if(ppm<3.7f)continue;
+                if(till*d>.79f)
+                {
+                    var entry=c-v*(direction*.5)+axis.Perp*(direction*.36);
+                    Part(FieldPiece.Ditch,entry,.046f,orient,w);
+                    if(ppm>2.7f)
+                    {
+                        var turn=orient*Quaternion.Euler(0,90,0);
+                        var edge=c-v*(direction*(1-till)*.5);
+                        for(int side=-1;side<=1;side+=2)
+                            Part(FieldPiece.Bank,edge+axis*(side*(w*.5f-.16f)),.047f,turn,d*till);
+                        if(till>=.999f)
+                            Part(FieldPiece.Bank,c+v*(direction*.5)-axis.Perp*(direction*.15),.047f,orient,w);
+                    }
+                }
+                if(ppm<3.1f)continue;
+                bool low=ppm<8.1f;
                 int nx=Mathf.Max(1,Mathf.RoundToInt((w-.8f)/4.8f)),ny=Mathf.Max(1,Mathf.RoundToInt((d-1.4f)/4.8f));
                 float dx=(w-.8f)/nx,dz=(d-1.4f)/ny;
                 for(int row=0;row<ny;row++)
@@ -72,10 +88,17 @@ namespace Orbis.Flat
                         int band=direction>0?row:ny-1-row;
                         var pos=q[0]+axis*(.4f+(col+.5f)*dx)+axis.Perp*(.93f+(band+.5f)*dz);
                         if(!frame.Visible(P(pos),4.9f))continue;
-                        bool plants=plot.Planted && growth>.015f && (plot.Phase!=FarmPhase.Reaping || s>plot.Fraction);
-                        var patch=!plants?FieldPiece.Seed:growth<.81f?FieldPiece.Stem:FieldPiece.Ear;
+                        bool cut=plot.Phase==FarmPhase.Reaping && s<=plot.Fraction;
+                        bool plants=plot.Planted && growth>.015f && !cut;
+                        if(cut && col==0 && (row&1)==0)
+                            Part(FieldPiece.Bundle,pos,.077f,orient);
+                        var patch=!plants?FieldPiece.Seed:growth<.81f?
+                            (low?FieldPiece.StemLow:FieldPiece.Stem):(low?FieldPiece.EarLow:FieldPiece.Ear);
                         float vertical=plants?.21f+Mathf.SmoothStep(0,.99f,growth):1;
-                        var model=Matrix4x4.TRS(P(pos)+Vector3.up*.058f,orient,new Vector3(dx,vertical,dz));
+                        uint patchSeed=FMath.Hash((uint)plot.Key^(uint)(row*65537+col));
+                        if(plants)vertical*=.865f+.24f*((patchSeed&255)/255f);
+                        var rotation=(patchSeed&512)!=0?orient*Quaternion.Euler(0,180,0):orient;
+                        var model=Matrix4x4.TRS(P(pos)+Vector3.up*.058f,rotation,new Vector3(dx,vertical,dz));
                         if(plants)
                         {
                             float gust=.097f*growth*Mathf.Sin((float)(day%1)*218+(float)pos.X*.21f+(float)pos.Y*.096f);
