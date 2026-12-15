@@ -93,7 +93,34 @@ namespace Orbis.Flat
                     var q=CityPoint.Lerp(a,b,(i+.5)/count);
                     int edgeSide=style>=2 && (i&1)==1?-side:side;
                     var p=q+inward*(edgeSide*(half-.35));
-                    var at=P(p,.067f);
+                    float ground=.067f;
+                    if(era>=5 && edge.Class is not (StreetClass.Lane or StreetClass.Expressway))
+                    {
+                        // Platforms are centred on long ordinary blocks. Keep
+                        // the service bay clear before the asynchronous route
+                        // is known, including the first frame at street level.
+                        var sideward=inward*edgeSide;
+                        bool bay=length>=28 && 2*i+1==count;
+                        if(bay)q+=along*(edgeSide*4.78);
+                        // On a narrow pavement the old inboard post sat on the
+                        // tactile strip. Reserve the verge for its entire base.
+                        p=q+sideward*(half+.316);
+                        ground=.019f;
+                        bool FreeVerge(CityPoint point) => !graph.InPaving(point,.276) &&
+                            !graph.Blocked(point.X,point.Y) && !access.Parcels.Blocked(point,point,.36) &&
+                            !SignalPostNear(point,1.05);
+                        if(!FreeVerge(p))
+                        {
+                            if(bay) p=q-along*(edgeSide*9.56)+sideward*(half+.316);
+                            if(!bay || !FreeVerge(p))
+                            {
+                                if(.32+half*.163<1.94)continue;
+                                p=q+sideward*(half-.252);
+                                ground=.101f;
+                            }
+                        }
+                    }
+                    var at=P(p,ground);
                     if ((at-lightingCentre).sqrMagnitude>lightingReach*lightingReach ||
                         access.Parcels.Blocked(p,p,.36) || plan.City.Site.Terrain?.IsWater(p.X,p.Y)==true) continue;
                     incomingLights.Add(new WatchPost(at,P(inward*(-edgeSide)),P(along),style,edge.Id+(i/2)*31,i,pitch));

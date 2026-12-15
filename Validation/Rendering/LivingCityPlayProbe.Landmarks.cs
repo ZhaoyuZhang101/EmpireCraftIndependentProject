@@ -180,7 +180,8 @@ namespace Orbis.Flat
 
         // Orthographic asset proof sheet. All meshes and shaders are the actual
         // game assets. Each tile fits a model separately and is not to scale.
-        static Color32[] LandmarkStudio(LivingCitySurface scene,Mesh[] models,string name,bool night,float time=.54f)
+        static Color32[] LandmarkStudio(LivingCitySurface scene,Mesh[] models,string name,bool night,float time=.54f,
+            Vector3? entrance=null)
         {
             int grid=models.Length==1?1:3, edge=grid==1?1152:640, size=grid*edge;
             var target=RenderTexture.GetTemporary(size,size,24,RenderTextureFormat.ARGB32);
@@ -210,7 +211,7 @@ namespace Orbis.Flat
                 for(int i=0;i<models.Length;i++)
                 {
                     var mesh=models[i];
-                    var centre=mesh.bounds.center;
+                    var centre=entrance??mesh.bounds.center;
                     float elevation=i==5?.85f:grid==1?.226f:.454f;
                     var forward=new Vector3(-.616f,-elevation,.787f).normalized;
                     var right=Vector3.Cross(Vector3.up,forward).normalized;
@@ -221,7 +222,7 @@ namespace Orbis.Flat
                         var d=v-centre;
                         reach=Mathf.Max(reach,Mathf.Max(Mathf.Abs(Vector3.Dot(d,right)),Mathf.Abs(Vector3.Dot(d,up))));
                     }
-                    reach*=1.111f;
+                    reach=entrance.HasValue?4.55f:reach*1.111f;
                     var view=Matrix4x4.identity;
                     view.SetRow(0,At(right,centre));
                     view.SetRow(1,At(up,centre));

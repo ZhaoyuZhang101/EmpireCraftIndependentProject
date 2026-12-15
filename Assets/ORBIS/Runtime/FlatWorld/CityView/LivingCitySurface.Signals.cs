@@ -19,6 +19,7 @@ namespace Orbis.Flat
 
         void ReleaseSignals()
         {
+            ReleasePlatforms();
             if(signalModels!=null)foreach(var m in signalModels)
             {
                 if(!m)continue;

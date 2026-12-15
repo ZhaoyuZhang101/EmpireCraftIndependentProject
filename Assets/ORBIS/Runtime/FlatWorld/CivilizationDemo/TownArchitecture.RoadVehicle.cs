@@ -39,11 +39,20 @@ namespace Orbis.Flat
                 case 0:
                     Box(0,.313f,0,1.81f,.452f,6.09f,tyre);
                     Box(0,.362f,-.632f,2.05f,.858f,4.954f,teal);
-                    Box(0,.405f,2.487f,1.794f,.747f,1.281f,glazing);
+                    Box(-.316f,.405f,2.487f,1.162f,.747f,1.281f,glazing);
                     Box(0,.41f,2.376f,2.05f,.074f,1.161f,trim);
                     Box(.97f,.434f,2.98f,.1f,.73f,.301f,teal);
                     Box(-.931f,.43f,2.4f,.153f,.794f,1.417f,teal);
-                    Box(0,1.146f,0,2.02f,1.356f,6.20f,black);
+                    // Cut the boarding vestibule out of the body. The pair of
+                    // moving leaves is the only surface across the entrance.
+                    Box(0,1.146f,-.631f,2.02f,1.356f,4.938f,black);
+                    Box(-.365f,1.146f,2.469f,1.29f,1.356f,1.262f,black);
+                    Box(.648f,1.146f,3.009f,.721f,1.356f,.188f,black);
+                    Box(.625f,2.406f,2.376f,.794f,.096f,1.083f,teal);
+                    Box(.714f,.428f,2.369f,.603f,.041f,1.082f,tyre);
+                    Box(.988f,.448f,2.369f,.073f,.026f,1.082f,gold);
+                    Box(.281f,.443f,2.371f,.044f,1.816f,1.026f,glazing);
+                    for(int j=-1;j<=1;j+=2)Box(.798f,.446f,2.375f+j*.488f,.047f,1.914f,.047f,gold);
                     Box(0,1.181f,3.111f,1.876f,1.023f,.055f,glazing);
                     Box(0,1.89f,3.149f,1.824f,.121f,.034f,sky);
                     Box(0,2.49f,0,2.086f,.164f,6.203f,cream);

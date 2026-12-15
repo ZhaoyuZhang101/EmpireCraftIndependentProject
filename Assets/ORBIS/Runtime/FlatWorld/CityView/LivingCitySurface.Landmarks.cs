@@ -33,8 +33,8 @@ namespace Orbis.Flat
         float skylineRise,skylineFooting;
         CityBuilding stationAnnex;
         bool purposeBuiltMetro;
-        bool MetroAnnex(CityBuilding b)=>!purposeBuiltMetro && b!=null && b==stationAnnex;
-        bool MetroEntrance(CityBuilding b)=>plan.Era>=5 && b.Landmark==CityLandmarkKind.None &&
+        bool MetroAnnex(CityBuilding b)=>ServingRail && !purposeBuiltMetro && b!=null && b==stationAnnex;
+        bool MetroEntrance(CityBuilding b)=>ServingRail && plan.Era>=5 && b.Landmark==CityLandmarkKind.None &&
             (b==stationAnnex || b.Kind==CityBuildingKind.Highrise) && ProgramOf(b,1)==CityInteriorUse.Metro;
 
         // On the industrial fringe most station approaches have no towers.

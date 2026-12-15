@@ -1,0 +1,266 @@
+// -cityMode StreetTransit. Two fixed towns exercise a compact shuttle and a
+// multi-stop route. Timetables, right-of-way and walking are all live.
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        // A short shuttle still has to complete its loop by 130 seconds.
+        // Larger circuits may take a full turn-speed lap plus one passenger
+        // exchange, departure and braking period per surveyed stop.
+        internal static int TransitDeadline(Commuter bus,float dt)
+        {
+            float exchange=Dwell+BusCruise/TrafficAcceleration+BusCruise/StopDeceleration;
+            float circuit=bus.Line.Length/TurnCruise+bus.Line.Stops.Count*exchange;
+            return Mathf.Max(1300,Mathf.CeilToInt(circuit/dt));
+        }
+
+        internal (int guides,int pads,int bridges,int cycle) ValidationStreetPaintCounts()
+        {
+            var surface=ValidationWalkSurface();
+            try
+            {
+                var attrs=new List<Vector4>();
+                surface.GetUVs(2,attrs);
+                int guides=0,pads=0,bridges=0,cycle=0;
+                var tags=surface.uv2;
+                for(int i=0;i<attrs.Count;++i)
+                {
+                    var m=attrs[i];
+                    if(m.w>0 && m.w<.5f)
+                    {
+                        if(tags[i].x!=7 || m.w<.08f || tags[i].y<-.01f || tags[i].y>10*m.w+.01f)
+                            throw new InvalidOperationException("guide outside concrete footway");
+                        ++guides;
+                        if(m.y>0 || m.z>0)++pads;
+                    }
+                    if(m.w==1.25f || m.w==2.25f)bridges++;
+                    if(tags[i].x==12 && m.w>=.5f && CityStreetTransit.CycleWidth(m.x,StreetClass.Arterial)>0)cycle++;
+                }
+                return(guides,pads,bridges,cycle);
+            }
+            finally{UnityEngine.Object.Destroy(surface);}
+        }
+
+        internal (int stops,int covers,int seats,int flags,int bays) ValidationServices()
+        {
+            int covers=0,seats=0,flags=0,bays=0;
+            foreach(var p in platforms)
+            {
+                var curb=p.Stop;
+                p.Bus.Line.Sample(curb.At,out var station,out var forward);
+                if(!p.Bus.Bus || !Riders.Contains(p.Bus) || Vector2.Distance(curb.Lane,station)>.02f ||
+                    Vector2.Dot(forward,curb.Ahead)<.997f)
+                    throw new InvalidOperationException("platform is not on the route");
+                if(p.Mast)
+                {
+                    ++flags;
+                    if(Mathf.Abs(p.Flag.y-.101f)>.003f || (p.Flag-Platform.Point(curb.Door)).magnitude<1)
+                        throw new InvalidOperationException("floating stop or pole in bus door");
+                }
+                if(p.Shelter)
+                {
+                    ++covers;
+                    float side=Vector2.Dot(new Vector2(p.Back.x,p.Back.z)-curb.Kerb,curb.Right);
+                    if(side<.5f*curb.Width+.23f || !transit.BoardingPath(curb))
+                        throw new InvalidOperationException("shelter obstructs the footway");
+                    foreach(var lamp in visibleLights)
+                    {
+                        var at=Quaternion.Inverse(p.Turn)*(lamp.Pole-p.Back);
+                        if(at.x>=-1.88f && at.x<=.4f && Mathf.Abs(at.z)<1.61f)
+                            throw new InvalidOperationException("lamp through the shelter roof");
+                    }
+                }
+                if(p.Seat)seats++;
+                if(p.Bay)bays++;
+            }
+            return(platforms.Count,covers,seats,flags,bays);
+        }
+        internal bool ValidationCovered(Commuter c)=>Covered(c);
+        internal string ValidationPlatformText()
+        {
+            foreach(var p in platforms)
+            {
+                if(!p.Shelter || !frame.Visible(p.Back,1))continue;
+                var cursor=frame.Screen(p.Back+Vector3.up*(PavementY+2.66f-p.Back.y));
+                if(PlatformAt(cursor,out var text))return text;
+            }
+            return "";
+        }
+        internal string ValidationHold(Commuter car)
+        {
+            if(car.Wait>0)return "boarding";
+            if(car.Line.SignalRoom(StreetSignals,streetTime,car.S+car.Half,car.Speed)<.4f)return "signal";
+            car.Line.Sample(car.S+1.6f,out var next,out var axis);
+            if(PedestrianAhead(next,axis,car.Half,car.Width))return "walkers";
+            return Obstructed(car,next,axis,false)?"traffic":"moving";
+        }
+
+        internal (Mesh model,Vector3 focus,string data) ValidationTransfer(CityViewResult result)
+        {
+            var probe=new LivingCitySurface(this){site=site,plan=result,family=family};
+            var access=new CityStreetAccess(result.City,result.Layout,CityMapRaster.Extent(result.City));
+            probe.rail=new CityStreetRail(result.City,access.Parcels);
+            if(!probe.ServingRail)throw new InvalidOperationException("terminal has no continuous tracks or platform");
+            probe.IndexLots();
+            var choices=result.Layout.Lots.SelectMany(l=>l.Buildings).Where(probe.MetroEntrance).ToList();
+            if(choices.Count==0)throw new InvalidOperationException("no served transfer hall in the large district");
+            var b=choices.First();
+            var railway=probe.rail;
+            probe.rail=null;
+            if(probe.MetroEntrance(b))
+                throw new InvalidOperationException("unserved station still shows a transfer sign");
+            probe.rail=railway;
+            if(probe.ProgramOf(b,1)!=CityInteriorUse.Metro || !HasInterior(b) ||
+                probe.ProgramOf(b,2)==CityInteriorUse.Metro || result.City.Station is not CityPoint node ||
+                (node-b.Centre).Length>185 || b.Construction!=0)
+                throw new InvalidOperationException("metro sign does not match ground-floor service");
+            var style=CityModernModels.StyleOf(family);
+            var plain=new CityLandmarkSpec(b,2,0,2,style,false);
+            var served=new CityLandmarkSpec(b,2,0,2,style,false,true);
+            if(served.Key==plain.Key || !served.Lower(0).Metro ||
+                served.Lower(0).Key==plain.Lower(0).Key || new CityLandmarkSpec(b,2,0,2,style,true,true).Metro)
+                throw new InvalidOperationException("station mesh key collision across eras or detail levels");
+            var mesh=new CityLandmarkGeometry(served).Build(false);
+            if(mesh.bounds.size.x>served.Width+.025f || mesh.bounds.size.z>served.Depth+.025f || mesh.bounds.min.y<-.001f)
+                throw new InvalidOperationException("metro exceeded the legal lot");
+            return(mesh,new Vector3(0,1.7f,-served.Depth*.5f+.13f),
+                $"transfer halls={choices.Count}, distance={(node-b.Centre).Length:F2}m, ground floor={probe.ProgramOf(b,1)}, "+
+                $"above={probe.ProgramOf(b,2)}, parcel={b.Kind} {served.Width}x{served.Depth}, LOD keys distinct");
+        }
+    }
+
+    public static partial class LivingCityPlayProbe
+    {
+        static async Task CheckStreetTransit()
+        {
+            var original=site;
+            int era=CityMapLayer.PreviewEra;
+            double oldDay=app.World.Day;
+            var catalog=new TownSiteCatalog(demo.Empire);
+            catalog.Refresh();
+            float angle=Mathf.PI*2/app.World.Width;
+            app.SetFieldSaveTestPause(true);
+            var survey=Task.Run(MakeLandmarkSurvey);
+            int shelters=0,bays=0,stops=0,wipers=0,boarded=0,tooltip=0;
+            try
+            {
+                CityMapLayer.PreviewEra=5;
+                foreach(int key in new[]{5,23})
+                {
+                    site=catalog.Sites.First(s=>s.Key==key);
+                    float unit=angle/site.Scale;
+                    double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                    app.World.Day+=noon-Math.Floor(noon);
+                    await CentreOn(site.Location,unit*5);
+                    await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==key && demo.Streets.Plan?.Era==5 &&
+                        demo.Streets.StreetsOpaque && demo.Streets.Paved && demo.Streets.BusCount>0,"shuttle "+key,80);
+                    await Frames(130);
+                    var view=demo.Streets;
+                    var ink=view.ValidationStreetPaintCounts();
+                    var staff=view.ValidationServices();
+                    Report($"MOBILITY town={key} paint (guide,pad,bridge,cycle)={ink} stops (served,canopy,bench,pole,bay)={staff} {view.ReportBuses()}");
+                    Check(ink.guides>0 && ink.pads>0 && staff.stops>0,"missing guides and crossing pads");
+                    stops+=staff.stops; shelters+=staff.covers; bays+=staff.bays;
+                    var fleet=view.Riders.ToArray();
+                    var bus=fleet.First(c=>c.Bus);
+                    var lots=demo.CityMaps.Access(site.Key).Parcels;
+                    var graph=view.Plan.City.Graph;
+                    int samples=0,overlap=0,offRoad=0,roof=0,halt=0,longest=0,firstLap=-1;
+                    float jump=0;
+                    var before=new Vector2[fleet.Length];
+                    var waiting=new Dictionary<string,int>();
+                    bool captured=false;
+                    int deadline=LivingCitySurface.TransitDeadline(bus,.1f);
+                    for(int i=1;i<=deadline;i++)
+                    {
+                        for(int j=0;j<fleet.Length;j++)before[j]=fleet[j].At;
+                        view.Tick(nav,demo.CityMaps,site,angle,.1f,view.Town,.1f);
+                        if(bus.Odometer>=bus.Line.Length && firstLap<0)firstLap=i;
+                        if(bus.Speed<.4f)
+                        {
+                            string r=view.ValidationHold(bus);
+                            waiting.TryGetValue(r,out int old);
+                            waiting[r]=old+1;
+                            longest=Math.Max(longest,++halt);
+                        }
+                        else halt=0;
+                        for(int j=0;j<fleet.Length;j++)
+                        {
+                            var car=fleet[j];
+                            var p=new CityPoint(car.At.x,car.At.y);
+                            var q=new CityPoint(car.Dir.x,car.Dir.y)*car.Half;
+                            if(!graph.InPaving(p,0))offRoad++;
+                            if(lots.Blocked(p-q,p+q,.96))roof++;
+                            for(int k=0;k<j;k++)if((car.At-fleet[k].At).sqrMagnitude<3.24f)overlap++;
+                            jump=Mathf.Max(jump,Vector2.Distance(car.At,before[j]));
+                            samples++;
+                        }
+                        if(i==1300)Report($"AT 130s town={key} driven={bus.Odometer:F2}/{bus.Line.Length:F2} m, {bus.Changes} fares, longest hold={longest*.1f:F1}s");
+                        if(i>=1300 && firstLap>0)break;
+                        if(!captured && bus.Wait>2.18f && bus.Wait<2.37f && view.ValidationCovered(bus) && bus.At.sqrMagnitude<131*131)
+                        {
+                            float parked=bus.Odometer;
+                            var p=bus.Stop.Kerb;
+                            await CentreOn(site.Offset(p),unit*47);
+                            await Frames(16);
+                            Check(view.Riders.Contains(bus) && Mathf.Abs(bus.Odometer-parked)<.001f,"paused route reset at curb");
+                            Shot($"service-{key}-boarding");
+                            var text=view.ValidationPlatformText();
+                            Report($"BOARDING {key} shelters={view.SheltersOnScreen}, users={view.PlatformUsers}, status={text}");
+                            boarded+=view.PlatformUsers;
+                            if(text.Contains("公交"))tooltip++;
+                            view.OpticClock=36;
+                            view.Column(new Color(1,.4f,0,.92f));
+                            await Wait(()=>view.Moisture.x>.8f,"rain at stop",14);
+                            view.ProbeAdvanceFilm(7);
+                            await Frames(12);
+                            wipers+=view.WipersMoving;
+                            Report($"RAIN {key} wipers={view.WipersMoving} amount={view.Moisture.x:F2} indoor kit={bus.Passenger.Outside01:F2}");
+                            Shot($"service-{key}-rain");
+                            view.Column(Color.clear);
+                            await Wait(()=>view.Moisture.x<.01f,"rain ends",14);
+                            view.ProbeAdvanceFilm(40);
+                            await CentreOn(site.Location,unit*5);
+                            await Frames(18);
+                            captured=true;
+                        }
+                        if(i%55==0)await Frames(1);
+                    }
+                    Report($"SHUTTLE {key} samples={samples} outside={offRoad} roofs={roof} close={overlap} max={jump:F3}m limit={deadline*.1f:F1}s "+
+                        $"lap={(firstLap<0?-1:firstLap*.1f):F1}s driven={bus.Odometer:F1}m length={bus.Line.Length:F1}m "+
+                        $"changes={bus.Changes} idle={string.Join(",",waiting.Select(q=>q.Key+"="+q.Value))}");
+                    Check(offRoad==0 && roof==0 && overlap==0 && jump<1.21f && bus.Changes>0 && firstLap>0,
+                        "unsafe or stalled route "+key);
+                    await CentreOn(site.Location,unit*1.78f);
+                    await Frames(37);
+                    Check(view.Riders.Count==0 && view.ValidationServices().stops==0,"remote buses still ticking");
+                }
+                var model=demo.Streets.ValidationTransfer(await survey);
+                try
+                {
+                    Report("INTERCHANGE "+model.data);
+                    LandmarkStudio(demo.Streets,new[]{model.model},"service-scale-entrance",false,.5f,model.focus);
+                }
+                finally{UnityEngine.Object.Destroy(model.model);}
+                Report($"STOPS active={stops} roofs={shelters} bays={bays} wipers={wipers} fares={boarded} hover={tooltip}");
+                Check(stops>0 && shelters>0 && bays>0 && wipers>0 && boarded>0 && tooltip>0,
+                    "missing live covered service");
+            }
+            finally
+            {
+                if(demo.Streets?.WeatherFixture)UnityEngine.Object.Destroy(demo.Streets.WeatherFixture);
+                CityMapLayer.PreviewEra=era;
+                app.World.Day=oldDay;
+                site=original;
+            }
+        }
+    }
+}
+#endif

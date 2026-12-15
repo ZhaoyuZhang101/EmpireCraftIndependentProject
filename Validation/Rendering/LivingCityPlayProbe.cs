@@ -1226,7 +1226,9 @@ namespace Orbis.Flat
             var lots=demo.CityMaps.Access(site.Key).Parcels;
             var graph=layer.Plan.City.Graph;
             bool sawStop=false,boarding=false;
-            for(int time=0;time<1300;time++)
+            int deadline=LivingCitySurface.TransitDeadline(depot,delta);
+            Report($"TIMETABLE route={depot.Line.Length:F1}m stops={depot.Line.Stops.Count} deadline={deadline*delta:F1}s");
+            for(int time=0;time<deadline && (time<1300 || depot.Odometer<depot.Line.Length);time++)
             {
                 for(int i=0;i<layer.Riders.Count;i++)swept[i]=layer.Riders[i].At;
                 // Advance both clocks. Freezing pedestrians while stepping only

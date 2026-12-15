@@ -14,6 +14,7 @@ namespace Orbis.Flat
             internal float Wait,Odometer,S,Speed,ToStop;
             internal Vector2 At,Dir;
             internal bool Bus,Board;
+            internal bool WillBoard=>Occupants==0 || Occupants<28 && Changes%3!=2;
             internal bool Patrol,Responding,AtScene,BridgeDuty;
             internal float ToIncident;
             internal float Half=>Bus?3.14f:1.98f;
@@ -48,6 +49,8 @@ namespace Orbis.Flat
         void ClearTransit()
         {
             CancelPatrolCall();
+            platforms.Clear();
+            platformBed=null;
             bridgeWeather=default;
             PatrolCarsDrawn=RoadBeams=Responses=0;
             laneSurvey=null;
@@ -77,6 +80,7 @@ namespace Orbis.Flat
                 }
                 if(bus)
                 {
+                    platformBed=null;
                     car.ToStop=19f;
                     uint seed=TownCrowdResident.Hash(unchecked((uint)site.Key*3697u+(uint)route));
                     car.Passenger=new TownCrowdResident("乘客",seed,TownProfession.Commoner,(seed&1)==0);
@@ -117,6 +121,7 @@ namespace Orbis.Flat
             return crossings && PedestrianAhead(at,dir,car.Half,car.Width);
         }
         const float Dwell=4.8f;
+        const float BusCruise=7.22f,TurnCruise=3.7f,TrafficAcceleration=2.78f,StopDeceleration=3.1f;
         internal void TickCommute(float dt)
         {
             if(dt<=0)return;
@@ -142,15 +147,15 @@ namespace Orbis.Flat
                 }
                 float remain=car.Bus?car.ToStop:car.Responding?car.ToIncident:float.PositiveInfinity;
                 var ahead=car.Line.Point(car.S+6)-car.At;
-                float cruise=car.Bus?7.22f:car.Responding?12f:car.Patrol?5.14f:8.8f+car.Paint*.38f;
-                if(Vector2.Dot(ahead,car.Dir)<4.6f) cruise=3.7f;
-                float target=Mathf.Min(cruise,Mathf.Sqrt(6.2f*remain));
+                float cruise=car.Bus?BusCruise:car.Responding?12f:car.Patrol?5.14f:8.8f+car.Paint*.38f;
+                if(Vector2.Dot(ahead,car.Dir)<4.6f) cruise=TurnCruise;
+                float target=Mathf.Min(cruise,Mathf.Sqrt(2*StopDeceleration*remain));
                 float limit=car.Line.SignalRoom(StreetSignals,streetTime,car.S+car.Half,car.Speed);
                 target=Mathf.Min(target,Mathf.Sqrt(7.2f*limit));
                 float look=Mathf.Min(limit,Mathf.Min(remain,1.6f+car.Speed*.58f));
                 car.Line.Sample(car.S+look,out var future,out var axis);
                 if(Obstructed(car,future,axis,true))target=0;
-                car.Speed=Mathf.MoveTowards(car.Speed,target,(car.Speed>target?6f:2.78f)*dt);
+                car.Speed=Mathf.MoveTowards(car.Speed,target,(car.Speed>target?6f:TrafficAcceleration)*dt);
                 float d=Mathf.Min(limit,Mathf.Min(remain,car.Speed*dt));
                 if(d>=limit)car.Speed=0;
                 if(d<=0 && remain>.01f)continue;
@@ -169,7 +174,7 @@ namespace Orbis.Flat
                         continue;
                     }
                     car.Wait=Dwell;
-                    car.Board=car.Occupants==0 || (car.Occupants<28 && car.Changes%3!=2);
+                    car.Board=car.WillBoard;
                     car.Speed=0;
                 }
             }
@@ -184,6 +189,7 @@ namespace Orbis.Flat
         bool TransitAt(Vector2 cursor,out string text)
         {
             if(RailAt(cursor,out text))return true;
+            if(PlatformAt(cursor,out text))return true;
             foreach(var car in Riders)
             {
                 var p=OnRoad(car.At)+Vector3.up*(car.Bus?1.55f:.88f);
@@ -200,6 +206,7 @@ namespace Orbis.Flat
         void DrawTransit(bool footpathsChanged)
         {
             PatrolCarsDrawn=RoadBeams=0;
+            SheltersOnScreen=BusBaysOnScreen=PlatformUsers=WipersMoving=0;
             DrawSignals();
             float ppm=frame.PixelsPerMetre;
             bool retreating=ppm<lastTransitScale;
@@ -236,21 +243,15 @@ namespace Orbis.Flat
             }
             DispatchPatrol();
             TickCommute(streetDelta);
+            DrawPlatforms();
             foreach(var car in Riders)
             {
-                if(car.Bus)
-                {
-                    foreach(var stop in car.Line.Stops)
-                    {
-                        var marker=stop.Kerb+stop.Ahead*2.65f;
-                        var location=new Vector3(marker.x,.176f,marker.y);
-                        if(frame.Visible(location,4))
-                            Enqueue(TownArchitecture.RoadVehicle(8),Matrix4x4.TRS(location,
-                                Quaternion.LookRotation(new Vector3(stop.Ahead.x,0,stop.Ahead.y)),Vector3.one));
-                    }
-                }
                 var centre=OnRoad(car.At);
-                if(!frame.Visible(centre,4)) continue;
+                if(!frame.Visible(centre,4))
+                {
+                    if(car.Bus && car.Wait<=0) DrawPassenger(car,Matrix4x4.identity);
+                    continue;
+                }
                 float tilt=(RoadBed(car.At+car.Dir*1.3f)-RoadBed(car.At-car.Dir*1.3f))/2.6f;
                 var axis=new Vector3(car.Dir.x,tilt,car.Dir.y);
                 var basis=Matrix4x4.TRS(centre,Quaternion.LookRotation(axis),Vector3.one);
@@ -271,19 +272,8 @@ namespace Orbis.Flat
                         basis*Matrix4x4.Translate(new Vector3(1.042f+slide*.068f,0,2.35f+side*(.25f+slide*.47f))));
                 }
                 DrawRoadLights(car,basis);
-                if(!car.Bus || car.Wait<=.72f || car.Wait>=Dwell-.72f || actors==null ||
-                    frame.PixelsPerMetre<8 || actors.SubmittedPeople>=actors.Limit)continue;
-                bool boarding=car.Board;
-                var kerb=car.Stop.Kerb+car.Stop.Ahead*2.35f;
-                var edge=new Vector3(kerb.x,.173f,kerb.y);
-                var entry=basis.MultiplyPoint3x4(new Vector3(.72f,.445f,2.35f));
-                float progress=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.72f,Dwell-.72f,car.Wait));
-                var direction=boarding?entry-edge:edge-entry;
-                direction.y=0;
-                car.Passenger.Motion=TownStreetMotion.Walk;
-                car.Passenger.RainDoor(Mathf.InverseLerp(.05f,.6f,boarding ? progress : 1-progress));
-                actors.Add(car.Passenger,500+car.Route,Matrix4x4.TRS(Vector3.Lerp(edge,entry,boarding?1-progress:progress),
-                    Quaternion.LookRotation(direction),Vector3.one),streetTime);
+                if(StreetRainAmount>.038f && ppm>=18f)DrawWipers(car,basis);
+                if(car.Bus)DrawPassenger(car,basis);
             }
         }
     }
