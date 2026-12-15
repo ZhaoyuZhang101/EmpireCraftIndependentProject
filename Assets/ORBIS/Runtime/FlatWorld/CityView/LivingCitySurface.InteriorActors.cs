@@ -208,7 +208,7 @@ namespace Orbis.Flat
                 var r=cast.Person;
                 if (r==null || r.AtWork!=null || r==Keeper || r.Drawn) continue;
                 var duty=interiorUse==CityInteriorUse.Residence ? HouseholdTask(i) : OccupationTask(i);
-                if (duty.Hidden) {cast.Placed=false;continue;}
+                if (duty.Hidden) {cast.Placed=cast.Present=false;continue;}
                 var previous=cast.At;
                 bool stepping=cast.Placed && !snap;
                 bool moving=PlaceInRoom(ref cast,duty,snap);

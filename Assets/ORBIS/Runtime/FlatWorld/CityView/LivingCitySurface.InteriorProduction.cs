@@ -397,7 +397,9 @@ namespace Orbis.Flat
                 case CityInteriorUse.Hospital:
                     if(active)WardMonitors(t);
                     if(roomLevel!=1)break;
-                    bool responding=active && OnTask(4,LabourCycle.Push);
+                    // The slide, doors and wheels keep moving while the
+                    // porter changes from guiding to taking the handles.
+                    bool responding=active && AtPost(4);
                     var visit=new CityInteriorMotion.Emergency(responding?MedicalRun:0);
                     var trolley=new Vector3(visit.TrolleyX,.017f,visit.TrolleyZ);
                     var heading=Quaternion.Euler(0,visit.Yaw,0);

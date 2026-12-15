@@ -175,7 +175,7 @@ namespace Orbis.Flat
                 Discharge=.774f,Handle=1.067f;
             internal readonly float Van,Doors,TrolleyX,TrolleyZ,Yaw,Wheels,Admission,Rise,ExitX,ExitZ,ExitHeading;
             readonly float standBy;
-            internal readonly bool Boarding,Unloading,WalkingOut,Flash;
+            internal readonly bool Boarding,Unloading,WalkingOut,Flash,Approaching;
             internal Emergency(float t)
             {
                 // Unload along the vehicle axis. The rear hinge and the
@@ -200,6 +200,7 @@ namespace Orbis.Flat
                 WalkingOut=t>=Discharge && t<.993f;
                 Flash=t>=.008f && t<.313f || t>.864f && t<.995f;
                 standBy=-1.723f+.877f*(Ease(.055f,.149f,t)-Ease(.834f,.894f,t));
+                Approaching=t>.055f && t<.149f || t>.834f && t<.894f;
                 Rise=Ease(.712f,Discharge,t);
                 ExitX=1.916f-2.286f*Ease(Discharge,.88f,t)+.37f*Ease(.907f,.958f,t);
                 ExitZ=1.228f-6.135f*Ease(.813f,.997f,t);
@@ -208,15 +209,27 @@ namespace Orbis.Flat
 
             // Furnishings follow the plot's aspect ratio. Han residents
             // retain a physical height and reach, even during a corner.
-            internal (float x,float z,float heading) AlongBed(float sx,float sz,bool porter)
+            internal (float x,float z,float heading,bool gripping) AlongBed(float sx,float sz,bool porter)
             {
                 double turn=Yaw*(Math.PI/180);
                 float dx=(float)Math.Sin(turn),dz=(float)Math.Cos(turn);
                 float length=(float)Math.Sqrt(dx*dx*sx*sx+dz*dz*sz*sz);
                 float reach=porter?Handle+.543f/length:.829f/length;
                 float x=TrolleyX-dx*reach,z=TrolleyZ-dz*reach;
-                if(porter && Yaw>=90)x=Math.Min(x,standBy);
-                return (x,z,(float)(Math.Atan2(sx*dx,sz*dz)*(180/Math.PI)));
+                // The slide handles the first and last part of the trip.
+                // A porter waiting clear of the doors has no bar to hold.
+                bool holding=porter && (Yaw<90 || x<=standBy);
+                if(porter && !holding)x=standBy;
+                return (x,z,(float)(Math.Atan2(sx*dx,sz*dz)*(180/Math.PI)),holding);
+            }
+
+            // Relative CRT deflection at one point in a single heart beat.
+            internal static float Trace(float phase)
+            {
+                static float Peak(float x,float span)=>Math.Max(0,1-Math.Abs(x)/span);
+                return .021f*Peak(phase-.177f,.073f)-.067f*Peak(phase-.338f,.04f)
+                    +.179f*Peak(phase-.401f,.038f)-.086f*Peak(phase-.466f,.041f)
+                    +.053f*Peak(phase-.724f,.132f);
             }
         }
 

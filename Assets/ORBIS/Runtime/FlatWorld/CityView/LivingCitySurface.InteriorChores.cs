@@ -337,6 +337,12 @@ namespace Orbis.Flat
                 return new(0,0,0,LabourCycle.None,"院外",hidden:true);
             }
             var porter=job.AlongBed(RoomScale.x,RoomScale.z,true);
+            if(!porter.gripping)
+            {
+                float yaw=90-180*(Ease(.82f,.84f,t)-Ease(.89f,.91f,t));
+                return new(porter.x,porter.z,yaw,job.Approaching?LabourCycle.None:LabourCycle.Inspect,
+                    job.Unloading?"引导接车":"检查后舱",walking:job.Approaching,following:true);
+            }
             return new(porter.x,porter.z,porter.heading,LabourCycle.PushStep,
                 job.Unloading?"急诊接车":job.Boarding?"推床前往病房":"空床回位",following:true);
         }

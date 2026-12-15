@@ -202,7 +202,7 @@ namespace Orbis.Flat
             // Project the entire rotating stretcher, including its handle.
             // The only allowed intersection with the van is a straight
             // transfer above the deck through fully opened rear doors.
-            int loading=0,unloading=0,turns=0,handovers=0;
+            int loading=0,unloading=0,turns=0,handovers=0,grips=0,releases=0;
             float gap=float.PositiveInfinity;
             var old=new Emergency(0);
             float[] scales={.6f,.7f,.75f,.82f,1,1.32f};
@@ -241,6 +241,16 @@ namespace Orbis.Flat
                 {
                     var worker=m.AlongBed(sx,sz,true);
                     Check(worker.z> -3.5f && worker.x> -3.53f,"porter hit entry wall or stairs");
+                    if(worker.gripping!=old.AlongBed(sx,sz,true).gripping)
+                    {
+                        if(worker.gripping)grips++;else releases++;
+                    }
+                    float reachX=(m.TrolleyX-Emergency.Handle*s-worker.x)*sx;
+                    float reachZ=(m.TrolleyZ-Emergency.Handle*c-worker.z)*sz;
+                    float reach=Mathf.Sqrt(reachX*reachX+reachZ*reachZ);
+                    Check(worker.gripping?Math.Abs(reach-.543f)<.0001f:reach>.5429f && m.Yaw==90,
+                        "porter lost the handles or pushed an empty space");
+                    Check(!worker.gripping || m.Wheels>0 || m.Doors>.998f,"porter reaching through ambulance doors");
                     if(!m.WalkingOut)continue;
                     float dx=(m.ExitX-worker.x)*sx,dz=(m.ExitZ-worker.z)*sz;
                     gap=Math.Min(gap,Mathf.Sqrt(dx*dx+dz*dz));
@@ -248,9 +258,9 @@ namespace Orbis.Flat
                 }
                 old=m;
             }
-            Check(gap>.6f && turns>800 && loading>300 && unloading>300 && handovers>350 &&
+            Check(grips==36 && releases==36 && gap>.6f && turns>800 && loading>300 && unloading>300 && handovers>350 &&
                 old.Doors==0 && old.Wheels==0,"incomplete emergency call or blocked discharge");
-            Report($"WARD samples=7201 plots=36 door-out={unloading} door-back={loading} turns={turns} handover={handovers} gap={gap:F3}m");
+            Report($"WARD samples=7201 plots=36 door-out={unloading} door-back={loading} turns={turns} handover={handovers} grip/release={grips}/{releases} gap={gap:F3}m");
         }
 
         static void CheckRetailMotion()

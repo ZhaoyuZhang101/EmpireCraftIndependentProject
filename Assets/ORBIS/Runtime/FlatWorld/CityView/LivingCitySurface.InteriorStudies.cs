@@ -100,15 +100,28 @@ namespace Orbis.Flat
             for(int unit=0;unit<2;unit++)
             {
                 if(!OnTask(unit+1,LabourCycle.Rest))continue;
-                if(unit==1 && roomLevel==1 && staffCount>=5 && MedicalRun<CityInteriorMotion.Emergency.Admitted)continue;
+                if(unit==1 && roomLevel==1 && staffCount>=5 &&
+                    (MedicalRun<CityInteriorMotion.Emergency.Admitted || MedicalRun>=.712f))continue;
+                if(unit==0)
+                {
+                    var feet=staff[1].At;
+                    float breath=.98f+.021f*Mathf.Sin(seconds*1.38f);
+                    Put(Piece.Quilt,new Vector3(feet.x,.713f,feet.z+.497f/RoomScale.z),
+                        Quaternion.identity,new Vector3(.629f,breath,.789f/RoomScale.z));
+                }
                 float x=unit==0?-3.251f:2.766f;
                 float phase=Mathf.Repeat(seconds*(unit==0?.938f:1.074f)+unit*.317f,1);
-                for(int j=0;j<9;j++)
+                // Sample the trace at a fixed spatial pitch. Join adjacent
+                // heights so a narrow QRS spike cannot blink out while moving.
+                float previous=CityInteriorMotion.Emergency.Trace(phase);
+                const int samples=20;
+                for(int j=1;j<=samples;j++)
                 {
-                    float p=j*.107f;
-                    float q=Mathf.Repeat(phase-p,1);
-                    float h=q<.12f?.25f:q<.26f?.103f:.025f;
-                    Mark(Piece.ScreenRow,x+p-.435f,1.561f-h*.5f,3.568f,.094f,h,.018f);
+                    float p=(float)j/samples;
+                    float next=CityInteriorMotion.Emergency.Trace(Mathf.Repeat(phase-p,1));
+                    Mark(Piece.ScreenRow,x-.4935f+p*.94f,1.55f+Mathf.Min(previous,next),3.568f,
+                        .048f,.033f+Mathf.Abs(next-previous),.018f);
+                    previous=next;
                 }
             }
         }
