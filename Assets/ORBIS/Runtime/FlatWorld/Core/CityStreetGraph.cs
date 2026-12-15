@@ -138,14 +138,26 @@ namespace Orbis.Flat
 
         public int NodeAt(CityPoint p)
         {
-            int ci = C(p.X), cj = C(p.Y);
-            if (nodeCells.TryGetValue(Key(ci, cj), out var list))
-                foreach (int n in list) if (CityPoint.Distance(Nodes[n].P, p) < NodeEps) return n;
-            var node = new StreetNode { Id = Nodes.Count, P = p };
-            Nodes.Add(node);
-            if (!nodeCells.TryGetValue(Key(ci, cj), out list)) nodeCells[Key(ci, cj)] = list = new List<int>();
-            list.Add(node.Id);
-            return node.Id;
+            // Positions on opposite sides of a spatial index boundary still
+            // refer to the same abutment. Almost every query visits one cell.
+            int right=C(p.X+NodeEps),top=C(p.Y+NodeEps);
+            int best=-1;
+            double limit=NodeEps*NodeEps;
+            for(int x=C(p.X-NodeEps);x<=right;x++)
+            for(int y=C(p.Y-NodeEps);y<=top;y++)
+            {
+                if(!nodeCells.TryGetValue(Key(x,y),out var list))continue;
+                foreach(int id in list)
+                {
+                    var d=Nodes[id].P-p;
+                    double square=CityPoint.Dot(d,d);
+                    if(square==0)return id;
+                    if(square<limit){best=id;limit=square;}
+                }
+            }
+            if(best>=0)return best;
+            NodeAtExact(p);
+            return Nodes.Count-1;
         }
 
         int AddEdge(int a, int b, StreetClass cls, byte era, bool bridge = false)
@@ -258,6 +270,13 @@ namespace Orbis.Flat
                     // endpoints of the new segment landing on an existing edge (T junction)
                     if (CityGeometry.SegmentDistance(a, p, q, out _) < NodeEps) cuts.Add((0, id, a));
                     if (CityGeometry.SegmentDistance(b, p, q, out _) < NodeEps) cuts.Add((1, id, b));
+                    // The old bridge or gate approach is often laid first.
+                    // Preserve its node when a later boulevard just touches
+                    // it, including the ends of a shared collinear section.
+                    if (CityGeometry.SegmentDistance(p, a, b, out double start) < NodeEps && start>0 && start<1)
+                        cuts.Add((start, id, p));
+                    if (CityGeometry.SegmentDistance(q, a, b, out double end) < NodeEps && end>0 && end<1)
+                        cuts.Add((end, id, q));
                 }
             }
             cuts.Sort((x, y) => x.t.CompareTo(y.t));

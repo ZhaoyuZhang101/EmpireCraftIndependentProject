@@ -94,6 +94,31 @@ static class CityBridgeRegression
                 "an unserved hamlet acquired a circular bridge");
         }
 
+        // The bank stub may already be present when the new ring street
+        // is laid across its end. A millimetre error or cell seam must not
+        // leave the roads connected only by the printed line.
+        foreach(double x in new[]{-64.0,0,37,64,128})
+        foreach(int sign in new[]{-1,1})
+        {
+            var roads=new CityStreetGraph();
+            var end=new CityPoint(x+sign*.003,18.001);
+            roads.Insert(new CityPoint(x+sign*.003,48),end,StreetClass.Trunk,0);
+            int node=roads.NodeAt(end);
+            Check(roads.NodeAt(new CityPoint(x-sign*.003,18))==node,"index split a junction at "+x);
+            roads.Insert(new CityPoint(x-25,18),new CityPoint(x+25,18),StreetClass.Street,2);
+            Check(roads.Degree(node)==3,"new ring ignored the end of a former causeway");
+            Check(roads.Edges.Count(e=>e.Alive && e.Class==StreetClass.Trunk && e.Era==0)==1,"approach changed owner");
+            var restored=CityStreetGraph.Decode(roads.Encode());
+            Check(restored.Degree(node)==3 && restored.NodeAt(end)==node,"road junction lost on reload");
+        }
+        {
+            var parallel=new CityStreetGraph();
+            parallel.Insert(new CityPoint(12,0),new CityPoint(34,0),StreetClass.Trunk,0);
+            parallel.Insert(new CityPoint(0,0),new CityPoint(50,0),StreetClass.Street,2);
+            Check(parallel.Edges.Count(e=>e.Alive)==3 && parallel.Degree(parallel.NodeAt(new CityPoint(12,0)))==2,
+                "a new collinear run bypassed both old junctions");
+        }
+
         // The last metre after a snap can be across a narrow stream that
         // the 10 m strategic field and the original midpoint test both miss.
         for(int i=0;i<6;i++)
