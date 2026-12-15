@@ -155,6 +155,34 @@ namespace Orbis.Flat
             return string.Join(" | ",parts);
         }
 
+        internal float SharedRailCells(int first,int second,int terminus,out double worst)
+        {
+            worst=0;
+            TownMapRoad Arm(int other)
+            {
+                if(!railDrawing.TryGetValue((Math.Min(other,terminus),Math.Max(other,terminus)),out var line) ||
+                    line.Frame!=railFrame)return null;
+                return line.Track;
+            }
+            var a=Arm(first);
+            var b=Arm(second);
+            if(a==null || b==null)return 0;
+            float common=0;
+            // Compare equal chain distances from the stop, in either service
+            // direction. A coincident map dash without a shared train fails.
+            for(int j=0;j<=160;j++)
+            {
+                double distance=j*.05*angle;
+                if(distance>Math.Min(a.TotalLength,b.TotalLength))break;
+                float p=(float)(distance/a.TotalLength),q=(float)(distance/b.TotalLength);
+                double delta=Separation(a.At(first<terminus?1-p:p),b.At(second<terminus?1-q:q))/angle;
+                if(delta>.009)break;
+                worst=Math.Max(worst,delta);
+                common=j*.05f;
+            }
+            return common;
+        }
+
         internal void VerifyPassengerSeats(FlatScrollNavigator nav)
         {
             foreach(var pair in railDrawing)
@@ -501,8 +529,15 @@ namespace Orbis.Flat
                 string fixture=roads.PassengerDigest(keys,out int active,out int missing,out int absent);
                 Report($"RESTORED active={active} missing={missing} absent={absent} {fixture}");
                 Report("PRINT "+roads.PassengerClearance(keys,out int faults));
+                void VerifyTrunk()
+                {
+                    float shared=roads.SharedRailCells(5,28,53,out var error);
+                    Report($"TRUNK #53 shared={shared:F2} cells, max-delta={error:F6} cells, portals={roads.RailPortals}");
+                    Check(shared>=5 && roads.RailPortals<=3,"parallel tunnels at the common eastern station");
+                }
                 ClearShot(fresh?"rail-delta":"rail-delta-reopened");
                 Check(active==3 && missing==0 && absent==0 && faults==0,"missing or obstructed island rail service");
+                VerifyTrunk();
                 if(!fresh)return fixture;
                 foreach(float ppt in new[]{106f,62f,36f,71f})
                 {
@@ -512,6 +547,7 @@ namespace Orbis.Flat
                     Report($"MAG {ppt:F1} regional={demo.RegionVisible} {trace}");
                     Report("PRINT "+roads.PassengerClearance(keys,out faults));
                     ClearShot("rail-delta-"+Mathf.RoundToInt(ppt));
+                    VerifyTrunk();
                     Check(trace==fixture && faults==0,"island service changed with magnification");
                 }
                 var access=demo.CityMaps.Access(5)?.Railway;

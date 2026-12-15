@@ -49,7 +49,8 @@ namespace Orbis.Flat
             way.Add(entry.B);
             entry.Bypasses=0;
             if(left?.Covered==false && right?.Covered==false && line.Tiles.Count<=16 &&
-                LinkNearbyPlatforms(line,way,left,right))
+                (LinkNearbyPlatforms(line,way,left,right,true) ||
+                    LinkNearbyPlatforms(line,way,left,right,false)))
             {
                 entry.Bypasses=1;
                 return way.ToArray();
@@ -145,12 +146,38 @@ namespace Orbis.Flat
             return changes;
         }
 
+        // Trains using the same approach should merge before the built-up
+        // blocks. Derive that switch from the timetable's surveyed corridors,
+        // independently of which branch happens to be rendered first.
+        double SharedPassengerLead(IntercityRailLink route,TownSite town,CityRailTerminal terminal,bool positive)
+        {
+            if(!published.TryStation(town.Key,out var station) || station.Degree<2)return 0;
+            double unit=angle/town.Scale;
+            var axis=terminal.Axis*(positive?1:-1);
+            double shortest=double.MaxValue;
+            int count=0;
+            bool current=false;
+            foreach(var branch in station.Services)
+            {
+                if(branch.Tiles.Count>16)continue;
+                var direction=RegionalPassengerService.Approach(town,map,branch)-terminal.Stop;
+                double ahead=CityPoint.Dot(axis,direction);
+                if(ahead<unit*2.2 || ahead<.92*direction.Length)continue;
+                if(branch==route)current=true;
+                count++;
+                shortest=Math.Min(shortest,ahead);
+            }
+            if(!current || count<2)return 0;
+            double lead=Math.Min(unit*6.15,shortest*.968);
+            return lead>(positive?terminal.PositiveReach:terminal.NegativeReach)+unit*.61?lead:0;
+        }
+
         // Adjacent cities may be only a few cells apart. Their surveyed stops
         // can be well off both city-centre cells, so retaining those centres as
         // waypoints would double back through houses and produce several tiny
         // tunnel openings. Fit one curve between the actual platform tangents.
         bool LinkNearbyPlatforms(IntercityRailLink line,List<PlanetLocation> way,
-            CityRailTerminal a,CityRailTerminal b)
+            CityRailTerminal a,CityRailTerminal b,bool junction)
         {
             if(boundWorld==null)return false;
             foreach(int tile in line.Tiles)
@@ -177,10 +204,25 @@ namespace Orbis.Flat
             double reachA=positive?a.PositiveReach:a.NegativeReach;
             double reachB=(negative?b.NegativeReach:b.PositiveReach)*to.Scale/from.Scale;
             double share=Math.Min(1,distance*.71/(reachA+reachB));
-            var start=p+head*Math.Max(6,(reachA-1)*share);
+            double sharedA=junction?SharedPassengerLead(line,from,a,positive):0;
+            double sharedB=junction?SharedPassengerLead(line,to,b,!negative):0;
+            if(junction && sharedA==0 && sharedB==0)return false;
+            if(sharedA>distance+unit*.75 || sharedB*to.Scale/from.Scale>distance+unit*.75)return false;
+            var start=p+head*(sharedA>0?sharedA:Math.Max(6,(reachA-1)*share));
             var end=q-tail*Math.Max(6,(reachB-to.Scale/from.Scale)*share);
+            // Anchor the shared switch on the platform's own spherical
+            // chart. Building it in another city's tangent plane would
+            // separate the nominally shared routes by several metres.
+            var switchA=RailGeo(from,start);
+            var switchB=sharedB>0?RailGeo(to,b.Stop+b.Axis*(negative?-sharedB:sharedB)):RailGeo(from,end);
+            if(sharedB>0)
+            {
+                end=RailLocal(from,switchB);
+                tail=(q-end).Normalized;
+            }
             double length=CityPoint.Distance(start,end);
-            if(length<unit*.45)return false;
+            if(length<unit*.45 || junction && length+CityPoint.Distance(start,p)+
+                CityPoint.Distance(end,q)>distance*1.62)return false;
             var u=start+head*(length*.31);
             var v=end-tail*(length*.31);
             railTowns.Clear();
@@ -195,13 +237,13 @@ namespace Orbis.Flat
             // can make a cusp immediately outside a common throat. Join two
             // circular arcs by their common tangent instead. Keep this small
             // search off the ordinary, forward facing station path.
-            if(Math.Min(CityPoint.Dot(head,chord),CityPoint.Dot(tail,chord))<.18)
+            if(junction || Math.Min(CityPoint.Dot(head,chord),CityPoint.Dot(tail,chord))<.18)
             {
-                for(int trial=0;trial<5;trial++)
+                for(int trial=0;trial<(junction?6:5);trial++)
                 {
-                    double radius=unit*(.46+.066*((trial+1)/2)*(trial%2==0?1:-1));
+                    double radius=unit*(junction?.466-.041*trial:.46+.066*((trial+1)/2)*(trial%2==0?1:-1));
                     if(!TangentRoute(start,end,head,tail,radius,unit,from,way[0],way[way.Count-1],
-                        out var turn,out double extra))continue;
+                        out var turn,out double extra,junction))continue;
                     Score(turn,extra*.15+unit*unit*.066/radius);
                 }
                 if(found)return true;
@@ -235,6 +277,11 @@ namespace Orbis.Flat
 
             void Score(PlanetLocation[] candidate,double penalty)
             {
+                if(junction)
+                {
+                    candidate[1]=switchA;
+                    candidate[candidate.Length-2]=switchB;
+                }
                 bool underground=false;
                 for(int i=1;i<candidate.Length;i++)
                 {

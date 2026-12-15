@@ -78,6 +78,8 @@ namespace Orbis.Flat
     {
         const int PortalBudget=28;
         readonly List<GameObject> railMouths=new();
+        readonly (PlanetLocation point,PlanetVector axis)[] railPortalLocations=
+            new (PlanetLocation,PlanetVector)[PortalBudget];
         internal int RailPortals {get;private set;}
 
         // A symmetric chord keeps the leading truck and trailing truck
@@ -103,10 +105,26 @@ namespace Orbis.Flat
             foreach(var mouth in track.PassengerPortals)
             {
                 if(RailPortals>=PortalBudget)break;
-                if(Separation(centre,track.At(mouth.position))>radius+angle*.25f)continue;
+                var at=track.At(mouth.position);
+                if(Separation(centre,at)>radius+angle*.25f)continue;
+                // Two timetable entries can share a single physical portal.
+                // Coincident endpoints alone do not establish the facing.
+                float span=(float)Math.Min(.075,.11*angle/track.TotalLength);
+                var axis=(PlanetCoordinateSystem.SurfaceNormal(track.At(Mathf.Clamp01(mouth.position+span)))-
+                    PlanetCoordinateSystem.SurfaceNormal(track.At(Mathf.Clamp01(mouth.position-span))))*mouth.facing;
+                bool occupied=false;
+                for(int i=0;i<RailPortals;i++)
+                {
+                    var other=railPortalLocations[i];
+                    if(Separation(other.point,at)>angle*.19)continue;
+                    double dot=PlanetVector.Dot(other.axis,axis);
+                    if(dot>0 && dot*dot>PlanetVector.Dot(axis,axis)*PlanetVector.Dot(other.axis,other.axis)*.91)
+                    {occupied=true;break;}
+                }
+                if(occupied)continue;
                 if(RailPortals==railMouths.Count)railMouths.Add(TownArchitecture.PassengerPortal(root));
                 if(PosePassenger(railMouths[RailPortals].transform,nav,track,mouth.position,
-                    mouth.facing,angle*.046f,0))RailPortals++;
+                    mouth.facing,angle*.046f,0))railPortalLocations[RailPortals++]=(at,axis);
             }
         }
 
