@@ -137,17 +137,56 @@ namespace Orbis.Flat
                     foreach(var b in lot.Buildings)occupied.Add(b.Footprint);
                 }
                 bool elevated=city.Era>=5;
+                // Survey one viable interchange before allocating long
+                // outer corridors. The terminal and its reserved rail land
+                // can change which of the former trunk routes survive.
+                List<int> linked=null;
+                if(elevated && city.Chronicle.Transit.Count>0)
                 foreach(var candidate in routes)
                 {
+                    if(!NearMetro(candidate.nodes))continue;
+                    var line=Fit(candidate.nodes,true);
+                    if(line==null || !line.Stops.Exists(s=>s.Interchange!=0))continue;
+                    Accept(line);
+                    linked=candidate.nodes;
+                    if(network.Lines.Count>=limit)return;
+                    break;
+                }
+                foreach(var candidate in routes)
+                {
+                    if(candidate.nodes==linked)continue;
                     var line=Fit(candidate.nodes,elevated);
                     if(line==null)continue;
+                    Accept(line);
+                    if(network.Lines.Count>=limit)return;
+                }
+
+                void Accept(Line line)
+                {
                     network.Lines.Add(line);
                     for(int i=1;i<line.Points.Count;i++)
                         reservations.Strip(line.Points[i-1],line.Points[i],8,city.Site.HalfExtent);
                     if(elevated)foreach(var stop in line.Stops)
                         network.access.Add(CityGeometry.Quad(stop.Access,stop.Along,1.69,1.51));
-                    if(network.Lines.Count>=limit)return;
                 }
+            }
+
+            bool NearMetro(List<int> nodes)
+            {
+                // Cheap corridor test only. A lift is linked exclusively
+                // by Connection() after its exact footprint has passed.
+                double reach=126+road+6;
+                for(int i=1;i<nodes.Count;i++)
+                {
+                    var a=graph.P(nodes[i-1]);var b=graph.P(nodes[i]);
+                    double x0=Math.Min(a.X,b.X)-reach,x1=Math.Max(a.X,b.X)+reach;
+                    double y0=Math.Min(a.Y,b.Y)-reach,y1=Math.Max(a.Y,b.Y)+reach;
+                    foreach(var route in city.Chronicle.Transit)
+                    foreach(var station in route)
+                        if(station.X>=x0 && station.X<=x1 && station.Y>=y0 && station.Y<=y1 &&
+                            CityGeometry.SegmentDistance(station,a,b,out _)<reach)return true;
+                }
+                return false;
             }
 
             // Trim each bend to a short quadratic easement. This preserves

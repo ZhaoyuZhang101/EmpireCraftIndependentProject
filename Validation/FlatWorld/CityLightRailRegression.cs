@@ -19,9 +19,9 @@ internal static class CityLightRailRegression
         if(!ok)throw new InvalidOperationException("Light railway "+message);
     }
 
-    static CitySite Site()
+    static CitySite Site(ulong seed=7,MetropolitanStyle style=MetropolitanStyle.Manhattan)
     {
-        var site=new CitySite { Seed=7,Form=CityForm.Grid,Style=MetropolitanStyle.Manhattan,
+        var site=new CitySite { Seed=seed,Form=CityForm.Grid,Style=style,
             Terrain=new Bend(),HalfExtent=3600 };
         site.AddTrunks(-Math.PI/2,Math.PI/2,Math.PI,0,Math.PI*.75);
         return site;
@@ -129,6 +129,41 @@ internal static class CityLightRailRegression
         Console.WriteLine($"Light railway era={city.Era} lines={network.Lines.Count} stops={network.Lines.Sum(l=>l.Stops.Count)} transfers={transfers} span={network.Lines.Sum(l=>l.Length):F0}m");
     }
 
+    // A new long suburban corridor must not displace every working
+    // interchange. In the same terrain with no subway, advertise none.
+    static void TransferCoverage(int[] population)
+    {
+        int connected=0;
+        foreach(var style in new[]{MetropolitanStyle.Manhattan,MetropolitanStyle.CastleRail,
+            MetropolitanStyle.Boulevards,MetropolitanStyle.Imperial,MetropolitanStyle.Auto})
+        {
+            var city=new CityGrowth(Site(5,style));
+            for(int era=0;era<population.Length;era++)city.Grow(era,population[era]);
+            var layout=CityLayout.Build(city);
+            var rail=layout.LightRail(city);
+            var transit=city.Chronicle.Transit;
+            var links=rail.Lines.SelectMany(l=>l.Stops).Where(s=>s.Interchange>0).ToArray();
+            Check(rail.Lines.Count>0 && (transit.Count>0)==(style!=MetropolitanStyle.Auto),"fixture "+style);
+            Check((links.Length>0)==(transit.Count>0),"interchange coverage "+style);
+            foreach(var stop in links)
+            {
+                Check(stop.Interchange<=transit.Count && transit[stop.Interchange-1].Any(p=>
+                {
+                    double d=CityPoint.Distance(stop.Access,p);
+                    if(d>=126)return false;
+                    for(double t=2;t<d;t+=3)
+                    {
+                        var q=CityPoint.Lerp(stop.Access,p,t/d);
+                        if(city.Site.Terrain.IsWater(q.X,q.Y) || city.Site.Terrain.IsSteep(q.X,q.Y))return false;
+                    }
+                    return true;
+                }),"unreachable platform "+style);
+            }
+            if(links.Length>0)connected++;
+        }
+        Console.WriteLine($"Light railway linked metropolitan styles={connected}/4, false transfer count=0");
+    }
+
     public static void Run()
     {
         checks=0;
@@ -147,6 +182,7 @@ internal static class CityLightRailRegression
         var village=new CityGrowth(countryside);
         village.Grow(5,12000);
         Check(CityLayout.Build(village).LightRail(village).Lines.Count==0,"rural service");
+        TransferCoverage(population);
         Console.WriteLine($"Light railway checks={checks} failures=0");
     }
 }
