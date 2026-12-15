@@ -86,7 +86,7 @@ namespace Orbis.Flat
                 return false;
             }
 
-            bool Place(CityPoint p,AtlasSymbol type,string name,int ink,bool once=false)
+            bool Place(CityPoint p,AtlasSymbol type,string name,int ink,bool once=false,int stationKey=-1)
             {
                 if(string.IsNullOrEmpty(name) || once && printed.Contains(name))return false;
                 var centre=view.Pixel(p);
@@ -97,7 +97,7 @@ namespace Orbis.Flat
                 double font=district?16:street?11:12;
                 double w=(font*name.Length+(district?18:street?12:23))*design;
                 double h=(district?28:street?19:23)*design;
-                int count=district || street?1:type==AtlasSymbol.Rail?12:4;
+                int count=district || street?1:type==AtlasSymbol.Rail?42:4;
                 for(int i=0;i<count;i++)
                 {
                     double offset=(type==AtlasSymbol.Rail?11:station?7:5)*design;
@@ -108,27 +108,54 @@ namespace Orbis.Flat
                         if(i==1)x-=offset+w*.5;
                         if(i==2)y+=offset+h*.5;
                         if(i==3)y-=offset+h*.5;
-                        if(i>=4)
+                        if(i>=4 && i<12)
                         {
                             x+=((i&1)==0?1:-1)*(w*.5+offset*.48);
                             y+=((i&2)==0?1:-1)*(h*.5+offset*(i<8?.52:1.78));
                         }
+                        // A busy approach can fill both sides of a station.
+                        // Try a compact fan above/below it before hiding the
+                        // name. Keep the anchor on the real platform.
+                        if(i>=12)
+                        {
+                            int ring=(i-12)/6,side=(i-12)%6;
+                            y+=((side&1)==0?-1:1)*(h*.5+(25+ring*12)*design);
+                            x+=(side<2?0:side<4?1:-1)*w*.39;
+                        }
                     }
                     if(x-w*.5<0 || x+w*.5>width || y-h*.5<0 || y+h*.5>height)continue;
                     if(CoversTrack(x,y,w,h))continue;
-                    var candidate=new CityMapLabel(p,type,name,ink,x,y,w,h);
+                    var candidate=new CityMapLabel(p,type,name,ink,x,y,w,h,stationKey);
                     bool clear=true;
+                    foreach(var stop in sheet.Stations)
+                    {
+                        var q=view.Pixel(stop.Point);
+                        if(Math.Abs(x-q.X)<w*.5+7*design && Math.Abs(y-q.Y)<h*.5+7*design)
+                        {clear=false;break;}
+                    }
+                    if(!clear)continue;
                     foreach(var pin in sheet.Labels)
                     {
                         if(candidate.Overlaps(pin)){clear=false;break;}
                         // A caption must never cover a previously placed
                         // station, even when that station's name is offset.
-                        if(pin.Role!=AtlasSymbol.Rail && pin.Role!=AtlasSymbol.Metro && pin.Role!=AtlasSymbol.LightRail)continue;
+                        if(pin.Role!=AtlasSymbol.Metro && pin.Role!=AtlasSymbol.LightRail)continue;
                         var q=view.Pixel(pin.Point);
                         if(Math.Abs(x-q.X)<w*.5+7*design && Math.Abs(y-q.Y)<h*.5+7*design)
                         {clear=false;break;}
                     }
                     if(!clear)continue;
+                    if(type==AtlasSymbol.Rail)
+                    {
+                        double endX=Math.Clamp(centre.X,x-w*.5+8*design,x+w*.5-8*design);
+                        double endY=Math.Clamp(centre.Y,y-h*.5+3*design,y+h*.5-3*design);
+                        var end=view.Ground(endX,endY);
+                        if((end-p).Length*scale>16*design)
+                        {
+                            Line(p,end,1.27*design,0xFFFFFF,.87);
+                            Line(p,end,.59*design,ink,.85);
+                        }
+                    }
                     printed.Add(name);
                     sheet.Labels.Add(candidate);
                     if(!district && !street && !station)
@@ -144,8 +171,6 @@ namespace Orbis.Flat
             void Names()
             {
                 var city=map.city;
-                if(city.Station is CityPoint main)
-                    Place(main,AtlasSymbol.Rail,city.PassengerTerminal?.Covered==true?"地下火车站":"火车站",StationInk);
                 NeighbourNames();
                 var names=city.Chronicle;
                 if(names.Port is CityPoint port)Place(port,AtlasSymbol.Ferry,"商港",0x156A93);

@@ -9,6 +9,9 @@ namespace Orbis.Flat
     // passive, so the district brush cannot grant permits across a boundary.
     public sealed class CityAtlasRegion
     {
+        public readonly int Origin;
+        public CityAtlasRegion(int origin=-1){Origin=origin;}
+
         public readonly struct Street
         {
             public readonly CityPoint A,B;
@@ -25,8 +28,9 @@ namespace Orbis.Flat
             public readonly CityPoint? Station;
             public readonly CityPoint Axis;
             public readonly bool Underground;
-            public Town(string name,CityPoint centre,CityPoint? station,CityPoint axis,bool underground)
-            {Name=name;Centre=centre;Station=station;Axis=axis;Underground=underground;}
+            public readonly int Key;
+            public Town(string name,CityPoint centre,CityPoint? station,CityPoint axis,bool underground,int key=-1)
+            {Name=name;Centre=centre;Station=station;Axis=axis;Underground=underground;Key=key;}
         }
 
         public readonly List<Town> Towns=new();
@@ -90,18 +94,30 @@ namespace Orbis.Flat
                 }
             }
 
-            void NeighbourNames()
+            // Reserve all platforms before district names and POIs. Draw
+            // any leaders under the railway ink, including tunnel symbols.
+            void StationNames()
             {
+                if(map.city.Station is CityPoint main)
+                    sheet.Stations.Add((map.region?.Origin??-1,main));
+                if(map.region!=null)
+                    foreach(var town in map.region.Towns)
+                        if(town.Station is CityPoint stop)sheet.Stations.Add((town.Key,stop));
+                if(map.city.Station is CityPoint here)
+                    Place(here,AtlasSymbol.Rail,map.city.PassengerTerminal?.Covered==true?"地下火车站":"火车站",
+                        StationInk,stationKey:map.region?.Origin??-1);
                 if(map.region==null)return;
                 foreach(var town in map.region.Towns)
-                {
                     if(town.Station is CityPoint station)
-                    {
-                        Place(station,AtlasSymbol.Rail,town.Name+(town.Underground?" · 地下站":"站"),0x3C749D);
-                        continue;
-                    }
-                    if(LogicalScale>.105)Place(town.Centre,AtlasSymbol.District,town.Name,0x7A807F);
-                }
+                        Place(station,AtlasSymbol.Rail,town.Name+(town.Underground?" · 地下站":"站"),
+                            0x3C749D,stationKey:town.Key);
+            }
+
+            void NeighbourNames()
+            {
+                if(map.region==null || LogicalScale<=.105)return;
+                foreach(var town in map.region.Towns)
+                    if(!town.Station.HasValue)Place(town.Centre,AtlasSymbol.District,town.Name,0x7A807F);
             }
         }
     }

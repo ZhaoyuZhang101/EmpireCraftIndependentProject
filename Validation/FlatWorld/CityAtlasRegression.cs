@@ -102,6 +102,7 @@ internal static class CityAtlasRegression
         int inspected=ground.Samples;
         Expect(!hashes.Contains(Print(CityTheme.Traffic,region,"quiet",2)),"night traffic forecast ignored");
         Expect(ground.Samples==inspected,"commute updates repainted the coast");
+        int observed=ground.Samples-inspected;
         var extra=new CityAtlasRegion();
         var to=region.Ground(824,192);
         extra.Towns.Add(new CityAtlasRegion.Town("松桥",to,to,new CityPoint(0,1),false));
@@ -113,12 +114,37 @@ internal static class CityAtlasRegression
         Expect(foundStop.Text!=null && (foundStop.Point-to).Length<.001,"new stop misplaced");
         Expect(Math.Abs(foundStop.X-824)>foundStop.Width*.5,"station caption covered its own line");
         Expect(!map.Draw(region,CityTheme.Streets).Labels.Any(x=>x.Text=="松桥站"),"late publication changed the previous plate");
+        // The north island station is surrounded by a tunnel approach.
+        // A long name must clear both rails without losing its stop.
+        var constrained=new CityAtlasRegion();
+        var junction=region.Ground(821,208);
+        CityPoint Route(double x,double y)=>region.Ground(821+x,208+y);
+        constrained.Towns.Add(new CityAtlasRegion.Town("北港大马士革新城",junction,junction,new CityPoint(1,0),false,5));
+        constrained.Rails.Add(new CityAtlasRail(new[]{Route(-146,-32),Route(-43,-32),Route(-12,-7),junction,Route(68,39),Route(60,85)},false));
+        constrained.Rails.Add(new CityAtlasRail(new[]{Route(-132,71),Route(-18,71),Route(17,56),Route(17,-24),
+            Route(-4,-24),Route(-21,-14),junction},true));
+        constrained.Rails.Add(new CityAtlasRail(new[]{Route(-145,21),Route(130,21)},true));
+        var loop=map.WithRegion(constrained).Draw(region,CityTheme.Streets);
+        var sign=loop.Labels.SingleOrDefault(x=>x.Text=="北港大马士革新城站");
+        Expect(sign.Text!=null && (sign.Point-junction).Length<.001,"long caption lost in station throat");
+        Expect(sign.StationKey==5 && loop.Stations.Count(s=>s.Key==5)==1,"platform key missing from chart");
+        var tiny=map.WithRegion(constrained).Draw(new CityMapViewport(junction,78,73,.3),CityTheme.Streets);
+        Expect(tiny.Stations.Any(s=>s.Key==5 && (s.Point-junction).Length<.001) &&
+            !tiny.Labels.Any(l=>l.StationKey==5),"unnamed station lost its hit target");
+        foreach(var line in constrained.Rails)
+            for(int k=1;k<line.Points.Length;k++)
+                for(int s=0;s<=180;s++)
+                {
+                    var pt=region.Pixel(line.Points[k-1]+(line.Points[k]-line.Points[k-1])*(s/180.0));
+                    Expect(Math.Abs(pt.X-sign.X)>sign.Width*.5+2 || Math.Abs(pt.Y-sign.Y)>sign.Height*.5+2,
+                        "caption masked part of the continuous rail route");
+                }
         var index=new CityParcelIndex();
         index.Add(CityGeometry.Quad(to,new CityPoint(1,0),88,19));
         index.Add(CityGeometry.Quad(to*-.5,new CityPoint(0,1),77,98));
         int seen=0;index.VisitFootprints(_=>seen++);
         Expect(seen==2,"an adjacent building was lost or duplicated across bins");
-        Console.WriteLine($"Stable district labels {stable}, additional water probes on traffic refresh {ground.Samples-inspected}");
+        Console.WriteLine($"Stable district labels {stable}, additional water probes on traffic refresh {observed}");
         Expect(anyPoi>0 && districts>0 && roads>0,"not all semantic levels are represented");
         Expect(city.Graph.Encode().SequenceEqual(geometry),"map display mutated street simulation");
         Expect(map.ParcelAt(new CityPoint(-9000,7000))<0,"query snapped a void to a lot");

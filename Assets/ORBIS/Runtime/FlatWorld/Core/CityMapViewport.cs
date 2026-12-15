@@ -36,10 +36,10 @@ namespace Orbis.Flat
         public readonly AtlasSymbol Role;
         public readonly string Text;
         public readonly double X,Y,Width,Height;
-        public readonly int Colour;
+        public readonly int Colour,StationKey;
         public CityMapLabel(CityPoint point,AtlasSymbol role,string text,int colour,
-            double x,double y,double width,double height)
-        {Point=point;Role=role;Text=text;Colour=colour;X=x;Y=y;Width=width;Height=height;}
+            double x,double y,double width,double height,int stationKey=-1)
+        {Point=point;Role=role;Text=text;Colour=colour;X=x;Y=y;Width=width;Height=height;StationKey=stationKey;}
         public bool Overlaps(in CityMapLabel next)=>Math.Abs(X-next.X)<(Width+next.Width)*.5 &&
             Math.Abs(Y-next.Y)<(Height+next.Height)*.5;
     }
@@ -50,6 +50,9 @@ namespace Orbis.Flat
         public readonly CityTheme Theme;
         public readonly byte[] Pixels;
         public readonly List<CityMapLabel> Labels=new List<CityMapLabel>();
+        // The symbol remains a target even in a crowded view where an
+        // unobstructed caption cannot fit. IDs belong to this exact chart.
+        public readonly List<(int Key,CityPoint Point)> Stations=new();
         internal CityMapSheet(CityMapViewport view,CityTheme theme)
         { View=view;Theme=theme;Pixels=new byte[checked(view.Width*view.Height*4)]; }
     }
