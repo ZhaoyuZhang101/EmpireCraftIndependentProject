@@ -176,6 +176,11 @@ namespace Orbis.Flat
             routine=CityInteriorProgram.Day(InteriorMinute,interiorKey);
             int population=(int)Math.Min(int.MaxValue,Math.Max(0.0,site.Population));
             supplySource="";
+            if(interiorUse is CityInteriorUse.Station or CityInteriorUse.Metro)
+            {
+                AdvanceConcourse(population);
+                return;
+            }
             var supplies=interiorRecipe.Commodity==CityInteriorInput.People ? default :
                 ShopStock(interiorUse,supplyRank,supplyCount,population,out supplySource);
             if(!ReceiveFlour(supplies,population,out interiorShift))

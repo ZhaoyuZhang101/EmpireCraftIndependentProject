@@ -137,6 +137,81 @@ namespace Orbis.Flat
             Report($"FACTORY samples=6000 contacts={contacts} load={lifts} drift<0.1mm");
         }
 
+        static void CheckStationMotion()
+        {
+            int observed=0,entries=0;
+            float minimum=100;
+            for(int side=0;side<2;side++)
+            for(int i=0;i<=1400;i++)
+            {
+                float t=i*.005f;
+                float gap=CityInteriorMotion.Doorway(t);
+                Check(gap>=0 && gap<=1,"train doors out of bounds");
+                for(int slot=0;slot<6;slot++)
+                {
+                    var p=new CityInteriorMotion.Passenger(slot,t,side==0);
+                    if(p.Inside)continue;
+                    if(p.Z>=1.52f)
+                    {
+                        Check(gap>.998f && Math.Abs(Math.Abs(p.X)-1.879f)<.01f,"passenger hit a closed door");
+                        entries++;
+                    }
+                    if(p.Z> -1.67f && p.Z<-.212f)
+                        Check(Math.Abs(Math.Abs(p.X)%1.167f-.5835f)<.002f,"passenger hit a turnstile");
+                    for(int j=0;j<slot;j++)
+                    {
+                        var q=new CityInteriorMotion.Passenger(j,t,side==0);
+                        if(q.Inside)continue;
+                        float d=(q.X-p.X)*(q.X-p.X)+(q.Z-p.Z)*(q.Z-p.Z);
+                        minimum=Math.Min(minimum,d);
+                    }
+                    observed++;
+                }
+            }
+            minimum=(float)Math.Sqrt(minimum);
+            Check(minimum>.486f && entries>0,"platform queues intersect: "+minimum);
+            Report($"STATION samples={observed} doorEntries={entries} closest={minimum:F3} m");
+        }
+
+        static void CheckStudyMotion()
+        {
+            int frames=0,shapes=0;
+            foreach(float sx in new[]{.63f,1f,1.34f})
+            foreach(float sz in new[]{.68f,1f,1.32f})
+            for(int age=0;age<3;age++)
+            {
+                var scale=new Vector3(sx,1,sz);
+                var first=LivingCitySurface.SchoolShot(0,age,scale);
+                var last=first;
+                for(int i=1;i<=1200;i++)
+                {
+                    var p=LivingCitySurface.SchoolShot(i/1200f,age,scale);
+                    Check((last-p).sqrMagnitude<.002f && p.y>.149f && p.y<2.965f && p.x>2.598f &&
+                        p.x<4.622f && p.z<2.651f && p.z>-2.02f,"student ball discontinuity");
+                    last=p;frames++;
+                }
+                var rim=LivingCitySurface.SchoolShot(.536f,age,scale);
+                Check((last-first).sqrMagnitude<1e-6f && (rim-new Vector3(3.537f,2.123f,2.496f)).sqrMagnitude<1e-6f,
+                    "school shot missed hand or rim");
+            }
+            foreach(CityStreetHouses.Region region in Enum.GetValues(typeof(CityStreetHouses.Region)))
+            for(int era=0;era<=5;era++)
+            for(int variant=0;variant<=5;variant++)
+            {
+                var cap=CityInteriorArt.FoldedRoof(region,era,variant);
+                try
+                {
+                    var bounds=cap.bounds;
+                    Check(bounds.max.y<=.341f && bounds.min.y>=-.001f && bounds.max.x<=5 && bounds.min.x>=-5 &&
+                        bounds.max.z<=4 && bounds.min.z>=-4 && cap.vertexCount>160,
+                        $"bad neighbour roof {region} E{era}.{variant} vertices={cap.vertexCount} bounds={bounds.min:F4}/{bounds.max:F4}");
+                    shapes++;
+                }
+                finally { UnityEngine.Object.Destroy(cap); }
+            }
+            Report($"SCHOOL samples={frames} ages=child/teen/adult roofShapes={shapes}");
+        }
+
         static int ProductionDifference(LivingCitySurface v,Color32[] a,Color32[] b)
         {
             int w=cam.pixelWidth,h=cam.pixelHeight;
@@ -159,6 +234,8 @@ namespace Orbis.Flat
             app.SetFieldSaveTestPause(true);
             CheckFlourTransfers();
             CheckIndustrialMotion();
+            CheckStudyMotion();
+            CheckStationMotion();
             CheckInteriorData();
             var catalogue=new TownSiteCatalog(demo.Empire);
             catalogue.Refresh();

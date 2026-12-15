@@ -154,7 +154,7 @@ namespace Orbis.Flat
             var side=Quaternion.Euler(0,-90,0);
             bool loading=active && ForkDispatch && OnTask(3,LabourCycle.SitRest);
             var lift=new CityInteriorMotion.Lift(loading?DispatchRun:0);
-            Put(Piece.Truck,new Vector3(-2.371f,.031f,-1.384f),side,Vector3.one);
+            if(roomLevel==1)Put(Piece.Truck,new Vector3(-2.371f,.031f,-1.384f),side,Vector3.one);
             Put(Piece.Forklift,new Vector3(lift.Cab,.031f,-1.389f),side,Vector3.one);
             Put(Piece.Fork,new Vector3(lift.Cab-.731f,lift.Fork,-1.389f),side,Vector3.one);
             if(loading && lift.Visible)Put(Piece.Crate,lift.LoadX,lift.LoadY,lift.LoadZ,1.096f);
@@ -180,12 +180,18 @@ namespace Orbis.Flat
             }
             if(interiorUse==CityInteriorUse.Bazaar || plan.Era<4)
             {
-                float degree=active ? 9.67f*Mathf.Sin(t*2.17f):0;
+                bool weighing=active && interiorUse==CityInteriorUse.Bazaar && OnTask(0,LabourCycle.Sort);
+                float degree=weighing ? 9.67f*Mathf.Sin(t*2.17f):0;
                 var q=Quaternion.Euler(0,0,degree);
                 var pivot=new Vector3(1.194f,1.733f,.781f);
                 Put(Piece.Scale,pivot,q,Vector3.one);
                 for(int i=-1;i<=1;i+=2)
-                    Put(Piece.ScaleBowl,pivot+q*new Vector3(i*.499f,-.426f,0),Quaternion.identity,Vector3.one);
+                {
+                    var bowl=pivot+q*new Vector3(i*.499f,-.426f,0);
+                    Put(Piece.ScaleBowl,bowl,Quaternion.identity,Vector3.one);
+                    if(weighing)Put(i<0?Piece.Apples:Piece.Metal,bowl+Vector3.up*(i<0?-.018f:.031f),
+                        Quaternion.identity,Vector3.one*(i<0?.311f:.429f));
+                }
             }
             if(!active) return;
             switch(interiorUse)
@@ -228,16 +234,11 @@ namespace Orbis.Flat
         {
             switch(interiorUse)
             {
-                case CityInteriorUse.Academy:
-                    if(active)Put(Piece.Paper,-.922f,.923f,1.566f);
+                case CityInteriorUse.Academy:case CityInteriorUse.School:
+                    if(active)StudyMotion(t);
                     break;
-                case CityInteriorUse.School:
-                    if(active && SchoolRun>.72f)
-                    {
-                        float u=Mathf.Repeat(t*.677f,1);
-                        float arc=4*u*(1-u);
-                        Put(Piece.CourtBall,3.326f+.751f*Bounce(u),1.109f+1.236f*arc,.052f);
-                    }
+                case CityInteriorUse.Office:
+                    if(active)OfficeMotion(t);
                     break;
                 case CityInteriorUse.Apothecary:
                     if(active)
@@ -247,6 +248,8 @@ namespace Orbis.Flat
                     }
                     break;
                 case CityInteriorUse.Hospital:
+                    if(active)WardMonitors(t);
+                    if(roomLevel!=1)break;
                     bool responding=active && OnTask(4,LabourCycle.Push);
                     var visit=new CityInteriorMotion.Emergency(responding?MedicalRun:0);
                     Put(Piece.Stretcher,visit.TrolleyX,.017f,visit.TrolleyZ);
@@ -267,11 +270,7 @@ namespace Orbis.Flat
                     }
                     break;
                 case CityInteriorUse.Harbour:
-                    float moor=active?Ease(.08f,.379f,DispatchRun)-Ease(.726f,.962f,DispatchRun):1;
-                    var ferry=new Vector3(Mathf.Lerp(-2.63f,-.517f,moor),.118f+.033f*Mathf.Sin(t*2.3f),2.292f-.285f*moor);
-                    Put(Piece.Ferry,ferry,Quaternion.Euler(1.68f*Mathf.Sin(t*2.16f),0,0),Vector3.one);
-                    for(int n=0;n<4;n++) Put(Piece.Wake,-3.168f+1.902f*n,.061f,3.326f+.156f*Mathf.Sin(t*2.03f+n));
-                    if(active) Put(Piece.Crate,ferry.x+.15f,ferry.y+.531f,ferry.z,.786f);
+                    DrawHarbour(active,t);
                     break;
                 case CityInteriorUse.Parcel:
                     for(int j=0;j<16;j++)
@@ -294,17 +293,7 @@ namespace Orbis.Flat
                     StorageRack(false,-3.193f,-2.638f,3);
                     break;
                 case CityInteriorUse.Station:case CityInteriorUse.Metro:
-                    if(ServingRail && rail.Travel<CityStreetRail.HalfTrain)
-                    {
-                        float travel=.442f*(rail.Centre-rail.Platform)/CityStreetRail.HalfTrain;
-                        var atTrain=new Vector3(travel,.137f,2.674f);
-                        Put(Piece.Carriage,atTrain,Quaternion.identity,Vector3.one);
-                        float slide=rail.Doors?Ease(0,.876f,rail.Pause)-Ease(6.124f,7,rail.Pause):0;
-                        for(int door=-1;door<=1;door+=2)
-                        for(int s=-1;s<=1;s+=2)
-                            Put(Piece.SlidingDoor,travel+1.879f*door+s*(.263f+.515f*slide),.603f,1.83f);
-                    }
-                    break;
+                    DrawConcourse();break;
             }
         }
     }

@@ -11,7 +11,7 @@ namespace Orbis.Flat
         float MedicalRun => Mathf.Repeat(streetTime/36f,1f);
         float SchoolRun => Mathf.Repeat(streetTime*.03333333f,1f);
         float TrolleyRun => Mathf.Repeat(streetTime/13f,1f);
-        bool ConcourseArrival() => ServingRail && rail.Doors;
+        bool ConcourseArrival() => ServingRail && rail.Travel<CityStreetRail.HalfTrain+3.7f;
         static float Ease(float start,float end,float t) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(start,end,t));
         static float Bounce(float t) => .5f-.5f*Mathf.Cos(2*Mathf.PI*t);
 
@@ -103,7 +103,7 @@ namespace Orbis.Flat
                         0=>new(-3.447f,2.306f,0,LabourCycle.Sort,"操作焊接工作站"),
                         1=>new(2.494f,.089f,0,LabourCycle.Inspect,"检验出线组件"),
                         2=>new(-3.075f,-.116f,180,LabourCycle.Hoist,"装卸原件"),
-                        _=>new(ForkPosition,-1.389f,-90,LabourCycle.SitRest,ForkDispatch?"叉车装车":"叉车等待出库",.216f,following:true)
+                        _=>new(ForkPosition,-1.389f,-90,LabourCycle.SitRest,ForkDispatch?roomLevel>1?"货梯转运":"叉车装车":"叉车等待出库",.216f,following:true)
                     };
                 case CityInteriorUse.Bakery:case CityInteriorUse.Restaurant:case CityInteriorUse.Coffee:
                 case CityInteriorUse.TeaHouse:case CityInteriorUse.Bazaar:case CityInteriorUse.Supermarket:
@@ -120,29 +120,24 @@ namespace Orbis.Flat
                     if(i==0)
                     {
                         if (SchoolRun<.54f && interiorUse==CityInteriorUse.School)
-                            return new(-1.787f+.335f*Mathf.Sin(streetTime*.45f),2.785f,0,LabourCycle.Teach,"板书讲解");
+                            return new(-1.776f,3.519f-.798f/RoomScale.z,0,LabourCycle.Teach,"板书讲解");
                         float t=Mathf.Repeat(streetTime/11,1);
                         bool walking=t<.32f || t>.5f && t<.82f;
                         return new(-1.726f+2.589f*(Ease(0,.32f,t)-Ease(.5f,.82f,t)),2.414f,
                             walking?(t<.5f?90:-90):180,walking?LabourCycle.None:LabourCycle.Teach,"踱步授课",.012f,walking);
                     }
                     if(i==3 && interiorUse==CityInteriorUse.School && SchoolRun>.72f)
-                        return new(3.303f,-.072f,80,LabourCycle.Sort,"课间投篮");
+                        return new(3.537f,-1.845f,0,LabourCycle.SetShot,"课间投篮",.026f);
                     return AtDesk(i,false);
                 case CityInteriorUse.Office:
                     if(i<2) return new((i==0?-1:1)*1.064f,3.357f,180,
                         i==0 ? LabourCycle.SitRead:LabourCycle.SitRest,"会议桌 · 讨论方案");
                     return AtDesk(i-1,true);
                 case CityInteriorUse.Harbour:
-                    return i==0 ? new(-.077f,.081f,0,LabourCycle.Hoist,"接收渔获") :
-                        new(-2.949f,-1.784f,0,LabourCycle.Sort,"分拣鱼筐");
+                    return i==0?DockDuty():new(-2.949f,-1.784f,0,LabourCycle.Sort,"分拣鱼筐");
                 case CityInteriorUse.Station: case CityInteriorUse.Metro:
                     if(i==0) return new(-3.641f,-.603f,180,LabourCycle.Inspect,"查验车票");
-                    float pass=ConcourseArrival()?Mathf.InverseLerp(5.8f,1.3f,rail.Pause):0;
-                    float x=((i-1)%4-1.5f)*1.167f;
-                    float approach=-2.978f+(i<=4?1.141f:0);
-                    return new(x,Mathf.Lerp(approach,1.196f,pass),0,LabourCycle.None,
-                        pass>0?"过闸乘车":"排队候车",.017f,pass>0&&pass<1);
+                    return ConcourseTask(i);
                 case CityInteriorUse.Farm:
                     return i==0 ? new(-2.788f,.128f,0,LabourCycle.Fodder,"备料投喂") :
                         new(2.701f,.105f,0,LabourCycle.Water,"添水清槽");
@@ -169,7 +164,8 @@ namespace Orbis.Flat
 
         Chore AtDesk(int n,bool office)
         {
-            float x=-3.023f+((n-1)%3)*2.764f;
+            float x=interiorUse==CityInteriorUse.School?-3.521f+((n-1)%3)*2.406f:
+                -3.023f+((n-1)%3)*2.764f;
             float z=-.729f-((n-1)/3)*1.998f;
             return new(x,z,0,office ? LabourCycle.SitKeys : LabourCycle.SitWrite,
                 office ? "录入文案" : interiorUse==CityInteriorUse.Academy?"研墨习字":"随堂笔记");
@@ -251,6 +247,9 @@ namespace Orbis.Flat
         {
             float t=MedicalRun;
             var job=new CityInteriorMotion.Emergency(t);
+            if(roomLevel>1 && i>=4)
+                return i==4?new(2.912f,-1.056f,180,LabourCycle.Sort,"巡房配药"):
+                    new(1.054f,-2.812f,0,LabourCycle.SitRest,"陪护等候");
             if(i==0)return t<.323f || t>.736f ?
                 new(-2.127f,1.933f,-90,LabourCycle.Inspect,"床边查房") :
                 new(.781f,2.268f,90,LabourCycle.Inspect,"接诊检查");
@@ -258,7 +257,7 @@ namespace Orbis.Flat
             if(i==2)
             {
                 float bed=2.265f-.829f/RoomScale.z;
-                if(staffCount<5 || t>=.596f && t<.746f)
+                if(roomLevel>1 || staffCount<5 || t>=.596f && t<.746f)
                     return new(2.779f,bed,0,LabourCycle.Rest,"留观休养",.856f,following:true);
                 if(job.Boarding)
                 {

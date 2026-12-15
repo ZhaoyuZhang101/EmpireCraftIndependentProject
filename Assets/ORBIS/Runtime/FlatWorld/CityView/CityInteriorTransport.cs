@@ -108,29 +108,35 @@ namespace Orbis.Flat
                     B(0,.696f,0,.731f,.111f,1.891f,Teal);
                     B(0,.803f,0,.734f,.09f,1.884f,Porcelain);
                     B(0,.881f,.721f,.571f,.149f,.303f,Cream);break;
-                case CityInteriorPart.Carriage:
-                    B(0,.115f,0,8.62f,.333f,1.474f,InkBlue);
-                    B(0,.441f,0,8.794f,1.33f,1.521f,Porcelain);
-                    B(0,1.759f,0,8.842f,.133f,1.566f,Teal);
-                    B(0,.665f,-.777f,8.723f,.133f,.054f,Teal);
-                    for (int j=-4;j<=4;j++)
+                case CityInteriorPart.Carriage:case CityInteriorPart.CarVestibule:case CityInteriorPart.CarCab:
+                    // Cross sections are trimmed at the two portal jambs. A
+                    // real gap remains behind both pairs of sliding doors.
+                    B(0,.009f,0,1,.128f,1.474f,InkBlue);
+                    B(0,.128f,0,1,.062f,1.492f,Rail);
+                    B(0,.181f,.712f,1,1.756f,.101f,Porcelain);
+                    B(0,1.912f,0,1,.146f,1.566f,Teal);
+                    B(0,1.837f,-.725f,1,.102f,.136f,InkBlue);
+                    if(part==CityInteriorPart.CarVestibule)
                     {
-                        if(Mathf.Abs(j)==2)continue;
-                        B(j*.94f,1.051f,-.778f,.777f,.514f,.057f,InkBlue);
-                        B(j*.94f,1.089f,-.808f,.679f,.434f,.044f,Glass);
+                        B(0,.166f,-.71f,1,.039f,.107f,0xf7c049);
+                        B(0,.857f,.653f,.712f,.738f,.057f,Glass);
+                        break;
                     }
-                    for(int s=-1;s<=1;s+=2)
+                    B(0,.169f,-.714f,1,1.695f,.104f,Porcelain);
+                    B(0,.49f,-.767f,1,.138f,.031f,Teal);
+                    B(0,.877f,-.773f,.884f,.791f,.052f,InkBlue);
+                    B(0,.949f,-.809f,.793f,.638f,.029f,Glass);
+                    if(part==CityInteriorPart.CarCab)
                     {
-                        B(s*1.881f,.465f,-.79f,1.044f,1.222f,.073f,InkBlue);
-                        B(s*4.414f,.913f,.001f,.065f,.665f,1.356f,Glass);
-                        B(s*4.431f,.649f,-.416f,.059f,.115f,.199f,Bulb);
-                        B(s*2.671f,1.887f,0,1.299f,.158f,.814f,Steel);
+                        B(0,.178f,0,1,1.704f,1.42f,InkBlue);
+                        B(0,.911f,0,1,.682f,1.438f,Glass);
+                        B(0,.647f,-.736f,.422f,.132f,.067f,Bulb);
                     }
                     break;
                 case CityInteriorPart.SlidingDoor:
-                    B(0,0,0,.525f,1.229f,.062f,Steel);
-                    B(0,.577f,-.043f,.365f,.494f,.049f,Glass);
-                    B(0,.219f,-.038f,.523f,.117f,.037f,Teal);break;
+                    B(0,0,0,1,1.674f,.063f,Steel);
+                    B(0,.756f,-.044f,.716f,.684f,.048f,Glass);
+                    B(0,.322f,-.043f,.997f,.132f,.038f,Teal);break;
                 case CityInteriorPart.Ferry:
                     m.Box(0,0,0,3.231f,.49f,.914f,Oak,4.114f,1.352f);
                     B(0,.478f,0,3.697f,.054f,1.137f,Pine);

@@ -10,7 +10,7 @@ namespace Orbis.Flat
         Robot,Joint,WeldTip,WeldGlow,Belt,Scale,ScaleBowl,Escalator,Scanner,QueueCart,
         Forklift,Fork,Truck,Ambulance,Stretcher,Carriage,SlidingDoor,Ferry,Wake,CourtBall,Brick,Sling,Hoist,
         Binocular,StageLamp,DarkLamp,PianoKey,JerseyBlue,JerseyRed,EveningSuit,
-        Apples,Greens,Lemons,CartonBlue,CartonRed,CartonGreen,Roll,FlourSack,CoffeeBag,Takeaway,MedicDoor,
+        Apples,Greens,Lemons,CartonBlue,CartonRed,CartonGreen,Roll,FlourSack,CoffeeBag,Takeaway,MedicDoor,ScrubCap,Booster,Chalk,Ink,ScreenRow,CarVestibule,CarCab,FishBasket,Hawser,
         Count
     }
 
@@ -156,7 +156,15 @@ namespace Orbis.Flat
                     B(.025f,.801f,.144f,.376f,.503f,.071f,Porcelain);
                     B(.025f,.724f,.167f,.401f,.101f,.054f,Teal);
                     B(.104f,1.123f,.189f,.039f,.111f,.02f,Teal);
-                    B(.104f,1.16f,.19f,.108f,.039f,.021f,Teal);break;
+                    B(.104f,1.16f,.19f,.108f,.039f,.021f,Teal);
+                    B(.018f,.807f,-.151f,.332f,.485f,.059f,Porcelain);
+                    B(.018f,1.021f,-.191f,.167f,.056f,.037f,Teal);
+                    B(.018f,.971f,-.192f,.055f,.155f,.038f,Teal);break;
+                case CityInteriorPart.ScrubCap:
+                    p.Drum(.021f,1.603f,.011f,.164f,.088f,.168f,0x3b8b8b,12);
+                    p.Drum(.021f,1.687f,.011f,.169f,.059f,.112f,0x57a6a1,12);
+                    B(.021f,1.746f,.012f,.147f,.012f,.047f,Porcelain);
+                    B(.021f,1.746f,.012f,.047f,.012f,.147f,Porcelain);break;
                 case CityInteriorPart.Overalls:
                     B(.024f,.871f,.15f,.34f,.441f,.054f,InkBlue);
                     B(.026f,.971f,.17f,.39f,.072f,.056f,0xe0aa3c);

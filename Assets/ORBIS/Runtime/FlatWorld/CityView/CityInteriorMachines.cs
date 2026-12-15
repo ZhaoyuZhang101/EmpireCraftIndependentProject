@@ -85,8 +85,7 @@ namespace Orbis.Flat
                     for(int j=-1;j<=1;j+=2)Line(s*.499f,0,0,s*.499f+j*.14f,-.423f,0,.016f,Walnut);
                     break;
                 case CityInteriorPart.ScaleBowl:
-                    m.Drum(0,-.041f,0,.123f,.069f,.196f,Bronze,10);
-                    m.Drum(0,.027f,0,.144f,.051f,.119f,Apple,8);break;
+                    m.Drum(0,-.041f,0,.123f,.069f,.196f,Bronze,10);break;
                 case CityInteriorPart.Escalator:
                     B(0,-.16f,0,1.137f,.157f,.269f,Rail);
                     B(0,0,-.113f,1.137f,.008f,.042f,0xe8bd5c);

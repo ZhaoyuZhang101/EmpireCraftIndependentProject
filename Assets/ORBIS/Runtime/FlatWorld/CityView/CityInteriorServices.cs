@@ -18,8 +18,10 @@ namespace Orbis.Flat
             for(int row=0;row<2;row++)
             for(int n=0;n<3;n++)
             {
-                if(n==2 && row==1 && floors>1) continue;
-                float x=-3.061f+n*2.764f,z=.114f-row*1.998f;
+                if(n==2 && row==1)continue;
+                bool court=use==CityInteriorUse.School;
+                float x=court?-3.558f+n*2.406f:-3.061f+n*2.764f;
+                float z=.114f-row*1.998f;
                 Table(x,z,1.862f,.763f,.756f,modern?Canvas:Pine);
                 if(screen)
                 {
@@ -53,13 +55,37 @@ namespace Orbis.Flat
                         for(int c=0;c<7;c++)
                         {
                             float x=-2.79f+c*.6f;
-                            if((r+c)%5==0) continue;
+                            if((r+c)%5==0 || c>=1 && c<=3)continue;
                             Box(x,1.812f-r*.283f,3.522f,.174f+.042f*((c+r)%6),.035f,.027f,Porcelain);
                         }
-                        Box(4.138f,.012f,.704f,.312f,.923f,.696f,accent);
-                        Bar(4.137f,.117f,.731f,4.138f,2.306f,.723f,.065f,Steel);
-                        Box(4.069f,1.936f,.423f,.837f,.698f,.093f,Porcelain);
-                        m.Rim(4.074f,2.043f,.045f,.262f,.043f,.038f,Terra);
+                        // The sports strip has its own surface beyond the desks.
+                        // No hoop, backboard or dribble lane intersects a stool.
+                        Box(3.537f,.002f,.342f,2.403f,.016f,5.609f,0x668b80);
+                        for(int s=-1;s<=1;s+=2)
+                        {
+                            Box(3.537f+s*1.095f,.019f,.351f,.042f,.005f,5.411f,Canvas);
+                            Box(3.537f,.019f,.349f+s*2.682f,2.173f,.005f,.053f,Canvas);
+                            Box(3.537f+s*.718f,.019f,1.787f,.042f,.005f,2.461f,Canvas);
+                        }
+                        Box(3.537f,.019f,.567f,1.478f,.005f,.045f,Canvas);
+                        m.Rim(3.537f,.022f,.571f,.537f,.042f,.004f,Canvas,16);
+                        Box(3.537f,.017f,3.179f,.421f,.918f,.512f,accent);
+                        Bar(3.537f,.104f,3.192f,3.537f,2.462f,3.148f,.095f,Steel);
+                        Box(3.537f,1.966f,2.819f,1.142f,.791f,.088f,Porcelain);
+                        Bar(3.537f,2.361f,2.849f,3.537f,2.327f,3.142f,.087f,Steel);
+                        for(int s=-1;s<=1;s+=2)
+                        {
+                            Box(3.537f+s*.261f,2.12f,2.772f,.031f,.356f,.039f,Terra);
+                            Box(3.537f,2.287f+s*.164f,2.772f,.552f,.038f,.038f,Terra);
+                        }
+                        m.Rim(3.537f,2.123f,2.496f,.248f,.042f,.034f,Terra);
+                        for(int n=0;n<8;n++)
+                        {
+                            float u=n*.785398f;
+                            float c=Mathf.Cos(u),s=Mathf.Sin(u);
+                            Bar(3.537f+.246f*c,2.112f,2.496f+.246f*s,3.537f+.159f*c,1.881f,
+                                2.496f+.159f*s,.017f,Canvas);
+                        }
                     }
                     else
                     {
@@ -109,8 +135,27 @@ namespace Orbis.Flat
                     Box(-.102f,.621f,3.702f,1.444f,1.57f,.122f,Porcelain);
                     Box(-.102f,.866f,3.611f,.306f,1.052f,.042f,0x3e9189);
                     Box(-.102f,1.265f,3.61f,1.051f,.301f,.043f,0x3e9189);
+                    if(floor>1)
+                    {
+                        Table(3.214f,-1.961f,2.023f,.953f,.821f,Porcelain);
+                        for(int n=0;n<5;n++)
+                        {
+                            float x=2.523f+n*.351f;
+                            m.Drum(x,.824f,-1.934f,.111f,.222f,.111f,(n&1)==0?Teal:Terra,8);
+                            m.Drum(x,1.046f,-1.934f,.072f,.071f,.071f,Cream,8);
+                        }
+                        Stool(1.054f,-2.812f,1);
+                        Plant(4.139f,.004f,-1.1f,.291f);
+                    }
                     Table(-3.711f,-.206f,1.712f,.718f,.813f,Porcelain);
                     Computer(-3.441f,-.195f,.82f);
+                    for(int i=0;i<2;i++)
+                    {
+                        float x=i==0?-3.251f:2.766f;
+                        Box(x,1.299f,3.673f,1.167f,.609f,.136f,InkBlue);
+                        Box(x,1.413f,3.593f,1.022f,.386f,.035f,0x223c42);
+                        Box(x-.32f,1.35f,3.591f,.141f,.039f,.037f,Teal);
+                    }
                     break;
 
                 case CityInteriorUse.Office:

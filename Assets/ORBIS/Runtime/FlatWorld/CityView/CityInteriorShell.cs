@@ -132,6 +132,11 @@ namespace Orbis.Flat
             }
         }
 
+        internal int ServiceSide => floor==1 ?
+            use==CityInteriorUse.Factory?-1:use==CityInteriorUse.Hospital?1:0 : 0;
+        float ServiceGate => use==CityInteriorUse.Hospital?CityInteriorMotion.Emergency.Entrance:-1.384f;
+        const float DeliveryWidth=2.254f;
+
         void Floorboards()
         {
             Box(0,-.176f,0,10,.152f,8,0x765f53);
@@ -150,6 +155,23 @@ namespace Orbis.Flat
             }
             for (int edge=-1;edge<=1;edge+=2)
             {
+                if(ServiceSide==edge)
+                {
+                    float z=ServiceGate,half=DeliveryWidth*.5f;
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        float side=z+sign*half;
+                        float centre=(side+4*sign)*.5f;
+                        float span=4-sign*side;
+                        Box(edge*4.9f,-.05f,centre,.2f,.87f,span,body);
+                        Box(edge*4.885f,.795f,centre,.23f,.07f,span,trim);
+                        Box(edge*4.884f,.017f,side,.244f,.848f,.087f,Rail);
+                        for(int j=0;j<3;j++)Box(edge*4.884f,.142f+j*.268f,side,.249f,.079f,.092f,0xf0b83b);
+                        Box(edge*2.894f,.005f,side,3.721f,.013f,.066f,0xeec86a);
+                    }
+                    Box(edge*4.86f,.002f,z,.276f,.036f,DeliveryWidth,Rail);
+                    continue;
+                }
                 Box(edge*4.9f,-.05f,0,.20f,.87f,8,body);
                 Box(edge*4.85f,.004f,0,.18f,.13f,7.81f,trim);
                 Box(edge*4.885f,.795f,0,.23f,.07f,8,trim);
@@ -168,14 +190,20 @@ namespace Orbis.Flat
             Box(0,-.041f,-3.865f,1.5f,.078f,.269f,trim);
             if (floors>1)
             {
-                // A recessed lift/stair landing at the entrance, leaving a
-                // clear 1.5 metre circulation spine through the centre.
-                for(int i=0;i<5;i++) Box(4.27f,.003f,-3.56f+i*.225f,.91f,.078f+i*.151f,.232f,modern?Steel:Oak);
-                Bar(3.82f,.69f,-3.68f,3.82f,1.38f,-2.57f,.059f,trim);
-                Post(3.82f,-3.65f,.705f,trim,.06f);Post(3.82f,-2.58f,1.38f,trim,.06f);
-                Box(4.28f,.57f,-2.43f,.9f,.25f,.11f,accent);
+                // Keep the ambulance lane, hoist and dispatch racks clear.
+                if(use==CityInteriorUse.Factory)
+                {
+                    for(int q=0;q<2;q++)Post(4.258f+.436f*q,3.571f,2.77f,InkBlue,.076f);
+                    for(int q=0;q<9;q++)Box(4.477f,.091f+q*.301f,3.571f,.503f,.063f,.083f,Steel);
+                    return;
+                }
+                float sign=use==CityInteriorUse.Hospital?-1:1;
+                for(int i=0;i<5;i++)Box(sign*4.27f,.003f,-3.56f+i*.225f,.91f,.078f+i*.151f,.232f,modern?Steel:Oak);
+                Bar(sign*3.82f,.69f,-3.68f,sign*3.82f,1.38f,-2.57f,.059f,trim);
+                Post(sign*3.82f,-3.65f,.705f,trim,.06f);Post(sign*3.82f,-2.58f,1.38f,trim,.06f);
+                Box(sign*4.28f,.57f,-2.43f,.9f,.25f,.11f,accent);
                 int dots=1+(floor-1)%6;
-                for(int i=0;i<dots;i++) Box(3.98f+i*.118f,.616f,-2.496f,.065f,.118f,.032f,Cream);
+                for(int i=0;i<dots;i++)Box(sign*(3.98f+i*.118f),.616f,-2.496f,.065f,.078f,.032f,Cream);
             }
         }
 
@@ -237,7 +265,20 @@ namespace Orbis.Flat
                     w.Box(x,1.413f,.12f,width+.105f,.071f,.108f,trim);
                 }
             }
-            if (door)
+            if(!across && ServiceSide==(index==1?1:-1))
+            {
+                float centre=ServiceSide*ServiceGate;
+                for(int side=-1;side<=1;side+=2)
+                {
+                    float end=centre+side*DeliveryWidth*.5f;
+                    Segment((end+side*half)*.5f,half-side*end,false);
+                    w.Box(end,0,0,.117f,1.57f,.244f,Rail);
+                }
+                w.Box(centre,1.499f,0,DeliveryWidth+.172f,.451f,.222f,body);
+                w.Box(centre,1.414f,.023f,DeliveryWidth+.219f,.112f,.279f,trim);
+                for(int n=-1;n<=1;n++)w.Box(centre+n*.621f,1.666f,.149f,.399f,.095f,.063f,Bulb);
+            }
+            else if (door)
             {
                 for(int i=-1;i<=1;i+=2)
                 {

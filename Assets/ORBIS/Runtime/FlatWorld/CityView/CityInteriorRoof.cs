@@ -56,7 +56,7 @@ namespace Orbis.Flat
                     p.Box(0,.115f,3.913f*end,9.948f,.029f,.124f,Walnut);
                     for(int face=-1;face<=1;face+=2)
                         p.Beam(new Vector3(4.907f*end,.136f,3.887f*face),
-                            new Vector3((4.929f-.5f*cut)*end,.308f,.134f*face),.091f,.04f,tile?0x67757a:0x79594b);
+                            new Vector3((4.929f-.5f*cut)*end,.291f,.134f*face),.061f,.092f,tile?0x67757a:0x79594b);
                 }
                 return p.Finish("坡顶 · 低剖面");
             }

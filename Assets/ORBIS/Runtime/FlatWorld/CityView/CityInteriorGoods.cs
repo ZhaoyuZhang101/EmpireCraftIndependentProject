@@ -41,6 +41,32 @@ namespace Orbis.Flat
                     p.Box(0,.107f,-.167f,.227f,.097f,.021f,part==Piece.FlourSack?Teal:Straw);
                     p.Box(0,.129f,-.183f,.124f,.044f,.014f,material);
                     break;
+                case Piece.Booster:
+                    p.Box(0,0,0,.431f,.35f,.413f,Oak);
+                    p.Box(0,.346f,0,.436f,.105f,.421f,Teal);
+                    break;
+                case Piece.Chalk:p.Box(0,0,0,1,1,1,Porcelain);break;
+                case Piece.Ink:p.Box(0,0,0,1,1,1,InkBlue);break;
+                case Piece.ScreenRow:p.Box(0,0,0,1,1,1,CityStreetCraft.LED|0x95ead0);break;
+                case Piece.Hawser:p.Box(0,0,0,.027f,1,.027f,Walnut);break;
+                case Piece.FishBasket:
+                    p.Box(0,0,0,.531f,.143f,.427f,Oak,.597f,.471f);
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        p.Box(s*.285f,.134f,0,.042f,.082f,.492f,Pine);
+                        p.Box(0,.134f,s*.227f,.548f,.079f,.035f,Pine);
+                    }
+                    for(int j=-1;j<=1;j++)
+                    {
+                        float z=j*.125f;
+                        int tone=j==0?0x78a5a9:0x917f7e;
+                        p.Box(0,.141f,z,.316f,.083f,.117f,tone,.184f,.082f);
+                        p.Box(.176f,.152f,z,.083f,.057f,.09f,0xb5c8c4,.064f,.052f);
+                        p.Box(-.161f,.151f,z,.085f,.064f,.045f,0xb9c3bc);
+                        p.Box(-.216f,.163f,z,.039f,.067f,.114f,0x78919c);
+                        p.Box(.157f,.208f,z,.027f,.016f,.019f,Coal);
+                    }
+                    break;
                 case Piece.Takeaway:
                     p.Drum(0,0,0,.068f,.207f,.089f,Porcelain,9);
                     p.Drum(0,.059f,0,.079f,.087f,.089f,Teal,9);

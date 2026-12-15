@@ -538,7 +538,8 @@ namespace Orbis.Flat
                 var tool=TownArchitecture.LabourTool(job);
                 if(!tool)return;
                 LabourPose.Grip(job,person.Pose,out var grip,out var turn);
-                GearQueue(tool,model*Matrix4x4.TRS(grip,turn,Vector3.one));
+                var palm=LabourPose.FitAge(grip,person.AgeClass);
+                GearQueue(tool,model*Matrix4x4.TRS(palm,turn,Vector3.one*LabourPose.WidthFor(person.AgeClass)));
             }
         }
     }

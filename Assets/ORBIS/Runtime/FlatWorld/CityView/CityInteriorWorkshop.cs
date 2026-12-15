@@ -116,6 +116,17 @@ namespace Orbis.Flat
                     Box(-3.656f,.738f,2.839f,.898f,.474f,.089f,InkBlue);
                     for(int i=0;i<3;i++)Box(-2.952f,.893f+i*.12f,2.813f,.217f,.061f,.073f,i==0?Terra:Leaf);
                     for(int i=0;i<5;i++)Box(3.71f,.011f,-1.996f+i*.429f,1.354f,.015f,.12f,0xd9b55b);
+                    if(floor>1)
+                    {
+                        // Upper workshops load a goods lift at the same sill
+                        // height, never a truck marooned between floors.
+                        Box(-2.371f,.011f,-1.384f,3.721f,.875f,1.656f,InkBlue);
+                        Box(-2.732f,.885f,-1.384f,2.755f,1.584f,1.659f,Steel);
+                        Box(-1.363f,.887f,-1.384f,.031f,1.473f,1.351f,Coal);
+                        Box(-1.325f,1.513f,-1.384f,.129f,.907f,1.454f,Steel);
+                        for(int i=0;i<5;i++)Box(-.682f-.151f*i,.885f,-1.384f,.129f,.009f,1.348f,Rail);
+                        for(int i=-1;i<=1;i+=2)Box(-2.735f,1.381f,-1.384f+i*.833f,2.776f,.211f,.052f,0xe8af46);
+                    }
                     // A low roller spur feeds the forks. Its side rails leave
                     // channels for the tines at their lowered height.
                     Box(1.685f,.026f,-.667f,.829f,.118f,2.136f,Rail);

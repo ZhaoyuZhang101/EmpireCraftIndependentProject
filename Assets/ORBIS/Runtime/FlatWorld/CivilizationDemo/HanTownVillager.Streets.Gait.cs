@@ -17,6 +17,21 @@ namespace Orbis.Flat
             _=>job
         };
 
+        // Keep attached implements on small palms. Match the bind-height
+        // transition in HanTownPose.cginc, including adolescent proportions.
+        internal static float HeightFor(int age)=>age switch {1=>.64f,2=>.84f,3=>.52f,_=>1};
+        internal static float WidthFor(int age)=>age switch {1=>.70f,2=>.86f,3=>.62f,_=>1};
+        internal static Vector3 FitAge(Vector3 point,int age)
+        {
+            if(age==0)return point;
+            float head=age==1?.82f:age==2?.92f:.76f;
+            const float neck=1.42f;
+            float span=Mathf.SmoothStep(WidthFor(age),head,Mathf.InverseLerp(neck-.06f,neck+.06f,point.y));
+            point.y=Mathf.Min(point.y,neck)*HeightFor(age)+Mathf.Max(0,point.y-neck)*head;
+            point.x*=span;point.z*=span;
+            return point;
+        }
+
         static class Gait
         {
             internal static readonly Matrix4x4[] legs=Build();

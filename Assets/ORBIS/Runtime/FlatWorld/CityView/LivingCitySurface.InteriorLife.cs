@@ -38,6 +38,21 @@ namespace Orbis.Flat
             Put(piece,lower,Quaternion.FromToRotation(Vector3.up,v),new Vector3(1,v.magnitude,1));
         }
 
+        // Indices address the existing Han modern wardrobe. A physician,
+        // orderly and patient remain distinguishable through a camera turn.
+        int ShiftUniform(int i) => interiorUse switch
+        {
+            CityInteriorUse.Hospital=>i==0?1:i>=3?5:0,
+            CityInteriorUse.Factory or CityInteriorUse.Construction=>8,
+            CityInteriorUse.Parcel=>i==1?8:3,
+            CityInteriorUse.Office=>i%2==0?1:5,
+            CityInteriorUse.Bakery or CityInteriorUse.Coffee or CityInteriorUse.Restaurant=>
+                i==0?1:i==1?3:i==4?8:0,
+            CityInteriorUse.Supermarket=>i<2?6:0,
+            CityInteriorUse.Station or CityInteriorUse.Metro or CityInteriorUse.School=>i==0?5:0,
+            _=>0
+        };
+
         partial void DrawUniform(int index,Matrix4x4 model,LabourCycle job)
         {
             var resident=staff[index].Person;
@@ -64,7 +79,11 @@ namespace Orbis.Flat
                 case CityInteriorUse.Concert:
                     Enqueue(InteriorProp(Piece.EveningSuit),chest);break;
                 case CityInteriorUse.Hospital:
-                    if(index==0 || orderly)Enqueue(InteriorProp(Piece.Medic),chest);
+                    if(index==0 || orderly)
+                    {
+                        Enqueue(InteriorProp(Piece.Medic),chest);
+                        Enqueue(InteriorProp(Piece.ScrubCap),model*actors.UniformSocket(resident,job,true));
+                    }
                     break;
                 case CityInteriorUse.Factory:case CityInteriorUse.Construction:case CityInteriorUse.Parcel:
                     Enqueue(InteriorProp(Piece.Overalls),chest);

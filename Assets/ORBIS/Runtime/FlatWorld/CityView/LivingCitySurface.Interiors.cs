@@ -29,7 +29,7 @@ namespace Orbis.Flat
         float candidateTime, roomReveal, currentRise;
         const float AutoEnter=42f, AutoLeave=31f;
         readonly float[] upperScale=new float[4];
-        readonly Mesh[] upperWalls=new Mesh[3];
+        readonly Mesh[] upperWalls=new Mesh[4];
         Mesh lowerStorey, inspectionLanding;
         Matrix4x4 bay;
         TownArchitecture.AcademyStyle interiorStyle;
@@ -186,7 +186,8 @@ namespace Orbis.Flat
             RoomScale=new Vector3(Mathf.Min(venue?1:1.34f,lotSize.x/10),1,Mathf.Min(venue?1:1.32f,lotSize.z/8));
             var art=new CityInteriorArt(interiorUse,plan.Era,interiorStyle,interiorKey,roomLevel,FloorCount(b));
             roomMesh=art.Furnish();
-            for(int i=0;i<3;i++)upperWalls[i]=art.UpperWall(i);
+            int sections=art.ServiceSide!=0?4:3;
+            for(int i=0;i<sections;i++)upperWalls[i]=art.UpperWall(i);
             if (FloorCount(b)>1)lowerStorey=art.Understorey();
             if (lotSize.x>RoomScale.x*10+.25f || lotSize.z>RoomScale.z*8+.25f)
                 inspectionLanding=art.Landing(lotSize.x,lotSize.z,RoomScale.x*10,RoomScale.z*8);
@@ -243,7 +244,7 @@ namespace Orbis.Flat
                 if(y<.004f) continue;
                 var rot=Quaternion.Euler(0,-90*i,0);
                 var centre=new Vector3(0,.865f,0)+rot*Vector3.back*(i%2==0?3.89f:4.885f);
-                Enqueue(upperWalls[i==3?1:i],bay*Matrix4x4.TRS(centre,rot,new Vector3(1,y,1)));
+                Enqueue(upperWalls[i==3 && !upperWalls[3]?1:i],bay*Matrix4x4.TRS(centre,rot,new Vector3(1,y,1)));
             }
             lotSize.y=currentRise+3.16f;
             lotsInFront.Add(new LotHit(b,pos,roomRotation,lotSize));

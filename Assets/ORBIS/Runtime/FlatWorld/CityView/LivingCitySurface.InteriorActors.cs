@@ -224,24 +224,35 @@ namespace Orbis.Flat
                 // a machine in the visible half of the same room.
                 cast.Task=job;
                 cast.Present=true;
-                float height=r.AgeClass switch { 1=>1.17f,2=>1.47f,_=>1.68f };
                 bool seated=LabourPose.Seated(job), sleeping=job==LabourCycle.Rest;
                 var facing=roomRotation*Quaternion.Euler(0,cast.Yaw,0);
                 var at=interiorUse==CityInteriorUse.Palace?station:bay.MultiplyPoint3x4(cast.At);
                 if (sleeping) facing*=Quaternion.LookRotation(Vector3.up,Vector3.forward);
-                if (seated) at-=facing*new Vector3(0,0,LabourPose.SeatOffset.z);
+                if (seated)
+                {
+                    float h=LabourPose.HeightFor(r.AgeClass);
+                    if(h<1)
+                    {
+                        float lift=.886f*(1-h);
+                        var seat=at+Vector3.up*.422f;
+                        Enqueue(InteriorProp(CityInteriorPart.Booster),Matrix4x4.TRS(seat,facing,
+                            new Vector3(1,1-h,1)));
+                        at+=Vector3.up*lift;
+                    }
+                    at-=facing*new Vector3(0,0,LabourPose.SeatOffset.z*LabourPose.WidthFor(r.AgeClass));
+                }
                 if(!frame.Visible(at,2.4f))continue;
                 float outside=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-3.44f,-4.35f,cast.At.z));
                 if (Mathf.Abs(cast.At.x)<.92f)door=Mathf.Max(door,Mathf.Clamp01(1.19f-Mathf.Abs(cast.At.z+3.994f)));
                 r.RainDoor(outside);
                 r.Feet=at;
-                r.Head=at+facing*(Vector3.up*height+(seated ? LabourPose.SeatOffset : Vector3.zero));
+                r.Head=at+facing*LabourPose.FitAge(Vector3.up*1.68f+(seated ? LabourPose.SeatOffset : Vector3.zero),r.AgeClass);
                 r.Motion=moving ? TownStreetMotion.Walk : job==LabourCycle.None ? TownStreetMotion.Idle : TownStreetMotion.Work;
                 r.AtNight=Town.IsNight;
                 r.Drawn=true;
                 cast.Label=moving && !duty.Walking ? "走向工位" : duty.Label;
                 var model=Matrix4x4.TRS(at,facing,Vector3.one);
-                actors.Add(r,cast.Slot,model,clock,job,indoor:outside<=0);
+                actors.Add(r,cast.Slot,model,clock,job,indoor:outside<=0,uniform:ShiftUniform(i));
                 if(i==0)InteriorPose=job;else staffVisible++;
                 DrawUniform(i,model,job);
             }

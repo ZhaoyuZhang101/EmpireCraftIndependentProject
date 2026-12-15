@@ -30,6 +30,47 @@ namespace Orbis.Flat
             }
         }
 
+        internal readonly struct Landing
+        {
+            internal readonly float Moored,Reach,Carry,Pass,Empty,Heading;
+            internal Landing(float u)
+            {
+                Moored=Ease(.029f,.324f,u)-Ease(.638f,.954f,u);
+                Reach=Ease(.355f,.451f,u);
+                Carry=Ease(.512f,.731f,u);
+                Pass=Ease(.747f,.803f,u);
+                Empty=Ease(.814f,.995f,u);
+                Heading=-90*Ease(.459f,.538f,u)-90*Ease(.687f,.756f,u)
+                    -90*Ease(.81f,.862f,u)-90*Ease(.952f,.996f,u);
+            }
+        }
+
+        internal static float Doorway(float seconds)=>Ease(.064f,.749f,seconds)-Ease(6.178f,6.911f,seconds);
+
+        internal readonly struct Passenger
+        {
+            internal readonly float X,Z,Height,Turn;
+            internal readonly bool Walking,Inside;
+            internal Passenger(int slot,float elapsed,bool boarding)
+            {
+                int row=slot/2;
+                float side=(slot&1)==0?-1:1;
+                // Reverse queue order on alighting. The passenger heading
+                // to the back row must pass before the front row fills.
+                int order=boarding?row:2-row;
+                float progress=Math.Max(0,Math.Min(1,(elapsed-.835f-order*.796f)/3.612f));
+                Walking=progress>0 && progress<1;
+                float p=boarding?progress:1-progress;
+                Inside=p>=1;
+                float start=row==2?-2.943f:-1.847f;
+                float lane=row==1?.5835f:1.7505f;
+                Z=start+(2.363f-start)*p;
+                X=side*(lane+(1.879f-lane)*Ease(-.163f,1.174f,Z));
+                Height=.017f+.253f*Ease(1.258f,1.958f,Z);
+                Turn=(boarding?0:180)+side*(row==1?44:7)*Ease(-.161f,.398f,Z)*(1-Ease(.563f,1.124f,Z));
+            }
+        }
+
         internal readonly struct Emergency
         {
             internal const float Entrance=-1.739f;
