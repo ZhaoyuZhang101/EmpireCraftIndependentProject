@@ -158,8 +158,11 @@ namespace Orbis.Flat
         bool[] tried;
         readonly Vector2 anchor;
         List<(CityPoint a,CityPoint b,float room)> walks;
-        int noPath,overlap,noStops,unsafeRoad,shortRoad;
-        internal string Diagnostics=>$"lanes={entries.Count} scc={components} invalid={noPath} used={overlap} no-stop={noStops} unsafe={unsafeRoad} length={shortRoad}";
+        int noPath,overlap,noStops,unsafeRoad,shortRoad,longPath,missedNode;
+        Line patrolLoop;
+        string firstFailure;
+        internal string Diagnostics=>$"lanes={entries.Count} scc={components} invalid={noPath} used={overlap} no-stop={noStops} unsafe={unsafeRoad} length={shortRoad} "+
+            $"long={longPath} missed={missedNode} first={firstFailure}";
         internal readonly List<Line> Lines=new();
         internal int Queries {get;private set;}
         internal bool Ready {get;private set;}
@@ -422,8 +425,16 @@ namespace Orbis.Flat
                 var request=ABPath.Construct((Vector3)from.Node.position,(Vector3)start.Node.position,p=>
                 {
                     waiting=false;
-                    if(disposed || p.error || p.path.Count<2 || p.path.Count>90 ||
-                        p.path[0]!=from.Node || p.path[p.path.Count-1]!=start.Node){noPath++;return;}
+                    if(disposed)return;
+                    if(p.error)
+                    {
+                        firstFailure??=p.errorLog;
+                        noPath++;
+                        return;
+                    }
+                    if(p.path.Count<2 || p.path[0]!=from.Node || p.path[p.path.Count-1]!=start.Node)
+                    {missedNode++;return;}
+                    if(p.path.Count>90){longPath++;return;}
                     var tour=new List<Lane>(p.path.Count);
                     int used=0;
                     foreach(var n in p.path)
@@ -443,6 +454,16 @@ namespace Orbis.Flat
                     if(used>0){overlap++;return;}
                     var line=Survey(tour);
                     if(line==null)return;
+                    // A bus requires a reachable kerb, a night shift does
+                    // not. Keep the first fully surveyed loop in reserve.
+                    // A later bus still has priority over its junctions.
+                    if(Lines.Count==0 && line.Stops.Count==0)
+                    {
+                        patrolLoop??=line;
+                        noStops++;
+                        return;
+                    }
+                    patrolLoop=null;
                     foreach(var lane in tour)reservedJunctions.Add(lane.A);
                     Lines.Add(line);
                     Partition();
@@ -455,6 +476,8 @@ namespace Orbis.Flat
                 AstarPath.StartPath(request);
                 return;
             }
+            if(Lines.Count==0 && patrolLoop!=null)Lines.Add(patrolLoop);
+            patrolLoop=null;
             Ready=true;
         }
         // Lines follow this plan's lane centres. A new neighbouring pavement
@@ -520,7 +543,6 @@ namespace Orbis.Flat
                 line.NoteApproach(a.Id,a.B);
             }
             if(line.Length<76 || line.Length>1950) {shortRoad++;return null;}
-            if(Lines.Count==0 && line.Stops.Count==0) {noStops++;return null;}
             for(float s=0;s<line.Length;s+=1.28f)
             {
                 line.Sample(s,out var at,out var dir);

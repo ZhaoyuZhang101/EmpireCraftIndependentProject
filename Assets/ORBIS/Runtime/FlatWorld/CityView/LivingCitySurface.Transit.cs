@@ -63,7 +63,9 @@ namespace Orbis.Flat
         {
             int quota=Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(site.Population)*.32f),3,32);
             int number=Mathf.Min(quota-Riders.Count,Mathf.Clamp((int)(line.Length/47),3,6));
-            bool duty=route%4==0;
+            // A train or a delivery can occupy every non-bus slot of the
+            // first line when it opens. Carry an unfilled shift forward.
+            bool duty=route%4==0 || !Riders.Exists(r=>r.Patrol);
             for(int k=0;k<number;k++)
             {
                 bool bus=k==0 && line.Stops.Count>0 && (route==0 || site.Population>=1500);

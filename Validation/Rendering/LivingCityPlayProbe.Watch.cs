@@ -54,6 +54,7 @@ namespace Orbis.Flat
             return false;
         }
         internal bool CurrentServiceCovers(Vector2 point)=>transit!=null && transit.Near(new Vector3(point.x,0,point.y));
+        internal bool TransitSurveyComplete=>transit?.Ready==true;
         internal string NightSurveyReport()
         {
             var access=site==null ? null : Roads?.StreetMaps?.Access(site.Key);
@@ -653,10 +654,14 @@ namespace Orbis.Flat
                     if(survey++%240==0)
                         Report($"Night survey {survey} streets={demo.InStreets} same={layer==demo.Streets} "+
                             $"shown={demo.CityMaps.ShownEra(site.Key)} target={site.Key} {layer.NightSurveyReport()}");
+                    if(layer.Plan?.Era==5 && layer.TransitSurveyComplete && !layer.Riders.Any(r=>r.Patrol))
+                        Check(false,"finished street survey has no patrol "+layer.NightSurveyReport());
                     return demo.InStreets && layer.Site?.Key==site.Key && layer.Plan?.Era==5 &&
                         layer.Riders.Any(r=>r.Patrol) && layer.LampSurveyReady;
                 },"night service survey",90);
                 var patrol=layer.Riders.First(r=>r.Patrol);
+                Check(!patrol.Bus && patrol.Line.Length>=76 && patrol.Line.Length<=1950 &&
+                    !layer.Riders.Any(r=>r.Bus && r.Line.Stops.Count==0),"invalid patrol cycle or phantom bus");
                 Report($"Patrol survey target {patrol.At} inside old anchor={layer.CurrentServiceCovers(patrol.At)} {layer.ReportBuses()}");
                 await CentreOn(site.Offset(patrol.At),ppt*10);
                 await Wait(()=>layer.LampSurveyReady,"lamp survey at patrol",30);
