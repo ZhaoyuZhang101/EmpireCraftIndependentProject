@@ -1,0 +1,182 @@
+using System;
+using System.Collections.Generic;
+using EmpireCraft.Core;
+using Orbis.Planet;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class CityStreetAccess
+    {
+        // Include the end of a real gate apron first. A field/hamlet turning
+        // can be closer than that gate, but must not become a new wall opening.
+        internal void MarketExits(List<Entry> into)
+        {
+            foreach(var end in Ends)
+            {
+                if(end.Kind!=StreetClass.Trunk || end.Point.Length<10)continue;
+                if(Curtains!=null && Curtains.Blocked(end.Point,end.Point,1))continue;
+                into.Add(end);
+            }
+            foreach(var gate in gates)
+            {
+                bool used=false;
+                foreach(var e in into)
+                    if((e.Point-gate.Point).Length<15 && CityPoint.Dot(e.Out,gate.Out)>.5)
+                    {used=true;break;}
+                if(!used)into.Add(gate);
+            }
+        }
+
+    }
+
+    internal sealed partial class TownRoadNetwork
+    {
+        // A local walk to an adjacent settlement below the level of a funded
+        // road. Never add a trade link, tile stamp, free bridge, tax route or
+        // diplomatic passage. Only connect already inhabited dry home land.
+        bool MarketNeighbours(TownSite a,TownSite b,CityStreetAccess left,CityStreetAccess right)
+        {
+            if(a.Village || b.Village || a.City==null || b.City==null || boundWorld==null ||
+                a.City.Realm==null || a.City.Realm!=b.City.Realm || a.City==b.City ||
+                left.TwinKeys.Contains(b.Key) || right.TwinKeys.Contains(a.Key) ||
+                CityStyleSystem.Roadless(a.City) || CityStyleSystem.Roadless(b.City))return false;
+            if(Separation(a.Location,b.Location)>angle*15)return false;
+            var key=(Math.Min(a.Key,b.Key),Math.Max(a.Key,b.Key));
+            if(RoadBuildingSystem.Get(key) is RoadLink r && (r.building>0 || r.grade>0))return false;
+            // Use the core's relative-neighbour graph. It suppresses a
+            // diagonal when the two towns share a closer market in between.
+            var plan=RoadNetwork.PlanOf(key);
+            return plan?.tiles?.Count>=2 && a.City.NeighbourCities.Contains(b.City);
+        }
+
+        static CityPoint AtSite(TownSite town, PlanetLocation loc)
+        {
+            var p=town.LocalMetres(loc);
+            return new CityPoint(p.x,p.y);
+        }
+        static PlanetLocation WorldAt(TownSite town,CityPoint p)=>
+            town.Offset(new Vector2((float)p.X,(float)p.Y));
+
+        // Keep the short original street connection exactly in register
+        // with the regional sheet, including when street meshes are culled.
+        TownMapRoad PrintSeam(TownSite a,CityStreetJoin seam)
+        {
+            if(seam==null)return null;
+            var pts=new PlanetLocation[seam.PathA.Length];
+            for(int i=0;i<pts.Length;i++)pts[i]=WorldAt(a,seam.PathA[i]);
+            float half=(float)(Math.Min(seam.HalfA*.64,3.62)*a.Scale/angle);
+            var road=new TownMapRoad(root,map,pts,angle,null,null,half);
+            if(!road.HasContinuousGround()){road.Dispose();return null;}
+            road.PrintAs(seam.Kind);
+            return road;
+        }
+
+        TownMapRoad MarketPath(TownSite a,TownSite b,Joint joint)
+        {
+            var left=joint.Left;var right=joint.Right;
+            var first=new List<CityStreetAccess.Entry>();
+            var last=new List<CityStreetAccess.Entry>();
+            left.MarketExits(first);right.MarketExits(last);
+            if(first.Count==0 || last.Count==0)return null;
+            var options=new List<(double score,CityStreetAccess.Entry p,CityStreetAccess.Entry q)>();
+            foreach(var p in first)
+            foreach(var q in last)
+            {
+                var end=AtSite(a,q.World(b));
+                var delta=end-p.Point;
+                double len=delta.Length;
+                if(len<.25 || len>740)continue;
+                var dir=delta.Normalized;
+                var outB=(AtSite(a,q.World(b,1))-end).Normalized;
+                double x=CityPoint.Dot(dir,p.Out),y=-CityPoint.Dot(dir,outB);
+                if(x<-.08 || y<-.08)continue;
+                options.Add((len+(2-x-y)*31,p,q));
+            }
+            options.Sort((u,v)=>u.score.CompareTo(v.score));
+            if(options.Count==0)return null;
+            corridor.Clear();corridor.Add((a,left));corridor.Add((b,right));
+            var centre=a.Offset(a.LocalMetres(b.Location)*.5f);
+            StreetMaps.Surroundings(centre,Separation(a.Location,b.Location)*.6+angle,corridor);
+            float width=1.45f*Mathf.Min(a.Scale,b.Scale)/angle;
+            var stops=new List<PlanetLocation>(18);
+            bool Local()
+            {
+                for(int i=1;i<stops.Count;i++)
+                {
+                    var u=stops[i-1];var v=stops[i];
+                    int count=Math.Max(1,(int)Math.Ceiling(Separation(u,v)/(angle*.17)));
+                    var start=a.LocalMetres(u);var end=a.LocalMetres(v);
+                    for(int j=i==1?0:1;j<=count;j++)
+                    {
+                        var p=a.Offset(Vector2.Lerp(start,end,j/(float)count));
+                        int t=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(p)*map.Width,
+                            PlanetCoordinateSystem.MapV(p)*map.Height,map.Width,map.Height);
+                        if(t<0 || boundWorld.RealmAt(t)!=a.City.Realm || !SettlementGround.RoadTile(map,t))return false;
+                    }
+                }
+                return true;
+            }
+            TownMapRoad Build()
+            {
+                foreach(var (s,access) in corridor)
+                {
+                    double margin=width*angle/s.Scale+.12;
+                    var x=AtSite(s,stops[0]);
+                    for(int i=1;i<stops.Count;i++)
+                    {
+                        var y=AtSite(s,stops[i]);
+                        if(access.RoadObstacle(x,y,margin)!=null ||
+                           access.Curtains?.Blocked(x,y,margin)==true)return null;
+                        x=y;
+                    }
+                }
+                if(!Local())return null;
+                var road=new TownMapRoad(root,map,stops.ToArray(),angle,null,null,width);
+                bool valid=road.HasContinuousGround() && !CutsBuilding(road);
+                if(!valid){road.Dispose();return null;}
+                road.PrintAs(StreetClass.Street);
+                return road;
+            }
+            // Try the smooth home-to-home route, then follow the same core
+            // survey around rivers and ridges. Keep at most one local link.
+            var route=RoadNetwork.PlanOf((a.Key,b.Key))?.tiles;
+            for(int pass=0;pass<2;pass++)
+            {
+                int tried=0;
+                foreach(var (_,p,q) in options)
+                {
+                    if(tried++>=7)break;
+                    stops.Clear();
+                    var x=p.World(a);var y=q.World(b);
+                    double d=Separation(x,y)/Math.Min(a.Scale,b.Scale);
+                    double throat=Math.Min(9,d*.2);
+                    stops.Add(x);
+                    if(throat>2)stops.Add(p.World(a,throat));
+                    if(pass==1)
+                    {
+                        if(route==null || route.Count<=2)break;
+                        for(int n=1;n+1<route.Count;n++)
+                        {
+                            int k=route[n];
+                            var point=PlanetCoordinateSystem.FromMapUV((k%map.Width+.5)/map.Width,(k/map.Width+.5)/map.Height);
+                            if(Separation(a.Location,point)<(p.Point.Length+10)*a.Scale ||
+                                Separation(b.Location,point)<(q.Point.Length+10)*b.Scale)continue;
+                            stops.Add(point);
+                        }
+                    }
+                    if(throat>2)stops.Add(q.World(b,throat));
+                    stops.Add(y);
+                    var choice=Build();
+                    if(choice!=null)return choice;
+                    if(RoundBuildings(stops,width))
+                    {
+                        choice=Build();
+                        if(choice!=null)return choice;
+                    }
+                }
+            }
+            return null;
+        }
+    }
+}

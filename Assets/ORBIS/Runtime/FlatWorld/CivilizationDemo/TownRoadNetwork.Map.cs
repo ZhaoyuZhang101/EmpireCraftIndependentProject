@@ -33,13 +33,15 @@ namespace Orbis.Flat
         sealed class Joint
         {
             internal CityStreetAccess Left, Right;
-            internal TownMapRoad Paid;
+            internal TownMapRoad Paid, Walk;
+            internal bool Market;
             internal CityStreetJoin Seam;
             internal bool Passable;
             internal int SurveyVersion;
             internal readonly List<TownMapRoad> Surfaces = new();
             internal void Dispose()
             {
+                Walk?.Dispose();Walk=null;
                 foreach (var road in Surfaces) road.Dispose();
                 Surfaces.Clear();
             }
@@ -75,8 +77,12 @@ namespace Orbis.Flat
                     bool historic=ax.Era<4 || ay.Era<4;
                     if(historic && (ax.Ends.Count==0 || ay.Ends.Count==0))continue;
                     double reach=ax.Reach*x.Scale + ay.Reach*y.Scale + Math.Max(x.Scale,y.Scale)*42;
-                    if(Separation(x.Location,y.Location)>reach)continue;
+                    double distance=Separation(x.Location,y.Location);
+                    if(distance>reach && (!historic || distance>angle*15))continue;
+                    if(ax.TwinKeys.Contains(y.Key) || ay.TwinKeys.Contains(x.Key))continue;
                     var link=FindLink(x.Key,y.Key);
+                    bool market=historic && link==null && MarketNeighbours(x,y,ax,ay);
+                    if(distance>reach && !market)continue;
                     bool passable=link==null ? !historic : link.Open && !link.Building &&
                         link.RejectedA==null && link.RejectedB==null && link.Road?.BuiltProgress>=.99999f;
                     if(!passable && !historic)continue;
@@ -85,13 +91,22 @@ namespace Orbis.Flat
                     var a=stable?x:y;var b=stable?y:x;
                     var key=(a.Key,b.Key);
                     bool rebuild=!junctions.TryGetValue(key,out var joint) || joint.Left!=left || joint.Right!=right ||
-                        joint.Paid!=link?.Road || joint.Passable!=passable;
-                    if(!rebuild && historic && joint.Seam!=null && joint.SurveyVersion!=StreetMaps.StreetRevision)
+                        joint.Paid!=link?.Road || joint.Passable!=passable || joint.Market!=market;
+                    if(!rebuild && joint.SurveyVersion!=StreetMaps.StreetRevision)
                     {
                         // Publishing a distant town need not invalidate both
                         // paving meshes and their shared walking graph.
                         joint.SurveyVersion=StreetMaps.StreetRevision;
-                        rebuild=ThirdPartyObstruction(a,b,joint.Seam);
+                        if(joint.Seam!=null)rebuild=ThirdPartyObstruction(a,b,joint.Seam);
+                        if(!rebuild && (joint.Walk!=null || joint.Surfaces.Count!=0))
+                        {
+                            corridor.Clear();
+                            var middle=a.Offset(a.LocalMetres(b.Location)*.5f);
+                            StreetMaps.Surroundings(middle,distance*.6+angle,corridor);
+                            if(joint.Walk!=null && CutsBuilding(joint.Walk))rebuild=true;
+                            foreach(var projected in joint.Surfaces)
+                                if(CutsBuilding(projected)){rebuild=true;break;}
+                        }
                     }
                     if(rebuild)
                     {
@@ -100,12 +115,23 @@ namespace Orbis.Flat
                         joint?.Dispose();
                         joint=new Joint { Left=left,Right=right,Paid=link?.Road,Passable=passable,
                             SurveyVersion=StreetMaps.StreetRevision };
-                        if(historic)joint.Seam=MeetTrunks(a,b,left,right,link?.Road!=null,passable);
+                        if(historic)
+                        {
+                            joint.Market=market;
+                            joint.Seam=MeetTrunks(a,b,left,right,link?.Road!=null,passable);
+                            if(link==null && joint.Seam!=null)joint.Walk=PrintSeam(a,joint.Seam);
+                            else if(market)joint.Walk=MarketPath(a,b,joint);
+                        }
                         else JoinCorners(a,b,joint);
                         junctions[key]=joint;
                     }
                     joint.Seen=stamp;
                     if(joint.Seam!=null){borderStreets.Add(joint.Seam);DistrictJoins++;}
+                    if(joint.Walk!=null)
+                    {
+                        if(joint.Seam==null)DistrictJoins++;
+                        joint.Walk.Refresh(joint.Seam!=null && nav.StreetScaleBlend>=.999f ? null : nav);
+                    }
                     DistrictJoins+=joint.Surfaces.Count;
                     foreach (var surface in joint.Surfaces)
                     {
