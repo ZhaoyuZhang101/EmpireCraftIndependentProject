@@ -31,6 +31,9 @@ namespace Orbis.Flat
             internal bool Overlaps(double left,double right,double bottom,double top) =>
                 x1>=left && x0<=right && y1>=bottom && y0<=top;
 
+            internal bool FirstOverlap(int x,int y,int firstX,int firstY) =>
+                (x==firstX || x0>=x*Cell) && (y==firstY || y0>=y*Cell);
+
             internal bool Covers(CityPoint p,double radius)
             {
                 if(p.X<x0-radius || p.Y<y0-radius || p.X>x1+radius || p.Y>y1+radius)return false;
@@ -102,6 +105,40 @@ namespace Orbis.Flat
             {
                 if (!occupied.TryGetValue((x,y),out var list)) occupied[(x,y)]=list=new List<Parcel>(4);
                 list.Add(parcel);
+            }
+        }
+
+        // One vector to the nearest edge of each nearby convex roof. Callers
+        // have already tested the trunk itself and reuse the output list.
+        public void NearbyEaves(CityPoint root,double reach,List<CityPoint> offsets)
+        {
+            offsets.Clear();
+            int x0=Math.Max(left,Bin(root.X-reach)), x1=Math.Min(right,Bin(root.X+reach));
+            int y0=Math.Max(bottom,Bin(root.Y-reach)), y1=Math.Min(top,Bin(root.Y+reach));
+            for(int x=x0;x<=x1;x++)
+            for(int y=y0;y<=y1;y++)
+            {
+                if(!occupied.TryGetValue((x,y),out var list))continue;
+                foreach(var parcel in list)
+                {
+                    // Multi-bin parcels belong to the first shared bin only.
+                    if(!parcel.FirstOverlap(x,y,x0,y0) ||
+                        !parcel.Overlaps(root.X-reach,root.X+reach,root.Y-reach,root.Y+reach))continue;
+                    var p=parcel.Roof[parcel.Roof.Length-1];
+                    double best=reach;
+                    CityPoint delta=default;
+                    foreach(var q in parcel.Roof)
+                    {
+                        double distance=CityGeometry.SegmentDistance(root,p,q,out double t);
+                        if(distance<best)
+                        {
+                            best=distance;
+                            delta=(p-root)+(q-p)*t;
+                        }
+                        p=q;
+                    }
+                    if(best<reach)offsets.Add(delta);
+                }
             }
         }
 

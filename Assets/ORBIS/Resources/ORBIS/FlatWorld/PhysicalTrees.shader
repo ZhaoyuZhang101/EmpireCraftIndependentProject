@@ -17,6 +17,8 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
         [HideInInspector] _SkyTex("Geographic cloud column",2D)="black" {}
         [HideInInspector] _TreeClock("Wind time",Float)=0
         [HideInInspector] _TreeContact("Ground shadow mode",Float)=0
+        [HideInInspector] _TreeWallA("Nearest eaves",Vector)=(0,0,0,0)
+        [HideInInspector] _TreeWallB("Further eaves",Vector)=(0,0,0,0)
         [HideInInspector] _ParchmentSceneryWeight("Visible scenery on printed ground",Float)=1
         [HideInInspector] _TreeZWrite("Write depth",Float)=1
         [HideInInspector] _TreeStencilWrite("Shadow stencil write mask",Float)=0
@@ -51,6 +53,10 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                 UNITY_DEFINE_INSTANCED_PROP(float4,_TreeLife)
                 UNITY_DEFINE_INSTANCED_PROP(float4,_TreeGeo)
                 UNITY_DEFINE_INSTANCED_PROP(float4,_TreeFlow)
+                #if defined(CITY_CANOPY) || defined(CITY_HEIGHT)
+                UNITY_DEFINE_INSTANCED_PROP(float4,_TreeWallA)
+                UNITY_DEFINE_INSTANCED_PROP(float4,_TreeWallB)
+                #endif
             UNITY_INSTANCING_BUFFER_END(Forest)
             struct In {float4 vertex:POSITION;float3 normal:NORMAL;fixed4 color:COLOR;float2 part:TEXCOORD0;float3 anchor:TEXCOORD1;UNITY_VERTEX_INPUT_INSTANCE_ID};
             struct Out
@@ -96,6 +102,19 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                     float2 crossFlow=float2(-flow.y,flow.x);
                     float2 bend=flow*(.66+.46*wave)+crossFlow*(.20*derivative);
                     p.xz+=bend*(stem*stem*flex);
+                    #if defined(CITY_CANOPY) || defined(CITY_HEIGHT)
+                    // Match FitStreetTip in picking. The smooth shoulder has
+                    // unit slope at .78 and approaches the eave from below.
+                    float4 wallB=UNITY_ACCESS_INSTANCED_PROP(Forest,_TreeWallB);
+                    UNITY_BRANCH if(wallB.w>0 && p.y>.10)
+                    {
+                        float4 wallA=UNITY_ACCESS_INSTANCED_PROP(Forest,_TreeWallA);
+                        float q=max(dot(p.xz,wallA.xy),dot(p.xz,wallA.zw));
+                        q=max(q,dot(p.xz,wallB.xy));
+                        if(wallB.z>0)q=max(q,wallB.z*length(p.xz));
+                        if(q>.78)p.xz*=(1-.0484/(q-.56))/q;
+                    }
+                    #endif
                     UNITY_BRANCH if (!projecting)
                     {
                         float2 bendSlope=flow*(1.564*derivative)-crossFlow*(.68*wave);

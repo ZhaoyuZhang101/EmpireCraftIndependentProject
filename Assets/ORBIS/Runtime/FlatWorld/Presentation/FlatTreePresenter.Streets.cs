@@ -71,11 +71,62 @@ namespace Orbis.Flat
         {
             internal Vector3 Point;
             internal float North,Radius;
+            internal Vector4 WallA,WallB;
             internal bool Blocked;
         }
         readonly Dictionary<int,StreetFooting> streetRoots=new();
 
-        bool StreetPlant(FlatTreeInstance tree,PlanetLocation where,float height,bool fill,out StreetFooting footing)
+        readonly List<(CityPoint offset,PlanetTangentFrame chart)> nearbyWalls=new(8);
+        static readonly int WallAId=Shader.PropertyToID("_TreeWallA"),WallBId=Shader.PropertyToID("_TreeWallB");
+
+        // A line through the closest point of a convex eave separates the
+        // trunk from the whole building. Express the line in the original
+        // local coordinates of the tree so both detail meshes use it.
+        internal static void FitStreetCrown(CityRoadCover cover,PlanetLocation root,float heightInTiles,
+            float reach,float yaw,List<(CityPoint offset,PlanetTangentFrame chart)> walls,out Vector4 a,out Vector4 b)
+        {
+            a=b=default;
+            cover.CrownWalls(root,heightInTiles*reach,walls);
+            if(walls.Count==0)return;
+            var geo=PlanetCoordinateSystem.LocalFrame(root,default,1);
+            Vector2 first=default,second=default,third=default;
+            float extra=0;
+            foreach(var wall in walls)
+            {
+                var north=FlatScrollNavigator.ChartNorth(geo,wall.chart);
+                double d2=CityPoint.Dot(wall.offset,wall.offset);
+                if(d2<1e-20)continue;
+                var normal=wall.offset.Rotate(yaw+Mathf.Atan2(north.x,north.y))*(heightInTiles/d2);
+                var q=new Vector2((float)normal.X,(float)normal.Y);
+                // Reserve the three closest faces. In a tight courtyard the
+                // fourth and more distant roofs bound only the outermost tips.
+                if(q.sqrMagnitude>first.sqrMagnitude)(first,q)=(q,first);
+                if(q.sqrMagnitude>second.sqrMagnitude)(second,q)=(q,second);
+                if(q.sqrMagnitude>third.sqrMagnitude)(third,q)=(q,third);
+                extra=Mathf.Max(extra,q.sqrMagnitude);
+            }
+            a=new Vector4(first.x,first.y,second.x,second.y);
+            b=new Vector4(third.x,third.y,Mathf.Sqrt(extra),1);
+        }
+
+        // Mirror PhysicalTrees after seasonal expansion and wind. Ease only
+        // the tips approaching a wall and keep the stem, height and far side.
+        internal static Vector3 FitStreetTip(Vector3 p,Vector4 a,Vector4 b)
+        {
+            if(b.w==0 || p.y<=.1f)return p;
+            float q=Mathf.Max(p.x*a.x+p.z*a.y,p.x*a.z+p.z*a.w);
+            q=Mathf.Max(q,p.x*b.x+p.z*b.y);
+            if(b.z>0)q=Mathf.Max(q,b.z*Mathf.Sqrt(p.x*p.x+p.z*p.z));
+            if(q>.78f)
+            {
+                float k=(1-.0484f/(q-.56f))/q;
+                p.x*=k;
+                p.z*=k;
+            }
+            return p;
+        }
+
+        bool StreetPlant(FlatTreeInstance tree,PlanetLocation where,float height,float variation,bool fill,out StreetFooting footing)
         {
             int key=tree.Tile*FlatPhysicalTrees.SlotsPerTile+tree.Slot;
             bool cache=!fill && (uint)tree.Slot<FlatPhysicalTrees.SlotsPerTile;
@@ -85,7 +136,13 @@ namespace Orbis.Flat
                 footing=new StreetFooting { Point=street.TreeRoot(where),Radius=radius };
                 if(!street.Frame.Visible(footing.Point,height*StreetShadowReach+1))return false;
                 footing.Blocked=roadCover?.Covers(where,footing.Radius/streetMetres)==true;
-                if(!footing.Blocked)footing.North=GeographicNorth(where);
+                if(!footing.Blocked)
+                {
+                    footing.North=GeographicNorth(where);
+                    if(!tree.IsStump && roadCover!=null)
+                        FitStreetCrown(roadCover,where,height/streetMetres,StreetCrownRatio(tree.Species),
+                            variation*Mathf.PI*2,nearbyWalls,out footing.WallA,out footing.WallB);
+                }
                 if(cache)
                 {
                     if(streetRoots.Count>=8192)streetRoots.Clear();

@@ -126,6 +126,23 @@ namespace Orbis.Flat
         }
         readonly List<District> districts=new();
 
+        // The bridge seats and tower foundations project beyond the ordinary
+        // strip only locally. Match CrossingDeck without widening the approach.
+        internal static void AddBridgeBases(CityParcelIndex paving,CityLayout layout)
+        {
+            foreach(var span in layout.Bridges)
+            {
+                paving.Add(CityGeometry.Quad(span.Start,span.Axis,.58,span.Half+.19));
+                paving.Add(CityGeometry.Quad(span.End,span.Axis,.58,span.Half+.19));
+                if(span.Kind!=CityBridgeKind.CableStayed)continue;
+                for(int i=1;i<span.Bays;i++)
+                {
+                    var pier=span.Start+span.Axis*(span.Length*span.PierFraction(i));
+                    paving.Add(CityGeometry.Quad(pier,span.Axis,1.35,span.Half+.67));
+                }
+            }
+        }
+
         internal void AddDistrict(object owner,PlanetLocation origin,double radiansPerMetre,
             CityParcelIndex lots,CityParcelIndex streets)
         {
@@ -145,6 +162,24 @@ namespace Orbis.Flat
                 var district=districts[i];
                 Changed(district.Chart.Frame.Up*scale,district.Extent*scale);
                 districts.RemoveAt(i);
+            }
+        }
+
+        // Report offsets in tile units, retaining the chart that supplied
+        // each direction. Adjoining cities have different north and scale.
+        readonly List<CityPoint> eaveOffsets=new(8);
+        internal void CrownWalls(PlanetLocation root,double limit,List<(CityPoint offset,PlanetTangentFrame chart)> walls)
+        {
+            walls.Clear();
+            if(districts.Count==0 || limit<=0)return;
+            var radial=PlanetCoordinateSystem.SurfaceNormal(root);
+            double reach=limit/scale;
+            foreach(var district in districts)
+            {
+                if(!district.Local(radial,reach,out var p))continue;
+                district.Lots.NearbyEaves(p,reach/district.RadiansPerMetre,eaveOffsets);
+                foreach(var offset in eaveOffsets)
+                    walls.Add((offset*(district.RadiansPerMetre*scale),district.Chart.Frame));
             }
         }
 

@@ -437,6 +437,7 @@ namespace Orbis.Flat
                     painted.Half = (float)half;
                     painted.Access = new CityStreetAccess(result.City,result.Layout,half);
                     painted.Paving = CityParcelIndex.Paving(result.City,half);
+                    CityRoadCover.AddBridgeBases(painted.Paving,result.Layout);
                     if (result.City.Contracts != null)
                     {
                         painted.Built = painted.Building = 0;

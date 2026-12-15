@@ -49,6 +49,118 @@ namespace Orbis.Flat
                 foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,material);
         }
 
+        // Replay the real instanced batch from above, with all other trees
+        // outside the receiver. This exercises both street shader variants and
+        // their property arrays, including slot reuse after demolition.
+        internal (int total,int beyond,int back) ProbeWallPixels(int tile,int slot,bool caster,float limit)
+        {
+            var d=drawn.Single(t=>!t.Fill && t.Tree.Tile==tile && t.Tree.Slot==slot);
+            var point=d.Matrix.MultiplyPoint3x4(Vector3.zero);
+            const int size=512;
+            const float half=6;
+            var target=RenderTexture.GetTemporary(size,size,caster?0:24,
+                caster?RenderTextureFormat.RHalf:RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
+            var read=new Texture2D(size,size,caster?TextureFormat.RHalf:TextureFormat.RGBA32,false,true);
+            var material=new Material(caster?streetCaster:streetCrown);
+            var active=RenderTexture.active;
+            using var cmds=new CommandBuffer();
+            try
+            {
+                var clip=Matrix4x4.zero;
+                clip.SetRow(0,new Vector4(1/half,0,0,-point.x/half));
+                clip.SetRow(1,new Vector4(0,0,1/half,-point.z/half));
+                clip.m23=.5f;
+                clip.m33=1;
+                material.SetMatrix("_CityClip",clip);
+                // Runtime-only uniforms on the source are not material properties.
+                // Bind the local radial and clock explicitly on this isolated receiver.
+                material.SetVector("_CityRadial",street.Frame.Radial);
+                material.SetFloat(ClockId,timeDrawn);
+                material.SetVector("_FlatSun",street.Frame.Radial);
+                material.SetFloat("_FlatDayNight",1);
+                material.SetVector("_CityShadowGrid",new Vector4(point.x,point.z,.5f/half,size));
+                var transforms=(Matrix4x4[])d.Batch.Street.Clone();
+                for(int i=0;i<d.Batch.Count;i++)
+                    if(i!=d.BatchIndex)transforms[i]=Matrix4x4.Translate(Vector3.right*100000);
+                cmds.SetRenderTarget(target);
+                cmds.ClearRenderTarget(!caster,true,Color.clear);
+                cmds.DrawMeshInstanced(d.Group.Mesh,0,material,0,transforms,d.Batch.Count,d.Batch.Properties);
+                Graphics.ExecuteCommandBuffer(cmds);
+                RenderTexture.active=target;
+                read.ReadPixels(new Rect(0,0,size,size),0,0);
+                // CITY_HEIGHT stores the maximum positive half-precision
+                // height in red. Its production target has no alpha channel.
+                var heights=caster?read.GetPixelData<ushort>(0):default;
+                var rgba=caster?default:read.GetPixelData<Color32>(0);
+                int total=0,beyond=0,back=0;
+                for(int j=0;j<size*size;j++)
+                {
+                    if(caster?heights[j]==0:rgba[j].a<128)continue;
+                    float x=((j%size+.5f)*2/size-1)*half;
+                    total++;
+                    if(x>limit+.09f)beyond++;
+                    if(x<-.15f)back++;
+                }
+                return (total,beyond,back);
+            }
+            finally
+            {
+                RenderTexture.active=active;
+                RenderTexture.ReleaseTemporary(target);
+                UnityEngine.Object.Destroy(read);
+                UnityEngine.Object.Destroy(material);
+            }
+        }
+
+        // Reconstruct the live seasonal mesh from the submitted transforms.
+        // At calm wind the only difference between the two sets is the eave
+        // response. Verify complete eave polygons, including corners.
+        internal (int trunks,int near,int before,int after,int moved) ProbeBuiltRoofs()
+        {
+            var roofs=new CityParcelIndex();
+            foreach(var lot in street.Plan.Layout.Lots)
+            foreach(var b in lot.Buildings)
+                if(b.Kind!=CityBuildingKind.FishingBoat)roofs.Add(b.Footprint);
+            int trunks=0,near=0,before=0,after=0,moved=0;
+            foreach(var d in drawn)
+            {
+                if(d.Fill || d.Tree.IsStump)continue;
+                trunks++;
+                var origin=d.Matrix.MultiplyPoint3x4(Vector3.zero);
+                var root=new CityPoint(origin.x,origin.z);
+                var where=new PlanetLocation(d.Tree.Longitude,d.Tree.Latitude);
+                if(street.SurveyedTree(d.Tree.Tile,d.Tree.Slot,out var surveyed))where=surveyed;
+                if((origin-street.TreeRoot(where)).sqrMagnitude>1e-6f ||
+                   Mathf.Abs(d.Scale-d.Tree.HeightInTiles*60)>.001f)moved++;
+                if(!roofs.Blocked(root,root,d.Scale*StreetCrownRatio(d.Tree.Species)))continue;
+                near++;
+                var shape=d.Group.Shape;
+                var a=d.Batch.WallA?[d.BatchIndex]??default;
+                var b=d.Batch.WallB?[d.BatchIndex]??default;
+                bool was=false,now=false;
+                for(int i=0;i<shape.Vertices.Length;i++)
+                {
+                    var part=shape.Parts[i];
+                    float t=part.x<.5f?1:part.x>1.5f?d.Life.z:
+                        Mathf.Clamp01((d.Life.x-part.y+.09f)*3.7f)*Mathf.Clamp01(d.Life.x*14);
+                    if(t==0)continue;
+                    var p=Vector3.LerpUnclamped(shape.Anchors[i],shape.Vertices[i],t);
+                    var q=FitStreetTip(p,a,b);
+                    if(!was)was=Inside(d.Matrix.MultiplyPoint3x4(p));
+                    if(!now)now=Inside(d.Matrix.MultiplyPoint3x4(q));
+                }
+                if(was)before++;
+                if(now)after++;
+            }
+            return (trunks,near,before,after,moved);
+
+            bool Inside(Vector3 p)
+            {
+                var xy=new CityPoint(p.x,p.z);
+                return roofs.Blocked(xy,xy,0);
+            }
+        }
+
         // Read the submitted transform and the actual street mesh. The next
         // Tick restores the normal courtyard batches before rendering.
         internal float ProbePlantingSpan(int tile,PlanetLocation where,Vector3 p)
@@ -380,6 +492,71 @@ namespace Orbis.Flat
             }
         }
 
+        static async Task CheckBuiltPlanting()
+        {
+            var previous=site;
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            CityMapLayer.PreviewEra=5;
+            var trees=app.TerrainTrees;
+            float angle=Mathf.PI*2/app.World.Width;
+            async Task Focus(PlanetLocation centre,float ppm)
+            {
+                await CentreOn(centre,angle/site.Scale*ppm);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key &&
+                    demo.Streets.Paved && demo.Streets.StreetsOpaque && demo.Streets.Plan.Era==5,
+                    "built planting "+site.Name);
+                await Frames(15);
+            }
+            try
+            {
+                site=catalogue.Sites.First(s=>s.Key==5);
+                await Focus(site.Location,8.5f);
+                var spans=demo.Streets.Plan.Layout.Bridges;
+                Check(spans.Count>0 && demo.Streets.DeckCount>0,"no built crossing");
+                var bridge=spans.OrderBy(b=>(b.Start+b.End).Length).First();
+                var centre=(bridge.Start+bridge.End)*.5;
+                await Focus(site.Offset(new Vector2((float)centre.X,(float)centre.Y)),34);
+                int seats=0,overlaps=0;
+                foreach(var b in spans)
+                foreach(var foot in new[]{b.Start,b.End})
+                foreach(int sign in new[]{-1,1})
+                {
+                    var toe=foot+b.Axis.Perp*((b.Half+.17)*sign);
+                    var geo=site.Offset(new Vector2((float)toe.X,(float)toe.Y));
+                    Check(nav.StreetCover.Covers(geo,0),"bridge seat missing from planted surface");
+                    seats++;
+                }
+                var grass=trees.ProbePlantingGrass();
+                foreach(var g in grass)
+                {
+                    var p=site.LocalMetres(new PlanetLocation(g.lon,g.lat));
+                    foreach(var b in spans)
+                    {
+                        var delta=new CityPoint(p.x,p.y)-b.Start;
+                        double t=CityPoint.Dot(delta,b.Axis);
+                        if(Math.Min(Math.Abs(t),Math.Abs(t-b.Length))<.58 &&
+                            Math.Abs(CityPoint.Dot(delta,b.Axis.Perp))<b.Half+.19)overlaps++;
+                    }
+                }
+                Report($"BRIDGE-ROOTS {site.Key} seats={seats} submitted grass={grass.Count} overlaps={overlaps}");
+                Shot("bridge-verge");
+                Check(grass.Count>0 && overlaps==0,"grass through a bridge seat or empty sample");
+                site=catalogue.Sites.First(s=>s.Key==48);
+                foreach(float ppm in new[]{2.75f,7.5f})
+                {
+                    await Focus(site.Location,ppm);
+                    var test=trees.ProbeBuiltRoofs();
+                    Report($"HOUSE-ROOTS {site.Key} ppm={ppm} trees={test.trunks} near={test.near} "+
+                        $"unconstrained={test.before} through={test.after} moved={test.moved}");
+                    Shot(ppm>4?"roofs-near":"roofs-mid");
+                    Check(test.before>0 && test.after==0 && test.moved==0,
+                        "missing positive control, branch entered a roof or trunk changed");
+                }
+            }
+            finally { site=previous; CityMapLayer.PreviewEra=4; }
+        }
+
         static async Task CheckStreetPlanting()
         {
             CheckPlantingCover();
@@ -486,12 +663,28 @@ namespace Orbis.Flat
                 Check(palm>=0,"no palm species in this world");
                 var at=view.TreeRoot(root);
                 float open=trees.ProbePlantingSpan(palm,root,at);
+                const float wall=2.10f;
+                var freeColour=trees.ProbeWallPixels(site.Tile,slot,false,wall);
+                var freeShade=trees.ProbeWallPixels(site.Tile,slot,true,wall);
                 var lots=new CityParcelIndex();
                 lots.Add(CityGeometry.Quad(new CityPoint(4,0),new CityPoint(1,0),1.90,6));
                 float beside;
                 cover.AddDistrict(row,root,view.Site.Scale,lots,new CityParcelIndex());
-                try { beside=trees.ProbePlantingSpan(palm,root,at); }
+                try
+                {
+                    Check(Draw(),"roof removed the physical trunk");
+                    beside=trees.ProbePlantingSpan(palm,root,at);
+                    var colour=trees.ProbeWallPixels(site.Tile,slot,false,wall);
+                    var shade=trees.ProbeWallPixels(site.Tile,slot,true,wall);
+                    Report($"EAVE-GPU crown={freeColour}/{colour} shadow={freeShade}/{shade} (all, beyond, back)");
+                    Check(freeColour.beyond>20 && freeShade.beyond>20 && colour.beyond==0 && shade.beyond==0,
+                        "visible or shadow branches crossed the eave");
+                    Check(colour.back>200 && shade.back>200 && colour.back==freeColour.back && shade.back==freeShade.back,
+                        "lost or rescaled the far side of the canopy");
+                }
                 finally { cover.RemoveDistrict(row); }
+                Check(Draw() && trees.ProbeWallPixels(site.Tile,slot,false,wall)==freeColour &&
+                      trees.ProbeWallPixels(site.Tile,slot,true,wall)==freeShade,"stale eave after rebuilding the batch");
                 float reopened=trees.ProbePlantingSpan(palm,root,at);
                 Report($"EAVE palm mesh radius clear={open:F3} beside wall(2.10m)={beside:F3} reopened={reopened:F3}");
                 Check(open>2.10f && beside<=2.10f && beside>1.50f && Mathf.Abs(open-reopened)<.001f,
@@ -550,6 +743,7 @@ namespace Orbis.Flat
                 CheckTreeWindow();
             }
             await CompareCanopyFold();
+            await CheckBuiltPlanting();
         }
     }
 }

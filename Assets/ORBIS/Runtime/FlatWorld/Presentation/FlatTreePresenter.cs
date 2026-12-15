@@ -115,6 +115,7 @@ namespace Orbis.Flat
         {
             public readonly Matrix4x4[] Matrices=new Matrix4x4[BatchSize];
             public Matrix4x4[] Street;
+            public Vector4[] WallA,WallB;
             public readonly Vector4[] Life=new Vector4[BatchSize],Geo=new Vector4[BatchSize],Flow=new Vector4[BatchSize];
             public readonly MaterialPropertyBlock Properties=new MaterialPropertyBlock();
             public int Count;
@@ -454,6 +455,11 @@ namespace Orbis.Flat
                 if(batch.Count==0)continue;
                 batch.Properties.SetVectorArray(LifeId,batch.Life);batch.Properties.SetVectorArray(GeoId,batch.Geo);
                 batch.Properties.SetVectorArray(FlowId,batch.Flow);
+                if(batch.WallA!=null)
+                {
+                    batch.Properties.SetVectorArray(WallAId,batch.WallA);
+                    batch.Properties.SetVectorArray(WallBId,batch.WallB);
+                }
             }
         }
 
@@ -516,7 +522,7 @@ namespace Orbis.Flat
                 // street clip still belongs to the previous wheel position.
                 // Keep physical height independent of both screen scales.
                 metres=heightInTiles*streetMetres;
-                if(!StreetPlant(tree,location,metres,fill,out planting))return;
+                if(!StreetPlant(tree,location,metres,variation,fill,out planting))return;
             }
             float scale=heightInTiles*tileAngle,yaw=variation*Mathf.PI*2;
             var at=planting.Point;
@@ -560,6 +566,15 @@ namespace Orbis.Flat
             if (street!=null)
             {
                 batch.Street ??= new Matrix4x4[BatchSize];
+                // Most street groups remain clear of buildings. Allocate the
+                // extra streams only on first use and reset reused slots.
+                if(planting.WallB.w!=0 || batch.WallA!=null)
+                {
+                    batch.WallA??=new Vector4[BatchSize];
+                    batch.WallB??=new Vector4[BatchSize];
+                    batch.WallA[index]=planting.WallA;
+                    batch.WallB[index]=planting.WallB;
+                }
                 scale=metres;
                 up=Vector3.up;
                 at=planting.Point;
@@ -581,6 +596,11 @@ namespace Orbis.Flat
             for(int i=0;i<batch.Count;i++)
             {
                 single.SetVector(LifeId,batch.Life[i]); single.SetVector(FlowId,batch.Flow[i]); single.SetVector(GeoId,batch.Geo[i]);
+                if(streetBuffer!=null)
+                {
+                    single.SetVector(WallAId,batch.WallA?[i]??default);
+                    single.SetVector(WallBId,batch.WallB?[i]??default);
+                }
                 buffer.DrawMesh(group.Mesh,transforms[i],drawMaterial,0,0,single);
             }
         }
@@ -610,6 +630,8 @@ namespace Orbis.Flat
                 var inverse=item.Matrix.inverse;
                 Vector3 origin=inverse.MultiplyPoint3x4(ray.origin),dir=inverse.MultiplyVector(ray.direction);
                 var shape=item.Group.Shape;
+                var wallA=item.Batch.WallA?[item.BatchIndex]??default;
+                var wallB=item.Batch.WallB?[item.BatchIndex]??default;
                 if(pickingVertices.Length<shape.Vertices.Length)pickingVertices=new Vector3[shape.Vertices.Length];
                 for(int i=0;i<shape.Vertices.Length;i++)
                 {
@@ -630,7 +652,8 @@ namespace Orbis.Flat
                     float stem=Mathf.Max(0,p.y-.10f),phase=timeDrawn*1.9f+item.Geo.z*2.7f+p.y*3.4f;
                     float along=.66f+.46f*Mathf.Sin(phase),cross=.20f*Mathf.Cos(phase),flex=stem*stem*(leaf?1.27f:1);
                     p.x+=(item.Flow.x*along-item.Flow.y*cross)*flex;
-                    p.z+=(item.Flow.y*along+item.Flow.x*cross)*flex;pickingVertices[i]=p;
+                    p.z+=(item.Flow.y*along+item.Flow.x*cross)*flex;
+                    pickingVertices[i]=wallB.w!=0 ? FitStreetTip(p,wallA,wallB) : p;
                 }
                 for(int k=0;k<shape.Triangles.Length;k+=3)
                 {
