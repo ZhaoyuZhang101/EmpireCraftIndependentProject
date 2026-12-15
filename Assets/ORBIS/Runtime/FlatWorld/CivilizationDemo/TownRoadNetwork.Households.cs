@@ -84,15 +84,18 @@ namespace Orbis.Flat
         void PrepareFirstBlock(HouseholdView view,TownSite district,bool departing,float part,
             ref CityStreetPaths.JourneyWalk leg)
         {
-            if(leg!=null || district==null || part>=.12f ||
+            if(district==null || part>=.12f ||
                 district.Key!=(departing?view.Trip.From:view.Trip.To) || district.Scale<=0)return;
             var access=StreetMaps?.Access(district.Key);
-            if(access==null || access.Era<4 || access.Pioneer)return;
+            if(access==null || access.Era<4 || access.Pioneer ||
+                leg!=null && leg.Map==access && TownDemoView.SameGround(district,leg.Town))return;
             var host=SettlementOf?.Invoke(district);
             if(host==null || host.UnderSiegeBlockade)return;
             var start=district.LocalMetres(JourneyLine(view,departing?0:1,out _));
-            float run=Mathf.Min(.12f,1f/(view.Trail.Length-1));
-            var at=district.LocalMetres(JourneyLine(view,departing?run:1-run,out _));
+            float edge=Mathf.Min(.12f,1f/(view.Trail.Length-1));
+            float run=edge;
+            var next=district.LocalMetres(JourneyLine(view,departing?edge:1-edge,out _));
+            var at=next;
             float length=Vector2.Distance(start,at);
             if(length>18)
             {
@@ -102,6 +105,10 @@ namespace Orbis.Flat
             if(run<=part || length<5)return;
             leg=new CityStreetPaths.JourneyWalk(district,access,null);
             leg.First=CityStreetPaths.LocateStart(access,host,start,at,run);
+            // A dense block may cover both the centre and the first 18 m of
+            // the terrain line. Try the next opening on this same tile edge.
+            if(leg.First.Turn<=0 && run<edge)
+                leg.First=CityStreetPaths.LocateStart(access,host,start,next,edge,12);
         }
 
         bool SampleJourney(HouseholdView view,float progress,out PlanetLocation location,out float yaw,
@@ -187,6 +194,32 @@ namespace Orbis.Flat
             PresentHouseholds(world,nav,hud);
         }
 
+        bool JourneyGround(HouseholdView view,PlanetLocation loc,float progress)
+        {
+            if(view.Highway!=null)return true;
+            double x=PlanetCoordinateSystem.MapU(loc)*map.Width;
+            double y=Math.Min(map.Height-1e-8,PlanetCoordinateSystem.MapV(loc)*map.Height);
+            int tile=FlatScrollMath.Tile(x,y,map.Width,map.Height);
+            if(tile<0)return false;
+            if(SettlementGround.DryWorkPoint(map,tile,x,y) ||
+                map.Water[tile]==WaterKind.River && map.Buildings[tile]==Structure.Bridge)return true;
+
+            // Some river cells include a full dry block. Only a published
+            // street walk can use its finer shoreline and daily channel.
+            var leg=progress<=.5f?view.Origin:view.Destination;
+            float part=progress<=.5f?progress:1-progress;
+            if(leg==null || part>=(leg.Route==null?leg.First.Join:leg.Fraction) ||
+                StreetMaps?.Access(leg.Town.Key)!=leg.Map)return false;
+            var town=SettlementOf?.Invoke(leg.Town);
+            if(town?.Site==null || town.WorkWorld!=map || !TownDemoView.SameGround(town.Site,leg.Town))return false;
+            var p=leg.Town.LocalMetres(loc);
+            if(leg.Route!=null && StreetView?.Visible==true && StreetView.Site.Key==leg.Town.Key &&
+                StreetView.Plan.Layout.BridgeHeight(new CityPoint(p.x,p.y))>0)return true;
+            var rivers=map.Facts?.RiverCurves;
+            return rivers!=null && rivers.SegmentCount>0 && town.SurveyTerrain(p,true)==UrbanTerrainKind.DryFlat &&
+                rivers.SampleMapAtDay((float)x,(float)y,map.Day).Distance>.006f;
+        }
+
         // Sample the household clock before the street render. At either zoom
         // the register, map, view model and hit test refer to this one record.
         internal void PrepareHouseholds(EmpireWorld world,FlatScrollNavigator nav,Camera camera,PlanetLocation centre,
@@ -201,22 +234,14 @@ namespace Orbis.Flat
                 view.Nearby=view.Drawn=view.OnStreet=false;
                 var trip=view.Trip;
                 var p=view.Record;
+                float progress=trip.Progress(month);
                 if(p==null || !p.Alive || !world.Lives.InTransit(p) || month>=trip.Arrival || month<trip.Departure ||
-                    !SampleJourney(view,trip.Progress(month),out var loc,out float yaw,district) ||
+                    !SampleJourney(view,progress,out var loc,out float yaw,district) ||
                     Separation(loc,centre)>radius || !nav.TryProjectLocationToScreen(loc,out var pixel) ||
-                    !camera.pixelRect.Contains(pixel))
+                    !camera.pixelRect.Contains(pixel) || !JourneyGround(view,loc,progress))
                 {
                     HideJourney(view);
                     continue;
-                }
-                if(view.Highway==null)
-                {
-                    double x=PlanetCoordinateSystem.MapU(loc)*map.Width;
-                    double y=Math.Min(map.Height-1e-8,PlanetCoordinateSystem.MapV(loc)*map.Height);
-                    int tile=FlatScrollMath.Tile(x,y,map.Width,map.Height);
-                    if(tile<0 || (!SettlementGround.DryWorkPoint(map,tile,x,y) &&
-                        !(map.Water[tile]==WaterKind.River && map.Buildings[tile]==Structure.Bridge)))
-                    { HideJourney(view);continue; }
                 }
                 view.Location=loc;
                 view.Pixel=pixel;

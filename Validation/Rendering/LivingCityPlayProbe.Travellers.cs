@@ -10,6 +10,18 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class CityMapLayer
+    {
+        internal float ValidationSurveyCheck(int key)=>entries.TryGetValue(key,out var e)?e.NextCheck:-1;
+        internal string ValidationSurveyInfo(int key)
+        {
+            var e=entries[key];
+            var plan=StreetPlan(key);
+            return $"step={e.Step} capital={e.Capital} works={e.ShownWorks} live={e.LiveEra} " +
+                $"roads={e.Access?.PublicRoads.Count} plan={plan?.City?.Site?.Seed} survey={e.Survey?.GetHashCode()}";
+        }
+    }
+
     internal sealed partial class TownRoadNetwork
     {
         internal (int bodies,double shift) ValidationGuide(int guide,PlanetLocation start,float scale)
@@ -24,6 +36,117 @@ namespace Orbis.Flat
         {
             if(households.TryGetValue(guide,out var view) && view.Origin!=null)
                 StreetView.ValidationExport(view,Path.Combine(folder,"journey-graph.tsv"));
+        }
+
+        internal string ValidationVisibility(int guide,TownSite district,FlatScrollNavigator nav,Camera camera)
+        {
+            if(!households.TryGetValue(guide,out var view))return "unbound";
+            var loc=view.Location;
+            var pos=district.LocalMetres(loc);
+            var center=district.LocalMetres(nav.ChartCentre);
+            bool projected=nav.TryProjectLocationToScreen(loc,out var pixel);
+            bool valid=view.Leader && view.Leader.gameObject.activeInHierarchy;
+            return $"bound={view.Active} near={view.Nearby} drawn={view.Drawn} street={view.OnStreet} " +
+                $"object={valid} local={pos} camera={center} projected={projected && camera.pixelRect.Contains(pixel)} " +
+                $"visible={VisibleHouseholds} cached={nearbyHouseholds} graph={StreetView?.Site?.Key} " +
+                $"map={StreetMaps?.Access(district.Key)?.Era} {ValidationWalk(guide)}";
+        }
+
+        internal PlanetLocation ValidationAnchor(int guide,bool outward,TownSite district)
+        {
+            RefreshHouseholds(boundWorld);
+            var view=households[guide];
+            if(!SampleJourney(view,outward?.0009f:.9991f,out var location,out _,district))
+                throw new InvalidOperationException("accepted trip lost its trail");
+            return location;
+        }
+
+        internal string ValidationCorridor(int guide,bool outward,TownSite district,PlanetLocation marker,float tile,out float bank,out int faults)
+        {
+            var view=households[guide];
+            var leg=outward?view.Origin:view.Destination;
+            var access=StreetMaps.Access(district.Key);
+            int roof=0,wall=0,wet=0,deck=0,channel=0,coast=0,dry=0,hidden=0;
+            float minBank=999f;
+            bank=-1;
+            float longest=0;
+            string first="";
+            var now=ValidationAnchor(guide,outward,district);
+            double shift=Separation(marker,now)/district.Scale;
+            float limit=Math.Min(.5f,220f/(tile*(view.Trail.Length-1)));
+            var previous=default(Vector2);
+            // Probe the full portions at both ends that lie in the street
+            // aperture, including the return to the campaign trail.
+            for(int i=0;i<=500;i++)
+            {
+                float part=limit*i/500;
+                if(!SampleJourney(view,outward?part:1-part,out var loc,out _))
+                    throw new InvalidOperationException("lost the active trip");
+                var here=district.LocalMetres(loc);
+                if(!JourneyGround(view,loc,outward?part:1-part))hidden++;
+                if(i==0)previous=here;
+                var a=new CityPoint(previous.x,previous.y);
+                var b=new CityPoint(here.x,here.y);
+                if(access.Parcels.Blocked(a,b,.24))roof++;
+                if(StreetView.ValidationClosed(a,b))wall++;
+                double x=PlanetCoordinateSystem.MapU(loc)*map.Width;
+                double y=Math.Min(map.Height-1e-8,PlanetCoordinateSystem.MapV(loc)*map.Height);
+                int index=FlatScrollMath.Tile(x,y,map.Width,map.Height);
+                bool broad=index<0 || !EC.SettlementGround.DryWorkPoint(map,index,x,y) &&
+                    !(map.Water[index]==WaterKind.River && map.Buildings[index]==Structure.Bridge);
+                var terrain=StreetView.Town.SurveyTerrain(here,true);
+                float bankDistance=map.Facts?.RiverCurves?.SampleMapAtDay((float)x,(float)y,map.Day).Distance??999;
+                if(StreetView.Plan.Layout.BridgeHeight(b)>0)deck++;
+                else
+                {
+                    if(broad)
+                    {
+                        wet++;
+                        if(Math.Abs(part-.18f)<Math.Abs(bank-.18f))bank=part;
+                        if(terrain==UrbanTerrainKind.DryFlat)dry++;
+                    }
+                    minBank=Math.Min(minBank,bankDistance);
+                    if(terrain==UrbanTerrainKind.SeaWater)coast++;
+                    if(bankDistance<=0 || terrain==UrbanTerrainKind.River)channel++;
+                }
+                if(first.Length==0 && roof+wall+wet>0)first=$" at={part:F4} local={here}";
+                longest=Mathf.Max(longest,Vector2.Distance(previous,here));
+                previous=here;
+            }
+            faults=roof+wall+coast+channel+hidden+(longest>1.35f || shift>.025 || leg?.Route==null ? 1 : 0);
+            return $"id={guide} route={view.Trip.From}->{view.Trip.To} out={outward} tiles={view.Trail.Length} " +
+                $"funded={view.Highway!=null} max={limit:F4} first={leg?.First.Turn??0:F4} " +
+                $"retained={leg?.UseFirst==true} shift={shift:F4}m street={leg?.Fraction??0:F4} " +
+                $"length={leg?.Route?.Length??0:F2}m step={longest:F3}m roof={roof} wall={wall} wet={wet} "+
+                $"dry={dry} hidden={hidden} bridge={deck} channel={channel} sea={coast} minBank={minBank:F4} " +
+                $"marker={district.LocalMetres(marker)} now={district.LocalMetres(now)}{first}";
+        }
+
+        internal float ValidationClearBank(int guide,TownSite district,float after)
+        {
+            // Check against the close camera's actual occlusion boxes. Its
+            // tilt differs from the one used for the district overview.
+            for(int i=0;i<=90;i++)
+            {
+                float t=after+.035f+i*.001f;
+                if(!TryJourney(guide,t,out var where))continue;
+                var p=district.LocalMetres(where);
+                if(!StreetView.ValidationOpenBank(p))continue;
+                double x=PlanetCoordinateSystem.MapU(where)*map.Width;
+                double y=PlanetCoordinateSystem.MapV(where)*map.Height;
+                int tile=FlatScrollMath.Tile(x,y,map.Width,map.Height);
+                if(tile<0 || EC.SettlementGround.DryWorkPoint(map,tile,x,y) ||
+                    StreetView.Town.SurveyTerrain(p,true)!=UrbanTerrainKind.DryFlat ||
+                    map.Facts.RiverCurves.SampleMapAtDay((float)x,(float)y,map.Day).Distance<=.006f)continue;
+                return t;
+            }
+            return -1;
+        }
+
+        internal void ValidationExitGraph(int guide,string file)
+        {
+            var view=households[guide];
+            if(view.Origin!=null)StreetView.ValidationExport(view,file);
         }
 
         internal string ValidationWalk(int guide)
@@ -60,6 +183,20 @@ namespace Orbis.Flat
 
     internal sealed partial class LivingCitySurface
     {
+        internal bool ValidationWalkReady=>routes?.Ready==true;
+        internal bool ValidationOpenBank(Vector2 here)
+        {
+            for(float height=.25f;height<2.25f;height+=.4f)
+            {
+                var px=frame.Screen(new Vector3(here.x,height,here.y));
+                if(!frame.Viewport.Contains(px) || HouseAt(px,out _)!=null ||
+                    HouseAt(px+Vector2.left*8,out _)!=null || HouseAt(px+Vector2.right*8,out _)!=null)return false;
+            }
+            return true;
+        }
+
+        internal bool ValidationClosed(CityPoint a,CityPoint b)=>SealedByWall(a,b);
+
         internal void ValidationExport(TownRoadNetwork.HouseholdView view,string file)
         {
             using var output=new StreamWriter(file);
@@ -82,6 +219,19 @@ namespace Orbis.Flat
                 output.WriteLine(FormattableString.Invariant($"{kind}\t{a.X:F4}\t{a.Y:F4}\t{b.X:F4}\t{b.Y:F4}"));
             if(footways!=null)foreach(var e in footways)Segment("S",e.a,e.b);
             if(crossings!=null)foreach(var e in crossings)Segment("Z",e.a,e.b);
+            foreach(var e in map.PublicRoads)
+                Segment("M"+e.Kind,e.A,e.B);
+            for(int i=0;i<(int)StreetClass.Expressway;i++)
+                output.WriteLine(FormattableString.Invariant($"H\t{(StreetClass)i}\t{map.HalfWidth((StreetClass)i):F4}"));
+            foreach(var lot in plan.Layout.Lots)
+                foreach(var building in lot.Buildings)
+                {
+                    if(building.Kind==CityBuildingKind.FishingBoat || building.Footprint==null)continue;
+                    output.Write("B");
+                    foreach(var p in building.Footprint)
+                        output.Write(FormattableString.Invariant($"\t{p.X:F4}\t{p.Y:F4}"));
+                    output.WriteLine();
+                }
             var graph=plan.City.Graph;
             foreach(var road in graph.Edges)
                 if(road.Alive)
@@ -106,6 +256,149 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // Advance the actual campaign clock to a sample on the disputed bank.
+        static async Task ReportBankGuide(int guide,TownSite district,float progress,bool pick=false)
+        {
+            var roads=demo.Roads;
+            var w=demo.Empire;
+            var r=w.Lives.For(w.PersonByKey(guide));
+            double instant=r.Departure+(r.Arrival-r.Departure)*progress;
+            app.World.Day+=(instant-roads.CurrentMapMonth(w,app.CalendarDay))*EC.EmpireRunner.DaysPerMonth;
+            Check(roads.TryJourney(guide,progress,out var position),"lost guide at the waterfront");
+            float tile=Mathf.PI*2/app.World.Width/district.Scale;
+            await CentreOn(position,tile*19);
+            await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==district.Key &&
+                demo.Streets.StreetsOpaque && demo.Streets.ValidationWalkReady,"waterfront travel",55);
+            await Frames(20);
+            var seen=roads.ValidationGuide(guide,position,district.Scale);
+            var current=roads.CurrentMapMonth(w,app.CalendarDay);
+            double t=(current-r.Departure)/(r.Arrival-r.Departure);
+            var at=district.LocalMetres(position);
+            var pointer=demo.Streets.Frame.Screen(new Vector3(at.x,1.05f,at.y));
+            int hit=roads.HitHousehold(cam,pointer);
+            Report($"BANK city={district.Key} id={guide} sample={progress:F5} current={t:F5} " +
+                $"at={at} bodies={seen.bodies} shift={seen.shift:F3} hit={hit} pixel={pointer} " +
+                roads.ValidationVisibility(guide,district,nav,cam));
+            Shot(pick?"journey-bank-visible":"journey-bank");
+            Check(Math.Abs(t-progress)<.003 && seen.bodies==1 && seen.shift<.025 && (!pick || hit==guide),
+                "recorded journey disappeared on the surveyed river bank");
+        }
+
+        // Use actual campaign routes and records, in both directions, after
+        // all life-cycle checks on the original traveller have finished.
+        static async Task SurveyHouseholdExits(EC.EmpireWorld w,EC.City destination)
+        {
+            var catalogue=new TownSiteCatalog(w);
+            catalogue.Refresh();
+            var cities=catalogue.Sites.Where(x=>x.Scale>0&&!x.Village&&x.City?.Alive==true)
+                .OrderBy(x=>x.City==destination?0:1).ThenBy(x=>x.Key).ToArray();
+            var forms=new System.Collections.Generic.HashSet<int>();
+            var roads=demo.Roads;
+            int tested=0,faults=0,bankGuide=-1;
+            float tide=0;
+            TownSite quay=null;
+            foreach(var district in cities)
+            {
+                int shape=TownArchitecture.UrbanFormOf(district.ArchitectureFamily??district.Family);
+                if(forms.Contains(shape) && district.City!=site.City)continue;
+                var from=district.City;
+                var near=cities.Where(x=>x.City!=from).OrderBy(x=>district.LocalMetres(x.Location).sqrMagnitude)
+                    .FirstOrDefault(x=>w.Lives.Route(from,x.City).Length>=2 && w.Lives.Route(x.City,from).Length>=2);
+                if(near==null)continue;
+                int NewTrip(EC.City town,EC.City to)
+                {
+                    var person=EC.WorldOps.Birth(w,"行旅",EC.Sex.Male,EC.WorldOps.NewClan(w,"郭"),town,null,null,25);
+                    w.Lives.Refresh();
+                    Check(w.Lives.BeginAdventure(person) && w.Lives.Travel(person,to),"accepted route did not depart");
+                    return w.Lives.For(person).Guide;
+                }
+                float tile=Mathf.PI*2/app.World.Width/district.Scale;
+                await CentreOn(district.Location,tile*1.15f);
+                // Use the published regional sheet. A previous district
+                // may still hold an old far-map survey while its visible
+                // replacement is being painted.
+                var maps=demo.CityMaps;
+                await Wait(()=>!demo.InStreets && maps.HasNear(district.Key) &&
+                    maps.StreetPlan(district.Key)?.Era==5,"departure map "+from.Name,55);
+                var scheduled=maps.ValidationSurveyCheck(district.Key);
+                Report($"BEFORE city={district.Key} map={maps.Access(district.Key).GetHashCode()} "+
+                    maps.ValidationSurveyInfo(district.Key));
+                // The life-cycle test above advances an entire campaign month.
+                // Let the regional cache compare the new history once, still
+                // below the threshold for any street geometry or walk graph.
+                await Wait(()=>!demo.InStreets && maps.ValidationSurveyCheck(district.Key)>scheduled &&
+                    maps.HasNear(district.Key) && maps.StreetPlan(district.Key)?.Era==5,
+                    "current regional survey "+from.Name,55);
+                int leave=NewTrip(from,near.City),arrive=NewTrip(near.City,from);
+                var a=roads.ValidationAnchor(leave,true,district);
+                var b=roads.ValidationAnchor(arrive,false,district);
+                Report($"PRE city={district.Key} map={demo.CityMaps.Access(district.Key)?.GetHashCode()} "+
+                    $"marker={district.LocalMetres(a)} {roads.ValidationWalk(leave)} "+
+                    maps.ValidationSurveyInfo(district.Key));
+                await Frames(10);
+                Report($"MAP city={district.Key} map={demo.CityMaps.Access(district.Key)?.GetHashCode()} " +
+                    roads.ValidationVisibility(leave,district,nav,cam));
+                Check(roads.JourneyMarker(leave),"departure guide missing on the regional sheet");
+                await CentreOn(district.Location,tile*6);
+                // Publication can retire a sheet between the graph becoming
+                // ready and the callback. Sample only a live plan, retaining
+                // the original pre-zoom markers across every replacement.
+                int stable=0;
+                CityViewResult observed=null;
+                float deadline=Time.realtimeSinceStartup+55;
+                while(stable<18)
+                {
+                    await Frames(1);
+                    Check(Time.realtimeSinceStartup<deadline,"street exits "+from.Name);
+                    var plan=demo.Streets?.Plan;
+                    if(!demo.InStreets || demo.Streets.Site?.Key!=district.Key ||
+                        plan?.Era!=5 || !demo.Streets.ValidationWalkReady)
+                    {
+                        stable=0;
+                        continue;
+                    }
+                    if(observed!=plan)
+                    {
+                        stable=0;
+                        observed=plan;
+                    }
+                    if(stable==0)
+                    {
+                        roads.ValidationAnchor(leave,true,district);
+                        roads.ValidationAnchor(arrive,false,district);
+                    }
+                    stable++;
+                }
+                Report($"POST city={district.Key} map={demo.CityMaps.Access(district.Key)?.GetHashCode()} "+
+                    maps.ValidationSurveyInfo(district.Key)+" "+
+                    roads.ValidationVisibility(leave,district,nav,cam));
+                Report($"EXIT city={from.Id} form={demo.Streets.Plan.City.Site.Form} "+
+                    roads.ValidationCorridor(leave,true,district,a,tile,out var crossing,out int x));
+                Report($"EXIT city={from.Id} form={demo.Streets.Plan.City.Site.Form} "+
+                    roads.ValidationCorridor(arrive,false,district,b,tile,out _,out int y));
+                roads.ValidationExitGraph(leave,Path.Combine(Folder,$"journey-{district.Key}.tsv"));
+                faults+=x+y;
+                if(crossing>=0 && bankGuide<0)
+                {
+                    bankGuide=leave;
+                    tide=crossing;
+                    quay=district;
+                }
+                tested+=2;
+                forms.Add(shape);
+                if(forms.Count>=3 && tested>=8)break;
+            }
+            Report($"EXITS forms={forms.Count} cases={tested} faults={faults}");
+            if(quay!=null)
+            {
+                await ReportBankGuide(bankGuide,quay,tide);
+                float clearTide=roads.ValidationClearBank(bankGuide,quay,tide);
+                Check(clearTide>tide,"no unobscured point on the surveyed bank");
+                await ReportBankGuide(bankGuide,quay,clearTide,true);
+            }
+            Check(tested>=4 && faults==0,"missing street exit, cold jump, blocked or submerged guide");
+        }
+
         static async Task CheckTravellers()
         {
             CityMapLayer.PreviewEra=5;
@@ -136,7 +429,14 @@ namespace Orbis.Flat
                 Check(roads.TryJourney(guide,Progress(),out var at),"lost the active journey");
                 return at;
             }
-            await Frames(10);
+            for(int i=0;i<10;i++)
+            {
+                await Frames(1);
+                if(i==0 || i==9 || !roads.JourneyMarker(guide))
+                    Report($"BIND frame={i+1} id={guide} from={home.Id} to={target.Id} progress={Progress():F5} " +
+                        $"ppt={nav.PixelsPerTile:F3} inStreet={demo.InStreets} " +
+                        roads.ValidationVisibility(guide,site,nav,cam));
+            }
             var cold=Position();
             var coldMarker=roads.JourneyMarker(guide);
             Check(coldMarker && coldMarker.gameObject.activeInHierarchy,"missing traveller before first street visit");
@@ -322,6 +622,7 @@ namespace Orbis.Flat
                 !roads.TryJourney(guide,0,out _),"death left a traveller");
             Report($"TRAVEL return recall and death released guide={guide}");
             Check(coldLoss==0 && coldShift<.025,"first street survey moved or lost the selected household");
+            await SurveyHouseholdExits(w,target);
         }
     }
 }

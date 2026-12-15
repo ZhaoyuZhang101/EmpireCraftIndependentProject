@@ -144,9 +144,8 @@ namespace Orbis.Flat
             }
         }
 
-        internal static FirstBlock LocateStart(CityStreetAccess access,TownSettlement town,Vector2 origin,Vector2 end,float join)
+        internal static FirstBlock LocateStart(CityStreetAccess access,TownSettlement town,Vector2 origin,Vector2 end,float join,float run=3)
         {
-            const float run=3;
             var roads=access.PublicRoads;
             var axis=(end-origin).normalized;
             var right=new Vector2(axis.y,-axis.x);
@@ -163,7 +162,7 @@ namespace Orbis.Flat
                 if(length<run+4)continue;
                 var forward=line/length;
                 if(Vector2.Dot(forward,axis)<0){a+=line;forward=-forward;}
-                if(Vector2.Dot(forward,axis)<.55f)continue;
+                if(Vector2.Dot(forward,axis)<.3f)continue;
                 float half=(float)access.HalfWidth(road.Kind);
                 // Match CityStreetPaving.Kerb's walking level on a straight.
                 var offset=new Vector2(forward.y,-forward.x)*(half-.49f*(.32f+half*.163f));
@@ -208,12 +207,14 @@ namespace Orbis.Flat
             internal TownCrowdRoute Route;
             internal float Fraction;
             internal FirstBlock First;
-            internal bool UseFirst;
+            internal float Retained;
+            internal bool UseFirst=>Retained>0;
             internal float Metres(float part)
             {
                 if(!UseFirst)return Route.Length*(part/Fraction);
-                if(part<First.Turn)return First.Distance*(part/First.Turn);
-                return Mathf.Lerp(First.Distance,Route.Length,(part-First.Turn)/(Fraction-First.Turn));
+                float turn=First.Turn*Retained/First.Distance;
+                if(part<turn)return Retained*(part/turn);
+                return Mathf.Lerp(Retained,Route.Length,(part-turn)/(Fraction-turn));
             }
             internal Vector2[] Way;
             readonly WeakReference<CityStreetPaths> source;
@@ -319,6 +320,38 @@ namespace Orbis.Flat
                 }
                 return false;
             }
+            // A map kerb may be split into several short pavement edges.
+            // Match the exact directed prefix up to its first node. Continue
+            // in that component using the same search as the other guides.
+            PointNode Starter()
+            {
+                var first=walk.First;
+                if(first.Turn<=0)return null;
+                foreach(var exit in exits)if(first.Turn>=exit.t)return null;
+                var from=Local(first.Start);
+                foreach(var node in points)
+                {
+                    if((Point(node)-first.Start).sqrMagnitude>24*24 || !node.Walkable ||
+                        node.Area!=start.Area || node.connections==null)continue;
+                    var a=Local(Point(node));
+                    foreach(var edge in node.connections)
+                    {
+                        if(!edge.isOutgoing || edge.node is not PointNode next || !next.Walkable ||
+                            next.Area!=node.Area)continue;
+                        var b=Local(Point(next));
+                        float span=Mathf.Min(Vector2.Distance(first.Start,Point(next)),first.Distance);
+                        var to=Local(first.Start+first.Forward*span);
+                        if(span<.3f || CityGeometry.SegmentDistance(from,a,b,out var s)>.002 ||
+                            CityGeometry.SegmentDistance(to,a,b,out var e)>.002 || e<=s ||
+                            Stripe(Point(node),Point(next)) || map.Parcels.Blocked(from,b,.24) ||
+                            closed(from,b) || !town.IsUrbanDrySegment(first.Start,Point(next)))continue;
+                        return next;
+                    }
+                }
+                return null;
+            }
+            var starter=Starter();
+            if(starter!=null)start=starter;
             var request=MultiTargetPath.Construct((Vector3)start.position,ends,null,p=>
             {
                 if(disposed || p.error || p is not MultiTargetPath result)return;
@@ -327,7 +360,7 @@ namespace Orbis.Flat
                 for(int i=0;i<exits.Count;i++)
                 {
                     var path=result.nodePaths[i];
-                    if(path==null || path.Count<2 || path[0]!=start || path[path.Count-1]!=exits[i].node)continue;
+                    if(path==null || path.Count<(starter==null?2:1) || path[0]!=start || path[path.Count-1]!=exits[i].node)continue;
                     float score=result.targetPathCosts[i]*.001f+exits[i].cost;
                     if(score>=best)continue;
                     bool open=true;
@@ -344,28 +377,21 @@ namespace Orbis.Flat
                 if(winner<0)return;
                 var route=result.nodePaths[winner];
                 var exit=exits[winner];
-                int n=route.Count;
+                int prefix=starter==null?0:1;
+                int n=route.Count+prefix;
                 bool verge=(Point(exit.node)-exit.end).sqrMagnitude>.000001f;
                 var ordered=new Vector2[verge?n+1:n];
                 var crossing=new bool[ordered.Length];
                 var room=new (float room,float limit)[ordered.Length];
-                for(int i=0;i<n;i++)
+                if(prefix>0)ordered[0]=walk.First.Start;
+                for(int i=prefix;i<n;i++)
                 {
-                    ordered[i]=Point(route[i]);
-                    if(i>0)crossing[i]=Stripe(ordered[i-1],ordered[i]);
+                    ordered[i]=Point(route[i-prefix]);
+                    if(i>prefix)crossing[i]=Stripe(ordered[i-1],ordered[i]);
                 }
                 if(verge)ordered[n]=exit.end;
-                // Keep the first published position only if the entire starter
-                // lies on this directed, accepted A* edge. Never cut a corner.
-                var first=walk.First;
-                if(first.Turn>0 && first.Turn<exit.t && !crossing[1] &&
-                    CityGeometry.SegmentDistance(Local(first.Start),Local(ordered[0]),Local(ordered[1]),out var s)<.002 &&
-                    CityGeometry.SegmentDistance(Local(first.Start+first.Forward*first.Distance),
-                        Local(ordered[0]),Local(ordered[1]),out var e)<.002 && e>s)
-                {
-                    ordered[0]=first.Start;
-                    walk.UseFirst=true;
-                }
+                if(prefix>0)
+                    walk.Retained=Mathf.Min(Vector2.Distance(ordered[0],ordered[1]),walk.First.Distance);
                 walk.Fraction=exit.t;
                 walk.Way=ordered;
                 walk.Route=new TownCrowdRoute(ordered,TownDistrict.Housing,0,0,null,true,crossing,room);
