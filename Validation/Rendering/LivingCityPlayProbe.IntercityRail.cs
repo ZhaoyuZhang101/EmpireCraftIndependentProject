@@ -11,6 +11,37 @@ using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class CityViewTerrain
+    {
+        internal (int sampled,int skipped,int wrong) CheckWaterPanels() =>
+            streetGround is ChannelSurvey survey ? survey.ComparePanels() : default;
+
+        sealed partial class ChannelSurvey
+        {
+            // Compare the urban water cache to the original geographic
+            // query at the centre and both edges of surveyed squares.
+            internal (int sampled,int skipped,int wrong) ComparePanels()
+            {
+                int n=0,reused=0,wrong=0;
+                for(int row=-Side/2;row<=Side/2;row+=2)
+                for(int col=-Side/2;col<=Side/2;col+=2)
+                for(int k=0;k<5;k++)
+                {
+                    double x=col*Pitch+(k==4?.5:k%2==0?0:.999999)*Pitch;
+                    double y=row*Pitch+(k==4?.5:k<2?0:.999999)*Pitch;
+                    Project(x,y,out float sx,out float sy);
+                    bool sea=Tidal(x,y,sx,sy);
+                    bool water=sea || !curves.CanExcludeBank(sx,sy,BankMargin) &&
+                        curves.SampleMap(sx,sy).Distance<=BankMargin;
+                    if(sea!=IsSea(x,y) || water!=IsWater(x,y))wrong++;
+                    if((Panel(x,y)&(NoRiver|NoSea))!=0)reused++;
+                    n++;
+                }
+                return (n,reused,wrong);
+            }
+        }
+    }
+
     public sealed partial class TownMapRoad
     {
         internal int PrintedRailRows()=>stripMask.Count(mask=>mask!=0);
@@ -879,6 +910,12 @@ namespace Orbis.Flat
                     var roofs=demo.CityMaps.RailFirstRoofs(key,district);
                     Report($"FIRST #{key} visible low-rise roofs={roofs.painted}/{roofs.eligible}");
                     Check(roofs.eligible>=10 && roofs.painted>=.75*roofs.eligible,"empty first sheet "+key);
+                    if(fresh)
+                    {
+                        var panels=((CityViewTerrain)district.City.Site.Terrain).CheckWaterPanels();
+                        Report($"WATER #{key} samples={panels.sampled} reused={panels.skipped} errors={panels.wrong}");
+                        Check(panels.skipped>0 && panels.wrong==0,"cached coast or channel moved at "+key);
+                    }
                     var homes=district.Layout.Lots.SelectMany(l=>l.Buildings);
                     int close=homes.Count(b=>CityPoint.Distance(station.Stop,b.Centre)<110);
                     Report($"TOWN {key} {town.Name} built within 110m={close}, station={station.Stop}, headhouse={station.Hall} square={station.Square}");

@@ -79,6 +79,36 @@ namespace Orbis.Flat
                 x >= 0 && x < Width && y >= 0 && y < Height)) return false;
             int col = (int)x, row = (int)y, tile = row * Width + col;
             if (tileOffsets[tile] == tileOffsets[tile + 1]) return true;
+            var mask = CachedBankTile(tile, col, row);
+            int sx = (int)((x - col) * BankDivisions), sy = (int)((y - row) * BankDivisions);
+            return (mask.Rows[sy] & (1u << sx)) == 0;
+        }
+
+        // A rectangle is clear only when every 1/32-cell touched by
+        // it is clear in the same all-season mask as a point sample.
+        public bool CanExcludeBank(float x0,float y0,float x1,float y1,float margin)
+        {
+            if(segments.Length==0 || !(margin>=0 && margin<=FlatWaterGeometry.BankBlend &&
+                x0>=0 && y0>=0 && x1>=x0 && y1>=y0 && x1<Width && y1<Height))return false;
+            for(int row=(int)y0;row<=(int)y1;row++)
+            for(int col=(int)x0;col<=(int)x1;col++)
+            {
+                int tile=row*Width+col;
+                if(tileOffsets[tile]==tileOffsets[tile+1])continue;
+                var mask=CachedBankTile(tile,col,row);
+                int left=Math.Max(0,(int)((x0-col)*BankDivisions));
+                int right=Math.Min(BankDivisions-1,(int)((x1-col)*BankDivisions));
+                int bottom=Math.Max(0,(int)((y0-row)*BankDivisions));
+                int top=Math.Min(BankDivisions-1,(int)((y1-row)*BankDivisions));
+                uint columns=(uint.MaxValue<<left)&(uint.MaxValue>>(BankDivisions-1-right));
+                for(int y=bottom;y<=top;y++)
+                    if((mask.Rows[y]&columns)!=0)return false;
+            }
+            return true;
+        }
+
+        BankTile CachedBankTile(int tile, int col, int row)
+        {
             int slot = (col + 7 * row) & (bankTiles.Length - 1);
             var mask = Volatile.Read(ref bankTiles[slot]);
             if (mask == null || mask.Index != tile)
@@ -86,8 +116,7 @@ namespace Orbis.Flat
                 mask = BuildBankTile(tile, col, row);
                 Volatile.Write(ref bankTiles[slot], mask);
             }
-            int sx = (int)((x - col) * BankDivisions), sy = (int)((y - row) * BankDivisions);
-            return (mask.Rows[sy] & (1u << sx)) == 0;
+            return mask;
         }
 
         BankTile BuildBankTile(int tile, int col, int row)

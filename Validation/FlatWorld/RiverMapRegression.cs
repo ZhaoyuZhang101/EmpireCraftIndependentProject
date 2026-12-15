@@ -157,6 +157,28 @@ public static class RiverMapRegression
         }
         Check(excluded > 0 && nearBank > 0,
             $"river clearance retained all {nearBank} bank samples and excluded {excluded} dry samples");
+        // Cover inclusive upper edges, one-cell rectangles, and the two tiles
+        // either side of the date line. A seam-spanning box is conservative.
+        int clear=0,uncertain=0;
+        for(int row=-30;row<=30;row++)
+        for(int col=-32;col<=32;col++)
+        {
+            float left=((int)x+col/32f+curves.Width)%curves.Width;
+            float bottom=(int)y+row/32f;
+            int widthSteps=Math.Abs(row)%5,heightSteps=Math.Abs(col)%7;
+            float right=left+widthSteps/32f,top=bottom+heightSteps/32f;
+            bool valid=right<curves.Width;
+            for(int j=0;valid && j<=heightSteps;j++)
+            for(int i=0;valid && i<=widthSteps;i++)
+                valid=curves.CanExcludeBank(left+i/32f,bottom+j/32f,margin);
+            bool box=curves.CanExcludeBank(left,bottom,right,top,margin);
+            if(valid!=box)throw new Exception($"Box differs from its bank cells at {left}, {bottom}");
+            if(box)clear++;else uncertain++;
+        }
+        Check(clear>0 && uncertain>0 &&
+            !curves.CanExcludeBank(-.1f,0,0,1,margin) && !curves.CanExcludeBank(0,1,1,0,margin) &&
+            !curves.CanExcludeBank(0,0,float.NaN,1,margin) && !curves.CanExcludeBank(0,0,1,1,.03f),
+            $"river panels agree with every covered bank cell ({clear} dry, {uncertain} checked exactly)");
     }
 
     static void CheckBendTangents(ushort fullWidth)

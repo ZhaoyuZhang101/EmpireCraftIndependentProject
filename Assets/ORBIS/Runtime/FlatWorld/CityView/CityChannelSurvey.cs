@@ -19,7 +19,7 @@ namespace Orbis.Flat
             streetGround=new ChannelSurvey(this,town.Site,curves,world.GeographicSurface==null ? world.Facts.ShoreDistance : null);
         }
 
-        sealed class ChannelSurvey : ICityCoastalGround
+        sealed partial class ChannelSurvey : ICityCoastalGround
         {
             readonly CityViewTerrain terrain;
             readonly TownSite site;
@@ -47,17 +47,74 @@ namespace Orbis.Flat
                 if(Math.Abs(d)>2)return d>0;
                 return FlatSurfaceSampling.SampleShore(shore,curves.Width,curves.Height,sx,sy)>-.015f;
             }
+
+            // Cache only negative tests. Roads, lots and raster pixels ask
+            // for the same neighbourhood millions of times. A square near
+            // either bank still takes the full point sample for that bank.
+            const int Side=128,Pitch=8;
+            const byte Surveyed=1,NoSea=2,NoRiver=4;
+            const float BankMargin=.012f;
+            byte[] panels;
+
+            byte Panel(double x,double y)
+            {
+                int i=(int)Math.Floor(x/Pitch)+Side/2,j=(int)Math.Floor(y/Pitch)+Side/2;
+                if((uint)i>=Side || (uint)j>=Side)return 0;
+                // Lazy allocation leaves an unvisited town's survey small.
+                // Races compute the same byte from immutable source data.
+                var data=panels??=new byte[Side*Side];
+                int index=j*Side+i;
+                byte result=data[index];
+                if(result!=0)return result;
+                result=SurveyPanel((i-Side/2+.5)*Pitch,(j-Side/2+.5)*Pitch);
+                data[index]=result;
+                return result;
+            }
+
+            byte SurveyPanel(double x,double y)
+            {
+                Project(x,y,out float u,out float v);
+                int w=curves.Width,h=curves.Height;
+                // A unit-sphere exponential cannot stretch the half diagonal.
+                // Pad float rounding and use the least cosine within that disc
+                // to bound all longitudes. Fall back at the poles and seam.
+                double radius=Pitch*.708*site.Scale+1e-6;
+                double latitude=Math.Abs(v/h-.5)*Math.PI+radius+1e-5;
+                if(latitude>=1.48)return Surveyed;
+                double dx=radius*w/(2*Math.PI*Math.Cos(latitude))+w*1e-6;
+                double dy=radius*h/Math.PI+h*1e-6;
+                float x0=(float)(u-dx),x1=(float)(u+dx),y0=(float)(v-dy),y1=(float)(v+dy);
+                if(x0<.5f || y0<.5f || x1>=w-.5f || y1>=h-.5f)return Surveyed;
+                byte result=Surveyed;
+                if(curves.CanExcludeBank(x0,y0,x1,y1,BankMargin))result|=NoRiver;
+                if(shore==null)return result;
+                // Minmod Hermite interpolation stays between adjacent centres.
+                // The detail term adds at most .045 before testing -.015.
+                int top=(int)(y1-.5f)+1,right=(int)(x1-.5f)+1;
+                for(int row=(int)(y0-.5f);row<=top;row++)
+                    for(int col=(int)(x0-.5f);col<=right;col++)
+                        if(shore[row*w+col]>=-.07f)return result;
+                return (byte)(result|NoSea);
+            }
+
             public bool IsWater(double x,double y)
             {
-                // The 40 m outer survey can both miss a narrow river and
-                // invent a forty-metre wet square. Resolve both directions.
+                byte panel=Panel(x,y);
+                if(shore==null)
+                {
+                    if(terrain.IsSea(x,y))return true;
+                    panel|=NoSea;
+                }
+                if((panel&(NoSea|NoRiver))==(NoSea|NoRiver))return false;
                 Project(x,y,out float sx,out float sy);
-                if(Tidal(x,y,sx,sy))return true;
-                const float bank=.012f;
-                return !curves.CanExcludeBank(sx,sy,bank) && curves.SampleMap(sx,sy).Distance<=bank;
+                if((panel&NoSea)==0 && Tidal(x,y,sx,sy))return true;
+                return (panel&NoRiver)==0 && !curves.CanExcludeBank(sx,sy,BankMargin) &&
+                    curves.SampleMap(sx,sy).Distance<=BankMargin;
             }
             public bool IsSea(double x,double y)
             {
+                if(shore==null)return terrain.IsSea(x,y);
+                if((Panel(x,y)&NoSea)!=0)return false;
                 Project(x,y,out float sx,out float sy);
                 return Tidal(x,y,sx,sy);
             }
