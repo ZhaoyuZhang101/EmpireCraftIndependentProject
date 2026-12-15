@@ -100,7 +100,7 @@ namespace Orbis.Flat
                         joint?.Dispose();
                         joint=new Joint { Left=left,Right=right,Paid=link?.Road,Passable=passable,
                             SurveyVersion=StreetMaps.StreetRevision };
-                        if(historic)joint.Seam=MeetTrunks(a,b,left,right,passable);
+                        if(historic)joint.Seam=MeetTrunks(a,b,left,right,link?.Road!=null,passable);
                         else JoinCorners(a,b,joint);
                         junctions[key]=joint;
                     }
@@ -136,9 +136,11 @@ namespace Orbis.Flat
 
         // Adjacent surveys stop at opposite sides of their allocation line.
         // The narrow band between them is often smaller than a carriageway.
-        // Where the two end caps already overlap, trim just the two dead-end
-        // arms and share a tangent bend. Never add a free bridge or corridor.
-        CityStreetJoin MeetTrunks(TownSite a,TownSite b,CityStreetAccess left,CityStreetAccess right,bool passable)
+        // An existing road project can also own a short verge between two
+        // caps that no longer overlap after replanning. The paving can meet
+        // during works, but the walking graph waits until the road opens.
+        CityStreetJoin MeetTrunks(TownSite a,TownSite b,CityStreetAccess left,CityStreetAccess right,
+            bool funded,bool passable)
         {
             if(left.Pioneer || right.Pioneer || a.Scale<=0 || b.Scale<=0 ||
                 a.City?.Realm==null || a.City.Realm!=b.City?.Realm)return null;
@@ -162,7 +164,7 @@ namespace Orbis.Flat
                 var tail=Local(a,q.World(b));
                 var delta=tail-p.Point;
                 double gap=delta.Length;
-                if(gap>halfA+halfB+.001)continue;
+                if(gap>halfA+halfB+(funded?2*half:0)+.001)continue;
                 var dir=(Local(a,q.World(b,1))-tail).Normalized;
                 double facing=-CityPoint.Dot(p.Out,dir);
                 if(facing<.72 || CityPoint.Dot(delta,p.Out)<-half || CityPoint.Dot(delta,dir)>half)continue;
@@ -176,7 +178,7 @@ namespace Orbis.Flat
                     CityPoint.Dot(start-end,dir)<.5*reach)continue;
                 var control=start+p.Out*(reach/3);
                 var finish=end+dir*(reach/3);
-                int steps=Math.Clamp((int)Math.Ceiling(reach/2.3),4,12);
+                int steps=Math.Clamp((int)Math.Ceiling(reach/1.85),4,18);
                 var path=new CityPoint[steps+1];
                 path[0]=start;
                 for(int i=1;i<=steps;i++)
@@ -439,7 +441,7 @@ namespace Orbis.Flat
             // mouth into the measured gate instead of bisecting its fields.
             if(link.Plan==null && tiles.Length<=5 && a!=null && b!=null && (a.Era<4 || b.Era<4))
             {
-                var seam=MeetTrunks(A,B,a,b,false);
+                var seam=MeetTrunks(A,B,a,b,funded:true,passable:false);
                 if(seam!=null)
                 {
                     var path=new List<PlanetLocation>(seam.PathA.Length+2);

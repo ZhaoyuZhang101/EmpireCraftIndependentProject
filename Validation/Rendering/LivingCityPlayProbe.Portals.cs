@@ -133,8 +133,14 @@ namespace Orbis.Flat
                             Report($"    WALL {p}->{q} skew={Math.Abs(CityPoint.Cross(d,(q-p).Normalized)):F6} " +
                                 $"near={closest.Centre} width={closest.Width:F3} arc={closest.HalfArc*2:F3} outside={closest.Outside}");
                             foreach(var span in ring.Spans)
-                                if(CityGeometry.SegmentDistance(x,span.A,span.B,out _)<=6)
+                                if(CityGeometry.SegmentDistance(x,span.A,span.B,out _)<=19)
                                     Report($"    CURTAIN {span.A}->{span.B} gate={span.Gate}");
+                            foreach(var edge in graph.EdgesNear(x,x,20))
+                            {
+                                var road=graph.Edges[edge];
+                                if(CityGeometry.SegmentDistance(x,graph.PA(road),graph.PB(road),out _)<=18)
+                                    Report($"    ROAD {road.Id} {road.Class} {graph.PA(road)}->{graph.PB(road)}");
+                            }
                         }
                     }
                 }
@@ -245,6 +251,8 @@ namespace Orbis.Flat
 
         static async Task CheckStreetPortals()
         {
+            bool legacy=Mode=="PortalsLegacy";
+            if(legacy)await RestoreCampaign(Environment.GetEnvironmentVariable("ORBIS_QA_SLOT"));
             var original=site;
             var catalogue=new TownSiteCatalog(demo.Empire);
             catalogue.Refresh();
@@ -253,7 +261,8 @@ namespace Orbis.Flat
             bool surveyedWorks=false;
             try
             {
-                foreach(var (key,era) in new[]{(5,1),(-11,1),(4,2),(5,3),(-11,1),(53,2)})
+                var cases=legacy ? new[]{(-11,0),(-11,1)} : new[]{(5,1),(4,2),(5,3),(53,2)};
+                foreach(var (key,era) in cases)
                 {
                     site=catalogue.Sites.First(x=>x.Key==key);
                     var label=$"portal-e{era}-city{key}";
@@ -265,11 +274,7 @@ namespace Orbis.Flat
                         app.SetFieldSaveTestPause(true);
                         label+="-open";
                     }
-                    else if(key==-11)
-                    {
-                        Check(VillageLink().Building && !VillageLink().Open,"missing construction-stage visit");
-                        surveyedWorks=true;
-                    }
+                    else if(key==-11)surveyedWorks=true;
                     CityMapLayer.PreviewEra=era;
                     double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                     app.World.Day+=noon-Math.Floor(noon);
@@ -292,6 +297,8 @@ namespace Orbis.Flat
                     if(key==53)continue;
                     if(key==-11)
                     {
+                        var link=VillageLink();
+                        Check(link.Building!=afterOpening && link.Open==afterOpening,"village road not in expected construction state");
                         CheckVillageSeam(view,afterOpening);
                         await CentreOn(site.Offset(new Vector2(44,-21)),unit*19);
                         await Frames(25);
@@ -300,7 +307,22 @@ namespace Orbis.Flat
                             $"trips={demo.Streets.ThroughTrips} routes={demo.Streets.RoutedPaths}");
                         Check(demo.Streets.Site.Key==key && (demo.Streets.TrunkPaths>0)==afterOpening &&
                             (demo.Streets.ThroughTrips>0)==afterOpening,"village routes do not follow construction state");
-                        if(afterOpening)CheckStreetInk(label,shot);
+                        if(afterOpening)
+                        {
+                            CheckStreetInk(label,shot);
+                            var fork=catalogue.Sites.First(t=>t.Key==28);
+                            await CentreOn(fork.Offset(new Vector2(-81.38f,54.28f)),unit*23);
+                            await Frames(35);
+                            Shot(label+"-fork");
+                            await CentreOn(site.Location,unit*.82f);
+                            await Wait(()=>!demo.InStreets,"map between village visits",55);
+                            await CentreOn(site.Location,unit*5.2f);
+                            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==key &&
+                                demo.Streets.PortalSeams.Any(j=>j.Other(key)==55),"resurvey on return",60);
+                            await Frames(48);
+                            CheckVillageSeam(demo.Streets,true);
+                            Shot(label+"-returned");
+                        }
                         continue;
                     }
                     var bridges=view.Plan.Layout.Bridges.OrderBy(b=>((b.Start+b.End)*.5).Length).ToArray();

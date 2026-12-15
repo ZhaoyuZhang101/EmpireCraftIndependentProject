@@ -123,6 +123,38 @@ internal static class WallPortalRegression
         Check(Math.Abs(ring.Spans.Sum(s=>s.Length)-ring.Length)<.0001,"wrapped intervals lost length");
     }
 
+    // A narrow lane branches off the main road just inside a corner.
+    // Fitting the throat only to the trunk clips the far side of the lane.
+    static void ForkByStockade()
+    {
+        var city=new CityGrowth(new CitySite { HalfExtent=330, Terrain=new Terrain(0) }){Era=1};
+        city.Walls.Add(new CityWall {Era=0,Outline=new List<CityPoint>{
+            new CityPoint(-50.25,85.88),new CityPoint(-84.75,52.13),new CityPoint(-110,3.47),
+            new CityPoint(85,-78),new CityPoint(81,75)}});
+        var g=city.Graph;
+        g.PlanEra=1;
+        var fork=new CityPoint(-83.6,50.93);
+        g.Insert(new CityPoint(-62.39,38),fork,StreetClass.Trunk,0);
+        g.Insert(fork,new CityPoint(-108.37,66.01),StreetClass.Trunk,0);
+        g.Insert(fork,new CityPoint(-59.91,86.65),StreetClass.Lane,1);
+        var ring=CityStreetWallPlan.Build(city).Single();
+        var gate=ring.Portals.Single();
+        foreach(var edge in g.Edges)
+        {
+            var a=g.PA(edge); var b=g.PB(edge);
+            if(CityGeometry.Contains(ring.Wall.Outline,a)==CityGeometry.Contains(ring.Wall.Outline,b))continue;
+            var axis=(b-a).Normalized;
+            double d=CityPoint.Dot(axis,gate.Outside);
+            double travel=CityPoint.Dot(gate.Centre-a,gate.Outside)/d;
+            var p=a+axis*travel;
+            double remaining=gate.Width*.5-Math.Abs(CityPoint.Dot(p-gate.Centre,gate.Along));
+            double clear=remaining*Math.Abs(d)-.94*Math.Abs(CityPoint.Dot(axis,gate.Along));
+            Check(clear>=g.PavedHalfWidth(edge.Class),"Shared gate clips the "+edge.Class+" approach");
+            Check(!ring.Blocks(a,b,0,null) && ring.Blocks(a,b,15,null),
+                "Shared timber gate failed to open or close over "+edge.Class);
+        }
+    }
+
     static void Corners()
     {
         foreach(bool timber in new[]{false,true})
@@ -325,6 +357,7 @@ internal static class WallPortalRegression
         for(int e=1;e<=3;e++)Twins(e);
         Edges();
         Seam();
+        ForkByStockade();
         Corners();
         Shoreline();
         int count=args.Length>1 && int.TryParse(args[1],out int n)?Math.Max(0,n):128;

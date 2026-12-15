@@ -176,7 +176,30 @@ namespace Orbis.Flat
                     double d=Math.Abs(cut.Station-cuts[j].Station);
                     compact=Math.Min(d,Length-d)<radius+cuts[j].Radius+(Timber?3:15);
                 }
-                FitThreshold(streets,requests,cut.Station,radius,terrain,ref centre,ref along,ref width,ref compact);
+                // At a fork, two entries can share a throat while one jamb
+                // has no room to turn. Borrow up to a pier and a return from
+                // each side. Reserve half of every free gap for the opposite
+                // gate, including across the ring seam. Never spend that
+                // allowance unless the replacement clears both approaches.
+                if(!FitThreshold(streets,requests,cut.Station,radius,terrain,ref centre,ref along,ref width,ref compact)
+                    && Timber && width>2*HalfGate)
+                {
+                    double room=Math.Min(Length*.20,radius+2.1);
+                    for(int j=0;j<cuts.Count;j++)
+                    {
+                        if(i==j)continue;
+                        double d=Math.Abs(cut.Station-cuts[j].Station);
+                        double free=Math.Min(d,Length-d)-cuts[j].Radius-radius;
+                        room=Math.Min(room,radius+(free-.8)*.5);
+                    }
+                    if(room>radius+.3)
+                    {
+                        var l=At(cut.Station-room);var r=At(cut.Station+room);
+                        var t=(r-l).Normalized;var c=(r+l)*.5;var w=(r-l).Length;
+                        if(w>1 && FitThreshold(streets,requests,cut.Station,room,terrain,ref c,ref t,ref w,ref compact))
+                        {radius=room;centre=c;along=t;width=w;}
+                    }
+                }
                 Portals.Add(new Portal(centre,along,along.Perp*winding,cut.Station,
                     SectionAt(centre),width,radius,compact));
             }
@@ -187,7 +210,7 @@ namespace Orbis.Flat
         // A grazing approach would otherwise require a gate tens of metres
         // wide. Turn the jambs towards the road and tie them back to the
         // original wall, without moving either a bridge or a street vertex.
-        void FitThreshold(CityStreetGraph streets,List<Cut> roads,double station,double radius,ICityTerrain terrain,
+        bool FitThreshold(CityStreetGraph streets,List<Cut> roads,double station,double radius,ICityTerrain terrain,
             ref CityPoint centre,ref CityPoint along,ref double width,ref bool compact)
         {
             bool InOpening(Cut road)
@@ -201,7 +224,7 @@ namespace Orbis.Flat
             Cut principal=default;
             foreach(var road in roads)
                 if(road.Paving>principal.Paving && InOpening(road))principal=road;
-            if(principal.Paving<=0)return;
+            if(principal.Paving<=0)return true;
 
             // Project both verges at both faces of the pier, not just the
             // road centre at the door. Several streets may share a mouth.
@@ -225,8 +248,8 @@ namespace Orbis.Flat
             bool Fits(double depth,double half)=>Aperture(oldCentre,oldAlong,depth,out var lo,out var hi) &&
                 lo>=-half && hi<=half;
             double pier=Timber?.94:1.8;
-            if(!compact && !Timber && Fits(3.8,width*.5))return;
-            if(Fits(pier,width*.5)){compact=true;return;}
+            if(!compact && !Timber && Fits(3.8,width*.5))return true;
+            if(Fits(pier,width*.5)){compact=true;return true;}
             compact=true;
             bool Dry(CityPoint a,CityPoint b)
             {
@@ -254,16 +277,44 @@ namespace Orbis.Flat
             var target=principal.Axis.Perp;
             if(CityPoint.Dot(target,oldAlong)<0)target*= -1;
             double best=double.MaxValue;
+            var fitCentre=centre;var fitAlong=along;double fitWidth=width;
             for(int step=1;step<=6;step++)
+                TryChord(principal.At,CityPoint.Lerp(oldAlong,target,step/6.0).Normalized,false);
+
+            // A lane can meet a major route at the same doorway. When the
+            // major route is already square to the wall, aiming at it alone
+            // never changes the chord. If that failed, pivot about the middle
+            // of the shared opening, trying both directions in 5° increments.
+            if(best==double.MaxValue)
+                for(int degrees=5;degrees<=45;degrees+=5)
+                {
+                    double turn=degrees*Math.PI/180;
+                    var t=oldAlong*Math.Cos(turn);
+                    var delta=oldAlong.Perp*Math.Sin(turn);
+                    TryChord(oldCentre,t-delta,true);
+                    TryChord(oldCentre,t+delta,true);
+                }
+            centre=fitCentre;along=fitAlong;width=fitWidth;
+            return best<double.MaxValue;
+
+            void TryChord(CityPoint pivot,CityPoint tangent,bool turning)
             {
-                var tangent=CityPoint.Lerp(oldAlong,target,step/6.0).Normalized;
-                if(!Aperture(principal.At,tangent,pier,out double lo,out double hi))continue;
+                if(!Aperture(pivot,tangent,pier,out double lo,out double hi))return;
                 double half=Math.Max(HalfGate,(hi-lo)*.5);
-                var middle=principal.At+tangent*((lo+hi)*.5);
+                var middle=pivot+tangent*((lo+hi)*.5);
                 var a=middle-tangent*half;var b=middle+tangent*half;
-                if(CityPoint.Dot(a-left,oldAlong)<-.001 || CityPoint.Dot(right-b,oldAlong)<-.001)continue;
+                if(CityPoint.Dot(a-left,oldAlong)<-.001 || CityPoint.Dot(right-b,oldAlong)<-.001)return;
+                if(turning)
+                {
+                    var incoming=(left-At(station-radius-.25)).Normalized;
+                    var outgoing=(At(station+radius+.25)-right).Normalized;
+                    if(CityPoint.Dot(incoming,(a-left).Normalized)<.04 ||
+                        CityPoint.Dot(outgoing,(right-b).Normalized)<.04 ||
+                        CityPoint.Dot(tangent,(a-left).Normalized)<.04 ||
+                        CityPoint.Dot(tangent,(right-b).Normalized)<.04)return;
+                }
                 double score=CityPoint.Distance(a,left)+CityPoint.Distance(b,right)+half*.6;
-                if(score>=best || !Dry(left,a) || !Dry(a,b) || !Dry(b,right))continue;
+                if(score>=best || !Dry(left,a) || !Dry(a,b) || !Dry(b,right))return;
                 bool clipped=false;
                 foreach(var road in roads)
                 {
@@ -272,8 +323,8 @@ namespace Orbis.Flat
                     if(CityGeometry.Intersect(u,v,left,a,out _,out _) ||
                        CityGeometry.Intersect(u,v,right,b,out _,out _)){clipped=true;break;}
                 }
-                if(clipped || Crosses(left,a) || Crosses(b,right))continue;
-                best=score;centre=middle;along=tangent;width=2*half;
+                if(clipped || Crosses(left,a) || Crosses(b,right))return;
+                best=score;fitCentre=middle;fitAlong=tangent;fitWidth=2*half;
             }
         }
 
