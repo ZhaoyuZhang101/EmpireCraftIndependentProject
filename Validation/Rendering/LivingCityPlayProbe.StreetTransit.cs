@@ -180,8 +180,10 @@ namespace Orbis.Flat
                 throw new InvalidOperationException("metro sign does not match ground-floor service");
             var style=CityModernModels.StyleOf(family);
             var plain=new CityLandmarkSpec(b,2,0,2,style,false);
-            var served=new CityLandmarkSpec(b,2,0,2,style,false,true);
+            int line=probe.MetroAt(b).Line;
+            var served=new CityLandmarkSpec(b,2,0,2,style,false,true,line);
             if(served.Key==plain.Key || !served.Lower(0).Metro ||
+                served.Lower(0).Line!=line || served.Key==new CityLandmarkSpec(b,2,0,2,style,false,true,line+1).Key ||
                 served.Lower(0).Key==plain.Lower(0).Key || new CityLandmarkSpec(b,2,0,2,style,true,true).Metro)
                 throw new InvalidOperationException("station mesh key collision across eras or detail levels");
             var mesh=new CityLandmarkGeometry(served).Build(false);

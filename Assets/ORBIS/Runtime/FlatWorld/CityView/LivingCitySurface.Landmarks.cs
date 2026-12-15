@@ -175,7 +175,9 @@ namespace Orbis.Flat
             int corner=b.Landmark==CityLandmarkKind.CornerScreen ||
                 b.Landmark==CityLandmarkKind.None && b.Kind!=CityBuildingKind.Highrise ? FrontCorner(b) : 0;
             int level=casterOnly ? 0:skylineNear?2:finest?1:0;
-            var spec=new CityLandmarkSpec(b,look,corner,level,skylineStyle.Value,plan.Era==4,MetroEntrance(b));
+            bool entry=MetroEntrance(b);
+            int line=entry?metro?.For(b)?.Route.Number??0:0;
+            var spec=new CityLandmarkSpec(b,look,corner,level,skylineStyle.Value,plan.Era==4,entry,line);
             return (districtOwner??this).RequestModel(spec);
         }
 
