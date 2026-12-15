@@ -134,6 +134,9 @@ namespace Orbis.Flat
                     Plant(3.869f,.014f,3.023f,.352f);
                     break;
                 case CityInteriorUse.TeaHouse:
+                    // Leave the stage to the left and the serving aisle to
+                    // the right. The central hearth can also prepare meals.
+                    Stove(-.384f,3.041f);
                     Box(-2.801f,.004f,2.796f,2.817f,.179f,1.86f,Oak);
                     Box(-2.801f,.176f,3.55f,2.765f,1.844f,.082f,accent);
                     Box(-2.801f,.58f,3.496f,.731f,1.296f,.042f,Cream);

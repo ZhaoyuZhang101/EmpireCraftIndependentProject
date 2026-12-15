@@ -57,7 +57,7 @@ namespace Orbis.Flat
         void ClearBusinesses()
         {
             provisionSurvey=false;
-            provisionMill=provisionOven=provisionKitchen=null;
+            provisionMill=provisionOven=provisionKitchen=provisionTeahouse=null;
             supplyIndex.Clear();
             ClearFlourRoutes();
             Array.Clear(businessCounts,0,businessCounts.Length);
@@ -79,6 +79,8 @@ namespace Orbis.Flat
                     // A temporary workbench is paid for by the repair bill.
                     // Never let it change shares of the shops' private stock.
                     var role=ProgramOf(shop,floor,false);
+                    if(floor==1 && role==CityInteriorUse.TeaHouse && provisionTeahouse==null)
+                        provisionTeahouse=shop;
                     var raw=CityInteriorProgram.Input(role);
                     if(raw==CityInteriorInput.People)continue;
                     if(!supplyIndex.TryAdd((shop,floor),(raw,businessCounts[(int)raw])))continue;
@@ -231,7 +233,7 @@ namespace Orbis.Flat
                 };
                 return;
             }
-            var recipe=interiorRecipe;
+            var recipe=CurrentRecipe;
             var shift=interiorShift;
             string task=ServingOrder && !shift.Producing && (shift.Open || suspended) ? OrderTask() :
                 !shift.Open ? "歇业" : !shift.Producing ? "待料 · 检修设备" :

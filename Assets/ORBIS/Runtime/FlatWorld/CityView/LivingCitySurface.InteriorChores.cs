@@ -71,6 +71,8 @@ namespace Orbis.Flat
                     return interiorShift.Awaiting>0
                         ? new(3.363f,1.96f,0,LabourCycle.Sort,"清点封装 · 待运往工地")
                         : new(-3.86f,1.32f,0,LabourCycle.Inspect,"核对重建用料");
+                if(TeaKitchen)
+                    return i==0?new(-.384f,2.19f,0,LabourCycle.Inspect,"核对食材与灶火"):ServiceCounter(i);
                 if(interiorUse is CityInteriorUse.Coffee or CityInteriorUse.Bakery or CityInteriorUse.Bazaar
                     or CityInteriorUse.Supermarket or CityInteriorUse.Restaurant)
                     return i==0 ? new(.849f,1.724f,180,LabourCycle.Sort,"清洁柜台 · 等候补给") :
@@ -188,7 +190,9 @@ namespace Orbis.Flat
                             new(-2.811f,1.751f,0,LabourCycle.Sort,"查看炉火与面包");
                     case CityInteriorUse.Coffee:return new(-1.378f,2.084f,0,LabourCycle.Sort,"萃取咖啡与打奶");
                     case CityInteriorUse.Restaurant:return new(-2.44f,2.155f,0,LabourCycle.Cook,"翻炒装盘");
-                    case CityInteriorUse.TeaHouse:return new(-2.756f,2.447f,180,LabourCycle.Converse,"登台说书",.194f);
+                    case CityInteriorUse.TeaHouse:
+                        return TeaKitchen?new(-.384f,2.19f,0,LabourCycle.Cook,"茶楼后厨 · 翻炒备餐"):
+                            new(-2.756f,2.447f,180,LabourCycle.Converse,"登台说书",.194f);
                     case CityInteriorUse.Supermarket:return new(1.018f,1.796f,180,LabourCycle.Sort,"扫码结账");
                     default:return new(1.195f,1.526f,180,LabourCycle.Sort,"过秤议价");
                 }
@@ -206,7 +210,8 @@ namespace Orbis.Flat
             if(i==4 && plan.Era>=5 && interiorUse is CityInteriorUse.Restaurant or CityInteriorUse.Coffee or CityInteriorUse.Bakery)
                 return DeliveryRunner();
             if(i==2 && interiorUse==CityInteriorUse.TeaHouse)
-                return new(-3.135f,-1.127f,180,LabourCycle.SitRest,"听书候茶");
+                return TeaKitchen ? new(-2.756f,2.447f,180,LabourCycle.Converse,"登台说书",.194f) :
+                    new(-3.135f,-1.127f,180,LabourCycle.SitRest,"听书候茶");
             if(i>=3 && interiorUse is CityInteriorUse.TeaHouse or CityInteriorUse.Restaurant or CityInteriorUse.Coffee or CityInteriorUse.Bakery)
                 return new((i==3?-1:1)*3.064f-.071f,-2.763f,0,interiorShift.Made>0?LabourCycle.SitMeal:LabourCycle.SitRest,
                     interiorShift.Made>0?"就座用餐":"落座等餐");

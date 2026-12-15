@@ -50,8 +50,35 @@ namespace Orbis.Flat
 
         static Piece Produce(int i)=>i==0?Piece.Greens:i==1?Piece.Apples:Piece.Lemons;
 
+        internal (int fish,int meat,int produce) FreshBaskets {get;private set;}
+        void StockKitchen(CityProvisions bill)
+        {
+            // Keep the same withdrawal order as the warehouse. The most
+            // perishable fish go first. A paid basket never reappears as
+            // generic supplies in the crate on the restaurant counter.
+            int fish=0,meat=0,produce=0;
+            for(int i=0;i<interiorShift.Left;i++)
+            {
+                int index=interiorShift.Used+i;
+                Piece load;
+                if(index<bill.Fish){load=Piece.FishBasket;fish++;}
+                else if(index<bill.Fish+bill.Meat){load=Piece.MeatBasket;meat++;}
+                else {load=Piece.ProduceBasket;produce++;}
+                Inbound(load,-4.41f+i%2*.655f,.019f+i/4*.218f,.697f+i/2%2*.527f);
+            }
+            FreshBaskets=(fish,meat,produce);
+            for(int i=0;i<6;i++)Outbound(Piece.Meal,-2.552f+i*.493f,.938f,.749f,.976f);
+        }
+
         void ShopShelves()
         {
+            FreshBaskets=default;
+            if(ServingOrder && interiorUse is CityInteriorUse.TeaHouse or CityInteriorUse.Restaurant &&
+                Town?.DailyProvisions is CityProvisions bill)
+            {
+                StockKitchen(bill);
+                return;
+            }
             switch(interiorUse)
             {
                 case CityInteriorUse.Bakery:

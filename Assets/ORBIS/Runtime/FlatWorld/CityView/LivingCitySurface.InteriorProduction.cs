@@ -280,7 +280,12 @@ namespace Orbis.Flat
                     break;
                 case CityInteriorUse.TeaHouse:
                     Steam(1.667f,.948f,3.216f,.517f);
-                    Put(Piece.Tureen,-1.839f,.938f,.712f);
+                    if(TeaKitchen)
+                    {
+                        Fire(-.384f,.179f,2.539f,.789f);
+                        Steam(-.384f,1.222f,3.041f,.863f);
+                    }
+                    else Put(Piece.Tureen,-1.839f,.938f,.712f);
                     break;
             }
         }

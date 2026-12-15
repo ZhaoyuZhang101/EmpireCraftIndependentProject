@@ -91,12 +91,36 @@ namespace Orbis.Flat
                 case Piece.Ink:p.Box(0,0,0,1,1,1,InkBlue);break;
                 case Piece.ScreenRow:p.Box(0,0,0,1,1,1,CityStreetCraft.LED|0x95ead0);break;
                 case Piece.Hawser:p.Box(0,0,0,.027f,1,.027f,Walnut);break;
-                case Piece.FishBasket:
+                case Piece.FishBasket:case Piece.MeatBasket:case Piece.ProduceBasket:
                     p.Box(0,0,0,.531f,.143f,.427f,Oak,.597f,.471f);
                     for(int s=-1;s<=1;s+=2)
                     {
                         p.Box(s*.285f,.134f,0,.042f,.082f,.492f,Pine);
                         p.Box(0,.134f,s*.227f,.548f,.079f,.035f,Pine);
+                    }
+                    if(part==Piece.ProduceBasket)
+                    {
+                        for(int j=-1;j<=1;j++)
+                        for(int k=-1;k<=1;k++)
+                        {
+                            float x=j*.159f+.012f*k,z=k*.119f;
+                            p.Drum(x,.139f,z,.058f,.058f,.078f,j==0?Leaf:k==0?Apple:0xd89336,7);
+                            p.Box(x+.011f,.195f,z,.064f,.012f,.026f,0x94a850);
+                        }
+                        break;
+                    }
+                    if(part==Piece.MeatBasket)
+                    {
+                        // Tied cuts on a cloth liner.
+                        p.Box(0,.142f,0,.511f,.014f,.406f,Cream);
+                        for(int j=-1;j<=1;j++)
+                        {
+                            float x=j*.159f;
+                            p.Box(x,.155f,0,.137f,.039f,.323f,0xaf5848,.103f,.275f);
+                            p.Box(x,.194f,.047f,.104f,.008f,.063f,0xe4bb87);
+                            p.Box(x,.199f,-.061f,.105f,.006f,.021f,Canvas);
+                        }
+                        break;
                     }
                     for(int j=-1;j<=1;j++)
                     {

@@ -11,7 +11,7 @@ namespace Orbis.Flat
         Forklift,Fork,Truck,Ambulance,Stretcher,Carriage,SlidingDoor,Ferry,Wake,CourtBall,Brick,Sling,Hoist,
         Binocular,StageLamp,DarkLamp,PianoKey,JerseyBlue,JerseyRed,EveningSuit,
         Apples,Greens,Lemons,CartonBlue,CartonRed,CartonGreen,Roll,FlourSack,CoffeeBag,Takeaway,MedicDoor,ScrubCap,Booster,Chalk,Ink,ScreenRow,CarVestibule,CarCab,FishBasket,Hawser,
-        Timber,Panel,WoodCurl,CarvedDoor,Ingot,Spindle,
+        Timber,Panel,WoodCurl,CarvedDoor,Ingot,Spindle,MeatBasket,ProduceBasket,
         Count
     }
 

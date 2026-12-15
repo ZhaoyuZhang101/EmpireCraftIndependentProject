@@ -304,19 +304,24 @@ namespace Orbis.Flat
             double midnight=today-site.Location.Longitude/(2*Math.PI);
             CityProvisions bill;
             const int openingTest=431, ovenTest=481;
-            var bin=new HarvestStockpile {Grain=60,Fruit=25};
+            var bin=new HarvestStockpile {Grain=60,Fruit=25,Fish=11,Meat=9};
             try
             {
-                var regional=new HarvestStockpile{Grain=60,Fruit=25};
+                var regional=new HarvestStockpile{Grain=60,Fruit=25,Fish=11,Meat=9};
                 stores.Cities[town.CityId]=bin;
                 stores.Realms[town.RealmId]=regional;
                 camp.Grain=60;
                 camp.Fruit=25;
+                camp.Fish=11;
+                camp.Meat=9;
                 fixture.ProvisionMeals(midnight,midnight+openingTest/1440d);
                 var issued=fixture.DailyProvisions;
                 Check(issued!=null && issued.Grain>=4 && issued.Worked==openingTest-CityProvisions.Opening &&
                     issued.At(Counter.Mill).Working && issued.Produce>0 && bin.Grain==60-issued.Grain &&
-                    bin.Fruit==25-issued.Produce && regional.Grain==bin.Grain && camp.Fruit==bin.Fruit,
+                    issued.Fish==5 && issued.Meat==3 && issued.Fruit>0 &&
+                    bin.Fruit==25-issued.Fruit && bin.Meat==9-issued.Meat && bin.Fish==11-issued.Fish &&
+                    regional.Grain==bin.Grain && camp.Fruit==bin.Fruit && regional.Fish==bin.Fish &&
+                    regional.Meat==bin.Meat && camp.Fish==bin.Fish && camp.Meat==bin.Meat,
                     "staffed town failed to issue a single morning order");
                 // Reload into a detached town, so registering the old work
                 // record cannot move any of the world's reserved farm paths.
@@ -324,9 +329,11 @@ namespace Orbis.Flat
                 copy.RestoreWork(fixture.CaptureWork());
                 bill=copy.Provision;
                 Check(bill!=null && bill.Through==issued.Through && bill.Worked==issued.Worked &&
-                    bill.Grain==issued.Grain && bill.Produce==issued.Produce,"missing kitchen after town load");
+                    bill.Grain==issued.Grain && bill.Fruit==issued.Fruit && bill.Fish==issued.Fish &&
+                    bill.Meat==issued.Meat,"missing kitchen after town load");
                 fixture.ProvisionMeals(midnight,midnight+openingTest/1440d);
-                Check(bin.Grain==60-issued.Grain && bin.Fruit==25-issued.Produce,"repeated kitchen withdrawal");
+                Check(bin.Grain==60-issued.Grain && bin.Fruit==25-issued.Fruit &&
+                    bin.Fish==11-issued.Fish && bin.Meat==9-issued.Meat,"repeated kitchen withdrawal");
             }
             finally
             {
@@ -345,7 +352,6 @@ namespace Orbis.Flat
                     foreach(var station in new[]{Counter.Mill,Counter.Oven,Counter.Kitchen})
                     {
                         var place=v.ProvisionShop(station);
-                        if(place==null && station==Counter.Kitchen)continue;
                         Check(place!=null,"no municipal counter "+station);
                         v.SetInteriorMode(1);
                         int minute=station==Counter.Mill?openingTest:ovenTest;
@@ -380,10 +386,31 @@ namespace Orbis.Flat
                             (station!=Counter.Oven || v.InteriorFlour.Received==batch.Input && v.InteriorFlour.Metres>0),
                             "paid kitchen or counter mismatch "+station);
                         Shot("meals-"+station);
+                        if(station==Counter.Kitchen)
+                        {
+                            Check(v.InteriorInputPacks==s.Left && v.FreshBaskets==(bill.Fish-s.Used,bill.Meat,bill.Fruit) &&
+                                v.InteriorFinishedPacks==0 && v.InteriorEffects>0 &&
+                                (!v.TeaKitchen || v.TradeCrew().Contains("登台说书") &&
+                                    v.TradeCrew().Contains("茶楼后厨")),"unaccounted produce or missing kitchen service");
+                            Report($"MEALS fresh baskets {v.FreshBaskets} tea kitchen={v.TeaKitchen}");
+                            int afterBreakfast=530;
+                            CityProvisions.Settle(bill,null,0,0,bill.Through,(long)today*1440+afterBreakfast,4);
+                            v.InteriorMinuteOverride=afterBreakfast;
+                            await Frames(12);
+                            var later=bill.At(Counter.Kitchen);
+                            Check(v.InteriorShift.Shipped==batch.Sent && later.Made==batch.Made+6 &&
+                                later.Used==batch.Used+1 && v.InteriorInputPacks==later.Input-later.Used &&
+                                v.InteriorFinishedPacks+v.OrdersInHand==later.Made-later.Sent &&
+                                bill.ServedToday==served && bin.Fish==11-bill.Fish && bin.Meat==9-bill.Meat,
+                                "meals on display left the kitchen before service");
+                            Report($"MEALS plates waiting {v.InteriorFinishedPacks}, held {v.OrdersInHand}, baskets {v.FreshBaskets}");
+                            Shot("meals-plates");
+                        }
                         visits++;
                     }
                 });
-                Check(visits>=2 && bill.ServedToday>0 && bin.Grain==60-bill.Grain && bin.Fruit==25-bill.Produce,
+                Check(visits==3 && bill.ServedToday>0 && bin.Grain==60-bill.Grain && bin.Fruit==25-bill.Fruit &&
+                    bin.Fish==11-bill.Fish && bin.Meat==9-bill.Meat,
                     "kitchen did not serve breakfast or consumed supplies twice");
                 var tomorrow=(long)(today+1)*1440+500;
                 CityProvisions.Settle(fixture.Provision,null,0,0,fixture.Provision.Through,tomorrow,4);

@@ -7,9 +7,15 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
-        CityBuilding provisionMill,provisionOven,provisionKitchen;
+        CityBuilding provisionMill,provisionOven,provisionKitchen,provisionTeahouse;
         bool provisionSurvey;
         internal bool ServingOrder {get;private set;}
+        internal bool TeaKitchen=>ServingOrder && OpenRoom!=null && interiorUse==CityInteriorUse.TeaHouse;
+
+        static readonly CityInteriorRecipe mealRecipe=CityInteriorProgram.Describe(CityInteriorUse.Restaurant);
+        CityInteriorRecipe CurrentRecipe=>TeaKitchen?mealRecipe:interiorRecipe;
+        bool CounterAvailable(CityBuilding shop)=>shop!=null && !ruins.ContainsKey(shop) && !IsSiteWork(shop);
+        internal bool IsTeaCounter(CityBuilding shop)=>shop!=null && shop==provisionTeahouse;
 
         // Select one counter per order, never one full invoice per kitchen.
         // Prefer a linked pair measured by the existing pedestrian catchment.
@@ -33,7 +39,10 @@ namespace Orbis.Flat
                 provisionSurvey=true;
             }
             var shop=station==Station.Mill?provisionMill:station==Station.Oven?provisionOven:provisionKitchen;
-            return shop!=null && !ruins.ContainsKey(shop) && !IsSiteWork(shop) ? shop:null;
+            // Small market towns can cook a municipal meal on the tea
+            // house's hearth. Only one counter may draw against the invoice.
+            if(station==Station.Kitchen && !CounterAvailable(shop))shop=provisionTeahouse;
+            return CounterAvailable(shop)?shop:null;
         }
 
         bool ReadProvision()
@@ -41,7 +50,8 @@ namespace Orbis.Flat
             ServingOrder=false;
             var bill=Town?.DailyProvisions;
             if(bill==null || OpenRoom==null || roomLevel!=1 ||
-                interiorUse is not (CityInteriorUse.Bakery or CityInteriorUse.Restaurant or CityInteriorUse.Mill))return false;
+                interiorUse is not (CityInteriorUse.Bakery or CityInteriorUse.Restaurant or
+                    CityInteriorUse.TeaHouse or CityInteriorUse.Mill))return false;
             var station=interiorUse==CityInteriorUse.Bakery?Station.Oven:
                 interiorUse==CityInteriorUse.Mill?Station.Mill:Station.Kitchen;
             if((station==Station.Kitchen?bill.Produce:bill.Grain)==0 || OpenRoom!=ProvisionShop(station))return false;
@@ -55,10 +65,11 @@ namespace Orbis.Flat
                     CityProvisions.TransitMinutes,linked?route.distance:0,source==null?0:RoomKey(source));
             }
             ServingOrder=true;
-            bool open=!Town.ProvisionPaused && InteriorMinute>=interiorRecipe.Open && InteriorMinute<interiorRecipe.Close;
+            var recipe=CurrentRecipe;
+            bool open=!Town.ProvisionPaused && InteriorMinute>=recipe.Open && InteriorMinute<recipe.Close;
             interiorShift=new CityInteriorShift(batch.Input,batch.Used,batch.Made,batch.Sent,open,
                 open && batch.Working,batch.Phase);
-            supplySource="城仓供餐";
+            supplySource=TeaKitchen?"城仓供餐 · 茶楼后厨":"城仓供餐";
             return true;
         }
 
@@ -106,7 +117,9 @@ namespace Orbis.Flat
             for(int i=0;i<3;i++)
             {
                 var button=provisionButtons[i];
-                Visible(button,view!=null && (i==2?bill.Produce:bill.Grain)>0 && view.ProvisionShop((Station)i)!=null);
+                var place=view!=null && (i==2?bill.Produce:bill.Grain)>0 ? view.ProvisionShop((Station)i):null;
+                Visible(button,place!=null);
+                if(i==2)button.text=place!=null && view.IsTeaCounter(place)?"查看茶楼后厨":"查看食肆";
                 button.SetEnabled(wbOwner.MayVisitCity);
             }
             if(!show)return;
