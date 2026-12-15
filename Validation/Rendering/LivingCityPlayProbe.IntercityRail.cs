@@ -15,6 +15,66 @@ namespace Orbis.Flat
     {
         internal int PrintedRailRows()=>stripMask.Count(mask=>mask!=0);
 
+        // Check every draped half-strip against the full actor-orientation
+        // path. Include unprinted rows so a bad early clip cannot pass by
+        // simply removing the troublesome vertices from the comparison.
+        internal (int used,int outside,int changed,float pixels) CompareRailDrape(FlatScrollNavigator nav,Camera camera)
+        {
+            int used=0,outside=0,changed=0,previous=0;
+            float pixels=0;
+            var inverse=root.transform.worldToLocalMatrix;
+            var local=root.transform.localToWorldMatrix;
+            float tile=(float)tileAngle,lift=Mathf.Clamp(tile*.0025f,1.5e-6f,.00013f);
+            float maxHalf=tile*.85f;
+            Vector3 last=default;
+            for(int i=0;i<rows.Length;i++)
+            {
+                var row=rows[i];
+                int k=i*3,mask=0;
+                int ink=stripMask[i]|(i+1<rows.Length?stripMask[i+1]:0);
+                Vector3 middle=default;
+                if((groundMask[i]&Centre)!=0 && Reference(row.Center,k+1,ink!=0,out middle))
+                {
+                    mask=Centre;
+                    if(projectedWidth<1)
+                    {
+                        var m=PlanetCoordinateSystem.SurfaceNormal(row.Center)*(1-projectedWidth);
+                        row.LeftEdge=Location(m+PlanetCoordinateSystem.SurfaceNormal(row.LeftEdge)*projectedWidth);
+                        row.RightEdge=Location(m+PlanetCoordinateSystem.SurfaceNormal(row.RightEdge)*projectedWidth);
+                    }
+                    if((groundMask[i]&Left)!=0 && Reference(row.LeftEdge,k,(ink&Left)!=0,out var left) &&
+                        (left-middle).sqrMagnitude<=maxHalf*maxHalf)mask|=Left;
+                    if((groundMask[i]&Right)!=0 && Reference(row.RightEdge,k+2,(ink&Right)!=0,out var right) &&
+                        (right-middle).sqrMagnitude<=maxHalf*maxHalf)mask|=Right;
+                }
+                else if((groundMask[i]&Centre)!=0)outside++;
+                int join=dryJoin[i]?mask&previous:0;
+                if((join&Centre)!=0)
+                {
+                    float jump=Mathf.Max(tile*1.4f,(float)(row.Distance-rows[i-1].Distance)*7f);
+                    if((middle-last).sqrMagnitude>jump*jump)join=0;
+                }
+                if(stripMask[i]!=((join&Centre)==0?0:join&(Left|Right)))changed++;
+                last=middle;previous=mask;
+            }
+            return(used,outside,changed,pixels);
+
+            bool Reference(PlanetLocation at,int slot,bool visible,out Vector3 reference)
+            {
+                reference=default;
+                if(!nav.TryTownSurface(at,out var ground,out var orientation))return false;
+                reference=inverse.MultiplyPoint3x4(ground+orientation*(Vector3.up*lift));
+                if(visible)
+                {
+                    used++;
+                    var a=(Vector2)camera.WorldToScreenPoint(local.MultiplyPoint3x4(reference));
+                    var b=(Vector2)camera.WorldToScreenPoint(local.MultiplyPoint3x4(vertices[slot]));
+                    pixels=Mathf.Max(pixels,Vector2.Distance(a,b));
+                }
+                return true;
+            }
+        }
+
         internal string UnbridgedRow(TownSite chart)
         {
             int index=Array.IndexOf(railOpenGround,false,1);
@@ -219,6 +279,26 @@ namespace Orbis.Flat
             Array.Sort(times);
             return $"RESAMPLE {probe.a}-{probe.b} first={probe.ms:F2}ms median={times[4]:F2}ms "+
                 $"max={times[8]:F2}ms n={times.Length} knots={knots} gc={GC.CollectionCount(0)-gc}";
+        }
+
+        internal string AuditRailDrape(FlatScrollNavigator nav,Camera camera,out bool valid)
+        {
+            int samples=0,outside=0,changed=0;
+            float worst=0;
+            foreach(var row in passengerPrint)
+            {
+                Inspect(row.path.Track);
+                if(nav.CityMetresPerTile<=0 || nav.PixelsPerTile/nav.CityMetresPerTile<2.15f)
+                    foreach(var tunnel in row.path.Tunnels)Inspect(tunnel);
+            }
+            valid=changed==0 && worst<=.05f;
+            return $"DRAPE {nav.PixelsPerTile:F1}ppt vertices={samples} clipped={outside} changed-masks={changed} peak={worst:F6}px";
+            void Inspect(TownMapRoad strip)
+            {
+                var d=strip.CompareRailDrape(nav,camera);
+                samples+=d.used;outside+=d.outside;changed+=d.changed;
+                worst=Mathf.Max(worst,d.pixels);
+            }
         }
 
         internal string PassengerClearance(int[] keys,out int faults,double maximumTurn=180)
@@ -681,6 +761,12 @@ namespace Orbis.Flat
         // The three original cities occupy the same 67-cell island in the
         // frozen founding campaign. Keep this camera independent of the
         // current seed spacing, technology preview and the user's autosaves.
+        static void CheckRailDrape(TownRoadNetwork roads)
+        {
+            Report(roads.AuditRailDrape(nav,cam,out bool matches));
+            Check(matches,"road triangle, clip mask or position drifted from the terrain");
+        }
+
         static async Task CheckRailDelta()
         {
             CheckSharedRailInk();
@@ -734,6 +820,7 @@ namespace Orbis.Flat
                 string fixture=roads.PassengerDigest(keys,out int active,out int missing,out int absent);
                 Report($"RESTORED active={active} missing={missing} absent={absent} {fixture}");
                 Report("PRINT "+roads.PassengerClearance(keys,out int faults));
+                CheckRailDrape(roads);
                 void VerifyTrunk()
                 {
                     float shared=roads.SharedRailCells(5,28,53,out var error);
@@ -751,6 +838,7 @@ namespace Orbis.Flat
                     string trace=roads.PassengerDigest(keys,out active,out missing,out absent);
                     Report($"MAG {ppt:F1} regional={demo.RegionVisible} {trace}");
                     Report("PRINT "+roads.PassengerClearance(keys,out faults));
+                    CheckRailDrape(roads);
                     ClearShot("rail-delta-"+Mathf.RoundToInt(ppt));
                     if(ppt==71 || ppt==109)VerifyTunnelInk(roads);
                     VerifyTrunk();
@@ -773,6 +861,7 @@ namespace Orbis.Flat
                     await Frames(40);
                     var live=demo.Streets;
                     Check(live.ServingRail && live.Site.Key==site.Key && !live.MainlineDwell,"local railway was not activated");
+                    CheckRailDrape(roads);
                     var train=live.Railway;
                     var parcels=demo.CityMaps.Access(site.Key).Parcels;
                     Report($"CROSSING half={train.CrossingHalfWidth:F2} platform={train.Platform:F2} buffers={train.West:F2}..{train.East:F2}");
@@ -847,6 +936,7 @@ namespace Orbis.Flat
                 Shot("rail-delta-live");
                 Report("LIVE "+roads.PassengerDigest(keys,out int active,out int absent,out int missing));
                 Report("LIVE PRINT "+roads.PassengerClearance(keys,out int faults,35));
+                CheckRailDrape(roads);
                 float a=roads.SharedRailCells(28,53,5,out var offsetA);
                 float b=roads.SharedRailCells(5,53,28,out var offsetB);
                 Report($"LIVE SWITCH #5={a:F2} #28={b:F2} cells, maximum offset={Math.Max(offsetA,offsetB):F6}");
