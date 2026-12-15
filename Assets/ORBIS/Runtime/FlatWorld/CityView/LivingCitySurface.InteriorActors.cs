@@ -12,9 +12,10 @@ namespace Orbis.Flat
             internal TownCrowdResident Person;
             internal int Slot;
             internal Vector3 At;
-            internal float Yaw;
+            internal float Yaw,Stride;
             internal string Label;
-            internal bool Placed;
+            internal bool Placed, Present;
+            internal LabourCycle Task;
             internal CityInteriorRoutine Routine;
         }
         readonly struct Chore
@@ -159,6 +160,9 @@ namespace Orbis.Flat
                 if(slot<0) break;
                 var r=residents[slot];
                 r.AtCourt=true;
+                // A reserved indoor actor must not remain in a stale sidewalk
+                // queue or be picked at their previous outdoor position.
+                if((uint)slot<(uint)walkers.Length)walkers[slot]=default;
                 staff[i]=new RoomCast{Person=r,Slot=slot};
                 staffCount++;
             }
@@ -182,7 +186,7 @@ namespace Orbis.Flat
         {
             if(staffCount==0)return;
             if(commuters){DrawStationCrowd();return;}
-            if(OpenRoom==null || !roomMesh)return;
+            if(OpenRoom==null || !roomMesh || !stagedInterior && interiorUse!=CityInteriorUse.Palace)return;
             // Calendar scrubbing while paused has no travel ticks. Seek to
             // the chosen task, but never advance it on repeated paused frames.
             bool snap=Mathf.Abs(InteriorMinute-previousStaffMinute)>60 ||
@@ -197,8 +201,29 @@ namespace Orbis.Flat
                 if (r==null || r.AtWork!=null || r==Keeper || r.Drawn) continue;
                 var duty=interiorUse==CityInteriorUse.Residence ? HouseholdTask(i) : OccupationTask(i);
                 if (duty.Hidden) {cast.Placed=false;continue;}
+                var previous=cast.At;
+                bool stepping=cast.Placed && !snap;
                 bool moving=PlaceInRoom(ref cast,duty,snap);
                 var job=moving ? LabourCycle.None : duty.Job;
+                var clock=streetTime+i*PerformerOffset;
+                if(LabourPose.Travelling(job))
+                {
+                    // Clock the loaded gait by signed distance in metres.
+                    // A stopped trolley no longer makes its operator moonwalk.
+                    if(stepping)
+                    {
+                        var delta=Vector3.Scale(cast.At-previous,RoomScale);
+                        var direction=Quaternion.Euler(0,cast.Yaw,0)*Vector3.forward;
+                        float metres=Vector3.Dot(delta,direction);
+                        cast.Stride=Mathf.Repeat(cast.Stride+metres/LabourPose.StepMetres,1);
+                    }
+                    else cast.Stride=.5f;
+                    clock=cast.Stride;
+                }
+                // Culling a person at the edge of the viewport must not stop
+                // a machine in the visible half of the same room.
+                cast.Task=job;
+                cast.Present=true;
                 float height=r.AgeClass switch { 1=>1.17f,2=>1.47f,_=>1.68f };
                 bool seated=LabourPose.Seated(job), sleeping=job==LabourCycle.Rest;
                 var facing=roomRotation*Quaternion.Euler(0,cast.Yaw,0);
@@ -216,7 +241,7 @@ namespace Orbis.Flat
                 r.Drawn=true;
                 cast.Label=moving && !duty.Walking ? "走向工位" : duty.Label;
                 var model=Matrix4x4.TRS(at,facing,Vector3.one);
-                actors.Add(r,cast.Slot,model,streetTime+i*PerformerOffset,job,indoor:outside<=0);
+                actors.Add(r,cast.Slot,model,clock,job,indoor:outside<=0);
                 if(i==0)InteriorPose=job;else staffVisible++;
                 DrawUniform(i,model,job);
             }

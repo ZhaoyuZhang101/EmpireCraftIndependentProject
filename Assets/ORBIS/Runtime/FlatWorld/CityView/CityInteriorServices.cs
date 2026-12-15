@@ -99,12 +99,12 @@ namespace Orbis.Flat
                     Mattress(2.779f,2.265f,1.241f,true);
                     for (int side=-1;side<=1;side+=2)
                     {
-                        float x=side*1.839f;
+                        float x=side<0?-1.839f:3.731f;
                         Post(x,2.719f,2.129f,Steel,.054f);
                         Box(x,2.081f,2.71f,.424f,.056f,.059f,Rail);
                         Box(x-side*.16f,1.604f,2.711f,.184f,.466f,.07f,Porcelain);
                         Box(x-side*.16f,1.615f,2.665f,.17f,.235f,.02f,Glass);
-                        Bar(x-side*.16f,1.605f,2.71f,x+side*.417f,.702f,2.147f,.018f,Steel);
+                        Bar(x-side*.16f,1.605f,2.71f,x-.417f,.702f,2.147f,.018f,Steel);
                     }
                     Box(-.102f,.621f,3.702f,1.444f,1.57f,.122f,Porcelain);
                     Box(-.102f,.866f,3.611f,.306f,1.052f,.042f,0x3e9189);

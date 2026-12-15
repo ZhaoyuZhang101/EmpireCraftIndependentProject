@@ -225,7 +225,8 @@ namespace Orbis.Flat
             var recipe=Describe(use);
             int t=(minute%1440+1440)%1440;
             bool open=t>=recipe.Open && t<recipe.Close && people>0;
-            int input=Share(Available(recipe.Commodity,cargo,people),rank,count);
+            // A pantry with only meat cannot supply the coffee machine.
+            int input=Share(use==CityInteriorUse.Coffee ? cargo.Fruit : Available(recipe.Commodity,cargo,people),rank,count);
             int duration=recipe.Close-recipe.Open;
             int capacity=people<=0 ? 0 : Math.Min(duration/recipe.Minutes,input/recipe.Cost);
             if (capacity<=0) return new CityInteriorShift(input,0,0,0,open,false,0);

@@ -25,6 +25,7 @@ namespace Orbis.Flat
         CityInteriorUse ProgramOf(CityBuilding b,int floor)
         {
             if (IsSiteWork(b)) return CityInteriorUse.Construction;
+            if(floor==1 && MetroAnnex(b))return CityInteriorUse.Metro;
             // Existing shops keep their business and families upstairs after
             // a rooftop extension, including a sign on a corner facade.
             var role=CityLandmarkPlanner.AdaptedShop(b)?CityLandmarkKind.None:b.Landmark;
@@ -49,6 +50,7 @@ namespace Orbis.Flat
         void ClearBusinesses()
         {
             supplyIndex.Clear();
+            ClearFlourRoutes();
             Array.Clear(businessCounts,0,businessCounts.Length);
         }
 
@@ -65,10 +67,13 @@ namespace Orbis.Flat
                 int end=CityInteriorProgram.UpperSupplies(shop.Kind,shop.Landmark)?FloorCount(shop):1;
                 for(int floor=1;floor<=end;floor++)
                 {
-                    var raw=CityInteriorProgram.Input(ProgramOf(shop,floor));
+                    var role=ProgramOf(shop,floor);
+                    var raw=CityInteriorProgram.Input(role);
                     if(raw==CityInteriorInput.People)continue;
-                    if(supplyIndex.TryAdd((shop,floor),(raw,businessCounts[(int)raw])))
-                        businessCounts[(int)raw]++;
+                    if(!supplyIndex.TryAdd((shop,floor),(raw,businessCounts[(int)raw])))continue;
+                    businessCounts[(int)raw]++;
+                    if(floor==1 && role==CityInteriorUse.Mill)mills.Add(shop);
+                    if(floor==1 && role==CityInteriorUse.Bakery)ovens.Add(shop);
                 }
             }
         }
@@ -124,20 +129,20 @@ namespace Orbis.Flat
             return (int)Math.Min(1000000f,volume);
         }
 
-        TownCargo ShopStock(int population)
+        TownCargo ShopStock(CityInteriorUse use,int rank,int count,int population,out string accountSource)
         {
             // Read both existing ORBIS accounts. Never allocate a stockpile or
             // a PopulationData record as a side effect of selecting a floor.
             var world=Town?.WorkWorld ?? site.City?.World?.Map;
-            var source=interiorRecipe.Commodity;
-            supplySource="城仓";
+            var source=CityInteriorProgram.Input(use);
+            accountSource="城仓";
             int city=OverlandEconomyDirector.StockIdForSite(site.Key,site.Village);
             if(world!=null && FlatHarvestResources.TryGetExisting(world,out var stock) &&
                stock.Cities.TryGetValue(city,out var s))
             {
                 var raw=new TownCargo { Wood=s.Wood,Grain=s.Grain,Fruit=s.Fruit,
-                    Meat=interiorUse==CityInteriorUse.Coffee?0:s.Meat, Pelts=s.Pelts,Fish=s.Fish,Stone=s.Stone,Gold=s.Gold,Iron=s.Iron };
-                if(CityInteriorProgram.Share(CityInteriorProgram.Available(source,raw,population),supplyRank,supplyCount)>0)
+                    Meat=use==CityInteriorUse.Coffee?0:s.Meat, Pelts=s.Pelts,Fish=s.Fish,Stone=s.Stone,Gold=s.Gold,Iron=s.Iron };
+                if(CityInteriorProgram.Share(CityInteriorProgram.Available(source,raw,population),rank,count)>0)
                     return raw;
             }
             if(site.City==null || world==null || Town?.UnderSiegeBlockade==true)return default;
@@ -150,18 +155,18 @@ namespace Orbis.Flat
                     Wood=Goods(ledger,"wood"), Grain=Goods(ledger,"wheat")+Goods(ledger,"grain"),
                     Iron=Goods(ledger,"iron"), Stone=Goods(ledger,"stone"),
                     Fruit=Goods(ledger,"berries")+Goods(ledger,"fruit"),
-                    Meat=interiorUse==CityInteriorUse.Coffee?0:Goods(ledger,"meat"), Pelts=Goods(ledger,"leather"), Fish=Goods(ledger,"fish")
+                    Meat=use==CityInteriorUse.Coffee?0:Goods(ledger,"meat"), Pelts=Goods(ledger,"leather"), Fish=Goods(ledger,"fish")
                 };
-                if(CityInteriorProgram.Share(CityInteriorProgram.Available(source,market,population),supplyRank,supplyCount)>0)
+                if(CityInteriorProgram.Share(CityInteriorProgram.Available(source,market,population),rank,count)>0)
                 {
-                    supplySource="市集产出";
+                    accountSource="市集产出";
                     return market;
                 }
             }
             if(source is not (CityInteriorInput.Grain or CityInteriorInput.Produce))return default;
-            int budget=CityInteriorProgram.MealBudget(interiorUse,population,PersonalVitals.FoodPercent(site.City));
+            int budget=CityInteriorProgram.MealBudget(use,population,PersonalVitals.FoodPercent(site.City));
             if (budget<=0)return default;
-            supplySource="民食折算";
+            accountSource="民食折算";
             return source==CityInteriorInput.Grain ? new TownCargo{Grain=budget} : new TownCargo{Fruit=budget};
         }
 
@@ -171,8 +176,10 @@ namespace Orbis.Flat
             routine=CityInteriorProgram.Day(InteriorMinute,interiorKey);
             int population=(int)Math.Min(int.MaxValue,Math.Max(0.0,site.Population));
             supplySource="";
-            var supplies=interiorRecipe.Commodity==CityInteriorInput.People ? default : ShopStock(population);
-            interiorShift=CityInteriorProgram.Sample(interiorUse,InteriorMinute,interiorKey,supplies,population,supplyRank,supplyCount);
+            var supplies=interiorRecipe.Commodity==CityInteriorInput.People ? default :
+                ShopStock(interiorUse,supplyRank,supplyCount,population,out supplySource);
+            if(!ReceiveFlour(supplies,population,out interiorShift))
+                interiorShift=CityInteriorProgram.Sample(interiorUse,InteriorMinute,interiorKey,supplies,population,supplyRank,supplyCount);
             if(lastMinute==InteriorMinute && lastUse==interiorShift.Used && lastMade==interiorShift.Made &&
                 lastInput==interiorShift.Inbound && lastSource==supplySource)return;
             lastSource=supplySource;
@@ -200,6 +207,9 @@ namespace Orbis.Flat
             interiorStatus=time+" · "+recipe.Job+" · "+task;
             interiorProcess=(supplySource.Length==0?"":supplySource+" · ")+recipe.Input+" "+shift.Used+"/"+shift.Inbound+" → "+recipe.Output+" "+shift.Made+
                 (shift.Awaiting>0 ? " · 待取 "+shift.Awaiting : shift.Shipped>0 ? " · 已交 "+shift.Shipped : "");
+            if(InteriorFlour.Minutes>0)
+                interiorProcess+=" · 磨坊 "+InteriorFlour.Metres+" 米 · 到粉 "+InteriorFlour.Received+
+                    (InteriorFlour.InTransit>0?" · 途中 "+InteriorFlour.InTransit:"");
         }
 
         static string RoutineText(CityInteriorRoutine r) => r switch

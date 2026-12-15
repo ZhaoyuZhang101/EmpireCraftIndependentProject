@@ -11,7 +11,9 @@ namespace Orbis.Flat
         internal int InteriorFloor => OpenRoom==null ? 0 : roomLevel;
         internal int InteriorFloors => OpenRoom==null ? 0 : FloorCount(OpenRoom);
         internal string InteriorCaption => OpenRoom==null ? (InteriorMode==1 ? "完整屋顶" : "选取一栋建筑") : interiorCaption;
-        internal string InteriorActivity => OpenRoom==null ? "" : interiorStatus;
+        internal string InteriorActivity => OpenRoom==null ? "" :
+            stagedInterior && interiorShift.Producing && interiorUse!=CityInteriorUse.Residence &&
+            !InteriorWorking ? "等待工作人员到岗" : interiorStatus;
         internal string InteriorProcess => OpenRoom==null ? "" : interiorProcess;
         internal float InteriorReveal => roomReveal;
         internal CityInteriorUse InteriorUse => interiorUse;
@@ -23,7 +25,7 @@ namespace Orbis.Flat
 
         int roomLevel=1;
         CityBuilding closingRoom, autoCandidate, dismissedRoom;
-        bool automaticRoom;
+        bool automaticRoom, stagedInterior;
         float candidateTime, roomReveal, currentRise;
         const float AutoEnter=42f, AutoLeave=31f;
         readonly float[] upperScale=new float[4];
@@ -81,6 +83,10 @@ namespace Orbis.Flat
         void AdvanceInteriors(float dt)
         {
             InteriorLights=InteriorMovingParts=ShopAwnings=HangingLaundry=KitchenPlumes=0;
+            stagedInterior=false;
+            InteriorEffects=InteriorFinishedPacks=InteriorInputPacks=staffVisible=0;
+            InteriorPose=LabourCycle.None;
+            for(int i=0;i<staffCount;i++)staff[i].Present=false;
             if (districtOwner!=null) return;
             // Camera transitions are allowed while the game calendar is paused.
             float t=Mathf.Min(.10f,dt>0?dt:Time.unscaledDeltaTime);
@@ -134,6 +140,7 @@ namespace Orbis.Flat
         {
             ClearRoomArt();
             ReleaseInteriorProps();
+            for(int i=0;i<foldedRoofs.Length;i++)DropInteriorMesh(ref foldedRoofs[i]);
             ClearBusinesses();
             closingRoom=autoCandidate=dismissedRoom=null;
             automaticRoom=false;
@@ -240,7 +247,9 @@ namespace Orbis.Flat
             }
             lotSize.y=currentRise+3.16f;
             lotsInFront.Add(new LotHit(b,pos,roomRotation,lotSize));
-            if (b==OpenRoom && roomReveal>.08f) DrawInteriorLife();
+            // Workpiece placement needs this frame's workers and hand poses.
+            // The final pass in DrawInside runs after the street census.
+            stagedInterior=b==OpenRoom && roomReveal>.08f;
         }
     }
 }

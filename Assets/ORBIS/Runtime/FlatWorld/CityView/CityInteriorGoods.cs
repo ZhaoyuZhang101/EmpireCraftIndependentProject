@@ -1,0 +1,53 @@
+using Piece=Orbis.Flat.CityInteriorPart;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class CityInteriorArt
+    {
+        // Contents occupy the same sockets as the permanently visible empty
+        // containers. One small instanced mesh per variety, never per unit.
+        static void Goods(CityStreetCraft p,Piece part)
+        {
+            switch(part)
+            {
+                case Piece.Greens:case Piece.Apples:case Piece.Lemons:
+                    int skin=part==Piece.Greens?Leaf:part==Piece.Apples?Apple:0xf3b534;
+                    int light=part==Piece.Greens?0x93b357:part==Piece.Apples?0xdb6044:0xffda62;
+                    for(int i=-1;i<=1;i++)
+                    for(int j=-1;j<=1;j++)
+                    {
+                        float x=i*.251f+j*.018f,z=j*.183f+.016f*i;
+                        float y=.153f+.032f*(1-i*i);
+                        p.Drum(x,y,z,.081f,.087f,.112f,skin,7);
+                        p.Drum(x,y+.086f,z,.112f,.072f,.054f,(i+j)%2==0?skin:light,7);
+                        p.Box(x+.016f,y+.148f,z,.073f,.027f,.031f,part==Piece.Greens?light:Leaf);
+                    }
+                    break;
+                case Piece.CartonBlue:case Piece.CartonGreen:case Piece.CartonRed:
+                    int printed=part==Piece.CartonBlue?0x447899:part==Piece.CartonGreen?0x52835f:Terra;
+                    p.Box(0,0,0,.187f,.268f,.201f,printed);
+                    p.Box(0,.269f,0,.187f,.073f,.201f,Cream,.182f,.038f);
+                    p.Box(0,.127f,-.1f,.159f,.071f,.018f,Cream);
+                    p.Box(0,.084f,-.1f,.113f,.019f,.018f,Cream);break;
+                case Piece.Roll:
+                    p.Drum(0,0,0,.143f,.101f,.123f,0xda9750);
+                    p.Drum(0,.094f,0,.096f,.025f,.071f,Cream);
+                    p.Drum(0,.119f,0,.038f,.048f,.024f,Apple);break;
+                case Piece.FlourSack:case Piece.CoffeeBag:
+                    int material=part==Piece.FlourSack?Flour:0x995831;
+                    p.Box(0,0,0,.316f,.291f,.314f,material,.365f,.339f);
+                    p.Box(0,.291f,0,.365f,.123f,.339f,material,.277f,.094f);
+                    p.Box(0,.398f,0,.311f,.038f,.068f,Oak);
+                    p.Box(0,.107f,-.167f,.227f,.097f,.021f,part==Piece.FlourSack?Teal:Straw);
+                    p.Box(0,.129f,-.183f,.124f,.044f,.014f,material);
+                    break;
+                case Piece.Takeaway:
+                    p.Drum(0,0,0,.068f,.207f,.089f,Porcelain,9);
+                    p.Drum(0,.059f,0,.079f,.087f,.089f,Teal,9);
+                    p.Drum(0,.205f,0,.096f,.051f,.083f,Walnut,9);
+                    p.Box(0,.252f,-.054f,.046f,.009f,.027f,Coal);
+                    break;
+            }
+        }
+    }
+}

@@ -26,6 +26,7 @@ namespace Orbis.Flat
         bool audience;
 
         Mesh lowNeighbour;
+        readonly Mesh[] foldedRoofs=new Mesh[5];
         internal int ForegroundRoofs {get;private set;}
 
         // Orthographic projection of a building onto the open floor. Test the
@@ -57,9 +58,17 @@ namespace Orbis.Flat
         {
             // Use a real low wall section, with a matching picking volume.
             // Never make a pedestrian selectable through an unchanged roof.
-            if (!lowNeighbour) lowNeighbour=TownArchitecture.CutawayFoundation();
+            int variant=b.Kind switch
+            {
+                CityBuildingKind.Pen or CityBuildingKind.FishingBoat=>5,
+                CityBuildingKind.Factory or CityBuildingKind.Workshop or CityBuildingKind.Warehouse=>3,
+                CityBuildingKind.Palace or CityBuildingKind.TownCentre or CityBuildingKind.Hall=>4,
+                _=>(int)(RoomKey(b)%3)
+            };
+            ref Mesh cap=ref (variant==0?ref lowNeighbour:ref foldedRoofs[variant-1]);
+            if(!cap)cap=CityInteriorArt.FoldedRoof(region,plan.Era,variant);
             var size=new Vector3((float)b.Width,.34f,(float)b.Depth);
-            Enqueue(lowNeighbour,Matrix4x4.TRS(at,orientation,size));
+            Enqueue(cap,Matrix4x4.TRS(at,orientation,new Vector3(size.x/10,1,size.z/8)));
             lotsInFront.Add(new LotHit(b,at,orientation,size));
             ForegroundRoofs++;
         }
@@ -230,6 +239,12 @@ namespace Orbis.Flat
         void DrawInside()
         {
             BindInteriorRain();
+            DrawInsideResidents();
+            if(stagedInterior)DrawInteriorLife();
+        }
+
+        void DrawInsideResidents()
+        {
             if (actors==null || residents.Count==0 || Town==null) return;
             if (OpenRoom==null || !audience)
             {

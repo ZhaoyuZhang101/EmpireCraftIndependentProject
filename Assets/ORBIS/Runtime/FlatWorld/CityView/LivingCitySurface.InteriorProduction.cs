@@ -8,14 +8,14 @@ namespace Orbis.Flat
         internal int InteriorInputPacks {get;private set;}
         internal int InteriorFinishedPacks {get;private set;}
         internal int InteriorEffects {get;private set;}
-        internal bool InteriorWorking => interiorShift.Producing && staffCount>0 && !commuters;
-        bool OnTask(int slot,LabourCycle job) => slot<staffCount && staff[slot].Person.Drawn && staff[slot].Person.Motion!=TownStreetMotion.Walk &&
-            (slot!=0 || InteriorPose==job);
+        internal bool InteriorWorking => OpenRoom!=null && interiorShift.Producing && AtPost(0);
+        bool AtPost(int slot) => !commuters && slot<staffCount && staff[slot].Present;
+        bool OnTask(int slot,LabourCycle job) => AtPost(slot) && LabourPose.Stationary(staff[slot].Task)==job;
         bool WetMill => plan.City.Field.WaterDistanceAt(OpenRoom.Centre)<128f;
-        bool ForkLoaded => DispatchRun<.56f;
-        float ForkPosition => 2.91f-2.186f*(Ease(.14f,.46f,DispatchRun)-Ease(.62f,.92f,DispatchRun));
+        bool ForkDispatch => interiorShift.Producing && interiorShift.Awaiting>0 && staffCount>=4;
+        float ForkPosition => ForkDispatch?new CityInteriorMotion.Lift(DispatchRun).Cab:CityInteriorMotion.Lift.Park;
 
-        void StorageRack(bool dispatch,float x,float z,int n)
+        void StorageRack(bool dispatch,float x,float z,int n,int moving=0)
         {
             var item=dispatch ? interiorUse switch
             {
@@ -28,7 +28,7 @@ namespace Orbis.Flat
                 CityInteriorInput.Pelts=>Piece.Cloth,CityInteriorInput.Stone=>Piece.Brick,_=>Piece.Crate
             };
             int pending=dispatch ? interiorShift.Awaiting:interiorShift.Left;
-            for(int i=0;i<Mathf.Min(pending,n*2);i++)
+            for(int i=0;i<Mathf.Min(pending-moving,n*2);i++)
             {
                 float dx=(i%n-.5f*(n-1))*.541f;
                 Put(item,x+dx,.169f+(i/n)*.552f,z,n==3?.813f:.732f);
@@ -47,7 +47,9 @@ namespace Orbis.Flat
                 case CityInteriorUse.Mill:case CityInteriorUse.Forge:case CityInteriorUse.Weave:
                 case CityInteriorUse.Factory:case CityInteriorUse.Pottery:case CityInteriorUse.Carpentry:
                 case CityInteriorUse.Construction:
-                    StorageRack(false,-3.61f,-2.781f,3); StorageRack(true,3.18f,-3.027f,3);
+                    StorageRack(false,-3.61f,-2.781f,3);
+                    bool loading=interiorUse==CityInteriorUse.Factory && active && ForkDispatch && OnTask(3,LabourCycle.SitRest);
+                    StorageRack(true,3.18f,-3.027f,3,loading?1:0);
                     DrawWorkshopMotion(active,t);break;
                 case CityInteriorUse.Bakery:case CityInteriorUse.Restaurant:case CityInteriorUse.Coffee:
                 case CityInteriorUse.Bazaar:case CityInteriorUse.TeaHouse:case CityInteriorUse.Supermarket:
@@ -56,7 +58,7 @@ namespace Orbis.Flat
                     DrawVenueMotion(active,t);break;
                 default: DrawPublicMotion(active,t);break;
             }
-            InteriorEffects=InteriorMovingParts-before-InteriorFinishedPacks-InteriorInputPacks;
+            InteriorEffects=active ? Mathf.Max(0,InteriorMovingParts-before-InteriorFinishedPacks-InteriorInputPacks):0;
         }
 
         void DrawWorkshopMotion(bool active,float t)
@@ -86,7 +88,7 @@ namespace Orbis.Flat
                         float hit=Mathf.Repeat(t/LabourPose.Period(LabourCycle.Build)-.537f,1f);
                         Spark(.102f,1.174f,.94f,hit/.237f);
                     }
-                    if(RoomBeat>.763f) Steam(2.046f,.763f,1.461f);
+                    if(OnTask(0,LabourCycle.Sort) && RoomBeat>.763f)Steam(2.046f,.763f,1.461f);
                     break;
                 case CityInteriorUse.Weave:
                     Put(Piece.Shuttle,new Vector3(.919f*Mathf.Sin(2*Mathf.PI*t/1.026f),1.108f,1.069f),
@@ -121,19 +123,22 @@ namespace Orbis.Flat
             // The two links meet at the solved elbow; the weld head always
             // follows a moving workpiece until the arm returns to pick-up.
             float u=Mathf.Repeat(t*.34f,1);
-            float along=(u-.5f)*1.701f;
-            for(int i=0;i<19;i++)Put(Piece.Belt,-3.37f+.356f*(i+Mathf.Repeat(u*5,1)),.849f,1.339f);
+            var weld=new CityInteriorMotion.Weld(u);
+            for(int i=0;i<19;i++)
+                Put(Piece.Belt,-3.37f+CityInteriorMotion.Weld.Link*(i+Mathf.Repeat(u*5,1)),.863f,1.339f);
             if(active)
             {
-                for(int i=-2;i<=2;i++)
+                // The workpiece being processed is already off the input rack.
+                // Sparse orders do not populate a whole line with identical stock.
+                int reserve=Mathf.Min(2,interiorShift.Left);
+                for(int i=-reserve;i<=Mathf.Min(2,interiorShift.Awaiting);i++)
                 {
-                    float x=along+i*1.701f;
-                    if(Mathf.Abs(x)<=3.294f) Put(Piece.Metal,x,.888f,1.332f);
+                    float x=weld.Workpiece+i*CityInteriorMotion.Weld.Pitch;
+                    if(Mathf.Abs(x)<=3.294f)Put(Piece.Metal,x,.888f,1.332f);
                 }
             }
             var shoulder=new Vector3(0,.887f,2.944f);
-            float recovering=Ease(.68f,.819f,u)*(1-Ease(.897f,1,u));
-            var tip=new Vector3(along*(1-recovering),active?1.399f+.399f*recovering:1.714f,1.341f);
+            var tip=new Vector3(active?weld.TipX:0,active?weld.TipY:1.714f,1.385f);
             var line=tip-shoulder;
             float half=line.magnitude*.5f;
             var bend=Vector3.ProjectOnPlane(Vector3.up,line).normalized;
@@ -141,26 +146,23 @@ namespace Orbis.Flat
             Link(Piece.Robot,shoulder,elbow);Link(Piece.Robot,elbow,tip);
             Put(Piece.Joint,elbow,Quaternion.Euler(0,0,90),Vector3.one);
             Put(Piece.WeldTip,tip.x,tip.y,tip.z);
-            if(active && u>.266f && u<.62f)
+            if(active && weld.Contact)
             {
                 Put(Piece.WeldGlow,tip.x,1.164f,tip.z,.975f);
                 Spark(tip.x,1.167f,tip.z,Mathf.Repeat(t*4.526f,1));
             }
             var side=Quaternion.Euler(0,-90,0);
-            float xFork=active?ForkPosition:2.913f;
+            bool loading=active && ForkDispatch && OnTask(3,LabourCycle.SitRest);
+            var lift=new CityInteriorMotion.Lift(loading?DispatchRun:0);
             Put(Piece.Truck,new Vector3(-2.371f,.031f,-1.384f),side,Vector3.one);
-            Put(Piece.Forklift,new Vector3(xFork,.031f,-1.389f),side,Vector3.one);
-            float y=active?.254f+.925f*(Ease(0,.264f,DispatchRun)-Ease(.655f,.898f,DispatchRun)):.171f;
-            Put(Piece.Fork,new Vector3(xFork-.731f,y,-1.389f),side,Vector3.one);
-            if(active)
-            {
-                if(ForkLoaded) Put(Piece.Crate,xFork-1.225f,y+.074f,-1.389f,1.096f);
-                else Put(Piece.Crate,-.971f,1.178f,-1.389f,1.096f);
-            }
+            Put(Piece.Forklift,new Vector3(lift.Cab,.031f,-1.389f),side,Vector3.one);
+            Put(Piece.Fork,new Vector3(lift.Cab-.731f,lift.Fork,-1.389f),side,Vector3.one);
+            if(loading && lift.Visible)Put(Piece.Crate,lift.LoadX,lift.LoadY,lift.LoadZ,1.096f);
         }
 
         void DrawServiceMotion(bool active,float t)
         {
+            ShopShelves();
             if(interiorUse==CityInteriorUse.Supermarket)
             {
                 for(int i=0;i<15;i++)
@@ -168,9 +170,9 @@ namespace Orbis.Flat
                     float q=(i+Mathf.Repeat(t*.997f,1))/15;
                     Put(Piece.Escalator,3.546f,.109f+2.031f*q,-.562f+3.71f*q);
                 }
-                if(active)
+                if(active && OnTask(2,LabourCycle.Push))
                 {
-                    Put(Piece.QueueCart,-1.436f,.004f,CartZ()+.936f);
+                    Put(Piece.QueueCart,-1.436f,.004f,CartZ()+.428f+.543f/RoomScale.z);
                     Put(Piece.Packet,-.883f+1.311f*Mathf.Repeat(t*.293f,1),.968f,1.005f);
                     if(Mathf.Repeat(t*.293f,1)>.692f)Put(Piece.Scanner,.071f,1.202f,1.018f,.61f);
                 }
@@ -189,22 +191,29 @@ namespace Orbis.Flat
             switch(interiorUse)
             {
                 case CityInteriorUse.Bakery:
-                    float pulse=Mathf.Cos(t*2*Mathf.PI/LabourPose.Period(LabourCycle.Knead));
-                    Put(Piece.Dough,new Vector3(.011f,.867f,2.739f),Quaternion.identity,
-                        new Vector3(.96f-.162f*pulse,.81f+.238f*pulse,1.115f));
-                    Fire(-2.756f,.741f,2.265f,1.094f);
-                    Put(Piece.Bread,-2.781f,.855f,2.107f);
-                    if(FoodRun>.72f) Steam(-2.843f,1.039f,2.162f,.691f);
+                    if(OnTask(0,LabourCycle.Knead))
+                    {
+                        float pulse=Mathf.Cos(t*2*Mathf.PI/LabourPose.Period(LabourCycle.Knead));
+                        Put(Piece.Dough,new Vector3(.011f,.867f,2.739f),Quaternion.identity,
+                            new Vector3(.96f-.162f*pulse,.81f+.238f*pulse,1.115f));
+                    }
+                    Fire(-2.756f,.741f,2.305f,1.094f);
+                    if(FoodRun>.58f)
+                    {
+                        float draw=Ease(.756f,.902f,FoodRun);
+                        Put(FoodRun<.715f?Piece.Dough:Piece.Bread,-2.781f,.855f,2.381f-.312f*draw);
+                        if(draw>.05f)Steam(-2.843f,1.039f,2.236f-.19f*draw,.691f);
+                    }
                     break;
                 case CityInteriorUse.Restaurant:
                     Fire(-2.445f,.179f,2.503f,.789f); Steam(-2.435f,1.222f,3.003f,.863f);
-                    Put(Piece.Meal,.468f,.949f,.753f);
+
                     break;
                 case CityInteriorUse.Coffee:
                     float q=Mathf.Repeat(t*.391f,1);
                     if(q>.23f && q<.791f)Put(Piece.Drop,-1.704f,1.261f-.112f*q,2.786f);
                     Steam(-1.102f,1.197f,2.759f,.52f);
-                    Put(Piece.Tureen,.269f,.94f,.697f,.82f);
+
                     break;
                 case CityInteriorUse.TeaHouse:
                     Steam(1.667f,.948f,3.216f,.517f);
@@ -213,7 +222,7 @@ namespace Orbis.Flat
             }
         }
 
-        float CartZ()=>Mathf.Lerp(-3.33f,-.589f,Bounce(TrolleyRun));
+        float CartZ()=>Mathf.Lerp(-3.33f,-.313f-.543f/RoomScale.z,Bounce(TrolleyRun));
 
         void DrawPublicMotion(bool active,float t)
         {
@@ -238,14 +247,23 @@ namespace Orbis.Flat
                     }
                     break;
                 case CityInteriorUse.Hospital:
-                    float z=StretcherZ();
-                    Put(Piece.Stretcher,0,.017f,z);
-                    float at=-2.107f+.454f*(Ease(.05f,.263f,MedicalRun)-Ease(.78f,.98f,MedicalRun));
-                    Put(Piece.Ambulance,2.803f,.016f,at);
-                    if(active && (MedicalRun<.323f || MedicalRun>.77f))
+                    bool responding=active && OnTask(4,LabourCycle.Push);
+                    var visit=new CityInteriorMotion.Emergency(responding?MedicalRun:0);
+                    Put(Piece.Stretcher,visit.TrolleyX,.017f,visit.TrolleyZ);
+                    var van=new Vector3(visit.Van,.016f,CityInteriorMotion.Emergency.Entrance);
+                    var face=Quaternion.Euler(0,90,0);
+                    Put(Piece.Ambulance,van,face,Vector3.one);
+                    for(int side=-1;side<=1;side+=2)
                     {
-                        int side=Mathf.Repeat(t*4,1)<.5f?1:-1;
-                        Put(side>0?Piece.FlashRed:Piece.FlashBlue,2.802f+.362f*side,2.061f,at+1.169f);
+                        var hinge=van+face*new Vector3(side*.772f,1.083f,-1.914f);
+                        float yaw=(side>0?180:0)-side*visit.Doors*84;
+                        Put(Piece.MedicDoor,hinge,face*Quaternion.Euler(0,yaw,0),Vector3.one);
+                    }
+                    if(responding && visit.Flash)
+                    {
+                        int lamp=Mathf.Repeat(t*4,1)<.5f?1:-1;
+                        Put(lamp>0?Piece.FlashRed:Piece.FlashBlue,van+face*new Vector3(.362f*lamp,2.045f,1.169f),
+                            face,Vector3.one);
                     }
                     break;
                 case CityInteriorUse.Harbour:

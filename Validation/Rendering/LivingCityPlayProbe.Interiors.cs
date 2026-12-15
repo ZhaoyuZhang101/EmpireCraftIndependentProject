@@ -113,7 +113,15 @@ namespace Orbis.Flat
                 for (int k=0;k<LabourPose.Frames;k++)
                 {
                     var p=LabourPose.At(cycle,k);
-                    Check(p.Motor(7)==Matrix4x4.identity && p.Motor(16)==Matrix4x4.identity,"sliding seated sole");
+                    if(LabourPose.Travelling(cycle))
+                    {
+                        int side=k<LabourPose.Frames/2?7:16;
+                        var at=p.Motor(side).MultiplyPoint3x4(Vector3.zero);
+                        var next=LabourPose.At(cycle,(k+1)%LabourPose.Frames).Motor(side).MultiplyPoint3x4(Vector3.zero);
+                        Check(Mathf.Abs(at.y)<.0001f && Mathf.Abs(next.z-at.z+LabourPose.StepMetres/LabourPose.Frames)<.0001f,
+                            "sliding loaded walk");
+                    }
+                    else Check(p.Motor(7)==Matrix4x4.identity && p.Motor(16)==Matrix4x4.identity,"sliding seated sole");
                     Check((p.Motor(32).MultiplyPoint3x4(LabourPose.RightBind)-p.Right).sqrMagnitude<1e-6f,"loose hand tool");
                     Check(Mathf.Abs(p.Motor(0).determinant-1)<.0002f,"non-rigid leg");
                     Check((p.Right-LabourPose.At(cycle,(k+1)%LabourPose.Frames).Right).magnitude<.43f,"indoor pose discontinuity");

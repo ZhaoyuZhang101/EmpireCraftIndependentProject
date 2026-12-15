@@ -1,0 +1,90 @@
+using System;
+
+namespace Orbis.Flat
+{
+    // Normalized mechanical cycles are sampled by operators, cargo and
+    // equipment together. Time is supplied by the pausable street clock.
+    internal static class CityInteriorMotion
+    {
+        internal static float Ease(float start,float end,float t)
+        {
+            float u=Math.Max(0,Math.Min(1,(t-start)/(end-start)));
+            return u*u*(3-2*u);
+        }
+
+        internal readonly struct Weld
+        {
+            internal const float Link=.356f;
+            internal const float Pitch=Link*5;
+            internal readonly float Workpiece,TipX,TipY;
+            internal readonly bool Contact;
+            internal Weld(float phase)
+            {
+                Workpiece=(phase-.5f)*Pitch;
+                // Track, lift and return to the *next* blank. Matching position
+                // and velocity at the seam avoids a one-frame jump of 1 pitch.
+                float retreat=Ease(.649f,.989f,phase);
+                TipX=Workpiece-Pitch*retreat;
+                TipY=1.401f+1.734f*retreat*(1-retreat);
+                Contact=phase>=.239f && phase<=.619f;
+            }
+        }
+
+        internal readonly struct Emergency
+        {
+            internal const float Entrance=-1.739f;
+            internal readonly float Van,Doors,TrolleyX,TrolleyZ,Admission,Transfer;
+            internal readonly bool Boarding,Unloading,WalkingOut,Flash;
+            internal Emergency(float t)
+            {
+                float drive=Ease(.019f,.123f,t)-Ease(.305f,.438f,t);
+                Van=2.872f-.464f*drive;
+                Doors=Ease(.127f,.178f,t)-Ease(.248f,.291f,t);
+                float push=Ease(.254f,.466f,t)-Ease(.614f,.849f,t);
+                TrolleyX=1.746f*push;
+                TrolleyZ=Entrance+3.953f*push;
+                Transfer=Ease(.174f,.243f,t);
+                Admission=Ease(.48f,.596f,t);
+                Boarding=t>=.156f && t<.596f;
+                Unloading=t>=.156f && t<.254f;
+                WalkingOut=t>=.746f && t<.968f;
+                Flash=t>=.008f && t<.415f;
+            }
+        }
+
+        internal readonly struct Lift
+        {
+            internal const float Park=3.632f,Pickup=2.91f,Entry=.254f;
+            internal const float Low=.228f,Bed=.830f;
+            internal const float Reach=1.225f;
+            internal readonly float Cab,Fork,LoadX,LoadY,LoadZ;
+            internal readonly bool Visible,OnFork;
+            internal Lift(float phase)
+            {
+                Cab=Park-(Park-Pickup)*Ease(.015f,.128f,phase)
+                        -(Pickup-Entry)*Ease(.235f,.462f,phase)
+                        +(Park-Entry)*Ease(.589f,.843f,phase);
+                Fork=Low+.811f*Ease(.143f,.233f,phase)
+                        -(Low+.811f-Bed)*Ease(.463f,.548f,phase)
+                        -(Bed-Low)*Ease(.749f,.867f,phase);
+                // Both hand-offs share the same support height. The closed
+                // front of the truck conceals a stowed box before recycling.
+                Visible=phase<=.785f || phase>=.842f;
+                OnFork=phase>=.134f && phase<.557f;
+                if(phase<.134f || phase>=.842f)
+                {
+                    LoadX=Pickup-Reach; LoadY=Low+.064f;
+                    LoadZ=phase<.134f?-1.389f:-.272f-1.117f*Ease(.842f,.984f,phase);
+                }
+                else if(OnFork)
+                {
+                    LoadX=Cab-Reach;LoadY=Fork+.064f;LoadZ=-1.389f;
+                }
+                else
+                {
+                    LoadX=Entry-Reach-1.076f*Ease(.561f,.779f,phase);LoadY=Bed+.064f;LoadZ=-1.389f;
+                }
+            }
+        }
+    }
+}

@@ -10,6 +10,7 @@ namespace Orbis.Flat
         Robot,Joint,WeldTip,WeldGlow,Belt,Scale,ScaleBowl,Escalator,Scanner,QueueCart,
         Forklift,Fork,Truck,Ambulance,Stretcher,Carriage,SlidingDoor,Ferry,Wake,CourtBall,Brick,Sling,Hoist,
         Binocular,StageLamp,DarkLamp,PianoKey,JerseyBlue,JerseyRed,EveningSuit,
+        Apples,Greens,Lemons,CartonBlue,CartonRed,CartonGreen,Roll,FlourSack,CoffeeBag,Takeaway,MedicDoor,
         Count
     }
 
@@ -208,7 +209,7 @@ namespace Orbis.Flat
                 case CityInteriorPart.FlashBlue:
                     B(0,0,0,.242f,.132f,.161f,CityStreetCraft.LED|(part==CityInteriorPart.FlashBlue ? 0x69c7ff:0xff3e35));
                     break;
-                default: Machines(p,part);Transport(p,part);break;
+                default: Machines(p,part);Transport(p,part);Goods(p,part);break;
             }
             return p.Finish("City / "+part);
         }

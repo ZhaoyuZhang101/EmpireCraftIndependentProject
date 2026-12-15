@@ -10,6 +10,7 @@ namespace Orbis.Flat
         // Tool origins are the grips on the authored civilian skeleton.
         internal static Mesh LabourTool(LabourCycle work)
         {
+            work=LabourPose.Stationary(work);
             if(work is LabourCycle.None or LabourCycle.Hoist or LabourCycle.Sort or LabourCycle.Converse
                 or LabourCycle.SitRest or LabourCycle.SitKeys or LabourCycle.Wash or LabourCycle.Knead
                 or LabourCycle.Push or LabourCycle.Rest or LabourCycle.SetShot or LabourCycle.Rebound or LabourCycle.Survey)return null;

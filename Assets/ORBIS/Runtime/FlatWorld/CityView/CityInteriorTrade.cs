@@ -4,29 +4,16 @@ namespace Orbis.Flat
 {
     internal sealed partial class CityInteriorArt
     {
-        void Pastry(float x,float y,float z,bool loaf)
-        {
-            if(loaf)
-            {
-                m.Box(x,y,z,.36f,.124f,.237f,0xba7337,.289f,.19f);
-                for(int n=-1;n<=1;n++)Box(x+.085f*n,y+.117f,z,.035f,.017f,.156f,Flour);
-            }
-            else
-            {
-                m.Drum(x,y,z,.14f,.095f,.114f,0xda9750);
-                m.Drum(x,y+.088f,z,.094f,.024f,.069f,Cream);
-                m.Drum(x,y+.112f,z,.038f,.046f,.024f,Apple);
-            }
-        }
-
-        void FruitBin(float x,float y,float z,int color)
+        // Only the empty crate belongs to the furniture. Contents come from
+        // that outlet's remaining allotment and disappear on depletion.
+        void FruitBin(float x,float y,float z)
         {
             Box(x,y,z,.959f,.158f,.67f,Oak);
             for(int r=-1;r<=1;r+=2)
+            {
                 Box(x+r*.445f,y+.127f,z,.063f,.132f,.671f,Pine);
-            for(int i=-1;i<=1;i++)
-            for(int j=-1;j<=1;j++)
-                m.Drum(x+i*.259f,y+.145f,z+j*.184f,.107f,.119f,.082f,color,6);
+                Box(x,y+.134f,z+r*.317f,.866f,.088f,.039f,Pine);
+            }
         }
 
         void Till(float x,float z)
@@ -52,9 +39,9 @@ namespace Orbis.Flat
                 float xx=side*3.064f,zz=-1.944f;
                 Table(xx,zz,1.223f,.782f);
                 Stool(xx-.071f,zz+.817f,-1);Stool(xx-.071f,zz-.819f,1);
-                Bowl(xx-.331f,.779f,zz+.084f,Leaf);
-                Cup(xx+.359f,.774f,zz-.128f);
-                Cup(xx+.189f,.774f,zz+.14f);
+                m.Drum(xx-.331f,.779f,zz+.084f,.092f,.096f,.161f,Porcelain);
+                Cup(xx+.359f,.774f,zz-.128f,true);
+                Cup(xx+.189f,.774f,zz+.14f,true);
                 Box(xx-.143f,.78f,zz-.146f,.283f,.019f,.052f,Walnut);
             }
         }
@@ -69,15 +56,8 @@ namespace Orbis.Flat
                 {
                     float x=-3.98f+i*1.72f;
                     Rack(x,2.993f,1.529f,3);
-                    for(int row=0;row<3;row++)
-                    for(int j=-2;j<=2;j++)
-                    {
-                        int c=vols[(row*2+j+4+i)%8];
-                        Box(x+j*.249f,.165f+.553f*row,2.878f,.187f,.342f,.201f,c);
-                        Box(x+j*.249f,.343f+.553f*row,2.775f,.156f,.066f,.019f,Cream);
-                    }
                 }
-                for(int i=0;i<3;i++)FruitBin(-3.634f,.262f,-2.242f+i*1.241f,i==0?Leaf:i==1?Apple:Straw);
+                for(int i=0;i<3;i++)FruitBin(-3.634f,.014f,-2.242f+i*1.241f);
                 for(int j=-1;j<=1;j+=2)
                 {
                     float x=3.546f+.649f*j;
@@ -106,8 +86,8 @@ namespace Orbis.Flat
             {
                 for(int i=0;i<3;i++)
                 {
-                    FruitBin(-2.132f+1.01f*i,.943f,.758f,i==0?Leaf:i==1?Apple:Straw);
-                    FruitBin(-3.916f,.066f,-1.955f+i*1.122f,vols[i]);
+                    FruitBin(-2.132f+1.01f*i,.943f,.758f);
+                    FruitBin(-3.916f,.014f,-1.955f+i*1.122f);
                 }
                 Rack(-2.751f,2.995f,2.568f,2);
                 Rack(3.294f,2.793f,2.129f,2);
@@ -126,18 +106,17 @@ namespace Orbis.Flat
                     Box(-2.802f,.682f,2.261f,1.647f,.151f,.482f,InkBlue);
                     Box(-2.802f,2.106f,3.05f,.755f,.709f,.61f,Coal);
                     Table(.111f,2.86f,2.056f,.967f,.861f);
-                    Bowl(-.531f,.867f,2.951f,Flour);
+                    m.Drum(-.531f,.867f,2.951f,.092f,.096f,.161f,Porcelain);
                     Rack(3.173f,2.966f,2.437f,3);
-                    for(int row=0;row<3;row++)
-                    for(int i=-2;i<=2;i++)Pastry(3.189f+i*.398f,.168f+row*.552f,2.749f,row!=1);
+                    Rack(-4.224f,1.067f,1.041f,2);
                     break;
                 case CityInteriorUse.Restaurant:
                     Stove(-2.434f,3.005f);
                     Sink(-.737f,3.061f);
                     Table(2.024f,3.119f,2.966f,.895f,.924f);
-                    FruitBin(1.398f,.925f,3.139f,Leaf);
+                    FruitBin(1.398f,.925f,3.139f);
                     Box(2.771f,.925f,3.107f,.84f,.053f,.59f,Straw);
-                    for (int i=0;i<4;i++) Bowl(-2.177f+i*.509f,.936f,.747f,(i%2)==0?Apple:Leaf);
+
                     break;
                 case CityInteriorUse.Coffee:
                     Box(-1.073f,.003f,3.042f,3.189f,.883f,1.028f,Oak);
@@ -147,11 +126,11 @@ namespace Orbis.Flat
                     for(int i=-1;i<=1;i+=2)
                     {
                         m.Drum(-1.39f+i*.299f,1.379f,2.811f,.076f,.16f,.093f,Rail);
-                        Cup(-1.39f+i*.299f,.951f,2.798f);
+                        Cup(-1.39f+i*.299f,.951f,2.798f,true);
                     }
                     m.Drum(-.096f,.952f,3.134f,.218f,.67f,.213f,Steel);
                     m.Drum(-.096f,1.62f,3.134f,.158f,.374f,.247f,Walnut);
-                    for(int i=0;i<4;i++) Pastry(-2.225f+i*.456f,.938f,.769f,i%2==0);
+                    Rack(2.091f,3.167f,1.917f,2);
                     Plant(3.869f,.014f,3.023f,.352f);
                     break;
                 case CityInteriorUse.TeaHouse:

@@ -47,7 +47,8 @@ namespace Orbis.Flat
                     bool ambulance=part==CityInteriorPart.Ambulance;
                     int paint=ambulance ? Porcelain:Teal;
                     B(0,.306f,0,1.566f,.317f,3.718f,InkBlue);
-                    B(0,.556f,0,1.618f,.579f,3.72f,paint);
+                    B(0,.556f,0,1.618f,ambulance?.579f:.216f,3.72f,paint);
+                    if(!ambulance)B(0,.769f,1.171f,1.612f,.365f,1.371f,paint);
                     m.Box(0,1.074f,1.185f,1.629f,.746f,1.22f,Glass,1.442f,.904f);
                     B(0,1.813f,1.153f,1.503f,.142f,.973f,paint);
                     B(0,1.127f,1.624f,.067f,.686f,.117f,InkBlue);
@@ -62,7 +63,7 @@ namespace Orbis.Flat
                     }
                     if (ambulance)
                     {
-                        B(0,1.038f,-.663f,1.614f,1.062f,2.421f,Porcelain);
+                        B(0,1.038f,.483f,1.614f,1.062f,.141f,Porcelain);
                         B(0,2.104f,-.666f,1.522f,.091f,2.321f,Porcelain);
                         B(0,1.951f,1.181f,1.069f,.094f,.262f,InkBlue);
                         for(int s=-1;s<=1;s+=2)
@@ -71,15 +72,26 @@ namespace Orbis.Flat
                             B(s*.811f,1.286f,-.072f,.052f,.578f,.167f,0x31898c);
                             B(s*.811f,1.491f,-.072f,.052f,.171f,.649f,0x31898c);
                             B(s*.812f,1.307f,-1.204f,.045f,.47f,.877f,Glass);
-                            B(s*.374f,1.265f,-1.879f,.704f,.492f,.046f,0x69909c);
+                            B(s*.762f,1.038f,-.663f,.091f,1.062f,2.421f,Porcelain);
                         }
                     }
                     else
                     {
                         B(0,.781f,-.69f,1.512f,.082f,2.289f,Walnut);
+                        // Forward canvas and slatted rollers under the loading bay.
+                        for(int j=0;j<11;j++)B(0,.856f,-1.731f+.199f*j,1.328f,.009f,.076f,Steel);
+                        for(int s=-1;s<=1;s+=2)B(s*.701f,1.274f,-.207f,.076f,.477f,1.394f,0x4b706b);
+                        B(0,1.731f,-.207f,1.554f,.089f,1.444f,0x5f857a);
+                        B(0,.882f,.419f,1.329f,.886f,.091f,0x456964);
                         for (int s=-1;s<=1;s+=2)
                             B(s*.744f,.874f,-.68f,.128f,.533f,2.321f,Teal);
                     }
+                    break;
+                case CityInteriorPart.MedicDoor:
+                    B(.379f,0,0,.757f,1.017f,.067f,Porcelain);
+                    B(.379f,.188f,0,.683f,.474f,.104f,0x69909c);
+                    B(.38f,.771f,0,.759f,.109f,.088f,Teal);
+                    B(.653f,.058f,0,.081f,.096f,.094f,Steel);
                     break;
                 case CityInteriorPart.Stretcher:
                     for(int s=-1;s<=1;s+=2)

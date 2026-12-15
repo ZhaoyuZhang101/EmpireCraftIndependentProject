@@ -10,10 +10,10 @@ namespace Orbis.Flat
         None,Till,Sow,Reap,Pick,Fell,Quarry,Pan,Net,Row,Hoist,Build,Sort,Inspect,Read,Track,Converse,Fodder,Water,
         // Append only. Saved field and construction cycles retain their indices.
         SitMeal,SitWrite,SitKeys,SitRest,SitRead,Wash,Cook,Knead,Serve,Teach,Press,Carry,Push,Pour,Rest,
-        Conduct, SetShot, Rebound, Survey
+        Conduct, SetShot, Rebound, Survey, ServeStep, PushStep, CarryStep
     }
 
-    internal readonly struct LabourPose
+    internal readonly partial struct LabourPose
     {
         internal const int Frames=24;
         const int Channels=245;
@@ -28,7 +28,7 @@ namespace Orbis.Flat
         internal readonly float Stroke;
         readonly Matrix4x4 trunk,neck,lower,upperL,foreL,handL,upperR,foreR,handR;
 
-        internal static int Count => (int)LabourCycle.Survey*Frames;
+        internal static int Count => (int)LabourCycle.CarryStep*Frames;
         internal static bool Seated(LabourCycle job) => job>=LabourCycle.SitMeal && job<=LabourCycle.SitRead;
         internal static readonly Vector3 SeatOffset=new(0,-.373f,-.386f);
         readonly bool seated;
@@ -45,6 +45,7 @@ namespace Orbis.Flat
             LabourCycle.Knead=>1.8f, LabourCycle.Serve=>3.6f, LabourCycle.Teach=>3.64f,
             LabourCycle.Press=>1.6f, LabourCycle.Carry=>2.8f, LabourCycle.Push=>2.1f,
             LabourCycle.Pour=>3.23f, LabourCycle.Rest=>5.56f, LabourCycle.Conduct=>2.18f,
+            LabourCycle.ServeStep or LabourCycle.PushStep or LabourCycle.CarryStep=>1,
             LabourCycle.SetShot or LabourCycle.Rebound=>4.26f, LabourCycle.Survey=>6.8f, _=>3.2f
         };
 
@@ -158,7 +159,8 @@ namespace Orbis.Flat
             var r=new Vector3(.22f,.91f,.33f);
             var grip=Quaternion.identity;
             Stroke=u;
-            switch(job)
+            gait=Travelling(job)?Mathf.RoundToInt(t*Frames):-1;
+            switch(Stationary(job))
             {
                 case LabourCycle.Till:
                     bend=12+19*hit; twist=6*swing;
@@ -353,7 +355,7 @@ namespace Orbis.Flat
             var origin=new Vector3(.023f,.947f,.007f);
             var upper=Quaternion.Euler(bend,twist,-1.6f*swing);
             seated=Seated(job);
-            var displacement=seated ? SeatOffset : Vector3.zero;
+            var displacement=seated ? SeatOffset : gait>=0?Gait.Pelvis(t):Vector3.zero;
             l+=displacement; r+=displacement;
             var shift=Matrix4x4.Translate(displacement);
             trunk=shift*Pivot(origin,upper);
@@ -364,7 +366,7 @@ namespace Orbis.Flat
             Tool=grip;
         }
 
-        internal Vector3 PropPosition(LabourCycle job) => job switch
+        internal Vector3 PropPosition(LabourCycle job) => Stationary(job) switch
         {
             LabourCycle.Water or LabourCycle.Pan or LabourCycle.Hoist or LabourCycle.Read or
             LabourCycle.SitRead or LabourCycle.Serve or LabourCycle.Carry or LabourCycle.Pour or
@@ -374,7 +376,8 @@ namespace Orbis.Flat
 
         internal Matrix4x4 Motor(int handle)
         {
-            if(handle<18)return seated ? Chair.legs[handle] : Matrix4x4.identity;
+            if(handle<18)return seated ? Chair.legs[handle] : gait>=0?Gait.legs[gait*18+handle]:Matrix4x4.identity;
+            if(handle==20 && gait>=0)return Matrix4x4.Translate(Gait.Pelvis(gait/(float)Frames));
             if(handle==20 && seated)return Matrix4x4.Translate(SeatOffset);
             if(handle==18 || handle==21 || handle==33)return trunk;
             if(handle==19 || handle==22 || handle>=218 && handle<226)return lower;
@@ -417,8 +420,8 @@ namespace Orbis.Flat
                 for(int j=0;j<Channels;j++)
                     pixels[offset++]=j switch
                     {
-                        <18 when pose.seated=>new Rows(Chair.legs[j]),
-                        20 when pose.seated=>new Rows(pose.Motor(20)),
+                        <18 when pose.seated || pose.gait>=0=>new Rows(pose.Motor(j)),
+                        20 when pose.seated || pose.gait>=0=>new Rows(pose.Motor(20)),
                         18 or 21 or 33=>chest,
                         19 or 22 or >=218 and <226=>belt,
                         34 or 35 or >=202 and <218 or >=226=>head,
@@ -523,6 +526,9 @@ namespace Orbis.Flat
                 }
                 return labour[slot];
             }
+
+            internal Matrix4x4 UniformSocket(TownCrowdResident person,LabourCycle job,bool head=false) =>
+                assets.SocketPose(head?Socket.Head:Socket.Chest,person.Pose,job!=LabourCycle.None);
 
             void PoseWork(TownCrowdResident person,Matrix4x4 model,LabourCycle job,float time)
             {

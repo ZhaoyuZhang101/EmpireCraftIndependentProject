@@ -74,7 +74,7 @@ namespace Orbis.Flat
         {
             if(interiorUse==CityInteriorUse.Athletics)
             {
-                if(active && staffCount>=2)
+                if(active && OnTask(0,LabourCycle.SetShot) && OnTask(1,LabourCycle.Rebound))
                 {
                     float phase=Mathf.Repeat(t/LabourPose.Period(LabourCycle.SetShot),1);
                     Put(Piece.CourtBall,CourtPass(phase),Quaternion.Euler(phase*1080f,0,0),Vector3.one);

@@ -41,34 +41,35 @@ namespace Orbis.Flat
         partial void DrawUniform(int index,Matrix4x4 model,LabourCycle job)
         {
             var resident=staff[index].Person;
-            if (resident.AgeClass!=0 || resident.Record!=null || resident.Outside01>.04f) return;
+            if (resident.AgeClass!=0 || resident.Record!=null) return;
             bool delivery=(index==1 && interiorUse==CityInteriorUse.Parcel ||
                 index==4 && plan.Era>=5 && interiorUse is CityInteriorUse.Restaurant or CityInteriorUse.Coffee or CityInteriorUse.Bakery);
-            if (delivery && DispatchRun>.51f)
+            if(delivery && plan.Era>=5)
             {
-                Enqueue(InteriorProp(Piece.Pack),model);
+                Enqueue(InteriorProp(Piece.Pack),model*actors.UniformSocket(resident,job));
                 return;
             }
-            if (job==LabourCycle.None || LabourPose.Seated(job) || job==LabourCycle.Rest || index>1)return;
-            var chest=model*LabourPose.Attachment(resident.Pose,18);
+            bool orderly=index>=4 && interiorUse==CityInteriorUse.Hospital;
+            if (resident.Outside01>.04f || LabourPose.Seated(job) || job==LabourCycle.Rest || index>1 && !orderly)return;
+            var chest=model*actors.UniformSocket(resident,job);
             switch(interiorUse)
             {
                 case CityInteriorUse.Bakery:case CityInteriorUse.Coffee:case CityInteriorUse.Restaurant:
                     Enqueue(InteriorProp(Piece.Apron),chest);
                     if(index==0 && plan.Era>=3 && interiorUse!=CityInteriorUse.Coffee)
-                        Enqueue(InteriorProp(Piece.Chef),model*LabourPose.Attachment(resident.Pose,34));
+                        Enqueue(InteriorProp(Piece.Chef),model*actors.UniformSocket(resident,job,true));
                     break;
                 case CityInteriorUse.Athletics:
                     Enqueue(InteriorProp(index==0?Piece.JerseyBlue:Piece.JerseyRed),chest);break;
                 case CityInteriorUse.Concert:
                     Enqueue(InteriorProp(Piece.EveningSuit),chest);break;
                 case CityInteriorUse.Hospital:
-                    if(index==0) Enqueue(InteriorProp(Piece.Medic),chest);
+                    if(index==0 || orderly)Enqueue(InteriorProp(Piece.Medic),chest);
                     break;
                 case CityInteriorUse.Factory:case CityInteriorUse.Construction:case CityInteriorUse.Parcel:
                     Enqueue(InteriorProp(Piece.Overalls),chest);
                     if(plan.Era>=4 && interiorUse!=CityInteriorUse.Parcel)
-                        Enqueue(InteriorProp(Piece.Cap),model*LabourPose.Attachment(resident.Pose,34));
+                        Enqueue(InteriorProp(Piece.Cap),model*actors.UniformSocket(resident,job,true));
                     break;
                 case CityInteriorUse.Forge:case CityInteriorUse.Carpentry:
                     Enqueue(InteriorProp(Piece.Overalls),chest);break;

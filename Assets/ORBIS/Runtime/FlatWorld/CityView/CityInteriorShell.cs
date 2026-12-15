@@ -103,10 +103,10 @@ namespace Orbis.Flat
             m.Drum(x,y,z,.092f,.096f,.161f,Porcelain);
             m.Drum(x,y+.096f,z,.149f,.031f,.084f,food,7);
         }
-        void Cup(float x,float y,float z)
+        void Cup(float x,float y,float z,bool empty=false)
         {
             m.Drum(x,y,z,.059f,.134f,.075f,Porcelain,7);
-            m.Drum(x,y+.135f,z,.059f,.005f,.059f,Walnut,7);
+            m.Drum(x,y+.135f,z,.059f,.005f,.059f,empty?0xbab8aa:Walnut,7);
             Box(x+.076f,y+.03f,z,.04f,.063f,.044f,Porcelain);
         }
         void Books(float x,float y,float z,float width,int rows=3)

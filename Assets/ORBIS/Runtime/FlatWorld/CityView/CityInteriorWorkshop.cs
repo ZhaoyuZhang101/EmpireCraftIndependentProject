@@ -116,6 +116,12 @@ namespace Orbis.Flat
                     Box(-3.656f,.738f,2.839f,.898f,.474f,.089f,InkBlue);
                     for(int i=0;i<3;i++)Box(-2.952f,.893f+i*.12f,2.813f,.217f,.061f,.073f,i==0?Terra:Leaf);
                     for(int i=0;i<5;i++)Box(3.71f,.011f,-1.996f+i*.429f,1.354f,.015f,.12f,0xd9b55b);
+                    // A low roller spur feeds the forks. Its side rails leave
+                    // channels for the tines at their lowered height.
+                    Box(1.685f,.026f,-.667f,.829f,.118f,2.136f,Rail);
+                    for(int i=-1;i<=1;i++)
+                        Box(1.685f,.137f,-1.389f+i*.347f,.829f,.152f,.083f,Steel);
+                    for(int i=0;i<6;i++)Box(1.685f,.144f,-.951f+i*.224f,.827f,.145f,.133f,Steel);
                     break;
 
                 case CityInteriorUse.Pottery:
