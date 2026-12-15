@@ -798,6 +798,10 @@ namespace Orbis.Flat
             }
         }
 
+        static readonly Unity.Profiling.ProfilerMarker measureStrip=new("ORBIS.Transport.Ribbons");
+        static readonly Unity.Profiling.ProfilerMarker measureDrape=new("ORBIS.Transport.Drape");
+        static readonly Unity.Profiling.ProfilerMarker measureMesh=new("ORBIS.Transport.Upload");
+
         public void Refresh(FlatScrollNavigator nav)
         {
             if (disposed || !renderer) return;
@@ -805,6 +809,7 @@ namespace Orbis.Flat
             // spans go back to the map in the same frame, including when discovery is deferred.
             if (roadSymbols) SetRoadSymbolCoverage(nav != null);
             if (!nav) { renderer.enabled = false; return; }
+            using var zone=measureStrip.Auto();
             RefreshGroundMask();
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,material);
             var worldToLocal = root.transform.worldToLocalMatrix;
@@ -836,6 +841,7 @@ namespace Orbis.Flat
             float maxHalf = tile * .85f;
             bool positionsChanged = false, topologyChanged = false;
             int previousMask = 0;
+            using(measureDrape.Auto())
             for (int i = 0; i < rows.Length; i++)
             {
                 var row = rows[i];
@@ -871,6 +877,7 @@ namespace Orbis.Flat
                 }
                 previousMask = mask;
             }
+            using var upload=measureMesh.Auto();
             if (positionsChanged)
             {
                 mesh.SetVertices(vertices);

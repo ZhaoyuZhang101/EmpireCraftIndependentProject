@@ -197,9 +197,16 @@ namespace Orbis.Flat
         internal int RailDetours {get;private set;}
         internal IntercityRailNetwork PassengerNetwork=>published;
 
+        static readonly Unity.Profiling.ProfilerMarker measureRail=new("ORBIS.Transport.Passengers");
+        static readonly Unity.Profiling.ProfilerMarker measureRailArea=new("ORBIS.Transport.FindLines");
+        static readonly Unity.Profiling.ProfilerMarker measureRailDrape=new("ORBIS.Transport.Railways");
+        static readonly Unity.Profiling.ProfilerMarker measureRailCars=new("ORBIS.Transport.Trains");
+        static readonly Unity.Profiling.ProfilerMarker measureRailSigns=new("ORBIS.Transport.Stations");
+
         void ReadyPassengerMap(FlatScrollNavigator nav,PlanetLocation centre,float radius,bool show,
             EmpireWorld world)
         {
+            using var zone=measureRail.Auto();
 #if UNITY_EDITOR
             long start=System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
@@ -211,15 +218,16 @@ namespace Orbis.Flat
             {
                 published=book;
                 railDay=nav.PassengerDay;
-                FindPassengerArea(centre,radius);
-                DrapePassengerRails(nav,centre,radius);
+                using(measureRailArea.Auto())FindPassengerArea(centre,radius);
+                using(measureRailDrape.Auto())DrapePassengerRails(nav,centre,radius);
                 // Street-scale trains are drawn by LivingCitySurface. Never
                 // superimpose the regional-size train on the local platform.
                 float ppm=nav.CityMetresPerTile>0?nav.PixelsPerTile/nav.CityMetresPerTile:0;
-                if(show && ppm<2.14f)DispatchPassengerTrains(nav,centre,radius);
+                if(show && ppm<2.14f)
+                    using(measureRailCars.Auto())DispatchPassengerTrains(nav,centre,radius);
             }
             else published=null;
-            RefreshPassengerPins(nav);
+            using(measureRailSigns.Auto())RefreshPassengerPins(nav);
             for(int i=0;i<trainModels.Length;i++)
                 for(int j=usedCar[i];j<trainModels[i].Count;j++)
                     if(trainModels[i][j].activeSelf)trainModels[i][j].SetActive(false);
