@@ -136,7 +136,8 @@ namespace Orbis.Flat
                         var quad = CityGeometry.Quad(point, axis, w * .5 + .5, d * .5 + .5);
                         bool outside = city.Field.Index(point) < 0;
                         if (outside && !surveyed) continue;
-                        if (!outside && (CityLayout.OnRoad(city.Graph, quad) || CityLayout.OnWall(city, quad))) continue;
+                        if (!outside && (CityLayout.OnRoad(city.Graph, quad) || CityLayout.OnWall(city, quad) ||
+                            CityLayout.ObstructsMonument(city,quad))) continue;
                         if (!outside && !marine)
                         {
                             if(!CityLayout.OnLand(city,point,quad)) continue;

@@ -727,6 +727,7 @@ namespace Orbis.Flat
             Railway();
             if(Themed && Site.Style==MetropolitanStyle.Boulevards)Boulevards();
             GridDistrict();
+            if(Themed)CityLayout.ReserveMonuments(this);
             // industry along the railway and the riverside downstream of town, outside the old walls
             if (!double.IsNaN(RailBearing))
                 for (int k = 0; k < Field.Flags.Length; k++)

@@ -244,7 +244,7 @@ namespace Orbis.Flat
                     if(target.Role==CityLandmarkKind.RailHall && (centre-target.At).Length>185)continue;
                     var test=CityGeometry.Quad(centre,axis,width*.5+.294,depth*.5+.294);
                     if(!CityGeometry.ContainsQuad(p.Lot.Outline,test) || CityLayout.OnRoad(city.Graph,test) ||
-                        CityLayout.OnWall(city,test) || !CityLayout.OnLand(city,centre,test))continue;
+                        CityLayout.OnWall(city,test) || CityLayout.ObstructsMonument(city,test) || !CityLayout.OnLand(city,centre,test))continue;
                     if(target.Role==CityLandmarkKind.CornerScreen)
                     {
                         bool corner=false;

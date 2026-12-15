@@ -41,6 +41,105 @@ namespace Orbis.Flat
         public bool HeritageObstructs(CityPoint p,double radius) =>
             heritageIndex!=null && heritageIndex.Blocked(p,p,radius);
 
+        // Select the court after the first ring boulevards and rail have
+        // been surveyed, before the new blocks are subdivided. Its footprint
+        // is a permanent street reserve, not whichever vacant lot a later
+        // layout or a different model size happens to leave open.
+        internal static void ReserveMonuments(CityGrowth city)
+        {
+            var archive=city.Chronicle;
+            if(archive.ReservedGates.Count>0 || archive.Relics.Count==0)return;
+            var occupied=new CityParcelIndex();
+            if(city.Station.HasValue)
+            {
+                var normal=CityPoint.FromAngle(city.RailBearing);
+                occupied.Add(CityGeometry.Quad(city.Station.Value-normal*21,normal.Perp,71,23));
+            }
+            if(archive.Seat is CityPoint seat)
+                occupied.Add(CityGeometry.Quad(seat,archive.SeatAxis,archive.SeatWidth*.5+2,archive.SeatDepth*.5+2));
+            foreach(var gate in archive.Relics)
+            {
+                if(!Choose(city,occupied,gate,false,out var relic) &&
+                    !Choose(city,occupied,gate,true,out relic))continue;
+                archive.ReservedGates.Add(relic);
+                var plot=CityGeometry.Quad(relic.Position,relic.Along,
+                    relic.Compact?7.40:12,relic.Compact?5.41:6.56);
+                occupied.Add(plot);
+                (city.Graph.Reserves??=new CityParcelIndex()).Add(plot);
+            }
+        }
+
+        static bool Choose(CityGrowth city,CityParcelIndex occupied,CityStreetWallPlan.Portal gate,
+            bool compact,out CityPreservedGate monument)
+        {
+            double best=double.MaxValue;
+            CityPoint chosen=default;
+            double span=compact?5.45:10,depth=compact?3.45:4.6;
+            // Retain the original orientation and minimise the distance
+            // from the gate. Near a widened ring the old right of way is
+            // usually just outside the paved shoulder, not on top of it.
+            for(int offset=0;offset<=42;offset+=3)
+            for(int cross=-27;cross<=27;cross+=3)
+            for(int sign=-1;sign<=1;sign+=2)
+            {
+                double cost=offset*offset+cross*cross*1.35;
+                if(cost>=best || offset==0 && sign==1)continue;
+                var p=gate.Centre+gate.Along*(offset*sign)+gate.Outside*cross;
+                if(!city.Field.Inside(p) || city.Graph.InPaving(p,depth+1.6))continue;
+                if(occupied.Blocked(p-gate.Along*span,p+gate.Along*span,depth+1.45))continue;
+                var fp=CityGeometry.Quad(p,gate.Along,span+1.65,depth+1.65);
+                if(OnRoad(city.Graph,fp) || !OnLand(city,p,fp))continue;
+                // A modern trunk is promoted in-place. No insertion is
+                // attempted then, so the street reservation alone cannot
+                // prevent its two new carriageways from consuming a court.
+                bool widens=false;
+                foreach(int id in city.Graph.EdgesNear(p,p,36))
+                {
+                    var e=city.Graph.Edges[id];
+                    if(!e.Alive || e.Class!=StreetClass.Trunk)continue;
+                    if(!CityGeometry.TouchesParcel(city.Graph.PA(e),city.Graph.PB(e),
+                        city.Graph.PavedHalfWidth(StreetClass.Expressway)+.28,fp))continue;
+                    widens=true;
+                    break;
+                }
+                if(widens)continue;
+                bool entirelyDry=true;
+                for(double x=-span;x<=span && entirelyDry;x+=2.5)
+                for(double y=-depth;y<=depth;y+=2.5)
+                {
+                    var q=p+gate.Along*x+gate.Outside*y;
+                    if(!city.Field.Inside(q) || city.Site.Terrain!=null && (city.Site.Terrain.IsWater(q.X,q.Y) ||
+                        city.Site.Terrain.IsSteep(q.X,q.Y))){entirelyDry=false;break;}
+                }
+                if(!entirelyDry)continue;
+                best=cost;chosen=p;
+            }
+            if(best==double.MaxValue){monument=default;return false;}
+            monument=new CityPreservedGate(gate,chosen,compact);
+            return true;
+        }
+
+        internal static bool ObstructsMonument(CityGrowth city,CityPoint[] plot)
+        {
+            if(city.Site.Style==MetropolitanStyle.Auto || city.Era<4 || plot==null || plot.Length==0)return false;
+            double x0=plot[0].X,x1=x0,y0=plot[0].Y,y1=y0;
+            for(int i=1;i<plot.Length;i++)
+            {
+                x0=Math.Min(x0,plot[i].X); x1=Math.Max(x1,plot[i].X);
+                y0=Math.Min(y0,plot[i].Y); y1=Math.Max(y1,plot[i].Y);
+            }
+            foreach(var gate in city.Chronicle.ReservedGates)
+            {
+                if(gate.Position.X<x0-17 || gate.Position.X>x1+17 ||
+                    gate.Position.Y<y0-17 || gate.Position.Y>y1+17)continue;
+                double length=gate.Compact?5.45:10;
+                double width=gate.Compact?5.01:6.16;
+                var side=gate.Along*length;
+                if(CityGeometry.TouchesParcel(gate.Position-side,gate.Position+side,width,plot))return true;
+            }
+            return false;
+        }
+
         // Survey once on the layout worker. The surviving wall buildings sit in
         // the nearest dry court along the old curtain. The original crossing
         // (Origin) still carries traffic once its carriageway has been widened.
@@ -64,10 +163,7 @@ namespace Orbis.Flat
                 var n=CityPoint.FromAngle(city.RailBearing);
                 occupied.Add(CityGeometry.Quad(city.Station.Value-n*21,n.Perp,71,23));
             }
-            foreach(var gate in archive.Relics)
-            {
-                if(!Keep(gate,false))Keep(gate,true);
-            }
+            foreach(var gate in archive.ReservedGates)Keep(gate);
 
             foreach(var ring in archive.RingRoads)
             {
@@ -112,48 +208,22 @@ namespace Orbis.Flat
                 Plant(p,axis,CityGardenKind.Grove,2.76);
             }
 
-            bool Keep(CityStreetWallPlan.Portal gate,bool compact)
+            void Keep(CityPreservedGate monument)
             {
-                double best=double.MaxValue;
-                CityPoint chosen=default;
-                double span=compact?5.45:10,depth=compact?3.45:4.6;
-                // Retain the original orientation and minimise the distance
-                // from the gate. Near a widened ring the old right of way is
-                // usually just outside the paved shoulder, not on top of it.
-                for(int offset=0;offset<=42;offset+=3)
-                for(int cross=-27;cross<=27;cross+=3)
-                for(int sign=-1;sign<=1;sign+=2)
-                {
-                    double cost=offset*offset+cross*cross*1.35;
-                    if(cost>=best || offset==0 && sign==1)continue;
-                    var p=gate.Centre+gate.Along*(offset*sign)+gate.Outside*cross;
-                    if(!city.Field.Inside(p) || city.Graph.InPaving(p,depth+1.6))continue;
-                    if(occupied.Blocked(p-gate.Along*span,p+gate.Along*span,depth+1.45))continue;
-                    var fp=CityGeometry.Quad(p,gate.Along,span+1.65,depth+1.65);
-                    if(OnRoad(city.Graph,fp) || !OnLand(city,p,fp))continue;
-                    bool entirelyDry=true;
-                    for(double x=-span;x<=span && entirelyDry;x+=2.5)
-                    for(double y=-depth;y<=depth;y+=2.5)
-                    {
-                        var q=p+gate.Along*x+gate.Outside*y;
-                        if(!city.Field.Inside(q) || city.Site.Terrain.IsWater(q.X,q.Y) ||
-                            city.Site.Terrain.IsSteep(q.X,q.Y)){entirelyDry=false;break;}
-                    }
-                    if(!entirelyDry)continue;
-                    best=cost;chosen=p;
-                }
-                if(best==double.MaxValue)return false;
-                var monument=new CityPreservedGate(gate,chosen,compact);
+                double span=monument.Compact?5.45:10,depth=monument.Compact?3.45:4.6;
+                var chosen=monument.Position;
+                var along=monument.Along;
+                if(occupied.Blocked(chosen-along*span,chosen+along*span,depth+1.45) ||
+                    OnRoad(city.Graph,monument.Shape))return;
                 preservedGates.Add(monument);
                 Register(monument.Shape);
                 for(int side=-1;side<=1;side+=2)
                 {
-                    var p=chosen+gate.Along*(span+3.1)*side;
-                    Plant(p,gate.Along,CityGardenKind.Plaza,2.45);
-                    Plant(chosen+gate.Outside*(depth+2.35)+gate.Along*(span*.63*side),
-                        gate.Along,CityGardenKind.Tablet,1.19);
+                    var p=chosen+along*(span+3.1)*side;
+                    Plant(p,along,CityGardenKind.Plaza,2.45);
+                    Plant(chosen+along.Perp*(depth+2.35)+along*(span*.63*side),
+                        along,CityGardenKind.Tablet,1.19);
                 }
-                return true;
             }
 
             void Register(CityPoint[] shape)

@@ -86,6 +86,7 @@ namespace Orbis.Flat
         internal double SeatWidth,SeatDepth;
         public readonly List<CityPoint> Heritage = new List<CityPoint>();
         public readonly List<CityStreetWallPlan.Portal> Relics = new List<CityStreetWallPlan.Portal>();
+        internal readonly List<CityPreservedGate> ReservedGates = new List<CityPreservedGate>();
         public readonly List<CityPoint> Centres = new List<CityPoint>();
         public readonly List<CityPoint> Stops = new List<CityPoint>();
         public readonly List<CityPoint> Park = new List<CityPoint>();

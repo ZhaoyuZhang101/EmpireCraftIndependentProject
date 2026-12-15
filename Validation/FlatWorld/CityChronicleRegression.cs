@@ -114,6 +114,7 @@ internal static class CityChronicleRegression
             var wallStreets=new List<CityPoint[]>();
             int innerStops=0;
             CityPoint? seat=null;
+            CityPreservedGate[] protectedGates=null;
             for(int stage=1;stage<=8;stage++)
             {
                 var plan=CityChronicle.Plan(stage);
@@ -134,9 +135,21 @@ internal static class CityChronicleRegression
                 }
                 if(stage>=3)
                     foreach(var p in oldRoads)Check(OnStreet(g,p,1),style+" lost historic street "+stage+" at "+p);
-                if(stage==3 || stage==6 || stage==8)
+                if(stage==3 || stage>=6)
                 {
                     var survey=CityLayout.Build(city,null,new[]{new CityFacility(CityBuildingKind.TownCentre)});
+                    if(stage==6)
+                    {
+                        protectedGates=survey.PreservedGates.ToArray();
+                        Check(protectedGates.Length>0,style+" missing protected gates");
+                    }
+                    if(stage>6)
+                    {
+                        foreach(var original in protectedGates)
+                            Check(survey.PreservedGates.Any(gate=>gate.Position.Equals(original.Position) &&
+                                gate.Origin.Equals(original.Origin) && gate.Compact==original.Compact),
+                                style+" lost or shifted ring-road monument "+original.Position+" at "+stage);
+                    }
                     var chief=survey.Lots.Where(l=>l.Zone==CityZone.Palace).SelectMany(l=>l.Buildings)
                         .FirstOrDefault(b=>b.Kind==CityBuildingKind.Hall);
                     Check(chief!=null,style+" missing town hall stage "+stage);
