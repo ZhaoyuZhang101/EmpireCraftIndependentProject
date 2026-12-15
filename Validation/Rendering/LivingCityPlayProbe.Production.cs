@@ -466,6 +466,22 @@ namespace Orbis.Flat
                 await Visit(principal,2,CityInteriorUse.Mill,CityInteriorUse.Bakery,CityInteriorUse.TeaHouse,
                     CityInteriorUse.Forge,CityInteriorUse.Weave,CityInteriorUse.Apothecary,CityInteriorUse.Academy,
                     CityInteriorUse.Bazaar,CityInteriorUse.Carpentry,CityInteriorUse.Pottery);
+                // The first town can lack a craft altogether after a shoreline
+                // or parcel change. Sample actual doors in a bounded number of
+                // additional market towns. Do not fabricate a room or its crew.
+                var trades=new[]{CityInteriorUse.Forge,CityInteriorUse.Weave,CityInteriorUse.Apothecary,
+                    CityInteriorUse.Bazaar,CityInteriorUse.Carpentry,CityInteriorUse.Pottery};
+                int markets=1;
+                foreach(var market in towns.Where(t=>t.Key!=principal.Key && t.Population>=900)
+                    .OrderByDescending(t=>t.Population).ThenBy(t=>t.Key).Take(4))
+                {
+                    var missing=trades.Where(t=>!surveyed.Contains(t)).ToArray();
+                    if(missing.Length==0)break;
+                    await Visit(market,2,missing);
+                    markets++;
+                }
+                Report($"CRAFT markets={markets} visited={trades.Count(surveyed.Contains)}/{trades.Length} " +
+                    $"unseen={string.Join(",",trades.Where(t=>!surveyed.Contains(t)))}");
                 // Preview eras intentionally omit the current campaign's
                 // paid civic sites. Inspect the real academy in its live era.
                 foreach(var s in campuses.OrderByDescending(s=>s.Population).Take(3))
@@ -480,6 +496,7 @@ namespace Orbis.Flat
                     if(!surveyed.Contains(CityInteriorUse.Harbour))await Visit(s,-1,CityInteriorUse.Harbour);
                 Report($"PRODUCTION lots={observed} linked={linked} stopped={stopped} closed={closed} wet={wet} changed={changed}");
                 Check(observed>=10 && linked>=1 && stopped==observed && closed>=6 && wet>=2,"incomplete trade coverage");
+                Check(trades.Count(surveyed.Contains)>=4,"insufficient staffed trades across surveyed market towns");
                 Check(campuses.Length==0 || surveyed.Contains(CityInteriorUse.Academy),"AW3 campus had no usable school");
                 Check(surveyed.Contains(CityInteriorUse.Parcel),"no staffed parcel office");
             }
