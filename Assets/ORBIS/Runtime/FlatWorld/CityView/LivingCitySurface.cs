@@ -57,6 +57,19 @@ namespace Orbis.Flat
             return new Material(shader) { name = path, hideFlags = HideFlags.DontSave, enableInstancing = instanced && SystemInfo.supportsInstancing };
         }
 
+        static readonly Unity.Profiling.ProfilerMarker timePaving=new("ORBIS.Street.Paving");
+        static readonly Unity.Profiling.ProfilerMarker timeOutfits=new("ORBIS.Street.Outfits");
+        static readonly Unity.Profiling.ProfilerMarker timeJobs=new("ORBIS.Street.Jobs");
+        static readonly Unity.Profiling.ProfilerMarker timeBuildings=new("ORBIS.Street.Buildings");
+        static readonly Unity.Profiling.ProfilerMarker timeWalls=new("ORBIS.Street.Walls");
+        static readonly Unity.Profiling.ProfilerMarker timeAdjacent=new("ORBIS.Street.Adjacent");
+        static readonly Unity.Profiling.ProfilerMarker timePlants=new("ORBIS.Street.Plants");
+        static readonly Unity.Profiling.ProfilerMarker timeWalking=new("ORBIS.Street.Walking");
+        static readonly Unity.Profiling.ProfilerMarker timeTransit=new("ORBIS.Street.Transit");
+        static readonly Unity.Profiling.ProfilerMarker timeInteriors=new("ORBIS.Street.Interiors");
+        static readonly Unity.Profiling.ProfilerMarker timePeopleInk=new("ORBIS.Street.PeopleInk");
+        static readonly Unity.Profiling.ProfilerMarker timeSubmit=new("ORBIS.Street.Submit");
+        static readonly Unity.Profiling.ProfilerMarker timeShadow=new("ORBIS.Street.Shadow");
         static readonly Unity.Profiling.ProfilerMarker measureStreet=new("ORBIS.City.Streets");
         internal void Tick(FlatScrollNavigator nav, CityMapLayer maps, TownSite focus, float tileAngle, float dt, TownSettlement town = null, float seconds = 0)
         {
@@ -80,8 +93,11 @@ namespace Orbis.Flat
             site = focus;
             Town = town ?? Town;
             frame = new CityStreetFrame(nav, camera, site, ppm);
-            StageOutfits();
-            PrepareStreets();
+            using (timePaving.Auto())
+            {
+                StageOutfits();
+                PrepareStreets();
+            }
             if (!streetBed && !pavingFailed) return;
             float target = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StartPpm, 2.15f, ppm));
             fade = Mathf.MoveTowards(fade, target, Mathf.Min(.16f, dt * 5));
@@ -103,19 +119,30 @@ namespace Orbis.Flat
             foreach (var group in groups.Values) group.Clear();
             lanternCount = 0;
             clearCanopies.Clear();
-            BeginPeople(seconds);
-            AdvanceInteriors(dt);
-            BeginStreetLife(nav);
-            DrawFreight(nav.MovingShipment);
-            DrawRail(maps,nav.PassengerDay);
-            DrawParcels(Town);
-            DrawLabour();
-            DrawFold();
-            DrawLots();
-            DrawWalls(maps.SiegeOf(site.Key),dt);
-            DrawHeritage();
-            DrawNeighbours(nav,maps,tileAngle,dt);
-            DrawRoadSigns();
+            using (timeOutfits.Auto())
+                BeginPeople(seconds);
+            using (timeJobs.Auto())
+            {
+                AdvanceInteriors(dt);
+                BeginStreetLife(nav);
+                DrawFreight(nav.MovingShipment);
+                DrawRail(maps,nav.PassengerDay);
+                DrawParcels(Town);
+                DrawLabour();
+                DrawFold();
+            }
+            using (timeBuildings.Auto())
+                DrawLots();
+            using (timeWalls.Auto())
+            {
+                DrawWalls(maps.SiegeOf(site.Key),dt);
+                DrawHeritage();
+            }
+            using (timeAdjacent.Auto())
+            {
+                DrawNeighbours(nav,maps,tileAngle,dt);
+                DrawRoadSigns();
+            }
             // Rebuild only after adjacent sites have supplied their street and lot masks.
             // Tree submission happens before the caster pass. Publish this
             // frame's actual capability instead of consulting the previous RT.
@@ -123,30 +150,47 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             useStreetShadows &= !SkipShadows;
 #endif
-            trees?.TickStreets(this);
-            DrawCourtyards();
+            using (timePlants.Auto())
+            {
+                trees?.TickStreets(this);
+                DrawCourtyards();
+            }
             var previousFootpaths=routes;
-            DrawPeople();
-            DrawFieldHands();
-            DrawTransit(previousFootpaths!=routes);
-            DrawInside();
-            DrawStreetLife();
-            BindLanterns();
-            actors?.PrepareStreets(nav.SurfaceMaterial,frame);
-            bool shadow = RecordSunShadows();
+            using (timeWalking.Auto())
+                DrawPeople();
+            using (timeTransit.Auto())
+            {
+                DrawFieldHands();
+                DrawTransit(previousFootpaths!=routes);
+            }
+            using (timeInteriors.Auto())
+            {
+                DrawInside();
+                DrawStreetLife();
+            }
+            using (timePeopleInk.Auto())
+            {
+                BindLanterns();
+                actors?.PrepareStreets(nav.SurfaceMaterial,frame);
+            }
+            bool shadow;
+            using (timeShadow.Auto())shadow=RecordSunShadows();
             var desc = new RenderTextureDescriptor(camera.pixelWidth,camera.pixelHeight,RenderTextureFormat.ARGBHalf,24)
                 { msaaSamples=2, sRGB=false };
             desc.msaaSamples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc);
             commands.GetTemporaryRT(SceneId,desc,FilterMode.Bilinear);
             commands.SetRenderTarget(SceneId);
             commands.ClearRenderTarget(true,true,Color.clear);
-            DrawStreets(nav);
-            Submit(surface, 0);
-            if (trees!=null) Batches+=trees.SubmitStreets(commands,false);
-            Batches += actors?.SubmitStreet(commands,false,frame.PixelsPerMetre>6) ?? 0;
-            SubmitClearRain();
-            SubmitWatchEffects();
-            ReceiveOnTerrain();
+            using (timeSubmit.Auto())
+            {
+                DrawStreets(nav);
+                Submit(surface, 0);
+                if (trees!=null) Batches+=trees.SubmitStreets(commands,false);
+                Batches += actors?.SubmitStreet(commands,false,frame.PixelsPerMetre>6) ?? 0;
+                SubmitClearRain();
+                SubmitWatchEffects();
+                ReceiveOnTerrain();
+            }
             commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
             commands.ReleaseTemporaryRT(SceneId);
             if (shadow) commands.ReleaseTemporaryRT(ShadowId);
