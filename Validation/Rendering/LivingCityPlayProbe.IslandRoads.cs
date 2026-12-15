@@ -30,7 +30,7 @@ namespace Orbis.Flat
                 await Wait(()=>keys.All(k=>demo.CityMaps?.Access(k)?.Era==5),"island access",125);
                 await Frames(112);
                 Shot("island-area");
-                int unsupported=0,marine=0,streets=0,orphan=0;
+                int unsupported=0,marine=0,streets=0,orphan=0,connected=0;
                 foreach(int id in keys)
                 {
                     var owner=demo.FindSiteForCity(id);
@@ -79,7 +79,11 @@ namespace Orbis.Flat
                         }
                     }
                     foreach(int k in keys)
-                        if(k>id)Report($"BETWEEN {id}-{k} "+demo.Roads.SurveyOf(owner,demo.FindSiteForCity(k)));
+                        if(k>id)
+                        {
+                            if(demo.Roads.LinkedStreet(id,k,out var note))connected++;
+                            Report($"BETWEEN {id}-{k} "+demo.Roads.SurveyOf(owner,demo.FindSiteForCity(k))+note);
+                        }
                 }
                 foreach(float level in new[]{52f,84f,109f})
                 {
@@ -87,10 +91,41 @@ namespace Orbis.Flat
                     await Frames(76);
                     Shot($"island-{level:F0}");
                 }
-                Report($"ISLAND edges={streets} wet={unsupported} marine={marine} orphan={orphan}");
+                Report($"ISLAND edges={streets} wet={unsupported} marine={marine} orphan={orphan} through={connected}");
+                Check(connected>=2,"a district on the continuous island is isolated from the street network");
                 Check(streets>120 && unsupported==0 && orphan==0,"road enters water or sea bridge ends on a deserted skerry");
+                if(Mode=="IslandStreets")await WalkIsland(keys);
             }
             finally { CityMapLayer.PreviewEra=-1; }
+        }
+
+        static async Task WalkIsland(int[] keys)
+        {
+            int feet=0,roads=0;
+            foreach(int first in keys)
+            foreach(int last in keys)
+            {
+                if(first>=last)continue;
+                TownMapRoad Road()=>demo.Roads.ValidationApproaches().FirstOrDefault(q=>
+                    q.a==first && q.b==last && q.strip.StreetJoin?.Era==5).strip;
+                if(Road()==null)continue;
+                var middle=Road().At(.5f);
+                site=demo.FindSiteForCity(first);
+                await CentreOn(middle,630);
+                await Wait(()=>demo.InStreets && demo.Streets.Paved && Road()?.StreetJoin is CityStreetJoin joint &&
+                    demo.Streets.ValidationSheet(first)?.ValidationJoined(joint)==true &&
+                    demo.Streets.ValidationSheet(last)?.ValidationJoined(joint)==true,"island seam "+first+"/"+last,90);
+                await Frames(85);
+                var street=Road();var join=street.StreetJoin;
+                var view=demo.Streets;
+                Shot($"seam-{first}-{last}");
+                Report($"LOCAL {first}/{last} district={view.Site.Key} length={street.TotalLength/site.Scale:F2}m width={join.HalfA*2:F2}");
+                CheckSurfacePair(view,street);
+                var walk=view.ValidationPortal(join,t=>Report(t));
+                Report($"CURBS {first}/{last} pavements={walk.count}/2 paths={walk.imported} neighbours={walk.links}");
+                feet+=walk.count;roads++;
+            }
+            Check(roads>=2 && feet==roads*2,"missing continuous footway beside a city approach");
         }
     }
 }

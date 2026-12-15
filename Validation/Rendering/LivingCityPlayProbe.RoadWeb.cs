@@ -11,6 +11,22 @@ namespace Orbis.Flat
 {
     internal sealed partial class TownRoadNetwork
     {
+        internal bool LinkedStreet(int a,int b, out string description)
+        {
+            description="missing";
+            var key=Pair(a,b);
+            if(!junctions.TryGetValue(key,out var j))return false;
+            int passable=0;
+            description="";
+            foreach(var surface in j.Surfaces)
+            {
+                var m=surface.StreetJoin;
+                if(m!=null && m.Passable && surface.HasContinuousGround())passable++;
+                description+=m==null ? " loose" : $" {m.Kind}/{m.HalfA:F1}m/{m.PathA.Length}pts";
+            }
+            return passable>0 || j.Seam?.Passable==true || j.Paid?.HasContinuousGround()==true;
+        }
+
         internal string SurveyOf(TownSite a,TownSite b)
         {
             var key=Pair(a.Key,b.Key);

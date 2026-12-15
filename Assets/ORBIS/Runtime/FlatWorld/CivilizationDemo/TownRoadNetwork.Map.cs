@@ -76,7 +76,7 @@ namespace Orbis.Flat
                     if(ay==null || ay.Pioneer)continue;
                     bool historic=ax.Era<4 || ay.Era<4;
                     if(historic && (ax.Ends.Count==0 || ay.Ends.Count==0))continue;
-                    double reach=ax.Reach*x.Scale + ay.Reach*y.Scale + Math.Max(x.Scale,y.Scale)*42;
+                    double reach=ax.Reach*x.Scale + ay.Reach*y.Scale + Math.Max(x.Scale,y.Scale)*(historic?42:92);
                     double distance=Separation(x.Location,y.Location);
                     if(distance>reach && (!historic || distance>angle*15))continue;
                     if(ax.TwinKeys.Contains(y.Key) || ay.TwinKeys.Contains(x.Key))continue;
@@ -122,7 +122,11 @@ namespace Orbis.Flat
                             if(link==null && joint.Seam!=null)joint.Walk=PrintSeam(a,joint.Seam);
                             else if(market)joint.Walk=MarketPath(a,b,joint);
                         }
-                        else JoinCorners(a,b,joint);
+                        else
+                        {
+                            JoinCorners(a,b,joint);
+                            ConnectBoulevards(a,b,joint);
+                        }
                         junctions[key]=joint;
                     }
                     joint.Seen=stamp;
@@ -289,7 +293,9 @@ namespace Orbis.Flat
                     double forward=(dir.x*p.Out.X+dir.y*p.Out.Y)/gap;
                     if(forward<.45)continue;
                     double score=gap+9*(1-forward);
-                    if(!here.EmptyApron(from,p,end) || !there.EmptyApron(into,q,start))continue;
+                    if(!here.EmptyApron(from,p,end) || !there.EmptyApron(into,q,start) ||
+                       ConflictsWithRail(from,p.Point,AtSite(from,end),2.93) ||
+                       ConflictsWithRail(into,AtSite(into,start),q.Point,2.93))continue;
                     var town=SettlementOf?.Invoke(from);
                     bool blocked=town==null;
                     for(int step=0;!blocked && step<=gap;step+=2)
