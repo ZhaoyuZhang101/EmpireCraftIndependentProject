@@ -61,6 +61,7 @@ namespace Orbis.Flat
                 n.DrawParcels(Roads?.SettlementOf?.Invoke(adjacent));
                 n.DrawLots();
                 n.DrawWalls(maps.SiegeOf(adjacent.Key),dt);
+                n.DrawHeritage();
                 maps.SetPaperOpacity(adjacent.Key,1-fade,nav);
                 AdjacentSites++;
             }

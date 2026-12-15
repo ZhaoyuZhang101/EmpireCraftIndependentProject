@@ -111,6 +111,7 @@ namespace Orbis.Flat
             DrawFold();
             DrawLots();
             DrawWalls(maps.SiegeOf(site.Key),dt);
+            DrawHeritage();
             DrawNeighbours(nav,maps,tileAngle,dt);
             DrawRoadSigns();
             // Rebuild only after adjacent sites have supplied their street and lot masks.
@@ -268,6 +269,7 @@ namespace Orbis.Flat
             ForgetPlotLocations();
             ReleaseFieldHands();
             ReleasePeople();
+            ReleaseHeritage();
             ReleaseWalls();
             ReleaseStreets();
             plan = null;

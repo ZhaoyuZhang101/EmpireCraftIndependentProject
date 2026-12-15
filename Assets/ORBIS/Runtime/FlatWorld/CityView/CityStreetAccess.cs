@@ -138,6 +138,7 @@ namespace Orbis.Flat
                 if(e.TipA)Ends.Add(new Entry(e.A,(e.A-e.B).Normalized,e.Kind));
                 if(e.TipB)Ends.Add(new Entry(e.B,(e.B-e.A).Normalized,e.Kind));
             }
+            foreach(var gate in layout.PreservedGates)Parcels.Add(gate.Shape);
             foreach(var lot in layout.Lots)
                 foreach(var b in lot.Buildings)
                 {
