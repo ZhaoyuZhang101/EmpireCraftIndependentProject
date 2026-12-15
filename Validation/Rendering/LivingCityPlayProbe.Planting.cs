@@ -37,6 +37,8 @@ namespace Orbis.Flat
             IsDrawingModels ? drawn.Select(d=>(d.Tree.Tile,d.Tree.Slot,d.Matrix,d.Life,d.Geo,d.Flow)).ToArray() :
                 Array.Empty<(int,int,Matrix4x4,Vector4,Vector4,Vector4)>();
 
+        internal CommandBuffer ProbeForest => forest;
+
         internal void ProbeTreePass(bool crowns,bool shadows)
         {
             if(street!=null || !IsDrawingModels || grassWeight>0)throw new InvalidOperationException("map tree pass unavailable");
@@ -239,8 +241,11 @@ namespace Orbis.Flat
             var sun=ground.GetVector("_FlatSun");
             var volumeSun=volume.VisualSunLocal;
             float clouds=cloud.GetFloat("_Clouds"),rays=cloud.GetFloat("_GodRays");
-            bool temporal=sky.temporalReprojection,cloudsEnabled=settings.clouds;
+            bool temporal=sky.temporalReprojection,cloudsEnabled=settings.clouds,full=sky.fullResolutionReference;
             bool original=trees.UnfilteredWindowForValidation;
+            var holder=new GameObject("Canopy comparison"){hideFlags=HideFlags.HideAndDontSave};
+            var target=RenderTexture.GetTemporary(cam.pixelWidth,cam.pixelHeight,24,RenderTextureFormat.ARGB32);
+            var readback=new Texture2D(target.width,target.height,TextureFormat.RGB24,false,false);
             try
             {
                 var f=nav.LocalFrame;
@@ -249,46 +254,104 @@ namespace Orbis.Flat
                 foreach(string key in fields)ground.SetFloat(key,0);
                 ground.SetFloat("_FlatDayNight",1);
                 ground.SetVector("_FlatSun",light);
+                // Keep a full-resolution, clear-sky pair on the scene camera
+                // as well as the isolated strict comparison below.
                 sky.temporalReprojection=false;
+                sky.fullResolutionReference=true;
                 settings.clouds=false;
                 volume.SyncVolumeSettings(light,-1,app.CalendarDay);
                 string label=name+(night?"-night":"-day");
+                // The real planetary background can change a few RGB values
+                // even between two untouched renders. Replay the production
+                // camera's very same forest buffer over a fixed receiver, with
+                // its exact view and projection. No other renderers or effects.
+                var layer=holder.AddComponent<Camera>();
+                layer.enabled=false;
+                layer.CopyFrom(cam);
+                layer.enabled=false;
+                layer.RemoveAllCommandBuffers();
+                layer.cullingMask=0;
+                layer.clearFlags=CameraClearFlags.SolidColor;
+                layer.backgroundColor=new Color(.46f,.51f,.36f,1);
+                layer.depthTextureMode=DepthTextureMode.None;
+                layer.allowHDR=false;
+                layer.allowMSAA=false;
+                layer.renderingPath=RenderingPath.Forward;
+                layer.transform.SetPositionAndRotation(cam.transform.position,cam.transform.rotation);
+                layer.targetTexture=target;
+                layer.pixelRect=cam.pixelRect;
+                layer.worldToCameraMatrix=cam.worldToCameraMatrix;
+                layer.projectionMatrix=cam.projectionMatrix;
+                layer.AddCommandBuffer(CameraEvent.BeforeForwardAlpha,trees.ProbeForest);
+                Color32[] Layer(string suffix)
+                {
+                    var active=RenderTexture.active;
+                    try
+                    {
+                        layer.Render();
+                        RenderTexture.active=target;
+                        readback.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
+                        readback.Apply(false);
+                        if(suffix!=null)System.IO.File.WriteAllBytes(System.IO.Path.Combine(Folder,label+suffix+".png"),readback.EncodeToPNG());
+                        return readback.GetPixels32();
+                    }
+                    finally { RenderTexture.active=active; }
+                }
                 trees.UnfilteredWindowForValidation=true;
                 trees.Tick(true);
-                var reference=Shot(models?null:label+"-control",true);
+                var scene=Shot(label+"-control",true);
                 var packets=trees.ProbeTreePackets();
-                int control=CanopyPixelChanges(reference,Shot(models?null:label+"-repeat",true));
+                var reference=Layer("-trees-control");
+                int control=CanopyPixelChanges(reference,Layer("-trees-repeat"));
+                int sceneControl=CanopyPixelChanges(scene,Shot(label+"-repeat",true));
                 trees.UnfilteredWindowForValidation=false;
                 trees.Tick(true);
-                var actual=Shot(label,true);
+                var rendered=Shot(label,true);
                 var submitted=trees.ProbeTreePackets();
-                int diff=CanopyPixelChanges(reference,actual),crown=0,shade=0;
+                var actual=Layer("-trees");
+                bool equal=packets.SequenceEqual(submitted);
+                int diff=CanopyPixelChanges(reference,actual),crown=0,shade=0,visible=0;
                 if(models)
                 {
                     trees.ProbeTreePass(true,false);
-                    var lit=Shot(null,true);
+                    var lit=Layer("-trees-lit");
                     trees.ProbeTreePass(false,false);
-                    var bare=Shot(null,true);
+                    var bare=Layer("-trees-bare");
+                    var background=Shot(label+"-bare",true);
                     trees.ProbeTreePass(true,true);
                     for(int p=0;p<actual.Length;p++)
                     {
                         if(Math.Abs(bare[p].g-lit[p].g)>=2)crown++;
                         if(lit[p].g-actual[p].g>=2)shade++;
+                        if(Math.Abs(background[p].g-rendered[p].g)>=6)visible++;
                     }
                 }
                 Report($"CANOPY {label} ppt={nav.PixelsPerTile:F2} morph={nav.Morph:F4} control={control} " +
-                    $"full={packets.Length} window={submitted.Length} changed={diff} leaves={crown} shadows={shade}");
-                Check(control==0,"clear sky differed between two identical renders at "+label);
-                Check(packets.SequenceEqual(submitted) && diff==0,"tree window changed model packets or pixels at "+label);
-                if(!models)Check(!trees.IsDrawingModels && packets.Length==0,"distant view inherited local tree models at "+label);
-                else Check(submitted.Length>0 && crown>0 && (night?shade==0:shade>0),"incorrect canopy or sun shadow at "+label);
+                    $"full={packets.Length} window={submitted.Length} packetsEqual={equal} changed={diff} " +
+                    $"leaves={crown} shadows={shade} sceneControl={sceneControl} sceneChanged={CanopyPixelChanges(scene,rendered)} visible={visible}");
+                Check(control==0,"two identical forest command renders differed at "+label);
+                Check(equal,"tree window changed model packets at "+label);
+                Check(diff==0,"tree window changed canopy or shadow pixels at "+label);
+                if(!models)Check(!trees.IsDrawingModels && packets.Length==0 && trees.ProbeForest.sizeInBytes==0,
+                    "distant view inherited local tree models at "+label);
+                else Check(submitted.Length>0 && crown>0 && visible>0 && (night?shade==0:shade>0),
+                    "incorrect canopy or sun shadow at "+label);
             }
             finally
             {
+                if(holder.TryGetComponent<Camera>(out var camera))
+                {
+                    camera.RemoveAllCommandBuffers();
+                    camera.targetTexture=null;
+                }
+                UnityEngine.Object.Destroy(holder);
+                UnityEngine.Object.Destroy(readback);
+                RenderTexture.ReleaseTemporary(target);
                 for(int i=0;i<fields.Length;i++)ground.SetFloat(fields[i],saved[i]);
                 ground.SetVector("_FlatSun",sun);
                 settings.clouds=cloudsEnabled;
                 sky.temporalReprojection=temporal;
+                sky.fullResolutionReference=full;
                 volume.SyncVolumeSettings(volumeSun,-1,app.CalendarDay);
                 cloud.SetFloat("_Clouds",clouds);
                 cloud.SetFloat("_GodRays",rays);

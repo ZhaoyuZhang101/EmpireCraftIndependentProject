@@ -201,10 +201,15 @@ namespace Orbis.Flat
             tier = Mathf.Min(1,Mathf.Ceil((admitted+ramp)*32)/32f);
         }
 
-        void CollectGrass(PlanetLocation centre,double radius,int bands,float tier)
+        void PrepareGrassSurvey()
         {
             grassSurvey??=new FlatGrassSites.RootSurvey();
             grassSurvey.StreetBanks=StreetBanks;
+        }
+
+        void CollectGrass(PlanetLocation centre,double radius,int bands,float tier)
+        {
+            PrepareGrassSurvey();
             FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,radius,grassSites,bands,tier,grassSurvey);
         }
 
@@ -269,9 +274,13 @@ namespace Orbis.Flat
                 radius<tileAngle*FlatGrassSites.LocalRadiusInTiles(bands,next))tier=next;
             grassRadius=0;
             const int steps=6;
-            double reach=radius*Math.Sqrt(++warmStep/(double)steps);
-            CollectGrass(centre,reach,bands,tier);
-            if(warmStep<steps)return;
+            if(++warmStep<steps)
+            {
+                PrepareGrassSurvey();
+                FlatGrassSites.PrimeRows(world,centre.Longitude,centre.Latitude,radius,tier,grassSurvey,warmStep-1,steps);
+                return;
+            }
+            CollectGrass(centre,radius,bands,tier);
             if(tier>initial && grassSites.Count==FlatGrassSites.MaxLocalSites)
             {
                 tier=initial;

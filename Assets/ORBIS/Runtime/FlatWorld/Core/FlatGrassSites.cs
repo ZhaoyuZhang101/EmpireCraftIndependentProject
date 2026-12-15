@@ -107,8 +107,19 @@ namespace Orbis.Flat
             }
         }
 
+        // Seed a disjoint set of latitude bands before the main street survey.
+        // Only the final complete pass publishes roots or sets the draw order.
+        public static void PrimeRows(WorldData world,double longitude,double latitude,double radius,
+            float maxLodRank,RootSurvey survey,int slice,int slices)
+        {
+            if(world?.Facts==null || survey==null || slice<0 || slice>=slices)return;
+            survey.Begin(world);
+            radius=Math.Min(radius,Tau/world.Width*LocalRadiusInTiles(BandsPerTile,maxLodRank));
+            CollectBand(world,longitude,latitude,radius,null,maxLodRank,BandsPerTile,MaxLocalSites,survey,slice,slices);
+        }
+
         static void CollectBand(WorldData world, double longitude, double latitude, double radius,
-            List<FlatGrassSite> sites, float maxLodRank, int bandsPerTile, int limit,RootSurvey survey=null)
+            List<FlatGrassSite> sites, float maxLodRank, int bandsPerTile, int limit,RootSurvey survey=null,int slice=0,int slices=1)
         {
             if (world?.Facts == null || !(radius > 0 && radius <= Math.PI) ||
                 double.IsNaN(longitude) || double.IsInfinity(longitude) || !(Math.Abs(latitude) <= Math.PI * .5)) return;
@@ -118,6 +129,12 @@ namespace Orbis.Flat
             double step = Math.PI / bands;
             int first = Math.Max(0, (int)Math.Floor((latitude - radius + Math.PI * .5) / step));
             int last = Math.Min(bands - 1, (int)Math.Floor((latitude + radius + Math.PI * .5) / step));
+            if(slices>1)
+            {
+                int rows=last-first+1;
+                last=first+(int)((long)rows*(slice+1)/slices)-1;
+                first+=(int)((long)rows*slice/slices);
+            }
             double sin = Math.Sin(latitude), cos = Math.Cos(latitude);
             double cap = Math.Cos(radius), paddedCap = Math.Cos(Math.Min(Math.PI, radius + step));
             uint seed = FMath.Seed(world.Seed);
@@ -142,6 +159,10 @@ namespace Orbis.Flat
                     if (sin * Math.Sin(lat) + cos * Math.Cos(lat) * Math.Cos(lon - longitude) < cap) continue;
                     double x = pointU * world.Width, y = pointV * world.Height;
                     int tile = (int)y * world.Width + (int)x;
+                    // A river can move even within a half-day cache window.
+                    // Resolve its exact bank at the final survey's calendar time.
+                    if(sites==null && world.Facts.RiverCurves?.Seasons!=null &&
+                        (world.Facts.HalfWidth[tile]>.01f || world.Facts.RiverCurves.TileSegmentCount(tile)>0))continue;
                     float density = Density(world.Facts.Vegetation[tile]);
                     float draw=FMath.Unit(id ^ 0xa3e1u);
                     bool native=draw<density;
@@ -166,7 +187,7 @@ namespace Orbis.Flat
                             e=new RootSurvey.Entry{Row=row,Column=col,Spacing=(ushort)bandsPerTile,Kind=kind};
                         }
                     }
-                    if(kind==1)continue;
+                    if(kind==1 || sites==null)continue;
                     sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank, bandsPerTile, kind==3 || kind==4, kind>=4));
                     if (sites.Count >= limit) return;
                 }
@@ -183,9 +204,14 @@ namespace Orbis.Flat
             if(w.Buildings[tile]==Structure.Farm || w.Buildings[tile]==Structure.Bridge ||
                 facts.Vegetation[tile]==VegetationCover.Ice || facts.GroundedIceMeters[tile]>0 ||
                 w.Biomes[tile]==Biome.Desert)return 1;
-            float bank=-FlatSurfaceSampling.SampleShore(w,(float)x,(float)y);
+            bool river=facts.HalfWidth[tile]>.01f || facts.RiverCurves?.TileSegmentCount(tile)>0;
+            float shore=FlatSurfaceSampling.Sample(facts.ShoreDistance,w.Width,w.Height,(float)x,(float)y);
+            // ShoreDetail is bounded by .045 tiles. Only evaluate its fine
+            // profile when the .019 to .27 tile strip could still reach here.
+            if(shore>.027f || (!river && shore<-.316f))return 1;
+            float bank=-FlatSurfaceSampling.RefineShore(w,(float)x,(float)y,shore);
             if(bank<.019f)return 1;
-            if(facts.HalfWidth[tile]>.01f || facts.RiverCurves?.TileSegmentCount(tile)>0)
+            if(river)
                 bank=Math.Min(bank,FlatWaterGeometry.RiverDistance(w,tile,(float)(x-Math.Floor(x)),(float)(y-Math.Floor(y))));
             if(bank<.019f || bank>.27f)return 1;
 
