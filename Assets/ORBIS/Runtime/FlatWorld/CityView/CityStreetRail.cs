@@ -53,6 +53,16 @@ namespace Orbis.Flat
         internal readonly bool Modern,Hall,Square;
         internal readonly bool WestBuffer,EastBuffer;
         internal readonly float Approach,Forecourt;
+        internal readonly float CrossingHalfWidth;
+        internal const float StopLine=3.35f;
+        internal float GateClosed {get;private set;}
+        internal bool Warning {get;private set;}
+        float warningSeconds,clearSeconds;
+        internal bool OnCrossing=>CrossingHalfWidth>0 &&
+            Mathf.Abs(Centre)<HalfTrain+CrossingHalfWidth+.12f;
+        internal bool AwaitBarrier=>Warning && GateClosed<.98f &&
+            -Side*Centre>HalfTrain+CrossingHalfWidth &&
+            -Side*Centre<HalfTrain+CrossingHalfWidth+Mathf.Max(1.75f,Speed*.16f+.72f);
         internal Vector2 Point(float distance,float offset=0)=>Origin+Axis*distance+Right*offset;
         static Vector2 V(CityPoint p)=>new((float)p.X,(float)p.Y);
         static CityPoint P(Vector2 p)=>new(p.x,p.y);
@@ -69,6 +79,25 @@ namespace Orbis.Flat
             var terrain=city.Site.Terrain;
             var side=CityPoint.FromAngle(city.RailBearing);
             Origin=V(anchor); Right=V(side); Axis=V(side.Perp);
+            if(planned!=null)
+            {
+                foreach(int id in graph.EdgesNear(anchor,anchor,2))
+                {
+                    var e=graph.Edges[id];
+                    if(!e.Alive || e.Class==StreetClass.Rail || e.Bridge)continue;
+                    var a=graph.PA(e);var b=graph.PB(e);
+                    if(CityGeometry.SegmentDistance(anchor,a,b,out _)>.2 ||
+                        Math.Abs(CityPoint.Dot((b-a).Normalized,side))<.956)continue;
+                    CrossingHalfWidth=Mathf.Max(CrossingHalfWidth,(float)graph.PavedHalfWidth(e.Class));
+                }
+                // Keep the pivot clear of adjoining shops and field walls.
+                for(int k=-1;k<=1 && CrossingHalfWidth>0;k+=2)
+                {
+                    var post=P(Point(k*(CrossingHalfWidth-.39f),k*StopLine));
+                    if(lots.Blocked(post,post,.62) || terrain!=null && terrain.IsWater(post.X,post.Y))
+                        CrossingHalfWidth=0;
+                }
+            }
             var runs=new List<(float a,float b)>();
             foreach(var e in graph.Edges)
             {
@@ -193,10 +222,45 @@ namespace Orbis.Flat
         {
             if(!Active)return false;
             var p=at-Origin;
+            if(Warning && Mathf.Abs(Vector2.Dot(p,Right))<StopLine+pad+.25f &&
+                Mathf.Abs(Vector2.Dot(p,Axis))<CrossingHalfWidth+pad)return true;
             if(Mathf.Abs(Vector2.Dot(p,Right))>1.58f+pad)return false;
             float s=Vector2.Dot(p,Axis)-Centre;
             float future=Side*Mathf.Min(Mathf.Abs(Target-Centre),1.85f*Speed+2);
             return s>Mathf.Min(future,0)-HalfTrain-pad && s<Mathf.Max(future,0)+HalfTrain+pad;
+        }
+
+        // Both approaches share this interlock. Flash first, lower the arms,
+        // then wait for the rear axle to clear before lifting the two gates.
+        // Use the actual consist and direction; the wall clock alone cannot
+        // decide whether a train is still passing or has reversed at a buffer.
+        internal void SignalCrossing(float dt,bool inGate)
+        {
+            if(!Active || CrossingHalfWidth<=0 || dt<=0)return;
+            float margin=HalfTrain+CrossingHalfWidth+.42f;
+            int heading=AtTerminal?-Side:Side;
+            float destination=AtTerminal?Platform:Doors?(heading>0?East:West):Target;
+            float approach=-heading*Centre-margin;
+            float lead=Mathf.Max(0,3.55f-Pause);
+            float projected=Speed*lead+.5f*(Modern?1.81f:1.26f)*lead*lead;
+            bool due=Mathf.Abs(Centre)<=margin ||
+                approach>=0 && heading*destination> -margin && approach<=projected;
+            if(due)
+            {
+                Warning=true;
+                clearSeconds=0;
+                warningSeconds+=dt;
+                if(OnCrossing && !inGate)GateClosed=1;
+                else if(warningSeconds>.82f && !inGate)
+                    GateClosed=Mathf.MoveTowards(GateClosed,1,dt/1.74f);
+            }
+            else
+            {
+                warningSeconds=0;
+                clearSeconds+=dt;
+                if(clearSeconds>.38f)GateClosed=Mathf.MoveTowards(GateClosed,0,dt/1.52f);
+                Warning=GateClosed>0;
+            }
         }
         internal void Advance(float dt)
         {

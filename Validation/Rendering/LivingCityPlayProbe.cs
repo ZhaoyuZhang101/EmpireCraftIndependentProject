@@ -1065,7 +1065,7 @@ namespace Orbis.Flat
                         Check(visit!=null && visit.enabledInHierarchy,"no station button on the city transport page");
                         Press(visit);
                         await Frames(15);
-                        Check(!demo.IsCityWindowOpen && site.LocalMetres(nav.ChartCentre).magnitude>300,
+                        Check(!demo.IsCityWindowOpen && (site.LocalMetres(nav.ChartCentre)-new Vector2((float)stop.X,(float)stop.Y)).sqrMagnitude<64,
                             "station click did not move the camera");
                         Report($"Rail directory pointer jump {site.LocalMetres(nav.ChartCentre)}");
                     }

@@ -2,11 +2,12 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    internal enum RailPart { Boiler, Coach, Motor, Wheel, Rod, Tank, Board, Doors, Buffer, Stairs, Shelter, Semaphore, Apron, HallFront, Clock, Hand, Square }
+    internal enum RailPart { Boiler, Coach, Motor, Wheel, Rod, Tank, Board, Doors, Buffer, Stairs, Shelter, Semaphore, Apron, HallFront, Clock, Hand, Square,
+        Crossbuck, TimberPost, RoadGate, TimberGate, RedLamp, CrossingDeck, StopStripe, Count }
 
     public static partial class TownArchitecture
     {
-        static readonly Mesh[] rollingStock=new Mesh[(int)RailPart.Square+1];
+        static readonly Mesh[] rollingStock=new Mesh[(int)RailPart.Count];
         internal static Mesh RailVehicle(RailPart part)
         {
             if(rollingStock[(int)part])return rollingStock[(int)part];
@@ -18,6 +19,69 @@ namespace Orbis.Flat
                 f.Beam(P(x,y,z),P(x2,y2,z2),d,d,c);
             switch(part)
             {
+                case RailPart.CrossingDeck:
+                    // The deck is scaled only along Z. Rail heads stay at
+                    // +/- .75 m and their flangeways remain clear of paving.
+                    Box(0,.033f,0,1.237f,.075f,1,0x756e62);
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        Box(sign*1.148f,.033f,0,.617f,.075f,1,0x857c6c);
+                        Box(sign*.61f,.101f,0,.046f,.009f,1,iron);
+                        Box(sign*1.455f,.064f,0,.038f,.045f,1,0x51473f);
+                    }
+                    for(int i=-4;i<=4;i++)Box(0,.108f,i*.109f,1.205f,.004f,.005f,0x473d38);
+                    break;
+                case RailPart.StopStripe:
+                    Box(0,.057f,0,.243f,.009f,1,0xf5f1dd);
+                    break;
+                case RailPart.Crossbuck:
+                case RailPart.TimberPost:
+                {
+                    bool electric=part==RailPart.Crossbuck;
+                    uint mast=electric?iron:0x6c4a32;
+                    // Offset the upright behind the rotating barrier. The
+                    // driver's sightline is along +X, the arm extends in +Z.
+                    Box(-.125f,.083f,0,.53f,.243f,.451f,0x807769);
+                    Box(-.226f,.303f,0,.142f,2.924f,.154f,mast);
+                    Box(-.061f,.352f,0,.372f,.886f,.346f,electric?gold:trim);
+                    Box(-.021f,.527f,0,.31f,.161f,.372f,mast);
+                    Box(.046f,.924f,0,.307f,.221f,.22f,iron);
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        float x=-.329f+sign*.048f;
+                        Rod(x,2.419f,-.609f*sign,x,3.331f,.609f*sign,.137f,cream);
+                        for(int end=-1;end<=1;end+=2)
+                            Rod(x,2.875f+.296f*end,.395f*end*sign,x,2.875f+.438f*end,.585f*end*sign,.143f,brick);
+                        if(!electric)continue;
+                        Box(-.253f,1.818f,.241f*sign,.218f,.398f,.409f,coal);
+                        Box(-.371f,1.879f,.241f*sign,.054f,.271f,.272f,0x481c23);
+                        Box(-.391f,2.182f,.241f*sign,.33f,.04f,.389f,iron);
+                    }
+                    if(!electric)
+                    {
+                        Box(-.238f,1.722f,0,.284f,.468f,.302f,iron);
+                        Box(-.239f,1.818f,0,.348f,.274f,.332f,glass);
+                    }
+                    break;
+                }
+                case RailPart.RedLamp:
+                {
+                    var lamp=new CityStreetCraft();
+                    const int red=CityStreetCraft.LED|0xff2720;
+                    lamp.Box(-.408f,1.896f,0,.058f,.242f,.237f,red);
+                    lamp.Drum(-.409f,2.222f,0,.125f,.022f,.119f,red,10);
+                    var meshLight=lamp.Finish("Railway · warning lamp");
+                    meshLight.hideFlags=HideFlags.HideAndDontSave;
+                    return rollingStock[(int)part]=meshLight;
+                }
+                case RailPart.RoadGate:
+                case RailPart.TimberGate:
+                    // Normalised Z makes one model fit alleys and avenues.
+                    Box(0,-.068f,.494f,.135f,.136f,1.012f,part==RailPart.RoadGate?white:0xb28856);
+                    for(int i=0;i<5;i++)Box(0,-.072f,.15f+i*.2f,.143f,.144f,.098f,
+                        part==RailPart.RoadGate?0xea4130:cream);
+                    Box(0,-.124f,-.061f,.22f,.218f,.118f,iron);
+                    break;
                 case RailPart.Boiler:
                     Box(0,.898f,0,2.27f,.432f,10.66f,coal);
                     Box(0,1.277f,0,2.435f,.127f,10.8f,brick);
