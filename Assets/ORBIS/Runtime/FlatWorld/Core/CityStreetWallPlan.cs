@@ -32,6 +32,8 @@ namespace Orbis.Flat
             public readonly int Gate, Section;
             public readonly double Length;
             readonly double runAt,runLength,turnAt,turnLength;
+            public bool RowStarts => runAt<1e-6;
+            public bool RowEnds => runAt+Length>=runLength-1e-6;
             internal Span(CityPoint a,CityPoint b,CityPoint outside,int gate,int section)
                 : this(a,b,outside,gate,section,outside,outside) {}
             internal Span(CityPoint a,CityPoint b,CityPoint outside,int gate,int section,
@@ -129,6 +131,12 @@ namespace Orbis.Flat
         CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets,ICityTerrain terrain,
             bool portalsOnly=false,bool mapOnly=false)
         {
+            for(int k=0;k<6;k++)
+            {
+                var next=EaseGrazingLanes(wall,streets,terrain);
+                if(ReferenceEquals(next,wall))break;
+                wall=next;
+            }
             Wall=wall;
             Rank=rank;
             HalfGate=Timber ? 2.75 : 4.2;
@@ -195,7 +203,7 @@ namespace Orbis.Flat
                     a=b;
                 }
             }
-            ClearReturns(streets,terrain,crossings);
+            ClearReturns(terrain,crossings);
             RoundReturns(streets,terrain);
             double measured=0;
             foreach(var piece in Spans)measured+=piece.Length;

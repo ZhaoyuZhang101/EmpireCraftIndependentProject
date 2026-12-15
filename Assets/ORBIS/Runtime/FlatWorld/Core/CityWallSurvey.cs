@@ -37,10 +37,11 @@ namespace Orbis.Flat
         readonly struct Cut
         {
             public readonly double Station, Radius, Paving;
-            public readonly CityPoint At, Axis;
+            public readonly CityPoint At, Axis, A, B;
             public readonly int Edge;
-            public Cut(double station,double radius,CityPoint at=default,CityPoint axis=default,double paving=0,int edge=-1)
-            { Station=station; Radius=radius; At=at; Axis=axis; Paving=paving; Edge=edge; }
+            public Cut(double station,double radius,CityPoint at=default,CityPoint axis=default,double paving=0,
+                int edge=-1,CityPoint a=default,CityPoint b=default)
+            { Station=station; Radius=radius; At=at; Axis=axis; Paving=paving; Edge=edge; A=a; B=b; }
         }
 
         // The road graph can grow long after the surveyor marked the gates.
@@ -85,10 +86,23 @@ namespace Orbis.Flat
                     else if(onVertex && CityGeometry.Contains(outline,at-axis*.01)==
                         CityGeometry.Contains(outline,at+axis*.01))continue;
 
+                    Require(a,b,id,streets.PavedHalfWidth(road.Class),u);
+                }
+                for(int k=0;k<Wall.VillageRoads.Length;k++)
+                {
+                    var r=Wall.VillageRoads[k];
+                    if(CityGeometry.Intersect(r.A,r.B,p,q,out _,out var u))
+                        Require(r.A,r.B,-2-k,r.HalfWidth,u);
+                }
+
+                void Require(CityPoint a,CityPoint b,int id,double half,double u)
+                {
+                    var at=CityPoint.Lerp(p,q,u);
+                    var axis=(b-a).Normalized;
+                    double skew=Math.Abs(CityPoint.Cross(axis,along));
                     // Cover the paved shoulders at the actual crossing angle.
                     // Allow for open door leaves and the depth of the jamb.
                     // Limit widening for a grazing road nearly on the rampart.
-                    double half=streets.PavedHalfWidth(road.Class);
                     double depth=Timber?.94:3.8;
                     double clearance=(half+.44+depth*Math.Abs(CityPoint.Dot(along,axis)))/Math.Max(.35,skew);
                     double radius=Math.Min(Timber?5.8:8.5,Math.Max(HalfGate,clearance));
@@ -103,7 +117,7 @@ namespace Orbis.Flat
                             CityGeometry.SegmentDistance(At(station+radius),a,b,out _)>=half+.24)break;
                         radius=Math.Min(radius+.35,limit);
                     }
-                    requests.Add(new Cut(station,radius,at,axis,half,id));
+                    requests.Add(new Cut(station,radius,at,axis,half,id,a,b));
                 }
             }
 
@@ -141,6 +155,11 @@ namespace Orbis.Flat
                 double free=b.Station-a.Station+(i==0?Length:0)-a.Radius-b.Radius;
                 if(free>gap){gap=free;first=i;}
             }
+            // If a channel lies behind a projecting corner the return may
+            // not be bevelled into a straight dry line. In that case retain
+            // the two real crossings as compact, road-normal wickets. Never
+            // span the entire hairpin with a single gate parallel to the road.
+            var paired=TwinWickets(requests,streets);
             var cuts=new List<Cut>(requests.Count);
             double start=0,end=0;
             for(int n=0;n<requests.Count;n++)
@@ -162,6 +181,7 @@ namespace Orbis.Flat
             for(int i=0;i<cuts.Count;i++)
             {
                 var cut=cuts[i];
+                if(paired!=null && AddWicket(paired,cut))continue;
                 double radius=Math.Min(cut.Radius,Length*.20);
                 var left=At(cut.Station-radius);
                 var right=At(cut.Station+radius);
@@ -245,8 +265,26 @@ namespace Orbis.Flat
                 }
                 return true;
             }
+            // At a bend a chord can clear both verges of an infinite line
+            // but miss the physical street: its next node is already past
+            // the gate. Keep every genuine crossing on its original edge.
+            bool AcrossStreet(CityPoint a,CityPoint b)
+            {
+                foreach(var road in roads)
+                {
+                    if(!InOpening(road))continue;
+                    // Preserve a merged gate over a fork: its branch may
+                    // enter the mouth on the far side of the junction.
+                    foreach(var next in roads)
+                        if(next.Edge!=road.Edge && InOpening(next))return true;
+                    var p=road.A;var q=road.B;
+                    if((p-road.At).Length<.02 || (q-road.At).Length<.02)continue;
+                    if(!CityGeometry.Intersect(a,b,p,q,out _,out _))return false;
+                }
+                return true;
+            }
             bool Fits(double depth,double half)=>Aperture(oldCentre,oldAlong,depth,out var lo,out var hi) &&
-                lo>=-half && hi<=half;
+                lo>=-half && hi<=half && AcrossStreet(left,right);
             double pier=Timber?.94:1.8;
             if(!compact && !Timber && Fits(3.8,width*.5))return true;
             if(Fits(pier,width*.5)){compact=true;return true;}
@@ -314,7 +352,7 @@ namespace Orbis.Flat
                         CityPoint.Dot(tangent,(right-b).Normalized)<.04)return;
                 }
                 double score=CityPoint.Distance(a,left)+CityPoint.Distance(b,right)+half*.6;
-                if(score>=best || !Dry(left,a) || !Dry(a,b) || !Dry(b,right))return;
+                if(score>=best || !AcrossStreet(a,b) || !Dry(left,a) || !Dry(a,b) || !Dry(b,right))return;
                 bool clipped=false;
                 foreach(var road in roads)
                 {
@@ -363,7 +401,7 @@ namespace Orbis.Flat
         // A road approaching almost along a curtain can still touch the
         // return behind an otherwise clear threshold. Move only these short
         // returns, preserving each jamb and the order of all survey points.
-        void ClearReturns(CityStreetGraph graph,ICityTerrain terrain,List<Cut> crossings)
+        void ClearReturns(ICityTerrain terrain,List<Cut> crossings)
         {
             int n=Spans.Count;
             if(n<3 || crossings.Count==0)return;
@@ -374,14 +412,13 @@ namespace Orbis.Flat
                 var here=Spans[i];var before=Spans[(i+n-1)%n];
                 var p=here.A;
                 points[i]=p;
-                if(here.Gate>=0 || before.Gate>=0)continue;
+                if(here.Gate>=0 || before.Gate>=0 || Wall.AtTwin(p)!=null)continue;
                 CityPoint delta=default;
                 double worst=0;
                 foreach(var road in crossings)
                 {
-                    if(road.Edge<0 || CityPoint.Distance(p,road.At)>16)continue;
-                    var edge=graph.Edges[road.Edge];
-                    var a=graph.PA(edge);var b=graph.PB(edge);
+                    if(road.Paving<=0 || CityPoint.Distance(p,road.At)>16)continue;
+                    var a=road.A;var b=road.B;
                     double gap=CityGeometry.SegmentDistance(p,a,b,out var t);
                     double need=road.Paving+(Timber?.4:1.4)-gap;
                     if(gap<.02 || need<=worst)continue;
@@ -446,7 +483,7 @@ namespace Orbis.Flat
             {
                 var piece=Spans[index];
                 var p=CityPoint.Lerp(piece.A,piece.B,offset/piece.Length);
-                if(piece.Gate>=0)return p;
+                if(piece.Gate>=0 || Wall.AtTwin(p)!=null)return p;
                 CityPoint delta=default;
                 double room=radius;
                 for(int side=-1;side<=1;side+=2)
@@ -457,7 +494,7 @@ namespace Orbis.Flat
                     {
                         int next=(i+n+side)%n;
                         var other=Spans[next];
-                        if(other.Gate>=0){room=Math.Min(room,at);break;}
+                        if(other.Gate>=0 || Wall.AtTwin(other.Centre)!=null){room=Math.Min(room,at);break;}
                         double reach=radius-at;
                         delta+=turns[side<0?i:next]*(reach*reach);
                         i=next;
@@ -478,6 +515,10 @@ namespace Orbis.Flat
                     if(edge.Class>=StreetClass.Expressway)continue;
                     var a=graph.PA(edge);var b=graph.PB(edge);
                     double gap=CityGeometry.SegmentDistance(p,a,b,out var t);
+                    // At a blind street end the outward normal rotates in a
+                    // fraction of a metre. A rounded neighbour must not move
+                    // the connecting segment across that endpoint.
+                    if(gap<1 && (t<.001 || t>.999))return p;
                     var away=p-CityPoint.Lerp(a,b,t);
                     double approach=-CityPoint.Dot(delta,away);
                     if(approach<1e-8)continue;
@@ -532,9 +573,18 @@ namespace Orbis.Flat
             int n=Spans.Count;
             if(n<2)return;
             var offsets=new CityPoint[n];
+            // At a T, the two towns meet end to end on the outer course.
+            // The divider butts into that course from the inside. Mitring
+            // these three sections as two unrelated corners leaves a tooth.
+            var ends=Wall.Twins.Length==0?null:new CityPoint[n];
             for(int i=0;i<n;i++)
             {
                 var a=Spans[(i+n-1)%n];var b=Spans[i];
+                foreach(var twin in Wall.Twins)
+                {
+                    if((b.A-twin.Start).Length<.001)ends[i]=twin.Across.Perp*(-1);
+                    else if((b.A-twin.End).Length<.001)ends[i]=twin.Across.Perp;
+                }
                 if(a.Gate>=0 || b.Gate>=0)
                 {
                     var jamb=Portals[a.Gate>=0?a.Gate:b.Gate].Outside;
@@ -548,6 +598,13 @@ namespace Orbis.Flat
                 offsets[i]=bisector.Length>.9 ?
                     bisector*(1/Math.Max(.71,CityPoint.Dot(a.Outside,bisector))) : b.Outside;
             }
+            bool Joint(int knot)=>ends!=null && ends[knot].Length>.9;
+            CityPoint Offset(int index,int knot)
+            {
+                if(!Joint(knot))return offsets[knot];
+                var face=Spans[index].Outside;
+                return Wall.AtTwin(Spans[index].Centre)==null?ends[knot]:face;
+            }
             double maxReach=Timber?1.35:2.36;
             for(int pass=0;pass<12;pass++)
             {
@@ -558,12 +615,12 @@ namespace Orbis.Flat
                     if(s.Gate>=0)continue;
                     int j=(i+1)%n;
                     var tangent=(s.B-s.A)*(1/s.Length);
-                    double shift=CityPoint.Dot(offsets[j]-offsets[i],tangent);
+                    double shift=CityPoint.Dot(Offset(i,j)-Offset(i,i),tangent);
                     double limit=s.Length*.87/maxReach;
                     if(Math.Abs(shift)<=limit+1e-7)continue;
                     var adjust=tangent*(.5*(shift-Math.Sign(shift)*limit));
-                    offsets[i]+=adjust;
-                    offsets[j]-=adjust;
+                    if(!Joint(i))offsets[i]+=adjust*(Joint(j)?2:1);
+                    if(!Joint(j))offsets[j]-=adjust*(Joint(i)?2:1);
                     changed=true;
                 }
                 if(!changed)break;
@@ -571,18 +628,18 @@ namespace Orbis.Flat
             double Turn(int index)
             {
                 var s=Spans[index];
-                return CityPoint.Dot(offsets[(index+1)%n]-offsets[index],(s.B-s.A).Normalized);
+                return CityPoint.Dot(Offset(index,(index+1)%n)-Offset(index,index),(s.B-s.A).Normalized);
             }
             // Index the uninterrupted rows from a threshold, including rows
             // that straddle vertex zero. Closed rings work without a door.
             int first=0;
-            for(int i=0;i<n;i++)if(Spans[i].Gate>=0){first=i;break;}
+            for(int i=0;i<n;i++)if(Spans[i].Gate>=0 || Joint(i)){first=i;break;}
             for(int k=0;k<n;)
             {
                 if(Spans[(first+k)%n].Gate>=0){k++;continue;}
                 int begin=k;
                 double distance=0,angle=0;
-                while(k<n && Spans[(first+k)%n].Gate<0)
+                while(k<n && Spans[(first+k)%n].Gate<0 && (k==begin || !Joint((first+k)%n)))
                 {
                     int i=(first+k++)%n;
                     distance+=Spans[i].Length;
@@ -593,7 +650,7 @@ namespace Orbis.Flat
                 {
                     int i=(first+j)%n;
                     var s=Spans[i];
-                    Spans[i]=new Span(s.A,s.B,s.Outside,s.Gate,s.Section,offsets[i],offsets[(i+1)%n],d,distance,a,angle);
+                    Spans[i]=new Span(s.A,s.B,s.Outside,s.Gate,s.Section,Offset(i,i),Offset(i,(i+1)%n),d,distance,a,angle);
                     d+=s.Length;
                     a+=Turn(i);
                 }

@@ -75,6 +75,119 @@ internal static class WallPortalRegression
         Check(rings[0].Portals.SequenceEqual(CityStreetWallPlan.OuterPortals(city)),"outer survey differs");
     }
 
+    // A neighbouring rural chart keeps its own graph. A wall added by the
+    // town must not cut its market road or a field lane with a solid panel.
+    static void VillageApproaches()
+    {
+        foreach(bool reverse in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite {HalfExtent=330,Terrain=new Terrain(0)}){Era=0};
+            var ring=Ring(city,0,56,0,reverse);
+            var village=new CitySite {HalfExtent=170,Terrain=new Terrain(0),RuralStage=0,Seed=224};
+            village.Trunks.Add(new[]{new CityPoint(0,0),new CityPoint(121,0)});
+            var chart=new CityVillageChart(village,new CityPoint(-4,-16),new CityPoint(.95,.18),new CityPoint(-.18,.95));
+            ring.VillageRoads=chart.Roads();
+            var roads=ring.VillageRoads;
+            var before=city.Graph.Encode();
+            var measured=CityStreetWallPlan.Build(city).Single();
+            Check(measured.Portals.Count>=2,"village lanes lack doors");
+            foreach(var road in roads)
+            {
+                Check(!measured.Blocks(road.A,road.B,0,null),"daytime village route blocked");
+                if(CityGeometry.Contains(ring.Outline,road.A)==CityGeometry.Contains(ring.Outline,road.B))continue;
+                Check(measured.Blocks(road.A,road.B,15,null),"unwatchable village approach");
+                var side=(road.B-road.A).Normalized.Perp*(road.HalfWidth*.95);
+                Check(!measured.Blocks(road.A+side,road.B+side,0,null) &&
+                    !measured.Blocks(road.A-side,road.B-side,0,null),"village gate clips shoulders");
+            }
+            Check(before.SequenceEqual(city.Graph.Encode()),"duplicated a neighbouring village road");
+            Check(measured.Portals.SequenceEqual(CityStreetWallPlan.OuterPortals(city)),"rural gate zoom mismatch");
+        }
+    }
+
+    // A short return at the coast crosses the lane twice. The original
+    // perpendicular door normal was lost when its two intervals overlapped.
+    static void PairedVillageGates()
+    {
+        var city=new CityGrowth(new CitySite {HalfExtent=620,Terrain=new Terrain(0)}) {Era=2};
+        var graph=city.Graph;
+        graph.PlanEra=2;
+        var wall=new CityWall {Era=2, Outline=new List<CityPoint>{
+            new CityPoint(385,-85),new CityPoint(492,-85),new CityPoint(492,159),
+            new CityPoint(470.6,104.87),new CityPoint(472.41,90.43),
+            new CityPoint(461.67,79.97),new CityPoint(453.81,88.53),
+            new CityPoint(453.71,100.02),new CityPoint(391,140)}};
+        city.Walls.Add(wall);
+        var a=new CityPoint(452.42,81.1);
+        var b=new CityPoint(475.52,85);
+        graph.Insert(a,b,StreetClass.Lane,2);
+        // A nearby historical mark forbids erasing the return altogether.
+        wall.Gates.Add(new CityPoint(462.71,86));
+        wall.Gates.Add(new CityPoint(462.71,98));
+        var measured=CityStreetWallPlan.Build(city).Single();
+        var side=(b-a).Normalized.Perp*(graph.PavedHalfWidth(StreetClass.Lane)*.95);
+        for(int i=-1;i<=1;i++)
+        {
+            Check(!measured.Blocks(a+side*i,b+side*i,0,null),"short return clips a lane");
+            Check(measured.Blocks(a+side*i,b+side*i,15,null),"merged lane doors leave a gap");
+        }
+    }
+
+    sealed class Bank : ICityGroundLimits {
+        public double D, Angle;
+        public bool IsSteep(double x,double y)=>Math.Abs(CityPoint.Dot(new CityPoint(x,y),CityPoint.FromAngle(Angle)))>D-2;
+        public bool IsWater(double x,double y)=>CityPoint.Dot(new CityPoint(x,y),CityPoint.FromAngle(Angle).Perp)>54;
+        public bool StopRoad(double x,double y)=>IsWater(x,y)||IsSteep(x,y);
+    }
+
+    static void PairedStockades(){
+        for(int i=0;i<84;i++){
+            var a=i*.16; double r=88+i%43; double shift=-(i%3)*10;
+            var site=new CitySite{Seed=(ulong)i, HalfExtent=450, Terrain=new Bank{D=r,Angle=a}};
+            site.AddTrunks(a,a+Math.PI,a-1.58,a+1.5);
+            CityTwinJoin Make(int dir){
+                CityPoint axis=CityPoint.FromAngle(a)*dir;
+                var q=axis*r+axis.Perp*(dir*shift);
+                return new CityTwinJoin{OtherKey=dir,Owner=dir>0,Across=axis,Centre=q,Start=q-axis.Perp*31,End=q+axis.Perp*31};
+            }
+            site.Twins=new[]{Make(1),Make(-1)};
+            var city=new CityGrowth(site);city.Grow(0,800);
+            var ring=CityStreetWallPlan.Build(city)[0];
+            var lots=CityLayout.Build(city);
+            foreach(var twin in site.Twins){
+                var p=twin.Centre;var id=$"{i}/{twin.OtherKey}";
+                Check(ring.Wall.Twins.Contains(twin),"missing wall "+id);
+                Check(ring.Portals.Count(x=>CityPoint.Distance(p,x.Centre)<.02)==1,"central door "+id);
+                Check(city.Graph.FindNode(p,.03)>=0,"approach "+id);
+                Check(!ring.Blocks(p-twin.Across*4,p+twin.Across*4,0,null),"day "+id);
+                Check(ring.Blocks(p-twin.Across*4,p+twin.Across*4,15,null),"night "+id);
+                foreach(var e in new[]{twin.Start,twin.End})
+                {
+                    int j=ring.Spans.FindIndex(s=>CityPoint.Distance(s.A,e)<.025);
+                    Check(j>=0,"corner "+id);
+                    if(j<0)continue;
+                    var left=ring.Spans[(j+ring.Spans.Count-1)%ring.Spans.Count];var right=ring.Spans[j];
+                    var face=twin.Across.Perp*(e.Equals(twin.Start)?-1:1);
+                    var offset=twin.OnDivider(left.Centre)?right.StartOffset:left.EndOffset;
+                    Check((offset-face).Length<.01,"mitre on a common curtain "+id);
+                }
+            }
+            var houses=lots.Lots.SelectMany(l=>l.Buildings).ToArray();
+            foreach(var span in ring.Spans)
+            {
+                if(span.Gate>=0)continue;
+                foreach(var b in houses)
+                {
+                    var f=b.Footprint;
+                    if(CityPoint.Distance(b.Centre,span.Centre)>17)continue;
+                    for(int k=0;k<f.Length;k++)
+                        Check(!CityGeometry.Intersect(span.A,span.B,f[k],f[(k+1)%f.Length],out _,out _),
+                            "wall cuts roof "+i+" "+b.Centre);
+                }
+            }
+        }
+    }
+
     static void Edges()
     {
         var city=new CityGrowth(new CitySite{HalfExtent=330,Terrain=new Terrain(0)}){Era=2};
@@ -355,6 +468,9 @@ internal static class WallPortalRegression
         checks=failures=cities=walls=crossings=bridges=gates=splitNodes=shoulders=0;
         elapsed=0;
         for(int e=1;e<=3;e++)Twins(e);
+        VillageApproaches();
+        PairedVillageGates();
+        PairedStockades();
         Edges();
         Seam();
         ForkByStockade();

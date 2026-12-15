@@ -16,6 +16,7 @@ namespace Orbis.Flat
         public int OtherKey;
         public CityPoint Centre, Start, End, Across;
         public bool Owner;
+        public CityVillageChart[] Hamlets=Array.Empty<CityVillageChart>();
         public CityPoint Approach => Centre-Across*12;
         public CityPoint[] Divider=Array.Empty<CityPoint>();
         public CityPoint[] StartBank=Array.Empty<CityPoint>(), EndBank=Array.Empty<CityPoint>();
@@ -28,8 +29,45 @@ namespace Orbis.Flat
         }
     }
 
+    // A guest road is measured in the host town's metres. It can require
+    // an opening, without becoming a second road or a parcel in that town.
+    public readonly struct CityVillageRoad
+    {
+        public readonly CityPoint A,B;
+        public readonly double HalfWidth;
+        public CityVillageRoad(CityPoint a,CityPoint b,double halfWidth)
+        {A=a;B=b;HalfWidth=halfWidth;}
+    }
+
+    public sealed class CityVillageChart
+    {
+        readonly CitySite survey;
+        readonly CityPoint origin,east,north;
+        public CityVillageChart(CitySite village,CityPoint origin,CityPoint east,CityPoint north)
+        {
+            survey=village;this.origin=origin;this.east=east;this.north=north;
+        }
+        public CityVillageRoad[] Roads()
+        {
+            if(survey==null || !survey.UnwalledVillage)return Array.Empty<CityVillageRoad>();
+            var plan=new CityGrowth(survey);
+            plan.Grow(0,600);
+            var graph=plan.Graph;
+            var result=new List<CityVillageRoad>();
+            CityPoint Project(CityPoint p)=>origin+east*p.X+north*p.Y;
+            foreach(var edge in graph.Edges)
+            {
+                if(!edge.Alive || edge.Class>=StreetClass.Expressway)continue;
+                var a=Project(graph.PA(edge));var b=Project(graph.PB(edge));
+                result.Add(new CityVillageRoad(a,b,graph.PavedHalfWidth(edge.Class)*east.Length));
+            }
+            return result.ToArray();
+        }
+    }
+
     public sealed partial class CityWall
     {
+        public CityVillageRoad[] VillageRoads=Array.Empty<CityVillageRoad>();
         public CityTwinJoin AtTwin(CityPoint p)
         {
             foreach(var twin in Twins)
@@ -125,6 +163,11 @@ namespace Orbis.Flat
                 wall.Gates.Add(twin.Centre);
             }
             wall.Twins=joined.ToArray();
+            List<CityVillageRoad> roads=null;
+            foreach(var joint in joined)
+            foreach(var chart in joint.Hamlets)
+                (roads??=new List<CityVillageRoad>()).AddRange(chart.Roads());
+            if(roads!=null)wall.VillageRoads=roads.ToArray();
         }
 
         // Extend only the facing arc. Cast from the two common corners back
@@ -219,7 +262,11 @@ namespace Orbis.Flat
                 double area=CityGeometry.SignedArea(line);
                 if(area<=bestArea)continue;
                 bool valid=true;
-                foreach(var prior in joined)if(!line.Contains(prior.Start) || !line.Contains(prior.End))valid=false;
+                foreach(var prior in joined)
+                {
+                    if(!line.Contains(prior.Start) || !line.Contains(prior.End))valid=false;
+                    foreach(var knot in prior.Divider)if(!line.Contains(knot)){valid=false;break;}
+                }
                 for(int i=0;i<line.Count && valid;i++)
                 {
                     int j=(i+1)%line.Count;
@@ -244,7 +291,7 @@ namespace Orbis.Flat
                 if(!valid)continue;
                 result=line;
                 bestArea=area;
-                if(double.IsNaN(leftSlope) && double.IsNaN(rightSlope))break;
+                if(double.IsNaN(leftSlope) && double.IsNaN(rightSlope))return true;
             }
             return result!=null;
         }
