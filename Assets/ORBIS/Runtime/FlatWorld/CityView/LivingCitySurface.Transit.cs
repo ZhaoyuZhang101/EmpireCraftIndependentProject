@@ -188,6 +188,7 @@ namespace Orbis.Flat
         Vector3 OnRoad(Vector2 at)=>new(at.x,RoadBed(at),at.y);
         bool TransitAt(Vector2 cursor,out string text)
         {
+            if(LightRailAt(cursor,out text))return true;
             if(RailAt(cursor,out text))return true;
             if(PlatformAt(cursor,out text))return true;
             foreach(var car in Riders)
@@ -207,6 +208,7 @@ namespace Orbis.Flat
         {
             PatrolCarsDrawn=RoadBeams=0;
             SheltersOnScreen=BusBaysOnScreen=PlatformUsers=WipersMoving=0;
+            DrawLightRail();
             DrawSignals();
             float ppm=frame.PixelsPerMetre;
             bool retreating=ppm<lastTransitScale;

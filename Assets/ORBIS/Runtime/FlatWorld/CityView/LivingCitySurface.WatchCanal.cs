@@ -31,6 +31,7 @@ namespace Orbis.Flat
         internal bool CanalReady=>ditch?.Ready==true;
 
         bool WatchGround(CityPoint p,float radius) => gateFootprints?.Blocked(p,p,radius)==true ||
+            lightRail?.Occupied(p,p,radius)==true ||
             CityWatchPresentation.CanalBanks && CanalReady && ditch.Mask.Blocked(p,p,radius);
 
         bool HarvestGround(CityPoint p,float radius)

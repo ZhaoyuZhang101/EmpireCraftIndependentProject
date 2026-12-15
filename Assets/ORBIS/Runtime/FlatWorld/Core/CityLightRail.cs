@@ -100,6 +100,8 @@ namespace Orbis.Flat
             public double Travel {get;private set;}
             public double Pause {get;private set;}=Dwell;
             public bool Doors=>Pause>0;
+            public double SecondsToPlatform=>Doors?0:Math.Max(0,duration-elapsed);
+            public double SecondsOut=>Doors?0:elapsed;
             public double DoorTravel=>Doors?Math.Clamp(Math.Min(Dwell-Pause,Pause)/.81,0,1):0;
             public Stop Platform=>Line.Stops[Station];
             public bool Boarding=>((Departures+Line.Number)&1)==1;

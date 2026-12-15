@@ -146,7 +146,7 @@ namespace Orbis.Flat
             // A green indication is permission to enter, never a reason to
             // stop in the middle. WaitAtKerb accounts for the unused portion
             // of the step and refuses to pull a pedestrian back onto the kerb.
-            if(!stationary && r.Route.ModernSidewalk && (StreetSignals!=null || Riders.Count>0))
+            if(!stationary && r.Route.ModernSidewalk && (StreetSignals!=null || Riders.Count>0 || HasSurfaceTram))
             {
                 float edge=r.Route.PavementStop(travel,returning);
                 if(edge!=travel && Mathf.Abs(edge-travel)<=streetDelta*r.Stride+.001f &&

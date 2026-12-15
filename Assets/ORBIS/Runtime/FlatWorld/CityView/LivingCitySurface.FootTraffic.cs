@@ -253,7 +253,7 @@ namespace Orbis.Flat
                 Walking=r.Motion==TownStreetMotion.Walk
             };
             sidewalkBins[bin]=i+1;
-            if(Riders.Count>0 && walkers[i].Walking &&
+            if((Riders.Count>0 || HasSurfaceTram) && walkers[i].Walking &&
                r.Route.CrossingAhead(travel,r.NextStride(travel,returning),lane,out var a,out var b))
                 zebraSteps[zebraCount++]=returning ? (b,a,i) : (a,b,i);
         }

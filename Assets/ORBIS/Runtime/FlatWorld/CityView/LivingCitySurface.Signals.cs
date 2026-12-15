@@ -19,6 +19,7 @@ namespace Orbis.Flat
 
         void ReleaseSignals()
         {
+            ReleaseLightRail();
             ReleasePlatforms();
             if(signalModels!=null)foreach(var m in signalModels)
             {
@@ -68,6 +69,7 @@ namespace Orbis.Flat
         internal CityStreetSignals StreetSignals { get; private set; }
         internal bool SignalStopsWalker(Vector2 kerb,Vector2 across)
         {
+            if(HasSurfaceTram && TramCrossing(kerb,across))return true;
             var arm=StreetSignals?.FindWalk(kerb,across);
             return arm!=null && arm.Walk(streetTime)!=CityStreetSignals.Pedestrian.Green;
         }
