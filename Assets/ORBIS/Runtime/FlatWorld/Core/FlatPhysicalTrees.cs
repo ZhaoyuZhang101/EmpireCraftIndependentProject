@@ -303,14 +303,26 @@ namespace Orbis.Flat
         // surveyed banks and settlement clearings as the standing timber.
         internal static bool AllowsGrass(WorldData w,int tile,double x,double y,double lon,double lat)
         {
+            float riverDistance=float.PositiveInfinity;
+            return AllowsGrass(w,tile,x,y,lon,lat,ref riverDistance);
+        }
+
+        // The ground-cover pass may already have measured this same root.
+        // Keep the measurement local to one visit, never across water stages.
+        internal static bool AllowsGrass(WorldData w,int tile,double x,double y,double lon,double lat,ref float riverDistance)
+        {
             const float margin = .006f;
             var structure = w.Buildings[tile];
             if ((structure != Structure.None && structure != Structure.Road) || FlatTerrainAnalysis.AreaWater(w.Water[tile])) return false;
             double fx = x - (tile % w.Width), fy = y - (tile / w.Width);
             if (structure == Structure.Road && RoadCoversTrunk(ConnectedRoadArms(w,tile),(fx - .5)*Math.Cos(lat),fy - .5,.04f,Math.Cos(lat))) return false;
             var rivers = w.Facts.RiverCurves;
-            if ((rivers == null || rivers.SegmentCount == 0 || rivers.TileSegmentCount(tile) > 0) &&
-                FlatWaterGeometry.RiverDistance(w,tile,(float)fx,(float)fy) <= margin) return false;
+            if (rivers == null || rivers.SegmentCount == 0 || rivers.TileSegmentCount(tile) > 0)
+            {
+                if(float.IsPositiveInfinity(riverDistance))
+                    riverDistance=FlatWaterGeometry.RiverDistance(w,tile,(float)fx,(float)fy);
+                if(riverDistance<=margin)return false;
+            }
             if (!InlandBounds(w,x,y,x,y,margin) && !DryCrown(w,lon,lat,margin)) return false;
             if (Worlds.TryGetValue(w,out var state)) lock (state)
             {

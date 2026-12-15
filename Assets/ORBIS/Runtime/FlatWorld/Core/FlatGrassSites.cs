@@ -182,8 +182,11 @@ namespace Orbis.Flat
                         }
                         else
                         {
-                            kind=bank?BankCover(world,tile,x,y,lon,lat,seed,draw):(byte)1;
-                            if(kind==1 && native)kind=GroundCover(world,tile,x,y,lon,lat);
+                            // The bank, dry-ground and sedge tests all refer to
+                            // this exact root at the same river stage.
+                            float riverDistance=float.PositiveInfinity;
+                            kind=bank?BankCover(world,tile,x,y,lon,lat,seed,draw,ref riverDistance):(byte)1;
+                            if(kind==1 && native)kind=GroundCover(world,tile,x,y,lon,lat,riverDistance);
                             e=new RootSurvey.Entry{Row=row,Column=col,Spacing=(ushort)bandsPerTile,Kind=kind};
                         }
                     }
@@ -198,7 +201,8 @@ namespace Orbis.Flat
         // cells can contain a strip of real land well above the waterline.
         // The street presenter still tests every root against the actual lot,
         // kerb and bridge footprints. No simulation or harvest mask is changed.
-        static byte BankCover(WorldData w,int tile,double x,double y,double lon,double lat,uint seed,float draw)
+        static byte BankCover(WorldData w,int tile,double x,double y,double lon,double lat,uint seed,float draw,
+            ref float riverDistance)
         {
             var facts=w.Facts;
             if(w.Buildings[tile]==Structure.Farm || w.Buildings[tile]==Structure.Bridge ||
@@ -212,7 +216,10 @@ namespace Orbis.Flat
             float bank=-FlatSurfaceSampling.RefineShore(w,(float)x,(float)y,shore);
             if(bank<.019f)return 1;
             if(river)
-                bank=Math.Min(bank,FlatWaterGeometry.RiverDistance(w,tile,(float)(x-Math.Floor(x)),(float)(y-Math.Floor(y))));
+            {
+                riverDistance=FlatWaterGeometry.RiverDistance(w,tile,(float)(x-Math.Floor(x)),(float)(y-Math.Floor(y)));
+                bank=Math.Min(bank,riverDistance);
+            }
             if(bank<.019f || bank>.27f)return 1;
 
             // Vary the moisture line over neighbouring roots. Reed beds give
@@ -242,15 +249,17 @@ namespace Orbis.Flat
             return reeds?(byte)4:(byte)5;
         }
 
-        static byte GroundCover(WorldData world,int tile,double x,double y,double lon,double lat)
+        static byte GroundCover(WorldData world,int tile,double x,double y,double lon,double lat,
+            float riverDistance=float.PositiveInfinity)
         {
-            if (!FlatPhysicalTrees.AllowsGrass(world,tile,x,y,lon,lat))return 1;
+            if (!FlatPhysicalTrees.AllowsGrass(world,tile,x,y,lon,lat,ref riverDistance))return 1;
             if (world.Facts.Vegetation[tile]==VegetationCover.Marsh)return 3;
             var curves=world.Facts.RiverCurves;
             if (world.Facts.HalfWidth[tile]>.01f || (curves!=null && curves.TileSegmentCount(tile)>0))
             {
-                float bank=FlatWaterGeometry.RiverDistance(world,tile,(float)(x-Math.Floor(x)),(float)(y-Math.Floor(y)));
-                if (bank>0 && bank<.055f)return 3;
+                if(float.IsPositiveInfinity(riverDistance))
+                    riverDistance=FlatWaterGeometry.RiverDistance(world,tile,(float)(x-Math.Floor(x)),(float)(y-Math.Floor(y)));
+                if (riverDistance>0 && riverDistance<.055f)return 3;
             }
             return 2;
         }
