@@ -63,12 +63,50 @@ namespace EmpireCraft.Core
                     (sites ??= new HashSet<int>()).Add(expedition.DestinationTile);
             foreach (var realm in world.LiveRealms)
             {
-                if (!ExtensionManager<Realm, KingdomExtension.KingdomExtraData>._table.TryGetValue(realm, out var record)) continue;
-                var project = record.settlement?.project;
-                if (project != null && project.city < 0 && (uint)project.zone < (uint)world.Map.Count)
-                    (sites ??= new HashSet<int>()).Add(project.zone);
+                int tile = PendingSite(realm);
+                if ((uint)tile < (uint)world.Map.Count) (sites ??= new HashSet<int>()).Add(tile);
             }
             return sites;
+        }
+
+        static int PendingSite(Realm realm)
+        {
+            if (!ExtensionManager<Realm, KingdomExtension.KingdomExtraData>._table.TryGetValue(realm, out var record)) return -1;
+            var project = record.settlement?.project;
+            return project != null && project.city < 0 ? project.zone : -1;
+        }
+
+        // A planner may probe hundreds of cells. Project each reservation only
+        // once, using the current province chart (including any brush edits).
+        // Empty is distinct from an unsurveyed caller. Never enlarge the list
+        // of actual seat positions used for measuring the physical clearances.
+        static readonly HashSet<int> Empty = new HashSet<int>();
+        internal static HashSet<int> ReservedProvinces(EmpireWorld world, HashSet<int> sites)
+        {
+            var map = world.Map.NaturalProvinces;
+            if (sites == null || map == null) return Empty;
+            var blocked = new HashSet<int>();
+            foreach (int tile in sites)
+            {
+                int province = map.ProvinceAt(tile);
+                if (province > 0) blocked.Add(province);
+            }
+            return blocked;
+        }
+
+        // Administrative and spontaneous projects can change within a single
+        // month. Single actions use their live records so abandoning a plan
+        // releases the whole holding immediately. Rechecking the intended seat
+        // remains possible until StateSettlementSystem actually registers it.
+        internal static bool PendingProvince(EmpireWorld world, int province, int except)
+        {
+            foreach (var realm in world.LiveRealms)
+            {
+                int tile = PendingSite(realm);
+                if (tile >= 0 && tile != except && world.Map.NaturalProvinces.ProvinceAt(tile) == province)
+                    return true;
+            }
+            return false;
         }
 
         // Spacing uses tile units across the wrapped grid, as does the route budget.
@@ -123,14 +161,77 @@ namespace EmpireCraft.Core
         {
             if (world == null || (uint)tile >= (uint)world.Map.Count || world.TileCity[tile] >= 0 ||
                 world.Map.Buildings[tile] != Structure.None || EmpireBootstrap.SiteScore(world, tile) < 0) return false;
-            return HasSpaceAndFooting(world, tile, ReservedSites(world, excludedSourceCityId), RuralSites(world));
+            var reserved = ReservedSites(world, excludedSourceCityId);
+            return HasSpaceAndFooting(world, tile, reserved, RuralSites(world), ReservedProvinces(world, reserved), out _);
         }
 
-        static bool HasSpaceAndFooting(EmpireWorld world, int tile, HashSet<int> reserved, HashSet<int> rural)
+        static bool HasSpaceAndFooting(EmpireWorld world, int tile, HashSet<int> reserved, HashSet<int> rural,
+            HashSet<int> held, out bool tight)
         {
-            return WorldOps.CanFoundAt(world, tile) && !ProtectedLand(world, tile) && HasSpacing(world, tile, reserved, rural) && SettlementGround.RoadTile(world.Map, tile) &&
+            tight = false;
+            return WorldOps.CanFoundAt(world, tile, held: held) && !ProtectedLand(world, tile) &&
+                HasSpacing(world, tile, reserved, rural) && SettlementGround.RoadTile(world.Map, tile) &&
                 HasHinterland(world, tile, rural) && SettlementGround.TryFooting(world.Map, tile, false, out var foot) &&
-                SettlementSpacing.Town(world, tile, foot, reserved, rural);
+                SettlementSpacing.Town(world, tile, foot, reserved, rural, out tight);
+        }
+
+        // Only a crowded riverbank needs a second look. Preserve the first
+        // province, its original access route and all preceding settlements.
+        // Two more cardinal steps at most, within the total travel budget.
+        internal static int InlandSeat(EmpireWorld world, int original, HashSet<int> reserved, HashSet<int> rural,
+            HashSet<int> held, int[] route, out int via)
+        {
+            via = -1;
+            var map = world.Map;
+            var units = map.NaturalProvinces;
+            int remaining = route == null ? 2 : MaxTravelSteps - route.Length + 1;
+            if (units == null || remaining <= 0) return original;
+            int province = units.ProvinceAt(original);
+            if (province <= 0 || units.TilesOf(province).Count <= 1) return original;
+            int Room(int tile)
+            {
+                int count = 0;
+                for (int y = -1; y <= 1; y++)
+                for (int x = -1; x <= 1; x++)
+                {
+                    int next = map.Index(tile % map.Width + x, tile / map.Width + y);
+                    if (units.ProvinceAt(next) == province && world.Settleable(next)) count++;
+                }
+                return count;
+            }
+            int best = original, required = Room(original), most = -1;
+            float firstScore = EmpireBootstrap.SiteScore(world, original), bestScore = -1;
+            // The local disk of radius two contains only thirteen cells.
+            Span<(int Tile, int Via)> nearby = stackalloc (int,int)[13];
+            nearby[0] = (original,-1);
+            int total = 1;
+            for (int i = 0; i < total; i++)
+            {
+                var (start,parent) = nearby[i];
+                if (parent >= 0 || i > 0 && remaining == 1) break;
+                for (int d = 0; d < 4; d++)
+                {
+                    int tile = map.Neighbor(start,d);
+                    if (units.ProvinceAt(tile) != province || !world.Settleable(tile) || map.Buildings[tile] == Structure.Settlement ||
+                        route != null && Array.IndexOf(route,tile) >= 0 || rural?.Contains(tile) == true || ProtectedLand(world,tile) ||
+                        !SettlementGround.RoadTile(map,tile) || !SettlementGround.RoadEdge(map,start,tile)) continue;
+                    bool seen = false;
+                    for (int k = 0; k < total; k++) if (nearby[k].Tile == tile) { seen = true; break; }
+                    if (seen) continue;
+                    nearby[total++] = (tile,i == 0 ? -1 : start);
+                    if (map.Buildings[tile] != Structure.None) continue;
+                    float score = EmpireBootstrap.SiteScore(world,tile);
+                    if (score < firstScore * .45f) continue;
+                    int room = Room(tile);
+                    if (room < required || room < most || room == most && score <= bestScore) continue;
+                    if (!HasSpaceAndFooting(world,tile,reserved,rural,held,out bool tight) || tight) continue;
+                    best = tile;
+                    via = i == 0 ? -1 : start;
+                    bestScore = score;
+                    most = room;
+                }
+            }
+            return best;
         }
 
         public static bool TryPlan(EmpireWorld world, City source, out int[] route)
@@ -143,6 +244,7 @@ namespace EmpireCraft.Core
             var rural = RuralSites(world);
             if (!CanTraverse(world, source.Tile, realmId, rural) || world.TileCity[source.Tile] != source.Id) return false;
             var reserved = ReservedSites(world, -1);
+            var held = ReservedProvinces(world, reserved);
 
             // One breadth-first search chooses the closest viable site and records
             // its real walking route. Within each distance prefer better city soil
@@ -160,7 +262,7 @@ namespace EmpireCraft.Core
                     int tile = map.Neighbor(nodes[i].Tile, d);
                     if (tile < 0 || reached.Contains(tile)) continue;
                     if (!CanTraverse(world, tile, realmId, rural) ||
-                        world.TileCity[tile] < 0 && WorldOps.ProvinceObstacle(world, tile, null) != null)
+                        world.TileCity[tile] < 0 && WorldOps.ProvinceObstacle(world, tile, null, held: held) != null)
                     {
                         reached.Add(tile);
                         continue;
@@ -180,13 +282,23 @@ namespace EmpireCraft.Core
                 });
                 foreach (var candidate in candidates)
                 {
-                    if (!HasSpaceAndFooting(world, candidate.Tile, reserved, rural)) continue;
+                    if (!HasSpaceAndFooting(world, candidate.Tile, reserved, rural, held, out bool tight)) continue;
                     route = new int[steps + 1];
                     int node = candidate.Node;
                     for (int s = steps; s >= 0; s--)
                     {
                         route[s] = nodes[node].Tile;
                         node = nodes[node].Parent;
+                    }
+                    if (tight)
+                    {
+                        int inland = InlandSeat(world, candidate.Tile, reserved, rural, held, route, out var via);
+                        if (inland != candidate.Tile)
+                        {
+                            Array.Resize(ref route, route.Length + (via < 0 ? 1 : 2));
+                            if (via >= 0) route[route.Length - 2] = via;
+                            route[route.Length - 1] = inland;
+                        }
                     }
                     return true;
                 }

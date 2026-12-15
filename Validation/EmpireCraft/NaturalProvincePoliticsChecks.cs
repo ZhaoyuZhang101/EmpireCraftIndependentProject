@@ -41,6 +41,11 @@ public static partial class RulesChecks
         Check(world.Cities.Count > world.Realms.Count, "The generated opening includes connected secondary settlements.");
         CheckProvinceClaimsAndConquest();
         CheckProvincePioneers();
+        ProvinceReservations();
+        ProvinceSeatClearance();
+        ProvinceCapitalClearance();
+        ProvinceFarmClearance();
+        ProvinceVillageOwner();
         CheckHistoricalProvinceHoldings();
         CheckPlannedCounty();
         CheckProvinceBrushOwnership();

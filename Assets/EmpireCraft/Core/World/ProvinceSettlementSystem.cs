@@ -205,12 +205,13 @@ namespace EmpireCraft.Core
             bool manual = false)
         {
             reason = null;
-            if (world?.Map == null || capital == null || !capital.Alive)
+            if (world?.Map == null || !ReferenceEquals(world, EmpireWorld.Current) || capital == null ||
+                capital.World != world || !capital.Alive || capital.Realm?.Alive != true)
             {
                 reason = "settlement_place_no_city";
                 return null;
             }
-            if ((uint)tile >= (uint)world.Map.Count || world.TileCity[tile] != capital.Id)
+            if ((uint)tile >= (uint)world.Map.Count || world.CityAt(tile) != capital)
             {
                 reason = "settlement_outside_capital";
                 return null;
@@ -252,7 +253,7 @@ namespace EmpireCraft.Core
                 }
             }
 
-            if (!manual && !SettlementGround.TryFooting(map, tile, true, out _))
+            if (!manual && (!SettlementGround.RoadTile(map, tile) || !SettlementGround.TryFooting(map, tile, true, out _)))
             {
                 reason = "settlement_place_no_land";
                 return null;
@@ -281,8 +282,9 @@ namespace EmpireCraft.Core
         /// </summary>
         public static bool TryPromoteSubordinate(EmpireWorld world, City capital, RuralSettlement s)
         {
-            if (world == null || capital == null || !capital.Alive || s == null || s.cleared || s.fort || s.ruined_at >= 0d)
-                return false;
+            if (world == null || !ReferenceEquals(world, EmpireWorld.Current) || capital == null || capital.World != world ||
+                !capital.Alive || capital.Realm?.Alive != true || s == null || s.cleared || s.fort || s.ruined_at >= 0d ||
+                RuralSettlementSystem.At(s.x, s.y) != s || RuralSettlementSystem.CityOf(s) != capital) return false;
             var current = StageOf(s);
             if (current >= SubordinateSettlementStage.LargeCity) return false;
 

@@ -54,13 +54,28 @@ namespace EmpireCraft.Core
                     bool near=false;foreach(int s in sites)if(w.Distance(s,t)<separation){near=true;break;}
                     if(near)continue;
                     taken[t]=true;
-                    if(localFounding && !PioneerLand.ValidDestination(w,t,-1))continue;
+                    if(localFounding ? !PioneerLand.ValidDestination(w,t,-1) :
+                        !WorldOps.CanFoundAt(w,t) || !SettlementGround.RoadTile(m,t)) continue;
                     // Capitals are sampled before any claims appear in TileCity.
                     // Test the sub-tile positions of already reserved seats too.
                     if(!SettlementGround.TryFooting(m,t,false,out var foot) ||
-                        !SettlementSpacing.Town(w,t,foot,seats,null))continue;
-                    seats.Add(t);
-                    sites.Add(t);
+                        !SettlementSpacing.Town(w,t,foot,seats,null,out bool tight))continue;
+                    int seat = t;
+                    if (tight && province > 0)
+                    {
+                        int inland = PioneerLand.InlandSeat(w,t,seats,null,seatProvinces,null,out _);
+                        // Keep the original capital dispersion even if a nearby
+                        // plot looks better against just the closest river bank.
+                        if (inland != t)
+                        {
+                            bool open = true;
+                            foreach (int other in sites)
+                                if (w.Distance(other,inland) < separation) { open = false; break; }
+                            if (open) seat = inland;
+                        }
+                    }
+                    seats.Add(seat);
+                    sites.Add(seat);
                     if (province > 0) seatProvinces.Add(province);
                 }
                 if (sites.Count == 0 || separation == minimum) break;

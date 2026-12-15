@@ -33,7 +33,7 @@ namespace EmpireCraft.Core
             if (frontiers.Count == 0 || world.PioneerFrontierMonth == world.Month) return;
             world.PioneerFrontierMonth = world.Month;
             var rural = PioneerLand.RuralSites(world);
-            HashSet<int> reserved = null;
+            HashSet<int> reserved = null, held = null;
             int remaining = frontiers.Count, surveys = 0;
             // Rotate serviced links to the back, so even a blocked pass cannot starve another settlement.
             while (remaining-- > 0 && surveys < MonthlyBudget)
@@ -48,9 +48,13 @@ namespace EmpireCraft.Core
                 if (world.Month - link.LastSurveyMonth >= Season && colony.Population >= 1 &&
                     (colony.GetOrCreate(true)?.OccupiedStatus?.Count ?? 0) == 0)
                 {
-                    if (surveys++ == 0) reserved = PioneerLand.ReservedSites(world, -1);
+                    if (surveys++ == 0)
+                    {
+                        reserved = PioneerLand.ReservedSites(world, -1);
+                        held = PioneerLand.ReservedProvinces(world, reserved);
+                    }
                     link.LastSurveyMonth = world.Month;
-                    if (link.Survey(world, colony, rural, reserved))
+                    if (link.Survey(world, colony, rural, reserved, held))
                     {
                         colony.HasPioneerFrontier = false;
                         continue;
@@ -60,7 +64,7 @@ namespace EmpireCraft.Core
             }
         }
 
-        bool Survey(EmpireWorld world, City colony, HashSet<int> rural, HashSet<int> reserved)
+        bool Survey(EmpireWorld world, City colony, HashSet<int> rural, HashSet<int> reserved, HashSet<int> held)
         {
             var source = world.CityByKey(SourceId);
             if (SourceId >= 0)
@@ -104,6 +108,7 @@ namespace EmpireCraft.Core
                     int dx = Math.Abs(next % map.Width - x);
                     if (Math.Min(dx, map.Width - dx) + Math.Abs(next / map.Width - y) > Radius) continue;
                     var holder = world.CityAt(next);
+                    if (holder == null && held.Count > 0 && held.Contains(map.NaturalProvinces.ProvinceAt(next))) continue;
                     if (holder != null && (holder.Realm != colony.Realm || !holder.Alive ||
                         holder.GetOrCreate(true)?.OccupiedStatus?.Count > 0)) continue;
                     City builder = current.Builder;
@@ -113,7 +118,7 @@ namespace EmpireCraft.Core
                         var bank = holding ?? holder;
                         int land = holding == null ? here : next;
                         if ((bank == colony || !bank.HasPioneerFrontier) && CityExpansionPatch.CanClaimZone(bank, world.CellAt(land)) &&
-                            WorldOps.ProvinceObstacle(world, land, bank) == null)
+                            WorldOps.ProvinceObstacle(world, land, bank, held: held) == null)
                         {
                             builder = bank;
                             claim = land;

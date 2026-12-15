@@ -49,9 +49,21 @@ public static partial class RulesChecks
         var map = world.Map;
         var plots = new List<(int id, SettlementGround.Footing foot, double radius)>();
         double palisade = Math.Sqrt(CityGrowth.TargetArea(0, 600) / Math.PI);
+        void VerifySeat(int tile, SettlementGround.Footing foot, City city)
+        {
+            double x = (.5 + foot.Longitude / (Math.PI*2))*map.Width;
+            double y = (.5 + foot.Latitude / Math.PI)*map.Height;
+            int at = map.Index((int)Math.Floor(x),(int)Math.Floor(y));
+            Check(at == tile && map.NaturalProvinces.ProvinceAt(at) > 0 && world.CityAt(at) == city &&
+                world.RealmAt(at) == city.Realm && SettlementGround.DryWorkPoint(map,at,x,y),
+                $"The actual surveyed centre of {tile} must lie on its own dry provincial land.");
+        }
         foreach (var city in world.Cities)
-            if (SettlementGround.TryFooting(map, city.Tile, false, out var seat))
-                plots.Add((city.Id, seat, palisade));
+        {
+            Check(SettlementGround.TryFooting(map, city.Tile, false, out var seat), "An opening city needs a surveyed seat.");
+            VerifySeat(city.Tile, seat, city);
+            plots.Add((city.Id, seat, palisade));
+        }
         int towns = plots.Count;
         foreach (var rural in RuralSettlementSystem.Save())
         {
@@ -59,10 +71,11 @@ public static partial class RulesChecks
             Check(world.CityAt(tile) != null && SettlementGround.RoadTile(map, tile),
                 $"Village {rural.id} needs an inhabited, walkable province.");
             Check(SettlementGround.TryFooting(map, tile, true, out var farm), "A village needs a dry plot.");
+            VerifySeat(tile, farm, RuralSettlementSystem.CityOf(rural));
             plots.Add((-rural.id, farm, CityLayout.VillageHouseReach((int)ProvinceSettlementSystem.StageOf(rural)) + 7));
         }
         int villages = plots.Count - towns;
-        Check(villages > 0 && villages <= (world.Cities.Count + 4) / 5, "Retain separate farms within the opening budget.");
+        Check(villages == (world.Cities.Count + 4) / 5, "These four openings have enough land to retain the full farm budget.");
         double least = double.MaxValue, between = double.MaxValue;
         for (int i = 0; i < plots.Count; i++)
         for (int j = 0; j < i; j++)

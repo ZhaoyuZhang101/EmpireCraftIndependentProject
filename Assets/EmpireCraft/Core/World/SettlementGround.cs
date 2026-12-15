@@ -349,18 +349,28 @@ namespace EmpireCraft.Core
                     int order = scoreB.CompareTo(scoreA);
                     return order != 0 ? order : a.CompareTo(b);
                 });
+                int selected = -1, province = -1;
+                float equivalent = 0;
                 foreach (int candidate in options)
                 {
+                    if (province > 0 && (map.NaturalProvinces.ProvinceAt(candidate) != province ||
+                        EmpireBootstrap.SiteScore(core, candidate) < equivalent)) continue;
                     if (RuralSettlementSystem.At(candidate % map.Width, candidate / map.Width) != null ||
-                        !SettlementSpacing.Village(core, candidate, SubordinateSettlementStage.Village)) continue;
-                    // Found the anchored, saveable rural settlement before extending its
-                    // parent city's territory. All eligibility checks have already passed.
-                    var record = RuralSettlementSystem.Add(candidate % map.Width, candidate / map.Width, false, 0, false);
-                    if (core.TileCity[candidate] < 0) WorldOps.ClaimTile(core, city, candidate);
-                    RuralSettlementSystem.Label(record); // Persist its culture's opening name once, while this world is active.
-                    return true;
+                        !SettlementSpacing.Village(core, candidate, SubordinateSettlementStage.Village, out bool tight)) continue;
+                    if (!tight) { selected = candidate; break; }
+                    if (selected >= 0) continue;
+                    // A narrow farm is still a valid fallback. Only trade it for
+                    // equally productive land under the same provincial title.
+                    selected = candidate;
+                    province = map.NaturalProvinces?.ProvinceAt(candidate) ?? 0;
+                    if (province <= 0) break;
+                    equivalent = EmpireBootstrap.SiteScore(core, candidate) * .75f;
                 }
-                return false;
+                if (selected < 0) return false;
+                var record = RuralSettlementSystem.Add(selected % map.Width, selected / map.Width, false, 0, false);
+                if (core.TileCity[selected] < 0) WorldOps.ClaimTile(core, city, selected);
+                RuralSettlementSystem.Label(record);
+                return true;
             }
         }
 

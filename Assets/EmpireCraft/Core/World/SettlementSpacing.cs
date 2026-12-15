@@ -23,25 +23,30 @@ namespace EmpireCraft.Core
         }
 
         internal static bool Town(EmpireWorld world, int tile, SettlementGround.Footing foot,
-            HashSet<int> reserved, HashSet<int> rural) =>
-            Clear(world, tile, foot, Stockade, false, reserved, rural, -1);
+            HashSet<int> reserved, HashSet<int> rural, out bool tight) =>
+            Clear(world, tile, foot, Stockade, false, reserved, rural, -1, out tight);
+
+        internal static bool Village(EmpireWorld world, int tile, SubordinateSettlementStage stage, int suburbOf = -1) =>
+            Village(world, tile, stage, out _, suburbOf);
 
         internal static bool Village(EmpireWorld world, int tile, SubordinateSettlementStage stage,
-            int suburbOf = -1)
+            out bool tight, int suburbOf = -1)
         {
+            tight = false;
             if (!SettlementGround.TryFooting(world.Map, tile, true, out var foot)) return false;
-            return Clear(world, tile, foot, Radius(stage), true, null, PioneerLand.RuralSites(world), suburbOf);
+            return Clear(world, tile, foot, Radius(stage), true, null, PioneerLand.RuralSites(world), suburbOf, out tight);
         }
 
         static bool Clear(EmpireWorld world, int tile, SettlementGround.Footing foot, double radius,
-            bool village, HashSet<int> reserved, HashSet<int> rural, int suburbOf)
+            bool village, HashSet<int> reserved, HashSet<int> rural, int suburbOf, out bool tight)
         {
+            tight = false;
             var map = world.Map;
             int x = tile % map.Width, y = tile / map.Width;
             double unit = 2 * Math.PI / map.Width;
             // Include the sub-tile displacement chosen by TryFooting on each
             // shore. At a pole this band may cover every longitude in a row.
-            double widestGap = village ? Headland : TownBelt;
+            double widestGap = village ? Headland * 2 : TownBelt;
             int reach = (int)Math.Ceiling((radius + Stockade + widestGap) * SettlementGround.MetreInTiles + 1);
             double lat = Math.Min(Math.PI * .5, Math.Abs(foot.Latitude) + (reach + 1) * unit);
             int east = Math.Min(map.Width / 2, (int)Math.Ceiling(reach / Math.Max(.0001, Math.Cos(lat))) + 1);
@@ -75,7 +80,17 @@ namespace EmpireCraft.Core
                     double b = Math.Sin((foot.Longitude - other.Longitude) * .5);
                     double limit = Math.Sin(minimum * .5);
                     double distance = a*a + b*b * Math.Cos(foot.Latitude) * Math.Cos(other.Latitude);
-                    if (distance >= limit*limit) continue;
+                    if (distance >= limit*limit)
+                    {
+                        if (village && !attached)
+                        {
+                            // Prefer two field margins where a comparable parcel
+                            // exists. One remains enough on a confined site.
+                            double both = Math.Sin((minimum + Headland * Math.Min(foot.Scale, other.Scale)) * .5);
+                            if (distance < both * both) tight = true;
+                        }
+                        continue;
+                    }
                     // On separate banks an unbridged channel is itself a
                     // boundary. Keep two 47.5 m riverfronts even here.
                     if (gap != TownBelt) return false;
@@ -89,6 +104,10 @@ namespace EmpireCraft.Core
                     else return false;
                     double reduced = Math.Sin((minimum - (TownBelt - clearance) * Math.Min(foot.Scale, other.Scale)) * .5);
                     if (distance < reduced * reduced) return false;
+                    // Below three quarters of the normal green belt, keep
+                    // the legal seat as a fallback and look inland first.
+                    double preferred = Math.Sin((minimum - TownBelt * .25 * Math.Min(foot.Scale, other.Scale)) * .5);
+                    if (distance < preferred * preferred) tight = true;
                 }
             }
             return true;

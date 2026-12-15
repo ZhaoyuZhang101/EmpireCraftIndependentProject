@@ -4,9 +4,9 @@ namespace EmpireCraft.Core
 {
     public static partial class WorldOps
     {
-        internal static bool CanFoundAt(EmpireWorld world, int tile, City releasing = null) =>
+        internal static bool CanFoundAt(EmpireWorld world, int tile, City releasing = null, HashSet<int> held = null) =>
             (uint)tile < (uint)world.Map.Count && world.Settleable(tile) && world.TileCity[tile] == (releasing?.Id ?? -1) &&
-            (releasing == null || CanReleaseLand(world, releasing, tile)) && ProvinceObstacle(world, tile, null, releasing) == null;
+            (releasing == null || CanReleaseLand(world, releasing, tile)) && ProvinceObstacle(world, tile, null, releasing, held) == null;
 
         // A click anywhere in a province is valid if one of its free cells has an open
         // land crossing with the city. Ordinary surveys usually supply that very cell.
@@ -43,12 +43,13 @@ namespace EmpireCraft.Core
         // An old save can have several historical owners in one natural province. Their titles,
         // seats and original tile lists survive loading verbatim. Only a sole owner may complete
         // a partial province through normal expansion. A new settlement needs a wholly free one.
-        internal static string ProvinceObstacle(EmpireWorld world, int tile, City city, City releasing = null)
+        internal static string ProvinceObstacle(EmpireWorld world, int tile, City city, City releasing = null, HashSet<int> held = null)
         {
             var provinces = world.Map.NaturalProvinces;
             if (provinces == null) return null;
             int province = provinces.ProvinceAt(tile);
             if (province == 0) return "god_fail_water";
+            if (held?.Contains(province) == true) return "god_fail_owned";
             bool active = ReferenceEquals(EmpireWorld.Current, world);
             bool hasWilderness = active && WildernessSystem.Regions.Count > 0;
             int foundingPlot = city == null && active ? WildernessPlotSystem.IdAt(tile) : -1;
@@ -70,6 +71,8 @@ namespace EmpireCraft.Core
                 if (plot >= 0 && !WildernessPlotSystem.MayTake(city, world.CellAt(member)) &&
                     (plot != foundingPlot || WildernessPlotSystem.Taken(world.CellAt(member)))) return "god_fail_plot";
             }
+            if (held == null && active && PioneerLand.PendingProvince(world, province, city == null ? tile : -1))
+                return "god_fail_owned";
             return null;
         }
 
