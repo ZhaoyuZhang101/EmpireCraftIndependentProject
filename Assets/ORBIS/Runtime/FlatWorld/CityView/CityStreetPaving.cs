@@ -119,11 +119,9 @@ namespace Orbis.Flat
                     if (r.Touches(other)) neighbours.Add(other);
                 }
                 if(border!=null) AddBorderCuts(r,border,neighbours,nearby);
-                int sidewalkStart = mesh.Footways.Count, vertexStart = mesh.vertices.Count;
-                mesh.Street(r, neighbours, city.Era, nearby);
-                if(r.Join)mesh.JoinedSpans++;
-                if (city.Era >= 5 && !r.Join) mesh.SurveyMarkings(g, r, nearby, sidewalkStart, vertexStart);
+                mesh.PaveStreet(g,r,neighbours,nearby,city.Era,soil);
             }
+            if(border!=null && city.Era>=5)mesh.MarkJoinedCrossings(border);
             mesh.bridgeStart=mesh.vertices.Count;
             mesh.bridgeIndex=mesh.triangles.Count;
             foreach(var span in layout.Bridges)
@@ -164,6 +162,9 @@ namespace Orbis.Flat
 
             public readonly bool Join;
             public readonly StreetClass Kind;
+            public bool StartMouth,EndMouth,OpenStart,OpenEnd;
+            public double ChainAt,ChainLength,StartSlope,EndSlope;
+            public JoinedPaint Curve;
 
             public Road(CityStreetGraph graph, StreetEdge e, int era, Color32 soil)
                 : this(e.Id,graph.PA(e),graph.PB(e),e.Class,graph.PavedHalfWidth(e.Class),e.Bridge,e.Era,era,soil,false) { }
@@ -179,6 +180,7 @@ namespace Orbis.Flat
                 Length = (B - A).Length; U = (B - A).Normalized; L = U.Perp;
                 Tracks = era <= 1;
                 Half = half;
+                ChainLength=Length;
                 if (Rail || Length <= .001) return;
                 Walk = Tracks ? Half : .32 + Half * .163;
                 bool lane = kind == StreetClass.Lane, local = kind == StreetClass.Street;
@@ -315,6 +317,9 @@ namespace Orbis.Flat
         {
             for (int i = 0; i < Sectors; i++)
             {
+                // A marking break inside a straight street is not a new
+                // cul-de-sac. Its two rectangular arms share a flush edge.
+                if(i!=0 && i!=Side && (i<Side ? road.OpenEnd : road.OpenStart))continue;
                 Plane plane = road.Planes[i];
                 var poly = Rent();
                 if (i == 0) poly.Add(road.A);
@@ -529,7 +534,15 @@ namespace Orbis.Flat
                 // Setts continue across collinear splits. Paint is local to the link so it
                 // can stop short of a crossing. Both origins belong to the survey, never the view.
                 if (!marked) tex.x = (float)CityPoint.Dot(p, r.U);
-                Vertex(V(p, y), normal, colour, tex, surface, (float)(marked ? r.Length * .5 : d * r.Walk));
+                else if(r.Join)
+                {
+                    // Both sides of a bend assign the same station to the
+                    // bisector. The edge line must not restart on each facet.
+                    double from=tex.y*r.StartSlope, to=r.Length+tex.y*r.EndSlope;
+                    double t=(tex.x+r.Length*.5-from)/Math.Max(.001,to-from);
+                    tex.x=(float)(r.ChainAt+Math.Min(1,Math.Max(0,t))*r.Length-r.ChainLength*.5);
+                }
+                Vertex(V(p, y), normal, colour, tex, surface, (float)(marked ? r.ChainLength * .5 : d * r.Walk));
             }
             Fan(start);
         }

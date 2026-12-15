@@ -26,10 +26,22 @@ namespace Orbis.Flat
                 var projection=join.Into(key);
                 var pivot=owns?path[path.Length-1]:path[0];
                 int farKey=join.Other(key);
+                var paint=owns && join.Era>=5 ? new JoinedPaint() : null;
+                double chain=0,station=0;
+                for(int i=1;i<path.Length;i++)chain+=CityPoint.Distance(path[i-1],path[i]);
                 for(int i=1;i<path.Length;i++)
                 {
                     var leg=new Road(segment++,path[i-1],path[i],join.Kind,radius,false,join.Era,join.Era,soil,true);
                     if(leg.Length<=.001)continue;
+                    leg.Curve=paint;
+                    leg.StartMouth=i==1;
+                    leg.EndMouth=i==path.Length-1;
+                    leg.ChainAt=station;
+                    leg.ChainLength=chain;
+                    double Mitre(CityPoint u)=>-CityPoint.Dot(u,leg.L)/Math.Max(.25,1+CityPoint.Dot(leg.U,u));
+                    if(i>1)leg.StartSlope=Mitre((path[i-1]-path[i-2]).Normalized);
+                    if(i+1<path.Length)leg.EndSlope=Mitre((path[i+1]-path[i]).Normalized);
+                    station+=leg.Length;
                     border.Add(leg);
                     if(owns && leg.InView(centre,extent))visible.Add(leg);
                 }
