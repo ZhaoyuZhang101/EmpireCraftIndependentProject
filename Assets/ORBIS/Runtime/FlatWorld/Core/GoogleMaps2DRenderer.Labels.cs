@@ -5,6 +5,57 @@ namespace Orbis.Flat
 {
     public sealed partial class GoogleMaps2DRenderer
     {
+        readonly List<(string dir,CivicUse use,CityPoint centre,int size)> groups=new();
+
+        string Compass(CityPoint at)
+        {
+            var d=at-city.Site.Centre;
+            if(d.Length<52)return "中";
+            if(Math.Abs(d.X)>2.25*Math.Abs(d.Y))return d.X<0?"西":"东";
+            if(Math.Abs(d.Y)>2.25*Math.Abs(d.X))return d.Y<0?"南":"北";
+            return (d.X<0?"西":"东")+(d.Y<0?"南":"北");
+        }
+
+        void SurveyDistricts()
+        {
+            var labels=new Dictionary<(string,CivicUse),(CityPoint sum,List<CityPoint> blocks)>();
+            foreach(ref readonly var lot in audit.Parcels.AsSpan())
+            {
+                if(lot.Lot.Outline==null || !CityGeometry.Contains(lot.Lot.Outline,lot.Centre))continue;
+                var use=lot.Use switch
+                {
+                    CivicUse.Towers or CivicUse.Flats=>CivicUse.Homes, CivicUse.Shops=>CivicUse.Commerce,_=>lot.Use
+                };
+                var key=(Compass(lot.Centre),use);
+                labels.TryGetValue(key,out var cell);
+                cell.blocks??=new List<CityPoint>();
+                cell.blocks.Add(lot.Centre);
+                labels[key]=(cell.sum+lot.Centre,cell.blocks);
+            }
+            foreach(var pair in labels)
+            {
+                var value=pair.Value;
+                if(value.blocks.Count<4 && pair.Key.Item2!=CivicUse.Park)continue;
+                // For a crescent around a harbour the arithmetic centre
+                // is at sea. Anchor to a real lot of this neighbourhood.
+                var centre=value.sum*(1.0/value.blocks.Count);
+                CityPoint anchor=default;double best=double.MaxValue;
+                foreach(var block in value.blocks)
+                {
+                    double d=(block-centre).Length;
+                    if(d>=best)continue;
+                    best=d;anchor=block;
+                }
+                groups.Add((pair.Key.Item1,pair.Key.Item2,anchor,value.blocks.Count));
+            }
+            groups.Sort((a,b)=>
+            {
+                int n=b.size.CompareTo(a.size);
+                if(n==0)n=a.use.CompareTo(b.use);
+                return n!=0?n:string.CompareOrdinal(a.dir,b.dir);
+            });
+        }
+
         sealed partial class Paper
         {
             // Captions live above the vector ink. They share the same ground
@@ -144,42 +195,15 @@ namespace Orbis.Flat
                 }
             }
 
-            string Compass(CityPoint at)
-            {
-                var d=at-map.city.Site.Centre;
-                if(d.Length<52)return "中";
-                if(Math.Abs(d.X)>2.25*Math.Abs(d.Y))return d.X<0?"西":"东";
-                if(Math.Abs(d.Y)>2.25*Math.Abs(d.X))return d.Y<0?"南":"北";
-                return (d.X<0?"西":"东")+(d.Y<0?"南":"北");
-            }
-
+            string Compass(CityPoint point)=>map.Compass(point);
             void Districts()
             {
-                var labels=new Dictionary<(string,CivicUse),(CityPoint sum,int count)>();
-                foreach(ref readonly var lot in map.audit.Parcels.AsSpan())
-                {
-                    if(!Visible(lot.Centre,20))continue;
-                    var use=lot.Use switch
-                    {
-                        CivicUse.Towers or CivicUse.Flats=>CivicUse.Homes, CivicUse.Shops=>CivicUse.Commerce,_=>lot.Use
-                    };
-                    var key=(Compass(lot.Centre),use);
-                    labels.TryGetValue(key,out var cell);
-                    labels[key]=(cell.sum+lot.Centre,cell.count+1);
-                }
-                var groups=new List<(string dir,CivicUse use,CityPoint centre,int size)>();
-                foreach(var pair in labels)
-                {
-                    var value=pair.Value;
-                    if(value.count<(LogicalScale>.55?4:9) && pair.Key.Item2!=CivicUse.Park)continue;
-                    groups.Add((pair.Key.Item1,pair.Key.Item2,value.sum*(1.0/value.count),value.count));
-                }
-                groups.Sort((a,b)=>b.size.CompareTo(a.size));
                 int max=Math.Max(2,(int)(width*height/(design*design*72000)));
                 var placed=new List<CityPoint>();
-                foreach(var g in groups)
+                foreach(var g in map.groups)
                 {
                     if(placed.Count>=max)break;
+                    if((g.size<9 && LogicalScale<=.55 && g.use!=CivicUse.Park) || !Visible(g.centre,0))continue;
                     string tail=g.use switch
                     {
                         CivicUse.Homes=>"街区",CivicUse.Commerce=>"商圈",CivicUse.Farming=>"田园",

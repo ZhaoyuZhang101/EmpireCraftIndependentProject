@@ -11,7 +11,12 @@ internal static class CityAtlasRegression
 {
     sealed class Bend:ICityGroundLimits
     {
-        public bool IsWater(double x,double y)=>Math.Abs(y-344-66*Math.Sin(x/202))<47;
+        internal int Samples;
+        public bool IsWater(double x,double y)
+        {
+            Samples++;
+            return Math.Abs(y-344-66*Math.Sin(x/202))<47;
+        }
         public bool IsSteep(double x,double y)=>x< -900 && y>258;
         public bool StopRoad(double x,double y)=>IsSteep(x,y);
     }
@@ -27,7 +32,8 @@ internal static class CityAtlasRegression
     {
         var outDir=args.Length>1?args[1]:null;
         if(outDir!=null)Directory.CreateDirectory(outDir);
-        var site=new CitySite{Terrain=new Bend(),HalfExtent=3400,Seed=8521,Form=CityForm.Grid};
+        var ground=new Bend();
+        var site=new CitySite{Terrain=ground,HalfExtent=3400,Seed=8521,Form=CityForm.Grid};
         site.AddTrunks(-.37,.88,2.6,-1.55);
         var city=new CityGrowth(CityChronicle.Preview(site,MetropolitanStyle.CastleRail));
         foreach(var (e,n) in CityChronicle.Plan(7))city.Grow(e,n);
@@ -72,11 +78,31 @@ internal static class CityAtlasRegression
         }
 
         var origin=Print(CityTheme.Streets,view,"street",8.25);
+        int samples=ground.Samples;
         Expect(origin==Print(CityTheme.Streets,view,"repeat",19),"paper changed when daylight moved");
+        Expect(ground.Samples==samples,"a theme repaint repeated the shore survey");
+        // Edge labels must be attached to land. A visible subset is not a
+        // new neighbourhood when the player pans across the same blocks.
+        var first=map.Draw(view,CityTheme.Streets);
+        var panned=map.Draw(view.Panned(57,-39),CityTheme.Streets);
+        int stable=0;
+        foreach(var label in first.Labels.Where(x=>x.Role==AtlasSymbol.District))
+        {
+            var same=panned.Labels.FirstOrDefault(x=>x.Text==label.Text);
+            if(same.Text==null)continue;
+            Expect((label.Point-same.Point).Length<.001,"district drifted with the cursor");
+            Expect(map.ParcelAt(same.Point)>=0,"district floats between blocks");
+            stable++;
+        }
+        Expect(stable>0,"no comparable district anchors");
+        Expect(ground.Samples>samples,"old water stretched instead of sampling the panned view");
         var region=new CityMapViewport(new CityPoint(0,174),1104,654,.405);
         foreach(CityTheme theme in Enum.GetValues<CityTheme>())
             Expect(hashes.Add(Print(theme,region,"theme-"+theme,8.25)),"identical analytical layers "+theme);
+        int inspected=ground.Samples;
         Expect(!hashes.Contains(Print(CityTheme.Traffic,region,"quiet",2)),"night traffic forecast ignored");
+        Expect(ground.Samples==inspected,"commute updates repainted the coast");
+        Console.WriteLine($"Stable district labels {stable}, additional water probes on traffic refresh {ground.Samples-inspected}");
         Expect(anyPoi>0 && districts>0 && roads>0,"not all semantic levels are represented");
         Expect(city.Graph.Encode().SequenceEqual(geometry),"map display mutated street simulation");
         Expect(map.ParcelAt(new CityPoint(-9000,7000))<0,"query snapped a void to a lot");

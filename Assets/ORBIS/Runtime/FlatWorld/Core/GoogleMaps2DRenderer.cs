@@ -17,6 +17,20 @@ namespace Orbis.Flat
         readonly Dictionary<long,List<int>> lots=new Dictionary<long,List<int>>();
         readonly FarmSheet fields;
         readonly CityAtlasRail[] approaches;
+        // The town survey is immutable. Cache one viewport only, never an
+        // unbounded series of textures or a mask from an earlier city.
+        sealed class Coast
+        {
+            public readonly CityMapViewport View;
+            public readonly int Step;
+            // High digit: neighbours across the bank. Low digit: subpixel fill.
+            public readonly byte[] Coverage;
+            public Coast(CityMapViewport view,int step)
+            {View=view;Step=step;Coverage=new byte[view.Width*view.Height];}
+            public bool Matches(CityMapViewport v,int step)=>Step==step && View.Centre.Equals(v.Centre) &&
+                View.Width==v.Width && View.Height==v.Height && View.Scale==v.Scale;
+        }
+        volatile Coast coast;
 
         public GoogleMaps2DRenderer(CityGrowth city,CityLayout layout,ZoningAndLandValueEngine survey,
             FarmSheet fields=null,CityAtlasRail[] approaches=null)
@@ -27,6 +41,7 @@ namespace Orbis.Flat
             this.approaches=approaches??Array.Empty<CityAtlasRail>();
             audit=survey??ZoningAndLandValueEngine.Survey(city,layout);
             if(audit.Parcels.Length!=layout.Lots.Count)throw new ArgumentException("Survey does not match parcel layout");
+            SurveyDistricts();
             var graph=city.Graph;
             streets=CityStreetInk.Trace(graph,true);
             walls=CityStreetWallPlan.Build(city,true);
@@ -166,6 +181,27 @@ namespace Orbis.Flat
                 var surface=(map.city.Site.Terrain as ICityRoadSurvey)?.StreetGround??map.city.Site.Terrain;
                 if(surface==null)return;
                 int step=LogicalScale<=.35?1:2;
+                var coast=map.coast;
+                if(coast==null || !coast.Matches(view,step))
+                {
+                    coast=new Coast(view,step);
+                    TraceCoast(surface,step,coast.Coverage);
+                    map.coast=coast;
+                }
+                var coverage=coast.Coverage;
+                for(int y=0,i=0;y<height;y++)
+                for(int x=0;x<width;x++,i++)
+                {
+                    int code=coverage[i];
+                    if(code==0)continue;
+                    if(code==0x99){Ink(x,y,0xAADAFF);continue;}
+                    double bank=1.0-Math.Min(1,Math.Max(0,(code>>4)-4)/4.0);
+                    Ink(x,y,Mix(0xAADAFF,0x78B6DA,bank),(code&15)/9.0);
+                }
+            }
+
+            void TraceCoast(ICityTerrain surface,int step,byte[] coverage)
+            {
                 int nx=(width+step-1)/step+3,ny=(height+step-1)/step+3;
                 var mask=new byte[nx*ny];
                 for(int j=0;j<ny;j++)
@@ -189,15 +225,14 @@ namespace Orbis.Flat
                     for(int py=y;py<top;py++)
                     for(int px=x;px<right;px++)
                     {
-                        if(wet==9){Ink(px,py,0xAADAFF);continue;}
+                        if(wet==9){coverage[py*width+px]=0x99;continue;}
                         var p=view.Ground(px+.5,py+.5);
                         int count=0;
                         double offset=1/(scale*3);
                         for(int sy=-1;sy<=1;sy++)for(int sx=-1;sx<=1;sx++)
                             if(surface.IsWater(p.X+sx*offset,p.Y+sy*offset))count++;
                         if(count==0)continue;
-                        double bank=1.0-Math.Min(1,Math.Max(0,wet-4)/4.0);
-                        Ink(px,py,Mix(0xAADAFF,0x78B6DA,bank),count/9.0);
+                        coverage[py*width+px]=(byte)((wet<<4)|count);
                     }
                 }
             }
