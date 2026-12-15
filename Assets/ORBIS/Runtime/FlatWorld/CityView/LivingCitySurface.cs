@@ -93,6 +93,7 @@ namespace Orbis.Flat
             surface.SetMatrix(ClipId, frame.Clip);
             surface.SetVector(RadialId, frame.Radial);
             composite.SetFloat(OpacityId, fade * nav.ParchmentSceneryWeight);
+            StreetWeather(nav,tileAngle);
 
             commands.Clear();
             Batches = HousesDrawn = 0;
