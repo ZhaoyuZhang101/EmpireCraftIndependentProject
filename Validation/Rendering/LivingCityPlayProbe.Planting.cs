@@ -174,7 +174,7 @@ namespace Orbis.Flat
                 trees.UnfilteredWindowForValidation=false;
                 trees.TickStreets(view);
                 var actual=trees.ProbePlantingGrass();
-                Report($"GRASS-WINDOW ppm={view.Frame.PixelsPerMetre:F2} full={reference.Count} culled={actual.Count}");
+                Report($"GRASS-WINDOW ppm={view.Frame.PixelsPerMetre:F2} full={reference.Count} window={actual.Count}");
                 Check(reference.Count>0 && reference.SetEquals(actual),"grass projection dropped an in-frame root");
             }
             finally
@@ -184,73 +184,136 @@ namespace Orbis.Flat
             }
         }
 
-        static async Task CompareCanopyFold()
+        static int CanopyPixelChanges(Color32[] a,Color32[] b)
+        {
+            int changed=0;
+            for(int p=0;p<a.Length;p++)
+                if(a[p].r!=b[p].r || a[p].g!=b[p].g || a[p].b!=b[p].b)changed++;
+            return changed;
+        }
+
+        static void CheckCanopySky(string name,OrbisAtmosphereRenderer sky)
+        {
+            // The first Render in a frame may use the previous frame's clouds.
+            // A second Render normally starts fresh, even at an identical clock.
+            var m=sky.view.CloudMaterial;
+            var ground=nav.SurfaceMaterial;
+            var day=app.CalendarDay;
+            float clock=ground.GetFloat("_SkyClock"),weather=m.GetFloat("_ScrollWeatherTime");
+            var first=Shot(name+"-live",true);
+            float active=m.GetFloat("_CloudTemporalActive"),jitter=m.GetFloat("_CloudTemporalJitter");
+            var second=Shot(name+"-live-repeat",true);
+            float next=m.GetFloat("_CloudTemporalActive"),phase=m.GetFloat("_CloudTemporalJitter");
+            var third=Shot(null,true);
+            int changed=CanopyPixelChanges(first,second),repeat=CanopyPixelChanges(second,third);
+            Report($"SKY {name} day={day:R} sky={clock:R} weather={weather:R} history={active}/{next} " +
+                $"jitter={jitter:F4}/{phase:F4} changed={changed} repeat={repeat} ground={ground.shader.name} volume={m.shader.name}");
+            if(changed!=0 || repeat!=0)
+            {
+                int count=0;
+                for(int i=0;i<first.Length && count<12;i++)
+                {
+                    var a=first[i];var b=second[i];var c=third[i];
+                    if(a.r==b.r && a.g==b.g && a.b==b.b && b.r==c.r && b.g==c.g && b.b==c.b)continue;
+                    Report($"SKY-PIXEL {name} ({i%cam.pixelWidth},{i/cam.pixelWidth}) {a}/{b}/{c}");
+                    count++;
+                }
+            }
+            Check(day==app.CalendarDay && weather==m.GetFloat("_ScrollWeatherTime") && clock==ground.GetFloat("_SkyClock"),
+                "weather advanced during camera-only comparison");
+            // This live triplet measures the sky alone. The following clear
+            // control and filtered renders must agree exactly at every zoom.
+            Check(!app.TerrainTrees.IsDrawingModels && app.TerrainTrees.ProbeTreePackets().Length==0,
+                "distant sky check contained local trees");
+        }
+
+        static void CheckCanopyLighting(string name,bool models,bool night,OrbisAtmosphereRenderer sky)
         {
             var trees=app.TerrainTrees;
             var ground=nav.SurfaceMaterial;
-            var clock=ground.GetFloat("_FlatDayNight");
-            var clouds=ground.GetFloat("_FlatCloudShadows");
+            var volume=sky.view;
+            var settings=volume.world.settings;
+            var cloud=volume.CloudMaterial;
+            string[] fields={"_FlatDayNight","_FlatCloudShadows","_FlatClouds","_FlatRain","_FlatLightning"};
+            var saved=fields.Select(key=>ground.GetFloat(key)).ToArray();
             var sun=ground.GetVector("_FlatSun");
+            var volumeSun=volume.VisualSunLocal;
+            float clouds=cloud.GetFloat("_Clouds"),rays=cloud.GetFloat("_GodRays");
+            bool temporal=sky.temporalReprojection,cloudsEnabled=settings.clouds;
             bool original=trees.UnfilteredWindowForValidation;
-            float entry=nav.ReturnPixelsPerTile;
             try
             {
-                foreach(var shot in new[]{("globe",.24f),("fold",.74f),("seam",.99f),("map",1.08f)})
+                var f=nav.LocalFrame;
+                var direction=night ? f.Up*(-1) : f.Up*.55+f.East*.835;
+                var light=new Vector3((float)direction.X,(float)direction.Y,(float)direction.Z).normalized;
+                foreach(string key in fields)ground.SetFloat(key,0);
+                ground.SetFloat("_FlatDayNight",1);
+                ground.SetVector("_FlatSun",light);
+                sky.temporalReprojection=false;
+                settings.clouds=false;
+                volume.SyncVolumeSettings(light,-1,app.CalendarDay);
+                string label=name+(night?"-night":"-day");
+                trees.UnfilteredWindowForValidation=true;
+                trees.Tick(true);
+                var reference=Shot(models?null:label+"-control",true);
+                var packets=trees.ProbeTreePackets();
+                int control=CanopyPixelChanges(reference,Shot(models?null:label+"-repeat",true));
+                trees.UnfilteredWindowForValidation=false;
+                trees.Tick(true);
+                var actual=Shot(label,true);
+                var submitted=trees.ProbeTreePackets();
+                int diff=CanopyPixelChanges(reference,actual),crown=0,shade=0;
+                if(models)
                 {
-                    await CentreOn(site.Location,entry*shot.Item2);
-                    bool globe=shot.Item1=="globe";
-                    Check(nav.IsGlobe==globe && nav.IsTransitioning==(shot.Item1=="fold" || shot.Item1=="seam"),
-                        "camera missed fold sample "+shot.Item1);
-                    foreach(bool night in new[]{false,true})
+                    trees.ProbeTreePass(true,false);
+                    var lit=Shot(null,true);
+                    trees.ProbeTreePass(false,false);
+                    var bare=Shot(null,true);
+                    trees.ProbeTreePass(true,true);
+                    for(int p=0;p<actual.Length;p++)
                     {
-                        var f=nav.LocalFrame;
-                        var direction=night ? f.Up*(-1) : f.Up*.55+f.East*.835;
-                        ground.SetFloat("_FlatDayNight",1);
-                        ground.SetFloat("_FlatCloudShadows",0);
-                        ground.SetVector("_FlatSun",new Vector4((float)direction.X,(float)direction.Y,(float)direction.Z,0));
-                        string label=shot.Item1+(night?"-night":"-day");
-                        trees.UnfilteredWindowForValidation=true;
-                        trees.Tick(true);
-                        var reference=Shot(null,true);
-                        var packets=trees.ProbeTreePackets();
-                        trees.UnfilteredWindowForValidation=false;
-                        trees.Tick(true);
-                        var actual=Shot(label,true);
-                        var submitted=trees.ProbeTreePackets();
-                        int diff=0,crown=0,shade=0;
-                        for(int p=0;p<actual.Length;p++)
-                        {
-                            var a=actual[p];var b=reference[p];
-                            if(a.r!=b.r || a.g!=b.g || a.b!=b.b)diff++;
-                        }
-                        if(!globe)
-                        {
-                            trees.ProbeTreePass(true,false);
-                            var lit=Shot(null,true);
-                            trees.ProbeTreePass(false,false);
-                            var bare=Shot(null,true);
-                            trees.ProbeTreePass(true,true);
-                            for(int p=0;p<actual.Length;p++)
-                            {
-                                if(Math.Abs(bare[p].g-lit[p].g)>=2)crown++;
-                                if(lit[p].g-actual[p].g>=2)shade++;
-                            }
-                        }
-                        Report($"CANOPY {label} ppt={nav.PixelsPerTile:F2} morph={nav.Morph:F4} " +
-                            $"full={packets.Length} window={submitted.Length} changed={diff} leaves={crown} shadows={shade}");
-                        Check(packets.SequenceEqual(submitted) && diff==0,"tree window changed model packets or pixels at "+label);
-                        if(globe)Check(!trees.IsDrawingModels && packets.Length==0,"globe inherited local tree models");
-                        else Check(submitted.Length>0 && crown>0 && (night?shade==0:shade>0),"incorrect canopy or sun shadow at "+label);
+                        if(Math.Abs(bare[p].g-lit[p].g)>=2)crown++;
+                        if(lit[p].g-actual[p].g>=2)shade++;
                     }
                 }
+                Report($"CANOPY {label} ppt={nav.PixelsPerTile:F2} morph={nav.Morph:F4} control={control} " +
+                    $"full={packets.Length} window={submitted.Length} changed={diff} leaves={crown} shadows={shade}");
+                Check(control==0,"clear sky differed between two identical renders at "+label);
+                Check(packets.SequenceEqual(submitted) && diff==0,"tree window changed model packets or pixels at "+label);
+                if(!models)Check(!trees.IsDrawingModels && packets.Length==0,"distant view inherited local tree models at "+label);
+                else Check(submitted.Length>0 && crown>0 && (night?shade==0:shade>0),"incorrect canopy or sun shadow at "+label);
             }
             finally
             {
-                ground.SetFloat("_FlatDayNight",clock);
-                ground.SetFloat("_FlatCloudShadows",clouds);
+                for(int i=0;i<fields.Length;i++)ground.SetFloat(fields[i],saved[i]);
                 ground.SetVector("_FlatSun",sun);
+                settings.clouds=cloudsEnabled;
+                sky.temporalReprojection=temporal;
+                volume.SyncVolumeSettings(volumeSun,-1,app.CalendarDay);
+                cloud.SetFloat("_Clouds",clouds);
+                cloud.SetFloat("_GodRays",rays);
                 trees.UnfilteredWindowForValidation=original;
                 trees.Tick(true);
+            }
+        }
+
+        static async Task CompareCanopyFold()
+        {
+            float entry=nav.ReturnPixelsPerTile;
+            foreach(var (name,scale) in new[]{("globe",.055f),("orbit",.24f),("entry",.38f),
+                ("fold",.74f),("seam",.99f),("map",1.08f)})
+            {
+                await CentreOn(site.Location,entry*scale);
+                bool globe=name=="globe" || name=="orbit";
+                bool models=!globe && name!="entry";
+                Check(nav.IsGlobe==globe && nav.IsTransitioning==(!globe && name!="map"),
+                    "camera missed fold sample "+name);
+                var sky=cam.GetComponents<OrbisAtmosphereRenderer>().SingleOrDefault(v=>v.isActiveAndEnabled && v.view);
+                Check(sky && sky.view.CloudMaterial && sky.view.CloudMaterial.shader.isSupported &&
+                    !nav.UsingShaderPreview && nav.SurfaceMaterial.shader.isSupported,"unavailable sky or surface shader at "+name);
+                if(globe)CheckCanopySky(name,sky);
+                CheckCanopyLighting(name,models,false,sky);
+                CheckCanopyLighting(name,models,true,sky);
             }
         }
 
@@ -411,6 +474,13 @@ namespace Orbis.Flat
             Check(!releasedGrass.Any(p=>cover.Covers(new PlanetLocation(p.lon,p.lat),.119/span)),
                 "submitted tuft on a road or in a building");
             Report($"GRASS roots={low.Count}/{high.Count}, shared={both.Length}, after demolition={releasedGrass.Count}");
+            foreach(float ppm in new[]{24f,60f})
+            {
+                await CentreOn(tuft,span*ppm);
+                await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.StreetsOpaque,"near meadow");
+                Draw();
+                CompareGrassWindow(view);
+            }
             foreach(float ppt in new[]{48f,73f,180f,495f})
             {
                 await CentreOn(site.Location,ppt);

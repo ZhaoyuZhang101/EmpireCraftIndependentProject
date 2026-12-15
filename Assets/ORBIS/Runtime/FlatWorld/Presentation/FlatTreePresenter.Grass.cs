@@ -360,6 +360,7 @@ namespace Orbis.Flat
             {
                 var site = grassSites[i];
                 if(site.Bands==bands && site.LodRank>tier)continue;
+                if(checkRoads && grassRoadMask[i]==1)continue;
                 float weight = grassWeight;
                 if (site.Bands == bands)
                     weight *= Mathf.SmoothStep(0,1,Mathf.InverseLerp(site.LodRank-ramp,site.LodRank+ramp,admitted));

@@ -372,8 +372,19 @@ namespace Orbis.Flat
             float radius=townSurfaceRadius;
             float low=HeightBands.MinimumBed*FlatGlobeGeometry.HeightScale;
             float high=HeightBands.MaximumBed*FlatGlobeGeometry.HeightScale;
+            // A flat chart uses only the bilinear height field under its
+            // lattice. During the fold the coarser spherical field can also
+            // contribute, so retain the global bounds until the fold ends.
+            bool local=false;
             for(int pass=0;pass<2;pass++)
             {
+                if(!local && morph>=1 && FlatGlobeGeometry.TryLocalHeightRange(world,projection.Center,
+                    radius+2e-5,poles,out var metres))
+                {
+                    low=metres.x*FlatGlobeGeometry.HeightScale;
+                    high=metres.y*FlatGlobeGeometry.HeightScale;
+                    local=true;
+                }
                 half=default;
                 float angle=radius*(1-morph)+2*morph*Mathf.Atan(radius*.5f);
                 float cosine=Mathf.Cos(angle);
@@ -406,7 +417,8 @@ namespace Orbis.Flat
                 // Along either chart axis the spherical scale is sin(theta)/r,
                 // decreasing to the last ring. The flat part has positive relief
                 // perspective and an extra northward displacement.
-                float reliefSpan=(high-low)*relief.w;
+                // The smoothed centre height can lag behind a quick pan.
+                float reliefSpan=Mathf.Max(Mathf.Abs(high-relief.y),Mathf.Abs(low-relief.y))*relief.w;
                 float ratio=reliefSpan/FlatGlobeGeometry.ReliefCameraHeight;
                 float minimum=Mathf.Lerp((1+low)*Mathf.Sin(angle)/radius,1/(1+ratio),morph);
                 if(!(minimum>.1f))return false;
