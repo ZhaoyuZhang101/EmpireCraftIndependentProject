@@ -96,6 +96,7 @@ namespace Orbis.Flat
         internal CityStreetAccess(CityGrowth city,CityLayout layout,double extent)
         {
             Era=city.Era;
+            CaptureTwinKeys(city);
             ReserveFields(layout);
             Station=city.Station;
             var g=city.Graph;
