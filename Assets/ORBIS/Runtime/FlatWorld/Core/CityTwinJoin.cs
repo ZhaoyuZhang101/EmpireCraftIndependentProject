@@ -67,6 +67,7 @@ namespace Orbis.Flat
 
     public sealed partial class CityWall
     {
+        internal List<(CityPoint At,double Radius)> JunctionArcs;
         public CityVillageRoad[] VillageRoads=Array.Empty<CityVillageRoad>();
         public CityTwinJoin AtTwin(CityPoint p)
         {
@@ -157,7 +158,7 @@ namespace Orbis.Flat
             var joined=new List<CityTwinJoin>();
             foreach(var twin in Site.Twins)
             {
-                if(!ExpandToSill(twin,joined,out var outline))continue;
+                if(!ExpandToSill(wall,twin,joined,out var outline))continue;
                 Stockade=wall.Outline=outline;
                 joined.Add(twin);
                 wall.Gates.Add(twin.Centre);
@@ -173,7 +174,7 @@ namespace Orbis.Flat
         // Extend only the facing arc. Cast from the two common corners back
         // to the nearest dry old frontage. Prefer a tangent return, falling
         // back towards the town centre in the confined space of a valley.
-        bool ExpandToSill(CityTwinJoin twin,List<CityTwinJoin> joined,out List<CityPoint> result)
+        bool ExpandToSill(CityWall wall,CityTwinJoin twin,List<CityTwinJoin> joined,out List<CityPoint> result)
         {
             result=null;
             var source=Stockade;
@@ -227,6 +228,20 @@ namespace Orbis.Flat
                 return true;
             }
 
+            bool DrySpan(CityPoint from,CityPoint to)
+            {
+                if(Site.Terrain==null)return true;
+                var margin=(to-from).Normalized.Perp*.18;
+                int n=Math.Max(1,(int)Math.Ceiling((to-from).Length*4));
+                for(int j=1;j<=n;j++)
+                {
+                    var p=CityPoint.Lerp(from,to,(double)j/n);
+                    if(Site.Terrain.IsWater(p.X,p.Y) || Site.Terrain.IsWater(p.X+margin.X,p.Y+margin.Y) ||
+                        Site.Terrain.IsWater(p.X-margin.X,p.Y-margin.Y))return false;
+                }
+                return true;
+            }
+
             // A dry straight return can still have a wet tangent at a narrow
             // inlet. Shorten that handle only. Keep the common T, its other bank
             // and every earlier gate fixed. Test the chords actually rendered.
@@ -246,17 +261,7 @@ namespace Orbis.Flat
                         double t=(double)i/count;
                         var to=i==count ? old : q-twin.Across*(h*(1-t)*(1-t)*3*t)+d*(t*t*(2-t));
                         if(i<count)points[i-1]=to;
-                        if(Site.Terrain!=null)
-                        {
-                            var margin=(to-from).Normalized.Perp*.18;
-                            int n=Math.Max(1,(int)Math.Ceiling((to-from).Length*4));
-                            for(int j=1;j<=n;j++)
-                            {
-                                var p=CityPoint.Lerp(from,to,(double)j/n);
-                                if(Site.Terrain.IsWater(p.X,p.Y) || Site.Terrain.IsWater(p.X+margin.X,p.Y+margin.Y) ||
-                                    Site.Terrain.IsWater(p.X-margin.X,p.Y-margin.Y)){dry=false;break;}
-                            }
-                        }
+                        dry=DrySpan(from,to);
                         from=to;
                     }
                     if(dry)return points;
@@ -266,7 +271,9 @@ namespace Orbis.Flat
             (bool tried,double at,CityPoint p,CityPoint[] curve) Cast(CityPoint q,int sign,double slope)=>
                 Hit(q,sign,slope,out var at,out var p) ? (true,at,p,DryReturn(q,p)) : (true,-1,default,null);
 
-            for(int lIndex=0;lIndex<slopes.Length;lIndex++)
+            int startRun=0,endRun=0;
+            bool flush=false;
+            for(int lIndex=0;lIndex<slopes.Length && !flush;lIndex++)
             for(int rIndex=0;rIndex<slopes.Length;rIndex++)
             {
                 if(!starts[lIndex].tried)starts[lIndex]=Cast(sa,-1,slopes[lIndex]);
@@ -326,9 +333,75 @@ namespace Orbis.Flat
                 if(!valid)continue;
                 result=line;
                 bestArea=area;
-                if(lIndex==0 && rIndex==0)return true;
+                startRun=line.Count-startA;
+                endRun=stopB-divider;
+                if(lIndex==0 && rIndex==0){flush=true;break;}
             }
-            return result!=null;
+            if(result==null)return false;
+            int last=twin.Divider.Length>1?twin.Divider.Length-1:1;
+            RoundJunction(result,0,-1,startRun);
+            RoundJunction(result,last,1,endRun);
+            return true;
+
+            // At a constrained T the two dry banks can leave the divider
+            // at very different angles. Fit a circle tangent to the common
+            // frontage and the line to an existing support on this bank.
+            // Keep the survey as is if a quay, gate or old wall gets in the way.
+            void RoundJunction(List<CityPoint> line,int corner,int sign,int available)
+            {
+                int At(int step)=>(corner+line.Count+sign*step)%line.Count;
+                var q=line[corner];
+                var axis=twin.Across*(-1);
+                if(available<2 || CityPoint.Dot(axis,(line[At(1)]-q).Normalized)>.985)return;
+                int k=1;
+                while(k<available && (line[At(k)]-q).Length<14)k++;
+                var p=line[At(k)];
+                var chord=p-q;
+                if(chord.Length<8 || chord.Length>22)return;
+                double x=CityPoint.Dot(axis,chord),y=CityPoint.Dot(axis.Perp,chord);
+                if(x<3 || Math.Abs(y)<.5)return;
+                var side=axis.Perp*Math.Sign(y);
+                y=Math.Abs(y);
+
+                bool Clear(CityPoint a,CityPoint b)
+                {
+                    if(!DrySpan(a,b) || CityGeometry.Intersect(a,b,C,twin.Approach,out _,out _) ||
+                        CityGeometry.Intersect(a,b,twin.Approach,twin.Centre,out _,out _))return false;
+                    for(int j=k;j<line.Count;j++)
+                    {
+                        if((j==k && b.Equals(p)) || (j==line.Count-1 && a.Equals(q)))continue;
+                        if(CityGeometry.Intersect(a,b,line[At(j)],line[At(j+1)],out _,out _))return false;
+                    }
+                    return true;
+                }
+
+                var arc=new List<CityPoint>(12);
+                for(double r=Math.Min(6,chord.Length*.32);r>1.35;r*=.77)
+                {
+                    double angle=Math.Atan2(y-r,x)+Math.Asin(r/Math.Sqrt(x*x+(y-r)*(y-r)));
+                    if(angle>Math.PI*.5)continue;
+                    var tangent=axis*Math.Cos(angle)+side*Math.Sin(angle);
+                    if(CityPoint.Dot(tangent,(line[At(k+1)]-p).Normalized)<.95)continue;
+                    int n=Math.Max(3,(int)Math.Ceiling(angle/.14));
+                    arc.Clear();
+                    var from=q;
+                    for(int t=1;t<=n;t++)
+                    {
+                        double theta=angle*t/n;
+                        var to=q+axis*(r*Math.Sin(theta))+side*(r*(1-Math.Cos(theta)));
+                        if(!Clear(from,to))break;
+                        arc.Add(to);
+                        from=to;
+                    }
+                    if(arc.Count<n || !Clear(from,p))continue;
+                    (wall.JunctionArcs??=new List<(CityPoint,double)>()).Add((q,(q-from).Length));
+                    if(sign<0)arc.Reverse();
+                    int begin=sign>0?corner+1:line.Count-k+1;
+                    line.RemoveRange(begin,k-1);
+                    line.InsertRange(begin,arc);
+                    return;
+                }
+            }
         }
     }
 }

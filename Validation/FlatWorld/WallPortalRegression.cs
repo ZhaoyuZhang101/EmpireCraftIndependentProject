@@ -169,6 +169,10 @@ internal static class WallPortalRegression
             var q=n*102;
             var east=new CityTwinJoin{OtherKey=1,Owner=false,Across=n,Centre=q,
                 Start=q-side*75,End=q+side*122};
+            // The opposite bank flares round an existing hamlet. Leave
+            // the 51 degree survey intact but require a tangent outer course.
+            if(i%2!=0)
+                east.StartBank=Enumerable.Range(0,7).Select(k=>east.Start-n*(4*k)-side*(5*k)).ToArray();
             var west=new CityTwinJoin{OtherKey=2,Owner=true,Across=n*(-1),Centre=q*(-1),
                 Start=q*(-1)+side*55,End=q*(-1)-side*40};
             site.Twins=new[]{east,west};
@@ -184,6 +188,22 @@ internal static class WallPortalRegression
                 Check(ring.Portals.Count(p=>(p.Centre-at).Length<.03)==1 &&
                     !ring.Blocks(at-d,at+d,0,null) && ring.Blocks(at-d,at+d,15,null),
                     id+" missing or blocked common door");
+            }
+            if(east.StartBank.Length>0)
+            {
+                int at=ring.Spans.FindIndex(s=>(s.A-east.Start).Length<.001);
+                var direction=n*(-1);
+                bool smooth=at>=0;
+                for(int j=1;smooth && j<=ring.Spans.Count;j++)
+                {
+                    var span=ring.Spans[(at+ring.Spans.Count-j)%ring.Spans.Count];
+                    var edge=(span.A-span.B).Normalized;
+                    if(CityPoint.Dot(direction,edge)<Math.Cos((j==1?8:12)*Math.PI/180))smooth=false;
+                    if((span.A-east.Start).Length>12)break;
+                    direction=edge;
+                }
+                Check(smooth,id+" sharp turn in the outer wall at a shared divider");
+                Check((east.StartBank[1]-east.Start+n*4+side*5).Length<.001,id+" modified neighbour survey");
             }
             bool Clear(CityPoint a,CityPoint b)
             {

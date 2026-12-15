@@ -74,6 +74,16 @@ namespace Orbis.Flat
                     bool open=!ring.Blocks(before,after,0,null);
                     bool shut=ring.Blocks(before,after,15,null);
                     var corners=new[]{join.Start,join.End}.Count(t=>ring.Spans.Any(s=>(s.A-t).Length<.06));
+                    double Turn(CityPoint corner,int sign)
+                    {
+                        int i=ring.Spans.FindIndex(s=>(s.A-corner).Length<.001);
+                        if(i<0)return 180;
+                        var next=ring.Spans[(i+ring.Spans.Count+sign)%ring.Spans.Count].A;
+                        return Math.Acos(Math.Clamp(CityPoint.Dot(join.Across,(corner-next).Normalized),-1,1))*180/Math.PI;
+                    }
+                    double left=Turn(join.Start,-1),right=Turn(join.End,1);
+                    Report($"  TANGENT {sheet.Site.Key}->{join.OtherKey} start={left:F2} end={right:F2} deg");
+                    if(left>10 || right>10)failed++;
                     int conflicts=0;
                     foreach(var lot in sheet.Plan.Layout.Lots)
                     foreach(var house in lot.Buildings)
@@ -124,6 +134,15 @@ namespace Orbis.Flat
                     await CentreOn(a.Offset(new Vector2((float)x.Start.X,(float)x.Start.Y)),unit*27);
                     await Frames(35);
                     Shot(label+"-corner");
+                }
+                if(pair.Item1==2)
+                {
+                    foreach(var (point,name) in new[]{(x.Start,"inlet"),(x.End,"bend")})
+                    {
+                        await CentreOn(a.Offset(new Vector2((float)point.X,(float)point.Y)),unit*24);
+                        await Frames(48);
+                        Shot(label+"-"+name);
+                    }
                 }
             }
             Report($"TWIN TOTAL joined={joined} failures={failed}");

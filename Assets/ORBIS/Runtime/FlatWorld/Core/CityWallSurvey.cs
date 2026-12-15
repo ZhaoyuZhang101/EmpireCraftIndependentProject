@@ -502,6 +502,15 @@ namespace Orbis.Flat
                     }
                 }
                 double fade=Math.Min(1,room*2/radius);
+                // A surveyed turn at a shared wall must not be smoothed a
+                // second time, especially across the occupied district mask.
+                if(Wall.JunctionArcs!=null)
+                foreach(var arc in Wall.JunctionArcs)
+                {
+                    double gap=(p-arc.At).Length-arc.Radius;
+                    if(gap<=.001)return p;
+                    fade=Math.Min(fade,gap/radius);
+                }
                 delta*=fade*fade*(3-2*fade)/(4*radius);
                 double shift=delta.Length;
                 if(shift<.008)return p;
