@@ -13,6 +13,7 @@ namespace Orbis.Flat
         // House, rowhouse and villa each have six variants at two detail levels.
         const int HouseVariants = 6, HousesPerLevel = 3*HouseVariants;
         readonly Mesh[] houses = new Mesh[4*HousesPerLevel];
+        Mesh[] villageHouses;
         CityStreetHouses.Region region;
         bool finest, primeDetail;
         int modelFrame = -1;
@@ -36,6 +37,11 @@ namespace Orbis.Flat
         {
             foreach (var mesh in houses) ReleaseModel(mesh);
             Array.Clear(houses,0,houses.Length);
+            if(villageHouses!=null)
+            {
+                foreach(var mesh in villageHouses)ReleaseModel(mesh);
+                villageHouses=null;
+            }
         }
 
         static Vector3 P(CityPoint p, float y = 0) => new Vector3((float)p.X, y, (float)p.Y);
@@ -151,7 +157,7 @@ namespace Orbis.Flat
             return mesh;
         }
 
-        bool StreetHouse(CityBuilding b) => plan.Era >= 1 && b.Facility == null && b.Construction == 0 &&
+        bool StreetHouse(CityBuilding b) => (plan.Era >= 1 || b.RuralEra>=1) && b.Facility == null && b.Construction == 0 &&
             !CityLandmarkPlanner.AdaptedShop(b) && !IsSkyline(b) &&
             (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Rowhouse || b.Kind == CityBuildingKind.Villa);
 
@@ -159,7 +165,8 @@ namespace Orbis.Flat
         {
             if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family);
             if(b.VillageWork!=CountryTrade.None)
-                return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,plan.Era,family,finest);
+                return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,
+                    Math.Max(plan.Era,b.RuralEra),family,finest);
             if (StreetHouse(b)) return HouseMesh(b,v,finest);
             if (IsSkyline(b)) return CitySkylineModel(b,v);
             if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family);
@@ -189,6 +196,19 @@ namespace Orbis.Flat
             var kind=b.Kind;
             bool protectedBlock=plan.Era>=4 && plan.City.IsHistoric(b.Centre);
             if ((uint)variant >= HouseVariants) return null;
+            // Distinct generations can share a street. Keep these models
+            // local to the visible village and dispose them with its lots.
+            if(b.RuralEra>0 && b.RuralEra!=plan.Era && kind==CityBuildingKind.House)
+            {
+                villageHouses??=new Mesh[5*HouseVariants*2];
+                int slot=((b.RuralEra-1)*2+(detail?1:0))*HouseVariants+variant;
+                if(!villageHouses[slot])
+                {
+                    villageHouses[slot]=CityStreetHouses.Build(family,b.RuralEra,kind,variant,detail);
+                    BuiltModel();
+                }
+                return villageHouses[slot];
+            }
             // Borrow only identical geometry. Re-evaluate on lookup because a
             // neighbouring plan can outlive a change of the active city.
             var cache = districtOwner != null && districtOwner.region == region && districtOwner.plan.Era == plan.Era

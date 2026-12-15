@@ -87,6 +87,21 @@ namespace EmpireCraft.Core
             return s.size >= 6 ? SubordinateSettlementStage.LargeCity : SubordinateSettlementStage.SmallCity;
         }
 
+        public static int BuildingPeriod(int tier)=>tier<=2?0:tier>=8?5:tier>=6?4:tier-2;
+
+        public static int RuralPeriod(City capital)=>capital==null?1:
+            BuildingPeriod(TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(capital)));
+
+        // Never write the record from a camera-dependent survey. An existing
+        // village without history came from the original two sets of models.
+        // Keep those first facades when migrating, then admit contemporary
+        // ones at the ordinary population thresholds.
+        public static long Periods(RuralSettlement s,int population,int period)
+        {
+            int age=s.building_periods==0?Math.Min(period,1):period;
+            return VillageHistory.Register(s.building_periods,(int)StageOf(s),population,age);
+        }
+
         public static void SetStage(RuralSettlement s, SubordinateSettlementStage stage)
         {
             if (s == null || s.cleared || s.fort) return;
@@ -270,6 +285,8 @@ namespace EmpireCraft.Core
             RuralSettlementSystem.Label(rec);
             CityDistricts.Reset();
 
+            rec.building_periods=VillageHistory.Register(0,(int)initialStage,
+                OverlandEconomyDirector.GetSuburbanPopulation(world,rec,capital),RuralPeriod(capital));
             ProvincialEconomy.Endow(capital,rec,10,6);
             return rec;
         }
@@ -293,6 +310,8 @@ namespace EmpireCraft.Core
             string culture = capital.Realm != null ? TechnologySystem.GetCultureOf(capital.Realm) : "";
             int era = string.IsNullOrEmpty(culture) ? 1 : Math.Max(1, TechnologySystem.GetEraTier(culture));
 
+            if(current<=SubordinateSettlementStage.Town)
+                s.building_periods=Periods(s,pop,BuildingPeriod(era));
             bool promote = current switch
             {
                 SubordinateSettlementStage.Hamlet =>
@@ -308,6 +327,8 @@ namespace EmpireCraft.Core
             if (!promote) return false;
 
             SetStage(s, (SubordinateSettlementStage)((int)current + 1));
+            if(current<SubordinateSettlementStage.Town)
+                s.building_periods=Periods(s,OverlandEconomyDirector.GetSuburbanPopulation(world,s,capital),BuildingPeriod(era));
             return true;
         }
 

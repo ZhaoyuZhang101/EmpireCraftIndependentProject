@@ -314,6 +314,17 @@ public static partial class RulesChecks
         var l = ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, anchors[3], out _, SubordinateSettlementStage.LargeCity);
         Check(h != null && s != null && l != null, "Created Hamlet, SmallCity, LargeCity for save test.");
 
+        long founded=h.building_periods;
+        Check(founded>0 && s.building_periods==0 && l.building_periods==0,
+            "Only an unwalled settlement should receive a rural building history.");
+        long all=VillageHistory.Register(founded,2,int.MaxValue,5);
+        Check(all>0 && VillageHistory.Budget(2,int.MaxValue)==VillageHistory.MaxSites &&
+            VillageHistory.Read(all,20,-1)==5 && VillageHistory.Read(all,-1,-1)==-1 &&
+            VillageHistory.Read(all,21,-1)==-1 && VillageHistory.Read(all,0,-1)==VillageHistory.Read(founded,0,-1),
+            "21 village building periods fit without wrapping into slot zero.");
+        Check(VillageHistory.Register(all,1,0,2)==all && VillageHistory.Register(all,2,2400,0)==all,
+            "Depopulation and takeover must preserve earlier houses.");
+        h.building_periods=all;
         var bytes = EmpireSave.Encode(world);
         var restored = EmpireSave.Decode(bytes, world.Map);
         restored.Activate();
@@ -323,6 +334,8 @@ public static partial class RulesChecks
         var rl = RuralSettlementSystem.At(l.x, l.y);
         Check(rh != null && ProvinceSettlementSystem.StageOf(rh) == SubordinateSettlementStage.Hamlet && rh.stage == 0,
             "Hamlet stage survives save/load.");
+        Check(rh.building_periods==all && VillageHistory.Read(rh.building_periods,20,-1)==5,
+            "Last home survives real save/load without 53-bit JSON precision loss.");
         Check(rs != null && ProvinceSettlementSystem.StageOf(rs) == SubordinateSettlementStage.SmallCity && rs.stage == 3,
             "SmallCity stage survives save/load.");
         Check(rl != null && ProvinceSettlementSystem.StageOf(rl) == SubordinateSettlementStage.LargeCity && rl.stage == 4,
@@ -334,6 +347,22 @@ public static partial class RulesChecks
         var legacyWalled = Newtonsoft.Json.JsonConvert.DeserializeObject<RuralSettlement>("{\"x\":1,\"y\":2,\"town\":true,\"walled\":true,\"size\":4}");
         Check(legacyVillage.stage == -1 && ProvinceSettlementSystem.StageOf(legacyVillage) == SubordinateSettlementStage.Village,
             "Legacy village save resolves to Village.");
+        Check(legacyVillage.building_periods==0 && !Newtonsoft.Json.JsonConvert.SerializeObject(legacyVillage).Contains("building_periods"),
+            "Reading a legacy village should not emit a phantom period record.");
+        long adopted=ProvinceSettlementSystem.Periods(legacyVillage,0,5);
+        Check(legacyVillage.building_periods==0 && VillageHistory.Read(adopted,7,-1)==1 &&
+            VillageHistory.Read(adopted,8,-1)==-1,"Old founding houses retain old materials on first migration.");
+        legacyVillage.building_periods=adopted;
+        long enlarged=ProvinceSettlementSystem.Periods(legacyVillage,130,5);
+        Check(VillageHistory.Read(enlarged,7,-1)==1 && VillageHistory.Read(enlarged,8,-1)==5,
+            "One new household should take the modern local material.");
+        long start=System.Diagnostics.Stopwatch.GetTimestamp();
+        long memory=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<100000;i++)legacyVillage.building_periods=ProvinceSettlementSystem.Periods(legacyVillage,130,5);
+        long bytesUsed=GC.GetAllocatedBytesForCurrentThread()-memory;
+        double ms=(System.Diagnostics.Stopwatch.GetTimestamp()-start)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+        Check(bytesUsed==0 && legacyVillage.building_periods==enlarged,"monthly village update allocated or relabelled houses");
+        Console.WriteLine($"Rural architecture 100000 stable updates={ms:F3}ms {bytesUsed}B, 21-slot archive={all:X}");
         Check(legacyTown.stage == -1 && ProvinceSettlementSystem.StageOf(legacyTown) == SubordinateSettlementStage.Town,
             "Legacy town save resolves to Town.");
         Check(legacyWalled.stage == -1 && ProvinceSettlementSystem.StageOf(legacyWalled) == SubordinateSettlementStage.SmallCity,

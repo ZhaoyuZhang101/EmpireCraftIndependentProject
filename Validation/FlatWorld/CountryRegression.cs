@@ -79,6 +79,34 @@ internal static class CountryRegression
             }
             var city=Village(CountryTrade.Grain);
             var map=CityLayout.Build(city);
+            if(seed<40)
+            {
+                var site=city.Site;
+                // A technology advance must not move the fence or reroll an
+                // established house. New dwellings use the current materials.
+                var old=new CityGrowth(site);
+                old.Grow(0,0);
+                var first=CityLayout.Build(old);
+                site.RuralYears=VillageHistory.Register(0,site.RuralStage,0,0);
+                site.RuralTechnology=5;
+                site.RuralYears=VillageHistory.Register(site.RuralYears,site.RuralStage,1040,5);
+                var now=new CityGrowth(site);
+                now.Grow(1,1040);
+                var next=CityLayout.Build(now);
+                var oldPlots=first.Lots.Where(l=>l.Zone==CityZone.Field).Select(l=>FarmPlot.KeyOf(l.Outline));
+                var newPlots=next.Lots.Where(l=>l.Zone==CityZone.Field).Select(l=>FarmPlot.KeyOf(l.Outline));
+                Check(oldPlots.SequenceEqual(newPlots),$"{seed} technology moved a registered field");
+                var before=first.Lots.SelectMany(l=>l.Buildings).ToArray();
+                var after=next.Lots.SelectMany(l=>l.Buildings).ToArray();
+                Check(before.Length<=after.Length && before.Select((b,i)=>b.Footprint.SequenceEqual(after[i].Footprint)).All(x=>x),
+                    $"{seed} change of materials displaced the original farmhouses");
+                Check(after[0].RuralEra==5 && after.Skip(1).Take(before.Length-1).All(b=>b.RuralEra==0),
+                    $"{seed} wholesale refit of the old village");
+                Check(after.Skip(VillageHistory.Budget(site.RuralStage,0)).All(b=>b.RuralEra==5),
+                    $"{seed} new farmhouses did not adopt local technology");
+                site.RuralYears=0;
+                site.RuralTechnology=-1;
+            }
             if(seed<24)
             {
                 // Reopen the survey with an oblique road and a second town's

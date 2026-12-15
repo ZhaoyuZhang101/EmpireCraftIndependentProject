@@ -43,5 +43,8 @@ public sealed class RuralSettlement
     public int stage = -1;
     // 迁出母城并在此落户的人口，与背景人口份额分开。旧档未记录时为 0。
     public int settled_migrants;
+    // 村庄增建次序，每个建址占三位。旧存档无此项按原有屋式恢复。
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling=Newtonsoft.Json.DefaultValueHandling.Ignore)]
+    public long building_periods;
 }
 }

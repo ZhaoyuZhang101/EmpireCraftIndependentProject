@@ -29,12 +29,14 @@ namespace Orbis.Flat
         Mesh PlotMesh(CityGrowth city,CityBuilding b,int variant,uint key,bool entrance)
         {
             if(b.VillageWork!=CountryTrade.None)
-                return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,city.Era,family,false);
+                return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,
+                    Math.Max(city.Era,b.RuralEra),family,false);
             if(CityLandmarkSpec.Fits(b,city.Era))return Skyline(city,b,variant,key,entrance);
-            if(city.Era>=1 && b.ContractIndex<0 &&
+            if((city.Era>=1 || b.RuralEra>=1) && b.ContractIndex<0 &&
                 b.Kind is CityBuildingKind.House or CityBuildingKind.Rowhouse or CityBuildingKind.Villa)
             {
-                int era=city.IsHistoric(b.Centre)?Math.Min(3,city.Era):city.Era;
+                int era=b.RuralEra>0 ? b.RuralEra :
+                    city.IsHistoric(b.Centre)?Math.Min(3,city.Era):city.Era;
                 var code=(b.Kind,era,variant);
                 if(!cottages.TryGetValue(code,out var house))
                 {

@@ -6,6 +6,41 @@ namespace Orbis.Flat
     // assembly depend on the economy or call into it on a survey thread.
     public enum CountryTrade : sbyte { None=-1, Grain, Forest, Mine, Pasture, Fish }
 
+    public sealed partial class CitySite
+    {
+        public long RuralYears;
+        public int RuralTechnology=-1;
+    }
+
+    // SettleVillage admits at most 21 numbered building sites. Three bits
+    // per slot leave bit 63 clear, and zero is the legacy "unrecorded" value.
+    // Only newly admitted slots receive the current period. A population dip
+    // or a change of owner must not replace a previously recorded period.
+    public static class VillageHistory
+    {
+        public const int MaxSites=21;
+        public static int Founding(int stage)=>5+3*stage;
+        public static int Budget(int stage,int population)=>stage<0 || stage>2?0:
+            Math.Min(9+6*stage,Founding(stage)+Math.Max(0,population)/130);
+
+        public static int Read(long years,int slot,int fallback)
+        {
+            if((uint)slot>=MaxSites)return fallback;
+            int age=(int)(years>>(slot*3)&7)-1;
+            return (uint)age<=5?age:fallback;
+        }
+
+        public static long Register(long years,int stage,int population,int age)
+        {
+            int count=Budget(stage,population);
+            if(count==0 || (uint)age>5)return years;
+            long digit=age+1;
+            for(int i=count-1;i>=0 && Read(years,i,-1)<0;i--)
+                years=(years & ~(7L<<(i*3))) | digit<<(i*3);
+            return years;
+        }
+    }
+
     public sealed partial class CityGrowth
     {
         internal CityPoint RuralAxis;
@@ -170,23 +205,27 @@ namespace Orbis.Flat
             });
             int stage=site.RuralStage;
             bool grain=site.Trade==CountryTrade.Grain;
+            // Preserve the dimensions of the first survey even when a
+            // later culture builds with different materials. Plot identity
+            // is also the key into the working farm and the save file.
+            int survey=VillageHistory.Read(site.RuralYears,0,city.Era);
             var roles=new List<CityBuildingKind>();
             roles.Add(site.Trade switch
             {
-                CountryTrade.Grain => city.Era==0 ? CityBuildingKind.Store : CityBuildingKind.Granary,
+                CountryTrade.Grain => survey==0 ? CityBuildingKind.Store : CityBuildingKind.Granary,
                 CountryTrade.Pasture => CityBuildingKind.Pen,
                 CountryTrade.Forest or CountryTrade.Mine => CityBuildingKind.Workshop,
                 _=>CityBuildingKind.Store
             });
-            var dwelling=city.Era==0 ? CityBuildingKind.Hut : CityBuildingKind.House;
+            var dwelling=survey==0 ? CityBuildingKind.Hut : CityBuildingKind.House;
             roles.Add(dwelling);roles.Add(dwelling);
             if(stage>=1)roles.Add(CityBuildingKind.Store);
             if(stage>=2)roles.Add(CityBuildingKind.Market);
             // Survey the founding households first. Later arrivals take infill
             // sites between registered fields. A population tick cannot spend
             // a different number of random draws before the field boundaries.
-            int founding=5+stage*3;
-            int homes=Math.Min(9+stage*6,founding+city.Population/130);
+            int founding=VillageHistory.Founding(stage);
+            int homes=VillageHistory.Budget(stage,city.Population);
             int built=0;
             void Houses(int target)
             {
@@ -209,7 +248,16 @@ namespace Orbis.Flat
                         var yard=CityGeometry.Quad(p,axis,front,depth);
                         if(!ClearPlot(p,yard,false))continue;
                         var home=Make(kind,p,axis*(-side),front*2-2,depth*2-2.3,1);
-                        if(built==0)home.VillageWork=site.Trade;
+                        if(built==0)
+                        {
+                            home.VillageWork=site.Trade;
+                            home.RuralEra=site.RuralTechnology;
+                        }
+                        else
+                        {
+                            home.RuralEra=VillageHistory.Read(site.RuralYears,built,site.RuralTechnology);
+                            if(kind==dwelling && home.RuralEra>0)home.Kind=CityBuildingKind.House;
+                        }
                         var lot=new CityLot { Zone=CityZone.Tribe,Frontage=true,Outline=new List<CityPoint>(yard) };
                         lot.Buildings.Add(home);
                         Lots.Add(lot);occupied.Add(yard);built++;

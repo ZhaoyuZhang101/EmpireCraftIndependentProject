@@ -27,6 +27,7 @@ namespace Orbis.Flat
         // Only the founding rural workplace has a specialist role. Other
         // stores on the same street remain ordinary shops.
         public CountryTrade VillageWork=CountryTrade.None;
+        public int RuralEra=-1;
         public CityFacility Facility;
         public bool DistrictWorks;
         // Paid parcel in the settlement ledger. Ordinary generated buildings have no contract.

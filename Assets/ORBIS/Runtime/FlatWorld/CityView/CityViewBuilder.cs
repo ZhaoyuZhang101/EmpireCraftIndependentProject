@@ -247,6 +247,11 @@ namespace Orbis.Flat
                 Terrain = terrain ?? new CityViewTerrain(town, CityViewTerrain.MapHalfExtent, all),
                 Soil = SoilOf(site, town)
             };
+            if(citySite.UnwalledVillage && site.Rural!=null)
+            {
+                citySite.RuralTechnology=ProvinceSettlementSystem.RuralPeriod(site.City);
+                citySite.RuralYears=ProvinceSettlementSystem.Periods(site.Rural,site.Population,citySite.RuralTechnology);
+            }
             CountryPostSurvey.Bind(citySite,site);
             CityTwinSurvey.Bind(citySite,site,town,all);
             CityFarmSurvey.Bind(citySite,site,town,all);

@@ -457,7 +457,7 @@ namespace Orbis.Flat
                     CountryTrade.Forest=>(143,89,57),
                     CountryTrade.Pasture=>(159,108,61),
                     _=>b.Kind==CityBuildingKind.Hut?((byte)181,(byte)139,(byte)86):
-                        old?((byte)180,(byte)116,(byte)89):((byte)147,(byte)140,(byte)130)
+                        (b.RuralEra<0?old:b.RuralEra<=3)?((byte)180,(byte)116,(byte)89):((byte)147,(byte)140,(byte)130)
                 };
                 double tint=(FarmPlot.KeyOf(q)&3)*.043;
                 roof=Mix(roof,pale,tint);
