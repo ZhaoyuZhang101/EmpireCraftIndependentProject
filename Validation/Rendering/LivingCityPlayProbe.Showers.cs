@@ -3,6 +3,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Linq;
+using System.IO;
 using System.Threading.Tasks;
 using UnityEngine;
 namespace Orbis.Flat
@@ -66,6 +67,143 @@ namespace Orbis.Flat
                 if(g>6)brighter++;else if(g< -6)dark++;
             }
             return (changed,dark,brighter,diff);
+        }
+
+        // -cityMode WeatherReel. The weather column, local noon and 24 Hz
+        // clock are fixed. Use actual queued traffic and existing foot routes.
+        static async Task RecordShowers()
+        {
+            app.SetFieldSaveTestPause(true);
+            var catalogue=new TownSiteCatalog(demo.Empire);
+            catalogue.Refresh();
+            const float dt=1f/24f;
+            var angle=Mathf.PI*2/app.World.Width;
+            var capture=Time.captureDeltaTime;
+            var output=RenderTexture.GetTemporary(cam.pixelWidth,cam.pixelHeight,24,RenderTextureFormat.ARGB32);
+            var pixels=new Texture2D(output.width,output.height,TextureFormat.RGB24,false,false);
+            var directory=Path.Combine(Folder,"frames");
+            Directory.CreateDirectory(directory);
+            int number=0;
+            var view=demo.Streets;
+            Time.captureDeltaTime=dt;
+            void Step(float elapsed)
+            {
+                view.OpticClock+=elapsed;
+                view.Tick(nav,demo.CityMaps,site,angle,elapsed,view.Town,elapsed);
+            }
+            async Task Enter(int key,int era)
+            {
+                site=catalogue.Sites.First(s=>s.Key==key);
+                double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=noon-Math.Floor(noon);
+                CityMapLayer.PreviewEra=era;
+                await CentreOn(site.Location,angle/site.Scale*5);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==key &&
+                    demo.Streets.Plan?.Era==era && demo.Streets.Paved && demo.Streets.StreetsOpaque,"street "+key,70);
+                view=demo.Streets;
+                view.OpticClock=36;
+                view.Column(new Color(1,.4f,0,.88f));
+                await Wait(()=>view.Moisture.x>.8f,"rain at "+key,12);
+                view.ProbeAdvanceFilm(5);
+                await Frames(92);
+                Check(view.ResidentCount>0 && view.RainErrors==0,"empty street");
+            }
+            async Task Clip(string label,int count,Action<int> inspect=null)
+            {
+                Report($"SHOT {label} from={number} frames={count} city={site.Key} era={view.Plan.Era} ppm={view.Frame.PixelsPerMetre:F2} size={output.width}x{output.height} rain={view.Moisture} gear={view.RainGearDrawn}");
+                for(int i=0;i<count;i++)
+                {
+                    await Frames(1);
+                    Step(dt);
+                    inspect?.Invoke(i);
+                    var old=cam.targetTexture;
+                    var active=RenderTexture.active;
+                    try
+                    {
+                        cam.targetTexture=output;
+                        cam.Render();
+                        RenderTexture.active=output;
+                        pixels.ReadPixels(new Rect(0,0,output.width,output.height),0,0);
+                        pixels.Apply(false);
+                        File.WriteAllBytes(Path.Combine(directory,(number++).ToString("D4")+".jpg"),pixels.EncodeToJPG(97));
+                    }
+                    finally
+                    {
+                        cam.targetTexture=old;
+                        RenderTexture.active=active;
+                    }
+                }
+            }
+            async Task Street(int key,int era,string name,bool clear)
+            {
+                await Enter(key,era);
+                for(int i=0;i<46;i++)Step(.1f);
+                await Frames(8);
+                var subject=view.RainGearSubject;
+                Check(subject!=null,"no observable pedestrian");
+                await CentreOn(site.Offset(new Vector2(subject.Feet.x,subject.Feet.z)),angle/site.Scale*52);
+                await Frames(32);
+                Check(view.RainGearDrawn>0 && (era==5?view.RainUmbrellasDrawn>0:view.RainUmbrellasDrawn==0),"wardrobe "+name);
+                await Clip(name,120,i=>{if(clear && i==66)view.Column(Color.clear);});
+                if(clear)Check(view.RainGearDrawn==0 && view.Moisture.x==0 && view.Moisture.y>.6f,"clearing over a wet pavement");
+            }
+            try
+            {
+                await Street(5,5,"umbrellas",false);
+                await Enter(68,5);
+                var lamp=view.StreetSignals.Arms.First(a=>a.Edge==942 && a.Node==728);
+                var focus=lamp.StopBar-lamp.Inbound*.2f+lamp.Right;
+                await CentreOn(site.Offset(focus),angle/site.Scale*35);
+                await Frames(68);
+                LivingCitySurface.Commuter stopped=null;
+                for(int i=0;i<2200 && stopped==null;i++)
+                {
+                    Step(.1f);
+                    var a=view.StreetSignals.Incoming(lamp.Edge,lamp.Node);
+                    if(a.Light(view.WalkClock)==CityStreetSignals.Aspect.Red)
+                    foreach(var car in view.Riders)
+                    {
+                        if(!car.Bus || car.Wait>0 || car.Speed>.05f || Vector2.Dot(car.Dir,a.Inbound)<.6f)continue;
+                        var nose=car.Line.Point(car.S+car.Half)-a.StopBar;
+                        float offset=Vector2.Dot(nose,a.Right),gap=-Vector2.Dot(nose,a.Inbound);
+                        if(gap<.1f || gap>.64f || offset<0 || offset>a.Drive+.1f)continue;
+                        stopped=car;
+                        break;
+                    }
+                    if(i%30==29)await Frames(1);
+                }
+                Check(stopped!=null,"no bus stopped behind the bar");
+                var origin=stopped.Odometer;
+                for(int i=0;i<360 && lamp.Light(view.WalkClock+4.1f)!=CityStreetSignals.Aspect.Green;i++)
+                {
+                    Step(.05f);
+                    if(i%24==23)await Frames(1);
+                }
+                int red=0,release=-1;
+                await Clip("crossing",216,i=>
+                {
+                    Check(view.Riders.Contains(stopped),"bus replacement on camera");
+                    if(lamp.Light(view.WalkClock)==CityStreetSignals.Aspect.Red && release<0)
+                    {
+                        Check(stopped.Odometer-origin<.05f,"early departure");
+                        red++;
+                    }
+                    if(release<0 && stopped.Odometer-origin>.15f)release=i;
+                });
+                Report($"TRAFFIC red={red} release={release} odometer={stopped.Odometer-origin:F2}m");
+                Check(red>0 && release>=red && stopped.Odometer-origin>4,"signal sequence");
+                await Street(4,2,"straw",false);
+                await Street(48,3,"cloaks",false);
+                await Street(5,5,"clearing",true);
+                Check(number==696,"missing rain frames");
+            }
+            finally
+            {
+                Time.captureDeltaTime=capture;
+                RenderTexture.ReleaseTemporary(output);
+                UnityEngine.Object.Destroy(pixels);
+                if(view?.WeatherFixture){UnityEngine.Object.Destroy(view.WeatherFixture);view.WeatherFixture=null;}
+            }
         }
 
         static async Task CheckStreetShowers()

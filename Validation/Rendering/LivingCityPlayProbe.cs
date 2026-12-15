@@ -213,6 +213,20 @@ namespace Orbis.Flat
             nav.BeginTownView(site.Offset(new Vector2(at.x,at.z)*CityViewTerrain.TownMetresPerCityMetre),ppt*52,app.CalendarDay);
             await Frames(22);
             Shot("scale-door");
+            Report($"Gate scale positions={layer.HanSubmitted} real wardrobe={layer.HanWardrobe} site={layer.Site?.Key}");
+            Check(layer.HanWardrobe,"gate view lost the Han wardrobe");
+            // The two gates can share a camera footprint. A gate outside a
+            // resident's route need not have a passer-by during this exact tick.
+            // Verify a real visible adult at the same zoom, without spawning one.
+            await CentreOn(site.Location,ppt*6);
+            await Wait(()=>layer.Site?.Key==site.Key && layer.Residents.Any(r=>r.Drawn && r.Age>=18 && !r.AtCourt && r.AtWork==null),
+                "daytime pedestrian after the gate handoff",18);
+            var person=layer.Residents.Where(r=>r.Drawn && r.Age>=18 && !r.AtCourt && r.AtWork==null)
+                .OrderBy(r=>r.Position.sqrMagnitude).First();
+            await CentreOn(site.Offset(person.Position*CityViewTerrain.TownMetresPerCityMetre),ppt*52);
+            await Frames(20);
+            Check(layer.Site?.Key==site.Key && person.Drawn && layer.Frame.PixelsPerMetre>=51.9f,"street adult absent at close range");
+            Shot("scale-resident");
             Report($"Han RT positions={layer.HanSubmitted} real wardrobe={layer.HanWardrobe}");
             Check(layer.HanWardrobe && layer.HanSubmitted>0,"original Han RT wardrobe missing");
         }
