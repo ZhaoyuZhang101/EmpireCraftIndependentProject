@@ -24,13 +24,20 @@ namespace Orbis.Flat
             await Wait(()=>town.Cropland?.Plots.Count>0,"no survey in campaign",65);
             var farm=town.Cropland;
             var warehouse=demo.StockpileFor(village);
-            int before=warehouse.Wood;
+            int before=warehouse.Wood,stone=warehouse.Stone;
             int fruit=warehouse.Fruit;
             int mismatches=view.Plan.Layout.Lots.Count(l=>l.Zone==CityZone.Field&&farm.Find(FarmPlot.KeyOf(l.Outline))==null);
             var seen=new List<FlatTreeInstance>();
             FlatPhysicalTrees.CollectNear(world,village.Location.Longitude,village.Location.Latitude,300*site.Scale,seen);
             var inside=seen.Where(t=>farm.Plots.Any(p=>p.Contains(farm.Chart.Local(t.Longitude,t.Latitude)))).ToArray();
             var outside=seen.Except(inside).ToArray();
+            var stones=new List<SurfaceStone>();
+            FlatPhysicalTrees.CollectStones(world,village.Location.Longitude,village.Location.Latitude,325*site.Scale,stones);
+            var loose=stones.Where(t=>farm.Plots.Any(p=>p.Contains(farm.Chart.Local(t.Longitude,t.Latitude)))).ToArray();
+            var untouched=stones.Except(loose).ToArray();
+            int pieces=loose.Sum(t=>t.Units);
+            Report($"STONE_AUDIT inside={loose.Length} units={pieces} outside={untouched.Length} store={stone}");
+            Check(pieces>0,"missing recoverable rock");
             Report($"FARM planned={farm.Plots.Count} onMap={view.PlannedParcels} ready={farm.ReadyCount} depot={farm.Depot} trees={inside.Length} outside={outside.Length} mismatches={mismatches}");
             Check(inside.Length>=1 && mismatches==0 && farm.ReadyCount==0 && view.PlantedParcels==0,"survey mismatch or instant crops");
             double date=app.CalendarDay;
@@ -42,12 +49,13 @@ namespace Orbis.Flat
                 town.FieldShift(date,date,1,ref shift);
             }
             bool chop=false,pack=false,till=false,sow=false,loaded=false;
-            int visible=0,shown=0;
+            int visible=0,shown=0,lifter=-1,stoneKey=-1;
+            bool lifted=false,carried=false,docked=false;
             string previous="";
             double worked=0;
             for(int i=0;i<12000;i++)
             {
-                double shift=chop&&pack&&till&&sow?4:.5;
+                double shift=chop&&pack&&till&&sow&&docked?4:.5;
                 Step(shift);
                 worked+=shift;
                 var current=farm.Plots.Where(p=>p.Worker>=0).ToList();
@@ -59,7 +67,10 @@ namespace Orbis.Flat
                     Report($"SHIFT {worked:F1} {seq} hands={view.HandsDrawn} trips={view.FieldJourneys} A*={view.FieldAstar} delivered={warehouse.Wood-before}");
                     shown++;
                 }
-                var target=current.FirstOrDefault(p=>p.Phase==FarmPhase.Felling&&!chop && p.Fraction>.4 ||
+                var target=current.FirstOrDefault(p=>p.Phase==FarmPhase.Lifting&&!lifted&&p.Fraction>.33 ||
+                    p.Phase==FarmPhase.Returning&&p.Cargo.Stone>0&&p.Worker==lifter&&!carried&&p.Fraction>.27 ||
+                    p.Phase==FarmPhase.Unloading&&p.Cargo.Stone>0&&p.Worker==lifter&&!docked&&p.Fraction>.69) ??
+                    current.FirstOrDefault(p=>p.Phase==FarmPhase.Felling&&!chop && p.Fraction>.4 ||
                     p.Phase==FarmPhase.Returning&&p.Cargo.Wood>0&&!pack&&p.Fraction>.30 ||
                     p.Phase==FarmPhase.Tilling&&!till&&p.Fraction>.51 ||
                     p.Phase==FarmPhase.Sowing&&!sow&&p.Fraction>.35);
@@ -67,6 +78,7 @@ namespace Orbis.Flat
                 {
                     bool hauling=target.Phase==FarmPhase.Returning;
                     var goal=hauling?CityPoint.Lerp(target.Target,farm.Depot,target.Fraction):target.Target;
+                    if(target.Phase==FarmPhase.Unloading)goal=farm.Depot;
                     if(hauling)
                     {
                         var path=view.InspectHands[target.Worker]?.Route;
@@ -79,12 +91,33 @@ namespace Orbis.Flat
                     else if(target.Phase is FarmPhase.Tilling or FarmPhase.Sowing)
                         goal=farm.Pass(target,target.Phase==FarmPhase.Sowing?1-target.Fraction:target.Fraction,out _);
                     var location=site.Offset(new Vector2((float)goal.X,(float)goal.Y));
-                    await CentreOn(location,angle*43);
+                    bool rock=target.Task==FarmTask.GatherStone;
+                    await CentreOn(location,angle*(rock?65:43));
                     await Frames(21);
                     view=demo.Streets;
                     var hand=view.InspectHands.FirstOrDefault(h=>h!=null&&h.Plot==target);
                     Report($"HAND {target.Phase} @{target.Target} phase={target.Fraction:F2} focus={view.Site?.Key} id={target.Worker} workers={view.HandsDrawn} route={hand?.Route?.Length} direct={hand?.Direct} drawn={hand?.Person.Drawn} night={view.Town?.IsNight} cargo={target.Cargo.Wood}");
-                    Shot("farm-"+target.Phase);
+                    Shot((rock?"stone-":"farm-")+target.Phase);
+                    if(rock)
+                    {
+                        Report($"STONE_HAND phase={target.Phase} id={target.Worker} key={target.StoneKey} cargo={target.Cargo.Stone} credited={warehouse.Stone-stone}");
+                        Check(hand?.Person.Drawn==true,"no visible collector");
+                        if(!lifted)
+                        {
+                            lifter=target.Worker;stoneKey=target.StoneKey;
+                            Check(FlatPhysicalTrees.TryStone(world,stoneKey,out var stoneInHand) && stoneInHand.Units>0,
+                                "stone absent before pickup");
+                            lifted=true;
+                        }
+                        else
+                        {
+                            Check(stoneKey==target.StoneKey && target.Worker==lifter &&
+                                !FlatPhysicalTrees.TryStone(world,stoneKey,out _) && target.Cargo.Stone>0 &&
+                                warehouse.Stone-stone<=pieces-target.Cargo.Stone,"credited on the road");
+                            if(target.Phase==FarmPhase.Returning)carried=true;
+                            if(target.Phase==FarmPhase.Unloading)docked=true;
+                        }
+                    }
                     if(target.Phase==FarmPhase.Felling)
                     {
                         var first=Shot(null,true);
@@ -121,6 +154,17 @@ namespace Orbis.Flat
                     {
                         case FarmPhase.Felling:chop=true;break;
                         case FarmPhase.Returning:
+                            if(rock)
+                            {
+                                int delivery=target.Cargo.Stone;
+                                var copy=town.CaptureWork();
+                                town.RestoreWork(copy);
+                                farm=town.Cropland;
+                                var saved=farm.Find(target.Key);
+                                Check(saved?.Worker==lifter && saved.StoneKey==stoneKey && saved.Cargo.Stone==delivery,
+                                    "stone delivery lost on load");
+                                break;
+                            }
                             pack=true;
                             if(!loaded)
                             {
@@ -152,13 +196,17 @@ namespace Orbis.Flat
             Shot("cleared");
             int remaining=inside.Count(t=>FlatPhysicalTrees.TryGet(world,t.Tile,t.Slot,out _));
             int survived=outside.Count(t=>FlatPhysicalTrees.TryGet(world,t.Tile,t.Slot,out _));
-            Report($"CLEARED ready={farm.ReadyCount}/{farm.Plots.Count} planted={farm.Plots.Count(p=>p.Planted)} rendered={view.PlantedParcels} standing={remaining} outside={survived}/{outside.Length} wood={warehouse.Wood-before} fruit={warehouse.Fruit-fruit} visible={visible}/4");
+            Report($"CLEARED ready={farm.ReadyCount}/{farm.Plots.Count} planted={farm.Plots.Count(p=>p.Planted)} rendered={view.PlantedParcels} standing={remaining} outside={survived}/{outside.Length} wood={warehouse.Wood-before} fruit={warehouse.Fruit-fruit} visible={visible}/7");
             Check(survived==outside.Length&&remaining==0&&warehouse.Wood>before&&farm.ReadyCount==farm.Plots.Count&&
                 farm.Plots.All(p=>p.Planted) && view.PlantedParcels>0,"cultivation/stock mismatch");
             town.DevelopmentDay=date+17;
             view.Tick(nav,demo.CityMaps,site,Mathf.PI*2/world.Width,.1f,town,.1f);
             Shot("cultivated");
-            Check(chop && pack && till && sow && visible==4 && loaded,"working farmhands not shown in every phase");
+            int standing=loose.Count(t=>FlatPhysicalTrees.TryStone(world,t.Key,out _));
+            int kept=untouched.Count(t=>FlatPhysicalTrees.TryStone(world,t.Key,out _));
+            Report($"STONE_DONE standing={standing} delivered={warehouse.Stone-stone}/{pieces} kept={kept}/{untouched.Length} visible={visible}/7");
+            Check(standing==0 && warehouse.Stone==stone+pieces && kept==untouched.Length && lifted && carried && docked,"stone audit");
+            Check(chop && pack && till && sow && visible==7 && loaded,"working farmhands not shown in every phase");
         }
     }
 }

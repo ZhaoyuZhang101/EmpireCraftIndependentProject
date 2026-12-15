@@ -63,9 +63,61 @@ namespace Orbis.Flat
                     if(span<26)break;
                 }
             }
+            if(Site.Trade==CountryTrade.Grain)ExtendFarmAccess(era);
             foreach(var e in Graph.Edges)
                 if(e.Alive && e.Class==StreetClass.Lane)
                     Field.StampSegment(CityField.Urban,Graph.PA(e),Graph.PB(e),12);
+        }
+
+        // A coastal village sometimes has only short streets ending at the
+        // water. Survey a dry inland track before awarding house frontages.
+        void ExtendFarmAccess(int era)
+        {
+            double frontage=0;
+            var starts=new List<CityPoint>{C};
+            foreach(var e in Graph.Edges)
+            {
+                if(!e.Alive || e.Bridge)continue;
+                var a=Graph.PA(e);var b=Graph.PB(e);
+                if(CityPoint.Distance(a,C)>100 && CityPoint.Distance(b,C)>100)continue;
+                frontage+=Math.Min(90,CityPoint.Distance(a,b));
+                if((a-C).Length>4 && (a-C).Length<55 && !starts.Contains(a))starts.Add(a);
+                if((b-C).Length>4 && (b-C).Length<55 && !starts.Contains(b))starts.Add(b);
+            }
+            if(frontage>=182)return;
+            CityPoint chosen=default,end=default;
+            double best=0;
+            foreach(var start in starts)
+            for(int j=0;j<24;j++)
+            {
+                var axis=CityPoint.FromAngle(RuralAxis.Angle+Math.PI*j/12);
+                bool parallel=false;
+                foreach(var e in Graph.Edges)
+                {
+                    if(!e.Alive)continue;
+                    var a=Graph.PA(e);var b=Graph.PB(e);
+                    if((a-start).Length<1 && CityPoint.Dot((b-a).Normalized,axis)>.63 ||
+                       (b-start).Length<1 && CityPoint.Dot((a-b).Normalized,axis)>.63)
+                    {parallel=true;break;}
+                }
+                if(parallel)continue;
+                double score=0;
+                for(int d=4;d<=112;d+=4)
+                {
+                    var p=start+axis*d;
+                    if((p-C).Length>143 || !Clear(p,2.1))break;
+                    if(d>=9 && Graph.InPaving(p,2))break;
+                    if(d<16)continue;
+                    for(int side=-1;side<=1;side+=2)
+                    {
+                        if(!Clear(p+axis.Perp*(side*10),6))continue;
+                        score+=Clear(p+axis.Perp*(side*23),7)?2:1;
+                    }
+                    if(score<=best || d<32)continue;
+                    chosen=start;end=p;best=score;
+                }
+            }
+            if(best>=5 && DryLine(chosen,end,1.65))Graph.Insert(chosen,end,StreetClass.Lane,(byte)era);
         }
     }
 
@@ -158,7 +210,12 @@ namespace Orbis.Flat
                     }
                 }
             }
-            Houses(grain ? founding : homes);
+            // Keep enough of a short, confined frontage for food. A hamlet
+            // with only one alley can add homes once its beds are reserved.
+            double lanes=0;
+            foreach(var street in streets)
+                lanes+=Math.Min(155,(g.PB(street)-g.PA(street)).Length);
+            Houses(grain ? lanes<148?Math.Min(4,founding):founding : homes);
             if(!grain && site.Trade!=CountryTrade.Pasture)return;
             int fields=0;
             int budget=stage==0 ? 10 : stage==1 ? 16 : 22;
@@ -186,6 +243,119 @@ namespace Orbis.Flat
                     if(!ClearPlot(p,rows))continue;
                     Lots.Add(new CityLot { Zone=grain ? CityZone.Field : CityZone.Park, Outline=new List<CityPoint>(rows) });
                     occupied.Add(rows);fields++;
+                }
+            }
+            if(grain && fields<4)
+            {
+                // Fit small terraces between houses instead of stretching a
+                // rectangle over a cliff. Each has one side by a public path.
+                foreach(var e in streets)
+                {
+                    if(fields>=10)break;
+                    var a=g.PA(e);var b=g.PB(e);
+                    var axis=(b-a).Normalized;
+                    for(int side=-1;side<=1 && fields<10;side+=2)
+                    for(double along=3;along<(b-a).Length && fields<10;along+=3.5)
+                    {
+                        var at=a+axis*along;
+                        if((at-site.Centre).Length>155)continue;
+                        foreach(double depth in new[]{28d,18d,11d,7.5d})
+                        {
+                            var p=at+axis.Perp*(side*(g.PavedHalfWidth(e.Class)+depth*.5+1.1));
+                            var rows=CityGeometry.Quad(p,axis,depth>18?6:3.65,depth*.5);
+                            if(!ClearPlot(p,rows))continue;
+                            Lots.Add(new CityLot{Zone=CityZone.Field,Outline=new List<CityPoint>(rows)});
+                            occupied.Add(rows);fields++;break;
+                        }
+                    }
+                }
+            }
+            if(grain && fields>0 && fields<budget)
+            {
+                double cultivated=0;
+                foreach(var lot in Lots)
+                    if(lot.Zone==CityZone.Field) cultivated+=Math.Abs(CityGeometry.SignedArea(lot.Outline));
+                // On a narrow shore most frontage goes to homes. Reserve
+                // a second tier reached from the headland of an existing
+                // parcel, leaving a 1.5 m path between tiers. Do not open
+                // another road through the terraced land.
+                int parents=Lots.Count;
+                for(int i=0;i<parents && cultivated<1350 && fields<budget;i++)
+                {
+                    if(Lots[i].Zone!=CityZone.Field)continue;
+                    var edge=Lots[i].Outline;
+                    var centre=(edge[0]+edge[2])*.5;
+                    for(int k=0;k<4 && fields<budget && cultivated<1350;k++)
+                    {
+                        var a=edge[k];var b=edge[(k+1)%4];
+                        var axis=(b-a).Normalized;
+                        var mid=(a+b)*.5;
+                        var away=(mid-centre).Normalized;
+                        double half=Math.Min(14,(b-a).Length*.5);
+                        foreach(double depth in new[]{36d,24d,16d,9d})
+                        {
+                            var p=mid+away*(depth*.5+1.5);
+                            if((p-site.Centre).Length>191 || !city.Field.Inside(p))continue;
+                            var rows=CityGeometry.Quad(p,axis,half,depth*.5);
+                            if(!ClearPlot(p,rows))continue;
+                            var path=mid+away*.75;
+                            if(!ClearPlot(path,CityGeometry.Quad(path,axis,Math.Min(half,.65),.74)))continue;
+                            Lots.Add(new CityLot{Zone=CityZone.Field,Outline=new List<CityPoint>(rows)});
+                            occupied.Add(rows);fields++;cultivated+=half*2*depth;
+                            break;
+                        }
+                    }
+                }
+            }
+            if(grain && fields<budget)
+            {
+                double cultivated=0;
+                foreach(var lot in Lots)
+                    if(lot.Zone==CityZone.Field) cultivated+=Math.Abs(CityGeometry.SignedArea(lot.Outline));
+                if(cultivated<900)
+                {
+                    // A short lane may end against the front of a long
+                    // hillside. Continue walking out of its end on a
+                    // surveyed footpath. Keep both the path and the field
+                    // dry, inside the settlement boundary and off roads.
+                    foreach(var e in streets)
+                    {
+                        foreach(int end in new[]{e.A,e.B})
+                        {
+                            if(g.Degree(end)>2 || fields>=budget || cultivated>=1250)continue;
+                            var at=g.P(end);
+                            var line=(at-g.P(end==e.A?e.B:e.A)).Normalized;
+                            if((at-site.Centre).Length>130)continue;
+                            CityPoint[] winner=null,trail=null;
+                            double best=0;
+                            for(int i=0;i<25;i++)
+                            {
+                                var step=CityPoint.FromAngle(line.Angle+(i%2==0?1:-1)*((i+1)/2)*Math.PI/15);
+                                double start=g.PavedHalfWidth(e.Class)+1.25;
+                                for(double path=2;path<=24;path+=5)
+                                {
+                                    var mid=at+step*(start+path*.5);
+                                    var reach=CityGeometry.Quad(mid,step,path*.5,.69);
+                                    if(!ClearPlot(mid,reach))break;
+                                    if(!OnLand(city,mid,CityGeometry.Quad((at+mid)*.5,step,(mid-at).Length*.5,.58)))continue;
+                                    foreach(double width in new[]{32d,20d,12d,7d})
+                                    foreach(double depth in new[]{41d,28d,18d,10d})
+                                    {
+                                        var p=at+step*(start+path+1+depth*.5);
+                                        double score=width*depth-path*2-i;
+                                        if(score<=best || (p-site.Centre).Length>185)continue;
+                                        var rows=CityGeometry.Quad(p,step.Perp,width*.5,depth*.5);
+                                        if(!ClearPlot(p,rows))continue;
+                                        best=score;winner=rows;trail=reach;
+                                    }
+                                }
+                            }
+                            if(winner==null)continue;
+                            Lots.Add(new CityLot{Zone=CityZone.Field,Outline=new List<CityPoint>(winner)});
+                            occupied.Add(winner);occupied.Add(trail);fields++;
+                            cultivated+=Math.Abs(CityGeometry.SignedArea(winner));
+                        }
+                    }
                 }
             }
             if(grain && built<homes)

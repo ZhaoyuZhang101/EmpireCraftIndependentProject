@@ -63,14 +63,28 @@ namespace Orbis.Flat
             {
                 site=town;
                 double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                // Set the local observation hour without advancing a paid
+                // shift. Only explicit calendar steps should clear ground.
                 app.World.Day+=noon-Math.Floor(noon);
+                if(Mode!="Country")
+                {
+                    var measured=demo.DevelopmentAt(site.Key);
+                    measured.DevelopmentDay=app.CalendarDay;
+                    Report($"BEFORE {site.Key} day={app.World.Day:F5} clock={app.CalendarDay:F5} orders={measured.Cropland?.ReadyCount} workers={measured.FieldHands}");
+                }
                 CityMapLayer.PreviewEra=era;
                 var scale=Mathf.PI*2/app.World.Width/site.Scale;
                 await CentreOn(site.Location,scale*ppm);
                 await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.Paved &&
                     demo.Streets.StreetsOpaque,"country "+site.Key,70);
-                var v=demo.Streets;
                 await Frames(75);
+                if(!demo.InStreets || demo.Streets.Site.Key!=site.Key || !demo.Streets.StreetsOpaque)
+                {
+                    await CentreOn(site.Location,scale*ppm);
+                    await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.StreetsOpaque &&
+                        demo.Streets.Plan!=null,"country settle "+site.Key,50);
+                }
+                var v=demo.Streets;
                 Shot(label);
                 v.ReportEnclosure(Report);
                 Report($"COUNTRY {label} key={site.Key} {site.Name} era={v.Plan.Era} population={site.Population} layoutPop={v.Plan.Population} rural={site.RuralStage} neighbours={v.AdjacentSites} walls={v.Plan.City.Walls.Count(w=>!w.Demolished)} fields={v.Plan.Layout.Lots.Count(l=>l.Zone==CityZone.Field)} buildings={v.Plan.Layout.Lots.Sum(l=>l.Buildings.Count)}");
@@ -81,7 +95,7 @@ namespace Orbis.Flat
                 }
                 return v;
             }
-            await Enter(towns.First(s=>s.Key==5),1,4.2f,"banks");
+            if(Mode=="Country")await Enter(towns.First(s=>s.Key==5),1,4.2f,"banks");
             TownSite farm=towns.FirstOrDefault(s=>s.Key==-11 && EC.LivelihoodSystem.Of(s.Rural)==EC.LivelihoodSystem.Farm)
                 ??towns.Where(s=>s.Village && EC.LivelihoodSystem.Of(s.Rural)==EC.LivelihoodSystem.Farm && s.RuralStage<=1)
                 .OrderByDescending(s=>towns.Where(t=>s.Key!=t.Key).Min(t=>s.LocalMetres(t.Location).sqrMagnitude)).FirstOrDefault();
@@ -110,6 +124,33 @@ namespace Orbis.Flat
                 Report($"FIXTURE new village at {chosen} clearance={clearance:F1}");
                 // Advance the production catalogue refresh, leaving the economy paused.
                 await Frames(80);
+            }
+            if(Mode!="Country")
+            {
+                // The geography of a new campaign can change. Inspect the
+                // registered fields of existing villages before choosing one.
+                var growers=towns.Where(s=>s.Village && s.RuralStage<=2 &&
+                    EC.LivelihoodSystem.Of(s.Rural)==EC.LivelihoodSystem.Farm).OrderBy(s=>s.Key).ToArray();
+                await Wait(()=>growers.All(s=>demo.DevelopmentAt(s.Key)?.Cropland!=null),"campaign fields",125);
+                var trees=new System.Collections.Generic.List<FlatTreeInstance>();
+                var rocks=new System.Collections.Generic.List<SurfaceStone>();
+                int best=0;
+                foreach(var s in growers)
+                {
+                    var holding=demo.DevelopmentAt(s.Key).Cropland;
+                    FlatPhysicalTrees.CollectNear(app.World,s.Location.Longitude,s.Location.Latitude,325*s.Scale,trees);
+                    FlatPhysicalTrees.CollectStones(app.World,s.Location.Longitude,s.Location.Latitude,325*s.Scale,rocks);
+                    bool In(double lon,double lat)=>holding.Plots.Any(z=>z.Contains(holding.Chart.Local(lon,lat)));
+                    int trunks=trees.Count(t=>In(t.Longitude,t.Latitude));
+                    int resources=rocks.Where(t=>In(t.Longitude,t.Latitude)).Sum(t=>t.Units);
+                    double size=holding.Plots.Sum(z=>z.Area);
+                    Report($"FIND {s.Key} {s.Name} plots={holding.Plots.Count} area={size:F0} wood={trunks} stone={resources}");
+                    if(size<650 || holding.Plots.Count<3 || trunks==0 || resources==0 && Mode=="Clearing")continue;
+                    int early=trees.Count(t=>holding.Plots.Take(3).Any(z=>z.Contains(holding.Chart.Local(t.Longitude,t.Latitude))));
+                    int rank=Math.Min(8,trunks)*10+Math.Min(resources,4)*3+(s.RuralStage<=1?15:0)+(early>0?30:0);
+                    if(rank>best){farm=s;best=rank;}
+                }
+                Check(best>0,"no working village includes the required harvest");
             }
             var view=await Enter(farm,-1,5.2f,"agrarian");
             var fields=view.Plan.Layout.Lots.Where(l=>l.Zone==CityZone.Field).ToArray();

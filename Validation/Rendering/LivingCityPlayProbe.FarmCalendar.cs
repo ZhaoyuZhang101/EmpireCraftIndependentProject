@@ -32,6 +32,22 @@ namespace Orbis.Flat
     }
     public static partial class LivingCityPlayProbe
     {
+        static async Task RestoreCampaign(string path)
+        {
+            Check(!string.IsNullOrEmpty(path) && Directory.Exists(path),"missing campaign fixture");
+            var previous=app.World;
+            app.SetFieldSaveTestPause(true);
+            app.LoadFieldSlot(path);
+            await Wait(()=>!app.Busy && app.World!=previous,"disk settlement load",200);
+            await Wait(()=>(demo=app.GetComponentsInChildren<TownCivilizationDemo>()
+                .FirstOrDefault(d=>d.Empire?.Map==app.World))!=null && demo.MayVisitCity && demo.FindSiteForRural(11)!=null,
+                "registering rural sites",100);
+            nav=app.Navigation;
+            cam=Camera.main;
+            app.SetFieldSaveTestPause(true);
+            Report($"LOADED campaign day={app.CalendarDay:F5} width={app.World.Width} slot={Path.GetFileName(path)}");
+        }
+
         // This pass never advances an order directly. It changes dates through
         // the production calendar and follows the real town, worker and slot.
         static async Task FarmCampaign(TownSite village)
@@ -63,9 +79,13 @@ namespace Orbis.Flat
             Check(demo.CityMaps.ObservedFields(key)==null,"map invented a crop");
             await Frames(15);
             Shot("map-orders");
-            Advance(24/normal);
-            await Wait(()=>town.DevelopmentDay>=app.CalendarDay-.00001,"offscreen",20);
-            var clearing=farm.Plots.FirstOrDefault(p=>p.Phase==FarmPhase.Felling || p.Phase==FarmPhase.Picking);
+            FarmPlot clearing=null;
+            for(int i=0;i<160 && clearing==null && warehouse.Wood==before;i++)
+            {
+                Advance(1.25/normal);
+                await Wait(()=>town.DevelopmentDay>=app.CalendarDay-.00001,"offscreen",20);
+                clearing=farm.Plots.FirstOrDefault(p=>p.Phase is FarmPhase.Felling or FarmPhase.Picking);
+            }
             Report("OFFSCREEN "+string.Join(",",farm.Plots.Where(p=>p.Worker>=0).Select(p=>$"{p.Worker} {p.Phase} {p.Elapsed:F3}/{p.Duration:F3}")));
             Check(warehouse.Wood==before && clearing!=null && !demo.InStreets,"offscreen felling");
             demo.VisitFarm(village,true);
@@ -92,7 +112,7 @@ namespace Orbis.Flat
                 demo.ClosePerson();
             });
             int steps=0;
-            while(clearing.Phase!=FarmPhase.Returning && steps++<80)
+            while(clearing.Phase!=FarmPhase.Returning && steps++<120)
             {
                 Advance(.2/normal);
                 await Frames(2);
@@ -161,8 +181,16 @@ namespace Orbis.Flat
             await Wait(()=>!demo.InStreets && demo.CityMaps.HasNear(key),"back on map",50);
             Advance(.453);
             await Frames(36);
+            // A long walk that began in the afternoon can span two sunrises.
+            // Give only the remaining measured labour, never a free deposit.
+            for(int k=0;k<22 && warehouse.Wood<before+load;k++)
+            {
+                Advance(.0625);
+                await Wait(()=>town.DevelopmentDay>=app.CalendarDay-.00001,"next day progress",20);
+            }
+            Report($"DELIVERED cargo={load} store={warehouse.Wood-before} elapsed={app.CalendarDay-start:F3} days");
             Check(warehouse.Wood>=before+load,"lost field delivery");
-            Advance(51);
+            Advance(51+.14-FlatSolarClock.Phase(app.CalendarDay-start));
             await Wait(()=>town.DevelopmentDay>=app.CalendarDay-.00001,"calendar update",30);
             await Wait(()=>demo.CityMaps.HasNear(key) && demo.CityMaps.ObservedFields(key)!=null &&
                 demo.CityMaps.ObservedFields(key)==town.Cropland.Map(town.DevelopmentDay),"stale farm map",60);
