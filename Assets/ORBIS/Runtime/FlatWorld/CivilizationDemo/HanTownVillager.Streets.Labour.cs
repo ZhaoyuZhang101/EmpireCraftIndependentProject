@@ -10,7 +10,7 @@ namespace Orbis.Flat
         None,Till,Sow,Reap,Pick,Fell,Quarry,Pan,Net,Row,Hoist,Build,Sort,Inspect,Read,Track,Converse,Fodder,Water,
         // Append only. Saved field and construction cycles retain their indices.
         SitMeal,SitWrite,SitKeys,SitRest,SitRead,Wash,Cook,Knead,Serve,Teach,Press,Carry,Push,Pour,Rest,
-        Conduct, SetShot, Rebound, Survey, ServeStep, PushStep, CarryStep
+        Conduct, SetShot, Rebound, Survey, ServeStep, PushStep, CarryStep, Plane
     }
 
     internal readonly partial struct LabourPose
@@ -28,7 +28,7 @@ namespace Orbis.Flat
         internal readonly float Stroke;
         readonly Matrix4x4 trunk,neck,lower,upperL,foreL,handL,upperR,foreR,handR;
 
-        internal static int Count => (int)LabourCycle.CarryStep*Frames;
+        internal static int Count => (int)LabourCycle.Plane*Frames;
         internal static bool Seated(LabourCycle job) => job>=LabourCycle.SitMeal && job<=LabourCycle.SitRead;
         internal static readonly Vector3 SeatOffset=new(0,-.373f,-.386f);
         readonly bool seated;
@@ -44,7 +44,7 @@ namespace Orbis.Flat
             LabourCycle.SitRead=>4.6f, LabourCycle.Wash=>2.8f, LabourCycle.Cook=>1.71f,
             LabourCycle.Knead=>1.8f, LabourCycle.Serve=>3.6f, LabourCycle.Teach=>3.64f,
             LabourCycle.Press=>1.6f, LabourCycle.Carry=>2.8f, LabourCycle.Push=>2.1f,
-            LabourCycle.Pour=>3.23f, LabourCycle.Rest=>5.56f, LabourCycle.Conduct=>2.18f,
+            LabourCycle.Pour=>3.23f, LabourCycle.Rest=>5.56f, LabourCycle.Plane=>1.612f, LabourCycle.Conduct=>2.18f,
             LabourCycle.ServeStep or LabourCycle.PushStep or LabourCycle.CarryStep=>1,
             LabourCycle.SetShot or LabourCycle.Rebound=>4.26f, LabourCycle.Survey=>6.8f, _=>3.2f
         };
@@ -272,6 +272,13 @@ namespace Orbis.Flat
                     l=new(-.189f,1.089f+.055f*rock,.431f);
                     r=new(.133f+.176f*swing,1.217f+.102f*rock,.441f+.103f*rock);
                     grip=Quaternion.Euler(28+23*rock,20*swing,0);break;
+                case LabourCycle.Plane:
+                    // Push on the cutting stroke, lift the sole on the return.
+                    // Both hands share the same transverse wooden handle.
+                    bend=19+19*u;twist=2*rock;head=4;
+                    l=new(-.153f,1.009f+.054f*Mathf.Max(0,-swing),.247f+.372f*u);
+                    r=l+new Vector3(.319f,0,0);
+                    break;
                 case LabourCycle.Knead:
                     bend=18+8*swing;
                     l=new(-.116f,.956f+.079f*rock,.496f+.117f*swing);
@@ -370,7 +377,7 @@ namespace Orbis.Flat
         {
             LabourCycle.Water or LabourCycle.Pan or LabourCycle.Hoist or LabourCycle.Read or
             LabourCycle.SitRead or LabourCycle.Serve or LabourCycle.Carry or LabourCycle.Pour or
-            LabourCycle.Push or LabourCycle.SetShot or LabourCycle.Rebound => (Left+Right)*.5f,
+            LabourCycle.Push or LabourCycle.Plane or LabourCycle.SetShot or LabourCycle.Rebound => (Left+Right)*.5f,
             LabourCycle.Sow or LabourCycle.Pick => Left, _=>Right
         };
 

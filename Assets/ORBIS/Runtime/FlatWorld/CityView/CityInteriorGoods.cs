@@ -1,3 +1,4 @@
+using UnityEngine;
 using Piece=Orbis.Flat.CityInteriorPart;
 
 namespace Orbis.Flat
@@ -29,6 +30,47 @@ namespace Orbis.Flat
                     p.Box(0,.269f,0,.187f,.073f,.201f,Cream,.182f,.038f);
                     p.Box(0,.127f,-.1f,.159f,.071f,.018f,Cream);
                     p.Box(0,.084f,-.1f,.113f,.019f,.018f,Cream);break;
+                case Piece.Timber:
+                    p.Box(0,0,0,.232f,2.262f,.121f,Oak);
+                    p.Box(-.066f,.175f,-.065f,.021f,1.531f,.009f,Walnut);
+                    p.Box(.061f,.761f,-.065f,.023f,1.363f,.009f,Pine);
+                    p.Box(0,2.262f,0,.231f,.009f,.12f,Straw);break;
+                case Piece.Panel:
+                    p.Box(0,0,0,2.748f,.094f,.695f,0xc88f56);
+                    for(int j=-1;j<=1;j++)
+                    {
+                        p.Box(j*.271f,.094f,j*.207f,1.832f,.004f,.021f,0x9f683e);
+                        p.Box(j*.148f,.094f,j*.207f+.038f,1.261f,.004f,.013f,0xe0ad71);
+                    }
+                    break;
+                case Piece.WoodCurl:
+                    for(int j=0;j<7;j++)
+                    {
+                        float a=j*.84f,b=(j+1)*.84f;
+                        p.Beam(new Vector3(Mathf.Cos(a),Mathf.Sin(a),j*.075f),
+                            new Vector3(Mathf.Cos(b),Mathf.Sin(b),(j+1)*.075f),
+                            .179f,.792f,0xf0c376);
+                    }
+                    break;
+                case Piece.CarvedDoor:
+                    p.Box(0,0,0,1.606f,.076f,.679f,Walnut);
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        p.Box(s*.751f,.076f,0,.102f,.031f,.673f,Oak);
+                        p.Box(0,.076f,s*.283f,1.5f,.031f,.102f,Oak);
+                        p.Box(s*.349f,.076f,0,.608f,.04f,.367f,Pine,.594f,.355f);
+                    }
+                    p.Drum(-.621f,.103f,.178f,.048f,.032f,.048f,Bronze);
+                    break;
+                case Piece.Ingot:
+                    p.Box(0,0,0,1.418f,.139f,.421f,Rail,1.363f,.382f);
+                    p.Box(-.091f,.137f,0,.961f,.01f,.229f,Steel);break;
+                case Piece.Spindle:
+                    p.Drum(0,.012f,0,.158f,.036f,.156f,Walnut,10);
+                    p.Drum(0,.046f,0,.128f,.421f,.137f,Teal,10);
+                    for(int j=0;j<3;j++)p.Drum(0,.157f+j*.055f,0,.141f,.021f,.141f,Canvas,10);
+                    p.Drum(0,.465f,0,.163f,.028f,.16f,Pine,10);
+                    p.Drum(0,.493f,0,.045f,.081f,.045f,Oak,8);break;
                 case Piece.Roll:
                     p.Drum(0,0,0,.143f,.101f,.123f,0xda9750);
                     p.Drum(0,.094f,0,.096f,.025f,.071f,Cream);

@@ -77,11 +77,9 @@ namespace Orbis.Flat
                     m.Drum(2.022f,0,1.445f,.462f,.764f,.513f,Pine,12,Oak);
                     m.Rim(2.022f,.66f,1.445f,.516f,.036f,.057f,Rail);
                     m.Drum(2.022f,.752f,1.445f,.459f,.007f,.46f,Glass);
-                    for (int i=0;i<4;i++)
-                    {
-                        Box(3.169f,.086f+i*.194f,3.29f,1.496f,.159f,.517f,i%2==0 ? Steel:Rail);
-                        Box(3.169f,.031f+i*.194f,3.29f,.918f,.041f,.568f,Oak);
-                    }
+                    for(int s=-1;s<=1;s+=2)
+                        Post(3.169f+s*.814f,3.295f,.907f,Oak,.116f);
+                    for(int i=0;i<4;i++)Box(3.169f,.031f+i*.194f,3.29f,1.679f,.041f,.568f,Oak);
                     break;
 
                 case CityInteriorUse.Weave:
@@ -101,7 +99,7 @@ namespace Orbis.Flat
                     }
                     for(int i=0;i<7;i++)Box((i-3)*.287f,.202f,.742f,.291f,.667f,.057f,(i&1)==0?textile:Canvas);
                     Table(3.257f,2.258f,1.93f,1.041f);
-                    for(int i=0;i<4;i++)m.Drum(2.666f+i*.39f,.778f,2.178f,.146f,.786f,.146f,vols[i]);
+                    for(int i=0;i<4;i++)m.Drum(2.666f+i*.39f,.778f,2.485f,.028f,.57f,.026f,Oak);
                     break;
 
                 case CityInteriorUse.Factory:
@@ -143,8 +141,6 @@ namespace Orbis.Flat
                     m.Drum(0,.005f,1.045f,.362f,.741f,.291f,Walnut);
                     m.Drum(0,.74f,1.045f,.546f,.07f,.549f,Oak);
                     Rack(3.127f,2.869f,2.155f,3);
-                    for (int row=0;row<2;row++)for(int i=-1;i<=1;i++)
-                        Pot(3.127f+i*.59f,.165f+row*.553f,2.896f,.202f,vols[2+row*2+i]);
                     break;
 
                 case CityInteriorUse.Construction:
@@ -163,13 +159,17 @@ namespace Orbis.Flat
                 default:
                     Table(0,1.088f,3.28f,1.1f,.822f);
                     for(int i=-1;i<=1;i+=2)Box(i*1.466f,.824f,1.274f,.211f,.188f,.494f,Walnut);
-                    Box(0,.824f,.952f,2.851f,.096f,.417f,0xdca871);
-                    Table(3.14f,2.839f,1.98f,1.049f);
-                    for(int i=0;i<5;i++)
+                    // Bench dogs and screw stops hold a panel, not a
+                    // permanently painted stockpile behind the carpenter.
+                    for(int s=-1;s<=1;s+=2)
                     {
-                        Bar(-4.28f+i*.324f,.046f,2.801f,-4.137f+i*.326f,2.18f,3.53f,.231f,(i%2)==0?Pine:Oak);
-                        Box(3.156f,.772f+i*.122f,2.85f,1.607f,.122f,.691f,i%2==0?Pine:Oak);
+                        Box(s*1.453f,.823f,.739f,.139f,.14f,.247f,Coal);
+                        Bar(s*1.448f,.804f,.763f,s*1.448f,.804f,.381f,.058f,Steel);
+                        Box(s*1.448f,.652f,.389f,.038f,.309f,.044f,Pine);
+                        Post(-3.691f+s*.928f,3.405f,1.773f,Walnut,.113f);
                     }
+                    Box(-3.691f,1.537f,3.405f,1.918f,.173f,.092f,Walnut);
+                    Table(3.14f,2.839f,1.98f,1.049f);
                     break;
             }
         }

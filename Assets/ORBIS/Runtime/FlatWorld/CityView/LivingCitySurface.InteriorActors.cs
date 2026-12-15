@@ -285,7 +285,10 @@ namespace Orbis.Flat
             if (delta.sqrMagnitude<.0064f)
             {
                 c.At=goal;
-                if((goal-task.Target).sqrMagnitude<.0064f)c.Routine=routine;
+                // Do not play a wash or meal pose on an intermediate
+                // doorway waypoint before reaching the corresponding room.
+                if((goal-task.Target).sqrMagnitude>=.0064f)return true;
+                c.Routine=routine;
                 c.Yaw=Mathf.MoveTowardsAngle(c.Yaw,task.Yaw,streetDelta*420f);
                 return false;
             }

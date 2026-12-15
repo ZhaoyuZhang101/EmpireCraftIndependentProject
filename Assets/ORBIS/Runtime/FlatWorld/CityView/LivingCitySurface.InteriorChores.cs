@@ -85,7 +85,9 @@ namespace Orbis.Flat
                         new(-1.229f,1.441f,72,LabourCycle.Sort,"查验磨盘与落粉");
                 case CityInteriorUse.Carpentry:
                     if(i>0)return new(3.363f,1.96f,0,LabourCycle.Sort,"打磨装配");
-                    return new(-.152f,.194f,0,opening?LabourCycle.Inspect:LabourCycle.Build,"榫卯拼装");
+                    float centre=opening?-.899f:closing?.796f:-.16f;
+                    return new(centre,.882f-.437f/RoomScale.z,0,opening?LabourCycle.Inspect:LabourCycle.Plane,
+                        opening?"核对板面尺寸":"推刨找平门板");
                 case CityInteriorUse.Weave:
                     if(i>0)return new(3.04f,1.419f,0,LabourCycle.Sort,"量裁卷布");
                     return new(-.08f,.233f,0,LabourCycle.Sort,"推梭过纬");
@@ -194,19 +196,23 @@ namespace Orbis.Flat
                 if(interiorUse==CityInteriorUse.TeaHouse)return TeaService();
                 if(interiorUse==CityInteriorUse.Bazaar)
                     return new(-3.697f,1.125f,180,LabourCycle.Hoist,"运送果篮");
-                return interiorShift.Made>0 ? new(.714f,1.593f,180,LabourCycle.Serve,"柜台出餐") :
+                return Reservations.Tray ? new(.714f,1.593f,180,LabourCycle.Serve,"柜台出餐") :
                     new(.714f,1.593f,180,LabourCycle.Sort,"整理柜台");
             }
             if(i==4 && plan.Era>=5 && interiorUse is CityInteriorUse.Restaurant or CityInteriorUse.Coffee or CityInteriorUse.Bakery)
                 return DeliveryRunner();
+            if(i==2 && interiorUse==CityInteriorUse.TeaHouse)
+                return new(-3.135f,-1.127f,180,LabourCycle.SitRest,"听书候茶");
             if(i>=3 && interiorUse is CityInteriorUse.TeaHouse or CityInteriorUse.Restaurant or CityInteriorUse.Coffee or CityInteriorUse.Bakery)
                 return new((i==3?-1:1)*3.064f-.071f,-2.763f,0,interiorShift.Made>0?LabourCycle.SitMeal:LabourCycle.SitRest,
                     interiorShift.Made>0?"就座用餐":"落座等餐");
             if(interiorUse==CityInteriorUse.Supermarket && i==2)
-                return new(-1.43f,CartZ(),0,LabourCycle.PushStep,"推车结账",following:true);
+                return new(CityInteriorMotion.Checkout.Centre,new CityInteriorMotion.Checkout(TrolleyRun).CartZ-.428f-.543f/RoomScale.z,
+                    0,LabourCycle.PushStep,"推车结账",following:true);
             int rank=interiorUse==CityInteriorUse.Supermarket ? i-3 : i-2;
-            if(rank==0 && interiorShift.Made>0)return CounterVisit();
-            float wave=rank>0 && interiorShift.Made>0?Ease(.54f,.76f,FoodRun)-Ease(.03f,.26f,FoodRun)+1:0;
+            bool collect=Reservations.Counter;
+            if(rank==0 && collect)return CounterVisit();
+            float wave=rank>0 && collect?Ease(.54f,.76f,FoodRun)-Ease(.03f,.26f,FoodRun)+1:0;
             return new(1.377f,-.203f-.982f*rank+.851f*wave,0,LabourCycle.Converse,"排队取货");
         }
 
@@ -235,7 +241,7 @@ namespace Orbis.Flat
         Chore DeliveryRunner()
         {
             float t=DispatchRun;
-            if(interiorShift.Made==0)return new(-.412f,-.521f,0,LabourCycle.Inspect,"等候首批出货");
+            if(!Reservations.Courier)return new(-.412f,-.521f,0,LabourCycle.Inspect,"等候派送件");
             bool leaving=t>=.52f;
             float z=Mathf.Lerp(-4.938f,-.248f,Ease(0,.381f,t)-Ease(.52f,.907f,t));
             if(t>.925f)return new(0,z,180,LabourCycle.None,"配送途中",hidden:true);

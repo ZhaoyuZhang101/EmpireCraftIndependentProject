@@ -104,9 +104,7 @@ namespace Orbis.Flat
                         B(0,.436f,s*.345f,.532f,.369f,.046f,Steel);
                     }
                     B(0,.903f,-.428f,.573f,.079f,.076f,Terra);
-                    B(0,.378f,0,.572f,.098f,.734f,InkBlue);
-                    B(.113f,.442f,0,.202f,.407f,.221f,Straw);
-                    B(-.109f,.436f,.127f,.169f,.458f,.195f,Teal);break;
+                    B(0,.378f,0,.572f,.098f,.734f,InkBlue);break;
                 case CityInteriorPart.Brick:
                     B(0,0,0,.644f,.28f,.387f,Terra); break;
                 case CityInteriorPart.Sling:

@@ -115,6 +115,13 @@ namespace Orbis.Flat
                     Stem(P(0,-.112f,0),P(0,.132f,0),.023f,wood);
                     Stem(P(0,-.134f,0),P(0,-.103f,0),.021f,tie);
                     break;
+                case LabourCycle.Plane:
+                    Box(0,-.102f,.017f,.139f,.077f,.347f,oak);
+                    Box(0,-.043f,.021f,.124f,.039f,.154f,wood);
+                    Stem(P(-.221f,0,0),P(.221f,0,0),.036f,wood);
+                    Stem(P(0,-.085f,.071f),P(0,.051f,-.043f),.064f,steel);
+                    Box(0,.031f,-.039f,.103f,.029f,.043f,bright);
+                    break;
                 case LabourCycle.Cook:
                     Stem(P(0,0,-.102f),P(0,0,.287f),.027f,oak);
                     f.Round(0,-.029f,.308f,.083f,.1f,.061f,1.18f,steel,8);

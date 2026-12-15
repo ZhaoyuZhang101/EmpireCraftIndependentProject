@@ -5,6 +5,33 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
+        int CounterSlot=>interiorUse switch
+        {
+            CityInteriorUse.Supermarket=>3,
+            CityInteriorUse.Bakery or CityInteriorUse.Coffee or CityInteriorUse.Restaurant or CityInteriorUse.Bazaar=>2,
+            _=>-1
+        };
+
+        int CourierSlot=>interiorUse==CityInteriorUse.Parcel?1:
+            plan.Era>=5 && interiorUse is CityInteriorUse.Restaurant or CityInteriorUse.Bakery or CityInteriorUse.Coffee?4:-1;
+
+        bool Staffed(int index)=>index>=0 && index<staffCount && !commuters;
+        CityInteriorMotion.Collection Reservations=>new(interiorShift.Awaiting,Staffed(CourierSlot),Staffed(CounterSlot),
+            Staffed(1) && interiorUse is CityInteriorUse.Bakery or CityInteriorUse.Coffee or CityInteriorUse.Restaurant);
+
+        internal int OrdersInHand
+        {
+            get
+            {
+                int moved=0;
+                if(Staffed(CourierSlot) && OnTask(CourierSlot,LabourCycle.Carry))moved++;
+                if(Staffed(CounterSlot) && OnTask(CounterSlot,LabourCycle.Carry))moved++;
+                if(interiorUse is CityInteriorUse.Bakery or CityInteriorUse.Coffee or CityInteriorUse.Restaurant &&
+                    OnTask(1,LabourCycle.Serve))moved++;
+                return moved;
+            }
+        }
+
         // Count rendered receiving cases and outbound trays separately. No
         // output on display before the first batch, or after dispatch.
         void Inbound(Piece item,float x,float y,float z,float size=1)
@@ -16,7 +43,7 @@ namespace Orbis.Flat
 
         void Outbound(Piece item,float x,float y,float z,float size=1)
         {
-            if(InteriorFinishedPacks>=interiorShift.Awaiting)return;
+            if(InteriorFinishedPacks+OrdersInHand>=interiorShift.Awaiting)return;
             Put(item,x,y,z,size);
             InteriorFinishedPacks++;
         }
@@ -28,7 +55,8 @@ namespace Orbis.Flat
             switch(interiorUse)
             {
                 case CityInteriorUse.Bakery:
-                    int flour=Mathf.Max(0,InteriorFlour.Received-interiorShift.Used);
+                    // Older, locally held grain is opened before fresh mill flour.
+                    int flour=Mathf.Min(InteriorFlour.Received,interiorShift.Left);
                     for(int i=0;i<4;i++)
                         Inbound(i<flour?Piece.FlourSack:Piece.Bag,-4.431f+.398f*(i%2),.165f+i/2*.553f,1.034f,.86f);
                     for(int i=0;i<12;i++)

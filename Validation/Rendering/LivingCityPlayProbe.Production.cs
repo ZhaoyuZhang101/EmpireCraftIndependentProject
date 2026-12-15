@@ -137,6 +137,42 @@ namespace Orbis.Flat
             Report($"FACTORY samples=6000 contacts={contacts} load={lifts} drift<0.1mm");
         }
 
+        static void CheckRetailMotion()
+        {
+            for(int quantity=0;quantity<6;quantity++)
+            for(int present=0;present<8;present++)
+            {
+                bool courier=(present&1)!=0,counter=(present&2)!=0,tray=(present&4)!=0;
+                var q=new CityInteriorMotion.Collection(quantity,courier,counter,tray);
+                int slots=(courier?1:0)+(counter?1:0)+(tray?1:0);
+                int served=(q.Courier?1:0)+(q.Counter?1:0)+(q.Tray?1:0);
+                Check(served==Math.Min(slots,quantity) && (!q.Courier || courier) &&
+                    (!q.Counter || counter) && (!q.Tray || tray),"order promised twice");
+            }
+            const int samples=6000;
+            var first=new CityInteriorMotion.Checkout(0);
+            var previous=first;
+            int scans=0,belt=0,detections=0;
+            for(int n=1;n<=samples;n++)
+            {
+                var p=new CityInteriorMotion.Checkout(n/(float)samples);
+                if(p.Scan)
+                {
+                    Check(Math.Abs(p.X-CityInteriorMotion.Checkout.Beam)<.151f &&
+                        p.Y>.961f && p.Y<.973f && p.Z>1 && Math.Abs(p.CartZ-.104f)<.001f,"scanner missed package");
+                    scans++;if(!previous.Scan)detections++;
+                }
+                Check(Math.Abs(previous.CartZ-p.CartZ)<.004f && Math.Abs(previous.X-p.X)<.004f &&
+                    Math.Abs(previous.Y-p.Y)<.004f && Math.Abs(previous.Z-p.Z)<.004f,"packet jumped");
+                if(p.Z>=.45f){Check(p.Y>.93f,"package passed through counter");belt++;}
+                Check(p.CartZ<.105f,"cart passed through counter");
+                previous=p;
+            }
+            Check(scans>36 && detections==1 && belt>1200 && previous.X==first.X &&
+                previous.Y==first.Y && previous.Z==first.Z,"shopping run did not close");
+            Report($"TILL scans={detections} detected samples={scans} on belt={belt} order allocations=48");
+        }
+
         static void CheckStationMotion()
         {
             int observed=0,entries=0;
@@ -234,42 +270,81 @@ namespace Orbis.Flat
             app.SetFieldSaveTestPause(true);
             CheckFlourTransfers();
             CheckIndustrialMotion();
+            CheckRetailMotion();
             CheckStudyMotion();
             CheckStationMotion();
             CheckInteriorData();
             var catalogue=new TownSiteCatalog(demo.Empire);
             catalogue.Refresh();
-            site=catalogue.Sites.FirstOrDefault(s=>s.Key==5) ?? site;
-            double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
-            app.World.Day+=noon-Math.Floor(noon);
-            float angle=Mathf.PI*2/app.World.Width;
-            float ppt=angle/site.Scale;
-            LivingCitySurface v=null;
-            int preview=CityMapLayer.PreviewEra;
-            var stores=FlatHarvestResources.Of(app.World);
-            int id=EC.OverlandEconomyDirector.StockIdForSite(site.Key,site.Village);
-            bool hadStock=stores.Cities.TryGetValue(id,out var saved);
-            var test=new HarvestStockpile {Grain=887,Iron=927,Fruit=1096,Stone=1170,
-                Wood=850,Meat=810,Pelts=776,Fish=634};
-            void Restore()
-            {
-                if(hadStock)stores.Cities[id]=saved;
-                else stores.Cities.Remove(id);
-            }
-            void Step(float dt)
-            {
-                v.Tick(nav,demo.CityMaps,site,angle,dt,v.Town,dt);
-                Check(v.CrewIsUnique(),"duplicate indoor worker "+v.InteriorUse);
-                Check(v.InteriorInputPacks<=v.InteriorShift.Left && v.InteriorFinishedPacks<=v.InteriorShift.Awaiting,
-                    "shelves exceed stock "+v.InteriorUse);
-            }
+            // The new world starts before the first annual school pass. Let
+            // the actual AW3 scheduler found any due academies, then visit
+            // those sites. No synthetic facilities or stand-in scholars.
+            var world=demo.Empire;
+            if(world.AW3?.Schools?.Academies.Count==0)EC.AW3SchoolAdapter.Year(world);
+            var towns=catalogue.Sites.Where(s=>!s.Village && s.Scale>0 && s.Population>0).ToArray();
+            var principal=towns.FirstOrDefault(s=>s.Key==5) ?? site;
+            var campuses=towns.Where(s=>EC.AW3SchoolAdapter.GetCityPrimaryAcademy(world,s.City.Id)!=null).ToArray();
+            var ports=towns.Where(s=>EC.CityGatheringSites.HasDock(s.City)).ToArray();
+            Report($"SURVEY seats={towns.Length} campuses={campuses.Length} ports={ports.Length}");
+            var surveyed=new HashSet<CityInteriorUse>();
             int observed=0,wet=0,closed=0,stopped=0,linked=0,changed=0;
+            int preview=CityMapLayer.PreviewEra;
             try
             {
-                foreach(int era in new[]{5,2})
+                await Visit(principal,5,CityInteriorUse.Factory,CityInteriorUse.Hospital,CityInteriorUse.Coffee,
+                    CityInteriorUse.School,CityInteriorUse.Supermarket,CityInteriorUse.Restaurant,
+                    CityInteriorUse.Office,CityInteriorUse.Parcel);
+                await Visit(principal,2,CityInteriorUse.Mill,CityInteriorUse.Bakery,CityInteriorUse.TeaHouse,
+                    CityInteriorUse.Forge,CityInteriorUse.Weave,CityInteriorUse.Apothecary,CityInteriorUse.Academy,
+                    CityInteriorUse.Bazaar,CityInteriorUse.Carpentry,CityInteriorUse.Pottery);
+                // Preview eras intentionally omit the current campaign's
+                // paid civic sites. Inspect the real academy in its live era.
+                foreach(var s in campuses.OrderByDescending(s=>s.Population).Take(3))
+                    if(!surveyed.Contains(CityInteriorUse.Academy))await Visit(s,-1,CityInteriorUse.Academy);
+                foreach(int key in new[]{68,23,25,53,48})
                 {
-                    Restore();
+                    if(surveyed.Contains(CityInteriorUse.Parcel))break;
+                    var hub=towns.FirstOrDefault(s=>s.Key==key);
+                    if(hub!=null)await Visit(hub,5,CityInteriorUse.Parcel);
+                }
+                foreach(var s in ports.OrderByDescending(s=>s.Population).Take(2))
+                    if(!surveyed.Contains(CityInteriorUse.Harbour))await Visit(s,-1,CityInteriorUse.Harbour);
+                Report($"PRODUCTION lots={observed} linked={linked} stopped={stopped} closed={closed} wet={wet} changed={changed}");
+                Check(observed>=10 && linked>=1 && stopped==observed && closed>=6 && wet>=2,"incomplete trade coverage");
+                Check(campuses.Length==0 || surveyed.Contains(CityInteriorUse.Academy),"AW3 campus had no usable school");
+                Check(surveyed.Contains(CityInteriorUse.Parcel),"no staffed parcel office");
+            }
+            finally {CityMapLayer.PreviewEra=preview;}
+
+            async Task Visit(TownSite target,int era,params CityInteriorUse[] list)
+            {
+                site=target;
+                double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=noon-Math.Floor(noon);
+                float angle=Mathf.PI*2/app.World.Width;
+                float ppt=angle/site.Scale;
+                LivingCitySurface v=null;
+                var stores=FlatHarvestResources.Of(app.World);
+                int id=EC.OverlandEconomyDirector.StockIdForSite(site.Key,site.Village);
+                bool hadStock=stores.Cities.TryGetValue(id,out var saved);
+                var test=new HarvestStockpile {Grain=887,Iron=927,Fruit=1096,Stone=1170,
+                    Wood=850,Meat=810,Pelts=776,Fish=634};
+                void Restore()
+                {
+                    if(hadStock)stores.Cities[id]=saved;
+                    else stores.Cities.Remove(id);
+                }
+                void Step(float dt)
+                {
+                    v.Tick(nav,demo.CityMaps,site,angle,dt,v.Town,dt);
+                    Check(v.CrewIsUnique(),"duplicate indoor worker "+v.InteriorUse);
+                    Check(v.InteriorInputPacks<=v.InteriorShift.Left && v.InteriorFinishedPacks+v.OrdersInHand<=v.InteriorShift.Awaiting,
+                        "shelves exceed stock "+v.InteriorUse);
+                }
+                try
+                {
                     CityMapLayer.PreviewEra=era;
+                    if(era<0)era=CityViewBuilder.EraOf(site);
                     await CentreOn(site.Location,ppt*6);
                     await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==site.Key &&
                         demo.Streets.Plan.Era==era && demo.Streets.Paved && demo.Streets.StreetsOpaque,
@@ -278,15 +353,11 @@ namespace Orbis.Flat
                     var buildings=v.Plan.Layout.Lots.SelectMany(l=>l.Buildings)
                         .Where(b=>b.Width>5 && b.Depth>5 && b.Construction==0 && !(b.Facility?.Construction>0))
                         .OrderByDescending(b=>Math.Min(b.Width,b.Depth)).ToArray();
-                    var list=era==5 ? new[]{CityInteriorUse.Factory,CityInteriorUse.Hospital,CityInteriorUse.Coffee,
-                        CityInteriorUse.School,CityInteriorUse.Supermarket,CityInteriorUse.Restaurant,
-                        CityInteriorUse.Office,CityInteriorUse.Parcel} :
-                        new[]{CityInteriorUse.Mill,CityInteriorUse.Bakery,CityInteriorUse.TeaHouse,
-                            CityInteriorUse.Forge,CityInteriorUse.Weave,CityInteriorUse.Apothecary,CityInteriorUse.Academy};
+                    Report($"VISIT E{era} city={site.Key} {site.Name} pop={site.Population} lots={buildings.Length}");
                     foreach(var use in list)
                     {
                         var choices=buildings.Where(b=>v.ValidationUse(b)==use).ToArray();
-                        if(choices.Length==0){ Report($"ABSENT E{era} {use}");continue; }
+                        if(choices.Length==0){ Report($"SKIP E{era} city={site.Key} no {use} at this site");continue; }
                         var b=use==CityInteriorUse.Bakery?choices.FirstOrDefault(v.DeliveryDestination)??choices[0]:choices[0];
                         v.SetInteriorMode(1);
                         Restore();
@@ -320,9 +391,10 @@ namespace Orbis.Flat
                         int diff=ProductionDifference(v,a,b2);
                         Check(v.InteriorShift.Made==loads,"camera advanced production");
                         Check(diff>staticPixels+32,"inert room "+use+" changed="+diff+" control="+staticPixels);
+                        Check(surveyed.Add(use),"duplicated production sample "+use);
                         observed++;changed+=diff-staticPixels;
                         Report($"CONTROLLED E{era} {use} {v.InteriorProcess} staff={v.InteriorStaff} effects={v.InteriorEffects} "+
-                            $"racks={v.InteriorInputPacks}/{v.InteriorFinishedPacks} changed={diff} control={staticPixels} {v.TradeCrew()}");
+                            $"racks={v.InteriorInputPacks}/{v.InteriorFinishedPacks} picked={v.OrdersInHand} changed={diff} control={staticPixels} {v.TradeCrew()}");
                         if(v.InteriorFlour.Minutes>0)
                         {
                             Check(v.InteriorFlour.Received>0 && v.InteriorFlour.Received<=v.InteriorFlour.Dispatched,
@@ -330,6 +402,17 @@ namespace Orbis.Flat
                             linked++;
                             Report($"MILL ROUTE destinations={v.InteriorFlourStops} door={v.InteriorFlour.Metres} m "+
                                 $"travel={v.InteriorFlour.Minutes} min received={v.InteriorFlour.Received}");
+                        }
+                        if(use==CityInteriorUse.Academy)
+                        {
+                            var academy=EC.AW3SchoolAdapter.GetCityPrimaryAcademy(world,site.City.Id);
+                            Check(academy!=null && b.Kind==CityBuildingKind.Academy && b.Facility!=null &&
+                                v.TradeCrew().Contains("研墨习字"),"academy was not founded or no learner reached class");
+                            Report($"AW3 campus city={site.City.Id} founded={academy.FoundedMonth} name={academy.Name} level={academy.Level}");
+                        }
+                        if(use==CityInteriorUse.Harbour)
+                        {
+                            v.SeekProduction(9.11f);Step(0);Shot(shot+"-haul");
                         }
                         if(use==CityInteriorUse.Hospital)
                         {
@@ -366,14 +449,11 @@ namespace Orbis.Flat
                     await CentreOn(site.Location,ppt*4.3f);
                     await Frames(7);
                 }
-                Report($"PRODUCTION lots={observed} linked={linked} stopped={stopped} closed={closed} wet={wet} changed={changed}");
-                Check(observed>=8 && linked>=1 && stopped==observed && closed>=6 && wet>=2,"incomplete trade coverage");
-            }
-            finally
-            {
-                if(v!=null){v.SetInteriorMode(1);v.InteriorMinuteOverride=-1;}
-                Restore();
-                CityMapLayer.PreviewEra=preview;
+                finally
+                {
+                    if(v!=null){v.SetInteriorMode(1);v.InteriorMinuteOverride=-1;}
+                    Restore();
+                }
             }
         }
     }

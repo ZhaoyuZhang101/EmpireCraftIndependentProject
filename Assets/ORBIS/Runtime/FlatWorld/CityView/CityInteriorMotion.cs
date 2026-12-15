@@ -30,6 +30,45 @@ namespace Orbis.Flat
             }
         }
 
+        // One inventory unit belongs either to a customer, to a courier,
+        // to the serving tray or to the display. Reservations remain stable
+        // while the walk loop advances, even when only one order is ready.
+        internal readonly struct Collection
+        {
+            internal readonly bool Courier,Counter,Tray;
+            internal Collection(int ready,bool courier,bool counter,bool tray)
+            {
+                Courier=courier && ready>0;
+                if(Courier)ready--;
+                Counter=counter && ready>0;
+                if(Counter)ready--;
+                Tray=tray && ready>0;
+            }
+        }
+
+        internal readonly struct Checkout
+        {
+            internal const float Centre=-1.118f, Beam=.032f;
+            internal readonly float CartZ,X,Y,Z;
+            internal readonly bool Scan;
+            internal Checkout(float t)
+            {
+                float approach=Ease(.012f,.281f,t)-Ease(.771f,.991f,t);
+                CartZ=-2.193f+2.297f*approach;
+                // Lift, scan, return on the near lane and lower. The till and
+                // the trolley both receive the same packet at matching height.
+                float lift=Ease(.297f,.398f,t);
+                float lower=Ease(.662f,.755f,t);
+                float up=lift-lower;
+                float reach=Ease(.398f,.506f,t)-Ease(.569f,.662f,t);
+                float lane=Ease(.519f,.563f,t);
+                X=Centre+(.258f*up+1.144f*reach);
+                Z=CartZ+(1.166f-CartZ-.311f*lane)*up;
+                Y=.481f+.486f*up+1.438f*up*(1-up);
+                Scan=Math.Abs(X-Beam)<.15f && lane<.1f;
+            }
+        }
+
         internal readonly struct Landing
         {
             internal readonly float Moored,Reach,Carry,Pass,Empty,Heading;

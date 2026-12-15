@@ -15,6 +15,7 @@ namespace Orbis.Flat
         string supplySource="", lastSource="";
         internal string InteriorStockSource => supplySource;
         int supplyRank, supplyCount, lastMinute=-1, lastUse=-1, lastMade=-1, lastInput=-1;
+        int priorReceipt, priorDispatch;
 
 #if UNITY_EDITOR
         internal int InteriorMinuteOverride = -1;
@@ -190,7 +191,9 @@ namespace Orbis.Flat
             if(!ReceiveFlour(supplies,population,out interiorShift))
                 interiorShift=CityInteriorProgram.Sample(interiorUse,InteriorMinute,interiorKey,supplies,population,supplyRank,supplyCount);
             if(lastMinute==InteriorMinute && lastUse==interiorShift.Used && lastMade==interiorShift.Made &&
-                lastInput==interiorShift.Inbound && lastSource==supplySource)return;
+                lastInput==interiorShift.Inbound && lastSource==supplySource &&
+                priorReceipt==InteriorFlour.Received && priorDispatch==InteriorFlour.Dispatched)return;
+            priorReceipt=InteriorFlour.Received;priorDispatch=InteriorFlour.Dispatched;
             lastSource=supplySource;
             lastMinute=InteriorMinute; lastUse=interiorShift.Used; lastMade=interiorShift.Made; lastInput=interiorShift.Inbound;
             string time=$"{InteriorMinute/60:00}:{InteriorMinute%60:00}";
