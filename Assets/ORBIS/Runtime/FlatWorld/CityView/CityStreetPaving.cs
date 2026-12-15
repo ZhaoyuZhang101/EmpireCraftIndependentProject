@@ -95,7 +95,21 @@ namespace Orbis.Flat
             Road GetRoad(StreetEdge e)
             {
                 if (!roads.TryGetValue(e.Id, out var r))
-                    roads.Add(e.Id, r = new Road(g, e, city.Era, soil));
+                {
+                    if(joins==null || joins.Length==0 || e.Class!=StreetClass.Trunk || e.Bridge)
+                    {
+                        roads.Add(e.Id,r=new Road(g,e,city.Era,soil));
+                        return r;
+                    }
+                    var a=g.PA(e);var b=g.PB(e);
+                    foreach(var join in joins)
+                    {
+                        a=join.Trim(key,a);
+                        b=join.Trim(key,b);
+                    }
+                    roads.Add(e.Id,r=new Road(e.Id,a,b,e.Class,g.PavedHalfWidth(e.Class),
+                        e.Bridge,e.Era,city.Era,soil,false));
+                }
                 return r;
             }
 
@@ -467,7 +481,10 @@ namespace Orbis.Flat
                     pieces.Clear();
                     poly = walk;
                 }
-                ClipRoad(poly, road, plane, neighbours, false);
+                // Dirt lanes have no separate sidewalk. Give the trunk the
+                // full crossing so a farm lane cannot cut a triangular point
+                // halfway through the main road.
+                ClipRoad(poly, road, plane, neighbours, road.Tracks);
                 bool straight = i == 0 || i == Side;
                 foreach (var part in pieces)
                 {
@@ -505,8 +522,10 @@ namespace Orbis.Flat
                 if (count == 0) break;
                 // Let the main carriageway pass through a crossing uninterrupted. Walks and
                 // roads of equal rank still meet at their shared mitre.
-                if (carriageway && other.Half < road.Half) continue;
-                Plane test = carriageway && other.Half > road.Half ? new Plane(default, -1) : plane;
+                double tolerance=road.Tracks?.01:0;
+                if (carriageway && other.Half < road.Half-tolerance) continue;
+                Plane test = carriageway && other.Half > road.Half+tolerance ?
+                    new Plane(default,road.Tracks?0:-1) : plane;
                 for (int n = 0; n < count; n++) Subtract(pieces[n], test, road, other);
                 pieces.RemoveRange(0, count);
             }

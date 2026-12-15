@@ -162,6 +162,7 @@ namespace Orbis.Flat
             if(name=="EraStreets")test=CheckEraStreets();
             if(name=="EraTraffic")test=CheckEraTraffic();
             if(name=="Interiors")test=CheckInteriors();
+            if(name=="Portals")test=CheckStreetPortals();
             if(name=="Landmarks")test=CheckLandmarks();
             if(name=="UrbanControls")test=CheckUrbanControls();
             if(name=="Country"||name=="Clearing"||name=="FarmFilm")test=CheckCountry();

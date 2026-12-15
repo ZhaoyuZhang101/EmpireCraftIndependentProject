@@ -546,21 +546,22 @@ namespace Orbis.Flat
             }
             // walls and stockades with gaps at the gates; under siege, the outer walls already taken are drawn
             // broken and faded, and the wall being fought over shows its battered stretches and breaches
-            var around = new List<CityWall>();
-            foreach (var wall in city.Walls)
-                if (!wall.Demolished && wall.Outline != null && CityGeometry.Contains(wall.Outline, city.Site.Centre)) around.Add(wall);
-            around.Sort((x, y) => Math.Abs(CityGeometry.SignedArea(y.Outline)).CompareTo(Math.Abs(CityGeometry.SignedArea(x.Outline))));
-            foreach (var wall in city.Walls)
+            var enclosures=CityStreetWallPlan.Build(city,siege==null || siege.Damage==0);
+            int standing=0;
+            foreach(var ring in enclosures) if(ring.Rank>=0)standing++;
+            int taken=siege==null ? 0 : Math.Min(siege.FallenWalls,
+                siege.Remaining>0 || siege.FallenWalls==0 ? Math.Max(0,standing-1) : standing);
+            var ribbon=new CityPoint[4];
+            foreach (var ring in enclosures)
             {
-                if (wall.Demolished || wall.Outline == null) continue;
-                bool fence = wall.Era == 0; double gap = fence ? 4.5 : 9;
-                // the campaign may count more or fewer walls than this town has: the wall fought over is always one of them
-                int rank = siege == null ? -1 : around.IndexOf(wall);
-                int taken = siege == null ? 0 : Math.Min(siege.FallenWalls, siege.Remaining > 0 || siege.FallenWalls == 0 ? around.Count - 1 : around.Count);
-                bool fallen = rank >= 0 && rank < taken, fought = rank >= 0 && rank == taken && (siege.Damage != 0 || siege.UnderAttack);
+                var wall=ring.Wall;
+                bool fence=ring.Timber;
+                int rank=ring.Rank;
+                bool fallen=rank>=0 && rank<taken;
+                bool fought=siege!=null && rank==taken && (siege.Damage!=0 || siege.UnderAttack);
                 double bx0 = double.MaxValue, bx1 = double.MinValue, by0 = double.MaxValue, by1 = double.MinValue;
                 if (fought) foreach (var q in wall.Outline) { bx0 = Math.Min(bx0, q.X); bx1 = Math.Max(bx1, q.X); by0 = Math.Min(by0, q.Y); by1 = Math.Max(by1, q.Y); }
-                double wcx = (bx0 + bx1) * .5, wcy = (by0 + by1) * .5, whw = Math.Max(1, (bx1 - bx0) * .5), whh = Math.Max(1, (by1 - by0) * .5);
+                double wcx = (bx0 + bx1) * .5, wcy = (by0 + by1) * .5;
                 if (fought && siege.UnderAttack)
                 {
                     // the besiegers' lines: a broken red ring a bowshot outside the wall
@@ -575,28 +576,44 @@ namespace Orbis.Flat
                             if ((k + i) % 2 == 0) Line(CityPoint.Lerp(a, b, (double)k / n), CityPoint.Lerp(a, b, (k + .7) / n), fence ? 1.6 : 3.2, (196, 40, 30), detail ? 1.2 : 1.0, 215);
                     }
                 }
-                for (int i = 0; i < wall.Outline.Count; i++)
+                for(int i=0;i<ring.Spans.Count;i++)
                 {
-                    CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
-                    double len = CityPoint.Distance(a, b); int n = Math.Max(1, (int)(len / 6));
-                    for (int k = 0; k < n; k++)
+                    var span=ring.Spans[i];
+                    if(span.Gate>=0) continue;
+                    var p=span.A; var q=span.B;
+                    if(fallen)
                     {
-                        CityPoint p = CityPoint.Lerp(a, b, (double)k / n), q = CityPoint.Lerp(a, b, (double)(k + 1) / n), mid = CityPoint.Lerp(p, q, .5);
-                        bool gate = false; foreach (var gatePoint in wall.Gates) gate |= CityPoint.Distance(mid, gatePoint) < gap;
-                        if (gate) continue;
-                        if (fallen) { if ((k + i) % 2 == 0) Line(p, q, fence ? .8 : 2.6, (132, 104, 94), fence ? .7 : 1.0); continue; }
-                        int stage = 0;
-                        if (fought) { CitySiegeMarks.Locate(wcx, wcy, whw, whh, mid, out int face, out int stretch); stage = siege.Stage(face, stretch); }
-                        if (stage == 3)                                                                                         // breached: the wall is down, rubble on red
-                        {
-                            Line(p, q, fence ? 2.4 : 7, (214, 44, 32), fence ? 1.4 : 2.4, 200);
-                            if ((k + i) % 2 == 0) Line(p, CityPoint.Lerp(p, q, .4), fence ? .8 : 2.4, (92, 60, 48), fence ? .6 : 1.0);
-                            continue;
-                        }
-                        if (stage == 2 && (k + i) % 3 == 0) { Line(p, q, fence ? 1.6 : 5, (226, 120, 60), fence ? 1.0 : 1.8, 170); continue; }   // crumbling: gaps opening
-                        var col = stage == 0 ? (fence ? Stockade : Wall) : stage == 1 ? ((byte)150, (byte)84, (byte)48) : ((byte)120, (byte)44, (byte)30);
-                        if (stage > 0) Line(p, q, fence ? 1.8 : 5.5, (236, 150, 70), fence ? 1.2 : 2.0, stage == 1 ? 110 : 160);                 // battered stretches glow under the wall
-                        Line(p, q, fence ? 1 : 3.5, col, fence ? .8 : 1.3);
+                        if((i&1)==0)Line(p,q,fence?.8:2.6,(132,104,94),fence?.7:1.0);
+                        continue;
+                    }
+                    int stage=fought ? ring.SpanStage(span,siege) : 0;
+                    if(stage==3)
+                    {
+                        Line(p,q,fence?2.4:7,(214,44,32),fence?1.4:2.4,200);
+                        if((i&1)==0)Line(p,CityPoint.Lerp(p,q,.4),fence?.8:2.4,(92,60,48),fence?.6:1.0);
+                        continue;
+                    }
+                    if(stage==2 && i%3==0){Line(p,q,fence?1.6:5,(226,120,60),fence?1.0:1.8,170);continue;}
+                    var col=stage==0 ? (fence?Stockade:Wall) : stage==1 ?
+                        ((byte)150,(byte)84,(byte)48) : ((byte)120,(byte)44,(byte)30);
+                    if(stage>0)Line(p,q,fence?1.8:5.5,(236,150,70),fence?1.2:2.0,stage==1?110:160);
+                    // Round line ends would protrude back across a narrow gate.
+                    // The ribbon shares its mitres and trim with the street mesh.
+                    double radius=Math.Max(fence?1:3.5,mpp*(fence?.8:1.3));
+                    ribbon[0]=p-span.StartOffset*radius; ribbon[1]=p+span.StartOffset*radius;
+                    ribbon[2]=q+span.EndOffset*radius; ribbon[3]=q-span.EndOffset*radius;
+                    Fill(ribbon,col);
+                }
+                if(!detail || fallen)continue;
+                foreach(var portal in ring.Portals)
+                {
+                    if(fought && ring.GateLost(portal,siege))continue;
+                    double jamb=fence?.45:portal.Compact?.64:1.35;
+                    for(int side=-1;side<=1;side+=2)
+                    {
+                        var at=portal.Centre+portal.Along*(side*(portal.Width*.5+jamb));
+                        Fill(CityGeometry.Quad(at,portal.Along,jamb,fence?1.35:3.95),
+                            fence?((byte)95,(byte)70,(byte)46):((byte)120,(byte)87,(byte)67));
                     }
                 }
             }

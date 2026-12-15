@@ -328,7 +328,7 @@ namespace Orbis.Flat
                     }
                 IndexStreetWalls();
                 routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,BlockedFootpath,footways,crossings,
-                    walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible);
+                    walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks);
                 occupiedWalks.Clear();
                 continuingWalks.Clear();
                 // Before Step, only walks verified on the new graph are here.

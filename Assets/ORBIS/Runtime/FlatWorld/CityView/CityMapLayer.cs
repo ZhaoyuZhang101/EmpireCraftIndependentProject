@@ -203,7 +203,7 @@ namespace Orbis.Flat
             {
                 var access=e.Access;
                 if(access==null || e.Site.Scale<=0) continue;
-                if (TownRoadNetwork.Separation(centre,e.Site.Location)>angle+access.Parcels.Radius*e.Site.Scale) continue;
+                if (TownRoadNetwork.Separation(centre,e.Site.Location)>angle+access.ObstacleRadius*e.Site.Scale) continue;
                 bool found=false;
                 foreach(var old in result)
                     if (old.site.Key==e.Site.Key) { found=true; break; }

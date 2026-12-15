@@ -637,15 +637,11 @@ namespace Orbis.Flat
                 double radius = Math.Sqrt(UrbanArea*1.28/Math.PI);
                 var rim = Foothold(radius,false,out _);
                 if (rim==null || Math.Abs(CityGeometry.SignedArea(rim))<coreArea*1.55) return;
-                var outer = new CityWall { Era=3, RingStreet=rim, Outline=new List<CityPoint>() };
-                for(int i=0;i<rim.Count;i++)
-                {
-                    var normal=(rim[(i+1)%rim.Count]-rim[(i+rim.Count-1)%rim.Count]).Normalized.Perp*(-1);
-                    var q=rim[i]+normal*6.5;
-                    outer.Outline.Add(Clear(q,2)?q:rim[i]);
-                }
-                for(int i=0;i<rim.Count;i++)
-                    if(!DryLine(outer.Outline[i],outer.Outline[(i+1)%rim.Count])) return;
+                var outer = new CityWall { Era=3 };
+                rim=ShoreWall(rim,outer,true);
+                outer.RingStreet=rim;
+                for(int i=0;i<outer.Outline.Count;i++)
+                    if(!DryLine(outer.Outline[i],outer.Outline[(i+1)%outer.Outline.Count])) return;
                 outer.Gates.AddRange(Crossings(rim,StreetClass.Street));
                 if (outer.Gates.Count<3) return;
                 InsertRing(rim,StreetClass.Street);
