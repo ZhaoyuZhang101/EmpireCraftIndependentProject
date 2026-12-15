@@ -54,6 +54,15 @@ namespace Orbis.Flat
             return false;
         }
         internal bool CurrentServiceCovers(Vector2 point)=>transit!=null && transit.Near(new Vector3(point.x,0,point.y));
+        internal string RepairTestReport()
+        {
+            var key=RepairTarget;
+            bool placed=key!=null && construction.TryGetValue(key,out var reserved) && reserved!=null;
+            int eligible=residents.Count(r=>r.Record==null && r.AgeClass==0 && r.Age>=18 && r.Age<=64 &&
+                !r.AtCourt && r.Companion==null && r!=RoomResident && r.RainGearPref.HandsFree);
+            return $"ready={routes?.Ready} routes={RoutedPaths} searches={RouteSearches} registered={ResidentCount} eligible={eligible} "+
+                $"staffed={StaffingRepair()} station={placed} visible={BuildersDrawn} ceiling={actors?.Limit} ppm={frame.PixelsPerMetre:F2}";
+        }
     }
 
     public static partial class LivingCityPlayProbe
@@ -324,10 +333,18 @@ namespace Orbis.Flat
                 Draw();
                 Check(job.DistrictStage(section)==2 && layer.RuinsDrawn>0 && layer.RepairFrames>0 &&
                     !job.Order.District,"an entire district cleared before staged wall work began");
-                await Frames(84);
-                Draw();
-                Report($"Masonry workers={layer.BuildersDrawn}, scaffold={layer.RepairFrames}, works={layer.RecoveryLine}");
-                Check(layer.BuildersDrawn>0 && layer.Residents.Any(r=>r.AtWork==layer.RepairTarget && r.Drawn),
+                var wallOrder=demo.SiegeMarks(site);
+                await Published(wallOrder);
+                int readyFrames=0;
+                for(int i=0;i<220 && readyFrames<12;++i)
+                {
+                    await Frames(1);
+                    Draw();
+                    if(i==0 || i%24==0)Report("Masonry survey "+i+" "+layer.RepairTestReport());
+                    readyFrames=layer.BuildersDrawn>0?readyFrames+1:0;
+                }
+                Report($"Masonry workers={layer.BuildersDrawn}, scaffold={layer.RepairFrames}, works={layer.RecoveryLine}, continuous={readyFrames}");
+                Check(readyFrames==12 && layer.Residents.Any(r=>r.AtWork==layer.RepairTarget && r.Drawn),
                     "no visible workers repairing the wall");
                 Shot("watch-08-masonry");
                 var pier=layer.RepairTarget.Centre;
