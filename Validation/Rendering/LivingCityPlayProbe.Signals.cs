@@ -292,9 +292,9 @@ namespace Orbis.Flat
     {
         // Follow a vehicle on one of the live A* circuits. All positions,
         // queues and phase changes come from the ordinary street simulation.
-        static async Task CheckStreetQueue(TownSite district,float angle,LivingCitySurface view)
+        static async Task CheckStreetQueue(TownSite district,float angle,LivingCitySurface view,
+            CityStreetSignals.Arm lamp)
         {
-            var lamp=view.SurveySignalRoutes(Report);
             Check(lamp!=null,"missing live circuit signal");
             var focus=lamp.StopBar-lamp.Inbound*1.8f+lamp.Right*2;
             double noon=.5-district.Location.Longitude/(2*Math.PI)-app.CalendarDay;
@@ -364,6 +364,16 @@ namespace Orbis.Flat
             Check(false,"no live stop and release");
         }
 
+        static IGrouping<int,CityStreetSignals.Arm> FourWay(LivingCitySurface view)
+        {
+            if(view.StreetSignals==null)return null;
+            var look=new Vector2(view.Frame.Forward.x,view.Frame.Forward.z).normalized;
+            var graph=view.Plan.City.Graph;
+            return view.StreetSignals.Arms.GroupBy(a=>a.Node)
+                .Where(g=>g.Count()==4 && g.All(a=>a.HasCrossing) && g.Any(a=>Vector2.Dot(a.Inbound,look)>.85f))
+                .OrderByDescending(g=>graph.P(g.Key).Length).FirstOrDefault();
+        }
+
         static async Task CheckFourWay(TownSite town,float angle,LivingCitySurface view)
         {
             float scale=angle/town.Scale;
@@ -372,8 +382,7 @@ namespace Orbis.Flat
             // Node numbers change whenever the street survey splits an edge.
             var look=new Vector2(view.Frame.Forward.x,view.Frame.Forward.z).normalized;
             var graph=view.Plan.City.Graph;
-            var target=view.StreetSignals.Arms.GroupBy(a=>a.Node).Where(g=>g.Count()==4 && g.All(a=>a.HasCrossing))
-                .OrderByDescending(g=>graph.P(g.Key).Length).FirstOrDefault();
+            var target=FourWay(view);
             Check(target!=null,"no four-way zebra crossing on the metropolitan sheet");
             int node=target.Key;
             var p=graph.P(node);
@@ -575,11 +584,48 @@ namespace Orbis.Flat
             Report($"METRO city={busy.Key} junctions={city.Arms.Select(a=>a.Node).Distinct().Count()} " +
                 $"four-way={complex} arms={city.Arms.Count} largest={largest.Count()} batches={view.SignalBatches()}");
             Shot("signal-metro");
-            await CheckStreetQueue(busy,angle,view);
-            await CheckFourWay(busy,angle,view);
-            foreach(int key in new[]{25,53,48,12,4,16,33,60})
+            // The largest city can put its sole junction in an outlying
+            // industrial district with no passenger circuit. Find a served
+            // signal and a complete four-way in the current campaign.
+            bool queue=false,fourWay=false;
+            var candidates=catalogue.Sites.Where(t=>!t.Village && t.Scale>0)
+                .OrderByDescending(t=>t.Key==busy.Key).ThenByDescending(t=>t.Population).ThenBy(t=>t.Key);
+            foreach(var town in candidates)
             {
-                var town=catalogue.Sites.First(s=>s.Key==key);
+                int key=town.Key;
+                site=town;
+                if(key!=busy.Key)
+                {
+                    await CentreOn(town.Location,angle/town.Scale*5);
+                    await Wait(()=>demo.InStreets && view.Site.Key==key && view.Plan.Era==5 && view.Paved,
+                        "search live signals "+key,55);
+                    await Frames(70);
+                }
+                if(view.StreetSignals==null)continue;
+                if(!queue)
+                {
+                    var served=view.SurveySignalRoutes(Report);
+                    if(served!=null)
+                    {
+                        await CheckStreetQueue(town,angle,view,served);
+                        queue=true;
+                    }
+                }
+                if(!fourWay && FourWay(view)!=null)
+                {
+                    await CheckFourWay(town,angle,view);
+                    fourWay=true;
+                }
+                if(queue && fourWay)break;
+            }
+            Check(queue && fourWay,"no served circuit or complete four-way in the live survey");
+            int compact=0;
+            var order=new[]{25,53,48,12,4,16,33,60};
+            foreach(int key in order.Concat(candidates.Select(t=>t.Key)).Distinct())
+            {
+                if(!order.Contains(key) && compact>=2)break;
+                var town=catalogue.Sites.FirstOrDefault(s=>s.Key==key);
+                if(town==null || town.Scale<=0)continue;
                 site=town;
                 double noon=.5-town.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);
@@ -588,9 +634,15 @@ namespace Orbis.Flat
                 await Wait(()=>demo.InStreets && view.Site.Key==key && view.Plan.Era==5 && view.Paved,"survey "+key,55);
                 await Frames(78);
                 view.SurveySignalRoutes(Report);
-                if(key==33 || key==60)
-                    Check(view.StreetSignals?.Arms.Any(a=>a.HasCrossing)==true,"missing compact crossing in "+key);
                 if(view.StreetSignals==null)continue;
+                // Require both a surveyed zebra and a second stop-only arm
+                // at the same compact junction, in two different cities.
+                if(view.StreetSignals.Arms.GroupBy(a=>a.Node).Any(g=>
+                    g.Any(a=>a.HasCrossing) && g.Any(a=>!a.HasCrossing)))
+                {
+                    compact++;
+                    Report($"SIGNAL compact town {key} with zebra and stop-only arms");
+                }
                 var look=new Vector2(view.Frame.Forward.x,view.Frame.Forward.z).normalized;
                 var chosen=view.StreetSignals.Arms.OrderByDescending(a=>Vector2.Dot(a.Inbound,look)).First();
                 var pt=chosen.Pole-chosen.Right*SignalArt.Reach;
@@ -598,6 +650,7 @@ namespace Orbis.Flat
                 await Frames(22);
                 Shot("signal-approach-"+key);
             }
+            Check(compact>=2,"missing compact crossings in two live towns");
 
         }
     }
