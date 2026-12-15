@@ -78,6 +78,10 @@ namespace Orbis.Flat
         FlatTerrainFacts groundFacts;
         bool sampledLand, disposed;
         int projectedRevision;
+        int shapeRevision;
+        Quaternion drapeRotation;
+        Vector3[] spinAnchor;
+        bool spinning;
         FlatScrollNavigator projectedChart;
         Matrix4x4 projectedTransform;
         float builtProgress = 1f;
@@ -807,6 +811,7 @@ namespace Orbis.Flat
 
         static readonly Unity.Profiling.ProfilerMarker measureStrip=new("ORBIS.Transport.Ribbons");
         static readonly Unity.Profiling.ProfilerMarker measureDrape=new("ORBIS.Transport.Drape");
+        static readonly Unity.Profiling.ProfilerMarker measureSpin=new("ORBIS.Transport.Spin");
         static readonly Unity.Profiling.ProfilerMarker measureMesh=new("ORBIS.Transport.Upload");
 
         public void Refresh(FlatScrollNavigator nav)
@@ -831,12 +836,38 @@ namespace Orbis.Flat
             float widthScale = StreetJoin==null && FarmMouth==null && nav.CityMetresPerTile > 0
                 ? Mathf.Pow(Mathf.Clamp(3.8f/(FlatPhysicalTrees.CartRoadHalfWidthInTiles*nav.CityMetresPerTile), .01f,1f),nav.StreetScaleBlend)
                 : 1f;
-            if (!nav.IsAtlas && projectedChart==nav && projectedRevision==nav.TownSurfaceRevision && projectedWidth == widthScale
-                && projectedTransform.Equals(worldToLocal) && Mathf.Abs(projectedBuildProgress - builtProgress) <= 0.0005f)
+            bool sameStrip=!nav.IsAtlas && projectedChart==nav && projectedWidth == widthScale
+                && projectedTransform.Equals(worldToLocal) && Mathf.Abs(projectedBuildProgress - builtProgress) <= 0.0005f;
+            if (sameStrip && projectedRevision==nav.TownSurfaceRevision)
             {
                 renderer.enabled=indices.Count!=0;
                 return;
             }
+            if (sameStrip && nav.IsTransitioning && shapeRevision==nav.TownShapeRevision &&
+                worldToLocal.Equals(Matrix4x4.identity))
+            {
+                projectedRevision=nav.TownSurfaceRevision;
+                if (indices.Count==0) { renderer.enabled=false; return; }
+                using(measureSpin.Auto())
+                {
+                    // Spin both ends of the fold together. Always start
+                    // from the surveyed pose, never last frame's floats.
+                    if (!spinning)
+                    {
+                        spinAnchor ??= new Vector3[vertices.Length];
+                        Array.Copy(vertices,spinAnchor,vertices.Length);
+                        spinning=true;
+                    }
+                    var delta=nav.TownRotation*Quaternion.Inverse(drapeRotation);
+                    var pose=Matrix4x4.Rotate(delta);
+                    for(int i=0;i<vertices.Length;i++)vertices[i]=pose.MultiplyPoint3x4(spinAnchor[i]);
+                }
+                UploadGeometry(true,false);
+                return;
+            }
+            spinning=false;
+            shapeRevision=nav.TownShapeRevision;
+            drapeRotation=nav.TownRotation;
             projectedChart=nav.IsAtlas?null:nav;
             projectedRevision=nav.TownSurfaceRevision;
             projectedWidth=widthScale;
@@ -895,6 +926,11 @@ namespace Orbis.Flat
                 }
                 previousMask = mask;
             }
+            UploadGeometry(positionsChanged,topologyChanged);
+        }
+
+        void UploadGeometry(bool positionsChanged,bool topologyChanged)
+        {
             using var upload=measureMesh.Auto();
             if (positionsChanged)
             {

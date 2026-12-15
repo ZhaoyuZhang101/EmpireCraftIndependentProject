@@ -14,6 +14,7 @@ namespace Orbis.Flat
     public sealed partial class TownMapRoad
     {
         internal int PrintedRailRows()=>stripMask.Count(mask=>mask!=0);
+        internal bool ReusedRailDrape=>spinning;
 
         // Check every draped half-strip against the full actor-orientation
         // path. Include unprinted rows so a bad early clip cannot pass by
@@ -309,9 +310,9 @@ namespace Orbis.Flat
                 $"max={times[8]:F2}ms n={times.Length} knots={knots} gc={GC.CollectionCount(0)-gc}";
         }
 
-        internal string AuditRailDrape(FlatScrollNavigator nav,Camera camera,out bool valid)
+        internal string AuditRailDrape(FlatScrollNavigator nav,Camera camera,out bool valid,out int spun)
         {
-            int samples=0,outside=0,changed=0;
+            int samples=0,outside=0,changed=0,turning=0;
             float worst=0;
             foreach(var row in passengerPrint)
             {
@@ -320,10 +321,12 @@ namespace Orbis.Flat
                     foreach(var tunnel in row.path.Tunnels)Inspect(tunnel);
             }
             valid=changed==0 && worst<=.05f;
-            return $"DRAPE {nav.PixelsPerTile:F1}ppt vertices={samples} clipped={outside} changed-masks={changed} peak={worst:F6}px";
+            spun=turning;
+            return $"DRAPE {nav.PixelsPerTile:F1}ppt vertices={samples} clipped={outside} changed-masks={changed} peak={worst:F6}px turning={turning}";
             void Inspect(TownMapRoad strip)
             {
                 var d=strip.CompareRailDrape(nav,camera);
+                if(strip.ReusedRailDrape)turning+=d.used;
                 samples+=d.used;outside+=d.outside;changed+=d.changed;
                 worst=Mathf.Max(worst,d.pixels);
             }
@@ -789,10 +792,40 @@ namespace Orbis.Flat
         // The three original cities occupy the same 67-cell island in the
         // frozen founding campaign. Keep this camera independent of the
         // current seed spacing, technology preview and the user's autosaves.
-        static void CheckRailDrape(TownRoadNetwork roads)
+        static int CheckRailDrape(TownRoadNetwork roads)
         {
-            Report(roads.AuditRailDrape(nav,cam,out bool matches));
+            Report(roads.AuditRailDrape(nav,cam,out bool matches,out int spun));
             Check(matches,"road triangle, clip mask or position drifted from the terrain");
+            return spun;
+        }
+
+        static async Task VerifyRailSpin(TownRoadNetwork roads)
+        {
+            double before=app.World.Day;
+            bool locked=nav.GlobeSpinLocked;
+            try
+            {
+                if(locked)nav.SetGlobeSpinLocked(false,app.CalendarDay);
+                await Frames(3);
+                float angle=nav.DisplaySpin;
+                int swept=0,retained=0;
+                for(int i=1;i<=15;i++)
+                {
+                    app.World.Day=before+i*.004;
+                    await Frames(2);
+                    if(angle!=nav.DisplaySpin)swept++;
+                    angle=nav.DisplaySpin;
+                    if(CheckRailDrape(roads)>0)retained++;
+                }
+                Report($"TURN swept={swept}/15 reused={retained}/15 transition={nav.IsTransitioning}");
+                Check(swept==15 && retained>0,"spin path was not exercised");
+            }
+            finally
+            {
+                app.World.Day=before;
+                await Frames(2);
+                if(locked)nav.SetGlobeSpinLocked(true,app.CalendarDay);
+            }
         }
 
         static async Task CheckRailDelta()
@@ -874,6 +907,7 @@ namespace Orbis.Flat
                     Report("PRINT "+roads.PassengerClearance(keys,out faults));
                     CheckRailDrape(roads);
                     ClearShot("rail-delta-"+Mathf.RoundToInt(ppt));
+                    if(ppt==36)await VerifyRailSpin(roads);
                     if(ppt==71 || ppt==109)VerifyTunnelInk(roads);
                     VerifyTrunk();
                     Check(trace==fixture && faults==0,"island service changed with magnification");

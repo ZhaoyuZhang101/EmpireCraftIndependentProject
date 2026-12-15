@@ -127,6 +127,9 @@ namespace Orbis.Flat
         float sampleSpin,sampleMorph,sampleFoldWeight,sampleParchment;
         int sampleTerrainRevision,samplePublishedRevision;
         internal int TownSurfaceRevision { get; private set; }
+        PlanetTangentFrame sampledFrame;
+        internal int TownShapeRevision { get; private set; }
+        internal Quaternion TownRotation => Spin;
         Vector4 townFootprint, townGroundPlot;
         Vector4 townGroundEast;
         Texture2D townPaving;
@@ -459,9 +462,22 @@ namespace Orbis.Flat
             // The sampled vertices are in world space. A changing sky does not move them,
             // but a new chart, rotation, terrain edit or asynchronously published fold field does.
             int currentTerrain=world.EffectiveTerrainRevision, published=maps.PublishedTerrainRevision;
-            if(townSurfaceRadius==radius && townSurfaceRelief.Equals(relief) && normal.Equals(sampleNormal)
-                && east.Equals(sampleEast) && spin==sampleSpin && morph==sampleMorph && foldHeightWeight==sampleFoldWeight
-                && parchmentProjection.y==sampleParchment && currentTerrain==sampleTerrainRevision && published==samplePublishedRevision)return;
+            // Daytime can rotate an otherwise unchanged folded chart. Keep
+            // the terrain sample revision, but record whether a previously
+            // draped strip can follow that exact rigid rotation. Geodetic
+            // axes are doubles: do not merge a sub-pixel pan with a spin.
+            var frame=projection.Frame;
+            static bool Same(PlanetVector a,PlanetVector b)=>a.X==b.X && a.Y==b.Y && a.Z==b.Z;
+            bool sameShape=townSurfaceRadius==radius && townSurfaceRelief.Equals(relief)
+                && morph==sampleMorph && foldHeightWeight==sampleFoldWeight && parchmentProjection.y==sampleParchment
+                && currentTerrain==sampleTerrainRevision && published==samplePublishedRevision
+                && Same(frame.Up,sampledFrame.Up) && Same(frame.East,sampledFrame.East) && Same(frame.North,sampledFrame.North);
+            if(sameShape && normal.Equals(sampleNormal) && east.Equals(sampleEast) && spin==sampleSpin)return;
+            if(!sameShape)
+            {
+                sampledFrame=frame;
+                unchecked { TownShapeRevision++; }
+            }
             townSurfaceRadius = radius;
             townSurfaceRelief = relief;
             sampleNormal=normal;sampleEast=east;sampleSpin=spin;sampleMorph=morph;sampleFoldWeight=foldHeightWeight;
