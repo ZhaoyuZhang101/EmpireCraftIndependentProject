@@ -107,8 +107,21 @@ namespace Orbis.Flat
         // Flood just the land reachable from the founding junction. Walking
         // distance restricts the ends of a valley while the two flanks hug its
         // slopes. Trace the outer contour, ignoring ponds inside the walls.
-        List<CityPoint> Foothold(double radius,bool timber,out CityPoint axis)
+        List<CityPoint> Foothold(double radius,bool timber,out CityPoint axis,bool reserveQuay=false)
         {
+            // A large, well supplied basin can reserve a public waterfront
+            // between the first enceinte and the water. Leave constrained
+            // islands and narrow valleys at their normal housing capacity.
+            if(reserveQuay && !timber && radius>=340 && Clear(C,60))
+            {
+                // Two future arterials and a tree belt, plus allowance for
+                // the coarser contour and its smoothing at the next expansion.
+                double reserve=2*CityStreetGraph.HalfWidth(StreetClass.Arterial)+4+
+                    Math.Min(45,Math.Max(28,radius/14));
+                var setBack=SurveyFootprint(radius,false,false,out axis,reserve);
+                if(setBack!=null && Math.Abs(CityGeometry.SignedArea(setBack))>Math.PI*radius*radius*.93)
+                    return setBack;
+            }
             var result=SurveyFootprint(radius,timber,false,out axis);
             if(result!=null || !Dry(C)) return result;
             // A thin tributary can fit between the eight radial clearance samples
@@ -117,7 +130,7 @@ namespace Orbis.Flat
             return SurveyFootprint(radius,timber,true,out axis);
         }
 
-        List<CityPoint> SurveyFootprint(double radius,bool timber,bool refine,out CityPoint axis)
+        List<CityPoint> SurveyFootprint(double radius,bool timber,bool refine,out CityPoint axis,double verge=0)
         {
             axis=new CityPoint(1,0);
             double step=refine ? Math.Max(2,Math.Min(4,radius/125)) : Math.Max(timber?3:4, radius/90);
@@ -126,7 +139,7 @@ namespace Orbis.Flat
             int origin=half*stride+half;
             var state=new byte[stride*stride];
             var queue=new Queue<int>();
-            double margin=step*.78+(timber?2:10);
+            double margin=step*.78+(timber?2:10)+verge;
             if (!Clear(C,margin)) margin=Math.Max(2,step*.78);
             if (refine) margin=Math.Min(margin,step*.78+(timber?2:6));
             bool Usable(CityPoint q)

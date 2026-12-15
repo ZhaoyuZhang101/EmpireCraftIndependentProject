@@ -23,6 +23,22 @@ internal static class CityBoulevardRegression
     public static void Run(string[] args)
     {
         int count=args.Length>1?int.Parse(args[1]):12;
+        // A concave channel can cut a rectangle even though every corner
+        // passes the inside test and the annex more than doubles its area.
+        CityPoint[] Square(double r)=>new[]{new CityPoint(-r,-r),new CityPoint(r,-r),new CityPoint(r,r),new CityPoint(-r,r)};
+        var first=Square(100);
+        var notch=new[]{new CityPoint(-250,-250),new CityPoint(250,-250),new CityPoint(250,250),
+            new CityPoint(68,250),new CityPoint(68,76),new CityPoint(50,76),new CityPoint(50,250),new CityPoint(-250,250)};
+        if(!CityGrowth.SeparateRings(first,Square(140),22) || CityGrowth.SeparateRings(first,Square(117),22) ||
+           CityGrowth.SeparateRings(first,notch,22) || CityGrowth.SeparateRings(Square(180),first,22) ||
+           CityGrowth.SeparateRings(first,Square(140).Select(p=>p+new CityPoint(0,39)).ToArray(),22))
+            throw new Exception("overlapping ring streets claimed the same bank");
+        var inlet=new[]{new CityPoint(-48,-45),new CityPoint(48,-45),new CityPoint(48,45),
+            new CityPoint(15,45),new CityPoint(15,-21),new CityPoint(-15,-21),new CityPoint(-15,45),new CityPoint(-48,45)};
+        var quays=CityGrowth.BypassedQuays(inlet,new[]{(new CityPoint(-15,34),new CityPoint(15,34))});
+        if(quays==null || !quays(new CityPoint(0,-21)) || quays(new CityPoint(-48,0)) || quays(new CityPoint(-15,42)) ||
+            CityGrowth.BypassedQuays(inlet,Array.Empty<(CityPoint,CityPoint)>())!=null)
+            throw new Exception("bridge bypass incorrectly promoted the warehouse quays");
         int vertices=0,old=0,pinched=0,loops=0,wet=0,sharp=0,shortEnds=0,roads=0;
         double peak=0,area=0;
         for(int i=0;i<count;i++)

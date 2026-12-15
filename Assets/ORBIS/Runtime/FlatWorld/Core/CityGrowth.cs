@@ -572,7 +572,7 @@ namespace Orbis.Flat
             var wall = new CityWall { Era = 2 };
             double radius=Math.Sqrt(area/Math.PI);
             if(Constrained(radius*(Site.Form==CityForm.Grid?1.38:1.12)) &&
-                Foothold(radius,false,out var axis) is List<CityPoint> shoreline)
+                Foothold(radius,false,out var axis,reserveQuay:true) is List<CityPoint> shoreline)
             {
                 // A historic quarter boxed in by the shore cannot be widened to
                 // motorway dimensions without demolishing most of its frontage.
@@ -713,6 +713,9 @@ namespace Orbis.Flat
                 if (rim==null || Math.Abs(CityGeometry.SignedArea(rim))<coreArea*1.55) return;
                 var outer = new CityWall { Era=3 };
                 rim=ShoreWall(rim,outer,true);
+                double shoulder=Graph.LimitedFrontage ? 5.36 : 11.18;
+                if(!SeparateRings(innermost,rim,shoulder*2+4) ||
+                   !SeparateRings(last.Outline,outer.Outline,7.5))return;
                 outer.RingStreet=rim;
                 for(int i=0;i<outer.Outline.Count;i++)
                     if(!DryLine(outer.Outline[i],outer.Outline[(i+1)%outer.Outline.Count])) return;
@@ -754,15 +757,18 @@ namespace Orbis.Flat
                 Graph.Water=Graph.Survey.IsWater;
                 Graph.Blocked=(x,y)=>!Field.Inside(new CityPoint(x,y)) || Graph.Survey.StopRoad(x,y) || Graph.Water(x,y);
             }
+            var shortcuts=SurveyShortcuts();
             foreach (var wall in Walls)
             {
                 wall.Demolished = true;
+                var bypassed=BypassedQuays(wall.RingStreet,shortcuts);
                 if(Themed && wall.RingStreet!=null)
                     Chronicle.RingRoads.Add(new List<CityPoint>(wall.RingStreet));
                 foreach (var e in Graph.Edges)
                 {
                     if (!e.Alive || e.Class != StreetClass.Street) continue;
-                    if (OnPolyline(wall.RingStreet, Graph.PA(e)) && OnPolyline(wall.RingStreet, Graph.PB(e))) e.Class = StreetClass.Arterial;
+                    if (OnPolyline(wall.RingStreet, Graph.PA(e)) && OnPolyline(wall.RingStreet, Graph.PB(e)) &&
+                        (bypassed==null || !bypassed((Graph.PA(e)+Graph.PB(e))*.5))) e.Class = StreetClass.Arterial;
                 }
             }
             OldRadius = Math.Max(OldRadius, UrbanRadius(.9));
