@@ -41,5 +41,7 @@ public sealed class RuralSettlement
     public bool state;
     // 下辖聚落成长阶段(-1 = 旧档按 town/walled/size 推算；0 聚落、1 村庄、2 小镇、3 小城/县城、4 大城)
     public int stage = -1;
+    // 迁出母城并在此落户的人口，与背景人口份额分开。旧档未记录时为 0。
+    public int settled_migrants;
 }
 }

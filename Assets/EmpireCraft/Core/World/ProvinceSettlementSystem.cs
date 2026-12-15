@@ -266,12 +266,11 @@ namespace EmpireCraft.Core
             rec.stage = (int)initialStage;
             if (RuralSettlementSystem.YurtCity(capital) && (manual || RuralSettlementSystem.YurtGround(tx, ty, isTown, size)))
                 RuralSettlementSystem.MarkYurt(rec, true);
+            ProvincialEconomy.Assign(world,rec);
             RuralSettlementSystem.Label(rec);
             CityDistricts.Reset();
 
-            var harvest = FlatHarvestResources.Of(map);
-            var stock = harvest.CityStock(OverlandEconomyDirector.StockIdForSite(-rec.id, true));
-            if (stock != null) { stock.Grain += 10; stock.Wood += 6; }
+            ProvincialEconomy.Endow(capital,rec,10,6);
             return rec;
         }
 

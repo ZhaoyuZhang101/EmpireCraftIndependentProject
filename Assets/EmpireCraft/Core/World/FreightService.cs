@@ -93,6 +93,13 @@ namespace EmpireCraft.Core
         const int ChecksPerPulse=24;
         readonly List<(long,long)> roads=new List<(long,long)>();
         readonly HashSet<(int,int)> busy=new HashSet<(int,int)>();
+        // Rural roads are player-visible construction projects, not diplomatic
+        // plans. Only completed stamped roads can run unsupervised. Reuse the
+        // small search scratch and time-slice long lists of provincial villages.
+        readonly Queue<(int Tile,int Steps)> frontier=new Queue<(int,int)>();
+        readonly HashSet<int> reached=new HashSet<int>();
+        List<RuralSettlement> villages;
+        int villageVersion=-1, villageNext;
         int version=-1, next;
         float untilPoll;
         EmpireWorld owner;
@@ -104,11 +111,18 @@ namespace EmpireCraft.Core
             if(!ReferenceEquals(owner,world))
             {
                 owner=world; version=-1; next=0; untilPoll=0; roads.Clear();
+                villageVersion=-1; villageNext=0; villages=null;
             }
             if((untilPoll-=seconds)>0f) return;
             untilPoll=.5f;
             var links=RoadBuildingSystem.All;
-            if(links.Count==0) {roads.Clear(); next=0;return;}
+            if(villages==null || villageVersion!=RuralSettlementSystem.Revision)
+            {
+                villageVersion=RuralSettlementSystem.Revision;
+                villages=RuralSettlementSystem.Save();
+                if(villageNext>=villages.Count)villageNext=0;
+            }
+            if(links.Count==0 && villages.Count==0) {roads.Clear(); next=0;return;}
             if(version!=RoadNetwork.Version || roads.Count!=links.Count)
             {
                 version=RoadNetwork.Version;
@@ -119,6 +133,24 @@ namespace EmpireCraft.Core
             busy.Clear();
             foreach(var d in world.OverlandDispatches)
                 if(!d.IsFinished) busy.Add(Pair(d.FromSiteKey,d.ToSiteKey));
+            for(int i=0;i<Math.Min(6,villages.Count);i++)
+            {
+                var rural=villages[villageNext++];
+                if(villageNext==villages.Count)villageNext=0;
+                if(!ProvincialEconomy.Active(world,rural))continue;
+                var parent=world.CityAt(world.Map.Index(rural.x,rural.y));
+                if(parent?.Alive!=true || parent.Realm?.Alive!=true || busy.Contains(Pair(-rural.id,parent.Id)))continue;
+                int steps=RouteLength(world,rural,parent);
+                if(steps<1 || CityStyleSystem.Roadless(parent))continue;
+                string family=Names.PeopleOf(parent)??"Huaxia", realm=parent.Realm.Name;
+                var trip=OverlandEconomyDirector.TryCreateDemandDispatch(world,
+                    parent.Id,false,parent.Name,parent.Id,realm,family,
+                    -rural.id,true,RuralSettlementSystem.Label(rural),parent.Id,realm,family,
+                    Math.Max(18f,steps*7.5f),freightOnly:true);
+                if(trip==null)continue;
+                busy.Add(Pair(-rural.id,parent.Id));
+                discovered?.Add(trip);
+            }
             int count=Math.Min(ChecksPerPulse,roads.Count);
             for (int i=0;i<count;i++)
             {
@@ -141,6 +173,33 @@ namespace EmpireCraft.Core
                 busy.Add(pair);
                 discovered?.Add(trip);
             }
+        }
+
+        int RouteLength(EmpireWorld world,RuralSettlement rural,City parent)
+        {
+            var map=world.Map;
+            int start=map.Index(rural.x,rural.y), end=parent.Tile;
+            if(start==end || map.Buildings[start] is not (Orbis.Flat.Structure.Road or Orbis.Flat.Structure.Bridge) ||
+                !SettlementGround.RoadTile(map,start) || !SettlementGround.RoadTile(map,end))return 0;
+            frontier.Clear(); reached.Clear();
+            reached.Add(start);
+            frontier.Enqueue((start,0));
+            while(frontier.Count>0 && reached.Count<=256)
+            {
+                var (here,steps)=frontier.Dequeue();
+                if(steps>=48)continue;
+                for(int d=0;d<4;d++)
+                {
+                    int tile=map.SphereNeighbor(here,d);
+                    if(reached.Contains(tile) || tile!=end && map.Buildings[tile] is not (Orbis.Flat.Structure.Road or Orbis.Flat.Structure.Bridge) ||
+                        world.TileCity[tile]>=0 && world.RealmAt(tile)!=parent.Realm ||
+                        !SettlementGround.RoadTile(map,tile) || !SettlementGround.RoadEdge(map,here,tile))continue;
+                    if(tile==end)return steps+1;
+                    reached.Add(tile);
+                    frontier.Enqueue((tile,steps+1));
+                }
+            }
+            return 0;
         }
 
         static (int,int) Pair(int a,int b) => a<b ? (a,b) : (b,a);

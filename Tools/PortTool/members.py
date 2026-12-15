@@ -57,6 +57,15 @@ def generated_header(text, path):
             "var censusResidents = city.World.Residents.In(city);\n        if (censusResidents.Count != 0)")
         rest = rest[:start] + block.replace("city.People.Count", "censusResidents.Count").replace(
             "city.People[i]", "censusResidents[i]") + rest[end:]
+    if path == "Scripts/GeneralSystems/RuralSettlementSystem.cs":
+        # All absorption paths (zoning, relocation, metropolitan expansion)
+        # must settle live resident and warehouse accounts before deletion.
+        start = rest.index("    public static void Absorb(Cell zone)")
+        stop = rest.index("            All.Remove(settlement.id);", start)
+        hook = ("            if (zone.City?.Alive == true)\n"
+                "                OverlandEconomyDirector.AbsorbVillageIntoCity(zone.City.World, zone.City, settlement);\n")
+        if hook not in rest[start:stop]:
+            rest = rest[:stop] + hook + rest[stop:]
     if path == "Scripts/GeneralSystems/VirtualGenealogySystem.cs":
         # A travelling or recorded person is still a live individual, not
         # background population. Preserve the host guard across regeneration.

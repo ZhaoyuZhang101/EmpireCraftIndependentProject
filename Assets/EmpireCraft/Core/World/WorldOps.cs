@@ -133,22 +133,31 @@ namespace EmpireCraft.Core
         static void TransferWarehouse(EmpireWorld w, City city, Realm from, Realm to)
         {
             if (from == null || !FlatHarvestResources.TryGetExisting(w.Map,out var stores) ||
-                !stores.Cities.TryGetValue(city.Id,out var local) || !stores.Realms.TryGetValue(from.Id,out var old)) return;
+                !stores.Realms.TryGetValue(from.Id,out var old)) return;
             var next=stores.RealmStock(to.Id);
             void Transfer(int held, ref int source, ref int destination)
             {
                 int count=Math.Min(held,Math.Min(source,int.MaxValue-destination));
                 source-=count; destination+=count;
             }
-            Transfer(local.Grain,ref old.Grain,ref next.Grain);
-            Transfer(local.Wood,ref old.Wood,ref next.Wood);
-            Transfer(local.Pelts,ref old.Pelts,ref next.Pelts);
-            Transfer(local.Fruit,ref old.Fruit,ref next.Fruit);
-            Transfer(local.Meat,ref old.Meat,ref next.Meat);
-            Transfer(local.Fish,ref old.Fish,ref next.Fish);
-            Transfer(local.Stone,ref old.Stone,ref next.Stone);
-            Transfer(local.Gold,ref old.Gold,ref next.Gold);
-            Transfer(local.Iron,ref old.Iron,ref next.Iron);
+            void Move(int id)
+            {
+                if(!stores.Cities.TryGetValue(id,out var local))return;
+                Transfer(local.Grain,ref old.Grain,ref next.Grain);
+                Transfer(local.Wood,ref old.Wood,ref next.Wood);
+                Transfer(local.Pelts,ref old.Pelts,ref next.Pelts);
+                Transfer(local.Fruit,ref old.Fruit,ref next.Fruit);
+                Transfer(local.Meat,ref old.Meat,ref next.Meat);
+                Transfer(local.Fish,ref old.Fish,ref next.Fish);
+                Transfer(local.Stone,ref old.Stone,ref next.Stone);
+                Transfer(local.Gold,ref old.Gold,ref next.Gold);
+                Transfer(local.Iron,ref old.Iron,ref next.Iron);
+            }
+            Move(city.Id);
+            if(ReferenceEquals(w,EmpireWorld.Current))
+                foreach(var rural in RuralSettlementSystem.InCity(city))
+                    if(!rural.cleared && !rural.fort && RuralSettlementSystem.CityOf(rural)==city)
+                        Move(OverlandEconomyDirector.StockIdForSite(-rural.id,true));
         }
 
         public static void MoveCapital(EmpireWorld w,Realm r,City c)

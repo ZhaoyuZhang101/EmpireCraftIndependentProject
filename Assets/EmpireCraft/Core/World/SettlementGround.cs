@@ -369,6 +369,7 @@ namespace EmpireCraft.Core
                 if (selected < 0) return false;
                 var record = RuralSettlementSystem.Add(selected % map.Width, selected / map.Width, false, 0, false);
                 if (core.TileCity[selected] < 0) WorldOps.ClaimTile(core, city, selected);
+                ProvincialEconomy.Assign(core,record);
                 RuralSettlementSystem.Label(record);
                 return true;
             }
@@ -408,11 +409,10 @@ namespace EmpireCraft.Core
                     if ((uint)r.x >= (uint)map.Width || (uint)r.y >= (uint)map.Height) continue;
                     int rTile = map.Index(r.x, r.y);
                     var owner = core.CityAt(rTile);
-                    if (owner != null && owner != city && owner.Realm != city.Realm) continue;
+                    if (owner != city) continue;
                     if (core.Distance(city.Tile, rTile) > annexTiles) continue;
 
                     string name = RuralSettlementSystem.Label(r);
-                    OverlandEconomyDirector.AbsorbVillageIntoCity(core, city, r);
                     var cell = core.CellAt(r.x, r.y);
                     if (cell?.Zone != null) RuralSettlementSystem.Absorb(cell.Zone);
                     if (annexedNames != null && !string.IsNullOrWhiteSpace(name) && !annexedNames.Contains(name))
@@ -437,7 +437,6 @@ namespace EmpireCraft.Core
 
             // Collect all living settlements on the map for clean separation checks
             var allRural = RuralSettlementSystem.Save();
-            var harvest = FlatHarvestResources.Of(map);
 
             // Provincial surveys may use the city's existing hinterland and one bordering
             // province. A road to a distant village must not annex every province along it.
@@ -556,12 +555,11 @@ namespace EmpireCraft.Core
                 if (core.TileCity[bestTile] != city.Id) continue;
                 int bx = bestTile % map.Width, by = bestTile / map.Width;
                 var rec = RuralSettlementSystem.Add(bx, by, false, 0, false);
+                ProvincialEconomy.Assign(core,rec);
                 RuralSettlementSystem.Label(rec);
                 existingOwned.Add(rec);
                 allRural.Add(rec);
-                // Seed starter rural stores so the new suburban village participates naturally in trade & suburban growth
-                var vStock = harvest.CityStock(OverlandEconomyDirector.StockIdForSite(-rec.id, true));
-                if (vStock != null) { vStock.Grain += 12; vStock.Wood += 8; }
+                ProvincialEconomy.Endow(city,rec,12,8);
                 changes++;
             }
 

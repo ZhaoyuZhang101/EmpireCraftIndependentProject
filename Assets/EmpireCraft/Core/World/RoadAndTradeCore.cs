@@ -242,6 +242,18 @@ namespace EmpireCraft.Core
                         StampedTilesCount++;
                     }
                 }
+                // A rural road may have been discovered from either end. Stamp
+                // its village stop only on completion, also after rounding to 100%.
+                if (Progress >= .9995f)
+                {
+                    int stop=FromSiteKey<0 ? Tiles[0] : ToSiteKey<0 ? Tiles[Tiles.Length-1] : -1;
+                    if ((uint)stop<(uint)world.Count && world.Water[stop]==WaterKind.Land && world.Buildings[stop]==Structure.None)
+                    {
+                        world.Buildings[stop]=Structure.Road;
+                        world.TouchAppearance(stop);
+                        StampedTilesCount++;
+                    }
+                }
                 if (StampedTilesCount!=before) FlatPhysicalTrees.RoadBuilt(world);
             }
 
@@ -363,64 +375,57 @@ namespace EmpireCraft.Core
     /// </summary>
     public static class OverlandEconomyDirector
     {
-        static EmpireWorld suburbanWorld;
-        static readonly Dictionary<int, int> suburbanMigrantsByRuralId = new Dictionary<int, int>();
-        static readonly Dictionary<int, int> suburbanOutMigrantsByCity = new Dictionary<int, int>();
-
-        static void EnsureSuburbanWorld(EmpireWorld world)
-        {
-            if (ReferenceEquals(suburbanWorld, world)) return;
-            suburbanWorld = world;
-            suburbanMigrantsByRuralId.Clear();
-            suburbanOutMigrantsByCity.Clear();
-        }
-
         public static int GetSuburbanPopulation(EmpireWorld world, RuralSettlement rural, City parentCity)
         {
-            if (rural == null) return 0;
-            EnsureSuburbanWorld(world);
-            int basePop = parentCity != null ? Math.Max(0, (int)Math.Round(RuralSettlementSystem.PeopleOf(rural, parentCity))) : 0;
-            suburbanMigrantsByRuralId.TryGetValue(rural.id, out int migrated);
-            return basePop + migrated;
+            if(!ProvincialEconomy.Active(world,rural) || parentCity?.World!=world ||
+                RuralSettlementSystem.CityOf(rural)!=parentCity)return 0;
+            double basePop=RuralSettlementSystem.PeopleOf(rural,parentCity);
+            // EmpireRunner seeds head counts before its first monthly census.
+            // Until that census, quote the same six-share urban denominator
+            // with the existing head count. Never mint an extra population.
+            if(basePop<1 && world.Month==0 && parentCity.Population>0 && CityPopulationSystem.Get(parentCity)?.groups?.Count==0)
+            {
+                var (living,ruined)=RuralSettlementSystem.Weights(parentCity);
+                basePop=parentCity.Population*RuralSettlementSystem.Weight(rural)/(6+living+ruined);
+            }
+            return (int)Math.Clamp(Math.Round(basePop)+Math.Max(0,rural.settled_migrants),0,int.MaxValue);
         }
 
-        public static int GetSuburbanMigrantsOf(EmpireWorld world, int ruralId)
-        {
-            EnsureSuburbanWorld(world);
-            return suburbanMigrantsByRuralId.TryGetValue(ruralId, out int v) ? v : 0;
-        }
+        public static int GetSuburbanMigrantsOf(EmpireWorld world, int ruralId) =>
+            world!=null && ReferenceEquals(world,EmpireWorld.Current) ?
+            Math.Max(0,RuralSettlementSystem.ById(ruralId)?.settled_migrants ?? 0) : 0;
 
         public static int GetCitySuburbanOutMigrants(EmpireWorld world, int cityId)
         {
-            EnsureSuburbanWorld(world);
-            return suburbanOutMigrantsByCity.TryGetValue(cityId, out int v) ? v : 0;
+            if(world==null || !ReferenceEquals(world,EmpireWorld.Current))return 0;
+            var city=world.CityByKey(cityId);
+            if(city==null)return 0;
+            long total=0;
+            foreach(var rural in RuralSettlementSystem.InCityShared(city))
+                if(!rural.cleared && RuralSettlementSystem.CityOf(rural)==city)total+=Math.Max(0,rural.settled_migrants);
+            return (int)Math.Min(total,int.MaxValue);
         }
 
         static void CreditSuburbanMigrants(EmpireWorld world, int parentCityId, int ruralId, int count)
         {
-            if (ruralId <= 0 || count <= 0) return;
-            EnsureSuburbanWorld(world);
-            suburbanMigrantsByRuralId.TryGetValue(ruralId, out int cur);
-            int next = cur + count;
-            suburbanMigrantsByRuralId[ruralId] = next;
-            if (parentCityId >= 0)
+            if(ruralId<=0 || count<=0)return;
+            var source=world.CityByKey(parentCityId);
+            var rural=RuralSettlementSystem.ById(ruralId);
+            if(source==null || !ProvincialEconomy.Active(world,rural) || RuralSettlementSystem.CityOf(rural)!=source ||
+                rural.settled_migrants>int.MaxValue-count)
             {
-                suburbanOutMigrantsByCity.TryGetValue(parentCityId, out int cCur);
-                suburbanOutMigrantsByCity[parentCityId] = cCur + count;
+                if(source!=null)source.Population+=count;
+                return;
             }
-            // Promote a thriving subordinate settlement along 聚落 -> 村庄 -> 小镇 -> 小城 -> 大城
-            // once enough residents settle there (ownership always stays under its parent capital).
-            var rural = RuralSettlementSystem.ById(ruralId);
-            if (rural != null && !rural.fort)
-            {
-                var stage = ProvinceSettlementSystem.StageOf(rural);
-                if (stage == SubordinateSettlementStage.Hamlet && next >= 24)
-                    ProvinceSettlementSystem.SetStage(rural, SubordinateSettlementStage.Village);
-                else if (stage == SubordinateSettlementStage.Village && next >= 72)
-                    ProvinceSettlementSystem.SetStage(rural, SubordinateSettlementStage.Town);
-                else if (parentCityId >= 0 && world != null && parentCityId < world.Cities.Count)
-                    ProvinceSettlementSystem.TryPromoteSubordinate(world, world.Cities[parentCityId], rural);
-            }
+            rural.settled_migrants=Math.Max(0,rural.settled_migrants)+count;
+            // The permanent community, not a process-global dictionary, owns
+            // the new households. Reassignment follows the settlement.
+            var stage=ProvinceSettlementSystem.StageOf(rural);
+            if(stage==SubordinateSettlementStage.Hamlet && rural.settled_migrants>=24)
+                ProvinceSettlementSystem.SetStage(rural,SubordinateSettlementStage.Village);
+            else if(stage==SubordinateSettlementStage.Village && rural.settled_migrants>=72)
+                ProvinceSettlementSystem.SetStage(rural,SubordinateSettlementStage.Town);
+            else ProvinceSettlementSystem.TryPromoteSubordinate(world,source,rural);
         }
 
         /// <summary>
@@ -428,15 +433,19 @@ namespace EmpireCraft.Core
         /// </summary>
         public static int AbsorbVillageIntoCity(EmpireWorld world, City city, RuralSettlement rural)
         {
-            if (world == null || city == null || rural == null) return 0;
-            EnsureSuburbanWorld(world);
-            int absorbed = 0;
-            if (suburbanMigrantsByRuralId.TryGetValue(rural.id, out int m) && m > 0)
+            if (world == null || city?.World != world || !city.Alive || rural == null ||
+                !ReferenceEquals(world,EmpireWorld.Current) || RuralSettlementSystem.ById(rural.id)!=rural) return 0;
+            // Settle outstanding consignments against the original two stores
+            // before removing a village. Otherwise a return cart can unload
+            // into a retired stock key or create migrants after annexation.
+            for(int i=world.OverlandDispatches.Count-1;i>=0;i--)
             {
-                city.Population += m;
-                absorbed = m;
-                suburbanMigrantsByRuralId.Remove(rural.id);
+                var trip=world.OverlandDispatches[i];
+                if(trip.FromSiteKey==-rural.id || trip.ToSiteKey==-rural.id)AbortForSiegeBlockade(world,trip);
             }
+            int absorbed = Math.Max(0,rural.settled_migrants);
+            city.Population += absorbed;
+            rural.settled_migrants = 0;
             if (world.Map != null)
             {
                 var harvest = FlatHarvestResources.Of(world.Map);
@@ -532,6 +541,45 @@ namespace EmpireCraft.Core
                 transferred.Add(kind, TakeStock(from, kind, Math.Min(cargo.Get(kind), space)));
             }
             DepositBundle(to, transferred);
+        }
+
+        static OverlandCargoBundle LoadVillageShipment(HarvestStockpile village, HarvestStockpile town,
+            RuralEconomyProfile role,RuralSettlement rural)
+        {
+            const int capacity=18;
+            // Compare specialist stores per household share. A village can
+            // supply a six-share capital even if its absolute stock is lower.
+            double share=Math.Min(1d,ProvinceSettlementSystem.PopulationWeight(rural)/6d);
+            OverlandCargoBundle load=default;
+            for(int pass=0;pass<2;pass++)
+            foreach(var kind in TradeOrder)
+            {
+                if(role.SpecializesIn(kind)!=(pass==0))continue;
+                int have=ReadStock(village,kind);
+                // Markets can combine smaller consignments. A way station can
+                // carry back secondary goods collected along its through road.
+                int minimum=kind==OverlandCargoType.Pelts ? 2 : role.Market || role.Transit ? 8 : 10;
+                if(have<minimum)continue;
+                int send=Math.Min(capacity-load.TotalUnits,kind==OverlandCargoType.Pelts ? 4 : 18);
+                if(role.Primary==CountryTrade.None)send=Math.Min(send,have/2);
+                else
+                {
+                    int cityBin=ReadStock(town,kind);
+                    int excess=have-(pass==0 ? (int)Math.Ceiling(cityBin*share) : cityBin);
+                    if(excess<(kind==OverlandCargoType.Pelts?2:4))continue;
+                    int reserve=kind switch
+                    {
+                        OverlandCargoType.Wood=>6,
+                        OverlandCargoType.Grain or OverlandCargoType.Meat or OverlandCargoType.Fish or OverlandCargoType.Fruit=>
+                            Math.Max(0,12-(TotalFood(village)-have)),
+                        _=>1
+                    };
+                    send=Math.Min(send,Math.Min(have-reserve,excess/2));
+                }
+                load.Add(kind,TakeStock(village,kind,send));
+                if(load.TotalUnits==capacity)return load;
+            }
+            return load;
         }
 
         static int TotalFood(HarvestStockpile s) => s == null ? 0 : (int)Math.Min(int.MaxValue,(long)s.Grain + s.Fruit + s.Meat + s.Fish);
@@ -631,10 +679,10 @@ namespace EmpireCraft.Core
             EmpireWorld world,
             int keyA, bool villageA, string nameA, int cityIdA, string realmA, string familyA,
             int keyB, bool villageB, string nameB, int cityIdB, string realmB, string familyB,
-            float travelSeconds)
+            float travelSeconds, bool freightOnly = false)
         {
             var trip = CreateDemandDispatch(world, keyA, villageA, nameA, cityIdA, realmA, familyA,
-                keyB, villageB, nameB, cityIdB, realmB, familyB, travelSeconds);
+                keyB, villageB, nameB, cityIdB, realmB, familyB, travelSeconds, freightOnly);
             if (trip != null)
             {
                 trip.Id = world.TakeRecordId();
@@ -647,12 +695,28 @@ namespace EmpireCraft.Core
             EmpireWorld world,
             int keyA, bool villageA, string nameA, int cityIdA, string realmA, string familyA,
             int keyB, bool villageB, string nameB, int cityIdB, string realmB, string familyB,
-            float travelSeconds)
+            float travelSeconds, bool freightOnly)
         {
-            if (world?.Map == null) return null;
+            if (world?.Map == null || keyA==keyB || keyA==int.MinValue || keyB==int.MinValue ||
+                villageA!=(keyA<0) || villageB!=(keyB<0) ||
+                villageA && villageB || !FMath.Finite(travelSeconds) || travelSeconds<=0) return null;
 
             City cA = cityIdA >= 0 && cityIdA < world.Cities.Count && world.Cities[cityIdA].Alive ? world.Cities[cityIdA] : null;
             City cB = cityIdB >= 0 && cityIdB < world.Cities.Count && world.Cities[cityIdB].Alive ? world.Cities[cityIdB] : null;
+
+            if (!villageA && (cA==null || cA.Id!=keyA) || !villageB && (cB==null || cB.Id!=keyB))return null;
+            RuralSettlement ruralRec=null;
+            if (villageA || villageB)
+            {
+                int id=villageA ? -keyA : -keyB;
+                City parent=villageA ? cB : cA;
+                int owner=villageA ? cityIdA : cityIdB;
+                if (ReferenceEquals(world,EmpireWorld.Current))ruralRec=RuralSettlementSystem.ById(id);
+                // A legacy standalone village can have a stock key and no city
+                // record. Real subordinate seats must use their current owner.
+                if (owner>=0 && (ruralRec==null || parent.Id!=owner) || ruralRec!=null &&
+                    (!ProvincialEconomy.Active(world,ruralRec) || RuralSettlementSystem.CityOf(ruralRec)!=parent))return null;
+            }
 
             // Blockade: when EITHER city (or a satellite village's parent city) is under attack/siege, sever ALL external traffic!
             if (IsCityUnderAttack(world, cA) || IsCityUnderAttack(world, cB))
@@ -665,6 +729,7 @@ namespace EmpireCraft.Core
             var harvest = FlatHarvestResources.Of(world.Map);
             int stockIdA = StockIdForSite(keyA, villageA);
             int stockIdB = StockIdForSite(keyB, villageB);
+            if(villageA && stockIdA<world.Cities.Count || villageB && stockIdB<world.Cities.Count)return null;
             var stA = harvest.CityStock(stockIdA);
             var stB = harvest.CityStock(stockIdB);
 
@@ -681,25 +746,21 @@ namespace EmpireCraft.Core
                 int vKey = vIsA ? keyA : keyB, cKey = vIsA ? keyB : keyA;
                 int vStockId = vIsA ? stockIdA : stockIdB, cStockId = vIsA ? stockIdB : stockIdA;
 
-                // Case 1A: Village has real harvest surplus to haul into the city for trade/procurement!
-                OverlandCargoBundle haul = default;
-                foreach (var kind in TradeOrder)
-                {
-                    int minSurplus = kind == OverlandCargoType.Pelts ? 2 : 10;
-                    int have = ReadStock(vStock, kind);
-                    if (have >= minSurplus)
-                    {
-                        int send = Math.Min(kind == OverlandCargoType.Pelts ? 4 : 18, Math.Max(1, have / 2));
-                        int taken = TakeStock(vStock, kind, send);
-                        haul.Add(kind, taken);
-                        if (haul.TotalUnits >= 18) break;
-                    }
-                }
+                // One reservation per rural corridor, even if a camera has
+                // rediscovered it or its direction reversed since the last tick.
+                foreach (var active in world.OverlandDispatches)
+                    if (!active.IsFinished && active.IsFreight &&
+                        (active.FromSiteKey == vKey || active.ToSiteKey == vKey)) return null;
+
+                var profile = ProvincialEconomy.Describe(world,ruralRec);
+                OverlandCargoBundle haul = LoadVillageShipment(vStock,cStock,profile,ruralRec);
                 if (!haul.IsEmpty)
                 {
-                    OverlandCargoType wantBack = TotalFood(vStock) < 12 && cStock.Grain >= 8
-                        ? OverlandCargoType.Grain
-                        : (vStock.Wood < 6 && cStock.Wood >= 8 ? OverlandCargoType.Wood : OverlandCargoType.Grain);
+                    var wantBack = TotalFood(vStock) < 12 && cStock.Grain >= 8 && haul.Grain==0
+                        ? OverlandCargoType.Grain : vStock.Wood < 6 && cStock.Wood >= 8 && haul.Wood==0
+                        ? OverlandCargoType.Wood : OverlandCargoType.None;
+                    string role = profile.Label + (profile.Market ? "·集市" : "") + (profile.Transit ? "·转运" : "");
+                    string exchange = wantBack==OverlandCargoType.None ? "" : "，购回"+OverlandCargoBundle.NameOf(wantBack);
                     return new OverlandDispatch
                     {
                         Kind = OverlandDispatchKind.VillageToCitySupply,
@@ -715,8 +776,8 @@ namespace EmpireCraft.Core
                         OutboundCargo = haul,
                         CargoRealmId = (vIsA ? cA : cB)?.Realm?.Id ?? -1,
                         DesiredBuyType = wantBack,
-                        DesiredBuyAmount = 10,
-                        DemandReason = $"乡货盈余（{haul.Summary()}）运往{cName}置换{OverlandCargoBundle.NameOf(wantBack)}",
+                        DesiredBuyAmount = wantBack==OverlandCargoType.None ? 0 : 10,
+                        DemandReason = $"{vName} {role} · {haul.Summary()} 运往{cName}{exchange}",
                         TravelDurationSeconds = Math.Max(14f, travelSeconds)
                     };
                 }
@@ -748,8 +809,7 @@ namespace EmpireCraft.Core
                 // preventing tiny starter towns from prematurely spilling population into suburbs.
                 City parentCity = vIsA ? cB : cA;
                 int ruralId = -vKey;
-                var ruralRec = ruralId > 0 ? RuralSettlementSystem.ById(ruralId) : null;
-                if (parentCity != null && parentCity.Alive && ruralRec != null && !ruralRec.fort && ruralRec.ruined_at < 0d
+                if (!freightOnly && parentCity != null && parentCity.Alive && ruralRec != null && !ruralRec.fort && ruralRec.ruined_at < 0d
                     && parentCity.Population >= 280)
                 {
                     int currentSubPop = GetSuburbanPopulation(world, ruralRec, parentCity);
@@ -782,6 +842,10 @@ namespace EmpireCraft.Core
                 }
             }
 
+            // A balanced village must not fall through into a second set of
+            // inter-city trade and migration rules.
+            if (villageA || villageB) return null;
+
             // 2. Inter-City Trade Caravan (城际跑商：真实盈余换对方缺口)
             if (TryPickBestTradeLeg(stA, stB, out var sendTypeA, out int sendAmtA, out var buyBackA))
             {
@@ -804,8 +868,8 @@ namespace EmpireCraft.Core
                         OutboundCargo = bundle,
                         CargoRealmId = cA?.Realm?.Id ?? -1,
                         DesiredBuyType = buyBackA,
-                        DesiredBuyAmount = Math.Max(6, sendAmtA - 2),
-                        DemandReason = $"{nameA}盈余{bundle.Summary()}，运赴{nameB}贸易置换{OverlandCargoBundle.NameOf(buyBackA)}",
+                        DesiredBuyAmount = buyBackA==OverlandCargoType.None ? 0 : Math.Max(6, sendAmtA - 2),
+                        DemandReason = TradeNote(nameA,nameB,bundle,buyBackA),
                         TravelDurationSeconds = Math.Max(16f, travelSeconds)
                     };
                 }
@@ -831,8 +895,8 @@ namespace EmpireCraft.Core
                         OutboundCargo = bundle,
                         CargoRealmId = cB?.Realm?.Id ?? -1,
                         DesiredBuyType = buyBackB,
-                        DesiredBuyAmount = Math.Max(6, sendAmtB - 2),
-                        DemandReason = $"{nameB}盈余{bundle.Summary()}，运赴{nameA}贸易置换{OverlandCargoBundle.NameOf(buyBackB)}",
+                        DesiredBuyAmount = buyBackB==OverlandCargoType.None ? 0 : Math.Max(6, sendAmtB - 2),
+                        DemandReason = TradeNote(nameB,nameA,bundle,buyBackB),
                         TravelDurationSeconds = Math.Max(16f, travelSeconds)
                     };
                 }
@@ -918,11 +982,26 @@ namespace EmpireCraft.Core
 
         public static void TickDispatch(EmpireWorld world, OverlandDispatch d, float dt, float roadSpeedMultiplier)
         {
-            if (d == null || d.IsFinished || !(dt > 0f) || float.IsInfinity(dt) ||
+            if (world?.Map == null || d == null || d.IsFinished || !(dt > 0f) || float.IsInfinity(dt) ||
                 float.IsNaN(roadSpeedMultiplier) || float.IsInfinity(roadSpeedMultiplier)) return;
             d.RoadSpeedMultiplier = Math.Max(0.25f, roadSpeedMultiplier);
             float speed = d.RoadSpeedMultiplier / Math.Max(4f, d.TravelDurationSeconds);
 
+            // Political redistricting can invalidate an in-flight local road
+            // even if the two old addresses still exist. Check at settlement,
+            // not on every frame. Legacy independent sellers carry no owner.
+            if ((d.FromSiteKey<0 && d.FromCityId>=0 || d.ToSiteKey<0) &&
+                (d.Returning ? d.Progress<=speed*dt : d.Progress+speed*dt>=1f))
+            {
+                if(!ReferenceEquals(world,EmpireWorld.Current))return;
+                var rural=RuralSettlementSystem.ById(-(d.FromSiteKey<0 ? d.FromSiteKey : d.ToSiteKey));
+                int owner=d.FromSiteKey<0 ? d.ToSiteKey : d.FromSiteKey;
+                if(!ProvincialEconomy.Active(world,rural) || RuralSettlementSystem.CityOf(rural)?.Id!=owner)
+                {
+                    AbortForSiegeBlockade(world,d);
+                    return;
+                }
+            }
             if (d.Phase == OverlandPhase.Outbound)
             {
                 d.Progress = Math.Min(1f, d.Progress + speed * dt);
@@ -972,6 +1051,7 @@ namespace EmpireCraft.Core
             var harvest = FlatHarvestResources.Of(world.Map);
             var destStock = harvest.CityStock(d.ToStockCityId);
 
+            var outbound=d.OutboundCargo;
             // 1. Deliver outbound trade/supply cargo into destination stockpile!
             if (!d.OutboundCargo.IsEmpty)
             {
@@ -981,7 +1061,7 @@ namespace EmpireCraft.Core
 
             // 2. Load real return procurement/exchange goods from destination surplus!
             d.CargoRealmId = world.CityByKey(d.ToCityId)?.Realm?.Id ?? -1;
-            if (d.DesiredBuyType != OverlandCargoType.None && d.DesiredBuyAmount > 0)
+            if (d.DesiredBuyType != OverlandCargoType.None && d.DesiredBuyAmount > 0 && outbound.Get(d.DesiredBuyType)==0)
             {
                 int have = ReadStock(destStock, d.DesiredBuyType);
                 int reserve = d.DesiredBuyType == OverlandCargoType.Pelts ? 1 : 6;
@@ -991,12 +1071,15 @@ namespace EmpireCraft.Core
                     d.ReturnCargo.Add(d.DesiredBuyType, bought);
                 }
             }
-            if (d.ReturnCargo.IsEmpty && d.Kind != OverlandDispatchKind.CityProcurement)
+            if (d.ReturnCargo.IsEmpty && d.Kind == OverlandDispatchKind.InterCityCaravan)
             {
-                // Pick any secondary surplus commodity at destination for the return leg
+                // Only buy an actual surplus, never immediately haul back
+                // the very load that has just arrived.
+                var home=harvest.CityStock(d.FromStockCityId);
                 foreach (var kind in TradeOrder)
                 {
-                    int reserve = kind == OverlandCargoType.Pelts ? 2 : 12;
+                    if(outbound.Get(kind)>0)continue;
+                    int reserve = Math.Max(kind == OverlandCargoType.Pelts ? 2 : 12,ReadStock(home,kind));
                     int have = ReadStock(destStock, kind);
                     if (have > reserve)
                     {
@@ -1019,11 +1102,15 @@ namespace EmpireCraft.Core
             }
         }
 
+        static string TradeNote(string from,string to,OverlandCargoBundle load,OverlandCargoType desired) =>
+            $"{from}盈余{load.Summary()}，运赴{to}" +
+                (desired==OverlandCargoType.None ? "" : "置换"+OverlandCargoBundle.NameOf(desired));
+
         static bool TryPickBestTradeLeg(HarvestStockpile from, HarvestStockpile to,
             out OverlandCargoType sendType, out int sendAmt, out OverlandCargoType returnType)
         {
             sendType = OverlandCargoType.None;
-            returnType = OverlandCargoType.Grain;
+            returnType = OverlandCargoType.None;
             sendAmt = 0;
             int bestSpread = 0;
             foreach (var kind in TradeOrder)

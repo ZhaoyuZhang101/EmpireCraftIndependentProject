@@ -41,6 +41,7 @@ namespace EmpireCraft.Core
             {
                 File.WriteAllBytes(Path.Combine(folder, DataManager.EmpireCraftSaveFileName), Unpack(packed));
                 DataManager.LoadAll(folder);
+                ProvincialEconomy.Restore(w);
             }
             finally { Remove(folder); }
         }

@@ -772,6 +772,8 @@ public static partial class RuralSettlementSystem
         foreach (RuralSettlement settlement in InZone(zone).ToList())
         {
             if (settlement.fort) continue;
+            if (zone.City?.Alive == true)
+                OverlandEconomyDirector.AbsorbVillageIntoCity(zone.City.World, zone.City, settlement);
             All.Remove(settlement.id);
             if (_byZone != null && _byZone.TryGetValue(zone.Index, out List<RuralSettlement> list)) list.Remove(settlement);
             changed = true;

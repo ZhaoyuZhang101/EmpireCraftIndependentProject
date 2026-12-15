@@ -1,0 +1,247 @@
+using System;
+using Orbis.Flat;
+
+namespace EmpireCraft.Core
+{
+    // A market or a road junction is a service, not a sixth livelihood. Fields,
+    // workshops, the existing enterprise accounts and manual choices keep using
+    // the original five saved trade IDs.
+    public readonly struct RuralEconomyProfile
+    {
+        public readonly CountryTrade Primary;
+        public readonly int Province;
+        public readonly bool Market, Transit;
+        public string Label => Primary switch
+        {
+            CountryTrade.Grain => "农耕", CountryTrade.Forest => "采木",
+            CountryTrade.Mine => "采矿", CountryTrade.Pasture => "放牧",
+            CountryTrade.Fish => "捕鱼", _ => ""
+        };
+        public string SupplyLabel => Primary switch
+        {
+            CountryTrade.Grain => "谷物、果实", CountryTrade.Forest => "木材、林果",
+            CountryTrade.Mine => "石料、矿石", CountryTrade.Pasture => "肉食、兽皮",
+            CountryTrade.Fish => "渔获", _ => ""
+        };
+
+        internal RuralEconomyProfile(CountryTrade primary, int province, bool market, bool transit)
+        { Primary=primary; Province=province; Market=market; Transit=transit; }
+
+        internal bool SpecializesIn(OverlandCargoType kind) => Primary switch
+        {
+            CountryTrade.Grain => kind is OverlandCargoType.Grain or OverlandCargoType.Fruit,
+            CountryTrade.Forest => kind is OverlandCargoType.Wood or OverlandCargoType.Fruit,
+            CountryTrade.Mine => kind is OverlandCargoType.Stone or OverlandCargoType.Iron or OverlandCargoType.Gold,
+            CountryTrade.Pasture => kind is OverlandCargoType.Meat or OverlandCargoType.Pelts,
+            CountryTrade.Fish => kind==OverlandCargoType.Fish,
+            _=> false
+        };
+    }
+
+    public static class ProvincialEconomy
+    {
+        internal static bool Active(EmpireWorld world, RuralSettlement rural) =>
+            world!=null && ReferenceEquals(world, EmpireWorld.Current) && rural!=null &&
+            !rural.cleared && !rural.fort && rural.ruined_at<0 && (uint)rural.x<(uint)world.Width &&
+            (uint)rural.y<(uint)world.Height && RuralSettlementSystem.ById(rural.id)==rural;
+
+        public static RuralEconomyProfile Describe(EmpireWorld world, RuralSettlement rural)
+        {
+            if(!Active(world,rural))return new RuralEconomyProfile(CountryTrade.None,0,false,false);
+            int province=ProvinceSettlementSystem.ProvinceIdOf(world,rural);
+            var primary=rural.yurt && !rural.trade_manual && !rural.style_by_hand ? CountryTrade.Pasture :
+                (uint)rural.trade<LivelihoodSystem.Count ? (CountryTrade)rural.trade : Survey(world,rural,province);
+            bool market=ProvinceSettlementSystem.StageOf(rural)>=SubordinateSettlementStage.Town;
+            var map=world.Map;
+            int center=map.Index(rural.x,rural.y), branches=0;
+            for(int d=0;d<4;d++)
+            {
+                int tile=map.Neighbor(center,d);
+                if(tile>=0 && (map.Buildings[tile] is Structure.Road or Structure.Bridge ||
+                    RoadNetwork.RoadTileGrades.ContainsKey(tile)) && SettlementGround.RoadTile(map,tile) &&
+                    SettlementGround.RoadEdge(map,center,tile)) branches++;
+            }
+            return new RuralEconomyProfile(primary,province,market,branches>=2);
+        }
+
+        internal static void Restore(EmpireWorld world)
+        {
+            // Legacy settlements with an explicit trade (including old farms)
+            // remain unchanged. The existing save field becomes authoritative.
+            foreach(var rural in RuralSettlementSystem.Save()) Assign(world,rural);
+        }
+
+        internal static void Assign(EmpireWorld world,RuralSettlement rural)
+        {
+            if(!Active(world,rural) || rural.trade_manual || (uint)rural.trade<LivelihoodSystem.Count)return;
+            int province=ProvinceSettlementSystem.ProvinceIdOf(world,rural);
+            if(province<=0)return;
+            rural.trade=(int)(rural.yurt && !rural.style_by_hand ? CountryTrade.Pasture : Survey(world,rural,province));
+            rural.trade_rules=LivelihoodSystem.RulesVersion;
+        }
+
+        // A tightly bounded founding survey. A fertile plain across the river
+        // cannot make a barren steppe into farmland, nor can a distant mountain
+        // create a mine. Prefer the immediate shore over remote fishing water.
+        static CountryTrade Survey(EmpireWorld world,RuralSettlement rural,int province)
+        {
+            var map=world.Map;
+            var facts=map.Facts;
+            int count=0,rocks=0,grazing=0,shore=0;
+            float fertility=0,canopy=0;
+            bool waterfront=false;
+            for(int dy=-2;dy<=2;dy++)
+            for(int dx=-2;dx<=2;dx++)
+            {
+                int tile=map.Index(rural.x+dx,rural.y+dy);
+                if(tile<0 || map.Water[tile]!=WaterKind.Land ||
+                    province>0 && map.NaturalProvinces.ProvinceAt(tile)!=province)continue;
+                int weight=dx==0 && dy==0 ? 4 : Math.Abs(dx)+Math.Abs(dy)==1 ? 2 : 1;
+                count+=weight;
+                fertility+=map.Fertility[tile]*weight;
+                canopy+=(facts?.Canopy[tile] ?? 0)*weight;
+                if(facts?.Forms[tile]==Landform.Mountains || facts?.Materials[tile]==GroundMaterial.Rock ||
+                    map.Biomes[tile]==Biome.Alpine || map.Elevation[tile]>=1600 && map.Fertility[tile]<.55f) rocks+=weight;
+                if(map.Biomes[tile] is Biome.Steppe or Biome.Desert or Biome.Tundra ||
+                    map.Fertility[tile]<.35f && map.Biomes[tile]==Biome.Grassland) grazing+=weight;
+                for(int d=0;d<4;d++)
+                {
+                    int sea=map.Neighbor(tile,d);
+                    if(sea<0 || !FlatTerrainAnalysis.AreaWater(map.Water[sea])) continue;
+                    if(weight==4)waterfront=true;
+                    if(weight>=2)shore+=weight;
+                    break;
+                }
+            }
+            if(count<=0)return CountryTrade.Grain;
+            // Windward relief also marks fertile low valleys as mountainous.
+            // Preserve a productive floor, but keep true high rock out of fields.
+            int seat=map.Index(rural.x,rural.y);
+            if(rocks*2>=count && (map.Elevation[seat]>=1200 || fertility<.60f*count))return CountryTrade.Mine;
+            if(fertility>=.88f*count && canopy<.35f*count)return CountryTrade.Grain;
+            if(waterfront || shore>=4 && fertility<.64f*count)return CountryTrade.Fish;
+            if(canopy>=.58f*count)return CountryTrade.Forest;
+            if(grazing*2>=count && fertility<.55f*count)return CountryTrade.Pasture;
+            return CountryTrade.Grain;
+        }
+
+        // The nearest matching holding is a preference for the normal owned
+        // land search, never permission to skip its footpath or deposit checks.
+        internal static int PreferredProvince(City city,int trade) =>
+            ProvinceSettlementSystem.ProvinceIdOf(city.World,PreferredHolding(city,trade));
+
+        internal static RuralSettlement PreferredHolding(City city,int trade)
+        {
+            var world=city.World;
+            if(world.Map.NaturalProvinces==null || !ReferenceEquals(world,EmpireWorld.Current))return null;
+            RuralSettlement result=null;
+            float best=float.MaxValue;
+            foreach(var village in RuralSettlementSystem.InCityShared(city))
+            {
+                if(village.trade!=trade || !Active(world,village))continue;
+                int tile=world.Map.Index(village.x,village.y);
+                if(world.TileCity[tile]!=city.Id)continue;
+                float distance=world.Distance(city.Tile,tile);
+                if(distance>=best)continue;
+                best=distance;
+                result=village;
+            }
+            return result;
+        }
+
+        // One actual harvest, two potential recipients. The local cooperative
+        // keeps up to half at the source, bounded to two cartloads. The city
+        // keeps first claim on household food and the first house's timber.
+        // No second production clock runs in the visual layer.
+        internal static void Receive(City city,int source,TownCargo load,bool herd=false)
+        {
+            if(load.IsEmpty)return;
+            var world=city.World;
+            var map=world.Map;
+            var stores=FlatHarvestResources.Of(map);
+            int province=map.NaturalProvinces?.ProvinceAt(source) ?? 0;
+            if(province>0 && ReferenceEquals(world,EmpireWorld.Current) && world.CityAt(source)==city)
+            {
+                RuralSettlement nearest=null;
+                float best=float.MaxValue;
+                foreach(var candidate in RuralSettlementSystem.InCityShared(city))
+                {
+                    if(!Active(world,candidate) || ProvinceSettlementSystem.ProvinceIdOf(world,candidate)!=province ||
+                        !Matches(candidate.trade,load))continue;
+                    int stop=map.Index(candidate.x,candidate.y);
+                    if(world.TileCity[stop]!=city.Id)continue;
+                    float distance=world.Distance(source,stop);
+                    if(distance>best || distance==best && nearest!=null && candidate.id>nearest.id)continue;
+                    nearest=candidate;best=distance;
+                }
+                if(nearest!=null)
+                {
+                    var town=stores.CityStock(city.Id);
+                    int key=OverlandEconomyDirector.StockIdForSite(-nearest.id,true);
+                    var village=stores.CityStock(key);
+                    var share=new TownCargo();
+                    switch(nearest.trade)
+                    {
+                        case LivelihoodSystem.Farm:
+                            share.Grain=Keep(ref load.Grain,village.Grain,Math.Max(0,12-town.Grain));
+                            share.Fruit=Keep(ref load.Fruit,village.Fruit);
+                            break;
+                        case LivelihoodSystem.Forest:
+                            share.Wood=Keep(ref load.Wood,village.Wood,Math.Max(0,PioneerSettlementSystem.FoundingTimber-town.Wood));
+                            share.Fruit=Keep(ref load.Fruit,village.Fruit);
+                            break;
+                        case LivelihoodSystem.Mine:
+                            share.Stone=Keep(ref load.Stone,village.Stone);
+                            share.Gold=Keep(ref load.Gold,village.Gold);
+                            share.Iron=Keep(ref load.Iron,village.Iron);
+                            break;
+                        case LivelihoodSystem.Pasture:
+                            share.Meat=Keep(ref load.Meat,village.Meat);
+                            share.Pelts=Keep(ref load.Pelts,village.Pelts);
+                            break;
+                        case LivelihoodSystem.Fish:
+                            share.Fish=Keep(ref load.Fish,village.Fish);
+                            break;
+                    }
+                    Deposit(key,share);
+                }
+            }
+            Deposit(city.Id,load);
+
+            void Deposit(int key,TownCargo goods)
+            {
+                if(herd)FlatHarvestResources.StoreHerdYield(map,city.Realm.Id,key,goods.Meat,goods.Pelts);
+                else FlatHarvestResources.StoreCargo(map,city.Realm.Id,key,goods);
+            }
+            static int Keep(ref int amount,int stored,int reserve=0)
+            {
+                int portion=Math.Max(0,Math.Min(36-stored,Math.Min(amount/2,amount-reserve)));
+                amount-=portion;
+                return portion;
+            }
+            static bool Matches(int trade,TownCargo goods) => trade switch
+            {
+                LivelihoodSystem.Farm=>goods.Grain>0 || goods.Fruit>0,
+                LivelihoodSystem.Forest=>goods.Wood>0 || goods.Fruit>0,
+                LivelihoodSystem.Mine=>goods.Stone>0 || goods.Iron>0 || goods.Gold>0,
+                LivelihoodSystem.Pasture=>goods.Meat>0 || goods.Pelts>0,
+                LivelihoodSystem.Fish=>goods.Fish>0,
+                _=>false
+            };
+        }
+
+        // Local endowment is an internal transfer. No extra crop, timber, or
+        // realm/global harvest credit is created by founding a subordinate seat.
+        internal static void Endow(City parent,RuralSettlement rural,int grain,int wood)
+        {
+            var stores=FlatHarvestResources.Of(parent.World.Map);
+            if(!stores.Cities.TryGetValue(parent.Id,out var source))return;
+            int food=Math.Clamp(source.Grain-12,0,grain);
+            int logs=Math.Clamp(source.Wood-PioneerSettlementSystem.FoundingTimber,0,wood);
+            if(food==0 && logs==0)return;
+            var place=stores.CityStock(OverlandEconomyDirector.StockIdForSite(-rural.id,true));
+            source.Grain-=food; place.Grain+=food;
+            source.Wood-=logs; place.Wood+=logs;
+        }
+    }
+}
