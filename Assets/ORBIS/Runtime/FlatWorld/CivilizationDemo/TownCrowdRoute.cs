@@ -27,6 +27,20 @@ namespace Orbis.Flat
         internal readonly bool ModernSidewalk;
         readonly List<(float start, float end)> crossings;
 
+        // Measure errands by available pavement. Several evenly spaced stops
+        // would otherwise collapse to the same kerb when they fall on a zebra.
+        internal float PavementLength { get; }
+        internal float PavementPosition(float distance)
+        {
+            if (crossings!=null)
+                foreach (var c in crossings)
+                {
+                    if (distance<c.start) break;
+                    distance+=c.end-c.start;
+                }
+            return distance;
+        }
+
         // End a scheduled errand on the raised pavement. Move the two stops
         // away from each other, keeping even a short through-route walkable.
         internal float PavementStop(float distance, bool outbound)
@@ -89,7 +103,7 @@ namespace Orbis.Flat
             ModernSidewalk = modernSidewalk;
             var result = new List<Node>();
             result.Add(new Node { Local = points[0], Location = site?.Offset(points[0]) ?? default });
-            float distance = 0;
+            float distance = 0, roadLength = 0;
             for (int i = 1; i < points.Length; i++)
             {
                 Vector2 a = points[i - 1], b = points[i];
@@ -109,10 +123,12 @@ namespace Orbis.Flat
                 {
                     crossings ??= new List<(float,float)>();
                     crossings.Add((distance,distance+span));
+                    roadLength+=span;
                 }
                 distance += span;
             }
             Length = distance;
+            PavementLength=distance-roadLength;
             nodes = result.ToArray();
             for (int i = 0; i < nodes.Length && nodes.Length > 1; i++)
             {
@@ -147,16 +163,25 @@ namespace Orbis.Flat
             ref var a = ref nodes[lo];
             ref var b = ref nodes[hi];
             float t = Mathf.InverseLerp(a.Distance, b.Distance, distance);
-            forward = Vector2.LerpUnclamped(a.Heading, b.Heading, t).normalized;
-            acrossDir = Vector2.LerpUnclamped(a.Across, b.Across, t);
             position = Vector2.LerpUnclamped(a.Local, b.Local, t);
             if (HasPassingRoom)
             {
                 var axis = (b.Local-a.Local).normalized;
                 float taper = Mathf.Clamp01(Mathf.Min(distance-a.Distance,b.Distance-distance)/FootwayTaper);
                 position += new Vector2(axis.y,-axis.x)*(b.Room*lane*taper);
+                // Turn near the corner. Interpolating two corner headings for
+                // the full block makes even a straight walk appear sideways.
+                float blend=Mathf.Clamp01(Mathf.Min(distance-a.Distance,b.Distance-distance)/
+                    Mathf.Min(FootwayTaper,(b.Distance-a.Distance)*.5f));
+                forward=blend>=1f ? axis : Vector2.LerpUnclamped(t<.5f ? a.Heading : b.Heading,axis,blend).normalized;
+                acrossDir=new Vector2(forward.y,-forward.x);
             }
-            else position += acrossDir * lane;
+            else
+            {
+                forward=Vector2.LerpUnclamped(a.Heading,b.Heading,t).normalized;
+                acrossDir=Vector2.LerpUnclamped(a.Across,b.Across,t);
+                position+=acrossDir*lane;
+            }
         }
 
         internal bool Sample(float distance, float lane, float scale, out Vector2 position, out Vector2 forward,

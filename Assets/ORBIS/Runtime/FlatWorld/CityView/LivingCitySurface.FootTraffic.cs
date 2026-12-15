@@ -16,10 +16,14 @@ namespace Orbis.Flat
         void AllocateWalks(int count)
         {
             int n=routes.Routes.Count;
+            routes.WalkingCapacity(cadence);
             for (int i=0;i<n;i++)
             {
                 walkingSlots[i]=0;
-                cadence[i]=1f/Mathf.Clamp(routes.Routes[i].Length,46f,137f);
+                var path=routes.Routes[i];
+                float weight=path.HasPassingRoom ? Mathf.Clamp(cadence[i],5f,137f)
+                                                 : Mathf.Clamp(path.Length,46f,137f);
+                cadence[i]=1f/weight;
             }
             for (int slot=0;slot<count;slot++)
             {
@@ -43,7 +47,8 @@ namespace Orbis.Flat
         {
             internal Vector2 Point, Direction;
             internal int Next;
-            internal bool CanQueue, Walking, InView;
+            internal float Travel;
+            internal bool CanQueue, Walking, InView, Crossing, Held;
         }
         readonly int[] sidewalkBins=new int[1024];
         readonly Pedestrian[] walkers=new Pedestrian[TownCrowdPopulation.Capacity];
@@ -51,19 +56,20 @@ namespace Orbis.Flat
         static int HashBin(int x,int y)=>unchecked((x*73856093 ^ y*19349663)&1023);
         void ClearWalkers()=>Array.Clear(sidewalkBins,0,sidewalkBins.Length);
 
-        void RememberWalker(int i,TownCrowdResident r,Vector2 dir,bool waiting)
+        void RememberWalker(int i,TownCrowdResident r,Vector2 dir,float travel,bool crossing,bool rest)
         {
             int bin=HashBin(Bin(r.Position.x),Bin(r.Position.y));
             walkers[i]=new Pedestrian
             {
-                Point=r.Position, Direction=dir, Next=sidewalkBins[bin], CanQueue=waiting,
+                Point=r.Position, Direction=dir, Travel=travel, Next=sidewalkBins[bin], Crossing=crossing,
+                CanQueue=!rest && r.Companion==null,
                 Walking=r.Motion==TownStreetMotion.Walk
             };
             sidewalkBins[bin]=i+1;
         }
 
-        // Slow down behind a walker in the same file. Do not detain people
-        // on a zebra, across an opposing stream, or at a scripted rendezvous.
+        // Keep pace within the same stream, leaving scripted meetings alone.
+        // On a zebra even a fast follower maintains at least .72 m/s.
         void QueueOnStreet()
         {
             if (streetDelta<=0) return;
@@ -74,6 +80,7 @@ namespace Orbis.Flat
                 if (!me.CanQueue) continue;
                 int x=Bin(me.Point.x),y=Bin(me.Point.y);
                 float gap=1f;
+                bool stopped=false;
                 for (int v=y-1;v<=y+1;v++)
                 for (int u=x-1;u<=x+1;u++)
                 for (int j=sidewalkBins[HashBin(u,v)]-1;j>=0;j=walkers[j].Next-1)
@@ -81,14 +88,25 @@ namespace Orbis.Flat
                     if (j==i) continue;
                     ref var other=ref walkers[j];
                     var d=other.Point-me.Point;
-                    if (d.sqrMagnitude>1.21f || !other.Walking || Vector2.Dot(me.Direction,other.Direction)<.73f) continue;
+                    if (d.sqrMagnitude>1.21f || (!other.Walking && !other.CanQueue) ||
+                        Vector2.Dot(me.Direction,other.Direction)<.73f) continue;
                     float ahead=Vector2.Dot(d,me.Direction);
                     float lateral=d.x*me.Direction.y-d.y*me.Direction.x;
                     if (ahead>.01f && ahead<gap && Mathf.Abs(lateral)<.385f)
+                    {
                         gap=ahead;
+                        stopped=!other.Walking;
+                    }
                 }
                 if (gap<1f)
-                    residents[i].TrafficWait+=streetDelta*Mathf.Clamp01((1f-gap)*2f)*.95f;
+                {
+                    float delay=Mathf.Clamp01((1f-gap)*2f)*.95f;
+                    if (me.Crossing) delay=Mathf.Min(delay,Mathf.Max(0,1-.72f/residents[i].Stride));
+                    // A kerb queue must come to rest instead of creeping into
+                    // the front person. Never propagate that pause into a zebra.
+                    else if (stopped && gap<.7f) { me.Held=true; delay=1f; }
+                    residents[i].TrafficWait+=streetDelta*delay;
+                }
             }
         }
 

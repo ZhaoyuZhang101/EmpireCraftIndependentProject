@@ -44,6 +44,7 @@ namespace Orbis.Flat
         internal readonly TownCrowdRoute Route;
         readonly TownStreetDuty duty;
         readonly float start, end, stride, stop, phase, lane, pairedSide;
+        internal float Stride=>stride;
         internal float ActiveLane { get; private set; }
         internal readonly float PoseOffset;
         internal readonly int AgeClass;              // 0 adult, 1 child, 2 teen, 3 small child
@@ -188,6 +189,18 @@ namespace Orbis.Flat
                 end = Mathf.Clamp(meetCenter + pairedSide * halfGap, inset, route.Length - inset);
                 if (end < start + .8f) start = Mathf.Max(inset, end - Mathf.Min(usable * .45f, 3.2f));
             }
+            else if (route.HasPassingRoom && route.PavementLength>4f)
+            {
+                // Stagger both doorsteps as well as starting phases. Interleave
+                // destinations so the next walker does not copy the same trip.
+                int rank=(routeRank&1)==0 ? routeRank/2 : routeBudget-1-routeRank/2;
+                float first=(routeRank+.33f+.34f*Fraction(schedule+11))/routeBudget;
+                float last=(rank+.33f+.34f*Fraction(schedule+12))/routeBudget;
+                inset=Mathf.Min(inset,route.PavementLength*.2f);
+                usable=route.PavementLength-2*inset;
+                start=route.PavementPosition(inset+usable*(.02f+.30f*first));
+                end=route.PavementPosition(inset+usable*(.54f+.44f*last));
+            }
             else
             {
                 start = inset + usable * (.02f + .30f * Fraction(schedule + 11));
@@ -239,6 +252,19 @@ namespace Orbis.Flat
                 stop=6.4f;
                 phase=Fraction(unchecked((uint)(Math.Min(record.Id,companion.Id)*97+Math.Max(record.Id,companion.Id))))*(reach*2+stop);
             }
+        }
+
+        // Only the step that enters a crossing can be stopped. Charge the
+        // unused part of that step. A queue may have consumed some time already.
+        internal bool WaitAtKerb(float previous,ref float travel,bool returning,float dt)
+        {
+            float edge=Route.PavementStop(travel,returning);
+            if (travel==edge || Mathf.Abs(travel-previous)>dt*stride+.001f ||
+                (returning ? previous<edge : previous>edge)) return false;
+            TrafficWait+=Mathf.Min(dt,Mathf.Abs(travel-edge)/stride);
+            travel=edge;
+            Motion=TownStreetMotion.Idle;
+            return true;
         }
 
         internal static uint Hash(uint x)

@@ -69,6 +69,7 @@ namespace Orbis.Flat
             censusMonth = ledger?.World.Month ?? 0;
             RoomResident=null;
             residents.Clear();
+            Array.Clear(walkers,0,walkers.Length);
             ClearWalkers();
             int n = routes.Routes.Count;
             if (n == 0 || count == 0) return;
@@ -160,6 +161,8 @@ namespace Orbis.Flat
             for (int i=0;i<residents.Count;i++)
             {
                 var r = residents[i];
+                bool held=walkers[i].Held || (streetDelta<=0 && walkers[i].CanQueue && !walkers[i].Walking);
+                walkers[i].Held=false;
                 if(r.AtWork!=null || r==Keeper)continue;
                 r.Drawn = false;
                 if (r==RoomResident || r.AtCourt || i>=cap || (night && (r.AgeClass!=0 || r.Companion!=null)) ||
@@ -167,8 +170,10 @@ namespace Orbis.Flat
                 r.AtNight = night;
                 r.InNightMarket = nightMarket;
                 r.ComputeScheduledState(streetTime-r.TrafficWait,out float travel,out float lane,out bool returning,out bool stationary);
+                bool rest=stationary;
+                if (held && !rest) { stationary=true; r.Motion=TownStreetMotion.Idle; }
                 r.Route.SampleLocal(travel,lane,out r.Position,out var facing,out var across);
-                YieldToTraffic(r,ref travel,lane,returning,ref facing,ref across,ref stationary);
+                YieldToTraffic(r,walkers[i].Travel,ref travel,lane,returning,ref facing,ref across,ref stationary);
                 if(ServingRail && rail.Crossing(r.Position,.65f))
                 {
                     // Wait a short distance back along this same sidewalk.
@@ -183,10 +188,10 @@ namespace Orbis.Flat
                     r.Motion=TownStreetMotion.Idle;
                 }
                 if (returning) facing = -facing;
-                RememberWalker(i,r,facing,!stationary && r.Companion==null &&
-                    (!r.Route.ModernSidewalk || r.Route.SurfaceHeight(travel)>.103f));
-                if (stationary && !r.Conversing) facing = lane<0 ? -across : across;
-                Vector3 at = new Vector3(r.Position.x, r.Route.SurfaceHeight(travel),r.Position.y);
+                float height=r.Route.SurfaceHeight(travel);
+                RememberWalker(i,r,facing,travel,r.Route.ModernSidewalk && height<.103f,rest);
+                if (rest && !r.Conversing) facing = lane<0 ? -across : across;
+                Vector3 at = new Vector3(r.Position.x,height,r.Position.y);
                 if(plan.Layout.Bridges.Count>0)
                     at.y+=(float)plan.Layout.BridgeHeight(new CityPoint(at.x,at.z));
                 if (!frame.Visible(at,2.6f)) continue;

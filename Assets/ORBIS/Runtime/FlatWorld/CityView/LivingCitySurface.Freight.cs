@@ -66,7 +66,7 @@ namespace Orbis.Flat
 
         // On mixed streets pedestrians keep to the clear shoulder. On the
         // sidewalk graph wait at the kerb before a conflicting zebra crossing.
-        void YieldToTraffic(TownCrowdResident r,ref float travel,float lane,bool returning,
+        void YieldToTraffic(TownCrowdResident r,float previous,ref float travel,float lane,bool returning,
             ref Vector2 direction,ref Vector2 across,ref bool stationary)
         {
             if(vehicles.Count==0)return;
@@ -83,16 +83,11 @@ namespace Orbis.Flat
                 if(r.Route.ModernSidewalk)
                 {
                     if(stationary || front< -2.6f || front>6f || r.Companion!=null)continue;
-                    float approach=returning?-1:1;
-                    float edge=r.Route.PavementStop(travel+approach*.35f,returning);
-                    if(Mathf.Abs(edge-(travel+approach*.35f))<.001f || Mathf.Abs(travel-edge)>.51f)continue;
-                    travel=edge;
+                    if(!r.WaitAtKerb(previous,ref travel,returning,streetDelta))continue;
                     r.Route.SampleLocal(travel,lane,out r.Position,out direction,out across);
                     stationary=true;
-                    r.TrafficWait+=streetDelta;
-                    r.Motion=TownStreetMotion.Idle;
                     TrafficYields++;
-                    continue;
+                    return;
                 }
                 float ahead=item.d.Stop==FreightStop.OnRoad ? 7f : 4.75f;
                 if(front< -4.1f || front>ahead)continue;

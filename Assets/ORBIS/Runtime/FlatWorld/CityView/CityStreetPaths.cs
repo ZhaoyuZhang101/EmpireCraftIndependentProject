@@ -20,6 +20,8 @@ namespace Orbis.Flat
         readonly int era;
         readonly HashSet<(GraphNode a,GraphNode b)> marked = new();
         readonly Dictionary<(GraphNode,GraphNode),float> passing = new();
+        readonly Dictionary<long,int> tripsOnEdge = new();
+        readonly List<(long edge,int route,float metres)> stretches = new();
         int pending, sent;
         bool disposed;
         internal int Nodes => points.Count;
@@ -168,6 +170,11 @@ namespace Orbis.Flat
                 return byDistance!=0 ? byDistance : a.id.CompareTo(b.id);
             });
             var used = new HashSet<long>();
+            // At the edge of a town many samples fall outside the street grid.
+            // Keep the first local trips, then favour nearby unused pavements
+            // over repeatedly snapping to the very same stretch of the ring.
+            var demand = era>=4 ? new float[n] : null;
+            const float spread=32f, costPerTrip=24f;
             for (int i=0;i<MaxRoutes*3;i++)
             {
                 float a = i*2.39996323f;
@@ -181,6 +188,12 @@ namespace Orbis.Flat
                     float dx=stops[j].at.x-start.x, dy=stops[j].at.y-start.y;
                     float dist=dx*dx+dy*dy;
                     if (dist >= score) continue;
+                    if (demand!=null && i>=3 && demand[j]>0)
+                    {
+                        float cost=Mathf.Sqrt(dist)+demand[j];
+                        dist=cost*cost;
+                        if (dist>=score) continue;
+                    }
                     pick = j;
                     score = dist;
                 }
@@ -204,11 +217,29 @@ namespace Orbis.Flat
                     if (d >= score || used.Contains(Pair(from,to))) continue;
                     best = to; score = d;
                 }
-                if (best >= 0) { used.Add(Pair(from,best)); pairs.Add((from,best)); }
+                if (best<0) continue;
+                used.Add(Pair(from,best));
+                pairs.Add((from,best));
+                if (demand==null || i>=MaxRoutes) continue;
+                var there=Point(points[best]);
+                for (int j=0;j<n;j++)
+                {
+                    if (stops[j].area!=area) continue;
+                    float d=Mathf.Min((stops[j].at-here).sqrMagnitude,(stops[j].at-there).sqrMagnitude);
+                    if (d<spread*spread) demand[j]+=costPerTrip*(1f-d/(spread*spread));
+                }
             }
         }
 
         static long Pair(int a,int b) => ((long)Math.Min(a,b)<<32) | (uint)Math.Max(a,b);
+        // Trips that use the same physical pavement in either direction share
+        // its capacity. Only a finished A* window reaches the census.
+        internal void WalkingCapacity(float[] metres)
+        {
+            Array.Clear(metres,0,Routes.Count);
+            foreach (var s in stretches) metres[s.route]+=s.metres/tripsOnEdge[s.edge];
+        }
+
         internal void Step()
         {
             if (disposed || Ready || !engine || engine!=AstarPath.active) return;
@@ -244,6 +275,20 @@ namespace Orbis.Flat
                             var prev = p.path[i-1];
                             if (!passing.TryGetValue((prev,at),out space[i]))
                                 passing.TryGetValue((at,prev),out space[i]);
+                        }
+                    }
+                    if (era>=4)
+                    {
+                        for (int i=1;i<way.Length;i++)
+                        {
+                            long edge=Pair((int)p.path[i-1].NodeIndex,(int)p.path[i].NodeIndex);
+                            tripsOnEdge.TryGetValue(edge,out int count);
+                            tripsOnEdge[edge]=count+1;
+                            // Keep local foot traffic visible in a close view.
+                            var mid=(way[i-1]+way[i])*.5f;
+                            float proximity=Mathf.Clamp01(1f-(mid-centre).sqrMagnitude/(44f*44f));
+                            float metres=Vector2.Distance(way[i-1],way[i]);
+                            stretches.Add((edge,Routes.Count,metres*(1f+proximity)));
                         }
                     }
                     TownDistrict district = (pair.start % 5) switch
