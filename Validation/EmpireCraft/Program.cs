@@ -60,7 +60,7 @@ public static class Program
                 RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.OpeningSettlements(); RulesChecks.NaturalProvincePolitics(); RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery();
                 RulesChecks.AW3Phase0(); RulesChecks.ParchmentPolitics(); RulesChecks.AW3Phase1ASchools(); RulesChecks.AW3Phase1BCourt();
                 RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.EeWarfare(); RulesChecks.EmpireRoads();
-                RulesChecks.HistoricalSilkRoads();
+                RulesChecks.HistoricalSilkRoads(); RulesChecks.Freight(); RulesChecks.ProvinceCommerce();
             }
             return 0;
         }

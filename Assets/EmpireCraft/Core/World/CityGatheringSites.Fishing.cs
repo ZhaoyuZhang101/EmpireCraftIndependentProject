@@ -79,7 +79,7 @@ namespace EmpireCraft.Core
                 // voyages share the real water tile's remaining fishing allowance.
                 double catches = trips - (fleet.VoyageDays >= CatchDay ? 1 : 0);
                 delivered += TakeFish((int)Math.Min(int.MaxValue - delivered,catches*catchSize));
-                if (delivered > 0) FlatHarvestResources.StoreCargo(map,city.Realm.Id,city.Id,new TownCargo { Fish = delivered });
+                if (delivered > 0) ProvincialEconomy.Receive(city,site.Tile,new TownCargo { Fish = delivered });
                 fleet.Cargo = 0;
             }
             if (t >= CatchDay && (trips >= 1 || fleet.VoyageDays < CatchDay)) fleet.Cargo = TakeFish(catchSize);

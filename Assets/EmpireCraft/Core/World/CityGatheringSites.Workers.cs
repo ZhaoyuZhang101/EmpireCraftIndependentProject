@@ -304,7 +304,7 @@ namespace EmpireCraft.Core
                         if ((kind==CityWorkKind.Wood || kind==CityWorkKind.Fruit) && trip.Cargo.IsEmpty) trip.Month=-1;
                     }
                     if(day<trip.ReturnDay)continue;
-                    FlatHarvestResources.StoreCargo(city.World.Map,city.Realm.Id,city.Id,trip.Cargo);
+                    ProvincialEconomy.Receive(city,trip.SourceTile,trip.Cargo);
                     available+=trip.Count; trip.Cargo=default; trip.SourceTile=-1; trip.Road=Array.Empty<int>();
                 }
                 bool repeats = kind==CityWorkKind.Grain || kind>=CityWorkKind.Stone;
@@ -388,8 +388,11 @@ namespace EmpireCraft.Core
                 }
                 return tile>=0;
             }
+            int forestry=ProvincialEconomy.PreferredProvince(city,LivelihoodSystem.Forest);
+            for(int pass=forestry>0 ? 0 : 1;pass<2;pass++)
             foreach(int t in city.Tiles)
             {
+                if(forestry>0 && (map.NaturalProvinces.ProvinceAt(t)==forestry)!=(pass==0))continue;
                 if(FlatHarvestResources.Of(map).StandingWood[t]<4)continue;
                 for(int slot=0;slot<FlatPhysicalTrees.SlotsPerTile;slot++)
                 {

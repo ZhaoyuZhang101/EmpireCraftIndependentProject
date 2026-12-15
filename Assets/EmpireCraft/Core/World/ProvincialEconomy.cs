@@ -100,8 +100,9 @@ namespace EmpireCraft.Core
                 count+=weight;
                 fertility+=map.Fertility[tile]*weight;
                 canopy+=(facts?.Canopy[tile] ?? 0)*weight;
-                if(facts?.Forms[tile]==Landform.Mountains || facts?.Materials[tile]==GroundMaterial.Rock ||
-                    map.Biomes[tile]==Biome.Alpine || map.Elevation[tile]>=1600 && map.Fertility[tile]<.55f) rocks+=weight;
+                // Rocky access matches Land.KindOf and the actual quarry survey;
+                // local relief alone can be high on a fertile valley floor.
+                if(map.Elevation[tile]>=Land.HillHeight)rocks+=weight;
                 if(map.Biomes[tile] is Biome.Steppe or Biome.Desert or Biome.Tundra ||
                     map.Fertility[tile]<.35f && map.Biomes[tile]==Biome.Grassland) grazing+=weight;
                 for(int d=0;d<4;d++)
@@ -114,14 +115,17 @@ namespace EmpireCraft.Core
                 }
             }
             if(count<=0)return CountryTrade.Grain;
-            // Windward relief also marks fertile low valleys as mountainous.
-            // Preserve a productive floor, but keep true high rock out of fields.
             int seat=map.Index(rural.x,rural.y);
-            if(rocks*2>=count && (map.Elevation[seat]>=1200 || fertility<.60f*count))return CountryTrade.Mine;
-            if(fertility>=.88f*count && canopy<.35f*count)return CountryTrade.Grain;
+            var terrain=Land.KindOf(map,seat);
+            bool irrigated=facts!=null && (facts.FreshDistance[seat]<=2 ||
+                facts.Forms[seat] is Landform.Floodplain or Landform.Valley);
+            if(terrain.CanBeFarm && (map.Buildings[seat]==Structure.Farm ||
+                map.Fertility[seat]>=.72f && map.Elevation[seat]<1500 && irrigated ||
+                fertility>=.88f*count && canopy<.35f*count))return CountryTrade.Grain;
+            if(terrain.Rocks || rocks*3>=count && fertility<.60f*count)return CountryTrade.Mine;
             if(waterfront || shore>=4 && fertility<.64f*count)return CountryTrade.Fish;
             if(canopy>=.58f*count)return CountryTrade.Forest;
-            if(grazing*2>=count && fertility<.55f*count)return CountryTrade.Pasture;
+            if(!terrain.CanBeFarm || map.Fertility[seat]<.30f || grazing*2>=count && fertility<.55f*count)return CountryTrade.Pasture;
             return CountryTrade.Grain;
         }
 

@@ -100,6 +100,14 @@ namespace EmpireCraft.Core
             }
             if (!coastInTerritory && !rockInTerritory) return;
             bool iron = CityAnswers.OrePresent(city, GatheringKind.Iron), gold = CityAnswers.OrePresent(city, GatheringKind.Gold);
+            // Prefer the producing province while keeping the first reachable
+            // alternative. An existing boat keeps its berth across a reload.
+            int fishing=coastInTerritory ? ProvincialEconomy.PreferredProvince(city,LivelihoodSystem.Fish) : 0;
+            int quarry=rockInTerritory ? ProvincialEconomy.PreferredProvince(city,LivelihoodSystem.Mine) : 0;
+            FishingFleet fleet=null;
+            if(coastInTerritory && FlatHarvestResources.TryGetExisting(map,out var resources))
+                resources.FishingFleets.TryGetValue(city.Id,out fleet);
+            bool lookingForDock=fishing>0 || fleet!=null;
             // Walk owned, passable land: an enclave or a deposit on an unbridged
             // island does not create an invisible transport link to the warehouse.
             var queue = new Queue<int>();
@@ -111,23 +119,35 @@ namespace EmpireCraft.Core
                 bool near = tile == city.Tile;
                 var terrain = Land.KindOf(map, tile);
                 bool rocks = terrain.Rocks || terrain.Mountains;
-                bool coast = !s.Sites[0].HasValue && MayTouchWater(map, tile);
-                bool minerals = rocks && (!s.Sites[1].HasValue || gold && !s.Sites[2].HasValue || iron && !s.Sites[3].HasValue);
+                int province=map.NaturalProvinces?.ProvinceAt(tile) ?? 0;
+                bool coast = (!s.Sites[0].HasValue || lookingForDock && (fleet!=null || province==fishing)) && MayTouchWater(map,tile);
+                bool localQuarry=quarry>0 && province==quarry;
+                bool minerals = rocks && (localQuarry || !s.Sites[1].HasValue || gold && !s.Sites[2].HasValue || iron && !s.Sites[3].HasValue);
                 // The seat's work radius can reach an owned rocky neighbour.
                 if ((near && rockNearby || coast || minerals) && SettlementGround.TryFooting(map, tile, false, out var origin))
                 {
-                    if (coast && FindDock(city, origin, near, out var dock)) s.Sites[0] = dock;
+                    if (coast && FindDock(city, origin, near, out var dock))
+                    {
+                        bool preferred=fleet!=null ? dock.Tile==fleet.DockTile && dock.WaterTile==fleet.WaterTile :
+                            fishing>0 && map.NaturalProvinces.ProvinceAt(dock.Tile)==fishing;
+                        if(!s.Sites[0].HasValue || preferred)s.Sites[0]=dock;
+                        if(preferred)lookingForDock=false;
+                    }
                     if (near && rockNearby || minerals)
                     {
                         for (int k = 1; k <= 3; k++)
                         {
-                            if (s.Sites[k].HasValue || k == 2 && !gold || k == 3 && !iron) continue;
-                            if (FindRock(city, origin, near, k, out var rock)) s.Sites[k] = rock;
+                            if (s.Sites[k].HasValue && (!localQuarry || map.NaturalProvinces.ProvinceAt(s.Sites[k].Value.Tile)==quarry)
+                                || k == 2 && !gold || k == 3 && !iron) continue;
+                            if (FindRock(city, origin, near, k, out var rock) && (!s.Sites[k].HasValue ||
+                                map.NaturalProvinces.ProvinceAt(rock.Tile)==quarry)) s.Sites[k] = rock;
                         }
                     }
                 }
                 bool allMinerals=!rockInTerritory || s.Sites[1].HasValue && (!gold || s.Sites[2].HasValue) && (!iron || s.Sites[3].HasValue);
-                if ((!coastInTerritory || s.Sites[0].HasValue) && allMinerals) break;
+                if ((!coastInTerritory || s.Sites[0].HasValue) && allMinerals &&
+                    (!lookingForDock && (quarry==0 || map.NaturalProvinces.ProvinceAt(s.Sites[1].Value.Tile)==quarry)
+                        || visited.Count>96 && fleet==null)) break;
                 for (int d = 0; d < 4; d++)
                 {
                     int next = map.SphereNeighbor(tile, d);

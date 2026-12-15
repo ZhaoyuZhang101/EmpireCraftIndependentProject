@@ -109,7 +109,11 @@ namespace EmpireCraft.Core
                 {
                     int mature=Math.Max(1,(int)(herd-capacity*.78f));
                     herd-=mature;
-                    FlatHarvestResources.StoreHerdYield(map,c.Realm.Id,c.Id,mature*3,mature);
+                    // A herd uses the capital's combined pastures. Its sale
+                    // goes to the nearest actual holding where one exists.
+                    var ranch=ProvincialEconomy.PreferredHolding(c,LivelihoodSystem.Pasture);
+                    int source=ranch!=null ? map.Index(ranch.x,ranch.y) : t;
+                    ProvincialEconomy.Receive(c,source,new TownCargo{Meat=mature*3,Pelts=mature},herd:true);
                 }
                 data.herd=herd>=1 ? herd : 0;
             }
