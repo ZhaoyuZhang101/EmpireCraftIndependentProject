@@ -190,7 +190,7 @@ namespace Orbis.Flat
 
         public void PinPanorama(Vector2 screen, bool show, float drop = 0)
         {
-            if (!show || Root.panel == null) { Visible(panoramaPin, false); return; }
+            if (!show || Root.panel == null || wbOwner.IsCityWindowOpen) { Visible(panoramaPin, false); return; }
             var pos = Local(screen);
             panoramaPin.style.left = pos.x - 40; panoramaPin.style.top = pos.y + 4 + drop;
             Visible(panoramaPin, true);
@@ -243,7 +243,9 @@ namespace Orbis.Flat
 
         void PinInternal(bool isCity, string caption, Vector2 screen, float lift, object journey, Action onCityClick, int cityKey, string stage = null, TownSite village = null)
         {
-            if (Root.panel == null) return;
+            // A pooled label may be created after the city window and draw over
+            // its controls. Leave the pool idle for the lifetime of the modal.
+            if (Root.panel == null || wbOwner.IsCityWindowOpen) return;
             bool scholar = journey != null;
             var pos = Local(screen);
             pos.y += lift;
@@ -325,7 +327,7 @@ namespace Orbis.Flat
 
         public void PinDebateBubble(AW3SchoolDebateRecord debate, string title, string sub, Vector2 screen, Action onClick)
         {
-            if (Root.panel == null || onClick == null) return;
+            if (Root.panel == null || onClick == null || wbOwner.IsCityWindowOpen) return;
             bool isExchange = debate.IsGrandExchange;
             var pos = Local(screen);
             const float width = 232f;

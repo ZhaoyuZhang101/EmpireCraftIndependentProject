@@ -390,6 +390,8 @@ namespace Orbis.Flat
                         line?.text.Contains("重建援运")==true,"warehouse and freight book disagree");
                     line.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(line);
                     await Frames(9);
+                    Check(!root.Query<Label>(className:"town-party-pin").ToList().Any(p=>p.resolvedStyle.display!=DisplayStyle.None),
+                        "regional party pins cover the warehouse account");
                     capture("haul-relief-ledger");
                     Press(line);
                     await Wait(()=>nav.MovingShipment==trip.Id,"following the relief order",10);
