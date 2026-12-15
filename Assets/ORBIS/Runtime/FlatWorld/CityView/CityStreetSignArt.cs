@@ -20,6 +20,15 @@ namespace Orbis.Flat
             return new Bounds(Vector3.up*y,new Vector3(Width(kind,name),h,crossing?.14f:.15f+h*.45f));
         }
 
+        internal static void PrepareNumbers()
+        {
+            const string common="中央轴东西南北路街一二三四五六七八九0123456789";
+            var font=PixelFont.Definition?.fontAsset;
+            if(!font)return;
+            foreach(char c in common)
+                if(!font.characterLookupTable.ContainsKey(c)){font.TryAddCharacters(common,false);break;}
+        }
+
         internal static Mesh Make(Kind kind,int era,string name,bool detail,out int characters)
         {
             var art=new CityStreetCraft();

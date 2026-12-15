@@ -77,6 +77,7 @@ namespace Orbis.Flat
         internal int ValidationPostsDrawn=>signsDrawn;
         internal int ValidationCharacters(RoadSign s)=>signArt.TryGetValue((s.Kind,s.Text,true,CityStreetSignArt.Width(s.Kind,s.Text)),out var a)?a.letters:-1;
         internal int ValidationSignCount=>signArt.Count;
+        internal bool ValidationPrimed=>boardWarmup==3;
         internal void CheckTimberGuide(RoadSign sign)
         {
             var link=sign.Link;
@@ -208,6 +209,8 @@ namespace Orbis.Flat
             await CentreOn(site.Location,ppm*2.6f);
             await Frames(12);
             Check(view.ValidationPostsDrawn==0 && view.ValidationRoadSigns.Count==0,"roadside signs remained after stepping back");
+            Check(view.ValidationPrimed,"shared signs missed their warmup");
+            Report($"PRIME cached={view.ValidationSignCount} posts={view.ValidationPostsDrawn} surveyed={view.ValidationRoadSigns.Count}");
             await CheckStoneWaypost(ppm,2);
             await CheckStoneWaypost(ppm,3);
         }

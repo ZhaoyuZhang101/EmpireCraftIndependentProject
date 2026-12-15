@@ -31,7 +31,7 @@ namespace Orbis.Flat
         readonly List<(StreetPlate kind,string text,bool detail,float width)> retiredBoards=new();
         CityPoint signCentre;
         Mesh signBed;
-        int signLinks,signGates;
+        int signLinks,signGates,boardWarmup;
         float signScan;
         bool signBlockade;
         int signsDrawn=>visibleSigns.Count;
@@ -50,7 +50,7 @@ namespace Orbis.Flat
             signBed=null;
             visibleSigns.Clear();
             retiredBoards.Clear();
-            signLinks=0;
+            signLinks=boardWarmup=0;
             signScan=0;
         }
 
@@ -137,12 +137,36 @@ namespace Orbis.Flat
             return true;
         }
 
+        Mesh StreetPlateModel(StreetPlate kind,string name,bool detail)
+        {
+            var key=(kind,detail?name:"",detail,CityStreetSignArt.Width(kind,name));
+            if(!signArt.TryGetValue(key,out var art))
+            {
+                var mesh=CityStreetSignArt.Make(kind,plan.Era,name,detail,out int count);
+                BuiltModel();
+                signArt.Add(key,art=(mesh,count));
+            }
+            return art.mesh;
+        }
+
+        // Two shared silhouettes and the municipal lettering use separate
+        // lead-in frames. No approach is surveyed, registered or pickable yet.
+        void PreparePlate()
+        {
+            if(boardWarmup==0)StreetPlateModel(StreetPlate.Crossing,"",false);
+            else if(boardWarmup==1)StreetPlateModel(StreetPlate.Street,"中央路",false);
+            else CityStreetSignArt.PrepareNumbers();
+            boardWarmup++;
+        }
+
         void DrawRoadSigns()
         {
             visibleSigns.Clear();
             if(frame.PixelsPerMetre<3.6f || !streetBed || Roads==null || Town==null)
             {
                 if(roadSigns.Count>0){roadSigns.Clear();SignRevision++;signBed=null;}
+                if(boardWarmup<3 && plan.Era>=5 && streetBed && Roads!=null && Town!=null &&
+                    frame.PixelsPerMetre>=2.2f && frame.PixelsPerMetre<3.6f)PreparePlate();
                 return;
             }
             var hub=new CityPoint(frame.Centre.x,frame.Centre.z);
@@ -171,15 +195,7 @@ namespace Orbis.Flat
                 var sign=roadSigns[i];
                 if(!frame.Visible(P(sign.Point,2.5f),2.7f))continue;
                 bool detail=frame.PixelsPerMetre>=(sign.Kind==StreetPlate.Crossing?14:20);
-                string text=detail ? sign.Text : "";
-                var key=(sign.Kind,text,detail,CityStreetSignArt.Width(sign.Kind,sign.Text));
-                if(!signArt.TryGetValue(key,out var art))
-                {
-                    var mesh=CityStreetSignArt.Make(sign.Kind,plan.Era,sign.Text,detail,out int count);
-                    BuiltModel();
-                    signArt.Add(key,art=(mesh,count));
-                }
-                Enqueue(art.mesh,sign.Matrix);
+                Enqueue(StreetPlateModel(sign.Kind,sign.Text,detail),sign.Matrix);
                 visibleSigns.Add(i);
             }
         }
