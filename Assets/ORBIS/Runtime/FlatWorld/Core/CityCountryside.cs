@@ -13,6 +13,10 @@ namespace Orbis.Flat
         // Saved number of 150 m survey steps preceding the return lane.
         // Zero supplies a fixed reference for new or independent plans.
         public int MarketSteps;
+        // Remember the plan already on the ground when first surveyed.
+        // The two counts stop population growth from reassigning old slots.
+        public int FirstVillageStage=-1,HamletSites,VillageSites;
+        internal int VillageOrigin => FirstVillageStage>=0 && FirstVillageStage<=RuralStage ? FirstVillageStage : RuralStage;
     }
 
     // SettleVillage admits at most 21 numbered building sites. Three bits
@@ -31,6 +35,13 @@ namespace Orbis.Flat
             if((uint)slot>=MaxSites)return fallback;
             int age=(int)(years>>(slot*3)&7)-1;
             return (uint)age<=5?age:fallback;
+        }
+
+        public static int Admitted(long years,int stage)
+        {
+            int limit=Budget(stage,int.MaxValue);
+            while(limit>0 && Read(years,limit-1,-1)<0)limit--;
+            return Math.Max(limit,Founding(stage));
         }
 
         public static long Register(long years,int stage,int population,int age)
@@ -69,7 +80,8 @@ namespace Orbis.Flat
             // Lanes bend once or twice around the cultivated strips. Start
             // each on the existing network and stop at the last dry shoulder.
             var rng=new CityRng(Site.Seed^0xed10328u);
-            int sides=Site.RuralStage>=2 ? 5 : Site.RuralStage==1 ? 4 : 3;
+            int origin=Site.VillageOrigin;
+            int sides=3+origin;
             for(int i=0;i<sides;i++)
             {
                 int side=(i&1)==0?1:-1;
@@ -89,7 +101,7 @@ namespace Orbis.Flat
                 }
                 if(i!=0 && best>13)continue;
                 double theta=RuralAxis.Angle+side*(Math.PI*.5+rng.Range(-.24,.24));
-                int steps=2+Site.RuralStage;
+                int steps=2+origin;
                 for(int j=0;j<steps;j++)
                 {
                     double span=rng.Range(32,56);
@@ -207,7 +219,7 @@ namespace Orbis.Flat
                 int rank=Proximity(a).CompareTo(Proximity(b));
                 return rank!=0?rank:a.Id.CompareTo(b.Id);
             });
-            int stage=site.RuralStage;
+            int stage=site.VillageOrigin;
             bool grain=site.Trade==CountryTrade.Grain;
             // Preserve the dimensions of the first survey even when a
             // later culture builds with different materials. Plot identity
@@ -229,8 +241,15 @@ namespace Orbis.Flat
             // sites between registered fields. A population tick cannot spend
             // a different number of random draws before the field boundaries.
             int founding=VillageHistory.Founding(stage);
-            int homes=VillageHistory.Budget(stage,city.Population);
-            int built=0;
+            int Admitted()
+            {
+                if(stage==site.RuralStage)
+                    return Math.Max(VillageHistory.Budget(stage,city.Population),VillageHistory.Admitted(site.RuralYears,stage));
+                int old=stage==0?site.HamletSites:site.VillageSites;
+                return Math.Clamp(old,VillageHistory.Founding(stage),VillageHistory.Budget(stage,int.MaxValue));
+            }
+            int homes=Admitted();
+            int built=0,service=-1;
             void Houses(int target)
             {
                 for(int pass=0;pass<2 && built<target;pass++)
@@ -244,7 +263,8 @@ namespace Orbis.Flat
                     for(int side=1;side>=-1 && built<target;side-=2)
                     {
                         if(pass==0 && built>=3 && rng.Range(0,1)<.31)continue;
-                        var kind=built<roles.Count ? roles[built] : dwelling;
+                        var kind=built==service ? (stage==1?CityBuildingKind.Store:CityBuildingKind.Market) :
+                            built<roles.Count ? roles[built] : dwelling;
                         if(pass==1 && built==0)kind=CityBuildingKind.Store;
                         double front=W(kind)*.5+1, depth=D(kind)*.5+1.15;
                         var p=a+axis*d+axis.Perp*(side*(g.PavedHalfWidth(e.Class)+depth+rng.Range(.45,3.3)));
@@ -274,33 +294,38 @@ namespace Orbis.Flat
             foreach(var street in streets)
                 lanes+=Math.Min(155,(g.PB(street)-g.PA(street)).Length);
             Houses(grain ? lanes<148?Math.Min(4,founding):founding : homes);
-            if(!grain && site.Trade!=CountryTrade.Pasture)return;
             int fields=0;
-            int budget=stage==0 ? 10 : stage==1 ? 16 : 22;
-            // Large fields in open country, compact kitchen gardens on
-            // constrained banks. Each plot abuts a usable lane headland.
-            for(int pass=0;pass<4 && fields<budget;pass++)
-            foreach(var e in streets)
+            int budget=10+6*stage;
+            bool grows=grain || site.Trade==CountryTrade.Pasture;
+            if(!grows){Expand();return;}
+            AssignFields();
+            void AssignFields()
             {
-                var a=g.PA(e);var b=g.PB(e);
-                var axis=(b-a).Normalized;
-                double span=(b-a).Length;
-                double width=pass switch {0=>34,1=>23,2=>15,_=>11};
-                if(span<width*.45)continue;
-                int divisions=Math.Max(1,(int)Math.Floor(span/(width+1.4)));
-                double spacing=span/divisions;
-                for(int step=0;step<divisions && fields<budget;step++)
-                for(int side=-1;side<=1 && fields<budget;side+=2)
+                // Large fields in open country, compact kitchen gardens on
+                // constrained banks. Each plot abuts a usable lane headland.
+                for(int pass=0;pass<4 && fields<budget;pass++)
+                foreach(var e in streets)
                 {
-                    var shoulder=a+axis*((step+.5)*spacing);
-                    if((shoulder-site.Centre).Length>FarmLaneReach)continue;
-                    double depth=pass switch {0=>rng.Range(52,108),1=>rng.Range(32,54),2=>rng.Range(19,32),_=>rng.Range(11,19)};
-                    var p=shoulder+axis.Perp*(side*(g.PavedHalfWidth(e.Class)+depth*.5+1.7));
-                    double longSide=Math.Max(10,Math.Min(spacing-1.6,width*1.3));
-                    var rows=CityGeometry.Quad(p,axis,longSide*.5,depth*.5);
-                    if(!ClearPlot(p,rows))continue;
-                    Lots.Add(new CityLot { Zone=grain ? CityZone.Field : CityZone.Park, Outline=new List<CityPoint>(rows) });
-                    occupied.Add(rows);fields++;
+                    var a=g.PA(e);var b=g.PB(e);
+                    var axis=(b-a).Normalized;
+                    double span=(b-a).Length;
+                    double width=pass switch {0=>34,1=>23,2=>15,_=>11};
+                    if(span<width*.45)continue;
+                    int divisions=Math.Max(1,(int)Math.Floor(span/(width+1.4)));
+                    double spacing=span/divisions;
+                    for(int step=0;step<divisions && fields<budget;step++)
+                    for(int side=-1;side<=1 && fields<budget;side+=2)
+                    {
+                        var shoulder=a+axis*((step+.5)*spacing);
+                        if((shoulder-site.Centre).Length>FarmLaneReach)continue;
+                        double depth=pass switch {0=>rng.Range(52,108),1=>rng.Range(32,54),2=>rng.Range(19,32),_=>rng.Range(11,19)};
+                        var p=shoulder+axis.Perp*(side*(g.PavedHalfWidth(e.Class)+depth*.5+1.7));
+                        double longSide=Math.Max(10,Math.Min(spacing-1.6,width*1.3));
+                        var rows=CityGeometry.Quad(p,axis,longSide*.5,depth*.5);
+                        if(!ClearPlot(p,rows))continue;
+                        Lots.Add(new CityLot { Zone=grain ? CityZone.Field : CityZone.Park, Outline=new List<CityPoint>(rows) });
+                        occupied.Add(rows);fields++;
+                    }
                 }
             }
             if(grain && fields<4)
@@ -420,6 +445,30 @@ namespace Orbis.Flat
             {
                 rng=new CityRng(site.Seed^0x5072bd31u);
                 Houses(homes);
+            }
+            Expand();
+
+            // Survey the next grants after all existing farms and homes.
+            // A promotion adds a depot at village scale and a market at town
+            // scale. Its new frontage must fit between occupied plot lines.
+            void Expand()
+            {
+                while(stage<site.RuralStage)
+                {
+                    stage++;
+                    homes=Admitted();
+                    service=built;
+                    rng=new CityRng(site.Seed^((ulong)stage*0x71247a39u));
+                    Houses(Math.Min(homes,built+1));
+                    if(grows)
+                    {
+                        budget=10+6*stage;
+                        rng=new CityRng(site.Seed^((ulong)stage*0x4e862d91u));
+                        AssignFields();
+                    }
+                    rng=new CityRng(site.Seed^((ulong)stage*0xbe3d1785u));
+                    Houses(homes);
+                }
             }
         }
     }

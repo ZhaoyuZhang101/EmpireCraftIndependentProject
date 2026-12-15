@@ -299,7 +299,7 @@ namespace Orbis.Flat
             foreach(var n in near)
                 if(Math.Abs(Math.IEEERemainder(n.bearing-reverse,2*Math.PI))<.51)
                     {reverse=n.bearing;break;}
-            return new RuralSettlement.MarketRoad{seed=seed,first=first,second=reverse};
+            return new RuralSettlement.MarketRoad{seed=seed,first=first,second=reverse,origin=site.RuralStage};
         }
 
         internal static void RegisterMarket(TownSite site,IReadOnlyList<TownSite> all)
@@ -317,6 +317,9 @@ namespace Orbis.Flat
         {
             var record=site.Rural?.market_road;
             if(record==null || !record.Matches(site.Rural.seed))record=FirstSurvey(site,all);
+            target.FirstVillageStage=record.origin;
+            target.HamletSites=record.hamlet_sites;
+            target.VillageSites=record.village_sites;
             target.MarketSteps=record.steps;
             target.AddTrunks(record.first,record.second);
         }

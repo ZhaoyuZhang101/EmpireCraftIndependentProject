@@ -53,7 +53,10 @@ public sealed class RuralSettlement
         public long seed;
         public double first, second;
         public int steps;
+        // 第一次丈量时的聚落规模，以及升格前已经给出去的各期宅基地数。
+        public int origin = -1, hamlet_sites, village_sites;
         public bool Matches(long layoutSeed) => seed == layoutSeed && steps >= -1 && steps <= 128 &&
+            origin >= -1 && origin <= 2 && (uint)hamlet_sites <= 9 && (uint)village_sites <= 15 &&
             System.Math.Abs(first) < 7 && System.Math.Abs(second) < 10;
     }
     [Newtonsoft.Json.JsonProperty(DefaultValueHandling=Newtonsoft.Json.DefaultValueHandling.Ignore)]

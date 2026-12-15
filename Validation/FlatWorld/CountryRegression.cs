@@ -111,6 +111,45 @@ internal static class CountryRegression
                 $"{seed} a remote detour evicted {before.Except(after).Count()}/{before.Length} farm grants");
         }
         Check(detours>=3,"remote terrain did not actually change three routes");
+        // An upgrade issues new lots along the existing lanes. Retain the
+        // numbered doors and every cultivated parcel, including small ones
+        // on confined banks. Test both new hamlets and established villages.
+        int upgrades=0,observed=0,lost=0,oldHouses=0,lostHouses=0,infill=0,extra=0;
+        for(int origin=0;origin<=1;origin++)
+        for(int seed=0;seed<64;seed++)
+        {
+            int first=seed%3==0?5:9,second=seed%3==0?11:15;
+            CityLayout Survey(int stage)
+            {
+                var s=new CitySite {Seed=(ulong)seed*439+3,HalfExtent=600,
+                    Terrain=seed%2==0?new Shore():new Plain(),RuralStage=stage,Trade=CountryTrade.Grain,
+                    FirstVillageStage=origin,HamletSites=first,VillageSites=second};
+                s.AddTrunks(seed*.031,Math.PI+seed*.031+.11);
+                var town=new CityGrowth(s);
+                int slots=stage==0?first:stage==1?second:21;
+                town.Grow(0,(slots-VillageHistory.Founding(stage))*130);
+                return CityLayout.Build(town);
+            }
+            var current=Survey(origin);
+            for(int stage=origin+1;stage<=2;stage++)
+            {
+                var next=Survey(stage);
+                ulong[] Keys(CityLayout map)=>map.Lots.Where(l=>l.Zone==CityZone.Field)
+                    .Select(l=>FarmPlot.KeyOf(l.Outline)).ToArray();
+                var before=Keys(current);var after=Keys(next);
+                int displaced=before.Except(after).Count();
+                var h=current.Lots.SelectMany(l=>l.Buildings).ToArray();
+                var k=next.Lots.SelectMany(l=>l.Buildings).ToArray();
+                int removed=h.Where((b,i)=>i>=k.Length || b.Kind!=k[i].Kind || !b.Footprint.SequenceEqual(k[i].Footprint)).Count();
+                upgrades++;observed+=before.Length;lost+=displaced;oldHouses+=h.Length;lostHouses+=removed;
+                if(k.Length>h.Length)infill++;
+                extra+=after.Except(before).Count();
+                Check(displaced==0 && removed==0,$"{seed} stage {stage} displaced {displaced}/{before.Length} fields and {removed}/{h.Length} homes");
+                current=next;
+            }
+        }
+        Console.WriteLine($"Growth promotions={upgrades} fields={observed} lost={lost} additional={extra} houses={oldHouses} moved={lostHouses} infill={infill}");
+        Check(infill>=upgrades*.90 && extra>=upgrades*3,"farmstead growth added too little usable frontage");
         for(int seed=0;seed<count;seed++)
         {
             CityGrowth Village(CountryTrade trade)

@@ -366,6 +366,23 @@ public static partial class RulesChecks
         Check(rh.market_road?.Matches(rh.seed)==true && !rh.market_road.Matches(rh.seed+1) &&
             rh.market_road.first==h.market_road.first && rh.market_road.second==h.market_road.second &&
             rh.market_road.steps==24,"Village market bearings, survey count and explicit rerolls survive load.");
+        var record=rh.market_road;
+        // A prior save already contains the initial bearings, without a
+        // village growth history. Register each phase at the real promotion.
+        rh.building_periods=VillageHistory.Register(0,0,260,0);
+        ProvinceSettlementSystem.SetStage(rh,SubordinateSettlementStage.Village);
+        Check(record.origin==0 && record.hamlet_sites==7 && record.village_sites==0,
+            "Promotion did not register the last occupied hamlet doorway.");
+        rh.building_periods=VillageHistory.Register(rh.building_periods,1,520,1);
+        ProvinceSettlementSystem.SetStage(rh,SubordinateSettlementStage.Town);
+        Check(record.origin==0 && record.hamlet_sites==7 && record.village_sites==12,
+            "A town should append to the first two village stages.");
+        var reloaded=EmpireSave.Decode(EmpireSave.Encode(restored),restored.Map);
+        reloaded.Activate();
+        var stored=RuralSettlementSystem.At(rh.x,rh.y)?.market_road;
+        Check(stored!=null && stored.Matches(rh.seed) && stored.origin==0 && stored.hamlet_sites==7 &&
+            stored.village_sites==12,"Former village parcel slots were lost on reload.");
+        restored.Activate();
         rh.market_road.steps=int.MaxValue;
         Check(!rh.market_road.Matches(rh.seed),"Damaged save must not trigger an unbounded village route.");
         Check(rs != null && ProvinceSettlementSystem.StageOf(rs) == SubordinateSettlementStage.SmallCity && rs.stage == 3,

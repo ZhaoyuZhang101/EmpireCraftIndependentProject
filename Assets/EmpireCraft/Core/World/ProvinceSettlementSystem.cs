@@ -106,6 +106,15 @@ namespace EmpireCraft.Core
         {
             if (s == null || s.cleared || s.fort) return;
             int clamped = Math.Max(0, Math.Min(MaxStage, (int)stage));
+            // Draw the next streets and grants around the occupied village.
+            // Capture counts before new households receive this period's slots.
+            int prior=(int)StageOf(s);
+            if(prior<clamped && prior<=1 && s.market_road is RuralSettlement.MarketRoad road && road.Matches(s.seed))
+            {
+                if(road.origin<0)road.origin=prior;
+                if(prior==0)road.hamlet_sites=VillageHistory.Admitted(s.building_periods,0);
+                if(clamped>=2)road.village_sites=VillageHistory.Admitted(s.building_periods,1);
+            }
             s.stage = clamped;
             s.town = clamped >= (int)SubordinateSettlementStage.Town;
             s.walled = clamped >= (int)SubordinateSettlementStage.SmallCity;
