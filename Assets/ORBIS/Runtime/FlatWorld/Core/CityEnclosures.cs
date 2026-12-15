@@ -119,7 +119,7 @@ namespace Orbis.Flat
             bool Farmable(CityLot field)
             {
                 var p=field.Outline;
-                if(!OnLand(city,CityGeometry.Centroid(p),p)||OnRoad(city.Graph,p.ToArray()))return false;
+                if(!OnLand(city,CityGeometry.Centroid(p),p)||OnRoad(city.Graph,p.ToArray(),FieldVerge))return false;
                 foreach(var other in fields)if(CityGeometry.ConvexOverlap(other.Outline,p))return false;
                 foreach(var other in Lots)
                     foreach(var b in other.Buildings)

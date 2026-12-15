@@ -133,9 +133,9 @@ namespace Orbis.Flat
             var site=city.Site;
             var rng=new CityRng(site.Seed^0x24d62c04u);
             var occupied=new List<CityPoint[]>();
-            bool ClearPlot(CityPoint at,CityPoint[] shape)
+            bool ClearPlot(CityPoint at,CityPoint[] shape,bool field=true)
             {
-                if(!city.Field.Inside(at) || !OnLand(city,at,shape) || OnRoad(g,shape))return false;
+                if(!city.Field.Inside(at) || !OnLand(city,at,shape) || OnRoad(g,shape,field ? FieldVerge : .12))return false;
                 foreach(var other in occupied)if(CityGeometry.ConvexOverlap(other,shape))return false;
                 // The outline can enclose a pond. Also check the interior.
                 if(site.Terrain!=null)
@@ -202,7 +202,7 @@ namespace Orbis.Flat
                         var p=a+axis*d+axis.Perp*(side*(g.PavedHalfWidth(e.Class)+depth+rng.Range(.45,3.3)));
                         if((p-site.Centre).Length>VillageHouseReach(stage))continue;
                         var yard=CityGeometry.Quad(p,axis,front,depth);
-                        if(!ClearPlot(p,yard))continue;
+                        if(!ClearPlot(p,yard,false))continue;
                         var home=Make(kind,p,axis*(-side),front*2-2,depth*2-2.3,1);
                         var lot=new CityLot { Zone=CityZone.Tribe,Frontage=true,Outline=new List<CityPoint>(yard) };
                         lot.Buildings.Add(home);

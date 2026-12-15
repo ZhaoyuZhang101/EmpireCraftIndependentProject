@@ -41,7 +41,7 @@ namespace Orbis.Flat
         internal readonly List<Entry> Ends = new();
         internal readonly CityParcelIndex Parcels=new();
         internal readonly CityParcelIndex Curtains;
-        internal double ObstacleRadius=>Math.Max(Parcels.Radius,Curtains?.Radius??0);
+        internal double ObstacleRadius=>Math.Max(Math.Max(Parcels.Radius,Curtains?.Radius??0),Crops?.Radius+CityLayout.FieldVerge??0);
         readonly List<Edge> roads = new();
         readonly List<Entry> gates = new();
         internal readonly bool StoneGates;
@@ -96,6 +96,7 @@ namespace Orbis.Flat
         internal CityStreetAccess(CityGrowth city,CityLayout layout,double extent)
         {
             Era=city.Era;
+            ReserveFields(layout);
             Station=city.Station;
             var g=city.Graph;
             widths=new double[(int)StreetClass.Expressway];

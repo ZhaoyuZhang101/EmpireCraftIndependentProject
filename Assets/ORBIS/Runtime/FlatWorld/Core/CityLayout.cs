@@ -329,7 +329,8 @@ namespace Orbis.Flat
             }
         }
 
-        public static bool OnRoad(CityStreetGraph g, CityPoint[] fp)
+        public const double FieldVerge=.84;
+        public static bool OnRoad(CityStreetGraph g, CityPoint[] fp,double verge=.12)
         {
             double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
             foreach (var p in fp) { minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); }
@@ -337,7 +338,7 @@ namespace Orbis.Flat
             {
                 var e = g.Edges[id];
                 var a=g.PA(e); var b=g.PB(e);
-                double clearance=g.PavedHalfWidth(e.Class)+.12;
+                double clearance=g.PavedHalfWidth(e.Class)+verge;
                 if (Math.Min(a.X,b.X)>maxX+clearance || Math.Min(a.Y,b.Y)>maxY+clearance ||
                     Math.Max(a.X,b.X)<minX-clearance || Math.Max(a.Y,b.Y)<minY-clearance) continue;
                 if (CityGeometry.TouchesParcel(a,b,clearance,fp)) return true;

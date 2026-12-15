@@ -91,7 +91,7 @@ internal static class CountryRegression
             {
                 var poly=a.Outline;
                 Check(poly.Count==4 && CityGeometry.SignedArea(poly)>90,$"{seed} invalid cultivated area");
-                Check(!CityLayout.OnRoad(city.Graph,poly.ToArray()),$"{seed} planted on road");
+                Check(!CityLayout.OnRoad(city.Graph,poly.ToArray(),.8),$"{seed} planted on road shoulder");
                 Check(CityLayout.OnLand(city,CityGeometry.Centroid(poly),poly),$"{seed} planted on water");
                 foreach(var b in rows)Check(!CityGeometry.ConvexOverlap(poly,b.Footprint),$"{seed} field hits a home");
                 foreach(var other in crops)if(other!=a)Check(!CityGeometry.ConvexOverlap(poly,other.Outline),$"{seed} overlapping crops");

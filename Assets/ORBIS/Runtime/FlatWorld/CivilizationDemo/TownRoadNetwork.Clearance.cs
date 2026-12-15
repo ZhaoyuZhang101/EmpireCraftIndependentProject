@@ -80,7 +80,7 @@ namespace Orbis.Flat
             foreach (var (site,access) in corridor)
             {
                 double radius=angle*width/site.Scale+.20;
-                var index=access.Parcels;
+                bool Blocked(CityPoint a,CityPoint b)=>access.RoadObstacle(a,b,radius)!=null;
                 CityPoint Local(PlanetLocation at)
                 {
                     var v=site.LocalMetres(at);
@@ -90,26 +90,26 @@ namespace Orbis.Flat
                 for(int i=path.Count-2;i>0;i--)
                 {
                     var p=Local(path[i]);
-                    if(index.Blocked(p,p,radius))path.RemoveAt(i);
+                    if(Blocked(p,p))path.RemoveAt(i);
                 }
                 for(int i=1;i<path.Count;i++)
                 {
                     var a=Local(path[i-1]);var b=Local(path[i]);
-                    var hit=index.FirstHit(a,b,radius);
+                    var hit=access.RoadObstacle(a,b,radius);
                     if(hit==null)continue;
-                    if (budget--<=0 || index.Blocked(a,a,radius) || index.Blocked(b,b,radius))return false;
+                    if (budget--<=0 || Blocked(a,a) || Blocked(b,b))return false;
                     var centre=(hit[0]+hit[2])*.5;
                     var x=(hit[1]-hit[0]);var y=(hit[2]-hit[1]);
-                    double pad=radius*1.35+.7;
+                    double pad=radius*1.35+1.1+CityLayout.FieldVerge;
                     var corners=CityGeometry.Quad(centre,x.Normalized,x.Length*.5+pad,y.Length*.5+pad);
                     double best=double.MaxValue;
                     CityPoint start=default,finish=default;
                     foreach (var p in corners)
                     {
-                        if(index.Blocked(a,p,radius))continue;
+                        if(Blocked(a,p))continue;
                         foreach (var q in corners)
                         {
-                            if(index.Blocked(p,q,radius) || CityGeometry.TouchesParcel(q,b,radius,hit))continue;
+                            if(Blocked(p,q) || CityGeometry.TouchesParcel(q,b,radius,hit))continue;
                             double cost=(p-a).Length+(q-p).Length+(b-q).Length;
                             if(cost>=best)continue;
                             best=cost;start=p;finish=q;

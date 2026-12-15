@@ -389,7 +389,7 @@ namespace Orbis.Flat
                 q=site.LocalMetres(strip[i].Center);
                 var b=new CityPoint(q.x,q.y);
                 double r=tileAngle*Math.Max(strip[i-1].HalfTiles,strip[i].HalfTiles)/site.Scale+.12;
-                if(access.Parcels.Blocked(a,b,r) || access.Curtains?.Blocked(a,b,r)==true)return true;
+                if(access.RoadObstacle(a,b,r)!=null || access.Curtains?.Blocked(a,b,r)==true)return true;
                 a=b;
             }
             return false;
