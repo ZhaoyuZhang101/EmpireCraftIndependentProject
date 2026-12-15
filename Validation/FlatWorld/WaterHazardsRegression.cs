@@ -36,6 +36,7 @@ public static class WaterHazardsRegression
         //    terrain-guided advance, post-event recession, non-negativity, mass ledger & CPU worker budget
         var worldContinents = FlatGenerator.Generate(512, 256, "ORBIS-2D-2026", TerrainPreset.Continents, default);
         TestUnforcedHazardSessionsAtRest(worldContinents, report);
+        TestPatchSamples(worldContinents, report);
         TestThreeScenariosOnWorld(worldContinents, "Continents-512x256 (ORBIS-2D-2026)", report);
 
         const string resFolder = "Assets/ORBIS/Resources/ORBIS/FlatWorld/";
@@ -46,6 +47,7 @@ public static class WaterHazardsRegression
         TestThreeScenariosOnWorld(worldEarth, "SurveyedEarth-256x128", report);
 
         TestSurveyedStormSurgeShoreline(worldEarth, resFolder, report);
+        TestPatchSamples(worldEarth, report);
 
         // 5. Independent triggers (Typhoon vs Tsunami), live weather detection & save-format byte identity
         TestIndependentTriggersLiveWeatherAndSave(worldContinents, report);
@@ -68,6 +70,40 @@ public static class WaterHazardsRegression
             : jsonReportPath;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath)));
         File.WriteAllText(outPath, report.ToString(), Encoding.UTF8);
+    }
+
+    static void TestPatchSamples(WorldData world, StringBuilder log)
+    {
+        static bool SameBits(float a, float b) => BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b);
+
+        var elevation = Array.ConvertAll(world.Elevation, value => (float)value);
+        int last = world.Height - FlatWaterHazardSession.DefaultSpanTiles;
+        int n = FlatWaterHazardSession.DefaultResolution;
+        int span = FlatWaterHazardSession.DefaultSpanTiles;
+        int cells = 0;
+        foreach (var (x0, y0) in new[] { (0, 0), (world.Width - 8, 0), (world.Width - 1, last),
+            (world.Width - 3, last / 2), (79, 109), (137, 84) })
+        {
+            var patch = new FlatWaterHazardSession.PatchGround(world, x0, y0);
+            for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float wx = x0 + (x + .5f) * span / n;
+                float wy = y0 + (y + .5f) * span / n;
+                patch.Sample(x, wy, out float height, out float hand);
+                float expected = FlatSurfaceSampling.Sample(elevation, world.Width, world.Height, wx, wy);
+                float drainage = FlatSurfaceSampling.Sample(world.Facts.Hand, world.Width, world.Height, wx, wy);
+                Check(SameBits(height, expected) && SameBits(hand, drainage), "Water patch interpolation changed at an edge.");
+                float shore = FlatSurfaceSampling.SampleShore(world, wx, wy);
+                float coverage = FlatWaterGeometry.Coverage(world, wx, wy, out float depth);
+                float reduced = FlatWaterGeometry.PatchCoverage(world, world.Index((int)wx, (int)wy), wx, wy, shore,
+                    shore <= .02f, out float patchDepth);
+                Check(SameBits(coverage, reduced) && (shore <= .02f && coverage <= .50f || SameBits(depth, patchDepth)),
+                    "Water patch lost a channel or an area-water depth.");
+                cells++;
+            }
+        }
+        log.AppendLine($"PASS water patch samples including polar edges and longitude seam: {cells} cells on {world.Preset}.");
     }
 
     static void TestSurveyedStormSurgeShoreline(WorldData world, string folder, StringBuilder log)

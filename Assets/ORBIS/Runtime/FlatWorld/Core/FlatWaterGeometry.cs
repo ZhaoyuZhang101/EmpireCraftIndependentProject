@@ -201,15 +201,25 @@ namespace Orbis.Flat
         {
             depth=0;if(w.Facts==null||y<0||y>=w.Height)return 0;
             int ix=(int)Math.Floor(x),iy=(int)Math.Floor(y),i=w.Index(ix,iy);if(i<0)return 0;
-            float sd=FlatSurfaceSampling.SampleShore(w,x,y);
+            return PatchCoverage(w,i,x,y,FlatSurfaceSampling.SampleShore(w,x,y),false,out depth);
+        }
+
+        internal static float PatchCoverage(WorldData w,int i,float x,float y,float sd,bool skipDryDepth,out float depth)
+        {
             float area=Smooth(-BankBlend,BankBlend,sd);
             var curves=w.Facts.RiverCurves;
             bool cached=curves!=null&&curves.SegmentCount>0;
             var sample=cached?curves.SampleMapAtDay(x,y,w.Day):default;
-            float legacyDepth=0;
-            float distance=cached?sample.Distance:LegacyRiver(w,i,x-ix,y-iy,out legacyDepth);
-            if(!cached&&sd<=1.25f)distance=Math.Min(distance,MouthDistance(w,i,x-ix,y-iy));
+            float legacyDepth=0,distance=sample.Distance;
+            if(!cached)
+            {
+                float fx=x-(int)Math.Floor(x),fy=y-(int)Math.Floor(y);
+                distance=LegacyRiver(w,i,fx,fy,out legacyDepth);
+                if(sd<=1.25f)distance=Math.Min(distance,MouthDistance(w,i,fx,fy));
+            }
             float river=1-Smooth(-BankBlend,BankBlend,distance);
+            // A dry, unsurveyed patch cell needs only the channel test.
+            if(skipDryDepth && area<=.50f && river<=.50f){depth=0;return Math.Max(area,river);}
             depth=river>area?(cached?sample.Depth:legacyDepth):Math.Max(.15f,FlatSurfaceSampling.Sample(w.Facts.Depth,w.Width,w.Height,x,y));
             if(area>.01f)depth*=FMath.Lerp(.05f,1,Smooth(0,1.5f,sd));
             return Math.Max(area,river);
