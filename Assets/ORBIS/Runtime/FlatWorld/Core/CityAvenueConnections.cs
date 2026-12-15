@@ -20,12 +20,126 @@ namespace Orbis.Flat
             return Dry(p) && Dry(p-edge) && Dry(p+edge);
         }
 
+        internal static bool DryShoulders(CityStreetGraph g,CityPoint a,CityPoint b,StreetClass kind)
+        {
+            // The same 10 m planning cell can host both a dry centre and
+            // a submerged footway. Test the final snapped alignment. Keep
+            // a small verge along the outer edge of an unbridged street.
+            var u=(b-a).Normalized;
+            double reach=g.PavedHalfWidth(kind)+.68;
+            var offset=u.Perp*reach;
+            int n=Math.Max(1,(int)Math.Ceiling((b-a).Length/2.5));
+            for(int i=0;i<=n;i++)
+            {
+                var p=CityPoint.Lerp(a,b,(double)i/n);
+                var l=p-offset;var r=p+offset;
+                if(g.Survey.IsWater(l.X,l.Y) || g.Survey.IsWater(r.X,r.Y) ||
+                   g.Survey.IsSteep(l.X,l.Y) || g.Survey.IsSteep(r.X,r.Y))return false;
+            }
+            return true;
+        }
+
+        // A cul-de-sac needs room to turn. Without this final half-disc
+        // two later driveways can snap to the same unbuildable river tip,
+        // leaving triangles of tarmac where the bridge head should be.
+        internal static bool DryHead(CityStreetGraph g,CityPoint a,CityPoint b,StreetClass kind)
+        {
+            double radius=g.PavedHalfWidth(kind)+2.25;
+            var u=(b-a).Normalized;
+            var v=u.Perp;
+            for(int i=-3;i<=3;i++)
+            {
+                double angle=i*Math.PI/6;
+                var p=b+(u*Math.Cos(angle)+v*Math.Sin(angle))*radius;
+                if(g.Survey.IsWater(p.X,p.Y) || g.Survey.StopRoad(p.X,p.Y))return false;
+            }
+            return true;
+        }
+
+        // The railway may leave a waterside industrial district with an
+        // open face. Complete one street along that face when two parallel
+        // cross streets have arrived at the same bank. The abutment will
+        // be a real T on this street, even before the factory lots fill.
+        static void CloseQuays(CityStreetGraph g)
+        {
+            int count=g.Nodes.Count;
+            var tips=new List<int>();
+            bool Quay(int i, bool corner)
+            {
+                int n=g.Degree(i);
+                if(n!=1 && (!corner || n!=2))return false;
+                foreach(int id in g.Nodes[i].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(e.Alive && (e.Bridge || e.Era!=4 || e.Born!=g.Generation || e.Class!=StreetClass.Street))return false;
+                }
+                return true;
+            }
+            bool Free(int i,CityPoint direction)
+            {
+                foreach(int id in g.Nodes[i].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive)continue;
+                    var axis=g.P(e.A==i?e.B:e.A)-g.P(i);
+                    if(CityPoint.Dot(axis.Normalized,direction)>.55)return false;
+                }
+                return true;
+            }
+            for(int i=0;i<count;i++)if(Quay(i,true))tips.Add(i);
+            foreach(int i in tips)
+            {
+                if(!Quay(i,false))continue;
+                var a=g.P(i);
+                int next=-1;double best=186;
+                foreach(int k in tips)
+                {
+                    if(i==k || !Quay(k,true) || g.Connected(i,k))continue;
+                    var b=g.P(k);var v=b-a;double len=v.Length;
+                    if(len<44 || len>=best)continue;
+                    var u=v.Normalized;
+                    if(!Free(i,u) || !Free(k,u*(-1)))continue;
+                    // At least two of three stations must see the same bank.
+                    int left=0,right=0;
+                    for(int m=1;m<=3;m++)
+                    {
+                        var p=CityPoint.Lerp(a,b,m*.25);
+                        for(int side=-1;side<=1;side+=2)
+                        for(int d=9;d<=53;d+=4)
+                        {
+                            var q=p+u.Perp*(side*d);
+                            if(!g.Survey.IsWater(q.X,q.Y))continue;
+                            if(side<0)left++;else right++;
+                            break;
+                        }
+                    }
+                    if(Math.Max(left,right)<2 || Math.Min(left,right)>1)continue;
+                    bool valid=true;
+                    foreach(int id in g.EdgesNear(a,b,13))
+                    {
+                        var e=g.Edges[id];
+                        if(e.A==i || e.A==k || e.B==i || e.B==k)continue;
+                        if(CityGeometry.Intersect(a,b,g.PA(e),g.PB(e),out _,out _) ||
+                           CityGeometry.SegmentDistance(g.PA(e),a,b,out _)<13 ||
+                           CityGeometry.SegmentDistance(g.PB(e),a,b,out _)<13)
+                        {valid=false;break;}
+                    }
+                    if(!valid)continue;
+                    for(double t=0;t<=len;t+=1.4)
+                        if(!Landing(g,a+u*t,u,StreetClass.Street)){valid=false;break;}
+                    if(valid){next=k;best=len;}
+                }
+                if(next>=0)g.Insert(a,g.P(next),StreetClass.Street,4);
+            }
+        }
+
         // Resolve the end of a planned grid line against the next real
         // street before secondary frontages and side streets are assigned.
         // Never construct anything across a municipal boundary or the sea.
         internal static int Weave(CityStreetGraph g,int era)
         {
             if(g.Survey==null || era<4)return 0;
+            if(era==4)CloseQuays(g);
             int initial=g.Edges.Count,made=0;
             var choices=new List<(double score,int id,CityPoint join)>();
             for(int i=0;i<initial;i++)
@@ -76,18 +190,45 @@ namespace Orbis.Flat
                                 if(CityPoint.Dot(toward.Normalized,v.Normalized)<-.76)return;
                             }
                         }
-                        if(!opposing && other.Class==StreetClass.Street && length>48)return;
+                        if(!opposing && other.Class==StreetClass.Street && length>48 &&
+                           (other.Era<4 || tangent>.56 || node>=0))return;
                         double cost=length+100*(1-dot)+(opposing?-22:18*tangent)
                             +(other.Class==StreetClass.Street?20:0);
                         choices.Add((cost,id,point));
                     }
                     Offer(a,other.A);Offer(b,other.B);
-                    if(!CityGeometry.Intersect(p,finish,a,b,out _,out double u))continue;
-                    var meet=CityPoint.Lerp(a,b,u);
+                    // A junction can split the quay just before the
+                    // perpendicular projection. A bridge may still land
+                    // on the following bay. Project onto its supporting
+                    // line first, then admit only short lateral shifts
+                    // to an actual dry cross street.
+                    double da=CityPoint.Cross(dir,axis);
+                    if(Math.Abs(da)<.55)continue;
+                    double run=CityPoint.Cross(a-p,axis)/da;
+                    if(run<.5 || run>reach)continue;
+                    var meet=p+dir*run;
+                    double along=CityPoint.Dot(meet-a,axis);
+                    bool adjacent=along<0 || along>(b-a).Length;
+                    if(adjacent && (run<36 || other.Era<4 ||
+                       other.Class!=StreetClass.Street || g.Survey.IsWater(meet.X,meet.Y)))continue;
                     double near=Math.Max(7,half*1.4);
-                    if(((meet-a).Length<near && g.Degree(other.A)!=2) ||
-                       ((meet-b).Length<near && g.Degree(other.B)!=2))continue;
-                    Offer(meet,-1);
+                    // Shift a skewed T slightly along the quay rather than
+                    // losing a whole connection to a driveway on one side.
+                    double span=(b-a).Length;
+                    double lo=g.Degree(other.A)==2?0:near;
+                    double hi=span-(g.Degree(other.B)==2?0:near);
+                    if(lo>hi)continue;
+                    double station=Math.Clamp(along,lo,hi);
+                    if(Math.Abs(station-along)>Math.Min(26,run*.45))continue;
+                    Offer(a+axis*station,-1);
+                    if(!adjacent && run>32 && other.Class==StreetClass.Street)
+                    {
+                        // If the centre of this face is obstructed, try
+                        // another safe landing further along the quay.
+                        double step=Math.Min(9,half*.83);
+                        if(station+step<hi)Offer(a+axis*(station+step),-1);
+                        if(station-step>lo)Offer(a+axis*(station-step),-1);
+                    }
                 }
                 choices.Sort((a,b)=>a.score!=b.score?a.score.CompareTo(b.score):a.id.CompareTo(b.id));
                 foreach(var (_,id,q) in choices)
