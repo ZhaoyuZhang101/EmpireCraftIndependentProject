@@ -507,12 +507,13 @@ namespace Orbis.Flat
         }
 
         // In a convex cell clearance to any edge is affine along the track.
-        // For a and b its values at the endpoints, min(t,1-t)*(a+b) is a
-        // conservative lower bound. Taper over FootwayTaper at either end
-        // so even a sharp skew corner or a newly split zebra stays walkable.
+        // At distance d from the nearer end its lower bound is
+        // min(a,b)+abs(a-b)*d/length. Store the safe lateral gain over one
+        // FootwayTaper. Splitting at a zebra can only reduce d.
         static float PassingRoom(List<CityPoint> cell, CityPoint start, CityPoint end)
         {
-            double room=.275;
+            const double lane=TownCrowdRoute.LaneWidth, margin=.005, full=lane+margin;
+            double room=lane;
             var u=end-start;
             double length=u.Length;
             var last=cell[cell.Count-1];
@@ -525,8 +526,14 @@ namespace Orbis.Flat
                     var n=edge.Perp;
                     double a=Math.Abs(CityPoint.Dot(start-last,n))*length/dot;
                     double b=Math.Abs(CityPoint.Dot(end-last,n))*length/dot;
-                    if (Math.Min(a,b)<room+.005)
-                        room=Math.Min(room,Math.Max(Math.Min(a,b), TownCrowdRoute.FootwayTaper*(a+b)/length)-.005);
+                    double low=Math.Min(a,b);
+                    if (low<full)
+                    {
+                        // Open to full width where the nearer edge first allows
+                        // it. For a tighter cell, open up to its midpoint only.
+                        double gain=(a+b)*.5<full ? a+b-2*margin : lane*Math.Abs(a-b)/(full-low);
+                        room=Math.Min(room,TownCrowdRoute.FootwayTaper*gain/length);
+                    }
                 }
                 last=p;
             }

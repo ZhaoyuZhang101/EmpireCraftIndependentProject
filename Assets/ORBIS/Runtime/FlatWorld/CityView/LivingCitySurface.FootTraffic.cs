@@ -69,7 +69,7 @@ namespace Orbis.Flat
         }
 
         // Keep pace within the same stream, leaving scripted meetings alone.
-        // On a zebra even a fast follower maintains at least .72 m/s.
+        // On a zebra separate close pairs without stopping either walker.
         void QueueOnStreet()
         {
             if (streetDelta<=0) return;
@@ -90,18 +90,26 @@ namespace Orbis.Flat
                     var d=other.Point-me.Point;
                     if (d.sqrMagnitude>1.21f || (!other.Walking && !other.CanQueue) ||
                         Vector2.Dot(me.Direction,other.Direction)<.73f) continue;
-                    float ahead=Vector2.Dot(d,me.Direction);
+                    // Project onto the same axis for both walkers. Otherwise
+                    // two approaches to one pavement can each see a leader.
+                    float ahead=Vector2.Dot(d,me.Direction+other.Direction)*.5f;
                     float lateral=d.x*me.Direction.y-d.y*me.Direction.x;
-                    if (ahead>.01f && ahead<gap && Mathf.Abs(lateral)<.385f)
+                    // Walkers arriving abreast at a merge cannot both be
+                    // first. Break a sub-centimetre tie by stable census slot.
+                    if ((ahead>.01f || ahead>=-.01f && j<i) && ahead<gap && Mathf.Abs(lateral)<.385f)
                     {
-                        gap=ahead;
+                        gap=Mathf.Max(0,ahead);
                         stopped=!other.Walking;
                     }
                 }
                 if (gap<1f)
                 {
                     float delay=Mathf.Clamp01((1f-gap)*2f)*.95f;
-                    if (me.Crossing) delay=Mathf.Min(delay,Mathf.Max(0,1-.72f/residents[i].Stride));
+                    if (me.Crossing)
+                    {
+                        float pace=Mathf.Lerp(.54f,.72f,Mathf.InverseLerp(.25f,.50f,gap));
+                        delay=Mathf.Min(delay,Mathf.Max(0,1-pace/residents[i].Stride));
+                    }
                     // A kerb queue must come to rest instead of creeping into
                     // the front person. Never propagate that pause into a zebra.
                     else if (stopped && gap<.7f) { me.Held=true; delay=1f; }

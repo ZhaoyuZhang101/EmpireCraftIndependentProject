@@ -132,6 +132,23 @@ namespace Orbis.Flat
             Town.RegisterStreetHouseholds();
         }
 
+        // Only a junction shared with another active pavement sheet has
+        // through traffic. Respect the normal realm and blockade checks.
+        bool OnApproach(Vector2 at)
+        {
+            var p=new CityPoint(at.x,at.y);
+            foreach(var link in surveyed)
+            foreach(var (peer,_) in walkSheets)
+            {
+                if(link.Other(site.Key)!=peer.site.Key || Array.IndexOf(peer.surveyed,link)<0)continue;
+                var line=link.Path(site.Key);
+                double half=link.A==site.Key ? link.HalfA : link.HalfB;
+                for(int j=1;j<line.Length;j++)
+                    if(CityGeometry.SegmentDistance(p,line[j-1],line[j],out _)<=half)return true;
+            }
+            return false;
+        }
+
         void DrawPeople()
         {
             WalkersDrawn = BuildersDrawn = 0;
@@ -143,7 +160,18 @@ namespace Orbis.Flat
             if (routes == null || !routes.HasCentre(frame.Centre))
             {
                 ReleaseRoutes();
-                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,SealedByWall,footways,crossings);
+                // Joined footways follow our own in the shared sheet. If a
+                // frontage has several entrances use the conservative bounds.
+                float min=1,max=1;
+                if (walkSheets.Count>0)
+                    foreach(var link in surveyed)
+                    {
+                        float scale=(float)link.Into(site.Key).Scale;
+                        min=Mathf.Min(min,scale);
+                        max=Mathf.Max(max,scale);
+                    }
+                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,SealedByWall,footways,crossings,
+                    walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max));
             }
             routes.Step();
             if (!routes.Ready || routes.Routes.Count == 0) return;

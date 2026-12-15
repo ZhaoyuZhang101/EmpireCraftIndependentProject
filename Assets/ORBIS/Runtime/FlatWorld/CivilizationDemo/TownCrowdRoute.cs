@@ -13,13 +13,14 @@ namespace Orbis.Flat
             internal Vector2 Local;
             internal Vector2 Across, Heading;
             internal PlanetLocation Location;
-            internal float Distance, Room;
+            internal float Distance, Room, Limit;
             internal Vector3 Ground;
             internal Quaternion Frame;
-            internal bool Placed;
+            internal bool Placed, Interior;
         }
 
-        internal const float FootwayTaper = .88f;
+        internal const float FootwayTaper = .55f, LaneWidth = .275f;
+        const float HeadingBlend = .88f;
         internal bool HasPassingRoom { get; }
         readonly Node[] nodes;
         internal readonly TownDistrict District;
@@ -94,7 +95,7 @@ namespace Orbis.Flat
         }
 
         internal TownCrowdRoute(Vector2[] points, TownDistrict district, float logicalHalfWidth, float visualHalfWidth,
-            TownSite site, bool modernSidewalk, bool[] painted = null, float[] passingRoom = null)
+            TownSite site, bool modernSidewalk, bool[] painted = null, (float room,float limit)[] passingRoom = null, bool[] interior = null)
         {
             HasPassingRoom = passingRoom!=null;
             District = district;
@@ -117,7 +118,8 @@ namespace Orbis.Flat
                     float t = j / (float)pieces;
                     var local = Vector2.LerpUnclamped(a, b, t);
                     result.Add(new Node { Local = local, Distance = distance + t * span,
-                        Room = passingRoom?[i] ?? 0f, Location = site?.Offset(local) ?? default });
+                        Room = passingRoom?[i].room ?? 0f, Limit = passingRoom?[i].limit ?? 0f,
+                        Interior = interior?[i] == true, Location = site?.Offset(local) ?? default });
                 }
                 if (painted != null && painted[i])
                 {
@@ -167,12 +169,17 @@ namespace Orbis.Flat
             if (HasPassingRoom)
             {
                 var axis = (b.Local-a.Local).normalized;
-                float taper = Mathf.Clamp01(Mathf.Min(distance-a.Distance,b.Distance-distance)/FootwayTaper);
-                position += new Vector2(axis.y,-axis.x)*(b.Room*lane*taper);
+                // A* may split one long convex pavement into several legs.
+                // Keep the lane at those interior samples, taper at the real edges.
+                while (lo>0 && nodes[lo].Interior) lo--;
+                while (hi+1<nodes.Length && nodes[hi].Interior) hi++;
+                float depth=Mathf.Max(0,Mathf.Min(distance-nodes[lo].Distance,nodes[hi].Distance-distance));
+                float room=Mathf.Min(b.Limit,b.Room*depth/FootwayTaper);
+                position += new Vector2(axis.y,-axis.x)*(room*lane);
                 // Turn near the corner. Interpolating two corner headings for
                 // the full block makes even a straight walk appear sideways.
                 float blend=Mathf.Clamp01(Mathf.Min(distance-a.Distance,b.Distance-distance)/
-                    Mathf.Min(FootwayTaper,(b.Distance-a.Distance)*.5f));
+                    Mathf.Min(HeadingBlend,(b.Distance-a.Distance)*.5f));
                 forward=blend>=1f ? axis : Vector2.LerpUnclamped(t<.5f ? a.Heading : b.Heading,axis,blend).normalized;
                 acrossDir=new Vector2(forward.y,-forward.x);
             }
