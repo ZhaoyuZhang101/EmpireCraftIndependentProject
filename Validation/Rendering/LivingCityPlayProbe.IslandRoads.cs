@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Orbis.Planet;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
@@ -29,6 +30,7 @@ namespace Orbis.Flat
                 await CentreOn(mid,71);
                 await Wait(()=>keys.All(k=>demo.CityMaps?.Access(k)?.Era==5),"island access",125);
                 await Frames(112);
+                if(Mode=="IslandInk"){await StudyIslandInk(mid);return;}
                 Shot("island-area");
                 int unsupported=0,marine=0,streets=0,orphan=0,connected=0;
                 foreach(int id in keys)
@@ -97,6 +99,72 @@ namespace Orbis.Flat
                 if(Mode=="IslandStreets")await WalkIsland(keys);
             }
             finally { CityMapLayer.PreviewEra=-1; }
+        }
+
+        static async Task StudyIslandInk(PlanetLocation mid)
+        {
+            var clouds=app.GetComponentInChildren<UnityEngine.UIElements.UIDocument>().rootVisualElement.Q<UnityEngine.UIElements.Toggle>("clouds");
+            bool setting=clouds.value;
+            clouds.SetValueWithoutNotify(false);
+            try
+            {
+                foreach(var ppt in new[]{71,47,75})
+                {
+                    await CentreOn(mid,ppt);await Frames(25);
+                    var roads=demo.Roads.ValidationApproaches().Where(q=>!q.paid && q.strip.StreetJoin?.Era==5 &&
+                        new[]{5,28,53}.Contains(q.a) && new[]{5,28,53}.Contains(q.b)).ToArray();
+                    Check(roads.Length==3,"three paved connections expected");
+                    var mat=nav.SurfaceMaterial;
+                    float rain=mat.GetFloat("_FlatRain");
+                    mat.SetFloat("_FlatRain",0);
+                    var actual=Shot("district-"+ppt,true);
+                    foreach(var r in roads)r.strip.ValidationMapInk.enabled=false;
+                    var bare=Shot("district-"+ppt+"-bare",true);
+                    int w=cam.pixelWidth,h=cam.pixelHeight;
+                    foreach(var r in roads)
+                    {
+                        var ink=r.strip.ValidationMapInk;
+                        ink.enabled=true;
+                        var own=Shot(null,true);
+                        int blue=0,off=0,body=0;
+                        int first=-1;
+                        var geom=ink.GetComponent<MeshFilter>().sharedMesh;
+                        for(int i=0;i<own.Length;i++)
+                        {
+                            var a=bare[i];var b=own[i];
+                            if(Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)<19)continue;
+                            if(b.b>b.r+19 && b.b>b.g+8 && b.g<147){blue++;if(first<0)first=i;}
+                            if(b.r>b.b+12 && b.g>b.b+15)body++;
+                            if(!b.Equals(actual[i]))off++;
+                        }
+                        Report($"INK {ppt} {r.a}/{r.b} yellow={body} blue={blue} overlap={off} first={first%w}/{h-first/w} deck={geom.uv3.Length} ink={ink.sharedMaterial.GetVector("_CityRoadRim")} style={ink.sharedMaterial.GetFloat("_RoadStyle")}");
+                        var uv=geom.uv3;
+                        if(uv.Length==0)
+                        {
+                            geom.uv3=new Vector2[geom.vertexCount];
+                            try
+                            {
+                                var zero=Shot(null,true);
+                                int changed=0,blueRemoved=0;
+                                for(int i=0;i<own.Length;i++)
+                                {
+                                    var a=own[i];var b=zero[i];
+                                    if(Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)<12)continue;
+                                    changed++;
+                                    if(a.b>a.r+19 && a.b>a.g+8 && a.g<147 && b.r>b.b+12)blueRemoved++;
+                                }
+                                Report($"BANKS {r.a}/{r.b} dry deck zeroing affected={changed} blueRemoved={blueRemoved}");
+                                Check(blueRemoved==0 && changed<3 && body>24,"UV fallback produced a false bridge parapet on dry road");
+                            }
+                            finally {geom.uv3=null;}
+                        }
+                        ink.enabled=false;
+                    }
+                    foreach(var r in roads)r.strip.ValidationMapInk.enabled=true;
+                    mat.SetFloat("_FlatRain",rain);
+                }
+            }
+            finally {clouds.SetValueWithoutNotify(setting);}
         }
 
         static async Task WalkIsland(int[] keys)

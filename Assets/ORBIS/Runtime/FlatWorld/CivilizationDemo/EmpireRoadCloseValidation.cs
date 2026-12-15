@@ -195,6 +195,8 @@ namespace Orbis.Flat
                     .First(f=>f.sharedMesh && f.sharedMesh.name=="Geographic cart road"
                         && f.GetComponent<MeshRenderer>().enabled);
                 var marks = crossingFilter.sharedMesh.uv3;
+                Check(crossingFilter.GetComponent<MeshRenderer>().sharedMaterial.GetFloat("_RoadHasCrossings")>.5f,
+                    "The funded deck must enable bank shading.");
                 Check(marks.Any(m=>m.x>0 && m.y>0) && marks.Any(m=>m.x<0 || m.y<0),
                     "Paid crossing carries two bank distances instead of a tile-wide boolean.");
                 float width=marks.Where(m=>m.x>0 && m.y>0).Max(m=>m.x+m.y);
@@ -289,20 +291,22 @@ namespace Orbis.Flat
                 using var ford=new TownMapRoad(fordRoot.transform,map,fordPoints,angle,renderer,fordTiles,empireCorridor:true);
                 ford.Refresh(nav);
                 var drawn=fordRoot.GetComponentInChildren<MeshFilter>().sharedMesh;
-                Check(ford.HasContinuousGround() && drawn.uv3.Any(m=>m.x>0 && m.y>0),"Edited fixture starts with a funded bridge.");
+                var paint=fordRoot.GetComponentInChildren<MeshRenderer>().sharedMaterial;
+                bool DeckEnabled()=>paint.GetFloat("_RoadHasCrossings")>.5f;
+                Check(ford.HasContinuousGround() && DeckEnabled() && drawn.uv3.Any(m=>m.x>0 && m.y>0),"Edited fixture starts with a funded bridge.");
                 for(int y=0;y<map.Height;y++) map.Water[map.Index(61,y)]=WaterKind.Land;
                 map.Facts=null;
                 map.MarkLocalTerrainEdited();
                 ford.Refresh(nav);
-                Check(ford.HasContinuousGround() && drawn.uv3.Length==0,"Removing the channel clears the former abutments.");
+                Check(ford.HasContinuousGround() && !DeckEnabled() && drawn.uv3.Length==0,"Removing the channel clears the former abutments.");
                 map.Water[map.Index(61,32)]=WaterKind.Lake;
                 map.MarkLocalTerrainEdited();
                 ford.Refresh(nav);
-                Check(ford.HasContinuousGround() && drawn.uv3.Any(m=>m.x>0 && m.y>0),"A funded lake crossing rebuilds its deck.");
+                Check(ford.HasContinuousGround() && DeckEnabled() && drawn.uv3.Any(m=>m.x>0 && m.y>0),"A funded lake crossing rebuilds its deck.");
                 map.Water[map.Index(61,32)]=WaterKind.DeepOcean;
                 map.MarkLocalTerrainEdited();
                 ford.Refresh(nav);
-                Check(!ford.HasContinuousGround() && drawn.uv3.Length==0,"Drowning the crossing cannot create an ocean highway.");
+                Check(!ford.HasContinuousGround() && !DeckEnabled() && drawn.uv3.Length==0,"Drowning the crossing cannot create an ocean highway.");
             }
             finally
             {

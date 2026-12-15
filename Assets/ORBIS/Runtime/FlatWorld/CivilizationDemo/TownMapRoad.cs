@@ -13,6 +13,7 @@ namespace Orbis.Flat
         const float GroundProbeStep = .018f;
         const int Left = 1, Centre = 2, Right = 4;
         static readonly int ShapeId = Shader.PropertyToID("_RoadShape");
+        static readonly int HasBanksId = Shader.PropertyToID("_RoadHasCrossings");
         static readonly int DistrictId = Shader.PropertyToID("_TownDistrict");
         static readonly int MapHalfPixelId = Shader.PropertyToID("_MapHalfPixel");
         static readonly int EmpireGradesId = Shader.PropertyToID("_EmpireRoadGrades");
@@ -681,6 +682,10 @@ namespace Orbis.Flat
 
         void WriteBanks()
         {
+            // D3D can supply the primary UV when a mesh has no UV3 stream.
+            // Mark the real survey explicitly without allocating a zero stream
+            // for every dry lane, rail approach and pavement in the world.
+            material.SetFloat(HasBanksId,crossings.Count==0 ? 0 : 1);
             if (crossings.Count==0)
             {
                 if (banks!=null) { mesh.uv3=null; banks=null; }

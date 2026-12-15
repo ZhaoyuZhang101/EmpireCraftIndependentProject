@@ -15,6 +15,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _FlatDayNight("Map daylight", Float) = 0
         [HideInInspector] _FlatNightAdaptation("Local dark adaptation", Float) = 0
         [HideInInspector] _SkyTex("Geographic cloud column", 2D) = "black" {}
+        [HideInInspector] _RoadHasCrossings("Surveyed bridge spans", Float) = 0
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
         [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
         [HideInInspector] _CityStreetBlend ("Street surface", Range(0,1)) = 0
@@ -46,6 +47,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "FlatSkyComposite.cginc"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
             float4 _RoadShape;
+            float _RoadHasCrossings;
             float _MapHalfPixel;
             half _CityRoadInk, _CityStreetBlend, _PassengerTunnel;
             half4 _CityRoadBody, _CityRoadRim;
@@ -87,7 +89,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     }
                 }
                 o.road = v.road;
-                o.deck = v.deck;
+                o.deck = _RoadHasCrossings > .5 ? v.deck : float2(0,0);
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 float2 uv = OrbisFastWeatherUV(v.radial);
                 o.daylight = FlatDayWeight(v.radial);
