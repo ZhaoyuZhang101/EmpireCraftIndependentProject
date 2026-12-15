@@ -542,7 +542,7 @@ namespace Orbis.Flat
                 try
                 {
                     var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts,
-                        planning: facilities?.Districts?.HasOrders==true ? facilities.Districts : null);
+                        planning: facilities?.Districts?.HasOrders==true ? facilities.Districts : null, market: facilities?.Market ?? default);
                     if (result.Error != null) throw result.Error;
 #if UNITY_EDITOR
                     if(timing!=null)timing.Layout=timing.Age;
