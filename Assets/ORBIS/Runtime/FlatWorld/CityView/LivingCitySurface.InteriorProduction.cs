@@ -21,11 +21,13 @@ namespace Orbis.Flat
             var item=dispatch ? interiorUse switch
             {
                 CityInteriorUse.Weave=>Piece.Cloth, CityInteriorUse.Mill=>Piece.Bag,
+                CityInteriorUse.StoneYard=>Piece.Ashlar,
                 CityInteriorUse.Forge or CityInteriorUse.Factory=>Piece.Metal, CityInteriorUse.Pottery=>Piece.Pot,
                 CityInteriorUse.Parcel=>Piece.Parcel, CityInteriorUse.Construction=>Piece.Brick, _=>Piece.Crate
             } : interiorRecipe.Commodity switch
             {
                 CityInteriorInput.Grain=>Piece.Bag,CityInteriorInput.Iron=>Piece.Metal,
+                CityInteriorInput.Stone when interiorUse==CityInteriorUse.StoneYard=>Piece.QuarryBlock,
                 CityInteriorInput.Pelts=>Piece.Cloth,CityInteriorInput.Stone=>Piece.Brick,_=>Piece.Crate
             };
             int pending=dispatch ? interiorShift.Awaiting:interiorShift.Left;
@@ -49,7 +51,7 @@ namespace Orbis.Flat
             {
                 case CityInteriorUse.Mill:case CityInteriorUse.Forge:case CityInteriorUse.Weave:
                 case CityInteriorUse.Factory:case CityInteriorUse.Pottery:case CityInteriorUse.Carpentry:
-                case CityInteriorUse.Construction:
+                case CityInteriorUse.Construction:case CityInteriorUse.StoneYard:
                     switch(interiorUse)
                     {
                         case CityInteriorUse.Carpentry:CarpenterStock();break;
@@ -114,6 +116,8 @@ namespace Orbis.Flat
                     break;
                 case CityInteriorUse.Factory:
                     AnimateAssemblyLine(active,t);break;
+                case CityInteriorUse.StoneYard:
+                    DressStone(active,t);break;
                 case CityInteriorUse.Pottery:
                     if(!active)break;
                     Fire(-2.972f,.164f,1.192f,.966f);
@@ -136,6 +140,27 @@ namespace Orbis.Flat
                     if(active)Put(Piece.Brick,-2.357f,y,1.293f,.92f);
                     if(plan.Era>=4 && active)Spark(-.522f,.937f,1.019f,Mathf.Repeat(t*2.83f,1));
                     break;
+            }
+        }
+
+        void DressStone(bool active,float seconds)
+        {
+            if(interiorShift.Used<=interiorShift.Made)return;
+            bool cut=BatchProgress>=.76f;
+            Put(cut?Piece.Ashlar:Piece.QuarryBlock,new Vector3(.15f,.518f,1.054f),
+                Quaternion.identity,new Vector3(1.21f,.596f,1.18f));
+            if(!active || cut || !OnTask(0,LabourCycle.Build))return;
+            // Ballistic chips, never sparks. Release once at the downstroke
+            // of the actual hammer clip and settle on the timber bench.
+            float period=LabourPose.Period(LabourCycle.Build);
+            float age=Mathf.Repeat(seconds/period-.571f,1)*period;
+            for(int i=0;i<5;i++)
+            {
+                float y=.666f+age*(1.047f+i*.132f-4.905f*age);
+                if(y<.492f)continue;
+                float side=(i%2==0?1:-1)*age*(1.812f+i*.159f);
+                var at=new Vector3(.15f+side,y,1.052f+(i-2)*.472f*age);
+                Put(Piece.StoneChip,at,Quaternion.Euler(i*45,side*204,age*811),Vector3.one*.886f);
             }
         }
 
@@ -333,6 +358,9 @@ namespace Orbis.Flat
                 case CityInteriorUse.Harbour:
                     DrawHarbour(active,t);
                     break;
+                case CityInteriorUse.FishShop:
+                    WeighFish(active,t);
+                    break;
                 case CityInteriorUse.Parcel:
                     for(int j=0;j<16;j++)
                     {
@@ -359,6 +387,35 @@ namespace Orbis.Flat
                     break;
                 case CityInteriorUse.Station:case CityInteriorUse.Metro:
                     DrawConcourse();break;
+            }
+        }
+
+        void WeighFish(bool active,float seconds)
+        {
+            for(int j=0;j<6;j++)
+                Inbound(Piece.FishBasket,-3.321f+(j%3-1)*.637f,.169f+j/3*.553f,-2.92f,.928f);
+            StorageRack(true,3.273f,-2.92f,3);
+            bool paid=interiorShift.Used>interiorShift.Made;
+            var tray=new CityInteriorMotion.FishTray(BatchProgress);
+            float weight=paid?tray.Weight:0;
+            float sway=active && OnTask(0,LabourCycle.Sort)?3.2f*Mathf.Sin(seconds*3.1f):0;
+            var q=Quaternion.Euler(0,0,weight*(5.93f+sway));
+            var pivot=new Vector3(CityInteriorMotion.FishTray.PivotX,CityInteriorMotion.FishTray.PivotY,
+                CityInteriorMotion.FishTray.PivotZ);
+            Put(Piece.Scale,pivot,q,Vector3.one);
+            for(int s=-1;s<=1;s+=2)
+            {
+                var offset=new Vector3(s*.499f,-.426f,0);
+                var bowl=pivot+q*offset;
+                Put(Piece.ScaleBowl,bowl,Quaternion.identity,Vector3.one);
+                if(!paid)continue;
+                if(s>0)
+                {
+                    Put(Piece.Metal,bowl+Vector3.up*.032f,Quaternion.identity,Vector3.one*.41f);
+                    continue;
+                }
+                var load=new Vector3(tray.X,tray.Y,tray.Z)+(q*offset-offset);
+                Put(Piece.FishBasket,load,Quaternion.identity,Vector3.one*.534f);
             }
         }
     }

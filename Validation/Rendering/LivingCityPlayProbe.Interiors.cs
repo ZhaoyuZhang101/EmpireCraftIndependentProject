@@ -36,11 +36,72 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        static void CheckRuralWorkrooms()
+        {
+            int timings=0;
+            foreach(var business in new[]{CityInteriorUse.StoneYard,CityInteriorUse.FishShop})
+            foreach(int quantity in new[]{0,1,5,200})
+            {
+                var stock=new TownCargo{Stone=quantity,Fish=quantity};
+                var recipe=CityInteriorProgram.Describe(business);
+                int previous=0;
+                for(int minute=recipe.Open;minute<recipe.Close;minute++)
+                {
+                    var state=CityInteriorProgram.Sample(business,minute,23,stock,27,0,1);
+                    int wip=state.Used-state.Made;
+                    Check((uint)wip<=1 && state.Left+wip+state.Awaiting+state.Shipped==quantity,
+                        "rural workbench counted the same load twice");
+                    Check(wip==0 || state.Producing,"unattended batch after closing");
+                    if(!state.Producing)continue;
+                    float before=CityInteriorProgram.BatchProgress(recipe,state,0);
+                    float after=CityInteriorProgram.BatchProgress(recipe,state,1);
+                    Check(before==state.Progress && after>=before && after<=1,"interior batch timer");
+                    Check(state.Made>=previous,"rural dispatch rolled back");
+                    previous=state.Made;
+                    timings++;
+                }
+                var shut=CityInteriorProgram.Sample(business,recipe.Close,23,stock,27,0,1);
+                Check(!shut.Open && shut.Used==shut.Made && shut.Made==shut.Shipped &&
+                    shut.Made==Math.Min(quantity,(recipe.Close-recipe.Open)/recipe.Minutes),"unfinished rural shift");
+            }
+            var prior=new CityInteriorMotion.FishTray(0);
+            for(int i=1;i<=3000;i++)
+            {
+                var tray=new CityInteriorMotion.FishTray(i/3000f);
+                Check(Math.Abs(tray.X-prior.X)<.009f && Math.Abs(tray.Y-prior.Y)<.003f &&
+                    Math.Abs(tray.Z-prior.Z)<.003f,"fish basket skipped between stations");
+                Check(tray.Weight==0 || tray.Slide==0,"weight left on an empty scale");
+                Check(tray.Slide<=0 || tray.Pull==1,"fish basket passed through the hanging balance");
+                prior=tray;
+            }
+            Check(Math.Abs(prior.X-1.332f)<.001f && Math.Abs(prior.Y-.847f)<.001f,"missed salting board");
+            Report($"RURAL 5 trades, {timings} paid minutes, 3000 balance and packing samples");
+        }
+
         static void CheckInteriorData()
         {
             var stock=new TownCargo {Grain=900,Iron=450,Wood=900,Fruit=600,Stone=990,Fish=600,Pelts=384};
             var uses=new HashSet<CityInteriorUse>();
             int samples=0,models=0,motions=0;
+            foreach(var (trade,business,raw) in new[]
+            {
+                (CountryTrade.Grain,CityInteriorUse.Granary,CityInteriorInput.Grain),
+                (CountryTrade.Forest,CityInteriorUse.Carpentry,CityInteriorInput.Wood),
+                (CountryTrade.Mine,CityInteriorUse.StoneYard,CityInteriorInput.Stone),
+                (CountryTrade.Pasture,CityInteriorUse.Farm,CityInteriorInput.Grain),
+                (CountryTrade.Fish,CityInteriorUse.FishShop,CityInteriorInput.Fish)
+            })
+            foreach(var shell in new[]{CityBuildingKind.Store,CityBuildingKind.Workshop,CityBuildingKind.Pen})
+            for(uint key=0;key<12;key++)
+            {
+                int era=(int)(key%6);
+                var role=CityInteriorProgram.Choose(shell,era,key,1,work:trade);
+                Check(role==business && CityInteriorProgram.Input(role)==raw,"wrong rural trade or stock "+trade);
+                Check(CityInteriorProgram.Choose(shell,era,key,2,work:trade)==CityInteriorProgram.Choose(shell,era,key,2),
+                    "rural ground floor changed an upstairs home");
+                uses.Add(role);
+            }
+            CheckRuralWorkrooms();
             for(int era=0;era<6;era++)
             foreach(CityBuildingKind kind in Enum.GetValues(typeof(CityBuildingKind)))
             for(uint k=0;k<32;k++)

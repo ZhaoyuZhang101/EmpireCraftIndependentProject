@@ -10,7 +10,8 @@ namespace Orbis.Flat
         Residence, Mill, Bakery, Restaurant, Coffee, Forge, Weave, Carpentry,
         Factory, TeaHouse, Bazaar, Supermarket, Office, Academy, School,
         Apothecary, Hospital, Harbour, Station, Metro, Parcel, Construction,
-        Granary, Civic, Palace, Pottery, Farm, Depot, Concert, Athletics, Observation
+        Granary, Civic, Palace, Pottery, Farm, Depot, Concert, Athletics, Observation,
+        StoneYard, FishShop
     }
 
     internal enum CityInteriorRoutine : byte
@@ -64,15 +65,29 @@ namespace Orbis.Flat
         static readonly CityInteriorInput[] inputs=RecipeInputs();
         static CityInteriorInput[] RecipeInputs()
         {
-            var list=new CityInteriorInput[(int)CityInteriorUse.Observation+1];
+            var list=new CityInteriorInput[(int)CityInteriorUse.FishShop+1];
             for(int i=0;i<list.Length;i++)list[i]=Describe((CityInteriorUse)i).Commodity;
             return list;
         }
         internal static CityInteriorInput Input(CityInteriorUse use)=>inputs[(int)use];
 
         internal static CityInteriorUse Choose(CityBuildingKind kind,int era,uint key,int floor,
-            CityLandmarkKind landmark=CityLandmarkKind.None)
+            CityLandmarkKind landmark=CityLandmarkKind.None,CountryTrade work=CountryTrade.None)
         {
+            // The first rural workplace can fit in a small store when the
+            // full-size workshop cannot. Keep its recorded trade, even when
+            // the generic shell or the number of neighbouring houses changes.
+            if(floor==1 && work!=CountryTrade.None)
+            {
+                switch(work)
+                {
+                    case CountryTrade.Grain:return CityInteriorUse.Granary;
+                    case CountryTrade.Forest:return CityInteriorUse.Carpentry;
+                    case CountryTrade.Mine:return CityInteriorUse.StoneYard;
+                    case CountryTrade.Pasture:return CityInteriorUse.Farm;
+                    case CountryTrade.Fish:return CityInteriorUse.FishShop;
+                }
+            }
             bool modern=era>=4;
             if(modern && landmark!=CityLandmarkKind.None)
             {
@@ -244,6 +259,16 @@ namespace Orbis.Flat
             return new CityInteriorShift(input,withdrawn,made,shipped,open,active,phase);
         }
 
+        // Only interpolate within the current paid batch. Crossing a minute
+        // boundary (or seeking the calendar) always uses the ledger again.
+        internal static float BatchProgress(CityInteriorRecipe recipe,CityInteriorShift shift,float fraction)
+        {
+            if(!shift.Producing)return shift.Progress;
+            int duration=recipe.Close-recipe.Open;
+            int units=Math.Min(duration/recipe.Minutes,shift.Inbound/recipe.Cost);
+            return Math.Min(1,shift.Progress+Math.Clamp(fraction,0f,1f)*units/duration);
+        }
+
         internal static CityInteriorRecipe Describe(CityInteriorUse use) => use switch
         {
             CityInteriorUse.Mill => new("谷物磨坊","磨工",CityInteriorInput.Grain,"麦袋","扛麦入斗","碾磨筛粉","封袋码放","面粉",330,1080,28,1,2),
@@ -263,6 +288,8 @@ namespace Orbis.Flat
             CityInteriorUse.Apothecary => new("医馆","医师",CityInteriorInput.People,"求诊人次","诊脉问症","称药研磨","煎药分发","诊毕",360,1170,30),
             CityInteriorUse.Hospital => new("综合医院","医师",CityInteriorInput.People,"就诊人次","急诊接车","推床查房","分诊交班","诊毕",0,1440,20),
             CityInteriorUse.Harbour => new("鱼市码头","码头工",CityInteriorInput.Fish,"鲜鱼","缆船收筐","称重分装","挑货离岸","鱼箱",270,1080,30),
+            CityInteriorUse.FishShop => new("鱼货铺","鱼贩",CityInteriorInput.Fish,"鱼筐","验鲜分拣","过秤抹盐","封箱装运","鱼箱",270,1050,26),
+            CityInteriorUse.StoneYard => new("石作坊","石匠",CityInteriorInput.Stone,"原石","量尺划线","凿面整形","验方码垛","料石",360,1080,45),
             CityInteriorUse.Station => new("铁路客站","站务员",CityInteriorInput.People,"旅客","候车检票","列车进站","引导换乘","乘车人次",300,1380,15),
             CityInteriorUse.Metro => new("轨交换乘厅","站务员",CityInteriorInput.People,"旅客","闸机验票","列车停靠","引导换乘","乘车人次",300,1440,8),
             CityInteriorUse.Parcel => new("快递分拨站","分拣员",CityInteriorInput.People,"寄件人次","收件称重","扫码分拣","装车派送","快件",360,1290,15),

@@ -30,6 +30,23 @@ namespace Orbis.Flat
                     p.Box(0,.269f,0,.187f,.073f,.201f,Cream,.182f,.038f);
                     p.Box(0,.127f,-.1f,.159f,.071f,.018f,Cream);
                     p.Box(0,.084f,-.1f,.113f,.019f,.018f,Cream);break;
+                case Piece.QuarryBlock:
+                    // A wedge from the seam. Both faces still have a marked
+                    // margin to be removed before the block can be stacked.
+                    p.Box(-.019f,0,0,.568f,.159f,.427f,0x7f766a,.607f,.462f);
+                    p.Box(-.019f,.158f,0,.607f,.088f,.462f,0x968b7b,.51f,.381f);
+                    p.Box(.236f,.027f,.015f,.107f,.124f,.266f,0x8f826f,.083f,.203f);
+                    p.Box(-.056f,.245f,-.112f,.407f,.007f,.013f,Cream);
+                    p.Box(-.211f,.245f,-.018f,.013f,.007f,.334f,Cream);
+                    break;
+                case Piece.Ashlar:
+                    p.Box(0,0,0,.559f,.186f,.387f,0xb2aa97);
+                    p.Box(0,.185f,0,.556f,.022f,.384f,0xc0b9a8,.524f,.352f);
+                    for(int j=0;j<6;j++)
+                        p.Box(-.166f+.067f*j,.053f,-.195f,.012f,.087f,.008f,0x958e81);
+                    break;
+                case Piece.StoneChip:
+                    p.Box(0,0,0,.064f,.035f,.057f,0xb0a493,.021f,.026f);break;
                 case Piece.Timber:
                     p.Box(0,0,0,.232f,2.262f,.121f,Oak);
                     p.Box(-.066f,.175f,-.065f,.021f,1.531f,.009f,Walnut);

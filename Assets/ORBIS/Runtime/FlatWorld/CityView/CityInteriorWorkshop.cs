@@ -46,6 +46,34 @@ namespace Orbis.Flat
             }
             switch(use)
             {
+                case CityInteriorUse.StoneYard:
+                    // A low stone bed receives the impact below the worker's
+                    // knuckles. The measuring square stays on the free end.
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        Box(s*.865f,.018f,1.081f,.379f,.351f,1.042f,Walnut);
+                        Box(s*.865f,.032f,1.081f,.384f,.065f,1.053f,Rail);
+                        Box(s*.865f,.293f,1.081f,.384f,.057f,1.053f,Rail);
+                    }
+                    Box(0,.366f,1.081f,2.89f,.126f,1.046f,Oak);
+                    Box(.15f,.492f,1.054f,1.176f,.026f,.781f,Walnut);
+                    Box(-1.284f,.493f,1.071f,.063f,.032f,.82f,Rail);
+                    Box(-.993f,.493f,.692f,.542f,.032f,.064f,Steel);
+                    for(int j=0;j<6;j++)Box(-1.263f,.525f,.786f+j*.111f,.04f,.008f,.016f,Canvas);
+                    // A rack of graduated points and contrasting wood grips.
+                    Table(-3.109f,2.994f,2.643f,.769f);
+                    Box(-3.109f,.772f,3.21f,2.444f,1.201f,.081f,Walnut);
+                    for(int j=0;j<7;j++)
+                    {
+                        float x=-3.988f+.292f*j,h=.379f+j*.037f;
+                        Box(x,.966f,3.104f,.072f,h,.087f,Steel);
+                        m.Drum(x,.962f+h,3.104f,.072f,.208f,.061f,(j&1)==0?Pine:Oak,7);
+                        m.Drum(x,1.167f+h,3.104f,.066f,.031f,.063f,Rail,7);
+                    }
+                    Box(-3.107f,1.074f,3.018f,2.333f,.089f,.081f,Pine);
+                    LedgerTable(3.204f,2.809f);Stool(3.19f,2.011f,1);
+                    break;
+
                 case CityInteriorUse.Mill:
                     // Overshot water wheel or a timber windmill transmission.
                     for(int i=-1;i<=1;i+=2)

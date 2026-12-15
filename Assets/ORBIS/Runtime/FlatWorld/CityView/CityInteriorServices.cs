@@ -241,6 +241,40 @@ namespace Orbis.Flat
                         for(int j=-2;j<=2;j++)Box(i*2.91f+j*.313f,2.247f,.497f,.186f,.104f,.038f,Cream);
                     }
                     break;
+                case CityInteriorUse.FishShop:
+                    // Inland sales counter, never the open water or ferry
+                    // used at a wharf. A balance hangs over the left tray.
+                    Rack(-3.321f,-2.92f,2.146f,2);
+                    Rack(3.273f,-2.92f,2.14f,2);
+                    Table(0,1.128f,5.582f,1.117f,.813f,modern?Steel:Pine);
+                    Box(-1.509f,.813f,1.27f,.728f,.064f,.497f,Walnut);
+                    Box(-1.509f,.851f,1.367f,.084f,.936f,.086f,Bronze);
+                    Bar(-1.509f,1.753f,1.368f,-1.509f,1.753f,.956f,.068f,Bronze);
+                    Box(1.333f,.814f,1.052f,1.844f,.032f,.78f,Walnut);
+                    for(int i=0;i<2;i++)
+                    {
+                        float x=2.533f+i*.886f;
+                        m.Drum(x,0,2.877f,.349f,.816f,.431f,Oak,12,Pine);
+                        for(int band=0;band<2;band++)
+                            m.Rim(x,.14f+band*.484f,2.877f,.37f+.048f*band,.035f,.059f,Rail,12);
+                        m.Drum(x,.817f,2.877f,.392f,.052f,.309f,Cream,12);
+                    }
+                    // Draining boards and hanging baskets dry at the back.
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        Post(-2.78f+1.481f*s,3.139f,1.916f,Oak,.115f);
+                        Bar(-2.78f+1.481f*s,1.462f,3.139f,-2.78f+1.117f*s,1.855f,3.139f,.079f,Oak);
+                    }
+                    Box(-2.78f,1.81f,3.139f,3.189f,.112f,.112f,Walnut);
+                    for(int i=0;i<4;i++)
+                    {
+                        float x=-3.841f+i*.707f;
+                        Box(x,1.438f,3.121f,.034f,.393f,.034f,Walnut);
+                        m.Drum(x,1.281f,3.119f,.143f,.189f,.281f,Pine,10,Oak);
+                        m.Drum(x,1.466f,3.119f,.289f,.031f,.29f,Straw,10);
+                    }
+                    for(int i=0;i<9;i++)Box(-3.968f+.311f*i,.015f,3.112f,.273f,.096f,.939f,Pine);
+                    break;
                 case CityInteriorUse.Harbour:
                     // A recessed berth, edge bollards, timber deck and
                     // crate trolley. Water never extends beyond this lot.

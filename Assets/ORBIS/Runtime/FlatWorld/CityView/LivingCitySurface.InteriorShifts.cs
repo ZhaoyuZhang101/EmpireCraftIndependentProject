@@ -32,7 +32,7 @@ namespace Orbis.Flat
             // Existing shops keep their business and families upstairs after
             // a rooftop extension, including a sign on a corner facade.
             var role=CityLandmarkPlanner.AdaptedShop(b)?CityLandmarkKind.None:b.Landmark;
-            var use=CityInteriorProgram.Choose(b.Kind,plan.Era,RoomKey(b),floor,role);
+            var use=CityInteriorProgram.Choose(b.Kind,plan.Era,RoomKey(b),floor,role,b.VillageWork);
             if(b.Landmark==CityLandmarkKind.SkyBridge && plan.Era>=5)
             {
                 int linked=Math.Min(b.Storeys-5-Math.Max(1,b.Storeys/10),(int)(b.Storeys*.614f))+3;

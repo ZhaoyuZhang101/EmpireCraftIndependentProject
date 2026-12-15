@@ -37,6 +37,7 @@ namespace Orbis.Flat
             accent=modern ? washed[seed%(uint)washed.Length] : cultures[(int)style%cultures.Length];
             textile=rugs[((seed>>8)+(uint)level)%(uint)rugs.Length];
             bool hard=use is CityInteriorUse.Factory or CityInteriorUse.Depot or CityInteriorUse.Hospital
+                or CityInteriorUse.StoneYard or CityInteriorUse.FishShop
                 or CityInteriorUse.Supermarket or CityInteriorUse.Metro or CityInteriorUse.Station;
             floorA=hard ? 0xb7bfbd : modern ? 0xd9b996 : era<=1 ? 0xb99368 : 0xc99d6e;
             floorB=hard ? 0xaab2b0 : modern ? 0xd4ae88 : era<=1 ? 0xad885f : 0xc19365;
@@ -216,6 +217,7 @@ namespace Orbis.Flat
                 case CityInteriorUse.Concert: ConcertHall(); break;
                 case CityInteriorUse.Athletics: PracticeCourt(); break;
                 case CityInteriorUse.Observation: SkyGallery(); break;
+                case CityInteriorUse.StoneYard:
                 case CityInteriorUse.Forge: case CityInteriorUse.Weave: case CityInteriorUse.Carpentry:
                 case CityInteriorUse.Pottery: case CityInteriorUse.Mill: case CityInteriorUse.Factory:
                 case CityInteriorUse.Construction: Workshop(); break;
@@ -224,7 +226,7 @@ namespace Orbis.Flat
                 case CityInteriorUse.Bazaar: Shop();break;
                 case CityInteriorUse.Station: case CityInteriorUse.Metro: case CityInteriorUse.Harbour:
                 case CityInteriorUse.Parcel: case CityInteriorUse.Depot: case CityInteriorUse.Granary:
-                case CityInteriorUse.Farm: Distribution();break;
+                case CityInteriorUse.Farm: case CityInteriorUse.FishShop: Distribution();break;
                 default: Services();break;
             }
             return m.Finish("City / "+use+" · floor "+floor);

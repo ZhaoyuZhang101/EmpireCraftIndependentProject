@@ -11,6 +11,7 @@ namespace Orbis.Flat
         float MedicalRun => Mathf.Repeat(streetTime/36f,1f);
         float SchoolRun => Mathf.Repeat(streetTime*.03333333f,1f);
         float TrolleyRun => Mathf.Repeat(streetTime/13f,1f);
+        float BatchProgress => CityInteriorProgram.BatchProgress(interiorRecipe,interiorShift,SolarMinute()-InteriorMinute);
         bool ConcourseArrival() => concourse.Active && concourse.Travel<CityStreetRail.HalfTrain+3.7f;
         static float Ease(float start,float end,float t) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(start,end,t));
         static float Bounce(float t) => .5f-.5f*Mathf.Cos(2*Mathf.PI*t);
@@ -94,6 +95,21 @@ namespace Orbis.Flat
                     float centre=opening?-.899f:closing?.796f:-.16f;
                     return new(centre,.882f-.437f/RoomScale.z,0,opening?LabourCycle.Inspect:LabourCycle.Plane,
                         opening?"核对板面尺寸":MakingFrames?"刨制重建门框":"推刨找平门板");
+                case CityInteriorUse.StoneYard:
+                    if(i>0)return new(3.19f,2.011f,0,plan.Era>=4?LabourCycle.SitKeys:LabourCycle.SitWrite,"登记石料尺寸");
+                    if(BatchProgress<.26f)return new(-.71f,.53f-.31f/RoomScale.z,0,LabourCycle.Inspect,"量尺划线");
+                    if(BatchProgress>.76f)return new(.15f,.739f-.529f/RoomScale.z,0,LabourCycle.Sort,"检查料石棱角");
+                    // Retain the original worker's arm length when a small
+                    // rural store replaces a full-sized workshop shell.
+                    return new(.15f-.184f/RoomScale.x,1.044f-.779f/RoomScale.z,0,LabourCycle.Build,"凿面整形");
+                case CityInteriorUse.FishShop:
+                    var tray=new CityInteriorMotion.FishTray(BatchProgress);
+                    float front=.813f-.478f/RoomScale.z;
+                    if(i>0)return new(1.33f,front,0,tray.Slide>.78f?LabourCycle.Sort:LabourCycle.Inspect,
+                        tray.Slide>.78f?"抹盐封箱":"核对发货单");
+                    if(interiorShift.Used==interiorShift.Made)return new(-2.009f,front,0,LabourCycle.Inspect,"验鲜分拣");
+                    return new(Mathf.Min(-.31f,tray.X),front,0,LabourCycle.Sort,
+                        tray.Pull>.5f?"送筐到案板":"校秤称鱼");
                 case CityInteriorUse.Weave:
                     if(i>0)return new(3.04f,1.419f,0,LabourCycle.Sort,"量裁卷布");
                     return new(-.08f,.233f,0,LabourCycle.Sort,"推梭过纬");

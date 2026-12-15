@@ -69,6 +69,24 @@ namespace Orbis.Flat
             }
         }
 
+        // Lift the basket off the near pan before it can reach the central
+        // post, then slide it to the packing board. The pan, clerk and load
+        // consume the same timer and the single basket booked to this batch.
+        internal readonly struct FishTray
+        {
+            internal const float PivotX=-1.509f, PivotY=1.753f, PivotZ=.956f;
+            internal readonly float Pull,Slide,Weight,X,Y,Z;
+            internal FishTray(float progress)
+            {
+                Pull=Ease(.428f,.55f,progress);
+                Slide=Ease(.55f,.793f,progress);
+                Weight=Ease(.161f,.218f,progress)*(1-Ease(.424f,.482f,progress));
+                X=PivotX-.499f+3.34f*Slide;
+                Y=PivotY-.396f-.51f*Slide+.632f*Pull*(1-Pull);
+                Z=PivotZ-.422f*Pull+.513f*Slide;
+            }
+        }
+
         internal readonly struct Landing
         {
             internal readonly float Moored,Reach,Carry,Pass,Empty,Heading;

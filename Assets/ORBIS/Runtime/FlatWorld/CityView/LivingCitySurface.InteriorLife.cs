@@ -69,7 +69,7 @@ namespace Orbis.Flat
             var chest=model*actors.UniformSocket(resident,job);
             switch(interiorUse)
             {
-                case CityInteriorUse.TeaHouse when TeaKitchen:
+                case CityInteriorUse.FishShop:case CityInteriorUse.TeaHouse when TeaKitchen:
                     Enqueue(InteriorProp(Piece.Apron),chest);
                     break;
                 case CityInteriorUse.Bakery:case CityInteriorUse.Coffee:case CityInteriorUse.Restaurant:
@@ -93,7 +93,7 @@ namespace Orbis.Flat
                     if(plan.Era>=4 && interiorUse!=CityInteriorUse.Parcel)
                         Enqueue(InteriorProp(Piece.Cap),model*actors.UniformSocket(resident,job,true));
                     break;
-                case CityInteriorUse.Forge:case CityInteriorUse.Carpentry:
+                case CityInteriorUse.StoneYard:case CityInteriorUse.Forge:case CityInteriorUse.Carpentry:
                     Enqueue(InteriorProp(Piece.Overalls),chest);break;
             }
         }
