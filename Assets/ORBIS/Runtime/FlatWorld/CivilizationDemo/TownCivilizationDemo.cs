@@ -217,6 +217,7 @@ namespace Orbis.Flat
             {
                 var site = catalog.Sites[i];
                 var st = states[site.Key];
+                if(site.Rural!=null)CityViewBuilder.RegisterMarket(site,catalog.Sites);
                 neighborCityBuf.Clear();
                 neighborVillageBuf.Clear();
                 if (site.Scale > 0f)

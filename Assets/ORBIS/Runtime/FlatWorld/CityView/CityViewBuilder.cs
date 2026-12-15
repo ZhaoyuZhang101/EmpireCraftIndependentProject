@@ -256,37 +256,69 @@ namespace Orbis.Flat
             CityTwinSurvey.Bind(citySite,site,town,all);
             CityFarmSurvey.Bind(citySite,site,town,all);
             // trunk roads lead to the nearest other cities
-            var near = new List<(float distance, double bearing)>();
-            if (all != null)
-                foreach (var other in all)
-                {
-                    if (other == site || other.Village || other.Scale <= 0) continue;
-                    var v = site.LocalMetres(other.Location);
-                    if (v.sqrMagnitude > 1e-6f && !float.IsNaN(v.x)) near.Add((v.magnitude, Math.Atan2(v.y, v.x)));
-                }
-            near.Sort((a, b) => a.distance.CompareTo(b.distance));
+            if(citySite.UnwalledVillage)
+            {
+                AddMarketRoad(citySite,site,all);
+                return citySite;
+            }
+            var near=NearbyMarkets(site,all);
             var bearings = new List<double>();
             void Add(double b)
             {
                 foreach (double have in bearings) if (Math.Abs(Math.IEEERemainder(have - b, 2 * Math.PI)) < .7) return;
                 bearings.Add(b);
             }
-            if(citySite.UnwalledVillage)
-            {
-                // A hamlet has a through road to market and narrow farm lanes.
-                // Do not grant it all five of a regional capital's trunk roads.
-                double first=near.Count>0 ? near[0].bearing : (seed%360)*Math.PI/180;
-                double reverse=first+Math.PI+.12;
-                foreach(var n in near)
-                    if(Math.Abs(Math.IEEERemainder(n.bearing-reverse,2*Math.PI))<.51)
-                        { reverse=n.bearing; break; }
-                citySite.AddTrunks(first,reverse);
-                return citySite;
-            }
             foreach (var entry in near) { if (bearings.Count >= 5) break; Add(entry.bearing); }
             for (int k = 0; k < 4 && bearings.Count < 4; k++) Add(k * Math.PI / 2 + .12);
             citySite.AddTrunks(bearings.ToArray());
             return citySite;
+        }
+
+        static List<(float distance,double bearing)> NearbyMarkets(TownSite site,IReadOnlyList<TownSite> all)
+        {
+            var near = new List<(float distance, double bearing)>();
+            if (all != null)
+                foreach (var other in all)
+                {
+                    if (other == null || other == site || other.Village || other.Scale <= 0) continue;
+                    var v = site.LocalMetres(other.Location);
+                    if (v.sqrMagnitude > 1e-6f && !float.IsNaN(v.x)) near.Add((v.magnitude, Math.Atan2(v.y, v.x)));
+                }
+            near.Sort((a, b) => a.distance.CompareTo(b.distance));
+            return near;
+        }
+
+        // The simulation records the destination directions, even if nobody
+        // visits this village. A new neighbour can still join the existing road.
+        static RuralSettlement.MarketRoad FirstSurvey(TownSite site,IReadOnlyList<TownSite> all)
+        {
+            var near=NearbyMarkets(site,all);
+            long seed=site.Rural?.seed??0;
+            double first=near.Count>0 ? near[0].bearing : (CityRng.Hash(0xc81a359UL,site.Key,seed)%360)*Math.PI/180;
+            double reverse=first+Math.PI+.12;
+            foreach(var n in near)
+                if(Math.Abs(Math.IEEERemainder(n.bearing-reverse,2*Math.PI))<.51)
+                    {reverse=n.bearing;break;}
+            return new RuralSettlement.MarketRoad{seed=seed,first=first,second=reverse};
+        }
+
+        internal static void RegisterMarket(TownSite site,IReadOnlyList<TownSite> all)
+        {
+            var rural=site?.Rural;
+            if(rural==null || site.RuralStage>2 || rural.market_road?.Matches(rural.seed)==true)return;
+            var record=FirstSurvey(site,all);
+            // Existing farms were generated with both routes on one RNG
+            // stream. Replay that count during the first full ground survey.
+            if(LivelihoodSystem.Of(rural)==LivelihoodSystem.Farm)record.steps=-1;
+            rural.market_road=record;
+        }
+
+        internal static void AddMarketRoad(CitySite target,TownSite site,IReadOnlyList<TownSite> all)
+        {
+            var record=site.Rural?.market_road;
+            if(record==null || !record.Matches(site.Rural.seed))record=FirstSurvey(site,all);
+            target.MarketSteps=record.steps;
+            target.AddTrunks(record.first,record.second);
         }
 
         // A city only ever grows at fixed population steps (each a fifth larger than the last), so the plan at

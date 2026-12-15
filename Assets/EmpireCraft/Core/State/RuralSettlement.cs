@@ -46,5 +46,17 @@ public sealed class RuralSettlement
     // 村庄增建次序，每个建址占三位。旧存档无此项按原有屋式恢复。
     [Newtonsoft.Json.JsonProperty(DefaultValueHandling=Newtonsoft.Json.DefaultValueHandling.Ignore)]
     public long building_periods;
+
+    // 赶集路最初两头的方位和第一段的勘界步数。后建的远城不能让老村的田垄转向。
+    public sealed class MarketRoad
+    {
+        public long seed;
+        public double first, second;
+        public int steps;
+        public bool Matches(long layoutSeed) => seed == layoutSeed && steps >= -1 && steps <= 128 &&
+            System.Math.Abs(first) < 7 && System.Math.Abs(second) < 10;
+    }
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling=Newtonsoft.Json.DefaultValueHandling.Ignore)]
+    public MarketRoad market_road;
 }
 }

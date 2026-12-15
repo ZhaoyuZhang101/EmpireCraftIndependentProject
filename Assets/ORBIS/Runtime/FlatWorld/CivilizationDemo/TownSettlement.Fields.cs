@@ -95,6 +95,7 @@ namespace Orbis.Flat
         {
             var s=town.Site;
             int era=CityViewBuilder.StreetEra(s,town);
+            if(s.Rural!=null)CityViewBuilder.RegisterMarket(s,catalog.Sites);
             bool rural=s.Village && s.Rural!=null && s.RuralStage<=2 && LivelihoodSystem.Of(s.Rural)==LivelihoodSystem.Farm;
             bool active=s.Scale>0 && (rural || !s.Village && era<2 && !town.UsesPaidStreets && !town.UsesPioneerCamp);
             if(!active)
@@ -173,6 +174,8 @@ namespace Orbis.Flat
             string family=s.ArchitectureFamily??s.Family??"";
             if(!farmSizes.TryGetValue(family,out var sizes))farmSizes[family]=sizes=CityViewStage.MeasureModels(family);
             var entry=CityViewBuilder.MakeSite(s,town,catalog.Sites,item.Terrain.Terrain);
+            if(entry.UnwalledVillage && s.Rural?.market_road is RuralSettlement.MarketRoad record &&
+               record.steps<0 && record.Matches(s.Rural.seed))record.steps=entry.MarketSteps;
             var plan=entry.UnwalledVillage ? new List<(int era,int population)>{(item.Era,Math.Max(0,item.Population))}
                 : CityViewBuilder.Plan(CityViewBuilder.History(s,item.Era),item.Era,item.Era);
             var facilities=entry.UnwalledVillage?null:CityFacilitySnapshot.Capture(s,town,false);

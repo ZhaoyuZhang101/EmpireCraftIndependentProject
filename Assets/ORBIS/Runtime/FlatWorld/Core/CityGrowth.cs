@@ -31,14 +31,33 @@ namespace Orbis.Flat
         public void AddTrunks(params double[] bearings)
         {
             var rng = new CityRng(Seed ^ 0x7A11);
+            const double step = 150;
+            var turns = new[] { 0, .26, -.26, .52, -.52, .8, -.8 };
             foreach (double bearing in bearings)
             {
+                if(UnwalledVillage && Trunks.Count==1)
+                {
+                    // The two halves of a market road have independent bends.
+                    // A detour 2 km away must not rotate the farm by the depot.
+                    // Negative means replay the original route once for an
+                    // existing ledger, then retain that sequence across edits.
+                    int walked=Trunks[0].Length-1;
+                    if(MarketSteps<0)MarketSteps=walked;
+                    else if(MarketSteps==0 || MarketSteps>128)MarketSteps=Math.Max(1,(int)Math.Ceiling((HalfExtent-160)/step));
+                    if(MarketSteps!=walked)
+                    {
+                        rng=new CityRng(Seed ^ 0x7A11);
+                        rng.SkipGaussians(MarketSteps*turns.Length);
+                    }
+                }
                 var pts = new List<CityPoint> { Centre };
                 CityPoint p = Centre; double heading = bearing;
-                for (double r = 0; r < HalfExtent - 160;)
+                // An enclosed basin can repeatedly turn a survey back onto
+                // itself. Bound the ledger to the count accepted on reload.
+                for (double r = 0; r < HalfExtent - 160 && (!UnwalledVillage || pts.Count <= 128);)
                 {
-                    double step = 150, best = double.MaxValue, pick = heading;
-                    foreach (double turn in new[] { 0, .26, -.26, .52, -.52, .8, -.8 })
+                    double best = double.MaxValue, pick = heading;
+                    foreach (double turn in turns)
                     {
                         double h = heading + turn + rng.Gauss(.04);
                         var q = p + CityPoint.FromAngle(h, step);

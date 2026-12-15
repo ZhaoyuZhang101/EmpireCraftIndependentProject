@@ -83,23 +83,10 @@ namespace Orbis.Flat
                 city.Seed=CityRng.Hash(0xc81a359UL,site.Key,site.Rural.seed);
                 city.Trade=(CountryTrade)EmpireCraft.Core.LivelihoodSystem.Of(site.Rural);
             }
-            var near=new List<(float distance,double bearing)>();
-            foreach(var other in all)
-            {
-                if(other==null || other==site || other.Village || other.Scale<=0)continue;
-                var v=site.LocalMetres(other.Location);
-                if(v.sqrMagnitude>1e-6f)near.Add((v.magnitude,Math.Atan2(v.y,v.x)));
-            }
-            near.Sort((a,b)=>a.distance.CompareTo(b.distance));
-            double first=near.Count>0 ? near[0].bearing : (city.Seed%360)*Math.PI/180;
-            double reverse=first+Math.PI+.12;
-            foreach(var n in near)
-                if(Math.Abs(Math.IEEERemainder(n.bearing-reverse,2*Math.PI))<.51)
-                    {reverse=n.bearing;break;}
-            // The second bearing must see the same RNG sequence as the live
-            // map, including rejected turns far beyond this compact window.
+            // A compact ground survey sees only this junction. Reuse the
+            // village ledger so a distant bend cannot rotate its second lane.
             city.HalfExtent=CityViewTerrain.MapHalfExtent;
-            city.AddTrunks(first,reverse);
+            CityViewBuilder.AddMarketRoad(city,site,all);
             city.HalfExtent=170;
             return city;
         }

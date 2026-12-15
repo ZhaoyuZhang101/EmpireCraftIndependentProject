@@ -292,11 +292,12 @@ namespace Orbis.Flat
     // Deterministic SplitMix64 so Mono (Unity) and .NET produce the same city from the same seed.
     public sealed class CityRng
     {
+        const ulong Increment = 0x9E3779B97F4A7C15UL;
         ulong state;
-        public CityRng(ulong seed) { state = seed ^ 0x9E3779B97F4A7C15UL; }
+        public CityRng(ulong seed) { state = seed ^ Increment; }
         public ulong Next()
         {
-            ulong z = state += 0x9E3779B97F4A7C15UL;
+            ulong z = state += Increment;
             z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL; z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
             return z ^ (z >> 31);
         }
@@ -307,6 +308,10 @@ namespace Orbis.Flat
             double u1 = Math.Max(1e-12, NextDouble()), u2 = NextDouble();
             return sigma * Math.Sqrt(-2 * Math.Log(u1)) * Math.Cos(2 * Math.PI * u2);
         }
+        // A Box–Muller sample above always consumes two SplitMix64 draws.
+        // Recover a registered road turn without evaluating the discarded ones.
+        internal void SkipGaussians(int count) => state = unchecked(state + Increment * (ulong)count * 2UL);
+
         public static ulong Hash(ulong seed, long a, long b)
         {
             var r = new CityRng(seed ^ (ulong)a * 0x632BE59BD9B4E019UL ^ (ulong)b * 0x85157AF5UL);

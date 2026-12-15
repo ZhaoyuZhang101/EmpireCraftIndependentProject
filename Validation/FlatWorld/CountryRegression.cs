@@ -17,6 +17,12 @@ internal static class CountryRegression
         public bool IsSteep(double x,double y)=>x< -125-.45*y;
         public bool StopRoad(double x,double y)=>y< -74+.16*x || IsSteep(x,y);
     }
+    sealed class FarRidge : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>false;
+        public bool IsSteep(double x,double y)=>x>510 && Math.Abs(y)<160 && x<1160;
+        public bool StopRoad(double x,double y)=>IsSteep(x,y);
+    }
     public static void Enclosures(string[] args)
     {
         int count=args.Length>1?int.Parse(args[1]):48;
@@ -64,6 +70,47 @@ internal static class CountryRegression
             if(ok)return;
             if(++fail<18)Console.WriteLine(why);
         }
+        // A terrain edit on the way to market must not roll a fresh set of
+        // bends on the opposite road and evict the entire working farm.
+        foreach(int turns in new[]{0,1,7,168,539,896})
+        {
+            var old=new CityRng(ulong.MaxValue);
+            var jumped=new CityRng(ulong.MaxValue);
+            for(int i=0;i<turns;i++)old.Gauss(.04);
+            jumped.SkipGaussians(turns);
+            Check(old.Next()==jumped.Next(),$"lost the existing market road after {turns} turns");
+        }
+        int detours=0;
+        for(int seed=0;seed<24;seed++)
+        {
+            CitySite Survey(bool edited,int steps=0)
+            {
+                var s=new CitySite {Seed=(ulong)seed*439+3,HalfExtent=3600,
+                    Terrain=edited?new FarRidge():new Plain(),RuralStage=1,Trade=CountryTrade.Grain,MarketSteps=steps};
+                s.AddTrunks(.007,Math.PI+.11);
+                return s;
+            }
+            var a=Survey(false);
+            var b=Survey(true);
+            if(a.Trunks[0].Length==b.Trunks[0].Length)continue;
+            detours++;
+            Check(a.Trunks[1].SequenceEqual(b.Trunks[1]),$"{seed} a distant ridge rotated the opposite road");
+            var legacy=Survey(false,-1);
+            var restored=Survey(true,legacy.MarketSteps);
+            Check(legacy.MarketSteps==legacy.Trunks[0].Length-1 &&
+                legacy.Trunks[1].SequenceEqual(restored.Trunks[1]),$"{seed} original farm survey was not retained");
+            ulong[] Fields(CitySite site)
+            {
+                var town=new CityGrowth(site);town.Grow(0,650);
+                return CityLayout.Build(town).Lots.Where(l=>l.Zone==CityZone.Field)
+                    .Select(l=>FarmPlot.KeyOf(l.Outline)).ToArray();
+            }
+            var before=Fields(a);
+            var after=Fields(b);
+            Check(before.Length>4 && before.SequenceEqual(after),
+                $"{seed} a remote detour evicted {before.Except(after).Count()}/{before.Length} farm grants");
+        }
+        Check(detours>=3,"remote terrain did not actually change three routes");
         for(int seed=0;seed<count;seed++)
         {
             CityGrowth Village(CountryTrade trade)

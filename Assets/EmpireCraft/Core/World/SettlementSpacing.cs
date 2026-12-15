@@ -38,20 +38,20 @@ namespace EmpireCraft.Core
             return Clear(world, tile, foot, Radius(stage), true, null, PioneerLand.RuralSites(world), suburbOf, out tight, out _);
         }
 
-        // During the opening survey every village has a reserved fallback
-        // before any one of them can take a roomier site. The ledger exists
-        // only until their actual records are created.
-        internal sealed class OpeningSurvey
+        // Neighbouring candidates repeatedly test the very same 6x6 dry
+        // footprint. Share that geometry for one monthly pass. New farms,
+        // occupations and stages still take effect on the next candidate.
+        internal class VillageSurvey
         {
-            readonly EmpireWorld world;
+            protected readonly EmpireWorld world;
             readonly Dictionary<int,SettlementGround.Footing> measured = new();
-            internal readonly HashSet<int> Occupied;
 
-            internal OpeningSurvey(EmpireWorld world)
-            {
-                this.world = world;
-                Occupied = new HashSet<int>(PioneerLand.RuralSites(world));
-            }
+            internal VillageSurvey(EmpireWorld world) { this.world = world; }
+
+            internal bool Hamlet(int tile) =>
+                SettlementGround.TryFooting(world.Map,tile,true,out var foot) &&
+                Clear(world,tile,foot,Radius(SubordinateSettlementStage.Hamlet),true,
+                    null,PioneerLand.RuralSites(world),-1,out _,out _,this);
 
             // The land and the river curves do not change during one survey.
             // Reuse even a failed survey. Village and town plots differ in size.
@@ -64,6 +64,19 @@ namespace EmpireCraft.Core
                     measured.Add(key,foot);
                 }
                 return foot.Scale > 0;
+            }
+        }
+
+        // During the opening survey every village has a reserved fallback
+        // before any one of them can take a roomier site. The ledger exists
+        // only until their actual records are created.
+        internal sealed class OpeningSurvey : VillageSurvey
+        {
+            internal readonly HashSet<int> Occupied;
+
+            internal OpeningSurvey(EmpireWorld world) : base(world)
+            {
+                Occupied = new HashSet<int>(PioneerLand.RuralSites(world));
             }
 
             internal bool Farm(int tile, out bool tight, out double room)
@@ -78,7 +91,7 @@ namespace EmpireCraft.Core
 
         static bool Clear(EmpireWorld world, int tile, SettlementGround.Footing foot, double radius,
             bool village, HashSet<int> reserved, HashSet<int> rural, int suburbOf,
-            out bool tight, out double room, OpeningSurvey survey = null)
+            out bool tight, out double room, VillageSurvey survey = null)
         {
             tight = false;
             var map = world.Map;
@@ -86,9 +99,17 @@ namespace EmpireCraft.Core
             double unit = 2 * Math.PI / map.Width;
             // Include the sub-tile displacement chosen by TryFooting on each
             // shore. At a pole this band may cover every longitude in a row.
-            double widestGap = !village ? TownBelt : survey != null ? FarmBelt : Headland * 2;
+            bool opening = survey is OpeningSurvey;
+            double widestGap = !village ? TownBelt : opening ? FarmBelt : Headland * 2;
             room = widestGap;
-            int reach = (int)Math.Ceiling((radius + Stockade + widestGap) * SettlementGround.MetreInTiles + 1);
+            // In a live campaign, founding the next settlement also draws a
+            // new local border. Keep the old farm lane on its original side.
+            // CityViewTerrain gives a village half of a village-to-village
+            // frontage and 38% of a village-to-capital frontage. An opening
+            // survey has no existing farm rights yet.
+            double farmRange=!opening && rural?.Count>0 ?
+                (CityLayout.FarmLaneReach+Yard)/(village?.5:.38):0;
+            int reach = (int)Math.Ceiling(Math.Max(radius + Stockade + widestGap,farmRange) * SettlementGround.MetreInTiles + 1);
             double lat = Math.Min(Math.PI * .5, Math.Abs(foot.Latitude) + (reach + 1) * unit);
             int east = Math.Min(map.Width / 2, (int)Math.Ceiling(reach / Math.Max(.0001, Math.Cos(lat))) + 1);
             for (int dy = -reach; dy <= reach; dy++)
@@ -106,10 +127,14 @@ namespace EmpireCraft.Core
                         SettlementGround.TryFooting(map,near,farm,out other);
                     if (!found) continue;
                     double theirRadius = Stockade;
+                    bool planted=false;
                     if (farm)
                     {
                         var record = RuralSettlementSystem.At(near % map.Width, near / map.Width);
-                        theirRadius = Radius(ProvinceSettlementSystem.StageOf(record));
+                        var stage=ProvinceSettlementSystem.StageOf(record);
+                        theirRadius = Radius(stage);
+                        planted=farmRange>0 && stage<=SubordinateSettlementStage.Town && record?.trade==LivelihoodSystem.Farm &&
+                            !record.cleared && !record.fort && record.ruined_at<0;
                     }
                     // A town that has already outgrown its wall may establish
                     // an attached suburb. Its houses can share a local lane
@@ -119,11 +144,12 @@ namespace EmpireCraft.Core
                     double gap = attached ? Street : farm || village ? Headland : TownBelt;
                     double minimum = ours * foot.Scale + theirRadius * other.Scale +
                         gap * Math.Min(foot.Scale, other.Scale);
+                    if(planted)minimum=Math.Max(minimum,farmRange*other.Scale);
                     double a = Math.Sin((foot.Latitude - other.Latitude) * .5);
                     double b = Math.Sin((foot.Longitude - other.Longitude) * .5);
                     double limit = Math.Sin(minimum * .5);
                     double distance = a*a + b*b * Math.Cos(foot.Latitude) * Math.Cos(other.Latitude);
-                    if (survey != null || !village && !farm && distance < limit*limit)
+                    if (opening || !village && !farm && distance < limit*limit)
                     {
                         double arc = 2 * Math.Asin(Math.Sqrt(Math.Min(1,distance)));
                         double free = (arc - ours * foot.Scale - theirRadius * other.Scale) / Math.Min(foot.Scale, other.Scale);

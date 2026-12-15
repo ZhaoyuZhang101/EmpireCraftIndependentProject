@@ -10,6 +10,9 @@ namespace Orbis.Flat
     {
         public long RuralYears;
         public int RuralTechnology=-1;
+        // Saved number of 150 m survey steps preceding the return lane.
+        // Zero supplies a fixed reference for new or independent plans.
+        public int MarketSteps;
     }
 
     // SettleVillage admits at most 21 numbered building sites. Three bits
@@ -163,6 +166,7 @@ namespace Orbis.Flat
     public sealed partial class CityLayout
     {
         public static double VillageHouseReach(int stage)=>56+stage*17;
+        public const double FarmLaneReach=190;
 
         // Rectangles in local land-survey coordinates. A common long axis
         // follows each farm road, so neighbouring owners share a headland.
@@ -289,7 +293,7 @@ namespace Orbis.Flat
                 for(int side=-1;side<=1 && fields<budget;side+=2)
                 {
                     var shoulder=a+axis*((step+.5)*spacing);
-                    if((shoulder-site.Centre).Length>190)continue;
+                    if((shoulder-site.Centre).Length>FarmLaneReach)continue;
                     double depth=pass switch {0=>rng.Range(52,108),1=>rng.Range(32,54),2=>rng.Range(19,32),_=>rng.Range(11,19)};
                     var p=shoulder+axis.Perp*(side*(g.PavedHalfWidth(e.Class)+depth*.5+1.7));
                     double longSide=Math.Max(10,Math.Min(spacing-1.6,width*1.3));

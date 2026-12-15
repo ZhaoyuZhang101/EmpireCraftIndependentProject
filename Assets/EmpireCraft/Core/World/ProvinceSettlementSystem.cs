@@ -348,6 +348,7 @@ namespace EmpireCraft.Core
 
             var map = world.Map;
             var provinces = map.NaturalProvinces;
+            SettlementSpacing.VillageSurvey survey = null;
 
             for (int i = 0; i < world.Cities.Count; i++)
             {
@@ -398,7 +399,8 @@ namespace EmpireCraft.Core
 
                     float score = EmpireBootstrap.SiteScore(world, tile) + map.Fertility[tile] * 1.5f;
                     if (score < 0f || (candidateByProvince.TryGetValue(pid, out var cur) && score <= cur.score)) continue;
-                    if (SettlementSpacing.Village(world, tile, SubordinateSettlementStage.Hamlet))
+                    survey ??= new SettlementSpacing.VillageSurvey(world);
+                    if (survey.Hamlet(tile))
                         candidateByProvince[pid] = (tile, score);
                 }
 

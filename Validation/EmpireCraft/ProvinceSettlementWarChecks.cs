@@ -19,6 +19,7 @@ public static partial class RulesChecks
         CheckAllSettlementsRequiredCaptureIncludingVillages();
         CheckReverseOrderCaptureAndDistrictBinding();
         CheckSubordinateStageSaveRoundTrip();
+        CheckEstablishedFarmFrontage();
         CheckDecoupledAdministrativePlanning();
         CheckCultureSpecificProvinceNaming();
         CheckPerCulturePlayerProvinceRename();
@@ -306,6 +307,31 @@ public static partial class RulesChecks
         }
     }
 
+    static void CheckEstablishedFarmFrontage()
+    {
+        var world=PioneerFixture();
+        var map=world.Map;
+        var survey=new SettlementSpacing.VillageSurvey(world);
+        foreach(int start in new[]{31,62})
+        {
+            var farm=RuralSettlementSystem.Add(start,16,false,1,false);
+            farm.trade=LivelihoodSystem.Farm;
+            farm.trade_manual=true;
+            int shortWalk=map.Index(start+4,16);
+            int longWalk=map.Index(start+8,16);
+            Check(!survey.Hamlet(shortWalk) && survey.Hamlet(longWalk),
+                "A shared monthly survey must see newly established farming rights.");
+            Check(!SettlementSpacing.Village(world,shortWalk,SubordinateSettlementStage.Hamlet),
+                "The half-way boundary would turn the existing village road through planted ground.");
+            Check(SettlementSpacing.Village(world,longWalk,SubordinateSettlementStage.Hamlet),
+                "An independent hamlet can use an empty site farther down the same road.");
+            farm.trade=LivelihoodSystem.Forest;
+            Check(survey.Hamlet(shortWalk),"Only footing can be cached during a monthly survey, not farm rights.");
+            Check(SettlementSpacing.Village(world,shortWalk,SubordinateSettlementStage.Hamlet),
+                "A forestry yard with no fields should not claim the farm headland.");
+        }
+    }
+
     static void CheckSubordinateStageSaveRoundTrip()
     {
         var world = BuildFourProvinceWorld("PROV-SAVE", out var capital, out _, out _, out var anchors);
@@ -325,6 +351,7 @@ public static partial class RulesChecks
         Check(VillageHistory.Register(all,1,0,2)==all && VillageHistory.Register(all,2,2400,0)==all,
             "Depopulation and takeover must preserve earlier houses.");
         h.building_periods=all;
+        h.market_road=new RuralSettlement.MarketRoad{seed=h.seed,first=Math.PI/7,second=3.419511134,steps=24};
         var bytes = EmpireSave.Encode(world);
         var restored = EmpireSave.Decode(bytes, world.Map);
         restored.Activate();
@@ -336,6 +363,11 @@ public static partial class RulesChecks
             "Hamlet stage survives save/load.");
         Check(rh.building_periods==all && VillageHistory.Read(rh.building_periods,20,-1)==5,
             "Last home survives real save/load without 53-bit JSON precision loss.");
+        Check(rh.market_road?.Matches(rh.seed)==true && !rh.market_road.Matches(rh.seed+1) &&
+            rh.market_road.first==h.market_road.first && rh.market_road.second==h.market_road.second &&
+            rh.market_road.steps==24,"Village market bearings, survey count and explicit rerolls survive load.");
+        rh.market_road.steps=int.MaxValue;
+        Check(!rh.market_road.Matches(rh.seed),"Damaged save must not trigger an unbounded village route.");
         Check(rs != null && ProvinceSettlementSystem.StageOf(rs) == SubordinateSettlementStage.SmallCity && rs.stage == 3,
             "SmallCity stage survives save/load.");
         Check(rl != null && ProvinceSettlementSystem.StageOf(rl) == SubordinateSettlementStage.LargeCity && rl.stage == 4,
@@ -347,6 +379,8 @@ public static partial class RulesChecks
         var legacyWalled = Newtonsoft.Json.JsonConvert.DeserializeObject<RuralSettlement>("{\"x\":1,\"y\":2,\"town\":true,\"walled\":true,\"size\":4}");
         Check(legacyVillage.stage == -1 && ProvinceSettlementSystem.StageOf(legacyVillage) == SubordinateSettlementStage.Village,
             "Legacy village save resolves to Village.");
+        Check(legacyVillage.market_road==null && !Newtonsoft.Json.JsonConvert.SerializeObject(legacyVillage).Contains("market_road"),
+            "Do not generate a road record just for reading a legacy save.");
         Check(legacyVillage.building_periods==0 && !Newtonsoft.Json.JsonConvert.SerializeObject(legacyVillage).Contains("building_periods"),
             "Reading a legacy village should not emit a phantom period record.");
         long adopted=ProvinceSettlementSystem.Periods(legacyVillage,0,5);
