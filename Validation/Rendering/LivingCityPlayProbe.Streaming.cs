@@ -60,6 +60,15 @@ namespace Orbis.Flat
         internal int ValidationOpen=>surveyed.Length;
         internal object ValidationRoutes=>routes;
         internal int ValidationRetained=>continuingWalks.Count;
+        // A* can finish between DrawPeople and the editor's next frame
+        // continuation. Census publishes the new seats on the next draw.
+        internal bool ValidationSeatsReady=>routes?.Ready==true && censusMonth>=0 && continuingWalks.Count==0;
+        internal void ValidationApproved(HashSet<TownCrowdRoute> result)
+        {
+            result.Clear();
+            result.UnionWith(continuingWalks);
+            if(ValidationSeatsReady)result.UnionWith(routes.Routes);
+        }
         internal object ValidationService=>transit;
         internal object ValidationPlan=>plan;
         internal int ValidationVertexCount=>streetBed ? streetBed.vertexCount : 0;
@@ -73,6 +82,75 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // Capture identity and actual sample values, not just references to a
+        // live resident array. Compare the last frame of each replacement
+        // with its immediate predecessor, including the second publication.
+        sealed class WalkHandover
+        {
+            readonly Dictionary<TownPersonRef,(TownCrowdResident who,Vector2 at,float wait)> before=new();
+            readonly HashSet<TownCrowdRoute> approved=new();
+            int expected,changes,jumps,reset,cycles,unlisted,stale;
+            float biggest;
+            bool waiting;
+
+            internal void Tick(LivingCitySurface layer,bool graph,int frame)
+            {
+                var paths=layer.ValidationPedestrianPaths;
+                if(graph && before.Count>0)
+                {
+                    layer.ValidationApproved(approved);
+                    waiting=true;
+                }
+                if(waiting && !layer.ValidationSeatsReady)
+                    foreach(var r in layer.Residents)
+                        if(r.Drawn && r.AtWork==null && !r.AtCourt && !r.AtNight &&
+                            r.Companion==null && !approved.Contains(r.Route))stale++;
+                if(waiting && layer.ValidationSeatsReady)
+                {
+                    int eligible=0,kept=0,drawn=0,shift=0,forgot=0,missing=0;
+                    float farthest=0;
+                    foreach(var r in layer.Residents)
+                    {
+                        if(!before.TryGetValue(r.Person,out var old) || !approved.Contains(old.who.Route) ||
+                            !old.who.Continues(layer.Site,r.Record,r.Companion,old.who.Route,r.Appearance) ||
+                            r.AtWork!=null || r.AtCourt || r.AtNight)continue;
+                        eligible++;
+                        if(old.who==r)kept++;
+                        if(!paths.Routes.Contains(old.who.Route))missing++;
+                        if(r.TrafficWait+.0001f<old.wait)forgot++;
+                        if(!r.Drawn)continue;
+                        drawn++;
+                        float d=Vector2.Distance(old.at,r.Position);
+                        if(d>1.35f)shift++;
+                        farthest=Mathf.Max(farthest,d);
+                    }
+                    Report($"HANDOVER {frame} approved={approved.Count} eligible={eligible} same={kept} drawn={drawn} "+
+                        $"droppedPath={missing} waitLoss={forgot} jumps={shift} maxStep={farthest:F3}m new={layer.RouteSearches}");
+                    Check(layer.RouteSearches>0 && paths.Routes.Count<=CityStreetPaths.MaxRoutes,"no new departure or overflow");
+                    cycles++;
+                    expected+=eligible;
+                    changes+=eligible-kept;
+                    unlisted+=missing;
+                    jumps+=shift;
+                    reset+=forgot;
+                    biggest=Mathf.Max(biggest,farthest);
+                    waiting=false;
+                }
+                before.Clear();
+                foreach(var r in layer.Residents)
+                    if(r.Drawn && r.AtWork==null && !r.AtCourt && !r.AtNight && r.Companion==null)
+                        before.Add(r.Person,(r,r.Position,r.TrafficWait));
+            }
+
+            internal void Verify()
+            {
+                Report($"HANDOVERS completed={cycles} eligible={expected} changed={changes} lostRoute={unlisted} "+
+                    $"jumps={jumps} waitLoss={reset} stale={stale} maxStep={biggest:F3}m");
+                Check(!waiting && cycles>0 && expected>0 && changes==0 && unlisted==0 && jumps==0 && reset==0 && stale==0,
+                    "visible traveller changed a valid walk, lost a kerb wait or jumped on graph publication");
+            }
+        }
+
         static async Task CheckStreetStreaming()
         {
             CityMapLayer.PreviewEra=5;
@@ -92,6 +170,7 @@ namespace Orbis.Flat
             int maxShared=0,maxOpen=0,loss=0,moved=0,started=0;
             LivingCitySurface.Commuter original=null;
             int repeated=0,originalCount=0,previousGraph=-100,rapid=0;
+            var handover=new WalkHandover();
             TownCrowdResident[] walkers=null;
             int absent=0,empty=0,first=-1,active=0,updates=0,retained=int.MaxValue;
             for(int i=0;i<340;i++)
@@ -118,17 +197,18 @@ namespace Orbis.Flat
                     if(layer.ResidentCount==0)absent++;
                     if(layer.WalkersDrawn==0)empty++;
                     if(!layer.ValidationPedestrianPaths.Ready && layer.WalkersDrawn>0)active++;
-                    if(graph || (layer.ValidationPedestrianPaths.Ready && layer.RouteSearches>0 && updates<paths.Count))
+                    if(graph || (layer.ValidationSeatsReady && layer.RouteSearches>0 && updates<paths.Count))
                     {
                         int kept=0;
                         for(int j=0;j<Math.Min(walkers.Length,layer.ResidentCount);j++)
                             if(walkers[j]==layer.Residents[j])kept++;
                         if(i>first)retained=Math.Min(kept,retained);
-                        if(layer.ValidationPedestrianPaths.Ready)updates=paths.Count;
+                        if(layer.ValidationSeatsReady)updates=paths.Count;
                         int reused=layer.ValidationPedestrianPaths.Routes.Count(t=>walkers.Any(w=>w.Route==t));
-                        Report($"WALK {i} graph={paths.Count} ready={layer.ValidationPedestrianPaths.Ready} valid={layer.ValidationRetained} reused={reused} kept={kept}/{walkers.Length} residents={layer.ResidentCount} drawn={layer.WalkersDrawn} routes={layer.RoutedPaths} searches={layer.RouteSearches}");
+                        Report($"WALK {i} graph={paths.Count} ready={layer.ValidationPedestrianPaths.Ready} census={layer.ValidationSeatsReady} valid={layer.ValidationRetained} reused={reused} kept={kept}/{walkers.Length} residents={layer.ResidentCount} drawn={layer.WalkersDrawn} routes={layer.RoutedPaths} searches={layer.RouteSearches}");
                     }
                 }
+                handover.Tick(layer,graph,i);
                 if(graph || route || maxShared<layer.ValidationShared || maxOpen<layer.ValidationOpen)
                     Report($"PUBLICATION {i} street={layer.Site.Key} opened={layer.ValidationOpen} neighbours={layer.ValidationShared} walks={paths.Count} traffic={services.Count} cars={layer.Riders.Count}");
                 maxShared=Math.Max(maxShared,layer.ValidationShared);
@@ -175,6 +255,7 @@ namespace Orbis.Flat
             Check(first>=0 && updates>1 && absent==0 && empty==0 && active>0 && retained>0,
                 "a neighbouring pavement publication cleared the occupied street");
             Check(before==layer.ValidationStreetID && vertex==layer.ValidationVertexCount,"complete main paving uploaded repeatedly");
+            handover.Verify();
         }
     }
 }

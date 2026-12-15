@@ -21,7 +21,8 @@ namespace Orbis.Flat
         sealed class TripSurvey
         {
             internal readonly Func<Vector2,bool> onApproach;
-            internal HashSet<TownCrowdRoute> continuing;
+            internal HashSet<long> occupied;
+            internal TownCrowdRoute lastWalk;
             internal readonly Dictionary<GraphNode,float> clearance;
             internal readonly HashSet<(GraphNode,GraphNode)> marked = new();
             internal readonly HashSet<GraphNode> interior = new();
@@ -67,7 +68,7 @@ namespace Orbis.Flat
         internal CityStreetPaths(AstarPath engine, CityGrowth city, Vector3 focus, Func<CityPoint,CityPoint,bool> closed,
             IReadOnlyList<(CityPoint a, CityPoint b, float room)> footways, IReadOnlyList<(CityPoint a, CityPoint b)> crossings,
             Func<Vector2,bool> onApproach=null, (int own,float min,float max) projection=default,
-            HashSet<TownCrowdRoute> continuing=null)
+            IReadOnlyList<TownCrowdRoute> occupied=null,bool allVisible=false)
         {
             this.engine = engine;
             era = city.Era;
@@ -117,7 +118,7 @@ namespace Orbis.Flat
                         if (vertices.TryGetValue(key,out var node)) return node;
                         return vertices[key] = At(-1,p,0);
                     }
-                    if (footways == null) { continuing?.Clear(); return; }
+                    if (footways == null) return;
                     int index=0;
                     foreach (var (a,b,room) in footways)
                     {
@@ -161,12 +162,17 @@ namespace Orbis.Flat
                             survey.marked.Add((x,y)); survey.marked.Add((y,x));
                         }
                     }
-                    if(continuing!=null && continuing.Count!=0)
+                    if(occupied!=null)
                     {
-                        // Validate against the clipped, gate-filtered graph before the
-                        // first new request. No old GraphNode survives the work item.
-                        continuing.RemoveWhere(w=>!StillWalkable(w,vertices));
-                        survey.continuing=continuing;
+                        // Keep actual trips on their newly validated pavement.
+                        // Offer the last slot to a new departure unless
+                        // every single trip still has a walker in view.
+                        foreach(var walk in occupied)
+                        {
+                            if(!StillWalkable(walk,vertices))continue;
+                            if(!allVisible && Routes.Count==MaxRoutes-1){survey.lastWalk=walk;break;}
+                            KeepWalk(walk,vertices);
+                        }
                     }
                     return;
                 }
@@ -196,7 +202,7 @@ namespace Orbis.Flat
                     }
                 }
             });
-            if (points.Count < 2) return;
+            if (points.Count < 2 || Routes.Count==MaxRoutes) return;
             // Survey points are very dense around joins and crossings. Distribute
             // trips by metres of street instead of by the order of nearby vertices.
             int n = candidates.Count;
@@ -235,6 +241,25 @@ namespace Orbis.Flat
                 last=at;
             }
             return true;
+        }
+
+        // A retained route owns local metre samples only. Charge every
+        // shared edge to the replacement graph's capacity, exactly as for
+        // a fresh search. Never retain any nodes from the previous graph.
+        void KeepWalk(TownCrowdRoute route,Dictionary<Int3,PointNode> vertices)
+        {
+            PointNode Vertex(Vector2 p)=>vertices[(Int3)new Vector3(p.x,0,p.y)];
+            var previous=Vertex(route.Stop(0).at);
+            var last=Vertex(route.Stop(route.StopCount-1).at);
+            survey.occupied??=new HashSet<long>();
+            if(!survey.occupied.Add(Endpoints(previous,last)))return;
+            for(int i=1;i<route.StopCount;i++)
+            {
+                var next=Vertex(route.Stop(i).at);
+                ChargeWalk(previous,next,Point(previous),Point(next));
+                previous=next;
+            }
+            Routes.Add(route);
         }
 
         // Only choose trips as the two A* slots become available. A failed
@@ -301,7 +326,10 @@ namespace Orbis.Flat
                     int door=EarlierDoor(from,best);
                     if(door>=0 && used.Add(Pair(door,best)))from=door;
                 }
-                yield return (from,best);
+                // Account for the original candidate in the demand field,
+                // without re-querying a trip already seated on this graph.
+                if(survey.occupied==null || !survey.occupied.Contains(Endpoints(points[from],points[best])))
+                    yield return (from,best);
                 if (demand==null || i>=MaxRoutes) continue;
                 var there=Point(points[best]);
                 for (int j=0;j<n;j++)
@@ -346,6 +374,19 @@ namespace Orbis.Flat
         }
 
         static long Pair(int a,int b) => ((long)Math.Min(a,b)<<32) | (uint)Math.Max(a,b);
+        static long Endpoints(GraphNode a,GraphNode b)=>Pair((int)a.NodeIndex,(int)b.NodeIndex);
+
+        void ChargeWalk(GraphNode a,GraphNode b,Vector2 from,Vector2 to)
+        {
+            long edge=Endpoints(a,b);
+            survey.tripsOnEdge.TryGetValue(edge,out int count);
+            survey.tripsOnEdge[edge]=count+1;
+            // Keep local foot traffic visible in a close view.
+            var mid=(from+to)*.5f;
+            float proximity=Mathf.Clamp01(1f-(mid-centre).sqrMagnitude/(44f*44f));
+            survey.stretches.Add((edge,Routes.Count,Vector2.Distance(from,to)*(1f+proximity)));
+        }
+
         // Trips that use the same physical pavement in either direction share
         // its capacity. Only a finished A* window reaches the census.
         void FinishSurvey()
@@ -408,16 +449,7 @@ namespace Orbis.Flat
                     if (era>=4)
                     {
                         for (int i=1;i<way.Length;i++)
-                        {
-                            long edge=Pair((int)p.path[i-1].NodeIndex,(int)p.path[i].NodeIndex);
-                            survey.tripsOnEdge.TryGetValue(edge,out int count);
-                            survey.tripsOnEdge[edge]=count+1;
-                            // Keep local foot traffic visible in a close view.
-                            var mid=(way[i-1]+way[i])*.5f;
-                            float proximity=Mathf.Clamp01(1f-(mid-centre).sqrMagnitude/(44f*44f));
-                            float metres=Vector2.Distance(way[i-1],way[i]);
-                            survey.stretches.Add((edge,Routes.Count,metres*(1f+proximity)));
-                        }
+                            ChargeWalk(p.path[i-1],p.path[i],way[i-1],way[i]);
                     }
                     TownDistrict district = (pair.start % 5) switch
                     {
@@ -425,9 +457,8 @@ namespace Orbis.Flat
                         2 => TownDistrict.Civic, _ => TownDistrict.Production
                     };
                     var route=new TownCrowdRoute(way,district,half,half,null,era>=4,cross,space,interior);
-                    if(survey.continuing!=null)
-                        foreach(var prior in survey.continuing)
-                            if(prior.SameWalk(route)){route=prior;break;}
+                    // The last free slot can rediscover the very same walk.
+                    if(survey.lastWalk?.SameWalk(route)==true)route=survey.lastWalk;
                     Routes.Add(route);
                     if (Routes.Count==MaxRoutes) EndSelection();
                 });

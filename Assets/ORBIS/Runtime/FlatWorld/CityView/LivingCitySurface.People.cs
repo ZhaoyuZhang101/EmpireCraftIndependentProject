@@ -16,6 +16,7 @@ namespace Orbis.Flat
         readonly List<TownCrowdResident> residents = new List<TownCrowdResident>(TownCrowdPopulation.Capacity);
         CityStreetPaths routes;
         readonly HashSet<TownCrowdRoute> continuingWalks=new(CityStreetPaths.MaxRoutes);
+        readonly List<TownCrowdRoute> occupiedWalks=new(CityStreetPaths.MaxRoutes);
         int censusMonth = -1, censusRevision;
         float streetTime, streetDelta;
 
@@ -188,9 +189,15 @@ namespace Orbis.Flat
                         if (friend!=null && world.Lives.For(friend)?.Friend==p.Id &&
                             !represented.Contains(friend.Id) && Eligible(friend,ledger))
                         {
+                            int start=filled;
+                            if(filled<previous && residents[filled].Record==p && residents[filled].Companion==friend)
+                            {
+                                int meeting=routes.Routes.IndexOf(residents[filled].Route);
+                                if(meeting>=0)start=meeting;
+                            }
                             for (int i=0;i<n;i++)
                             {
-                                var path=routes.Routes[(filled+i)%n];
+                                var path=routes.Routes[(start+i)%n];
                                 if (!path.ConversationSpot(out float where)) continue;
                                 Resident(p,path,friend,where);
                                 Resident(friend,path,p,where);
@@ -238,6 +245,16 @@ namespace Orbis.Flat
             return false;
         }
 
+        bool CollectWalks()
+        {
+            foreach(var r in residents)
+                if(r.Drawn && !occupiedWalks.Contains(r.Route))occupiedWalks.Add(r.Route);
+            if(occupiedWalks.Count==CityStreetPaths.MaxRoutes)return true;
+            foreach(var r in residents)
+                if(!r.Drawn && !occupiedWalks.Contains(r.Route))occupiedWalks.Add(r.Route);
+            return false;
+        }
+
         void DrawPeople()
         {
             WalkersDrawn = BuildersDrawn = 0;
@@ -248,14 +265,13 @@ namespace Orbis.Flat
             }
             if (refreshFootways || routes == null || !routes.HasCentre(frame.Centre))
             {
-                // An adjacent sheet arriving in the same city is not a move to
-                // a different town. Let validated walkers finish their strides
-                // while A* budgets the new 22 trips over the next few frames.
+                // Give visible households first claim on unchanged pavement.
+                // A blockade or a move to a different town starts from scratch.
+                bool allVisible=false;
                 if(refreshFootways && routes!=null && routes.HasCentre(frame.Centre) &&
                     residents.Count!=0 && !Town.UnderSiegeBlockade)
                 {
-                    continuingWalks.Clear();
-                    foreach(var resident in residents)continuingWalks.Add(resident.Route);
+                    allVisible=CollectWalks();
                     ReleaseSurvey();
                     ClearWalkers();
                 }
@@ -271,7 +287,11 @@ namespace Orbis.Flat
                         max=Mathf.Max(max,scale);
                     }
                 routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,SealedByWall,footways,crossings,
-                    walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),continuingWalks);
+                    walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible);
+                occupiedWalks.Clear();
+                continuingWalks.Clear();
+                // Before Step, only walks verified on the new graph are here.
+                foreach(var walk in routes.Routes)continuingWalks.Add(walk);
             }
             routes.Step();
             bool pending=!routes.Ready;

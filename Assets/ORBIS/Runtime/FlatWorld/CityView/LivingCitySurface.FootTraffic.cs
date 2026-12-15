@@ -26,8 +26,27 @@ namespace Orbis.Flat
                                                  : Mathf.Clamp(path.Length,46f,137f);
                 cadence[i]=1f/weight;
             }
+            // A new street can lower a route's quota. Seat its visible
+            // walkers first. On a household-only revision keep every seat,
+            // including those above quota on the last street survey.
+            // The first census has no claims and keeps the original order.
+            Array.Clear(reservations,0,n);
+            int existing=Math.Min(residents.Count,count);
+            for(int slot=0;slot<count;slot++)
+            {
+                streetRank[slot]=-1;
+                if(slot>=existing)continue;
+                var old=residents[slot];
+                if(continuingWalks.Count!=0 && (!old.Drawn || old.AtWork!=null || old.AtCourt))continue;
+                int route=routes.Routes.IndexOf(old.Route);
+                if(route<0)continue;
+                streetSlots[slot]=route;
+                streetRank[slot]=walkingSlots[route]++;
+                reservations[route]++;
+            }
             for (int slot=0;slot<count;slot++)
             {
+                if(streetRank[slot]>=0)continue;
                 float best=float.MaxValue;
                 int next=0;
                 for (int i=0;i<n;i++)
@@ -38,7 +57,8 @@ namespace Orbis.Flat
                     best=score;
                 }
                 streetSlots[slot]=next;
-                streetRank[slot]=walkingSlots[next]++;
+                if(existing==0)streetRank[slot]=walkingSlots[next];
+                walkingSlots[next]++;
             }
             if (residents.Count==0)return;
 
@@ -46,16 +66,11 @@ namespace Orbis.Flat
             // walk for its own households before handing vacant slots to new
             // itineraries. A route gaining one passenger must not shift every
             // subsequent resident to the next street.
-            Array.Clear(reservations,0,n);
-            int existing=Math.Min(residents.Count,count);
-            for(int slot=0;slot<count;slot++)
+            for(int slot=0;slot<existing;slot++)
             {
-                int original=slot<existing ? routes.Routes.IndexOf(residents[slot].Route) : -1;
-                if(original<0 || reservations[original]>=walkingSlots[original])
-                {
-                    streetRank[slot]=-1;
-                    continue;
-                }
+                if(streetRank[slot]>=0)continue;
+                int original=routes.Routes.IndexOf(residents[slot].Route);
+                if(original<0 || reservations[original]>=walkingSlots[original])continue;
                 streetSlots[slot]=original;
                 streetRank[slot]=reservations[original]++;
             }
