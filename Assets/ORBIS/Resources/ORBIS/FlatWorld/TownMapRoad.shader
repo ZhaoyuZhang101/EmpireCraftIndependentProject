@@ -145,8 +145,11 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                             // A translucent cartographic guide between the two
                             // portals. It never becomes a surface rail at street zoom.
                             half3 trace = lerp(half3(.155,.349,.523),half3(.928,.972,1),rim);
-                            float opacity = (.18+.72*paper)*(1-smoothstep(.86-aa,.99+aa,edge));
-                            opacity *= 1-smoothstep(.0,.83,_CityStreetBlend);
+                            // Keep the guide legible while the city is still a
+                            // printed sheet. The actual 3-D tunnel has no rails
+                            // at street level, so retire the ink at that handoff.
+                            float opacity = (.26+.67*paper)*(1-smoothstep(.86-aa,.99+aa,edge));
+                            opacity *= 1-smoothstep(.47,.995,_CityStreetBlend);
                             return fixed4(GammaToLinearSpace(trace)*max(i.illumination,.71h),opacity);
                         }
                     }
