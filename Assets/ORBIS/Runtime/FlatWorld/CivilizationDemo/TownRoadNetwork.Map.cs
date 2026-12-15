@@ -351,9 +351,24 @@ namespace Orbis.Flat
             {
                 Meet(A,a,true);
                 Meet(B,b,false);
-                if(leftSet && rightSet && Separation(way[0],way[1])<angle*1.9)
+                if(leftSet && rightSet && Separation(way[0],way[1])<angle*1.9 &&
+                    !(a.StoneGates && b.StoneGates))
                     return (Fillet(A,left,B,right),start,end);
             }
+            // Keep a short, straight threshold on the outside of a stone
+            // gate. The approach may turn sharply onto a retained A* waypoint.
+            // Subdivide the apron so corner smoothing cannot shave the doorway.
+            void Threshold(TownSite site,CityStreetAccess.Entry gate,bool first)
+            {
+                int at=first?0:way.Count-1;
+                double gap=Separation(way[at],way[at+(first?1:-1)])/site.Scale;
+                if(gap<8 || gap>100)return;
+                double reach=Math.Min(6,gap*.31);
+                for(int j=1;j<=3;j++)
+                    way.Insert(first?j:way.Count-j,gate.World(site,reach*j/3));
+            }
+            if(leftSet && a.StoneGates)Threshold(A,left,true);
+            if(rightSet && b.StoneGates)Threshold(B,right,false);
             // The gateway has a short straight throat before the first bend.
             if (leftSet && a.Pioneer && Separation(way[0],way[1])>A.Scale*6)
                 way.Insert(1,left.World(A,3));

@@ -56,6 +56,7 @@ namespace Orbis.Flat
 
         bool PostOpen(TownRoadNetwork.Link link,TownSite other) =>
             link.Open && !link.Building && link.Road!=null && link.Road.TotalLength>0 &&
+            link.Road.IsPrinted && link.Road.BuiltProgress>=.99999f && link.RejectedA==null && link.RejectedB==null &&
             Town?.UnderSiegeBlockade!=true && Roads.SettlementOf?.Invoke(other)?.UnderSiegeBlockade!=true;
 
         bool ReadApproaches(bool force)
@@ -128,7 +129,8 @@ namespace Orbis.Flat
                 if(!dims.IntersectRay(localRay,out float d) || d>=nearest)continue;
                 nearest=d; hit=index;
             }
-            if(hit<0 || (HouseAt(pixel,out float roof)!=null && roof<nearest))return false;
+            if(hit<0 || (HouseAt(pixel,out float roof)!=null && roof<nearest) ||
+                (HitGate(pixel,out _,out float tower) && tower<nearest))return false;
             var sign=roadSigns[hit];
             text=sign.Kind==StreetPlate.Crossing?"人行横道":
                  sign.Kind==StreetPlate.Destination?"前往 "+sign.Text:sign.Text;
@@ -192,6 +194,7 @@ namespace Orbis.Flat
             var g=plan.City.Graph;
             if(g.InPaving(at,.145) || g.Water(at.X,at.Y) || g.Blocked(at.X,at.Y) || SignalPostNear(at,2.25))return false;
             double reach=CityStreetSignArt.Width(kind,text)*.5+.08;
+            if(kind==StreetPlate.Destination && NearGateHouse(at,reach))return false;
             var l=at-along*reach;
             var r=at+along*reach;
             if(access.Parcels.Blocked(l,r,.23) || SealedByWall(l,r))return false;
@@ -209,6 +212,21 @@ namespace Orbis.Flat
             if(!Town.IsUrbanDrySegment(xy,xy))return false;
             roadSigns.Add(new RoadSign(kind,at,along,text,link));
             return true;
+        }
+
+        bool NearGateHouse(CityPoint at,double reach)
+        {
+            foreach(var ring in rings)
+            {
+                if(Fallen(ring))continue;
+                foreach(var portal in ring.Portals)
+                {
+                    var delta=at-portal.Centre;
+                    if(Math.Abs(CityPoint.Dot(delta,portal.Along))>portal.Width*.5+(ring.Timber?1.6:4.9)+reach)continue;
+                    if(Math.Abs(CityPoint.Dot(delta,portal.Outside))<(ring.Timber?3.2:6.9)+reach)return true;
+                }
+            }
+            return false;
         }
 
         void DestinationPost(TownRoadNetwork.Link link,TownSite other,CityStreetAccess access)
@@ -242,6 +260,38 @@ namespace Orbis.Flat
                 length=delta.magnitude;
                 axis=new CityPoint(delta.x,delta.y).Normalized;
                 half=plan.City.Graph.PavedHalfWidth(StreetClass.Street);
+            }
+            if(plan.Era<4)
+            {
+                // Walk beyond the tower on the real bent route. A chord to the
+                // other city may cut across a wall or point into a nearby house.
+                double run=link.Road.TotalLength/site.Scale;
+                CityPoint Along(double m)
+                {
+                    float t=(float)Math.Min(1,m/run);
+                    var q=site.LocalMetres(link.Road.At(first?t:1-t));
+                    return new CityPoint(q.x,q.y);
+                }
+                if(SealedByWall(mouth-axis*2.5,Along(Math.Min(5,run))))return;
+                for(double d=10;d<=Math.Min(33,run*.65);d+=2)
+                {
+                    var near=Along(d-1.7);
+                    var far=Along(d+1.7);
+                    if((far-near).Length<3.15)continue;
+                    var dir=(far-near).Normalized;
+                    for(int side=0;side<3;side++)
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        // Splay the two-sided board slightly on its own verge
+                        // so approaching travellers see its face. Leave room
+                        // for the inboard end, even on the longest name.
+                        var board=(dir+dir.Perp*(sign/3d)).Normalized;
+                        var at=Along(d)+dir.Perp*((half+.84+side*.55)*sign);
+                        if(PlacePost(access,StreetPlate.Destination,at,board,other.Name,link))return;
+                    }
+                }
+                // A bent gate-to-gate street has no safe straight fallback.
+                if(path!=null)return;
             }
             if(length<1.5 || SealedByWall(mouth,mouth+axis*length))return;
             for(int pass=0;pass<4;pass++)

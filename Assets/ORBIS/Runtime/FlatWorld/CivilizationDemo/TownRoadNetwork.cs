@@ -379,7 +379,7 @@ namespace Orbis.Flat
                 if(nearby)
                 {
                     link.Road.SurveyStreet(StreetMaps,link.A,link.B,link.AccessA,link.AccessB,
-                        link.Open && !link.Building && link.RejectedA==null && link.RejectedB==null,corridor);
+                        link.Open && !link.Building && link.RejectedA==null && link.RejectedB==null,corridor,StreetView);
                     if(link.Road.StreetJoin!=null)completedStreets.Add(link.Road.StreetJoin);
                 }
                 link.Road.Refresh(nearby ? nav : null);

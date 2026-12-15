@@ -7,6 +7,24 @@ namespace Orbis.Flat
     {
         readonly double[] widths;
         internal double HalfWidth(StreetClass kind) => widths[(int)kind];
+        // A short paid road may already run from one stone gate to another.
+        // Only pave an existing entrance, never a new opening in a curtain.
+        internal bool StoneMouth(TownSite site, PlanetLocation at, out StreetClass kind, out double half)
+        {
+            kind=default;half=0;
+            if(widths==null || !StoneGates)return false;
+            var local=site.LocalMetres(at);
+            var p=new CityPoint(local.x,local.y);
+            foreach(var gate in gates)
+            {
+                if(CityPoint.Distance(gate.Point,p)>.035 || gate.Kind>=StreetClass.Expressway)continue;
+                kind=gate.Kind;
+                half=Math.Min(2.92,widths[(int)kind]);
+                return half>0;
+            }
+            return false;
+        }
+
         internal bool Mouth(TownSite site, PlanetLocation at, out StreetClass kind, out double half)
         {
             kind=default;

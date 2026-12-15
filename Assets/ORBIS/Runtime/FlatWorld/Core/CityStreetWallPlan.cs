@@ -41,23 +41,39 @@ namespace Orbis.Flat
         const int GroupSize=12;
         readonly (double x0,double y0,double x1,double y1)[] groupBounds=Array.Empty<(double,double,double,double)>();
 
-        public static List<CityStreetWallPlan> Build(CityGrowth city)
+        static List<CityWall> MainWalls(CityGrowth city,List<CityWall> minor)
         {
             var main = new List<CityWall>();
-            var minor = new List<CityWall>();
             foreach (var ring in city.Walls)
             {
                 if (ring.Demolished || ring.Outline==null || ring.Outline.Count<3) continue;
-                (CityGeometry.Contains(ring.Outline,city.Site.Centre) ? main : minor).Add(ring);
+                (CityGeometry.Contains(ring.Outline,city.Site.Centre) ? main : minor)?.Add(ring);
             }
             main.Sort((x,y)=>Math.Abs(CityGeometry.SignedArea(y.Outline)).CompareTo(Math.Abs(CityGeometry.SignedArea(x.Outline))));
+            return main;
+        }
+
+        // A distant map only needs the outer road crossings. Use the same
+        // chord and gate spacing as the street mesh, without subdividing
+        // walls, surveying siege approaches or retaining the growth graph.
+        public static IReadOnlyList<Portal> OuterPortals(CityGrowth city)
+        {
+            var main=MainWalls(city,null);
+            if(main.Count==0)return Array.Empty<Portal>();
+            return new CityStreetWallPlan(main[0],0,city.Graph,null,portalsOnly:true).Portals;
+        }
+
+        public static List<CityStreetWallPlan> Build(CityGrowth city)
+        {
+            var minor = new List<CityWall>();
+            var main = MainWalls(city,minor);
             var rings = new List<CityStreetWallPlan>();
             for (int i=0;i<main.Count;i++) rings.Add(new CityStreetWallPlan(main[i],i,city.Graph,city.Site.Terrain));
             foreach (var hamlet in minor) rings.Add(new CityStreetWallPlan(hamlet,-1,city.Graph,city.Site.Terrain));
             return rings;
         }
 
-        CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets,ICityTerrain terrain)
+        CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets,ICityTerrain terrain,bool portalsOnly=false)
         {
             Wall=wall;
             Rank=rank;
@@ -114,6 +130,7 @@ namespace Orbis.Flat
                 int section=SectionAt(centre);
                 Portals.Add(new Portal(centre,u,u.Perp*winding,station,section/5,section,(right-left).Length));
             }
+            if(portalsOnly)return;
             // Split at the corners and the exact threshold of every opening. No
             // segment straddles a door leaf, irrespective of the zoom level.
             var cuts=new List<double>(vertex);

@@ -45,12 +45,23 @@ namespace Orbis.Flat
         internal int DeckCount {get;private set;}
         internal bool Paved => streetBed && streetBed.vertexCount > 0;
 
+        // Reuse the walls already drawn on this sheet. A retained paper
+        // plan alone must never trigger a 3D survey as the camera zooms out.
+        internal IReadOnlyList<CityStreetWallPlan> StreetWalls(int key,CityViewResult published)
+        {
+            if(!Visible || published==null)return null;
+            if(site.Key==key && ReferenceEquals(plan,published))return rings;
+            foreach(var peer in adjoining)
+                if(peer.site.Key==key && ReferenceEquals(peer.plan,published))return peer.rings;
+            return null;
+        }
+
         // Only detached layout data reaches the worker. The old mesh stays in the command
         // stream until its successor is uploaded, including while panning across a district.
         void PrepareStreets()
         {
             connected.Clear();
-            if(plan.Era>=4)(districtOwner??this).Roads?.StreetConnections(site.Key,connected);
+            if(plan.Era>=2)(districtOwner??this).Roads?.StreetConnections(site.Key,connected);
             PrepareStreetBed();
         }
 

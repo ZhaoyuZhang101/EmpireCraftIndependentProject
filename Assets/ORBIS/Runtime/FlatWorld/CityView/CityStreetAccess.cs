@@ -42,6 +42,7 @@ namespace Orbis.Flat
         internal readonly CityParcelIndex Parcels=new();
         readonly List<Edge> roads = new();
         readonly List<Entry> gates = new();
+        internal readonly bool StoneGates;
         internal bool HasStreets => roads.Count>0;
         internal readonly double Reach;
 
@@ -147,6 +148,21 @@ namespace Orbis.Flat
                     if(b.Footprint!=null) BuildingFootprint+=Math.Abs(CityGeometry.SignedArea(b.Footprint));
                 }
             SurveyDepots(layout);
+            // A ring-street marker may still be several metres inside the
+            // curtain. Match the real road crossing used by the gate mesh,
+            // so wagons and their paving leave along the portal normal.
+            if(Era>=2 && Era<=3 && city.Walls.Count>0)
+            {
+                foreach(var gate in CityStreetWallPlan.OuterPortals(city))
+                {
+                    if(!Nearest(gate.Centre,true,out var road,2) ||
+                        CityPoint.Distance(road.Point,gate.Centre)>1.35 || road.Kind>=StreetClass.Expressway)continue;
+                    gates.Add(new Entry(road.Point,gate.Outside,road.Kind));
+                }
+                if(gates.Count>0){ StoneGates=true; return; }
+            }
+            // Keep legacy ring-street stops for trade. They do not certify a
+            // portal for widening the strip or laying a joint stone pavement.
             // Only the outermost standing perimeter accepts traffic from outside.
             for(int i=city.Walls.Count-1;i>=0;i--)
             {
