@@ -19,6 +19,17 @@ namespace Orbis.Flat
             return new Color32((byte)(c>>16),(byte)(c>>8),(byte)c,tag);
         }
 
+        // Finish uploads independent GPU buffers. A caller building many
+        // consecutive batches can retain just one set of managed arrays.
+        internal int VertexCapacity=>vertices.Capacity;
+        internal void Clear()
+        {
+            vertices.Clear();
+            normals.Clear();
+            colors.Clear();
+            indices.Clear();
+        }
+
         internal Mesh Finish(string name)
         {
             var m = new Mesh { name=name, hideFlags=HideFlags.DontSave };

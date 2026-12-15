@@ -59,16 +59,37 @@ namespace Orbis.Flat
                 return width;
             }
 
+            // Chord error for n equal steps is at most max|f''|/(8*n*n).
+            // Trace's sideways cubic has linear second derivative. Its
+            // endpoint values are also affine in the signed course offset.
+            // Check both extremes of that offset to include either footing.
+            double Curvature(double z)
+            {
+                var delta=(B-A)+(EndOffset-StartOffset)*z;
+                double a=CityPoint.Dot(delta,StartOffset)/Math.Max(.5,CityPoint.Dot(Outside,StartOffset));
+                double b=CityPoint.Dot(delta,EndOffset)/Math.Max(.5,CityPoint.Dot(Outside,EndOffset));
+                return Math.Max(Math.Abs(4*a+2*b),Math.Abs(2*a+4*b));
+            }
+
+            public int SurfaceSteps(double reach,bool detail)
+            {
+                if(!Bends)return 1;
+                // Clamping either handle to the common cap cannot increase
+                // max(|4a+2b|,|2a+4b|), and limits the sum to six caps.
+                double max=Math.Min(6*Math.Min(1.1,Length*.36),Math.Max(Curvature(-reach),Curvature(reach)));
+                return Math.Max(1,(int)Math.Ceiling(Math.Sqrt(max/(8*(detail?.010:.030)))));
+            }
+
             // Follow the shared cross sections. A short Hermite transition
             // softens survey corners without displacing an actual doorway,
             // spreading a sharp turn into a neighbouring street, or lifting
             // the masonry off the ground. Parameter t is monotone along AB.
             public CityPoint Trace(double t,double outward)
             {
+                if(t<=0)return A+StartOffset*outward;
+                if(t>=1)return B+EndOffset*outward;
                 var p=A+StartOffset*outward;
                 var q=B+EndOffset*outward;
-                if(t<=0)return p;
-                if(t>=1)return q;
                 var delta=q-p;
                 double d0=-CityPoint.Dot(delta,StartOffset)/Math.Max(.5,CityPoint.Dot(Outside,StartOffset));
                 double d1=-CityPoint.Dot(delta,EndOffset)/Math.Max(.5,CityPoint.Dot(Outside,EndOffset));

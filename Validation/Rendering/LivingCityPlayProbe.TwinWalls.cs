@@ -8,6 +8,33 @@ namespace Orbis.Flat
 {
     public static partial class LivingCityPlayProbe
     {
+        // Count the real uploaded geometry, including battlements and
+        // jambs. The same old campaign is used for both levels of detail.
+        static void CheckWallSweep(CityStreetWallPlan ring,int key)
+        {
+            var spans=ring.Spans;
+            int n=spans.Count;
+            var scratch=new CityStreetCraft();
+            foreach(bool detail in new[]{false,true})
+            {
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                var sweep=new CityWallSweep(ring.Timber?1:3,CityStreetHouses.Region.East,detail,scratch);
+                for(int i=0;i<n;i++)
+                {
+                    if(spans[i].Gate>=0)continue;
+                    sweep.Add(spans,i,spans[(i+n-1)%n].Gate>=0,spans[(i+1)%n].Gate>=0);
+                }
+                var mesh=sweep.Finish();
+                clock.Stop();
+                try
+                {
+                    Check(mesh && mesh.vertexCount>0 && mesh.GetIndexCount(0)>0,"empty swept rampart");
+                    Report($"  SWEEP city={key} detail={detail} spans={n} vertices={mesh.vertexCount} triangles={mesh.GetIndexCount(0)/3} buildMs={clock.Elapsed.TotalMilliseconds:F3}");
+                }
+                finally { if(mesh)UnityEngine.Object.Destroy(mesh); }
+            }
+        }
+
         // Use the old campaign; a new opening deliberately places cities
         // farther apart. Check both ends of the chain 2--25--50 as well.
         static async Task CheckTwinWalls()
@@ -66,6 +93,7 @@ namespace Orbis.Flat
                 Report($"{label} joint at {x.Centre}/{y.Centre} length={(x.End-x.Start).Length:F2} gap={gap:F4} corners={tip:F4}");
                 foreach(var (sheet,ring,join) in new[]{(va,ra,x),(vb,rb,y)})
                 {
+                    if(pair.Item1==2 || pair.Item1==15)CheckWallSweep(ring,sheet.Site.Key);
                     var g=sheet.Plan.City.Graph;
                     var p=join.Centre;
                     int node=g.FindNode(p,.060);

@@ -525,6 +525,42 @@ internal static class WallPortalRegression
         }
     }
 
+    // Compare every rendered chord with the actual section on the inside,
+    // centre and outside of the curve. Length alone misses short sharp turns.
+    static void CurvedCourses(CityStreetWallPlan ring,string id)
+    {
+        double width=ring.Timber?1.30:2.30;
+        foreach(bool detail in new[]{false,true})
+        {
+            double worst=0;
+            int steps=0,straight=0;
+            foreach(var span in ring.Spans)
+            {
+                if(span.Gate>=0)continue;
+                int count=span.SurfaceSteps(width,detail);
+                if(!span.Bends && count!=1)straight++;
+                steps+=count;
+                for(int j=-2;j<=2;j++)
+                {
+                    double z=j*.5*width;
+                    var a=span.Trace(0,z);
+                    for(int i=1;i<=count;i++)
+                    {
+                        var b=span.Trace((double)i/count,z);
+                        for(int k=1;k<=3;k++)
+                        {
+                            var p=span.Trace((i-1+k*.25)/count,z);
+                            worst=Math.Max(worst,CityPoint.Distance(p,CityPoint.Lerp(a,b,k*.25)));
+                        }
+                        a=b;
+                    }
+                }
+            }
+            Check(straight==0 && steps>0,id+" invalid steps on a straight wall");
+            Check(worst<=(detail?.010:.030)+1e-7,$"{id} detail={detail} wall chord error={worst*1000:F2}mm");
+        }
+    }
+
     static void Sample(int seed)
     {
         int era=(seed/4)%4;
@@ -547,6 +583,7 @@ internal static class WallPortalRegression
             walls++;
             var id=$"seed={seed} E{era} rank={ring.Rank}";
             gates+=ring.Portals.Count;
+            if(seed<=96)CurvedCourses(ring,id);
             if(ring.Rank==0)
                 Check(ring.Portals.SequenceEqual(CityStreetWallPlan.OuterPortals(city)),id+" far/near discrepancy");
             Check(Math.Abs(ring.Spans.Sum(s=>s.Length)-ring.Length)<.0001,id+" perimeter");

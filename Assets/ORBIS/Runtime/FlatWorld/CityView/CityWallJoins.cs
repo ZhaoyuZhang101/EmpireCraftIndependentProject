@@ -11,7 +11,7 @@ namespace Orbis.Flat
     // level, so the footing extends just under its varying paving strata.
     internal sealed class CityWallSweep
     {
-        readonly CityStreetCraft mesh=new();
+        readonly CityStreetCraft mesh;
         readonly int stone,baseStone,cap;
         readonly bool wood,detail;
         readonly float height,depth;
@@ -22,8 +22,10 @@ namespace Orbis.Flat
         int steps,count;
         bool capA,capB;
 
-        internal CityWallSweep(int tier,Region region,bool detail)
+        internal CityWallSweep(int tier,Region region,bool detail,CityStreetCraft scratch=null)
         {
+            mesh=scratch??new CityStreetCraft();
+            scratch?.Clear();
             (stone,baseStone,cap)=CityStreetRampartArt.Palette(region);
             height=CityStreetRampartArt.Height(tier);
             depth=CityStreetRampartArt.Width(tier);
@@ -72,8 +74,9 @@ namespace Orbis.Flat
             int n=wood && (start!=0 || end!=1) ? 1 : Math.Max(1,(int)Math.Ceiling((end-start)*steps));
             var a=V(Trace(start,z-half),bottom);
             var b=V(Trace(start,z+half),bottom);
-            var c=V(Trace(start+taper,z+upper),top);
-            var d=V(Trace(start+taper,z-upper),top);
+            bool vertical=taper==0 && upper==half;
+            var c=vertical?new Vector3(b.x,top,b.z):V(Trace(start+taper,z+upper),top);
+            var d=vertical?new Vector3(a.x,top,a.z):V(Trace(start+taper,z-upper),top);
             if(start!=0 || capA)Face(a,b,c,d,-along,colour);
             for(int i=1;i<=n;i++)
             {
@@ -81,8 +84,8 @@ namespace Orbis.Flat
                 double u=t+taper*(1-2.0*i/n);
                 var e=V(Trace(t,z-half),bottom);
                 var f=V(Trace(t,z+half),bottom);
-                var g=V(Trace(u,z+upper),top);
-                var h=V(Trace(u,z-upper),top);
+                var g=vertical?new Vector3(f.x,top,f.z):V(Trace(u,z+upper),top);
+                var h=vertical?new Vector3(e.x,top,e.z):V(Trace(u,z-upper),top);
                 Face(a,e,h,d,-across,colour);
                 Face(b,c,g,f,across,colour);
                 Face(d,h,g,c,Vector3.up,colour);
@@ -102,7 +105,7 @@ namespace Orbis.Flat
             capA=closeStart;capB=closeEnd;
             across=V(piece.Outside);
             along=V((piece.B-piece.A).Normalized);
-            steps=piece.Bends ? Math.Max(2,Math.Min(detail?6:3,(int)Math.Ceiling(piece.Length/1.8))) : 1;
+            steps=piece.SurfaceSteps(wood?1.30:depth*.5+.205,detail);
             if(wood)Timber();
             else Masonry();
         }
@@ -184,6 +187,7 @@ namespace Orbis.Flat
         }
 
         readonly Dictionary<CityStreetWallPlan,List<BendBatch>> wallJoins=new();
+        CityStreetCraft wallScratch;
 
         partial void BentCurtain(Span span,ref bool handled)=>handled=span.Gate<0;
         partial void CompactGate(CityStreetWallPlan.Portal gate,ref bool compact)=>compact=gate.Compact;
@@ -252,7 +256,10 @@ namespace Orbis.Flat
                 if((batch.Ready&(1<<level))==0)
                 {
                     BuiltModel();
-                    var sweep=new CityWallSweep(tier,region,finest);
+                    // Adjoining districts upload sequentially on the camera
+                    // thread. No mesh retains the previous batch's lists.
+                    var owner=districtOwner??this;
+                    var sweep=new CityWallSweep(tier,region,finest,owner.wallScratch??=new CityStreetCraft());
                     int n=ring.Spans.Count;
                     bool Joined(Span s)=>s.Gate<0 && !SharedElsewhere(ring,s.Centre) && ring.SpanStage(s,attacks)==0;
                     for(int i=batch.Start;i<batch.End;i++)
@@ -262,6 +269,8 @@ namespace Orbis.Flat
                         sweep.Add(ring.Spans,i,!Joined(ring.Spans[(i+n-1)%n]),!Joined(ring.Spans[(i+1)%n]));
                     }
                     batch.Models[level]=sweep.Finish();
+                    // Bound retained storage per camera to roughly one MiB.
+                    if(owner.wallScratch.VertexCapacity>32768)owner.wallScratch=null;
                     batch.Ready|=1<<level;
                 }
                 Enqueue(batch.Models[level],Matrix4x4.identity);
