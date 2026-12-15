@@ -47,6 +47,14 @@ namespace Orbis.Flat
             surface = MakeMaterial("CityStreet", true);
             paving = MakeMaterial("CityStreet", false);
             if (paving) paving.EnableKeyword("CITY_PAVING");
+            // GatherRed requires more than the baseline SM4.0 path.
+            // Pick the retained local variant only when creating the pair.
+            if (surface && paving && SystemInfo.graphicsDeviceType==GraphicsDeviceType.Direct3D11 &&
+                SystemInfo.graphicsShaderLevel>=45)
+            {
+                surface.EnableKeyword("CITY_SOFT_SHADOW");
+                paving.EnableKeyword("CITY_SOFT_SHADOW");
+            }
             composite = MakeMaterial("CityStreetComposite", false);
         }
 

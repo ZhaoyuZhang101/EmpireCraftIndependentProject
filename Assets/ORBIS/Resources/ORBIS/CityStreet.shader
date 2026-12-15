@@ -27,6 +27,8 @@ Shader "ORBIS/CityStreet"
             CGPROGRAM
             #pragma target 4.0
             #pragma multi_compile_local __ CITY_PAVING
+            #pragma multi_compile_local __ CITY_SOFT_SHADOW
+            #pragma target 4.5 CITY_SOFT_SHADOW
             #pragma multi_compile_instancing
             #pragma vertex vert
             #pragma fragment frag
@@ -144,12 +146,23 @@ Shader "ORBIS/CityStreet"
                 }
                 #endif
                 half shadow = CityShadow(i.cast,i.city.y);
-                half3 shade = i.indirect * (1 - .28h*shadow) + i.direct * (1 - .95h*shadow);
+                // A cast shadow removes direct sunlight. The sky and the
+                // surrounding ground still light a snowy street in shadow.
+                half3 lit = i.indirect + i.direct;
+                half3 blocked = shadow * (.14h*i.indirect + .92h*i.direct);
+                half3 shade = lit - blocked;
                 half occlusion = lerp(.69h,1.h,smoothstep(.05h,2.6h,i.city.y));
                 #ifdef CITY_PAVING
                     // The bridge has a transparent water receiver below the
                     // deck, carrying only the local sun shadow into the scene.
-                    if(i.pigment.a<.01h)return half4(0,0,0,shadow*.44h);
+                    if(i.pigment.a<.01h)
+                    {
+                        // Match the fraction of incident light removed from
+                        // paving when a roof shadow crosses the curb.
+                        const half3 weights=half3(.2126h,.7152h,.0722h);
+                        half lost=dot(blocked,weights)/max(.001h,dot(lit,weights));
+                        return half4(0,0,0,saturate(lost));
+                    }
                     albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, i.marks, albedo, i.city.xz);
                     occlusion = .94h;
                 #endif

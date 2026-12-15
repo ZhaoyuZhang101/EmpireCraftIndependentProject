@@ -145,7 +145,8 @@ def main():
                     street += tuple(variants.split())
             # Picking and geographic tree draws support both individual and instanced meshes.
             instances = (False, True) if path.name in ("TownCrowdPicking.shader", "PhysicalTrees.shader", "PhysicalGrass.shader", "CityStreet.shader", "CityViewEvolution.shader", "HanPixel.shader") and "#pragma multi_compile_instancing" in source else (False,)
-            for gamma, stage, pose, instanced, local in product((False, True), ("vertex", "fragment"), poses, instances, street):
+            pcf = (False, True) if "#pragma multi_compile_local __ CITY_SOFT_SHADOW" in source else (False,)
+            for gamma, stage, pose, instanced, local, soft in product((False, True), ("vertex", "fragment"), poses, instances, street, pcf):
                 entry = re.search(rf"#pragma\s+{stage}\s+(\w+)", source).group(1)
                 profile = b"vs_5_0" if stage == "vertex" else b"ps_5_0"
                 defines = (
@@ -164,6 +165,8 @@ def main():
                     defines += f"#define {pose} 1\n"
                 if local:
                     defines += f"#define {local} 1\n"
+                if soft:
+                    defines += "#define CITY_SOFT_SHADOW 1\n"
                 if instanced:
                     defines += "#define INSTANCING_ON 1\n"
                 data = (defines + expanded).encode("utf-8")
@@ -177,7 +180,7 @@ def main():
                     if result < 0:
                         diagnostics = blob_bytes(errors).decode("utf-8", errors="replace")
                         (OUTPUT / "failed.hlsl").write_bytes(data)
-                        raise RuntimeError(f"{relative} pass {index}, {stage}, gamma={gamma}, pose={pose}, instanced={instanced}, local={local}\n{diagnostics}")
+                        raise RuntimeError(f"{relative} pass {index}, {stage}, gamma={gamma}, pose={pose}, instanced={instanced}, local={local}, soft={soft}\n{diagnostics}")
                     passed += 1
                 finally:
                     release(shader)
