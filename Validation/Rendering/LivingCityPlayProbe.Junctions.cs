@@ -151,6 +151,8 @@ namespace Orbis.Flat
         static partial void TryAdditionalSuite(string name,ref Task test)
         {
             if(name=="Junctions")test=CheckStreetJunctions();
+            if(name=="CrossTown")test=CheckModernJunctions();
+            if(name=="Verge")test=CheckStreetVerge();
             if(name=="Crowd")test=CheckJunctionCrowd();
             if(name=="Planting")test=CheckStreetPlanting();
         }

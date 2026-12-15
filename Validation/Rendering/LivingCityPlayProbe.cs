@@ -2769,7 +2769,7 @@ namespace Orbis.Flat
             try
             {
                 Report($"{Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}");
-                if(Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive" || Mode=="Junctions" || Mode=="Crowd" || Mode=="Planting")
+                if(Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive" || Mode=="Junctions" || Mode=="Crowd" || Mode=="Planting" || Mode=="CrossTown" || Mode=="Verge")
                 {
                     var ui=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()?.GetComponentInChildren<UIDocument>();
                     ui?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
