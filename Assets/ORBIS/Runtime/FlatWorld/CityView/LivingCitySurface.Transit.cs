@@ -204,6 +204,17 @@ namespace Orbis.Flat
             }
             return false;
         }
+        // A car can already be in the next survey when the player zooms
+        // onto it. Keep the live A* service under the camera until it has
+        // left the centre. Invalid stops, gates or plans still cancel it.
+        bool FollowingTransit(float ppm)
+        {
+            if(ppm<3.2f)return false;
+            float reach=Mathf.Clamp(252f/ppm,8,64);
+            var focus=new Vector2(frame.Centre.x,frame.Centre.z);
+            foreach(var r in Riders)if((r.At-focus).sqrMagnitude<=reach*reach)return true;
+            return false;
+        }
         void DrawTransit(bool footpathsChanged)
         {
             PatrolCarsDrawn=RoadBeams=0;
@@ -217,7 +228,7 @@ namespace Orbis.Flat
                 Town.UnderSiegeBlockade || site.Population<100)
             { if(transit!=null || laneSurvey!=null)ClearTransit(); return; }
             bool approaching=transit==null && ppm<3.2f;
-            if(transit!=null && !transit.Near(frame.Centre)) ClearTransit();
+            if(transit!=null && !transit.Near(frame.Centre) && !FollowingTransit(ppm)) ClearTransit();
             if(transit==null)
             {
                 var access=Roads?.StreetMaps?.Access(site.Key);

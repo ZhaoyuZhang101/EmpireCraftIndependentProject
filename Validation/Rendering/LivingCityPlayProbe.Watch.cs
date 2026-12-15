@@ -39,6 +39,7 @@ namespace Orbis.Flat
             }
             return false;
         }
+        internal bool CurrentServiceCovers(Vector2 point)=>transit!=null && transit.Near(new Vector3(point.x,0,point.y));
     }
 
     public static partial class LivingCityPlayProbe
@@ -526,8 +527,10 @@ namespace Orbis.Flat
                 await Wait(()=>demo.InStreets && layer.Site?.Key==site.Key && layer.Plan?.Era==5 &&
                     layer.Riders.Any(r=>r.Patrol) && layer.LampSurveyReady,"night service survey",90);
                 var patrol=layer.Riders.First(r=>r.Patrol);
+                Report($"Patrol survey target {patrol.At} inside old anchor={layer.CurrentServiceCovers(patrol.At)} {layer.ReportBuses()}");
                 await CentreOn(site.Offset(patrol.At),ppt*10);
                 await Wait(()=>layer.LampSurveyReady,"lamp survey at patrol",30);
+                Report($"Patrol reacquired={layer.Riders.Contains(patrol)} target={patrol.At} centre={layer.Frame.Centre} {layer.ReportBuses()}");
                 Clock(46.1,true);
                 Report($"Patrol cars={layer.PatrolCarsDrawn}, road beams={layer.RoadBeams}, fittings={layer.LampFittings}, lamps on={layer.LampsOn}, shop lights={layer.ShopLights}");
                 Shot("watch-10-patrol");
