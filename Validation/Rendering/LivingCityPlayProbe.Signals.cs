@@ -112,14 +112,16 @@ namespace Orbis.Flat
 
     internal sealed partial class LivingCitySurface
     {
-        internal void SurveySignalRoutes(Action<string> report)
+        internal CityStreetSignals.Arm SurveySignalRoutes(Action<string> report)
         {
             var parcels=Roads.StreetMaps.Access(site.Key).Parcels;
             var bed=CityStreetPaving.Bake(plan.City,plan.Layout,new CityPoint(bedOrigin.x,bedOrigin.z),
                 bedCoverage,surveyed,site.Key,null,parcels);
             bed.SignalSurvey(plan.City.Graph,parcels,site.Key,report);
-            if(StreetSignals==null)return;
+            if(StreetSignals==null)return null;
             var eye=new Vector2(Frame.Forward.x,Frame.Forward.z).normalized;
+            CityStreetSignals.Arm picked=null;
+            float best=float.NegativeInfinity;
             foreach(var arm in StreetSignals.Arms)
             {
                 float t=0;
@@ -137,7 +139,19 @@ namespace Orbis.Flat
                         break;
                     }
                 report($"APPROACH {site.Key}/{arm.Node}/{arm.Edge} facing={Vector2.Dot(arm.Inbound,eye):F2} walk={arm.HasCrossing} routes={matches} near={arm.Centre.magnitude:F1}");
+                // A new survey renumbers the street graph. Follow an actual
+                // serving circuit, keeping both camera framings inside the
+                // active lane survey so the test cannot respawn a queue.
+                var focus=arm.StopBar-arm.Inbound*1.8f+arm.Right*2;
+                var wide=focus+arm.Inbound*1.6f-arm.Right;
+                if(matches==0 || transit==null || !transit.Near(new Vector3(focus.x,0,focus.y)) ||
+                    !transit.Near(new Vector3(wide.x,0,wide.y)))continue;
+                float score=matches*5+(arm.HasCrossing?2:0)+Vector2.Dot(arm.Inbound,eye);
+                if(score<=best)continue;
+                best=score;
+                picked=arm;
             }
+            return picked;
         }
 
         internal void InspectSignalPaint(Action<string> report)
@@ -280,7 +294,7 @@ namespace Orbis.Flat
         // queues and phase changes come from the ordinary street simulation.
         static async Task CheckStreetQueue(TownSite district,float angle,LivingCitySurface view)
         {
-            var lamp=view.StreetSignals.Arms.FirstOrDefault(a=>a.Edge==942 && a.Node==728);
+            var lamp=view.SurveySignalRoutes(Report);
             Check(lamp!=null,"missing live circuit signal");
             var focus=lamp.StopBar-lamp.Inbound*1.8f+lamp.Right*2;
             double noon=.5-district.Location.Longitude/(2*Math.PI)-app.CalendarDay;
@@ -350,7 +364,63 @@ namespace Orbis.Flat
             Check(false,"no live stop and release");
         }
 
+        static async Task CheckFourWay(TownSite town,float angle,LivingCitySurface view)
+        {
+            float scale=angle/town.Scale;
+            // Follow the outermost complete crossing, then leave this street
+            // sheet. Reacquire all four arms after a real pan to its position.
+            // Node numbers change whenever the street survey splits an edge.
+            var look=new Vector2(view.Frame.Forward.x,view.Frame.Forward.z).normalized;
+            var graph=view.Plan.City.Graph;
+            var target=view.StreetSignals.Arms.GroupBy(a=>a.Node).Where(g=>g.Count()==4 && g.All(a=>a.HasCrossing))
+                .OrderByDescending(g=>graph.P(g.Key).Length).FirstOrDefault();
+            Check(target!=null,"no four-way zebra crossing on the metropolitan sheet");
+            int node=target.Key;
+            var p=graph.P(node);
+            var centre=town.Offset(new Vector2((float)p.X,(float)p.Y));
+            await CentreOn(town.Location,scale*.88f);
+            Check(view.StreetSignals==null,"metropolitan sheet held after leaving street view");
+            await CentreOn(town.Location,scale*19);
+            await Wait(()=>demo.InStreets && view.Site.Key==town.Key && view.Plan.Era==5 && view.Paved,"inner signal survey",55);
+            await Frames(24);
+            int before=view.StreetSignals?.Arms.Count(a=>a.Node==node)??0;
+            await CentreOn(centre,scale*4.5f);
+            await Frames(55);
+            view.SurveySignalRoutes(Report);
+            int arms=view.StreetSignals?.Arms.Count(a=>a.Node==node)??0;
+            Report($"BORDER {town.Key}/{node} before={before} arms={arms} distance={p.Length:F1}");
+            await CentreOn(centre,scale*26);
+            await Frames(18);
+            Shot("signal-four-way");
+            Check(arms==4 && view.StreetSignals.Arms.Count(a=>a.Node==node && a.HasCrossing)==4,
+                "incomplete four-way after recentering");
+            var near=view.StreetSignals.Arms.Where(a=>a.Node==node).OrderByDescending(a=>Vector2.Dot(a.Inbound,look)).First();
+            Check(Vector2.Dot(near.Inbound,look)>.85f,"no forward lamp");
+            var shot=near.Pole-near.Right*SignalArt.Reach+near.Inbound*1.3f;
+            await CentreOn(town.Offset(shot),scale*58);
+            await Frames(18);
+            foreach(var state in new[]{CityStreetSignals.Aspect.Green,CityStreetSignals.Aspect.Amber,CityStreetSignals.Aspect.Red})
+            {
+                for(int i=0;i<800 && near.Light(view.WalkClock)!=state;i++)
+                {
+                    view.Tick(nav,demo.CityMaps,town,angle,.125f,view.Town,.125f);
+                    if(i%40==39)await Frames(1);
+                }
+                await Frames(3);
+                Check(view.StreetSignals?.Incoming(near.Edge,near.Node)?.Light(view.WalkClock)==state && view.SignalBatches()>0,
+                    "missing frontal lamp");
+                Shot("signal-front-"+state.ToString().ToLowerInvariant());
+            }
+        }
+
         static async Task CheckSignals()
+        {
+            var original=site;
+            try{await SurveySignals();}
+            finally{site=original;}
+        }
+
+        static async Task SurveySignals()
         {
             app.SetFieldSaveTestPause(true);
             double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
@@ -472,6 +542,7 @@ namespace Orbis.Flat
             catalogue.Refresh();
             var busy=catalogue.Sites.Where(s=>!s.Village && s.Key!=site.Key && s.Scale>0)
                 .OrderByDescending(s=>s.Population).First();
+            site=busy;
             float tile=angle/busy.Scale;
             await CentreOn(busy.Location,tile*5);
             await Wait(()=>demo.InStreets && view.Site.Key==busy.Key && view.Plan.Era==5 && view.Paved,
@@ -504,11 +575,12 @@ namespace Orbis.Flat
             Report($"METRO city={busy.Key} junctions={city.Arms.Select(a=>a.Node).Distinct().Count()} " +
                 $"four-way={complex} arms={city.Arms.Count} largest={largest.Count()} batches={view.SignalBatches()}");
             Shot("signal-metro");
-            view.SurveySignalRoutes(Report);
             await CheckStreetQueue(busy,angle,view);
+            await CheckFourWay(busy,angle,view);
             foreach(int key in new[]{25,53,48,12,4,16,33,60})
             {
                 var town=catalogue.Sites.First(s=>s.Key==key);
+                site=town;
                 double noon=.5-town.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);
                 float scale=angle/town.Scale;
@@ -525,40 +597,6 @@ namespace Orbis.Flat
                 await CentreOn(town.Offset(pt),scale*38);
                 await Frames(22);
                 Shot("signal-approach-"+key);
-                if(key==48)
-                {
-                    // Node 434 is just beyond a centre survey. Move the real
-                    // camera over the junction before deciding it lacks an arm.
-                    var centre434=view.Plan.City.Graph.P(434);
-                    await CentreOn(town.Offset(new Vector2((float)centre434.X,(float)centre434.Y)),scale*4.5f);
-                    await Frames(55);
-                    view.SurveySignalRoutes(Report);
-                    int arms=view.StreetSignals?.Arms.Count(a=>a.Node==434)??0;
-                    Report($"BORDER 48/434 arms={arms}");
-                    await CentreOn(town.Offset(new Vector2((float)centre434.X,(float)centre434.Y)),scale*26);
-                    await Frames(18);
-                    Shot("signal-four-way");
-                    Check(arms==4 && view.StreetSignals.Arms.Count(a=>a.Node==434 && a.HasCrossing)==4,
-                        "incomplete four-way after recentering");
-                    var near=view.StreetSignals.Arms.Where(a=>a.Node==434).OrderByDescending(a=>Vector2.Dot(a.Inbound,look)).First();
-                    Check(Vector2.Dot(near.Inbound,look)>.85f,"no forward lamp");
-                    var shot=near.Pole-near.Right*SignalArt.Reach+near.Inbound*1.3f;
-                    await CentreOn(town.Offset(shot),scale*58);
-                    await Frames(18);
-                    foreach(var state in new[]{CityStreetSignals.Aspect.Green,CityStreetSignals.Aspect.Amber,CityStreetSignals.Aspect.Red})
-                    {
-                        for(int i=0;i<800 && near.Light(view.WalkClock)!=state;i++)
-                        {
-                            view.Tick(nav,demo.CityMaps,town,angle,.125f,view.Town,.125f);
-                            if(i%40==39)await Frames(1);
-                        }
-                        await Frames(3);
-                        Check(view.StreetSignals?.Incoming(near.Edge,near.Node)?.Light(view.WalkClock)==state && view.SignalBatches()>0,
-                            "missing frontal lamp");
-                        Shot("signal-front-"+state.ToString().ToLowerInvariant());
-                    }
-                }
-
             }
 
         }
