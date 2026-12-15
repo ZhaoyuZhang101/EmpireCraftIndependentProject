@@ -189,7 +189,7 @@ namespace Orbis.Flat
             FlatSkyRenderer.CopySurfaceLighting(ground,castShadow);
             frame.Apply(material);
             frame.Apply(castShadow);
-            if (grassWeight > 0)
+            if (grassWeight > 0 || stoneWeight > 0)
             {
                 FlatSkyRenderer.CopySurfaceLighting(ground,grassMaterial);
                 FlatSkyRenderer.CopySurfaceLighting(ground,grassShadow);
@@ -226,7 +226,9 @@ namespace Orbis.Flat
                 streetMetres=tileAngle/(street.Site.Scale*CityViewTerrain.TownMetresPerCityMetre);
             else if(!nav.ReturningFromTown || nav.CityMetresPerTile>0 || pixels<=StreetStart) streetMetres=nav.CityMetresPerTile;
             float nextGrassWeight=GrassVisibility(pixels)*sceneryWeight;
-            bool grassChanged=grassWeight!=nextGrassWeight;
+            float nextStoneWeight=StonesVisible(pixels)*sceneryWeight;
+            bool grassChanged=grassWeight!=nextGrassWeight || stoneWeight!=nextStoneWeight;
+            stoneWeight=nextStoneWeight;
             grassWeight=nextGrassWeight;
             if (grassWeight <= 0) grassCount=0;
             mode=!vegetationVisible?3:IsDrawingModels?2:1;
@@ -281,6 +283,8 @@ namespace Orbis.Flat
                     tileWeather.Clear();tileWind.Clear();
                 }
                 Rebuild(pixels,stature);
+                if (stoneWeight>0) RebuildStones(loc,pixels,changedState);
+                else {stoneCount=0;if(changedState)stoneRadius=0;}
                 if (grassWeight <= 0) WarmGrass(loc,pixels,changedState);
                 else if (changedState || changedGround || !SameGrassSurvey(pixels)) RebuildGrass(loc,pixels,changedState);
                 else if (windChanged) RefreshGrassWind();
@@ -319,7 +323,9 @@ namespace Orbis.Flat
                     foreach(var group in groups.Values)
                         foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,castShadow);
                 if (grassCastsShadows || street!=null) RecordGrass(grassShadow);
+                RecordStones(grassShadow);
                 RecordGrass(grassMaterial);
+                RecordStones(grassMaterial);
                 if (!streetOpaque)
                     foreach(var group in groups.Values)
                         foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,material);
@@ -700,6 +706,7 @@ namespace Orbis.Flat
             if(camera)camera.RemoveCommandBuffer(ForestPass,forest);
             forest.Release();
             if(bound){Shader.SetGlobalFloat(ModeId,previousMode);bound=false;}
+            foreach(var group in stoneGroups)if(group!=null)Release(group.Mesh);
             DisposeGrass();
             foreach(var group in groups.Values)if(group.Shape!=null)Release(group.Mesh);
             Release(streetCrown);Release(streetCaster);

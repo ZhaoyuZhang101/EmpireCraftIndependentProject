@@ -76,6 +76,38 @@ Shader "ORBIS/FlatWorld/PhysicalGrass"
                 sincos(geo.z, heading.x, heading.y);
                 float3x3 frame = FlatModelObjectFrame(radial, uv, heading);
 
+                // Negative inverse height denotes a rigid, faceted stone.
+                // Bypass all vegetation growth, wind and ribbon expansion.
+                UNITY_BRANCH if (v.margins.z < 0)
+                {
+                    GrassFragment rock;
+                    float3 q=v.vertex.xyz;
+                    if (_GrassContact>.5)
+                    {
+                        float4 cast=FlatModelSunShadow(radial,uv);
+                        float3 sun=mul(cast.xyz,frame);
+                        half lit=cast.w*smoothstep(.01,.19,sun.y);
+                        q.xz-=sun.xz*max(0,q.y)/max(.32,sun.y)*saturate(lit*5);
+                        q.y=.003;
+                        rock.colour=half4(0,0,0,geo.w*(.063h+.22h*lit));
+                    }
+                    else
+                    {
+                        FlatModelLight sun=FlatModelLighting(radial,uv);
+                        half3 indirect,direct;
+                        half up=v.normal.y;
+                        FlatModelDiffuseParts(sun,up,dot(v.normal,mul(sun.key,frame)),indirect,direct);
+                        half3 pigment=lerp(half3(.39,.414,.433),half3(.67,.56,.435),life.w);
+                        pigment*=v.colour.r*lerp(.74h,1.0h,smoothstep(-.02,.15,q.y));
+                        pigment*=lerp(1.0h,.79h,saturate(life.z));
+                        pigment=lerp(pigment,half3(.826,.847,.846),life.y*smoothstep(.25,.89,up));
+                        rock.colour=half4(GammaToLinearSpace(pigment)*(indirect+direct),geo.w);
+                    }
+                    rock.pos=UnityObjectToClipPos(float4(q,1));
+                    rock.margins=1;
+                    return rock;
+                }
+
                 // At the coarsest admitted level, contract the tuft about its geographic
                 // root as it arrives. No screen-facing card or projected grass texture is used.
                 float3 p = v.vertex.xyz;

@@ -218,8 +218,8 @@ float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,flo
  col=PDPaint(col,float3(.27,.39,.21),moss*.18*detail);
  col=PDPaint(col,lerp(float3(.37,.31,.20),float3(.49,.42,.25),grain),litter*.13*detail);
 
- float2 cluster=floor(q/8);
  #ifndef ORBIS_GEOMETRY_PLANTS
+ float2 cluster=floor(q/8);
  float2 source=floor(cell);
  float mapPlantWeight=1;
  #ifdef ORBIS_LOCAL_SURFACE
@@ -281,14 +281,7 @@ float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,flo
 
  if(cover>12.5)return col;
  #endif
- float seed=PDHash(id+cluster*.127+ecology.a*23);
- float variation=PDHash(id+cluster*.213+ecology.a*41+71);
- float2 p=q-cluster*8-float2(1+floor(variation*5),1+floor(frac(variation*7)*2));
- float stone=PDBox(p,float2(-1,0),float2(2,1));
- float stoneSide=PDBox(p,float2(0,-1),float2(2,0));
- float pebbles=step(.92,seed)*(1-forest*.65)*detail;
- col=PDPaint(col,float3(.34,.33,.28),stoneSide*pebbles);
- col=PDPaint(col,lerp(float3(.51,.49,.40),float3(.60,.57,.46),variation),stone*pebbles);
+ // Loose stones are world-space meshes with a saved collection state.
  return col;
 }
 float3 PixelGround(float3 col,float2 cell,float4 field,float waterMask,float2 gradient,float4 ecology,float rockWeathering,PDPlantView view)

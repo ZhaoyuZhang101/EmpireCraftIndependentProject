@@ -161,11 +161,13 @@ namespace Orbis.Flat
             if(name=="Wayposts")test=CheckWayposts();
             if(name=="EraStreets")test=CheckEraStreets();
             if(name=="EraTraffic")test=CheckEraTraffic();
+            if(name=="Stones")test=CheckStones();
             if(name=="Watch")test=CheckWatch();
             if(name=="WatchRoutes")test=CheckWatchRoutes();
             if(name=="Landmarks")test=CheckLandmarks();
+            if(name=="Production")test=CheckProduction();
             if(name=="StreetLife")test=CheckStreetLife();
-            if(name=="Portals")test=CheckStreetPortals();
+            if(name=="Portals" || name=="PortalsLegacy")test=CheckStreetPortals();
             if(name=="Country"||name=="Clearing"||name=="FarmFilm"||name=="FarmCalendar")test=CheckCountry();
             if(name=="UrbanControls")test=CheckUrbanControls();
             if(name=="Interiors")test=CheckInteriors();

@@ -20,10 +20,14 @@ namespace Orbis.Flat
             var path=NewSlotPath(directory,false);
             string issue=WriteSlot("开垦验证",false,path);
             if(issue!=null)throw new InvalidOperationException(issue);
+            LoadFieldSlot(path);
+            return path;
+        }
+        internal void LoadFieldSlot(string path)
+        {
             var saved=new Slot{dir=path,meta=JsonUtility.FromJson<SlotMeta>(File.ReadAllText(Path.Combine(path,"meta.json")))};
             if(!saved.meta.core)throw new InvalidDataException("no campaign data");
             LoadSlot(saved);
-            return path;
         }
     }
     public static partial class LivingCityPlayProbe

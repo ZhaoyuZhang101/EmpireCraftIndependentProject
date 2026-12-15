@@ -18,6 +18,16 @@ namespace Orbis.Flat
             return new Vector3(xy.x,.035f,xy.y);
         }
 
+        internal bool StoneObstructed(PlanetLocation location,float radius)
+        {
+            var root=TreeRoot(location);
+            if(!CanRoot(location,root,radius,0))return true;
+            if(Town?.Cropland!=null)
+                foreach(var plot in Town.Cropland.Plots)
+                    if(plot.Cleared && plot.Contains(new CityPoint(root.x,root.z),radius))return true;
+            return false;
+        }
+
         internal bool CanRoot(PlanetLocation location,Vector3 position,float radius,float height)
         {
             if (WatchGround(new CityPoint(position.x,position.z),radius)) return false;

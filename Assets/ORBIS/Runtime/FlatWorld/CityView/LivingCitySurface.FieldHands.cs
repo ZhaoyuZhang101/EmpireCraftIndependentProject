@@ -29,6 +29,7 @@ namespace Orbis.Flat
         void AimFieldShift(FieldHand hand,FarmPlot plot,CityFarm land)
         {
             bool atTree=plot.Task==FarmTask.Clear;
+            bool atStone=plot.Task==FarmTask.GatherStone;
             var face=Plane(plot.Target);
             var dock=Plane(land.Depot);
             var line=(dock-face).normalized;
@@ -40,7 +41,7 @@ namespace Orbis.Flat
             }
             if(line==Vector2.zero)line=Plane(plot.Axis);
             hand.Aim=face;
-            hand.Stance=atTree ? face+line*.97f : face;
+            hand.Stance=atTree ? face+line*.97f : atStone ? face+line*.58f : face;
             hand.Network=routes;hand.Plot=plot;hand.Tree=plot.TreeKey;
             hand.Direct=false;hand.Route=null;
             if(routes==null)return;
@@ -64,8 +65,9 @@ namespace Orbis.Flat
             var land=Town?.Cropland;
             if(land==null || actors==null || Town.IsNight || Town.UnderSiegeBlockade ||
                 frame.PixelsPerMetre<2.8f || routes==null || PlannedParcels==0 && !frame.Visible(P(land.Depot),240))return;
-            foreach(var plot in land.Plots)
+            for(int order=0;order<land.OrderCount;order++)
             {
+                var plot=land.OrderAt(order);
                 int id=plot.Worker;
                 if(id<0 || id>=Town.FieldHands)continue;
                 if(LabourersDrawn+WalkersDrawn+PortersDrawn+DriversDrawn>=actors.Limit)break;
@@ -110,6 +112,7 @@ namespace Orbis.Flat
                         if(!walk)action=LabourCycle.Hoist;
                         person.Carrying=!plot.Cargo.IsEmpty && (walk || stage<.7f);
                         break;
+                    case FarmPhase.Lifting:action=LabourCycle.Hoist;break;
                     case FarmPhase.Picking:action=LabourCycle.Pick;break;
                     case FarmPhase.Felling:action=LabourCycle.Fell;break;
                     case FarmPhase.Grubbing:action=LabourCycle.Till;break;
@@ -132,6 +135,13 @@ namespace Orbis.Flat
                 person.Motion=walk?TownStreetMotion.Walk:TownStreetMotion.Work;
                 person.Assignment=action;
                 person.Drawn=true;person.Feet=leg;person.Head=leg+Vector3.up*1.7f;
+                if(person.Carrying && plot.Cargo.Stone>0)
+                {
+                    person.Carrying=false;
+                    float release=walk?0:Mathf.SmoothStep(0,1,Mathf.InverseLerp(.21f,.7f,stage));
+                    Enqueue(TownArchitecture.Plot(WorkPlot.OrePannier),matrix*Matrix4x4.Translate(
+                        Vector3.Lerp(new Vector3(0,.865f,-.265f),new Vector3(.43f,.015f,.35f),release)));
+                }
                 if(person.Carrying && plot.Cargo.Wood>0)
                 {
                     person.Carrying=false;
@@ -143,6 +153,7 @@ namespace Orbis.Flat
                 if(plot.Phase==FarmPhase.Unloading && stage>.67f && !plot.Cargo.IsEmpty)
                 {
                     var baseMat=matrix*Matrix4x4.Translate(new Vector3(.43f,0,.35f));
+                    if(plot.Cargo.Stone>0 && !walk && stage>=.7f)Enqueue(TownArchitecture.Plot(WorkPlot.OrePannier),baseMat);
                     if(plot.Cargo.Grain>0)Enqueue(TownArchitecture.FieldMesh(FieldPiece.Bundle),baseMat);
                     if(plot.Cargo.Wood>0)Enqueue(TownArchitecture.WorkMesh(TownWorkArt.Logs),baseMat);
                     if(plot.Cargo.Fruit>0)Enqueue(TownArchitecture.FieldMesh(FieldPiece.Basket),matrix*Matrix4x4.Translate(new Vector3(-.65f,0,.25f)));
@@ -211,12 +222,14 @@ namespace Orbis.Flat
             var farm=Town?.Cropland;
             if(!(farm?.Plots.Count>0))return false;
             int best=-1;
-            foreach(var plot in farm.Plots)
+            for(int order=0;order<farm.OrderCount;order++)
             {
+                var plot=farm.OrderAt(order);
                 int slot=plot.Worker;
                 bool active=slot>=0 && slot<Town.FieldHands && !Town.IsNight;
                 int score=!active?(plot.Planted?1:0):plot.Phase switch{
                     FarmPhase.Felling or FarmPhase.Grubbing or FarmPhase.Picking=>5,
+                    FarmPhase.Lifting=>5,
                     FarmPhase.Tilling or FarmPhase.Sowing or FarmPhase.Reaping=>4,
                     FarmPhase.Returning or FarmPhase.Unloading=>3,_=>2};
                 if(score<=best)continue;
@@ -271,7 +284,7 @@ namespace Orbis.Flat
         static string FieldActivity(FarmPlot order)
         {
             string action=order.Phase switch{
-                    FarmPhase.Picking=>"采收树上果实",FarmPhase.Felling=>"伐木清地",FarmPhase.Grubbing=>"清除树桩",
+                    FarmPhase.Lifting=>"捡拾田石",FarmPhase.Picking=>"采收树上果实",FarmPhase.Felling=>"伐木清地",FarmPhase.Grubbing=>"清除树桩",
                     FarmPhase.Tilling=>"翻土整地",FarmPhase.Sowing=>"播种",FarmPhase.Reaping=>"收割",
                     FarmPhase.Returning=>order.Cargo.IsEmpty?"返回村仓":"搬运回仓",FarmPhase.Unloading=>"入仓交接",_=>"前往田地"};
                 string tip=action;

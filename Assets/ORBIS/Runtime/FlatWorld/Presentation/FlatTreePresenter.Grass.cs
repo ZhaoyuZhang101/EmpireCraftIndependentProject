@@ -151,14 +151,14 @@ namespace Orbis.Flat
             // Read the material while approaching the streets. The first visible
             // blade need not pay for a disk read, two materials and the survey.
             // A direct jump from orbit still builds the same full first frame.
-            if (!triedGrassMaterial && grassRequest==null && pixelsPerMetre<=6)
+            if (!triedGrassMaterial && grassRequest==null && pixelsPerMetre<=2.1f)
             {
                 if (pixelsPerMetre>1) grassRequest=Resources.LoadAsync<Material>(GrassPath);
                 return 0;
             }
             if (!triedGrassMaterial)
             {
-                if (pixelsPerMetre<=6 && !grassRequest.isDone) return 0;
+                if (pixelsPerMetre<=2.1f && !grassRequest.isDone) return 0;
                 var template = grassRequest?.asset as Material ?? Resources.Load<Material>(GrassPath);
                 grassRequest=null;
                 triedGrassMaterial = true;
