@@ -102,24 +102,81 @@ namespace Orbis.Flat
             return Obstructed(car,next,axis,false)?"traffic":"moving";
         }
 
+        static int VerifyLine(CityMetroService.Line line,int station)
+        {
+            var prev=line.At(station,0,true);
+            int moves=0,stops=0;
+            int bound=(int)Math.Ceiling(line.Period*10);
+            for(int k=1;k<=bound;k++)
+            {
+                var sample=line.At(station,k*.2,true);
+                if(sample.Travel<CityStreetRail.HalfTrain && sample.Travel>.3f)moves++;
+                if(sample.Doors && !prev.Doors)stops++;
+                if(sample.Doors && (sample.Travel>.001f || sample.Pause>CityStreetRail.StationDwell) ||
+                    Math.Abs(sample.Travel-prev.Travel)>3.29f ||
+                    sample.Departures-prev.Departures!=(prev.Doors&&!sample.Doors?1:0) ||
+                    Math.Abs(prev.Passengers-sample.Passengers)>1 || sample.Passengers<1 ||
+                    sample.Passengers!=line.At((station+1)%line.Count,k*.2,true).Passengers)
+                    throw new InvalidOperationException("discontinuous approach or independent platform clocks");
+                prev=sample;
+            }
+            if(moves<4 || stops<2)throw new InvalidOperationException("missing approach, departure or return");
+            return bound;
+        }
+
         internal (Mesh model,Vector3 focus,string data) ValidationTransfer(CityViewResult result)
         {
             var probe=new LivingCitySurface(this){site=site,plan=result,family=family};
             var access=new CityStreetAccess(result.City,result.Layout,CityMapRaster.Extent(result.City));
             probe.rail=new CityStreetRail(result.City,access.Parcels);
-            if(!probe.ServingRail)throw new InvalidOperationException("terminal has no continuous tracks or platform");
+            var lines=result.City.Chronicle.Transit;
+            if(lines.Count==0 && !probe.ServingRail)
+                throw new InvalidOperationException("terminal has no continuous tracks or platform");
             probe.IndexLots();
             var choices=result.Layout.Lots.SelectMany(l=>l.Buildings).Where(probe.MetroEntrance).ToList();
             if(choices.Count==0)throw new InvalidOperationException("no served transfer hall in the large district");
             var b=choices.First();
             var railway=probe.rail;
             probe.rail=null;
-            if(probe.MetroEntrance(b))
-                throw new InvalidOperationException("unserved station still shows a transfer sign");
+            string service;
+            if(lines.Count>0)
+            {
+                int samples=0;
+                double maxWalk=0;
+                var numbered=new HashSet<int>();
+                var stations=new HashSet<CityPoint>();
+                foreach(var hall in choices)
+                {
+                    var call=probe.MetroAt(hall);
+                    var platform=probe.metro.For(hall);
+                    if(!call.Linked || !call.Active || !probe.MetroEntrance(hall) || !HasInterior(hall) ||
+                        platform==null || platform.Walk>CityMetroService.WalkLimit || !stations.Add(platform.Point) ||
+                        !lines[call.Line-1][call.Station].Equals(platform.Point) ||
+                        probe.ProgramOf(hall,2)==CityInteriorUse.Metro || hall.Construction!=0)
+                        throw new InvalidOperationException("metro not linked to a unique surveyed stop");
+                    maxWalk=Math.Max(maxWalk,platform.Walk);
+                    numbered.Add(call.Line);
+                    samples+=VerifyLine(platform.Route,platform.Station);
+                }
+                if(numbered.Count!=lines.Count)throw new InvalidOperationException("no accessible hall on one or more lines");
+                probe.InteriorMinuteOverride=299;
+                var night=probe.MetroAt(b);
+                probe.InteriorMinuteOverride=300;
+                if(!night.Linked || night.Active || night.Doors || night.Passengers!=0 || !probe.MetroAt(b).Active)
+                    throw new InvalidOperationException("unserved midnight or missing 05:00 service");
+                service=$"metro lines={numbered.Count} stops={result.City.Chronicle.Stops.Count}, "+
+                    $"longest walk={maxWalk:F1}m timetable={samples}";
+            }
+            else
+            {
+                if(probe.MetroEntrance(b) || probe.MetroAt(b).Linked || result.City.Station is not CityPoint node ||
+                    (node-b.Centre).Length>185)
+                    throw new InvalidOperationException("unserved station still shows a transfer sign");
+                service=$"rail distance={(node-b.Centre).Length:F2}m";
+            }
             probe.rail=railway;
             if(probe.ProgramOf(b,1)!=CityInteriorUse.Metro || !HasInterior(b) ||
-                probe.ProgramOf(b,2)==CityInteriorUse.Metro || result.City.Station is not CityPoint node ||
-                (node-b.Centre).Length>185 || b.Construction!=0)
+                probe.ProgramOf(b,2)==CityInteriorUse.Metro || b.Construction!=0)
                 throw new InvalidOperationException("metro sign does not match ground-floor service");
             var style=CityModernModels.StyleOf(family);
             var plain=new CityLandmarkSpec(b,2,0,2,style,false);
@@ -131,7 +188,7 @@ namespace Orbis.Flat
             if(mesh.bounds.size.x>served.Width+.025f || mesh.bounds.size.z>served.Depth+.025f || mesh.bounds.min.y<-.001f)
                 throw new InvalidOperationException("metro exceeded the legal lot");
             return(mesh,new Vector3(0,1.7f,-served.Depth*.5f+.13f),
-                $"transfer halls={choices.Count}, distance={(node-b.Centre).Length:F2}m, ground floor={probe.ProgramOf(b,1)}, "+
+                $"transfer halls={choices.Count}, {service}, ground floor={probe.ProgramOf(b,1)}, "+
                 $"above={probe.ProgramOf(b,2)}, parcel={b.Kind} {served.Width}x{served.Depth}, LOD keys distinct");
         }
     }

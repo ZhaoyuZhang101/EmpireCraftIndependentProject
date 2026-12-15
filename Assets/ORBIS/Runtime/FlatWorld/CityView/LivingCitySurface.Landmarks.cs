@@ -32,10 +32,21 @@ namespace Orbis.Flat
 
         float skylineRise,skylineFooting;
         CityBuilding stationAnnex;
+        CityMetroService metro;
         bool purposeBuiltMetro;
-        bool MetroAnnex(CityBuilding b)=>ServingRail && !purposeBuiltMetro && b!=null && b==stationAnnex;
-        bool MetroEntrance(CityBuilding b)=>ServingRail && plan.Era>=5 && b.Landmark==CityLandmarkKind.None &&
-            (b==stationAnnex || b.Kind==CityBuildingKind.Highrise) && ProgramOf(b,1)==CityInteriorUse.Metro;
+        bool MetroAnnex(CityBuilding b)=>metro!=null ? metro.Serves(b) :
+            ServingRail && !purposeBuiltMetro && b!=null && b==stationAnnex;
+        bool MetroEntrance(CityBuilding b)=>plan.Era>=5 && b.Landmark==CityLandmarkKind.None &&
+            (metro!=null ? metro.Serves(b) : ServingRail && (b==stationAnnex || b.Kind==CityBuildingKind.Highrise)) &&
+            ProgramOf(b,1)==CityInteriorUse.Metro;
+
+        internal MetroCall MetroAt(CityBuilding b)
+        {
+            if(metro==null)return default;
+            var hours=CityInteriorProgram.Describe(CityInteriorUse.Metro);
+            int minute=LocalMinute();
+            return metro.At(b,(districtOwner??this).streetTime,minute>=hours.Open && minute<hours.Close);
+        }
 
         // On the industrial fringe most station approaches have no towers.
         // Put one transfer hall on the ground floor nearest the terminal, and
@@ -44,13 +55,21 @@ namespace Orbis.Flat
         // the single lot-index pass, never the per-frame / per-floor lookup.
         void ConsiderStation(CityBuilding b)
         {
-            if(purposeBuiltMetro || plan.Era<5 || plan.City.Station is not CityPoint terminal ||
+            if(purposeBuiltMetro || plan.Era<5 ||
                 b.Landmark!=CityLandmarkKind.None || b.Storeys<3 || b.Width<9.2 || b.Depth<7 ||
                 b.Kind is not (CityBuildingKind.Slab or CityBuildingKind.Midrise or CityBuildingKind.Highrise) ||
                 CityLandmarkPlanner.AdaptedShop(b))return;
+            var use=CityInteriorProgram.Choose(b.Kind,plan.Era,RoomKey(b),1);
+            if(plan.City.Chronicle.Transit.Count>0)
+            {
+                metro??=new CityMetroService(plan.City);
+                if(use is CityInteriorUse.Metro or CityInteriorUse.Residence && !plan.City.IsHistoric(b.Centre))
+                    metro.Offer(b);
+                return;
+            }
+            if(plan.City.Station is not CityPoint terminal)return;
             double d=(b.Centre-terminal).Length;
             if(d>185)return;
-            var use=CityInteriorProgram.Choose(b.Kind,plan.Era,RoomKey(b),1);
             if(use==CityInteriorUse.Metro)
             {
                 purposeBuiltMetro=true;
@@ -164,6 +183,7 @@ namespace Orbis.Flat
         {
             ClearSkylineCache();
             stationAnnex=null;
+            metro=null;
             purposeBuiltMetro=false;
             skylineRise=skylineFooting=0;
             skylineCorners.Clear();
