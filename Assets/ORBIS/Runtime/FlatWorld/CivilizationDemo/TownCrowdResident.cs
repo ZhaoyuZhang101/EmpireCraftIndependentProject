@@ -103,6 +103,25 @@ namespace Orbis.Flat
             }
         }
 
+        static int SkinOf(TownSite site,Person record,int style)
+        {
+            var book=site.City?.World.Lives.For(record);
+            var home=book!=null && (uint)book.Home<site.City.World.Cities.Count ?
+                site.City.World.Cities[book.Home] : site.City;
+            return HanTownVillager.ResidentSkin(!string.IsNullOrEmpty(book?.AppearanceOrigin) ? book.AppearanceOrigin :
+                home!=null ? Names.PeopleOf(home) : site.Family,style);
+        }
+
+        // The itinerary belongs to this walker. Keep it on a neighbour's
+        // birthday or household change, but never transfer it to a new person.
+        internal bool Continues(TownSite site,Person record,Person companion,TownCrowdRoute path,uint seed)
+        {
+            if(Record!=record || Companion!=companion || Route!=path || Appearance!=seed)return false;
+            return record==null || (Roles==PersonRegister.Roles(site.City.World,record) &&
+                Female==(record.Sex==Sex.Female) && AgeClass==HanTownVillager.AgeClassFor(record.Age()) &&
+                Skin==SkinOf(site,record,Style));
+        }
+
         // Render-only member of an existing freight party or work group.
         // This does not add a new person to a city or its population ledger.
         internal TownCrowdResident(string name,uint seed,TownProfession job,bool female)
@@ -156,14 +175,7 @@ namespace Orbis.Flat
             }
             Route = route;
             Style = (int)(Hash(seed + 3) % 6);
-            if (record!=null)
-            {
-                var book=site.City?.World.Lives.For(record);
-                var home=book!=null && (uint)book.Home<site.City.World.Cities.Count ?
-                    site.City.World.Cities[book.Home] : site.City;
-                Skin=HanTownVillager.ResidentSkin(!string.IsNullOrEmpty(book?.AppearanceOrigin) ? book.AppearanceOrigin :
-                    home!=null ? Names.PeopleOf(home) : site.Family,Style);
-            }
+            if(record!=null)Skin=SkinOf(site,record,Style);
             stride = .82f + .43f * Fraction(seed + 4);
             PoseOffset = 3.9f * Fraction(seed + 5);
             duty = travelling ? TownStreetDuty.Errand : meeting ? TownStreetDuty.Neighbour : route.District switch

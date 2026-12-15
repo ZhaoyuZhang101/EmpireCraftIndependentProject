@@ -66,8 +66,9 @@ namespace Orbis.Flat
         void Census()
         {
             var ledger = site.City;
-            int count = Mathf.Min(TownCrowdPopulation.Capacity,Mathf.Max(0,site.Population - Town.People.Length));
-            count = Mathf.Min(count,Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1,site.Population))*(site.Village ? 1.55f : 4f)));
+            int population=site.Population;
+            int count = Mathf.Min(TownCrowdPopulation.Capacity,Mathf.Max(0,population - Town.People.Length));
+            count = Mathf.Min(count,Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1,population))*(site.Village ? 1.55f : 4f)));
             // A large parent population may arrive before its first street exists.
             // Four or five passers-by per occupied plot, plus the paid crew, is
             // enough to populate that street without filling every doorstep.
@@ -80,28 +81,43 @@ namespace Orbis.Flat
             represented.Clear();
             censusRevision=revision;
             censusMonth = ledger?.World.Month ?? 0;
-            RoomResident=null;
-            residents.Clear();
-            Array.Clear(walkers,0,walkers.Length);
-            ClearWalkers();
-            int n = routes.Routes.Count;
-            if (n == 0 || count == 0) return;
+            int n=routes.Routes.Count;
+            if(n==0 || count==0)
+            {
+                RoomResident=null;
+                residents.Clear();
+                Array.Clear(walkers,0,walkers.Length);
+                ClearWalkers();
+                return;
+            }
+            int filled=0,previous=residents.Count;
+            bool changed=count!=previous;
             AllocateWalks(count);
 
             void Resident(Person record,TownCrowdRoute together=null,Person companion=null,float spot=0)
             {
-                int slot = residents.Count;
+                int slot = filled++;
                 int key = record?.Id ?? TownSettlement.MaxCrew+slot;
                 uint seed = record!=null ? ledger.World.Lives.Appearance(record) :
                     TownCrowdResident.Hash(unchecked((uint)site.Key * 2654435761u + (uint)key * 251u));
                 int rank = streetRank[slot];
                 int perRoute = walkingSlots[streetSlots[slot]];
                 var route = together ?? routes.Routes[streetSlots[slot]];
+                if (record!=null)represented.Add(record.Id);
+                if(slot<previous)
+                {
+                    var old=residents[slot];
+                    if(old.Continues(site,record,companion,route,seed) &&
+                        (record!=null || Town.StreetRecord(old.Person.Id)==old.Household))return;
+                    if(RoomResident==old)RoomResident=null;
+                }
+                changed=true;
+                walkers[slot]=default;
                 var who = new TownCrowdResident(site,slot,record,route,seed,companion!=null,rank,perRoute,(rank&1)==0 ? 1 : -1,companion,spot);
-                if (record != null) represented.Add(record.Id);
                 if (record == null)
                     who.Household = Town.RegisterStreetResident(who.Person.Id,who.Name,who.Age,who.Female,who.Trade);
-                residents.Add(who);
+                if(slot<previous)residents[slot]=who;
+                else residents.Add(who);
             }
             if (!site.Village && ledger != null)
             {
@@ -112,10 +128,10 @@ namespace Orbis.Flat
                 PersonRegister.Collect(world,ledger,prominent);
                 foreach (var p in prominent)
                 {
-                    if (residents.Count>=civilSlots) break;
+                    if (filled>=civilSlots) break;
                     if (represented.Contains(p.Id) || !Eligible(p,ledger)) continue;
                     var record=world.Lives.For(p);
-                    if (record!=null && record.LastContact==world.Month && residents.Count+1<civilSlots)
+                    if (record!=null && record.LastContact==world.Month && filled+1<civilSlots)
                     {
                         var friend=world.PersonByKey(record.Friend);
                         if (friend!=null && world.Lives.For(friend)?.Friend==p.Id &&
@@ -123,7 +139,7 @@ namespace Orbis.Flat
                         {
                             for (int i=0;i<n;i++)
                             {
-                                var path=routes.Routes[(residents.Count+i)%n];
+                                var path=routes.Routes[(filled+i)%n];
                                 if (!path.ConversationSpot(out float where)) continue;
                                 Resident(p,path,friend,where);
                                 Resident(friend,path,p,where);
@@ -135,13 +151,22 @@ namespace Orbis.Flat
                     Resident(p);
                 }
                 var present=world.Residents.In(ledger);
-                for(int i=0;i<present.Count && residents.Count<civilSlots;i++)
+                for(int i=0;i<present.Count && filled<civilSlots;i++)
                 {
                     var p=present[i];
                     if (!represented.Contains(p.Id) && Eligible(p,ledger)) Resident(p);
                 }
             }
-            while (residents.Count < count) Resident(null);
+            while (filled < count) Resident(null);
+            if(previous>filled)
+            {
+                for(int i=filled;i<previous;i++)if(residents[i]==RoomResident)RoomResident=null;
+                residents.RemoveRange(filled,previous-filled);
+                Array.Clear(walkers,filled,previous-filled);
+            }
+            // Hash chains refer to slot numbers. Keep each continuing walker's
+            // travel sample and kerb delay, but drop references to vacant slots.
+            if(changed)ClearWalkers();
             Town.RegisterStreetHouseholds();
         }
 
