@@ -81,7 +81,31 @@ namespace Orbis.Flat
             }
         }
 
-        bool SampleJourney(HouseholdView view,float progress,out PlanetLocation location,out float yaw)
+        void PrepareFirstBlock(HouseholdView view,TownSite district,bool departing,float part,
+            ref CityStreetPaths.JourneyWalk leg)
+        {
+            if(leg!=null || district==null || part>=.12f ||
+                district.Key!=(departing?view.Trip.From:view.Trip.To) || district.Scale<=0)return;
+            var access=StreetMaps?.Access(district.Key);
+            if(access==null || access.Era<4 || access.Pioneer)return;
+            var host=SettlementOf?.Invoke(district);
+            if(host==null || host.UnderSiegeBlockade)return;
+            var start=district.LocalMetres(JourneyLine(view,departing?0:1,out _));
+            float run=Mathf.Min(.12f,1f/(view.Trail.Length-1));
+            var at=district.LocalMetres(JourneyLine(view,departing?run:1-run,out _));
+            float length=Vector2.Distance(start,at);
+            if(length>18)
+            {
+                run*=18/length;
+                at=district.LocalMetres(JourneyLine(view,departing?run:1-run,out _));
+            }
+            if(run<=part || length<5)return;
+            leg=new CityStreetPaths.JourneyWalk(district,access,null);
+            leg.First=CityStreetPaths.LocateStart(access,host,start,at,run);
+        }
+
+        bool SampleJourney(HouseholdView view,float progress,out PlanetLocation location,out float yaw,
+            TownSite district=null)
         {
             yaw=0;
             location=default;
@@ -99,18 +123,27 @@ namespace Orbis.Flat
             bool departing=progress<=.5f;
             ref var side=ref (departing?ref view.Origin:ref view.Destination);
             int key=departing ? view.Trip.From : view.Trip.To;
+            float part=departing?progress:1-progress;
+            PrepareFirstBlock(view,district,departing,part,ref side);
             if(StreetView?.Visible==true && StreetView.Site.Key==key)
                 StreetView.ApproachWalk(this,view,departing,progress,ref side);
-            float part=departing?progress:1-progress;
             view.FootHeight=.061f;
             if(side?.Route!=null && part<side.Fraction)
             {
-                float metres=side.Route.Length*(part/side.Fraction);
+                float metres=side.Metres(part);
                 side.Route.SampleLocal(metres,0,out var pos,out var along,out _);
                 location=side.Town.Offset(pos);
                 if(!departing)along=-along;
                 yaw=Mathf.Atan2(along.x,along.y)*Mathf.Rad2Deg;
                 view.FootHeight=side.Route.SurfaceHeight(metres);
+                return true;
+            }
+            if(side!=null && side.Route==null && side.First.Sample(part,out var start,out var heading))
+            {
+                location=side.Town.Offset(start);
+                if(!departing)heading=-heading;
+                yaw=Mathf.Atan2(heading.x,heading.y)*Mathf.Rad2Deg;
+                view.FootHeight=.104f;
                 return true;
             }
             location=JourneyLine(view,progress,out yaw);
@@ -157,7 +190,7 @@ namespace Orbis.Flat
         // Sample the household clock before the street render. At either zoom
         // the register, map, view model and hit test refer to this one record.
         internal void PrepareHouseholds(EmpireWorld world,FlatScrollNavigator nav,Camera camera,PlanetLocation centre,
-            float radius,double month,bool advancing)
+            float radius,double month,bool advancing,TownSite district=null)
         {
             RefreshHouseholds(world);
             nearbyHouseholds=VisibleHouseholds=0;
@@ -169,7 +202,7 @@ namespace Orbis.Flat
                 var trip=view.Trip;
                 var p=view.Record;
                 if(p==null || !p.Alive || !world.Lives.InTransit(p) || month>=trip.Arrival || month<trip.Departure ||
-                    !SampleJourney(view,trip.Progress(month),out var loc,out float yaw) ||
+                    !SampleJourney(view,trip.Progress(month),out var loc,out float yaw,district) ||
                     Separation(loc,centre)>radius || !nav.TryProjectLocationToScreen(loc,out var pixel) ||
                     !camera.pixelRect.Contains(pixel))
                 {

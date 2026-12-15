@@ -25,7 +25,9 @@ namespace Orbis.Flat
             var at=site.LocalMetres(network.JourneyLine(view,progress,out _));
             if(!frame.Visible(new Vector3(at.x,0,at.y),32) ||
                 (at-new Vector2(frame.Centre.x,frame.Centre.z)).sqrMagnitude>520*520)return;
+            var previous=leg;
             leg=new CityStreetPaths.JourneyWalk(site,map,routes);
+            if(previous?.Map==map && TownDemoView.SameGround(site,previous.Town))leg.First=previous.First;
             RequestWalk(network,view,departing,leg);
         }
 
@@ -105,6 +107,98 @@ namespace Orbis.Flat
 
     internal sealed partial class CityStreetPaths
     {
+        // The regional map already knows the carriageway and roof outlines.
+        // Use the straight part of a clear sidewalk while the common A* graph
+        // is still loading. No mesh, actor, or graph is built at map scale.
+        internal readonly struct FirstBlock
+        {
+            internal readonly Vector2 Start,Forward,End;
+            internal readonly float Distance,Turn,Join;
+
+            internal FirstBlock(Vector2 start,Vector2 forward,float length,Vector2 end,float join)
+            {
+                Start=start;
+                Forward=forward;
+                Distance=length;
+                End=end;
+                Join=join;
+                Turn=join*length/(length+Vector2.Distance(start+forward*length,end));
+            }
+
+            internal bool Sample(float part,out Vector2 p,out Vector2 along)
+            {
+                p=along=default;
+                if(part>=Join)return false;
+                var next=Start+Forward*Distance;
+                if(part<Turn)
+                {
+                    p=Vector2.Lerp(Start,next,part/Turn);
+                    along=Forward;
+                }
+                else
+                {
+                    p=Vector2.Lerp(next,End,(part-Turn)/(Join-Turn));
+                    along=(End-next).normalized;
+                }
+                return true;
+            }
+        }
+
+        internal static FirstBlock LocateStart(CityStreetAccess access,TownSettlement town,Vector2 origin,Vector2 end,float join)
+        {
+            const float run=3;
+            var roads=access.PublicRoads;
+            var axis=(end-origin).normalized;
+            var right=new Vector2(axis.y,-axis.x);
+            var aim=origin+axis*9.5f+right*2.5f;
+            FirstBlock result=default;
+            float best=18*18;
+            for(int i=0;i<roads.Count;i++)
+            {
+                var road=roads[i];
+                if(road.Kind>=StreetClass.Expressway)continue;
+                var a=XZ(road.A);
+                var line=XZ(road.B)-a;
+                float length=line.magnitude;
+                if(length<run+4)continue;
+                var forward=line/length;
+                if(Vector2.Dot(forward,axis)<0){a+=line;forward=-forward;}
+                if(Vector2.Dot(forward,axis)<.55f)continue;
+                float half=(float)access.HalfWidth(road.Kind);
+                // Match CityStreetPaving.Kerb's walking level on a straight.
+                var offset=new Vector2(forward.y,-forward.x)*(half-.49f*(.32f+half*.163f));
+                float station=Mathf.Clamp(Vector2.Dot(aim-a,forward),2,length-run-2);
+                for(int flank=1;flank>=-1;flank-=2)
+                {
+                    var start=a+forward*station+offset*flank;
+                    float score=(start-aim).sqrMagnitude+36*(1-Vector2.Dot(forward,axis));
+                    if(score>=best)continue;
+                    var x=Local(start);
+                    var y=Local(start+forward*run);
+                    if(access.Parcels.Blocked(x,y,.24) || access.Parcels.Blocked(y,Local(end),.24))continue;
+                    bool clear=true;
+                    for(int j=0;j<roads.Count;j++)
+                    {
+                        if(j==i)continue;
+                        var other=roads[j];
+                        if(other.Kind>=StreetClass.Expressway)continue;
+                        double margin=access.HalfWidth(other.Kind)+.27;
+                        if(CityGeometry.SegmentDistance(x,other.A,other.B,out _)<margin ||
+                            CityGeometry.SegmentDistance(y,other.A,other.B,out _)<margin ||
+                            CityGeometry.SegmentDistance(other.A,x,y,out _)<margin ||
+                            CityGeometry.SegmentDistance(other.B,x,y,out _)<margin ||
+                            CityGeometry.Intersect(x,y,other.A,other.B,out _,out _))
+                        {clear=false;break;}
+                    }
+                    if(!clear || !town.IsUrbanDrySegment(start,start+forward*run) ||
+                        !town.IsUrbanDrySegment(start+forward*run,end))continue;
+                    best=score;
+                    result=new FirstBlock(start,forward,run,end,join);
+                }
+            }
+            return result;
+        }
+
         // Keep only the approved polyline when the viewport releases its A*
         // graph. A failed or cancelled job can retry on a new survey.
         internal sealed class JourneyWalk
@@ -113,6 +207,14 @@ namespace Orbis.Flat
             internal readonly CityStreetAccess Map;
             internal TownCrowdRoute Route;
             internal float Fraction;
+            internal FirstBlock First;
+            internal bool UseFirst;
+            internal float Metres(float part)
+            {
+                if(!UseFirst)return Route.Length*(part/Fraction);
+                if(part<First.Turn)return First.Distance*(part/First.Turn);
+                return Mathf.Lerp(First.Distance,Route.Length,(part-First.Turn)/(Fraction-First.Turn));
+            }
             internal Vector2[] Way;
             readonly WeakReference<CityStreetPaths> source;
 
@@ -120,12 +222,12 @@ namespace Orbis.Flat
             {
                 Town=town;
                 Map=map;
-                source=new WeakReference<CityStreetPaths>(paths);
+                if(paths!=null)source=new WeakReference<CityStreetPaths>(paths);
             }
 
             internal bool SiteCurrent(TownSite site,CityStreetAccess map,CityStreetPaths paths)=>
                 Map==map && TownDemoView.SameGround(site,Town) &&
-                (Route!=null || source.TryGetTarget(out var owner) && owner==paths);
+                (Route!=null || source!=null && source.TryGetTarget(out var owner) && owner==paths);
         }
 
         internal void PlanJourney(JourneyWalk walk,Vector2 origin,float limit,Func<float,Vector2> pointAt,
@@ -253,6 +355,17 @@ namespace Orbis.Flat
                     if(i>0)crossing[i]=Stripe(ordered[i-1],ordered[i]);
                 }
                 if(verge)ordered[n]=exit.end;
+                // Keep the first published position only if the entire starter
+                // lies on this directed, accepted A* edge. Never cut a corner.
+                var first=walk.First;
+                if(first.Turn>0 && first.Turn<exit.t && !crossing[1] &&
+                    CityGeometry.SegmentDistance(Local(first.Start),Local(ordered[0]),Local(ordered[1]),out var s)<.002 &&
+                    CityGeometry.SegmentDistance(Local(first.Start+first.Forward*first.Distance),
+                        Local(ordered[0]),Local(ordered[1]),out var e)<.002 && e>s)
+                {
+                    ordered[0]=first.Start;
+                    walk.UseFirst=true;
+                }
                 walk.Fraction=exit.t;
                 walk.Way=ordered;
                 walk.Route=new TownCrowdRoute(ordered,TownDistrict.Housing,0,0,null,true,crossing,room);

@@ -755,7 +755,8 @@ namespace Orbis.Flat
             else nav.SetTownFootprint(default, 0);
             bool showParties = RegionVisible && activeBattle == null;
             if(showParties && detailed==null)
-                roads.PrepareHouseholds(empire,nav,cameraView,center,ViewRadius(),roads.CurrentMapMonth(empire,host.CalendarDay),advancing);
+                roads.PrepareHouseholds(empire,nav,cameraView,center,ViewRadius(),roads.CurrentMapMonth(empire,host.CalendarDay),
+                    advancing,overTown && FlatCityMaps && host.StreetViewEnabled ? focus : null);
             else roads.HideHouseholds();
             gathering.Streets=streetView;
             if (showParties)

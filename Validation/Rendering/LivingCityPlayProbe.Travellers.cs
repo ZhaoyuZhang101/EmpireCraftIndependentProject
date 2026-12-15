@@ -33,7 +33,7 @@ namespace Orbis.Flat
             if(leg==null)return "no foot survey";
             var path=leg.Way;
             string ends=path==null?"no route":$"{path[0]} to {path[path.Length-1]} nodes={path.Length}";
-            return $"leg={leg.Fraction:F4} walk={leg.Route?.Length??0:F2}m {ends}";
+            return $"start={leg.First.Start} turn={leg.First.Turn:F4} retained={leg.UseFirst} leg={leg.Fraction:F4} walk={leg.Route?.Length??0:F2}m {ends}";
         }
     }
 
@@ -111,8 +111,8 @@ namespace Orbis.Flat
             CityMapLayer.PreviewEra=5;
             app.SetFieldSaveTestPause(true);
             float ppt=Mathf.PI*2/app.World.Width/site.Scale;
-            await CentreOn(site.Location,ppt*6);
-            await Wait(()=>demo.InStreets && demo.Streets.ResidentCount>0,"traveller departure district");
+            await CentreOn(site.Location,ppt*1.15f);
+            await Wait(()=>!demo.InStreets && demo.CityMaps?.Access(site.Key)?.Era==5,"regional departure district");
             var w=demo.Empire;
             var home=site.City;
             var roads=demo.Roads;
@@ -137,6 +137,33 @@ namespace Orbis.Flat
                 return at;
             }
             await Frames(10);
+            var cold=Position();
+            var coldMarker=roads.JourneyMarker(guide);
+            Check(coldMarker && coldMarker.gameObject.activeInHierarchy,"missing traveller before first street visit");
+            var pointer=(Vector2)cam.WorldToScreenPoint(coldMarker.TransformPoint(Vector3.up*.87f));
+            Check(roads.HitHousehold(cam,pointer)==guide && demo.Pick(pointer) && demo.Inspected.Id==guide,
+                "cannot select the traveller on the unopened district");
+            Shot("journey-map");
+            Report($"COLD map={site.LocalMetres(cold)} selected={demo.Inspected.Id} {roads.ValidationWalk(guide)}");
+            nav.BeginTownView(cold,ppt*6,app.CalendarDay);
+            double coldShift=0;
+            int coldFrames=0,coldLoss=0,coldReady=0;
+            float deadline=Time.realtimeSinceStartup+60;
+            while(coldReady<18)
+            {
+                await Frames(1);
+                var observed=roads.ValidationGuide(guide,cold,site.Scale);
+                if(observed.bodies!=1 || demo.Inspected.Id!=guide)coldLoss++;
+                if(observed.bodies!=1 && coldLoss<4 || observed.shift>coldShift+.025)
+                    Report($"COLD frame={coldFrames} count={observed.bodies} selected={demo.Inspected.Id} " +
+                        $"street={demo.InStreets} shift={observed.shift:F4}m {roads.ValidationWalk(guide)}");
+                coldShift=Math.Max(coldShift,observed.shift);
+                coldFrames++;
+                if(demo.InStreets && demo.Streets.ResidentCount>0)coldReady++;
+                Check(Time.realtimeSinceStartup<deadline,"traveller departure district not published");
+            }
+            Report($"COLD frames={coldFrames} lost={coldLoss} shift={coldShift:F4}m settled={site.LocalMetres(Position())}");
+            demo.ClosePerson();
             Report($"TRAVEL id={guide} from={home.Id} to={target.Id} start={life.Departure} due={arrival} now={Month():F4} " +
                 $"funded={funded!=null} initial={site.LocalMetres(Position())} {roads.ValidationWalk(guide)}");
             double gap=0,step=0;
@@ -294,6 +321,7 @@ namespace Orbis.Flat
             Check(!passenger.Alive && !nav.TrackingParty && !roads.JourneyMarker(guide) &&
                 !roads.TryJourney(guide,0,out _),"death left a traveller");
             Report($"TRAVEL return recall and death released guide={guide}");
+            Check(coldLoss==0 && coldShift<.025,"first street survey moved or lost the selected household");
         }
     }
 }
