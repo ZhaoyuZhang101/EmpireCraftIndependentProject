@@ -196,6 +196,7 @@ namespace Orbis.Flat
             if(name=="IntercityRail")test=CheckIntercityRail();
             if(name=="Boulevards" || name=="BoulevardLegacy")test=CheckBoulevards(name=="BoulevardLegacy");
             if(name=="RoadWeb" || name=="RoadWebLegacy")test=CheckRoadWeb();
+            if(name=="IslandRoads")test=CheckIslandRoads();
             if(name=="Junctions")test=CheckStreetJunctions();
             if(name=="Stream")test=CheckStreetStreaming();
             if(name=="Haul")test=CheckHaul();

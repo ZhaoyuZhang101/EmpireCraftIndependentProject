@@ -148,6 +148,9 @@ namespace Orbis.Flat
                 }
             }
             Report($"DELTA ends={cut} branches={branches} wet={wet} edges={total}");
+            // Keep immutable planning data, not a pooled surface. The
+            // next camera move can unload an adjoining street sheet.
+            var ownerPlan=sectors.First(s=>s.Site.Key==city.Key).Plan;
             Shot("delta-66");
             await CentreOn(spot,ppt*10);await Frames(75);Shot("bridge-66");
             await CentreOn(spot,ppt*2.15f);await Frames(85);Shot("delta-66-map");
@@ -155,16 +158,15 @@ namespace Orbis.Flat
             await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.StreetsOpaque,"66 point",60);
             await Frames(120);Shot("peninsula-66");
             Check(total>10 && cut==0 && wet==0,"unconnected river avenue or deck missing");
-            var owner=sectors.First(s=>s.Site.Key==city.Key);
-            var waterfront=owner.Plan.Layout;
+            var waterfront=ownerPlan.Layout;
             Report($"RIVERSIDE walks={waterfront.Greenways.Count} trees={waterfront.GardenParts.Count}");
-            var testBake=CityStreetPaving.Bake(owner.Plan.City,waterfront,focus,300);
+            var testBake=CityStreetPaving.Bake(ownerPlan.City,waterfront,focus,300);
             Report($"Walks connected to A* pavements={testBake.ParkConnections}");
             int crossings=0;
-            foreach(var deck in owner.Plan.Layout.Bridges)
+            foreach(var deck in ownerPlan.Layout.Bridges)
             {
                 if(deck.Class!=StreetClass.Arterial || ((deck.Start+deck.End)*.5-focus).Length>175)continue;
-                var g=owner.Plan.City.Graph;
+                var g=ownerPlan.City.Graph;
                 var edge=g.Edges[deck.Edge];
                 Report($"DECK {deck.Edge} span={deck.Length:F1}m channel={deck.WaterLength:F1}m from={deck.Start-focus} to={deck.End-focus}");
                 Check(!g.Water(deck.Start.X,deck.Start.Y) && !g.Water(deck.End.X,deck.End.Y) &&

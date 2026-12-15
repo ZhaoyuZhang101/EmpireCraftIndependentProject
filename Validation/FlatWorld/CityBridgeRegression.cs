@@ -267,6 +267,27 @@ static class CityBridgeRegression
             }
             Check(!CityLayout.GroundOnBank(local,shape),"wet frontage was flagged as an all-dry parcel");
         }
+        // A survey ray across a bay does not create demand on its
+        // own. Both approaches need a street before a municipal sea
+        // crossing can go ahead.
+        {
+            var gulf=new Coast {Left=0,Right=98,Sea=true};
+            var z=new CityStreetGraph{Survey=gulf,Water=gulf.IsWater,PlanEra=5};
+            z.Insert(new CityPoint(-28,-110),new CityPoint(-28,90),StreetClass.Arterial,3);
+            var left=new CityPoint(0,0);
+            var right=new CityPoint(98,9);
+            bool TryLink()=>CityBridgeLandings.Connect(z,left,right,5,out _,out _);
+            var before=z.Encode();
+            Check(!TryLink() && z.Encode().SequenceEqual(before),"a blind bridge built itself across a strait");
+            z.Insert(new CityPoint(121,-140),new CityPoint(121,107),StreetClass.Street,3);
+            Check(TryLink(),"failed to join two served shores");
+            var spans2=CityBridgeSurvey.Build(z,5);
+            Check(spans2.Count==1 && spans2[0].WaterLength<99.7,"long diagonal instead of a short shore-normal span");
+            var crossing=z.Edges[spans2[0].Edge];
+            Check(z.Degree(crossing.A)==3 && z.Degree(crossing.B)==3,"detached landing or through stub");
+            var after=z.Encode();
+            Check(!TryLink() && z.Encode().SequenceEqual(after),"coincident second span");
+        }
         // Actual city sheet: the river remains visible either side of the deck.
         var terrain=new Coast { Left=-9, Right=9 };
         var city=new CityGrowth(new CitySite { Terrain=terrain,HalfExtent=230,Seed=2044 });

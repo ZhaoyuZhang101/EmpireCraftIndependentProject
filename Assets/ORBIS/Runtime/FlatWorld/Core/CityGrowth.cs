@@ -789,7 +789,7 @@ namespace Orbis.Flat
                 foreach(var anchor in heads)if(CityPoint.Distance(anchor,point)<spacing)return true;
                 return false;
             }
-            var candidates = new List<(double width, double angle, double d0, double d1)>();
+            var candidates = new List<(double width, double angle, double d0, double d1,bool sea)>();
             double reach=straitsOnly ? Math.Min(Site.HalfExtent-12, Math.Max(OldRadius*2,UrbanRadius(.95)+120)) : OldRadius*1.6;
             for (int b = 0; b < 72; b++)
             {
@@ -805,7 +805,7 @@ namespace Orbis.Flat
                     if (!w && d0 >= 0) { d1 = r; break; }
                 }
                 if (d0 < 0 || d1 < 0 || d1 - d0 > 400 || straitsOnly && !marine) continue;
-                candidates.Add((d1 - d0, a, d0, d1));
+                candidates.Add((d1 - d0, a, d0, d1,marine));
             }
             // trunks already ford/bridge the river
             foreach (var e in Graph.Edges) if (e.Alive && e.Bridge) picked.Add((CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5) - C).Angle);
@@ -818,6 +818,14 @@ namespace Orbis.Flat
                 var dir = CityPoint.FromAngle(c.angle);
                 var leftBank=C+dir*c.d0; var rightBank=C+dir*c.d1;
                 if(CloseToBridge(leftBank) || CloseToBridge(rightBank))continue;
+                if(c.sea)
+                {
+                    if(!CityBridgeLandings.Connect(Graph,leftBank,rightBank,(byte)Era,out var first,out var last))continue;
+                    picked.Add(c.angle);
+                    heads.Add(first);heads.Add(last);heads.Add(leftBank);heads.Add(rightBank);
+                    if(++built>=2)break;
+                    continue;
+                }
                 var landing=C + dir * Math.Max(0, c.d0 - 70);
                 var far=C + dir * (c.d1 + 90);
                 // A bridge needs land on BOTH approaches. Never extrapolate its
@@ -946,6 +954,7 @@ namespace Orbis.Flat
                 for (double s = -rr; s <= rr; s += 440) InsertClipped(C + new CityPoint(-rr, s + 220), C + new CityPoint(rr, s + 220), StreetClass.Arterial, arterialOk, 60);
             }
             CityAvenueConnections.Weave(Graph,Era);
+            if(Site.Terrain is ICityRoadSurvey)CityBridgeLandings.TrimForeshore(Graph);
             // CBD next to the old town on the station side
             double bearing = Station.HasValue ? (Station.Value - C).Angle : 0;
             CityPoint cbd = C + CityPoint.FromAngle(bearing, OldRadius * .6);
