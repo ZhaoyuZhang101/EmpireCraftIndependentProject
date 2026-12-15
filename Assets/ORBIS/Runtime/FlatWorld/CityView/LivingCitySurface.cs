@@ -108,6 +108,7 @@ namespace Orbis.Flat
             DrawLots();
             DrawWalls(maps.SiegeOf(site.Key),dt);
             DrawNeighbours(nav,maps,tileAngle,dt);
+            DrawRoadSigns();
             // Rebuild only after adjacent sites have supplied their street and lot masks.
             // Tree submission happens before the caster pass. Publish this
             // frame's actual capability instead of consulting the previous RT.
@@ -246,6 +247,7 @@ namespace Orbis.Flat
             CloseRoom();
             ReleaseHouses();
             ReleaseYardModels();
+            ClearRoadSigns();
             if(lowNeighbour) UnityEngine.Object.Destroy(lowNeighbour);
             lowNeighbour=null;
             ClearFreight();

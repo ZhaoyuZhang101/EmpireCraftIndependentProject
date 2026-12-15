@@ -589,6 +589,7 @@ namespace Orbis.Flat
             if (overTerrain && InStreets && streetView.PersonAt(screen,out var resident))
                 text = resident.Name + " · " + streetView.Activity(resident);
             else if (overTerrain && InStreets && streetView.FreightAt(screen,out text)) { }
+            else if (overTerrain && InStreets && streetView.SignAt(screen,out text)) { }
             else if (overTerrain && InStreets && streetView.GateAt(screen,out int gate)) text = streetView.GateTip(gate);
             else if (overTerrain && InStreets && streetView.WallAt(screen,out int section)) text = streetView.WallTip(section);
             else if (overTerrain && InStreets && gathering.TryHover(cameraView,screen,out text)) { }
