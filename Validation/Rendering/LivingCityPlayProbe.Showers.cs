@@ -143,8 +143,12 @@ namespace Orbis.Flat
                 Check(subject!=null,"no observable pedestrian");
                 await CentreOn(site.Offset(new Vector2(subject.Feet.x,subject.Feet.z)),angle/site.Scale*52);
                 await Frames(32);
-                Check(view.RainGearDrawn>0 && (era==5?view.RainUmbrellasDrawn>0:view.RainUmbrellasDrawn==0),"wardrobe "+name);
-                await Clip(name,120,i=>{if(clear && i==66)view.Column(Color.clear);});
+                Check(view.RainGearDrawn>0 && (era>=2?view.RainUmbrellasDrawn>0:view.RainCapesDrawn>0),"wardrobe "+name);
+                await Clip(name,clear ? 300 : 120,i=>
+                {
+                    if(clear && i==66)view.Column(Color.clear);
+                    if(clear && i==215)Check(view.RainGearDrawn>0,"early release before eight dry seconds");
+                });
                 if(clear)Check(view.RainGearDrawn==0 && view.Moisture.x==0 && view.Moisture.y>.6f,"clearing over a wet pavement");
             }
             try
@@ -255,7 +259,7 @@ namespace Orbis.Flat
                 var rain=Shot(label+"-rain",true);
                 Report($"KIT {label} {site.Key} {site.Family} {v.RainGearStyle} people={v.RainGearDrawn} umbrellas={v.RainUmbrellasDrawn} kids={v.RainChildrenDrawn} hats={v.RainHatsDrawn} capes={v.RainCapesDrawn} travellers={v.RainTravellersDrawn} walkers={v.WalkersDrawn} film={v.Moisture} batches={v.Batches} cars={v.Riders.Count}");
                 AssertWet(v.RainGearDrawn>0 && v.RainErrors==0 && v.Moisture.z>.9f &&
-                    (era==5?v.RainUmbrellasDrawn>0:era>=4 || v.RainUmbrellasDrawn==0),"wardrobe "+label);
+                    (era>=2?v.RainUmbrellasDrawn>0:v.RainCapesDrawn>0),"wardrobe "+label);
                 if(v.RainGearSubject!=null)
                 {
                     var p=v.RainGearSubject.Feet;

@@ -31,7 +31,7 @@ namespace Orbis.Flat
             for(int i=0;i<residents.Count;i++)
             {
                 var candidate=residents[i];
-                if(candidate.AtWork!=null || candidate.AtCourt || candidate==RoomResident ||
+                if(!candidate.RainGearPref.HandsFree || candidate.AtWork!=null || candidate.AtCourt || candidate==RoomResident ||
                    candidate.Record!=null || candidate.Companion!=null || candidate.AgeClass!=0 ||
                    candidate.Age<18 || candidate.Age>65)continue;
                 if(slot<0)slot=i;

@@ -5,8 +5,42 @@ using Orbis.Planet;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class TownSettlement
+    {
+        // Retain the event across plan rebuilds and detail transitions. We
+        // never accrue unobserved dry time from a missing GPU result.
+        internal CityRainSession StreetShower;
+    }
+
     internal sealed partial class LivingCitySurface
     {
+        // A single transparent surface mesh for the visible detail level.
+        // Draw after Han characters so the clear vinyl can reveal their faces.
+        Mesh clearRainMesh;
+        readonly System.Collections.Generic.List<Matrix4x4> clearCanopies=new();
+        void QueueClearRain(Mesh mesh,Matrix4x4 matrix)
+        {
+            clearRainMesh=mesh;
+            clearCanopies.Add(matrix);
+        }
+        void SubmitClearRain()
+        {
+            if(clearCanopies.Count==0 || !clearRainMesh)return;
+            if(!surface.enableInstancing)
+            {
+                foreach(var m in clearCanopies)commands.DrawMesh(clearRainMesh,m,surface,0,2);
+                Batches+=clearCanopies.Count;
+                return;
+            }
+            for(int i=0;i<clearCanopies.Count;i+=instances.Length)
+            {
+                int n=Math.Min(instances.Length,clearCanopies.Count-i);
+                clearCanopies.CopyTo(i,instances,0,n);
+                commands.DrawMeshInstanced(clearRainMesh,0,surface,2,instances,n);
+                Batches++;
+            }
+        }
+
         // Liquid at the active street sheet, independent of snow and fog.
         internal float StreetRainAmount {get;private set;}
         static readonly int rainState=Shader.PropertyToID("_CityRain");
@@ -43,7 +77,10 @@ namespace Orbis.Flat
                 return;
             }
             int version=rainVersion;
-            var pixel=RenderTexture.GetTemporary(1,1,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
+            // Preserve the 0.10 threshold. UNorm8 rounds it up to 26/255.
+            bool precise=SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RFloat);
+            var pixel=RenderTexture.GetTemporary(1,1,0,precise?RenderTextureFormat.RFloat:
+                RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
             var previous=RenderTexture.active;
             bool write=GL.sRGBWrite;
             try
@@ -59,8 +96,12 @@ namespace Orbis.Flat
                         if(version!=rainVersion)return;
                         if(r.hasError){columnFailures++;return;}
                         columnFailures=0;
-                        var value=r.GetData<Color32>()[0];
-                        StreetRainAmount=value.r/255f;
+                        if(precise)StreetRainAmount=Mathf.Clamp01(r.GetData<float>()[0]);
+                        else
+                        {
+                            byte value=r.GetData<Color32>()[0].r;
+                            StreetRainAmount=value==26 ? CityRainSession.Drizzle : value/255f;
+                        }
                         // A sheet first seen during a shower is already damp.
                         if(!gotColumn)
                         {
@@ -85,6 +126,7 @@ namespace Orbis.Flat
         // visual reservoirs in street time, never sources for the flood solver.
         void WetStreetMaterials(float seconds)
         {
+            if(Town!=null && gotColumn)Town.StreetShower.Advance(StreetRainAmount,seconds);
             float dt=Mathf.Clamp(seconds,0,.16f);
             float film=Mathf.Clamp01(StreetRainAmount*2.1f);
             float pools=Mathf.Clamp01((StreetRainAmount-.055f)*1.32f);
@@ -128,6 +170,8 @@ namespace Orbis.Flat
                 composite.GetFloat("_SkyReady")<=0)
             {
                 if(gotColumn || nextColumn!=0)ResetStreetWeather();
+                if(Town!=null && composite.GetFloat("_SkyReady")>0)
+                    Town.StreetShower.Advance(0,seconds);
                 WetStreetMaterials(0);
                 return;
             }

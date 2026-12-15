@@ -4,6 +4,7 @@ public static class Program {
  public static int Main(string[] args) {
   try {
    switch(args.Length == 0 ? "" : args[0]) {
+    case "--city-rain": CityRainRegression.Run(); break;
     case "--climate-math": ClimateMathRegression.Run(); break;
     case "--climate-biomes": BiomeStatisticsRegression.Run(); break;
     case "--climate-observations": ClimateObservationRegression.Run(); break;

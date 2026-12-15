@@ -121,7 +121,7 @@ namespace Orbis.Flat
             internal bool Modern;
 
             internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock, LabourCycle job=LabourCycle.None,
-                float rain=0,int era=0)
+                bool indoor=false)
             {
                 int sex = person.Female ? 1 : 0;
                 var batch = DetailBatch(sex,person) ?? batches[sex];
@@ -164,11 +164,13 @@ namespace Orbis.Flat
                 if (Modern)
                 {
                     // Contemporary street wardrobe; carried loads read as shopping bags.
-                    look.y = Mathf.Repeat(look.y, 10f) + ModernOutfitFor(person.Profession, (person.Record?.Id ?? slot) * 31 + person.Style) * 10f;
+                    look.y = Mathf.Repeat(look.y, 10f) + ModernOutfitFor(person.Profession, (person.Record?.Id ?? (int)(person.Appearance%1000000)) * 31 + person.Style) * 10f;
                     hat = 0f;
                 }
-                // Only callers drawing exposed pedestrians supply liquid rain.
-                if(rain>0 && GearQueue!=null && Shelter(person,matrix,job,batch,i,fit,rain,era))
+                // Outdoor work, transit, walking and callers crossing a doorway
+                // use the same latched city event and the same identity ticket.
+                if(!indoor && RainActive && person.Outside01>0 && GearQueue!=null &&
+                    Shelter(person,matrix,job,batch,i,fit,RainEra))
                     hat=hat>=2f ? 2f : 0f;
                 if (person.HasBasket && hat < 2f) hat += 2f;
                 look.w = PackLookW(hat, person.AgeClass, person.Running);

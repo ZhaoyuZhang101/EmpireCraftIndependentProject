@@ -161,6 +161,7 @@ namespace Orbis.Flat
             if(name=="Wayposts")test=CheckWayposts();
             if(name=="EraStreets")test=CheckEraStreets();
             if(name=="EraTraffic")test=CheckEraTraffic();
+            if(name=="RainLock")test=CheckRainLock();
             if(name=="Showers")test=CheckStreetShowers();
             if(name=="WeatherReel")test=RecordShowers();
             if(name=="WalkingLights")test=CheckWalkingLights();

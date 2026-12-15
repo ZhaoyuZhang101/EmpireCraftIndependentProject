@@ -187,6 +187,7 @@ namespace Orbis.Flat
             float progress=boarding?1-travel:travel;
             if(progress>.966f)return;
             railTraveller.Motion=TownStreetMotion.Walk;
+            railTraveller.RainDoor(Mathf.InverseLerp(.84f,.35f,progress));
             var passenger=Vector3.Lerp(new Vector3(-3.54f,1.026f,station-4.24f),new Vector3(-1.25f,1.178f,station-2.01f),progress);
             var look=Quaternion.LookRotation(new Vector3(1,0,.97f)*(boarding?1:-1));
             actors.Add(railTraveller,532,local*Matrix4x4.TRS(passenger,look,Vector3.one),streetTime);

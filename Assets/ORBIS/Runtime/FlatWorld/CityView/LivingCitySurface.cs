@@ -100,6 +100,7 @@ namespace Orbis.Flat
             Batches = HousesDrawn = 0;
             foreach (var group in groups.Values) group.Clear();
             lanternCount = 0;
+            clearCanopies.Clear();
             BeginPeople(seconds);
             DrawFreight(nav.MovingShipment);
             DrawRail(maps);
@@ -135,6 +136,7 @@ namespace Orbis.Flat
             Submit(surface, 0);
             if (trees!=null) Batches+=trees.SubmitStreets(commands,false);
             Batches += actors?.SubmitStreet(commands,false,frame.PixelsPerMetre>6) ?? 0;
+            SubmitClearRain();
             ReceiveOnTerrain();
             commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
             commands.ReleaseTemporaryRT(SceneId);

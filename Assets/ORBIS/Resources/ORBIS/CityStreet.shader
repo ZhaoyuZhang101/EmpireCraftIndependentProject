@@ -212,6 +212,48 @@ Shader "ORBIS/CityStreet"
             float4 fragCast(CastPixel i) : SV_Target { return max(0,i.height); }
             ENDCG
         }
+        // Vinyl only. Opaque ribs and hardware belong to the earlier pass.
+        // Preserve coverage and the reflection code stored in the street alpha.
+        Pass
+        {
+            Cull Off ZWrite Off ZTest LEqual
+            Blend SrcAlpha OneMinusSrcAlpha
+            ColorMask RGB
+            CGPROGRAM
+            #pragma target 4.0
+            #pragma multi_compile_instancing
+            #pragma vertex vertVinyl
+            #pragma fragment fragVinyl
+            #include "UnityCG.cginc"
+            #include "FlatWorld/FlatModelLighting.cginc"
+            float4x4 _CityClip;
+            float3 _CityRadial;
+            struct VinylIn
+            {
+                float4 vertex : POSITION;
+                half4 colour : COLOR;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+            struct VinylOut
+            {
+                float4 pos : SV_POSITION;
+                half4 tint : COLOR;
+            };
+            VinylOut vertVinyl(VinylIn v)
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                VinylOut o;
+                o.pos=mul(_CityClip,mul(unity_ObjectToWorld,v.vertex));
+                float4 ray;
+                FlatModelLight sun=FlatModelLighting(_CityRadial,OrbisFastWeatherUV(_CityRadial),ray);
+                half3 indirect,direct;
+                FlatModelDiffuseParts(sun,1,sun.key.y,indirect,direct);
+                o.tint=half4(v.colour.rgb*(indirect+direct),.32h+v.colour.r*.09h);
+                return o;
+            }
+            half4 fragVinyl(VinylOut i) : SV_Target { return i.tint; }
+            ENDCG
+        }
     }
     Fallback Off
 }

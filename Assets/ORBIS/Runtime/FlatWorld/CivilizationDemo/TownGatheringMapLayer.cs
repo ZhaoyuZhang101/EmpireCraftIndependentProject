@@ -348,7 +348,7 @@ namespace Orbis.Flat
             a.Person=HanTownVillager.Create(parent,job.Id,site.Family,site.Key);
             a.Person.SetLife(trade,0);
             var id=new TownResidentIdentity(site.Key,job.Id);
-            a.Representative=new TownCrowdResident(site.Name,unchecked((uint)id.Subject*2654435761u),trade,id.Female);
+            a.Representative=new TownCrowdResident(site.Name,unchecked((uint)id.Subject*2654435761u),trade,id.Female,handsFree:true);
             if(job.Kind==CityWorkKind.Wood)
             {
                 a.LoadAt=Vector3.zero; a.LoadScale=Vector3.one;

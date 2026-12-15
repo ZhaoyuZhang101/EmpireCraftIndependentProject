@@ -58,8 +58,11 @@ namespace Orbis.Flat
             internal readonly List<(TownCrowdResident person,Vector3 grip,Vector3 top)> RainSubjects=new();
 #endif
             Dictionary<(RainPiece,RainCloth,int,bool),Mesh> rainKit;
-            Vector3[] canopies;
-            HashSet<uint> raised,previouslyRaised;
+            internal bool RainActive;
+            internal int RainEra;
+            internal System.Action<Mesh,Matrix4x4> CanopyQueue;
+            static readonly Quaternion PoleAxis=Quaternion.FromToRotation(Vector3.up,TownArchitecture.UmbrellaTip);
+            static readonly Quaternion UndoPole=Quaternion.Inverse(PoleAxis);
 
             void ResetRainGear()
             {
@@ -71,8 +74,6 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
                 RainSubjects.Clear();
 #endif
-                (raised,previouslyRaised)=(previouslyRaised,raised);
-                raised?.Clear();
             }
 
             void ReleaseRainGear()
@@ -116,24 +117,23 @@ namespace Orbis.Flat
                 return fit;
             }
 
-            bool OpenUmbrella(TownCrowdResident p,Matrix4x4 model,Batch batch,int i,int fit)
+            void OpenUmbrella(TownCrowdResident p,Matrix4x4 model,Batch batch,int i,int fit,
+                LabourCycle job,RainCloth cloth,int era)
             {
-                canopies??=new Vector3[TownCrowdPopulation.Capacity];
-                if(RainUmbrellasDrawn==canopies.Length)return false;
                 batch.RainArm??=new UmbrellaArm(fit);
-                var handle=model*assets.SocketPose(Socket.Chest,p.Pose)*Matrix4x4.Translate(batch.RainArm.Grip);
+                ref readonly var pref=ref p.RainGearPref;
+                // Never test neighbouring submissions to choose an outfit. A
+                // slightly different pole length and tilt stagger nearby rims.
+                var handle=model*assets.SocketPose(Socket.Chest,p.Pose,job!=LabourCycle.None)*
+                    Matrix4x4.Translate(batch.RainArm.Grip);
+                float extent=Mathf.SmoothStep(0,1,p.Outside01);
+                float spread=Mathf.Lerp(.085f,1,extent);
+                float angle=3f*(pref.Colour-1.5f);
+                float length=.97f+.048f*pref.Colour;
+                if(era==4)length+=.075f;
+                handle*=Matrix4x4.Rotate(Quaternion.Euler(82f*(1-extent),0,angle)*PoleAxis)
+                    *Matrix4x4.Scale(new Vector3(spread,length,spread))*Matrix4x4.Rotate(UndoPole);
                 var top=handle.MultiplyPoint3x4(TownArchitecture.UmbrellaTip);
-                // Keep a slightly wider gap when opening than when already
-                // carrying one, so two passing neighbours do not flicker.
-                float gap=TownArchitecture.UmbrellaRadius*2+
-                    (previouslyRaised?.Contains(p.Appearance)==true ? 0 : .14f);
-                for(int j=0;j<RainUmbrellasDrawn;j++)
-                {
-                    var d=canopies[j]-top;
-                    if(d.x*d.x+d.z*d.z<gap*gap)return false;
-                }
-                raised??=new HashSet<uint>(canopies.Length);
-                raised.Add(p.Appearance);
                 if(RainUmbrellasDrawn==0)
                 {
                     RainGearSubject=p;
@@ -143,18 +143,17 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
                 RainSubjects.Add((p,handle.GetColumn(3),top));
 #endif
-                canopies[RainUmbrellasDrawn++]=top;
-                // Only this submitted instance raises its arm. The resident
-                // keeps the original sample for blends, indoor and dry poses.
+                RainUmbrellasDrawn++;
                 batch.Poses[i].w=-1;
-                int colour=(int)(TownCrowdResident.Hash(p.Appearance+327u)%5);
-                GearQueue(RainMesh(RainPiece.Umbrella,RainCloth.Shell,colour),handle);
-                return true;
+                int pattern=era==4 ? 0 : era<4 ? pref.Colour : pref.Pattern;
+                GearQueue(RainMesh(RainPiece.Umbrella,cloth,pattern),handle);
+                if(era>=5 && pattern==5)
+                    CanopyQueue?.Invoke(RainMesh(RainPiece.ClearCanopy,cloth,pattern),handle);
             }
 
-            bool Shelter(TownCrowdResident p,Matrix4x4 model,LabourCycle job,Batch batch,int i,int fit,float rain,int era)
+            bool Shelter(TownCrowdResident p,Matrix4x4 model,LabourCycle job,Batch batch,int i,int fit,int era)
             {
-                if(p.AtCourt || p.AtWork!=null || rain<=.006f+.15f*TownCrowdResident.Fraction(p.Appearance+585u))return false;
+                if(p.AtCourt)return false;
                 if(RainGearDrawn==0)
                 {
                     assets.PrepareShapes();
@@ -163,38 +162,33 @@ namespace Orbis.Flat
                 RainGearDrawn++;
                 if(p.AgeClass!=0)RainChildrenDrawn++;
                 if(p.Record!=null && p.Route==null)RainTravellersDrawn++;
-                bool busy=p.HasBasket || p.Profession==TownProfession.Porter || p.Motion==TownStreetMotion.Work ||
-                    job!=LabourCycle.None || p.Companion!=null || p.IsScholar;
                 var cloth=TownArchitecture.RainFabric(wardrobeFamily,era);
                 RainGearStyle=cloth switch
                 {
-                    RainCloth.Reed=>"斗笠与蓑衣", RainCloth.Flax=>"亚麻头巾与披巾",
-                    RainCloth.Wool=>"带帽羊毛斗篷", RainCloth.Waxed=>"带帽油布披风",
-                    _=>"雨伞与连帽雨衣"
+                    RainCloth.Reed=>era>=2 ? "油纸伞、斗笠与蓑衣" : "斗笠与蓑衣",
+                    RainCloth.Flax=>"布伞、亚麻头巾与披巾",
+                    RainCloth.Wool=>"布伞与羊毛斗篷", RainCloth.Waxed=>"长柄黑伞与油布风衣",
+                    _=>"折叠伞、透明伞与连帽雨衣"
                 };
-                if(era>=5 && !busy && p.AgeClass==0 && !p.Running && !p.IsRoyal && !p.IsOfficial &&
-                    OpenUmbrella(p,model,batch,i,fit))return true;
-
-                int tone=era<=1 ? 0 : 1+(int)(TownCrowdResident.Hash(p.Appearance+291u)%3);
-                bool headwear=Modern || !detailed || !p.IsRoyal && !p.IsOfficial;
-                if(headwear)
+                if(era>=2 && p.RainGearPref.Umbrella)
                 {
-                    var head=assets.FitSocket(new Vector3(.027f,1.600f,.005f),fit);
-                    var pose=assets.SocketPose(Socket.Head,p.Pose,job!=LabourCycle.None);
-                    GearQueue(RainMesh(RainPiece.Hat,cloth,tone),model*RainFit(p,true)*pose*Matrix4x4.Translate(head));
-                    RainHatsDrawn++;
+                    OpenUmbrella(p,model,batch,i,fit,job,cloth,era);
+                    return true;
                 }
-                if(!headwear || !busy && !p.Roaming)
-                {
-                    var neck=assets.FitSocket(new Vector3(.026f,1.307f,-.014f),fit);
-                    var pose=assets.SocketPose(Socket.Chest,p.Pose,job!=LabourCycle.None);
-                    GearQueue(RainMesh(RainPiece.Mantle,cloth,tone),model*RainFit(p,false)*pose*Matrix4x4.Translate(neck));
-                    RainCapesDrawn++;
-                }
+                int tone=era<=1 ? 0 : p.RainGearPref.Colour;
+                if(era>=5 && p.RainGearPref.HandsFree && p.AgeClass==0)tone=6+tone%2;
+                var head=assets.FitSocket(new Vector3(.027f,1.600f,.005f),fit);
+                var headPose=assets.SocketPose(Socket.Head,p.Pose,job!=LabourCycle.None);
+                GearQueue(RainMesh(RainPiece.Hat,cloth,tone),model*RainFit(p,true)*headPose*Matrix4x4.Translate(head));
+                RainHatsDrawn++;
+                var neck=assets.FitSocket(new Vector3(.026f,1.307f,-.014f),fit);
+                var pose=assets.SocketPose(Socket.Chest,p.Pose,job!=LabourCycle.None);
+                GearQueue(RainMesh(RainPiece.Mantle,cloth,tone),model*RainFit(p,false)*pose*Matrix4x4.Translate(neck));
+                RainCapesDrawn++;
 #if UNITY_EDITOR
                 RainSubjects.Add((p,default,default));
 #endif
-                return headwear;
+                return true;
             }
         }
     }

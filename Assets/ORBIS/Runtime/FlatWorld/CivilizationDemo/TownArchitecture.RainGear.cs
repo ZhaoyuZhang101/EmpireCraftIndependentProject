@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    internal enum RainPiece { Umbrella, Hat, Mantle }
+    internal enum RainPiece { Umbrella, Hat, Mantle, ClearCanopy }
     internal enum RainCloth { Reed, Flax, Wool, Waxed, Shell }
 
     public static partial class TownArchitecture
@@ -50,6 +50,8 @@ namespace Orbis.Flat
             {
                 0=>(0x243b60,0x345786,0xcacbd7), 1=>(0xb53f44,0xe16552,0x702b44),
                 2=>(0x12787b,0x329d96,0xd4e5c8), 3=>(0xe3a32e,0xffc359,0x75422c),
+                5=>(0x9ab5c0,0xe2f4f8,0x436376),
+                6=>(0xd98825,0xffb924,0xf6efbe), 7=>(0x275a8f,0x3885ab,0xcbebbf),
                 _=>(0x744d80,0x96659e,0xdfb5ad)
             }
         };
@@ -58,7 +60,12 @@ namespace Orbis.Flat
         {
             var f=new Form(!detailed);
             var (body,light,edge)=RainColours(cloth,tone);
-            if(part==RainPiece.Umbrella)Parasol(f,body,light,edge);
+            if(part is RainPiece.Umbrella or RainPiece.ClearCanopy)
+            {
+                if(cloth==RainCloth.Waxed)(body,light,edge)=(0x202431u,0x303541u,0x171b20u);
+                if(cloth==RainCloth.Reed && tone==2)(body,light,edge)=(0xac412cu,0xd6643bu,0xe2bb74u);
+                Parasol(f,body,light,edge,cloth,cloth==RainCloth.Shell && tone==5,part==RainPiece.ClearCanopy);
+            }
             else if(part==RainPiece.Mantle)RainMantle(f,cloth,body,light,edge);
             else if(cloth==RainCloth.Reed)StrawHat(f,body,light,edge);
             else HeadWrap(f,cloth,body,light,edge);
@@ -70,29 +77,32 @@ namespace Orbis.Flat
         // Eight fabric gores, each with a curved crown and a scalloped lip.
         // The origin is the fist. The shaft inclines towards the head while
         // the top stays level, leaving the eyes visible under its rim.
-        static void Parasol(Form f,uint body,uint light,uint edge)
+        static void Parasol(Form f,uint body,uint light,uint edge,RainCloth cloth,bool vinyl,bool glazing)
         {
-            const uint metal=0x344152, handle=0x6c4936;
+            bool paper=cloth==RainCloth.Reed;
+            uint metal=paper ? 0x86572bu : 0x344152u;
+            const uint handle=0x6c4936;
             var peak=UmbrellaTip;
             var pole=peak.normalized;
-            f.Beam(-pole*.08f,peak,.019f,.019f,metal);
+            if(!glazing)f.Beam(-pole*.08f,peak,.019f,.019f,metal);
             Vector3 Hook(int i)
             {
                 float angle=i*Mathf.PI/6;
                 return -pole*(.089f+.045f*Mathf.Sin(angle))+Vector3.right*(.045f*(1-Mathf.Cos(angle)));
             }
-            if(!f.simple)
+            if(!f.simple && !glazing)
             {
                 f.Beam(-pole*.095f,pole*.088f,.034f,.034f,handle);
                 f.Beam(pole*.083f,pole*.105f,.036f,.036f,0xd6ae70);
                 f.Beam(peak*.49f,peak*.54f,.036f,.036f,metal);
-                for(int i=0;i<6;i++)f.Beam(Hook(i),Hook(i+1),.027f,.027f,handle);
+                if(!paper)for(int i=0;i<6;i++)f.Beam(Hook(i),Hook(i+1),.027f,.027f,handle);
+                if(paper || cloth==RainCloth.Waxed)f.Beam(-pole*.24f,-pole*.08f,.024f,.024f,handle);
             }
 
             Vector3 Fabric(int i,float radius,float drop)
             {
                 bool seam=(i&1)==0;
-                return peak+FoldAt(i*(Mathf.PI/8),-drop+(seam?0:.014f),radius,radius);
+                return peak+FoldAt(i*(Mathf.PI/8),paper?-.30f*radius:-drop+(seam?0:.014f),radius,radius);
             }
             var under=Vector3.down*.007f;
             for(int i=0;i<16;i++)
@@ -104,21 +114,28 @@ namespace Orbis.Flat
                 var d=Fabric(i+1,.507f,.182f);
                 var l=Fabric(i,UmbrellaRadius,.214f);
                 var r=Fabric(i+1,UmbrellaRadius,.214f);
-                f.Tri(peak,a,b,Vector3.up,colour);
-                f.Quad(a,b,d,c,Vector3.up,colour);
+                if(!vinyl || glazing)
+                {
+                    f.Tri(peak,a,b,Vector3.up,colour);
+                    f.Quad(a,b,d,c,Vector3.up,colour);
+                }
+                if(glazing)continue;
                 f.Quad(c,d,r,l,Vector3.up,edge);
                 // From street distance retain the curved profile, contrasting
                 // panels and hem. The ribs and handle occupy less than a pixel.
                 if(f.simple)continue;
                 f.Quad(l,r,r+under,l+under,l-peak,edge);
-                f.Tri(peak+under,a+under,b+under,Vector3.down,body);
-                f.Quad(a+under,b+under,r+under,l+under,Vector3.down,body);
-                if((i&1)==1)continue;
+                if(!vinyl)
+                {
+                    f.Tri(peak+under,a+under,b+under,Vector3.down,body);
+                    f.Quad(a+under,b+under,r+under,l+under,Vector3.down,body);
+                }
+                if(!paper && (i&1)==1)continue;
                 f.Beam(peak+under,a+under,.012f,.012f,metal);
                 f.Beam(a+under,l+under,.012f,.012f,metal);
                 f.Beam(peak*.515f,a+under,.009f,.009f,metal);
             }
-            if(!f.simple)f.Round(peak.x,peak.y-.007f,peak.z,.031f,.031f,.041f,.52f,metal);
+            if(!glazing && !f.simple)f.Round(peak.x,peak.y-.007f,peak.z,.031f,.031f,.041f,.52f,metal);
         }
 
         static void StrawHat(Form f,uint body,uint light,uint edge)
@@ -190,7 +207,12 @@ namespace Orbis.Flat
             {
                 float a=.21f+(2*Mathf.PI-.42f)*i/sides;
                 float back=.5f*(1-Mathf.Cos(a));
-                float drop=.16f+.37f*back*back;
+                float drop=cloth switch
+                {
+                    RainCloth.Waxed=>.78f+.11f*back,
+                    RainCloth.Shell=>.44f+.11f*back,
+                    _=>.16f+.37f*back*back
+                };
                 float fold=(i&1)==0 ? .019f : 0;
                 var p=FoldAt(a,.023f-t*drop,.286f+t*(.033f+fold),.165f+t*(.042f+fold));
                 p.z-=t*.064f;
@@ -206,6 +228,9 @@ namespace Orbis.Flat
                 f.Quad(Collar(i),Collar(i+1),b,a,Vector3.up,shade);
                 f.Quad(a,b,d,c,a+b,body);
                 f.Quad(c,d,g,e,a+b,edge);
+                if(cloth==RainCloth.Shell && edge is 0xf6efbe or 0xcbebbf)
+                    f.Quad(Panel(i,.31f)*1.015f,Panel(i+1,.31f)*1.015f,Panel(i+1,.41f)*1.015f,
+                        Panel(i,.41f)*1.015f,a+b,edge);
                 if(straw)
                 {
                     var tip=(e+g)*.5f+Vector3.down*((i&1)==0?.077f:.046f);

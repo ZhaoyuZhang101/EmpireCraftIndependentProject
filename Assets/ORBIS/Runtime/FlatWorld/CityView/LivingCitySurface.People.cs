@@ -79,10 +79,15 @@ namespace Orbis.Flat
             streetTime+=streetDelta;
             if (frame.PixelsPerMetre>=2.8f && Town!=null && actors==null)
             {
-                actors=new HanTownVillager.StreetArt(site.Family??family,loadingOutfits) { GearQueue=Enqueue };
+                actors=new HanTownVillager.StreetArt(site.Family??family,loadingOutfits) { GearQueue=Enqueue,CanopyQueue=QueueClearRain };
                 loadingOutfits=null;
             }
             actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4);
+            if(actors!=null)
+            {
+                actors.RainActive=Town?.StreetShower.Active==true;
+                actors.RainEra=plan.Era;
+            }
         }
 
         readonly List<Person> prominent = new List<Person>();
@@ -404,7 +409,7 @@ namespace Orbis.Flat
                 var craft=frame.PixelsPerMetre>=8f?r.Craft:LabourCycle.None;
                 float clipTime=craft==LabourCycle.None ? streetTime :
                     craft==LabourCycle.Converse ? r.ConversationClock : streetTime+r.PoseOffset;
-                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),clipTime,craft,StreetRainAmount,plan.Era);
+                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),clipTime,craft);
                 r.Drawn = walkers[i].InView = true;
                 r.Feet = at;
                 r.Head = at + Vector3.up*(1.68f*size);

@@ -254,6 +254,7 @@ namespace Orbis.Flat
                 var direction=boarding?entry-edge:edge-entry;
                 direction.y=0;
                 car.Passenger.Motion=TownStreetMotion.Walk;
+                car.Passenger.RainDoor(Mathf.InverseLerp(.05f,.6f,boarding ? progress : 1-progress));
                 actors.Add(car.Passenger,500+car.Route,Matrix4x4.TRS(Vector3.Lerp(edge,entry,boarding?1-progress:progress),
                     Quaternion.LookRotation(direction),Vector3.one),streetTime);
             }

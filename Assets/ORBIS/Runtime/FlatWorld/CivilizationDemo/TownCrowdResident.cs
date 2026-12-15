@@ -49,6 +49,14 @@ namespace Orbis.Flat
         internal readonly float PoseOffset;
         internal readonly int AgeClass;              // 0 adult, 1 child, 2 teen, 3 small child
         internal readonly TownProfession Profession;
+        internal readonly CitizenRainPreference RainGearPref;
+        internal float Outside01 {get;private set;}=1f;
+        internal void RainDoor(float outside01)=>Outside01=Mathf.Clamp01(outside01);
+
+        // Manual shifts, young children and riders keep both hands free.
+        // Transient jobs never re-roll a garment.
+        static bool NeedsHands(TownProfession role)=>role is not
+            (TownProfession.Commoner or TownProfession.Merchant or TownProfession.Scholar or TownProfession.Doctor);
         internal float Inset => Mathf.Min(Route.Length * .2f, 1.65f);
         // Children dash between doorsteps: the accelerated walk cycle plus a forward lean reads as running.
         internal bool Running => Motion == TownStreetMotion.Walk && stride > 1.5f;
@@ -124,11 +132,12 @@ namespace Orbis.Flat
 
         // Render-only member of an existing freight party or work group.
         // This does not add a new person to a city or its population ledger.
-        internal TownCrowdResident(string name,uint seed,TownProfession job,bool female)
+        internal TownCrowdResident(string name,uint seed,TownProfession job,bool female,bool handsFree=false)
         {
             localName=name; localAge=20+(int)(seed%35);
             Appearance=seed; Female=female; Style=(int)(Hash(seed+3)%6);
             Profession=job;
+            RainGearPref=new CitizenRainPreference(seed,handsFree || NeedsHands(job));
             duty=job==TownProfession.Porter?TownStreetDuty.Porter:TownStreetDuty.Artisan;
             PoseOffset=Fraction(seed+15)*1.8f;
             stride=1.16f;
@@ -197,6 +206,9 @@ namespace Orbis.Flat
                 duty=companion!=null ? TownStreetDuty.Neighbour : TownStreetDuty.Errand;
             Profession = AgeClass != 0 ? TownProfession.Child : IsRoyal || IsOfficial || IsScholar
                 ? TownProfession.Scholar : HanTownVillager.ProfessionOf(Trade, (int)(seed >> 3));
+            uint fixedId=record!=null ? (uint)record.Id : unchecked((uint)identity.Subject);
+            RainGearPref=new CitizenRainPreference(fixedId,NeedsHands(Profession) ||
+                duty is TownStreetDuty.Artisan or TownStreetDuty.Farmer or TownStreetDuty.Porter);
             if (travelling) return;
             // The ends of a street may be gate leaves or doorsteps. Stop indoors of
             // both gate lines and distribute destinations cleanly along the entire usable street.
