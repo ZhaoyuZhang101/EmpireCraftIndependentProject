@@ -56,8 +56,8 @@ namespace Orbis.Flat
             int months = (int)Math.Min(110, Math.Floor(day / EmpireCraft.Core.EmpireRunner.DaysPerMonth) -
                 Math.Floor(from / EmpireCraft.Core.EmpireRunner.DaysPerMonth));
             if (months > 0) FeedHouseholds(months);
-            ProvisionMeals(from,day);
-            ServeMeals(from, day);
+            bool served = ProvisionMeals(from,day);
+            ServeMeals(from, day, served || months>0);
             AdvanceBackgroundFields(from, day);
             SyncExpansionSiegeGates(UnderSiegeBlockade);
             double daylight=-1;

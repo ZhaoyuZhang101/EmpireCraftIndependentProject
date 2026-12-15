@@ -79,8 +79,11 @@ namespace Orbis.Flat
         double LocalHour(double day)
         {
             if (double.IsNaN(day)) return 12;
-            double phase = day + (Site?.Location.Longitude ?? 0) / (2 * Math.PI);
-            return (phase - Math.Floor(phase)) * 24;
+            // Use the same last settled quarter for an existing household,
+            // a new arrival and a calendar jump ending in the same minute.
+            long minute = MealMinute(day) % 1440;
+            if (minute < 0) minute += 1440;
+            return (minute / 15) * .25;
         }
 
         static int AfterMeals(int id, int nutrition, double hour)
@@ -92,15 +95,15 @@ namespace Orbis.Flat
             return Math.Max(0, nutrition - (int)Math.Floor(since * (2 + id % 3 * .25)));
         }
 
-        void ServeMeals(double from, double day)
+        void ServeMeals(double from, double day, bool changed)
         {
             if (roster.Length == 0 && streetRegister == null) return;
-            double offset = (Site?.Location.Longitude ?? 0) / (2 * Math.PI);
-            if (Math.Floor((from + offset) * 96) == Math.Floor((day + offset) * 96)) return;
+            if (!changed && Math.Floor(MealMinute(from)/15d) == Math.Floor(MealMinute(day)/15d)) return;
             double hour = LocalHour(day);
-            foreach (var p in roster) p.Satiety = HouseholdMeal(p.Index, p.Nutrition, hour);
+            var queue = CurrentServings();
+            foreach (var p in roster) p.Satiety = HouseholdMeal(p.Index, p.Nutrition, hour, queue);
             if (streetRegister != null)
-                foreach (var p in streetRegister) if (p != null) p.Satiety = HouseholdMeal(p.Id, p.Nutrition, hour);
+                foreach (var p in streetRegister) if (p != null) p.Satiety = HouseholdMeal(p.Id, p.Nutrition, hour, queue);
         }
 
         internal bool NeedsExtendedStreetRegister

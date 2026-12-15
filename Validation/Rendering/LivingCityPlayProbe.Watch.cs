@@ -141,6 +141,72 @@ namespace Orbis.Flat
             return "FIELD vacant=0 returned=1 reload=1 delivered=7 survey=0/0.5/0.5/1";
         }
 
+        internal static string ValidateMealCrew()
+        {
+            // A four-minute stoppage before breakfast moves both the first
+            // bell and the end of the shift away from a quarter-hour mark.
+            var map=new WorldData(64,32,"meal shifts",TerrainPreset.Continents);
+            var city=new EC.City{Id=MaxCrew,Tile=32,Population=5000,World=new EC.EmpireWorld(map,17)};
+            var site=new TownSite(city.Id,city.Tile,"灶房","粮仓",false,1,default,city);
+            var stock=FlatHarvestResources.Of(map).CityStock(city.Id);
+            stock.Grain=56;stock.Fish=25;
+            TownSettlement NewTown(byte[] saved=null)
+            {
+                var t=new TownSettlement(site.Name,Vector2.zero,true,false,site.Key);
+                if(saved!=null)t.RestoreWork(saved);else t.ResetBuildings(t.Lots.Length);
+                t.Site=site;t.WorkWorld=map;t.CityId=city.Id;t.RealmId=2;
+                return t;
+            }
+            var town=NewTown();
+            for(int i=0;i<TownCrowdPopulation.Capacity;i++)
+                town.RegisterStreetResident(MaxCrew+i,"居民"+i,21+i%40,i%2==0).Nutrition=65;
+            var today=town.StreetRecord(MaxCrew);
+            var tomorrow=town.StreetRecord(MaxCrew+31);
+            void Shift(int start,int end)
+            {
+                double from=(start+.125)/1440d,day=(end+.125)/1440d;
+                town.DevelopmentDay=day;
+                bool changed=town.ProvisionMeals(from,day);
+                town.ServeMeals(from,day,changed);
+            }
+            void Served(StreetPerson p,bool received)
+            {
+                double hour=town.LocalHour(town.DevelopmentDay);
+                int due=AfterMeals(p.Id,p.Nutrition,hour)+(received?6:0);
+                if(p.Satiety!=due || p.Satiety!=town.HouseholdMeal(p.Id,p.Nutrition,hour))
+                    throw new InvalidOperationException($"meal due at {town.Provision.Through}, id={p.Id}: {p.Satiety}/{due}");
+            }
+            Shift(0,449);
+            town.districtHealth=0;
+            Shift(449,453);
+            if(town.Provision?.Worked!=119 || town.Provision.ServedToday!=0 || !town.ProvisionPaused)
+                throw new InvalidOperationException("kitchen progressed without a crew");
+            town.districtHealth=100;
+            Shift(453,454);
+            Served(today,true);Served(tomorrow,false);
+            if(today.Satiety!=70)throw new InvalidOperationException("late serving missed the hunger meter");
+            Shift(454,1441);
+            if(town.Provision?.Worked!=776 || town.Provision.ServedToday!=0)
+                throw new InvalidOperationException("unserved meals did not carry over at midnight");
+            var midnight=town.CaptureWork();
+            town=NewTown(midnight);
+            today=town.StreetRecord(MaxCrew);tomorrow=town.StreetRecord(MaxCrew+31);
+            Shift(1441,1773);
+            Served(today,false);Served(tomorrow,false);
+            Shift(1773,1774);
+            Served(today,false);Served(tomorrow,true);
+            var split=town.CaptureWork();
+            town=NewTown(midnight);
+            Shift(1441,1774);
+            if(!split.SequenceEqual(town.CaptureWork()))
+                throw new InvalidOperationException("quarter-hour batching changed a household receipt");
+            foreach(var p in town.streetRegister)
+                Served(p,p.Id>=MaxCrew+31 && p.Id<MaxCrew+31+town.Provision.ServedToday);
+            if(!town.Provision.Complete || town.Provision.ServedToday<=0 || stock.Grain!=48 || stock.Fish!=9)
+                throw new InvalidOperationException("interrupted order lost a meal or issued another invoice");
+            return $"MEALS pause=4 first=454 resume=1774 people={town.streetRegister.Length} carry={town.Provision.ServedToday} withdrawals=1";
+        }
+
         internal static string ValidateOffscreenCrew()
         {
             var failed=new List<string>();
@@ -969,6 +1035,7 @@ namespace Orbis.Flat
             Report(TownSettlement.ValidateOnSiteCrew());
             Report(TownSettlement.ValidateOffscreenCrew());
             Report(TownSettlement.ValidateFieldCrew());
+            Report(TownSettlement.ValidateMealCrew());
             CheckWatchCalendar();
             app.SetFieldSaveTestPause(true);
             int originalEra=CityMapLayer.PreviewEra;
