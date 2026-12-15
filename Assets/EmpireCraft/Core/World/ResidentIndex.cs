@@ -22,6 +22,11 @@ namespace EmpireCraft.Core
             ? d.People : Array.Empty<Person>();
         public int Revision(City city) => city?.World==world && byCity.TryGetValue(city.Id,out var d) ? d.Revision : 0;
 
+        internal void RefreshPresence(City city)
+        {
+            if(city?.World==world && byCity.TryGetValue(city.Id,out var d))d.Revision++;
+        }
+
         internal void Add(Person p)
         {
             p.ResidentBook=this;
@@ -48,6 +53,7 @@ namespace EmpireCraft.Core
             if(before==after) return;
             if(before?.World==world && byCity.TryGetValue(before.Id,out var old))
             {
+                world.Lives.ReplaceCaptain(p);
                 int at=Place(old.People,p.Id);
                 if(at<old.People.Count && old.People[at]==p) { old.People.RemoveAt(at); old.Revision++; }
             }

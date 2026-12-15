@@ -67,6 +67,7 @@ namespace EmpireCraft.Core
         {
             Live(w,r);Live(w,p);
             foreach(var other in w.Realms)Require(!(other.Alive&&other!=r&&other.Ruler==p),"Person already rules another realm");
+            w.Lives.ReplaceCaptain(p);
             bool newHouse=r.RulingClan!=null&&r.RulingClan!=p.Clan;
             if(r.Ruler!=null)r.Ruler.Throne=null;
             r.Ruler=p;p.Throne=r;r.RulingClan=p.Clan;

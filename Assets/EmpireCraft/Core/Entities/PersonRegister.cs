@@ -72,6 +72,8 @@ namespace EmpireCraft.Core
             var r=world.Lives.For(p);
             if (r?.OnRoad==true)
                 return Place(world,r.City)+" → "+Place(world,r.Destination)+"　预计"+Date(world,r.Arrival)+"抵达";
+            if (world.Lives.FreightDuty(p) is OverlandDispatch trip)
+                return trip.KindTitle()+"领队　"+(trip.Returning?trip.ToName:trip.FromName)+" → "+trip.Destination;
             if (world.Lives.InTransit(p)) return "随学派游历途中";
             if (p.City?.Alive!=true) return "暂无定居地";
             string text="现居"+p.City.Name;

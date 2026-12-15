@@ -82,6 +82,7 @@ public static partial class RulesChecks
         OverlandEconomyDirector.AbortForSiegeBlockade(w,d);
         OverlandEconomyDirector.AbortForSiegeBlockade(w,d);
         Check(start.Wood==45 && end.Wood==0 && w.OverlandDispatches.Count==0,"cancel at loading dock returns goods exactly once");
-        Console.WriteLine($"Freight: {checks} checks, {units} timber outbound, {purchased} grain inbound. Four v12 byte roundtrips; no camera needed.");
+        CheckFreightRosters();
+        Console.WriteLine($"Freight: {checks} checks, {units} timber outbound, {purchased} grain inbound. Legacy v1–18 and crew v19 roundtrips; no camera needed.");
     }
 }

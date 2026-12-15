@@ -98,7 +98,7 @@ public static partial class RulesChecks
         Check(PersonRegister.Where(w,adventurer).Contains(destination.Name),"journey card knows destination");
         uint look=book.Appearance(adventurer);
         var saved=EmpireSave.Encode(w);
-        Check(BitConverter.ToInt32(saved,4)==EmpireSave.Version,"notable section version");
+        Check(BitConverter.ToInt32(saved,4)==18,"a household journey alone retains its v18 format");
         var single17=EmpireSave.Encode(w,17);
         var oldTrip=EmpireSave.Decode(single17,map);
         Check(oldTrip.Lives.For(oldTrip.People[adventurer.Id]).Guide==adventurer.Id &&

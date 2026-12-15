@@ -647,6 +647,7 @@ namespace EmpireCraft.Core
         public static void AbortForSiegeBlockade(EmpireWorld world, OverlandDispatch d)
         {
             if (d == null || d.IsFinished) return;
+            if(d.CaptainId>=0 && world?.Lives.CheckCaptain(d)!=true)return;
             if(d.Kind==OverlandDispatchKind.ReconstructionAid &&
                 (world?.Map==null || world!=EmpireWorld.Current || !world.OverlandDispatches.Contains(d)))return;
             if (world?.Map != null)
@@ -672,6 +673,7 @@ namespace EmpireCraft.Core
             }
             d.HomeSettled = true;
             d.Phase = OverlandPhase.Completed;
+            world?.Lives.EndFreight(d);
             world?.OverlandDispatches.Remove(d);
         }
 
@@ -691,6 +693,7 @@ namespace EmpireCraft.Core
             if (trip != null)
             {
                 trip.Id = world.TakeRecordId();
+                world.Lives.Staff(trip);
                 world.OverlandDispatches.Add(trip);
             }
             return trip;
@@ -800,7 +803,6 @@ namespace EmpireCraft.Core
                         FromCityId = vIsA ? cityIdA : cityIdB, ToCityId = vIsA ? cityIdB : cityIdA,
                         FromName = vName, ToName = cName,
                         RealmName = vRealm, CultureFamily = vFam,
-                        LeaderName = PickLeaderName(world, vIsA ? cA : cB, vKey),
                         PartySize = haul.TotalUnits >= 12 ? 7 : 4,
                         OutboundCargo = haul,
                         CargoRealmId = (vIsA ? cA : cB)?.Realm?.Id ?? -1,
@@ -824,7 +826,6 @@ namespace EmpireCraft.Core
                         FromCityId = vIsA ? cityIdA : cityIdB, ToCityId = vIsA ? cityIdB : cityIdA,
                         FromName = vName, ToName = cName,
                         RealmName = vRealm, CultureFamily = vFam,
-                        LeaderName = PickLeaderName(world, vIsA ? cA : cB, vKey),
                         PartySize = 4,
                         DesiredBuyType = OverlandCargoType.Grain,
                         DesiredBuyAmount = 12,
@@ -860,7 +861,6 @@ namespace EmpireCraft.Core
                                 FromName = cName, ToName = vName,
                                 RealmName = vIsA ? realmB : realmA,
                                 CultureFamily = vIsA ? familyB : familyA,
-                                LeaderName = PickLeaderName(world, parentCity, parentCity.Id ^ ruralId),
                                 PartySize = migrants,
                                 MigrantsCount = migrants,
                                 DemandReason = $"{cName}城区人稠外溢，{migrants}名居民迁往郊区{vName}安家落户",
@@ -892,7 +892,6 @@ namespace EmpireCraft.Core
                         FromCityId = cityIdA, ToCityId = cityIdB,
                         FromName = nameA, ToName = nameB,
                         RealmName = realmA, CultureFamily = familyA,
-                        LeaderName = PickLeaderName(world, cA, keyA),
                         PartySize = 10,
                         OutboundCargo = bundle,
                         CargoRealmId = cA?.Realm?.Id ?? -1,
@@ -919,7 +918,6 @@ namespace EmpireCraft.Core
                         FromCityId = cityIdB, ToCityId = cityIdA,
                         FromName = nameB, ToName = nameA,
                         RealmName = realmB, CultureFamily = familyB,
-                        LeaderName = PickLeaderName(world, cB, keyB),
                         PartySize = 10,
                         OutboundCargo = bundle,
                         CargoRealmId = cB?.Realm?.Id ?? -1,
@@ -953,7 +951,6 @@ namespace EmpireCraft.Core
                             FromCityId = fromC.Id, ToCityId = toC.Id,
                             FromName = aToB ? nameA : nameB, ToName = aToB ? nameB : nameA,
                             RealmName = aToB ? realmA : realmB, CultureFamily = aToB ? familyA : familyB,
-                            LeaderName = PickLeaderName(world, fromC, fromC.Id),
                             PartySize = migrants,
                             MigrantsCount = migrants,
                             DemandReason = $"{fromC.Name}人稠食紧，{migrants}名百姓举家迁往{toC.Name}安家落户",
@@ -976,7 +973,6 @@ namespace EmpireCraft.Core
                     FromCityId = cityIdA, ToCityId = cityIdB,
                     FromName = nameA, ToName = nameB,
                     RealmName = realmA, CultureFamily = familyA,
-                    LeaderName = PickLeaderName(world, cA, keyA),
                     PartySize = 6,
                     DesiredBuyType = OverlandCargoType.Wood,
                     DesiredBuyAmount = 14,
@@ -996,7 +992,6 @@ namespace EmpireCraft.Core
                     FromCityId = cityIdB, ToCityId = cityIdA,
                     FromName = nameB, ToName = nameA,
                     RealmName = realmB, CultureFamily = familyB,
-                    LeaderName = PickLeaderName(world, cB, keyB),
                     PartySize = 6,
                     DesiredBuyType = OverlandCargoType.Wood,
                     DesiredBuyAmount = 14,
@@ -1013,6 +1008,7 @@ namespace EmpireCraft.Core
         {
             if (world?.Map == null || d == null || d.IsFinished || !(dt > 0f) || float.IsInfinity(dt) ||
                 float.IsNaN(roadSpeedMultiplier) || float.IsInfinity(roadSpeedMultiplier)) return;
+            if(d.CaptainId>=0 && !world.Lives.CheckCaptain(d))return;
             d.RoadSpeedMultiplier = Math.Max(0.25f, roadSpeedMultiplier);
             float speed = d.RoadSpeedMultiplier / Math.Max(4f, d.TravelDurationSeconds);
 
@@ -1069,7 +1065,11 @@ namespace EmpireCraft.Core
                     d.Phase = OverlandPhase.Completed;
                 }
             }
-            if (d.IsFinished) world?.OverlandDispatches.Remove(d);
+            if (d.IsFinished)
+            {
+                world.Lives.EndFreight(d);
+                world.OverlandDispatches.Remove(d);
+            }
         }
 
         static void SettleArrivalAtDestination(EmpireWorld world, OverlandDispatch d)
@@ -1196,19 +1196,5 @@ namespace EmpireCraft.Core
             return foodPressure || crowdPressure || stabilityPressure;
         }
 
-        static string PickLeaderName(EmpireWorld world, City city, int seed)
-        {
-            if (city != null && world?.Living != null)
-            {
-                for (int i = 0; i < world.Living.Count; i++)
-                {
-                    var p = world.Living[i];
-                    if (p != null && p.Alive && p.City == city && p.Age() >= 18 && !p.IsRuler())
-                        return p.FullName();
-                }
-            }
-            string[] fallback = { "张诚", "王顺", "陈安", "周义", "李明", "赵宽" };
-            return fallback[Math.Abs(seed) % fallback.Length];
-        }
     }
 }

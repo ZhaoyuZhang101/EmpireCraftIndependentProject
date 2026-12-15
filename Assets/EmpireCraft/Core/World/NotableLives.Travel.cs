@@ -24,7 +24,7 @@ namespace EmpireCraft.Core
         bool CanLeave(Person p)
         {
             if(!Adult(p) || !Owns(p.City) || p.IsRuler() || p.IsCityLeader() ||
-                AcademyTrip(p) || Reserved(p) || p.Health<35)return false;
+                AcademyTrip(p) || FreightDuty(p)!=null || Reserved(p) || p.Health<35)return false;
             var life=For(p);
             return life?.Expected is not >=0 && life?.Has(Duty|LifeRole.Noble)!=true;
         }

@@ -150,7 +150,7 @@ namespace EmpireCraft.Core
                 FromSiteKey=key,ToSiteKey=recipient.Id,FromCityId=donor.Id,ToCityId=recipient.Id,
                 FromStockCityId=StockIdForSite(key,key<0),ToStockCityId=recipient.Id,
                 FromName=name,ToName=destination,RealmName=donor.Realm.Name,CultureFamily=family,
-                LeaderName=PickLeaderName(world,donor,key),PartySize=cargo.TotalUnits>=8?6:3,
+                PartySize=cargo.TotalUnits>=8?6:3,
                 OutboundCargo=cargo,CargoRealmId=donor.Realm.Id,
                 DemandReason=$"{name}支援{destination}战后重建 · {cargo.Summary()} · 卸货后空车回程",
                 TravelDurationSeconds=Math.Max(16,seconds)

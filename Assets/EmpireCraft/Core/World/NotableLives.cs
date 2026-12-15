@@ -88,7 +88,8 @@ namespace EmpireCraft.Core
         bool Live(Person p)=>Belongs(p) && p.Alive;
         bool Adult(Person p)=>Live(p) && w.AgeOf(p)>=18;
         bool AcademyTrip(Person p)=>w.AW3.Schools.Memberships.TryGetValue(p.Id,out var m) && m!=null && m.Active && m.InTransit;
-        public bool InTransit(Person p)=>Live(p) && (For(p)?.OnRoad==true || AcademyTrip(p));
+        public bool InTransit(Person p)=>Live(p) && (For(p)?.OnRoad==true || AcademyTrip(p) ||
+            freight.Count>0 && freight.ContainsKey(p.Id));
         public bool IsPresent(Person p,City city)=>Owns(city) && Live(p) && p.City==city && !InTransit(p);
         public bool Protected(Person p)
         {
@@ -195,6 +196,7 @@ namespace EmpireCraft.Core
                 var r=For(p);
                 if(roles.TryGetValue(p.Id,out var role))
                 {
+                    if((role&(Duty|LifeRole.Royal|LifeRole.Historical|LifeRole.Scholar))!=0)ReplaceCaptain(p);
                     r=Register(p,role);
                     if((role&Duty)!=0 && r.Has(LifeRole.Adventurer) && !r.Has(LifeRole.Family))
                         r.Note(w.Month,LifeMoment.Settled,p.City?.Id??-1);
@@ -215,6 +217,7 @@ namespace EmpireCraft.Core
 
         internal void OnDeath(Person p)
         {
+            ReplaceCaptain(p);
             var r=For(p);
             if(r!=null)
             {

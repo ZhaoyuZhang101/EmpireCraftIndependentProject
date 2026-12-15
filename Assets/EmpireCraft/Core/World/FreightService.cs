@@ -79,7 +79,7 @@ namespace EmpireCraft.Core
         public string Manifest()
         {
             string cargo=MapCaption();
-            return manifest??=$"{cargo}\n{LeaderName} · {RealmName}\n{DemandReason}";
+            return manifest??=$"{cargo}\n领队 {LeaderName} · {RealmName}\n{DemandReason}";
         }
     }
 

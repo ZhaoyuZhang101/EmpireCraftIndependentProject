@@ -133,7 +133,11 @@ namespace EmpireCraft.Core
         // The local governor. Not saved yet: nothing appoints one until the office systems are ported.
         public Person Leader;
         public bool HasLeader()=>Leader!=null&&Leader.Alive;
-        public void SetLeader(Person leader,bool announce=false){Leader=leader!=null&&leader.Alive?leader:null;}
+        public void SetLeader(Person leader,bool announce=false)
+        {
+            Leader=leader!=null&&leader.Alive?leader:null;
+            if(Leader!=null)World?.Lives.ReplaceCaptain(Leader);
+        }
         public void RemoveLeader(){Leader=null;}
         public Tint GetColor()=>Realm==null?null:Realm.GetColor();   // a city wears its realm's colours
         CityStatus _status;

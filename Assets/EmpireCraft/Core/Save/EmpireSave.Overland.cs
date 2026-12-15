@@ -62,6 +62,40 @@ namespace EmpireCraft.Core
             }
         }
 
+        // v19 adds a sparse side table. Old names, legacy waybills and the
+        // household book all retain their original binary layouts.
+        static void WriteCaptains(BinaryWriter b,EmpireWorld world)
+        {
+            b.Write(world.Lives.CaptainCount);
+            int count=0;
+            foreach(var trip in world.OverlandDispatches)
+            {
+                if(trip.CaptainId<0)continue;
+                Check(world.Lives.FreightCaptain(trip)!=null,"Unknown freight captain");
+                b.Write(trip.Id);
+                b.Write(trip.CaptainId);
+                count++;
+            }
+            Check(count==world.Lives.CaptainCount,"Missing freight consignment");
+        }
+
+        static void ReadCaptains(BinaryReader b,EmpireWorld world)
+        {
+            var trips=world.OverlandDispatches;
+            int count=Count(b),next=0;
+            Check(count<=trips.Count && count<=world.People.Count &&
+                b.BaseStream.Length-b.BaseStream.Position==12L*count,"Invalid freight assignment count");
+            for(int i=0;i<count;i++)
+            {
+                long id=b.ReadInt64();
+                var captain=world.People[Id(b,world.People.Count)];
+                while(next<trips.Count && trips[next].Id<id)next++;
+                Check(next<trips.Count && trips[next].Id==id && world.Lives.RestoreCaptain(trips[next],captain),
+                    "Invalid or conflicting freight captain");
+                next++;
+            }
+        }
+
         static void WriteCargo(BinaryWriter b, OverlandCargoBundle cargo)
         {
             for (int i = 1; i <= (int)OverlandCargoType.Iron; i++) b.Write(cargo.Get((OverlandCargoType)i));
