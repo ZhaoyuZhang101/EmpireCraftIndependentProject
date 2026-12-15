@@ -46,10 +46,31 @@ namespace Orbis.Flat
                 : CityViewBuilder.Plan(CityViewBuilder.History(owner,era),era,view.Era);
             writer.Write(plan.Count);
             foreach(var (n,pop) in plan){writer.Write(n);writer.Write(pop);}
+            writer.Write(config.PassengerCorridors?.Length??-1);
+            if(config.PassengerCorridors!=null)
+                foreach(var p in config.PassengerCorridors){writer.Write(p.X);writer.Write(p.Y);}
         }
 
+        // Freeze the pre-expansion world as an optional compatibility fixture.
+        // Never write into the player's campaign directory.
+        static async Task ArchiveOpening()
+        {
+            app.SetFieldSaveTestPause(true);
+            var original=app.World;
+            var cat=new TownSiteCatalog(demo.Empire);cat.Refresh();
+            var expected=cat.Sites.OrderBy(s=>s.Key).Select(s=>(s.Key,s.Tile)).ToArray();
+            string path=app.FieldCheckpoint(Path.Combine(Folder,"slot"));
+            await Wait(()=>!app.Busy && app.World!=original,"read archived founding map",200);
+            await Wait(()=>(demo=app.GetComponentsInChildren<TownCivilizationDemo>()
+                .FirstOrDefault(d=>d.Empire?.Map==app.World))!=null && demo.MayVisitCity,"load archived sites",100);
+            var after=new TownSiteCatalog(demo.Empire);after.Refresh();
+            Check(expected.SequenceEqual(after.Sites.OrderBy(s=>s.Key).Select(s=>(s.Key,s.Tile))),"seat moved on archive");
+            Report($"Archive {path} {expected.Length} town centres stable");
+        }
         static async Task CheckDeltaRoads()
         {
+            string archived=Environment.GetEnvironmentVariable("ORBIS_DELTA_SLOT");
+            if(!string.IsNullOrWhiteSpace(archived))await RestoreCampaign(archived,false);
             var catalog=new TownSiteCatalog(demo.Empire);catalog.Refresh();
             site=catalog.Sites.First(s=>s.Key==66);
             app.SetFieldSaveTestPause(true);

@@ -32,7 +32,7 @@ namespace Orbis.Flat
     }
     public static partial class LivingCityPlayProbe
     {
-        static async Task RestoreCampaign(string path)
+        static async Task RestoreCampaign(string path,bool expectVillage=true)
         {
             Check(!string.IsNullOrEmpty(path) && Directory.Exists(path),"missing campaign fixture");
             var previous=app.World;
@@ -40,7 +40,7 @@ namespace Orbis.Flat
             app.LoadFieldSlot(path);
             await Wait(()=>!app.Busy && app.World!=previous,"disk settlement load",200);
             await Wait(()=>(demo=app.GetComponentsInChildren<TownCivilizationDemo>()
-                .FirstOrDefault(d=>d.Empire?.Map==app.World))!=null && demo.MayVisitCity && demo.FindSiteForRural(11)!=null,
+                .FirstOrDefault(d=>d.Empire?.Map==app.World))!=null && demo.MayVisitCity && (!expectVillage || demo.FindSiteForRural(11)!=null),
                 "registering rural sites",100);
             nav=app.Navigation;
             cam=Camera.main;
