@@ -36,6 +36,66 @@ namespace Orbis.Flat
         }
 
         static CityPoint Local(Vector2 p)=>new CityPoint(p.x,p.y);
+        // Follow the current A* window. A new plan or centre owns its own
+        // immutable set of points. Bay selection may issue dozens of nearest
+        // queries for the very same delivery, so build the bins only on demand.
+        const int WorkCellCount=40;
+        const float WorkCellMetres=32;
+        int[] workCells,workNext;
+
+        static int WorkCell(float value) =>
+            Math.Clamp(Mathf.FloorToInt(value/WorkCellMetres)+WorkCellCount/2,0,WorkCellCount-1);
+
+        void IndexWorkPoints()
+        {
+            workCells=new int[WorkCellCount*WorkCellCount];
+            workNext=new int[points.Count];
+            // One-based links, with zero as sentinel. Clamping extreme
+            // coordinates to the edge bins also covers long village joins.
+            for(int i=points.Count-1;i>=0;i--)
+            {
+                var pos=Point(points[i])-centre;
+                int cell=WorkCell(pos.y)*WorkCellCount+WorkCell(pos.x);
+                workNext[i]=workCells[cell];
+                workCells[cell]=i+1;
+            }
+        }
+
+        partial void VisitWorkCandidate();
+        PointNode NearestWorkNode(Vector2 end,PointNode area,float radius,Func<Vector2,Vector2,bool> open)
+        {
+            PointNode best=null;
+            float ds=radius*radius;
+            int picked=-1;
+            void Consider(int i)
+            {
+                VisitWorkCandidate();
+                var node=points[i];
+                var at=Point(node);
+                float d=(at-end).sqrMagnitude;
+                // Preserve the original strict radius and use insertion
+                // order to resolve equal distances across different cells.
+                if(!(d<ds || (d==ds && i<picked)) || !node.Walkable ||
+                    area!=null && area.Area!=node.Area || !open(at,end))return;
+                best=node; ds=d; picked=i;
+            }
+            if(points.Count<512 || era<4)
+            {
+                for(int i=0;i<points.Count;i++)Consider(i);
+                return best;
+            }
+            if(workCells==null)IndexWorkPoints();
+            var local=end-centre;
+            // Cover roundoff across cell boundaries. The exact distance
+            // test is still measured in the original street coordinates.
+            int left=WorkCell(local.x-radius-.01f),right=WorkCell(local.x+radius+.01f);
+            int low=WorkCell(local.y-radius-.01f),high=WorkCell(local.y+radius+.01f);
+            for(int row=low;row<=high;row++)
+            for(int x=left;x<=right;x++)
+                for(int id=workCells[row*WorkCellCount+x];id!=0;id=workNext[id-1])Consider(id-1);
+            return best;
+        }
+
         // Reuse the current navigation window. No temporary graph per worker,
         // no blocking A* call and no edge cutting through a frontage.
         internal bool WorkTo(CityStreetAccess map, WorkRoute leg,Vector2 home,int lane,
@@ -47,19 +107,9 @@ namespace Orbis.Flat
                 var x=Local(a); var y=Local(b);
                 return !map.Parcels.Blocked(x,y,.26) && !closed(x,y);
             }
-            PointNode Near(Vector2 end,PointNode area,float radius)
-            {
-                PointNode best=null;
-                float ds=radius*radius;
-                foreach(var node in points)
-                {
-                    var at=Point(node);
-                    var d=(at-end).sqrMagnitude;
-                    if(d>=ds || !node.Walkable || area!=null && area.Area!=node.Area || !Open(at,end))continue;
-                    best=node; ds=d;
-                }
-                return best;
-            }
+            Func<Vector2,Vector2,bool> canReach=Open;
+            PointNode Near(Vector2 end,PointNode area,float radius) =>
+                NearestWorkNode(end,area,radius,canReach);
             // Connect the work face to an actual graph node, then to the closest
             // usable loading bay on this connected component of the street graph.
             var goal=Near(leg.Stance,null,field?145:era>=4?14:34);

@@ -33,6 +33,47 @@ namespace Orbis.Flat
 
     internal sealed partial class CityStreetPaths
     {
+        int visitedWorkPoints;
+        partial void VisitWorkCandidate()=>visitedWorkPoints++;
+
+        // The old insertion-order scan is the reference, including tied
+        // distances, the strict radius and obstacles on the final approach.
+        internal (int queries,int inspected,int full) CompareWorkQueries()
+        {
+            int queries=0;
+            visitedWorkPoints=0;
+            void Probe(Vector2 end,PointNode area,float radius,bool barrier)
+            {
+                bool Open(Vector2 a,Vector2 b)=>!barrier || a.x>b.x || a.y<b.y-1.25f;
+                PointNode reference=null;
+                float ds=radius*radius;
+                foreach(var node in points)
+                {
+                    var at=Point(node);
+                    var d=(at-end).sqrMagnitude;
+                    if(d>=ds || !node.Walkable || area!=null && area.Area!=node.Area || !Open(at,end))continue;
+                    reference=node; ds=d;
+                }
+                var actual=NearestWorkNode(end,area,radius,Open);
+                if(reference!=actual)throw new InvalidOperationException($"work approach changed at {end} radius={radius}");
+                queries++;
+            }
+            for(int i=0;i<points.Count;i+=Math.Max(1,points.Count/64))
+            {
+                var node=points[i];
+                var at=Point(node);
+                Probe(at+Vector2.right*14,node,14,false);
+                Probe(at+new Vector2(7.1f,-4.8f),null,14,true);
+                Probe(at+new Vector2(-34,39),node,40,true);
+                Probe(at+new Vector2(88.3f,63.2f),null,145,false);
+                Probe(centre+new Vector2((i%45-22)*32f,(i%39-19)*32f),node,25,true);
+                if(node.connections?.Length>0)
+                    Probe((at+Point(node.connections[0].node))*.5f,node,34,false);
+            }
+            Probe(centre+new Vector2(1300,1100),null,145,false);
+            return (queries,visitedWorkPoints,points.Count*queries);
+        }
+
         // Preserve both the connection order (A* tie-breaks) and the
         // directional passing width on all sides of each zebra.
         internal bool SamePavements(CityStreetPaths cold)
@@ -64,6 +105,7 @@ namespace Orbis.Flat
         internal CityStreetTransit.LaneSurvey ValidationSurvey=>laneSurvey;
         internal CityStreetTransit ValidationTransit=>transit;
         internal bool ValidationFootpaths=>routes!=null;
+        internal (int queries,int inspected,int full) CompareWorkQueries()=>routes.CompareWorkQueries();
         internal int SlotsOnApproach=>routes.InitialFootpathSlots;
         internal int PreparedSlices=>routes.PreparedSlices;
         internal (int n,int cold,bool equal) CompareSidewalks()
@@ -172,6 +214,10 @@ namespace Orbis.Flat
             int hot=view.PavementTests-tests;
             var sidewalks=view.CompareSidewalks();
             Report($"PAVEMENTS nodes={sidewalks.n} cold={sidewalks.cold} at-wheel={hot} slots={view.SlotsOnApproach} equal={sidewalks.equal} prepared={view.PreparedSlices}");
+            var work=view.CompareWorkQueries();
+            Report($"BAYS queries={work.queries} exact=True inspected={work.inspected}/{work.full}");
+            Check(work.queries>=300 && work.inspected>0 && work.inspected*3<work.full,
+                "delivery anchors still scanned most of the residential graph");
             Check(view.PreparedSlices*2>sidewalks.cold,"dense pavement welds were not ready at activation");
             Check(sidewalks.equal && sidewalks.n>500,"pedestrian geometry, costs or widths changed at activation");
             Check(hot*2<sidewalks.cold,"wheel frame rechecked most of the unchanged pavement");
