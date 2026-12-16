@@ -96,6 +96,13 @@ namespace Orbis.Flat
                         $"A*={link.DriveA?.Length}/{link.DriveB?.Length} dispatches={link.Dispatches.Count}");
                 }
                 Report($"DELTA SHOPS served={served} stamped={stamped} joined={joined} expected={villages.Length} after={extra}");
+                if(Environment.GetEnvironmentVariable("ORBIS_DELTA_FISHING")=="1")
+                {
+                    Check(served==villages.Length && stamped==villages.Length && joined==villages.Length,
+                        "the fishing cooperatives need the surveyed market roads");
+                    await CheckVillageBoats(villages);
+                    return;
+                }
                 var route=links.Where(l=>l.Open && !l.Building && l.Road.StreetJoin?.Passable==true &&
                     l.Road.HasContinuousGround() && l.BayA.HasValue && l.BayB.HasValue &&
                     freight.RouteLength(demo.Empire,(l.A.Village?l.A:l.B).Rural,site.City)>0)
