@@ -3,6 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
+using Orbis.Planet;
+using UnityEngine;
 
 namespace Orbis.Flat
 {
@@ -10,7 +13,7 @@ namespace Orbis.Flat
     {
         // Run against the actual sheet captured in roofs-near. A painted
         // junction or a road on the opposite side of a bay is not access.
-        static void CheckCoastalCaps()
+        static async Task CheckCoastalCaps(Func<PlanetLocation,float,Task> focus)
         {
             var view=demo.Streets;
             Check(view.Site.Key==48 && view.Plan.Era==5,"lost the coastal audit town");
@@ -68,6 +71,14 @@ namespace Orbis.Flat
             Check(mainland.Contains(grid),"industrial streets are still cut off from the coast road");
             Check(longest>400 && !mainland.Contains(island) && offshore.Count>=7 &&
                 roads.All(e=>mainland.Contains(e.A) || offshore.Contains(e.A)),"lost island streets or an unsurveyed sea link");
+            int junction=At(-44.94,-935.95);
+            Check(mainland.Contains(junction) && graph.Degree(junction)==3 && At(-45.75,-938.99)<0,
+                "industrial end cap still covers the far kerb or the crossing was lost");
+            var owner=view.Site;
+            await focus(owner.Offset(new Vector2(11.8f,-704)),4.5f);
+            Shot("coast-industry-link");
+            await focus(owner.Offset(new Vector2(-44.94f,-935.95f)),9.5f);
+            Shot("coast-industry-end");
         }
     }
 }

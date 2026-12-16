@@ -149,6 +149,85 @@ namespace Orbis.Flat
             return changed;
         }
 
+        // A raster-clipped industrial avenue sometimes ends *inside* the
+        // cross street. Only remove that redundant fourth arm. Keep the
+        // exact junction, the long approach and both sides of the collector.
+        int RetireGridCaps(CityGrowth city,CityParcelIndex plots)
+        {
+            if(city.Site.Twins.Length!=0 || PreservedGates.Count!=0)return 0;
+            var g=city.Graph;
+            double half=g.PavedHalfWidth(StreetClass.Arterial);
+            double limit=g.PavedHalfWidth(StreetClass.Street);
+            int removed=0;
+            CityParcelIndex service=null;
+            foreach(var cap in g.Edges)
+            {
+                if(!cap.Alive || cap.Era!=4 || cap.Class!=StreetClass.Arterial || cap.Bridge ||
+                   (g.PA(cap)-g.PB(cap)).Length>limit)continue;
+                int hub=g.Degree(cap.A)==1?cap.B:cap.A;
+                int leaf=cap.A==hub?cap.B:cap.A;
+                if(g.Degree(hub)!=4 || g.Degree(leaf)!=1)continue;
+                var a=g.P(hub);var b=g.P(leaf);
+                var axis=(b-a).Normalized;
+                bool left=false,right=false,back=false;
+                foreach(int id in g.Nodes[hub].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e==cap || e.Era!=4 || e.Bridge)continue;
+                    var arm=g.P(e.A==hub?e.B:e.A)-a;
+                    if(arm.Length<2*half)continue;
+                    double dot=CityPoint.Dot(axis,arm.Normalized);
+                    if(e.Class==StreetClass.Arterial && dot<-.9999)back=true;
+                    if(e.Class!=StreetClass.Street || Math.Abs(dot)>.01)continue;
+                    if(CityPoint.Cross(axis,arm)>0)left=true;else right=true;
+                }
+                if(!left || !right || !back || Reserved(a,b))continue;
+                cap.Alive=false;
+                removed++;
+            }
+            return removed;
+
+            bool Reserved(CityPoint a,CityPoint b)
+            {
+                if(plots.Blocked(a,b,half+4.5) || g.Reserves?.Blocked(a,b,half+4.5)==true ||
+                   heritageIndex?.Blocked(a,b,half+4.5)==true || city.Station.HasValue &&
+                   (b-city.Station.Value).Length<48)return true;
+                foreach(var wall in city.Walls)
+                {
+                    if(!wall.Demolished)return true;
+                    foreach(var gate in wall.Gates)if((b-gate).Length<26)return true;
+                    foreach(var path in wall.VillageRoads)
+                        if(CityGeometry.SegmentDistance(b,path.A,path.B,out _)<20+path.HalfWidth)return true;
+                }
+                foreach(var path in city.Site.Trunks)
+                    for(int i=1;i<path.Length;i++)
+                        if(CityGeometry.SegmentDistance(b,path[i-1],path[i],out _)<24)return true;
+                if(city.Site.PassengerCorridors!=null)
+                    foreach(var p in city.Site.PassengerCorridors)if((p-b).Length<24)return true;
+                foreach(var id in g.EdgesNear(b,b,24))
+                {
+                    var e=g.Edges[id];
+                    if((e.Bridge || e.Class>=StreetClass.Trunk) &&
+                       CityGeometry.SegmentDistance(b,g.PA(e),g.PB(e),out _)<24)return true;
+                }
+                // Keep the loading court clear even if the eaves of the
+                // warehouse or a contracted building are set well back.
+                if(service==null)
+                {
+                    service=new CityParcelIndex();
+                    foreach(var lot in Lots)
+                    {
+                        if(lot.Zone==CityZone.Industry)service.Add(lot.Outline?.ToArray());
+                        foreach(var h in lot.Buildings)
+                            if(h.Kind is CityBuildingKind.Warehouse or CityBuildingKind.Factory ||
+                               h.DistrictWorks || h.ContractIndex>=0 || h.Facility!=null)service.Add(h.Footprint);
+                    }
+                    foreach(var building in Facilities)service.Add(building.Footprint);
+                }
+                return service.Blocked(a,b,22);
+            }
+        }
+
         // When a later ring cuts across an early radial, the last few
         // metres can stick out beyond the kerb. Follow the entire old tail
         // to its junction. Never shorten a trunk, occupied frontage, gate,
@@ -383,6 +462,7 @@ namespace Orbis.Flat
             removed+=FinishShoreStreets(city,property);
             removed+=FoldAprons(city,property);
             removed+=RetireOverruns(city,property,homes);
+            removed+=RetireGridCaps(city,property);
             bool Minor(StreetEdge e)=>e.Alive && e.Era>=4 && !e.Bridge && e.Class<=StreetClass.Street;
             // A secondary fork which immediately rejoins the same avenue
             // must enclose a usable block. Otherwise it only consumes the

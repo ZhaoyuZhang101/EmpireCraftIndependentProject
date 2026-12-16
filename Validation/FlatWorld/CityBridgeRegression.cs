@@ -428,6 +428,55 @@ static class CityBridgeRegression
                 $"old radial return {use} side {sign}");
             Check(lots.FinishApproaches(ward)==0,"radial return changed on reopening");
         }
+        // The grid clipped an avenue 3.14 m after a pair of cross streets
+        // with 3.38 m paved half-widths. Its rounded cap overlapped the
+        // opposite pavement even though it had no external destination.
+        foreach(int sign in new[]{-1,1})
+        foreach(string use in new[]{"vacant","warehouse","goods yard","field","reserved","terminal","spur",
+            "approach","bridge","crossing","rail","active","heritage","gate","village","long","skew","bend","late","door","works"})
+        {
+            var ward=new CityGrowth(new CitySite{HalfExtent=310,Terrain=new Coast{Left=205,Right=229}}){Era=5};
+            var net=ward.Graph;net.PlanEra=5;net.LimitedFrontage=true;
+            var area=new CityLayout();
+            var axis=CityPoint.FromAngle(-.26);
+            CityPoint At(double x,double y)=>new CityPoint(22,-107)+axis*x+axis.Perp*(sign*y);
+            int Add(CityPoint x,CityPoint y,StreetClass kind,byte era=4)=>
+                net.Insert(sign>0?x:y,sign>0?y:x,kind,era).Single();
+            var hub=At(0,0);var last=At(0,use=="long"?-4:-3.139);
+            int approachRoad=Add(At(use=="bend"?10:0,125),hub,StreetClass.Arterial);
+            int cap=Add(hub,last,StreetClass.Arterial,(byte)(use=="late"?5:4));
+            int west=Add(At(-55,0),hub,StreetClass.Street);
+            var shortBend=At(15,use=="skew"?2:0);
+            int east=Add(hub,shortBend,StreetClass.Street);
+            Add(shortBend,At(16,125),StreetClass.Street);
+            var wall=new CityWall{Demolished=use!="active"};
+            ward.Walls.Add(wall);
+            if(use=="gate" || use=="active")wall.Gates.Add(At(0,-11));
+            if(use=="heritage")wall.VillageRoads=new[]{new CityVillageRoad(At(-42,-15),At(42,-15),2.5)};
+            if(use=="village")ward.Site.Twins=new[]{new CityTwinJoin{Centre=last}};
+            if(use=="approach")ward.Site.Trunks.Add(new[]{At(-41,-12),At(53,-12)});
+            if(use=="terminal")ward.Station=At(8,8);
+            if(use=="spur")ward.Site.PassengerCorridors=new[]{At(4,6)};
+            if(use=="bridge")net.Edges[approachRoad].Bridge=true;
+            if(use=="rail")Add(At(-28,-12),At(32,-12),StreetClass.Rail);
+            if(use=="crossing")Add(last,At(5,-21),StreetClass.Lane);
+            var close=CityGeometry.Quad(At(0,-13),axis,2,2);
+            var loading=CityGeometry.Quad(At(0,-21),axis,4,4);
+            if(use=="reserved")(net.Reserves=new CityParcelIndex()).Add(close);
+            if(use=="field")area.Lots.Add(new CityLot{Zone=CityZone.Field,Outline=close.ToList()});
+            if(use=="goods yard")area.Lots.Add(new CityLot{Zone=CityZone.Industry,Outline=loading.ToList()});
+            if(use=="door")area.Facilities.Add(new CityBuilding{Footprint=close});
+            var plot=new CityLot{Zone=CityZone.Grid};
+            if(use=="warehouse" || use=="works")plot.Buildings.Add(new CityBuilding{
+                Kind=use=="warehouse"?CityBuildingKind.Warehouse:CityBuildingKind.House,
+                DistrictWorks=use=="works",Footprint=loading});
+            area.Lots.Add(plot);
+            area.FinishApproaches(ward);
+            Check(net.Edges[cap].Alive==(use!="vacant"),$"industrial cross street cap {use} side {sign}");
+            Check(net.Edges[approachRoad].Alive && net.Edges[west].Alive && net.Edges[east].Alive &&
+                net.Degree(net.NodeAt(hub))==(use=="vacant"?3:4),$"lost a surveyed grid arm {use} side {sign}");
+            Check(area.FinishApproaches(ward)==0,"grid cap changed on a second pass");
+        }
         // A former quay gate can keep a short right-angled lane attached
         // to the radial. Both centres now lie within a single paved ring
         // segment, yet the wide radial end cap sticks out over the verge.
