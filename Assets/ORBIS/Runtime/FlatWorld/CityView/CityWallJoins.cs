@@ -253,13 +253,18 @@ namespace Orbis.Flat
                     batch.Damage=damage;
                     batch.HiddenTwins=hiddenTwins;
                 }
-                if((batch.Ready&(1<<level))==0)
+                // Share the houses' single spare build per camera frame. A
+                // missing visible model always wins. Warm the other detail
+                // only after checking damage, tier and shared-wall ownership.
+                int buildLevel=!finest && primeDetail && batch.Ready==1 &&
+                    (districtOwner??this).modelFrame!=Time.frameCount ? 1 : level;
+                if((batch.Ready&(1<<buildLevel))==0)
                 {
                     BuiltModel();
                     // Adjoining districts upload sequentially on the camera
                     // thread. No mesh retains the previous batch's lists.
                     var owner=districtOwner??this;
-                    var sweep=new CityWallSweep(tier,region,finest,owner.wallScratch??=new CityStreetCraft());
+                    var sweep=new CityWallSweep(tier,region,buildLevel==1,owner.wallScratch??=new CityStreetCraft());
                     int n=ring.Spans.Count;
                     bool Joined(Span s)=>s.Gate<0 && !SharedElsewhere(ring,s.Centre) && ring.SpanStage(s,attacks)==0;
                     for(int i=batch.Start;i<batch.End;i++)
@@ -268,10 +273,10 @@ namespace Orbis.Flat
                         if(!Joined(s))continue;
                         sweep.Add(ring.Spans,i,!Joined(ring.Spans[(i+n-1)%n]),!Joined(ring.Spans[(i+1)%n]));
                     }
-                    batch.Models[level]=sweep.Finish();
+                    batch.Models[buildLevel]=sweep.Finish();
                     // Bound retained storage per camera to roughly one MiB.
                     if(owner.wallScratch.VertexCapacity>32768)owner.wallScratch=null;
-                    batch.Ready|=1<<level;
+                    batch.Ready|=1<<buildLevel;
                 }
                 Enqueue(batch.Models[level],Matrix4x4.identity);
             }

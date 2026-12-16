@@ -8,6 +8,27 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class LivingCitySurface
+    {
+        internal (int visible,int ready,int fine) InspectCurtainDetail()
+        {
+            int count=0,ready=0,detail=0;
+            foreach(var row in wallJoins)
+            {
+                if(Fallen(row.Key))continue;
+                foreach(var batch in row.Value)
+                {
+                    if(!frame.Visible(batch.Centre,batch.Radius) || (batch.Ready&1)==0)continue;
+                    count++;
+                    if((batch.Ready&2)==0)continue;
+                    ready++;
+                    if(batch.Models[1])detail+=batch.Models[1].vertexCount;
+                }
+            }
+            return(count,ready,detail);
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         // Feed actual camera gestures in an unpaused city at local midday.
@@ -119,7 +140,11 @@ namespace Orbis.Flat
                         Report($"START {s.Key} {s.Name} E{demo.Streets.Plan.Era} day={app.CalendarDay:F3} ready={(Time.realtimeSinceStartupAsDouble-start):F3}s");
                         app.SetFieldSaveTestPause(false);
                         await Frames(48);
+                        var curved=demo.Streets.InspectCurtainDetail();
+                        Report($"CURTAIN {s.Key} prepared={curved.ready}/{curved.visible} detail-vertices={curved.fine}");
                         await DriveStreet(s,ppt);
+                        if(curved.visible>0)
+                            Check(curved.ready>0 && curved.fine>0,"no detailed wall bends warmed before the wheel gesture");
                         continue;
                     }
                     foreach(float ppm in new[]{2.35f,5f,13f,38f})
