@@ -16,10 +16,20 @@ namespace Orbis.Flat
         {
             var a=link.A; var b=link.B;
             var l=link.AccessA; var r=link.AccessB;
+            bool GateOrLane(CityStreetAccess access,TownSite town,Orbis.Planet.PlanetLocation point)
+            {
+                if(access.StoneGates)return access.StoneMouth(town,point,out _,out _);
+                if(!town.Village || !access.OpenVillage || a.City!=b.City ||
+                    !access.VillageMouth(town,point,out _,out _))return false;
+                var q=Local(town,point);
+                var city=maps.StreetPlan(town.Key).City;
+                return city.Walls.Count==0 && city.Graph.Edges.Any(e=>e.Alive && !e.Bridge && e.Class<StreetClass.Expressway &&
+                    CityGeometry.SegmentDistance(q,city.Graph.PA(e),city.Graph.PB(e),out _)<.03);
+            }
             if(!link.Open || link.Building || link.RejectedA!=null || link.RejectedB!=null ||
                 !HasPath || !IsPrinted || builtProgress<.99999f || StreetJoin==null ||
                 StreetJoin.Left!=l || StreetJoin.Right!=r || l!=maps.Access(a.Key) || r!=maps.Access(b.Key) ||
-                !l.StoneMouth(a,first,out _,out _) || !r.StoneMouth(b,At(1),out _,out _) || checkedShared)
+                !l.StoneGates && !r.StoneGates || !GateOrLane(l,a,first) || !GateOrLane(r,b,At(1)) || checkedShared)
                 throw new InvalidOperationException("unpaid or obsolete stone connection");
             var nearby=new List<(TownSite site,CityStreetAccess access)>{(a,l),(b,r)};
             maps.Surroundings(At(.5f),length*.5+tileAngle,nearby);
@@ -31,6 +41,8 @@ namespace Orbis.Flat
                 // was actually accepted and the simplified arc used for paving.
                 var city=maps.StreetPlan(town.Key).City;
                 var walls=CityStreetWallPlan.Build(city);
+                if(walls.Count==0 && town.Village && (start?l:r).OpenVillage)
+                    return $"{town.Key} open village, verified street";
                 var outer=walls.First(x=>x.Rank==0);
                 if(!outer.Portals.SequenceEqual(CityStreetWallPlan.OuterPortals(city)))
                     throw new InvalidOperationException($"outer survey disagrees with rendered wall {town.Key}");
@@ -78,6 +90,55 @@ namespace Orbis.Flat
         internal int ValidationCharacters(RoadSign s)=>signArt.TryGetValue((s.Kind,s.Text,true,CityStreetSignArt.Width(s.Kind,s.Text)),out var a)?a.letters:-1;
         internal int ValidationSignCount=>signArt.Count;
         internal bool ValidationPrimed=>boardWarmup==3;
+        internal RoadSign[] ValidationSignDraft=>pendingSigns==null ? null : signPlan.ToArray();
+        internal int FreshBoards,ReusedBoards;
+        partial void PublishedBoards(bool reused)
+        {
+            if(reused)ReusedBoards++;
+            else FreshBoards++;
+        }
+
+        // A same-count road change, a seven metre pan or a siege between
+        // approach and street view must not consume the old proposal.
+        internal void CheckSignInvalidation(RoadSign guide)
+        {
+            var hub=new CityPoint(frame.Centre.x,frame.Centre.z);
+            int hits=ReusedBoards;
+            void Draft()
+            {
+                preparedSignBed=null;
+                PrepareBoards();
+                if(pendingSigns==null || !signPlan.Exists(s=>s.Link==guide.Link))
+                    throw new InvalidOperationException("no guide in the live proposal");
+            }
+            void Reject(CityPoint at)
+            {
+                if(!UpdateBoards(at) || pendingSigns!=null || ReusedBoards!=hits)
+                    throw new InvalidOperationException("used a stale guide proposal");
+            }
+            Draft();
+            Reject(hub+new CityPoint(7,0));
+            Draft();
+            var link=guide.Link;
+            var old=link.Road;
+            try
+            {
+                link.Road=null;
+                Reject(hub);
+                if(roadSigns.Exists(x=>x.Link==link))throw new InvalidOperationException("guide to withdrawn road");
+            }
+            finally {link.Road=old;}
+            Draft();
+            long state=Town.ProbeBlockade(126);
+            try
+            {
+                Reject(hub);
+                if(roadSigns.Exists(x=>x.Link!=null))throw new InvalidOperationException("destination in blockade");
+            }
+            finally { Town.ProbeBlockade(state); }
+            UpdateBoards(hub);
+            if(!roadSigns.Exists(x=>x.Link==link))throw new InvalidOperationException("missing guide after reopening");
+        }
         internal void CheckTimberGuide(RoadSign sign)
         {
             var link=sign.Link;
@@ -145,12 +206,62 @@ namespace Orbis.Flat
             double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
             app.World.Day+=midday-Math.Floor(midday);
             float ppm=Mathf.PI*2/app.World.Width/site.Scale;
-            await CentreOn(site.Location,ppm*4.5f);
+            await CentreOn(site.Location,ppm*2.35f);
             await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.Plan.Era==5 &&
                 demo.Streets.Paved,"guide survey",55);
+            await Frames(48);
+            var starting=demo.Streets;
+            var proposal=starting.ValidationSignDraft;
+            int revision=starting.SignRevision, reused=starting.ReusedBoards;
+            Check(starting.ValidationPrimed && proposal?.Length>0 && starting.ValidationPostsDrawn==0 &&
+                starting.ValidationRoadSigns.Count==0 && !starting.SignAt(cam.pixelRect.center,out _),
+                "street approach did not prepare a hidden sign survey");
+            await Frames(3);
+            Check(starting.SignRevision==revision,"hidden signs changed planting or shelter clearance");
+            await CentreOn(site.Location,ppm*4.5f);
+            Report($"GUIDE PLAN pending={proposal.Length} reused={starting.ReusedBoards-reused} live={starting.ValidationRoadSigns.Count} fresh={starting.FreshBoards}");
+            Check(starting==demo.Streets && starting.ReusedBoards==reused+1 &&
+                starting.ValidationSignDraft==null && starting.ValidationRoadSigns.SequenceEqual(proposal),
+                "approach guide placements changed or resurveyed at activation");
             app.SetFieldSaveTestPause(false);
             await Frames(340);
             app.SetFieldSaveTestPause(true);
+            int Funded()=>demo.Roads.Links.Count(l=>(l.A.Key==site.Key || l.B.Key==site.Key) &&
+                l.Open && !l.Building && l.Road!=null && l.Road.IsPrinted && l.Road.BuiltProgress>=.99999f);
+            void Inventory()
+            {
+                Report($"POSTS site={site.Key} era={demo.Streets.Plan.Era} funded={Funded()} signed={demo.Streets.ValidationRoadSigns.Count(x=>x.Link!=null)}");
+                foreach(var l in demo.Roads.Links.Where(l=>l.A.Key==site.Key || l.B.Key==site.Key))
+                    Report($"ROAD {l.A.Key}->{l.B.Key} open={l.Open} building={l.Building} ready={l.Road?.BuiltProgress} printed={l.Road?.IsPrinted} join={l.Road?.StreetJoin!=null} access={l.AccessA?.Era}/{l.AccessB?.Era} reject={l.RejectedA!=null}/{l.RejectedB!=null}");
+            }
+            Inventory();
+            // New, more widely spaced towns can have no funded neighbour on
+            // day one. Keep that case and also test a real paid delta road.
+            if(Funded()==0)Check(starting.ValidationRoadSigns.All(x=>x.Link==null),"guide to an unfunded neighbour");
+            string slot=Environment.GetEnvironmentVariable("ORBIS_QA_SLOT");
+            if(!string.IsNullOrWhiteSpace(slot))
+            {
+                await RestoreCampaign(slot);
+                site=demo.FindSiteForCity(55);
+                ppm=Mathf.PI*2/app.World.Width/site.Scale;
+                CityMapLayer.PreviewEra=5;
+                app.SetFieldSaveTestPause(false);
+                await CentreOn(site.Location,72);
+                await Wait(()=>demo.Roads.Links.Any(l=>l.Open && !l.Building &&
+                    (l.A.Key==55 && l.B.Key==-11 || l.A.Key==-11 && l.B.Key==55)),"funded guide project",65);
+                await CentreOn(site.Location,ppm*5.2f);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.Plan.Era==5 &&
+                    demo.Streets.Paved && Funded()>0,"paid modern approaches",60);
+                await Frames(86);
+                app.SetFieldSaveTestPause(true);
+                Inventory();
+            }
+            else if(Funded()==0)
+            {
+                app.SetFieldSaveTestPause(false);
+                await Wait(()=>Funded()>0,"first paid neighbourhood link",90);
+                app.SetFieldSaveTestPause(true);
+            }
             var view=demo.Streets;
             await CentreOn(site.Location,ppm*16);
             await Frames(32);
@@ -202,7 +313,8 @@ namespace Orbis.Flat
                 if(s.Link!=null)
                 {
                     now.CheckRoadState(s);
-                    Report("GUIDE blockade/closure/reopen verified");
+                    now.CheckSignInvalidation(s);
+                    Report("GUIDE pan/withdraw/blockade/closure/reopen verified");
                 }
             }
             Check(roads>=1 && streets>=1 && crossings>=1 && obstacles==0 && roads+streets+crossings<=72,"missing or unsafe sign at a developed junction");
@@ -286,12 +398,12 @@ namespace Orbis.Flat
                 Check(close>0 && Math.Abs(close-view.BoardExtent(arrow,false))<.01f,"timber board resized across detail levels");
                 view.CheckRoadState(arrow);
                 Report("TIMBER blockade/closure/reopen verified");
-                // The 16 px/m comparison resolves the ground at both doors.
-                // Step back afterwards to include both towers in one picture.
+                // The 16 px/m comparison resolves the paving at the gate.
+                // Step back afterwards to include the approach to the village.
                 await CentreOn(site.Offset(new Vector2((float)arrow.Point.X,(float)arrow.Point.Y)),ppm*9.6f);
                 await Frames(16);
                 Check(demo.InStreets && view.Site.Key==site.Key && view.Plan.Era==era && view.JoinedSpans>0,
-                    "stone connection missing from the two-gate overview");
+                    "stone connection missing from the settlement overview");
                 Shot("post-gate-pair"+suffix);
             }
         }

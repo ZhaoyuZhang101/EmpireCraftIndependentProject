@@ -24,7 +24,11 @@ namespace Orbis.Flat
         }
 
         const int SignLimit=72;
-        readonly List<RoadSign> roadSigns=new();
+        readonly List<RoadSign> roadSigns=new(),signPlan=new();
+        Mesh preparedSignBed;
+        CityStreetAccess pendingSigns;
+        CityViewTerrain.GroundRevision signGround;
+        partial void PublishedBoards(bool reused);
         readonly List<(TownRoadNetwork.Link link,TownMapRoad road,TownSite other,CityStreetJoin path,bool open,string name)> signRoads=new();
         readonly Dictionary<(StreetPlate kind,string text,bool detail,float width),(Mesh mesh,int letters)> signArt=new();
         readonly List<int> visibleSigns=new(SignLimit);
@@ -47,7 +51,8 @@ namespace Orbis.Flat
             signArt.Clear();
             signRoads.Clear();
             roadSigns.Clear(); SignRevision++;
-            signBed=null;
+            signBed=preparedSignBed=null;
+            ForgetSignPlan();
             visibleSigns.Clear();
             retiredBoards.Clear();
             signLinks=boardWarmup=0;
@@ -159,37 +164,83 @@ namespace Orbis.Flat
             boardWarmup++;
         }
 
+        void ForgetSignPlan()
+        {
+            signPlan.Clear();
+            pendingSigns=null;
+            signGround=default;
+        }
+
+        void SurveyBoards(CityStreetAccess access,CityPoint hub)
+        {
+            signPlan.Clear();
+            signBed=streetBed;
+            signCentre=hub;
+            signGates=closedSides;
+            signBlockade=Town.UnderSiegeBlockade;
+            foreach(var item in signRoads)
+                if(item.open)DestinationPost(item.link,item.other,access);
+            if(plan.Era>=4)SurveyStreetNames(access);
+        }
+
+        // Use one approach frame per modern street mesh. Furniture, trees,
+        // the hit test and light rail only see published posts at 3.6 px/m.
+        void PrepareBoards()
+        {
+            if(preparedSignBed==streetBed || Town.TerrainProbeOverride!=null ||
+                Town.UnderSiegeBlockade || martialLaw || Engaged)return;
+            var access=Roads.StreetMaps?.Access(site.Key);
+            if(access==null || access.Pioneer || access.Era!=plan.Era)return;
+            preparedSignBed=streetBed;
+            ReadApproaches(true);
+            SurveyBoards(access,new CityPoint(frame.Centre.x,frame.Centre.z));
+            pendingSigns=access;
+            signGround=new CityViewTerrain.GroundRevision(Town);
+        }
+
+        bool UpdateBoards(CityPoint hub)
+        {
+            bool draft=pendingSigns!=null;
+            // Rescan even a same-sized link replacement or renamed neighbour
+            // before exposing the draft. A new tram surface clears signBed.
+            if(draft)signScan=0;
+            bool changed=ReadApproaches(signBed!=streetBed || signGates!=closedSides ||
+                signBlockade!=Town.UnderSiegeBlockade || (signCentre-hub).Length>98);
+            if(!changed && !draft)return true;
+            var access=Roads.StreetMaps?.Access(site.Key);
+            if(access==null || access.Pioneer || access.Era!=plan.Era)
+            {
+                if(roadSigns.Count>0){roadSigns.Clear();SignRevision++;}
+                ForgetSignPlan();
+                signBed=null;
+                return false;
+            }
+            bool reuse=draft && !changed && access==pendingSigns && !martialLaw && !Engaged &&
+                signGround.Matches(Town) && (signCentre-hub).Length<=6;
+            if(!reuse)SurveyBoards(access,hub);
+            roadSigns.Clear();
+            roadSigns.AddRange(signPlan);
+            SignRevision++;
+            PublishedBoards(reuse);
+            ForgetSignPlan();
+            RetireUnusedBoards();
+            return true;
+        }
+
         void DrawRoadSigns()
         {
             visibleSigns.Clear();
             if(frame.PixelsPerMetre<3.6f || !streetBed || Roads==null || Town==null)
             {
                 if(roadSigns.Count>0){roadSigns.Clear();SignRevision++;signBed=null;}
-                if(boardWarmup<3 && plan.Era>=5 && streetBed && Roads!=null && Town!=null &&
-                    frame.PixelsPerMetre>=2.2f && frame.PixelsPerMetre<3.6f)PreparePlate();
+                if(plan.Era>=5 && streetBed && Roads!=null && Town!=null && frame.PixelsPerMetre>=2.2f)
+                {
+                    if(boardWarmup<3)PreparePlate();
+                    else if(frame.PixelsPerMetre<2.65f)PrepareBoards();
+                }
                 return;
             }
-            var hub=new CityPoint(frame.Centre.x,frame.Centre.z);
-            if(ReadApproaches(signBed!=streetBed || signGates!=closedSides ||
-                signBlockade!=Town.UnderSiegeBlockade || (signCentre-hub).Length>98))
-            {
-                var access=Roads.StreetMaps?.Access(site.Key);
-                if(access==null || access.Pioneer || access.Era!=plan.Era)
-                {
-                    if(roadSigns.Count>0){roadSigns.Clear();SignRevision++;}
-                    signBed=null;
-                    return;
-                }
-                signBed=streetBed;
-                signCentre=hub;
-                signGates=closedSides;
-                signBlockade=Town.UnderSiegeBlockade;
-                roadSigns.Clear(); SignRevision++;
-                foreach(var item in signRoads)
-                    if(item.open)DestinationPost(item.link,item.other,access);
-                if(plan.Era>=4)SurveyStreetNames(access);
-                RetireUnusedBoards();
-            }
+            if(!UpdateBoards(new CityPoint(frame.Centre.x,frame.Centre.z)))return;
             for(int i=0;i<roadSigns.Count;i++)
             {
                 var sign=roadSigns[i];
@@ -203,9 +254,9 @@ namespace Orbis.Flat
         bool PlacePost(CityStreetAccess access,StreetPlate kind,CityPoint at,CityPoint along,
             string text,TownRoadNetwork.Link link=null)
         {
-            if(roadSigns.Count>=SignLimit || (at-signCentre).Length>405 || along.Length<.9)return false;
+            if(signPlan.Count>=SignLimit || (at-signCentre).Length>405 || along.Length<.9)return false;
             double distance=kind==StreetPlate.Destination?8:kind==StreetPlate.Crossing?23:29;
-            foreach(var s in roadSigns)
+            foreach(var s in signPlan)
                 if(CityPoint.Distance(at,s.Point)<(s.Kind==StreetPlate.Destination?9:distance))return false;
             var g=plan.City.Graph;
             if(g.InPaving(at,.145) || g.Water(at.X,at.Y) || g.Blocked(at.X,at.Y) || SignalPostNear(at,2.25))return false;
@@ -226,7 +277,7 @@ namespace Orbis.Flat
             }
             var xy=new Vector2((float)at.X,(float)at.Y);
             if(!Town.IsUrbanDrySegment(xy,xy))return false;
-            roadSigns.Add(new RoadSign(kind,at,along,text,link));
+            signPlan.Add(new RoadSign(kind,at,along,text,link));
             return true;
         }
 
@@ -238,8 +289,23 @@ namespace Orbis.Flat
                 foreach(var portal in ring.Portals)
                 {
                     var delta=at-portal.Centre;
-                    if(Math.Abs(CityPoint.Dot(delta,portal.Along))>portal.Width*.5+(ring.Timber?1.6:4.9)+reach)continue;
-                    if(Math.Abs(CityPoint.Dot(delta,portal.Outside))<(ring.Timber?3.2:6.9)+reach)return true;
+                    double half=portal.Width*.5+(ring.Timber?1.6:4.9);
+                    if(Math.Abs(CityPoint.Dot(delta,portal.Along))<=half+reach &&
+                        Math.Abs(CityPoint.Dot(delta,portal.Outside))<(ring.Timber?3.2:6.9)+reach)return true;
+                    // At street tilt a name can be on dry ground beyond the
+                    // tower but entirely hidden by its roof. Project the same
+                    // volume used for gate picking onto board height. Reserve
+                    // the swept footprint between the two camera limits.
+                    var bearing=OnLot(SightAhead);
+                    double h=CityStreetRampartArt.Height(Tier(ring))+(ring.Timber?2.4:5.55)+
+                        plan.Layout.BridgeHeight(portal.Centre)-1.8;
+                    var sweep=bearing*(h*.5);
+                    var mid=delta-sweep;
+                    bool Overlap(CityPoint axis)=>Math.Abs(CityPoint.Dot(mid,axis))<=
+                        half*Math.Abs(CityPoint.Dot(portal.Along,axis))+
+                        (ring.Timber?1.5:3)*Math.Abs(CityPoint.Dot(portal.Outside,axis))+
+                        Math.Abs(CityPoint.Dot(sweep,axis))+reach;
+                    if(Overlap(portal.Along) && Overlap(portal.Outside) && Overlap(bearing.Perp))return true;
                 }
             }
             return false;
@@ -341,7 +407,7 @@ namespace Orbis.Flat
             // the road graph, parcel map, walkability or persisted city plan.
             foreach(int id in g.EdgesNear(signCentre,signCentre,400))
             {
-                if(roadSigns.Count>=SignLimit)return;
+                if(signPlan.Count>=SignLimit)return;
                 var edge=g.Edges[id];
                 if(!edge.Alive || edge.Bridge || edge.Class<StreetClass.Street || edge.Class>=StreetClass.Expressway)continue;
                 End(edge.A,edge.B);
@@ -382,7 +448,7 @@ namespace Orbis.Flat
             if(plan.Era<5 || ownStripes==null)return;
             foreach(var (a,b) in ownStripes)
             {
-                if(roadSigns.Count>=SignLimit)return;
+                if(signPlan.Count>=SignLimit)return;
                 var across=(a-b).Normalized;
                 if((a-b).Length<4 || (a-signCentre).Length>395 ||
                     StreetSignals?.FindWalk(new Vector2((float)a.X,(float)a.Y),new Vector2((float)b.X,(float)b.Y))!=null)continue;
