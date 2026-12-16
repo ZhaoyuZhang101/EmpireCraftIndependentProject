@@ -104,6 +104,45 @@ namespace Orbis.Flat
                 }
                 if(key==4 && pendingChecks.Count!=1 || key==24 && expected.Length==2 && pendingChecks.Count!=2)
                     errors++;
+                var bend=new List<int>();
+                if(key==4)
+                {
+                    // The existing perpendicular avenues on either side of
+                    // the inlet must share one continuous dry two-way street.
+                    int p=g.FindNode(new CityPoint(-575.60856,-175.60856),.15);
+                    int q=g.FindNode(new CityPoint(-540.60856,-185.60856),.15);
+                    var region=(ICityGroundLimits)plan.City.Site.Terrain;
+                    bool Approach(int n)=>connected.Contains(n) && g.Degree(n)==2 &&
+                        g.Nodes[n].Edges.Count(id=>g.Edges[id].Alive && g.Edges[id].Class==StreetClass.Arterial)==1;
+                    bool ends=Approach(p) && Approach(q);
+                    double half=g.PavedHalfWidth(StreetClass.Street),length=0;
+                    int wet=0,blocked=0;
+                    bool Unsafe(ICityGroundLimits map,CityPoint pt)=>map.IsWater(pt.X,pt.Y) ||
+                        map.IsSteep(pt.X,pt.Y) || map.StopRoad(pt.X,pt.Y);
+                    while(ends && p!=q && bend.Count<14 && g.Degree(p)==2)
+                    {
+                        var choices=g.Nodes[p].Edges.Select(id=>g.Edges[id]).Where(e=>e.Alive &&
+                            e.Class==StreetClass.Street && !e.Bridge && !bend.Contains(e.Id)).ToArray();
+                        if(choices.Length!=1)break;
+                        var e=choices[0];
+                        int next=e.A==p?e.B:e.A;
+                        var a=g.P(p);var b=g.P(next);
+                        var side=(b-a).Normalized.Perp*half;
+                        for(int i=0;i<=64;i++)
+                        for(int j=-2;j<=2;j++)
+                        {
+                            var pt=CityPoint.Lerp(a,b,i/64.0)+side*(j*.5);
+                            if(Unsafe(ground,pt) || Unsafe(region,pt))wet++;
+                        }
+                        if(plots==null || plots.Blocked(a,b,half))blocked++;
+                        bend.Add(e.Id);
+                        length+=(b-a).Length;
+                        p=next;
+                    }
+                    bool joined=ends && p==q && bend.Count>=4;
+                    Report($"CORNER #4 east approaches joined={joined} pieces={bend.Count} length={length:F2} wet={wet} blocked={blocked}");
+                    if(!joined || wet!=0 || blocked!=0)errors++;
+                }
                 var (x0,y0,x1,y1)=expected[0];
                 var aim=site.Offset(new Vector2((float)((x0+x1)*.5),(float)((y0+y1)*.5)));
                 await CentreOn(aim,unit*1.19f);
@@ -114,6 +153,16 @@ namespace Orbis.Flat
                 Shot($"district-{key}-detail");
                 var streets=demo.Streets;
                 Report($"CLOSE key={streets.Site?.Key} houses={streets.HousesDrawn} opacity={streets.StreetOpacity}");
+                if(key==4)
+                {
+                    var tip=site.Offset(new Vector2(-556,-177));
+                    await CentreOn(tip,unit*7.4f);
+                    await Frames(60);
+                    Shot("east-bend");
+                    int bothWays=bend.Count(id=>streets.ValidationTransit?.ThroughWard(id)==2);
+                    Report($"CORNER #4 bidirectional={bothWays}/{bend.Count}");
+                    if(bothWays!=bend.Count)errors++;
+                }
                 if(streets.Site?.Key!=key || streets.HousesDrawn==0 || streets.StreetOpacity<.99)errors++;
                 foreach(var (edge,point) in pendingChecks)
                 {

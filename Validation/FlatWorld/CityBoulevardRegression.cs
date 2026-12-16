@@ -51,6 +51,7 @@ internal static class CityBoulevardRegression
         CheckVacantCorners();
         CheckStationFronts();
         CheckThroughWidths();
+        CheckClippedTurn();
         CheckForeshoreService();
         int count=args.Length>1?int.Parse(args[1]):160;
         if(count<=0)throw new ArgumentOutOfRangeException(nameof(count));
@@ -124,7 +125,8 @@ internal static class CityBoulevardRegression
     {
         public string Limit;
         public ICityGroundLimits StreetGround {get;set;}
-        public bool IsWater(double x,double y)=>Limit=="water" && x>34 && x<42;
+        public bool IsWater(double x,double y)=>Limit=="water" && x>34 && x<42 ||
+            (Limit=="shore" || Limit=="pinch") && y<(Limit=="shore"?5.4:6.1)-.38*Math.Max(0,x-15);
         public bool IsSea(double x,double y)=>IsWater(x,y);
         public bool StopRoad(double x,double y)=>Limit=="border" && x>34 && x<42;
         public bool IsSteep(double x,double y)=>Limit=="cliff" && x>34 && x<42;
@@ -270,6 +272,71 @@ internal static class CityBoulevardRegression
         layout.FinishApproaches(city);
         if(keep.Any(e=>!e.Alive) || g.Edges.Skip(upper).Take(protectedStart-upper).Any(e=>e.Alive))
             throw new Exception("a clipped industrial or village corner remained or a live reservation disappeared");
+    }
+
+    // A cropped plan can stop two perpendicular avenues just shy
+    // of the same corner. Check the whole turn before adding either arm.
+    static void CheckClippedTurn()
+    {
+        foreach(string mode in new[]{"open","reverse","modern","shore","pinch","skinny","away","old","gate","bridge",
+            "water","cliff","border","second","rail","roof","reserve","farm","proximity","station","twin"})
+        {
+            var ground=new WardTerrain{Limit=mode=="second"?"":mode};
+            ground.StreetGround=mode=="second"?new WardTerrain{Limit="water"}:ground;
+            var city=new CityGrowth(new CitySite{Terrain=ground,HalfExtent=500}){Era=5};
+            var g=city.Graph;g.PlanEra=5;g.LimitedFrontage=mode!="modern";
+            bool reverse=mode=="reverse";
+            var first=new CityPoint(10,mode=="modern"?21:mode=="skinny"?2:10);
+            var last=new CityPoint(45,0);
+            var rear=new CityPoint(10,90);
+            var far=new CityPoint(mode=="away"?-85:140,0);
+            void Avenue(CityPoint p,CityPoint q,byte era)=>g.Insert(reverse?q:p,reverse?p:q,StreetClass.Arterial,era);
+            Avenue(rear,first,(byte)(mode=="old"?2:5));
+            if(mode=="bridge")g.Edges.Last().Bridge=true;
+            Avenue(last,far,5);
+            Avenue(rear,new CityPoint(10,140),2);
+            Avenue(far,new CityPoint(far.X,90),2);
+            // The rear street already serves both sides. A denied
+            // corner must not trigger an unrelated orphan ward survey.
+            Avenue(new CityPoint(10,140),new CityPoint(far.X,90),2);
+            if(mode=="rail")g.Insert(new CityPoint(30,-50),new CityPoint(30,60),StreetClass.Rail,4);
+            if(mode=="proximity")g.Insert(new CityPoint(26,7),new CityPoint(42,7),StreetClass.Street,3);
+            if(mode=="station")city.Station=new CityPoint(28,-20);
+            if(mode=="twin")city.Site.Twins=new[]{new CityTwinJoin{Centre=far}};
+            city.Walls.Add(new CityWall{Demolished=mode!="gate"});
+            var layout=new CityLayout();
+            var area=CityGeometry.Quad(new CityPoint(27,8),new CityPoint(1,0),5,4);
+            if(mode=="farm")layout.Lots.Add(new CityLot{Zone=CityZone.Field,Outline=area.ToList()});
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(area);
+            if(mode=="roof")layout.Facilities.Add(new CityBuilding{Kind=CityBuildingKind.House,
+                Width=10,Depth=8,Centre=new CityPoint(27,8),Footprint=area});
+            var initial=g.Encode();int begin=g.Edges.Count;
+            layout.FinishApproaches(city);
+            bool expect=mode is "open" or "reverse" or "modern" or "shore";
+            if(!expect)
+            {
+                if(!g.Encode().SequenceEqual(initial))throw new Exception($"incomplete or unsafe turn {mode}");
+                continue;
+            }
+            int start=g.FindNode(first,.01),end=g.FindNode(last,.01);
+            int prev=-1,n=start,steps=0;
+            var direction=(first-rear).Normalized;
+            while(n!=end && steps<14)
+            {
+                if(g.Degree(n)!=2)throw new Exception($"disconnected corner {mode} at {g.P(n)}");
+                int next=g.Nodes[n].Edges.Single(id=>id>=begin && g.Edges[id].Alive && id!=prev);
+                var e=g.Edges[next];
+                int point=e.A==n?e.B:e.A;
+                var v=g.P(point)-g.P(n);
+                var expected=mode=="shore"?StreetClass.Street:StreetClass.Arterial;
+                if(e.Bridge || e.Class!=expected || CityPoint.Dot(direction,v.Normalized)<(mode=="shore" && steps==0?-.06:.93) ||
+                    v.Length<1 || !CityAvenueConnections.DryShoulders(g,g.P(n),g.P(point),expected))
+                    throw new Exception($"bad transition at {n} in {mode}");
+                steps++;n=point;direction=v.Normalized;prev=next;
+            }
+            if(n!=end || g.Degree(end)!=2 || steps<4 || CityPoint.Dot(direction,(far-last).Normalized)<(mode=="shore"?.76:.93) ||
+                layout.FinishApproaches(city)!=0)throw new Exception("incomplete street turn "+mode);
+        }
     }
 
     // A new route continuing a street at both ends should carry traffic.

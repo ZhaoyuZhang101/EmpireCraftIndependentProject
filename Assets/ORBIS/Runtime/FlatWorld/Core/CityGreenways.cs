@@ -654,6 +654,7 @@ namespace Orbis.Flat
 
             // First discard the cut-off grid, before a walk and its
             // landscaping can count as the street's own destination.
+            removed+=CompleteAvenueBends(city,property);
             removed+=JoinDetachedGrids(city,property);
 
             // A promenade laid out on the previous print still needs

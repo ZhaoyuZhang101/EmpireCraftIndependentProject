@@ -308,6 +308,22 @@ namespace Orbis.Flat
             return made;
         }
 
+        // The caller surveyed both shoulders and excluded other streets.
+        // Check every chord against the graph as well before publishing
+        // the first vertex. A refused final chord must not leave an elbow.
+        internal bool JoinAvenues(CityPoint[] path,StreetClass kind,byte era)
+        {
+            for(int i=1;i<path.Length;i++)
+            {
+                var a=path[i-1];var b=path[i];
+                if((b-a).Length<1 || i+1<path.Length && FindNode(b,NodeEps)>=0 ||
+                   !Allowed(a,b,kind) || OverWater(a,b,false))return false;
+            }
+            for(int i=1;i<path.Length;i++)
+                InsertSurveyed(path[i-1],path[i],kind,era);
+            return true;
+        }
+
         public List<int> InsertPolyline(IReadOnlyList<CityPoint> pts, StreetClass cls, byte era, bool closed = false)
         {
             var made = new List<int>();
