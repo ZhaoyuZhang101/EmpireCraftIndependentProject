@@ -17,6 +17,32 @@ namespace Orbis.Flat
     {
         internal bool EarlyPassActive=>attached && early && coveredStreets && coveredStreets.IsCreated();
         internal bool CoverageReleased=>!coveredStreets && !early;
+#if UNITY_EDITOR
+        // The street RT is persistent. Replay its real resolved pixels
+        // without rerasterizing metres of vegetation or changing its MSAA.
+        // The normal composite resets both globals, including on replay.
+        internal void CompareResolvedStreet(Action<bool> sample)
+        {
+            using var mask=new CommandBuffer{name="QA / replay street coverage"};
+            mask.SetGlobalTexture(SceneId,coveredStreets);
+            mask.SetGlobalVector(CoverageId,new Vector4(coveredStreets.width,coveredStreets.height,0,0));
+            camera.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque,commands);
+            camera.RemoveCommandBuffer(Event,commands);
+            try
+            {
+                sample(false);
+                camera.AddCommandBuffer(CameraEvent.BeforeForwardOpaque,mask);
+                sample(true);
+                camera.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque,mask);
+                sample(false);
+            }
+            finally
+            {
+                camera.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque,mask);
+                ProbeEarlyPass(true);
+            }
+        }
+#endif
         // Replay the same drawing commands and the same frame. Moving
         // both buffers after the soil reproduces the original ordering.
         internal void ProbeEarlyPass(bool useCoverage)
@@ -42,24 +68,56 @@ namespace Orbis.Flat
             void CheckPair(string stage)
             {
                 Check(current.EarlyPassActive && current.HousesDrawn>0,"no opaque street in "+stage);
-                Color32[] check;
+                // Independently rendering the same canopy can change a
+                // few 8-bit samples even with the original draw order. For
+                // each real ordering compare its own MSAA layer with the
+                // terrain mask off, on, and off again. No pixel tolerance.
+                int range=0;
+                static bool Same(Color32 x,Color32 y)=>x.r==y.r && x.g==y.g && x.b==y.b;
+                static int Difference(Color32[] a,Color32[] b)
+                {
+                    int count=0;
+                    for(int k=0;k<a.Length;k++)
+                    {
+                        if(!Same(a[k],b[k]))count++;
+                    }
+                    return count;
+                }
+                Color32[] RenderPair(bool early)
+                {
+                    current.ProbeEarlyPass(early);
+                    var original=Shot(early?stage:null,true);
+                    foreach(var x in original)range=Math.Max(range,x.r+x.g+x.b);
+                    int off=0,on=0;
+                    current.CompareResolvedStreet(mask=>
+                    {
+                        var pixels=Shot(null,true);
+                        int diff=Difference(original,pixels);
+                        if(mask)on+=diff;else off+=diff;
+                        Check(Shader.GetGlobalVector("_OrbisStreetCoverage")==Vector4.zero,"coverage escaped composite");
+                    });
+                    Report($"COVERAGE {stage} early={early} changed={on}/{original.Length} control={off} light={range} houses={current.HousesDrawn} wet={current.Moisture}");
+                    Check(off==0 && on==0 && range>30,"mask changed the resolved picture in "+stage);
+                    return original;
+                }
                 try
                 {
+                    var a=RenderPair(false);
                     current.ProbeEarlyPass(false);
-                    check=Shot(null,true);
+                    var before=Shot(null,true);
+                    var b=RenderPair(true);
+                    current.ProbeEarlyPass(false);
+                    var after=Shot(null,true);
+                    // Guard changes to the street pass itself as well.
+                    // Each pixel must have an exact match in an ordinary
+                    // draw of this frame. Never allow a screen-wide epsilon.
+                    int mismatch=0;
+                    for(int k=0;k<a.Length;k++)
+                        if(!Same(b[k],a[k]) && !Same(b[k],before[k]) && !Same(b[k],after[k]))mismatch++;
+                    Report($"RASTER {stage} separate draws={Difference(a,b)} control={Difference(a,before)}/{Difference(a,after)} unexplained={mismatch}");
+                    Check(mismatch==0,"street pass changed pixels in "+stage);
                 }
                 finally { current.ProbeEarlyPass(true); }
-                var now=Shot(stage,true);
-                int count=0,range=0;
-                for(int k=0;k<check.Length;k++)
-                {
-                    var x=now[k];var y=check[k];
-                    if(x.r!=y.r || x.g!=y.g || x.b!=y.b)count++;
-                    range=Math.Max(range,x.r+x.g+x.b);
-                }
-                Report($"COVERAGE {stage} changed={count}/{check.Length} light={range} houses={current.HousesDrawn} wet={current.Moisture}");
-                Check(count==0 && range>30 && Shader.GetGlobalVector("_OrbisStreetCoverage")==Vector4.zero,
-                    "unsafe coverage or leaked state in "+stage);
             }
             foreach(bool dark in new[]{false,true})
             {
