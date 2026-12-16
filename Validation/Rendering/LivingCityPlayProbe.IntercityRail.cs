@@ -1093,6 +1093,7 @@ namespace Orbis.Flat
                 // bend; splitting on the platform crosses the sibling again.
                 Check(a>=.24 && a<1.25 && b>=1.4 && b<2.5,"live junction failed to share and diverge beyond the platform");
                 await VerifyLiveUnderpass(roads);
+                await VerifyStationReprint(roads);
             }
             finally {CityMapLayer.PreviewEra=-1;}
         }

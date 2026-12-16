@@ -174,6 +174,21 @@ internal static class CityLightRailRegression
             var normal=CityPoint.FromAngle(angle);
             var start=new CityPoint(137,-58);
             var stop=new CityRailTerminal(start,normal,4,true){PositiveReach=116,NegativeReach=103};
+            var fresh=new CityRailTerminal(start,normal,4,true){PositiveReach=116,NegativeReach=103};
+            Check(CityRailTerminal.SameApproach(stop,fresh) && CityRailTerminal.SameApproach(null,null)
+                && !CityRailTerminal.SameApproach(stop,null) && !CityRailTerminal.SameApproach(null,fresh),
+                "a fresh station sheet spuriously changed its approach");
+            fresh.PositiveReach-=.8;
+            Check(!CityRailTerminal.SameApproach(stop,fresh),"shorter eastbound throat still uses old trace");
+            fresh.PositiveReach=116;
+            fresh.NegativeReach-=1;
+            Check(!CityRailTerminal.SameApproach(stop,fresh),"shorter westbound throat still uses old trace");
+            fresh.NegativeReach=103;
+            var turned=new CityRailTerminal(stop.Stop,normal.Perp,0,true){PositiveReach=116,NegativeReach=103};
+            var shifted=new CityRailTerminal(start+normal*.1,normal,4,true){PositiveReach=116,NegativeReach=103};
+            Check(!CityRailTerminal.SameApproach(stop,turned) && !CityRailTerminal.SameApproach(shifted,stop) &&
+                  !CityRailTerminal.SameApproach(stop,new CityRailTerminal(stop.Stop-normal*2.34,normal)),
+                "rotated, moved or buried station still uses old trace");
             var lead=stop.Axis*sign;
             var p=stop.Stop+lead*(sign>0?116:103);
             var from=p-lead*5+normal*6;
@@ -186,6 +201,7 @@ internal static class CityLightRailRegression
                 stop.RoadApproachCost(from+lead*110,to+lead*110,3.25)==0,
                 "penalised a crossing, remote road or genuine parallel boulevard");
             if(sign>0)stop.PositiveTerminus=true;else stop.NegativeTerminus=true;
+            Check(!CityRailTerminal.SameApproach(stop,fresh),"one-way closure reused a through curve");
             Check(stop.RoadApproachCost(from,to,3.25)==0 &&
                   new CityRailTerminal(start,normal).RoadApproachCost(from,to,3.25)==0,
                   "imaginary surface track after a buffer stop or subway");

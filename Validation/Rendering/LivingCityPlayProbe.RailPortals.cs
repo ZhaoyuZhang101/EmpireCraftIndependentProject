@@ -8,6 +8,19 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class CityMapLayer
+    {
+        // Invalidate only the survey cache. The worker really rebuilds and
+        // publishes a new immutable access object from the same census.
+        internal bool ReissueStationSurvey(int key)
+        {
+            if(!entries.TryGetValue(key,out var e) || !e.Far || e.Failed ||
+                e.Task!=null || e.Access?.Railway==null || e.TaskStep!=e.Step)return false;
+            e.TaskStep=e.KeptStep=~e.Step;
+            return true;
+        }
+    }
+
     public sealed partial class TownMapRoad
     {
         internal MeshRenderer RailInkRenderer=>renderer;
@@ -46,6 +59,17 @@ namespace Orbis.Flat
 
         internal int VisibleCoaches(IntercityRailRun run) => trainHits.Count(t=>t.Stop<0 &&
             t.Run.From==run.From && t.Run.To==run.To && t.Run.DepartureDay==run.DepartureDay);
+
+        internal TownMapRoad ActiveIslandRail(int from,int to) =>
+            railDrawing.TryGetValue((Math.Min(from,to),Math.Max(from,to)),out var line) &&
+                line.Frame==railFrame ? line.Track : null;
+
+        internal string IslandFrameStatus() =>
+            $"frame={Time.frameCount} survey={StreetMaps.StreetRevision} lines={RegionalRailways} "+
+            $"book={published?.Links.Count} near={railArea.Count} rails="+
+            string.Join(" ",railDrawing.Select(p=>$"{p.Key} age={railFrame-p.Value.Frame} "+
+                $"rev={p.Value.PlanRevision} redraw={p.Value.Realign} "+
+                $"access={p.Value.Left==StreetMaps.Access(p.Key.Item1)}/{p.Value.Right==StreetMaps.Access(p.Key.Item2)}"));
 
         // The print mask alone does not say which carriages are visible.
         // Compare the independent vehicle mask to the actual occupied lots,
@@ -122,6 +146,44 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        static async Task VerifyStationReprint(TownRoadNetwork roads)
+        {
+            // Both branches of a terminal must survive an identical redraw.
+            // A print budget can defer a *new* curve, not a train under way.
+            foreach(int key in new[]{28,5,53})
+            {
+                var maps=demo.CityMaps;
+                await Wait(()=>maps.ReissueStationSurvey(key),"repeat station survey "+key,60);
+                var access=maps.Access(key);
+                var routes=new[]{(5,28),(5,53),(28,53)};
+                var old=routes.Select(t=>roads.ActiveIslandRail(t.Item1,t.Item2)).ToArray();
+                Check(old.All(x=>x!=null),"missing track before a second print "+roads.IslandFrameStatus());
+                int gaps=0,replaced=0,frames=0,settled=0;
+                string issue=null;
+                double end=UnityEditor.EditorApplication.timeSinceStartup+65;
+                while(settled<8)
+                {
+                    await Frames(1);frames++;
+                    if(maps.Access(key)!=access)settled++;
+                    for(int i=0;i<routes.Length;i++)
+                    {
+                        var t=routes[i];
+                        var track=roads.ActiveIslandRail(t.Item1,t.Item2);
+                        if(track==null)gaps++;
+                        else if(track!=old[i])replaced++;
+                        if(track!=old[i])issue??=roads.IslandFrameStatus();
+                    }
+                    Check(UnityEditor.EditorApplication.timeSinceStartup<end,"reprint stalled "+key);
+                }
+                var before=access.Railway;var after=maps.Access(key).Railway;
+                Report($"REPRINT #{key} frames={frames} gaps={gaps} replaced={replaced} new-object={after!=before} "+
+                    $"stop-shift={(before.Stop-after.Stop).Length:F5} axis-shift={(before.Axis-after.Axis).Length:F5} {issue}");
+                Check(after!=before && (before.Stop-after.Stop).Length<.00001 && (before.Axis-after.Axis).Length<.00001,
+                    "station moved on identical census "+key);
+                Check(gaps==0 && replaced==0,"station redraw made a hole or rebuilt an unchanged line "+key);
+            }
+        }
+
         static async Task VerifyLiveUnderpass(TownRoadNetwork roads)
         {
             const int a=5,b=28;
@@ -140,7 +202,9 @@ namespace Orbis.Flat
                     double now=run.DepartureDay+(.004+.992*i/44)*(run.ArrivalDay-run.DepartureDay);
                     app.World.Day+=now-app.CalendarDay;
                     await Frames(3);
-                    Check(roads.RegionalRailways==3 && Math.Abs(nav.PassengerDay-now)<.00001,"live service disappeared");
+                    if(roads.RegionalRailways!=3 || Math.Abs(nav.PassengerDay-now)>=.00001)
+                        Check(false,$"live service disappeared sample={i}, due={now:R} nav={nav.PassengerDay:R} "+
+                            $"world={app.CalendarDay:R} "+roads.IslandFrameStatus());
                     int n=roads.VisibleCoaches(run);
                     roofs+=roads.VisibleRoofHits(run);
                     if(n>0)

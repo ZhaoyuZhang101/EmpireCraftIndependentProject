@@ -331,8 +331,14 @@ namespace Orbis.Flat
                 entry.Requested=railFrame;
                 var a=Terminus(railSites[line.A],left);
                 var b=Terminus(railSites[line.B],right);
-                if(!entry.SameTrace(a,b,line.Tiles) || left?.Railway!=entry.Left?.Railway ||
-                    right?.Railway!=entry.Right?.Railway || entry.Realign && made==0)
+                // A second print of a station used to consume the survey
+                // budget and blank its other branch for a frame. Keep a
+                // physically identical alignment, but always update the
+                // access references and recheck new lots and portals below.
+                if(!entry.SameTrace(a,b,line.Tiles) ||
+                    !CityRailTerminal.SameApproach(left?.Railway,entry.Left?.Railway) ||
+                    !CityRailTerminal.SameApproach(right?.Railway,entry.Right?.Railway) ||
+                    entry.Realign && made==0)
                 {
                     // Only batch cheap approaches at a centred station.
                     // A slow survey still consumes the whole frame allowance.

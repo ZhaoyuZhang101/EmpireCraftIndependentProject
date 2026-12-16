@@ -61,6 +61,16 @@ namespace Orbis.Flat
             return CityPoint.Dot(approach-Stop,Axis)>=0?1:-1;
         }
 
+        // A survey is immutable after publication. The worker can reissue
+        // the very same station as a different object on a new street sheet.
+        // Compare only inputs to the railway curve. Parcels, forecourt and
+        // sidewalks are checked separately when reprinting the surface mask.
+        public static bool SameApproach(CityRailTerminal a,CityRailTerminal b) =>
+            ReferenceEquals(a,b) || a!=null && b!=null && a.Covered==b.Covered &&
+            a.Stop.Equals(b.Stop) && a.Axis.Equals(b.Axis) &&
+            a.PositiveReach==b.PositiveReach && a.NegativeReach==b.NegativeReach &&
+            a.PositiveTerminus==b.PositiveTerminus && a.NegativeTerminus==b.NegativeTerminus;
+
         // Rank competing neighbourhood links in metres. The first part
         // of a through line needs room to curve away from the station.
         // Keep this deterministic when trains, tiles or portals are culled.
