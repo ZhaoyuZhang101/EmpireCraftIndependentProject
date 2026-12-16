@@ -186,6 +186,17 @@ namespace EmpireCraft.Core
         public static void ResetWorldState() => _saved = new List<RitesRecord>();
     }
 
+    // The phone's life stories (their choices, ties and holdings) are the mod's phone terminal: no one plays one here.
+    public sealed class LifeRecord { public long id; public string role = ""; }
+
+    public static class LifeBook
+    {
+        static List<LifeRecord> _saved = new List<LifeRecord>();
+        public static List<LifeRecord> Save() => new List<LifeRecord>(_saved);
+        public static void Load(List<LifeRecord> saved) { _saved = saved ?? new List<LifeRecord>(); }
+        public static void ResetWorldState() => _saved = new List<LifeRecord>();
+    }
+
     public static class OfficialBook
     {
         static List<OfficialRecord> _saved = new List<OfficialRecord>();

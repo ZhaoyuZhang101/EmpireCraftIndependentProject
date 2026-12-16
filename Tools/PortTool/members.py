@@ -42,7 +42,10 @@ DIRS = closure.DEFAULT_DIRS + ["Scripts/GameClassExtensions", "Scripts/AI", "Scr
 # hand to Core/Flags (namespace EmpireCraft.Core.Flags) before the mod moved it there.
 # RealmRelations colours the mod's diplomacy window and RelationMap its map layer (its enum takes the name of our
 # RealmRelation); this game draws its own.
-EXCLUDE = {"Scripts/GeneralSystems/Diplomacy/RealmRelations.cs", "Scripts/Layer/RelationMap.cs"}
+# HistoryScribe has an outside AI service write histories, with the player's own key: not brought over (the rest of the
+# scribe's code keeps and files what is written; see ScribeSettings in Host/BaseGameAnswers.cs).
+EXCLUDE = {"Scripts/GeneralSystems/Diplomacy/RealmRelations.cs", "Scripts/Layer/RelationMap.cs",
+           "Scripts/GeneralSystems/History/HistoryScribe.cs"}
 EXCLUDE_DIRS = ("Scripts/GeneralSystems/Flags/",)
 
 

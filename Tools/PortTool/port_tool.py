@@ -201,6 +201,11 @@ IDENTITY = [
     # ... and its inline ones: a number of years times 60, a span divided by 60, months times 5 (all seconds there).
     (r"(?<=[\w)]) \* 60d\b", " * 12d"),
     (r"(\(now - [\w.]+\)) / 60d\b", r"\1 / 12d"),
+    (r"(\.timestamp) / 60d\b", r"\1 / 12d"),
+    (r"\b(private const double Year = )60d;", r"\g<1>12d; // world time counts months here"),
+    (r"\b(private const double Moment = )1d;", r"\g<1>0.2d; // world time counts months here"),
+    (r"\b(private const double UnmetSeconds = )10d;", r"\g<1>2d; // world time counts months here"),
+    (r"(now - _at|Math\.Abs\(_circleAt - now\)) < 5d\b", r"\1 < 1d"),
     (r"\b12 \* 5d\b", "12d"),
     (r"\b(\w*Months) \* 5d\b", r"\1 * 1d"),
     (r"\bRange\(0, 12\) \* 5d\b", "Range(0, 12) * 1d"),

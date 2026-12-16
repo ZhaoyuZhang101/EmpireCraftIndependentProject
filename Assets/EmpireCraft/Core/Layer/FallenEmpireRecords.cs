@@ -100,6 +100,26 @@ public static class FallenEmpireRecords
         Records.Add(record);
     }
 
+    // 亡国报一条，点开是这一国的总论(见 ScreenFeedPatch、AnnalsPage)；历年太短、没填写作接口的不报
+    public static void Announce(long id, Realm core)
+    {
+#if !EC_SERVER
+        if (!EmpireCraft.Core.ScribeSettings.Current.Ready) return;
+#endif
+        FallenEmpireRecord record = Records.Find(item => item?.id == id);
+        if (record == null || record.fallen_at < 0d || record.years < EmpireCraft.Core.ScribeArchive.Rules.fall_notice_years) return;
+        int rulers = Histories(record).Count(reign => !string.IsNullOrEmpty(reign.emperor));
+        EmpireCraft.Core.ScreenFeedPatch.PendingFallen = id;
+        try
+        {
+            EmpireCraft.Core.TranslateHelper.LogMajor(string.Format(LM.Get("scribe_fall_notice"), record.name, record.years, Math.Max(1, rulers)), core);
+        }
+        finally
+        {
+            EmpireCraft.Core.ScreenFeedPatch.PendingFallen = -1L;
+        }
+    }
+
     // 亡时情形：末都(中央国的都城，中央国没了取原都)此刻在谁手里；中央国还在就是余部
     private static void NoteEnd(Empire empire, FallenEmpireRecord record)
     {

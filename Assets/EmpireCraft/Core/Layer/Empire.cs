@@ -1120,7 +1120,8 @@ public partial class Empire : RecordObject<EmpireData>
     }
 
     // 帝国解散：末代君主的在位记录还挂在 currentHistory 上，收进史书再随帝国归档(见 Dispose、EmpireManager.dissolveEmpire)
-    public void CloseCurrentReignRecord()
+    // fallen：国亡于此(不是换了中央接着做)，记成末代之君，后来者定谥时按亡国之君议
+    public void CloseCurrentReignRecord(bool fallen = false)
     {
         if (data?.currentHistory == null) return;
         data.history ??= new List<EmpireCraftHistory>();
@@ -1128,6 +1129,13 @@ public partial class Empire : RecordObject<EmpireData>
         {
             if (data.newEmperor_timestamp > 0d)
                 data.currentHistory.total_time = GameClock.YearsSince(data.newEmperor_timestamp);
+            // 不经离位入口收页的也记下身后的城数、享年、资质(以前空着，亡国之君被当成守成之主立了庙号)
+            if (data.currentHistory.start_cities >= 0 && data.currentHistory.end_cities < 0)
+            {
+                PersonView last = ReignView(data.currentHistory);
+                ReignRecordSystem.OnReignEnd(this, last, last.Alive);
+            }
+            if (fallen && !data.currentHistory.is_republic) data.currentHistory.ended_dynasty = true;
             data.history.Add(data.currentHistory);
         }
         data.currentHistory = null;
@@ -1161,7 +1169,11 @@ public partial class Empire : RecordObject<EmpireData>
         PersonView person = emperor != null ? PersonView.Of(emperor) : identity != null ? PersonView.Of(identity) : PersonView.Of(id, -1L);
         string name = emperor != null ? emperor.Name : !string.IsNullOrEmpty(identity?.name) ? identity.name : person.Name;
         long identityId = identity?.id ?? -1L;
-        bool alive = emperor != null ? emperor.Alive : identity?.is_alive ?? person.Alive;
+        // 地图上的人身故：身后事收尾时族谱已记死，实体这一刻还没倒下(原版随后才改)。只看实体的话寿终的先帝会记成"退位"，
+        // 定谥时当成失位之君，在位三十五年的明君也得个"愍"
+        bool alive = emperor != null
+            ? emperor.Alive && !(identity is { is_alive: false, death_history_recorded: true })
+            : identity?.is_alive ?? person.Alive;
         bool protectedDynasty = ConstitutionalSuccessionSystem.ThroneBound(this);
         SpecificClan previousClan = emperor != null ? emperor.GetSpecificClan() : identity?._specificClan;
         data.currentHistory ??= new EmpireCraftHistory
@@ -1203,8 +1215,7 @@ public partial class Empire : RecordObject<EmpireData>
         LogService.LogInfo("上一任皇氏族记录:" + (previousClan?.name ?? "无"));
         // 没来得及补登记就走了的(见 RepairUnregisteredEmperor)：从上一位最后一条记事算起，不连上一位的年数
         data.currentHistory.total_time = GameClock.YearsSince(ReignRecordSystem.ReignStart(this, id));
-        if (emperor != null) ReignRecordSystem.OnReignEnd(this, emperor);
-        else ReignRecordSystem.OnReignEnd(this, person, alive);
+        ReignRecordSystem.OnReignEnd(this, person, alive);
         data.history.Add(data.currentHistory);
         data.currentHistory = null;
         // 空位：不再有登记在位的君主(0；-1 留给旧档)，同一人复位也照常即位(见 CompleteSuccession)
@@ -1296,13 +1307,9 @@ public partial class Empire : RecordObject<EmpireData>
         foreach (EmpireCraftHistory cHistory in pending)
         {
             if (IsFoundingEmperorHistory(cHistory)) cHistory.is_first = true;
-            var names = PosthumousNameGenerator.Decide(this, cHistory);
-            cHistory.shihao_name = names.shi;
-            cHistory.miaohao_name = names.miao;
-            cHistory.miaohao_suffix = names.miao_suffix;
-            // 本朝施行"增广尊谥"后(或帝国设置开了长谥号)，有庙号的先帝得明式长谥
-            if ((data.long_posthumous || data.show_long_posthumous) && names.HasTemple)
-                cHistory.shihao_long = PosthumousNameGenerator.LongName(names.shi, cHistory.is_first);
+            // 朝臣按一生功过拟谥，今上(权臣当国时是权臣)定夺，可能讳饰，也可能贬抑(见 PosthumousCourt.Debate)
+            var names = EmpireCraft.Core.PosthumousCourt.Debate(this, cHistory, conferrer);
+            PosthumousNameGenerator.Assign(this, cHistory, names);
             string template = LM.Get(names.HasTemple
                 ? "history_name_previous_emperor_reason"
                 : "history_name_previous_emperor_no_temple");
@@ -1326,6 +1333,10 @@ public partial class Empire : RecordObject<EmpireData>
             part.shihao_long = last.shihao_long;
             part.miaohao_name = last.miaohao_name;
             part.miaohao_suffix = last.miaohao_suffix;
+            part.shi_reason = last.shi_reason;
+            part.shi_draft = last.shi_draft;
+            part.shi_lean = last.shi_lean;
+            part.shi_former = last.shi_former;
         }
         return pending.Count;
     }

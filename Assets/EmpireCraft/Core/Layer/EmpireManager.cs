@@ -270,7 +270,7 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
             // 帝国只从这里解散：记下是谁、由哪几层调用解散的(见 EmpireLossDiagnostics)
             EmpireCraft.Core.EmpireLossDiagnostics.OnDissolving(pEmpire);
             // 末代君主的在位记录收进史书(移除后只剩 ALL_HISTORY_DATA 里的史书可查)；趁核心国还在记进已亡名录
-            pEmpire.CloseCurrentReignRecord();
+            pEmpire.CloseCurrentReignRecord(fallen: !continued);
             if (!continued) FallenEmpireRecords.Record(pEmpire);
         }
         EmpireCore falseCore = EmpireCoreManager.Get(pEmpire);
@@ -286,6 +286,8 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
         // 进行中的制度改革交回核心王国(见 InstitutionSystem.Realm.cs)
         InstitutionSystem.OnEmpireDissolving(pEmpire);
         bool hadHistory = pEmpire.data != null && ModClass.ALL_HISTORY_DATA.ContainsKey(pEmpire.data.id);
+        long fallen = silent || continued || pEmpire.data == null ? -1L : pEmpire.data.id;
+        Realm center = pEmpire.CoreKingdom;
         pEmpire.dissolve();
         pEmpire.Dispose();
         // Dispose 把史书收进 ALL_HISTORY_DATA；静默撤去的不留
@@ -297,6 +299,8 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
             EmpireCoreManager.DestroyEmpireCore(falseCore, force: destroyOwnCore);
         // 冻结法理时另立的帝国法理常常是空的：帝国没了就不留空壳(有法理的留着等后来者)
         if (ModClass.KINGDOM_TITLE_FREEZE) TribalFissionService.DropEmptyCore(falseCore);
+        // 史书收好了才报亡国：点开就能看
+        if (fallen >= 0L) FallenEmpireRecords.Announce(fallen, center);
     }
 
     // 帝国的科技采纳并进核心王国(本国没记过的整份交回；记过的补上已采纳的，采纳中的取进度大的)

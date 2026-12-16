@@ -60,7 +60,26 @@ namespace EmpireCraft.Core
                 if (!city.Alive) { Synced.Remove(city.Id); continue; }
                 city.Population = Math.Max(0d, CityPopulationSystem.GetTotal(city));
                 Synced[city.Id] = city.Population;
+                Meals(city);
             }
+        }
+
+        // What a city ate. The mod settles meals with its city economy (PopulationEconomySystem.Settle), which this game
+        // does not run; a siege's hunger (FrontSystem.Siege) writes into the same two figures. So they are kept here: while a
+        // city starves behind its walls it lives on the rations the siege leaves it, and once that is over the hunger
+        // eases at the mod's own pace (the newest month counts for 30%) until nothing is owed. Without this a city that
+        // starved once would be in famine for good.
+        const float HungerKept = 0.7f, HungerOver = 0.02f;
+
+        static void Meals(City city)
+        {
+            CityPopulationData data = CityPopulationSystem.Get(city);
+            if (data == null || data.last_food_shortage <= 0f) return;
+            float need = CityPopulationSystem.Households(city);
+            if (!(FrontSystem.Besieged(data) && data.siege_famine_months > 0)) data.last_food_shortage *= HungerKept;
+            data.last_food_shortage = Math.Min(data.last_food_shortage, need);
+            if (data.last_food_shortage <= need * HungerOver) data.last_food_eaten = data.last_food_shortage = 0f;
+            else data.last_food_eaten = need - data.last_food_shortage;
         }
 
         static void Add(City city, float people)

@@ -43,21 +43,22 @@ namespace EmpireCraft.Core
             return true;
         }
 
-        // The seal a court cuts for itself while the real one is long lost or in another court's hands.
-        private static void WearLesser(Empire empire, CultureInstitutionState state, PersonView monarch)
+        // The seal a court cuts for itself while the real one is long lost or in another court's hands. `due`: this is the
+        // year's one settling (cutting one and the mandate it brings happen only then).
+        private static void WearLesser(Empire empire, CultureInstitutionState state, PersonView monarch, bool due)
         {
             if (!empire.data.imperial_seal_lesser_held)
             {
                 bool lost = state.imperial_seal_lost_since >= 0d &&
                             GameClock.YearsSince(state.imperial_seal_lost_since) >= LesserAfterYears;
                 bool rival = state.imperial_seal_empire_id > 0 && state.imperial_seal_empire_id != empire.data.id;
-                if (!lost && !rival || EcRandom.value >= LesserChance ||
+                if (!due || !lost && !rival || EcRandom.value >= LesserChance ||
                     !TreasurySystem.TrySpend(empire.CoreKingdom, LesserCost, TreasuryCategory.Rites)) return;
                 empire.data.imperial_seal_lesser_held = true;
                 Announce(empire, string.Format(LM.Get("imperial_seal_lesser_history"), empire.GetEmpireFullName(),
                     string.Format(LM.Get("imperial_seal_lesser_name"), empire.GetEmpireName())));
             }
-            empire.AddMandate(LesserMandate);
+            if (due) empire.AddMandate(LesserMandate);
         }
 
         // Once a year for each seal: whoever holds it keeps it, a holder that is gone loses it to the city it was kept in.

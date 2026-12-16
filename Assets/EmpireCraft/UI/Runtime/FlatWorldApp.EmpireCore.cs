@@ -160,7 +160,9 @@ namespace Orbis.Flat
                 var owner = EffectiveRealmAt(w, tile);
                 return owner != null ? owner.Name + " · " + WildernessSystem.RegionOf(w.CellAt(tile)).Name : "无主之地";
             }
-            return city.Realm != null && city.Realm.Alive ? city.Realm.Name + " · " + city.Name : city.Name;
+            string note = city.Realm != null && city.Realm.Alive ? city.Realm.Name + " · " + city.Name : city.Name;
+            string siege = FrontSystem.SiegeText(CityPopulationSystem.Get(city));
+            return siege == null ? note : note + " · " + siege;
         }
 
         static long CoreTotalPopulation(EmpireWorld w)

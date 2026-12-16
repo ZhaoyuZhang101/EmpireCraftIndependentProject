@@ -229,7 +229,7 @@ public static partial class CourtSystem
         CourtMemorial memorial = state.memorial;
         if (memorial == null)
         {
-            if (empire.RunningTemporaryFaction?.IsStarted() != true) TryPropose(empire, state, now);
+            if (empire.RunningTemporaryFaction?.IsStarted() != true) QueueProposal(empire);
             return;
         }
         TemporaryFaction claim = FindClaim(empire, memorial);
@@ -273,40 +273,128 @@ public static partial class CourtSystem
         }
     }
 
-    private static void TryPropose(Empire empire, CourtState state, double now)
+    // 各派的诉求逐条评议、挑目标，一朝一次几十到一百多毫秒：排队，每帧只评几条(见 ProposeTick)，评完再争奏。
+    // 独立核心里一帧本就做完一个月的事，仍当场做完
+    private sealed class Proposal
     {
-        ClaimAgendaContext context = ClaimAgendaSystem.BuildContext(empire);
+        public Empire Empire;
+        public ClaimAgendaContext Context;
+        public IEnumerator<bool> Steps;
+        public bool Settled; // 当月的朝务已走到「直接行动」那一步，评完没人上奏就由这里接着判
+    }
+
+    private const double ProposeMilliseconds = 2d;
+    private static readonly List<Proposal> Proposals = new();
+    private static EmpireWorld _proposalsWorld;
+
+    private static void QueueProposal(Empire empire)
+    {
+        if (!ReferenceEquals(_proposalsWorld, EmpireWorld.Current))
+        {
+            Proposals.Clear();
+            _proposalsWorld = EmpireWorld.Current;
+        }
+        if (Proposals.Any(item => item.Empire == empire)) return;
+        var proposal = new Proposal { Empire = empire };
+        proposal.Steps = ProposeSteps(proposal);
+        if (SimulationFrameBudget.ServerMilliseconds.HasValue)
+        {
+            while (proposal.Steps.MoveNext()) { }
+            return;
+        }
+        Proposals.Add(proposal);
+    }
+
+    // 这一朝还在评议：挑战皇权的直接行动等评完没人上奏再判(原先也是上了奏议当月就不直接发动)
+    public static bool DeferDirectAction(Empire empire)
+    {
+        Proposal proposal = ReferenceEquals(_proposalsWorld, EmpireWorld.Current) ? Proposals.Find(item => item.Empire == empire) : null;
+        if (proposal == null) return false;
+        proposal.Settled = true;
+        return true;
+    }
+
+    // 每帧(ModClass.Update)：至少走一步，到时就停
+    public static void ProposeTick()
+    {
+        if (Proposals.Count == 0 || EmpireWorld.Current == null || !GameClock.Running || GameClock.Paused || GameClock.Loading) return;
+        if (!ReferenceEquals(_proposalsWorld, EmpireWorld.Current))
+        {
+            Proposals.Clear();
+            return;
+        }
+        using var timing = FrameProfiler.Measure("朝堂·评议上奏");
+        var watch = SimWatch.StartNew();
+        while (Proposals.Count > 0 && watch.Elapsed.TotalMilliseconds < ProposeMilliseconds)
+        {
+            Proposal proposal = Proposals[0];
+            bool more = false;
+            try
+            {
+                more = Proposable(proposal.Empire) && proposal.Steps.MoveNext();
+                if (more) continue;
+                Proposals.RemoveAt(0);
+                if (proposal.Settled && Proposable(proposal.Empire))
+                    EmpireCraftKingdomBehCheckTemporaryFaction.StartDirectAction(proposal.Empire, proposal.Context);
+            }
+            catch (Exception exception)
+            {
+                Proposals.Remove(proposal);
+                LogService.LogWarning($"[EmpireCraft][朝堂] 评议上奏失败: {exception.Message}");
+            }
+        }
+    }
+
+    // 评议隔了几帧，其间国亡、改制、别的诉求已经开跑、已有奏议，都作罢
+    private static bool Proposable(Empire empire) =>
+        empire?.data != null && !empire.IsGone() && !empire.IsArchived() && empire.CoreKingdom != null && !empire.CoreKingdom.IsGone() &&
+        Applies(empire) && State(empire) is CourtState state && state.memorial == null && empire.RunningTemporaryFaction?.IsStarted() != true;
+
+    private static IEnumerator<bool> ProposeSteps(Proposal proposal)
+    {
+        Empire empire = proposal.Empire;
+        ClaimAgendaContext context = proposal.Context = ClaimAgendaSystem.BuildContext(empire);
+        yield return true;
         var candidates = new List<(FixedFaction faction, TemporaryFaction claim, float score)>();
-        foreach (FixedFaction faction in Factions(empire))
+        foreach (FixedFaction faction in Factions(empire).ToList())
         {
             CourtFactionState data = FactionState(empire, faction);
             if (data.capital < ProposalCost || IsBoycotting(data) || faction.TemporaryFactions == null) continue;
-            foreach (TemporaryFaction claim in faction.TemporaryFactions)
+            foreach (TemporaryFaction claim in faction.TemporaryFactions.ToList())
             {
                 if (claim == null || !claim.Active || claim.CountDown > 0 || claim.IsStarted() ||
                     CourtIssues.IsDirectAction(claim.type) || claim.CanProceedOutsideGovernment) continue;
-                if (data.cooldowns.TryGetValue(claim.type.ToString(), out double until) && now < until) continue;
-                // 国库出不起施行经费的不上奏
-                if (!claim.CanAffordBudget()) continue;
+                if (data.cooldowns.TryGetValue(claim.type.ToString(), out double until) && GameClock.Now < until) continue;
+                // 立场只看派系与议题，最便宜，先筛；国库出不起施行经费的不上奏
                 float stance = CourtIssues.Stance(faction, claim.type);
                 if (stance < CourtIssues.SupportThreshold) continue;
+                if (!claim.CanAffordBudget()) continue;
                 ClaimAgendaView view = ClaimAgendaSystem.Evaluate(context, faction, claim);
-                if (!view.CanPropose) continue;
-                float score = view.Score + stance + faction.CentralRatio * 0.3f + (data.favor - 50f) * 0.2f +
-                              Random.Range(0f, 6f);
-                candidates.Add((faction, claim, score));
+                if (view.CanPropose)
+                {
+                    float score = view.Score + stance + faction.CentralRatio * 0.3f + (data.favor - 50f) * 0.2f +
+                                  Random.Range(0f, 6f);
+                    candidates.Add((faction, claim, score));
+                }
+                yield return true;
             }
         }
         // 每派各出最想办、眼下办得成的一条
         var picks = new List<(FixedFaction faction, TemporaryFaction claim)>();
-        foreach ((FixedFaction faction, TemporaryFaction claim, float _) in candidates.OrderByDescending(item => item.score))
+        foreach ((FixedFaction faction, TemporaryFaction claim, float _) in candidates.OrderByDescending(item => item.score).ToList())
         {
             if (picks.Any(pick => pick.faction == faction)) continue;
-            if (!claim.CheckCondition() || !claim.CheckTarget()) continue;
-            if (CourtIssues.Stance(faction, claim) < CourtIssues.SupportThreshold) continue;
-            picks.Add((faction, claim));
+            if (claim.Active && !claim.IsStarted() && claim.CheckCondition() && claim.CheckTarget() &&
+                CourtIssues.Stance(faction, claim) >= CourtIssues.SupportThreshold) picks.Add((faction, claim));
+            yield return true;
         }
-        if (picks.Count == 0) return;
+        // 评议期间散了伙、目标没了的不算
+        picks.RemoveAll(pick => !Factions(empire).Contains(pick.faction) || !pick.claim.Active || !pick.claim.CheckTarget());
+        if (picks.Count > 0) Contest(empire, State(empire), GameClock.Now, picks);
+    }
+
+    private static void Contest(Empire empire, CourtState state, double now, List<(FixedFaction faction, TemporaryFaction claim)> picks)
+    {
         // 争奏：占比与最大派系相差不超过 ContestGap 的都能争；按肯花的政治资本、首领肯花的钱抽签
         int top = Factions(empire).Select(faction => faction.CentralRatio).DefaultIfEmpty(0).Max();
         var entrants = new List<(FixedFaction faction, TemporaryFaction claim, float capital, int money, float weight)>();
@@ -860,6 +948,8 @@ public static partial class CourtSystem
     {
         CourtMemorial memorial = state?.memorial;
         if (memorial == null) return;
+        if (logKey is "court_log_completed" or "court_log_completed_outcome" or "court_log_rejected")
+            LifeEvents.Memorial(FindFaction(empire, memorial.proposer)?.GetLeaderPerson() ?? default, IssueName(memorial.claim, empire), logKey != "court_log_rejected");
         state.history ??= new List<CourtMemorialRecord>();
         var record = new CourtMemorialRecord
         {

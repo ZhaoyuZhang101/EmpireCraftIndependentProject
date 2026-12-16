@@ -184,6 +184,9 @@ namespace EmpireCraft.Core
                 Run("routine: " + Short(type), () => { var routine = Routine<RealmTask>(type); foreach (var realm in w.LiveRealms.ToArray()) if (realm.Alive) Each(type, realm.Name, () => routine.Execute(realm)); }); yield return true; }
             foreach (Type type in EmpireRoutines) {
                 Run("routine: " + Short(type), () => { var routine = Routine<RealmTask>(type); foreach (var realm in w.LiveRealms.ToArray()) if (realm.Alive) Each(type, realm.Name, () => routine.Execute(realm)); }); yield return true; }
+            // A court's cliques settle their year in steps queued by the empire's mandate check above (founding, merging, who
+            // goes over to whom, officials not yet in any): all of them at once here.
+            Run("court cliques", CliqueSystem.TickYears); yield return true;
             foreach (Type type in CityRoutines) {
                 Run("routine: " + Short(type), () => { var routine = Routine<CityTask>(type); foreach (var city in w.Cities.ToArray()) if (city.Alive && city.Realm != null) Each(type, city.Name, () => routine.Execute(city)); }); yield return true; }
             // Plots under way move on, those due are weighed and started, finished ones take effect.
@@ -210,6 +213,17 @@ namespace EmpireCraft.Core
             }); yield return true;
             for (int slice = 0; going && slice < SettlementMonthSlices && StateSettlementSystem.SearchesPending; slice++)
             { going = Run("state settlement", StateSettlementSystem.Tick, true); yield return true; }
+            Run("emperor's tours", EmperorTourSystem.Tick); yield return true;
+            Run("famine unrest", FamineUnrestSystem.Tick); yield return true;
+            // All under heaven: who holds how much of each world a people calls its own, who makes a bid to unite it, the wars
+            // of unification, the mandate. A year's settling first, then the month's: one call each.
+            going = Run("unification", UnificationSystem.Tick); yield return true;
+            if (going) { Run("unification", UnificationSystem.Tick, true); yield return true; }
+            Run("native defence", NativeDefenseSystem.Tick); yield return true;
+            Run("puppets and exiles", () => { PuppetStateSystem.Tick(); ExileGovernmentSystem.Tick(); OccupationPuppetSystem.Tick(); }); yield return true;
+            Run("foreign lands", ForeignLandSystem.Tick); yield return true;
+            Run("nomad appanages", NomadAppanageSystem.Tick); yield return true;
+            Run("schism", SchismSystem.Tick); yield return true;
             Run("small states submit", SmallStateSubmissionSystem.Tick); yield return true;
             Run("national unification", NationalUnificationSystem.Tick); yield return true;
 
@@ -249,22 +263,39 @@ namespace EmpireCraft.Core
             // The world's yearly scans, in the mod's order (it ran one of them a frame; each keeps its own calendar and
             // returns at once until it is due). Those not listed still wait on parts not brought over.
             Run("scan: clan branches", ClanBranchSystem.TryYearlyScan); yield return true;
+            Run("scan: shared titles", DeJureShareSystem.TryYearlyScan); yield return true;
             Run("scan: ideology spread", IdeologySpreadSystem.TryYearlyScan); yield return true;
             Run("scan: technology", TechnologySystem.TryYearlyScan); yield return true;
             Run("scan: institution drift", InstitutionSystem.TryYearlyCultureDrift); yield return true;
+            Run("scan: harsh rule", HarshRuleSystem.TryYearlyKingdomScan); yield return true;
+            Run("scan: modernising cultures", CultureModernizationSystem.TryYearlyRealmTransitionScan); yield return true;
             Run("scan: capital loss naming", CapitalLossNamingSystem.TryYearlyScan); yield return true;
             Run("scan: wartime custody", WartimeCustodySystem.TryMonthlyScan); yield return true;
             Run("scan: jimi frontier", JimiSystem.TryMonthlyScan); yield return true;
             Run("scan: internal boundaries", InternalBoundarySystem.TryYearlyScan); yield return true;
+            // Where two titles border, and how close that makes them: the month the yearly count falls due it is made whole.
+            Run("scan: title affinity", () => { TitleAffinitySystem.TryYearlyScan(); TitleAffinitySystem.Tick(); }); yield return true;
             Run("scan: state debt", StateDebtSystem.TryMonthlyScan); yield return true;
             Run("scan: companies", () => { CompanySystem.TickKingdoms(); for (int slice = 0; slice < 64; slice++) CompanySystem.TickKingdoms(); }); yield return true;
             Run("scan: old capital restored", CoreCapitalRestorationSystem.TryMonthlyScan); yield return true;
+            Run("scan: war reparations", WarReparationsSystem.TryMonthlyScan); yield return true;
+            Run("scan: sea trade routes", TradeRouteSystem.TryMonthlyScan); yield return true;
             Run("scan: feudal tribute", FeudalVassalService.TryYearlyTribute); yield return true;
+            Run("scan: famous talents", FamousTalentSystem.TryYearlyScan); yield return true;
+            Run("scan: frontier relations", FrontierRelations.TryYearlyScan); yield return true;
+            Run("scan: joint titles", CoTitleSystem.TryYearlyScan); yield return true;
             Run("scan: great powers", GreatPowerDiplomacy.TryYearlyScan); yield return true;
+            Run("scan: world order", WorldOrderSystem.TryYearlyScan); yield return true;
+            Run("scan: modern diplomacy", ModernDiplomacySystem.TryMonthlyScan); yield return true;
             Run("scan: institution contact", InstitutionSystem.TryYearlyWorldPass); yield return true;
             Run("scan: institution realms", InstitutionSystem.TryYearlyKingdomScan); yield return true;
             Run("scan: papacy", PapacySystem.TryYearlyDiagnose); yield return true;
             Run("scan: legacy institutions", LegacyInstitutionSystem.TryYearlyScan); yield return true;
+            Run("scan: far wars", WarReach.TryMonthlyScan); yield return true;
+            Run("scan: cities over the years", NationAnnals.YearlyMarks); yield return true;
+            Run("scan: life events", LifeEvents.TryYearlyScan); yield return true;
+            // Scans that go on in pieces after the call that finds them due are finished here.
+            Run("scan: the rest", YearlySlices.PumpAll); yield return true;
             Run("aw3: monthly", () => AW3Systems.Month(w)); yield return true;
             Run("ee: military", () => EeCityMilitarySystem.Month(w)); yield return true;
 

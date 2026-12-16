@@ -1,6 +1,7 @@
 // Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/CliqueSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
+using Time = EmpireCraft.Core.FrameClock;
 using Random = EmpireCraft.Core.EcRandom;
 using System;
 using System.Collections.Generic;
@@ -204,37 +205,94 @@ public static partial class CliqueSystem
     private static bool Settled(FixedFaction faction) =>
         faction.CliqueFoundedAt < 0d || GameClock.YearsSince(faction.CliqueFoundedAt) >= MinYearsBeforeMerge;
 
-    // 每年(帝国例行检查，见 EmpireCraftEmpireBehCheckMandate)
+    // 每年(帝国例行检查，见 EmpireCraftEmpireBehCheckMandate)：排队分帧做，大帝国一口气做完要十几毫秒。
+    // 例行检查一年要来好几回，这里按帝国记上回是哪年，满一年才再结；换了政体的(模板派系重建了)当回就结，不等满年。
+    // 以前没记，一年结十来回，立派、合并、改派的机会都跟着翻了十来倍(用户 2026-12-16 定"一年一次")
     public static void Yearly(Empire empire)
     {
-        if (!Applies(empire) || EmpireWorld.Current == null) return;
-        Regime regime = empire.CoreKingdom.GetRegime();
-        try
+        if (empire?.data == null || EmpireWorld.Current == null) return;
+        double now = GameClock.Now;
+        Regime regime = empire.CoreKingdom?.GetRegime();
+        if (LastYear.TryGetValue(empire.data.id, out (double at, Regime regime) last) && ReferenceEquals(last.regime, regime) &&
+            now >= last.at && GameClock.YearsSince(last.at) < 1)
+        {
+            // 补录自己也按满一年算：队尾那回差了几帧没满年的，下一回例行检查时补上，免得空过一年
+            EmpireCraftActorCheckFaction.EnrollOfficials(empire);
+            return;
+        }
+        LastYear[empire.data.id] = (now, regime);
+        YearQueue.Begin(empire);
+    }
+
+    private static readonly Dictionary<long, (double at, Regime regime)> LastYear = new();
+
+    public static void TickYears() => YearQueue.Tick();
+
+    public static void ResetWorldState()
+    {
+        YearQueue.Clear();
+        LastYear.Clear();
+        _roster = null;
+        _rosterOf = null;
+    }
+
+    private static readonly EmpireStepQueue YearQueue = new("朋党·年结", new (string, Action<Empire>)[]
+    {
+        ("朋党·起点", Step((empire, regime) =>
         {
             RenameSchoolLabels(regime);
             Convert(empire, regime);
             // 诛宦官、独尊官学、封禅这些朝堂议题按华夏写的，只给华夏
             if (IsHuaxia(empire)) EnsureIssues(regime);
-            List<PersonView> officials = Officials(empire);
+            List<PersonView> officials = Roster(empire, true);
             EnsureClassCliques(empire, regime, officials);
             Eunuchs(empire, regime);
             Consorts(empire, regime, officials);
+        })),
+        ("朋党·倡立", Step((empire, regime) =>
+        {
             TryMerge(empire, regime);
             TryDissolve(empire, regime);
-            TryFound(empire, regime, officials);
-            Drift(empire, regime, officials);
+            TryFound(empire, regime, Roster(empire));
+        })),
+        ("朋党·归属", Step((empire, regime) => Drift(empire, regime, Roster(empire)))),
+        ("朋党·转向", Step((empire, regime) =>
+        {
             TryTurn(empire, regime);
             AssignPatrons(empire, regime);
-            MandateCourt(empire, regime, officials);
+        })),
+        ("朋党·朝局", Step((empire, regime) =>
+        {
+            MandateCourt(empire, regime, Roster(empire));
             DrainDormant(empire, regime);
             TrySplit(empire, regime);
             TryLeaderName(empire, regime);
             EraNames(empire, regime);
-        }
-        catch (Exception exception)
-        {
-            LogService.LogWarning($"[EmpireCraft][朋党] {empire.GetEmpireFullName()} 结算失败: {exception}");
-        }
+        })),
+        // 还没入派的在任官员(城主、成员国君主等)按入派规矩补录，朋党归不进去的也在这里补
+        ("朋党·补录", empire => EmpireCraftActorCheckFaction.EnrollOfficials(empire))
+    }, 1.5d, 4d, 8);
+
+    // 隔着帧做的，每步都再看一遍本朝还合不合、政体换没换
+    private static Action<Empire> Step(Action<Empire, Regime> run) => empire =>
+    {
+        if (EmpireWorld.Current != null && Applies(empire)) run(empire, empire.CoreKingdom.GetRegime());
+    };
+
+    private static List<PersonView> _roster;
+    private static Empire _rosterOf;
+    private static int _rosterFrame;
+
+    // 这一回结算用的朝中名册：头一步收齐，后面几步接着用；隔了帧的按编号重取一遍，去掉途中身故、离开本朝的
+    private static List<PersonView> Roster(Empire empire, bool fresh = false)
+    {
+        if (fresh || _roster == null || _rosterOf != empire) _roster = Officials(empire);
+        else if (_rosterFrame != Time.frameCount)
+            _roster = _roster.Select(person => FactionPeople.Of(person.Id))
+                .Where(person => person.Exists && person.Alive && FactionPeople.EmpireOf(person) == empire).ToList();
+        _rosterOf = empire;
+        _rosterFrame = Time.frameCount;
+        return _roster;
     }
 
     // 朝中人物(皇帝除外)：在任官员(地图上的照旧；纯净地图下另加官职表上没有实体的任上者)，
@@ -492,6 +550,7 @@ public static partial class CliqueSystem
             .ToDictionary(group => group.Key, group => group.OrderByDescending(clique => clique.Count).First());
         var leaders = new HashSet<long>(cliques.Select(clique => clique.Leader));
         int switches = 0, enrolled = 0;
+        SpecificClan consortClan = ConsortKinSystem.ConsortClan(empire);
         foreach (PersonView person in officials.OrderBy(_ => Random.value))
         {
             if (switches >= MaxSwitchesPerYear && enrolled >= MaxEnrollPerYear) break;
@@ -506,6 +565,8 @@ public static partial class CliqueSystem
                 continue;
             }
             if (switches >= MaxSwitchesPerYear) continue;
+            // 后党里的外戚不动：这里按学说调走，Consorts 来年又拉回来，年年来回换派
+            if (current?.Ideology == PartyIdeology.ConsortKin && IsConsortKin(empire, person, consortClan)) continue;
             if (current == home || current != null && current.Ideology == home.Ideology || Random.value > SwitchChance) continue;
             FactionPeople.Join(person, home);
             switches++;

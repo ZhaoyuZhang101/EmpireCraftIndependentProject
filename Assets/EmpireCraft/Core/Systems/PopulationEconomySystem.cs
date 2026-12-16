@@ -256,6 +256,8 @@ public static class PopulationEconomySystem
 #if EC_PENDING
     public static float DepositFarmHarvest(City city, CityPopulationData data, float rawHarvest)
     {
+        // 被围的城，城外丢掉的地收不上来(见 FrontSystem.Siege)
+        rawHarvest *= FrontSystem.SiegeHarvest(city, data);
         if (rawHarvest <= 0f) return 0f;
         ResolveReflection();
         data.harvest_gross_pending += rawHarvest;

@@ -98,6 +98,8 @@ public static partial class FrontSystem
     public static void ResetWorldState()
     {
         Battles.Clear();
+        Unmet.Clear();
+        AidGiven.Clear();
         Engaged.Clear();
         MassSince.Clear();
         ThreatCache.Clear();
@@ -259,6 +261,27 @@ public static partial class FrontSystem
         return result;
     }
 
+    // 没有登陆点的敌城(四面都是别家的城)：从本方走得进的外缘下手——借了道的第三国、交战敌国的别的城那一侧。
+    // 2026-12-15 查统一战争打不完：晋只剩河中、同州，四面是别国，陆路借道走得通却一块可下手的地也没有，不派军、也不判和，
+    // 一挂二十年，统一者的两场名额全叫这种仗占着
+    private static List<Cell> ApproachZones(Realm side, City city)
+    {
+        List<Cell> result = LandingZones(city);
+        if (result.Count > 0 || city?.Zones == null) return result;
+        foreach (Cell zone in city.Zones)
+        {
+            if (zone == null || TerrainSystem.Impassable(zone)) continue;
+            foreach (Cell neighbour in zone.Neighbours ?? Array.Empty<Cell>())
+            {
+                if (neighbour == null || neighbour.OnEdge || neighbour.City == city || !TerrainSystem.Crossable(neighbour, zone) ||
+                    !Passable(side, neighbour)) continue;
+                result.Add(zone);
+                break;
+            }
+        }
+        return result;
+    }
+
     // 攻方在这座城能下手的地块：与己方控制的地块相邻的(TargetZones)；一块都没有——渡海来的、隔着无主地远征的，
     // 本方在城边上还没有地——就从城的外缘(LandingZones)下手；进攻军团脚下的敌控地块总算(军到了哪里才推哪里，见 Beside)。
     // 以前只有按登陆结算的仗(本月记了渡海战线，见 Assign)才许从外缘下手：攻方在那片陆地上已有立足点时，新开的渡海战线
@@ -268,7 +291,7 @@ public static partial class FrontSystem
     {
         List<Cell> targets = TargetZones(attacker, city);
         if (targets.Count == 0)
-            foreach (Cell zone in LandingZones(city))
+            foreach (Cell zone in ApproachZones(attacker, city))
                 if (Hostile(attacker, Controller(zone))) targets.Add(zone);
         if (spearheads == null) return targets;
         foreach (CorpsData corps in spearheads)
@@ -539,7 +562,7 @@ public static partial class FrontSystem
                      .OrderBy(city => Land.SquaredDist(city.SeatCell(), origin)).ToList())
         {
             if (!InReach(side, city, home)) continue;
-            List<Cell> landing = LandingZones(city);
+            List<Cell> landing = ApproachZones(side, city);
             if (landing.Count == 0) continue;
             bool sameIsland = city.SeatCell().IsSameIsland(origin);
             bool overland = LandRoute(side, city);
@@ -573,6 +596,11 @@ public static partial class FrontSystem
     private static readonly Dictionary<long, List<(Realm attacker, float strength)>> MonthPressure = new();
     private static readonly Dictionary<long, bool> MonthLandingSectors = new();
     private static double _monthNow;
+    // 各城守不满的缺口(城 → 还差多少兵、哪个月算的)：本国分派守军时记下，奉诏出征的同帝国成员照着去补(见 AidCities)；
+    // AidGiven：这个月各家已经答应补上的。分派逐国排着来，先后不定，缺口记两个月
+    private static readonly Dictionary<long, (float men, double at)> Unmet = new();
+    private static readonly Dictionary<long, float> AidGiven = new();
+    private const double UnmetSeconds = 2d; // world time counts months here
     private static int _assignFrame = -1;
 
     // 一帧里结完整个月
@@ -624,6 +652,9 @@ public static partial class FrontSystem
             }
         MonthLandingSectors.Clear();
         _frontsNext.Clear();
+        AidGiven.Clear();
+        foreach (long id in Unmet.Where(pair => now < pair.Value.at || now - pair.Value.at > UnmetSeconds).Select(pair => pair.Key).ToList())
+            Unmet.Remove(id);
     }
 
     // 这一轮分派算不算在打仗(见 BeginMonth)
@@ -774,8 +805,12 @@ public static partial class FrontSystem
         {
             NoteLandingIdle(kingdom, sectors, "没有可上阵的军(在动员范围外或溃退休整)");
             // 没有能上阵的军(远处留守、都在溃退休整)：有城受攻就算吃紧(下月扩大动员)
-            if (kingdom.Cities?.Any(city => city?.Record != null && !city.IsGone() && Threat(city) > 0f) == true)
+            foreach (City city in kingdom.Cities ?? new List<City>())
+            {
+                if (city?.Record == null || city.IsGone() || Threat(city) <= 0f) continue;
                 WarScopeSystem.ReportShortfall(kingdom);
+                Unmet[city.Key] = (Threat(city) * DefendShare, _monthNow);
+            }
             foreach (CorpsData corps in list)
             {
                 if (corps.task == "retreat") continue;
@@ -895,8 +930,35 @@ public static partial class FrontSystem
             }
             // 分不出足够的守军：打不过了，下个月扩大动员
             if (have < need && !closeEnough) WarScopeSystem.ReportShortfall(kingdom);
+            // 按比例分下来的数不算补满：缺口照来敌的八成算，等奉诏的后方来补
+            float gap = Threat(city) * DefendShare - have;
+            if (gap >= 1f && !closeEnough) Unmet[city.Key] = (gap, _monthNow);
+            else Unmet.Remove(city.Key);
             needTotal += need;
             haveTotal += Mathf.Min(have, need);
+        }
+        // 奉诏出征的先去补同帝国各州守不满的城(见 WarScopeSystem.CallRear)：自家受攻的城上面已经分过
+        foreach (City city in AidCities(kingdom))
+        {
+            Cell anchor = DefenseZone(kingdom, city);
+            if (anchor == null) continue;
+            List<Cell> line = DefenseLine(kingdom, city);
+            var lineLoad = new Dictionary<int, int>();
+            AidGiven.TryGetValue(city.Key, out float given);
+            float gap = Unmet[city.Key].men;
+            foreach (CorpsData corps in ready.Where(corps => !assigned.Contains(corps) && !orderedAttack.ContainsKey(corps) &&
+                                                             !counterOf.ContainsKey(corps) && !corps.militia && !corps.embarked &&
+                                                             !FormationSystem.LocalCommand(corps) && FormationSystem.WithinReach(corps, city) &&
+                                                             !PalaceArmySystem.Refuses(corps) && CorpsSystem.SameLand(CorpsSystem.Zone(corps), anchor) &&
+                                                             Walkable(kingdom, corps, anchor))
+                         .OrderBy(corps => corps.task == "defend" && corps.sector_city_id == city.Key ? -1f
+                             : CorpsSystem.ZoneDistance(CorpsSystem.Zone(corps), anchor)).ToList())
+            {
+                if (given >= gap || given > 0f && gap - given < corps.strength * SmallGap) break;
+                Garrison(corps, city, anchor, line, lineLoad);
+                given += corps.strength;
+            }
+            AidGiven[city.Key] = given;
         }
         // 京畿留守：都城临外海、交战的敌国水师够得着都城外的海面，都城留一支军驻守(能上阵的军不止一支时)。
         // 以前全线推进有多少兵派多少，1937 剧本日本中央两千多兵全在大陆，东京守军 0 人，敌军百来人登陆就破了京师
@@ -1027,6 +1089,24 @@ public static partial class FrontSystem
             corps.target_zone_id = StationZone(corps, reserveStations);
         }
         Lap("分派·预备");
+    }
+
+    // 奉诏出征的成员该去补的城：同一帝国别的成员守不满、还没人补够的，离本国都城近的先
+    private static List<City> AidCities(Realm kingdom)
+    {
+        var result = new List<City>();
+        if (Unmet.Count == 0 || !WarScopeSystem.Dispatched(kingdom)) return result;
+        Realm realm = ModRealm(kingdom);
+        foreach (KeyValuePair<long, (float men, double at)> pair in Unmet)
+        {
+            City city = EmpireWorld.Current.CityByKey(pair.Key);
+            if (city?.Record == null || city.IsGone() || city.Realm?.Record == null || city.Realm == kingdom || ModRealm(city.Realm) != realm ||
+                !Friendly(kingdom, city.Realm) || city.SeatCell()?.Zone == null) continue;
+            AidGiven.TryGetValue(pair.Key, out float given);
+            if (given < pair.Value.men) result.Add(city);
+        }
+        Cell seat = kingdom.Capital?.SeatCell()?.Zone;
+        return seat == null ? result : result.OrderBy(city => CorpsSystem.ZoneDistance(city.SeatCell().Zone, seat)).ToList();
     }
 
     // 交战的敌国里有谁的水师(连同宗主中央)有战舰、出得了海到这座城外的海面(见 SeaLanding.Reachable)
@@ -1655,6 +1735,13 @@ public static partial class FrontSystem
             .OrderByDescending(entries => entries.Sum(entry => entry.corps.strength)).First().Key;
         // 集结完再打(见 WaitsForMass)：先到的兵少、守军多，等后面的军到齐
         if (!landing && WaitsForMass(city, attacker, attackers, holders, now)) return;
+        // 围城耗粮：粮尽的城可能就此开门(见 FrontSystem.Siege)
+        if (SiegeMonth(city, attacker, holders, now))
+        {
+            foreach (var entry in attackers) Engaged.Add(entry.corps.id);
+            WarMerit.OnCityTaken(city, city.Realm, owner);
+            return;
+        }
         // 攻方各军(连同友邦的)：要推进的地、关城守御、隔城墙都看它们挨着的地
         List<CorpsData> spearheads = attackers.Select(entry => entry.corps).ToList();
         FlankZones.Clear();
@@ -1716,6 +1803,8 @@ public static partial class FrontSystem
         // 世家坞堡：郡望之城守势加成，破城时只剩一半(见 GentrySystem.Fortress)
         float manor = GentrySystem.FortressFactor(city);
         if (manor > 1f) defend *= breach ? 1f + (manor - 1f) * 0.5f : manor;
+        // 城中粮尽，守势逐月减弱(见 FrontSystem.Siege)
+        defend *= SiegeDefence(city);
         float ratio = attack + defend <= 0f ? 0.5f : attack / (attack + defend);
         if (walled) LogWall(city, attacker, owner, breach, fort, ratio);
         // 校验平衡用：一方是游牧或阿拉伯政体时记一行战况分解(交战前的兵力，限频，见 WarBalanceDiagnostics)

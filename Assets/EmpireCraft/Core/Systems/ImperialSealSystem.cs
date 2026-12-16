@@ -296,7 +296,8 @@ public static partial class ImperialSealSystem
 
     #region 每年
 
-    // 帝国例行检查(EmpireCraftEmpireBehCheckMandate)
+    // 帝国例行检查(EmpireCraftEmpireBehCheckMandate)，一年要来十来回：对账、给新君佩玺回回都做；
+    // 加天命、刻玺、访求满一年才算一回(用户 2026-12-16 定"一年一次")
     public static void Yearly(Empire empire)
     {
         CultureInstitutionState state = StateOf(empire, out string culture);
@@ -307,14 +308,16 @@ public static partial class ImperialSealSystem
         if (state.imperial_seal_empire_id == empire.data.id)
         {
             Give(empire, announce: false);
-            empire.AddMandate(GenuineMandate);
+            if (YearDue(empire)) empire.AddMandate(GenuineMandate);
             return;
         }
         if (!Imperial(empire)) return;
+        bool due = YearDue(empire);
         Realm core = empire.CoreKingdom;
         // 本文化还没有玉玺：命良工琢玉为玺。受了天命的当年就造，不看国库；否则国库三百、每年约四分之一机会
         if (state.imperial_seal_item_id <= 0 && !state.imperial_seal_made)
         {
+            if (!due) return;
             bool mandate = TianxiaSystem.MandateOf(core) != null || UnificationSystem.InGrace(core);
             if (mandate || EcRandom.value < CraftChance && TreasurySystem.TrySpend(core, CraftCost, TreasuryCategory.Rites))
             {
@@ -324,7 +327,7 @@ public static partial class ImperialSealSystem
             return;
         }
         // 玉玺遗落：访求
-        if (state.imperial_seal_empire_id <= 0 && state.imperial_seal_lost_since >= 0d &&
+        if (due && state.imperial_seal_empire_id <= 0 && state.imperial_seal_lost_since >= 0d &&
             TreasurySystem.TrySpend(core, SearchCost, TreasuryCategory.Rites))
         {
             City at = EmpireWorld.Current.CityByKey(state.imperial_seal_city_id);
@@ -335,12 +338,21 @@ public static partial class ImperialSealSystem
                 return;
             }
         }
-        WearLesser(empire, state, emperor);
+        WearLesser(empire, state, emperor, due);
     }
 
-    // 受命宝：玉玺遗落十年以上或在别人手里时另刻；已有的随皇位传
+    // 满一年没有；满了就记下这回
+    private static bool YearDue(Empire empire)
+    {
+        double now = GameClock.Now, at = empire.data.imperial_seal_year_at;
+        if (at >= 0d && now >= at && GameClock.YearsSince(at) < 1) return false;
+        empire.data.imperial_seal_year_at = now;
+        return true;
+    }
+
+    // 受命宝：玉玺遗落十年以上或在别人手里时另刻；已有的随皇位传。due：今年的年结(另刻、加天命只在这一回)
 #if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
-    private static void WearLesser(Empire empire, CultureInstitutionState state, PersonView monarch)
+    private static void WearLesser(Empire empire, CultureInstitutionState state, PersonView monarch, bool due)
     {
         Person emperor = monarch.Body;
         Item lesser = ItemOf(empire.data.imperial_seal_lesser_item_id);
@@ -353,13 +365,13 @@ public static partial class ImperialSealSystem
                 bool lost = state.imperial_seal_lost_since >= 0d &&
                             GameClock.YearsSince(state.imperial_seal_lost_since) >= LesserAfterYears;
                 bool rival = state.imperial_seal_empire_id > 0 && state.imperial_seal_empire_id != empire.data.id;
-                if (!lost && !rival || EcRandom.value >= LesserChance ||
+                if (!due || !lost && !rival || EcRandom.value >= LesserChance ||
                     !TreasurySystem.TrySpend(empire.CoreKingdom, LesserCost, TreasuryCategory.Rites)) return;
                 empire.data.imperial_seal_lesser_held = true;
                 Announce(empire, string.Format(LM.Get("imperial_seal_lesser_history"), empire.GetEmpireFullName(),
                     string.Format(LM.Get("imperial_seal_lesser_name"), empire.GetEmpireName())));
             }
-            empire.AddMandate(LesserMandate);
+            if (due) empire.AddMandate(LesserMandate);
             return;
         }
         // 账上有受命宝、还没有装备的(以前的皇帝没有实体)：给眼下有实体的皇帝补一件，不再花钱
@@ -367,7 +379,7 @@ public static partial class ImperialSealSystem
         {
             lesser = Wear(emperor, null, LesserId, string.Format(LM.Get("imperial_seal_lesser_name"), empire.GetEmpireName()));
             if (lesser != null) empire.data.imperial_seal_lesser_item_id = lesser.Key;
-            empire.AddMandate(LesserMandate);
+            if (due) empire.AddMandate(LesserMandate);
             return;
         }
         if (lesser == null || lesser.shouldbe_removed)
@@ -376,7 +388,7 @@ public static partial class ImperialSealSystem
             bool longLost = state.imperial_seal_lost_since >= 0d &&
                             GameClock.YearsSince(state.imperial_seal_lost_since) >= LesserAfterYears;
             bool rivalHolds = state.imperial_seal_empire_id > 0 && state.imperial_seal_empire_id != empire.data.id;
-            if (!longLost && !rivalHolds || EcRandom.value >= LesserChance ||
+            if (!due || !longLost && !rivalHolds || EcRandom.value >= LesserChance ||
                 !TreasurySystem.TrySpend(empire.CoreKingdom, LesserCost, TreasuryCategory.Rites)) return;
             lesser = Wear(emperor, null, LesserId, string.Format(LM.Get("imperial_seal_lesser_name"), empire.GetEmpireName()));
             if (lesser == null) return;
@@ -385,7 +397,7 @@ public static partial class ImperialSealSystem
             Announce(empire, string.Format(LM.Get("imperial_seal_lesser_history"), empire.GetEmpireFullName(), lesser.getName()));
         }
         else Wear(emperor, lesser, LesserId, lesser.getName());
-        empire.AddMandate(LesserMandate);
+        if (due) empire.AddMandate(LesserMandate);
     }
 #endif
 

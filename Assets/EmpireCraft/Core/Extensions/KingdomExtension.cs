@@ -644,6 +644,11 @@ public static partial class KingdomExtension
         // 天下大势(见 UnificationSystem)：开始统一战争的时间、统一完成的时间(-1 没有)
         public double unify_since = -1d;
         public double unified_at = -1d;
+        // 争的是哪个天下、统一的是哪个天下(空：旧档，见 UnificationSystem.AdoptRealms)；占比上回有进展时是多少、哪一年
+        public string unify_realm = "";
+        public string unified_realm = "";
+        public float unify_mark;
+        public double unify_mark_at = -1d;
         // 剧本定下的入主(世界地图后金入关称大清，见 CompositeEmpireService.ScriptedConquestName)：入主华夏时的国号、据有即算入关的城
         public string scripted_conquest_name = "";
         // 汉化的行政区名(剧本的都护府：安西、北庭……，"简体|英文|繁体"；用户 10-30 "把他作为一个汉化的行政区，独立后可以恢复
@@ -771,6 +776,8 @@ public static partial class KingdomExtension
         public double banner_city_at = -1d;
         public bool banner_fugitive_law;
         public int banner_stipend;
+        // 上回八旗年结(发旗饷、典卖旗地、怨气、联姻、闯关东)的时间
+        public double banner_year_at = -1d;
         public int banner_unpaid_years;
         // 入关三政(见 BannerSystem.Conquest)：入关(都城移进属地之城)的时间、圈了几次、永停圈地、剃发易服的时间、放宽逃人法
         public double banner_entered_at = -1d;

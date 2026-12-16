@@ -30,7 +30,7 @@ public static class DiplomacyLedger
     }
 
     private const string Green = "#7DB86A", Red = "#D0604C", Cyan = "#8FB8BC", Gold = "#E8BC55", Orange = "#D9934A", Soft = "#C8C2B4";
-    private const double Year = 60d;
+    private const double Year = 12d; // world time counts months here
 
     // ───────── 名单与筛选 ─────────
     public static IEnumerable<Realm> Realms() =>

@@ -80,7 +80,11 @@ public class SaveData
     public List<EmpireCraft.Core.GentryRecord> terminal_gentry = new List<EmpireCraft.Core.GentryRecord>();
     // 手机终端扮演官员的进度(见 TerminalHost.Official)；旧存档没有这一项，读出来是空表
     public List<EmpireCraft.Core.OfficialRecord> terminal_official = new List<EmpireCraft.Core.OfficialRecord>();
+    // 手机终端的身份玩法：故事、人情、家底(见 TerminalHost.Life)；旧存档没有这一项，读出来是空表
+    public List<EmpireCraft.Core.LifeRecord> terminal_lives = new List<EmpireCraft.Core.LifeRecord>();
     public List<EmpireCraft.Core.PrinceRecord> terminal_princes = new List<EmpireCraft.Core.PrinceRecord>();
+    // 史官写成的史书、列传(见 ScribeArchive)；旧存档没有这一项，读出来是空表
+    public List<EmpireCraft.Core.ScribeDraft> scribe_drafts = new List<EmpireCraft.Core.ScribeDraft>();
     // 编年：世界上发过的消息(见 WorldChronicle)
     public List<EmpireCraft.Core.ChronicleEntry> world_chronicle = new List<EmpireCraft.Core.ChronicleEntry>();
     public List<EmpireCraft.Core.DecisionCase> decisions = new List<EmpireCraft.Core.DecisionCase>();

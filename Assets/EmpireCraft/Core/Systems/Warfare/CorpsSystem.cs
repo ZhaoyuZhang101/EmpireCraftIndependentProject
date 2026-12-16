@@ -376,7 +376,13 @@ public static partial class CorpsSystem
                         break;
                     }
                     // 这国的战线段后台还没算好：不等，这一帧先到这里(见 FrontSystem.SectorsReady)
-                    if (!FrontSystem.SectorsReady(MonthQueue.Peek(), MonthQueue)) return;
+                    // 备战线段出错就不等了，照常往下分派：以前异常直接抛出去，这国一直排在队头，每帧撞一次，
+                    // 战线、征召连同排在后面的人口、年结全停住(日志 12-16 徐州月中亡国后连报六百多次)
+                    try
+                    {
+                        if (!FrontSystem.SectorsReady(MonthQueue.Peek(), MonthQueue)) return;
+                    }
+                    catch (Exception exception) { LogService.LogWarning($"[EmpireCraft][军团] 备战线段失败: {exception}"); }
                     Realm assigned = MonthQueue.Dequeue();
                     // 这一轮没结的太平国：军都在驻地待命，驻地照上回的，不重排
                     if (assigned?.Record != null && Rested.Contains(assigned.Key) && !FrontSystem.AtWar(assigned) && Calm(assigned)) break;
@@ -1132,13 +1138,15 @@ public static partial class CorpsSystem
             var here = byHome.TryGetValue(city.Key, out List<CorpsData> stationed) ? stationed : new List<CorpsData>();
             // 这座军镇每个军团编多少人：留着的军镇、内地各按各的成数(养得起时都是足额)
             float factor = limited ? kept.Contains(city) ? keepFactor : inlandFactor : 1f;
-            legionSize = Mathf.Max(1f, fullSize * factor) + (city == seat && legions > 0 ? seatExtra / legions : 0f);
+            legionSize = Mathf.Max(1f, fullSize * factor);
+            // 并进都城的小军府兵额(见 LegionQuotaRules)
+            float merged = city == seat && legions > 0 ? seatExtra : 0f;
             // 军数按人数定：一支军至少 MinCorpsMen 人(整座军镇不够的只编一支)。以前军数只看兵额(每 LegionsPerCorps 个军团一支)，
             // 兵源少的国每个军团摊到几人到几十人，一座城编出五支各八人、十几支各几百人的军，挤在同一片地方
             bool fewer = false;
             if (wanted > 1)
             {
-                int byMen = Mathf.Clamp(Mathf.FloorToInt(legions * legionSize / MinCorpsMen), 1, wanted);
+                int byMen = Mathf.Clamp(Mathf.FloorToInt((legions * legionSize + merged) / MinCorpsMen), 1, wanted);
                 fewer = byMen < wanted;
                 wanted = byMen;
             }
@@ -1164,7 +1172,7 @@ public static partial class CorpsSystem
                 if (i >= here.Count)
                 {
                     if (share <= 0 || unpaid) break;
-                    CorpsData raised = Raise(kingdom, city, share, share * legionSize, now);
+                    CorpsData raised = Raise(kingdom, city, share, LegionQuotaRules.Planned(share, legionSize, merged, legions), now);
                     if (raised == null) break;
                     here.Add(raised);
                     continue;
@@ -1178,12 +1186,10 @@ public static partial class CorpsSystem
                     continue;
                 }
                 corps.legions = Mathf.Max(share, war ? corps.legions : 0);
-                float full = corps.legions * legionSize;
-                // 多出来的军还没并进来时，它们的兵先从分到兵额的几支里扣，免得两边各按全额补员
-                if (war && fewer && surplusMen > 0f) full = Mathf.Max(0f, full - surplusMen / wanted);
+                // 多出来的军还没并进来时，它们的兵先从分到兵额的几支里扣，免得两边各按全额补员。
                 // 战时满编只增不减，除非养不起了；兵额超出人口养得出的，旧满编按比例收回来
-                if (war && !cut) corps.full = Mathf.Max(corps.full * overScale, full);
-                else corps.full = full;
+                corps.full = LegionQuotaRules.Full(war, cut, corps.full, share, corps.legions, legionSize, merged, legions,
+                    fewer && surplusMen > 0f ? surplusMen / wanted : 0f, overScale);
                 if (corps.full <= 0f)
                 {
                     // 平时军数压下来多出的军先并进同军镇的军，并不了才解散(人回人口)

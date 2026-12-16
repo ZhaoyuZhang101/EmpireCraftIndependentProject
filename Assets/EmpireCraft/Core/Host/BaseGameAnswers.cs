@@ -80,7 +80,14 @@ namespace EmpireCraft.Core
     }
 
     // The mod's on-screen news strip: which house a line is about, for the click. The client reads the annals instead.
-    public static class ScreenFeedPatch { public static long PendingClan = -1L; }
+    public static class ScreenFeedPatch { public static long PendingClan = -1L, PendingBook = -1L, PendingFallen = -1L; }
+
+    // The outside AI service that writes histories in the mod (its HistoryScribe) is not brought over: never set up.
+    public sealed class ScribeSettings
+    {
+        public static readonly ScribeSettings Current = new ScribeSettings();
+        public bool Ready => false;
+    }
 
     // The base game's order of its realm list by troops, most first.
     public static class KingdomListComponent

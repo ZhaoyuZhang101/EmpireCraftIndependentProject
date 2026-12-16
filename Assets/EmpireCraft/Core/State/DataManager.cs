@@ -384,6 +384,7 @@ public static class DataManager
         EmpireCraft.Core.PrinceBook.Load(saveData.terminal_princes);
         EmpireCraft.Core.GentryBook.Load(saveData.terminal_gentry);
         EmpireCraft.Core.OfficialBook.Load(saveData.terminal_official);
+        EmpireCraft.Core.LifeBook.Load(saveData.terminal_lives);
         EmpireCraft.Core.GeneralBook.Load(saveData.terminal_generals);
         EmpireCraft.Core.AmbitionBook.Load(saveData.terminal_ambitions);
         EmpireCraft.Core.PalaceBook.Load(saveData.terminal_palace);
@@ -391,6 +392,7 @@ public static class DataManager
         // 模组数据里没记的(旧档、核心读档时已从 world.json 头上取到)不覆盖
         if (!string.IsNullOrEmpty(saveData.core_game_id)) EmpireCraft.Core.CoreGameId.Value = saveData.core_game_id;
         WorldChronicle.Load(saveData.world_chronicle);
+        ScribeArchive.Load(saveData.scribe_drafts);
         if (GameOptions.All.TryGetValue("switch_real_num", out GameOption realNumOption))
         {
             realNumOption.BoolVal = saveData.switch_real_num;
@@ -584,7 +586,7 @@ public static class DataManager
         saveData.warExtraData = EmpireWorld.Current.LiveWars.Select(a => a.GetExtraData<War, WarExtraData>(true)).Where(ed => ed != null).ToList(); ;
         saveData.clanExtraData = EmpireWorld.Current.Clans.Select(a => a.GetExtraData<Clan, ClanExtraData>(true)).Where(ed => ed != null).ToList(); ;
         saveData.bookExtraData = EmpireWorld.Current.Books.Select(b => b.GetExtraData<Book, BookExtension.BookExtraData>(true))
-            .Where(ed => ed != null && (!string.IsNullOrEmpty(ed.landmark_id) || !string.IsNullOrEmpty(ed.culture))).ToList();
+            .Where(ed => ed != null && (!string.IsNullOrEmpty(ed.landmark_id) || !string.IsNullOrEmpty(ed.culture) || !string.IsNullOrEmpty(ed.kind))).ToList();
         OfficeManager.Prune();
         saveData.empireDatas = new List<EmpireData>(ModClass.EMPIRE_MANAGER.Count);
         saveData.empireCoreDatas = EmpireCoreManager.EmpireCores.Values.Where(c => c != null).ToList();
@@ -657,12 +659,14 @@ public static class DataManager
         saveData.terminal_princes = EmpireCraft.Core.PrinceBook.Save();
         saveData.terminal_gentry = EmpireCraft.Core.GentryBook.Save();
         saveData.terminal_official = EmpireCraft.Core.OfficialBook.Save();
+        saveData.terminal_lives = EmpireCraft.Core.LifeBook.Save();
         saveData.terminal_generals = EmpireCraft.Core.GeneralBook.Save();
         saveData.terminal_ambitions = EmpireCraft.Core.AmbitionBook.Save();
         saveData.terminal_palace = EmpireCraft.Core.PalaceBook.Save();
         saveData.terminal_rites = EmpireCraft.Core.RitesBook.Save();
         saveData.core_game_id = EmpireCraft.Core.CoreGameId.Value;
         saveData.world_chronicle = WorldChronicle.Save();
+        saveData.scribe_drafts = ScribeArchive.Save();
         saveData.specificClans = SpecificClanManager._specificClans;
         saveData.people = People.Save();
         saveData.switch_real_num = ModClass.REAL_NUM_SWITCH;

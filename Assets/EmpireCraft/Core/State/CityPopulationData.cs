@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/Data/CityPopulationData.cs @ 2965dd88. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/Data/CityPopulationData.cs @ 36032e26. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using Newtonsoft.Json;
@@ -150,6 +150,10 @@ public class CityPopulationData
     public double market_sold_since = -1d;
     // 围困断粮的月数(被围封锁且闹饥荒，见 MarketSystem.CheckSiegeSurrender)
     public int siege_famine_months;
+    // 被围(见 FrontSystem.Siege)：最近一次被攻打的世界时间(-1 = 没被围)、被围几个月、城里的粮还够吃几个月
+    public double siege_at = -1d;
+    public int siege_months;
+    public float siege_stores;
     public float last_tax_income;
 }
 }
