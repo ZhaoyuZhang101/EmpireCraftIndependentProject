@@ -56,6 +56,24 @@ namespace Orbis.Flat
                 double noon=.5-site.Location.Longitude/(Math.PI*2)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);
                 await Frames(144);
+                // A rebuilt market approach discards the previous pair of
+                // parking bays. A* then re-surveys only one end per frame.
+                // Wait for the actual paired bays before sampling the link.
+                int extra=0;
+                while(extra<360 && villages.Any(v=>Market(v) is not {BayA:{},BayB:{}}))
+                {
+                    if(extra%60==0)
+                    {
+                        string pending=string.Join(" ",villages.Select(v=>
+                        {
+                            var l=Market(v);
+                            return $"{v.Key}={l?.SurveyA}/{l?.SurveyB} bays={l?.BayA?.Kind}/{l?.BayB?.Kind} join={l?.Road.StreetJoin?.Passable}";
+                        }));
+                        Report($"DELTA RESURVEY frame={extra} total={demo.Roads.FreightRoutes} {pending}");
+                    }
+                    await Frames(4);
+                    extra+=4;
+                }
                 Report(TownSettlement.ValidateMealCrew());
                 Report(TownSettlement.ValidateFieldCrew());
                 Shot("island-haul-markets");
@@ -77,7 +95,7 @@ namespace Orbis.Flat
                         $"bays={link.AccessA?.Bays.Count}/{link.AccessB?.Bays.Count} depot={link.BayA?.Kind}/{link.BayB?.Kind} "+
                         $"A*={link.DriveA?.Length}/{link.DriveB?.Length} dispatches={link.Dispatches.Count}");
                 }
-                Report($"DELTA SHOPS served={served} stamped={stamped} joined={joined} expected={villages.Length}");
+                Report($"DELTA SHOPS served={served} stamped={stamped} joined={joined} expected={villages.Length} after={extra}");
                 var route=links.Where(l=>l.Open && !l.Building && l.Road.StreetJoin?.Passable==true &&
                     l.Road.HasContinuousGround() && l.BayA.HasValue && l.BayB.HasValue &&
                     freight.RouteLength(demo.Empire,(l.A.Village?l.A:l.B).Rural,site.City)>0)
