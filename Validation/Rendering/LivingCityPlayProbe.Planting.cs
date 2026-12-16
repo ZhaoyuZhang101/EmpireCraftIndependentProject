@@ -600,6 +600,7 @@ namespace Orbis.Flat
                     Report($"HOUSE-ROOTS {site.Key} ppm={ppm} trees={test.trunks} near={test.near} "+
                         $"unconstrained={test.before} through={test.after} moved={test.moved}");
                     Shot(ppm>4?"roofs-near":"roofs-mid");
+                    if(ppm>4)CheckCoastalCaps();
                     Check(test.before>0 && test.after==0 && test.moved==0,
                         "missing positive control, branch entered a roof or trunk changed");
                 }

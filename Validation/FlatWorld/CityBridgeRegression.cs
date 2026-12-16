@@ -120,6 +120,68 @@ static class CityBridgeRegression
                 "a new collinear run bypassed both old junctions");
         }
 
+        // The industrial grid leaves an undeveloped belt between the first
+        // block and the former wall. A dry approach longer than the local
+        // 50 m infill limit is warranted only for a separate street network.
+        foreach(int sign in new[]{1,-1})
+        foreach(string use in new[]{"free","wet","bank","coast","reserve","field","yard","house","depot","nearby",
+            "station","rail","bridge","park","extended","bend","active","existing","other","later","isolated"})
+        {
+            var ground=new Coast{Left=210,Right=232};
+            var ward=new CityGrowth(new CitySite{HalfExtent=350,Terrain=ground}){Era=5};
+            var sheet=new CityLayout();var net=ward.Graph;
+            net.PlanEra=5;net.LimitedFrontage=true;
+            var tip=new CityPoint(use=="extended"?-103:-75,0);
+            var grid=new CityPoint(-145,0);
+            var mouth=new CityPoint(0,use=="bend"?44:8);
+            var ringA=new CityPoint(0,-34);var ringB=new CityPoint(0,79);
+            int Add(CityPoint x,CityPoint y,StreetClass kind,byte era)=>
+                net.Insert(sign>0?x:y,sign>0?y:x,kind,era).Single();
+            int stem=Add(grid,tip,StreetClass.Arterial,4);
+            if(use!="isolated")
+            {
+                Add(grid,new CityPoint(-145,58),StreetClass.Street,4);
+                Add(grid,new CityPoint(-145,-63),StreetClass.Street,4);
+            }
+            int west=Add(ringA,mouth,StreetClass.Arterial,2);
+            int east=Add(mouth,ringB,StreetClass.Arterial,2);
+            ward.Walls.Add(new CityWall{Demolished=use!="active",RingStreet=new(){ringA,mouth,ringB,new CityPoint(30,80)}});
+            var obstacle=CityGeometry.Quad(new CityPoint(-38,4),new CityPoint(1,0),6,4);
+            if(use=="field" || use=="yard" || use=="park")sheet.Lots.Add(new CityLot{
+                Zone=use=="field"?CityZone.Field:use=="park"?CityZone.Park:CityZone.Industry,Outline=obstacle.ToList()});
+            if(use=="reserve")(net.Reserves=new CityParcelIndex()).Add(obstacle);
+            if(use=="house")
+            {
+                var lot=new CityLot();lot.Buildings.Add(new CityBuilding{Footprint=obstacle});sheet.Lots.Add(lot);
+            }
+            if(use=="depot")sheet.Facilities.Add(new CityBuilding{Footprint=obstacle});
+            if(use=="station")ward.Station=new CityPoint(-38,4);
+            if(use=="rail")Add(new CityPoint(-21,35),new CityPoint(-21,-26),StreetClass.Rail,4);
+            if(use=="bridge")net.Edges[east].Bridge=true;
+            if(use=="later")net.Edges[east].Era=5;
+            if(use=="other")ward.Site.Twins=new[]{new CityTwinJoin{Centre=tip}};
+            if(use=="nearby")Add(new CityPoint(-60,-4),new CityPoint(-27,-4),StreetClass.Arterial,4);
+            if(use=="existing")
+            {
+                Add(new CityPoint(-145,-63),new CityPoint(0,-63),StreetClass.Street,4);
+                Add(new CityPoint(0,-63),ringA,StreetClass.Street,4);
+            }
+            if(use=="wet" || use=="coast"){ground.Left=-42;ground.Right=-28;ground.Sea=use=="coast";}
+            if(use=="bank")ground.ParcelCliff=true;
+            int before=net.Edges.Count;
+            sheet.FinishApproaches(ward);
+            bool built=use=="free";
+            Check(net.Connected(net.NodeAt(tip),net.NodeAt(mouth))==built,$"industrial grid return {use} side {sign}");
+            Check(net.Edges[stem].Alive && net.Edges[west].Alive && net.Edges[east].Alive &&
+                net.Edges.Count==before+(built?1:0),"a district link moved existing streets");
+            if(built)
+            {
+                var link=net.Edges[before];
+                Check(link.Class==StreetClass.Arterial && !link.Bridge && link.Era==4 &&
+                    net.Degree(net.NodeAt(tip))==2 && net.Degree(net.NodeAt(mouth))==3,"no two-ended built grid connection");
+            }
+            Check(sheet.FinishApproaches(ward)==0,"duplicate industrial return");
+        }
         // The last metre after a snap can be across a narrow stream that
         // the 10 m strategic field and the original midpoint test both miss.
         for(int i=0;i<6;i++)
@@ -365,6 +427,45 @@ static class CityBridgeRegression
             Check((net.Degree(net.NodeAt(p))==0)==trim && net.Degree(net.NodeAt(mouth))==(trim?2:3),
                 $"old radial return {use} side {sign}");
             Check(lots.FinishApproaches(ward)==0,"radial return changed on reopening");
+        }
+        // A former quay gate can keep a short right-angled lane attached
+        // to the radial. Both centres now lie within a single paved ring
+        // segment, yet the wide radial end cap sticks out over the verge.
+        foreach(int sign in new[]{-1,1})
+        foreach(string use in new[]{"retired","field","reserve","side door","long","bridge","live",
+            "branch","retained","station","later","no gate","modern lane","street","neighbour","bend"})
+        {
+            var ward=new CityGrowth(new CitySite{HalfExtent=250,Terrain=new Coast{Left=180,Right=210}}){Era=5};
+            var net=ward.Graph;net.PlanEra=5;net.LimitedFrontage=true;
+            var lots=new CityLayout();
+            var u=CityPoint.FromAngle(.72);
+            CityPoint At(double x,double y)=>new CityPoint(68,10)+u*x+u.Perp*(y*sign);
+            var joint=At(0,0);var bend=At(-3.2,use=="long"?-5.91:-5.14);var end=At(-6.77,-3.115);
+            var ringA=At(-7.49,0);var ringB=At(.431,use=="bend"?.1:0);
+            int Add(CityPoint x,CityPoint y,StreetClass kind,byte era)=>
+                net.Insert(sign>0?x:y,sign>0?y:x,kind,era).Single();
+            int west=Add(ringA,joint,StreetClass.Arterial,2);
+            int east=Add(joint,ringB,StreetClass.Arterial,2);
+            int stem=Add(joint,bend,StreetClass.Arterial,(byte)(use=="later"?1:0));
+            int lane=Add(bend,end,use=="street"?StreetClass.Street:StreetClass.Lane,(byte)(use=="modern lane"?4:0));
+            var wall=new CityWall{Demolished=use!="live",RingStreet=new(){ringA,ringB,At(6,25)}};
+            if(use!="no gate")wall.Gates.Add(use=="retained"?end:joint);
+            ward.Walls.Add(wall);
+            if(use=="neighbour")ward.Site.Twins=new[]{new CityTwinJoin{Centre=joint}};
+            if(use=="station")ward.Station=end;
+            if(use=="bridge")net.Edges[stem].Bridge=true;
+            if(use=="branch")Add(end,At(-29,-11),StreetClass.Lane,1);
+            var obstruction=CityGeometry.Quad(At(-13,-6),u,1,1);
+            if(use=="field")lots.Lots.Add(new CityLot{Zone=CityZone.Field,Outline=obstruction.ToList()});
+            if(use=="reserve")(net.Reserves=new CityParcelIndex()).Add(obstruction);
+            if(use=="side door")lots.Facilities.Add(new CityBuilding{Footprint=obstruction});
+            lots.FinishApproaches(ward);
+            bool keep=use!="retired";
+            Check(net.Edges[stem].Alive==keep && net.Edges[lane].Alive==keep,
+                $"coastal former gate return {use} side {sign}");
+            Check(net.Edges[west].Alive && net.Edges[east].Alive && net.Degree(net.NodeAt(joint))==(keep?3:2),
+                "ring broke at a former quay entrance");
+            Check(lots.FinishApproaches(ward)==0,"return changed on reopening");
         }
         // Former wall road on the west island. The radial returns into the
         // *opposite* verge. Its printed cap still protrudes 1.56 m even

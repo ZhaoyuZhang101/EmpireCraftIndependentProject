@@ -173,19 +173,32 @@ namespace Orbis.Flat
                 double length=0;
                 int node=tip,previous=-1;
                 CityPoint[] opposite=null;
+                // A remnant of the founding lane can turn back along the
+                // kerb. Check the lane AND its radial as one blind return.
+                int elbow=-1;
                 while(tail.Count<8)
                 {
                     StreetEdge arm=null;
                     foreach(int id in g.Nodes[node].Edges)
                         if(id!=previous && g.Edges[id].Alive){arm=g.Edges[id];break;}
-                    if(arm==null || arm.Era>1 || arm.Class!=StreetClass.Arterial || arm.Bridge)break;
+                    if(arm==null || arm.Era>1 || arm.Bridge)break;
+                    bool lane=arm.Class==StreetClass.Lane && arm.Era==0 && tail.Count==0;
+                    if(!lane && arm.Class!=StreetClass.Arterial)break;
                     int to=arm.A==node?arm.B:arm.A;
                     var a=g.P(node);var b=g.P(to);
-                    length+=(b-a).Length;
+                    if(lane)
+                    {
+                        if((b-a).Length>half || g.Degree(to)!=2 || PreservedGates.Count!=0)break;
+                        elbow=to;
+                    }
+                    else length+=(b-a).Length;
+                    if(elbow>=0 && (arm.Era!=0 || !lane && g.Degree(to)!=3 ||
+                       heritageIndex?.Blocked(a,b,half+2.5)==true))break;
                     if(length>limit || g.Reserves!=null && g.Reserves.Blocked(a,b,half+2.5) ||
                        city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<30)break;
                     if(plots.FirstHit(a,b,half+2.5) is CityPoint[] roof)
                     {
+                        if(elbow>=0)break;
                         bool house=homes?.Contains(roof)==true &&
                             length<CityStreetInk.Radius(arm.Class,g.RoadHalfWidth(arm.Class));
                         if(tail.Count!=0 || arm.Era!=0 || g.Degree(to)!=3 ||
@@ -209,6 +222,21 @@ namespace Orbis.Flat
                 }
                 if(arms!=2 || CityPoint.Dot(left.Normalized,right.Normalized)>-.94)continue;
                 CityWall formerGate=null;
+                if(elbow>=0)
+                {
+                    var root=g.P(node);
+                    var start=root+left;var finish=root+right;
+                    var middle=g.P(elbow);var end=g.P(tip);
+                    // Both centres must be completely covered by this same
+                    // straight piece of a demolished wall boulevard. Its
+                    // junction may be very close to the next arc sample.
+                    var ring=FormerRing(start,root,finish,false);
+                    if(ring==null || !ring.Gates.Exists(p=>(p-root).Length<CityStreetGraph.NodeEps) ||
+                       !Covered(middle) || !Covered(end) ||
+                       Math.Abs(CityPoint.Dot((middle-root).Normalized,(end-middle).Normalized))>.35)continue;
+                    bool Covered(CityPoint p)=>CityGeometry.SegmentDistance(p,start,finish,out double t)<=half &&
+                        t>0 && t<1;
+                }
                 if(opposite!=null)
                 {
                     var root=g.P(node);var end=g.P(tip);
@@ -241,11 +269,11 @@ namespace Orbis.Flat
             // A widened ring can cover a founding radial completely while
             // the round cap still protrudes on the map. Only disregard a
             // house facing the opposite kerb of that exact former wall.
-            CityWall FormerRing(CityPoint start,CityPoint root,CityPoint finish)
+            CityWall FormerRing(CityPoint start,CityPoint root,CityPoint finish,bool requireFrontage=true)
             {
                 var u=start-root;var v=finish-root;
                 if(CityPoint.Dot(u.Normalized,v.Normalized)>-.999999 ||
-                   Math.Min(u.Length,v.Length)<half)return null;
+                   requireFrontage && Math.Min(u.Length,v.Length)<half)return null;
                 foreach(var wall in city.Walls)
                 {
                     var ring=wall.RingStreet;
@@ -492,7 +520,7 @@ namespace Orbis.Flat
                     }
                 }
             }
-            return removed;
+            return removed+JoinDetachedGrids(city,property);
         }
     }
 }
