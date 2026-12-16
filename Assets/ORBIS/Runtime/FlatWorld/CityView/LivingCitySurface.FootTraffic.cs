@@ -241,10 +241,10 @@ namespace Orbis.Flat
         // No colliders, physics objects, per-frame lists or per-person paths.
         struct Pedestrian
         {
-            internal Vector2 Point, Direction;
+            internal Vector2 Point, Direction, Stop;
             internal int Next;
-            internal float Travel;
-            internal bool CanQueue, Walking, InView, Crossing, Held;
+            internal float Travel, StopDistanceSq, Waited;
+            internal bool CanQueue, Walking, InView, Crossing, Held, Door;
         }
         readonly int[] sidewalkBins=new int[1024];
         readonly Pedestrian[] walkers=new Pedestrian[TownCrowdPopulation.Capacity];
@@ -266,12 +266,37 @@ namespace Orbis.Flat
             {
                 Point=r.Position, Direction=dir, Travel=travel, Next=sidewalkBins[bin], Crossing=crossing,
                 CanQueue=!rest && r.Companion==null,
-                Walking=r.Motion==TownStreetMotion.Walk
+                Walking=r.Motion==TownStreetMotion.Walk,
+                Waited=r.Motion==TownStreetMotion.Walk ? 0 : walkers[i].Waited+streetDelta
             };
             sidewalkBins[bin]=i+1;
-            if((Riders.Count>0 || HasSurfaceTram) && walkers[i].Walking &&
-               r.Route.CrossingAhead(travel,r.NextStride(travel,returning),lane,out var a,out var b))
-                zebraSteps[zebraCount++]=returning ? (b,a,i) : (a,b,i);
+            ref var person=ref walkers[i];
+            person.StopDistanceSq=-1;
+            bool vehicles=person.Walking && (Riders.Count>0 || HasSurfaceTram);
+            bool reserve=person.CanQueue && !crossing && r.Route.ModernSidewalk;
+            if(!vehicles && !reserve)return;
+            if(r.Route.CrossingAhead(travel,r.NextStride(travel,returning),lane,out var a,out var b))
+            {
+                if(returning)(a,b)=(b,a);
+                if(vehicles)zebraSteps[zebraCount++]=(a,b,i);
+                // The first few centimetres of a ramp are still at sidewalk
+                // height. A walker already on the stripe must finish crossing.
+                if(!reserve)return;
+                if(r.Route.PavementStop(travel,returning)!=travel){person.Crossing=true;return;}
+                person.Stop=a;
+            }
+            else
+            {
+                if(!reserve)return;
+                // Let both feet clear the far kerb before joining a queue.
+                // This extends pedestrian clearance only. Cars keep the exact
+                // stripe and shoulder checks above, including on a reverse walk.
+                float trailing=travel+(returning?.58f:-.58f);
+                if(r.Route.PavementStop(trailing,returning)!=trailing){person.Crossing=true;return;}
+                if(!r.ApproachingDoor(travel,returning,out person.Stop))return;
+                person.Door=true;
+            }
+            person.StopDistanceSq=(person.Stop-r.Position).sqrMagnitude;
         }
 
         // Keep pace within the same stream, leaving scripted meetings alone.
@@ -285,8 +310,13 @@ namespace Orbis.Flat
                 ref var me=ref walkers[i];
                 if (!me.CanQueue) continue;
                 int x=Bin(me.Point.x),y=Bin(me.Point.y);
-                float gap=1f;
-                bool stopped=false;
+                float stride=residents[i].Stride;
+                // Keep one long frame of reaction space when a running
+                // pedestrian catches a queue that's just come to rest.
+                float margin=.16f*stride;
+                float headway=1.48f+margin;
+                float gap=headway;
+                bool stopped=false,pressed=false;
                 for (int v=y-1;v<=y+1;v++)
                 for (int u=x-1;u<=x+1;u++)
                 for (int j=sidewalkBins[HashBin(u,v)]-1;j>=0;j=walkers[j].Next-1)
@@ -294,31 +324,83 @@ namespace Orbis.Flat
                     if (j==i) continue;
                     ref var other=ref walkers[j];
                     var d=other.Point-me.Point;
-                    if (d.sqrMagnitude>1.21f || (!other.Walking && !other.CanQueue) ||
-                        Vector2.Dot(me.Direction,other.Direction)<.73f) continue;
+                    if(d.sqrMagnitude>headway*headway)continue;
+                    // Different A* approaches can share a single physical stop.
+                    // Admit the nearest walker, using the census slot only for
+                    // ties. A stall already in that footprint still occupies it.
+                    // Check the whole doorway turn before leaving the arrival
+                    // lane. A second person can be waiting halfway across it.
+                    if(me.StopDistanceSq>=0 && (me.Door || me.StopDistanceSq<1f) &&
+                       ((!other.Walking && (me.Door || !other.CanQueue) && (me.Stop-other.Point).sqrMagnitude<.44f*.44f) ||
+                        other.StopDistanceSq>=0 && (me.Stop-other.Stop).sqrMagnitude<.38f*.38f &&
+                        (other.StopDistanceSq<me.StopDistanceSq-.0001f ||
+                         other.StopDistanceSq<=me.StopDistanceSq+.0001f && j<i)))
+                    {
+                        // Keep the real spare space available for a short
+                        // courtesy step when pressed from behind.
+                        float remaining=Mathf.Sqrt(Mathf.Min(me.StopDistanceSq,d.sqrMagnitude));
+                        gap=Mathf.Min(gap,Mathf.Min(1,remaining));
+                        stopped=true;
+                        continue;
+                    }
+                    float lateral=d.x*me.Direction.y-d.y*me.Direction.x;
+                    if(Mathf.Abs(lateral)>=.385f)continue;
+                    if(!other.Walking && (!other.CanQueue || other.Waited>me.Waited ||
+                       other.Waited==me.Waited && j<i))
+                    {
+                        // At a bend the earlier queue may face across this one.
+                        // Give its actual footprint priority regardless of heading.
+                        float door=Vector2.Dot(d,me.Direction);
+                        if(door<=.01f && d.sqrMagnitude<.55f*.55f)pressed=true;
+                        if(!me.Crossing && d.sqrMagnitude>=.38f*.38f && door>.01f && door<.92f+margin && door<gap)
+                        {
+                            gap=door;
+                            stopped=true;
+                        }
+                        if(!other.CanQueue)continue;
+                    }
+                    if(Vector2.Dot(me.Direction,other.Direction)<.73f)continue;
                     // Project onto the same axis for both walkers. Otherwise
                     // two approaches to one pavement can each see a leader.
                     float ahead=Vector2.Dot(d,me.Direction+other.Direction)*.5f;
-                    float lateral=d.x*me.Direction.y-d.y*me.Direction.x;
                     // Walkers arriving abreast at a merge cannot both be
                     // first. Break a sub-centimetre tie by stable census slot.
-                    if ((ahead>.01f || ahead>=-.01f && j<i) && ahead<gap && Mathf.Abs(lateral)<.385f)
+                    if(ahead<-.01f || ahead<=.01f && i<j)
+                    {
+                        pressed|=d.sqrMagnitude<.55f*.55f;
+                        continue;
+                    }
+                    if(ahead<gap)
                     {
                         gap=Mathf.Max(0,ahead);
                         stopped=!other.Walking;
                     }
                 }
-                if (gap<1f)
+                if (gap<headway)
                 {
-                    float delay=Mathf.Clamp01((1f-gap)*2f)*.95f;
+                    // In a close queue use a walking pace in metres/second.
+                    // A fraction of a child's running speed would close the
+                    // space just opened by the walker at the front.
+                    float delay=Mathf.Clamp01((headway-gap)*1.75f)*Mathf.Max(0,1-.16f/stride);
                     if (me.Crossing)
                     {
                         float pace=Mathf.Lerp(.54f,.72f,Mathf.InverseLerp(.25f,.50f,gap));
-                        delay=Mathf.Min(delay,Mathf.Max(0,1-pace/residents[i].Stride));
+                        delay=Mathf.Min(delay,Mathf.Max(0,1-pace/stride));
                     }
                     // A kerb queue must come to rest instead of creeping into
                     // the front person. Never propagate that pause into a zebra.
-                    else if (stopped && gap<.7f) { me.Held=true; delay=1f; }
+                    else if(stopped && gap<1.18f+margin)
+                    {
+                        // If a doorway opens directly into a queue, the front
+                        // occupant can take a short step into their spare room.
+                        // Never teleport, push backward or cross a red signal.
+                        if(pressed && gap>.64f)
+                        {
+                            float pace=Mathf.Min(.70f,(gap-.58f)/streetDelta);
+                            delay=Mathf.Max(0,1-pace/stride);
+                        }
+                        else {me.Held=true;delay=1f;}
+                    }
                     residents[i].TrafficWait+=streetDelta*delay;
                 }
             }

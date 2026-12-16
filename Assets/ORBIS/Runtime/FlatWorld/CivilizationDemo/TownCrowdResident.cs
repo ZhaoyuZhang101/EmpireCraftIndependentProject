@@ -44,6 +44,8 @@ namespace Orbis.Flat
         internal readonly TownCrowdRoute Route;
         readonly TownStreetDuty duty;
         readonly float start, end, stride, stop, phase, lane, pairedSide;
+        const float DoorTurn=1.65f;
+        readonly bool homeBay,marketBay;
         internal float Stride=>stride;
         internal float ActiveLane { get; private set; }
         internal readonly float PoseOffset;
@@ -298,6 +300,11 @@ namespace Orbis.Flat
                 lane = route.Width * (meeting ? pairedSide * .48f : (Fraction(seed + 6) * 2 - 1) * .62f);
             }
             ActiveLane = lane;
+            if(!meeting && route.HasPassingRoom && route.ModernSidewalk && end-start>DoorTurn*2)
+            {
+                homeBay=!route.CrossingAhead(start,start+DoorTurn,1,out _,out _);
+                marketBay=!route.CrossingAhead(end,end-DoorTurn,-1,out _,out _);
+            }
             stop = duty switch
             {
                 TownStreetDuty.Neighbour => 6.2f, TownStreetDuty.Market => 8f + 4f * Fraction(seed + 9),
@@ -332,6 +339,14 @@ namespace Orbis.Flat
         {
             return returning ? Mathf.Max(Mathf.Min(start,end),travel-stride)
                              : Mathf.Min(Mathf.Max(start,end),travel+stride);
+        }
+
+        internal bool ApproachingDoor(float travel,bool returning,out Vector2 door)
+        {
+            door=default;
+            if(returning ? !homeBay || travel-start>DoorTurn : !marketBay || end-travel>DoorTurn)return false;
+            Route.SampleLocal(returning?start:end,returning?1:-1,out door,out _,out _);
+            return true;
         }
 
         // Only the step that enters a crossing can be stopped. Charge the
@@ -422,10 +437,15 @@ namespace Orbis.Flat
             baseLane = lane;
             if (Route.HasPassingRoom)
             {
-                // A side is relative to the direction of travel. Ease back to
-                // the centre before turning around at the door or kerb.
-                float edge = Mathf.Min(distance-start,end-distance);
-                baseLane = (returning ? -1f : 1f) * Mathf.Clamp01(edge/.86f);
+                // Arrive on the side used for the next departure. A person
+                // stopping on the centre line would obstruct both streams.
+                // Short walks and landings at a zebra retain the central turn.
+                float home=distance-start,market=end-distance;
+                if(homeBay && home<DoorTurn)
+                    baseLane=returning ? Mathf.Lerp(1,-1,home/DoorTurn) : 1;
+                else if(marketBay && market<DoorTurn)
+                    baseLane=returning ? -1 : Mathf.Lerp(-1,1,market/DoorTurn);
+                else baseLane=(returning ? -1f : 1f)*Mathf.Clamp01(Mathf.Min(home,market)/.86f);
             }
         }
 
