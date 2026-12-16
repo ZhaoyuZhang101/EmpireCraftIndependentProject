@@ -775,6 +775,11 @@ namespace Orbis.Flat
                 "a working urban street lost its pedestrians during neighbour publication");
             bool urban=SampleFootTraffic("urban",demo.Streets,angle);
             Shot("crowd-urban");
+            WriteCase(urbanLayer.Site,urbanLayer.Plan);
+            var roads=urbanLayer.Plan.City.Graph;
+            foreach(var edge in roads.Edges)
+                if(edge.Alive && (roads.Degree(edge.A)==1 || roads.Degree(edge.B)==1))
+                    Report($"CAP {edge.Id} {edge.Class} {edge.Era} {roads.PA(edge)} {roads.PB(edge)}");
             bool clear=true;
             foreach(bool mirror in new[]{false,true})
             {
