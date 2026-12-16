@@ -2,6 +2,8 @@
 // Unity.exe -batchmode -quit -executeMethod Orbis.Flat.BuildCityProbe.Windows -cityBinary <path.exe>
 // <path.exe> -force-d3d11 -screen-fullscreen 0 -screen-width 1600 -screen-height 900
 //            -cityReport <output directory> -cityMode Drive
+// Coverage uses the same 1600x900 resolution. For CoverageNight, pass
+// -screen-width 1365 -screen-height 767 so the viewport fits the odd target.
 #if UNITY_EDITOR
 using UnityEditor;
 using UnityEditor.Build.Reporting;
@@ -254,7 +256,7 @@ namespace Orbis.Flat
                 };
                 Directory.CreateDirectory(Folder);
                 File.WriteAllText(Path.Combine(Folder,"report.txt"),$"Player {Mode} Unity {Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName} quality={QualitySettings.names[QualitySettings.GetQualityLevel()]}\n");
-                Check(Mode is "Drive" or "Bench" or "DayBench" or "TraceDrive" or "LayerCost","unknown benchmark");
+                Check(Mode is "Drive" or "Bench" or "DayBench" or "TraceDrive" or "LayerCost" or "Coverage" or "CoverageNight","unknown benchmark");
                 CheckStreetInstances();
                 await Wait(()=>(app=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()) && app.World!=null && !app.Busy &&
                     (demo=UnityEngine.Object.FindFirstObjectByType<TownCivilizationDemo>()) && demo.DemonstrationSite!=null,"world",420);
@@ -272,7 +274,8 @@ namespace Orbis.Flat
                 var loop=PlayerLoop.GetCurrentPlayerLoop();
                 bool manual=false,enabled=cam.enabled;
                 int samples=cam.allowMSAA?Math.Max(1,QualitySettings.antiAliasing):1;
-                view=RenderTexture.GetTemporary(1600,900,24,RenderTextureFormat.ARGB32,
+                int width=Mode=="CoverageNight"?1365:1600, height=Mode=="CoverageNight"?767:900;
+                view=RenderTexture.GetTemporary(width,height,24,RenderTextureFormat.ARGB32,
                     RenderTextureReadWrite.Default,samples);
                 cam.targetTexture=view;
                 Camera.onPostRender+=CountCamera;
@@ -292,7 +295,7 @@ namespace Orbis.Flat
                     Check(rendered>=6 && cam.cameraType==CameraType.Game,"Game camera was skipped");
                     await Measure();
                     await Frames(8);
-                    Check(cam.pixelWidth==1600 && cam.pixelHeight==900,"benchmark frame size changed");
+                    Check(cam.pixelWidth==width && cam.pixelHeight==height,"benchmark frame size changed");
                 }
                 finally
                 {

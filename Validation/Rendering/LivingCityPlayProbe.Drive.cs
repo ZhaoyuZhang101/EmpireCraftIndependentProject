@@ -159,10 +159,10 @@ namespace Orbis.Flat
                             Check(curved.ready>0 && curved.fine>0,"no detailed wall bends warmed before the wheel gesture");
                         continue;
                     }
-                    if(Mode=="DayBench" || Mode=="LayerCost")
+                    if(Mode=="DayBench" || Mode=="LayerCost" || Mode=="Coverage" || Mode=="CoverageNight")
                     {
                         app.SetFieldSaveTestPause(true);
-                        double local=.5-s.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                        double local=(Mode=="CoverageNight"?0:.5)-s.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                         app.World.Day+=local-Math.Floor(local);
                         app.SetFieldSaveTestPause(false);
                     }
@@ -178,9 +178,24 @@ namespace Orbis.Flat
                         var city=demo.Streets;
                         await Frames(38);
 #if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
-                        if(Mode=="LayerCost")
+                        if(Mode=="LayerCost" || Mode=="Coverage" || Mode=="CoverageNight")
                         {
+                            if(Mode=="CoverageNight")
+                            {
+                                nav.Drag(new Vector2(-108,57));
+                                await Frames(4);
+                            }
+                            if(Mode!="LayerCost")
+                            {
+                                Report($"COVERAGE SITE {city.Site?.Key} night={city.Town?.IsNight} ppm={nav.PixelsPerTile/ppt:F3} opacity={city.StreetOpacity:F4} early={city.EarlyPassActive} rect={cam.rect} rendering={cam.actualRenderingPath}");
+                                await Wait(()=>city.EarlyPassActive && city.Site?.Key==s.Key,"opacity "+s.Key+" / "+ppm,3);
+                            }
                             ProbeLayerCost(s.Key,ppm);
+                            if(Mode!="LayerCost")
+                            {
+                                Check(city.HousesDrawn>0,"empty street layer");
+                                Shot($"coverage-{s.Key}-{Mathf.RoundToInt(ppm*10)}");
+                            }
                             continue;
                         }
 #endif

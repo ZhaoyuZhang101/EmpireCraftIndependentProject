@@ -163,9 +163,30 @@
    }
 #else
    #include "FlatLakeIce.cginc"
+#if defined(ORBIS_LOCAL_SURFACE) && defined(SHADER_API_D3D11) && !defined(ORBIS_DIAGNOSTIC)
+   // Resolved premultiplied street texture. Its alpha also carries
+   // building heights and rain data; the compositor clamps it to one.
+   // Only fully covered 2x2 quads can bypass terrain material shading.
+   // Keep depth and helper derivatives for exposed slopes and riverbanks.
+   Texture2D<float4> _LivingCityScene;
+   float4 _OrbisStreetCoverage;
+   bool CityCoversQuad(float2 screen)
+   {
+    uint2 q=((uint2)screen)&~1u;
+    float2 aa=float2(_LivingCityScene.Load(int3(q,0)).a,_LivingCityScene.Load(int3(q+uint2(1,0),0)).a);
+    float2 bb=float2(_LivingCityScene.Load(int3(q+uint2(0,1),0)).a,_LivingCityScene.Load(int3(q+1,0)).a);
+    return all(min(aa,bb)>=1.0);
+   }
+#endif
    float4 frag(v2f i):SV_Target
    {
 #ifdef ORBIS_SCROLL_SURFACE
+#if defined(ORBIS_LOCAL_SURFACE) && defined(SHADER_API_D3D11) && !defined(ORBIS_DIAGNOSTIC)
+    [branch] if(all(_OrbisStreetCoverage.xy==_ScreenParams.xy))
+    {
+     [branch] if(CityCoversQuad(i.pos.xy))return float4(0,0,0,1);
+    }
+#endif
     float2 chartCoordinate=i.uv;
 #endif
 #ifdef ORBIS_LOCAL_SURFACE

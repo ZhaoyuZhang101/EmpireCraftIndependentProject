@@ -18,7 +18,12 @@ namespace Orbis.Flat
         static readonly int ClipId = Shader.PropertyToID("_CityClip");
         static readonly int RadialId = Shader.PropertyToID("_CityRadial");
         static readonly int OpacityId = Shader.PropertyToID("_CityOpacity");
+        static readonly int CoverageId=Shader.PropertyToID("_OrbisStreetCoverage");
         readonly CommandBuffer commands;
+        readonly CommandBuffer present;
+        readonly bool canCover;
+        bool early;
+        RenderTexture coveredStreets;
         readonly Camera camera;
         readonly Material surface, composite;
         readonly Dictionary<Mesh,List<Matrix4x4>> groups = new Dictionary<Mesh,List<Matrix4x4>>();
@@ -41,6 +46,9 @@ namespace Orbis.Flat
         public LivingCitySurface(Camera camera, TownAstarNavigation navigation, FlatTreePresenter trees)
         {
             commands=new CommandBuffer { name = "ORBIS / City streets" };
+            present=new CommandBuffer { name = "ORBIS / Street composite" };
+            canCover=SystemInfo.graphicsDeviceType==GraphicsDeviceType.Direct3D11 &&
+                SystemInfo.graphicsShaderLevel>=45;
             this.camera = camera;
             this.trees = trees;
             this.navigation = navigation;
@@ -110,16 +118,15 @@ namespace Orbis.Flat
             float target = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StartPpm, 2.15f, ppm));
             fade = Mathf.MoveTowards(fade, target, Mathf.Min(.16f, dt * 5));
             if (fade <= 0) { Hide(); return; }
-            if (!attached)
-            {
-                camera.AddCommandBuffer(Event, commands);
-                attached = true;
-            }
+            float opacity=fade*nav.ParchmentSceneryWeight;
+            bool cover=canCover && opacity>=1 && !camera.stereoEnabled &&
+                !camera.allowDynamicResolution && camera.actualRenderingPath==RenderingPath.Forward &&
+                camera.rect==new Rect(0,0,1,1);
             maps.SetPaperOpacity(site.Key, 1 - fade, nav);
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial, surface);
             surface.SetMatrix(ClipId, frame.Clip);
             surface.SetVector(RadialId, frame.Radial);
-            composite.SetFloat(OpacityId, fade * nav.ParchmentSceneryWeight);
+            composite.SetFloat(OpacityId,opacity);
             StreetWeather(nav,tileAngle,seconds);
 
             commands.Clear();
@@ -186,8 +193,14 @@ namespace Orbis.Flat
             var desc = new RenderTextureDescriptor(camera.pixelWidth,camera.pixelHeight,RenderTextureFormat.ARGBHalf,24)
                 { msaaSamples=2, sRGB=false };
             desc.msaaSamples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc);
-            commands.GetTemporaryRT(SceneId,desc,FilterMode.Bilinear);
-            commands.SetRenderTarget(SceneId);
+            BindEvents(cover && PrepareCoverage(desc));
+            if(early) commands.SetRenderTarget(coveredStreets);
+            else
+            {
+                ReleaseCoverage();
+                commands.GetTemporaryRT(SceneId,desc,FilterMode.Bilinear);
+                commands.SetRenderTarget(SceneId);
+            }
             commands.ClearRenderTarget(true,true,Color.clear);
             using (timeSubmit.Auto())
             {
@@ -199,9 +212,65 @@ namespace Orbis.Flat
                 SubmitWatchEffects();
                 ReceiveOnTerrain();
             }
-            commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
-            commands.ReleaseTemporaryRT(SceneId);
+            // Keep the normal premultiplied composite at its original
+            // event. Only the independent metre-space image moves earlier.
+            // Unity drops command-local temporary targets between events.
+            // A street image used in two passes must belong to this camera.
+            if(early)
+            {
+                commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+                commands.SetGlobalTexture(SceneId,coveredStreets);
+                commands.SetGlobalVector(CoverageId,new Vector4(desc.width,desc.height,0,0));
+                present.Clear();
+                present.SetGlobalVector(CoverageId,Vector4.zero);
+                present.SetGlobalTexture(SceneId,Texture2D.blackTexture);
+                present.Blit(coveredStreets,BuiltinRenderTextureType.CameraTarget,composite,0);
+            }
+            else
+            {
+                commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
+                commands.ReleaseTemporaryRT(SceneId);
+            }
             if (shadow) commands.ReleaseTemporaryRT(ShadowId);
+        }
+
+        bool PrepareCoverage(RenderTextureDescriptor desc)
+        {
+            if(coveredStreets && coveredStreets.IsCreated() && coveredStreets.width==desc.width &&
+               coveredStreets.height==desc.height && coveredStreets.antiAliasing==desc.msaaSamples)return true;
+            ReleaseCoverage();
+            coveredStreets=new RenderTexture(desc)
+            {
+                name="ORBIS / Opaque street layer",hideFlags=HideFlags.HideAndDontSave,
+                filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp
+            };
+            return coveredStreets.Create();
+        }
+
+        void ReleaseCoverage()
+        {
+            if(!coveredStreets)return;
+            present.Clear();
+            coveredStreets.Release();
+            UnityEngine.Object.Destroy(coveredStreets);
+            coveredStreets=null;
+        }
+
+        void BindEvents(bool cover)
+        {
+            if(attached && early==cover)return;
+            RemoveEvents();
+            early=cover;
+            camera.AddCommandBuffer(early ? CameraEvent.BeforeForwardOpaque : Event,commands);
+            if(early)camera.AddCommandBuffer(Event,present);
+            attached=true;
+        }
+
+        void RemoveEvents()
+        {
+            if(!attached || !camera)return;
+            camera.RemoveCommandBuffer(early ? CameraEvent.BeforeForwardOpaque : Event,commands);
+            if(early)camera.RemoveCommandBuffer(Event,present);
         }
 
 #if UNITY_EDITOR
@@ -290,9 +359,11 @@ namespace Orbis.Flat
 
         internal void Hide()
         {
-            if (attached && camera) camera.RemoveCommandBuffer(Event,commands);
+            RemoveEvents();
+            present.Clear();
+            ReleaseCoverage();
             if (attached) trees?.LeaveStreets(this);
-            attached = false;
+            attached = early = false;
             fade = 0;
             HousesDrawn = Batches = 0;
             commands.Clear();
@@ -334,6 +405,7 @@ namespace Orbis.Flat
         {
             Hide();
             commands.Release();
+            present.Release();
             if (surface) UnityEngine.Object.Destroy(surface);
             if (openGround) UnityEngine.Object.Destroy(openGround);
             if (paving) UnityEngine.Object.Destroy(paving);

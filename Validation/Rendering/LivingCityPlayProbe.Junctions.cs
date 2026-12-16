@@ -236,6 +236,7 @@ namespace Orbis.Flat
             if(name=="Country"||name=="Clearing"||name=="FarmFilm"||name=="FarmCalendar")test=CheckCountry();
             if(name=="UrbanControls")test=CheckUrbanControls();
             if(name=="Interiors")test=CheckInteriors();
+            if(name=="CoverageWeather")test=CheckStreetCoverage();
             if(name=="RainLock")test=CheckRainLock();
             if(name=="Showers")test=CheckStreetShowers();
             if(name=="WeatherReel")test=RecordShowers();
