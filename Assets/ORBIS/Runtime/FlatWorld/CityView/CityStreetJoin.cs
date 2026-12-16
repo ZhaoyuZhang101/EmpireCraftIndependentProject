@@ -28,7 +28,7 @@ namespace Orbis.Flat
         {
             kind=default;
             half=0;
-            if(widths==null || Era<4 || gates.Count!=0)return false;
+            if(widths==null || RoadEra<4 || gates.Count!=0)return false;
             var local=site.LocalMetres(at);
             var p=new CityPoint(local.x,local.y);
             if(!Nearest(p,true,out var match,.03) || CityPoint.Distance(match.Point,p)>.03 ||
@@ -126,7 +126,8 @@ namespace Orbis.Flat
             A=a.Key; B=b.Key;
             TipA=tipA;TipB=tipB;Passable=passable;
             Left=left; Right=right;
-            Era=Math.Min(left.Era,right.Era);
+            Era=a.Village!=b.Village && a.City!=null && a.City==b.City
+                ? Math.Min(left.RoadEra,right.RoadEra) : Math.Min(left.Era,right.Era);
             Kind=kind;
             PathA=path;
             var first=path[0];var last=path[path.Length-1];

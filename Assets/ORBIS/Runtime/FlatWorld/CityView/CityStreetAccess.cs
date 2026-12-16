@@ -46,6 +46,11 @@ namespace Orbis.Flat
         }
 
         internal readonly int Era;
+        // The cadastral age of an unwalled village stays at 0/1 so later
+        // fashions never evict a farmhouse. Its funded access road can be
+        // surfaced using the technology of the town that paid for it.
+        readonly int ruralRoadPeriod;
+        internal int RoadEra=>Math.Max(Era,ruralRoadPeriod);
         internal readonly CityPoint? Station;
         internal readonly CityRailTerminal Railway;
         // Retain a compact survey when the far-map cache sheds the 3D lots.
@@ -109,6 +114,8 @@ namespace Orbis.Flat
         internal CityStreetAccess(CityGrowth city,CityLayout layout,double extent)
         {
             Era=city.Era;
+            if(city.Site.UnwalledVillage && city.Walls.Count==0)
+                ruralRoadPeriod=city.Site.RuralTechnology;
             CaptureTwinKeys(city);
             ReserveFields(layout);
             Station=city.Station;
@@ -154,7 +161,7 @@ namespace Orbis.Flat
             // outlines are never used as free-standing road ends.
             foreach(var e in roads)
             {
-                if(e.Kind==StreetClass.Expressway || Era<4 && e.Kind!=StreetClass.Trunk)continue;
+                if(e.Kind==StreetClass.Expressway || RoadEra<4 && e.Kind!=StreetClass.Trunk)continue;
                 if(e.TipA)Ends.Add(new Entry(e.A,(e.A-e.B).Normalized,e.Kind));
                 if(e.TipB)Ends.Add(new Entry(e.B,(e.B-e.A).Normalized,e.Kind));
             }

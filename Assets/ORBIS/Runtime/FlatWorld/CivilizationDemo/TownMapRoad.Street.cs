@@ -43,8 +43,8 @@ namespace Orbis.Flat
             }
             // Mouth returns the paved half width including a 0.18 m curb.
             // The street atlas measures its ink from the carriageway.
-            double start=CityStreetInk.Radius(l,x-.18)*a.Scale;
-            double finish=CityStreetInk.Radius(r,y-.18)*b.Scale;
+            double start=CityStreetInk.Radius(l,left.Era>=2?x-.18:x)*a.Scale;
+            double finish=CityStreetInk.Radius(r,right.Era>=2?y-.18:y)*b.Scale;
             double unit=Math.Min(a.Scale,b.Scale);
             double middle=Math.Min(1.92*unit,Math.Min(x*a.Scale,y*b.Scale));
             double taper=Math.Min(length*.43,Math.Max(16*unit,Math.Min(29*unit,length*.28)));
@@ -69,8 +69,8 @@ namespace Orbis.Flat
             CityStreetAccess left, CityStreetAccess right, bool open,
             List<(TownSite site,CityStreetAccess access)> nearby,LivingCitySurface view=null)
         {
-            if(a.Village!=b.Village && mapClass==StreetClass.Street && rowCentres!=null)
-                SurveyMarketInk(a,b,left,right);
+            bool branch=a.Village!=b.Village && a.City!=null && a.City==b.City && mapClass==StreetClass.Street;
+            if(branch && rowCentres!=null)SurveyMarketInk(a,b,left,right);
             if(FarmMouth!=null)
             {
                 StreetJoin=open && IsPrinted && builtProgress>=.99999f &&
@@ -78,8 +78,9 @@ namespace Orbis.Flat
                 return;
             }
             double unit=Math.Min(a.Scale,b.Scale);
+            bool localMarket=branch && left?.RoadEra>=4 && right?.RoadEra>=4;
             if(!open || !HasPath || !IsPrinted || builtProgress<.99999f || maps==null ||
-                left==null || right==null || left.Era<2 || right.Era<2 ||
+                left==null || right==null || !localMarket && (left.Era<2 || right.Era<2) ||
                 unit<=0 || length>unit*(PaidVillageStreet?CollectorLimit:ApronLimit) || length<unit*.4)
             {
                 if(checkedLeft!=null)
@@ -89,7 +90,7 @@ namespace Orbis.Flat
                 }
                 return;
             }
-            bool stone=left.Era<4 || right.Era<4;
+            bool stone=!localMarket && (left.Era<4 || right.Era<4);
             IReadOnlyList<CityStreetWallPlan> wallsA=null,wallsB=null;
             if(stone)
             {

@@ -93,7 +93,7 @@ namespace Orbis.Flat
             var a=link.A;var b=link.B;
             if(link.Construction==null || link.Construction.UsesMountainPass || tiles.Length>10 ||
                 boundWorld==null || a.Village==b.Village || a.City?.Realm==null || a.City!=b.City ||
-                left==null || right==null || left.Pioneer || right.Pioneer || left.Era<4 || right.Era<4 ||
+                left==null || right==null || left.Pioneer || right.Pioneer || left.RoadEra<4 || right.RoadEra<4 ||
                 a.Scale<=0 || b.Scale<=0)return null;
             foreach(var t in tiles)
                 if(map.Buildings[t]==Structure.Bridge || map.Water[t] is not (WaterKind.Land or WaterKind.River))return null;
@@ -153,6 +153,7 @@ namespace Orbis.Flat
                     var line=k==0?Fillet(town,x,farm,y):new[]{from,to};
                     if(a.Village)Array.Reverse(line);
                     float width=Mathf.Min(.034f,(k==0?2.1f:1.71f)*unit/angle);
+                    if(rural.Era<=1)width=Mathf.Min(width,(float)(rural.HalfWidth(y.Kind)*farm.Scale/angle));
                     if(!link.Road.FitsRoute(new List<PlanetLocation>(line),width,width,width,corridor))continue;
                     var road=new TownMapRoad(root,map,line,angle,mapRenderer,tiles,width,width,width,false,head,tiles.Length-head);
                     if(road.TotalLength<=TownMapRoad.CollectorLimit*unit && road.DryMarket(corridor) && OnLand(road))

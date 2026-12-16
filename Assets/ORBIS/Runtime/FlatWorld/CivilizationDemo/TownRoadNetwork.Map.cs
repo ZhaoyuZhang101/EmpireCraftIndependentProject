@@ -433,12 +433,15 @@ namespace Orbis.Flat
                 // after a farm retires an unoccupied survey arm. Try the paid
                 // project against both real doors before accepting a detour.
                 double scale=Math.Min(link.A.Scale,link.B.Scale);
+                bool overLimit=replacement!=null && replacement.TotalLength>TownMapRoad.ApronLimit*scale;
+                bool oldLane=link.A.Village && a?.Era<=1 || link.B.Village && b?.Era<=1;
                 if(printed && link.Plan==null && (replacement==null ||
-                    link.A.Village!=link.B.Village && replacement.TotalLength>TownMapRoad.ApronLimit*scale ||
+                    link.A.Village!=link.B.Village && (overLimit || oldLane) ||
                     replacement.TotalLength>Separation(replacement.At(0),replacement.At(1))*1.65+scale*10))
                 {
                     var local=PaidVillageCollector(link,tiles,a,b);
-                    if(local!=null && (replacement==null || local.TotalLength<replacement.TotalLength))
+                    if(local!=null && (replacement==null || local.TotalLength<replacement.TotalLength ||
+                        oldLane && overLimit && local.TotalLength<=replacement.TotalLength*1.25))
                     {
                         replacement?.Dispose();
                         replacement=local;

@@ -28,7 +28,7 @@ namespace Orbis.Flat
             site=demo.FindSiteForCity(53);
             int[] keys={5,28,53};
             TechnologySystem.ForceResearchAll(TechnologySystem.GetCultureOf(site.City));
-            CityMapLayer.PreviewEra=5;
+            CityMapLayer.PreviewEra=-1;
             try
             {
                 await CentreOn(site.Location,84);
@@ -76,6 +76,16 @@ namespace Orbis.Flat
                 var summary=DeltaSurvey(catalogue,keys,farms);
                 Report($"ISLAND branches={summary.farms}/{farms.Length} city pairs={summary.cities}/3 crews={pending.Length}");
                 Check(ghosts==0,"duplicate fallback ink along a paid village approach");
+                // A forced presentation era builds wider streets and used to
+                // hide a broken approach on a real modernised settlement.
+                Check(farms.All(f=>demo.CityMaps.Access(f.Key)?.Era<=1),"rural land survey was silently replaced");
+                CityMapLayer.PreviewEra=5;
+                await Wait(()=>farms.All(f=>demo.CityMaps.Access(f.Key)?.Era==5),"alternate regional atlas",130);
+                await Frames(55);
+                var preview=DeltaSurvey(catalogue,keys,farms);
+                Report($"PREVIEW branches={preview.farms}/{farms.Length} city pairs={preview.cities}/3");
+                SurveyMarketWidths(Shot("delta-market-preview",true),farms);
+                Check(preview.farms==farms.Length && preview.cities==3,"orphan in the presentation atlas");
                 var old=Environment.GetEnvironmentVariable("ORBIS_QA_SLOT");
                 if(!string.IsNullOrWhiteSpace(old))await ControlMarkets(old);
                 Check(farms.Length>0 && farms.Length==summary.farms && summary.cities==3,
