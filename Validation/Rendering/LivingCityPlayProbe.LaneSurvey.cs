@@ -63,6 +63,7 @@ namespace Orbis.Flat
         internal CityStreetTransit.LaneSurvey ValidationSurvey=>laneSurvey;
         internal CityStreetTransit ValidationTransit=>transit;
         internal bool ValidationFootpaths=>routes!=null;
+        internal int SlotsOnApproach=>routes.InitialFootpathSlots;
         internal (int n,int cold,bool equal) CompareSidewalks()
         {
             float min=1,max=1;
@@ -140,9 +141,11 @@ namespace Orbis.Flat
             Check(view.ValidationFootpaths && view.ValidationTransit==null && Graphs()==0,"missed footpath-only frame");
             int hot=view.PavementTests-tests;
             var sidewalks=view.CompareSidewalks();
-            Report($"PAVEMENTS nodes={sidewalks.n} cold={sidewalks.cold} at-wheel={hot} equal={sidewalks.equal}");
+            Report($"PAVEMENTS nodes={sidewalks.n} cold={sidewalks.cold} at-wheel={hot} slots={view.SlotsOnApproach} equal={sidewalks.equal}");
             Check(sidewalks.equal && sidewalks.n>500,"pedestrian geometry, costs or widths changed at activation");
             Check(hot*2<sidewalks.cold,"wheel frame rechecked most of the unchanged pavement");
+            Check(view.SlotsOnApproach>=sidewalks.n && view.SlotsOnApproach<=8192,
+                "pre-surveyed district resized the point graph while zooming in");
             await Frames(1);
             var service=view.ValidationTransit;
             int start=Time.frameCount;

@@ -41,6 +41,9 @@ namespace Orbis.Flat
         readonly float[] walkingMetres = new float[MaxRoutes];
         int pending, sent;
         bool disposed;
+#if UNITY_EDITOR
+        internal int InitialFootpathSlots {get;}
+#endif
         internal int Nodes => points.Count;
         internal int Searches => sent;
         internal bool Ready => pending == 0 && pairs == null;
@@ -108,8 +111,15 @@ namespace Orbis.Flat
             // pre-sidewalk eras visit street nodes directly. Keep allocation
             // bounded for a small window looking into a much larger plan.
             int segments=era>=4 ? (footways?.Count??0) : source.Nodes.Count;
-            int capacity=Math.Clamp(segments+(segments+7)/8,128,era>=4 ? 4096 : 1024);
-            var candidates=new List<(int id,Vector2 at,uint area,float radius)>(capacity);
+            // A finished district can exceed 4096 kerb vertices. Reserve
+            // the same bounded estimate for the point graph, both indices
+            // and trip widths so they don't all resize on the same wheel tick.
+            int capacity=Math.Clamp(segments+(segments+7)/8,128,era>=4 ? 8192 : 1024);
+#if UNITY_EDITOR
+            InitialFootpathSlots=capacity;
+#endif
+            int candidateCount=0;
+            var candidates=new (int id,Vector2 at,uint area,float radius)[capacity];
             points.Capacity=capacity;
             survey=new TripSurvey(capacity,era>=4,onApproach);
             var bySurvey=era<4 ? new Dictionary<int,PointNode>(capacity) : null;
@@ -130,7 +140,8 @@ namespace Orbis.Flat
                     if (stop && (pos-centre).sqrMagnitude <= 420*420)
                     {
                         var atNode=Point(node);
-                        candidates.Add((points.Count,atNode,0,(atNode-centre).sqrMagnitude));
+                        if(candidateCount==candidates.Length)Array.Resize(ref candidates,2*candidateCount);
+                        candidates[candidateCount++]=(points.Count,atNode,0,(atNode-centre).sqrMagnitude);
                     }
                     points.Add(node);
                     return node;
@@ -276,15 +287,13 @@ namespace Orbis.Flat
             if (points.Count < 2 || Routes.Count==MaxRoutes) return;
             // Survey points are very dense around joins and crossings. Distribute
             // trips by metres of street instead of by the order of nearby vertices.
-            int n = candidates.Count;
-            if (n < 2) return;
-            // Area reads the hierarchical graph. Resolve it once per point
-            // after the work item, not twice per trip and target candidate.
-            var stops=candidates.ToArray();
-            for (int i=0;i<n;i++) stops[i].area=points[stops[i].id].Area;
+            if (candidateCount < 2) return;
+            // Resolve the hierarchy after the work item. Carry this array
+            // straight into the trip selector without copying every stop.
+            for (int i=0;i<candidateCount;i++) candidates[i].area=points[candidates[i].id].Area;
             // Keep survey id order. Compare radii only for tied distances,
             // so the selected pair is stable without sorting the entire town.
-            pairs=SelectTrips(stops);
+            pairs=SelectTrips(candidates,candidateCount);
         }
 
         bool StillWalkable(TownCrowdRoute route,Dictionary<Int3,PointNode> vertices)
@@ -335,9 +344,8 @@ namespace Orbis.Flat
 
         // Only choose trips as the two A* slots become available. A failed
         // request can still use the same fallback sequence as a sparse street.
-        IEnumerator<(int start,int end)> SelectTrips((int id,Vector2 at,uint area,float radius)[] stops)
+        IEnumerator<(int start,int end)> SelectTrips((int id,Vector2 at,uint area,float radius)[] stops,int n)
         {
-            int n=stops.Length;
             var used = new HashSet<long>();
             // At the edge of a town many samples fall outside the street grid.
             // Keep the first local trips, then favour nearby unused pavements
