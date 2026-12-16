@@ -7,28 +7,51 @@ namespace Orbis.Flat
     {
         readonly double[] widths;
         internal double HalfWidth(StreetClass kind) => widths[(int)kind];
+        // A short paid road can join a walled market to an open village.
+        // The village still needs a surveyed street exactly under the landing.
+        internal bool VillageMouth(TownSite site,PlanetLocation at,out StreetClass kind,out double half)
+        {
+            kind=default;half=0;
+            if(!site.Village || !OpenVillage || RoadEra<2 || !OpenMouth(site,at,out kind,out half))return false;
+            half=Math.Min(2.92,half);
+            return true;
+        }
+
+        internal bool MeasuredDoor(TownSite site,PlanetLocation at,out Entry entry)
+        {
+            entry=default;
+            if(!MeasuredGates)return false;
+            var local=site.LocalMetres(at);
+            var p=new CityPoint(local.x,local.y);
+            foreach(var gate in gates)
+                if((gate.Point-p).Length<=.035 && gate.Kind<StreetClass.Expressway)
+                {
+                    entry=gate;
+                    return true;
+                }
+            return false;
+        }
+
         // Only pave an existing entrance, never a new opening in a curtain.
         internal bool StoneMouth(TownSite site, PlanetLocation at, out StreetClass kind, out double half)
         {
             kind=default;half=0;
-            if(widths==null || !StoneGates)return false;
-            var local=site.LocalMetres(at);
-            var p=new CityPoint(local.x,local.y);
-            foreach(var gate in gates)
-            {
-                if(CityPoint.Distance(gate.Point,p)>.035 || gate.Kind>=StreetClass.Expressway)continue;
-                kind=gate.Kind;
-                half=Math.Min(2.92,widths[(int)kind]);
-                return half>0;
-            }
-            return false;
+            if(widths==null || !StoneGates || !MeasuredDoor(site,at,out var gate))return false;
+            kind=gate.Kind;
+            half=Math.Min(2.92,widths[(int)kind]);
+            return half>0;
         }
 
         internal bool Mouth(TownSite site, PlanetLocation at, out StreetClass kind, out double half)
         {
-            kind=default;
-            half=0;
-            if(widths==null || RoadEra<4 || gates.Count!=0)return false;
+            kind=default;half=0;
+            return RoadEra>=4 && OpenMouth(site,at,out kind,out half);
+        }
+
+        bool OpenMouth(TownSite site,PlanetLocation at,out StreetClass kind,out double half)
+        {
+            kind=default;half=0;
+            if(widths==null || gates.Count!=0)return false;
             var local=site.LocalMetres(at);
             var p=new CityPoint(local.x,local.y);
             if(!Nearest(p,true,out var match,.03) || CityPoint.Distance(match.Point,p)>.03 ||

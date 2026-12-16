@@ -62,12 +62,40 @@ namespace Orbis.Flat
                     if (!shortTrip)
                         for(int k=1;k<last;k++) input.Add(path[k]);
                     input.Add(right[j]);
+                    if(shortTrip && (a?.MeasuredGates==true || b?.MeasuredGates==true))
+                    {
+                        // Replacing both endpoints used to erase the straight
+                        // gate thresholds inserted by Approach. Keep the turn
+                        // outside each portal and clear its whole swept strip.
+                        EaseGate(input,x,a,true,pass);
+                        EaseGate(input,y,b,false,pass);
+                    }
                     if (pass>0 && !RoundBuildings(input,w)) continue;
                     if (!route.FitsRoute(input,w,sw,ew,corridor)) continue;
                     path=input.ToArray();
                     width=w;startWidth=sw;endWidth=ew;
                     return;
                 }
+            }
+        }
+
+        static void EaseGate(List<PlanetLocation> path,TownSite town,CityStreetAccess access,bool start,int pass)
+        {
+            int index=start?0:path.Count-1;
+            if(access==null || !access.MeasuredDoor(town,path[index],out var gate))return;
+            var endpoint=town.LocalMetres(path[index+(start?1:-1)]);
+            var delta=new CityPoint(endpoint.x,endpoint.y)-gate.Point;
+            if(delta.Length<5 || CityPoint.Dot(delta.Normalized,gate.Out)>.995)return;
+            double reach=Math.Min(pass==0 ? 7 : pass==1 ? 5 : 3,delta.Length*.27);
+            var corner=gate.Out*reach;
+            var along=(delta-corner).Normalized;
+            var from=corner*.46;
+            var to=corner+along*(reach*.85);
+            for(int i=0;i<=6;i++)
+            {
+                double t=i/6d,s=1-t;
+                var p=gate.Point+from*(s*s)+corner*(2*s*t)+to*(t*t);
+                path.Insert(start?1+i:path.Count-1-i,town.Offset(new Vector2((float)p.X,(float)p.Y)));
             }
         }
 

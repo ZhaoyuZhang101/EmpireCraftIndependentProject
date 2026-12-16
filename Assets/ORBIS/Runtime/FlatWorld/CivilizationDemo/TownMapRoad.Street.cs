@@ -107,8 +107,11 @@ namespace Orbis.Flat
             }
             double unit=Math.Min(a.Scale,b.Scale);
             bool localMarket=branch && left?.RoadEra>=4 && right?.RoadEra>=4;
+            bool village=branch && a.City==b.City && NeighbourRadius<=0 && empireTiles==null &&
+                (a.Village && left?.OpenVillage==true && right?.StoneGates==true ||
+                 b.Village && right?.OpenVillage==true && left?.StoneGates==true);
             if(!open || !HasPath || !IsPrinted || builtProgress<.99999f || maps==null ||
-                left==null || right==null || !localMarket && (left.Era<2 || right.Era<2) ||
+                left==null || right==null || !localMarket && !village && (left.Era<2 || right.Era<2) ||
                 unit<=0 || length>unit*(PaidVillageStreet?CollectorLimit:ApronLimit) || length<unit*.4)
             {
                 if(checkedLeft!=null)
@@ -122,13 +125,14 @@ namespace Orbis.Flat
             IReadOnlyList<CityStreetWallPlan> wallsA=null,wallsB=null;
             if(stone)
             {
-                if(left.StoneGates && right.StoneGates && view?.Visible==true &&
+                if((left.StoneGates && right.StoneGates || village) && view?.Visible==true &&
                     maps.Access(a.Key)==left && maps.Access(b.Key)==right)
                 {
-                    wallsA=view.StreetWalls(a.Key,maps.StreetPlan(a.Key));
-                    wallsB=view.StreetWalls(b.Key,maps.StreetPlan(b.Key));
+                    if(left.StoneGates)wallsA=view.StreetWalls(a.Key,maps.StreetPlan(a.Key));
+                    if(right.StoneGates)wallsB=view.StreetWalls(b.Key,maps.StreetPlan(b.Key));
                 }
-                if(wallsA==null || wallsB==null)
+                if((wallsA==null && !(village && left.OpenVillage)) ||
+                    (wallsB==null && !(village && right.OpenVillage)))
                 {
                     if(checkedLeft!=null){checkedLeft=checkedRight=null;RestoreApproach();}
                     return;
@@ -142,7 +146,9 @@ namespace Orbis.Flat
             checkedTerrain=world.EffectiveTerrainRevision; checkedTiles=world.TileRevision;
             checkedLeft=left;checkedRight=right;checkedShared=shared;
             bool Mouth(CityStreetAccess map,TownSite site,PlanetLocation p,out StreetClass kind,out double half) =>
-                stone ? map.StoneMouth(site,p,out kind,out half) : map.Mouth(site,p,out kind,out half);
+                !stone ? map.Mouth(site,p,out kind,out half) :
+                village && map.OpenVillage ? map.VillageMouth(site,p,out kind,out half) :
+                map.StoneMouth(site,p,out kind,out half);
             if(shared || !Mouth(left,a,first,out var l,out var x) || !Mouth(right,b,At(1),out var r,out var y))
             { RestoreApproach(); return; }
 
@@ -166,7 +172,8 @@ namespace Orbis.Flat
                 double halfTiles=width/tileAngle;
                 var candidate=BuildRows(legs,tileAngle,halfTiles,halfTiles,halfTiles);
                 if(candidate.Length==rows.Length && DryStreet(candidate,nearby) &&
-                    (!stone || ThroughGates(candidate,wallsA,a,true) && ThroughGates(candidate,wallsB,b,false)))
+                    (!stone || (wallsA==null || ThroughGates(candidate,wallsA,a,true)) &&
+                               (wallsB==null || ThroughGates(candidate,wallsB,b,false))))
                 {
                     if(StreetJoin!=null && StreetJoin.Left==left && StreetJoin.Right==right &&
                         Math.Abs(StreetJoin.HalfA*a.Scale-width)<1e-10)return;

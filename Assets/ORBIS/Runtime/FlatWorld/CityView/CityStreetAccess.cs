@@ -50,6 +50,7 @@ namespace Orbis.Flat
         // fashions never evict a farmhouse. Its funded access road can be
         // surfaced using the technology of the town that paid for it.
         readonly int ruralRoadPeriod;
+        internal readonly bool OpenVillage;
         internal int RoadEra=>Math.Max(Era,ruralRoadPeriod);
         internal readonly CityPoint? Station;
         internal readonly CityRailTerminal Railway;
@@ -114,8 +115,8 @@ namespace Orbis.Flat
         internal CityStreetAccess(CityGrowth city,CityLayout layout,double extent)
         {
             Era=city.Era;
-            if(city.Site.UnwalledVillage && city.Walls.Count==0)
-                ruralRoadPeriod=city.Site.RuralTechnology;
+            OpenVillage=city.Site.UnwalledVillage && city.Walls.Count==0;
+            if(OpenVillage)ruralRoadPeriod=city.Site.RuralTechnology;
             CaptureTwinKeys(city);
             ReserveFields(layout);
             Station=city.Station;
