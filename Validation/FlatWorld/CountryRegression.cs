@@ -200,11 +200,11 @@ internal static class CountryRegression
         foreach(var trade in new[]{CountryTrade.Grain,CountryTrade.Pasture,CountryTrade.Fish,CountryTrade.Forest,CountryTrade.Mine})
         {
             var site=new CitySite{Seed=(uint)(seed*1543+41),HalfExtent=490,Terrain=(seed&1)==0?new Plain():new Shore(),
-                RuralStage=seed%3,Trade=trade,RuralYears=VillageHistory.Register(0,seed%3,1177,1),RuralTechnology=5};
+                RuralStage=seed%3,Trade=trade,RuralYears=VillageHistory.Register(0,seed%3,1620,1),RuralTechnology=5};
             site.AddTrunks(seed*.042,seed*.042+Math.PI-.12);
             var city=new CityGrowth(site);
             int era=seed%4==0?seed/4%4:5;
-            city.Grow(era,1177);
+            city.Grow(era,1620);
             var map=CityLayout.Build(city);
             var g=city.Graph;
             var protectedRoads=g.Edges.Where(e=>e.Alive && (e.Class!=StreetClass.Lane || e.Bridge) &&
@@ -214,6 +214,8 @@ internal static class CountryRegression
             double Metres()=>Lanes().Sum(e=>(g.PB(e)-g.PA(e)).Length);
             int CircuitRank()=>g.Edges.Count(e=>e.Alive)-g.Nodes.Count(n=>g.Degree(n.Id)>0);
             int rank=CircuitRank();
+            var surveyed=Lanes();
+            int original=g.Edges.Count;
             double start=Metres();
             beforeMetres+=start;
             // Catch any lost headland, including the short access to a
@@ -234,6 +236,20 @@ internal static class CountryRegression
             CheckFrontages(city,map);
             Check(changed==0 || city.ReshapedFrontage,tag+" reused a retired arm for a new grant");
             loops+=CircuitRank()-rank;
+            if(CircuitRank()>rank)
+            {
+                Check(CircuitRank()-rank==1 && site.RuralStage==2 && fieldsAt.Length==0,
+                    tag+" unexpected shortcut around the village");
+                foreach(var e in Lanes().Where(e=>e.Id>=original))
+                {
+                    var a=g.PA(e);var b=g.PB(e);
+                    if(surveyed.Any(o=>CityGeometry.SegmentDistance(a,g.PA(o),g.PB(o),out _)<=.01 &&
+                        CityGeometry.SegmentDistance(b,g.PA(o),g.PB(o),out _)<=.01))continue;
+                    Check(!map.Lots.Any(l=>CityGeometry.TouchesParcel(a,b,g.PavedHalfWidth(e.Class),l.Outline.ToArray())),
+                        tag+" new service road across property");
+                    Check(!g.Survey.StopRoad((a.X+b.X)/2,(a.Y+b.Y)/2),tag+" new service road in water");
+                }
+            }
             double end=Metres();afterMetres+=end;
             if(start-end>20)saved++;
             foreach(var lane in Lanes())
@@ -249,6 +265,7 @@ internal static class CountryRegression
             Check(map.FinishApproaches(city)==0 && Math.Abs(Metres()-end)<.01,tag+" second finish changed the graph");
         }
         Console.WriteLine($"Village lanes in {villages} surveys revised={edits}, metres={beforeMetres:F0}->{afterMetres:F0} shortened={saved} unsupported={unsupported} new loops={loops}");
+        Check(loops>0,"no court ever closed behind a mature row of houses");
         Check(unsupported==0 && saved>=villages/2 && afterMetres<beforeMetres*.68,"unsupported lane ends beyond working holdings");
 
         // An upgrade issues new lots along the existing lanes. Retain the
