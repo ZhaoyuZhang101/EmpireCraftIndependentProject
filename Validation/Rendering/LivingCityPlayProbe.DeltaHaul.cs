@@ -36,6 +36,22 @@ namespace Orbis.Flat
                 app.SetFieldSaveTestPause(false);
                 await Wait(()=>villages.All(v=>Market(v) is { Open:true, Building:false }),"village road crews",110);
                 app.SetFieldSaveTestPause(true);
+                // This campaign starts moving families the instant the lanes
+                // open. Let their real one-way journeys finish before freezing
+                // the road for the controlled warehouse and recovery orders.
+                var world=demo.Empire;
+                foreach(var trip in world.OverlandDispatches.Where(d=>!d.IsFinished &&
+                    d.Kind==OverlandDispatchKind.SuburbanMigration && d.FromCityId==site.Key &&
+                    villages.Any(v=>v.Key==d.ToSiteKey)).ToArray())
+                {
+                    int people=OverlandEconomyDirector.GetSuburbanMigrantsOf(world,-trip.ToSiteKey);
+                    double origin=site.City.Population;
+                    OverlandEconomyDirector.TickDispatch(world,trip,trip.TravelDurationSeconds+1,1);
+                    int residents=OverlandEconomyDirector.GetSuburbanMigrantsOf(world,-trip.ToSiteKey)-people;
+                    Report($"DELTA FAMILIES id={trip.Id} lane={site.Key}/{trip.ToSiteKey} settled={residents}/{trip.MigrantsCount}");
+                    Check(trip.IsFinished && trip.DestinationSettled && site.City.Population==origin &&
+                        residents==trip.MigrantsCount,"the pre-existing migrant party must arrive once before requesting relief");
+                }
                 double noon=.5-site.Location.Longitude/(Math.PI*2)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);
                 await Frames(144);
