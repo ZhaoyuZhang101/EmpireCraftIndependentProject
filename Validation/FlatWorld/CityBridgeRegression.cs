@@ -7,9 +7,10 @@ static class CityBridgeRegression
     sealed class Coast : ICityCoastalGround
     {
         internal double Left=0,Right=30;
-        internal bool Sea, Cliff, Island;
+        internal bool Sea, Cliff, Island, ParcelCliff;
         public bool IsWater(double x,double y) => x>Left && x<Right && (!Island || x<26 || x>50);
-        public bool IsSteep(double x,double y) => Cliff && x>=Right && x<Right+4;
+        public bool IsSteep(double x,double y) => Cliff && x>=Right && x<Right+4 ||
+            ParcelCliff && x> -135 && x< -70 && y< -4 && y> -10;
         public bool IsSea(double x,double y) => Sea && IsWater(x,y);
         public bool StopRoad(double x,double y) => IsSea(x,y) || IsSteep(x,y);
     }
@@ -279,6 +280,51 @@ static class CityBridgeRegression
             Check(paper.Bridges.All(b=>g0.Edges[b.Edge].Alive) &&
                 (g0.Degree(g0.NodeAt(bank))==0)==(use=="empty"),"bridge deck disagrees with street graph");
             Check(paper.FinishApproaches(cityBank)==0,"successive surveys retired another bridge");
+        }
+        // An isolated timber yard needs access, not a second parallel
+        // carriageway a single road width upstream. Keep the original
+        // east-west reservation if the dry-bank connector hits a farm.
+        foreach(int sign in new[]{-1,1})
+        foreach(string use in new[]{"works","field","cliff","through"})
+        {
+            var plain=new Coast {Left=-60,Right=-50};
+            var district=new CityGrowth(new CitySite {HalfExtent=200,Terrain=plain}) {Era=5};
+            var net=district.Graph;net.PlanEra=5;net.LimitedFrontage=true;net.Water=plain.IsWater;
+            var yards=new CityLayout();
+            void Add(CityPoint a,CityPoint b,byte era)=>net.Insert(sign>0?a:b,sign>0?b:a,StreetClass.Arterial,era);
+            var door=new CityPoint(-147,0);
+            var joint=new CityPoint(-39,0);
+            var j=new CityPoint(-39,-13);
+            Add(new CityPoint(-39,-100),new CityPoint(-39,100),2);
+            Add(door,new CityPoint(-66,0),5);
+            Add(new CityPoint(-66,0),joint,5);
+            Add(j,new CityPoint(-66,-13),0);
+            Add(new CityPoint(-66,-13),new CityPoint(-77,-21),0);
+            Add(new CityPoint(-77,-21),new CityPoint(-86,-34),0);
+            Add(new CityPoint(-86,-34),new CityPoint(-120,-68),0);
+            if(use=="through")Add(door,new CityPoint(-147,64),4);
+            if(use=="cliff")plain.ParcelCliff=true;
+            var roof=CityGeometry.Quad(new CityPoint(-137,-21),new CityPoint(1,0),10,10);
+            var property=new CityLot{Outline=roof.ToList()};
+            property.Buildings.Add(new CityBuilding{Footprint=roof,Kind=CityBuildingKind.TimberYard,Centre=new CityPoint(-137,-21)});
+            yards.Lots.Add(property);
+            if(use=="field")
+                yards.Lots.Add(new CityLot{Zone=CityZone.Field,Outline=CityGeometry.Quad(
+                    new CityPoint(-101,-9),new CityPoint(1,0),24,3.5).ToList()});
+            yards.Bridges.AddRange(CityBridgeSurvey.Build(net,5));
+            yards.FinishApproaches(district);
+            int count=yards.Bridges.Count;
+            Check(count==(use=="works"?1:2),$"duplicate crossing or an unsafe link: {sign} {use} spans={count}");
+            Check(net.Degree(net.NodeAt(door))==(use=="through"?2:1),"missing service entrance");
+            Check(!CityLayout.OnRoad(net,roof),"access drive through industrial building");
+            Check(yards.Bridges.All(b=>net.Edges[b.Edge].Alive),"retired girder left behind");
+            if(use=="works")
+            {
+                Check(net.Edges.Any(e=>e.Alive && e.Class==StreetClass.Street &&
+                    (net.PA(e).Equals(door) || net.PB(e).Equals(door))),"yard not connected to a local service street");
+                Check(yards.Bridges.Single().Start.Y< -11 && net.Degree(net.NodeAt(j))==3,"original bridge displaced");
+            }
+            Check(yards.FinishApproaches(district)==0,"market driveway keeps moving");
         }
         // Two stores were served by an unfinished grid reservation drawn
         // as a full avenue to the shore. A local forecourt still needs a
