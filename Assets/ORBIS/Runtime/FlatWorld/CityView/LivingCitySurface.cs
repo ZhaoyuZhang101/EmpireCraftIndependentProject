@@ -87,8 +87,11 @@ namespace Orbis.Flat
         static readonly Unity.Profiling.ProfilerMarker timeSubmit=new("ORBIS.Street.Submit");
         static readonly Unity.Profiling.ProfilerMarker timeShadow=new("ORBIS.Street.Shadow");
         static readonly Unity.Profiling.ProfilerMarker measureStreet=new("ORBIS.City.Streets");
+        // Implemented only by the play probe. Calls disappear from shipped builds.
+        partial void ProfileStreetPhase(string stage);
         internal void Tick(FlatScrollNavigator nav, CityMapLayer maps, TownSite focus, float tileAngle, float dt, TownSettlement town = null, float seconds = 0)
         {
+            ProfileStreetPhase("start");
             using var zone=measureStreet.Auto();
             var next = focus != null ? maps.StreetPlan(focus.Key) : null;
             float ppm = next != null ? CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) : 0;
@@ -153,6 +156,7 @@ namespace Orbis.Flat
                 DrawWalls(maps.SiegeOf(site.Key),dt);
                 DrawHeritage();
             }
+            ProfileStreetPhase("adjacent");
             using (timeAdjacent.Auto())
             {
                 DrawNeighbours(nav,maps,tileAngle,dt);
@@ -165,19 +169,23 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             useStreetShadows &= !SkipShadows;
 #endif
+            ProfileStreetPhase("plants");
             using (timePlants.Auto())
             {
                 trees?.TickStreets(this);
                 DrawCourtyards();
             }
             var previousFootpaths=routes;
+            ProfileStreetPhase("walk");
             using (timeWalking.Auto())
                 DrawPeople();
+            ProfileStreetPhase("transit");
             using (timeTransit.Auto())
             {
                 DrawFieldHands();
                 DrawTransit(previousFootpaths!=routes);
             }
+            ProfileStreetPhase("finish");
             using (timeInteriors.Auto())
             {
                 DrawInside();
@@ -232,6 +240,7 @@ namespace Orbis.Flat
                 commands.ReleaseTemporaryRT(SceneId);
             }
             if (shadow) commands.ReleaseTemporaryRT(ShadowId);
+            ProfileStreetPhase("end");
         }
 
         bool PrepareCoverage(RenderTextureDescriptor desc)

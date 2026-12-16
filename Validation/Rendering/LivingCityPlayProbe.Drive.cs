@@ -5,11 +5,63 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
+using Clock=System.Diagnostics.Stopwatch;
 
 namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
+        // Capture the city's one real update between consecutive frame
+        // boundaries. Never advance agents a second time for the benchmark.
+        internal struct StreetTiming
+        {
+            internal long total,adjacent,plants,walk,ride,bytes;
+            internal int count;
+            static double Ms(long ticks)=>ticks*(1000.0/Clock.Frequency);
+            internal double TickMs=>Ms(total);
+            internal const string Columns="streetTicks,tickMs,adjacentMs,plantsMs,walkMs,rideMs,streetBytes";
+            internal string Csv=>FormattableString.Invariant(
+                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes}");
+        }
+        internal sealed class StreetMeter:IDisposable
+        {
+            readonly LivingCitySurface street;
+            StreetTiming sample;
+            long start,section,allocated;
+            internal StreetMeter(LivingCitySurface street)
+            {
+                this.street=street;
+                street.Meter=this;
+            }
+            public void Dispose()=>street.Meter=null;
+            internal StreetTiming Take()
+            {
+                var result=sample;
+                sample=default;
+                return result;
+            }
+            internal void Mark(string stage)
+            {
+                long t=Clock.GetTimestamp();
+                switch(stage)
+                {
+                    case "start": start=t;allocated=GC.GetAllocatedBytesForCurrentThread();break;
+                    case "adjacent": section=t;break;
+                    case "plants": sample.adjacent+=t-section;section=t;break;
+                    case "walk": sample.plants+=t-section;section=t;break;
+                    case "transit": sample.walk+=t-section;section=t;break;
+                    case "finish": sample.ride+=t-section;break;
+                    case "end":
+                        sample.total+=t-start;
+                        sample.bytes+=GC.GetAllocatedBytesForCurrentThread()-allocated;
+                        sample.count++;
+                        break;
+                }
+            }
+        }
+        internal StreetMeter Meter {get;private set;}
+        partial void ProfileStreetPhase(string stage)=>Meter?.Mark(stage);
+
         internal (int visible,int ready,int fine) InspectCurtainDetail()
         {
             int count=0,ready=0,detail=0;
@@ -49,6 +101,8 @@ namespace Orbis.Flat
             var gen=new int[n];
             var batches=new int[n];
             var inputTime=new double[n];
+            var streets=new LivingCitySurface.StreetTiming[n];
+            using var meter=new LivingCitySurface.StreetMeter(street);
             using var profile=Mode=="TraceDrive"?new FrameCounters(n,target.Key):null;
             float travel=0;
             var centre=target.LocalMetres(nav.ChartCentre);
@@ -92,6 +146,7 @@ namespace Orbis.Flat
                 houses[j]=street.HousesDrawn;
                 batches[j]=street.Batches;
                 gen[j]=GC.CollectionCount(0)-collection;
+                streets[j]=meter.Take();
                 profile?.Record(j);
 #if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
                 if(rendered-previousRender!=1)skipped++;
@@ -104,9 +159,9 @@ namespace Orbis.Flat
             Shot($"drive-{target.Key}-exit");
 #endif
             profile?.Save(frames);
-            var csv=new System.Text.StringBuilder("frame,ms,inputMs,ppm,walkers,houses,batches,site,mainThreadBytes,collections\n");
+            var csv=new System.Text.StringBuilder("frame,ms,inputMs,ppm,walkers,houses,batches,site,mainThreadBytes,collections,"+LivingCitySurface.StreetTiming.Columns+"\n");
             for(int i=0;i<n;i++)
-                csv.AppendLine(FormattableString.Invariant($"{i},{frames[i]:F3},{inputTime[i]:F3},{scales[i]:F3},{heads[i]},{houses[i]},{batches[i]},{ids[i]},{allocs[i]},{gen[i]}"));
+                csv.AppendLine(FormattableString.Invariant($"{i},{frames[i]:F3},{inputTime[i]:F3},{scales[i]:F3},{heads[i]},{houses[i]},{batches[i]},{ids[i]},{allocs[i]},{gen[i]},{streets[i].Csv}"));
             File.WriteAllText(Path.Combine(Folder,$"drive-{target.Key}.csv"),csv.ToString());
             void Leg(string tag,int at,int count)
             {
@@ -132,6 +187,7 @@ namespace Orbis.Flat
             var original=site;
             int vsync=QualitySettings.vSyncCount, limit=Application.targetFrameRate;
             QualitySettings.vSyncCount=0;Application.targetFrameRate=-1;
+            Report("STREET tick source=live");
             Report($"BENCH {cam.pixelWidth}x{cam.pixelHeight} {SystemInfo.processorType} RAM={SystemInfo.systemMemorySize} MB, {(Application.isEditor?"Editor Play":"Windows player")}, original vSync={vsync} cap={limit}");
             try
             {
@@ -202,27 +258,34 @@ namespace Orbis.Flat
                         int n=96;
                         double[] frame=new double[n], cpu=new double[n];
                         long[] alloc=new long[n];
+                        var ticks=new LivingCitySurface.StreetTiming[n];
+                        var collections=new int[n];
 #if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
                         int beginRender=rendered;
 #endif
-                        double t=Time.realtimeSinceStartupAsDouble;
-                        for(int i=0;i<n;i++)
+                        using(var meter=new LivingCitySurface.StreetMeter(city))
                         {
-                            await Awaitable.NextFrameAsync();
-                            double now=Time.realtimeSinceStartupAsDouble;
-                            frame[i]=(now-t)*1000;t=now;
+                            int baseline=GC.CollectionCount(0);
+                            double t=Time.realtimeSinceStartupAsDouble;
+                            for(int i=0;i<n;i++)
+                            {
+                                await Awaitable.NextFrameAsync();
+                                double now=Time.realtimeSinceStartupAsDouble;
+                                frame[i]=(now-t)*1000;t=now;
+                                ticks[i]=meter.Take();
+                                cpu[i]=ticks[i].TickMs;
+                                alloc[i]=ticks[i].bytes;
+                                collections[i]=GC.CollectionCount(0)-baseline;
+                            }
                         }
 #if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
                         Check(rendered-beginRender==n,"bench camera count differs from sample count");
 #endif
+                        var csv=new System.Text.StringBuilder("frame,ms,collections,"+LivingCitySurface.StreetTiming.Columns+"\n");
                         for(int i=0;i<n;i++)
-                        {
-                            long before=GC.GetAllocatedBytesForCurrentThread();
-                            long begin=System.Diagnostics.Stopwatch.GetTimestamp();
-                            city.Tick(nav,demo.CityMaps,s,angle,.016f,city.Town,.016f);
-                            cpu[i]=(System.Diagnostics.Stopwatch.GetTimestamp()-begin)*1000.0/System.Diagnostics.Stopwatch.Frequency;
-                            alloc[i]=GC.GetAllocatedBytesForCurrentThread()-before;
-                        }
+                            csv.AppendLine(FormattableString.Invariant($"{i},{frame[i]:F3},{collections[i]},{ticks[i].Csv}"));
+                        File.WriteAllText(Path.Combine(Folder,$"bench-{s.Key}-{Mathf.RoundToInt(ppm*10)}.csv"),csv.ToString());
+                        Check(ticks.All(t=>t.count==1),"expected exactly one live street tick per benchmark frame");
                         Array.Sort(cpu);Array.Sort(frame);Array.Sort(alloc);
                         Report($"PERF site={s.Key} {s.Name} pop={s.Population} era={city.Plan.Era} ppm={ppm:F2} ready={first:F2}s houses={city.HousesDrawn} residents={city.ResidentCount} visible={city.WalkersDrawn} A*={city.RoutedPaths} batches={city.Batches} " +
                             $"fps={1000/frame.Average():F1} frameMs p50={frame[n/2]:F2} p95={frame[n*95/100]:F2} worst={frame[n-1]:F2} tickMs p50={cpu[n/2]:F3} p95={cpu[n*95/100]:F3} GC p50={alloc[n/2]} p95={alloc[n*95/100]}");
