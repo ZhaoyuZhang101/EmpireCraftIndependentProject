@@ -64,7 +64,8 @@ namespace EmpireCraft.UI
                 var item = Items[i];
                 bool on = item.On ?? item.Open == null && item.Id == current;
                 var line = list.Sub(0f, i * step, list.W, Mathf.Min(34f, step));
-                if (on) line.Style(ShellStyle.NavOn, Nation);
+                line.Root.name = "ecNav_" + item.Id;
+                if (on) { line.Style(ShellStyle.NavOn, Nation); line.Root.AddToClassList("ec-nav-on"); }
                 line.Icon(item.Icon, 4f, (line.H - 28f) / 2f);
                 float count = string.IsNullOrEmpty(item.Count) ? 0f : Pane.TextWidth(item.Count, 13f) + (item.Alarm ? 10f : 4f);
                 line.Text(item.Label, 39f, 0f, line.W - 42f - count, line.H, on ? ShellColors.Cream : ShellColors.Text);

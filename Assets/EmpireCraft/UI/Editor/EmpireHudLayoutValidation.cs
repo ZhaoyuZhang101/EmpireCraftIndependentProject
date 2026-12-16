@@ -19,7 +19,7 @@ namespace EmpireCraft.EditorTools
     ///   1) Zero duplicated tools across modes/categories and settings;
     ///   2) All ORBIS settings unified into 世界设置 (6 pages, live-mirrored);
     ///   3) Default visible panels (especially ecLegend vs ecFeed) strictly non-overlapping;
-    ///   4) Every HUD panel & ScrollWindow is collapsible into a draggable thumbnail pill,
+    ///   4) Every HUD panel & settings window is collapsible into a draggable thumbnail pill,
     ///      draggable when expanded, draggable while collapsed without auto-expanding, and
     ///      expands cleanly at the dragged pill position on click;
     ///   5) Captures composite UI+World PNGs for visual inspection.
@@ -130,19 +130,20 @@ namespace EmpireCraft.EditorTools
                         // Test live rendered switch to Noto Serif SC + 16px large font size across a full frame
                         Call(app, "ApplyHudFont", "noto_serif", false);
                         Call(app, "ApplyHudFontSize", 16, false);
+                        Get<ArchiveWindow>(app, "hudWindow")?.Refresh();
                         stage = 20; waitFrames = 5;
                         break;
                     case 20:
                         if (--waitFrames > 0) return;
-                        // The main screen is drawn at fixed pixel sizes; the windows carry the font setting.
-                        var modeLblLarge = Get<ScrollWindow>(app, "hudWindow")?.Root.Q<Label>(className: "ec-label");
+                        // The main screen is drawn at fixed pixel sizes; the settings sample shows the chosen font.
+                        var modeLblLarge = Get<ArchiveWindow>(app, "hudWindow")?.Root.Q<Label>(className: "ec-font-preview-body");
                         Check(modeLblLarge != null && modeLblLarge.resolvedStyle.fontSize >= 15.5f,
                             $"Live font-size scaling resolved on rendered frame (16px preset -> window label {modeLblLarge?.resolvedStyle.fontSize:F1}px)");
                         VerifyDefaultNoOverlap(app);
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02b_settings_serif_16px.png"));
                         Call(app, "ApplyHudFont", HudTypography.DefaultFontId, false);
                         Call(app, "ApplyHudFontSize", HudTypography.DefaultFontSize, false);
-                        Get<ScrollWindow>(app, "hudWindow")?.Show(1);
+                        Get<ArchiveWindow>(app, "hudWindow")?.Show(1);
                         stage = 3; waitFrames = 5;
                         break;
                     case 3:
@@ -454,12 +455,12 @@ namespace EmpireCraft.EditorTools
 
         static void VerifyUnifiedSettingsPages(FlatWorldApp app)
         {
-            var win = Get<ScrollWindow>(app, "hudWindow");
-            Check(win != null && win.PageCount == 6, $"Unified 世界设置 window has all 6 pages (actual={win?.PageCount})");
+            var win = Get<ArchiveWindow>(app, "hudWindow");
+            Check(win != null && win.Pages.Count == 6, $"Unified 世界设置 window has all 6 pages (actual={win?.Pages.Count})");
 
             // Step through all 6 settings pages and verify zero exceptions + key controls exist.
             string[] expectedKeywords = { "重置全部位置", "等高线", "生成新世界", "应用行星气候", "北大西洋飓风登陆", "导入为新世界" };
-            for (int p = 0; p < win.PageCount; p++)
+            for (int p = 0; p < win.Pages.Count; p++)
             {
                 win.Show(p);
                 bool found = false;
@@ -540,7 +541,7 @@ namespace EmpireCraft.EditorTools
             Check(legend.HasCustomPosition && Vector2.Distance(legend.CustomPosition, legendTarget) < 2f,
                 $"Expanded ecLegend moved cleanly to {legend.CustomPosition}");
 
-            // 2. Collapse ecInfo, ecPop, minimap, and ScrollWindow -> verify pills appear & can be dragged while collapsed!
+            // 2. Collapse ecInfo, ecPop, minimap, and settings window -> verify pills appear & can be dragged while collapsed!
             info.SetCollapsed(true, save: false);
             Check(info.IsCollapsed && info.Panel.ClassListContains("ec-hidden") && !info.Pill.ClassListContains("ec-hidden"),
                 "ecInfo collapsed cleanly into thumbnail pill");
@@ -569,15 +570,15 @@ namespace EmpireCraft.EditorTools
             Check(minimap.IsCollapsed && mmCollapsed && !minimap.Pill.ClassListContains("ec-hidden"),
                 $"Minimap collapsed cleanly into draggable pill at {minimap.CustomPosition}");
 
-            // 3. Test ScrollWindow collapse into draggable pill & transparent non-blocking backdrop!
-            var win = Get<ScrollWindow>(app, "hudWindow");
+            // 3. Test settings window collapse into draggable pill & transparent non-blocking backdrop!
+            var win = Get<ArchiveWindow>(app, "hudWindow");
             var winLayer = Get<VisualElement>(app, "hudWindows");
             win.SetCollapsed(true);
             win.Floating.MoveTo(new Vector2(620f, 92f), save: false);
             Check(win.IsCollapsed && winLayer.ClassListContains("ec-window-collapsed") && winLayer.pickingMode == PickingMode.Ignore,
-                "Collapsed ScrollWindow releases modal backdrop so map stays interactive");
-            Check(!win.CollapsePill.ClassListContains("ec-hidden") && Vector2.Distance(win.Floating.CustomPosition, new Vector2(620f, 92f)) < 2f,
-                $"Collapsed ScrollWindow pill dragged to {win.Floating.CustomPosition}");
+                "Collapsed settings window releases modal backdrop so map stays interactive");
+            Check(!win.Floating.Pill.ClassListContains("ec-hidden") && Vector2.Distance(win.Floating.CustomPosition, new Vector2(620f, 92f)) < 2f,
+                $"Collapsed settings window pill dragged to {win.Floating.CustomPosition}");
 
             // Verify clicking 设置 button while world window is collapsed re-expands it cleanly, then re-collapse for screenshot
             Call(app, "OpenHudWorld", 0);

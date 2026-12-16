@@ -133,9 +133,9 @@ namespace EmpireCraft.EditorTools
                         Check(wiki != null, "NationWikiWindow opened from FlatWorldApp.OpenNationWiki");
                         wiki.SetTraditional(false);
                         var cards = wiki.Root.Query(className: "ec-wiki-icard").ToList();
-                        var ctabs = wiki.Root.Query(className: "ec-arc-mi").ToList();
-                        Check(cards.Count >= 4, $"World index rendered Lacquer 2-col polity cards (count={cards.Count})");
-                        Check(ctabs.Count >= 2, $"Left rail rendered Lacquer culture menu items (count={ctabs.Count})");
+                        var ctabs = wiki.Root.Query<VisualElement>().Where(e => e.name != null && e.name.StartsWith("ecNav_culture_")).ToList();
+                        Check(cards.Count >= 4, $"World index drew its polity cards (count={cards.Count})");
+                        Check(ctabs.Count >= 2, $"The rail lists the cultures (count={ctabs.Count})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_wiki_index.png"));
 
                         // Open hero polity article in Simplified Chinese
@@ -148,13 +148,13 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
-                        var h1 = wiki.Root.Q<Label>(className: "ec-phead-t");
+                        var h1 = wiki.Root.Q<Label>("ecWindowTitle");
                         var toc = wiki.Root.Q("ecWikiToc");
                         var infobox = wiki.Root.Q("ecWikiInfobox");
-                        var succLinks = wiki.Root.Query(className: "ec-wiki-succ-item").ToList();
-                        var railTocs = wiki.Root.Q(className: "ec-wiki-rail")?.Query(className: "ec-arc-mi").ToList();
+                        var succLinks = wiki.Root.Q("ecWikiHead").Query<Label>().ToList().Where(l => l.text.Contains("前身") || l.text.Contains("后继")).ToList();
+                        var railTocs = wiki.Root.Query<VisualElement>().Where(e => e.name != null && e.name.StartsWith("ecNav_")).ToList();
                         var evTags = wiki.Root.Query<Label>(className: "ec-wiki-evtag").ToList();
-                        Check(h1 != null && !string.IsNullOrEmpty(h1.text), $"Lacquer PageHead article title rendered ('{h1?.text}')");
+                        Check(h1 != null && h1.text.StartsWith("万国史馆 · "), $"The title bar names the article ('{h1?.text}')");
                         Check(toc != null && wiki.RegisteredChapterIds.Count == 13, $"Clickable 2-column TOC registered all 13 chapters (actual={wiki.RegisteredChapterIds.Count})");
                         Check(railTocs != null && railTocs.Count >= 13, $"Sticky left-rail 13-chapter menu rendered (count={railTocs?.Count})");
                         Check(evTags.Any(l => l.text != null && l.text.Contains("时期 - 第 ")),
@@ -197,7 +197,7 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
-                        var titleLbl = wiki.Root.Q<Label>(className: "ec-win-title");
+                        var titleLbl = wiki.Root.Q<Label>("ecWindowTitle");
                         var tocTitle = wiki.Root.Q("ecWikiToc")?.Q<Label>(className: "ec-ch-title");
                         var sec4 = wiki.Root.Q("ecWikiSec_territory")?.Q<Label>(className: "ec-ch-title");
                         var evTags = wiki.Root.Query<Label>(className: "ec-wiki-evtag").ToList();
@@ -253,13 +253,13 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
-                        var backBtn = wiki.Root.Q(className: "ec-wiki-totoc");
+                        var backBtn = wiki.Root.Q("ecWikiBackToToc");
                         var sec4 = wiki.Root.Q("ecWikiSec_territory");
-                        var scroll = wiki.Root.Q<ScrollView>(className: "ec-wiki-main");
+                        var scroll = wiki.Root.Q<ScrollView>(className: "ec-shell-main");
                         var secMap = Get<HistoricalMapView>(wiki, "sectionMap");
                         var mapTex = secMap != null ? Get<Texture2D>(secMap, "texture") : null;
                         Check(wiki.CurrentScrollY > 250f, $"TOC jump scrolled directly to Section 4 (scrollY={wiki.CurrentScrollY:F0}px)");
-                        Check(wiki.ActiveChapterId == "territory", $"Sticky left-rail scroll-spy synced active chapter ('{wiki.ActiveChapterId}')");
+                        Check(wiki.ActiveChapterId == "territory" && wiki.Root.Q("ecNav_territory").ClassListContains("ec-nav-on"), $"The rail follows the scroll to the chapter on screen ('{wiki.ActiveChapterId}')");
                         if (sec4 != null && scroll != null)
                             Check(Mathf.Abs(sec4.worldBound.y - scroll.contentViewport.worldBound.y) < 80f,
                                 $"Section 4 heading aligned near top of scroll viewport (secY={sec4.worldBound.y:F0}, vpY={scroll.contentViewport.worldBound.y:F0})");
@@ -337,7 +337,7 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0) return;
                         var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
                         var tbl = wiki.Root.Q("ecWikiEmperorTable");
-                        var scroll = wiki.Root.Q<ScrollView>(className: "ec-wiki-main");
+                        var scroll = wiki.Root.Q<ScrollView>(className: "ec-shell-main");
                         var rows = tbl != null ? tbl.Query(className: "ec-wiki-erow").ToList() : new List<VisualElement>();
                         var abnormals = tbl != null ? tbl.Query(className: "ec-wiki-abnormal").ToList() : new List<VisualElement>();
                         Check(rows.Count >= 5, $"6-column Emperor Chronicle Table rendered header + monarchs (rows={rows.Count})");

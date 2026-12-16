@@ -45,14 +45,18 @@ namespace EmpireCraft.UI
         // 国旗底色：挂生成旗的取旗面底色，别的取国色；太亮太暗的收一收，字才压得住
         public static Color32 Nation(EmpireWorld w, Realm r)
         {
-            if (w == null || r == null) return DefaultNation;
-            int polity = PolityOf(w, r);
+            return w == null || r == null ? DefaultNation : NationOf(w, PolityOf(w, r), r.Color);
+        }
+
+        // 同上，照史册里的政权取，亡了的也有
+        public static Color32 NationOf(EmpireWorld w, int polity, uint color)
+        {
             if (polity >= 0)
             {
                 try { var mark = PolityFlags.MapMarkOf(w, polity); if (mark != null) return Tone(ShellColors.Hex(mark.Ground)); }
                 catch (Exception) { }
             }
-            return Tone(Rgb(r.Color));
+            return Tone(Rgb(color));
         }
 
         public static Texture2D Flag(EmpireWorld w, Realm r)

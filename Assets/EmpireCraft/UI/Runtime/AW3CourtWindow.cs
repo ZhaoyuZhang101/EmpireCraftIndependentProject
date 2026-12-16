@@ -7,26 +7,16 @@ using UnityEngine.UIElements;
 
 namespace EmpireCraft.UI
 {
-    // Lacquer ("漆器朱") Court, Civil Exams, Local Bureaus & Harem Window ("朝堂官署录") for AW3 Phase 1B:
-    //   - Strictly follows docs/design/ui-style.md:
-    //       * Hard pixel edges (zero border-radius), Lacquer nine-slice frames/buttons/badges/wells,
-    //       * Fusion Pixel 12/16/24 bitmap hierarchy (zero bold, zero italic), 4/8/12 spacing,
-    //       * 220px left rail (Arc.IdCard + scope selector + 4-page menu + court digest),
-    //       * One question per page (Arc.PageHead), equal KpiRow, equal 2-col Arc.Grid(2),
-    //       * Right-aligned numbers, dark ec-list, orange Arc.Verdict.
-    //   - 4 Pages:
-    //       0) 朝堂官场 (Nine-Rank officials, central seats, permanent career biography)
-    //       1) 科举录   (Three-stage Imperial / Tribute exams, 状元/榜眼/探花 gold roll)
-    //       2) 地方官署 (Civil Prefecture 民州 vs Military Commandery 军府, 3-slot staffing & efficiency)
-    //       3) 后宫妃嫔 (Principal Wife & fixed consort seats, favor, 嫡出/庶出 royal children & archive)
+    // 朝堂官署录：外框、左栏、页首与数字格照外壳的样式，卡片与名录用 Arc 部件排版后由 ShellSkin 换装。
+    //   0 朝堂官场(九品官、中枢官制树 / 藩属树、履历)  1 科举录  2 地方官署(民州、军府)  3 后宫妃嫔
     public sealed class AW3CourtWindow : IHudWindow
     {
         const string TraditionalPref = "EmpireCraft.WikiTraditional";
 
-        public VisualElement Root { get; }
-        public bool CurrentIsLive => true;
-        public bool IsCollapsed => floating != null && floating.IsCollapsed;
-        public HudFloatingPanel Floating => floating;
+        public VisualElement Root => frame.Root;
+        public bool CurrentIsLive => !frame.Busy;
+        public bool IsCollapsed => frame.IsCollapsed;
+        public HudFloatingPanel Floating => frame.Floating;
         public bool IsTraditional => traditional;
         public int CurrentPage => currentPage;
         public int FocusedRealmId => focusedRealmId;
@@ -37,11 +27,10 @@ namespace EmpireCraft.UI
         readonly Action<int> onFocusTile;
         readonly Action<int> onOpenPerson;
 
-        readonly VisualElement titleBar, scriptBtn;
-        readonly Label titleLabel;
-        readonly ScrollView railScroll, mainScroll;
-        readonly VisualElement railHost, contentHost;
-        HudFloatingPanel floating;
+        readonly ShellFrame frame;
+        readonly Label scriptBtn;
+        readonly ScrollView mainScroll;
+        readonly VisualElement contentHost;
 
         bool traditional;
         int currentPage; // 0=Court, 1=Exams, 2=Bureaus, 3=Harem
@@ -52,17 +41,12 @@ namespace EmpireCraft.UI
         int selectedBureauCityId = -1;
         int bureauFilter; // 0=all, 1=civil, 2=military
         int courtTreeMode; // 0=Central Court Org Tree (中枢官制树), 1=Vassal Hierarchy Tree (帝国藩属树)
-        bool compactTreeMode;
         string selectedTreeNodeId = "";
 
         public int CourtTreeMode => courtTreeMode;
         public void SetCourtTreeMode(int mode) { courtTreeMode = Mathf.Clamp(mode, 0, 1); Refresh(); }
 
-        static readonly Color32 MeterGold = new Color32(214, 172, 78, 255);
-        static readonly Color32 MeterCyan = new Color32(127, 216, 234, 255);
-        static readonly Color32 MeterGreen = new Color32(101, 214, 110, 255);
-        static readonly Color32 MeterRed = new Color32(226, 103, 90, 255);
-        static readonly Color32 MeterOrange = new Color32(240, 160, 80, 255);
+        static readonly Color32 MeterGold = ShellColors.Gold, MeterCyan = ShellColors.Cyan, MeterGreen = ShellColors.Green, MeterRed = ShellColors.Red, MeterOrange = ShellColors.Orange;
 
         public AW3CourtWindow(
             Func<EmpireWorld> getWorld,
@@ -78,42 +62,13 @@ namespace EmpireCraft.UI
             this.onOpenPerson = onOpenPerson;
             traditional = PlayerPrefs.GetInt(TraditionalPref, 0) == 1;
 
-            Root = new VisualElement();
-            Root.AddToClassList("ec-frame");
-            Root.AddToClassList("ec-win");
-            Root.AddToClassList("ec-arc");
-
-            titleBar = new VisualElement { tooltip = T("按住标题栏可拖动窗口") };
-            titleBar.AddToClassList("ec-win-tb");
-            titleBar.Add(Hud.Icon("governance_layer"));
-            titleLabel = Hud.Text(T("朝堂官署录"), "ec-win-title");
-            titleBar.Add(titleLabel);
-
-            scriptBtn = Hud.Button("ec-win-script", null, traditional ? "繁體" : "简体", ToggleScript);
-            scriptBtn.tooltip = "切换简体中文 / 繁體中文";
-            titleBar.Add(scriptBtn);
-            titleBar.Add(Hud.Button("ec-win-min", null, "−", () => SetCollapsed(true)));
-            titleBar.Add(Hud.Button("ec-win-close", null, "×", close));
-            Root.Add(titleBar);
-
-            var body = new VisualElement();
-            body.AddToClassList("ec-win-body");
-
-            railScroll = new ScrollView(ScrollViewMode.Vertical);
-            railScroll.AddToClassList("ec-arc-rail");
-            railScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
-            railHost = new VisualElement();
-            railScroll.Add(railHost);
-
-            mainScroll = new ScrollView(ScrollViewMode.Vertical);
-            mainScroll.AddToClassList("ec-win-main");
-            mainScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            frame = new ShellFrame("aw3_court", T("朝堂官署录"), "governance", close, null);
+            Root.AddToClassList("ec-shell-flow");
+            scriptBtn = frame.AddButton(traditional ? "繁體" : "简体", 52f, ToggleScript, "切换简体中文 / 繁體中文");
+            mainScroll = frame.Main;
             contentHost = new VisualElement();
+            contentHost.style.width = ShellFrame.FlowWidth;
             mainScroll.Add(contentHost);
-
-            body.Add(railScroll);
-            body.Add(mainScroll);
-            Root.Add(body);
         }
 
         string T(string s) => ChineseScript.Format(s ?? "", traditional);
@@ -123,8 +78,8 @@ namespace EmpireCraft.UI
             if (traditional == value) return;
             traditional = value;
             PlayerPrefs.SetInt(TraditionalPref, traditional ? 1 : 0);
-            Hud.SetText(scriptBtn, traditional ? "繁體" : "简体");
-            titleLabel.text = T("朝堂官署录");
+            scriptBtn.text = traditional ? "繁體" : "简体";
+            frame.SetTitle(T("朝堂官署录"));
             Refresh();
         }
 
@@ -140,27 +95,8 @@ namespace EmpireCraft.UI
             Refresh();
         }
 
-        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null)
-        {
-            if (floating != null) return;
-            floating = new HudFloatingPanel(
-                "aw3_court",
-                Root,
-                container,
-                titleBar,
-                "governance_layer",
-                T("朝堂官署录"),
-                rightAligned: false,
-                bottomAligned: false,
-                dragOnPanelSurface: false,
-                persist: false,
-                onCollapsedChanged: onCollapsedChanged);
-        }
-
-        public void SetCollapsed(bool collapsed)
-        {
-            floating?.SetCollapsed(collapsed, save: false);
-        }
+        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null) => frame.AttachFloating(container, onCollapsedChanged);
+        public void SetCollapsed(bool collapsed) => frame.SetCollapsed(collapsed);
 
         public void Show(int page)
         {
@@ -173,8 +109,6 @@ namespace EmpireCraft.UI
         {
             var w = getWorld?.Invoke();
             Vector2 oldMain = mainScroll.scrollOffset;
-            Vector2 oldRail = railScroll.scrollOffset;
-            railHost.Clear();
             contentHost.Clear();
 
             if (w == null)
@@ -197,11 +131,11 @@ namespace EmpireCraft.UI
                 case 3: BuildHaremPage(w, focusRealm, activeRealmId); break;
             }
 
+            ShellSkin.Apply(contentHost);
             mainScroll.scrollOffset = oldMain;
-            railScroll.scrollOffset = oldRail;
         }
 
-        // ---------- Left Rail (220px) ----------
+        // ---------- 左栏 ----------
 
         void BuildRail(EmpireWorld w, Realm focusRealm, int activeRealmId)
         {
@@ -211,45 +145,43 @@ namespace EmpireCraft.UI
             var bureaus = AW3CourtAdapter.GetRealmBureaus(w, activeRealmId);
             var harem = AW3CourtAdapter.GetHaremSeats(w, activeRealmId, activeOnly: true);
 
-            string cardTitle = activeRealmId >= 0 && focusRealm != null ? focusRealm.Name : T("诸夏朝堂");
-            string tierText = snap != null
-                ? (snap.Tier == AW3RealmCourtTier.Empire ? "帝国官制" : snap.Tier == AW3RealmCourtTier.Kingdom ? "王国官制" : "诸侯官制")
-                : "九品官制";
-            uint? flagColor = activeRealmId >= 0 && focusRealm != null ? (uint?)focusRealm.Color : null;
-            string flagText = activeRealmId >= 0 && focusRealm != null && !string.IsNullOrEmpty(focusRealm.Name)
-                ? focusRealm.Name.Substring(0, 1) : null;
-            string line1 = snap != null
-                ? T($"中枢 {snap.CentralFilled}/{snap.CentralSlots} · 署效 {snap.AvgBureauEfficiency:0}%")
-                : T($"在任官员 {officials.Count} 人");
-            string line2 = T($"第 {w.Year} 年 · 历开 {exams.Count} 科");
-            railHost.Add(Arc.IdCard(cardTitle, line1, line2, flagColor, flagText, Arc.Badge(T(tierText), "y")));
-
-            if (focusRealm != null)
+            ShellRail rail;
+            var shown = activeRealmId >= 0 ? focusRealm : null;
+            if (shown != null)
             {
-                var scopeRow = Arc.Row(
-                    Arc.Grow(Arc.Chip(T("天下"), !realmScope, () => { realmScope = false; selectedOfficerPersonId = -1; selectedBureauCityId = -1; Refresh(); }), 1),
-                    Arc.Grow(Arc.Chip(T(focusRealm.Name), realmScope, () => { realmScope = true; selectedOfficerPersonId = -1; selectedBureauCityId = -1; Refresh(); }), 1));
-                scopeRow.style.marginTop = 4;
-                scopeRow.style.marginBottom = 4;
-                railHost.Add(scopeRow);
+                string tier = snap == null ? "九品官制" : snap.Tier == AW3RealmCourtTier.Empire ? "帝国官制" : snap.Tier == AW3RealmCourtTier.Kingdom ? "王国官制" : "诸侯官制";
+                string facts = T(snap != null ? $"中枢 {snap.CentralFilled}/{snap.CentralSlots} · 署效 {snap.AvgBureauEfficiency:0}%" : $"在任官员 {officials.Count} 人");
+                var ruler = shown.Ruler != null && shown.Ruler.Alive ? shown.Ruler : null;
+                rail = ShellRail.Of(w, shown, T(tier), facts, ruler != null && onOpenPerson != null ? () => onOpenPerson(ruler.Id) : (Action)null);
+                frame.SetTitle(T(shown.Name + " · 朝堂官署录"));
             }
+            else
+            {
+                rail = ShellRail.Of("governance", T("诸夏朝堂"), T($"第 {w.Year} 年"));
+                frame.SetTitle(T("朝堂官署录"));
+            }
+            frame.SetNation(w, shown);
+            rail.Nav("0", "governance", T("朝堂官场"), officials.Count.ToString());
+            rail.Nav("1", "brush", T("科举录"), exams.Count.ToString());
+            rail.Nav("2", "city", T("地方官署"), bureaus.Count.ToString());
+            rail.Nav("3", "phoenix", T("后宫妃嫔"), harem.Count.ToString());
+            if (focusRealm != null)
+                rail.Foot.Add(realmScope ? ("globe", T("放眼天下"), () => SetScope(false), null) : ("flag", T("只看" + focusRealm.Name), (Action)(() => SetScope(true)), (string)null));
+            frame.DrawRail(rail, currentPage.ToString(), id => Show(int.Parse(id)));
+        }
 
-            railHost.Add(Arc.MenuHead(T("官制卷册")));
-            var menu = new VisualElement();
-            menu.Add(Arc.MenuItem("governance_layer", T("朝堂官场"), officials.Count.ToString(), currentPage == 0, () => Show(0)));
-            menu.Add(Arc.MenuItem("famous_talents", T("科举录"), exams.Count.ToString(), currentPage == 1, () => Show(1)));
-            menu.Add(Arc.MenuItem("place_city", T("地方官署"), bureaus.Count.ToString(), currentPage == 2, () => Show(2)));
-            menu.Add(Arc.MenuItem("TabDynasty", T("后宫妃嫔"), harem.Count.ToString(), currentPage == 3, () => Show(3)));
-            railHost.Add(menu);
+        void SetScope(bool realm) { realmScope = realm; selectedOfficerPersonId = -1; selectedBureauCityId = -1; Refresh(); }
 
-            int milCount = bureaus.Count(b => b.Kind == AW3BureauKind.MilitaryCommandery);
-            int civCount = bureaus.Count - milCount;
-            var digest = Arc.Card(T("朝政要览"), "TabConstitution");
-            digest.Add(Arc.Kv(T("在任官员"), officials.Count.ToString(), 0, "y"));
-            digest.Add(Arc.Kv(T("民州 / 军府"), $"{civCount} / {milCount}", 1, "c"));
-            digest.Add(Arc.Kv(T("历届科举"), exams.Count.ToString(), 2));
-            digest.Add(Arc.Kv(T("在位后妃"), harem.Count.ToString(), 3, harem.Count > 0 ? "g" : "m"));
-            railHost.Add(digest);
+        static Label Say(string text, string tone = "m") => Arc.Verdict(text, tone);
+
+        // 页首一行：小签在左，右边一句这页看的是哪国
+        void Head(string scope, string note, params (string text, bool on, Action action)[] chips)
+        {
+            var head = ShellFrame.Strip(contentHost, 30f);
+            float at = chips.Length == 0 ? 0f : head.Chips(0f, 0f, chips) + 14f;
+            if (chips.Length == 0) head.Text(note, 0f, 0f, 700f, 30f, ShellColors.Muted, 14f);
+            else head.Text(note, at, 0f, head.W - at - 180f, 30f, ShellColors.Muted, 14f);
+            head.Text(scope, head.W - 170f, 0f, 170f, 30f, ShellColors.Gold, 16f, TextAnchor.MiddleRight);
         }
 
         public void ShowVassalTree() { courtTreeMode = 1; selectedTreeNodeId = ""; Show(0); }
@@ -259,7 +191,9 @@ namespace EmpireCraft.UI
         void BuildCourtCareersPage(EmpireWorld w, Realm focusRealm, int activeRealmId)
         {
             string scopeTitle = activeRealmId >= 0 && focusRealm != null ? focusRealm.Name : T("天下");
-            contentHost.Add(Arc.PageHead(T("朝堂官场"), T($"{scopeTitle}：九品官阶如何迁转，名臣履历与考课功勋")));
+            Head(scopeTitle, T("九品官阶如何迁转，名臣履历与考课功勋"),
+                (T("中枢官制树"), courtTreeMode == 0, () => { courtTreeMode = 0; selectedTreeNodeId = ""; Refresh(); }),
+                (T("帝国藩属树"), courtTreeMode == 1, () => { courtTreeMode = 1; selectedTreeNodeId = ""; Refresh(); }));
 
             var allActive = AW3CourtAdapter.GetRealmOfficials(w, activeRealmId, activeOnly: true);
             var allRecords = AW3CourtAdapter.GetRealmOfficials(w, activeRealmId, activeOnly: false);
@@ -269,45 +203,28 @@ namespace EmpireCraft.UI
             var snap = activeRealmId >= 0 ? AW3CourtAdapter.GetRealmSnapshot(w, activeRealmId) : null;
             string centralText = snap != null ? $"{snap.CentralFilled} / {snap.CentralSlots}" : seated.Count(o => AW3CourtCatalog.FindOffice(o.CurrentOfficeId)?.IsCentral == true).ToString();
 
-            contentHost.Add(Arc.KpiRow(
-                (T("在任官员"), seated.Count + T(" 人"), "y", true),
-                (T("中枢满编"), centralText, "c", false),
-                (T("候补举子"), reserve + T(" 人"), reserve > 0 ? "g" : "m", false),
-                (T("历代归档"), archived + T(" 人"), null, false)));
+            ShellFrame.Stats(contentHost,
+                ("minister", T("在任官员"), seated.Count + T(" 人"), ShellColors.Tone("y")),
+                ("seal", T("中枢满编"), centralText, ShellColors.Tone("c")),
+                ("brush", T("候补举子"), reserve + T(" 人"), ShellColors.Tone(reserve > 0 ? "g" : "m")),
+                ("book", T("历代归档"), archived + T(" 人"), ShellColors.Tone(null)));
 
             // Full-Width Visual Political Organization Tree (中枢官制树 / 帝国藩属树)
             Realm treeRealm = ResolveTreeRealm(w, focusRealm, seated);
             if (treeRealm != null)
             {
-                float nw = compactTreeMode ? 98f : 108f;
-                float nh = compactTreeMode ? 52f : 58f;
-                float gx = compactTreeMode ? 6f : 7f;
-                float gy = compactTreeMode ? 20f : 24f;
+                float nw = 128f;
+                float nh = 66f;
+                float gx = 8f;
+                float gy = 24f;
                 var orgTree = courtTreeMode == 1
                     ? AW3OrgTreeLayout.BuildVassalHierarchyTree(w, treeRealm, nw, nh, gx, gy)
                     : AW3OrgTreeLayout.BuildCentralCourtTree(w, treeRealm, nw, nh, gx, gy);
 
-                var treeCard = Arc.InfoCard(
+                var treeCard = ShellFrame.Card(
                     T(courtTreeMode == 1 ? $"{treeRealm.Name} · 帝国藩属与政统树" : $"{treeRealm.Name} · 中枢朝堂官制树"),
-                    "governance_layer",
+                    "governance",
                     Arc.Badge(T($"{orgTree.MaxDepth + 1}级 · {orgTree.Nodes.Count}席"), "y"));
-
-                var bar = new VisualElement();
-                bar.style.flexDirection = FlexDirection.Row;
-                bar.style.justifyContent = Justify.SpaceBetween;
-                bar.style.alignItems = Align.Center;
-                bar.style.marginBottom = 6;
-                var modeChips = Arc.Row(
-                    Arc.Chip(T("中枢官制树"), courtTreeMode == 0, () => { courtTreeMode = 0; selectedTreeNodeId = ""; Refresh(); }),
-                    Arc.Chip(T("帝国藩属树"), courtTreeMode == 1, () => { courtTreeMode = 1; selectedTreeNodeId = ""; Refresh(); }));
-                modeChips[0].style.marginRight = 4;
-                bar.Add(modeChips);
-                var scaleChips = Arc.Row(
-                    Arc.Chip(T("标准"), !compactTreeMode, () => { compactTreeMode = false; Refresh(); }),
-                    Arc.Chip(T("紧凑"), compactTreeMode, () => { compactTreeMode = true; Refresh(); }));
-                scaleChips[0].style.marginRight = 4;
-                bar.Add(scaleChips);
-                treeCard.Add(bar);
 
                 string activeNodeId = selectedTreeNodeId;
                 if (string.IsNullOrEmpty(activeNodeId) && selectedOfficerPersonId >= 0)
@@ -334,9 +251,9 @@ namespace EmpireCraft.UI
                         selectedBureauCityId = node.CityId;
                         Show(2);
                     }
-                }, minHeight: 196f, maxHeight: 300f, compactFont: compactTreeMode));
+                }, minHeight: 196f, maxHeight: 340f));
 
-                treeCard.Add(Arc.Verdict(T(courtTreeMode == 1
+                treeCard.Add(Say(T(courtTreeMode == 1
                     ? "金色主脉示宗主与核心封藩；点击藩属国卡片可跳转聚焦对应国境。"
                     : "君主统摄三公（丞相·大司马·御史大夫），下领诸卿与边镇州府；点击树中官员节点即可在下方查阅履历。")));
                 contentHost.Add(treeCard);
@@ -348,7 +265,7 @@ namespace EmpireCraft.UI
             var rosterPool = seated.Concat(allRecords.Where(o => !o.Active && o.History.Count > 0)).Take(12).ToList();
             var selected = rosterPool.FirstOrDefault(o => o.PersonId == selectedOfficerPersonId) ?? rosterPool.FirstOrDefault();
 
-            var rosterCard = Arc.InfoCard(T("当朝百官与名臣录"), "governance_layer",
+            var rosterCard = ShellFrame.Card(T("当朝百官与名臣录"), "governance",
                 Arc.Badge(T($"录 {rosterPool.Count} 位"), "y"));
             var rl = Arc.ListBlock();
             if (rosterPool.Count == 0)
@@ -372,15 +289,15 @@ namespace EmpireCraft.UI
                 }
             }
             rosterCard.Add(rl);
-            rosterCard.Add(Arc.Verdict(T("点任一官员在右侧查阅其九品迁转、科举功名、考课与完整官场履历。")));
+            rosterCard.Add(Say(T("点任一官员在右侧查阅其九品迁转、科举功名、考课与完整官场履历。")));
             Arc.GridAdd(grid, rosterCard);
 
             // Card 2: Selected Official Full Career Biography
-            var bioCard = Arc.InfoCard(T("官场履历详单"), "iconHistory",
+            var bioCard = ShellFrame.Card(T("官场履历详单"), "book",
                 selected != null ? Arc.Badge(T(selected.Active ? "在任" : "已故归档"), selected.Active ? "g" : "m") : Arc.Badge(T("未选"), "m"));
             if (selected == null)
             {
-                bioCard.Add(Arc.Verdict(T("尚无可查阅的官员履历。"), "m"));
+                bioCard.Add(Say(T("尚无可查阅的官员履历。"), "m"));
             }
             else
             {
@@ -412,7 +329,7 @@ namespace EmpireCraft.UI
                     Arc.ListRow(hist, T($"{h.CityName}·{h.OfficeTitle}"), Arc.Badge(badge, h.IsCurrent ? "g" : "m"), span);
                 }
                 bioCard.Add(hist);
-                bioCard.Add(Arc.Verdict(T($"共录 {selected.History.Count} 段仕途履历；点姓名可跳转宗族人物卡。")));
+                bioCard.Add(Say(T($"共录 {selected.History.Count} 段仕途履历；点姓名可跳转宗族人物卡。")));
             }
             Arc.GridAdd(grid, bioCard);
 
@@ -425,7 +342,7 @@ namespace EmpireCraft.UI
         void BuildExamsPage(EmpireWorld w, Realm focusRealm, int activeRealmId)
         {
             string scopeTitle = activeRealmId >= 0 && focusRealm != null ? focusRealm.Name : T("天下");
-            contentHost.Add(Arc.PageHead(T("科举录"), T($"{scopeTitle}：三阶科举如何选贤取士，历科鼎甲花落谁家")));
+            Head(scopeTitle, T("三阶科举如何选贤取士，历科鼎甲花落谁家"));
 
             var sessions = AW3CourtAdapter.GetExamSessions(w, activeRealmId, limit: 80);
             var snap = activeRealmId >= 0 ? AW3CourtAdapter.GetRealmSnapshot(w, activeRealmId) : null;
@@ -435,21 +352,21 @@ namespace EmpireCraft.UI
                 : (sessions.Any(s => s.Mode == AW3ExamMode.Imperial) ? "三阶殿试" : "诸侯贡举");
             string nextExam = snap != null && snap.NextExamYear > 0 ? T($"第 {snap.NextExamYear} 年") : T("三年一科");
 
-            contentHost.Add(Arc.KpiRow(
-                (T("历开科次"), sessions.Count + T(" 科"), "y", true),
-                (T("累计及第"), totalPassed + T(" 人"), "g", false),
-                (T("科举体制"), T(modeLabel), "c", false),
-                (T("下科开考"), nextExam, null, false)));
+            ShellFrame.Stats(contentHost,
+                ("calendar", T("历开科次"), sessions.Count + T(" 科"), ShellColors.Tone("y")),
+                ("hud_famous", T("累计及第"), totalPassed + T(" 人"), ShellColors.Tone("g")),
+                ("edict", T("科举体制"), T(modeLabel), ShellColors.Tone("c")),
+                ("sun", T("下科开考"), nextExam, ShellColors.Tone(null)));
 
             var grid = Arc.Grid(2);
             var featured = sessions.FirstOrDefault(s => s.SessionId == selectedExamSessionId) ?? sessions.FirstOrDefault();
 
             // Card 1: Featured Gold Roll (三鼎甲与三阶漏斗)
-            var goldCard = Arc.InfoCard(T("焦点科举金榜"), "famous_talents",
+            var goldCard = ShellFrame.Card(T("焦点科举金榜"), "hud_famous",
                 featured != null ? Arc.Badge(T($"第 {featured.Year} 年"), "y") : Arc.Badge(T("未开科"), "m"));
             if (featured == null)
             {
-                goldCard.Add(Arc.Verdict(T("尚无科举放榜记录；华夏诸国每三年举行一次科举或贡举。"), "m"));
+                goldCard.Add(Say(T("尚无科举放榜记录；华夏诸国每三年举行一次科举或贡举。"), "m"));
             }
             else
             {
@@ -479,12 +396,12 @@ namespace EmpireCraft.UI
                 goldCard.Add(gl);
                 string domNote = !string.IsNullOrEmpty(featured.DominantSchoolId)
                     ? $"（朝廷主导学派：{AW3SchoolCatalog.SchoolName(featured.DominantSchoolId)}）" : "";
-                goldCard.Add(Arc.Verdict(T($"{featured.RealmName}行{modeStr}{domNote}。")));
+                goldCard.Add(Say(T($"{featured.RealmName}行{modeStr}{domNote}。")));
             }
             Arc.GridAdd(grid, goldCard);
 
             // Card 2: Chronological Exam Archive
-            var archCard = Arc.InfoCard(T("历科放榜编年"), "iconHistory", Arc.Badge(sessions.Count + T(" 科"), "c"));
+            var archCard = ShellFrame.Card(T("历科放榜编年"), "book", Arc.Badge(sessions.Count + T(" 科"), "c"));
             var al = Arc.ListBlock();
             if (sessions.Count == 0)
             {
@@ -508,7 +425,7 @@ namespace EmpireCraft.UI
                 }
             }
             archCard.Add(al);
-            archCard.Add(Arc.Verdict(T("点任一科次可在左侧查阅该科三阶录用比例与一甲鼎甲金榜。")));
+            archCard.Add(Say(T("点任一科次可在左侧查阅该科三阶录用比例与一甲鼎甲金榜。")));
             Arc.GridAdd(grid, archCard);
 
             contentHost.Add(grid);
@@ -520,14 +437,10 @@ namespace EmpireCraft.UI
         void BuildBureausPage(EmpireWorld w, Realm focusRealm, int activeRealmId)
         {
             string scopeTitle = activeRealmId >= 0 && focusRealm != null ? focusRealm.Name : T("天下");
-            contentHost.Add(Arc.PageHead(T("地方官署"), T($"{scopeTitle}：内地民州与边陲军府如何分治，官署效能几何")));
-
-            var filterRow = Arc.Row(
-                Arc.Chip(T("全部"), bureauFilter == 0, () => { bureauFilter = 0; Refresh(); }),
-                Arc.Chip(T("民州"), bureauFilter == 1, () => { bureauFilter = 1; Refresh(); }),
-                Arc.Chip(T("军府"), bureauFilter == 2, () => { bureauFilter = 2; Refresh(); }));
-            filterRow.AddToClassList("ec-mapmodes");
-            contentHost.Add(filterRow);
+            Head(scopeTitle, T("内地民州与边陲军府如何分治，官署效能几何"),
+                (T("全部"), bureauFilter == 0, () => { bureauFilter = 0; Refresh(); }),
+                (T("民州"), bureauFilter == 1, () => { bureauFilter = 1; Refresh(); }),
+                (T("军府"), bureauFilter == 2, () => { bureauFilter = 2; Refresh(); }));
 
             var allBureaus = AW3CourtAdapter.GetRealmBureaus(w, activeRealmId);
             int civCount = allBureaus.Count(b => b.Kind == AW3BureauKind.CivilPrefecture);
@@ -540,11 +453,11 @@ namespace EmpireCraft.UI
                     ? allBureaus.Where(b => b.Kind == AW3BureauKind.MilitaryCommandery).ToList()
                     : allBureaus;
 
-            contentHost.Add(Arc.KpiRow(
-                (T("在管州府"), allBureaus.Count + T(" 署"), "y", true),
-                (T("内地民州"), civCount + T(" 署"), "c", false),
-                (T("边镇军府"), milCount + T(" 镇"), milCount > 0 ? "o" : "m", false),
-                (T("平均署效"), avgEff.ToString("0") + "%", avgEff >= 75f ? "g" : "o", false)));
+            ShellFrame.Stats(contentHost,
+                ("city", T("在管州府"), allBureaus.Count + T(" 署"), ShellColors.Tone("y")),
+                ("houses", T("内地民州"), civCount + T(" 署"), ShellColors.Tone("c")),
+                ("shield", T("边镇军府"), milCount + T(" 镇"), ShellColors.Tone(milCount > 0 ? "o" : "m")),
+                ("compass", T("平均署效"), avgEff.ToString("0") + "%", ShellColors.Tone(avgEff >= 75f ? "g" : "o")));
 
             var grid = Arc.Grid(2);
             var selected = filtered.FirstOrDefault(b => b.CityId == selectedBureauCityId) ?? filtered.FirstOrDefault();
@@ -555,13 +468,13 @@ namespace EmpireCraft.UI
             {
                 var bTree = AW3OrgTreeLayout.BuildLocalBureausTree(
                     w, bureauRealm, bureauFilter, selected != null ? selected.CityId : -1,
-                    nodeWidth: compactTreeMode ? 98f : 108f,
-                    nodeHeight: compactTreeMode ? 52f : 58f,
-                    gapX: compactTreeMode ? 6f : 7f,
-                    gapY: compactTreeMode ? 20f : 24f);
-                var bTreeCard = Arc.InfoCard(
+                    nodeWidth: 128f,
+                    nodeHeight: 66f,
+                    gapX: 8f,
+                    gapY: 24f);
+                var bTreeCard = ShellFrame.Card(
                     T($"{bureauRealm.Name} · 地方官署三级管辖树"),
-                    "place_city",
+                    "city",
                     Arc.Badge(T($"民州 {civCount} · 军府 {milCount}"), "c"));
                 bTreeCard.Add(Arc.Legend(
                     ((Color)MeterGold, T("中央统辖与当前展开州府")),
@@ -577,13 +490,13 @@ namespace EmpireCraft.UI
                         selectedBureauCityId = node.CityId;
                         Refresh();
                     }
-                }, minHeight: 196f, maxHeight: 300f, compactFont: compactTreeMode));
-                bTreeCard.Add(Arc.Verdict(T("点击树中任一民州或军府可展开其三槽属官分支；点击属官节点可直达其宗族人物卡。")));
+                }, minHeight: 196f, maxHeight: 340f));
+                bTreeCard.Add(Say(T("点击树中任一民州或军府可展开其三槽属官分支；点击属官节点可直达其宗族人物卡。")));
                 contentHost.Add(bTreeCard);
             }
 
             // Card 1: Bureau List
-            var listCard = Arc.InfoCard(T("民州与军府名录"), "place_city", Arc.Badge(filtered.Count + T(" 处"), "c"));
+            var listCard = ShellFrame.Card(T("民州与军府名录"), "city", Arc.Badge(filtered.Count + T(" 处"), "c"));
             var bl = Arc.ListBlock();
             if (filtered.Count == 0)
             {
@@ -605,16 +518,16 @@ namespace EmpireCraft.UI
                 }
             }
             listCard.Add(bl);
-            listCard.Add(Arc.Verdict(T("内地城池置民州以安民减腐，临敌边城置军府以专司防务。")));
+            listCard.Add(Say(T("内地城池置民州以安民减腐，临敌边城置军府以专司防务。")));
             Arc.GridAdd(grid, listCard);
 
             // Card 2: Selected Bureau 3-Slot Staffing
-            var detCard = Arc.InfoCard(T("官署属官与效能"), "governance_layer",
+            var detCard = ShellFrame.Card(T("官署属官与效能"), "governance",
                 selected != null ? Arc.Badge(T(selected.Kind == AW3BureauKind.MilitaryCommandery ? "军府" : "民州"),
                     selected.Kind == AW3BureauKind.MilitaryCommandery ? "o" : "c") : Arc.Badge(T("未选"), "m"));
             if (selected == null)
             {
-                detCard.Add(Arc.Verdict(T("请在左侧点选一座州府官署。"), "m"));
+                detCard.Add(Say(T("请在左侧点选一座州府官署。"), "m"));
             }
             else
             {
@@ -641,13 +554,13 @@ namespace EmpireCraft.UI
                 }
                 detCard.Add(sl);
                 var city = selected.CityId >= 0 && selected.CityId < w.Cities.Count ? w.Cities[selected.CityId] : null;
-                detCard.Add(Arc.Verdict(T(selected.Kind == AW3BureauKind.MilitaryCommandery
+                detCard.Add(Say(T(selected.Kind == AW3BureauKind.MilitaryCommandery
                     ? $"{selected.BureauName}为边陲重镇，都督与军司马协理防务。"
                     : $"{selected.BureauName}主理民政仓廪，满编且学派契合可大幅提升署效。")));
                 if (city != null && city.Alive && onFocusTile != null)
                 {
                     int tile = city.Tile;
-                    detCard.Add(Arc.Button(T("定位 " + city.Name), "place_city", Arc.ButtonKind.Plain, () => onFocusTile(tile), big: true));
+                    detCard.Add(Arc.Button(T("定位 " + city.Name), "city", Arc.ButtonKind.Plain, () => onFocusTile(tile), big: true));
                 }
             }
             Arc.GridAdd(grid, detCard);
@@ -661,7 +574,7 @@ namespace EmpireCraft.UI
         void BuildHaremPage(EmpireWorld w, Realm focusRealm, int activeRealmId)
         {
             string scopeTitle = activeRealmId >= 0 && focusRealm != null ? focusRealm.Name : T("天下");
-            contentHost.Add(Arc.PageHead(T("后宫妃嫔"), T($"{scopeTitle}：中宫位份与固定妃席，嫡庶子嗣传承")));
+            Head(scopeTitle, T("中宫位份与固定妃席，嫡庶子嗣传承"));
 
             var activeSeats = AW3CourtAdapter.GetHaremSeats(w, activeRealmId, activeOnly: true);
             var pastSeats = AW3CourtAdapter.GetHaremSeats(w, activeRealmId, activeOnly: false).Where(s => !s.Active).ToList();
@@ -671,11 +584,11 @@ namespace EmpireCraft.UI
             int cap = snap != null ? snap.ConsortCapacity : activeSeats.Select(s => s.RealmId).Distinct().Count() * 4;
             int totalChildren = activeSeats.Sum(s => s.ChildrenBorn) + pastSeats.Sum(s => s.ChildrenBorn);
 
-            contentHost.Add(Arc.KpiRow(
-                (T("中宫主位"), principal != null ? T(principal.ConsortName) : T("暂缺"), principal != null ? "y" : "m", true),
-                (T("在位妃嫔"), consortCount + T(" 位"), "c", false),
-                (T("妃席上限"), cap + T(" 席"), null, false),
-                (T("后宫育嗣"), totalChildren + T(" 人"), totalChildren > 0 ? "g" : "m", false)));
+            ShellFrame.Stats(contentHost,
+                ("phoenix", T("中宫主位"), principal != null ? T(principal.ConsortName) : T("暂缺"), ShellColors.Tone(principal != null ? "y" : "m")),
+                ("cocoons", T("在位妃嫔"), consortCount + T(" 位"), ShellColors.Tone("c")),
+                ("tablet", T("妃席上限"), cap + T(" 席"), ShellColors.Tone(null)),
+                ("people", T("后宫育嗣"), totalChildren + T(" 人"), ShellColors.Tone(totalChildren > 0 ? "g" : "m")));
 
             // Full-Width Visual Imperial/Royal Harem & Legitimate/Consort Offspring Tree!
             Realm haremRealm = focusRealm ?? (activeSeats.Count > 0 && activeSeats[0].RealmId >= 0 && activeSeats[0].RealmId < w.Realms.Count ? w.Realms[activeSeats[0].RealmId] : null);
@@ -683,13 +596,13 @@ namespace EmpireCraft.UI
             {
                 var hTree = AW3OrgTreeLayout.BuildHaremTree(
                     w, haremRealm,
-                    nodeWidth: compactTreeMode ? 98f : 108f,
-                    nodeHeight: compactTreeMode ? 52f : 58f,
-                    gapX: compactTreeMode ? 6f : 7f,
-                    gapY: compactTreeMode ? 20f : 24f);
-                var hTreeCard = Arc.InfoCard(
+                    nodeWidth: 128f,
+                    nodeHeight: 66f,
+                    gapX: 8f,
+                    gapY: 24f);
+                var hTreeCard = ShellFrame.Card(
                     T($"{haremRealm.Name} · 中宫后宫与嫡庶世系树"),
-                    "TabDynasty",
+                    "phoenix",
                     Arc.Badge(T($"{hTree.MaxDepth + 1}代 · {hTree.Nodes.Count}人"), "y"));
                 hTreeCard.Add(Arc.Legend(
                     ((Color)MeterGold, T("帝王 / 中宫正室 / 嫡出子嗣")),
@@ -700,15 +613,15 @@ namespace EmpireCraft.UI
                     selectedTreeNodeId = node.NodeId;
                     if (node.PersonId >= 0 && onOpenPerson != null) onOpenPerson(node.PersonId);
                     else Refresh();
-                }, minHeight: 196f, maxHeight: 300f, compactFont: compactTreeMode));
-                hTreeCard.Add(Arc.Verdict(T("金色主脉标示中宫皇后与嫡出正统子嗣，旁支列固定妃席与庶出宗室；点击节点查阅人物宗族。")));
+                }, minHeight: 196f, maxHeight: 340f));
+                hTreeCard.Add(Say(T("金色主脉标示中宫皇后与嫡出正统子嗣，旁支列固定妃席与庶出宗室；点击节点查阅人物宗族。")));
                 contentHost.Add(hTreeCard);
             }
 
             var grid = Arc.Grid(2);
 
             // Card 1: Active Principal Wife & Fixed Imperial/Royal Consort Seats
-            var curCard = Arc.InfoCard(T("中宫与现位妃嫔"), "TabDynasty", Arc.Badge(activeSeats.Count + T(" 位"), "y"));
+            var curCard = ShellFrame.Card(T("中宫与现位妃嫔"), "phoenix", Arc.Badge(activeSeats.Count + T(" 位"), "y"));
             var cl = Arc.ListBlock();
             Arc.ListHead(cl, T("姓名与位份"), T("母族"), T("宠爱"), T("子嗣"));
             if (activeSeats.Count == 0)
@@ -730,13 +643,13 @@ namespace EmpireCraft.UI
                 }
             }
             curCard.Add(cl);
-            curCard.Add(Arc.Verdict(principal != null
+            curCard.Add(Say(principal != null
                 ? T($"中宫{principal.Title}「{principal.ConsortName}」统摄后宫；帝国上限 1 后 9 妃，王国上限 1 后 4 妃。")
                 : T("中宫虚悬，待择名门淑女册立主位。")));
             Arc.GridAdd(grid, curCard);
 
             // Card 2: Legitimate vs Consort Royal Children & Past Harem Archive
-            var kidCard = Arc.InfoCard(T("王室嫡庶子嗣与往事"), "specificClanIcon", Arc.Badge(T($"往事 {pastSeats.Count}"), "m"));
+            var kidCard = ShellFrame.Card(T("王室嫡庶子嗣与往事"), "people", Arc.Badge(T($"往事 {pastSeats.Count}"), "m"));
             var kl = Arc.ListBlock();
             Realm shownRealm = focusRealm ?? (activeSeats.Count > 0 && activeSeats[0].RealmId >= 0 && activeSeats[0].RealmId < w.Realms.Count ? w.Realms[activeSeats[0].RealmId] : null);
             int childRows = 0;
@@ -768,7 +681,7 @@ namespace EmpireCraft.UI
             }
             if (kl.childCount == 0) Arc.ListRow(kl, T("暂未录得后宫子嗣或前朝归档"), null, "—");
             kidCard.Add(kl);
-            kidCard.Add(Arc.Verdict(T("正室所出记为「嫡出」，诸妃所出记为「庶出」；君主更替后先朝后宫自动归档留史。")));
+            kidCard.Add(Say(T("正室所出记为「嫡出」，诸妃所出记为「庶出」；君主更替后先朝后宫自动归档留史。")));
             Arc.GridAdd(grid, kidCard);
 
             contentHost.Add(grid);

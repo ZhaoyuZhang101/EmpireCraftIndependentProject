@@ -19,7 +19,7 @@ namespace EmpireCraft.EditorTools
     //   Unity.exe -batchmode -projectPath <p> -executeMethod EmpireCraft.EditorTools.EmpireHudCapture.Run
     //             -ecHudOut <dir> [-ecHudThemes star,atlas,slate,pixel] [-ecHudShots observe,nations,shape,world,globe]
     //             [-ecHudMonths 120]   (let the civilisations live that long first, so the windows have something to say)
-    // A window page is a shot of its own, "window.page": state.finance, war.sides, clan.kin, annals.news, diplomacy.actions, crown, saves.
+    // A window page is a shot of its own, "window.page": state.finance, war.sides, clan.kin, annals.news, diplomacy.actions, crown, saves, world.planet, court, house.
     // The camera renders into one texture and the UI Toolkit panel into another
     // (PanelSettings.targetTexture); the two are composited on the CPU, since a
     // batch-mode editor has no screen to grab.
@@ -189,6 +189,9 @@ namespace EmpireCraft.EditorTools
         // The realm with the most going on: at war first, then the most cities.
         static Realm Lead(EmpireWorld w) => w.LiveRealms.Where(r => r.Alive).OrderByDescending(r => w.LiveWars.Any(v => v.Attackers.Contains(r) || v.Defenders.Contains(r))).ThenByDescending(r => r.Cities.Count).First();
 
+        static BuildingInteriorSnapshot HouseOf(EmpireWorld w, City city) => BuildingInteriorBuilder.Build(w, city, 0, BuildingInteriorKind.Cottage, null, null, null,
+            CityNotableFamilyRegistry.Collect(w, city), new List<BuildingLocalCandidate>(), false);
+
         static void OpenWindow(FlatWorldApp app, string shot)
         {
             var parts = shot.Split('.'); string page = parts.Length > 1 ? parts[1] : null;
@@ -205,6 +208,9 @@ namespace EmpireCraft.EditorTools
                 case "diplomacy": Call(app, "OpenCoreDiplomacy", lead, null); break;
                 case "crown": Call(app, "OpenCoreCrown", lead); break;
                 case "saves": Call(app, "OpenCoreSaves"); break;
+                case "world": Call(app, "OpenHudWorld", 0); break;
+                case "court": app.OpenRoyalCourt(lead); break;
+                case "house": app.OpenBuildingInterior(HouseOf(w, lead.Capital ?? lead.Cities[0])); break;
                 case "fonts": Call(app, "OpenTerritoryFonts"); break;
                 default: throw new ArgumentException("unknown shot " + shot);
             }

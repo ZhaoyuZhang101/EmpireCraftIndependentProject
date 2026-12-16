@@ -16,28 +16,18 @@ namespace EmpireCraft.UI
     /// </summary>
     public sealed class AW3RoyalCourtWindow : IHudWindow, IDisposable
     {
-        static readonly Color32 BgDark = new Color32(20, 15, 13, 255);
-        static readonly Color32 CardBg = new Color32(32, 23, 20, 255);
-        static readonly Color32 ChoiceBg = new Color32(42, 30, 24, 255);
-        static readonly Color32 ChoiceHoverBg = new Color32(66, 46, 32, 255);
-        static readonly Color32 BorderMuted = new Color32(98, 76, 60, 255);
-        static readonly Color32 BorderGold = new Color32(232, 186, 86, 255);
-        static readonly Color32 BorderCrimson = new Color32(198, 72, 58, 255);
-        static readonly Color32 TextIvory = new Color32(248, 239, 220, 255);
-        static readonly Color32 TextGold = new Color32(240, 200, 106, 255);
-        static readonly Color32 TextMuted = new Color32(178, 160, 142, 255);
-        static readonly Color32 TextGreen = new Color32(138, 208, 146, 255);
+        static readonly Color32 BgDark = ShellColors.Cell, CardBg = ShellColors.Card, ChoiceBg = ShellColors.Cell, ChoiceHoverBg = ShellColors.CellOn,
+            BorderMuted = ShellColors.CardRing, BorderGold = ShellColors.RingOn, BorderCrimson = ShellColors.Against,
+            TextIvory = ShellColors.Text, TextGold = ShellColors.Gold, TextMuted = ShellColors.Muted, TextGreen = ShellColors.Green;
 
-        public VisualElement Root { get; }
+        public VisualElement Root => frame.Root;
         public bool CurrentIsLive => true;
-        public HudFloatingPanel Floating => floating;
+        public HudFloatingPanel Floating => frame.Floating;
         public CK3CourtSession Session => session;
         public RoyalCourtStage Stage => stage;
         public bool AutoWatchEnabled => autoWatchMode;
 
-        HudFloatingPanel floating;
-        readonly VisualElement titleBar;
-        readonly Label titleLabel;
+        readonly ShellFrame frame;
         readonly VisualElement metricsStrip;
         readonly VisualElement stageHost;
         readonly Image stageImage;
@@ -78,29 +68,8 @@ namespace EmpireCraft.UI
             this.onOpenPerson = onOpenPerson;
             stage = new RoyalCourtStage(1024, 500);
 
-            Root = new VisualElement();
-            Root.AddToClassList("ec-frame");
-            Root.AddToClassList("ec-win");
-            Root.AddToClassList("ec-arc");
-            Root.style.width = 1080;
-            Root.style.height = 736;
-
-            titleBar = new VisualElement { tooltip = "按住标题栏可拖动窗口" };
-            titleBar.AddToClassList("ec-win-tb");
-            titleBar.Add(Hud.Icon("TabCrown"));
-            titleLabel = Hud.Text("御前朝会 · 宫廷议政", "ec-win-title");
-            titleBar.Add(titleLabel);
-            titleBar.Add(Hud.Button("ec-win-min", null, "−", () => SetCollapsed(true)));
-            titleBar.Add(Hud.Button("ec-win-close", null, "×", () => { Dispose(); this.onClose?.Invoke(); }));
-            Root.Add(titleBar);
-
-            var body = new VisualElement();
-            body.style.flexGrow = 1;
-            body.style.flexDirection = FlexDirection.Column;
-            body.style.paddingLeft = 10;
-            body.style.paddingRight = 10;
-            body.style.paddingTop = 7;
-            body.style.paddingBottom = 8;
+            frame = new ShellFrame("aw3_royal_court", "御前朝会 · 宫廷议政", "crown", () => { Dispose(); this.onClose?.Invoke(); }, null);
+            var body = frame.Column();
 
             // 1. CK3 Court Grandeur & Live Realm Metrics Strip
             metricsStrip = new VisualElement();
@@ -113,13 +82,13 @@ namespace EmpireCraft.UI
             metricsStrip.style.paddingBottom = 5;
             metricsStrip.style.marginBottom = 6;
             metricsStrip.style.backgroundColor = (Color)CardBg;
-            SetBorder(metricsStrip, 1, BorderMuted);
+            SetBorder(metricsStrip, 2, BorderMuted);
             body.Add(metricsStrip);
 
             // 2. Live 3D CK3 Throne Room Stage
             stageHost = new VisualElement();
             stageHost.style.position = Position.Relative;
-            stageHost.style.height = 350;
+            stageHost.style.height = 346;
             stageHost.style.backgroundColor = (Color)BgDark;
             SetBorder(stageHost, 2, BorderGold);
             stageHost.style.overflow = Overflow.Hidden;
@@ -164,7 +133,7 @@ namespace EmpireCraft.UI
             bubbleBox.style.paddingRight = 10;
             bubbleBox.style.paddingTop = 7;
             bubbleBox.style.paddingBottom = 8;
-            bubbleBox.style.backgroundColor = (Color)new Color32(26, 19, 16, 242);
+            bubbleBox.style.backgroundColor = (Color)ShellColors.Alpha(ShellColors.Slot, .95f);
             SetBorder(bubbleBox, 2, BorderGold);
             bubbleBox.style.borderLeftWidth = 4;
 
@@ -174,21 +143,21 @@ namespace EmpireCraft.UI
             bTop.style.marginBottom = 3;
 
             bubbleHeader = new Label("");
-            bubbleHeader.style.fontSize = 12;
+            bubbleHeader.style.fontSize = 15;
             bubbleHeader.style.color = (Color)TextGold;
             bTop.Add(bubbleHeader);
 
             bubbleTag = new Label("");
-            bubbleTag.style.fontSize = 10;
+            bubbleTag.style.fontSize = 13;
             bubbleTag.style.color = (Color)TextIvory;
-            bubbleTag.style.backgroundColor = (Color)new Color32(84, 44, 34, 255);
+            bubbleTag.style.backgroundColor = (Color)ShellColors.CellOn;
             bubbleTag.style.paddingLeft = 5;
             bubbleTag.style.paddingRight = 5;
             bTop.Add(bubbleTag);
             bubbleBox.Add(bTop);
 
             bubbleText = new Label("");
-            bubbleText.style.fontSize = 12;
+            bubbleText.style.fontSize = 15;
             bubbleText.style.color = (Color)TextIvory;
             bubbleText.style.whiteSpace = WhiteSpace.Normal;
             bubbleBox.Add(bubbleText);
@@ -205,9 +174,9 @@ namespace EmpireCraft.UI
             orbitHint.style.position = Position.Absolute;
             orbitHint.style.right = 8;
             orbitHint.style.top = 6;
-            orbitHint.style.fontSize = 11;
-            orbitHint.style.color = (Color)new Color32(224, 206, 172, 215);
-            orbitHint.style.backgroundColor = (Color)new Color32(22, 16, 14, 185);
+            orbitHint.style.fontSize = 14;
+            orbitHint.style.color = (Color)ShellColors.Muted;
+            orbitHint.style.backgroundColor = (Color)ShellColors.Alpha(ShellColors.Slot, .8f);
             orbitHint.style.paddingLeft = 6;
             orbitHint.style.paddingRight = 6;
             orbitHint.style.paddingTop = 2;
@@ -239,21 +208,21 @@ namespace EmpireCraft.UI
             eventCardHost.style.paddingTop = 8;
             eventCardHost.style.paddingBottom = 8;
             eventCardHost.style.backgroundColor = (Color)CardBg;
-            SetBorder(eventCardHost, 1, BorderMuted);
+            SetBorder(eventCardHost, 2, BorderMuted);
             deck.Add(eventCardHost);
 
             var rightCol = new VisualElement();
             rightCol.style.flexBasis = Length.Percent(38);
             rightCol.style.flexDirection = FlexDirection.Column;
             rightCol.style.backgroundColor = (Color)BgDark;
-            SetBorder(rightCol, 1, BorderMuted);
+            SetBorder(rightCol, 2, BorderMuted);
             rightCol.style.paddingLeft = 8;
             rightCol.style.paddingRight = 8;
             rightCol.style.paddingTop = 6;
             rightCol.style.paddingBottom = 6;
 
             var logHeader = new Label("御前裁断纪要 & 在殿臣僚");
-            logHeader.style.fontSize = 11;
+            logHeader.style.fontSize = 14;
             logHeader.style.color = (Color)TextGold;
             logHeader.style.marginBottom = 4;
             rightCol.Add(logHeader);
@@ -264,31 +233,19 @@ namespace EmpireCraft.UI
             deck.Add(rightCol);
 
             body.Add(deck);
-            Root.Add(body);
         }
 
-        public bool IsCollapsed => floating != null && floating.IsCollapsed;
+        public bool IsCollapsed => frame.IsCollapsed;
 
-        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null)
-        {
-            if (floating != null) return;
-            floating = new HudFloatingPanel(
-                "aw3_royal_court",
-                Root, container, titleBar,
-                "TabCrown",
-                session != null ? $"{session.RealmName}宫廷" : "宫廷朝会",
-                rightAligned: false, bottomAligned: false,
-                dragOnPanelSurface: false, persist: false,
-                onCollapsedChanged: onCollapsedChanged);
-        }
+        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null) => frame.AttachFloating(container, onCollapsedChanged);
 
-        public void SetCollapsed(bool collapsed) => floating?.SetCollapsed(collapsed, save: false);
+        public void SetCollapsed(bool collapsed) => frame.SetCollapsed(collapsed);
 
         public void LoadSession(CK3CourtSession courtSession)
         {
             session = courtSession;
             if (session == null) return;
-            titleLabel.text = $"{session.RealmName}御前朝会 · {session.CapitalName}王宫";
+            frame.SetTitle($"{session.RealmName}御前朝会 · {session.CapitalName}王宫");
             phase = RoyalCourtPhase.PetitionerSpeaking;
             phaseTimer = 0f;
             activeLordDecreeSpeech = "";
@@ -391,7 +348,7 @@ namespace EmpireCraft.UI
             left.style.alignItems = Align.Center;
 
             var grandLbl = new Label($"宫廷恢宏度 {session.Grandeur}/100");
-            grandLbl.style.fontSize = 12;
+            grandLbl.style.fontSize = 15;
             grandLbl.style.color = (Color)TextGold;
             grandLbl.style.marginRight = 8;
             left.Add(grandLbl);
@@ -399,7 +356,7 @@ namespace EmpireCraft.UI
             var barBg = new VisualElement();
             barBg.style.width = 112;
             barBg.style.height = 8;
-            barBg.style.backgroundColor = (Color)new Color32(46, 36, 30, 255);
+            barBg.style.backgroundColor = (Color)ShellColors.Trough;
             SetBorder(barBg, 1, BorderMuted);
             var barFill = new VisualElement();
             barFill.style.width = Length.Percent(session.Grandeur);
@@ -412,7 +369,7 @@ namespace EmpireCraft.UI
             var right = new Label(
                 $"在位：{session.RulerTitle} {session.RulerName}   ·   国库 {session.Treasury}   ·   正统 {session.Legitimacy}   ·   " +
                 $"都城稳定 {session.CapitalStability:0}%   ·   仓粮 {session.CapitalGrain}   ·   木材 {session.CapitalWood}   ·   已裁 {session.EventsResolved} 案");
-            right.style.fontSize = 11;
+            right.style.fontSize = 14;
             right.style.color = (Color)TextIvory;
             metricsStrip.Add(right);
         }
@@ -435,6 +392,7 @@ namespace EmpireCraft.UI
             cams.Add(Arc.Chip("宝座君主", stage.CameraPreset == 1, () => { stage.SetCameraPreset(1); RebuildToolbar(); }));
             cams.Add(Arc.Chip("奏事视角", stage.CameraPreset == 2, () => { stage.SetCameraPreset(2); RebuildToolbar(); }));
             toolbarHost.Add(cams);
+            ShellSkin.Apply(toolbarHost);
         }
 
         void RebuildEventCard()
@@ -449,22 +407,22 @@ namespace EmpireCraft.UI
             top.style.marginBottom = 4;
 
             var cat = new Label($"[{ev.CategoryBadge}]");
-            cat.style.fontSize = 11;
+            cat.style.fontSize = 14;
             cat.style.color = (Color)TextGold;
-            cat.style.backgroundColor = (Color)new Color32(78, 42, 30, 255);
+            cat.style.backgroundColor = (Color)ShellColors.CellOn;
             cat.style.paddingLeft = 5;
             cat.style.paddingRight = 5;
             cat.style.marginRight = 7;
             top.Add(cat);
 
             var title = new Label($"第 {ev.SequenceId} 案 · {ev.Title}");
-            title.style.fontSize = 13;
+            title.style.fontSize = 16;
             title.style.color = (Color)TextIvory;
             top.Add(title);
             eventCardHost.Add(top);
 
             var narr = new Label(ev.Narrative);
-            narr.style.fontSize = 11;
+            narr.style.fontSize = 14;
             narr.style.color = (Color)TextMuted;
             narr.style.whiteSpace = WhiteSpace.Normal;
             narr.style.marginBottom = 7;
@@ -483,18 +441,18 @@ namespace EmpireCraft.UI
                 btn.style.paddingBottom = 5;
                 btn.style.marginBottom = 5;
                 btn.style.backgroundColor = (Color)ChoiceBg;
-                SetBorder(btn, 1, ch.HarshTone ? BorderCrimson : BorderMuted);
+                SetBorder(btn, 2, ch.HarshTone ? BorderCrimson : BorderMuted);
                 btn.style.borderLeftWidth = 4;
                 btn.style.borderLeftColor = (Color)(ch.HarshTone ? BorderCrimson : BorderGold);
                 btn.style.opacity = rulingLocked ? 0.58f : 1f;
 
                 var lbl = new Label($"{i + 1}. {ch.Label}");
-                lbl.style.fontSize = 12;
+                lbl.style.fontSize = 15;
                 lbl.style.color = (Color)TextIvory;
                 btn.Add(lbl);
 
                 var eff = new Label(ch.EffectSummary);
-                eff.style.fontSize = 10;
+                eff.style.fontSize = 13;
                 eff.style.color = (Color)TextGreen;
                 btn.Add(eff);
 
@@ -515,7 +473,7 @@ namespace EmpireCraft.UI
 
             // Show Royal Family & Attending Ministers Roster at top of right column
             var rosterTitle = new Label($"在殿王室（{session.RoyalAttendants.Count}）与臣僚（{session.Courtiers.Count}）");
-            rosterTitle.style.fontSize = 10;
+            rosterTitle.style.fontSize = 13;
             rosterTitle.style.color = (Color)TextMuted;
             rosterTitle.style.marginBottom = 3;
             chronicleScroll.Add(rosterTitle);
@@ -528,9 +486,9 @@ namespace EmpireCraft.UI
             {
                 int pid = r.PersonId;
                 var c = new Label($"{r.Title} {r.Name}");
-                c.style.fontSize = 10;
+                c.style.fontSize = 13;
                 c.style.color = (Color)TextGold;
-                c.style.backgroundColor = (Color)new Color32(66, 30, 26, 255);
+                c.style.backgroundColor = (Color)ShellColors.CellOn;
                 c.style.paddingLeft = 5; c.style.paddingRight = 5; c.style.paddingTop = 1; c.style.paddingBottom = 1;
                 c.style.marginRight = 4; c.style.marginBottom = 3;
                 if (pid >= 0 && onOpenPerson != null) c.RegisterCallback<ClickEvent>(e => { e.StopPropagation(); onOpenPerson(pid); });
@@ -540,9 +498,9 @@ namespace EmpireCraft.UI
             {
                 int pid = m.PersonId;
                 var c = new Label($"{m.Title} {m.Name}");
-                c.style.fontSize = 10;
+                c.style.fontSize = 13;
                 c.style.color = (Color)TextIvory;
-                c.style.backgroundColor = (Color)new Color32(36, 32, 30, 255);
+                c.style.backgroundColor = (Color)ShellColors.Chip;
                 c.style.paddingLeft = 5; c.style.paddingRight = 5; c.style.paddingTop = 1; c.style.paddingBottom = 1;
                 c.style.marginRight = 4; c.style.marginBottom = 3;
                 if (pid >= 0 && onOpenPerson != null) c.RegisterCallback<ClickEvent>(e => { e.StopPropagation(); onOpenPerson(pid); });
@@ -553,7 +511,7 @@ namespace EmpireCraft.UI
             if (session.DecreeLog.Count == 0)
             {
                 var empty = new Label("朝会刚启，正听取首桩奏事……");
-                empty.style.fontSize = 11;
+                empty.style.fontSize = 14;
                 empty.style.color = (Color)TextMuted;
                 chronicleScroll.Add(empty);
                 return;
@@ -572,12 +530,12 @@ namespace EmpireCraft.UI
                 row.style.borderLeftColor = (Color)(rec.AutoRuledByLord ? BorderGold : TextGreen);
 
                 var head = new Label($"[{(rec.AutoRuledByLord ? "领主自裁" : "御笔亲裁")}] {rec.EventTitle}");
-                head.style.fontSize = 11;
+                head.style.fontSize = 14;
                 head.style.color = (Color)TextGold;
                 row.Add(head);
 
                 var body = new Label($"裁定：{rec.ChosenLabel}（{rec.EffectSummary}）");
-                body.style.fontSize = 10;
+                body.style.fontSize = 13;
                 body.style.color = (Color)TextIvory;
                 body.style.whiteSpace = WhiteSpace.Normal;
                 row.Add(body);
@@ -592,8 +550,8 @@ namespace EmpireCraft.UI
             var ev = session.ActiveEvent;
             float w = stageHost.resolvedStyle.width;
             float h = stageHost.resolvedStyle.height;
-            if (float.IsNaN(w) || w < 100f) w = 1056f;
-            if (float.IsNaN(h) || h < 100f) h = 350f;
+            if (float.IsNaN(w) || w < 100f) w = 1156f;
+            if (float.IsNaN(h) || h < 100f) h = 346f;
 
             lordBadge.text = $"御座 · {session.RulerTitle} {session.RulerName}";
             petitionerBadge.text = ev.HasCounterPetitioner
@@ -624,7 +582,7 @@ namespace EmpireCraft.UI
 
             // Keep the center Throne, Enthroned Monarch & Royal Family 100% unobstructed by anchoring the
             // floating dialogue bubble cleanly in upper-left (Petitioner) or upper-right (Lord proclaiming)!
-            float bw = 380f;
+            float bw = 420f;
             bubbleBox.style.width = bw;
             bubbleBox.style.left = isLordSpeaking ? Mathf.Max(14f, w - bw - 14f) : 14f;
             bubbleBox.style.top = 34f;
@@ -637,9 +595,9 @@ namespace EmpireCraft.UI
             lbl.style.position = Position.Absolute;
             lbl.style.bottom = 8;
             if (leftSide) lbl.style.left = 10; else lbl.style.right = 10;
-            lbl.style.fontSize = 11;
+            lbl.style.fontSize = 14;
             lbl.style.color = (Color)TextGold;
-            lbl.style.backgroundColor = (Color)new Color32(22, 16, 14, 224);
+            lbl.style.backgroundColor = (Color)ShellColors.Alpha(ShellColors.Slot, .9f);
             SetBorder(lbl, 1, BorderMuted);
             lbl.style.paddingLeft = 7;
             lbl.style.paddingRight = 7;

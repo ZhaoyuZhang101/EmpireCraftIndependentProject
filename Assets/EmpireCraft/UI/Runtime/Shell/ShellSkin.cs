@@ -12,6 +12,8 @@ namespace EmpireCraft.UI
 
         public static void Apply(VisualElement root)
         {
+            // 自己画好的(像素横条、谱系树、疆域图)不动
+            if (root.ClassListContains("ec-raw") || root.ClassListContains("ec-wmap")) return;
             Dress(root);
             foreach (var child in root.Children()) Apply(child);
         }
@@ -47,7 +49,7 @@ namespace EmpireCraft.UI
 
             if (e.ClassListContains("ec-pbtn") || e.ClassListContains("ec-btn"))
             {
-                bool off = e.ClassListContains("ec-pb-off") || e.ClassListContains("ec-off"), strong = e.ClassListContains("ec-pb-gold") || e.ClassListContains("ec-pb-red");
+                bool off = e.ClassListContains("ec-pb-off") || e.ClassListContains("ec-off"), strong = on || e.ClassListContains("ec-pb-gold") || e.ClassListContains("ec-pb-red");
                 Frame(e, off ? ShellStyle.ButtonOff : strong ? ShellStyle.Button : ShellStyle.ButtonQuiet);
             }
             else if (e.ClassListContains("ec-arc-chip") || e.ClassListContains("ec-chip") || e.ClassListContains("ec-lockchip") || e.ClassListContains("ec-itile"))
@@ -63,8 +65,9 @@ namespace EmpireCraft.UI
                 e.style.borderBottomWidth = 0f;
             }
             else if (e.ClassListContains("ec-ptrack") || e.ClassListContains("ec-arc-track") || e.ClassListContains("ec-share")) { Frame(e, ShellStyle.None); Fill(e, ShellColors.Trough); }
+            else if (e.ClassListContains("ec-theme-card")) Frame(e, on ? ShellStyle.CellOn : ShellStyle.Cell);
             else if (e.ClassListContains("ec-medal") || e.ClassListContains("ec-arc-ava") || e.ClassListContains("ec-mappick")) Frame(e, ShellStyle.Slot);
-            else if (e.ClassListContains("ec-banner") || e.ClassListContains("ec-arc-group")) { Frame(e, ShellStyle.CellOn); }
+            else if (e.ClassListContains("ec-banner") || e.ClassListContains("ec-arc-group") || e.ClassListContains("ec-wiki-era-hd")) { Frame(e, ShellStyle.CellOn); }
             else if (e.ClassListContains("ec-toast"))
             {
                 Frame(e, ShellStyle.CellOn);
@@ -79,7 +82,7 @@ namespace EmpireCraft.UI
                 s.borderTopColor = s.borderBottomColor = s.borderLeftColor = s.borderRightColor = (Color)ShellColors.CardRing;
             }
             else if (e.ClassListContains("ec-ch")) { e.style.borderBottomWidth = 2f; e.style.borderBottomColor = (Color)ShellColors.Rule; e.style.paddingBottom = 5f; e.style.marginBottom = 7f; }
-            else if (e.ClassListContains("ec-lead")) { e.style.backgroundImage = new StyleBackground(StyleKeyword.None); Fill(e, ShellColors.Rule); e.style.height = 2f; }
+            else if (e.ClassListContains("ec-lead")) { e.style.backgroundImage = new StyleBackground(StyleKeyword.None); Fill(e, e.parent != null && e.parent.ClassListContains("ec-ch") ? new Color32(0, 0, 0, 0) : ShellColors.Rule); e.style.height = 2f; }
             else if (e.ClassListContains("ec-savename")) e.AddToClassList("ec-shell-input");
         }
 
@@ -88,6 +91,9 @@ namespace EmpireCraft.UI
         {
             l.style.textShadow = new TextShadow();
             l.style.unityFontStyleAndWeight = FontStyle.Normal;
+            // 史馆正文与输入控件的字色字号写在 EmpireShell.uss
+            if (l.ClassListContains("unity-base-field__label") || l.ClassListContains("unity-text-element--inner-input-field-component")) return;
+            foreach (var c in l.GetClasses()) if (c.StartsWith("ec-wiki-", System.StringComparison.Ordinal)) return;
             foreach (char tone in "grcyom")
                 if (l.ClassListContains("ec-t-" + tone)) { Ink(l, ShellColors.Tone(tone.ToString())); Size(l); return; }
             var p = l.parent;
