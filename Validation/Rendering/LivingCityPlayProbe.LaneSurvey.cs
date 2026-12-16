@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Pathfinding;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
@@ -105,6 +106,11 @@ namespace Orbis.Flat
         static async Task CheckLaneSurvey()
         {
             app.SetFieldSaveTestPause(true);
+            // A hidden editor can still deliver desktop wheel input. Keep
+            // this fixed camera under script control through the era change.
+            var panel=app.GetComponentInChildren<UIDocument>().rootVisualElement;
+            int ignored=0;
+            panel.RegisterCallback<WheelEvent>(e=>{ignored++;e.StopImmediatePropagation();},TrickleDown.TrickleDown);
             double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
             app.World.Day+=midday-Math.Floor(midday);
             float ppt=Mathf.PI*2/app.World.Width/site.Scale;
@@ -123,12 +129,35 @@ namespace Orbis.Flat
             Report($"GATES early motors={view.Riders.Count} open={wall.open} shut={wall.closed} same={wall.equal}");
             Check(!gates.Complete && wall.open>wall.closed && wall.equal && Graphs()==0,"gate order ignored at activation");
 
+            void FootState(string step)
+            {
+                var graphs=AstarPath.active.data.graphs.Where(g=>g?.name=="ORBIS · residential footpaths")
+                    .Select(g=>$"{g.graphIndex}/{g.CountNodes()}");
+                Report($"FOOT {step} #{view.Site?.Key} frame={Time.frameCount} era={view.Plan?.Era} " +
+                    $"zoom={nav.PixelsPerTile/ppt:F3} local={view.Frame.PixelsPerMetre:F3} routes={view.ValidationFootpaths} " +
+                    $"residents={view.ResidentCount} graphs=[{string.Join(",",graphs)}] height={Screen.height}");
+            }
             await CentreOn(site.Location,ppt*2.35f);
+            FootState("withdraw");
             CityMapLayer.PreviewEra=5;
             await Wait(()=>demo.InStreets && view.Site.Key==site.Key && view.Plan.Era==5 && view.Paved &&
                 view.ValidationSurvey?.Complete==true,"approach survey",55);
             var ready=view.ValidationSurvey;
+            FootState("approach");
+            // Without isolation one ordinary wheel increment moves the
+            // camera from 2.35 to 3.279 px/m, correctly spawning walkers.
+            var viewport=panel.Q("viewport");
+            int prior=ignored;
+            var simulated=new Event{type=EventType.ScrollWheel,mousePosition=viewport.worldBound.center,delta=new Vector2(0,-3)};
+            using(var nudge=WheelEvent.GetPooled(simulated))
+            {
+                nudge.target=viewport;
+                viewport.SendEvent(nudge);
+            }
             await Frames(44);
+            FootState("prepared");
+            Check(ignored>prior && Mathf.Abs(view.Frame.PixelsPerMetre-2.35f)<.01f,
+                "fixed district camera accepted a wheel event");
             Check(!view.ValidationFootpaths && view.ResidentCount==0 && !AstarPath.active.data.graphs.Any(g=>
                 g?.name=="ORBIS · residential footpaths"),"activated pedestrians while still on the district map");
             var origin=view.Frame.Centre;
