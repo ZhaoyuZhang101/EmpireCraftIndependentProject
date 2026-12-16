@@ -523,7 +523,16 @@ namespace Orbis.Flat
             {
                 if(rural && (lot.Zone==CityZone.Field || lot.Zone==CityZone.Park))CountryParcel(lot);
                 else if (lot.Zone == CityZone.Park) Fill(lot.Outline, Park, 236, true);
-                else if (lot.Zone == CityZone.Tribe) Fill(lot.Outline, beaten, 240, true);
+                else if (lot.Zone == CityZone.Tribe)
+                {
+                    var court=layout.Doorstep(lot);
+                    if(court==null)Fill(lot.Outline,beaten,240,true);
+                    else
+                    {
+                        Fill(court.Rim,beaten,212,true);
+                        if(court.Lane!=null)Fill(court.Lane,beaten,218,true);
+                    }
+                }
                 else if (lot.Zone == CityZone.Field)
                 {
                     var cover=fields?.Get(lot)??FarmCover.Survey;

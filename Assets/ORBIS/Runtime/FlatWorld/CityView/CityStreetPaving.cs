@@ -867,7 +867,10 @@ namespace Orbis.Flat
                         // LivingCitySurface follows the paid clearance and crop ledger.
                         break;
                     case CityZone.Tribe:
-                        Floor(shape, .026f, Tint(soil, C(221, 188, 141), .48), Surface.Earth, east); break;
+                        var court=layout.Doorstep(lot);
+                        if(court!=null)Farmyard(lot.Buildings[0],court,Tint(soil,C(179,151,112),.64));
+                        else Floor(shape, .026f, Tint(soil, C(221, 188, 141), .48), Surface.Earth, east);
+                        break;
                     case CityZone.Palace:
                         Floor(shape, .03f, C(189, 171, 143), Surface.Flags, axis); break;
                     case CityZone.Industry:

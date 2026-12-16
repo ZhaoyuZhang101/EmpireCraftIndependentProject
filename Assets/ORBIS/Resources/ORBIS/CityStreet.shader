@@ -201,6 +201,16 @@ Shader "ORBIS/CityStreet"
                         coverage=1.002+i.city.y/(i.city.y+4)*.066;
                     #endif
                 }
+                #ifdef CITY_PAVING
+                // Premultiply the packed earth rim into the snow, grass or
+                // stone that already lies beneath this parcel. A damp centre
+                // keeps the reflection tag used by the street compositor.
+                if(i.paint.z>.5 && i.paint.z<1.5 && i.paint.w < -19.5 && i.paint.w > -20.999)
+                {
+                    half w=smoothstep(0.h,.97h,(half)(-20-i.paint.w));
+                    return half4(result*w,w);
+                }
+                #endif
                 return half4(result,coverage);
             }
             ENDCG

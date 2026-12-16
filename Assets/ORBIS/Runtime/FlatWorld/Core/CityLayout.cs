@@ -125,6 +125,7 @@ namespace Orbis.Flat
             if(city.Site.UnwalledVillage)
             {
                 layout.SettleVillage(city);
+                layout.SurveyFarmyards(city);
                 return layout;
             }
             var occupied = new Dictionary<long, List<CityPoint[]>>();

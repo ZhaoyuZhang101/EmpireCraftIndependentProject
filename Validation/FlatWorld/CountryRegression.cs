@@ -71,6 +71,7 @@ internal static class CountryRegression
             if(++fail<18)Console.WriteLine(why);
         }
         int served=0,ruralAddresses=0,doors=0,backwards=0;
+        int paths=0,courts=0;
         void CheckFrontages(CityGrowth city,CityLayout layout)
         {
             var g=city.Graph;
@@ -93,6 +94,26 @@ internal static class CountryRegression
                     found=true;break;
                 }
                 if(!found)backwards++;
+                var court=layout.Doorstep(lot);
+                Check(court!=null,"missing village forecourt");
+                if(court==null)continue;
+                courts++;
+                var rim=court.Rim;
+                Check(rim.Length>=12 && CityGeometry.Contains(lot.Outline,home.Centre) &&
+                    rim.All(p=>CityGeometry.Contains(lot.Outline,p)),"village forecourt exceeds grant");
+                Check(Math.Abs(CityGeometry.SignedArea(rim))<Math.Abs(CityGeometry.SignedArea(lot.Outline))*.94,
+                    "square earth tile under home");
+                if(court.Lane==null)continue;
+                paths++;
+                var point=CityGeometry.Centroid(court.Lane);
+                Check(CityLayout.OnLand(city,point,court.Lane) && CityLayout.GroundOnBank(city,court.Lane) &&
+                    !city.Site.Interferes(court.Lane),"path over an unbuildable bank");
+                Check(!layout.Lots.Any(other=>other!=lot && CityGeometry.ConvexOverlap(court.Lane,other.Outline)),
+                    "doorway path runs into a neighbouring field or house");
+                Check(CityPoint.Dot(point-home.Centre,home.Axis.Perp)<0,"path behind home");
+                Check(g.Edges.Any(e=>e.Alive && !e.Bridge && e.Class!=StreetClass.Rail &&
+                    CityGeometry.SegmentDistance(court.End,g.PA(e),g.PB(e),out _)<=g.PavedHalfWidth(e.Class)+.01),
+                    "village alley falls short of the road");
             }
         }
         foreach(var trade in new[]{CountryTrade.Grain,CountryTrade.Pasture,CountryTrade.Forest,CountryTrade.Fish,CountryTrade.Mine})
@@ -341,6 +362,8 @@ internal static class CountryRegression
         Console.WriteLine($"Country villages={count} fields={fields} buildings={homes} lanes={lanes} total={acres/10000:F1} ha checks={checks} errors={fail}");
         Console.WriteLine($"Front doors surveyed={doors}, facing away from street={backwards}");
         Check(doors>0 && backwards==0,"backwards garden entrances");
+        Console.WriteLine($"Farmyards fitted={courts} connected={paths}/{doors}");
+        Check(courts==doors && paths>doors*.95,"missing rural entries");
         if(fail!=0)throw new Exception("country layout");
     }
 }
