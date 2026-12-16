@@ -64,7 +64,7 @@ namespace Orbis.Flat
                     a.Box(x,1.78f,2.029f,.62f,.055f,.022f,ochre);
                 }
             }
-            return nileHalls[k]=a.Finish("王宫 · 采光高窗与莲柱回廊"+(simplified?" · 远景":""));
+            return nileHalls[k]=a.FinishBuilding("王宫 · 采光高窗与莲柱回廊"+(simplified?" · 远景":""));
         }
 
         // The seat's own cultural hall remains the central residence. Twin entrance

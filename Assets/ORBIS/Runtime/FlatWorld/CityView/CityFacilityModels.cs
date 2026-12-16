@@ -16,7 +16,7 @@ namespace Orbis.Flat
             int period = tier >= 8 ? 3 : tier >= 6 ? 2 : tier >= 3 ? 1 : 0;
             var key = (kind, kind == CityBuildingKind.Academy ? Mathf.Clamp(tier, 1, 3) : period, progress, family);
             if (facilityModels.TryGetValue(key, out var mesh) && mesh) return mesh;
-            var b = new Builder();
+            var b = new Builder { RoofLine=kind==CityBuildingKind.FishingBoat ? float.PositiveInfinity : 3 };
             var style = StyleOf(family);
             var look = Looks[(int)style];
             var (span, length) = CityFacility.Size(kind);

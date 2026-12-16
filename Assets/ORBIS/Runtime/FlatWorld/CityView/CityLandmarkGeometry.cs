@@ -117,7 +117,8 @@ namespace Orbis.Flat
             art.points.Add(new Vector3(p.x*flipX,p.y,p.z*flipZ));
             art.normals.Add(n);
             art.colors.Add(color);
-            art.uv.Add(token is MediaWall or DialFace?new Vector2(u,token+v):new Vector2(v,token));
+            art.uv.Add(token is MediaWall or DialFace?new Vector2(u,token+v):
+                new Vector2(token==CityModernModels.RoofSurface?1:v,token));
         }
 
         // Wall: lower-left, upper-left, upper-right, lower-right. The facing
@@ -131,6 +132,8 @@ namespace Orbis.Flat
             bool swap=Vector3.Dot(n,facing)<0;
             if(swap)n=-n;
             n=new Vector3(n.x*flipX,n.y,n.z*flipZ);
+            if(token==0 && n.y>.3f && a.y>2.4f && b.y>2.4f && c.y>2.4f && e.y>2.4f)
+                token=(int)CityModernModels.RoofSurface;
             int i=art.points.Count;
             // The glazing token is separate from the shop/office occupancy
             // index. It never changes the alpha encoded by the street pass.

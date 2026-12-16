@@ -12,7 +12,8 @@ namespace Orbis.Flat
         Vector3 squareWind;
         int solarMinute;
         float plazaMoment;
-        float squareSnow, squareTemperature=18;
+        static readonly int RoofSnowId=Shader.PropertyToID("_CityRoofSnow");
+        float squareSnow, roofSnow, squareTemperature=18;
         float sampleAfter;
         double squareDay=double.NaN;
         FlatSkyRenderer squareSky;
@@ -47,14 +48,20 @@ namespace Orbis.Flat
             plazaMoment=SolarMinute();
             solarMinute=(int)plazaMoment;
             squareWind=SmokeWind(streetTime);
-            var world=site?.City?.World?.Map;
+            var world=Town?.WorkWorld ?? site?.City?.World?.Map;
             if(world!=null && (streetTime>=sampleAfter || double.IsNaN(squareDay) ||
                 System.Math.Abs(world.Day-squareDay)>.03))
             {
                 sampleAfter=streetTime+.33f;
                 squareDay=world.Day;
+                roofSnow=0;
                 if((uint)site.Tile<(uint)world.Count)
+                {
                     squareTemperature=new FlatMonthlyForcing(world.Day).Sample(world.Temperature,12*site.Tile);
+                    // Snow persists after the shower stops. Sample the same
+                    // seasonal cover as the land, only once per weather update.
+                    FlatEcology.SampleSurfaceSeason(world,site.Tile,world.Day,out _,out _,out roofSnow,out _);
+                }
                 squareSnow=0;
                 // Only fallout in a cold near-surface column can reach a
                 // pavement as snow. Ice aloft in summer is not ground ice.
@@ -67,6 +74,7 @@ namespace Orbis.Flat
                             Mathf.Clamp01((2-squareTemperature)*.5f);
                 }
             }
+            surface.SetFloat(RoofSnowId,world!=null ? roofSnow : 0);
             float rain=StreetRainAmount,temperature=squareTemperature,snow=squareSnow,seconds=streetDelta;
             bool shower=Town?.StreetShower.Active==true;
 #if UNITY_EDITOR
@@ -93,7 +101,7 @@ namespace Orbis.Flat
             plazaModels.Clear();
             plaza=default;
             squareDay=double.NaN;
-            squareSnow=0;
+            squareSnow=roofSnow=0;
             squareTemperature=18;
             sampleAfter=0;
             squareSky=null;

@@ -71,11 +71,50 @@ float CityPavementRain(inout half3 rgb,half3 light,float3 city,float3 n,float4 p
     return pool;
 }
 #else
+// Ground cover from FlatEcology, not the instantaneous snowfall rate.
+// The same pigment goes through the existing sky, sun, occlusion, night
+// and wet-film stages. No additive snow light or extra sampler is needed.
+float _CityRoofSnow;
+half3 CityRoofPigment(half3 albedo,float4 model,float up)
+{
+    bool reeds=model.w < -72.5;
+    float split=0;
+    [branch] if(reeds)
+    {
+        // Two bundle sizes, each filtered independently before it is
+        // narrower than a pixel. Never use the frame clock as a seed.
+        float crossSlope=model.z+.017*dot(model.xy,float2(.41,.79));
+        float px=fwidth(crossSlope);
+        float bundles=CityRainHash(floor(crossSlope*6.1)+float2(81.7,39.1))-.5;
+        float fibres=CityRainHash(floor(crossSlope*14.5)+float2(13.1,9.2))-.5;
+        split=bundles*.191*(1-smoothstep(.068,.19,px))
+            +fibres*.227*(1-smoothstep(.026,.079,px));
+        albedo*=1+split;
+    }
+    [branch] if(_CityRoofSnow>.001)
+    {
+        float slope=smoothstep(.32,.92,up);
+        float foot=max(fwidth(model.x),fwidth(model.y));
+        float drift=(CityFieldBands(model.xy*1.19+float2(11.1,17.3))-.5)*(1-smoothstep(.33,1.01,foot));
+        float snow=_CityRoofSnow*(.23+.77*slope);
+        // Thatch traps snow in the concavities between bundles. Leave
+        // sections of straw exposed on the steep runoff face, even in winter.
+        float fill=reeds ? snow+drift*.723-split*.75 : snow+drift*.44;
+        float cover=smoothstep(.064,reeds?1.11:.87,fill)*smoothstep(.0,.19,_CityRoofSnow);
+        // Normalised construction height excludes low plinths and steps
+        // on shared civic meshes. Reeds have their own explicit roof tag.
+        if(!reeds)cover*=smoothstep(.17,.355,model.z);
+        half3 cap=half3(.717h,.787h,.836h)*(.97+drift*.078);
+        albedo=lerp(albedo,cap,cover*(reeds?.854:.91));
+    }
+    return albedo;
+}
+
 void CityModelRain(inout half3 rgb,half3 light,float3 city,float3 n,float4 model,half3 albedo)
 {
     float wet=_CityRain.y;
     float up=saturate(n.y);
-    bool vehicle=model.w<0;
+    bool vehicle=model.w<0 && model.w>-71.5;
     float film=wet*(vehicle?.77+.23*up:.12+.69*up);
     half3 sky=light*half3(.52,.657,.804);
     rgb*=1-film*half3(.184,.155,.125);

@@ -7,7 +7,7 @@ namespace Orbis.Flat
     // models): huts by culture, the great house, kiln, stock pen, store on stilts, hearth, pole, stockade and gate.
     internal static partial class CityModernModels
     {
-        static readonly Color32 Thatch = C(0xc2a55a), ThatchDark = C(0xa88f4e), Mud = C(0xb99d78), Wattle = C(0x9a7f58), Timber = C(0x6b4d33),
+        static readonly Color32 Thatch = C(0x967e58), ThatchDark = C(0x826d50), Mud = C(0xb99d78), Wattle = C(0x9a7f58), Timber = C(0x6b4d33),
             Clay = C(0xb5673f), Rock = C(0x8f8a80), Ember = C(0xe2702a), Soot = C(0x3a312b), Hide = C(0xcdbb9a), Ochre = C(0xb8452f);
 
         static readonly Dictionary<int, Mesh> tribal = new Dictionary<int, Mesh>();
@@ -19,41 +19,74 @@ namespace Orbis.Flat
             return tribal[key] = b.Build(name);
         }
 
-        // The ring radii follow the original cone. Each course is turned
-        // under the one above it, with a short vertical fringe at its base.
+        // The lower course ends at the foot of the next fringe. Merely
+        // hanging a quad from an uninterrupted slope hides it inside the roof.
         static void ReedRoof(Builder b,float y,float radius,float rise,int sides,Color32 straw,int seed)
         {
-            Vector3 Point(int i,float t) => new Vector3(Mathf.Cos(i*Mathf.PI*2/sides)*radius*(1-t),
-                y+t*rise,Mathf.Sin(i*Mathf.PI*2/sides)*radius*(1-t));
-            int rows=seed+4;
+            Vector3 Point(int i,float t)
+            {
+                float angle=(i%sides)*Mathf.PI*2/sides;
+                float ripple=.032f*Mathf.Sin(3*angle+seed+5*t)*Mathf.Sin(t*Mathf.PI);
+                float r=radius*(1-t)*(1+.22f*t+ripple);
+                float hem=.083f*Mathf.Sin(3*angle+seed*2.1f+3*t)*(1-t);
+                return new Vector3(Mathf.Cos(angle)*r,y+t*rise+hem,Mathf.Sin(angle)*r);
+            }
+            int rows=radius<3 ? 4 : seed+5;
+            var fringe=Vector3.up*Mathf.Min(.108f,rise/rows*.19f);
+            var lash=Dim(Wattle,.813f);
             for(int j=0;j<rows;j++)
             {
                 float t=j/(float)rows, next=(j+1)/(float)rows;
+                var under=j+1==rows ? Vector3.zero : fringe;
                 for(int i=0;i<sides;i++)
                 {
                     var a=Point(i,t);var c=Point(i+1,t);
-                    var high=Point(i+1,next);var end=Point(i,next);
-                    var tint=Dim(straw,.86f+((i*7+j*3+seed)%5)*.055f);
+                    var high=Point(i+1,next)-under;var end=Point(i,next)-under;
+                    var tint=Dim(straw,.924f+((i*7+j*3+seed)%5)*.038f);
                     var normal=new Vector3(a.x,.6f,a.z);
-                    var over=Vector3.up*(j==0?.04f:.091f);
-                    b.Face(a,c,c-over,a-over,normal,Dim(tint,.65f));
-                    if(j+1==rows)b.Tri(a,c,high,normal,tint);
-                    else b.Face(a,c,high,end,normal,tint);
-                    if(j==rows-2)
+                    b.Face(a,c,c-fringe,a-fringe,normal,Dim(tint,.739f));
+                    if(j+1==rows)b.Tri(a,c,high,normal,tint,true);
+                    else b.Face(a,c,high,end,normal,tint,true);
+                    // Slim split-cane battens follow the pitch. Two ring
+                    // ropes cross the battens, a little above the cut ends.
+                    if((i+seed)%2==0 && j+1<rows)
                     {
-                        var lift=Vector3.up*.013f;
-                        b.Face(a+lift,c+lift,Vector3.Lerp(c,high,.137f)+lift,
-                            Vector3.Lerp(a,end,.137f)+lift,normal,Timber);
+                        var lift=Vector3.up*.025f;
+                        b.Face(Vector3.Lerp(a,c,.481f)+lift,Vector3.Lerp(a,c,.519f)+lift,
+                            Vector3.Lerp(end,high,.519f)+lift+fringe,
+                            Vector3.Lerp(end,high,.481f)+lift+fringe,normal,lash);
+                    }
+                    if(j==1 || j==rows-2)
+                    {
+                        var lift=Vector3.up*.067f;
+                        float Tie(int k)=>.204f+.045f*Mathf.Sin(2.4f*(k%sides)+j+seed);
+                        float l=Tie(i),r=Tie(i+1);
+                        b.Face(Vector3.Lerp(a,end,l)+lift,Vector3.Lerp(c,high,r)+lift,
+                            Vector3.Lerp(c,high,r+.068f)+lift,Vector3.Lerp(a,end,l+.068f)+lift,normal,lash);
                     }
                 }
             }
+            // Wound reed cap sits below the original high point so the
+            // simulation footprint, height and crossing clearances do not move.
+            b.Prism(0,y+rise-.173f,0,.21f,.145f,8,lash,Dim(straw,1.1f));
         }
 
-        static void EntryFrame(Builder b,float z,float width,float height)
+        const float DoorPanel=.06f, PorchStep=.362f, ShortStep=.123f;
+
+        static void EntryFrame(Builder b,float z,float width,float height,float step=PorchStep)
         {
             for(int i=-1;i<=1;i+=2)
                 b.Box(i*(width*.5f+.062f),0,z+.079f,.135f,height+.053f,.238f,Timber,Wattle);
             b.Box(0,height,z+.079f,width+.42f,.155f,.247f,Timber,Wattle);
+            b.Box(0,0,z+(.068f-step)*.5f,width+.34f,.086f,step+.068f,Dim(Rock,.79f),Dim(Rock,1.09f));
+            float sill=Mathf.Min(step,.147f);
+            b.Box(0,.086f,z+(.027f-sill)*.5f,width,.075f,sill+.027f,Timber,Wattle);
+            // A partly open planked shutter leaves the dark doorway visible.
+            float plank=width*.109f;
+            for(int i=0;i<3;i++)
+                b.Panel(-width*.5f+(i+.5f)*plank,.152f,z-.028f,plank*.95f,height-.182f,true,
+                    Dim(Timber,i==1?.94f:1.16f));
+            b.Panel(-width*.335f,height*.645f,z-.054f,width*.316f,.064f,true,Dim(Timber,.75f));
         }
 
 
@@ -69,13 +102,19 @@ namespace Orbis.Flat
                 switch (style)
                 {
                     case ModernStyle.East:
+                        // Recess the porch so the step meets the old approach
+                        // without moving the building centre or stretching its lot.
+                        const float recess=PorchStep-DoorPanel;
                         b.Prism(0, 0, 0, 3.1f * k, .8f, 10, Mud, Mud);
                         ReedRoof(b,.7f,3.7f*k,4.1f*k,10,thatch,variant);
-                        b.Box(0, 0, -3.2f * k, 1.5f, 1.5f, 1.6f*k, Mud, thatch);
-                        EntryFrame(b,-4.0f*k,.8f,1.2f);
-                        b.Panel(0, 0, -4.0f * k, .8f, 1.2f, true, Soot);
+                        b.RoofLine=1.5f;
+                        b.Box(0, 0, -3.2f*k+recess*.5f, 1.5f, 1.5f, 1.6f*k-recess, Mud, thatch);
+                        b.RoofLine=float.PositiveInfinity;
+                        EntryFrame(b,-4.0f*k+recess,.8f,1.2f);
+                        b.Panel(0, 0, -4.0f*k+recess, .8f, 1.2f, true, Soot);
                         break;
                     case ModernStyle.South:
+                        b.RoofLine=2.5f;
                         b.Box(0, 0, 0, 5.6f * k, 2.5f, 4.8f * k, Mud, Dim(Mud, 1.06f));
                         b.Box(0, 2.5f, 0, 5.9f * k, .35f, 5.1f * k, Dim(Mud, .9f), Dim(Mud, 1.06f));
                         b.Panel(0, 0, -2.4f * k, .9f, 1.7f, true, Soot);
@@ -94,15 +133,21 @@ namespace Orbis.Flat
                         break;
                     case ModernStyle.Earth:
                         ReedRoof(b,.4f,3.3f*k,4.2f*k-.4f,9,thatch,variant);
-                        EntryFrame(b,-3.25f*k,.9f,1.4f);
+                        // The low eave reaches the plinth, leaving only a
+                        // shallow sill in front of the covered entry.
+                        const float inset=ShortStep-DoorPanel;
+                        b.RoofLine=1.45f;
+                        b.Box(0,0,-2.6f*k+inset*.5f,1.25f,1.45f,1.3f*k-inset,Dim(Wattle,.9f),thatch);
+                        b.RoofLine=float.PositiveInfinity;
+                        EntryFrame(b,-3.25f*k+inset,.9f,1.4f,ShortStep);
                         b.Prism(0, 0, 0, 3.3f * k, .5f, 9, Dim(thatch, .85f), thatch);
-                        b.Panel(0, 0, -3.25f * k, .9f, 1.4f, true, Soot);
+                        b.Panel(0, 0, -3.25f*k+inset, .9f, 1.4f, true, Soot);
                         break;
                     default:
                         b.Prism(0, 0, 0, 3.0f * k, 1.6f, 10, Wattle, Wattle);
                         ReedRoof(b,1.5f,3.8f*k,3.4f*k,10,thatch,variant);
                         EntryFrame(b,-3.0f*k,.9f,1.36f);
-                        b.Panel(0, 0, -3.0f * k, .9f, 1.5f, true, Soot);
+                        b.Panel(0, 0, -3.0f * k, .9f, 1.36f, true, Soot);
                         break;
                 }
             });
@@ -125,7 +170,7 @@ namespace Orbis.Flat
                     var a=Roof(-9.1f,t);var c=Roof(9.1f,t);
                     var up=Vector3.up*.041f;
                     b.Face(a+up,c+up,Roof(9.1f,t+.146f)+up,Roof(-9.1f,t+.146f)+up,normal,
-                        Dim(Thatch,(j&1)==0?.87f:1.02f));
+                        Dim(Thatch,(j&1)==0?.87f:1.02f),true);
                     b.Face(a+up,c+up,c-up,a-up,normal,Dim(ThatchDark,.76f));
                 }
                 for(int i=-4;i<=4;i++)
@@ -177,7 +222,9 @@ namespace Orbis.Flat
             for (float x = -w / 2; x <= w / 2 + .1f; x += 2.8f) { b.Box(x, 0, -d / 2, .22f, 1.35f, .22f, Timber, Timber); b.Box(x, 0, d / 2, .22f, 1.35f, .22f, Timber, Timber); }
             for (float z = -d / 2 + 2.6f; z < d / 2; z += 2.6f) { b.Box(-w / 2, 0, z, .22f, 1.35f, .22f, Timber, Timber); b.Box(w / 2, 0, z, .22f, 1.35f, .22f, Timber, Timber); }
             b.Box(w / 2 - 2.6f, 0, d / 2 - 2.2f, 4.4f, 1.9f, 3.6f, Wattle, Thatch);
+            b.RoofLine=2.1f;
             b.Box(w / 2 - 2.6f, 1.9f, d / 2 - 2.2f, 5f, .3f, 4.2f, ThatchDark, Thatch);
+            b.RoofLine=float.PositiveInfinity;
             foreach (var (x, z, col) in new[] { (-4f, -2f, C(0x5b4636)), (-1f, 2.5f, C(0xd8cfc0)), (2.5f, -3f, C(0x7a5c40)), (-5.5f, 3f, C(0xd8cfc0)), (.5f, -1f, C(0x5b4636)) })
             { b.Box(x, .45f, z, 1.5f, .8f, .7f, col, col); b.Box(x + .9f, .9f, z, .5f, .5f, .5f, col, col); }
         });
@@ -188,7 +235,7 @@ namespace Orbis.Flat
             foreach (int sx in new[] { -1, 1 }) foreach (int sz in new[] { -1, 1 }) b.Box(sx * 1.1f, 0, sz * 1.1f, .25f, 1.6f, .25f, Timber, Timber);
             b.Box(0, 1.6f, 0, 3.2f, .2f, 3.2f, Timber, Timber);
             b.Prism(0, 1.8f, 0, 1.6f, 1.7f, 8, Wattle, Wattle);
-            b.Cone(0, 3.4f, 0, 2.1f, 2.2f, 8, Thatch);
+            ReedRoof(b,3.4f,2.1f,2.2f,8,Thatch,0);
             b.Box(0, 0, -1.9f, .2f, 1.8f, .2f, Timber, Timber);                             // notched log ladder
         });
 

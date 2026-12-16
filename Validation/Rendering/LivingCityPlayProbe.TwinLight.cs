@@ -45,6 +45,7 @@ namespace Orbis.Flat
             void Refresh()=>city.Tick(nav,demo.CityMaps,current,tile,0);
             Report($"LIGHT focus={current.Key} sun={nav.SurfaceMaterial.GetVector("_FlatSun")} clock={app.CalendarDay:R}");
             var full=Shot("bend-solar",true);
+            CheckRoofSnow(city,full);
             bool advanced=city.SoftCorners;
             Report($"LIGHT pcf={advanced} shader={SystemInfo.graphicsShaderLevel} colour={QualitySettings.activeColorSpace}");
             try

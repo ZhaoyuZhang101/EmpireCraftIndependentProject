@@ -192,7 +192,7 @@ namespace Orbis.Flat
                     // Ochre and lime render over earth, roofs of bundled rushes.
                     wall = region == Region.Earth ? 0xb76840 : terrace ? 0xd3ad7e :
                         east ? 0xc6ad87 : region == Region.North ? 0x9b7751 : 0xc9a37a;
-                    tile = terrace ? 0xb9956c : (v%3==0 ? 0x9f743c : v%3==1 ? 0xb08848 : 0xc19c58);
+                    tile = terrace ? 0xb9956c : (v%3==0 ? 0x846944 : v%3==1 ? 0x927951 : 0xa08a68);
                     paint = v % 2 == 0 ? 0x795032 : 0x995234;
                 }
                 if (era == 4)
@@ -234,11 +234,14 @@ namespace Orbis.Flat
             internal Mesh Build()
             {
                 Facades();
+                int roofStart = vertices.Count;
                 if (terrace) RoofTerrace();
                 else PitchedRoof();
                 float peak = 0;
                 foreach (var p in vertices) peak = Mathf.Max(peak, p.y);
-                foreach (var p in vertices) uv.Add(new Vector2(p.y / peak, 0));
+                float roofTag = era == 1 && !terrace ? CityModernModels.ReedSurface : CityModernModels.RoofSurface;
+                for (int i=0; i<vertices.Count; i++)
+                    uv.Add(new Vector2(vertices[i].y / peak, i>=roofStart && normals[i].y>.3f ? roofTag : 0));
                 // Only the glass quad carries a room key. Use the same keys in
                 // both mesh resolutions so the house never changes at a zoom stop.
                 foreach (var pane in panes)

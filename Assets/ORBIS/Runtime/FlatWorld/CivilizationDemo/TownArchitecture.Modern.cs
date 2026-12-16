@@ -80,7 +80,7 @@ namespace Orbis.Flat
             {
                 var a = new Form(simplified);
                 BuildModernInto(a, kind, v);
-                mesh = a.Finish($"Modern {kind} {(char)('A' + v)}{(simplified ? " · atlas" : " · local")}");
+                mesh = a.FinishBuilding($"Modern {kind} {(char)('A' + v)}{(simplified ? " · atlas" : " · local")}");
                 modernBuildings[key] = mesh;
             }
             return mesh;

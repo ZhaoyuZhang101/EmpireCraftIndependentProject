@@ -13,28 +13,38 @@ namespace Orbis.Flat
     /// </summary>
     internal static partial class CityModernModels
     {
+        // UV0.y is a per-face token in CityStreet. Keep UV0.x free for
+        // construction reveal. Unmarked meshes include trees and livestock.
+        internal const float RoofSurface = -72, ReedSurface = -73;
+
         sealed class Builder
         {
             readonly List<Vector3> v = new List<Vector3>(), n = new List<Vector3>();
             readonly List<Color32> c = new List<Color32>(); readonly List<int> t = new List<int>();
+            readonly List<Vector2> uv = new List<Vector2>();
+            public float RoofLine = float.PositiveInfinity;
 
             // A quad seen from outside; the winding is fixed up from the outward direction.
-            public void Face(Vector3 a, Vector3 b, Vector3 cc, Vector3 d, Vector3 outward, Color32 col)
+            public void Face(Vector3 a, Vector3 b, Vector3 cc, Vector3 d, Vector3 outward, Color32 col, bool reed = false)
             {
                 Vector3 normal = Vector3.Cross(b - a, cc - a).normalized;
                 if (Vector3.Dot(normal, outward) < 0) { var s = b; b = d; d = s; normal = -normal; }
                 int i = v.Count;
                 v.Add(a); v.Add(b); v.Add(cc); v.Add(d);
-                for (int k = 0; k < 4; k++) { n.Add(normal); c.Add(col); }
+                float tag = reed ? ReedSurface : normal.y > .3f && a.y >= RoofLine && b.y >= RoofLine &&
+                    cc.y >= RoofLine && d.y >= RoofLine ? RoofSurface : 0;
+                for (int k = 0; k < 4; k++) { n.Add(normal); c.Add(col); uv.Add(new Vector2(0,tag)); }
                 t.Add(i); t.Add(i + 1); t.Add(i + 2); t.Add(i); t.Add(i + 2); t.Add(i + 3);
             }
 
-            public void Tri(Vector3 a, Vector3 b, Vector3 cc, Vector3 outward, Color32 col)
+            public void Tri(Vector3 a, Vector3 b, Vector3 cc, Vector3 outward, Color32 col, bool reed = false)
             {
                 Vector3 normal = Vector3.Cross(b - a, cc - a).normalized;
                 if (Vector3.Dot(normal, outward) < 0) { var s = b; b = cc; cc = s; normal = -normal; }
                 int i = v.Count; v.Add(a); v.Add(b); v.Add(cc);
-                for (int k = 0; k < 3; k++) { n.Add(normal); c.Add(col); }
+                float tag = reed ? ReedSurface : normal.y > .3f && a.y >= RoofLine && b.y >= RoofLine &&
+                    cc.y >= RoofLine ? RoofSurface : 0;
+                for (int k = 0; k < 3; k++) { n.Add(normal); c.Add(col); uv.Add(new Vector2(0,tag)); }
                 t.Add(i); t.Add(i + 1); t.Add(i + 2);
             }
 
@@ -121,7 +131,7 @@ namespace Orbis.Flat
             public Mesh Build(string name)
             {
                 float top = .01f; foreach (var p in v) top = Mathf.Max(top, p.y);
-                var uv = new List<Vector2>(v.Count); foreach (var p in v) uv.Add(new Vector2(Mathf.Clamp01(p.y / top), 0));
+                for (int i=0;i<v.Count;i++) uv[i]=new Vector2(Mathf.Clamp01(v[i].y / top),uv[i].y);
                 var mesh = new Mesh { name = name, hideFlags = HideFlags.DontSave };
                 if (v.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
                 mesh.SetVertices(v); mesh.SetNormals(n); mesh.SetColors(c); mesh.SetUVs(0, uv); mesh.SetTriangles(t, 0, true);
@@ -197,7 +207,7 @@ namespace Orbis.Flat
             long key = ((long)kind << 58) | ((long)style << 56) | ((long)(w & 0xfff) << 40) | ((long)(d & 0xfff) << 24) | ((long)(storeys & 0xff) << 8) | (uint)(variant & 0xff);
             if (kind == CityBuildingKind.Warehouse && detailedDock) key |= 1L << 55;
             if (cache.TryGetValue(key, out var mesh) && mesh) return mesh;
-            var b = new Builder(); var look = Looks[(int)style];
+            var b = new Builder { RoofLine=2.4f }; var look = Looks[(int)style];
             width = w / 2f; depth = d / 2f;
             switch (kind)
             {
@@ -468,7 +478,7 @@ namespace Orbis.Flat
         public static Mesh Station()
         {
             if (station) return station;
-            var b = new Builder(); Color32 wall = Looks[0].Brick[4], roof = Slate;
+            var b = new Builder { RoofLine=2.4f }; Color32 wall = Looks[0].Brick[4], roof = Slate;
             b.Box(0, 0, 0, StationWidth, 9, StationDepth * .6f, wall, RoofGrey);
             const int ribs = 6; float half = StationDepth * .3f;
             for (int i = 0; i < ribs; i++)

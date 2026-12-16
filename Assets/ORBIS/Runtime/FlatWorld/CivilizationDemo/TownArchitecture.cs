@@ -136,7 +136,7 @@ namespace Orbis.Flat
             }
             else CultureBuilding(art, style, kind);
             string form = alternateHouse ? " " + (char)('A' + houseVariant) : "";
-            return buildings[index] = art.Finish(style + " " + kind + form + (simplified ? " · atlas" : " · local"));
+            return buildings[index] = art.FinishBuilding(style + " " + kind + form + (simplified ? " · atlas" : " · local"));
         }
 
         public static GameObject Scaffold(Transform parent, TownBuildingKind kind)
@@ -941,6 +941,10 @@ namespace Orbis.Flat
 
             internal Mesh Finish(string name) => Finish(name,0);
 
+            // Opt in only static building prototypes. The same Form is used
+            // to author people, rain gear, vehicles, livestock and furniture.
+            internal Mesh FinishBuilding(string name) => Finish(name,CityModernModels.RoofSurface);
+
             internal Mesh Finish(string name,float surfaceTag)
             {
                 var mesh = new Mesh { name = name, hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild };
@@ -952,8 +956,11 @@ namespace Orbis.Flat
                 var heights = new List<Vector2>(vertices.Count);
                 Bounds bounds = mesh.bounds;
                 float scale = .999f / Mathf.Max(.001f, bounds.size.y);
-                foreach (Vector3 vertex in vertices)
-                    heights.Add(new Vector2(.0005f + (vertex.y - bounds.min.y) * scale, surfaceTag));
+                for(int i=0;i<vertices.Count;i++)
+                {
+                    float tag=surfaceTag==CityModernModels.RoofSurface && normals[i].y<=.3f ? 0 : surfaceTag;
+                    heights.Add(new Vector2(.0005f + (vertices[i].y - bounds.min.y) * scale, tag));
+                }
                 mesh.SetUVs(0, heights);
                 return mesh;
             }

@@ -244,7 +244,7 @@ namespace Orbis.Flat
             }
             else if(role==CountryTrade.Pasture)Byre();
             else Yard();
-            return ruralWorks[key]=f.Finish($"Rural {role} {culture} era {age} {(compact?"store":"yard")} {(detailed?"local":"atlas")}");
+            return ruralWorks[key]=f.FinishBuilding($"Rural {role} {culture} era {age} {(compact?"store":"yard")} {(detailed?"local":"atlas")}");
         }
     }
 }

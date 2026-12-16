@@ -149,7 +149,7 @@ namespace Orbis.Flat
             {
                 var art = new Form(simplified);
                 BuildAcademyGeometry(art, style, tier);
-                academyMeshes[idx] = art.Finish($"{style} Academy Lv{tier}" + (simplified ? " · atlas" : " · local"));
+                academyMeshes[idx] = art.FinishBuilding($"{style} Academy Lv{tier}" + (simplified ? " · atlas" : " · local"));
             }
             return Instance(parent, $"{style} Academy Lv{tier}", academyMeshes[idx]);
         }

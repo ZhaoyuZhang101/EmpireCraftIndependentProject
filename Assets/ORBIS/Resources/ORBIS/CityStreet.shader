@@ -15,6 +15,7 @@ Shader "ORBIS/CityStreet"
         [HideInInspector] _SkyClock ("Clock", Float) = 0
         [HideInInspector] _FlatAtmosphere ("Air", Float) = 0
         [HideInInspector] _SkyTex ("Sky", 2D) = "black" {}
+        [HideInInspector] _CityRoofSnow ("Seasonal roof snow", Range(0,1)) = 0
     }
     SubShader
     {
@@ -43,12 +44,12 @@ Shader "ORBIS/CityStreet"
             float4 _CityWindowLight;
             // Liquid, surface film, retained depressions, geographic weather time.
             float4 _CityRain;
-            #include "CityStreetWet.cginc"
             #include "CityInteriorRain.cginc"
             #ifndef CITY_PAVING
             #include "CityLandmarkLighting.cginc"
             #include "CityFieldSurface.cginc"
             #endif
+            #include "CityStreetWet.cginc"
             struct Input
             {
                 float4 vertex : POSITION;
@@ -106,6 +107,16 @@ Shader "ORBIS/CityStreet"
                 // A pane shares its key at all four vertices. Local building
                 // coordinates remain fixed as the camera moves or crosses LODs.
                 if(v.uv.y == -4) o.paint=float4(v.vertex.xyz,-1);
+                else if(v.uv.y==-72 && _CityRoofSnow>.001)
+                    o.paint=float4(v.vertex.xz,v.uv.x,v.uv.y);
+                else if(v.uv.y==-73)
+                {
+                    // The fibre axis follows each face's pitch in object space.
+                    // It cannot slide when the neighbouring district takes focus.
+                    float across=dot(v.vertex.xz,float2(-v.normal.z,v.normal.x))*
+                        rsqrt(max(.001,dot(v.normal.xz,v.normal.xz)));
+                    o.paint=float4(v.vertex.xz,across,v.uv.y);
+                }
                 else if(v.uv.y>=-148 && v.uv.y<=-146)
                 {
                     float baseSpan=min(length(unity_ObjectToWorld._m00_m10_m20),length(unity_ObjectToWorld._m02_m12_m22));
@@ -130,7 +141,9 @@ Shader "ORBIS/CityStreet"
             {
                 half3 albedo = i.pigment.rgb;
                 #ifndef CITY_PAVING
-                [branch] if(i.paint.w < -1.5)
+                [branch] if(i.paint.w < -71.5)
+                    albedo=CityRoofPigment(albedo,i.paint,i.normal.y);
+                else if(i.paint.w < -1.5)
                     albedo=CityFieldPigment(albedo,i.city.xz,i.paint);
                 else if (abs(i.pigment.a - .862745h) < .015h && abs(i.normal.y)<.82h)
                 {
