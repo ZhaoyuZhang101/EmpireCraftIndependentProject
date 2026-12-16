@@ -37,7 +37,7 @@ namespace EmpireCraft.Core
         sealed class Survey
         {
             public readonly GatheringSite?[] Sites = new GatheringSite?[4];
-            public int Terrain, Territory = -1;
+            public int Terrain, Territory = -1, GroundRevision;
             public FlatTerrainFacts Facts;
             public FlatGeographicSurface Surface;
             public bool LocalCrew;
@@ -70,6 +70,7 @@ namespace EmpireCraft.Core
                 Array.Clear(s.Sites, 0, s.Sites.Length);
                 s.Terrain = map.EffectiveTerrainRevision; s.Territory = city.World.TerritoryRevision;
                 s.Facts = map.Facts; s.Surface = map.GeographicSurface;
+                s.GroundRevision++;
                 SurveyCity(city, s);
             }
             var found = s.Sites[(int)kind];

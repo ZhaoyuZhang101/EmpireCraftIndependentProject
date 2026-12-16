@@ -116,6 +116,46 @@ public static partial class RulesChecks
         local=stocks.CityStock(key);
         Check(Boat().Cargo.Fish==caught.Cargo.Fish && Boat().Id==caught.Id && local.Fish==0,
             "A returning boat survives an actual dual-file campaign round trip.");
+        // A remote claim and a village roster refresh can occur many times
+        // during a month. Neither can move this shore or relaunch its boat.
+        int previousThread=FrameStamp.MainThread;
+        try
+        {
+            FrameStamp.MainThread=Environment.CurrentManagedThreadId;
+            void Refresh(bool region)
+            {
+                if(region)world.TerritoryRevision++;
+                else RuralSettlementSystem.Touch();
+                CityGatheringSites.CollectWorkers(owner,9,workers);
+            }
+            // Measure the two event sources independently, after the base
+            // city's zone table for each series is warm.
+            long bytes=0;
+            foreach(bool region in new[]{true,false})
+            {
+                Refresh(region);
+                long start=GC.GetAllocatedBytesForCurrentThread();
+                for(int i=0;i<12;i++)Refresh(region);
+                bytes+=GC.GetAllocatedBytesForCurrentThread()-start;
+            }
+            Check(bytes==0 && Boat().Longitude==caught.Longitude && Boat().Cargo.Fish==caught.Cargo.Fish,
+                $"A remote revision rebuilt the local crew or moved its catch ({bytes} bytes).");
+        }
+        finally { FrameStamp.MainThread=previousThread; }
+        int villageTile=map.Index(b.x,b.y);
+        WorldOps.ReleaseTile(world,owner,villageTile);
+        CityGatheringSites.CollectWorkers(owner,9,workers);
+        Check(workers.All(job=>job.Kind!=CityWorkKind.Fish || job.Target!=id) && local.Fish==0,
+            "The previous port kept directing a released village.");
+        WorldOps.ClaimTile(world,owner,villageTile);
+        Check(Boat().Cargo.Fish==caught.Cargo.Fish && local.Fish==0,"Reclaiming a landing duplicated or lost its load.");
+        b.trade=LivelihoodSystem.Farm;
+        RuralSettlementSystem.Touch();
+        CityGatheringSites.CollectWorkers(owner,9,workers);
+        Check(workers.All(job=>job.Kind!=CityWorkKind.Fish || job.Target!=id),"A farmer retained a visible fishing shift.");
+        b.trade=LivelihoodSystem.Fish;
+        RuralSettlementSystem.Touch();
+        Check(Boat().Cargo.Fish==caught.Cargo.Fish,"Resuming fishing lost a saved load.");
         Step(11);
         Step(11);
         Check(local.Fish==caught.Cargo.Fish && stocks.Camp.Fish==stocks.RealmStock(owner.Realm.Id).Fish &&

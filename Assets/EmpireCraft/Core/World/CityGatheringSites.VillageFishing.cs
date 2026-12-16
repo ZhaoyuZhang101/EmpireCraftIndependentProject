@@ -14,13 +14,15 @@ namespace EmpireCraft.Core
         sealed class VillageLanding
         {
             internal RuralSettlement Home;
+            internal int Origin;
             internal GatheringSite Site;
             internal bool Available,Idle;
         }
 
         sealed class FishingGrounds
         {
-            internal int Settlements=-1,Territory=-1,Terrain=-1;
+            internal int Settlements=-1,Territory=-1,Terrain=-1,GroundRevision=-1;
+            internal NaturalProvinceMap Provinces;
             internal FlatTerrainFacts Facts;
             internal FlatGeographicSurface Surface;
             internal readonly List<VillageLanding> Sites=new();
@@ -33,16 +35,34 @@ namespace EmpireCraft.Core
             if(!ReferenceEquals(world,EmpireWorld.Current) || world.Map.NaturalProvinces==null)return null;
             var map=world.Map;
             var entry=GroundsByPort.GetOrCreateValue(city);
-            if(entry.Settlements==RuralSettlementSystem.Revision && entry.Territory==world.TerritoryRevision &&
+            if(entry.Settlements==RuralSettlementSystem.Revision &&
                 entry.Terrain==map.EffectiveTerrainRevision && entry.Facts==map.Facts &&
-                entry.Surface==map.GeographicSurface)return entry.Sites;
+                entry.Surface==map.GeographicSurface && entry.Provinces==map.NaturalProvinces)
+            {
+                if(entry.Territory==world.TerritoryRevision)return entry.Sites;
+                // Checking the harbour compares this city's claimed cells.
+                // Avoid rebuilding its zone index when only a peer expanded.
+                if(entry.GroundRevision>=0)
+                {
+                    TryFind(city,GatheringKind.Fish,out _);
+                    if(Surveys.TryGetValue(city,out var local) && local.GroundRevision==entry.GroundRevision)
+                    {
+                        entry.Territory=world.TerritoryRevision;
+                        return entry.Sites;
+                    }
+                }
+            }
             entry.Settlements=RuralSettlementSystem.Revision;
             entry.Territory=world.TerritoryRevision;
             entry.Terrain=map.EffectiveTerrainRevision;
             entry.Facts=map.Facts;
             entry.Surface=map.GeographicSurface;
-            entry.Sites.Clear();
-            bool surveyed=false;
+            // Regional notices are global, but a distant change doesn't move
+            // this shore. Reuse a survey only for the same holding and origin
+            // on the same graph of owned ground and province boundaries.
+            bool surveyed=false,reuse=entry.Provinces==map.NaturalProvinces;
+            entry.Provinces=map.NaturalProvinces;
+            int count=0;
             RuralSettlement served=null;
             foreach(var village in RuralSettlementSystem.InCityShared(city))
             {
@@ -52,6 +72,9 @@ namespace EmpireCraft.Core
                 {
                     if(TryFind(city,GatheringKind.Fish,out var main))
                         served=ProvincialEconomy.Recipient(city,main.Tile,new TownCargo{Fish=1});
+                    int revision=Surveys.TryGetValue(city,out var parent) ? parent.GroundRevision : -1;
+                    reuse&=revision>=0 && entry.GroundRevision==revision;
+                    entry.GroundRevision=revision;
                     surveyed=true;
                 }
                 // A skiff paid for before the central harbour moved remains
@@ -59,8 +82,13 @@ namespace EmpireCraft.Core
                 if(served==village && village.fishing_boat==null)continue;
                 int tile=map.Index(village.x,village.y);
                 if(tile<0 || world.TileCity[tile]!=city.Id)continue;
-                var berth=new VillageLanding {Home=village,Idle=OverlandEconomyDirector.GetSuburbanPopulation(world,village,city)<1};
-                entry.Sites.Add(berth);
+                if(count==entry.Sites.Count)entry.Sites.Add(new VillageLanding());
+                var berth=entry.Sites[count++];
+                berth.Idle=OverlandEconomyDirector.GetSuburbanPopulation(world,village,city)<1;
+                if(reuse && berth.Home==village && berth.Origin==tile)continue;
+                berth.Home=village;
+                berth.Origin=tile;
+                berth.Available=false;
                 if(!MayTouchWater(map,tile) || !SettlementGround.TryFooting(map,tile,true,out var foot) ||
                     !FindDock(city,foot,true,out berth.Site))continue;
                 // The rendered shoreline can include a tiny dry apron inside
@@ -70,6 +98,7 @@ namespace EmpireCraft.Core
                 berth.Available=world.TileCity[shore]<0 ||
                     map.NaturalProvinces.ProvinceAt(shore)==map.NaturalProvinces.ProvinceAt(tile);
             }
+            if(count<entry.Sites.Count)entry.Sites.RemoveRange(count,entry.Sites.Count-count);
             return entry.Sites;
         }
 
