@@ -55,6 +55,9 @@ namespace Orbis.Flat
             int collection=GC.CollectionCount(0);
             double hour=app.CalendarDay;
             long memory=GC.GetAllocatedBytesForCurrentThread();
+#if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
+            int previousRender=rendered,skipped=0;
+#endif
             double stamp=Time.realtimeSinceStartupAsDouble;
             for(int j=0;j<n;j++)
             {
@@ -90,7 +93,16 @@ namespace Orbis.Flat
                 batches[j]=street.Batches;
                 gen[j]=GC.CollectionCount(0)-collection;
                 profile?.Record(j);
+#if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
+                if(rendered-previousRender!=1)skipped++;
+                previousRender=rendered;
+#endif
             }
+#if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
+            Report($"CAMERA drive-{target.Key} rendered-once={n-skipped}/{n}");
+            Check(skipped==0,"a measured frame skipped or doubled the Game camera");
+            Shot($"drive-{target.Key}-exit");
+#endif
             profile?.Save(frames);
             var csv=new System.Text.StringBuilder("frame,ms,inputMs,ppm,walkers,houses,batches,site,mainThreadBytes,collections\n");
             for(int i=0;i<n;i++)
@@ -147,6 +159,13 @@ namespace Orbis.Flat
                             Check(curved.ready>0 && curved.fine>0,"no detailed wall bends warmed before the wheel gesture");
                         continue;
                     }
+                    if(Mode=="DayBench")
+                    {
+                        app.SetFieldSaveTestPause(true);
+                        double local=.5-s.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                        app.World.Day+=local-Math.Floor(local);
+                        app.SetFieldSaveTestPause(false);
+                    }
                     foreach(float ppm in new[]{2.35f,5f,13f,38f})
                     {
                         double enter=Time.realtimeSinceStartupAsDouble;
@@ -161,6 +180,9 @@ namespace Orbis.Flat
                         int n=96;
                         double[] frame=new double[n], cpu=new double[n];
                         long[] alloc=new long[n];
+#if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
+                        int beginRender=rendered;
+#endif
                         double t=Time.realtimeSinceStartupAsDouble;
                         for(int i=0;i<n;i++)
                         {
@@ -168,6 +190,9 @@ namespace Orbis.Flat
                             double now=Time.realtimeSinceStartupAsDouble;
                             frame[i]=(now-t)*1000;t=now;
                         }
+#if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
+                        Check(rendered-beginRender==n,"bench camera count differs from sample count");
+#endif
                         for(int i=0;i<n;i++)
                         {
                             long before=GC.GetAllocatedBytesForCurrentThread();
