@@ -65,6 +65,7 @@ SHADERS = [
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/FlatMap.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/LocalSurface.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/WildlifeActors.shader",
+    "Assets/ORBIS/Resources/ORBIS/FlatWorld/WildlifeModels.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/TownMapRoad.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/TownRailStation.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/NaturalGeographyInk.shader",
@@ -90,6 +91,7 @@ SHADERS = [
     "Assets/ORBIS/Editor/VegetationDiversityProbe.shader",
     "Assets/ORBIS/Editor/AmbientLifeProbe.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownGroundShadow.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownArchitecture.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownAcademyInterior.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownVolleyGlint.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/RegionalRoof.shader",
@@ -124,8 +126,34 @@ def verify_surface_light_properties():
     print(f"PASS shared surface lighting declarations on {len(shaders)} shaders")
 
 
+def verify_instancing_retention():
+    # Unity's Strip Unused checks serialized materials at build time.
+    # enableInstancing on a material created in C# cannot rescue a stripped
+    # player variant. Native compiler success alone misses that failure.
+    folder = ROOT / "Assets/ORBIS/Resources/ORBIS"
+    pinned = set()
+    for material in folder.rglob("*.mat"):
+        source = material.read_text(encoding="utf-8-sig")
+        if re.search(r"^\s*m_EnableInstancingVariants:\s*1\s*$", source, re.M):
+            pinned.update(re.findall(r"\bm_Shader:\s*\{[^}]*guid:\s*([0-9a-f]{32})", source))
+    missing = []
+    count = 0
+    for shader in sorted(folder.rglob("*.shader")):
+        if not re.search(r"^\s*#pragma\s+multi_compile_instancing\b", shader.read_text(encoding="utf-8-sig"), re.M):
+            continue
+        count += 1
+        meta = shader.with_suffix(".shader.meta").read_text(encoding="utf-8-sig")
+        guid = re.search(r"^guid:\s*([0-9a-f]{32})", meta, re.M)
+        if not guid or guid.group(1) not in pinned:
+            missing.append(shader.relative_to(folder).as_posix())
+    if missing:
+        raise ValueError("Missing instanced Resources materials for " + ", ".join(missing))
+    print(f"PASS {count} instanced shaders referenced by serialized Resources materials")
+
+
 def main():
     verify_surface_light_properties()
+    verify_instancing_retention()
     passed = 0
     for relative in SHADERS:
         path = ROOT / relative
@@ -143,8 +171,7 @@ def main():
             for variants in ("CITY_CANOPY CITY_HEIGHT", "CITY_PAVING", "HAN_STREET"):
                 if f"#pragma multi_compile_local __ {variants}" in source:
                     street += tuple(variants.split())
-            # Picking and geographic tree draws support both individual and instanced meshes.
-            instances = (False, True) if path.name in ("TownCrowdPicking.shader", "PhysicalTrees.shader", "PhysicalGrass.shader", "CityStreet.shader", "CityViewEvolution.shader", "HanPixel.shader") and "#pragma multi_compile_instancing" in source else (False,)
+            instances = (False, True) if "#pragma multi_compile_instancing" in source else (False,)
             pcf = (False, True) if "#pragma multi_compile_local __ CITY_SOFT_SHADOW" in source else (False,)
             for gamma, stage, pose, instanced, local, soft in product((False, True), ("vertex", "fragment"), poses, instances, street, pcf):
                 entry = re.search(rf"#pragma\s+{stage}\s+(\w+)", source).group(1)
