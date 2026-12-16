@@ -159,7 +159,7 @@ namespace Orbis.Flat
                             Check(curved.ready>0 && curved.fine>0,"no detailed wall bends warmed before the wheel gesture");
                         continue;
                     }
-                    if(Mode=="DayBench")
+                    if(Mode=="DayBench" || Mode=="LayerCost")
                     {
                         app.SetFieldSaveTestPause(true);
                         double local=.5-s.Location.Longitude/(2*Math.PI)-app.CalendarDay;
@@ -177,6 +177,13 @@ namespace Orbis.Flat
                         double first=Time.realtimeSinceStartupAsDouble-enter;
                         var city=demo.Streets;
                         await Frames(38);
+#if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
+                        if(Mode=="LayerCost")
+                        {
+                            ProbeLayerCost(s.Key,ppm);
+                            continue;
+                        }
+#endif
                         int n=96;
                         double[] frame=new double[n], cpu=new double[n];
                         long[] alloc=new long[n];
