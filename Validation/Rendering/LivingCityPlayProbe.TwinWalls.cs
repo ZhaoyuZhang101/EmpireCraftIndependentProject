@@ -160,6 +160,8 @@ namespace Orbis.Flat
                             }
                             Report($"  COURTS {neighbour.Site.Key} served={courts} largest-gap={worst:F2}m");
                             if(courts<10 || worst>.01)failed++;
+                            Report($"  CENSUS {neighbour.Site.Key} residents={neighbour.Site.Population} plan={neighbour.Plan.City.Population}");
+                            if(neighbour.Site.Population!=neighbour.Plan.City.Population)failed++;
                         }
                         foreach(var road in graph.Edges)
                         {

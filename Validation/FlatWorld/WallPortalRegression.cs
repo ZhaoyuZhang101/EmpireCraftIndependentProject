@@ -84,11 +84,12 @@ internal static class WallPortalRegression
             var site=new CitySite{HalfExtent=330,Terrain=new Terrain(0),Seed=(ulong)(335+k),
                 RuralStage=k%3,Trade=(CountryTrade)(k%5)};
             site.AddTrunks(.1,3.2);
+            int occupants=new[]{48,315,600,1177,1812,3200}[k%6];
             var neighbour=new CityGrowth(site);
-            neighbour.Grow(0,600);
+            neighbour.Grow(0,occupants);
             var parcels=CityLayout.Build(neighbour);
             parcels.FinishApproaches(neighbour);
-            var published=new CityVillageChart(site,default,new CityPoint(1,0),new CityPoint(0,1)).Roads();
+            var published=new CityVillageChart(site,default,new CityPoint(1,0),new CityPoint(0,1),occupants).Roads();
             var lanes=neighbour.Graph.Edges.Where(e=>e.Alive && e.Class<StreetClass.Expressway).ToArray();
             Check(lanes.Length==published.Length && lanes.All(e=>published.Any(r=>
                 (neighbour.Graph.PA(e)-r.A).Length<.01 && (neighbour.Graph.PB(e)-r.B).Length<.01)),
