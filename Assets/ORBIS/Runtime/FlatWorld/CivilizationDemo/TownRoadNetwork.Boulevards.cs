@@ -84,6 +84,104 @@ namespace Orbis.Flat
 
     internal sealed partial class TownRoadNetwork
     {
+        // Coarse A* cells may run past a newly built farm or double back
+        // along a headland after each end has snapped to its local street.
+        // Keep the funded project, its tile stamps and both actual mouths.
+        // No intercity, pass or water crossing is eligible for this shortcut.
+        TownMapRoad PaidVillageCollector(Link link,int[] tiles,CityStreetAccess left,CityStreetAccess right)
+        {
+            var a=link.A;var b=link.B;
+            if(link.Construction==null || link.Construction.UsesMountainPass || tiles.Length>10 ||
+                boundWorld==null || a.Village==b.Village || a.City?.Realm==null || a.City!=b.City ||
+                left==null || right==null || left.Pioneer || right.Pioneer || left.Era<4 || right.Era<4 ||
+                a.Scale<=0 || b.Scale<=0)return null;
+            foreach(var t in tiles)
+                if(map.Buildings[t]==Structure.Bridge || map.Water[t] is not (WaterKind.Land or WaterKind.River))return null;
+
+            var town=a.Village?b:a;var farm=a.Village?a:b;
+            var city=a.Village?right:left;var rural=a.Village?left:right;
+            float unit=Math.Min(a.Scale,b.Scale);
+            double range=171*unit;
+            var choices=new List<(double score,CityStreetAccess.Entry l,CityStreetAccess.Entry r)>();
+            void Add(CityStreetAccess.Entry x,CityStreetAccess.Entry y)
+            {
+                if(x.Kind>=StreetClass.Expressway || y.Kind>=StreetClass.Expressway)return;
+                var u=AtSite(town,y.World(farm))-x.Point;
+                if(u.Length<3 || u.Length*town.Scale>range)return;
+                var v=AtSite(farm,x.World(town))-y.Point;
+                double align=CityPoint.Dot(u.Normalized,x.Out)+CityPoint.Dot(v.Normalized,y.Out);
+                double score=u.Length+(2-align)*16+(x.Kind==StreetClass.Lane?5:0);
+                foreach(var other in choices)
+                    if((other.l.Point-x.Point).Length<.3 && (other.r.Point-y.Point).Length<.3)return;
+                choices.Add((score,x,y));
+            }
+            var arms=city.FacingStreets(AtSite(town,farm.Location),(rural.Reach*farm.Scale+range)/town.Scale);
+            foreach(var tip in rural.Ends)
+            {
+                var end=tip.World(farm);
+                if(!Dry(end))continue;
+                if(city.Join(town,end,out var nearest,range/town.Scale))
+                {
+                    Add(nearest,tip);
+                    if(!arms.Contains(nearest))arms.Add(nearest);
+                }
+            }
+            foreach(var arm in arms)
+            {
+                var start=arm.World(town);
+                if(!Dry(start))continue;
+                if(rural.Join(farm,start,out var nearest,range/farm.Scale))Add(arm,nearest);
+                // On a peninsula the closest arm may face the wrong bay.
+                // Also consider a slightly more distant arm of the ring road.
+                foreach(var tip in rural.Ends)Add(arm,tip);
+            }
+            choices.Sort((u,v)=>u.score.CompareTo(v.score));
+
+            int attempts=0;
+            int head=(tiles.Length+1)/2;
+            foreach(var (_,x,y) in choices)
+            {
+                var from=x.World(town);var to=y.World(farm);
+                var u=AtSite(town,to);var v=AtSite(farm,from);
+                if(!Dry(from) || !Dry(to) || !city.FreeMouth(x.Point,(u-x.Point).Normalized) ||
+                    !rural.FreeMouth(y.Point,(v-y.Point).Normalized) || !city.EmptyApron(town,x,to) ||
+                    !rural.EmptyApron(farm,y,from) ||
+                    ConflictsWithRail(town,x.Point,u,2.1) || ConflictsWithRail(farm,v,y.Point,2.1))continue;
+                if(++attempts>14)break;
+                for(int k=0;k<2;k++)
+                {
+                    var line=k==0?Fillet(town,x,farm,y):new[]{from,to};
+                    if(a.Village)Array.Reverse(line);
+                    float width=Mathf.Min(.034f,(k==0?2.1f:1.71f)*unit/angle);
+                    if(!link.Road.FitsRoute(new List<PlanetLocation>(line),width,width,width,corridor))continue;
+                    var road=new TownMapRoad(root,map,line,angle,mapRenderer,tiles,width,width,width,false,head,tiles.Length-head);
+                    if(road.TotalLength<=175*unit && road.DryMarket(corridor) && OnLand(road))
+                    {
+                        road.PaidVillageStreet=true;
+                        return road;
+                    }
+                    road.Dispose();
+                }
+            }
+            return null;
+
+            bool Dry(PlanetLocation p)
+            {
+                int tile=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(p)*map.Width,
+                    PlanetCoordinateSystem.MapV(p)*map.Height,map.Width,map.Height);
+                if(tile<0 || map.Buildings[tile]==Structure.Bridge)return false;
+                var owner=boundWorld.RealmAt(tile);
+                return (owner==null || owner==town.City.Realm) &&
+                    TownSettlement.SurveyTerrain(town,map,town.LocalMetres(p),true)==UrbanTerrainKind.DryFlat;
+            }
+            bool OnLand(TownMapRoad road)
+            {
+                int steps=(int)Math.Ceiling(road.TotalLength/(unit*2));
+                for(int i=1;i<steps;i++)if(!Dry(road.At((float)i/steps)))return false;
+                return true;
+            }
+        }
+
         // Attach a missing collector across the short gap between facing
         // urban blocks, including places where neither ring has a stub.
         // Longer freight routes still require a real construction project.

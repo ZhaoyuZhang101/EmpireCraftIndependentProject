@@ -429,6 +429,17 @@ namespace Orbis.Flat
                         replacement=printed ? TryFarmMouth(link,tiles,a,b) : null;
                     }
                 }
+                if(printed && link.Plan==null && (replacement==null || replacement.TotalLength>
+                    Separation(replacement.At(0),replacement.At(1))*1.65+Math.Min(link.A.Scale,link.B.Scale)*10))
+                {
+                    var local=PaidVillageCollector(link,tiles,a,b);
+                    if(local!=null && (replacement==null || local.TotalLength<replacement.TotalLength))
+                    {
+                        replacement?.Dispose();
+                        replacement=local;
+                    }
+                    else local?.Dispose();
+                }
                 if(replacement==null)
                 {
                     // Do not accept or repeatedly rebuild a bad survey. Keep a paid

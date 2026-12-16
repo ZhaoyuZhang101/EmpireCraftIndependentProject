@@ -8,6 +8,9 @@ namespace Orbis.Flat
     public sealed partial class TownMapRoad
     {
         internal CityStreetJoin StreetJoin { get; private set; }
+        // Only an existing, surveyed village project can publish a walk
+        // longer than the free aprons between adjoining city blocks.
+        internal bool PaidVillageStreet;
         Row[] approachRows;
         Vector4 approachShape;
         int checkedStreets=-1, checkedTerrain, checkedTiles;
@@ -30,7 +33,7 @@ namespace Orbis.Flat
             double unit=Math.Min(a.Scale,b.Scale);
             if(!open || !HasPath || !IsPrinted || builtProgress<.99999f || maps==null ||
                 left==null || right==null || left.Era<2 || right.Era<2 ||
-                unit<=0 || length>unit*94 || length<unit*.4)
+                unit<=0 || length>unit*(PaidVillageStreet?175:94) || length<unit*.4)
             {
                 if(checkedLeft!=null)
                 {
