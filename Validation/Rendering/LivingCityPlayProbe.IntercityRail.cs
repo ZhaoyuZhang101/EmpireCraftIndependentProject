@@ -441,7 +441,7 @@ namespace Orbis.Flat
             return string.Join(" | ",parts);
         }
 
-        internal float SharedRailCells(int first,int second,int terminus,out double worst)
+        internal float SharedRailCells(int first,int second,int terminus,out double worst,bool verifySplit=false)
         {
             worst=0;
             TownMapRoad Arm(int other)
@@ -465,6 +465,29 @@ namespace Orbis.Flat
                 if(delta>.009)break;
                 worst=Math.Max(worst,delta);
                 common=j*.05f;
+            }
+            if(verifySplit)
+            {
+                // Equal chainage alone misses an oblique recrossing. Sample
+                // both real train paths beyond the switch, in station metres,
+                // and compare all segment pairs even if train speeds differ.
+                CityPoint[] Branch(TownMapRoad arm,int other)
+                {
+                    var points=new CityPoint[61];
+                    for(int i=0;i<points.Length;i++)
+                    {
+                        float t=(float)((common+.05+i*.025)*angle/arm.TotalLength);
+                        if(t>1)throw new InvalidOperationException("short turnout at "+terminus);
+                        points[i]=RailLocal(railSites[terminus],arm.At(other<terminus?1-t:t));
+                    }
+                    return points;
+                }
+                var x=Branch(a,first);
+                var y=Branch(b,second);
+                for(int i=1;i<x.Length;i++)
+                for(int j=1;j<y.Length;j++)
+                    if(CityGeometry.Intersect(x[i-1],x[i],y[j-1],y[j],out _,out _))
+                        throw new InvalidOperationException($"passenger routes {first} and {second} cross again beyond #{terminus}");
             }
             return common;
         }
@@ -927,9 +950,13 @@ namespace Orbis.Flat
                 CheckRailDrape(roads);
                 void VerifyTrunk()
                 {
-                    float shared=roads.SharedRailCells(5,28,53,out var error);
+                    float shared=roads.SharedRailCells(5,28,53,out var error,true);
                     Report($"TRUNK #53 shared={shared:F2} cells, max-delta={error:F6} cells, portals={roads.RailPortals}");
                     Check(shared>=5 && roads.RailPortals<=3,"parallel tunnels at the common eastern station");
+                    float west=roads.SharedRailCells(5,53,28,out var dw,true);
+                    float north=roads.SharedRailCells(28,53,5,out var dn,true);
+                    Report($"JOINT #28 shared={west:F2} #5 shared={north:F2} cells, max-delta={Math.Max(dw,dn):F6} cells, no recrossing");
+                    Check(west>=1.50f && north>=1.40f,"island passenger trains separated before the common turnout");
                 }
                 ClearShot(fresh?"rail-delta":"rail-delta-reopened");
                 Check(active==3 && missing==0 && absent==0 && faults==0,"missing or obstructed island rail service");

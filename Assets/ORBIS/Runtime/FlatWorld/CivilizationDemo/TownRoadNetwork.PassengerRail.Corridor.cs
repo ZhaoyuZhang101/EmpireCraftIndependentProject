@@ -57,7 +57,8 @@ namespace Orbis.Flat
                     RegionalPassengerService.Approach(town,map,line));
             }
             if(left?.Covered==false && right?.Covered==false && line.Tiles.Count<=16 &&
-                (LinkNearbyPlatforms(line,way,left,right,first,last,true) ||
+                (ShortRailTriangle(line,left,right) && LinkNearbyPlatforms(line,way,left,right,first,last,true,triangle:true) ||
+                    LinkNearbyPlatforms(line,way,left,right,first,last,true) ||
                     LinkNearbyPlatforms(line,way,left,right,first,last,false) ||
                     LinkNearbyPlatforms(line,way,left,right,first,last,false,compact:true)))
             {
@@ -380,6 +381,22 @@ namespace Orbis.Flat
             return lead>(positive?terminal.PositiveReach:terminal.NegativeReach)+unit*.61?lead:0;
         }
 
+        // Three stub stations on a short circuit share their approach curves.
+        // Read the timetable only. A third station may not have been drawn
+        // yet, and loading its plan must not move a running train.
+        bool ShortRailTriangle(IntercityRailLink route,CityRailTerminal a,CityRailTerminal b)
+        {
+            if(a.PositiveTerminus==a.NegativeTerminus || b.PositiveTerminus==b.NegativeTerminus)return false;
+            int Neighbour(int town)
+            {
+                if(!published.TryStation(town,out var station) || station.Degree!=2)return -1;
+                var other=station.Services[station.Services[0]==route?1:0];
+                return other.Tiles.Count<=16?other.Other(town):-1;
+            }
+            int third=Neighbour(route.A);
+            return third>=0 && third==Neighbour(route.B);
+        }
+
         // Reuse the broad-phase survey and the preceding projected point
         // across each candidate. No reference to a city survives the survey.
         struct RailWindow
@@ -430,7 +447,7 @@ namespace Orbis.Flat
         // waypoints would double back through houses and produce several tiny
         // tunnel openings. Fit one curve between the actual platform tangents.
         bool LinkNearbyPlatforms(IntercityRailLink line,List<PlanetLocation> way,
-            CityRailTerminal a,CityRailTerminal b,int first,int last,bool junction,bool compact=false)
+            CityRailTerminal a,CityRailTerminal b,int first,int last,bool junction,bool compact=false,bool triangle=false)
         {
             if(boundWorld==null)return false;
             foreach(int tile in line.Tiles)
@@ -460,6 +477,16 @@ namespace Orbis.Flat
             double share=Math.Min(1,distance*.71/(reachA+reachB));
             double sharedA=junction?SharedPassengerLead(line,from,a,positive):0;
             double sharedB=junction?SharedPassengerLead(line,to,b,!negative):0;
+            if(triangle)
+            {
+                // Preserve any long joint approach. On the other legs take a
+                // fixed turnout from the station's own survey, never a share
+                // of the distance to a particular destination. Both services
+                // then start the same circle and peel away at their tangents.
+                if(sharedA==0)sharedA=Math.Min(reachA-1,unit*1.5);
+                if(sharedB==0)sharedB=Math.Min((negative?b.NegativeReach:b.PositiveReach)-1,angle/to.Scale*1.5);
+                if(sharedA<19.5 || sharedB<19.5)return false;
+            }
             if(junction && sharedA==0 && sharedB==0)return false;
             if(sharedA>distance+unit*.75 || sharedB*to.Scale/from.Scale>distance+unit*.75)return false;
             // A transverse platform near a lake sometimes has a dry siding
@@ -500,6 +527,15 @@ namespace Orbis.Flat
             }
             int pass=0;
             var chord=(end-start).Normalized;
+            if(triangle)
+            {
+                // Use the same urban radius on every arm. Independent radius
+                // searches left thin slivers and a second crossing after the
+                // split. A blocked triangle falls back to the ordinary survey.
+                if(TangentRoute(start,end,head,tail,unit*.343,unit,from,way[0],way[way.Count-1],
+                    out var joint,out _,true))Score(joint,0);
+                return found;
+            }
             // A cubic whose control points both face back along the chord
             // can make a cusp immediately outside a common throat. Join two
             // circular arcs by their common tangent instead. Keep this small
