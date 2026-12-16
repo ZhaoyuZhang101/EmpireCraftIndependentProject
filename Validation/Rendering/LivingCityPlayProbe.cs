@@ -16,6 +16,32 @@ using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class LivingCitySurface
+    {
+        internal string CheckPlotFootprint(int index)
+        {
+            var plot=plots[index];
+            if(plot?.Located!=true || plot.Side<2)throw new InvalidOperationException("no actual harvest terrace");
+            var graph=plan.City.Graph;
+            var access=Roads.StreetMaps.Access(site.Key);
+            var forward=(plot.Route.Resource-plot.Route.Stance).normalized;
+            var right=new Vector2(forward.y,-forward.x);
+            int n=0;
+            for(int y=0;y<=16;y++)
+            for(int x=0;x<=16;x++)
+            {
+                var point=plot.Middle+forward*((y-8)*.0975f*plot.Side)+right*((x-8)*.12581f*plot.Side);
+                var p=OnLot(point);
+                if(graph.InPaving(p,.02) || access.Parcels.Blocked(p,p,.02) || SealedByWall(p,p) ||
+                    trees!=null && trees.CourtyardOnRoad(site.Offset(point),.02f*site.Scale) ||
+                    !Town.IsUrbanDrySegment(plot.Middle,point))
+                    throw new InvalidOperationException($"terrace on path, wall, building or wet ground {point}");
+                n++;
+            }
+            return $"HARVEST terrace={plot.Side}x{plot.Side} checked={n} centre={plot.Middle}";
+        }
+    }
+
     [InitializeOnLoad]
     public static partial class LivingCityPlayProbe
     {
@@ -1655,6 +1681,16 @@ namespace Orbis.Flat
                     if(harvest.Job.Phase==EC.WorkPhase.Outbound)continue;
                     Report($"SEASON visible rows={demo.Streets.FieldRowsDrawn} ripe={demo.Streets.RipeRowsDrawn}");
                     Check(harvest.Cycle==LabourCycle.Reap && demo.Streets.RipeRowsDrawn>=20,"ripe field squeezed under the eaves");
+                    var surface=demo.Streets;
+                    var mid=(harvest.ScreenFoot+harvest.ScreenHead)*.5f;
+                    var mask=surface.HouseAt(mid,out float depth);
+                    var at=surface.TreeRoot(harvest.PreviousFooting)+Vector3.up*.87f;
+                    float worker=Vector3.Dot(at-surface.Frame.Ground(mid,1024),surface.Frame.Forward);
+                    var delivery=surface.WorkPath(field.Id);
+                    Report($"CROP FACE occluder={mask?.Kind} depth={depth} worker={worker} route={delivery?.Length}");
+                    Check(mask==null || depth>=worker-.2f,"harvester hidden behind a foreground roof");
+                    Check(delivery?.Length>0,"no street connection for the harvester");
+                    Report(surface.CheckPlotFootprint(field.Target));
                     sawHarvest=true;
                     Report("HARVEST PASS sowing through to ripe grain");
                     break;

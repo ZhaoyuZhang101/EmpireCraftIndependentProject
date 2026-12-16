@@ -15,9 +15,11 @@ namespace Orbis.Flat
             internal int Tile, Target, Cover;
             internal double Started;
             internal CityStreetPaths.WorkRoute Route;
-            internal bool Tree, Located, Wide;
-            internal Vector2 Middle => Wide ? Route.Resource+(Route.Resource-Route.Stance)*(1.56f/1.11f) : Route.Resource;
-            internal float Radius => Wide ? 3.96f : 1.27f;
+            internal bool Tree, Located;
+            internal int Side=1;
+            internal float Inset => (Side-1)*.78f;
+            internal Vector2 Middle => Route.Resource+(Route.Resource-Route.Stance)*(Inset/1.11f);
+            internal float Radius => Side==3 ? 3.96f : Side==2 ? 2.63f : 1.27f;
             internal PlanetLocation Root;
         }
 
@@ -105,30 +107,87 @@ namespace Orbis.Flat
             return true;
         }
 
+        // Enclosed courtyards can fit a terrace on several bearings. Start
+        // parallel to the nearest public frontage, then favour an open working
+        // edge over one hidden behind eaves. The fixed city bearing is independent
+        // of the current pan, tilt and date, so rows never rotate on a wheel event.
+        (Vector2 direction,int clearance) TerraceFacing(CityStreetAccess access,Vector2 centre,Vector2 outward)
+        {
+            var graph=plan.City.Graph;
+            var spot=OnLot(centre);
+            double nearest=26;
+            var front=outward;
+            foreach(int id in graph.EdgesNear(spot,spot,nearest))
+            {
+                var e=graph.Edges[id];
+                if(e.Class>=StreetClass.Expressway || e.Bridge)continue;
+                var a=graph.PA(e);var b=graph.PB(e);
+                double d=CityGeometry.SegmentDistance(spot,a,b,out double t);
+                if(d>=nearest || d<.01)continue;
+                var kerb=CityPoint.Lerp(a,b,t);
+                if(access.Parcels.Blocked(spot,kerb,.32) || access.Curtains?.Blocked(spot,kerb,.32)==true)continue;
+                nearest=d;
+                var v=(spot-kerb).Normalized;
+                front=new Vector2((float)v.X,(float)v.Y);
+            }
+            int best=-1;
+            var chosen=front;
+            for(int k=0;k<8;k++)
+            {
+                float angle=((k+1)/2)*(k%2==0?-.7853982f:.7853982f);
+                var dir=front*Mathf.Cos(angle)+new Vector2(-front.y,front.x)*Mathf.Sin(angle);
+                var along=new Vector2(dir.y,-dir.x);
+                var edge=centre-1.89f*dir;
+                int score=0;
+                for(int i=-1;i<=1;i++)
+                {
+                    var pos=edge+along*(i*.97f);
+                    var here=OnLot(pos);
+                    if(!access.Parcels.Blocked(here,OnLot(pos-SightAhead*9),.42))score+=4;
+                    else if(!access.Parcels.Blocked(here,OnLot(pos-SightAhead*5),.38))score++;
+                }
+                if(score<=best)continue;
+                best=score;
+                chosen=dir;
+                if(score==12)break;
+            }
+            return (chosen,best);
+        }
+
         bool LocateRows(CityStreetAccess access,Vector2 source,int target,WorkSurvey work,WorkStart start)
         {
-            // Prefer a real strip of tillable ground. Where a full field
-            // cannot fit, keep the previous single kitchen-garden fallback.
+            // Try the 3x3 field, then a 2x2 terrace in the same catchment.
+            // Each pass reserves the complete planted footprint and the front
+            // row of moving workers. Only then fall back to a kitchen garden.
+            const int candidates=138;
             bool staging=work==null;
-            for(int n=start?.Rows??0;n<138;n++)
+            int clearance=-1;
+            for(int n=start?.Rows??0;n<2*candidates;n++)
             {
-                float a=n*2.3999632f+target*.65f;
-                var centre=source+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(1.9f*Mathf.Sqrt(n));
-                if(!FarmSpace(centre,4.13f,access,staging))
+                int i=n%candidates;
+                int side=n<candidates ? 3 : 2;
+                float a=i*2.3999632f+target*.65f;
+                var centre=source+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(1.9f*Mathf.Sqrt(i));
+                if(!FarmSpace(centre,side==3 ? 4.13f : 2.7f,access,staging))
                 {
                     if(staging)start.Rows++;
                     continue;
                 }
                 if(staging)return true;
                 var outward=centre.sqrMagnitude<1 ? Vector2.up : centre.normalized;
-                work.Wide=true;
-                work.Route.Resource=centre-1.56f*outward;
+                int score=12;
+                if(side==2)(outward,score)=TerraceFacing(access,centre,outward);
+                if(score<=clearance)continue;
+                clearance=score;
+                work.Side=side;
+                work.Route.Resource=centre-work.Inset*outward;
                 work.Route.Stance=work.Route.Resource-1.11f*outward;
-                work.Root=site.Offset(work.Route.Resource);
-                RootRevision++;
-                return true;
+                if(score==12)break;
             }
-            return false;
+            if(clearance<0)return false;
+            work.Root=site.Offset(work.Route.Resource);
+            RootRevision++;
+            return true;
         }
 
         bool LocateGround(CityStreetAccess access,GatheringWorkerView job,WorkSurvey work,WorkStart start=null)
@@ -235,7 +294,7 @@ namespace Orbis.Flat
                 if(job.Kind==CityWorkKind.Grain && (uint)job.Target<plots.Length && plots[job.Target]?.Located==true)
                 {
                     var bed=plots[job.Target];
-                    survey.Wide=bed.Wide;
+                    survey.Side=bed.Side;
                     survey.Route.Stance=bed.Route.Stance;
                     survey.Route.Resource=bed.Route.Resource;
                     survey.Root=bed.Root;
@@ -293,10 +352,10 @@ namespace Orbis.Flat
                 job.HomeLatitude=restore.Latitude;
             }
             else if(job.Phase is WorkPhase.Outbound or WorkPhase.Returning)return false;
-            if(survey.Wide && job.Phase==WorkPhase.Working)
+            if(survey.Side>1 && job.Phase==WorkPhase.Working)
             {
                 var side=new Vector2(direction.y,-direction.x).normalized;
-                pos+=side*(1.94f*Mathf.Sin(2*Mathf.PI*(float)job.WorkFraction));
+                pos+=side*((survey.Side-1)*.97f*Mathf.Sin(2*Mathf.PI*(float)job.WorkFraction));
             }
             face=Mathf.Atan2(direction.x,direction.y)*Mathf.Rad2Deg;
             var where=site.Offset(pos);
