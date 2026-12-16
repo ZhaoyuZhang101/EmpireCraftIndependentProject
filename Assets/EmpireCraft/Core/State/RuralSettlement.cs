@@ -61,5 +61,9 @@ public sealed class RuralSettlement
     }
     [Newtonsoft.Json.JsonProperty(DefaultValueHandling=Newtonsoft.Json.DefaultValueHandling.Ignore)]
     public MarketRoad market_road;
+
+    // 村民自筹的小船随聚落存档。船上的渔获尚未进入任何仓库。
+    [Newtonsoft.Json.JsonProperty(NullValueHandling=Newtonsoft.Json.NullValueHandling.Ignore)]
+    public Orbis.Flat.FishingFleet fishing_boat;
 }
 }

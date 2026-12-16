@@ -103,6 +103,7 @@ namespace Orbis.Flat
             a.Wake.localScale=rowing?new Vector3(1.93f,1,1.56f+.144f*pull):new Vector3(1.34f,1,.77f+.053f*pull);
         }
         readonly Dictionary<int, Actor> actors = new();
+        readonly Dictionary<int,TownSite> fishingVillages=new();
         readonly List<GatheringWorkerView> jobs = new();
         readonly List<TownSite> candidates = new();
         readonly List<int> expired = new();
@@ -140,8 +141,10 @@ namespace Orbis.Flat
                 radius > previousRadius * 1.25f || TownRoadNetwork.Separation(previousCenter, center) > radius * .25f)
             {
                 candidates.Clear();
+                fishingVillages.Clear();
                 foreach (var site in sites)
                 {
+                    if(site.Rural?.fishing_boat?.HasBoat==true)fishingVillages[site.Rural.id]=site;
                     if (site.City == null || site.Village || !site.City.Alive) continue;
                     if(street==site.Key){candidates.Add(site);continue;}
                     jobs.Clear();
@@ -173,13 +176,16 @@ namespace Orbis.Flat
                     bool local=street==site.Key && Streets.GroundTrip(site,ref job,day,out heading);
                     var location = new PlanetLocation(job.Longitude, job.Latitude);
                     if (!nav.TryProjectLocationToScreen(location, out var screen) || !rect.Contains(screen)) continue;
-                    if (!actors.TryGetValue(job.Id, out var actor))
+                    var source=job.Kind==CityWorkKind.Fish && job.Target>0 &&
+                        fishingVillages.TryGetValue(job.Target,out var village)?village:site;
+                    if (!actors.TryGetValue(job.Id, out var actor) || actor.Origin.Key!=source.Key)
                     {
-                        actor = Create(site, job);
-                        actors.Add(job.Id, actor);
+                        if(actor!=null) UnityEngine.Object.Destroy(actor.Root.gameObject);
+                        actor = Create(source, job);
+                        actors[job.Id]=actor;
                     }
                     float scale = Mathf.Clamp(tileAngle * 8f / Mathf.Max(1, nav.PixelsPerTile),
-                        site.Scale, Mathf.Max(site.Scale * 2.1f, tileAngle * .095f));
+                        source.Scale, Mathf.Max(source.Scale * 2.1f, tileAngle * .095f));
                     scale = nav.StreetModelScale(scale,tileAngle);
                     if (!TownDemoView.Place(actor.Root, nav, location, scale)) continue;
                     var footing = !local && job.Kind is (CityWorkKind.Wood or CityWorkKind.Fruit)
@@ -420,7 +426,7 @@ namespace Orbis.Flat
             {
                 WorkPhase.Outbound => "前往作业点", WorkPhase.Working => "作业中",
                 WorkPhase.Packing => job.Cargo.IsEmpty ? "收拾工具" : "备货装运",
-                _ => job.Kind == CityWorkKind.Fish ? "载货返港" : job.Cargo.IsEmpty ? "空手回城" : "运货回城"
+                _ => job.Kind == CityWorkKind.Fish ? (job.Cargo.IsEmpty?"空船返港":"载货返港") : job.Cargo.IsEmpty ? "空手回城" : "运货回城"
             };
             caption = $"{nearest.City} · {work}（{job.Count}人）\n{action}";
             var cargo = job.Cargo;

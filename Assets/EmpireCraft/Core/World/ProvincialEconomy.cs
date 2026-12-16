@@ -243,16 +243,12 @@ namespace EmpireCraft.Core
             return result;
         }
 
-        // One actual harvest, two potential recipients. The local cooperative
-        // keeps up to half at the source, bounded to two cartloads. The city
-        // keeps first claim on household food and the first house's timber.
-        // No second production clock runs in the visual layer.
-        internal static void Receive(City city,int source,TownCargo load,bool herd=false)
+        // The harbour survey and the warehouse must agree on which single
+        // cooperative receives part of a delivery.
+        internal static RuralSettlement Recipient(City city,int source,TownCargo load)
         {
-            if(load.IsEmpty)return;
             var world=city.World;
             var map=world.Map;
-            var stores=FlatHarvestResources.Of(map);
             int province=map.NaturalProvinces?.ProvinceAt(source) ?? 0;
             if(province>0 && ReferenceEquals(world,EmpireWorld.Current) && world.CityAt(source)==city)
             {
@@ -268,37 +264,61 @@ namespace EmpireCraft.Core
                     if(distance>best || distance==best && nearest!=null && candidate.id>nearest.id)continue;
                     nearest=candidate;best=distance;
                 }
-                if(nearest!=null)
+                return nearest;
+            }
+            return null;
+            static bool Matches(int trade,TownCargo goods) => trade switch
+            {
+                LivelihoodSystem.Farm=>goods.Grain>0 || goods.Fruit>0,
+                LivelihoodSystem.Forest=>goods.Wood>0 || goods.Fruit>0,
+                LivelihoodSystem.Mine=>goods.Stone>0 || goods.Iron>0 || goods.Gold>0,
+                LivelihoodSystem.Pasture=>goods.Meat>0 || goods.Pelts>0,
+                LivelihoodSystem.Fish=>goods.Fish>0,
+                _=>false
+            };
+        }
+
+        // One actual harvest, two potential recipients. The local cooperative
+        // keeps up to half at the source, bounded to two cartloads. The city
+        // keeps first claim on household food and the first house's timber.
+        // No second production clock runs in the visual layer.
+        internal static void Receive(City city,int source,TownCargo load,bool herd=false)
+        {
+            if(load.IsEmpty)return;
+            var world=city.World;
+            var map=world.Map;
+            var stores=FlatHarvestResources.Of(map);
+            var nearest=Recipient(city,source,load);
+            if(nearest!=null)
+            {
+                var town=stores.CityStock(city.Id);
+                int key=OverlandEconomyDirector.StockIdForSite(-nearest.id,true);
+                var village=stores.CityStock(key);
+                var share=new TownCargo();
+                switch(nearest.trade)
                 {
-                    var town=stores.CityStock(city.Id);
-                    int key=OverlandEconomyDirector.StockIdForSite(-nearest.id,true);
-                    var village=stores.CityStock(key);
-                    var share=new TownCargo();
-                    switch(nearest.trade)
-                    {
-                        case LivelihoodSystem.Farm:
-                            share.Grain=Keep(ref load.Grain,village.Grain,Math.Max(0,12-town.Grain));
-                            share.Fruit=Keep(ref load.Fruit,village.Fruit);
-                            break;
-                        case LivelihoodSystem.Forest:
-                            share.Wood=Keep(ref load.Wood,village.Wood,Math.Max(0,PioneerSettlementSystem.FoundingTimber-town.Wood));
-                            share.Fruit=Keep(ref load.Fruit,village.Fruit);
-                            break;
-                        case LivelihoodSystem.Mine:
-                            share.Stone=Keep(ref load.Stone,village.Stone);
-                            share.Gold=Keep(ref load.Gold,village.Gold);
-                            share.Iron=Keep(ref load.Iron,village.Iron);
-                            break;
-                        case LivelihoodSystem.Pasture:
-                            share.Meat=Keep(ref load.Meat,village.Meat);
-                            share.Pelts=Keep(ref load.Pelts,village.Pelts);
-                            break;
-                        case LivelihoodSystem.Fish:
-                            share.Fish=Keep(ref load.Fish,village.Fish);
-                            break;
-                    }
-                    Deposit(key,share);
+                    case LivelihoodSystem.Farm:
+                        share.Grain=Keep(ref load.Grain,village.Grain,Math.Max(0,12-town.Grain));
+                        share.Fruit=Keep(ref load.Fruit,village.Fruit);
+                        break;
+                    case LivelihoodSystem.Forest:
+                        share.Wood=Keep(ref load.Wood,village.Wood,Math.Max(0,PioneerSettlementSystem.FoundingTimber-town.Wood));
+                        share.Fruit=Keep(ref load.Fruit,village.Fruit);
+                        break;
+                    case LivelihoodSystem.Mine:
+                        share.Stone=Keep(ref load.Stone,village.Stone);
+                        share.Gold=Keep(ref load.Gold,village.Gold);
+                        share.Iron=Keep(ref load.Iron,village.Iron);
+                        break;
+                    case LivelihoodSystem.Pasture:
+                        share.Meat=Keep(ref load.Meat,village.Meat);
+                        share.Pelts=Keep(ref load.Pelts,village.Pelts);
+                        break;
+                    case LivelihoodSystem.Fish:
+                        share.Fish=Keep(ref load.Fish,village.Fish);
+                        break;
                 }
+                Deposit(key,share);
             }
             Deposit(city.Id,load);
 
@@ -313,15 +333,6 @@ namespace EmpireCraft.Core
                 amount-=portion;
                 return portion;
             }
-            static bool Matches(int trade,TownCargo goods) => trade switch
-            {
-                LivelihoodSystem.Farm=>goods.Grain>0 || goods.Fruit>0,
-                LivelihoodSystem.Forest=>goods.Wood>0 || goods.Fruit>0,
-                LivelihoodSystem.Mine=>goods.Stone>0 || goods.Iron>0 || goods.Gold>0,
-                LivelihoodSystem.Pasture=>goods.Meat>0 || goods.Pelts>0,
-                LivelihoodSystem.Fish=>goods.Fish>0,
-                _=>false
-            };
         }
 
         // Local endowment is an internal transfer. No extra crop, timber, or

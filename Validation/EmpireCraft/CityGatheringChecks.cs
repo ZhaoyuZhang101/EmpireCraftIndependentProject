@@ -103,6 +103,8 @@ public static partial class RulesChecks
         Check(remainder.Stone+nearLoad.Stone+loadedMiner.Cargo.Stone==30 && CityGatheringSites.TakeMinerals(restored,GatheringKind.Stone,quarry,1).IsEmpty,
             "Foreground and background miners share the saved six-crew shift limit");
         CityGatheringSites.SetLocalCrew(restored,false);
+        GameData.Folder=DataFolder(); RuleData.Load(); WorldLaws.Reset();
+        CheckVillageFishing();
         Console.WriteLine($"City gathering PASS | {checks} checks | real shore, geology, map worker/boat, charge on pickup, deposit on return, save and zoom handoff");
     }
 }

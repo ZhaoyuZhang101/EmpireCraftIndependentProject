@@ -32,6 +32,12 @@ namespace EmpireCraft.Core
         {
             boat = default;
             if (!FleetAt(city,out var fleet,out var site) || !fleet.HasBoat) return false;
+            boat = BoatView(city,day,fleet,site);
+            return true;
+        }
+
+        static FishingBoatView BoatView(City city,double day,FishingFleet fleet,GatheringSite site)
+        {
             double t = fleet.VoyageDays;
             if (day>fleet.LastDay && !OverlandEconomyDirector.IsCityUnderAttack(city.World,city))
             {
@@ -40,14 +46,19 @@ namespace EmpireCraft.Core
             }
             var phase = t == 0 ? BoatPhase.Docked : t < FishingDay ? BoatPhase.Outbound : t < CatchDay ? BoatPhase.Fishing : BoatPhase.Returning;
             double distance = t < FishingDay ? t/FishingDay : t < CatchDay ? 1 : (VoyageLength-t)/(VoyageLength-CatchDay);
-            boat = new FishingBoatView(InterpolateLongitude(site.BerthLongitude,site.WaterLongitude,distance),
+            return new FishingBoatView(InterpolateLongitude(site.BerthLongitude,site.WaterLongitude,distance),
                 site.BerthLatitude + (site.WaterLatitude-site.BerthLatitude)*distance,fleet.Cargo,phase);
-            return true;
         }
 
         public static void AdvanceFishing(City city, double day, bool blockaded)
         {
             if (city?.World == null || !city.Alive || (double.IsNaN(day) || double.IsInfinity(day)) || day < 0) return;
+            AdvancePort(city,day,blockaded);
+            AdvanceVillageBoats(city,day,blockaded);
+        }
+
+        static void AdvancePort(City city,double day,bool blockaded)
+        {
             var map = city.World.Map;
             if (!TryFind(city,GatheringKind.Fish,out var site)) return;
             var state = FlatHarvestResources.Of(map);
@@ -67,31 +78,43 @@ namespace EmpireCraft.Core
                 if (elapsed >= 1 && EeCityWorks.TrySpend(city,BoatTimber,0,0,0)) { fleet.HasBoat = true; fleet.LastDay = day; }
                 return;
             }
-            fleet.LastDay = day;
             int catchSize = Math.Clamp((int)(city.Population/600)+3, 3, 8);
+            int landed=Voyage(city,site,fleet,day,catchSize,int.MaxValue);
+            if(landed>0) ProvincialEconomy.Receive(city,site.Tile,new TownCargo { Fish=landed });
+        }
+
+        // All fleets targeting the same rendered water tile draw from one
+        // monthly allowance, including voyages resumed from saved cargo.
+        static int Voyage(City city,GatheringSite site,FishingFleet fleet,double day,int catchSize,int room)
+        {
+            double elapsed=day-fleet.LastDay;
+            fleet.LastDay=day;
+            int delivered=0;
             double progress = fleet.VoyageDays + elapsed;
             double trips = Math.Floor(progress / VoyageLength);
             double t = progress % VoyageLength;
             if (trips >= 1)
             {
-                int delivered = fleet.Cargo;
+                delivered = fleet.Cargo;
+                room=Math.Max(0,room-delivered);
                 // A saved returning boat already owns its catch. Other completed
                 // voyages share the real water tile's remaining fishing allowance.
                 double catches = trips - (fleet.VoyageDays >= CatchDay ? 1 : 0);
                 delivered += TakeFish((int)Math.Min(int.MaxValue - delivered,catches*catchSize));
-                if (delivered > 0) ProvincialEconomy.Receive(city,site.Tile,new TownCargo { Fish = delivered });
                 fleet.Cargo = 0;
             }
             if (t >= CatchDay && (trips >= 1 || fleet.VoyageDays < CatchDay)) fleet.Cargo = TakeFish(catchSize);
             fleet.VoyageDays = t;
+            return delivered;
 
             int TakeFish(int wanted)
             {
-                if (wanted <= 0) return 0;
+                if (wanted <= 0 || room<=0) return 0;
                 var shift = ShiftFor(city,site.WaterTile,(int)(day/EmpireRunner.DaysPerMonth));
                 int capacity = 32 + (int)(FMath.Hash((uint)site.WaterTile) % 17);
-                int take = Math.Min(wanted,Math.Max(0,capacity-shift.Fish));
+                int take = Math.Min(room,Math.Min(wanted,Math.Max(0,capacity-shift.Fish)));
                 shift.Fish += take;
+                room-=take;
                 return take;
             }
         }

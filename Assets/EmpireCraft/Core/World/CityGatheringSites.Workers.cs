@@ -195,6 +195,7 @@ namespace EmpireCraft.Core
         {
             output.Clear();
             if (city?.World==null || !city.Alive || !FlatHarvestResources.TryGetExisting(city.World.Map,out var state))return;
+            CollectVillageBoats(city,empireDay,output);
             for(int i=0;i<8;i++)
             {
                 var kind=(CityWorkKind)i; int id=CrewId(city,kind);

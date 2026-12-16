@@ -547,7 +547,7 @@ namespace EmpireCraft.Core
         }
 
         static OverlandCargoBundle LoadVillageShipment(HarvestStockpile village, HarvestStockpile town,
-            RuralEconomyProfile role,RuralSettlement rural)
+            RuralEconomyProfile role,RuralSettlement rural,int launchTimber)
         {
             const int capacity=18;
             // Compare specialist stores per household share. A village can
@@ -572,7 +572,7 @@ namespace EmpireCraft.Core
                     if(excess<(kind==OverlandCargoType.Pelts?2:4))continue;
                     int reserve=kind switch
                     {
-                        OverlandCargoType.Wood=>6,
+                        OverlandCargoType.Wood=>Math.Max(6,launchTimber),
                         OverlandCargoType.Grain or OverlandCargoType.Meat or OverlandCargoType.Fish or OverlandCargoType.Fruit=>
                             Math.Max(0,12-(TotalFood(village)-have)),
                         _=>1
@@ -798,7 +798,9 @@ namespace EmpireCraft.Core
                 var held = vIsA ? repairsB : repairsA;
                 bool grainAvailable=!held.Active || cStock.Grain>held.Keep(cStock,OverlandCargoType.Grain);
                 bool timberAvailable=cStock.Wood>held.Keep(cStock,OverlandCargoType.Wood);
-                OverlandCargoBundle haul = LoadVillageShipment(vStock,cStock,profile,ruralRec);
+                int launchTimber=profile.Primary==CountryTrade.Fish ?
+                    CityGatheringSites.LaunchTimber(vIsA?cB:cA,ruralRec) : 0;
+                OverlandCargoBundle haul = LoadVillageShipment(vStock,cStock,profile,ruralRec,launchTimber);
                 if (!haul.IsEmpty)
                 {
                     var wantBack = TotalFood(vStock) < 12 && cStock.Grain >= 8 && haul.Grain==0 && grainAvailable
@@ -827,12 +829,15 @@ namespace EmpireCraft.Core
                 }
 
                 // Case 1B: Village is short of food or timber while the parent city has surplus -> villagers walk into city to buy!
-                if (TotalFood(vStock) < 8 && cStock.Grain >= 14 && grainAvailable)
+                bool foodTrip=TotalFood(vStock)<8 && cStock.Grain>=14 && grainAvailable;
+                int timber=!foodTrip && !held.Active && cStock.Wood>=8 && timberAvailable ?
+                    Math.Max(0,launchTimber-vStock.Wood) : 0;
+                if (foodTrip || timber>0 && cStock.Wood-Math.Max(6,held.Keep(cStock,OverlandCargoType.Wood))>=timber)
                 {
                     return new OverlandDispatch
                     {
                         Kind = OverlandDispatchKind.CityProcurement,
-                        UsesWagon = false,
+                        UsesWagon = timber>=10,
                         ForwardOnLink = vIsA,
                         FromSiteKey = vKey, ToSiteKey = cKey,
                         FromStockCityId = vStockId, ToStockCityId = cStockId,
@@ -840,9 +845,10 @@ namespace EmpireCraft.Core
                         FromName = vName, ToName = cName,
                         RealmName = vRealm, CultureFamily = vFam,
                         PartySize = 4,
-                        DesiredBuyType = OverlandCargoType.Grain,
-                        DesiredBuyAmount = 12,
-                        DemandReason = $"{vName}存粮偏紧，赴{cName}集市采买谷物",
+                        DesiredBuyType = foodTrip?OverlandCargoType.Grain:OverlandCargoType.Wood,
+                        DesiredBuyAmount = foodTrip?12:timber,
+                        DemandReason = foodTrip?$"{vName}存粮偏紧，赴{cName}集市采买谷物":
+                            $"{vName}备办渔船，赴{cName}集市采买木材 {timber}",
                         TravelDurationSeconds = Math.Max(14f, travelSeconds)
                     };
                 }
