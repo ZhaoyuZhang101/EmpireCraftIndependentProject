@@ -2700,6 +2700,10 @@ namespace Orbis.Flat
                 Task extra=null;
                 TryAdditionalSuite(Mode,ref extra);
                 if (extra!=null) { await extra; Report("PASS"); code=0; return; }
+                if (Mode=="RiverStart")
+                {
+                    await CheckRiverArrival(); Report("PASS"); code=0; return;
+                }
                 if (Mode=="Reel")
                 {
                     await RecordReel(); Report("PASS"); code=0; return;

@@ -50,11 +50,12 @@ namespace Orbis.Flat
             }
             return distance;
         }
-        public static float RiverDistance(WorldData w,int i,float x,float y)
+        public static float RiverDistance(WorldData w,int i,float x,float y) => RiverDistance(w,i,x,y,w.Day);
+        internal static float RiverDistance(WorldData w,int i,float x,float y,double riverDay)
         {
             var f=w.Facts;if(f==null)return 8;
             if(f.RiverCurves!=null&&f.RiverCurves.SegmentCount>0)
-                return f.RiverCurves.SampleMapAtDay(i%w.Width+x,i/w.Width+y,w.Day).Distance;
+                return f.RiverCurves.SampleMapAtDay(i%w.Width+x,i/w.Width+y,riverDay).Distance;
             return LegacyRiver(w,i,x,y,out _);
         }
         static float SegmentDistance(float x,float y,float ax,float ay,float bx,float by,float ra,float rb,out float t)
@@ -208,6 +209,9 @@ namespace Orbis.Flat
             => PatchCoverage(w,i,x,y,sd,skipDryDepth,out depth,out _);
 
         internal static float PatchCoverage(WorldData w,int i,float x,float y,float sd,bool skipDryDepth,out float depth,out float meanDistance)
+            => PatchCoverage(w,i,x,y,sd,skipDryDepth,w.Day,out depth,out meanDistance);
+
+        internal static float PatchCoverage(WorldData w,int i,float x,float y,float sd,bool skipDryDepth,double riverDay,out float depth,out float meanDistance)
         {
             meanDistance=8f;
             float area=Smooth(-BankBlend,BankBlend,sd);
@@ -218,7 +222,7 @@ namespace Orbis.Flat
                 depth=0;
                 return area;
             }
-            var sample=cached?curves.SampleMapAtDay(x,y,w.Day,out meanDistance):default;
+            var sample=cached?curves.SampleMapAtDay(x,y,riverDay,out meanDistance):default;
             float legacyDepth=0,distance=sample.Distance;
             if(!cached)
             {

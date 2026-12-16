@@ -37,6 +37,7 @@ public static class WaterHazardsRegression
         var worldContinents = FlatGenerator.Generate(512, 256, "ORBIS-2D-2026", TerrainPreset.Continents, default);
         TestUnforcedHazardSessionsAtRest(worldContinents, report);
         TestPatchSamples(worldContinents, report);
+        TestDeferredRain(worldContinents, report);
         TestThreeScenariosOnWorld(worldContinents, "Continents-512x256 (ORBIS-2D-2026)", report);
 
         const string resFolder = "Assets/ORBIS/Resources/ORBIS/FlatWorld/";
@@ -48,6 +49,7 @@ public static class WaterHazardsRegression
 
         TestSurveyedStormSurgeShoreline(worldEarth, resFolder, report);
         TestPatchSamples(worldEarth, report);
+        TestDeferredRain(worldEarth, report);
 
         // 5. Independent triggers (Typhoon vs Tsunami), live weather detection & save-format byte identity
         TestIndependentTriggersLiveWeatherAndSave(worldContinents, report);
@@ -70,6 +72,43 @@ public static class WaterHazardsRegression
             : jsonReportPath;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath)));
         File.WriteAllText(outPath, report.ToString(), Encoding.UTF8);
+    }
+
+    static void TestDeferredRain(WorldData w, StringBuilder log)
+    {
+        double original = w.Day;
+        var cyclones = w.Cyclones;
+        try
+        {
+            foreach (var kind in new[] { FlatHazardKind.RainFlood, FlatHazardKind.TyphoonSurge })
+            foreach (double precipitation in new[] { 0.0, 33.125, -1.0 })
+            {
+                w.Day = 29.998;
+                w.Cyclones = cyclones;
+                var (x, y, tile) = FlatWaterHazardSession.FindBestSite(w, kind);
+                var expected = FlatWaterHazardSession.CreateAtPatch(w, kind, x, y, tile, true, true, w.Day, precipitation);
+                var request = FlatWaterHazardSession.PrepareLivePatch(w, kind, x, y, tile, w.Day, precipitation);
+                // Finish in the next calendar month after the weather driver
+                // has published different cyclone state.
+                w.Day += 1;
+                w.Cyclones = null;
+                var actual = System.Threading.Tasks.Task.Run(request).GetAwaiter().GetResult();
+                Check(actual.LastCalendarDay == expected.LastCalendarDay &&
+                    actual.LastPrecipitationTick == expected.LastPrecipitationTick &&
+                    actual.LastPrecipitationFromPublishedSnapshot == (precipitation >= 0) &&
+                    actual.LastSurfacePrecipKgM2Per6h == expected.LastSurfacePrecipKgM2Per6h,
+                    "late weather frame sampled another day");
+                var a = expected.Solver;
+                var b = actual.Solver;
+                Check(a.Bed.AsSpan().SequenceEqual(b.Bed) && a.Depth.AsSpan().SequenceEqual(b.Depth) &&
+                    a.RainRate.AsSpan().SequenceEqual(b.RainRate) && a.WindStressX.AsSpan().SequenceEqual(b.WindStressX) &&
+                    a.WindStressY.AsSpan().SequenceEqual(b.WindStressY) && a.PressureHead.AsSpan().SequenceEqual(b.PressureHead) &&
+                    a.ChannelInflowRate.AsSpan().SequenceEqual(b.ChannelInflowRate),
+                    $"late weather frame changed {kind} on {w.Preset} with rain {precipitation}");
+            }
+            log.AppendLine("Live water: all six deferred patches retained their weather tick and forcing across month rollover.");
+        }
+        finally { w.Day = original; w.Cyclones = cyclones; }
     }
 
     static void TestPatchSamples(WorldData world, StringBuilder log)

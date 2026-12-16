@@ -55,7 +55,9 @@ namespace Orbis.Flat
 
         sealed class Frame
         {
-            public int Epoch;
+            public int Epoch, Ground;
+            public bool First;
+            public Exception Failure;
             public FlatWaterHazardSession HazardSession;
             public FlatShallowWater PassiveSolver;
             public FlatHazardMetrics Metrics;
@@ -151,6 +153,18 @@ namespace Orbis.Flat
             boundTerrainRevision = world.TerrainRevision;
             double initDay = FlatSkyCalendar.ResolveDay(calendarDay, world.Day);
             var (patchX, patchY, resolvedFocus) = FlatWaterHazardSession.FindBestSite(world, kind, preferredTile, Span);
+            double initSkyRain6h = InitialRain(kind, liveWeather, resolvedFocus, initDay);
+            var session = FlatWaterHazardSession.CreateAtPatch(
+                world, kind, patchX, patchY, resolvedFocus, liveWeather,
+                applyInitialForcing: true, initialCalendarDay: initDay, initialSurfaceRainKgM2Per6h: initSkyRain6h);
+            var half = new ushort[Resolution * Resolution * 4];
+            session.PackHalfRgba(half);
+            PublishInitial(session, initDay, session.CaptureMetrics(), half);
+            return session.FocusTile;
+        }
+
+        double InitialRain(FlatHazardKind kind, bool liveWeather, int resolvedFocus, double initDay)
+        {
             double initSkyRain6h = -1.0;
             if (liveWeather && kind != FlatHazardKind.Tsunami && resolvedFocus >= 0 && sky != null)
             {
@@ -160,15 +174,46 @@ namespace Orbis.Flat
                 if (sky.TrySampleRegionalPrecipitationForTick(world, expectedTick, uF, vF, out var skyDiag))
                     initSkyRain6h = skyDiag.SurfacePrecipKgM2Per6h;
             }
-            // Use the patch whose centre supplied this precipitation sample.
-            activeSession = FlatWaterHazardSession.CreateAtPatch(
-                world, kind, patchX, patchY, resolvedFocus, liveWeather,
-                applyInitialForcing: true, initialCalendarDay: initDay, initialSurfaceRainKgM2Per6h: initSkyRain6h);
+            return initSkyRain6h;
+        }
+
+        // Rolling into a wet valley can trigger the first 64² hydraulic
+        // solve on the same frame as A* and the street meshes. Keep only
+        // site choice and the matching sky texture read on the main thread.
+        void QueueWeather(FlatHazardKind kind, int tile, double day)
+        {
+            if (!sky) sky = GetComponent<FlatSkyRenderer>();
+            var (x, y, focus) = FlatWaterHazardSession.FindBestSite(world, kind, tile, Span);
+            double rain = InitialRain(kind, true, focus, day);
+            var prepare = FlatWaterHazardSession.PrepareLivePatch(world, kind, x, y, focus, day, rain);
+            // An explicit scenario can replace this job and be stepped
+            // synchronously before the worker exits. Keep its upload private.
+            var result = new Frame { Epoch = ++sessionEpoch, First = true,
+                Ground = world.EffectiveTerrainRevision, HalfRGBA = new ushort[Resolution * Resolution * 4] };
+            pending = Task.Run(() =>
+            {
+                long start = Stopwatch.GetTimestamp();
+                try
+                {
+                    var session = prepare();
+                    result.HazardSession = session;
+                    result.Metrics = session.CaptureMetrics();
+                    session.PackHalfRgba(result.HalfRGBA);
+                }
+                catch (Exception error) { result.Failure = error; }
+                result.WorkerMs = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+                return result;
+            });
+        }
+
+        void PublishInitial(FlatWaterHazardSession session, double initDay, FlatHazardMetrics metrics, ushort[] initialHalf)
+        {
+            activeSession = session;
             passiveSolver = null;
             lastLiveCalendarDay = initDay;
             pendingLiveCalendarDays = 0.0;
             SyncPrecipitationTelemetry(activeSession);
-            LastMetrics = activeSession.CaptureMetrics();
+            LastMetrics = metrics;
             startX = activeSession.PatchX;
             startY = activeSession.PatchY;
             published = false;
@@ -177,8 +222,6 @@ namespace Orbis.Flat
             age = 0.12f; // Trigger worker publication on the very next tick.
 
             // Upload clean initial t=0 state immediately so the anchored rect is coherent right away.
-            var initialHalf = new ushort[Resolution * Resolution * 4];
-            activeSession.PackHalfRgba(initialHalf);
             UploadHalfTexture(texture, initialHalf);
             published = true;
             if (material)
@@ -191,7 +234,6 @@ namespace Orbis.Flat
                 material.SetFloat("_SWEBlend", 1f);
             }
             Status = LastMetrics.FormatStatus();
-            return activeSession.FocusTile;
         }
 
         public void ClearHazard()
@@ -361,7 +403,27 @@ namespace Orbis.Flat
                 try
                 {
                     Frame f = completed.GetAwaiter().GetResult();
-                    if (f.Epoch == sessionEpoch)
+                    if (f.Epoch == sessionEpoch && f.First)
+                    {
+                        // A manual event or clear changed the epoch. A local
+                        // edit changes only the ground revision. A rewind
+                        // must never display a future flood, even for one frame.
+                        double day = FlatSkyCalendar.ResolveDay(calendarDay, world.Day);
+                        if (f.Ground != world.EffectiveTerrainRevision || day < lastAutoTriggerDay - 1e-7)
+                        {
+                            lastAutoTriggerDay = -1000.0;
+                            weatherCheckAge = 1f;
+                        }
+                        else
+                        {
+                            if (f.Failure != null) throw f.Failure;
+                            LastWorkerStepMs = f.WorkerMs;
+                            long begin = Stopwatch.GetTimestamp();
+                            PublishInitial(f.HazardSession, f.HazardSession.LastCalendarDay, f.Metrics, f.HalfRGBA);
+                            LastUploadMs = (Stopwatch.GetTimestamp() - begin) * 1000.0 / Stopwatch.Frequency;
+                        }
+                    }
+                    else if (f.Epoch == sessionEpoch)
                     {
                         LastWorkerStepMs = f.WorkerMs;
                         long u0 = Stopwatch.GetTimestamp();
@@ -414,13 +476,13 @@ namespace Orbis.Flat
             {
                 weatherCheckAge += dt;
                 double nowDay = double.IsNaN(calendarDay) ? world.Day : calendarDay;
-                if (weatherCheckAge >= 1.0f && Math.Abs(nowDay - lastAutoTriggerDay) >= 0.5)
+                if (pending == null && weatherCheckAge >= 1.0f && Math.Abs(nowDay - lastAutoTriggerDay) >= 0.5)
                 {
                     weatherCheckAge = 0f;
                     if (FlatWaterHazardSession.TryDetectLiveWeatherHazard(world, focusX, focusY, flatWaterVisible, out var liveKind, out int liveTile))
                     {
                         lastAutoTriggerDay = nowDay;
-                        StartHazard(liveKind, liveTile, liveWeather: true, calendarDay: nowDay);
+                        QueueWeather(liveKind, liveTile, nowDay);
                     }
                 }
             }

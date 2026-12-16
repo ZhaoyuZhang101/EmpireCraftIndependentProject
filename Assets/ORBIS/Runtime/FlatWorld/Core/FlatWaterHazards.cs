@@ -602,7 +602,37 @@ namespace Orbis.Flat
         {
             if (world == null) throw new ArgumentNullException(nameof(world));
             if (world.Facts == null) FlatTerrainAnalysis.Build(world, default, false);
+            double day = FlatSkyCalendar.ResolveDay(initialCalendarDay, world.Day);
+            var storms = liveWeatherDriven && applyInitialForcing ? CaptureCycloneSnapshotForDay(world, day) : null;
+            return BuildPatch(world, kind, patchX, patchY, focusTile, liveWeatherDriven, applyInitialForcing,
+                day, initialSurfaceRainKgM2Per6h, world.Month, world.Day, storms);
+        }
 
+        // Capture moving inputs on the simulation thread. The terrain arrays
+        // are read under the same revision contract as a passive SWE step.
+        // The publisher must reject a changed terrain before using the result.
+        public static Func<FlatWaterHazardSession> PrepareLivePatch(WorldData world, FlatHazardKind kind,
+            int patchX, int patchY, int focusTile, double calendarDay, double surfaceRainKgM2Per6h)
+        {
+            if (world?.Facts == null) throw new ArgumentException("Live weather requires terrain facts.", nameof(world));
+            if (kind != FlatHazardKind.RainFlood && kind != FlatHazardKind.TyphoonSurge)
+                throw new ArgumentOutOfRangeException(nameof(kind));
+            double day = FlatSkyCalendar.ResolveDay(calendarDay, world.Day);
+            // The visual calendar can include a fraction of an uncommitted
+            // day. Preserve both the published meteorology and the river
+            // stage used by the terrain at the moment the event was found.
+            int month = world.Month;
+            double riverDay = world.Day;
+            var storms = CaptureCycloneSnapshotForDay(world, day);
+            return () => BuildPatch(world, kind, patchX, patchY, focusTile, true, true,
+                day, surfaceRainKgM2Per6h, month, riverDay, storms);
+        }
+
+        static FlatWaterHazardSession BuildPatch(WorldData world, FlatHazardKind kind,
+            int patchX, int patchY, int focusTile, bool liveWeatherDriven, bool applyInitialForcing,
+            double startDay, double initialSurfaceRainKgM2Per6h, int month, double riverDay,
+            FlatCycloneWeather initialStorms)
+        {
             int res = DefaultResolution, span = DefaultSpanTiles;
             int count = res * res;
             patchX = FMath.Wrap(patchX, world.Width);
@@ -615,7 +645,6 @@ namespace Orbis.Flat
             float minRiverWaterLevel = float.MaxValue, maxRiverWaterLevel = float.MinValue;
             float maxRunoff = 10f, meanMonthlyRain = 120f;
             int sampleTiles = 0;
-            int month = world.Month;
             for (int ty = 0; ty < span; ty++)
             for (int tx = 0; tx < span; tx++)
             {
@@ -680,11 +709,11 @@ namespace Orbis.Flat
                 bool areaBasin = surveyed ? FlatTerrainAnalysis.AreaWater(basinKind) : sd > 0.02f;
                 // Coverage still uses the coarse shore even when a survey overrides the basin.
                 float cov = FlatWaterGeometry.PatchCoverage(world, tile, wx, wy, coarseShore,
-                    !surveyed && !areaBasin, out float geomDepth, out float meanDistance);
+                    !surveyed && !areaBasin, riverDay, out float geomDepth, out float meanDistance);
                 // The coarse basin coverage can include surveyed land. Only a
                 // resolved river can supply an open channel on those subcells.
                 bool isChannel = !areaBasin && (surveyed
-                    ? FlatWaterGeometry.RiverDistance(world, tile, wx - ix, wy - iy) < 0f
+                    ? FlatWaterGeometry.RiverDistance(world, tile, wx - ix, wy - iy, riverDay) < 0f
                     : cov > 0.50f);
                 bool surveyedOcean = surveyed && FlatTerrainAnalysis.Ocean(basinKind);
                 GroundMaterial mat = world.Facts.Materials[tile];
@@ -826,14 +855,7 @@ namespace Orbis.Flat
 
             if (applyInitialForcing)
             {
-                double startDay = FlatSkyCalendar.ResolveDay(initialCalendarDay, world.Day);
-                FlatCycloneTrack initialCyclone = default;
-                FlatCycloneWeather initialStorms = null;
-                if (liveWeatherDriven && world.Cyclones != null)
-                {
-                    initialStorms = CaptureCycloneSnapshotForDay(world, startDay);
-                    initialCyclone = SampleRelevantCycloneFromState(initialStorms, world, focusTile, startDay);
-                }
+                var initialCyclone = SampleRelevantCycloneFromState(initialStorms, world, focusTile, startDay);
                 double sfcRain6h = initialSurfaceRainKgM2Per6h;
                 if (liveWeatherDriven && kind != FlatHazardKind.Tsunami)
                 {
