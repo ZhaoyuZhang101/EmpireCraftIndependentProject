@@ -208,9 +208,16 @@ namespace Orbis.Flat
         // Test the actual pavement, which can follow a bank several metres
         // from the road surveyed for the bridge. Consult the full shoreline
         // only for submerged points in the cached town terrain.
-        bool BlockedFootpath(CityPoint a,CityPoint b)
+#if UNITY_EDITOR
+        internal int PavementTests;
+#endif
+        bool BlockedFootpath(CityPoint a,CityPoint b) => FootpathBarrier(a,b) || FootpathWater(a,b);
+        bool FootpathBarrier(CityPoint a,CityPoint b) => SealedByWall(a,b) || TouchesStreetWall(a,b);
+        bool FootpathWater(CityPoint a,CityPoint b)
         {
-            if(SealedByWall(a,b) || TouchesStreetWall(a,b))return true;
+#if UNITY_EDITOR
+            PavementTests++;
+#endif
             var ground=plan.City.Site.Terrain;
             if(ground==null || ground is CityViewTerrain grid && grid.DryPavement(a,b,TownCrowdRoute.LaneWidth))return false;
             var side=(b-a).Normalized.Perp*TownCrowdRoute.LaneWidth;

@@ -30,11 +30,53 @@ namespace Orbis.Flat
         }
     }
 
+    internal sealed partial class CityStreetPaths
+    {
+        // Preserve both the connection order (A* tie-breaks) and the
+        // directional passing width on all sides of each zebra.
+        internal bool SamePavements(CityStreetPaths cold)
+        {
+            if(points.Count!=cold.points.Count || survey==null || cold.survey==null)return false;
+            for(int i=0;i<points.Count;i++)
+            {
+                var a=points[i];var b=cold.points[i];
+                if(a.position!=b.position || a.Walkable!=b.Walkable ||
+                    survey.clearance[a]!=cold.survey.clearance[b] ||
+                    survey.interior.Contains(a)!=cold.survey.interior.Contains(b) ||
+                    (a.connections?.Length??0)!=(b.connections?.Length??0))return false;
+                if(a.connections==null)continue;
+                for(int j=0;j<a.connections.Length;j++)
+                {
+                    var x=a.connections[j];var y=b.connections[j];
+                    if(x.node.position!=y.node.position || x.cost!=y.cost || x.isOutgoing!=y.isOutgoing ||
+                        x.isIncoming!=y.isIncoming || survey.marked.Contains((a,x.node))!=cold.survey.marked.Contains((b,y.node)) ||
+                        survey.passing.TryGetValue((a,x.node),out var m)!=cold.survey.passing.TryGetValue((b,y.node),out var n) ||
+                        m!=n)return false;
+                }
+            }
+            return true;
+        }
+    }
+
     internal sealed partial class LivingCitySurface
     {
         internal CityStreetTransit.LaneSurvey ValidationSurvey=>laneSurvey;
         internal CityStreetTransit ValidationTransit=>transit;
         internal bool ValidationFootpaths=>routes!=null;
+        internal (int n,int cold,bool equal) CompareSidewalks()
+        {
+            float min=1,max=1;
+            if(walkSheets.Count>0)
+                foreach(var link in surveyed)
+                {
+                    float s=(float)link.Into(site.Key).Scale;
+                    min=Mathf.Min(min,s);max=Mathf.Max(max,s);
+                }
+            int start=PavementTests;
+            using var cold=new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,BlockedFootpath,footways,crossings,
+                null,(ownWalks?.Count??0,min,max));
+            return (cold.Nodes,PavementTests-start,routes.SamePavements(cold));
+        }
         internal CityStreetTransit CompareTransit(Vector3 point,CityStreetTransit.LaneSurvey prepared=null)=>
             new(navigation.Engine,plan,Roads.StreetMaps.Access(site.Key),point,SealedByWall,ownWalks,prepared);
 
@@ -84,14 +126,23 @@ namespace Orbis.Flat
             await Wait(()=>demo.InStreets && view.Site.Key==site.Key && view.Plan.Era==5 && view.Paved &&
                 view.ValidationSurvey?.Complete==true,"approach survey",55);
             var ready=view.ValidationSurvey;
+            await Frames(44);
+            Check(!view.ValidationFootpaths && view.ResidentCount==0 && !AstarPath.active.data.graphs.Any(g=>
+                g?.name=="ORBIS · residential footpaths"),"activated pedestrians while still on the district map");
             var origin=view.Frame.Centre;
             var focus=site.Offset(new Vector2(-1.65f,1.15f)*CityViewTerrain.TownMetresPerCityMetre);
             await CentreOn(focus,ppt*3.05f);
             Check(view.ValidationSurvey==ready && view.ValidationTransit==null && Graphs()==0 && view.Riders.Count==0,
                 "approach installed a service");
+            int tests=view.PavementTests;
             nav.BeginTownView(focus,ppt*3.5f,app.CalendarDay);
             await Wait(()=>view.Frame.PixelsPerMetre>=3.2f,"activation threshold",8);
             Check(view.ValidationFootpaths && view.ValidationTransit==null && Graphs()==0,"missed footpath-only frame");
+            int hot=view.PavementTests-tests;
+            var sidewalks=view.CompareSidewalks();
+            Report($"PAVEMENTS nodes={sidewalks.n} cold={sidewalks.cold} at-wheel={hot} equal={sidewalks.equal}");
+            Check(sidewalks.equal && sidewalks.n>500,"pedestrian geometry, costs or widths changed at activation");
+            Check(hot*2<sidewalks.cold,"wheel frame rechecked most of the unchanged pavement");
             await Frames(1);
             var service=view.ValidationTransit;
             int start=Time.frameCount;
@@ -109,10 +160,15 @@ namespace Orbis.Flat
             Check(service.Queries==1 && view.Riders.Count==0,"first route request");
             await Frames(1);
             int first=Time.frameCount-start;
-            Report($"START shift={(view.Frame.Centre-origin).magnitude:F2}m graph=+{install} query=+{request} first=+{first} {view.ReportBuses()}");
+            Check(service.Lines.Count==1,"the paused timetable did not open exactly one service");
+            float length=service.Lines[0].Length;
+            int slots=Math.Clamp((int)(length/47),3,6);
+            Report($"START shift={(view.Frame.Centre-origin).magnitude:F2}m graph=+{install} query=+{request} first=+{first} circuit={length:F2}m booked={slots} {view.ReportBuses()}");
             Check(install==1 && request==2 && first==3 && view.ValidationTransit==service &&
-                view.Riders.Count==3 && view.BusCount==1 && view.Riders.Any(c=>c.Bus && c.Passenger!=null) &&
-                view.Riders.Count(c=>!c.Bus && c.Paint>=1 && c.Paint<=5)==2,"first bus or cars changed");
+                view.Riders.Count==slots && view.BusCount==1 && view.Riders.Any(c=>c.Bus && c.Passenger!=null) &&
+                view.Riders.Count(c=>!c.Bus && c.Paint>=1 && c.Paint<=5)==slots-1 &&
+                view.Riders.Count(c=>c.Patrol)==1 && view.Riders.All(c=>c.Line==service.Lines[0]),
+                "first bus, patrol or private cars changed");
             await CentreOn(focus,ppt*3.05f);
             Check(view.ValidationTransit==service && view.Riders.All(c=>c.Odometer==0),"hysteresis or pause");
             await CentreOn(focus,ppt*2.35f);

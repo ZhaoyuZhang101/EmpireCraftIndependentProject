@@ -300,6 +300,7 @@ namespace Orbis.Flat
         void DrawPeople()
         {
             WalkersDrawn = BuildersDrawn = 0;
+            StagePavement();
             if (Town == null || (plan.Era >= 4 && footways == null) || frame.PixelsPerMetre < (routes == null ? 3.2f : 2.8f))
             {
                 ReleaseRoutes();
@@ -330,7 +331,9 @@ namespace Orbis.Flat
                     }
                 IndexStreetWalls();
                 routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,BlockedFootpath,footways,crossings,
-                    walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks);
+                    walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks,
+                    upcomingPavement?.Consume(this),FootpathBarrier);
+                upcomingPavement=null;
                 occupiedWalks.Clear();
                 continuingWalks.Clear();
                 // Before Step, only walks verified on the new graph are here.
@@ -448,6 +451,8 @@ namespace Orbis.Flat
         void ReleasePeople()
         {
             ReleaseRoutes();
+            upcomingPavement=null;
+            previousWalkScale=0;
             streetWalls=null;
             loadingOutfits=null;
             actors?.Dispose();

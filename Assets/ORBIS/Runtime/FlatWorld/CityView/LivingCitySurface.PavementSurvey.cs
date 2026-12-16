@@ -1,0 +1,92 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using Clock=System.Diagnostics.Stopwatch;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        // No graph, passengers or path requests on the district map. Use a
+        // small slice of a visible street frame to classify the shore under
+        // each kerb. A live gate or a damaged wall is always checked later.
+        sealed class PavementSurvey
+        {
+            readonly CityViewTerrain.GroundRevision ground;
+            readonly CityViewResult city;
+            readonly List<(CityPoint a,CityPoint b,float room)> segments;
+            readonly uint[] water;
+            int ready;
+
+            internal PavementSurvey(LivingCitySurface view)
+            {
+                city=view.plan;
+                segments=view.ownWalks;
+                ground=new CityViewTerrain.GroundRevision(view.Town);
+                water=new uint[Math.Min(segments.Count,16384)];
+            }
+
+            internal bool Matches(LivingCitySurface view) =>
+                city==view.plan && segments==view.ownWalks && view.Town!=null && ground.Matches(view.Town);
+
+            internal void Advance(LivingCitySurface view)
+            {
+                if(ready==water.Length)return;
+                using var section=measureShore.Auto();
+                long deadline=Clock.GetTimestamp()+Clock.Frequency/1800;
+                int end=Math.Min(ready+384,water.Length);
+                while(ready<end)
+                {
+                    var (a,b,_)=segments[ready];
+                    int n=CityStreetPaths.PavementSteps(a,b);
+                    // The high bit marks a row actually surveyed. Very long
+                    // spans and an unfinished suffix use the live predicate.
+                    if(n<=31)
+                    {
+                        uint bits=CityStreetPaths.KnownShore;
+                        var last=a;
+                        for(int j=1;j<=n;j++)
+                        {
+                            var p=CityPoint.Lerp(a,b,j/(double)n);
+                            if(view.FootpathWater(last,p))bits|=1u<<(j-1);
+                            last=p;
+                        }
+                        water[ready]=bits;
+                    }
+                    if((++ready&15)==0 && Clock.GetTimestamp()>=deadline)break;
+                }
+            }
+
+            internal uint[] Consume(LivingCitySurface view)
+            {
+                if(!Matches(view) || ready==0)return null;
+                // Joined neighbours are appended after the exact ownWalks
+                // prefix. Never reuse a row against a different sheet.
+                if(view.footways!=segments && (view.footways!=view.combinedWalks ||
+                   view.footways==null || view.footways.Count<segments.Count || view.localWalksChanged))return null;
+                return water;
+            }
+        }
+
+        static readonly Unity.Profiling.ProfilerMarker measureShore=new("ORBIS.Footpaths.Shore");
+        PavementSurvey upcomingPavement;
+        float previousWalkScale;
+
+        void StagePavement()
+        {
+            var ppm=frame.PixelsPerMetre;
+            bool leaving=ppm<previousWalkScale;
+            previousWalkScale=ppm;
+            if(Town==null || plan.Era<4 || ownWalks==null || ppm<2.25f ||
+                Town.TerrainProbeOverride!=null || routes!=null)
+            {
+                upcomingPavement=null;
+                return;
+            }
+            if(ppm>=3.2f || leaving)return;
+            if(upcomingPavement==null || !upcomingPavement.Matches(this))
+                upcomingPavement=new PavementSurvey(this);
+            upcomingPavement.Advance(this);
+        }
+    }
+}

@@ -114,7 +114,9 @@ namespace Orbis.Flat
             return row==rows;
         }
 
-        internal sealed class Survey
+        // Geometry caches share the same invalidation boundary, including
+        // a changed shoreline, a local terrain edit and new neighbours.
+        internal readonly struct GroundRevision
         {
             readonly TownSettlement town;
             readonly TownSite site;
@@ -124,10 +126,8 @@ namespace Orbis.Flat
             readonly FlatGeographicSurface shore;
             readonly FlatRiverCurves rivers;
             readonly Func<Vector2, UrbanTerrainKind> probe;
-            readonly CityViewTerrain terrain;
-            int row;
 
-            internal Survey(TownSettlement town, double halfExtent, IReadOnlyList<TownSite> all = null)
+            internal GroundRevision(TownSettlement town)
             {
                 this.town = town;
                 site = town.Site; world = town.WorkWorld;
@@ -135,8 +135,6 @@ namespace Orbis.Flat
                 neighbourRevision = town.NeighborRevision;
                 facts = world?.Facts; shore = world?.GeographicSurface; rivers = facts?.RiverCurves;
                 probe = town.TerrainProbeOverride;
-                terrain = new CityViewTerrain(halfExtent,site,all);
-                terrain.CaptureChannels(town);
             }
 
             internal bool Matches(TownSettlement current) =>
@@ -145,6 +143,23 @@ namespace Orbis.Flat
                 current.TerrainProbeOverride == probe && current.NeighborRevision == neighbourRevision &&
                 (current.Site == site || current.Site != null && site != null && TownDemoView.SameGround(site, current.Site));
 
+        }
+
+        internal sealed class Survey
+        {
+            readonly TownSettlement town;
+            readonly GroundRevision revision;
+            readonly CityViewTerrain terrain;
+            int row;
+            internal Survey(TownSettlement town, double halfExtent, IReadOnlyList<TownSite> all = null)
+            {
+                this.town=town;
+                revision=new GroundRevision(town);
+                terrain=new CityViewTerrain(halfExtent,town.Site,all);
+                terrain.CaptureChannels(town);
+            }
+
+            internal bool Matches(TownSettlement current) => revision.Matches(current);
             internal bool Advance(long deadline) => terrain.Sample(town, ref row, deadline);
             internal CityViewTerrain Terrain => row == terrain.rows ? terrain : throw new InvalidOperationException("City terrain survey is incomplete");
         }

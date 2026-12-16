@@ -46,6 +46,9 @@ namespace Orbis.Flat
         internal bool Ready => pending == 0 && pairs == null;
         internal bool HasCentre(Vector3 focus) => (centre - new Vector2(focus.x,focus.z)).sqrMagnitude < 210*210;
         internal const int MaxRoutes = 22;
+        internal const uint KnownShore=1u<<31;
+        internal static int PavementSteps(CityPoint a,CityPoint b) =>
+            Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/22));
 
         // Pre-sidewalk districts meet along a shared strip of an existing
         // trunk. Use the same bend as the street mesh and include only its
@@ -91,7 +94,8 @@ namespace Orbis.Flat
         internal CityStreetPaths(AstarPath engine, CityGrowth city, Vector3 focus, Func<CityPoint,CityPoint,bool> closed,
             IReadOnlyList<(CityPoint a, CityPoint b, float room)> footways, IReadOnlyList<(CityPoint a, CityPoint b)> crossings,
             Func<Vector2,bool> onApproach=null, (int own,float min,float max) projection=default,
-            IReadOnlyList<TownCrowdRoute> occupied=null,bool allVisible=false,IReadOnlyList<TrunkWalk> trunkWalks=null)
+            IReadOnlyList<TownCrowdRoute> occupied=null,bool allVisible=false,IReadOnlyList<TrunkWalk> trunkWalks=null,
+            uint[] water=null,Func<CityPoint,CityPoint,bool> barrier=null)
         {
             using var measure=buildFootpaths.Auto();
             this.engine = engine;
@@ -148,18 +152,20 @@ namespace Orbis.Flat
                     {
                         // Projected widths are in our metres. Undo the scale
                         // for the opening angle only, keeping the projected cap.
+                        uint wet=water!=null && index<water.Length ? water[index] : 0;
                         bool shared=index++>=projection.own && projection.max>0;
                         var width=shared ? (room/projection.max,TownCrowdRoute.LaneWidth*projection.min)
                                          : (room,TownCrowdRoute.LaneWidth);
                         if (CityGeometry.SegmentDistance(origin,a,b,out _) > 550) continue;
-                        int steps = Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/22));
+                        int steps=PavementSteps(a,b);
                         var last = a;
                         PointNode previous=null;
                         for (int j=1;j<=steps;j++)
                         {
                             var p = CityPoint.Lerp(a,b,j/(double)steps);
                             if ((p-origin).Length <= 610 && (last-origin).Length <= 610 &&
-                                (closed == null || !closed(last,p)))
+                                ((wet&KnownShore)==0 ? closed==null || !closed(last,p)
+                                     : (wet&(1u<<(j-1)))==0 && !barrier(last,p)))
                             {
                                 var x = WalkPoint(last);
                                 var y = WalkPoint(p);
