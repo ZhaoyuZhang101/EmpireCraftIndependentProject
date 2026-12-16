@@ -326,6 +326,40 @@ static class CityBridgeRegression
             }
             Check(yards.FinishApproaches(district)==0,"market driveway keeps moving");
         }
+        // The survey around an old ford can double back onto the same
+        // upgraded ring. A 10 by 19 metre sliver cannot hold a frontage.
+        // A real cross street, a parcel or an older protected gate stays.
+        foreach(int sign in new[]{-1,1})
+        foreach(string use in new[]{"empty","side","reserve","yard","larger"})
+        {
+            var district=new CityGrowth(new CitySite{HalfExtent=240,Terrain=new Coast{Left=110,Right=155}}){Era=5};
+            var net=district.Graph;net.LimitedFrontage=true;net.PlanEra=5;
+            var sheet=new CityLayout();
+            var at=new CityPoint(0,0);var end=new CityPoint(19,0);
+            var corner=new CityPoint(16,sign*(use=="larger"?34:10));
+            var side=new CityPoint(18,sign*5);
+            net.Insert(new CityPoint(-80,0),new CityPoint(80,0),StreetClass.Arterial,2);
+            net.Insert(at,corner,StreetClass.Arterial,0);
+            net.Insert(corner,side,StreetClass.Lane,0);
+            net.Insert(side,end,StreetClass.Lane,0);
+            if(use=="side")net.Insert(corner,new CityPoint(16,100*sign),StreetClass.Lane,1);
+            if(use=="reserve" || use=="yard")
+            {
+                var centre=corner+new CityPoint(0,sign*9);
+                var quad=CityGeometry.Quad(centre,new CityPoint(1,0),2.5,2.5);
+                if(use=="reserve")(net.Reserves=new CityParcelIndex()).Add(quad);
+                else
+                {
+                    var house=new CityLot();house.Buildings.Add(new CityBuilding{Footprint=quad,Centre=centre});
+                    sheet.Lots.Add(house);
+                }
+            }
+            sheet.FinishApproaches(district);
+            Check((net.Degree(net.NodeAt(corner))==0)==(use=="empty"),
+                $"former gate apron left a sharp return or lost access {use} {sign}");
+            Check(net.Connected(net.NodeAt(at),net.NodeAt(end)),"ring road broken at a former gate");
+            Check(sheet.FinishApproaches(district)==0,"historic junction drift on reprint");
+        }
         // Two stores were served by an unfinished grid reservation drawn
         // as a full avenue to the shore. A local forecourt still needs a
         // turning head and access to the last frontage in either direction.

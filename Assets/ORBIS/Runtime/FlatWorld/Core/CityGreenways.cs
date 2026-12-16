@@ -92,6 +92,63 @@ namespace Orbis.Flat
             return count;
         }
 
+        // A short loop left by a former approach sometimes survives
+        // underneath a widened ring street. Its two ends reach exactly the
+        // same junctions as the ring, with no intermediate turn or frontage.
+        // Walk it as a chain: testing individual edges left a yellow hook
+        // when the return was made up of several pre-wall lane fragments.
+        static int FoldAprons(CityGrowth city,CityParcelIndex plots)
+        {
+            if(city.Site.Twins.Length!=0)return 0;
+            var g=city.Graph;
+            int changed=0;
+            var tail=new List<int>(8);
+            foreach(var axis in g.Edges)
+            {
+                if(!axis.Alive || axis.Class!=StreetClass.Arterial || axis.Era<2 || axis.Bridge ||
+                   g.Degree(axis.A)<3 || g.Degree(axis.B)<3)continue;
+                var start=g.PA(axis);var end=g.PB(axis);
+                double chord=(end-start).Length;
+                if(chord<2 || chord>33)continue;
+                foreach(int first in g.Nodes[axis.A].Edges)
+                {
+                    if(first==axis.Id || !g.Edges[first].Alive)continue;
+                    tail.Clear();
+                    int at=axis.A,next=first;
+                    double area=0,along=0;
+                    bool lane=false;
+                    while(tail.Count<8)
+                    {
+                        var edge=g.Edges[next];
+                        if(edge.Era>=axis.Era || edge.Era>1 || edge.Bridge ||
+                           edge.Class>StreetClass.Arterial)break;
+                        int to=edge.A==at?edge.B:edge.A;
+                        var a=g.P(at);var b=g.P(to);
+                        double verge=g.PavedHalfWidth(edge.Class)+1.45;
+                        along+=(b-a).Length;
+                        area+=Math.Abs(CityPoint.Cross(a-start,b-start))*.5;
+                        if(along>44 || area>126 ||
+                           CityGeometry.SegmentDistance(b,start,end,out _)>11 ||
+                           plots.Blocked(a,b,verge) || g.Reserves!=null && g.Reserves.Blocked(a,b,verge))break;
+                        if(edge.Class==StreetClass.Lane)lane=true;
+                        tail.Add(next);
+                        if(to==axis.B)
+                        {
+                            if(!lane || tail.Count<2)break;
+                            foreach(int i in tail)g.Edges[i].Alive=false;
+                            changed+=tail.Count;
+                            break;
+                        }
+                        if(to==axis.A || g.Degree(to)!=2)break;
+                        at=to;
+                        foreach(int i in g.Nodes[at].Edges)
+                            if(i!=next && g.Edges[i].Alive){next=i;break;}
+                    }
+                }
+            }
+            return changed;
+        }
+
         int OpenGreenways(CityGrowth city)
         {
             var g=city.Graph;
@@ -110,6 +167,7 @@ namespace Orbis.Flat
             }
             int removed=FinishBridgeApproaches(city,property);
             removed+=FinishShoreStreets(city,property);
+            removed+=FoldAprons(city,property);
             bool Minor(StreetEdge e)=>e.Alive && e.Era>=4 && !e.Bridge && e.Class<=StreetClass.Street;
             // A secondary fork which immediately rejoins the same avenue
             // must enclose a usable block. Otherwise it only consumes the

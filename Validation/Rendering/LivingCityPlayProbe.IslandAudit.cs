@@ -80,7 +80,15 @@ namespace Orbis.Flat
                         (degree[e.A]==1 || degree[e.B]==1));
                     foreach(var deck in plan.Layout.Bridges)
                         Check(g.Edges[deck.Edge].Alive,"a retired crossing still has a deck");
-                    if(id==5)Report($"WEST decks={plan.Layout.Bridges.Count} mills={blocks.Count(b=>b.Kind==CityBuildingKind.TimberYard)}");
+                    if(id==5)
+                    {
+                        var yards=blocks.Where(b=>b.Kind==CityBuildingKind.TimberYard).ToArray();
+                        int local=yards.Count(b=>edges.Any(e=>e.Class==StreetClass.Street && b.Footprint.Any(p=>
+                            CityGeometry.SegmentDistance(p,g.PA(e),g.PB(e),out _)<12)));
+                        Report($"WEST decks={plan.Layout.Bridges.Count} mills={yards.Length} local={local}");
+                        Check(plan.Layout.Bridges.Count==1 && yards.Length==1 && local==1 &&
+                           !CityLayout.OnRoad(g,yards[0].Footprint),"no local service to the west yard or redundant bridge");
+                    }
                     for(int i=0;i<parts.Length;i++)
                     {
                         var group=parts[i];
