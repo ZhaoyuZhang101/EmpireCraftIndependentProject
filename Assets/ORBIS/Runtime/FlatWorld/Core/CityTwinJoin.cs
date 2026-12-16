@@ -43,15 +43,20 @@ namespace Orbis.Flat
     {
         readonly CitySite survey;
         readonly CityPoint origin,east,north;
-        public CityVillageChart(CitySite village,CityPoint origin,CityPoint east,CityPoint north)
+        readonly int population;
+        public CityVillageChart(CitySite village,CityPoint origin,CityPoint east,CityPoint north,int population=600)
         {
             survey=village;this.origin=origin;this.east=east;this.north=north;
+            this.population=population;
         }
         public CityVillageRoad[] Roads()
         {
             if(survey==null || !survey.UnwalledVillage)return Array.Empty<CityVillageRoad>();
             var plan=new CityGrowth(survey);
-            plan.Grow(0,600);
+            plan.Grow(0,population);
+            // The growth survey reserves extra lanes for future farms. Cut a
+            // gate only where today's market or frontage actually has a road.
+            CityLayout.Build(plan).FinishApproaches(plan);
             var graph=plan.Graph;
             var result=new List<CityVillageRoad>();
             CityPoint Project(CityPoint p)=>origin+east*p.X+north*p.Y;

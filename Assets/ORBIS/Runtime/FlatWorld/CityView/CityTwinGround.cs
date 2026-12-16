@@ -82,6 +82,8 @@ namespace Orbis.Flat
             {
                 city.Seed=CityRng.Hash(0xc81a359UL,site.Key,site.Rural.seed);
                 city.Trade=(CountryTrade)EmpireCraft.Core.LivelihoodSystem.Of(site.Rural);
+                city.RuralTechnology=EmpireCraft.Core.ProvinceSettlementSystem.RuralPeriod(site.City);
+                city.RuralYears=EmpireCraft.Core.ProvinceSettlementSystem.Periods(site.Rural,site.Population,city.RuralTechnology);
             }
             // A compact ground survey sees only this junction. Reuse the
             // village ledger so a distant bend cannot rotate its second lane.

@@ -145,21 +145,45 @@ namespace Orbis.Flat
                             return new CityPoint(q.x,q.y);
                         }
                         var graph=neighbour.Plan.City.Graph;
+                        if(sheet.Site.Key==2 && neighbour.Site.Key==-5)
+                        {
+                            int courts=0;
+                            double worst=double.NegativeInfinity;
+                            foreach(var lot in neighbour.Plan.Layout.Lots)
+                            {
+                                var court=neighbour.Plan.Layout.Doorstep(lot);
+                                if(court?.Lane==null)continue;
+                                double gapToRoad=graph.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail).Min(e=>
+                                    CityGeometry.SegmentDistance(court.End,graph.PA(e),graph.PB(e),out _)-graph.PavedHalfWidth(e.Class));
+                                courts++;
+                                worst=Math.Max(worst,gapToRoad);
+                            }
+                            Report($"  COURTS {neighbour.Site.Key} served={courts} largest-gap={worst:F2}m");
+                            if(courts<10 || worst>.01)failed++;
+                        }
                         foreach(var road in graph.Edges)
                         {
                             if(!road.Alive || road.Class>=StreetClass.Expressway)continue;
                             var u=Local(graph.PA(road));var v=Local(graph.PB(road));
                             if(sheet.Site.Key==2 && neighbour.Site.Key==-5 && road.Class==StreetClass.Lane)
                             {
-                                // Locate the courtyard by its position, not an edge
-                                // index which can change as more farms are settled.
+                                // Follow the original bearing through the last
+                                // pair of doors. The ungranted part of this lane
+                                // is no longer a street after the frontage survey.
                                 var laneEnd=new CityPoint(-87,-41);
-                                var end=(u-laneEnd).Length<(v-laneEnd).Length?u:v;
-                                if((end-laneEnd).Length<5)
+                                bool first=graph.Degree(road.A)==1;
+                                var end=first?u:v;
+                                var axis=(end-(first?v:u)).Normalized;
+                                double run=CityPoint.Dot(laneEnd-end,axis);
+                                if((first || graph.Degree(road.B)==1) && run>=-1 && run<=15 &&
+                                   Math.Abs(CityPoint.Cross(laneEnd-end,axis))<1)
                                 {
-                                    yard=true;
+                                    int doorsServed=neighbour.Plan.Layout.Lots.Select(neighbour.Plan.Layout.Doorstep)
+                                        .Count(c=>c?.Lane!=null && CityGeometry.SegmentDistance(c.End,graph.PA(road),
+                                            graph.PB(road),out _)<=graph.PavedHalfWidth(road.Class)+.01);
+                                    yard=doorsServed>=2;
                                     double clear=ring.Spans.Min(s=>CityGeometry.SegmentDistance(end,s.A,s.B,out _));
-                                    Report($"  YARD {neighbour.Site.Key} tip={end} clear={clear:F2} metres");
+                                    Report($"  YARD {neighbour.Site.Key} tip={end} doors={doorsServed} clear={clear:F2} metres");
                                     if(clear<5)failed++;
                                 }
                             }

@@ -56,7 +56,8 @@ namespace Orbis.Flat
                 var centre=Project(Vector2.zero);
                 var east=(Project(new Vector2(48,0))-Project(new Vector2(-48,0)))*(1.0/96);
                 var north=(Project(new Vector2(0,48))-Project(new Vector2(0,-48)))*(1.0/96);
-                (charts??=new List<CityVillageChart>()).Add(new CityVillageChart(VillageSite(third,town,all),centre,east,north));
+                int population=CityViewBuilder.PopulationAt(CityViewBuilder.History(third,0)[6]);
+                (charts??=new List<CityVillageChart>()).Add(new CityVillageChart(VillageSite(third,town,all),centre,east,north,population));
             }
             return charts?.ToArray()??Array.Empty<CityVillageChart>();
         }

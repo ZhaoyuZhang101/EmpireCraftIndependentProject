@@ -79,6 +79,21 @@ internal static class WallPortalRegression
     // town must not cut its market road or a field lane with a solid panel.
     static void VillageApproaches()
     {
+        for(int k=0;k<18;k++)
+        {
+            var site=new CitySite{HalfExtent=330,Terrain=new Terrain(0),Seed=(ulong)(335+k),
+                RuralStage=k%3,Trade=(CountryTrade)(k%5)};
+            site.AddTrunks(.1,3.2);
+            var neighbour=new CityGrowth(site);
+            neighbour.Grow(0,600);
+            var parcels=CityLayout.Build(neighbour);
+            parcels.FinishApproaches(neighbour);
+            var published=new CityVillageChart(site,default,new CityPoint(1,0),new CityPoint(0,1)).Roads();
+            var lanes=neighbour.Graph.Edges.Where(e=>e.Alive && e.Class<StreetClass.Expressway).ToArray();
+            Check(lanes.Length==published.Length && lanes.All(e=>published.Any(r=>
+                (neighbour.Graph.PA(e)-r.A).Length<.01 && (neighbour.Graph.PB(e)-r.B).Length<.01)),
+                $"ghost gate on a retired survey arm at village {site.Seed}");
+        }
         foreach(bool reverse in new[]{false,true})
         {
             var city=new CityGrowth(new CitySite {HalfExtent=330,Terrain=new Terrain(0)}){Era=0};
@@ -88,6 +103,15 @@ internal static class WallPortalRegression
             var chart=new CityVillageChart(village,new CityPoint(-4,-16),new CityPoint(.95,.18),new CityPoint(-.18,.95));
             ring.VillageRoads=chart.Roads();
             var roads=ring.VillageRoads;
+            var neighbour=new CityGrowth(village);
+            neighbour.Grow(0,600);
+            var parcels=CityLayout.Build(neighbour);
+            parcels.FinishApproaches(neighbour);
+            var publicLanes=neighbour.Graph.Edges.Where(e=>e.Alive && e.Class<StreetClass.Expressway).ToArray();
+            CityPoint Project(CityPoint p)=>new CityPoint(-4,-16)+new CityPoint(.95,.18)*p.X+new CityPoint(-.18,.95)*p.Y;
+            Check(roads.Length==publicLanes.Length && publicLanes.All(e=>roads.Any(r=>
+                (r.A-Project(neighbour.Graph.PA(e))).Length<.01 && (r.B-Project(neighbour.Graph.PB(e))).Length<.01)),
+                "host wall opened a guest road outside the occupied village");
             var before=city.Graph.Encode();
             var measured=CityStreetWallPlan.Build(city).Single();
             Check(measured.Portals.Count>=2,"village lanes lack doors");
