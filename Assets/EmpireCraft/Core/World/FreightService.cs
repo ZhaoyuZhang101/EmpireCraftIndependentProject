@@ -93,6 +93,8 @@ namespace EmpireCraft.Core
         const int ChecksPerPulse=24;
         readonly List<(long,long)> roads=new List<(long,long)>();
         readonly HashSet<(int,int)> busy=new HashSet<(int,int)>();
+        Dictionary<int,List<int>> repairRoutes;
+        readonly HashSet<int> surveyed=new HashSet<int>();
         // Rural roads are player-visible construction projects, not diplomatic
         // plans. Only completed stamped roads can run unsupervised. Reuse the
         // small search scratch and time-slice long lists of provincial villages.
@@ -111,7 +113,7 @@ namespace EmpireCraft.Core
                 !(seconds>0f) || float.IsInfinity(seconds)) return;
             if(!ReferenceEquals(owner,world))
             {
-                owner=world; version=-1; next=0; untilPoll=0; roads.Clear();
+                owner=world; version=-1; next=0; untilPoll=0; roads.Clear(); repairRoutes=null;
                 villageVersion=-1; villageNext=0; villages=null;
             }
             if((untilPoll-=seconds)>0f) return;
@@ -123,10 +125,11 @@ namespace EmpireCraft.Core
                 villages=RuralSettlementSystem.Save();
                 if(villageNext>=villages.Count)villageNext=0;
             }
-            if(links.Count==0 && villages.Count==0) {roads.Clear(); next=0;return;}
+            if(links.Count==0 && villages.Count==0) {roads.Clear(); repairRoutes=null; next=0;return;}
             if(version!=RoadNetwork.Version || roads.Count!=links.Count)
             {
                 version=RoadNetwork.Version;
+                repairRoutes=null;
                 roads.Clear();
                 foreach(var key in links.Keys) roads.Add(key);
                 if(next>=roads.Count) next=0;
@@ -153,6 +156,28 @@ namespace EmpireCraft.Core
                 discovered?.Add(trip);
             }
             int count=Math.Min(ChecksPerPulse,roads.Count);
+            // A normal outbound sale can empty a transfer depot before its
+            // downstream neighbour has a chance to place a repair order.
+            // Survey exactly the same window before opening general trade.
+            surveyed.Clear();
+            for(int i=0;i<count;i++)
+            {
+                var edge=roads[(next+i)%roads.Count];
+                if(!links.TryGetValue(edge,out var road) || road.grade<=0)continue;
+                Relief(world.CityByKey(edge.Item1));
+                Relief(world.CityByKey(edge.Item2));
+            }
+            void Relief(City target)
+            {
+                if(target==null || !surveyed.Add(target.Id))return;
+                var need=OverlandEconomyDirector.SurveyRepairs(target);
+                if(!need.Short || need.Deliveries>0)return;
+                repairRoutes??=RepairRoutes(world);
+                var trip=OverlandEconomyDirector.PrioritizeRepairs(world,target,need,repairRoutes,busy);
+                if(trip==null)return;
+                busy.Add(Pair(trip.FromSiteKey,trip.ToSiteKey));
+                discovered?.Add(trip);
+            }
             for (int i=0;i<count;i++)
             {
                 var key=roads[next++];
@@ -174,6 +199,25 @@ namespace EmpireCraft.Core
                 busy.Add(pair);
                 discovered?.Add(trip);
             }
+        }
+
+        // Lazily materialised only in a damaged district. Grades, closures
+        // and actual road plans are checked again when each load is booked.
+        Dictionary<int,List<int>> RepairRoutes(EmpireWorld world)
+        {
+            var neighbors=new Dictionary<int,List<int>>();
+            void Add(int a,int b)
+            {
+                if(!neighbors.TryGetValue(a,out var row))neighbors.Add(a,row=new List<int>());
+                row.Add(b);
+            }
+            foreach(var (a,b) in roads)
+            {
+                if(a<0 || b<0 || a>=world.Cities.Count || b>=world.Cities.Count || a==b)continue;
+                Add((int)a,(int)b); Add((int)b,(int)a);
+            }
+            foreach(var row in neighbors.Values)row.Sort();
+            return neighbors;
         }
 
         // Used by the settlement survey as well as the freight scheduler. Caller must have a live rural settlement and its parent.

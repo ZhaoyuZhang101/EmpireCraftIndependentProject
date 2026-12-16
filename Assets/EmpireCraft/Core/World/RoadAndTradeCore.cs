@@ -695,6 +695,11 @@ namespace EmpireCraft.Core
         {
             var trip = CreateDemandDispatch(world, keyA, villageA, nameA, cityIdA, realmA, familyA,
                 keyB, villageB, nameB, cityIdB, realmB, familyB, travelSeconds, freightOnly);
+            return BookDispatch(world,trip);
+        }
+
+        static OverlandDispatch BookDispatch(EmpireWorld world,OverlandDispatch trip)
+        {
             if (trip != null)
             {
                 trip.Id = world.TakeRecordId();

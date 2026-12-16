@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Orbis.Flat;
 
 namespace EmpireCraft.Core
@@ -137,6 +138,77 @@ namespace EmpireCraft.Core
                 (reliefLanes??=new FreightService()).RouteLength(world,rural,a)>0;
             var key=a.Key<b.Key ? (a.Key,b.Key) : (b.Key,a.Key);
             return a!=b && RoadBuildingSystem.Get(key)?.grade>0 && RoadNetwork.PlanOf(key)?.tiles.Count>=2;
+        }
+
+        // Try neighbours before drawing from a second market. Every leg is
+        // an ordinary one-way relief manifest with a real drop-off and an
+        // empty return. No cargo or invoice is duplicated in a relay table.
+        internal static OverlandDispatch PrioritizeRepairs(EmpireWorld world,City target,RecoverySupply need,
+            Dictionary<int,List<int>> routes,HashSet<(int,int)> busy)
+        {
+            if(!world.DispatchReady || !routes.TryGetValue(target.Id,out var near) ||
+                IsCityUnderAttack(world,target))return null;
+            var stores=FlatHarvestResources.Of(world.Map);
+            (int,int) Key(City a,City b)=>a.Id<b.Id ? (a.Id,b.Id) : (b.Id,a.Id);
+            bool Open(City a,City b)=>a!=null && !busy.Contains(Key(a,b)) &&
+                AidRoute(world,a,b,null) && !IsCityUnderAttack(world,a);
+            OverlandDispatch Load(City from,City to,RecoverySupply invoice)
+            {
+                if(!stores.Cities.TryGetValue(from.Id,out var stock))return null;
+                var duration=Math.Max(18f,(RoadNetwork.PlanOf((Math.Min(from.Key,to.Key),Math.Max(from.Key,to.Key))).tiles.Count-1)*7.5f);
+                return PackAid(world,from,from.Id,from.Name,Names.PeopleOf(from)??"Huaxia",
+                    stock,RepairInvoices(from),to,to.Name,invoice,from.Id<to.Id,duration);
+            }
+            foreach(int id in near)
+            {
+                var via=world.CityByKey(id);
+                if(!Open(via,target))continue;
+                var direct=Load(via,target,need);
+                if(direct!=null)return BookDispatch(world,direct);
+            }
+            // Wait for a real inbound cart before requesting the same goods
+            // a second time. A closed two-hop corridor cannot reserve a load.
+            foreach(var d in world.OverlandDispatches)
+            {
+                if(d.Kind!=OverlandDispatchKind.ReconstructionAid || d.Returning || d.IsFinished ||
+                    near.BinarySearch(d.ToCityId)<0)continue;
+                var via=world.CityByKey(d.ToCityId);
+                if(!Open(via,target))continue;
+                busy.Add(Key(via,target));
+                return null;
+            }
+            foreach(int id in near)
+            {
+                var via=world.CityByKey(id);
+                if(!Open(via,target) || RepairInvoices(via).Active)continue;
+                var depot=stores.CityStock(id);
+                // Replace only a genuine shortage, respecting the depot's
+                // household rations and its first-house timber allocation.
+                int AtHub(int due,int have,long keep)=>due<=0 ? 0 :
+                    (int)Math.Clamp(due+keep-have,0,int.MaxValue);
+                long wood=6L+Math.Max(0,via.PioneerTimberReserve);
+                int food=TotalFood(depot);
+                var request=new RecoverySupply {
+                    NeedTimber=AtHub(need.NeedTimber,depot.Wood,wood),
+                    NeedStone=AtHub(need.NeedStone,depot.Stone,2),
+                    NeedFood=AtHub(need.NeedFood,food,12),
+                    FirstTimber=AtHub(need.FirstTimber,depot.Wood,wood),
+                    FirstStone=AtHub(need.FirstStone,depot.Stone,2),
+                    FirstFood=AtHub(need.FirstFood,food,12)
+                };
+                if(!request.Short)continue;
+                foreach(int source in routes[id])
+                {
+                    var donor=world.CityByKey(source);
+                    if(source==target.Id || !Open(donor,via) || AidRoute(world,donor,target,null))continue;
+                    var first=Load(donor,via,request);
+                    if(first==null)continue;
+                    first.DemandReason=$"{donor.Name}支援{target.Name}重建 · 经{via.Name}换车 · {first.Payload.Summary()}";
+                    busy.Add(Key(via,target));
+                    return BookDispatch(world,first);
+                }
+            }
+            return null;
         }
 
         static OverlandDispatch PackAid(EmpireWorld world,City donor,int key,string name,string family,

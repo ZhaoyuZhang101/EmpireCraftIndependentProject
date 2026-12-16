@@ -168,6 +168,135 @@ public static partial class RulesChecks
         CheckVillageRelief();
         CheckSharedRepairPriority();
         CheckFoundingStock();
+        CheckReliefRelay();
+    }
+
+    static void CheckReliefRelay()
+    {
+        FrameClock.Reset(); FrameJobs.Reset(); SimulationFrameBudget.Reset();
+        var map=RoadMap("Three markets");
+        var world=new EmpireWorld(map,312); world.Activate();
+        var realm=RoadRealm(world,26,15,"林场");
+        var farm=realm.Capital;
+        var hub=WorldOps.FoundCity(world,map.Index(36,15),realm,"渡口");
+        var site=WorldOps.FoundCity(world,map.Index(46,15),realm,"海州");
+        farm.Population=hub.Population=site.Population=200;
+        for(int dx=1;dx<=5;dx++)
+        {
+            WorldOps.ClaimTile(world,farm,map.Index(26+dx,15));
+            WorldOps.ClaimTile(world,hub,map.Index(36+dx,15));
+            if(dx==5)break;
+            WorldOps.ClaimTile(world,hub,map.Index(36-dx,15));
+            WorldOps.ClaimTile(world,site,map.Index(46-dx,15));
+        }
+        RoadFrames(new EmpireRunner(world,0),0,96);
+        var last=(hub.Key,site.Key);
+        Check(RoadBuildingSystem.ConnectByPower(farm,site,out int made)==2 && made==2 &&
+            RoadBuildingSystem.Get((farm.Key,site.Key))==null,"two paid roads, no direct road to the recipient");
+        var store=FlatHarvestResources.Of(map);
+        var shop=store.CityStock(farm.Id);
+        var dock=store.CityStock(hub.Id);
+        var crew=store.CityStock(site.Id);
+        FlatHarvestResources.StoreCargo(map,realm.Id,farm.Id,new TownCargo{Wood=18,Stone=5,Fish=15});
+        FlatHarvestResources.StoreCargo(map,realm.Id,hub.Id,new TownCargo{Wood=6,Stone=2,Grain=12});
+        TownWallDefense.Sync(site,site.Id,site.Tile,1,0,1);
+        var post=site.GetOrCreate().town_wall_posts[site.Tile];
+        post.damage=1;
+        TownWallDefense.RecordLoss(post,0);
+        var scheduler=new FreightService();
+        var jobs=new List<OverlandDispatch>();
+        OverlandDispatch Poll()
+        {
+            jobs.Clear();
+            scheduler.Poll(world,1,jobs);
+            // A depleted stop may also send families to a neighbouring
+            // town. Complete those tickets without charging a cargo invoice.
+            foreach(var people in jobs.Where(s=>!s.IsFreight))
+            {
+                Step(people,2);
+                Check(people.Kind==OverlandDispatchKind.PopulationMigration && people.IsFinished &&
+                    people.Payload.IsEmpty && farm.Population+hub.Population+site.Population==600,
+                    "an independent passenger group must never be charged as a second aid load");
+            }
+            Check(jobs.Count(s=>s.IsFreight)<=1,"a single repair order generated two simultaneous freight charges: "+
+                string.Join(" // ",jobs.Select(s=>s.Manifest())));
+            return jobs.SingleOrDefault(s=>s.IsFreight);
+        }
+        void Balance(string stage)
+        {
+            var inTransit=world.OverlandDispatches;
+            Check(shop.Wood+dock.Wood+crew.Wood+inTransit.Sum(s=>s.Payload.Wood)==24 &&
+                shop.Stone+dock.Stone+crew.Stone+inTransit.Sum(s=>s.Payload.Stone)==7 &&
+                shop.Fish+shop.Grain+dock.Fish+dock.Grain+crew.Fish+crew.Grain+
+                    inTransit.Sum(s=>s.Payload.Fish+s.Payload.Grain)==27 &&
+                store.Camp.Wood==24 && store.Camp.Stone==7 && store.RealmStock(realm.Id).Wood==24 &&
+                store.Camp.Fish+store.Camp.Grain==27,stage+" broke cargo conservation");
+        }
+        void Step(OverlandDispatch d,float f)=>OverlandEconomyDirector.TickDispatch(world,d,d.TravelDurationSeconds*f,1);
+        double Work()=>TownWallDefense.AdvanceRecovery(site,site.Id,site.Tile,100,3,false);
+        var d=Poll();
+        Check(d?.Kind==OverlandDispatchKind.ReconstructionAid && d.FromCityId==farm.Id && d.ToCityId==hub.Id &&
+            d.Payload.Wood==12 && d.Payload.Stone==3 && d.Payload.Fish==3 && d.Manifest().Contains(site.Name),
+            $"no first leg between the distant supplier and hub: {d?.Manifest()}");
+        Balance("first loading");
+        Step(d,.95f);
+        Check(Poll()==null && Work()==0 && post.recovery.Labour==0 && dock.Wood==6 && crew.Wood==0 &&
+            OverlandEconomyDirector.SurveyRepairs(site).Deliveries==0,"an upstream cart is not a delivery to the final site");
+        var bytes=EmpireSave.Encode(world,12);
+        var ghost=EmpireSave.Decode(bytes,map).OverlandDispatches.Single();
+        Step(ghost,1); OverlandEconomyDirector.AbortForSiegeBlockade(world,ghost);
+        Balance("first unloading");
+        Step(d,.1f);
+        Check(d.Returning && d.Payload.IsEmpty && dock.Wood==18 && dock.Stone==5 && dock.Fish==3 &&
+            Work()==0 && crew.Wood==0,"a real paid stop at the intermediate warehouse");
+        Step(d,2);
+        var onward=Poll();
+        Check(onward?.Kind==OverlandDispatchKind.ReconstructionAid && onward.FromCityId==hub.Id && onward.ToCityId==site.Id &&
+            onward.Id!=d.Id && onward.Payload.TotalUnits==18 && dock.Wood==6 && dock.Stone==2 && dock.Fish+dock.Grain==12 &&
+            OverlandEconomyDirector.SurveyRepairs(site).Deliveries==1 && Work()==0,"new paid waybill from the intermediate warehouse");
+        Balance("second loading");
+        var road=RoadBuildingSystem.Get(last);
+        int grade=road.grade;
+        road.grade=0; Step(onward,2);
+        Check(onward.IsFinished && dock.Wood==18 && crew.Wood==0 && shop.Wood==6,
+            "a cut second road refunds the intermediate depot, never the distant supplier");
+        Balance("return to hub");
+        road.grade=grade;
+        onward=Poll();
+        Check(onward?.FromCityId==hub.Id && onward.ToCityId==site.Id && onward.Payload.TotalUnits==18,
+            "the reopened link reuses the hub cargo");
+        Step(onward,2); Step(onward,2);
+        Balance("second unloading");
+        Check(Work()>0 && post.recovery==null && crew.Wood==0 && crew.Stone==0 && crew.Fish+crew.Grain==0 &&
+            store.Camp.Wood==12 && store.Camp.Stone==4 && store.Camp.Grain+store.Camp.Fish==24 &&
+            world.OverlandDispatches.Count==0,"one three-city repair bill and two surviving household reserves");
+        Check(EeCityWorks.TrySpend(hub,6,12,2,0),"empty the intermediate warehouse through a normal civic bill");
+        FlatHarvestResources.StoreCargo(map,realm.Id,farm.Id,new TownCargo{Wood=18,Stone=5,Grain=15});
+        post.damage=1;
+        TownWallDefense.RecordLoss(post,0);
+        road.grade=0;
+        var canceled=Poll();
+        Check(canceled?.Kind!=OverlandDispatchKind.ReconstructionAid && crew.Wood==0 &&
+            OverlandEconomyDirector.SurveyRepairs(site).Short,"a closed final link cannot promise an upstream relief service");
+        if(canceled!=null)OverlandEconomyDirector.AbortForSiegeBlockade(world,canceled);
+        road.grade=grade;
+        Balance("empty transfer depot");
+        int upstream=0,downstream=0;
+        for(int i=0;i<10 && OverlandEconomyDirector.SurveyRepairs(site).Short;i++)
+        {
+            d=Poll();
+            Check(d?.Kind==OverlandDispatchKind.ReconstructionAid && d.Payload.TotalUnits is >0 and <=18 &&
+                (d.FromCityId==farm.Id && d.ToCityId==hub.Id || d.FromCityId==hub.Id && d.ToCityId==site.Id),
+                $"unpaid or missing consignment on cycle {i}, {d?.Manifest()}");
+            if(d.FromCityId==farm.Id)upstream++;else downstream++;
+            Balance("depot top-up loading");
+            Step(d,2);Step(d,2);
+            Balance("depot top-up unloading");
+        }
+        Check(upstream>=3 && downstream>=1 && dock.Wood==6 && dock.Stone==2 && dock.Grain+dock.Fish==12 &&
+            Work()>0 && post.recovery==null && store.Camp.Wood==12 && store.Camp.Stone==4 &&
+            store.Camp.Grain+store.Camp.Fish==24,"the depot keeps a household buffer and forwards only the uncovered repair cost");
+        Console.WriteLine($"Recovery relay: one interrupted transfer, depleted hub {upstream}+{downstream} legs, final invoice 12/3/3.");
     }
 
     static void CheckFoundingStock()
