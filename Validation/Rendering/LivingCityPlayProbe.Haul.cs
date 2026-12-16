@@ -21,6 +21,20 @@ namespace Orbis.Flat
                 if(body.d==d && body.assistant==assistant)return frame.Screen(body.worker.Feet+Vector3.up*.95f);
             throw new InvalidOperationException($"missing drawn freight crew {d.Id} assistant={assistant}");
         }
+        internal string ValidationCrewTrace(EC.OverlandDispatch d,Vector2 point)
+        {
+            var worker=ValidationCaptain(d);
+            var at=worker.Feet+.95f*Vector3.up;
+            var blocker=HouseAt(point,out var roof);
+            float depth=Vector3.Dot(at-frame.Ground(point,1024),frame.Forward);
+            float best=float.MaxValue;
+            var body=HitTraveller(worker,point,ref best);
+            ShipmentAt(point,out var picked,out var helper);
+            PersonAt(point,out var passer);
+            return $"pointer={point} torso={at} drawn={worker.Drawn} body={body} cover={blocker?.Kind} "+
+                $"depth={depth:F3} roofGap={(blocker==null?0:depth-roof):F3} trip={picked?.Id}/{d.Id} "+
+                $"assistant={helper} pedestrian={passer?.Name}";
+        }
         internal float ValidationCarrierError(EC.OverlandDispatch trip,Orbis.Planet.PlanetLocation marker)
         {
             if(!Visible)return -1;
@@ -545,9 +559,15 @@ namespace Orbis.Flat
                         "assistant borrowed the captain's identity");
                 }
                 var officer=demo.Streets.ValidationCrewPoint(trip,false);
-                Check(demo.Streets.FreightAt(officer,out var tip) && tip.Contains(trip.LeaderName) &&
-                    demo.Pick(officer) && demo.ReadingRegister && demo.Inspected.Id==captain.Id &&
-                    demo.TryReadPerson(out var onStreet) && onStreet.Record==captain && demo.FollowsRecord(captain.Id),
+                bool showsName=demo.Streets.FreightAt(officer,out var tip) && tip.Contains(trip.LeaderName);
+                Report("RELIEF street "+demo.Streets.ValidationCrewTrace(trip,officer)+
+                    $" guide={demo.Roads.HitHousehold(cam,officer)} name={showsName} track={nav.MovingShipment}");
+                bool clicked=demo.Pick(officer);
+                bool read=demo.TryReadPerson(out var onStreet);
+                Report($"RELIEF clicked={clicked} register={demo.ReadingRegister} selected={demo.Inspected.Id} "+
+                    $"profile={read}/{onStreet.Record?.Id} follow={demo.FollowsRecord(captain.Id)} track={nav.MovingShipment}");
+                Check(showsName && clicked && demo.ReadingRegister && demo.Inspected.Id==captain.Id &&
+                    read && onStreet.Record==captain && demo.FollowsRecord(captain.Id),
                     "could not inspect the working captain in the street");
                 await OnCityPanel(async (root,capture)=>
                 {
