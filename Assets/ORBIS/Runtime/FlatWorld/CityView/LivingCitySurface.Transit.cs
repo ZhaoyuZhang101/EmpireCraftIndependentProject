@@ -59,6 +59,41 @@ namespace Orbis.Flat
             Riders.Clear(); served=0;
         }
 
+        // A new circuit can start in the middle of a painted stripe. Its
+        // first car and the walkers may not have seen one another yet. Use
+        // the same painted edges even before the A* footsteps are published.
+        bool CoversZebra(Commuter car)
+        {
+            var stripes=crossings??ownStripes;
+            if(stripes==null)return false;
+            float pad=car.Half+TownCrowdRoute.LaneWidth+.30f;
+            foreach(var (a,b) in stripes)
+            {
+                var start=new Vector2((float)a.X,(float)a.Y);
+                var end=new Vector2((float)b.X,(float)b.Y);
+                if(AcrossVehicle(start,end,car.At,car.Dir,pad,car.Half+2.30f,car.Width+.38f))return true;
+            }
+            return false;
+        }
+
+        bool StartInLane(Commuter car,float spacing)
+        {
+            // Search only the upstream half of this slot. Never place a
+            // bus past its first stop or advance a vehicle across a red.
+            float origin=car.S;
+            float reach=Mathf.Min(18,spacing*.48f);
+            for(float back=0;back<=reach;back+=1.5f)
+            {
+                car.S=Mathf.Repeat(origin-back,car.Line.Length);
+                car.Line.Sample(car.S,out car.At,out car.Dir);
+                if(car.Dir.sqrMagnitude<.9f || CoversZebra(car))continue;
+                if(Obstructed(car,car.At,car.Dir,false))continue;
+                if(car.Bus)car.ToStop=19f+back;
+                return true;
+            }
+            return false;
+        }
+
         void EnterService(CityStreetTransit.Line line,int route)
         {
             int quota=Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(site.Population)*.32f),3,32);
@@ -72,8 +107,7 @@ namespace Orbis.Flat
                 float first=line.Stops.Count==0?0:line.Stops[0].At-19f;
                 var car=new Commuter {Line=line,Route=route,Bus=bus,Occupants=bus?3+route:1,
                     Paint=bus?0:1+(route*5+k+1)%5,S=Mathf.Repeat(first+line.Length*k/number,line.Length)};
-                line.Sample(car.S,out car.At,out car.Dir);
-                if(Obstructed(car,car.At,car.Dir,false))continue;
+                if(!StartInLane(car,line.Length/number))continue;
                 if(duty && !bus)
                 {
                     car.Patrol=true;
@@ -83,7 +117,6 @@ namespace Orbis.Flat
                 if(bus)
                 {
                     platformBed=null;
-                    car.ToStop=19f;
                     uint seed=TownCrowdResident.Hash(unchecked((uint)site.Key*3697u+(uint)route));
                     car.Passenger=new TownCrowdResident("乘客",seed,TownProfession.Commoner,(seed&1)==0);
                 }

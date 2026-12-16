@@ -3,6 +3,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -10,9 +11,72 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
-        internal (int waits,int walks,int clears,int wrong) ValidationSignals()
+        internal int ValidationCensusTarget=>TargetResidents();
+        internal bool ValidationStartsOnZebra(Commuter car)=>CoversZebra(car);
+
+        internal (int spans,int cases,int invalid,int throughRail) ValidationBridgeEntries()
         {
-            int waits=0,walks=0,clears=0,wrong=0;
+            int cases=0,invalid=0,through=0;
+            foreach(var b in plan.Layout.Bridges)
+            {
+                CityPoint At(double along,double side)=>b.Start+b.Axis*along+b.Axis.Perp*side;
+                void Test(CityPoint a,CityPoint z,bool blocked)
+                {
+                    cases+=2;
+                    if(EntersDeckSide(b,a,z)!=blocked)invalid++;
+                    if(EntersDeckSide(b,z,a)!=blocked)invalid++;
+                }
+                double m=b.Length*.5,h=b.Half;
+                Test(At(-1,0),At(b.Length+1,0),false);
+                Test(At(m,-h-2),At(m,h+2),true);
+                foreach(int sign in new[]{-1,1})
+                {
+                    Test(At(-2,sign*(h+2)),At(0,sign*(h-.6)),false);
+                    Test(At(-1,sign*(h-.6)),At(b.Length+1,sign*(h-.6)),false);
+                    Test(At(m,sign*(h+1)),At(m*.7,sign*(h+.38)),true);
+                    Test(At(m,sign*(h+1)),At(m*.7,sign*(h+.9)),false);
+                    var side=b.Axis.Perp*(h-.16)*sign;
+                    foreach(var (x,y) in routes.ValidationWalkEdges())
+                        if(CityGeometry.Intersect(new CityPoint(x.x,x.y),new CityPoint(y.x,y.y),
+                            b.Start+side,b.End+side,out _,out double u) && u>.001 && u<.999)through++;
+                }
+            }
+            return (plan.Layout.Bridges.Count,cases,invalid,through);
+        }
+
+        internal (float shift,float stop,bool clear) ValidationFirstLane(bool bus,bool stripe)
+        {
+            var test=new LivingCitySurface(this){crossings=new()};
+            if(stripe)test.crossings.Add((new CityPoint(0,-8),new CityPoint(0,8)));
+            var line=new CityStreetTransit.Line();
+            line.Add(Vector2.zero);line.Add(new Vector2(90,0));line.Add(new Vector2(90,30));
+            line.Add(new Vector2(-90,30));line.Add(new Vector2(-90,0));line.Add(Vector2.zero);
+            var car=new Commuter {Bus=bus,Line=line};
+            bool placed=test.StartInLane(car,48);
+            float upstream=Mathf.Repeat(line.Length-car.S,line.Length);
+            return (upstream,car.ToStop,placed && (!stripe || -car.At.x>=car.Half+2.30f) &&
+                (stripe ? upstream>0 : upstream==0) && (!bus || Mathf.Abs(car.ToStop-upstream-19)<.001f));
+        }
+
+        // A city may have all its signals in a suburb. Rebuild its complete
+        // pavement in the validation scene and find the nearest real zebra.
+        internal CityStreetSignals.Arm SurveyOuterSignals(Action<string> report)
+        {
+            var parcels=Roads.StreetMaps.Access(site.Key).Parcels;
+            double extent=0;
+            foreach(var n in plan.City.Graph.Nodes)
+                extent=Math.Max(extent,Math.Max(Math.Abs(n.P.X),Math.Abs(n.P.Y)));
+            var bed=CityStreetPaving.Bake(plan.City,plan.Layout,default,extent+20,surveyed,site.Key,null,parcels);
+            var nearest=bed.Signals?.Arms.Where(a=>a.HasCrossing).OrderBy(a=>a.Centre.sqrMagnitude).FirstOrDefault();
+            report($"WALK-FULL city={site.Key} radius={extent:F1}m local={bedCoverage:F1}m " +
+                $"arms={bed.Signals?.Arms.Count??0} nearest={nearest?.Centre}");
+            if(nearest==null)bed.SignalSurvey(plan.City.Graph,parcels,site.Key,report);
+            return nearest;
+        }
+
+        internal (int waits,int walks,int clears,int upstream,int wrong) ValidationSignals()
+        {
+            int waits=0,walks=0,clears=0,upstream=0,wrong=0;
             var test=new LivingCitySurface(this) {StreetSignals=StreetSignals};
             foreach(var a in StreetSignals.Arms)
             {
@@ -37,7 +101,7 @@ namespace Orbis.Flat
                         float sign=returning?-1:1;
                         float edge=returning?7+a.Width:7;
                         float distance=dt*resident.Stride;
-                        void Run(float from,bool wait)
+                        void Run(float from,bool wait,float line)
                         {
                             bool held=false;
                             float travel=from+distance*sign;
@@ -46,18 +110,22 @@ namespace Orbis.Flat
                             resident.TrafficWait=0;
                             route.SampleLocal(travel,lane,out resident.Position,out var dir,out var aside);
                             test.YieldToTraffic(resident,from,ref travel,lane,returning,ref dir,ref aside,ref held);
-                            if(held!=wait || Mathf.Abs(travel-(wait?edge:before))>.0002f ||
+                            test.ApproachCorner(resident,from,ref travel,lane,returning,ref dir,ref aside,ref held);
+                            if(held!=wait || Mathf.Abs(travel-(wait?line:before))>.0002f ||
                                 (wait ? Mathf.Abs(resident.TrafficWait-dt*.5f)>.0003f : resident.TrafficWait!=0))wrong++;
                         }
-                        Run(edge-sign*distance*.5f,stop);
+                        Run(edge-sign*distance*.5f,stop,edge);
                         if(stop)waits++;else walks++;
-                        Run(edge+sign*.018f,false);
+                        Run(edge+sign*.018f,false,edge);
                         clears++;
+                        float setback=edge-sign*(1.18f+.16f*resident.Stride);
+                        Run(setback-sign*distance*.5f,stop,setback);
+                        upstream++;
                     }
                 }
                 if(done.Count!=3)wrong++;
             }
-            return(waits,walks,clears,wrong);
+            return(waits,walks,clears,upstream,wrong);
         }
     }
 
@@ -69,24 +137,63 @@ namespace Orbis.Flat
             CityMapLayer.PreviewEra=5;
             var catalogue=new TownSiteCatalog(site.City.World);
             catalogue.Refresh();
-            foreach(int key in new[]{48,5})
+            bool testedEntry=false;
+            bool streetsClear=true;
+            int controlled=0;
+            foreach(int key in new[]{48,5,66,68,16,30,56})
             {
+                if((key==16 || key==30 || key==56) && controlled>=2)break;
                 var target=catalogue.Sites.Find(x=>x.Key==key);
                 Check(target!=null && target.Scale>0,"missing pedestrian city "+key);
+                double noon=.5-target.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=noon-Math.Floor(noon);
                 float span=Mathf.PI*2/app.World.Width/target.Scale;
                 await CentreOn(target.Location,span*7.5f);
                 await Wait(()=>demo.InStreets && demo.Streets.Site.Key==key && demo.Streets.Plan.Era==5 &&
-                    demo.Streets.ResidentCount>0,"pedestrian lights "+key,50);
+                    demo.Streets.Paved && demo.Streets.ResidentCount>0,"pedestrian lights "+key,50);
                 await Frames(56);
                 var street=demo.Streets;
-                Check(street.StreetSignals?.Arms.Count>=3,"no controlled crossings at "+key);
+                Report($"WALK-SURVEY city={key} pop={target.Population} arms={street.StreetSignals?.Arms.Count??0}");
+                if(!await FindTownSignals(target,span*7.5f))continue;
+                Check(street.StreetSignals?.Arms.Count>=3,"missing controlled crossings at "+key);
+                controlled++;
                 float clock=street.WalkClock;
                 var test=street.ValidationSignals();
                 await Frames(6);
-                Report($"WALK-LIGHTS city={key} arms={street.StreetSignals.Arms.Count} hold={test.waits} green={test.walks} clear={test.clears} errors={test.wrong} paused={street.WalkClock==clock}");
-                Check(test.wrong==0 && test.walks>0 && test.waits==2*test.walks && test.clears==3*test.walks && street.WalkClock==clock,
+                Report($"WALK-LIGHTS city={key} arms={street.StreetSignals.Arms.Count} hold={test.waits} green={test.walks} clear={test.clears} upstream={test.upstream} errors={test.wrong} paused={street.WalkClock==clock}");
+                Check(test.wrong==0 && test.walks>0 && test.waits==2*test.walks && test.clears==3*test.walks &&
+                    test.upstream==test.clears && street.WalkClock==clock,
                     "pedestrian ignored an entry signal, froze on the road or advanced under pause");
+                int targetCount=street.ValidationCensusTarget;
+                Report($"WALK-CENSUS city={key} population={target.Population} planned={targetCount} active={street.ResidentCount}");
+                if(!testedEntry)
+                {
+                    foreach(bool bus in new[]{false,true})
+                    foreach(bool reverse in new[]{false,true})
+                    {
+                        var far=street.ValidationFarLane(bus,reverse);
+                        Report($"FAR-LANE bus={bus} reverse={reverse} held={far.held} kept={far.clear} released={far.released}");
+                        Check(far.held && far.clear && far.released,"a driver or walker failed to see the far lane");
+                    }
+                    foreach(bool bus in new[]{false,true})
+                    foreach(bool stripe in new[]{false,true})
+                    {
+                        var lane=street.ValidationFirstLane(bus,stripe);
+                        Report($"FIRST-LANE bus={bus} stripe={stripe} shift={lane.shift:F2}m stop={lane.stop:F2}m clear={lane.clear}");
+                        Check(lane.clear,"vehicle opened on a stripe or changed the first boarding location");
+                    }
+                    testedEntry=true;
+                }
+                foreach(var car in street.Riders)
+                    if(car.Odometer==0 && street.ValidationStartsOnZebra(car))
+                        Report($"START-ZEBRA city={key} car={street.Riders.IndexOf(car)} pos={car.At} s={car.S:F2}");
+                var bridge=street.ValidationBridgeEntries();
+                Report($"WALK-RAIL city={key} spans={bridge.spans} tests={bridge.cases} failed={bridge.invalid} piercings={bridge.throughRail}");
+                Check(bridge.invalid==0 && bridge.throughRail==0,"a walk arrived through a bridge parapet or missed a bank");
+                streetsClear&=SampleFootTraffic("live-"+key,street,Mathf.PI*2/app.World.Width,expected:targetCount);
             }
+            Check(controlled>=2,"fewer than two cities have working controlled crossings");
+            Check(streetsClear,"a newly generated street lost walkers or failed the crossing checks");
         }
     }
 }

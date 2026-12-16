@@ -45,6 +45,7 @@ namespace Orbis.Flat
         readonly TownStreetDuty duty;
         readonly float start, end, stride, stop, phase, lane, pairedSide;
         const float DoorTurn=1.65f;
+        const float DoorArc=1.18f;
         readonly bool homeBay,marketBay;
         internal float Stride=>stride;
         internal float ActiveLane { get; private set; }
@@ -349,6 +350,40 @@ namespace Orbis.Flat
             return true;
         }
 
+        // Red lights need a waiting area beside the junction. Keeping a
+        // walking interval free at the tip lets people leave the perpendicular
+        // stripe even while the street in front of this walker is closed.
+        float WaitingRoom=>1.18f+.16f*stride;
+        internal bool SignalApproach(float travel,bool returning,out float edge)
+        {
+            float probe=travel+(returning?-WaitingRoom:WaitingRoom);
+            edge=Route.PavementStop(probe,returning);
+            return edge!=probe && (returning?edge>start:edge<end) && Route.PavementStop(travel,returning)==travel;
+        }
+
+        internal bool WaitForSignal(float previous,ref float travel,bool returning,float dt,float edge)
+        {
+            // On a late change of aspect stop in place. Neither this nor the
+            // physical kerb test below may pull a person backwards.
+            float stand=edge+(returning?WaitingRoom:-WaitingRoom);
+            if(previous==0 && (returning?stand<=end:stand>=start) &&
+                !Route.CrossingAhead(travel,stand,returning?-1:1,out _,out _))
+            {
+                TrafficWait+=Mathf.Abs(travel-stand)/stride;
+                travel=stand;
+                Motion=TownStreetMotion.Idle;
+                return true;
+            }
+            if(previous==0)previous=travel;
+            if(dt<=0 || Mathf.Abs(travel-previous)>dt*stride+.001f ||
+                Route.PavementStop(previous,returning)!=previous)return false;
+            float stop=returning?Mathf.Min(previous,stand):Mathf.Max(previous,stand);
+            TrafficWait+=Mathf.Min(dt,Mathf.Abs(travel-stop)/stride);
+            travel=stop;
+            Motion=TownStreetMotion.Idle;
+            return true;
+        }
+
         // Only the step that enters a crossing can be stopped. Charge the
         // unused part of that step. A queue may have consumed some time already.
         internal bool WaitAtKerb(float previous,ref float travel,bool returning,float dt)
@@ -442,9 +477,9 @@ namespace Orbis.Flat
                 // Short walks and landings at a zebra retain the central turn.
                 float home=distance-start,market=end-distance;
                 if(homeBay && home<DoorTurn)
-                    baseLane=returning ? Mathf.Lerp(1,-1,home/DoorTurn) : 1;
+                    baseLane=returning ? Mathf.SmoothStep(1,-1,home/DoorArc) : 1;
                 else if(marketBay && market<DoorTurn)
-                    baseLane=returning ? -1 : Mathf.Lerp(-1,1,market/DoorTurn);
+                    baseLane=returning ? -1 : Mathf.SmoothStep(-1,1,market/DoorArc);
                 else baseLane=(returning ? -1f : 1f)*Mathf.Clamp01(Mathf.Min(home,market)/.86f);
             }
         }

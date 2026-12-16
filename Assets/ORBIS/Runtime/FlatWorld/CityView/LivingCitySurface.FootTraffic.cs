@@ -213,11 +213,35 @@ namespace Orbis.Flat
 #endif
         bool BlockedFootpath(CityPoint a,CityPoint b) => FootpathBarrier(a,b) || FootpathWater(a,b);
         bool FootpathBarrier(CityPoint a,CityPoint b) => SealedByWall(a,b) || TouchesStreetWall(a,b);
+
+        // The deck is only accessible at its abutments. A bank walk cut by a
+        // skew bridge used to enter from the side and jump onto the railing.
+        // Clip to the span first, so a normal turn on dry land stays legal.
+        static bool EntersDeckSide(in CityBridge span,CityPoint a,CityPoint b)
+        {
+            var p=a-span.Start;
+            var q=b-span.Start;
+            double t=CityPoint.Dot(p,span.Axis),u=CityPoint.Dot(q,span.Axis);
+            if(t>u){(t,u)=(u,t);(p,q)=(q,p);}
+            if(u<=.001 || t>=span.Length-.001)return false;
+            double first=CityPoint.Dot(p,span.Axis.Perp),last=CityPoint.Dot(q,span.Axis.Perp);
+            double slope=last-first;
+            if(u>span.Length)last-=slope*((u-span.Length)/(u-t));
+            if(t<0)first-=slope*(t/(u-t));
+            // The rail centre is 16 cm inside the mesh. Bridge height also
+            // reaches 30 cm beyond it, and walkers have two passing lanes.
+            double inner=span.Half-.16,outer=span.Half+.30+TownCrowdRoute.LaneWidth+.002;
+            double lo=Math.Min(first,last),hi=Math.Max(first,last);
+            return lo<outer && hi>-outer && (hi>inner || lo< -inner);
+        }
+
         bool FootpathWater(CityPoint a,CityPoint b)
         {
 #if UNITY_EDITOR
             PavementTests++;
 #endif
+            foreach(var span in plan.Layout.Bridges)
+                if(EntersDeckSide(in span,a,b))return true;
             var ground=plan.City.Site.Terrain;
             if(ground==null || ground is CityViewTerrain grid && grid.DryPavement(a,b,TownCrowdRoute.LaneWidth))return false;
             var side=(b-a).Normalized.Perp*TownCrowdRoute.LaneWidth;
@@ -266,6 +290,75 @@ namespace Orbis.Flat
             Array.Clear(sidewalkBins,0,sidewalkBins.Length);
         }
 
+        bool OccupiedOnArrival(Vector2 p)
+        {
+            const float space=.48f;
+            for(int y=Bin(p.y-space);y<=Bin(p.y+space);y++)
+            for(int x=Bin(p.x-space);x<=Bin(p.x+space);x++)
+            for(int j=sidewalkBins[HashBin(x,y)]-1;j>=0;j=walkers[j].Next-1)
+                if((walkers[j].Point-p).sqrMagnitude<space*space)return true;
+            return false;
+        }
+
+        void ApproachCorner(TownCrowdResident r,float previous,ref float travel,float lane,bool returning,
+            ref Vector2 facing,ref Vector2 across,ref bool stationary)
+        {
+            if((!stationary || previous==0) && StreetSignals!=null && r.SignalApproach(travel,returning,out float edge) &&
+                r.Route.CrossingAhead(edge,edge+(returning?-3.6f:3.6f),lane,out var a,out var b) &&
+                (returning ? SignalStopsWalker(b,a) : SignalStopsWalker(a,b)) &&
+                r.WaitForSignal(previous,ref travel,returning,streetDelta,edge))
+            {
+                r.Route.SampleLocal(travel,lane,out r.Position,out facing,out across);
+                stationary=true;
+                TrafficYields++;
+            }
+            // Different walk sheets can first publish a commuter on the very
+            // same step. On that first sample only, try earlier phases of the
+            // same walk. Do not move an existing walker or cross a road.
+            if(previous!=0 || !r.Route.HasPassingRoom ||
+               (returning ? lane>-.99f : lane<.99f) || !OccupiedOnArrival(r.Position))return;
+            const float step=.76f;
+            float from=travel;
+            for(int k=0;k<4;k++)
+            {
+                float before=from+(returning?step:-step);
+                if(Mathf.Abs(r.NextStride(from,!returning)-from)<step)return;
+                if(r.Route.CrossingAhead(from,before,lane,out _,out _))
+                {
+                    float origin=r.Route.PavementStop(from,returning);
+                    if(origin==from || r.Route.PavementStop(before,returning)!=origin)return;
+                }
+                r.Route.SampleLocal(before,lane,out var p,out var dir,out var side);
+                from=before;
+                if(OccupiedOnArrival(p))continue;
+                r.TrafficWait+=Mathf.Abs(travel-before)/r.Stride;
+                travel=before;
+                r.Position=p;
+                facing=dir;across=side;
+                return;
+            }
+        }
+
+        // Pedestrians coming off a stripe have priority at its shared tip.
+        // For a shop turn, also consider anyone passing through the doorway.
+        // Ties at a common stop use the census index, independent of bin order.
+        static bool TakingDoor(in Pedestrian turn,in Pedestrian pass) =>
+            turn.Door && turn.StopDistanceSq<.68f*.68f && pass.CanQueue && !pass.Crossing && pass.StopDistanceSq<0 &&
+            Vector2.Dot(turn.Direction,pass.Direction)<-.7f && Vector2.Dot(pass.Point-turn.Stop,turn.Direction)>.01f;
+
+        static bool StopOccupied(in Pedestrian me,in Pedestrian other,bool otherFirst,bool turningAcross)
+        {
+            if(me.StopDistanceSq<0 || !me.Door && me.StopDistanceSq>=1.18f*1.18f)return false;
+            float distance=(me.Stop-other.Point).sqrMagnitude;
+            if(!me.Door && other.Crossing && distance<1)return true;
+            if(distance<.44f*.44f && !turningAcross && (!other.Walking && (me.Door || !other.CanQueue) ||
+                me.Door && Vector2.Dot(me.Direction,other.Direction)<.1f))return true;
+            float radius=me.Door ? .44f : .38f;
+            return other.StopDistanceSq>=0 && (me.Stop-other.Stop).sqrMagnitude<radius*radius &&
+                (other.StopDistanceSq<me.StopDistanceSq-.0001f ||
+                 other.StopDistanceSq<=me.StopDistanceSq+.0001f && otherFirst);
+        }
+
         void RememberWalker(int i,TownCrowdResident r,Vector2 dir,float travel,bool crossing,bool rest,bool returning,float lane)
         {
             int bin=HashBin(Bin(r.Position.x),Bin(r.Position.y));
@@ -282,7 +375,7 @@ namespace Orbis.Flat
             bool vehicles=person.Walking && (Riders.Count>0 || HasSurfaceTram);
             bool reserve=person.CanQueue && !crossing && r.Route.ModernSidewalk;
             if(!vehicles && !reserve)return;
-            if(r.Route.CrossingAhead(travel,r.NextStride(travel,returning),lane,out var a,out var b))
+            if(r.Route.CrossingAhead(travel,r.NextStride(travel,returning),lane,out var a,out var b,toFarKerb:vehicles))
             {
                 if(returning)(a,b)=(b,a);
                 if(vehicles)zebraSteps[zebraCount++]=(a,b,i);
@@ -332,16 +425,19 @@ namespace Orbis.Flat
                     ref var other=ref walkers[j];
                     var d=other.Point-me.Point;
                     if(d.sqrMagnitude>headway*headway)continue;
-                    // Different A* approaches can share a single physical stop.
-                    // Admit the nearest walker, using the census slot only for
-                    // ties. A stall already in that footprint still occupies it.
-                    // Check the whole doorway turn before leaving the arrival
-                    // lane. A second person can be waiting halfway across it.
-                    if(me.StopDistanceSq>=0 && (me.Door || me.StopDistanceSq<1f) &&
-                       ((!other.Walking && (me.Door || !other.CanQueue) && (me.Stop-other.Point).sqrMagnitude<.44f*.44f) ||
-                        other.StopDistanceSq>=0 && (me.Stop-other.Stop).sqrMagnitude<.38f*.38f &&
-                        (other.StopDistanceSq<me.StopDistanceSq-.0001f ||
-                         other.StopDistanceSq<=me.StopDistanceSq+.0001f && j<i)))
+                    if(TakingDoor(in me,in other))continue;
+                    if(TakingDoor(in other,in me))
+                    {
+                        gap=Mathf.Min(gap,Mathf.Sqrt(d.sqrMagnitude));
+                        stopped=true;
+                        continue;
+                    }
+                    // A person waiting to turn into a shop is yielding to
+                    // this stream. Making the stream yield back can stop the
+                    // entire block. A common destination still has one owner.
+                    bool turningAcross=other.Door && Vector2.Dot(me.Direction,other.Direction)<.1f &&
+                        (me.Door || (other.Stop-me.Point).sqrMagnitude<.44f*.44f);
+                    if(StopOccupied(in me,in other,j<i,turningAcross))
                     {
                         // Keep the real spare space available for a short
                         // courtesy step when pressed from behind.
@@ -352,7 +448,7 @@ namespace Orbis.Flat
                     }
                     float lateral=d.x*me.Direction.y-d.y*me.Direction.x;
                     if(Mathf.Abs(lateral)>=.385f)continue;
-                    if(!other.Walking && (!other.CanQueue || other.Waited>me.Waited ||
+                    if(!other.Walking && !turningAcross && (!other.CanQueue || other.Waited>me.Waited ||
                        other.Waited==me.Waited && j<i))
                     {
                         // At a bend the earlier queue may face across this one.
@@ -374,7 +470,9 @@ namespace Orbis.Flat
                     // first. Break a sub-centimetre tie by stable census slot.
                     if(ahead<-.01f || ahead<=.01f && i<j)
                     {
-                        pressed|=d.sqrMagnitude<.55f*.55f;
+                        // Pass pressure along the line before the last person
+                        // is squeezed back onto a crossing.
+                        pressed|=d.sqrMagnitude<.76f*.76f;
                         continue;
                     }
                     if(ahead<gap)
@@ -396,7 +494,7 @@ namespace Orbis.Flat
                     }
                     // A kerb queue must come to rest instead of creeping into
                     // the front person. Never propagate that pause into a zebra.
-                    else if(stopped && gap<1.18f+margin)
+                    else if(gap<1.18f+margin)
                     {
                         // If a doorway opens directly into a queue, the front
                         // occupant can take a short step into their spare room.
@@ -404,9 +502,9 @@ namespace Orbis.Flat
                         if(pressed && gap>.64f)
                         {
                             float pace=Mathf.Min(.70f,(gap-.58f)/streetDelta);
-                            delay=Mathf.Max(0,1-pace/stride);
+                            delay=Mathf.Min(delay,Mathf.Max(0,1-pace/stride));
                         }
-                        else {me.Held=true;delay=1f;}
+                        else if(stopped){me.Held=true;delay=1f;}
                     }
                     residents[i].TrafficWait+=streetDelta*delay;
                 }
@@ -437,8 +535,12 @@ namespace Orbis.Flat
             {
                 var (a,target,slot)=zebraSteps[i];
                 if (!walkers[slot].InView) continue;
+                // The opposite kerb may be more than 10 metres away. Cull
+                // the whole remaining segment, not just the first foot.
+                float reach=stop+halfWidth;
+                if(Mathf.Min(a.x,target.x)>at.x+reach || Mathf.Max(a.x,target.x)<at.x-reach ||
+                   Mathf.Min(a.y,target.y)>at.y+reach || Mathf.Max(a.y,target.y)<at.y-reach)continue;
                 var offset=a-at;
-                if(offset.sqrMagnitude>=100)continue;
                 var travel=target-a;
                 float side=offset.x*dir.y-offset.y*dir.x;
                 // Once clear of the body and moving away, release just

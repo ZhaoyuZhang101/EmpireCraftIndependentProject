@@ -206,7 +206,7 @@ namespace Orbis.Flat
             {
                 float edge=r.Route.PavementStop(travel,returning);
                 if(edge!=travel && Mathf.Abs(edge-travel)<=streetDelta*r.Stride+.001f &&
-                    r.Route.CrossingAhead(edge,edge+(returning?-3.6f:3.6f),lane,out var a,out var b))
+                    r.Route.CrossingAhead(edge,edge+(returning?-3.6f:3.6f),lane,out var a,out var b,toFarKerb:true))
                 {
                     bool wait=returning ? SignalStopsWalker(b,a) : SignalStopsWalker(a,b);
                     // An occupied crossing is still unsafe on green.
@@ -215,8 +215,7 @@ namespace Orbis.Flat
                         foreach(var car in Riders)
                         {
                             float half=car.Half+.36f;
-                            if((r.Position-car.At).sqrMagnitude>64 ||
-                                !AcrossVehicle(a,b,car.At,car.Dir,half,half,car.Width+.36f))continue;
+                            if(!AcrossVehicle(a,b,car.At,car.Dir,half,half,car.Width+.36f))continue;
                             wait=true;
                             break;
                         }

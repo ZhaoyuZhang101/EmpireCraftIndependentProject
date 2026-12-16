@@ -91,7 +91,8 @@ namespace Orbis.Flat
 
         // Clip a short look-ahead to the next marked crossing. A walker
         // about to turn across a road still faces along the pavement.
-        internal bool CrossingAhead(float travel,float goal,float lane,out Vector2 entry,out Vector2 exit)
+        internal bool CrossingAhead(float travel,float goal,float lane,out Vector2 entry,out Vector2 exit,
+            bool toFarKerb=false)
         {
             if(crossings!=null)
                 foreach(var c in crossings)
@@ -99,6 +100,14 @@ namespace Orbis.Flat
                     float from=Mathf.Max(c.start,Mathf.Min(travel,goal));
                     float to=Mathf.Min(c.end,Mathf.Max(travel,goal));
                     if(to<=from)continue;
+                    // Only the detection distance is short. A driver must
+                    // keep the entire remaining crossing clear, even on a
+                    // wide boulevard where the walker starts in the far lane.
+                    if(toFarKerb)
+                    {
+                        if(goal<travel)from=c.start;
+                        else to=c.end;
+                    }
                     SampleLocal(from,lane,out entry,out _,out _);
                     SampleLocal(to,lane,out exit,out _,out _);
                     return true;

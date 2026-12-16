@@ -290,6 +290,24 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // A compact old centre can legitimately have no controlled junction.
+        // Survey the whole town before deciding that lights are absent, then
+        // move the real camera to the nearest painted crossing. Assertions,
+        // lamp pixels and vehicles below still use the live street sheet.
+        static async Task<bool> FindTownSignals(TownSite town,float scale)
+        {
+            var view=demo.Streets;
+            if(view.StreetSignals!=null)return true;
+            var arm=view.SurveyOuterSignals(Report);
+            if(arm==null)return false;
+            await CentreOn(town.Offset(arm.Centre),scale);
+            await Wait(()=>demo.InStreets && view.Site.Key==town.Key && view.Plan.Era==5 && view.Paved &&
+                view.StreetSignals?.Incoming(arm.Edge,arm.Node)!=null && view.ResidentCount>0,
+                "outer pedestrian lights "+town.Key,55);
+            await Frames(56);
+            return true;
+        }
+
         // Follow a vehicle on one of the live A* circuits. All positions,
         // queues and phase changes come from the ordinary street simulation.
         static async Task CheckStreetQueue(TownSite district,float angle,LivingCitySurface view,
@@ -445,6 +463,7 @@ namespace Orbis.Flat
             await Wait(()=>demo.InStreets && view.Plan.Era==5 && view.Paved && view.Site.Key==site.Key,
                 "signal junctions",55);
             await Frames(90);
+            await FindTownSignals(site,ppt*5);
             var signals=view.StreetSignals;
             view.InspectSignalPaint(Report);
             view.SurveySignalRoutes(Report);
@@ -557,6 +576,7 @@ namespace Orbis.Flat
             await Wait(()=>demo.InStreets && view.Site.Key==busy.Key && view.Plan.Era==5 && view.Paved,
                 "metropolitan signals",55);
             await Frames(60);
+            await FindTownSignals(busy,tile*5);
             var city=view.StreetSignals;
             view.InspectSignalPaint(Report);
             Check(city?.Arms.Count>=3,"missing metropolitan lights");
