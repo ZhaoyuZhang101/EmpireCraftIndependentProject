@@ -20,6 +20,10 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
         [HideInInspector] _CityStreetBlend ("Street surface", Range(0,1)) = 0
         [HideInInspector] _CityRoadInk ("Printed road", Float) = 0
+        [HideInInspector] _MarketInk ("Market widths and taper", Vector) = (0,0,0,0)
+        [HideInInspector] _MarketClass ("Market grading", Vector) = (0,0,0,0)
+        [HideInInspector] _MarketFill ("Market arterial fill", Vector) = (0,0,0,0)
+        [HideInInspector] _MarketRim ("Market arterial rim", Vector) = (0,0,0,0)
         [HideInInspector] _PassengerTunnel ("Subsurface alignment", Float) = 0
         [HideInInspector] _CityRoadBody ("Street fill", Vector) = (1,1,1,1)
         [HideInInspector] _CityRoadRim ("Street rim", Vector) = (.76,.75,.71,1)
@@ -51,6 +55,8 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             float _MapHalfPixel;
             half _CityRoadInk, _CityStreetBlend, _PassengerTunnel;
             half4 _CityRoadBody, _CityRoadRim;
+            float4 _MarketInk;
+            half4 _MarketClass, _MarketFill, _MarketRim;
             half _TownDistrict;
             half _RoadStyle;
             float4 _EmpireRoadGrades;
@@ -65,7 +71,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             struct Out
             {
                 float4 pos : SV_POSITION;
-                float2 road : TEXCOORD0;
+                float3 road : TEXCOORD0;
                 half daylight : TEXCOORD1;
                 half3 illumination : TEXCOORD2;
                 float3 world : TEXCOORD3;
@@ -75,6 +81,21 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             {
                 Out o;
                 o.pos = UnityObjectToClipPos(v.vertex);
+                // A paid farm branch is one surveyed strip. Only its ink
+                // contracts on the atlas. Return to the full dry shoulders
+                // as the camera enters the street. Both ends use real metres.
+                float widthScale=1;
+                o.road=float3(v.road,0);
+                UNITY_BRANCH if (_MarketInk.w>0 && _CityRoadInk>.5h)
+                {
+                    float2 distanceToEnds=float2(v.road.y,_RoadShape.x-v.road.y);
+                    float2 proximity=1-smoothstep(0,_MarketInk.w,distanceToEnds);
+                    float2 section=1-smoothstep(0,max(.0001,min(.38,_RoadShape.x*.45)),distanceToEnds);
+                    float paved=_RoadShape.w+dot(section,_RoadShape.yz-_RoadShape.ww);
+                    float ink=_MarketInk.z+dot(proximity,_MarketInk.xy-_MarketInk.zz);
+                    widthScale=lerp(saturate(ink/max(.0001,paved)),1,_CityStreetBlend);
+                    o.road.z=_MarketClass.z+dot(proximity,_MarketClass.xy-_MarketClass.zz);
+                }
                 // Preserve the surveyed centreline when the two wheel tracks merge into a
                 // single distant stroke. Urban paving and rail meshes retain their own width.
                 if (_MapHalfPixel > 0 && v.road.x != 0 && o.pos.w > 0)
@@ -84,11 +105,10 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     {
                         float2 offset = o.pos.xy / o.pos.w - centre.xy / centre.w;
                         float halfPixels = length(offset * _ScreenParams.xy * .5);
-                        float extra = clamp(_MapHalfPixel / max(.001, halfPixels) - 1, 0, 3);
+                        float extra = clamp(_MapHalfPixel / max(.001, halfPixels), widthScale, 4) - 1;
                         o.pos.xy += offset * (extra * o.pos.w);
                     }
                 }
-                o.road = v.road;
                 o.deck = _RoadHasCrossings > .5 ? v.deck : float2(0,0);
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 float2 uv = OrbisFastWeatherUV(v.radial);
@@ -132,6 +152,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     float aa = clamp(.52 * pixel, .006, .46);
                     float rim = smoothstep(.81 - aa, .81 + aa, edge);
                     half3 colour = lerp(_CityRoadBody.rgb, _CityRoadRim.rgb, rim);
+                    colour=lerp(colour,lerp(_MarketFill.rgb,_MarketRim.rgb,rim),i.road.z);
                     // Main-line railway ink. Keep the dash anchored in surveyed
                     // distance so panning and zooming cannot crawl along a track.
                     UNITY_BRANCH if (_RoadStyle == 3)

@@ -18,6 +18,50 @@ namespace Orbis.Flat
         bool checkedShared;
         CityStreetAccess checkedLeft,checkedRight;
 
+        static readonly int MarketInkId=Shader.PropertyToID("_MarketInk");
+        static readonly int MarketClassId=Shader.PropertyToID("_MarketClass");
+        static readonly int MarketFillId=Shader.PropertyToID("_MarketFill");
+        static readonly int MarketRimId=Shader.PropertyToID("_MarketRim");
+        CityStreetAccess inkLeft,inkRight;
+        float collectorRadius;
+        internal float CollectorTrafficRadius=>collectorRadius>0?collectorRadius:(float)(tileAngle*.022);
+
+        // Print the actual frontage on the village sheet and let the shorter
+        // lane blend into the regional collector. These are cartographic
+        // widths only. They cannot move a freight stop or widen a clearance.
+        void SurveyMarketInk(TownSite a,TownSite b,CityStreetAccess left,CityStreetAccess right)
+        {
+            if(inkLeft==left && inkRight==right)return;
+            inkLeft=left;inkRight=right;
+            collectorRadius=0;
+            if(left==null || right==null || !left.Mouth(a,first,out var l,out var x) ||
+                !right.Mouth(b,At(1),out var r,out var y))
+            {
+                material.SetVector(MarketInkId,Vector4.zero);
+                material.SetVector(MarketClassId,Vector4.zero);
+                return;
+            }
+            // Mouth returns the paved half width including a 0.18 m curb.
+            // The street atlas measures its ink from the carriageway.
+            double start=CityStreetInk.Radius(l,x-.18)*a.Scale;
+            double finish=CityStreetInk.Radius(r,y-.18)*b.Scale;
+            double unit=Math.Min(a.Scale,b.Scale);
+            double middle=Math.Min(1.92*unit,Math.Min(x*a.Scale,y*b.Scale));
+            double taper=Math.Min(length*.43,Math.Max(16*unit,Math.Min(29*unit,length*.28)));
+            material.SetVector(MarketInkId,new Vector4((float)(start/tileAngle),(float)(finish/tileAngle),
+                (float)(middle/tileAngle),(float)(taper/tileAngle)));
+            float begin=l>=StreetClass.Arterial?1:0,end=r>=StreetClass.Arterial?1:0;
+            material.SetVector(MarketClassId,new Vector4(begin,end,.72f*Math.Max(begin,end),0));
+            Vector4 Colour(bool rim)
+            {
+                var c=CityStreetInk.Colour(StreetClass.Arterial,rim);
+                return new Vector4(c.r/255f,c.g/255f,c.b/255f,1);
+            }
+            material.SetVector(MarketFillId,Colour(false));
+            material.SetVector(MarketRimId,Colour(true));
+            collectorRadius=(float)Math.Min(Math.Min(start,finish),middle);
+        }
+
         // Keep the approved centreline, length, build progress and cargo stationing.
         // Only the cross section is resurveyed. A failed widening falls back to
         // the original surveyed strip, including its bridge and construction masks.
@@ -25,6 +69,8 @@ namespace Orbis.Flat
             CityStreetAccess left, CityStreetAccess right, bool open,
             List<(TownSite site,CityStreetAccess access)> nearby,LivingCitySurface view=null)
         {
+            if(a.Village!=b.Village && mapClass==StreetClass.Street && rowCentres!=null)
+                SurveyMarketInk(a,b,left,right);
             if(FarmMouth!=null)
             {
                 StreetJoin=open && IsPrinted && builtProgress>=.99999f &&

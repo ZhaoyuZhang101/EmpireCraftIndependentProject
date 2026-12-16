@@ -34,6 +34,10 @@ namespace Orbis.Flat
         internal sealed class ModernLink
         {
             public TownMapRoad Rail, Highway;
+            // The paid district strip already has a surface and owns its
+            // construction mask. Borrow it for traffic without owning its mesh.
+            public TownMapRoad Collector;
+            public TownMapRoad TrafficRoad => Collector??Highway;
             public Transform TrainRoot, TrafficRoot, StationA, StationB, ConurbationRoot;
             public TrainConsist[] Trains;
             public float LastCarSpan;
@@ -72,9 +76,11 @@ namespace Orbis.Flat
 
         internal float DispatchLaneOffsetRadians(Link link)
         {
-            if (link == null || !modernLinks.TryGetValue(link, out var m) || m.Highway == null) return 0f;
-            return .48f * HighwayHalfWidthTiles * angle;
+            if (link == null || !modernLinks.TryGetValue(link, out var m) || m.TrafficRoad == null) return 0f;
+            return .48f * TrafficWidth(m);
         }
+
+        float TrafficWidth(ModernLink m) => m.Collector!=null ? m.Collector.CollectorTrafficRadius : HighwayHalfWidthTiles * angle;
 
         float StationRadians(TownSite site, PlanetLocation toward)
         {
@@ -121,7 +127,7 @@ namespace Orbis.Flat
         }
 
         internal bool HasRailway(Link link) => link != null && modernLinks.TryGetValue(link, out var m) && m.Rail != null;
-        internal bool HasHighway(Link link) => link != null && modernLinks.TryGetValue(link, out var m) && m.Highway != null;
+        internal bool HasHighway(Link link) => link != null && modernLinks.TryGetValue(link, out var m) && m.TrafficRoad != null;
 
 #if UNITY_EDITOR
         internal ModernLink InspectModernLink(Link link) =>
@@ -182,8 +188,10 @@ namespace Orbis.Flat
             }
             if (wantRail && !m.RailBuilt) BuildRail(link, m);
             if (!wantRail && m.RailBuilt) { ClearRail(m); m.RailBuilt = false; }
-            if (wantHighway && !m.HighwayBuilt) BuildHighway(link, m);
-            if (!wantHighway && m.HighwayBuilt) { m.Highway?.Dispose(); m.Highway = null; ClearTraffic(m); m.HighwayBuilt = false; }
+            bool collector=StreetMaps!=null && !betweenCities && link.Plan==null;
+            if (m.HighwayBuilt && (!wantHighway || collector!=(m.Collector!=null)))
+            { m.Highway?.Dispose(); m.Highway = null; ClearTraffic(m); m.HighwayBuilt = false; }
+            if (wantHighway && !m.HighwayBuilt) BuildHighway(link, m, collector);
             int conurbRev = (SettlementOf?.Invoke(link.A)?.UrbanLayoutRevision ?? 0) * 97
                 ^ (SettlementOf?.Invoke(link.B)?.UrbanLayoutRevision ?? 0) * 31
                 ^ (links.Count * 13);
@@ -216,8 +224,9 @@ namespace Orbis.Flat
             if (m.Highway != null)
             {
                 m.Highway.PrintAs(StreetMaps!=null ? StreetClass.Expressway : null);
-                m.Highway.Refresh(nearby ? nav : null); HighwayCount++;
+                m.Highway.Refresh(nearby ? nav : null);
             }
+            if(m.TrafficRoad!=null)HighwayCount++;
             if (m.ConurbationBuilt && m.ConurbationBlocks.Count > 0)
             {
                 ConurbationCount++;
@@ -284,11 +293,13 @@ namespace Orbis.Flat
                 }
             }
 
-            // Two-way expressway traffic (human-proportioned vehicles matching the wide 10.4m expressway)
-            if (m.Highway != null)
+            // Keep vehicles inside the narrowest part of a farm approach,
+            // even when its district has dropped the detailed street mesh.
+            if (m.TrafficRoad != null)
             {
-                double len = Math.Max(1e-6, m.Highway.TotalLength);
-                float hwCarScale = Mathf.Min(scale * .82f, HighwayHalfWidthTiles * angle * .30f / .56f);
+                double len = Math.Max(1e-6, m.TrafficRoad.TotalLength);
+                float width=TrafficWidth(m);
+                float hwCarScale = Mathf.Min(scale * .82f, width * (m.Collector!=null?.44f:.30f) / .56f);
                 for (int i = 0; i < m.HighwayTraffic.Count; i++)
                 {
                     var (car, progress, dir, spd, laneBias) = m.HighwayTraffic[i];
@@ -296,7 +307,7 @@ namespace Orbis.Flat
                     float p = Mathf.Repeat(progress + (float)(angle * spd / len) * simDt * dir, 1f);
                     m.HighwayTraffic[i] = (car, p, dir, spd, laneBias);
                     if (!show) { if (car.gameObject.activeSelf) car.gameObject.SetActive(false); continue; }
-                    PlaceAlong(car, nav, m.Highway, p, dir, hwCarScale, laneBias * HighwayHalfWidthTiles * angle);
+                    PlaceAlong(car, nav, m.TrafficRoad, p, dir, hwCarScale, (m.Collector!=null?.48f:laneBias) * width);
                 }
             }
         }
@@ -458,21 +469,24 @@ namespace Orbis.Flat
             _ => TownArchitecture.ModernVehicle.SedanWhite
         };
 
-        void BuildHighway(Link link, ModernLink m)
+        void BuildHighway(Link link, ModernLink m,bool collector)
         {
             m.HighwayBuilt = true;
-            // Upgrade the existing corridor IN PLACE starting FLUSH at each city's urban core boulevard (no skinny gap!).
-            var path = ParallelCorridor(link, 0f, taperEnds: false, forHighway: true);
-            if (path == null) return;
-            bool cityA = !link.A.Village, cityB = !link.B.Village;
-            var hw = new TownMapRoad(root, map, path, angle, HighwayHalfWidthTiles,
-                startHalfWidthInTiles: cityA ? .070f : .042f,
-                endHalfWidthInTiles: cityB ? .070f : .038f);
-            hw.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Expressway);
-            hw.SetRenderQueueOffset(2);
-            m.Highway = hw;
+            if(collector)m.Collector=link.Road;
+            else
+            {
+                var path = ParallelCorridor(link, 0f, taperEnds: false, forHighway: true);
+                if (path == null) return;
+                bool cityA = !link.A.Village, cityB = !link.B.Village;
+                var hw = new TownMapRoad(root, map, path, angle, HighwayHalfWidthTiles,
+                    startHalfWidthInTiles: cityA ? .070f : .042f,
+                    endHalfWidthInTiles: cityB ? .070f : .038f);
+                hw.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Expressway);
+                hw.SetRenderQueueOffset(2);
+                m.Highway = hw;
+            }
             var trafficRoot = m.TrafficRoot = TownDemoView.Child(root, $"高速车流_{link.A.Name}-{link.B.Name}");
-            int count = Mathf.Clamp(Mathf.RoundToInt((float)(hw.TotalLength / (angle * .62))), 8, 28);
+            int count = Mathf.Clamp(Mathf.RoundToInt((float)(m.TrafficRoad.TotalLength / (angle * .62))), 8, 28);
             for (int i = 0; i < count; i++)
             {
                 var kind = HighwayVehicleKind(i);
@@ -501,6 +515,7 @@ namespace Orbis.Flat
             if (m.TrafficRoot) UnityEngine.Object.Destroy(m.TrafficRoot.gameObject);
             m.TrafficRoot = null;
             m.HighwayTraffic.Clear();
+            m.Collector=null;
         }
 
         bool IsConurbationLand(PlanetLocation loc, float padRadians)
@@ -861,10 +876,10 @@ namespace Orbis.Flat
                 else if (modernLinks.TryGetValue(l, out var ml))
                 {
                     if (ml.Rail != null) AddPolyline(ml.Rail, 5.2f, site.Village ? 16f : 102f);
-                    if (ml.Highway != null)
+                    if (ml.TrafficRoad != null)
                     {
                         bool isVillageBranch = l.A.Village || l.B.Village;
-                        AddPolyline(ml.Highway, isVillageBranch ? 4.4f : 4.8f,
+                        AddPolyline(ml.TrafficRoad, isVillageBranch ? 4.4f : 4.8f,
                             site.Village ? 16f : (isVillageBranch ? 105f : 105f));
                     }
                 }

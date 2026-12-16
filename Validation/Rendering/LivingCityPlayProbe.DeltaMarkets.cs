@@ -12,6 +12,11 @@ namespace Orbis.Flat
     internal sealed partial class TownRoadNetwork
     {
         internal FlatMapRenderer RuralMapForProbe=>mapRenderer;
+        internal int SharedMarketCars(Link link)
+        {
+            if(!modernLinks.TryGetValue(link,out var m))return 0;
+            return m.Highway==null && m.TrafficRoad==link.Road ? m.HighwayTraffic.Count : -1;
+        }
     }
 
     public static partial class LivingCityPlayProbe
@@ -47,6 +52,7 @@ namespace Orbis.Flat
                 }
                 await Frames(35);
                 Shot("delta-market-arrival");
+                foreach(var farm in farms)SurveyCountryLanes(farm,"arrival");
                 DeltaSurvey(catalogue,keys,farms);
                 var pending=demo.Roads.Links.Where(l=>l.Construction!=null && l.Building &&
                     farms.Any(f=>l.A.Key==f.Key || l.B.Key==f.Key)).ToArray();
@@ -64,7 +70,9 @@ namespace Orbis.Flat
                     }
                 }
                 await Frames(76);
-                Shot("delta-market-complete");
+                var complete=Shot("delta-market-complete",true);
+                foreach(var farm in farms)SurveyCountryLanes(farm,"built");
+                SurveyMarketWidths(complete,farms);
                 var summary=DeltaSurvey(catalogue,keys,farms);
                 Report($"ISLAND branches={summary.farms}/{farms.Length} city pairs={summary.cities}/3 crews={pending.Length}");
                 Check(ghosts==0,"duplicate fallback ink along a paid village approach");
@@ -126,6 +134,83 @@ namespace Orbis.Flat
             return shown.Count;
         }
 
+        // Capture the same frame twice with only these surveyed meshes
+        // toggled. Measure the painted width across the centre, clear of
+        // roofs, junction caps and the brief final taper into the farm.
+        static void SurveyMarketWidths(Color32[] chart,TownSite[] farms)
+        {
+            var work=demo.Roads.Links.Where(l=>l.Open && !l.Building && l.Construction!=null &&
+                farms.Any(f=>f.Key==l.A.Key || f.Key==l.B.Key)).ToArray();
+            var shown=work.Select(l=>l.Road.ValidationMapInk).Where(r=>r && r.enabled).ToArray();
+            Color32[] bare;
+            try
+            {
+                foreach(var r in shown)r.enabled=false;
+                bare=Shot(null,true);
+            }
+            finally { foreach(var r in shown)r.enabled=true; }
+            var width=cam.pixelWidth;var height=cam.pixelHeight;
+            bool Changed(Vector2 q)
+            {
+                int x=Mathf.FloorToInt(q.x),y=Mathf.FloorToInt(q.y);
+                if(x<0 || y<0 || x>=width || y>=height)return false;
+                int index=y*width+x;
+                var a=chart[index];var b=bare[index];
+                return Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)>30;
+            }
+            int cars=0;
+            foreach(var link in work)
+            {
+                var road=link.Road;
+                var values=new List<float>();
+                float Pixels(float t)
+                {
+                    if(!nav.TryProjectLocationToScreen(road.At(t-.008f),out var a) ||
+                        !nav.TryProjectLocationToScreen(road.At(t+.008f),out var b))return 0;
+                    Vector2 mid=(a+b)*.5f;
+                    Vector2 axis=((Vector2)(b-a)).normalized;
+                    var normal=new Vector2(axis.y,-axis.x);
+                    float sum=0;
+                    for(int i=-48;i<48;i++)if(Changed(mid+normal*((i+.5f)*.25f)))sum+=.25f;
+                    return sum;
+                }
+                for(int i=-8;i<=8;i++)values.Add(Pixels(.5f+.016f*i));
+                values.Sort();
+                float pixels=values[8];
+                int onStreet=demo.Roads.SharedMarketCars(link);
+                var ink=road.ValidationMapInk.sharedMaterial.GetVector("_MarketInk");
+                float metres=Mathf.PI*2/(app.World.Width*link.A.Scale);
+                Report($"STROKE {link.A.Key}/{link.B.Key} cars={onStreet} ink={ink.x*metres:F2}/{ink.z*metres:F2}/{ink.y*metres:F2}m "+
+                    $"width={pixels:F2}px ends={Pixels(.075f):F2}/{Pixels(.925f):F2}px peak={values[16]:F2}");
+                Check(onStreet>=0 && ink.w>0 && ink.z*metres<=2.26 && pixels>=3 && pixels<8,
+                    "overprinted, missing or oversized village approach "+link.A.Key+"/"+link.B.Key);
+                cars+=onStreet;
+            }
+            Check(work.Length==farms.Length && shown.Length==farms.Length && cars>0,
+                "missing drawn rural links or local traffic");
+        }
+
+        static void SurveyCountryLanes(TownSite farm,string tag)
+        {
+            var map=demo.CityMaps?.Access(farm.Key);
+            if(map==null){Report($"LANES {tag}/{farm.Key} missing access");return;}
+            var list=map.PublicRoads.Where(e=>e.Kind==StreetClass.Lane).ToArray();
+            var tips=list.SelectMany(e=>e.TipA?new[]{e.A}:e.TipB?new[]{e.B}:Array.Empty<CityPoint>()).ToArray();
+            var live=demo.CityMaps.StreetPlan(farm.Key);
+            Report($"LANES {tag}/{farm.Key} work={LivelihoodSystem.Of(farm.Rural)} structures={map.Structures} "+
+                $"stage={farm.RuralStage} count={list.Length} length={list.Sum(e=>(e.A-e.B).Length):F1} "+
+                $"tips={string.Join(" ",tips.Select(p=>$"({p.X:F1},{p.Y:F1})"))} live={live!=null}");
+            if(live==null)return;
+            var g=live.City.Graph;
+            double metres=g.Edges.Where(e=>e.Alive && e.Class==StreetClass.Lane).Sum(e=>(g.PA(e)-g.PB(e)).Length);
+            var jobs=live.Layout.Lots.SelectMany(l=>l.Buildings).Where(b=>b.VillageWork!=CountryTrade.None).ToArray();
+            var steps=live.Layout.Lots.Select(l=>live.Layout.Doorstep(l)).Where(c=>c?.Lane!=null).ToArray();
+            int disconnected=steps.Count(s=>!map.PublicRoads.Any(e=>
+                CityGeometry.SegmentDistance(s.End,e.A,e.B,out _)<=g.PavedHalfWidth(e.Kind)+.01));
+            Report($"  PARCEL {farm.Key} lanes={metres:F1} jobs={jobs.Length} paths={steps.Length} disconnected={disconnected}");
+            Check(jobs.Length==1 && disconnected==0 && steps.Length>0,"broken village workshop entrance "+farm.Key);
+        }
+
         // A separate campaign with a dense former stockade and a farming
         // district. A long route may have bridge rights or a mountain pass.
         // Audit these as paid freight roads, not as neighbourhood walks.
@@ -134,14 +219,17 @@ namespace Orbis.Flat
             CityMapLayer.PreviewEra=-1;
             await RestoreCampaign(slot);
             int visible=0,blocked=0,shortWalks=0;
-            var chart=new TownSiteCatalog(demo.Empire);chart.Refresh();
-            int county=chart.Sites.Where(t=>t.Scale>0 && t.Village && t.Rural!=null && t.RuralStage<=2 &&
-                t.City!=null && t.City.Id!=25 && !CityStyleSystem.Roadless(t.City) &&
-                LivelihoodSystem.Of(t.Rural)==LivelihoodSystem.Farm)
-                .GroupBy(t=>t.City.Id).OrderByDescending(g=>g.Count()).ThenBy(g=>g.Key)
-                .Select(g=>g.Key).DefaultIfEmpty(19).First();
-            foreach(int key in new[]{25,county})
+            for(int round=0;round<2;round++)
             {
+                // The first county's research and road work advance the world.
+                // The second must still have a live nearby working village.
+                var chart=new TownSiteCatalog(demo.Empire);chart.Refresh();
+                int key=round==0?25:chart.Sites.Where(t=>t.Scale>0 && t.Village && t.Rural!=null && t.RuralStage<=2 &&
+                    t.City!=null && t.City.Id!=25 && !CityStyleSystem.Roadless(t.City) &&
+                    LivelihoodSystem.Of(t.Rural)==LivelihoodSystem.Farm &&
+                    chart.Sites.Any(owner=>owner.Key==t.City.Id && owner.LocalMetres(t.Location).magnitude<345))
+                    .GroupBy(t=>t.City.Id).OrderByDescending(g=>g.Count()).ThenBy(g=>g.Key)
+                    .Select(g=>g.Key).DefaultIfEmpty(19).First();
                 site=chart.Sites.First(t=>t.Key==key);
                 var match=chart.Sites.Where(t=>t.Village && t.City?.Id==key)
                     .OrderBy(t=>site.LocalMetres(t.Location).magnitude).First();
@@ -171,6 +259,7 @@ namespace Orbis.Flat
                 }
                 await Frames(44);
                 Shot($"control-market-{key}");
+                foreach(var farm in farms)SurveyCountryLanes(farm,"control");
                 var state=DeltaSurvey(catalogue,new[]{key},farms);
                 shortWalks+=state.farms;
                 foreach(var job in work)
