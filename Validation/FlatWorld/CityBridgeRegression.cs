@@ -240,6 +240,46 @@ static class CityBridgeRegression
                 "heritage road displaced");
             Check(lots.FinishApproaches(district)==0,"unstable right of way on second pass");
         }
+        // A former trunk turned back a few metres after a bridge, just
+        // upstream of a bridge serving the industrial quarter. The bank
+        // itself is not an address. A house, a field or a crossing is.
+        foreach(int sign in new[]{-1,1})
+        foreach(string use in new[]{"empty","yard","field","through","only"})
+        {
+            var streamBank=new Coast{Left=-60,Right=-50};
+            var cityBank=new CityGrowth(new CitySite{Terrain=streamBank,HalfExtent=240}){Era=5};
+            var g0=cityBank.Graph;
+            g0.PlanEra=5;g0.Water=streamBank.IsWater;g0.LimitedFrontage=true;
+            var paper=new CityLayout();
+            var bank=new CityPoint(-65,0);var end=new CityPoint(-70,3);
+            g0.Insert(new CityPoint(-30,-100),new CityPoint(-30,100),StreetClass.Arterial,2);
+            void Add(CityPoint a,CityPoint b)=>g0.Insert(sign>0?a:b,sign>0?b:a,StreetClass.Arterial,0);
+            Add(new CityPoint(-30,0),new CityPoint(-44,0));
+            Add(new CityPoint(-44,0),bank);
+            Add(bank,new CityPoint(-67,1));Add(new CityPoint(-67,1),end);
+            if(use!="only")
+            {
+                Add(new CityPoint(-30,-42),new CityPoint(-65,-42));
+                Add(new CityPoint(-65,-42),new CityPoint(-115,-98));
+            }
+            if(use=="through")Add(new CityPoint(-100,3),new CityPoint(-67,3));
+            if(use=="yard" || use=="field")
+            {
+                var centre=new CityPoint(-83,7);
+                var roof=CityGeometry.Quad(centre,new CityPoint(1,0),6,5);
+                var lot=new CityLot{Zone=use=="field"?CityZone.Field:CityZone.Mid,Outline=roof.ToList()};
+                if(use=="yard")lot.Buildings.Add(new CityBuilding{Centre=centre,Footprint=roof});
+                paper.Lots.Add(lot);
+            }
+            paper.Bridges.AddRange(CityBridgeSurvey.Build(g0,5));
+            int before=paper.Bridges.Count;
+            paper.FinishApproaches(cityBank);
+            Check(before==(use=="only"?1:2) && paper.Bridges.Count==(use=="empty"?1:before),
+                $"unused bridge or lost an address {sign} {use} bridges {before}->{paper.Bridges.Count}");
+            Check(paper.Bridges.All(b=>g0.Edges[b.Edge].Alive) &&
+                (g0.Degree(g0.NodeAt(bank))==0)==(use=="empty"),"bridge deck disagrees with street graph");
+            Check(paper.FinishApproaches(cityBank)==0,"successive surveys retired another bridge");
+        }
         // Two stores were served by an unfinished grid reservation drawn
         // as a full avenue to the shore. A local forecourt still needs a
         // turning head and access to the last frontage in either direction.

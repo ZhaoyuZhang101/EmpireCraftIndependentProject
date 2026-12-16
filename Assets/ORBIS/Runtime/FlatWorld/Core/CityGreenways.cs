@@ -108,7 +108,8 @@ namespace Orbis.Flat
                 property.Add(stop.Plot);
                 property.Add(stop.Walk);
             }
-            int removed=FinishShoreStreets(city,property);
+            int removed=FinishBridgeApproaches(city,property);
+            removed+=FinishShoreStreets(city,property);
             bool Minor(StreetEdge e)=>e.Alive && e.Era>=4 && !e.Bridge && e.Class<=StreetClass.Street;
             // A secondary fork which immediately rejoins the same avenue
             // must enclose a usable block. Otherwise it only consumes the
