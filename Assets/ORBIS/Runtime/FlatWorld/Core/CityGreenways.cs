@@ -149,6 +149,72 @@ namespace Orbis.Flat
             return changed;
         }
 
+        // The earliest spoke occasionally ends in a promenade on the
+        // seaward side of a former wall. Keep both T junctions for walkers
+        // and match the two lanes instead of paving a full avenue to the sea.
+        int MatchWaterfrontWalks(CityGrowth city,CityParcelIndex plots)
+        {
+            var g=city.Graph;
+            if(!(g.Survey is ICityCoastalGround shore) || city.Site.Twins.Length!=0 ||
+               PreservedGates.Count!=0 || city.Walls.Count==0)return 0;
+            foreach(var w in city.Walls)if(!w.Demolished)return 0;
+            int changed=0;
+            foreach(var e in g.Edges)
+            {
+                if(!e.Alive || e.Era!=0 || e.Bridge || e.Class!=StreetClass.Arterial ||
+                   (g.PA(e)-g.PB(e)).Length>2*g.PavedHalfWidth(e.Class) ||
+                   g.Degree(e.A)!=3 || g.Degree(e.B)!=3)continue;
+                if(!Matches(e,e.A,e.B) && !Matches(e,e.B,e.A))continue;
+                e.Class=StreetClass.Lane;
+                changed++;
+            }
+            return changed;
+
+            bool Matches(StreetEdge stem,int root,int end)
+            {
+                var a=g.P(root);var b=g.P(end);var axis=(b-a).Normalized;
+                if(!Pair(root,StreetClass.Arterial) || !Pair(end,StreetClass.Lane))return false;
+                bool former=false;
+                foreach(var wall in city.Walls)
+                {
+                    if(wall.RingStreet!=null)
+                        foreach(var p in wall.Gates)if((p-a).Length<CityStreetGraph.NodeEps)former=true;
+                    foreach(var path in wall.VillageRoads)
+                        if(CityGeometry.SegmentDistance(b,path.A,path.B,out _)<18+path.HalfWidth)return false;
+                }
+                if(!former || plots.Blocked(a,b,9) || g.Reserves?.Blocked(a,b,9)==true ||
+                   heritageIndex?.Blocked(a,b,9)==true || city.Station.HasValue &&
+                   (city.Station.Value-b).Length<48)return false;
+                foreach(var path in city.Site.Trunks)
+                    if(path.Length!=0 && (path[path.Length-1]-b).Length<26)return false;
+                // A nominal early trunk bearing may continue through open
+                // sea. A river or narrow inlet may still host a crossing.
+                for(int i=0;i<3;i++)
+                {
+                    var p=b+axis*(26+i*5);
+                    if(!shore.IsSea(p.X,p.Y))return false;
+                }
+                return true;
+
+                bool Pair(int node,StreetClass type)
+                {
+                    CityPoint first=default;
+                    foreach(int id in g.Nodes[node].Edges)
+                    {
+                        var side=g.Edges[id];
+                        if(side==stem || !side.Alive)continue;
+                        if(side.Bridge || side.Class!=type ||
+                           (type==StreetClass.Lane?side.Era!=0:side.Era<2))return false;
+                        var arm=(g.P(side.A==node?side.B:side.A)-g.P(node)).Normalized;
+                        if(Math.Abs(CityPoint.Dot(arm,axis))>.5)return false;
+                        if(first.Length>0)return CityPoint.Dot(first,arm)<-.95;
+                        first=arm;
+                    }
+                    return false;
+                }
+            }
+        }
+
         // A raster-clipped industrial avenue sometimes ends *inside* the
         // cross street. Only remove that redundant fourth arm. Keep the
         // exact junction, the long approach and both sides of the collector.
@@ -463,6 +529,7 @@ namespace Orbis.Flat
             removed+=FoldAprons(city,property);
             removed+=RetireOverruns(city,property,homes);
             removed+=RetireGridCaps(city,property);
+            removed+=MatchWaterfrontWalks(city,property);
             bool Minor(StreetEdge e)=>e.Alive && e.Era>=4 && !e.Bridge && e.Class<=StreetClass.Street;
             // A secondary fork which immediately rejoins the same avenue
             // must enclose a usable block. Otherwise it only consumes the

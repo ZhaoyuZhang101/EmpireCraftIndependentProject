@@ -428,6 +428,46 @@ static class CityBridgeRegression
                 $"old radial return {use} side {sign}");
             Check(lots.FinishApproaches(ward)==0,"radial return changed on reopening");
         }
+        // A short gate spoke ends in two lanes of the same coast walk.
+        // It is a real route, but has no full-width vehicular continuation.
+        foreach(int sign in new[]{-1,1})
+        foreach(string use in new[]{"sea","river","dry","late","bridge","quay","live","no gate",
+            "different","long","station","reserve","farm","works","village","collector","road end"})
+        {
+            var ground=new Coast{Left=use=="dry"?129:28,Right=196,Sea=use!="river"};
+            var ward=new CityGrowth(new CitySite{HalfExtent=230,Terrain=ground}){Era=5};
+            var net=ward.Graph;net.PlanEra=5;net.LimitedFrontage=true;
+            var sheet=new CityLayout();
+            var gate=new CityPoint(0,0);var walk=new CityPoint(use=="long"?14:8.03,1.1);
+            var u1=new CityPoint(-1,-12);var u2=new CityPoint(1,12);
+            int Add(CityPoint x,CityPoint y,StreetClass kind,byte era)=>
+                net.Insert(sign>0?x:y,sign>0?y:x,kind,era).Single();
+            int west=Add(u1,gate,StreetClass.Arterial,2);
+            int east=Add(gate,u2,StreetClass.Arterial,2);
+            int stem=Add(gate,walk,StreetClass.Arterial,(byte)(use=="late"?4:0));
+            int north=Add(walk,new CityPoint(use=="different"?15:7,9),
+                use=="collector"?StreetClass.Street:StreetClass.Lane,0);
+            int south=Add(walk,new CityPoint(9,-7),StreetClass.Lane,0);
+            var wall=new CityWall{Demolished=use!="live",RingStreet=new(){u1,u2,new CityPoint(-30,0)}};
+            if(use!="no gate")wall.Gates.Add(gate);
+            ward.Walls.Add(wall);
+            if(use=="bridge")net.Edges[north].Bridge=true;
+            if(use=="village")ward.Site.Twins=new[]{new CityTwinJoin{Centre=walk}};
+            if(use=="quay")wall.VillageRoads=new[]{new CityVillageRoad(walk,new CityPoint(23,9),2)};
+            if(use=="station")ward.Station=walk;
+            var plot=CityGeometry.Quad(new CityPoint(16,3),new CityPoint(1,0),2,2);
+            if(use=="reserve")(net.Reserves=new CityParcelIndex()).Add(plot);
+            if(use=="farm")sheet.Lots.Add(new CityLot{Zone=CityZone.Field,Outline=plot.ToList()});
+            if(use=="works")sheet.Facilities.Add(new CityBuilding{Footprint=plot});
+            ward.Site.Trunks.Add(new[]{new CityPoint(-35,0),new CityPoint(use=="road end"?12:150,0)});
+            sheet.FinishApproaches(ward);
+            Check(net.Edges[stem].Class==(use=="sea"?StreetClass.Lane:StreetClass.Arterial),
+                $"waterfront street width {use} side {sign}");
+            Check(new[]{west,east,stem,north,south}.All(i=>net.Edges[i].Alive) &&
+                net.Degree(net.NodeAt(gate))==3 && net.Degree(net.NodeAt(walk))==3,
+                "lost a waterfront walking route");
+            Check(sheet.FinishApproaches(ward)==0,"waterfront profile changed twice");
+        }
         // The grid clipped an avenue 3.14 m after a pair of cross streets
         // with 3.38 m paved half-widths. Its rounded cap overlapped the
         // opposite pavement even though it had no external destination.
