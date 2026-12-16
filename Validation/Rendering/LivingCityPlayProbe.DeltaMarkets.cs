@@ -12,6 +12,61 @@ namespace Orbis.Flat
     internal sealed partial class TownRoadNetwork
     {
         internal FlatMapRenderer RuralMapForProbe=>mapRenderer;
+        internal bool NeighbourProbe(TownSite farm,TownSite peer,out string description)
+        {
+            var rural=StreetMaps.Access(farm.Key);var urban=StreetMaps.Access(peer.Key);
+            bool paid=FindLink(farm.Key,farm.City.Id)?.Open==true;
+            bool permitted=rural!=null && urban!=null && NeighbourReady(farm,peer,rural,urban);
+            bool trade=FindLink(farm.Key,peer.Key)!=null;
+            junctions.TryGetValue(Pair(farm.Key,peer.Key),out var joint);
+            var path=joint?.Neighbour==true?joint.Surfaces.SingleOrDefault():null;
+            var seam=path?.StreetJoin;
+            bool built=seam?.Passable==true && path.HasContinuousGround();
+            description=$"{farm.Key}/{peer.Key} paid={paid} allowed={permitted} visible={built} freight={trade} "+
+                $"length={path?.TotalLength/farm.Scale:F2} width={seam?.HalfA*2:F2}m";
+            if(!built && permitted)
+            foreach(var tip in rural.Ends)
+            {
+                var loc=tip.World(farm);
+                if(!urban.Join(peer,loc,out var near,58))continue;
+                var end=near.World(peer);
+                var x=AtSite(farm,end)-tip.Point;
+                var y=AtSite(peer,loc)-near.Point;
+                description+=$" [{tip.Kind} {tip.Point}->{near.Kind} d={x.Length:F2} "+
+                    $"face={CityPoint.Dot(tip.Out,x.Normalized):F2}/{CityPoint.Dot(near.Out,y.Normalized):F2} "+
+                    $"mouth={rural.FreeMouth(tip.Point,x.Normalized)}/{urban.FreeMouth(near.Point,y.Normalized)} "+
+                    $"apron={rural.EmptyApron(farm,tip,end)}/{urban.EmptyApron(peer,near,loc)} "+
+                    $"rail={ConflictsWithRail(peer,near.Point+y,near.Point,1.94)}]";
+            }
+            if(trade || built && (!paid || !permitted || path.TotalLength>24*Math.Min(farm.Scale,peer.Scale) ||
+                seam.Kind!=StreetClass.Lane || seam.HalfA>1.95 || path.PaidVillageStreet))
+                throw new InvalidOperationException("illegal free village route "+description);
+            return built;
+        }
+
+        internal (int checkedPairs,int lanes) InspectNeighbourLanes(TownSiteCatalog chart)
+        {
+            int pairs=0,lanes=0;
+            foreach(var farm in chart.Sites)
+            {
+                if(!farm.Village || farm.City==null || StreetMaps.Access(farm.Key)==null)continue;
+                foreach(var town in chart.Sites)
+                {
+                    if(town.Village || town.City==farm.City || StreetMaps.Access(town.Key)==null ||
+                        Separation(farm.Location,town.Location)>angle*15)continue;
+                    pairs++;
+                    if(junctions.TryGetValue(Pair(farm.Key,town.Key),out var joint) && joint.Neighbour &&
+                        joint.Surfaces.Count>0)
+                    {
+                        if(!NeighbourProbe(farm,town,out var details))
+                            throw new InvalidOperationException("stale neighbour walk "+details);
+                        lanes++;
+                    }
+                }
+            }
+            return(pairs,lanes);
+        }
+
         internal int SharedMarketCars(Link link)
         {
             if(!modernLinks.TryGetValue(link,out var m))return 0;
@@ -51,7 +106,20 @@ namespace Orbis.Flat
                         $"era={access?.Era} roadless={CityStyleSystem.Roadless(place.City)} pending={demo.Roads.NeedsDiscovery(place)}");
                 }
                 await Frames(35);
+                int Neighbours(string tag)
+                {
+                    int found=0;
+                    foreach(var (farm,town) in new[]{(-16,28),(-17,5)})
+                    {
+                        bool ready=demo.Roads.NeighbourProbe(farms.Single(s=>s.Key==farm),
+                            catalogue.Sites.Single(s=>s.Key==town),out var info);
+                        Report($"NEIGHBOUR {tag} {info}");
+                        if(ready)found++;
+                    }
+                    return found;
+                }
                 Shot("delta-market-arrival");
+                int initial=Neighbours("arrival");
                 foreach(var farm in farms)SurveyCountryLanes(farm,"arrival");
                 DeltaSurvey(catalogue,keys,farms);
                 var pending=demo.Roads.Links.Where(l=>l.Construction!=null && l.Building &&
@@ -67,27 +135,41 @@ namespace Orbis.Flat
                         app.SetFieldSaveTestPause(true);
                         await Frames(16);
                         ghosts+=SurveyVillageStamps(pending,"front-"+pct);
+                        Neighbours("front-"+pct);
                     }
                 }
                 await Frames(76);
                 var complete=Shot("delta-market-complete",true);
+                int settled=Neighbours("complete");
                 foreach(var farm in farms)SurveyCountryLanes(farm,"built");
                 SurveyMarketWidths(complete,farms);
                 var summary=DeltaSurvey(catalogue,keys,farms);
                 Report($"ISLAND branches={summary.farms}/{farms.Length} city pairs={summary.cities}/3 crews={pending.Length}");
                 Check(ghosts==0,"duplicate fallback ink along a paid village approach");
+                foreach(int zoom in new[]{52,109,84})
+                {
+                    await CentreOn(zoom==84?site.Location:site.Offset(new Vector2(-63,125)),zoom);
+                    await Frames(24);
+                    int connected=Neighbours($"zoom-{zoom}");
+                    Check(connected==2,$"lost neighbour lane at {zoom} ppt");
+                }
+                var after=DeltaSurvey(catalogue,keys,farms);
+                Check(after.farms==summary.farms && after.cities==summary.cities,"zoom changed paid network");
                 // A forced presentation era builds wider streets and used to
                 // hide a broken approach on a real modernised settlement.
                 Check(farms.All(f=>demo.CityMaps.Access(f.Key)?.Era<=1),"rural land survey was silently replaced");
                 CityMapLayer.PreviewEra=5;
                 await Wait(()=>farms.All(f=>demo.CityMaps.Access(f.Key)?.Era==5),"alternate regional atlas",130);
                 await Frames(55);
+                int alternate=Neighbours("preview");
                 var preview=DeltaSurvey(catalogue,keys,farms);
                 Report($"PREVIEW branches={preview.farms}/{farms.Length} city pairs={preview.cities}/3");
                 SurveyMarketWidths(Shot("delta-market-preview",true),farms);
                 Check(preview.farms==farms.Length && preview.cities==3,"orphan in the presentation atlas");
                 var old=Environment.GetEnvironmentVariable("ORBIS_QA_SLOT");
                 if(!string.IsNullOrWhiteSpace(old))await ControlMarkets(old);
+                Check(initial==0 && settled==2 && alternate==2,
+                    $"neighbour lane arrival={initial} actual={settled} preview={alternate}");
                 Check(farms.Length>0 && farms.Length==summary.farms && summary.cities==3,
                     "orphan village or road on live island");
             }
@@ -269,6 +351,9 @@ namespace Orbis.Flat
                 }
                 await Frames(44);
                 Shot($"control-market-{key}");
+                catalogue.Refresh();
+                var review=demo.Roads.InspectNeighbourLanes(catalogue);
+                Report($"CONTROL neighbours {key} checked={review.checkedPairs} accepted={review.lanes}");
                 foreach(var farm in farms)SurveyCountryLanes(farm,"control");
                 var state=DeltaSurvey(catalogue,new[]{key},farms);
                 shortWalks+=state.farms;

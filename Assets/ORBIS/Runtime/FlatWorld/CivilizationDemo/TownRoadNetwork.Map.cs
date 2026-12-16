@@ -34,7 +34,8 @@ namespace Orbis.Flat
         {
             internal CityStreetAccess Left, Right;
             internal TownMapRoad Paid, Walk;
-            internal bool Market;
+            internal bool Market,Neighbour;
+            internal int Territory,Terrain;
             internal CityStreetJoin Seam;
             internal bool Passable;
             internal int SurveyVersion;
@@ -75,16 +76,21 @@ namespace Orbis.Flat
                     var ay=StreetMaps.Access(y.Key);
                     if(ay==null || ay.Pioneer)continue;
                     bool historic=ax.Era<4 || ay.Era<4;
-                    if(historic && (ax.Ends.Count==0 || ay.Ends.Count==0))continue;
+                    // A modern public ring can be a closed loop without a dead end.
+                    // Its village still keeps the original cadastral period.
+                    bool crossBlock=x.Village!=y.Village && x.City!=y.City && ax.RoadEra>=4 && ay.RoadEra>=4;
+                    if(historic && !crossBlock && (ax.Ends.Count==0 || ay.Ends.Count==0))continue;
                     double reach=ax.Reach*x.Scale + ay.Reach*y.Scale + Math.Max(x.Scale,y.Scale)*(historic?42:92);
                     double distance=Separation(x.Location,y.Location);
-                    if(distance>reach && (!historic || distance>angle*15))continue;
+                    if(distance>reach && (crossBlock || !historic || distance>angle*15))continue;
                     if(ax.TwinKeys.Contains(y.Key) || ay.TwinKeys.Contains(x.Key))continue;
                     var link=FindLink(x.Key,y.Key);
                     if(link?.Road?.FarmMouth!=null)continue;
+                    bool neighbour=link==null && crossBlock;
+                    if(neighbour && !(x.Village?NeighbourReady(x,y,ax,ay):NeighbourReady(y,x,ay,ax)))continue;
                     bool market=historic && link==null && MarketNeighbours(x,y,ax,ay);
                     if(distance>reach && !market)continue;
-                    bool passable=link==null ? !historic || market && ax.Era<=1 && ay.Era<=1 : link.Open && !link.Building &&
+                    bool passable=link==null ? neighbour || !historic || market && ax.Era<=1 && ay.Era<=1 : link.Open && !link.Building &&
                         link.RejectedA==null && link.RejectedB==null && link.Road?.BuiltProgress>=.99999f;
                     if(!passable && !historic)continue;
                     bool stable=x.Key<y.Key;
@@ -92,12 +98,15 @@ namespace Orbis.Flat
                     var a=stable?x:y;var b=stable?y:x;
                     var key=(a.Key,b.Key);
                     bool rebuild=!junctions.TryGetValue(key,out var joint) || joint.Left!=left || joint.Right!=right ||
-                        joint.Paid!=link?.Road || joint.Passable!=passable || joint.Market!=market;
+                        joint.Paid!=link?.Road || joint.Passable!=passable || joint.Market!=market ||
+                        joint.Neighbour!=neighbour || neighbour && (joint.Territory!=boundWorld.TerritoryRevision ||
+                            joint.Terrain!=map.EffectiveTerrainRevision);
                     if(!rebuild && joint.SurveyVersion!=StreetMaps.StreetRevision)
                     {
                         // Publishing a distant town need not invalidate both
                         // paving meshes and their shared walking graph.
                         joint.SurveyVersion=StreetMaps.StreetRevision;
+                        if(neighbour && joint.Surfaces.Count==0)rebuild=true;
                         if(joint.Seam!=null)rebuild=ThirdPartyObstruction(a,b,joint.Seam);
                         if(!rebuild && (joint.Walk!=null || joint.Surfaces.Count!=0))
                         {
@@ -115,8 +124,10 @@ namespace Orbis.Flat
                         budget--;
                         joint?.Dispose();
                         joint=new Joint { Left=left,Right=right,Paid=link?.Road,Passable=passable,
-                            SurveyVersion=StreetMaps.StreetRevision };
-                        if(historic)
+                            SurveyVersion=StreetMaps.StreetRevision,Neighbour=neighbour,
+                            Territory=neighbour?boundWorld.TerritoryRevision:0,Terrain=neighbour?map.EffectiveTerrainRevision:0 };
+                        if(neighbour)JoinNeighbourLane(a,b,joint);
+                        else if(historic)
                         {
                             joint.Market=market;
                             joint.Seam=MeetTrunks(a,b,left,right,link?.Road!=null,passable);
@@ -135,12 +146,20 @@ namespace Orbis.Flat
                     if(joint.Walk!=null)
                     {
                         if(joint.Seam==null)DistrictJoins++;
+                        joint.Walk.BindStreetEnds(StreetMaps,a,b,left,right);
                         joint.Walk.Refresh(StreetView?.CoversConnection(joint.Seam)==true ? null : nav);
                     }
                     DistrictJoins+=joint.Surfaces.Count;
                     foreach (var surface in joint.Surfaces)
                     {
                         surface.SurveyStreet(StreetMaps,a,b,left,right,true,corridor);
+                        if(neighbour && (surface.StreetJoin?.Passable!=true || !surface.HasContinuousGround()))
+                        {
+                            // A new obstruction closes both the path and its ink together.
+                            joint.Seen=stamp-1;
+                            DistrictJoins--;
+                            continue;
+                        }
                         if(surface.StreetJoin!=null)borderStreets.Add(surface.StreetJoin);
                         surface.Refresh(nav);
                     }
