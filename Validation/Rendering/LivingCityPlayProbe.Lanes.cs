@@ -1,8 +1,7 @@
 // -cityMode Lanes. Two consecutive historic side streets used to isolate
-// a whole block from the centre of this modern city.
+// a whole block from the centre of a modern city.
 #if UNITY_EDITOR
 using System;
-using System.Linq;
 using System.Threading.Tasks;
 using Pathfinding;
 using UnityEngine;
@@ -52,33 +51,86 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // A changed capital or peninsula can move the old market off the
+        // original sample coordinates. Select by the street graph only,
+        // before looking at a painted stripe or a single A* connection.
+        static bool LanePair(CityStreetGraph g,out CityPoint first,out CityPoint second)
+        {
+            first=second=default;
+            bool Mouth(int node,CityPoint axis)
+            {
+                int left=0,right=0,through=0;
+                foreach(var id in g.Nodes[node].Edges)
+                {
+                    var edge=g.Edges[id];
+                    if(!edge.Alive)continue;
+                    if(edge.Bridge || edge.Class>=StreetClass.Expressway)return false;
+                    var d=g.P(edge.A==node ? edge.B : edge.A)-g.P(node);
+                    if(edge.Class==StreetClass.Lane)
+                    {
+                        if(edge.Era>3 || d.Length<23 || Math.Abs(CityPoint.Dot(d.Normalized,axis))>.4)return false;
+                        if(CityPoint.Cross(axis,d)>0)left++;else right++;
+                    }
+                    else if(d.Length>=22 && Math.Abs(CityPoint.Dot(d.Normalized,axis))>.96)through++;
+                    else return false;
+                }
+                return left==1 && right==1 && through==2;
+            }
+            double best=double.PositiveInfinity;
+            foreach(var e in g.Edges)
+            {
+                if(!e.Alive || e.Class==StreetClass.Lane || e.Class>=StreetClass.Expressway || e.Bridge)continue;
+                var a=g.PA(e);var b=g.PB(e);
+                var axis=(b-a).Normalized;
+                if((a-b).Length<22 || (a-b).Length>110 || Math.Max(a.Length,b.Length)>170 ||
+                    !Mouth(e.A,axis) || !Mouth(e.B,axis))continue;
+                double score=a.Length+b.Length;
+                if(score>=best)continue;
+                first=a;second=b;best=score;
+            }
+            return !double.IsInfinity(best);
+        }
+
         static async Task CheckLaneLinks()
         {
             CityMapLayer.PreviewEra=5;
             app.SetFieldSaveTestPause(true);
-            double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
-            app.World.Day+=midday-Math.Floor(midday);
-            float ppt=Mathf.PI*2/app.World.Width/site.Scale;
-            var a=new CityPoint(10.9635,-52.8753);
-            var b=new CityPoint(21.9271,-105.7507);
-            await CentreOn(site.Location,ppt*6f);
-            await Wait(()=>demo.InStreets && demo.Streets.Plan.Era==5 && demo.Streets.ResidentCount>100,
-                "complete side-street survey",55);
-            await Frames(120);
-            int mixed=0;
-            foreach(var at in new[]{a,b})
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            // Test a short inherited block and another independent city.
+            foreach(int key in new[]{5,48})
             {
-                await CentreOn(site.Offset(new Vector2((float)at.X,(float)at.Y)),ppt*30f);
-                await Frames(35);
-                var view=demo.Streets;
-                var result=view.ValidationLaneLinks(at);
-                var id=at.X<15?"market":"departure";
-                Shot("lane-"+id);
-                Report($"LANE {id} A* bidirectional={result.connected}/{result.count} at {at}");
-                Check(result.count==2 && view.Site.Key==5,"expected historic lanes on both sides of the through street");
-                mixed+=result.connected;
+                var target=catalogue.Sites.Find(x=>x.Key==key);
+                Check(target!=null && target.Scale>0,"missing historic city "+key);
+                site=target;
+                double midday=.5-target.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=midday-Math.Floor(midday);
+                float ppt=Mathf.PI*2/app.World.Width/target.Scale;
+                await CentreOn(target.Location,ppt*6f);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==key && demo.Streets.Plan.Era==5 &&
+                    demo.Streets.ResidentCount>100,"complete side-street survey "+key,55);
+                await Frames(120);
+                var g=demo.Streets.Plan.City.Graph;
+                var a=new CityPoint(10.9635,-52.8753);
+                var b=new CityPoint(21.9271,-105.7507);
+                if(key!=5 || g.FindNode(a,.1)<0 || g.FindNode(b,.1)<0)
+                    Check(LanePair(g,out a,out b),"no consecutive historic lane mouths in "+key);
+                int mixed=0;
+                foreach(var at in new[]{a,b})
+                {
+                    await CentreOn(target.Offset(new Vector2((float)at.X,(float)at.Y)),ppt*30f);
+                    await Frames(35);
+                    var view=demo.Streets;
+                    var result=view.ValidationLaneLinks(at);
+                    var id=at.Equals(a)?"market":"departure";
+                    Shot($"lane-{key}-{id}");
+                    Report($"LANE {key} {id} A* bidirectional={result.connected}/{result.count} at {at}");
+                    Check(result.count==2 && view.Site.Key==key,
+                        "expected historic lanes on both sides of the through street");
+                    mixed+=result.connected;
+                }
+                Check(mixed==4,"a side-street mouth still severs the main sidewalk in "+key);
             }
-            Check(mixed==4,"a side-street mouth still severs the main sidewalk");
         }
     }
 }
