@@ -221,6 +221,8 @@ namespace EmpireCraft.Core
     public static class EcRandom
     {
         static ulong _state = 0x9E3779B97F4A7C15UL;
+        // Where the stream stands: a month settled over several frames takes it up again where it left off (EmpireSimulation).
+        internal static ulong State { get => _state; set => _state = value; }
         public static void Seed(ulong seed, int step)
         {
             unchecked { _state = seed ^ ((ulong)(uint)step * 0xBF58476D1CE4E5B9UL) ^ 0x94D049BB133111EBUL; }

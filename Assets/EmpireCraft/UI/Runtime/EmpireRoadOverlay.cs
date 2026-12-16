@@ -58,7 +58,7 @@ namespace Orbis.Flat
             if (w == null || w != EmpireWorld.Current || (map.InSettlementDetail && !editing)) { Hide(); return; }
             activeWorld = w; activeMap = map; activeNav = nav; activeAll = allRoads; activeEditing = editing;
             float now = Time.unscaledTime;
-            bool wildChanged = RoadNetwork.TrailTileIds.Count != 0 &&
+            bool wildChanged = RoadNetwork.TrailTileIds.Count != 0 && !EmpireSimulation.InMonth(w) &&
                 (territoryVersion != w.TerritoryRevision || wildernessVersion != WildernessSystem.Version) && now >= nextTerritoryRefresh;
             if (chartWorld != w || networkVersion != RoadNetwork.Version || wildChanged)
             {

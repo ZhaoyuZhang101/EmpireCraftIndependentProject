@@ -290,7 +290,7 @@ namespace EmpireCraft.Core
             Require(a!=b,"A realm cannot ally with itself");
             Require(!a.HasAlliance()&&!b.HasAlliance(),"Both realms must be free of alliances");
             Require(!a.IsAtWarWith(b),"Realms at war with each other cannot ally");
-            var alliance=new Alliance{Id=w.Alliances.Count,Name=name??a.Name+"与"+b.Name+"之盟",Founder=a,FoundedMonth=w.Month};
+            var alliance=new Alliance{Id=w.Alliances.Count,Name=name??a.Name+"与"+b.Name+"之盟",Founder=a,FoundedMonth=w.Month,LastJoinedMonth=w.Month};
             alliance.Members.Add(a);alliance.Members.Add(b);a.Alliance=alliance;b.Alliance=alliance;
             w.Alliances.Add(alliance);w.LiveAlliances.Add(alliance);
             w.Annals.Add(w,AnnalKind.AllianceFormed,alliance.Id,a.Id,b.Id);
@@ -302,7 +302,7 @@ namespace EmpireCraft.Core
             LiveAlliance(w,alliance);Live(w,r);
             Require(!r.HasAlliance(),"Realm already stands in an alliance");
             foreach(var member in alliance.Members)Require(!member.IsAtWarWith(r),"A realm at war with a member cannot join");
-            alliance.Members.Add(r);r.Alliance=alliance;
+            alliance.Members.Add(r);r.Alliance=alliance;alliance.LastJoinedMonth=w.Month;
         }
 
         // An alliance of one is none: it ends when its second-last member leaves.

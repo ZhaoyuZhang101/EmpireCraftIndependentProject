@@ -120,7 +120,7 @@ public class WildRegionData
     public bool ShouldSerializecarve() => carve > 0;
 }
 
-public static class WildernessSystem
+public static partial class WildernessSystem
 {
     // 归类门槛(占地块陆地格的比例)：
     //   · 水面过四分之一的不算(海岸、湖、河网不是荒地，海另有海区)；陆地不到 MinLand 格的不算。
@@ -2818,6 +2818,7 @@ public static class WildernessSystem
     // 每块地记最先走到它的那座城(cities)与它的法理；reached 记走到了没有。八方向走，每块地的代价各自不同(见 TerritoryGrain)
     // (用户 10-30 "你至少让版图平滑点"：以前四方向一步一格，两座城之间的分界是横平竖直、45 度的长直线，并进国土后一块块方的)，
     // 至多走 limit。隔山不领(见 Step)：按"在山里连走了几块"分开记，山里走得深的那条路不挡山外绕过来的路；overMountains 时不管山
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static KingdomTitle[] Spread(Dictionary<City, KingdomTitle> titleOf, Func<City, bool> starts, float limit, out bool[] reached,
         out City[] cities, bool block = true, bool overMountains = false)
     {
@@ -2832,8 +2833,8 @@ public static class WildernessSystem
         var heap = new WorldMapZones.MinHeap();
         for (int id = 0; id < size; id++)
         {
-            City city = _zones[id]?.City;
-            if (city?.Record == null || city.IsGone() || starts != null && !starts(city)) continue;
+            City city = _zones[id]?.city;
+            if (city?.data == null || city.IsGone() || starts != null && !starts(city)) continue;
             if (!titleOf.TryGetValue(city, out KingdomTitle title))
             {
                 title = city.GetTitle();
@@ -2855,22 +2856,22 @@ public static class WildernessSystem
             if (at > cost[state]) continue;
             int id = state / layers, depth = state % layers;
             // 长城上不归城的地块到此为止：长城那边的无人区不从这边挂过去
-            if (id < _walled.Length && _walled[id] && _zones[id].City == null) continue;
+            if (id < _walled.Length && _walled[id] && _zones[id].city == null) continue;
             Cell zone = _zones[id];
-            Cell[] neighbours = zone.NeighboursAll;
+            Cell[] neighbours = zone.neighbours_all;
             if (neighbours == null) continue;
             foreach (Cell next in neighbours)
             {
-                if (next == null || next.Index < 0 || next.Index >= size || !Land(next)) continue;
+                if (next == null || next.id < 0 || next.id >= size || !Land(next)) continue;
                 // 只从部分城起步时(游牧)不穿过别的城的地：农耕国腹地里的沙漠走不到，照旧挂最近的城
-                if (block && starts != null && next.City?.Record != null && !next.City.IsGone() && !starts(next.City)) continue;
-                float step = (next.X != zone.X && next.Y != zone.Y ? 1.414f : 1f) * Roughness(next);
+                if (block && starts != null && next.city?.data != null && !next.city.IsGone() && !starts(next.city)) continue;
+                float step = (next.x != zone.x && next.y != zone.y ? 1.414f : 1f) * Roughness(next);
                 float walked = travel[state] + step;
                 if (walked > limit) continue;
                 float total = at + step + Seam(zone, next);
                 int nextDepth = overMountains ? 0 : Step(zone, depth, next);
                 if (nextDepth < 0) continue;
-                int target = next.Index * layers + nextDepth;
+                int target = next.id * layers + nextDepth;
                 if (total >= cost[target]) continue;
                 cost[target] = total;
                 travel[target] = walked;
@@ -2897,6 +2898,7 @@ public static class WildernessSystem
         }
         return from;
     }
+#endif
 
     private static bool OnWall(int id) => id < _walled.Length && _walled[id];
 

@@ -272,6 +272,7 @@ namespace EmpireCraft.Core
         public int diplomacy_years_war_timeout = 3;       // a realm waits this long after its last war before starting another
         public int diplomacy_years_war_min_warriors = 50; // troops a realm needs before it goes to war
         public int minimum_kingdom_age_for_attack = 5;    // a new realm is left alone this many years
+        public int minimum_age_before_war_stop = 10;      // a war runs this many years before its attacker may call it off
         public int alliance_timeout = 5;                  // years between joining and leaving alliances
         public int rebellions_min_age = 10;               // a city rises only after this many years under its realm
         public int rebellions_min_warriors = 50;
@@ -302,6 +303,10 @@ namespace EmpireCraft.Core
     // is not already at war, its last war began long enough ago, and it has the troops. This game's own rule.
     public static class DiplomacyHelpers
     {
+        // The base game's pick of somebody to go to war with. There is none here, as in the mod's own standalone core: an
+        // independent realm's wars come from the mod's own plot (empirecraft_war), see DiplomacySchemes.Independent.
+        public static Realm getWarTarget(Realm realm) => null;
+
         public static bool isWarNeeded(Realm realm)
         {
             if (realm == null || !realm.Alive || realm.Ruler == null || realm.Capital == null || realm.Wars.Count > 0) return false;

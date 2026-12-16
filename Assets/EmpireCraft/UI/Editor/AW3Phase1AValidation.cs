@@ -120,9 +120,9 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0) return;
                         var hudWin = Get<IHudWindow>(app, "hudWindow");
                         Check(hudWin != null && hudWin.Root != null, "国务 -> 文明 archive window opened cleanly");
-                        bool hasSchoolsCard = hudWin?.Root.Query<Label>().ToList().Any(l => l.text.Contains("百家学派")) == true;
+                        bool hasSchoolsCard = hudWin?.Root.Query<Label>().ToList().Any(l => l.text.Contains("百家学派馆")) == true;
                         bool hasWikiCard = hudWin?.Root.Query<Label>().ToList().Any(l => l.text.Contains("万国史馆")) == true;
-                        Check(hasSchoolsCard && hasWikiCard, "国务 -> 文明 displays both Lacquer 百家学派 & 万国史馆 cards symmetrically");
+                        Check(hasSchoolsCard && hasWikiCard, "国务 -> 文明 leads to both 百家学派馆 & 万国史馆");
                         // Scroll 国务 -> 文明 main pane so the bottom 2-col 百家学派 + 万国史馆 cards are front and center!
                         var mainScroll = hudWin?.Root.Q<ScrollView>(className: "ec-win-main");
                         if (mainScroll != null) mainScroll.scrollOffset = new Vector2(0, 320f);

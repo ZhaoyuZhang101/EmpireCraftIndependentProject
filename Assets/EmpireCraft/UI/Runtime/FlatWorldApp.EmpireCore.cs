@@ -104,8 +104,9 @@ namespace Orbis.Flat
             // Keep the visible ink, picking and fitted names on one published revision during a gesture.
             bool defer = parchment && navigation && (navigation.IsPointerDragging || navigation.IsZoomMoving);
             float now = Time.realtimeSinceStartup;
-            bool changed = w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
-                           coreWildernessVersion != WildernessSystem.Version;
+            // A month settled over several frames is painted once, when it is done.
+            bool changed = !EmpireSimulation.InMonth(w) && (w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
+                           coreWildernessVersion != WildernessSystem.Version);
             if (immediate || !defer && (changed && now - lastCoreOwnersBuildTime >= .45f ||
                                         parchment && ParchmentRecordsChanged()))
             {

@@ -266,7 +266,7 @@ public static partial class PapacySystem
         Religion religion = CultureReligion(culture);
         bool church = religion != null
             ? Authority(religion) >= 55f
-            : ((culture?.GetHashCode() ?? 0) & 1) == 0;
+            : (Orbis.Flat.FMath.Seed(culture ?? "") & 1u) == 0u;
         return ClericalNodes.Contains(node.id) == church ? 0 : 1;
     }
 

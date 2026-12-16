@@ -112,7 +112,7 @@ namespace EmpireCraft.EditorTools
             ClickControl("ecModesBody", "营建");
             yield return null;
             var menu = root.Q("ecRailList");
-            Require(new[] { "绘制道路", "擦除道路", "连路", "道路" }.All(name =>
+            Require(new[] { "铺路", "擦路", "修干道", "道路" }.All(name =>
                 menu.Query<Label>().ToList().Any(label => label.text == name)), "Construction rail exposes all three powers and the original paid road.");
             Require(Resources.Load<Texture2D>("EmpireCraft/Icons/road_erase"), "The eraser artwork loads in Play mode.");
 

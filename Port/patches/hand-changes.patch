@@ -1,5 +1,6 @@
 Changes made by hand in files the generator writes: capturing a province by all its settlements (five-step settlement
-ladder), rings of walls taken one by one, port battles and fleets on a course, systems told of rebuilt terrain.
+ladder), rings of walls taken one by one, port battles and fleets on a course, systems told of rebuilt terrain; nothing
+that turns on the wall clock or on a hash that differs from run to run (TitleHolders, PapacySystem).
 Tools/PortTool/members.py applies every Port/patches/*.patch to the generated files on each run; when the mod changes
 the lines around one, the run stops and the patch has to be redone.
 
@@ -544,3 +545,35 @@ diff --git a/Scripts/GeneralSystems/Warfare/SeaRegionSystem.cs b/Scripts/General
      // 城的海岸：本城临海的陆上地块(中心格坐标)及外面海区所在的水域；Offset 是离城心最远的一处(按距离粗筛用)。
      // 水师辐射量到对方最近的海岸，不量城心(玩家反馈"两个隔海的国家一千五百年没打下来"：城心在内陆几十格的城，
      // 隔着窄海也"够不着")。按城缓存，一个月或城的地块数变了重算
+diff --git a/Scripts/GeneralSystems/Empires/TitleHolders.cs b/Scripts/GeneralSystems/Empires/TitleHolders.cs
+--- a/Scripts/GeneralSystems/Empires/TitleHolders.cs
++++ b/Scripts/GeneralSystems/Empires/TitleHolders.cs
+@@ -153,13 +153,13 @@
+         return data != null && (data.MainTitle == title.Key || data.RealmTitles?.Contains(title.Key) == true);
+     }
+ 
+-    // 各国名下的头衔表是各处直接改的：反查表半秒重建一回，命中时再核对一遍
++    // 各国名下的头衔表是各处直接改的：反查表每帧重建一回(月结里每个系统一帧)，命中时再核对一遍；不看真实时间，同一种子才推出同一个世界
+     private static Realm RealmHolding(KingdomTitle title)
+     {
+         Realm main = title.main_kingdom;
+         if (main != null && Lists(main, title)) return main;
+-        int now = Environment.TickCount;
+-        if (_realmMapAt == int.MinValue || unchecked(now - _realmMapAt) > 500 || unchecked(now - _realmMapAt) < 0)
++        int now = EmpireCraft.Core.FrameClock.frameCount;
++        if (_realmMapAt != now)
+         {
+             RealmMap.Clear();
+             _realmMapAt = now;
+diff --git a/Scripts/GeneralSystems/Religion/Papacy/PapacySystem.cs b/Scripts/GeneralSystems/Religion/Papacy/PapacySystem.cs
+--- a/Scripts/GeneralSystems/Religion/Papacy/PapacySystem.cs
++++ b/Scripts/GeneralSystems/Religion/Papacy/PapacySystem.cs
+@@ -266,7 +266,7 @@
+         Religion religion = CultureReligion(culture);
+         bool church = religion != null
+             ? Authority(religion) >= 55f
+-            : ((culture?.GetHashCode() ?? 0) & 1) == 0;
++            : (Orbis.Flat.FMath.Seed(culture ?? "") & 1u) == 0u;
+         return ClericalNodes.Contains(node.id) == church ? 0 : 1;
+     }
+ 

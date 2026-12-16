@@ -153,13 +153,13 @@ public static class TitleHolders
         return data != null && (data.MainTitle == title.Key || data.RealmTitles?.Contains(title.Key) == true);
     }
 
-    // 各国名下的头衔表是各处直接改的：反查表半秒重建一回，命中时再核对一遍
+    // 各国名下的头衔表是各处直接改的：反查表每帧重建一回(月结里每个系统一帧)，命中时再核对一遍；不看真实时间，同一种子才推出同一个世界
     private static Realm RealmHolding(KingdomTitle title)
     {
         Realm main = title.main_kingdom;
         if (main != null && Lists(main, title)) return main;
-        int now = Environment.TickCount;
-        if (_realmMapAt == int.MinValue || unchecked(now - _realmMapAt) > 500 || unchecked(now - _realmMapAt) < 0)
+        int now = EmpireCraft.Core.FrameClock.frameCount;
+        if (_realmMapAt != now)
         {
             RealmMap.Clear();
             _realmMapAt = now;

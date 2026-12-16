@@ -750,7 +750,7 @@ namespace Orbis.Flat
             var alliance = r.GetAlliance();
             var allies = alliance == null ? new List<Realm>() : SafeValue(() => alliance.Members.Where(m => m != r && m.Alive).ToList(), new List<Realm>());
             var enemies = new HashSet<Realm>(SafeValue(() => r.GetEnemies(), new List<Realm>()));
-            float top = page.Head(new (string, bool, Action)[] { ("四邻", true, null), ("外交 ›", false, () => OpenCoreDiplomacy(r, null)) },
+            float top = page.Head(new (string, bool, Action)[] { ("四邻", true, null), ("外交 ›", false, () => OpenCoreDiplomacy(r, null)), ("藩属树", false, () => OpenAW3VassalTree(r)) },
                 ("swords", r.Wars.Count + " 场", r.Wars.Count > 0 ? ShellColors.Red : ShellColors.Muted, "战事"), ("hands", allies.Count + " 国", allies.Count > 0 ? ShellColors.Green : ShellColors.Muted, "盟友"),
                 ("envoy", near.Count + " 国", ShellColors.Text, "邻国"));
             const float left = 546f, upper = 412f;
@@ -811,7 +811,7 @@ namespace Orbis.Flat
             string id = CultureId(r);
             var tech = SafeValue(() => TechnologySystem.GetState(id), null);
             var inst = SafeValue(() => InstitutionSystem.GetOrCreateCultureState(id), null);
-            float top = page.Head(new (string, bool, Action)[] { (CultureOf(r), true, null), ("百家学派馆", false, () => OpenAW3SchoolsWindow(r, 0)) },
+            float top = page.Head(new (string, bool, Action)[] { (CultureOf(r), true, null), ("百家学派馆", false, () => OpenAW3SchoolsWindow(r, 0)), ("万国史馆", false, () => OpenNationWikiForRealm(r)) },
                 ("sun", Safe(() => TechnologySystem.GetEraName(id)), ShellColors.Cyan, "时代"), ("bulb", (tech?.researched_techs.Count ?? 0) + " 项", ShellColors.Text, "已研科技"),
                 ("edict", (inst?.enacted_node_ids?.Count ?? 0) + " 项", ShellColors.Text, "已行制度"));
             const float upper = 330f; float half = (page.W - 8f) / 2f;
@@ -843,10 +843,15 @@ namespace Orbis.Flat
             ic.Sub(0f, 54f, ic.W, ic.H - 54f).Log(il, "尚无制度");
 
             float y = top + upper + 8f, low = page.H - y, third = (page.W - 16f) / 3f;
-            var schools = page.Card(0f, y, third, low, "学派", "open_book", "学派馆 ›");
-            page.Hit(0f, y, third, 40f, () => OpenAW3SchoolsWindow(r, 0));
             var snap = SafeValue(() => AW3SchoolAdapter.GetRealmSnapshot(w, r.Id), null);
-            var shares = snap?.SchoolShares.OrderByDescending(p => p.Value).Take(6).ToList();
+            var schools = page.Card(0f, y, third, low, "学派", "open_book", string.IsNullOrEmpty(snap?.StateReligionName) ? "学派馆 ›" : "国教·" + snap.StateReligionName + " ›");
+            page.Hit(0f, y, third, 40f, () => OpenAW3SchoolsWindow(r, 0));
+            // 采纳的外邦学派占卡片最下面一行
+            var adopted = SafeValue(() => AW3SchoolAdapter.GetActiveAdoptedSchool(w, r.Id), null);
+            bool foreign = !string.IsNullOrEmpty(adopted?.SchoolId);
+            if (foreign) schools.Line(0f, schools.H - 28f, schools.W, null, "采纳外邦学派",
+                AW3SchoolCatalog.CivCircleShortName(adopted.SourceCivCircle) + "·" + AW3SchoolCatalog.SchoolName(adopted.SchoolId), ShellColors.Gold);
+            var shares = snap?.SchoolShares.OrderByDescending(p => p.Value).Take(Mathf.Clamp((int)((schools.H - (foreign ? 32f : 0f)) / 36f), 1, 6)).ToList();
             if (shares == null || shares.Count == 0) schools.Empty("open_book", "学派未兴");
             else for (int i = 0; i < shares.Count; i++)
                     schools.Meter(0f, i * 36f, schools.W, null, AW3SchoolCatalog.SchoolName(shares[i].Key), shares[i].Value / Mathf.Max(.0001f, shares.Sum(p => p.Value)), ShellColors.Hex(PartTones[i]),

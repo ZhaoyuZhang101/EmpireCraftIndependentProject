@@ -85,6 +85,12 @@ namespace EmpireCraft.Core
         public int PopulationCount() => (int)System.Math.Min(int.MaxValue, CensusPopulation);
         public int CountUnits()=>People.Count;
         public int Warriors(){long total=0;foreach(var city in Cities)total+=city.Warriors();return (int)System.Math.Min(int.MaxValue,total);}
+        // How strong the realm stands among the others: its troops, and a twentieth of its people as those it could still raise.
+        // This game's own measure; the base game's had none of its populations.
+        public float power=>Warriors()+CensusPopulation*0.05f;
+        // The strongest of all living realms, and the next after it.
+        public bool isSupreme()=>World!=null&&World.Diplomacy.Standing(this)==0;
+        public bool isSecondBest()=>World!=null&&World.Diplomacy.Standing(this)==1;
         // Years since the realm was founded.
         public int GetAge()=>World==null?0:System.Math.Max(0,(World.Month-FoundedMonth)/12);
         // When it last went to war (a world month), -1 for never. Kept by WorldOps, rebuilt from the wars on load.

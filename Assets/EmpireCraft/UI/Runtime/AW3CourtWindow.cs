@@ -252,6 +252,8 @@ namespace EmpireCraft.UI
             railHost.Add(digest);
         }
 
+        public void ShowVassalTree() { courtTreeMode = 1; selectedTreeNodeId = ""; Show(0); }
+
         // ---------- Page 0: 朝堂官场 ----------
 
         void BuildCourtCareersPage(EmpireWorld w, Realm focusRealm, int activeRealmId)

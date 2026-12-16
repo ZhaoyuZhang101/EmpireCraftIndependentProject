@@ -38,7 +38,6 @@ public static partial class DiplomacySchemes
     private const int AllianceYears = 10;
     private const float AllianceDominance = 2f;
 
-#if EC_PENDING
     public static void Register()
     {
         DecisionSystem.Define(AddPlot(new PlotKind
@@ -103,7 +102,6 @@ public static partial class DiplomacySchemes
             Execute = Leave
         }));
     }
-#endif
 
     #region 宣战
 
@@ -122,7 +120,6 @@ public static partial class DiplomacySchemes
     }
 #endif
 
-#if EC_PENDING
     private static bool WarPossible(SchemeContext ctx)
     {
         Realm realm = Independent(ctx);
@@ -130,7 +127,6 @@ public static partial class DiplomacySchemes
         if (!DiplomacyHelpers.isWarNeeded(realm) || Peaceable(ctx, realm) || AllyPlotting(realm)) return false;
         return AimWar(ctx, realm);
     }
-#endif
 
     // 君主本人的门槛：无小人模式下能自己开战的国不看(君主多是从人口里新补的，武略等级几十年过不了，缘由见
     // EmpireCraftPlotsAddition.SkipsWarPlotRulerGate)；有小人时照原版看资望、武略、国家声望
@@ -174,7 +170,6 @@ public static partial class DiplomacySchemes
         return neutral.Where(target => CanAimWar(realm, target)).OrderBy(target => Realm.DistanceBetween(realm, target)).ToList();
     }
 
-#if EC_PENDING
     private static bool AimWar(SchemeContext ctx, Realm realm)
     {
         if (ctx.TargetKingdom != null && CanAimWar(realm, ctx.TargetKingdom)) return true;
@@ -183,7 +178,6 @@ public static partial class DiplomacySchemes
         ctx.TargetKingdom = target;
         return true;
     }
-#endif
 
     // 谋划期间(动员、陈兵边境要几个月)结成同盟或不该打的关系(联姻、共事、统一战线……，见 WarGate.Forbidden)、国不再要打仗就作罢
     private static bool WarContinues(SchemeContext ctx)
@@ -207,7 +201,6 @@ public static partial class DiplomacySchemes
     #region 攻方议和
 
     // 挑一场本国为主攻方、能收场的仗(stalled：还要相持)；守方记作目标国
-#if EC_PENDING
     private static bool AimPeace(SchemeContext ctx, bool stalled)
     {
         Realm realm = ctx.RulesRealm ? ctx.Realm : null;
@@ -221,7 +214,6 @@ public static partial class DiplomacySchemes
         }
         return false;
     }
-#endif
 
     // 主攻方能出面议和的仗：本国是主攻方；征服、叛乱、起事之仗可以(同原版能以谋划收场的几类)，全面战争、挑拨之战不行；
     // 打到底的仗不在此列(同议和台 PeaceTable.Talks)；劫掠之战抢够就退，有自己的收场(见 NomadRaidSystem)
@@ -236,7 +228,6 @@ public static partial class DiplomacySchemes
     }
 
     // 相持：仗打满年限，攻方兵力两倍以上，一年来(上回议和台谈过以来；还没谈过的按开战以来)两边都没新得城池
-#if EC_PENDING
     private static bool Stalled(War war)
     {
         float years = Math.Max(WarPeaceRules.MinWarYears, WorldRules.m?.minimum_age_before_war_stop ?? 0);
@@ -248,7 +239,6 @@ public static partial class DiplomacySchemes
         return PeaceTermRules.Momentum(war, true, PeaceTermRules.LeverageOf(war, true)) <= 0 &&
                PeaceTermRules.Momentum(war, false, PeaceTermRules.LeverageOf(war, false)) <= 0;
     }
-#endif
 
     // 白和收场(最短战期没满的照旧拦下，见 WarPeaceRules)：上议和台的仗签一纸空约——两边都不出条件，
     // 不经 PeaceTable.Conclude 的折中撮合(那里攻方占着的城算筹码)；不上台子的仗没有和约条款，直接以议和收场
@@ -274,7 +264,6 @@ public static partial class DiplomacySchemes
     }
 
     // 独霸天下的同盟(国力两倍于盟外各国合计、天下最强之国在盟里)，本国是天下最强或次强、不在打仗，入盟结盟都满十年
-#if EC_PENDING
     private static bool LeavePossible(SchemeContext ctx)
     {
         Alliance alliance = Leavable(ctx);
@@ -285,10 +274,8 @@ public static partial class DiplomacySchemes
         ctx.TargetAlliance = alliance;
         return true;
     }
-#endif
 
     // 同盟国力至少是盟外各国合计的 AllianceDominance 倍(原版同)
-#if EC_PENDING
     private static bool Dominates(Alliance alliance)
     {
         float outside = 0f;
@@ -310,7 +297,6 @@ public static partial class DiplomacySchemes
         TranslateHelper.LogEventMessage(string.Format(LM.Get("kingdom_leave_alliance_history"), realm.GetKingdomName(), name), realm);
         return true;
     }
-#endif
 
     #endregion
 
