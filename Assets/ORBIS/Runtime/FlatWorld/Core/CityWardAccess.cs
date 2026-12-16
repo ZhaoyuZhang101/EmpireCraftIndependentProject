@@ -85,6 +85,8 @@ namespace Orbis.Flat
                 // alignment or meet the side of a road at a right angle.
                 double best=double.PositiveInfinity;
                 var from=default(CityPoint);var to=default(CityPoint);
+                StreetEdge receiving=null;
+                int source=-1,target=-1;
                 foreach(int n in group)
                     if(g.Degree(n)<=2)Explore(g.P(n),n,null);
                 // Parallel streets with occupied corners have no free end.
@@ -105,7 +107,27 @@ namespace Orbis.Flat
                         Explore(CityPoint.Lerp(x,y,.75),-1,road);
                     }
                 }
-                return best<double.PositiveInfinity && g.Insert(from,to,StreetClass.Lane,(byte)city.Era).Count>0;
+                if(receiving==null)return false;
+                // A real through street requires vehicle access on both
+                // sides, enough room for a turning vehicle, and a second
+                // survey including both sidewalks. A foot alley must not
+                // become an abrupt dead end for a car or delivery truck.
+                bool CarriesCars(int node)
+                {
+                    foreach(int id in g.Nodes[node].Edges)
+                    {
+                        var road=g.Edges[id];
+                        if(road.Alive && !road.Bridge && road.Class>=StreetClass.Street &&
+                           road.Class<=StreetClass.Trunk)return true;
+                    }
+                    return false;
+                }
+                var kind=StreetClass.Lane;
+                if(source>=0 && (to-from).Length>=18 && CarriesCars(source) &&
+                    (target<0?receiving.Class>=StreetClass.Street:CarriesCars(target)) &&
+                    Clear(from,to,source,target,null,receiving,StreetClass.Street))
+                    kind=StreetClass.Street;
+                return g.Insert(from,to,kind,(byte)city.Era).Count>0;
 
                 void Explore(CityPoint a,int n,StreetEdge stem)
                 {
@@ -143,6 +165,7 @@ namespace Orbis.Flat
                             double score=len+turn;
                             if(score>=best || !Clear(a,b,n,node,stem,e))return;
                             best=score;from=a;to=b;
+                            source=n;target=node;receiving=e;
                         }
                     }
                 }
@@ -165,9 +188,10 @@ namespace Orbis.Flat
                 return cost;
             }
 
-            bool Clear(CityPoint a,CityPoint b,int start,int finish,StreetEdge stem,StreetEdge street)
+            bool Clear(CityPoint a,CityPoint b,int start,int finish,StreetEdge stem,StreetEdge street,
+                StreetClass kind=StreetClass.Lane)
             {
-                double half=g.PavedHalfWidth(StreetClass.Lane)+.36;
+                double half=g.PavedHalfWidth(kind)+.36;
                 if(property.Blocked(a,b,half) || lots.Blocked(a,b,half) ||
                    g.Reserves?.Blocked(a,b,half)==true || heritageIndex?.Blocked(a,b,half)==true ||
                    city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<30)return false;
@@ -208,7 +232,7 @@ namespace Orbis.Flat
                        CityGeometry.SegmentDistance(x,a,limit,out _)<clearance ||
                        CityGeometry.SegmentDistance(y,a,limit,out _)<clearance)return false;
                 }
-                if(!CityAvenueConnections.DryShoulders(g,a,b,StreetClass.Lane))return false;
+                if(!CityAvenueConnections.DryShoulders(g,a,b,kind))return false;
                 var side=(b-a).Normalized.Perp*(half*.5);
                 int steps=(int)Math.Ceiling((b-a).Length);
                 var survey=(g.Survey as ICityRoadSurvey)?.StreetGround;

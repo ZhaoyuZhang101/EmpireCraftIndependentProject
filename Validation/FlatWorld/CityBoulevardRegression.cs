@@ -50,6 +50,7 @@ internal static class CityBoulevardRegression
         CheckWardFronts();
         CheckVacantCorners();
         CheckStationFronts();
+        CheckThroughWidths();
         CheckForeshoreService();
         int count=args.Length>1?int.Parse(args[1]):160;
         if(count<=0)throw new ArgumentOutOfRangeException(nameof(count));
@@ -269,6 +270,41 @@ internal static class CityBoulevardRegression
         layout.FinishApproaches(city);
         if(keep.Any(e=>!e.Alive) || g.Edges.Skip(upper).Take(protectedStart-upper).Any(e=>e.Alive))
             throw new Exception("a clipped industrial or village corner remained or a live reservation disappeared");
+    }
+
+    // A new route continuing a street at both ends should carry traffic.
+    // Measure the shoulders first. Keep the smaller access between yards
+    // and on the last few metres of a pedestrian street.
+    static void CheckThroughWidths()
+    {
+        foreach(string mode in new[]{"wide","old","narrow","only-foot","short","roof","reserve"})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new WardTerrain(),HalfExtent=500}){Era=5};
+            var g=city.Graph;g.PlanEra=5;
+            var layout=new CityLayout();
+            var left=new CityPoint(-80,0);var target=new CityPoint(0,0);
+            var a=new CityPoint(mode=="short"?9:68,0);var b=a+new CityPoint(90,0);
+            g.Insert(left,target,mode=="only-foot"?StreetClass.Lane:StreetClass.Street,3);
+            g.Insert(left,new CityPoint(-80,-120),StreetClass.Arterial,2);
+            g.Insert(left,new CityPoint(-80,120),StreetClass.Arterial,2);
+            var first=g.Insert(a,b,mode=="old"?StreetClass.Lane:StreetClass.Arterial,4).Single();
+            city.Walls.Add(new CityWall{Demolished=true});
+            var lot=new CityLot{Zone=CityZone.Industry};
+            var house=b-new CityPoint(22,-18);
+            lot.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.Factory,Centre=house,Width=18,Depth=10,
+                Footprint=CityGeometry.Quad(house,new CityPoint(1,0),9,5)});
+            layout.Lots.Add(lot);
+            var barrier=CityGeometry.Quad(new CityPoint(32,9),new CityPoint(1,0),8,5);
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(barrier);
+            if(mode=="roof")lot.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.House,Centre=new CityPoint(32,9),
+                Width=16,Depth=10,Footprint=barrier});
+            if(mode=="narrow")layout.Lots.Add(new CityLot{Zone=CityZone.Field,Outline=barrier.ToList()});
+            layout.FinishApproaches(city);
+            var link=g.Edges.Skip(first+1).Single(e=>e.Alive);
+            if(link.Class!=(mode=="wide"?StreetClass.Street:StreetClass.Lane) ||
+               !g.Connected(g.FindNode(a,.01),g.FindNode(target,.01)) || layout.FinishApproaches(city)!=0)
+                throw new Exception($"ward traffic width {mode} got {link.Class}");
+        }
     }
 
     // Old approach lanes that touch a widened pavement must also have

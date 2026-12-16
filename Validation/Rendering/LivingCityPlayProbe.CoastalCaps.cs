@@ -9,6 +9,24 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class CityStreetTransit
+    {
+        internal int ThroughWard(int edge)
+        {
+            int directions=0;
+            foreach(var lane in entries)
+            {
+                if(lane.Id!=edge || lane.Node==null)continue;
+                bool enter=entries.Any(car=>car.Id!=edge && car.Node!=null && car.B==lane.A &&
+                    car.Node.connections?.Any(c=>c.isOutgoing && c.node==lane.Node)==true);
+                bool leave=entries.Any(car=>car.Id!=edge && car.Node!=null && car.A==lane.B &&
+                    lane.Node.connections?.Any(c=>c.isOutgoing && c.node==car.Node)==true);
+                if(enter && leave)directions++;
+            }
+            return directions;
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         // These three districts were cut off in the campaign-wide station
@@ -62,16 +80,18 @@ namespace Orbis.Flat
                         if(connected.Add(next))pending.Enqueue(next);
                     }
                 }
+                var pendingChecks=new List<(int edge,CityPoint place)>();
                 foreach(var (atX,atY,endX,endY) in expected)
                 {
                     var a=new CityPoint(atX,atY);var b=new CityPoint(endX,endY);
                     int first=g.FindNode(a,.15),last=g.FindNode(b,.15);
+                    var link=roads.FirstOrDefault(e=>!e.Bridge && e.Class<=StreetClass.Street &&
+                        (e.A==first && e.B==last || e.A==last && e.B==first));
                     bool ok=connected.Contains(first) && connected.Contains(last) &&
-                        g.Degree(first)>=2 && g.Degree(last)>=2 &&
-                        roads.Any(e=>e.Class==StreetClass.Lane && !e.Bridge &&
-                            (e.A==first && e.B==last || e.A==last && e.B==first));
+                        g.Degree(first)>=2 && g.Degree(last)>=2 && link!=null;
+                    if(link?.Class==StreetClass.Street)pendingChecks.Add((link.Id,(a+b)*.5));
                     int wet=0;
-                    var verge=(b-a).Normalized.Perp*g.PavedHalfWidth(StreetClass.Lane);
+                    var verge=(b-a).Normalized.Perp*g.PavedHalfWidth(link?.Class??StreetClass.Lane);
                     for(int i=0;i<=320;i++)
                     for(int j=-1;j<=1;j++)
                     {
@@ -80,8 +100,10 @@ namespace Orbis.Flat
                     }
                     bool clear=plots!=null && !plots.Blocked(a,b,verge.Length);
                     if(!ok || wet!=0 || !clear)errors++;
-                    Report($"ACCESS {key} {site.Name} ends={first}/{last} joined={ok} clear={clear} wet={wet} length={(b-a).Length:F2}");
+                    Report($"ACCESS {key} {site.Name} ends={first}/{last} joined={ok} clear={clear} wet={wet} length={(b-a).Length:F2} road={link?.Class}");
                 }
+                if(key==4 && pendingChecks.Count!=1 || key==24 && expected.Length==2 && pendingChecks.Count!=2)
+                    errors++;
                 var (x0,y0,x1,y1)=expected[0];
                 var aim=site.Offset(new Vector2((float)((x0+x1)*.5),(float)((y0+y1)*.5)));
                 await CentreOn(aim,unit*1.19f);
@@ -93,6 +115,15 @@ namespace Orbis.Flat
                 var streets=demo.Streets;
                 Report($"CLOSE key={streets.Site?.Key} houses={streets.HousesDrawn} opacity={streets.StreetOpacity}");
                 if(streets.Site?.Key!=key || streets.HousesDrawn==0 || streets.StreetOpacity<.99)errors++;
+                foreach(var (edge,point) in pendingChecks)
+                {
+                    var onRoad=site.Offset(new Vector2((float)point.X,(float)point.Y));
+                    await CentreOn(onRoad,unit*4.2f);
+                    await Frames(42);
+                    int directions=streets.ValidationTransit?.ThroughWard(edge)??0;
+                    Report($"MOTORS #{key} street={edge} directions={directions} site={streets.Site?.Key}");
+                    if(streets.Site?.Key!=key || directions!=2)errors++;
+                }
             }
             Check(errors==0,"disconnected or unsafe occupied district "+errors);
         }
