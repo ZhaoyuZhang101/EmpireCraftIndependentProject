@@ -1,0 +1,129 @@
+// Invoke in a disposable Play project with -cityMode IslandAudit and ORBIS_DELTA_SLOT.
+// The three valleys have different road histories in a forced preview and an
+// actual research advance. The latter exposed both a clipped bypass and old roads.
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using EmpireCraft.Core;
+using Orbis.Planet;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    public static partial class LivingCityPlayProbe
+    {
+        static async Task CheckIslandAudit()
+        {
+            var slot=Environment.GetEnvironmentVariable("ORBIS_DELTA_SLOT");
+            await RestoreCampaign(slot,false);
+            site=demo.FindSiteForCity(53);
+            int[] towns={5,28,53};
+            var mid=site.Offset(new Vector2(-63,125));
+            TechnologySystem.ForceResearchAll(TechnologySystem.GetCultureOf(site.City));
+            CityMapLayer.PreviewEra=Mode=="IslandGrowthRoads"?-1:5;
+            try
+            {
+                await CentreOn(mid,84);
+                await Wait(()=>RegionalPassengerService.Query(demo.Empire,out _),"live timetable",120);
+                await Wait(()=>towns.All(k=>demo.CityMaps?.Access(k)?.Railway!=null),"live island platforms",140);
+                await Wait(()=>towns.All(k=>demo.CityMaps.StreetPlan(k)?.Era==5),"live maps",140);
+                app.SetFieldSaveTestPause(true);
+                double day=.46-mid.Longitude/(Math.PI*2)-app.CalendarDay;
+                app.World.Day+=day-Math.Floor(day);
+                var cat=new TownSiteCatalog(demo.Empire);cat.Refresh();
+                var all=cat.Sites.Where(t=>t.Scale>0 && (towns.Contains(t.Key) ||
+                    t.Village && t.City!=null && towns.Contains(t.City.Id))).OrderBy(t=>t.Key).ToArray();
+                await Frames(25);
+                Shot("island-arrival");
+                Report("Market state "+string.Join(" ",demo.Roads.Links.Where(l=>
+                    all.Any(t=>t.Key==l.A.Key) && all.Any(t=>t.Key==l.B.Key)).Select(l=>
+                    $"{l.A.Key}/{l.B.Key} open={l.Open} building={l.Building}")));
+                // Only four full resolutions are resident by design. Take
+                // the remaining neighbourhoods in turn, without enlarging
+                // the player cache or substituting a fresh synthetic plan.
+                int detached=0,total=0,blind=0,measured=0;
+                foreach(var owner in all.OrderBy(t=>demo.CityMaps.StreetPlan(t.Key)==null).ToArray())
+                {
+                    var plan=demo.CityMaps.StreetPlan(owner.Key);
+                    if(plan==null)
+                    {
+                        await CentreOn(owner.Location,84);
+                        await Wait(()=>demo.CityMaps.StreetPlan(owner.Key)!=null,"arrive "+owner.Key,100);
+                        plan=demo.CityMaps.StreetPlan(owner.Key);
+                    }
+                    measured++;
+                    WriteCase(owner,plan);
+                    int id=owner.Key;
+                    var g=plan.City.Graph;
+                    var blocks=plan.Layout.Lots.SelectMany(l=>l.Buildings).Distinct().ToArray();
+                    var root=site.LocalMetres(owner.Location);
+                    var edges=g.Edges.Where(s=>s.Alive && s.Class!=StreetClass.Rail).ToArray();
+                    var parents=Enumerable.Range(0,g.Nodes.Count).ToArray();
+                    int Find(int node)
+                    {
+                        while(parents[node]!=node)node=parents[node]=parents[parents[node]];
+                        return node;
+                    }
+                    foreach(var e in edges)parents[Find(e.B)]=Find(e.A);
+                    var parts=edges.GroupBy(e=>Find(e.A)).OrderByDescending(k=>k.Sum(e=>(g.PB(e)-g.PA(e)).Length)).ToArray();
+                    var chart=Path.Combine(Folder,$"audit-{id}.tsv");
+                    using var file=new StreamWriter(chart);
+                    file.WriteLine("id\tclass\tera\tbridge\tgroup\ta\tb\tx0\ty0\tx1\ty1\tdegree0\tdegree1");
+                    Report($"PLAN {id} at={root} population={plan.Population} blocks={blocks.Length} edges={edges.Length} components={parts.Length}");
+                    total+=edges.Length;
+                    var degree=new int[g.Nodes.Count];
+                    foreach(var e in edges){degree[e.A]++;degree[e.B]++;}
+                    blind+=edges.Count(e=>e.Class==StreetClass.Expressway && e.Era==5 &&
+                        (degree[e.A]==1 || degree[e.B]==1));
+                    foreach(var deck in plan.Layout.Bridges)
+                        Check(g.Edges[deck.Edge].Alive,"a retired crossing still has a deck");
+                    if(id==5)Report($"WEST decks={plan.Layout.Bridges.Count} mills={blocks.Count(b=>b.Kind==CityBuildingKind.TimberYard)}");
+                    for(int i=0;i<parts.Length;i++)
+                    {
+                        var group=parts[i];
+                        double length=group.Sum(e=>(g.PB(e)-g.PA(e)).Length);
+                        if(i>0)
+                        {
+                            detached++;
+                            double nearest=group.Min(e=>blocks.Select(b=>CityGeometry.SegmentDistance(b.Centre,g.PA(e),g.PB(e),out _)).DefaultIfEmpty(9999).Min());
+                            Report($"DISJOINT {id}/{i} roads={group.Count()} length={length:F1} nearest building={nearest:F2} classes={string.Join(",",group.Select(e=>e.Class).Distinct())}");
+                        }
+                        foreach(var e in group)
+                        {
+                            var a=g.PA(e);var z=g.PB(e);
+                            int da=g.Degree(e.A),dz=g.Degree(e.B);
+                            file.WriteLine(FormattableString.Invariant($"{e.Id}\t{e.Class}\t{e.Era}\t{e.Bridge}\t{i}\t{e.A}\t{e.B}\t{a.X:R}\t{a.Y:R}\t{z.X:R}\t{z.Y:R}\t{da}\t{dz}"));
+                            if(i>0 || e.Class==StreetClass.Expressway || e.Bridge || da==1 && e.Class>=StreetClass.Arterial || dz==1 && e.Class>=StreetClass.Arterial)
+                                Report($"ROAD {id}:{e.Id} {e.Class} E{e.Era} group={i} degree={da}/{dz} {a}->{z} length={(z-a).Length:F1} bridge={e.Bridge}");
+                        }
+                    }
+                    using var land=new StreamWriter(Path.Combine(Folder,$"plots-{id}.tsv"));
+                    foreach(var b in blocks)
+                        land.WriteLine(b.Kind+"\t"+string.Join("\t",b.Footprint.Select(q=>FormattableString.Invariant($"{q.X:R}\t{q.Y:R}"))));
+                }
+                await CentreOn(mid,84);await Frames(74);
+                var work=demo.Roads.Links.Where(l=>l.Building && l.Construction!=null &&
+                    all.Any(t=>t.Key==l.A.Key) && all.Any(t=>t.Key==l.B.Key)).ToArray();
+                if(work.Length>0)
+                {
+                    app.SetFieldSaveTestPause(false);
+                    await Wait(()=>work.All(l=>l.Open && !l.Building),"complete village routes",150);
+                    app.SetFieldSaveTestPause(true);
+                }
+                foreach(var level in new[]{84,52,109,84})
+                {
+                    await CentreOn(mid,level);await Frames(44);
+                    Shot("island-network-"+level);
+                }
+                Report($"AUDIT sites={measured} streets={total} detached={detached} blind-expressways={blind} completed={work.Length}");
+                Check(measured>=6 && blind==0,"missing sites or an avenue with no second exit");
+                Check(total>150 && detached==0,"independent street components on the live island");
+            }
+            finally {CityMapLayer.PreviewEra=-1;}
+        }
+    }
+}
+#endif

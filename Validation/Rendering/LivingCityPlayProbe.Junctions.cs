@@ -196,8 +196,11 @@ namespace Orbis.Flat
             if(name=="IntercityRail")test=CheckIntercityRail();
             if(name=="Boulevards" || name=="BoulevardLegacy")test=CheckBoulevards(name=="BoulevardLegacy");
             if(name=="RoadWeb" || name=="RoadWebLegacy")test=CheckRoadWeb();
+            if(name=="IslandAudit" || name=="IslandGrowthRoads")test=CheckIslandAudit();
             if(name=="IslandRoads" || name=="IslandStreets" || name=="IslandInk")test=CheckIslandRoads();
             if(name=="RailDelta")test=CheckRailDelta();
+            if(name=="DeltaMarkets")test=CheckDeltaMarkets();
+            if(name=="TwinLight")test=CheckTwinLight();
             if(name=="RailAtlas")test=CheckRailAtlas();
             if(name=="Valley")test=CheckValleys();
             if(name=="PaidBridges")test=CheckPaidBridges();
@@ -210,6 +213,7 @@ namespace Orbis.Flat
             if(name=="Junctions")test=CheckStreetJunctions();
             if(name=="Stream")test=CheckStreetStreaming();
             if(name=="Haul")test=CheckHaul();
+            if(name=="DeltaHaul")test=CheckDeltaHaul();
             if(name=="Travellers")test=CheckTravellers();
             if(name=="MapCache")test=CheckMapCache();
             if(name=="Lanes")test=CheckLaneLinks();
