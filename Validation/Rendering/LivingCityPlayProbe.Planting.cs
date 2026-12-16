@@ -39,6 +39,49 @@ namespace Orbis.Flat
 
         internal CommandBuffer ProbeForest => forest;
 
+        // Keep this root offscreen over a near edit, over distant edits and
+        // past the history limit. Exercise both sides of the same kerb while
+        // zooming in and out, also across the longitude seam and near a pole.
+        internal static int ProbeCrownMask(PlanetLocation origin)
+        {
+            const int width=512;
+            var chart=new PlanetLocalProjection(origin);
+            PlanetLocation At(double x,double y) => PlanetCoordinateSystem.FromWorld(
+                chart.Exp(x*2*Math.PI/width,y*2*Math.PI/width),default,1);
+            var cover=new CityRoadCover(width);
+            var owner=new object();
+            var mask=new CrownMask();
+            int probes=0;
+            void Test(bool kerb)
+            {
+                bool blocked=false,clear=false;
+                foreach(float height in new[]{.14f,.055f,.08f,.19f,.09f,.015f,.12f,.08f,.14f})
+                {
+                    bool reference=cover.Covers(origin,height*.32);
+                    if(mask.Covered(cover,origin,height)!=reference)
+                        throw new InvalidOperationException("stale regional canopy mask");
+                    blocked|=reference;
+                    clear|=!reference;
+                    probes++;
+                }
+                if(!clear || blocked!=kerb)throw new InvalidOperationException("invalid canopy control");
+            }
+            void Strip(double x,bool add) => cover.Change(owner,0,At(x,-.08),At(x,.08),.02,add);
+            Test(false);
+            Strip(.05,true);
+            Test(true);
+            Strip(4,true);
+            Test(true);
+            Strip(.05,false);
+            Test(false);
+            Strip(.05,true);
+            for(int i=0;i<33;i++){Strip(5,true);Strip(5,false);}
+            Test(true);
+            Strip(.05,false);
+            Test(false);
+            return probes;
+        }
+
         internal void ProbeTreePass(bool crowns,bool shadows)
         {
             if(street!=null || !IsDrawingModels || grassWeight>0)throw new InvalidOperationException("map tree pass unavailable");
@@ -193,6 +236,7 @@ namespace Orbis.Flat
             foreach(double latitude in new[]{0,1.25,-1.51})
             {
                 var origin=new PlanetLocation(Math.PI,latitude);
+                Report($"CANOPY-MASK latitude={latitude} exact={FlatTreePresenter.ProbeCrownMask(origin)}");
                 var chart=new PlanetLocalProjection(origin);
                 var cover=new CityRoadCover(width);
                 PlanetLocation At(double x,double y) =>
@@ -625,10 +669,14 @@ namespace Orbis.Flat
                 return trees.ProjectsModel(site.Tile,slot);
             }
             bool savedGrass=trees.SuppressGrassForValidation;
+            bool savedStones=trees.HideStonesForValidation;
             bool savedReceiver=view.SkipOpenGround;
             try
             {
+                // Grass and stones share the terrain command buffer. Isolate
+                // the canopy before checking for zero map-shadow submissions.
                 trees.SuppressGrassForValidation=true;
+                trees.HideStonesForValidation=true;
                 trees.ProbeTree=(FlatTreeInstance)specimen;
                 Check(Draw(),"clear tree missing before construction");
                 var forest=cam.GetCommandBuffers(CameraEvent.BeforeForwardAlpha)
@@ -695,6 +743,7 @@ namespace Orbis.Flat
                 if(added)cover.Change(row,0,a0,a1,.50/span,false);
                 trees.ProbeTree=null;
                 trees.SuppressGrassForValidation=savedGrass;
+                trees.HideStonesForValidation=savedStones;
                 view.SkipOpenGround=savedReceiver;
                 Draw();
             }

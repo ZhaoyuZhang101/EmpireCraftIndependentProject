@@ -36,13 +36,34 @@ namespace Orbis.Flat
         float lastSceneryWeight=1,lastShadowWeight=1;
         readonly Dictionary<int,Group> groups=new Dictionary<int,Group>();
         readonly List<FlatTreeInstance> candidates=new List<FlatTreeInstance>();
-        // Atlas crowns have a fixed footprint until either the surveyed roots,
-        // display scale, a road or a town parcel changes. Local groves, working
-        // trees and street trunks still use the current footprint individually.
-        byte[] crownMask=Array.Empty<byte>();
+        // For a fixed root the road/lot test is monotone in crown height. A
+        // smaller clear footprint or a larger blocked one stays on that side
+        // of the boundary. Never quantise the size at which a crown vanishes.
+        struct CrownMask
+        {
+            float clearThrough,blockedFrom;
+            int revision;
+            internal bool Visible;
+
+            internal bool Covered(CityRoadCover roads,PlanetLocation root,float height)
+            {
+                if(revision!=roads.Revision)
+                {
+                    float previous=Mathf.Max(clearThrough,blockedFrom);
+                    if(previous>0 && roads.ChangedNear(root,previous*.32,revision))
+                        clearThrough=blockedFrom=0;
+                    revision=roads.Revision;
+                }
+                if(clearThrough>0 && height<=clearThrough)return false;
+                if(blockedFrom>0 && height>=blockedFrom)return true;
+                bool covered=roads.Covers(root,height*.32);
+                if(covered)blockedFrom=height;
+                else clearThrough=height;
+                return covered;
+            }
+        }
+        CrownMask[] crownMask=Array.Empty<CrownMask>();
         CityRoadCover crownRoads;
-        int crownRevision=-1;
-        float crownScale;
         readonly List<Drawn> drawn=new List<Drawn>();
         readonly Dictionary<int,Vector2> tileWeather=new Dictionary<int,Vector2>(),tileWind=new Dictionary<int,Vector2>();
         readonly MaterialPropertyBlock single=new MaterialPropertyBlock();
@@ -166,7 +187,11 @@ namespace Orbis.Flat
             // Canvas resizing, explicit captures and zoom can change projection
             // between simulation Update and camera culling.
             if (!hasView || roadCover!=nav.StreetCover || roadRevision!=(nav.StreetCover?.Revision??0) || !(camera.projectionMatrix*camera.worldToCameraMatrix).Equals(lastVP) ||
-                queryRect!=camera.pixelRect || lastCullingMask!=camera.cullingMask || lastCityMetres!=nav.CityMetresPerTile) PrepareView(vegetationRequested);
+                queryRect!=camera.pixelRect || lastCullingMask!=camera.cullingMask || lastCityMetres!=nav.CityMetresPerTile)
+            {
+                using var measure=preCullPlants.Auto();
+                PrepareView(vegetationRequested);
+            }
             previousMode=Shader.GetGlobalFloat(ModeId);Shader.SetGlobalFloat(ModeId,mode);bound=true;
         }
 
@@ -213,6 +238,10 @@ namespace Orbis.Flat
 
         static readonly Unity.Profiling.ProfilerMarker collectPlants=new("ORBIS.Plants.Survey");
         static readonly Unity.Profiling.ProfilerMarker drawTrees=new("ORBIS.Plants.Trees");
+        static readonly Unity.Profiling.ProfilerMarker preCullPlants=new("ORBIS.Plants.PreCull");
+        static readonly Unity.Profiling.ProfilerMarker maskTrees=new("ORBIS.Plants.TreeMask");
+        static readonly Unity.Profiling.ProfilerMarker placeMapTrees=new("ORBIS.Plants.MapTrees");
+        static readonly Unity.Profiling.ProfilerMarker placeStreetTrees=new("ORBIS.Plants.StreetTrees");
         static readonly Unity.Profiling.ProfilerMarker drawStones=new("ORBIS.Plants.Stones");
         static readonly Unity.Profiling.ProfilerMarker drawGrass=new("ORBIS.Plants.Grass");
         static readonly Unity.Profiling.ProfilerMarker buildTreeMesh=new("ORBIS.Plants.Mesh");
@@ -403,6 +432,29 @@ namespace Orbis.Flat
                 if(batch.Count>0)batch.Properties.SetVectorArray(FlowId,batch.Flow);
         }
 
+        void FilterCrowns(CityRoadCover roads,bool clipMap,Vector2 window,float stature)
+        {
+            using var measure=maskTrees.Auto();
+            if(crownMask.Length<candidates.Count)crownMask=new CrownMask[Mathf.NextPowerOfTwo(candidates.Count)];
+            else if(roads!=crownRoads)Array.Clear(crownMask,0,candidates.Count);
+            crownRoads=roads;
+            for(int k=0;k<candidates.Count;k++)
+            {
+                var tree=candidates[k];
+                var root=new PlanetLocation(tree.Longitude,tree.Latitude);
+                ref var mask=ref crownMask[k];
+                // Leave the revision of an offscreen root untouched until it
+                // comes back into view, including any intervening road edits.
+                mask.Visible=!clipMap || nav.InTownBounds(root,window);
+                if(!mask.Visible || roads==null)continue;
+                float height=tree.HeightInTiles*stature;
+#if UNITY_EDITOR
+                if(unfilteredWindow){mask.Visible=!roads.Covers(root,height*.32);continue;}
+#endif
+                mask.Visible=!mask.Covered(roads,root,height);
+            }
+        }
+
         void Rebuild(float pixels,float stature)
         {
             drawn.Clear();fillCount=0;
@@ -423,34 +475,24 @@ namespace Orbis.Flat
             {
                 float tallest=0;
                 for(int k=0;k<candidates.Count;k++)tallest=Mathf.Max(tallest,candidates[k].HeightInTiles);
-                float margin=tallest*stature*pixels*ShadowReach+4;
+                // A filling sapling can reach 1.12 times its source height.
+                float margin=tallest*stature*(fill>0?1.12f:1f)*pixels*ShadowReach+4;
                 clipMap=nav.TryTownBounds(camera,rect,margin,out window);
 #if UNITY_EDITOR
                 if(unfilteredWindow)clipMap=false;
 #endif
             }
             var roads=street==null?nav.StreetCover:null;
-            if (roads!=null && (roads!=crownRoads || roads.Revision!=crownRevision || crownScale!=stature))
-            {
-                if(crownMask.Length<candidates.Count)crownMask=new byte[Mathf.NextPowerOfTwo(candidates.Count)];
-                else Array.Clear(crownMask,0,candidates.Count);
-                crownRoads=roads;
-                crownRevision=roads.Revision;
-                crownScale=stature;
-            }
+            bool filtered=clipMap || roads!=null;
+            if(filtered)FilterCrowns(roads,clipMap,window,stature);
+            using var placement=(street==null?placeMapTrees:placeStreetTrees).Auto();
             for(int k=0;k<candidates.Count;k++)
             {
                 var tree=candidates[k];
 #if UNITY_EDITOR
                 if(tree.Tile==hiddenTile && tree.Slot==hiddenSlot)continue;
 #endif
-                if(roads!=null && crownMask[k]==0)
-                {
-                    var root=new PlanetLocation(tree.Longitude,tree.Latitude);
-                    crownMask[k]=roads.Covers(root,tree.HeightInTiles*stature*.32)?(byte)1:(byte)2;
-                }
-                if ((roads==null || crownMask[k]==2) &&
-                    (!clipMap || nav.InTownBounds(new PlanetLocation(tree.Longitude,tree.Latitude),window)))
+                if (!filtered || crownMask[k].Visible)
                     Place(tree,tree.Longitude,tree.Latitude,tree.HeightInTiles*stature,tree.Variation,false,pixels,rect,true);
                 if(fill<=0||tree.IsStump)continue;
                 // The map-scale crown stood for a grove. Scatter it, sunflower-fashion, over that crown.
@@ -464,6 +506,9 @@ namespace Orbis.Flat
                     double reach=tree.RadiusInTiles*(.30+.70*Math.Sqrt((i+.5+.6*FMath.Unit(id^0x7a3u))/MaxFill));
                     double turn=i*2.39996323+tree.Variation*Math.PI*2+.4*FMath.Unit(id^0x1f9u);
                     double lat=tree.Latitude+reach*Math.Sin(turn)*tileAngle,lon=tree.Longitude+reach*Math.Cos(turn)*tileAngle/cos;
+                    // The source can be hidden or offscreen while the edge of
+                    // its grove remains visible. Cull each fill at its own root.
+                    if(clipMap && !nav.InTownBounds(new PlanetLocation(lon,lat),window))continue;
                     if(!FlatPhysicalTrees.AllowsUnderstorey(world,lon,lat,height,radius))continue;
                     Place(tree,lon,lat,height,FMath.Unit(id^0x63d5u),true,pixels,rect);
                 }

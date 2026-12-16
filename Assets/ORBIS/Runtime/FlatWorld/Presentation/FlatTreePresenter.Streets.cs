@@ -72,7 +72,7 @@ namespace Orbis.Flat
             internal Vector3 Point;
             internal float North,Radius;
             internal Vector4 WallA,WallB;
-            internal bool Blocked,Trimmed;
+            internal bool Surveyed,Blocked,Trimmed;
             internal int Revision,SightRevision;
         }
         readonly Dictionary<int,StreetFooting> streetRoots=new();
@@ -133,14 +133,23 @@ namespace Orbis.Flat
             bool cache=!fill && (uint)tree.Slot<FlatPhysicalTrees.SlotsPerTile;
             float radius=.09f+height*StreetRootRatio(tree.Species,tree.IsStump);
             bool update=false;
+            footing=default;
+            bool known=cache && streetRoots.TryGetValue(key,out footing);
+            if(!known)footing=new StreetFooting { Point=street.TreeRoot(where) };
+            if(!street.Frame.Visible(footing.Point,height*StreetShadowReach+1))
+            {
+                // Keep the chart projection of nearby offscreen trunks as the
+                // camera travels. Do not evict surveyed roots for the fringe.
+                if(!known && cache && streetRoots.Count<4096)streetRoots[key]=footing;
+                return false;
+            }
             // A new road in a distant district cannot change this trunk or its
             // eaves. Include the full wind envelope, beyond the root margin.
-            if(!cache || !streetRoots.TryGetValue(key,out footing) || footing.Radius!=radius ||
+            if(!footing.Surveyed || footing.Radius!=radius ||
                 (footing.Revision!=roadRevision && roadCover!=null && roadCover.ChangedNear(where,
                     Mathf.Max(radius/streetMetres,height/streetMetres*StreetCrownRatio(tree.Species)),footing.Revision)))
             {
-                footing=new StreetFooting { Point=street.TreeRoot(where),Radius=radius };
-                if(!street.Frame.Visible(footing.Point,height*StreetShadowReach+1))return false;
+                footing=new StreetFooting { Point=footing.Point,Radius=radius,Surveyed=true };
                 footing.Blocked=roadCover?.Covers(where,footing.Radius/streetMetres)==true;
                 if(!footing.Blocked)
                 {
@@ -151,7 +160,6 @@ namespace Orbis.Flat
                 }
                 update=true;
             }
-            else if(!street.Frame.Visible(footing.Point,height*StreetShadowReach+1))return false;
             else if(footing.Revision!=roadRevision)update=true;
             if(!footing.Blocked && !tree.IsStump && footing.SightRevision!=treeSights)
             {
