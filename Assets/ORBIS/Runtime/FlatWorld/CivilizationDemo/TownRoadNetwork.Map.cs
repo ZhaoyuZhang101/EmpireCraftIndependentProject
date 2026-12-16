@@ -429,8 +429,13 @@ namespace Orbis.Flat
                         replacement=printed ? TryFarmMouth(link,tiles,a,b) : null;
                     }
                 }
-                if(printed && link.Plan==null && (replacement==null || replacement.TotalLength>
-                    Separation(replacement.At(0),replacement.At(1))*1.65+Math.Min(link.A.Scale,link.B.Scale)*10))
+                // A short-looking tile route may outgrow the normal walk
+                // after a farm retires an unoccupied survey arm. Try the paid
+                // project against both real doors before accepting a detour.
+                double scale=Math.Min(link.A.Scale,link.B.Scale);
+                if(printed && link.Plan==null && (replacement==null ||
+                    link.A.Village!=link.B.Village && replacement.TotalLength>TownMapRoad.ApronLimit*scale ||
+                    replacement.TotalLength>Separation(replacement.At(0),replacement.At(1))*1.65+scale*10))
                 {
                     var local=PaidVillageCollector(link,tiles,a,b);
                     if(local!=null && (replacement==null || local.TotalLength<replacement.TotalLength))

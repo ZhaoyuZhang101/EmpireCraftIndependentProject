@@ -192,6 +192,65 @@ internal static class CountryRegression
                 $"{seed} a remote detour evicted {before.Except(after).Count()}/{before.Length} farm grants");
         }
         Check(detours>=3,"remote terrain did not actually change three routes");
+        // A white line beyond the last actual farm or workshop is a future
+        // reservation. Inspect the published street graph, not just the raster.
+        int villages=0,edits=0,unsupported=0,saved=0,loops=0;
+        double beforeMetres=0,afterMetres=0;
+        for(int seed=0;seed<Math.Max(16,count);seed++)
+        foreach(var trade in new[]{CountryTrade.Grain,CountryTrade.Pasture,CountryTrade.Fish,CountryTrade.Forest,CountryTrade.Mine})
+        {
+            var site=new CitySite{Seed=(uint)(seed*1543+41),HalfExtent=490,Terrain=(seed&1)==0?new Plain():new Shore(),
+                RuralStage=seed%3,Trade=trade,RuralYears=VillageHistory.Register(0,seed%3,1177,1),RuralTechnology=5};
+            site.AddTrunks(seed*.042,seed*.042+Math.PI-.12);
+            var city=new CityGrowth(site);
+            int era=seed%4==0?seed/4%4:5;
+            city.Grow(era,1177);
+            var map=CityLayout.Build(city);
+            var g=city.Graph;
+            var protectedRoads=g.Edges.Where(e=>e.Alive && (e.Class!=StreetClass.Lane || e.Bridge) &&
+                (era>=4 || e.Class!=StreetClass.Trunk)).ToArray();
+            var lots=map.Lots.SelectMany(l=>l.Outline).ToArray();
+            StreetEdge[] Lanes()=>g.Edges.Where(e=>e.Alive && e.Class==StreetClass.Lane && !e.Bridge).ToArray();
+            double Metres()=>Lanes().Sum(e=>(g.PB(e)-g.PA(e)).Length);
+            int CircuitRank()=>g.Edges.Count(e=>e.Alive)-g.Nodes.Count(n=>g.Degree(n.Id)>0);
+            int rank=CircuitRank();
+            double start=Metres();
+            beforeMetres+=start;
+            // Catch any lost headland, including the short access to a
+            // constrained terrace where there is no room for a farm lane.
+            double Distance(CityPoint p)=>g.Edges.Where(e=>e.Alive && !e.Bridge)
+                .Select(e=>CityGeometry.SegmentDistance(p,g.PA(e),g.PB(e),out _)-g.PavedHalfWidth(e.Class))
+                .DefaultIfEmpty(double.MaxValue).Min();
+            var fieldsAt=map.Lots.Where(l=>l.Zone==CityZone.Field || l.Zone==CityZone.Park)
+                .Select(l=>(l.Outline,d:l.Outline.Min(Distance))).ToArray();
+            int changed=map.FinishApproaches(city);
+            edits+=changed;
+            villages++;
+            string tag=$"published village {trade}/{seed}";
+            Check(protectedRoads.All(e=>e.Alive),tag+" removed a crossing or public road");
+            Check(map.Lots.SelectMany(l=>l.Outline).SequenceEqual(lots),tag+" moved a land grant");
+            foreach(var (outline,d) in fieldsAt)
+                Check(outline.Min(Distance)<=d+.06,tag+" severed access to the field");
+            CheckFrontages(city,map);
+            Check(changed==0 || city.ReshapedFrontage,tag+" reused a retired arm for a new grant");
+            loops+=CircuitRank()-rank;
+            double end=Metres();afterMetres+=end;
+            if(start-end>20)saved++;
+            foreach(var lane in Lanes())
+            {
+                var a=g.PA(lane);var b=g.PB(lane);
+                foreach(var tip in new[]{lane.A,lane.B})
+                {
+                    if(g.Degree(tip)!=1 || (a-b).Length<21 || (g.P(tip)-site.Centre).Length<24)continue;
+                    if(map.Lots.Any(l=>l.Outline.Any(p=>(g.P(tip)-p).Length<27)))continue;
+                    if(trade!=CountryTrade.Grain && trade!=CountryTrade.Pasture)unsupported++;
+                }
+            }
+            Check(map.FinishApproaches(city)==0 && Math.Abs(Metres()-end)<.01,tag+" second finish changed the graph");
+        }
+        Console.WriteLine($"Village lanes in {villages} surveys revised={edits}, metres={beforeMetres:F0}->{afterMetres:F0} shortened={saved} unsupported={unsupported} new loops={loops}");
+        Check(unsupported==0 && saved>=villages/2 && afterMetres<beforeMetres*.68,"unsupported lane ends beyond working holdings");
+
         // An upgrade issues new lots along the existing lanes. Retain the
         // numbered doors and every cultivated parcel, including small ones
         // on confined banks. Test both new hamlets and established villages.
@@ -209,7 +268,9 @@ internal static class CountryRegression
                 var town=new CityGrowth(s);
                 int slots=stage==0?first:stage==1?second:21;
                 town.Grow(0,(slots-VillageHistory.Founding(stage))*130);
-                return CityLayout.Build(town);
+                var map=CityLayout.Build(town);
+                map.FinishApproaches(town);
+                return map;
             }
             var current=Survey(origin);
             for(int stage=origin+1;stage<=2;stage++)
@@ -255,6 +316,7 @@ internal static class CountryRegression
                 var old=new CityGrowth(site);
                 old.Grow(0,0);
                 var first=CityLayout.Build(old);
+                first.FinishApproaches(old);
                 CheckFrontages(old,first);
                 site.RuralYears=VillageHistory.Register(0,site.RuralStage,0,0);
                 site.RuralTechnology=5;
@@ -262,6 +324,8 @@ internal static class CountryRegression
                 var now=new CityGrowth(site);
                 now.Grow(1,1040);
                 var next=CityLayout.Build(now);
+                next.FinishApproaches(now);
+                CheckFrontages(now,next);
                 var oldPlots=first.Lots.Where(l=>l.Zone==CityZone.Field).Select(l=>FarmPlot.KeyOf(l.Outline));
                 var newPlots=next.Lots.Where(l=>l.Zone==CityZone.Field).Select(l=>FarmPlot.KeyOf(l.Outline));
                 Check(oldPlots.SequenceEqual(newPlots),$"{seed} technology moved a registered field");

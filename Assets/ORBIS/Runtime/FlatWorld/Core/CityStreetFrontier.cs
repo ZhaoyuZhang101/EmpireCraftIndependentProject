@@ -19,11 +19,12 @@ namespace Orbis.Flat
         public int FinishApproaches(CityGrowth city)
         {
             if(city.Contracts!=null || city.Site.Style!=MetropolitanStyle.Auto)return 0;
+            int rural=city.Site.UnwalledVillage ? FinishFarmLanes(city) : 0;
             if(city.Era>=4)
             {
                 int changes=OpenGreenways(city);
                 if(changes>0)city.ReshapedFrontage=true;
-                return changes;
+                return changes+rural;
             }
             var g=city.Graph;
             var centre=city.Site.Centre;
@@ -35,7 +36,7 @@ namespace Orbis.Flat
             }
             foreach(var lot in Lots)
             {
-                if(lot.Zone==CityZone.Field)
+                if(lot.Zone==CityZone.Field || lot.Zone==CityZone.Park && city.Site.UnwalledVillage && city.Site.Trade==CountryTrade.Pasture)
                     foreach(var p in lot.Outline)targets.Add((p,12));
                 if(lot.Zone==CityZone.Tribe && !lot.Frontage)continue;
                 foreach(var b in lot.Buildings)
@@ -105,7 +106,7 @@ namespace Orbis.Flat
                 Bridges=CityBridgeSurvey.Build(g,city.Era);
                 city.ReshapedFrontage=true;
             }
-            return count;
+            return count+rural;
         }
     }
 }

@@ -101,7 +101,7 @@ namespace Orbis.Flat
             var town=a.Village?b:a;var farm=a.Village?a:b;
             var city=a.Village?right:left;var rural=a.Village?left:right;
             float unit=Math.Min(a.Scale,b.Scale);
-            double range=171*unit;
+            double range=(TownMapRoad.CollectorLimit-4)*unit;
             var choices=new List<(double score,CityStreetAccess.Entry l,CityStreetAccess.Entry r)>();
             void Add(CityStreetAccess.Entry x,CityStreetAccess.Entry y)
             {
@@ -155,7 +155,7 @@ namespace Orbis.Flat
                     float width=Mathf.Min(.034f,(k==0?2.1f:1.71f)*unit/angle);
                     if(!link.Road.FitsRoute(new List<PlanetLocation>(line),width,width,width,corridor))continue;
                     var road=new TownMapRoad(root,map,line,angle,mapRenderer,tiles,width,width,width,false,head,tiles.Length-head);
-                    if(road.TotalLength<=175*unit && road.DryMarket(corridor) && OnLand(road))
+                    if(road.TotalLength<=TownMapRoad.CollectorLimit*unit && road.DryMarket(corridor) && OnLand(road))
                     {
                         road.PaidVillageStreet=true;
                         return road;
