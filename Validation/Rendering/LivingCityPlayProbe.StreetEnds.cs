@@ -15,7 +15,7 @@ namespace Orbis.Flat
             var maps=demo.CityMaps;
             var visible=new Dictionary<int,TownSite>();
             int w=cam.pixelWidth,h=cam.pixelHeight,matched=0,mixed=0;
-            var jumps=new List<float>();
+            var samples=new List<(Material ink,Vector4 ends,Vector2 at,Vector2 into,Vector2 back,string label)>();
             foreach(var owner in sites)
             {
                 int id=owner.Key;
@@ -51,28 +51,59 @@ namespace Orbis.Flat
                         !nav.TryProjectLocationToScreen(tip.World(owner,-2),out var into) ||
                         !nav.TryProjectLocationToScreen(strip.At(x<y?.09f:.91f),out var back) ||
                         p.x<6 || p.y<6 || p.x>w-6 || p.y>h-6)break;
-                    float paper=Centre(p,into),ribbon=Centre(p,back);
-                    jumps.Add(Mathf.Abs(paper-ribbon));
-                    Report($"MOUTH {level} {line.a}/{line.b} kind={tip.Kind} xy={p.x:F1},{h-p.y:F1} paper={paper:F1} road={ribbon:F1} jump={Mathf.Abs(paper-ribbon):F1}");
+                    samples.Add((mat,ends,p,into,back,$"{line.a}/{line.b} kind={tip.Kind} xy={p.x:F1},{h-p.y:F1}"));
                     break;
                 }
             }
-            jumps.Sort();
-            float median=jumps.Count==0?0:jumps[jumps.Count/2];
-            Report($"STREET-ENDS {level} matched={matched} mixed={mixed} measured={jumps.Count} median={median:F1}");
+            // Same frame, same rain, cars and camera. Remove only the two-end
+            // profile for the control and restore every binding before checks.
+            var jumps=new List<float>();
+            var controls=new List<float>();
+            if(samples.Count>0)
+            {
+                Color32[] control;
+                try
+                {
+                    foreach(var s in samples)s.ink.SetVector("_CityStreetEnds",Vector4.zero);
+                    control=Shot(null,true);
+                }
+                finally
+                {
+                    foreach(var s in samples)s.ink.SetVector("_CityStreetEnds",s.ends);
+                }
+                foreach(var s in samples)
+                {
+                    float paper=Centre(image,s.at,s.into),ribbon=Centre(image,s.at,s.back);
+                    float before=Mathf.Abs(Centre(control,s.at,s.into)-Centre(control,s.at,s.back));
+                    float jump=Mathf.Abs(paper-ribbon);
+                    controls.Add(before);
+                    jumps.Add(jump);
+                    Report($"MOUTH {level} {s.label} paper={paper:F1} road={ribbon:F1} control={before:F1} jump={jump:F1}");
+                }
+            }
+            float median=Median(jumps),baseline=Median(controls);
+            Report($"STREET-ENDS {level} matched={matched} mixed={mixed} measured={jumps.Count} control={baseline:F1} median={median:F1}");
             Check(matched>0,"no surveyed island street material checked");
-            if(level==109 && Mode=="IslandAudit")
-                Check(mixed>0 && jumps.Count>0 && median<=15,"missing or discoloured street-to-paper village entrance");
+            if(level==109)
+                Check(mixed>0 && jumps.Count>0 && median<=15 && median<=baseline+1,
+                    "missing or discoloured street-to-paper village entrance");
+
+            static float Median(List<float> values)
+            {
+                if(values.Count==0)return 0;
+                values.Sort();
+                return (values[(values.Count-1)/2]+values[values.Count/2])*.5f;
+            }
 
             // A three-pixel median rejects a passing drop or a painted kerb.
-            float Centre(Vector2 origin,Vector2 to)
+            float Centre(Color32[] pixels,Vector2 origin,Vector2 to)
             {
                 var axis=(to-origin).normalized;
                 var side=new Vector2(-axis.y,axis.x);
                 float Sample(int n)
                 {
                     var at=origin+axis*2.5f+side*n;
-                    var c=image[Mathf.FloorToInt(at.y)*w+Mathf.FloorToInt(at.x)];
+                    var c=pixels[Mathf.FloorToInt(at.y)*w+Mathf.FloorToInt(at.x)];
                     return c.r*.2126f+c.g*.7152f+c.b*.0722f;
                 }
                 float a=Sample(-1),b=Sample(0),c=Sample(1);
