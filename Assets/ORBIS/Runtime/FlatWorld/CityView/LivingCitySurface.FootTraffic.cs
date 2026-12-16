@@ -300,6 +300,14 @@ namespace Orbis.Flat
             return false;
         }
 
+        // The turn can already be on the departure side of the pavement
+        // before the first work pose. A normal straight arrival is handled
+        // by ApproachCorner, which preserves the lane when moving it back.
+        bool DelayOccupiedDoor(TownCrowdResident r,float clock,float lane,bool returning,bool rest) =>
+            (rest || (returning ? lane>-.99f : lane<.99f)) && r.Route.ModernSidewalk &&
+            r.Route.HasPassingRoom && r.Companion==null && OccupiedOnArrival(r.Position) &&
+            r.DelayFirstArrival(clock);
+
         void ApproachCorner(TownCrowdResident r,float previous,ref float travel,float lane,bool returning,
             ref Vector2 facing,ref Vector2 across,ref bool stationary)
         {
@@ -339,10 +347,10 @@ namespace Orbis.Flat
             }
         }
 
-        // On the final step into a shop let the turning visitor finish
+        // In the last metre into a shop let the turning visitor finish
         // before an approaching passer-by enters the doorway.
         static bool TakingDoor(in Pedestrian turn,in Pedestrian pass) =>
-            turn.Door && turn.StopDistanceSq<.68f*.68f && pass.CanQueue && !pass.Crossing && pass.StopDistanceSq<0 &&
+            turn.Door && turn.StopDistanceSq<1 && pass.CanQueue && !pass.Crossing && pass.StopDistanceSq<0 &&
             Vector2.Dot(turn.Direction,pass.Direction)<-.7f && Vector2.Dot(pass.Point-turn.Stop,turn.Direction)>.01f;
 
         // Pedestrians coming off a stripe have priority at its shared tip.
@@ -429,7 +437,9 @@ namespace Orbis.Flat
                     if(TakingDoor(in me,in other))continue;
                     if(TakingDoor(in other,in me))
                     {
-                        gap=Mathf.Min(gap,Mathf.Sqrt(d.sqrMagnitude));
+                        // A push from behind may use only the space left
+                        // after the arriving shopper has completed the turn.
+                        gap=Mathf.Min(gap,Mathf.Sqrt(Mathf.Min(d.sqrMagnitude,(me.Point-other.Stop).sqrMagnitude)));
                         stopped=true;
                         continue;
                     }

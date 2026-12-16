@@ -168,6 +168,7 @@ namespace Orbis.Flat
                 Report($"WALK-CENSUS city={key} population={target.Population} planned={targetCount} active={street.ResidentCount}");
                 if(!testedEntry)
                 {
+                    CheckDoorVisits(street);
                     foreach(bool bus in new[]{false,true})
                     foreach(bool reverse in new[]{false,true})
                     {

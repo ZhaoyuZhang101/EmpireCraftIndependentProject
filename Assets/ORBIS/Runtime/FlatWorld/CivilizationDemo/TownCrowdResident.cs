@@ -286,6 +286,11 @@ namespace Orbis.Flat
             {
                 start = route.PavementStop(start,false);
                 end = route.PavementStop(end,true);
+                if(!meeting && companion==null && route.HasPassingRoom)
+                {
+                    start=route.Doorstep(start,DoorTurn);
+                    end=route.Doorstep(end,DoorTurn);
+                }
                 // Modern metropolis streets have raised concrete sidewalks on both sides (|x| in [0.72, 0.985] of VisualHalfWidth).
                 // Pedestrians walk strictly inside the paved sidewalk band [0.77, 0.93] — NEVER down the asphalt vehicle lanes!
                 float sidewalkSign = meeting
@@ -350,16 +355,18 @@ namespace Orbis.Flat
             return true;
         }
 
-        // Two itineraries can first appear with both residents already
-        // working at the same doorway. Admit the second at the beginning
-        // of that turn. The first visitor then has time to finish the stop.
+        // A new itinerary can open midway through a turn or while already at
+        // work. On a shared doorway sample the beginning of its approach.
+        // A bay is available only if that whole turn is on dry pavement.
         internal bool DelayFirstArrival(float clock)
         {
+            if(!homeBay && !marketBay)return false;
             float trip=(end-start)/stride;
             float t=Mathf.Repeat(clock+phase,2*trip+stop+.6f);
-            bool home=t>=2*trip+stop;
-            if(home ? !homeBay : !marketBay || t<trip || t>=trip+stop)return false;
-            TrafficWait+=t-(home?2*trip+stop:trip)+DoorTurn/stride;
+            float turn=DoorTurn/stride;
+            bool home=t>=2*trip+stop-turn;
+            if(home ? !homeBay : !marketBay || t<trip-turn || t>=trip+stop)return false;
+            TrafficWait+=t-(home ? 2*trip+stop-turn : trip-turn);
             return true;
         }
 

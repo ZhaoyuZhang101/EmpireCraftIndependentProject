@@ -52,6 +52,25 @@ namespace Orbis.Flat
             return distance;
         }
 
+        // Working or turning immediately off a zebra can occupy the same
+        // taper as a red-light queue. Reserve a turn on the dry side without
+        // snapping neighbouring destinations to the same point. Keep the
+        // central half of a very short island usable in both directions.
+        internal float Doorstep(float distance,float turn)
+        {
+            if(crossings==null)return distance;
+            float left=0,right=Length;
+            foreach(var stripe in crossings)
+            {
+                if(stripe.start>=distance){right=stripe.start;break;}
+                left=stripe.end;
+            }
+            float room=Mathf.Min(turn,(right-left)*.25f);
+            if(left>0 && distance-left<2*room)return left+room+(distance-left)*.5f;
+            if(right<Length && right-distance<2*room)return right-room-(right-distance)*.5f;
+            return distance;
+        }
+
         // A scheduled pair must meet on the same pavement. Keep both
         // approaches within a shared clear span instead of synchronising two
         // people on opposite sides of a traffic light.

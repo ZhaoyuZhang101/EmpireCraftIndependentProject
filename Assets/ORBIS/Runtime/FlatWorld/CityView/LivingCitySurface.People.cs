@@ -385,8 +385,7 @@ namespace Orbis.Flat
                 bool rest=stationary;
                 if (held && !rest) { stationary=true; r.Motion=TownStreetMotion.Idle; }
                 r.Route.SampleLocal(travel,lane,out r.Position,out var facing,out var across);
-                if(rest && walkers[i].Travel==0 && r.Route.ModernSidewalk && r.Companion==null &&
-                    OccupiedOnArrival(r.Position) && r.DelayFirstArrival(streetTime-r.TrafficWait))
+                if(walkers[i].Travel==0 && DelayOccupiedDoor(r,streetTime-r.TrafficWait,lane,returning,rest))
                 {
                     r.ComputeScheduledState(streetTime-r.TrafficWait,out travel,out lane,out returning,out rest);
                     stationary=rest;

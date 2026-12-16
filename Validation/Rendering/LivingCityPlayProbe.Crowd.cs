@@ -247,23 +247,40 @@ namespace Orbis.Flat
 
         internal bool ValidationFirstDoor()
         {
+            var test=new LivingCitySurface(this);
             var route=new TownCrowdRoute(new[]{new Vector2(-20,0),new Vector2(20,0)},
                 TownDistrict.Housing,0,0,null,true,null,new[]{(0f,0f),(.275f,.275f)});
+            var owner=new TownCrowdResident(site,1,null,route,80,false){Motion=TownStreetMotion.Idle};
             foreach(bool home in new[]{false,true})
+            foreach(bool atWork in new[]{false,true})
             {
+                test.ClearWalkers();
                 var r=new TownCrowdResident(site,0,null,route,80,false);
                 float door=home?r.NextStride(0,true):r.NextStride(route.Length,false);
-                bool tested=false;
-                for(float t=0;t<150;t+=.2f)
+                bool tested=false,moved=false;
+                for(float t=0;t<150;t+=.05f)
                 {
-                    r.ComputeScheduledState(t,out float d,out float lane,out _,out bool rest);
-                    if(!rest || Mathf.Abs(door-d)>.01f)continue;
-                    route.SampleLocal(d,lane,out var before,out _,out _);
-                    if(!r.DelayFirstArrival(t))return false;
-                    r.ComputeScheduledState(t-r.TrafficWait,out d,out lane,out bool returning,out rest);
+                    r.ComputeScheduledState(t,out float d,out float lane,out bool returning,out bool rest);
+                    if(!rest){moved=true;continue;}
+                    if(!moved || Mathf.Abs(door-d)>.01f)continue;
+                    // A final turn may have reached the other lane already,
+                    // even though its work animation has not started yet.
+                    float clock=atWork ? t : t-.35f/r.Stride;
+                    if(!atWork)
+                    {
+                        r.ComputeScheduledState(clock,out d,out lane,out returning,out rest);
+                        if(rest)return false;
+                    }
+                    route.SampleLocal(d,lane,out r.Position,out _,out _);
+                    if(test.DelayOccupiedDoor(r,clock,lane,returning,rest))return false;
+                    float side=home?1:-1;
+                    route.SampleLocal(door,side,out owner.Position,out var dir,out _);
+                    test.RememberWalker(1,owner,dir,door,false,true,false,side);
+                    if(!test.DelayOccupiedDoor(r,clock,lane,returning,rest))return false;
+                    r.ComputeScheduledState(clock-r.TrafficWait,out d,out lane,out returning,out rest);
                     route.SampleLocal(d,lane,out var after,out _,out _);
-                    if(rest || returning!=home || Vector2.Distance(before,after)<1)return false;
-                    r.ComputeScheduledState(t+.1f-r.TrafficWait,out d,out lane,out _,out _);
+                    if(rest || returning!=home || Vector2.Distance(r.Position,after)<1)return false;
+                    r.ComputeScheduledState(clock+.1f-r.TrafficWait,out d,out lane,out _,out _);
                     route.SampleLocal(d,lane,out var step,out _,out _);
                     if((step-after).magnitude>r.Stride*.11f)return false;
                     tested=true;
@@ -272,6 +289,52 @@ namespace Orbis.Flat
                 if(!tested)return false;
             }
             return true;
+        }
+
+        // Keep both primary endpoints clear of a crossing. The two samples
+        // near a kerb must stay distinct even on a small refuge island.
+        internal bool ValidationDryDoor()
+        {
+            TownCrowdRoute Route(float span)=>new TownCrowdRoute(new[]{Vector2.zero,new Vector2(10,0),
+                new Vector2(20,0),new Vector2(20+span,0),new Vector2(30+span,0),new Vector2(40+span,0)},
+                TownDistrict.Housing,0,0,null,true,new[]{false,false,true,false,true,false},
+                new[]{(0f,0f),(.275f,.275f),(.27f,.27f),(.275f,.275f),(.27f,.27f),(.275f,.275f)});
+            var route=Route(18);
+            for(int i=0;i<36;i++)
+            {
+                var r=new TownCrowdResident(site,i,null,route,(uint)(80+i),false,i,36);
+                float a=r.NextStride(0,true),b=r.NextStride(route.Length,false);
+                if(a>=b || route.CrossingAhead(a-1.64f,a+1.64f,0,out _,out _) ||
+                    route.CrossingAhead(b-1.64f,b+1.64f,0,out _,out _))return false;
+            }
+            foreach(float width in new[]{1.2f,18f})
+            {
+                var refuge=Route(width);
+                float a=refuge.Doorstep(20.1f,1.65f),b=refuge.Doorstep(20.4f,1.65f);
+                if(!(a>20 && b>a && b<20+width) || width>6 && a<21.65f)return false;
+            }
+            return true;
+        }
+
+        // A returning shopper and a second one standing right behind
+        // should leave room for the incoming customer's final position.
+        internal bool ValidationPressuredDoor()
+        {
+            var test=new LivingCitySurface(this){streetDelta=.1f};
+            var route=new TownCrowdRoute(new[]{Vector2.zero,new Vector2(40,0)},
+                TownDistrict.Housing,0,0,null,true,null,new[]{(0f,0f),(.275f,.275f)});
+            for(int i=0;i<3;i++)
+                test.residents.Add(new TownCrowdResident(site,i,null,route,80,false){Motion=TownStreetMotion.Walk});
+            float shop=test.residents[0].NextStride(route.Length,false);
+            for(int i=0;i<3;i++)
+            {
+                var r=test.residents[i];
+                float d=shop+(i==0?-.80f:i==1?.52f:1.12f),lane=i==0?.42f:-1;
+                route.SampleLocal(d,lane,out r.Position,out var dir,out _);
+                test.RememberWalker(i,r,i==0?dir:-dir,d,false,false,i!=0,lane);
+            }
+            test.QueueOnStreet();
+            return !test.walkers[0].Held && test.walkers[1].Held && test.residents[1].TrafficWait>=.099f;
         }
 
         // A vendor turning back to the pavement can emerge between two
@@ -635,6 +698,14 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        static void CheckDoorVisits(LivingCitySurface streets)
+        {
+            bool arrivals=streets.ValidationFirstDoor(),queue=streets.ValidationPressuredDoor();
+            bool landings=streets.ValidationDryDoor();
+            Report($"DOOR-ENTRY homeAndShop={arrivals} reservedUnderPressure={queue} clearLandings={landings}");
+            Check(arrivals && queue && landings,"a new visit or queue occupied a doorway or zebra landing");
+        }
+
         static async Task CheckJunctionCrowd()
         {
             var drySurvey=CityViewTerrain.ValidatePavementSurvey();
@@ -727,7 +798,7 @@ namespace Orbis.Flat
                 Check(q.entered>-.05f && q.passed>1 && q.close<1.6f,
                     "the return stream and a doorstep arrival stopped each other");
             }
-            Check(demo.Streets.ValidationFirstDoor(),"overlapping visits opened in the same doorway");
+            CheckDoorVisits(demo.Streets);
             foreach(bool reverse in new[]{false,true})
             {
                 var bend=demo.Streets.ValidationShopBend(reverse);
