@@ -399,7 +399,9 @@ namespace Orbis.Flat
                 if(sharpest>maximumTurn)flips++;
                 int ink=line.Tunnels.Sum(t=>t.PrintedRailRows());
                 tunnels+=ink;flips+=backwards;
-                traces.Add($"  {pair.Key} surface={check.visible} tunnel={ink} smooth={line.Bypasses} {turns}");
+                string portals=string.Join(",",line.Tunnels.Select(t=>
+                    $"{near[0].site.LocalMetres(t.At(0))}→{near[0].site.LocalMetres(t.At(1))}"));
+                traces.Add($"  {pair.Key} surface={check.visible} tunnel={ink} smooth={line.Bypasses} {turns} guides={portals}");
             }
             faults=local+roofs+fields+doubles+sea+inactive+flips+(keys.Length-pins)+(segments>0?0:1);
             return $"pins={pins}/{keys.Length} rows={segments}/{tunnels} terminal-overlap={local} roofs={roofs} fields={fields} duplicate-rows={doubles} sea={sea} inactive={inactive}\n"+string.Join("\n",traces);
@@ -1098,7 +1100,19 @@ namespace Orbis.Flat
             ink.Clear();
             Check(ink.Reserve(4,5,28,53,1,c*.76f+shift,c*.24f+shift),
                 "a retired line kept its ink reservation");
-            Report("SHARED open track before tunnel; reverse unequal sampling, crossing, parallel line and release OK");
+            float cell=(float)(2*Math.PI/app.World.Width);
+            PlanetLocation P(double x,double y=0)=>new PlanetLocation(x*cell,y*cell);
+            TownMapRoad Guide(params PlanetLocation[] p)=>new TownMapRoad(null,app.World,p,cell,.034f);
+            using var guide=Guide(P(0),P(3));
+            using var reverse=Guide(P(3.15),P(.09));
+            using var second=Guide(P(.1,.08),P(3.1,.08));
+            using var split=Guide(P(0),P(.6),P(1.5,.34),P(2.4),P(3));
+            Check(ink.ReserveGuide(5,53,guide) && !ink.ReserveGuide(53,28,reverse) &&
+                ink.ReserveGuide(11,53,second) && ink.ReserveGuide(4,53,split),
+                "one-row portal drift duplicated a guide or a different tunnel was erased");
+            ink.Clear();
+            Check(ink.ReserveGuide(53,28,reverse),"a retired line kept its tunnel guide");
+            Report("SHARED open track before tunnel; reverse unequal sampling, portal drift, crossing, parallel line, diverging tunnels and release OK");
         }
 
         static void VerifyRailGates(CityGrowth city,CityParcelIndex lots)

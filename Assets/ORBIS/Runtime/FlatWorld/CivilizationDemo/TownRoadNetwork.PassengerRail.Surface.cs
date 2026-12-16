@@ -13,8 +13,21 @@ namespace Orbis.Flat
         readonly HashSet<(long,long)> exact=new();
         readonly Dictionary<int,int> first=new();
         readonly List<(Vector3 a,Vector3 step,float inverse,int owner,int next)> spans=new();
+        readonly List<(int from,int to,TownMapRoad guide)> guides=new();
 
-        internal void Clear(){exact.Clear();first.Clear();spans.Clear();}
+        internal void Clear(){exact.Clear();first.Clear();spans.Clear();guides.Clear();}
+
+        internal bool ReserveGuide(int from,int to,TownMapRoad track)
+        {
+            foreach(var prior in guides)
+            {
+                bool reverse=prior.from==to || prior.to==from;
+                if(!reverse && prior.from!=from && prior.to!=to)continue;
+                if(track.SamePassengerGuide(prior.guide,reverse))return false;
+            }
+            guides.Add((from,to,track));
+            return true;
+        }
 
         internal bool Reserve(long a,long b,int origin,int destination,int owner,
             Vector3 start,Vector3 end)
@@ -166,6 +179,37 @@ namespace Orbis.Flat
             railPublished=true;
         }
 
+        // Sampling a parcel edge from two different stations can put the
+        // same entrance one row farther along the track. Compare both mouths
+        // and the entire shared centreline before resolving individual dashes.
+        // This never alters the ground mask used by the carriages.
+        internal bool SamePassengerGuide(TownMapRoad prior,bool reverse)
+        {
+            double apron=tileAngle*.19;
+            if(Math.Abs(length-prior.length)>2*apron)return false;
+            var start=PlanetCoordinateSystem.SurfaceNormal(first);
+            var finish=PlanetCoordinateSystem.SurfaceNormal(rows[rows.Length-1].Center);
+            int a=reverse?prior.rows.Length-1:0,b=prior.rows.Length-1-a;
+            var anchor=PlanetCoordinateSystem.SurfaceNormal(prior.rows[a].Center);
+            var end=PlanetCoordinateSystem.SurfaceNormal(prior.rows[b].Center);
+            if(Magnitude(start-anchor)>apron || Magnitude(finish-end)>apron)return false;
+            int dir=reverse?-1:1;
+            var lead=Unit(PlanetCoordinateSystem.SurfaceNormal(prior.rows[a+dir].Center)-anchor);
+            var tail=Unit(end-PlanetCoordinateSystem.SurfaceNormal(prior.rows[b-dir].Center));
+            if(PlanetVector.Dot(Unit(PlanetCoordinateSystem.SurfaceNormal(rows[1].Center)-start),lead)<.954 ||
+                PlanetVector.Dot(Unit(finish-PlanetCoordinateSystem.SurfaceNormal(rows[rows.Length-2].Center)),tail)<.954)return false;
+            double offset=PlanetVector.Dot(start-anchor,lead);
+            if(Math.Min(offset+length,prior.length)-Math.Max(offset,0)<tileAngle*.05)return false;
+            foreach(var row in rows)
+            {
+                double d=row.Distance+offset;
+                var point=d<=0?anchor+lead*d:d>=prior.length?end+tail*(d-prior.length):
+                    PlanetCoordinateSystem.SurfaceNormal(prior.At((float)(reverse?1-d/prior.length:d/prior.length)));
+                if(Magnitude(PlanetCoordinateSystem.SurfaceNormal(row.Center)-point)>tileAngle*.043)return false;
+            }
+            return true;
+        }
+
         internal void PublishRailRows(PassengerInk printed,int from,int to,int owner)
         {
             if(railRows==null)
@@ -177,6 +221,12 @@ namespace Orbis.Flat
                 RefreshGroundMask();
                 railRows=new byte[rows.Length];
                 for(int i=1;i<rows.Length;i++)if(dryJoin[i])railRows[i]=Ink;
+            }
+            if(!railPublished && !printed.ReserveGuide(from,to,this))
+            {
+                Array.Clear(dryJoin,0,dryJoin.Length);
+                projectedChart=null;
+                return;
             }
             long a=SpanPoint(rows[0].Center);
             Vector3 Position(PlanetLocation centre)
