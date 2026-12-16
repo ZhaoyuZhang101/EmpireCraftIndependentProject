@@ -156,13 +156,19 @@ namespace EmpireCraft.UI
             s.bottom=corner<2?StyleKeyword.Auto:52;
         }
 
+        // A facility refresh can be pending while the current sheet is still
+        // interactive. It must not blank a train or close a departure board.
+        bool LiveRail=>shownKey==liveEra && shownKey==WantedKey && !showingPioneer &&
+            !Scripted && shown?.City!=null && shown.Era>=4 && paper!=null && PlanVisible;
+
         void TickBoard()
         {
             if(openedStation<0)return;
-            if(!IsCurrent || !PlanVisible || demo?.FindSiteForCity(openedStation) is not TownSite origin)
+            if(!LiveRail || demo?.FindSiteForCity(openedStation) is not TownSite origin)
             {HideStation();return;}
             double day=demo.PassengerDay;
-            if(!RegionalPassengerService.Query(origin.City?.World,out var book) || !book.TryStation(openedStation,out var here))
+            var book=printedTraffic?.Timetable;
+            if(book==null || !book.TryStation(openedStation,out var here))
             {HideStation();return;}
             long minute=(long)Math.Floor(day*1440);
             if(book==stationBook && boardMinute==minute)return;
@@ -198,8 +204,8 @@ namespace EmpireCraft.UI
         void TickTrains()
         {
             TickBoard();
-            if(!IsCurrent || !PlanVisible || paper==null || demo?.Roads==null || focusSite==null ||
-                shown.Era<4 || theme is not (CityTheme.Streets or CityTheme.Traffic))
+            if(!LiveRail || printedTraffic==null || demo==null || focusSite==null ||
+                theme is not (CityTheme.Streets or CityTheme.Traffic))
             {
                 if(activeTrains.Count>0){activeTrains.Clear();trainOverlay.MarkDirtyRepaint();}
                 lastMotion=double.NaN;
@@ -209,7 +215,7 @@ namespace EmpireCraft.UI
             if(lastMotion==day || Time.unscaledTime<nextMotion)return;
             nextMotion=Time.unscaledTime+.033f;
             lastMotion=day;
-            demo.Roads.TrainMarks(focusSite,day,activeTrains);
+            printedTraffic.Sample(focusSite,day,activeTrains);
             trainOverlay.MarkDirtyRepaint();
         }
 

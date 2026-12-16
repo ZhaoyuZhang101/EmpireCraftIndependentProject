@@ -14,6 +14,7 @@ namespace EmpireCraft.UI
             internal GoogleMaps2DRenderer Atlas;
             internal CityMapSheet Sheet;
             internal int Epoch,Observed,RailPaths,ChartRevision;
+            internal TownRoadNetwork.ChartTraffic Traffic;
             internal double Hour;
         }
 
@@ -21,6 +22,7 @@ namespace EmpireCraft.UI
         CityMapViewport plan;
         CityMapSheet paper;
         GoogleMaps2DRenderer source;
+        TownRoadNetwork.ChartTraffic sourceTraffic,printedTraffic;
         VisualElement layer,strip,legend,scaleBox;
         Label scaleName;
         readonly List<Label> captions=new();
@@ -114,6 +116,7 @@ namespace EmpireCraft.UI
         void ClearSheet()
         {
             ++mapEpoch;source=null;paper=null;requested=false;paperOpacity=0;
+            sourceTraffic=printedTraffic=null;
             layer.style.display=DisplayStyle.None;
             CloseInspector();
         }
@@ -158,6 +161,7 @@ namespace EmpireCraft.UI
             bool updateContext=IsCurrent && (atlas==null || revision!=chartRevision);
             var chart=updateContext ? demo?.Roads?.CaptureChart(focusSite,current.Era>=4):null;
             int captured=chart?.Region.Rails.Count??(atlas==null?0:RailPaths);
+            var traffic=updateContext || atlas==null?chart?.Traffic:sourceTraffic;
             requested=false;
             nextTraffic=Time.unscaledTime+4;
             if(paper==null)
@@ -170,7 +174,7 @@ namespace EmpireCraft.UI
                 if(atlas==null)atlas=new GoogleMaps2DRenderer(current.City,current.Layout,current.Assessment,currentFields,region:chart?.Project());
                 else if(updateContext)atlas=atlas.WithRegion(chart?.Project());
                 return new Edition{Atlas=atlas,Sheet=atlas.Draw(view,themeNow,hour,pressure,Density),Epoch=epoch,
-                    Observed=count,Hour=hour,RailPaths=captured,ChartRevision=revision};
+                    Observed=count,Hour=hour,RailPaths=captured,ChartRevision=revision,Traffic=traffic};
             });
         }
 
@@ -184,7 +188,8 @@ namespace EmpireCraft.UI
                     var item=job.Result;
                     if(item.Epoch==mapEpoch && item.Sheet.Theme==theme && PlanVisible && shownKey==WantedKey)
                     {
-                        source=item.Atlas;RailPaths=item.RailPaths;chartRevision=item.ChartRevision;
+                        source=item.Atlas;sourceTraffic=item.Traffic;
+                        RailPaths=item.RailPaths;chartRevision=item.ChartRevision;
                         // Allow a small movement during the print, but never
                         // flash an old station from the other end of town.
                         if(paper==null || (item.Sheet.View.Centre-plan.Centre).Length*plan.Scale<plan.Height*.28)
@@ -301,7 +306,11 @@ namespace EmpireCraft.UI
             }
             if(pending==null && !waitingForRail)busyLabel.style.display=DisplayStyle.None;
             ClearLegend();
-            lastMotion=double.NaN;
+            if(printedTraffic!=item.Traffic)
+            {
+                printedTraffic=item.Traffic;
+                lastMotion=double.NaN;nextMotion=0;
+            }
             TransformPaper();
             Reassess();
         }
@@ -327,6 +336,7 @@ namespace EmpireCraft.UI
         {
             if(pixels)CityViewStage.Free(pixels);
             pixels=null;source=null;paper=null;draw=null;
+            sourceTraffic=printedTraffic=null;
         }
     }
 }

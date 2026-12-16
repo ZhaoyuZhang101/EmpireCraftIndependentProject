@@ -41,27 +41,37 @@ namespace Orbis.Flat
             {At=at;Along=along;Underground=tunnel;Run=run;}
         }
 
-        readonly List<EmpireCraft.Core.IntercityRailRun> onChart=new();
-        internal void TrainMarks(TownSite focus,double day,List<ChartTrain> result)
+        // A map texture can outlive the globe's visible set. Retain only its
+        // printed service lines, not the globe's mutable drawing dictionary.
+        // Chart and timetable are swapped together on the UI thread. Sampling
+        // reads the arc locations, mileage and tunnel flags, never a Unity mesh.
+        internal sealed class ChartTraffic
         {
-            result.Clear();
-            if(published==null || focus==null || focus.Scale<=0)return;
-            published.Runs(day,onChart);
-            foreach(var train in onChart)
+            internal readonly EmpireCraft.Core.IntercityRailNetwork Timetable;
+            internal readonly Dictionary<(int,int),TownMapRoad> Lines=new();
+            readonly List<EmpireCraft.Core.IntercityRailRun> runs=new();
+
+            internal ChartTraffic(EmpireCraft.Core.IntercityRailNetwork book)=>Timetable=book;
+
+            internal void Sample(TownSite focus,double day,List<ChartTrain> result)
             {
-                var link=train.Link;
-                if(!railDrawing.TryGetValue((link.A,link.B),out var service) || service.Frame!=railFrame ||
-                    service.Track==null || !service.Track.PassengerLandConnected)continue;
-                var track=service.Track;
-                var d=track.PassengerChainage(train,0);
-                var position=track.At(d);
-                if(Separation(focus.Location,position)>CityViewTerrain.MapHalfExtent*1.46*focus.Scale)continue;
-                var q=focus.LocalMetres(position);
-                float step=(float)Math.Min(.022,focus.Scale/Math.Max(1e-10,track.TotalLength));
-                var v=focus.LocalMetres(track.At(Mathf.Min(1,d+step)))-focus.LocalMetres(track.At(Mathf.Max(0,d-step)));
-                var heading=new CityPoint(v.x,v.y).Normalized*(train.Reverse?-1:1);
-                if(heading.Length<.9)continue;
-                result.Add(new ChartTrain(new CityPoint(q.x,q.y),heading,!track.PassengerAboveGround(d,0),train));
+                result.Clear();
+                if(Timetable==null || Lines.Count==0 || focus==null || focus.Scale<=0)return;
+                Timetable.Runs(day,runs);
+                foreach(var train in runs)
+                {
+                    var link=train.Link;
+                    if(!Lines.TryGetValue((link.A,link.B),out var track))continue;
+                    var d=track.PassengerChainage(train,0);
+                    var position=track.At(d);
+                    if(Separation(focus.Location,position)>CityViewTerrain.MapHalfExtent*1.46*focus.Scale)continue;
+                    var q=focus.LocalMetres(position);
+                    float step=(float)Math.Min(.022,focus.Scale/Math.Max(1e-10,track.TotalLength));
+                    var v=focus.LocalMetres(track.At(Mathf.Min(1,d+step)))-focus.LocalMetres(track.At(Mathf.Max(0,d-step)));
+                    var heading=new CityPoint(v.x,v.y).Normalized*(train.Reverse?-1:1);
+                    if(heading.Length<.9)continue;
+                    result.Add(new ChartTrain(new CityPoint(q.x,q.y),heading,!track.PassengerAboveGround(d,0),train));
+                }
             }
         }
 
@@ -70,6 +80,7 @@ namespace Orbis.Flat
         internal sealed class ChartSnapshot
         {
             internal readonly CityAtlasRegion Region;
+            internal ChartTraffic Traffic;
             internal readonly List<(TownSite site,CityStreetAccess access)> Nearby=new();
             internal readonly TownSite Focus;
             internal ChartSnapshot(TownSite focus){Focus=focus;Region=new CityAtlasRegion(focus.Key);}
@@ -89,7 +100,11 @@ namespace Orbis.Flat
             var chart=new ChartSnapshot(site);
             double radius=CityViewTerrain.MapHalfExtent*1.46*site.Scale;
             StreetMaps.Surroundings(site.Location,radius,chart.Nearby);
-            if(modern)chart.Region.Rails.AddRange(CityApproaches(site));
+            if(modern)
+            {
+                chart.Traffic=new ChartTraffic(published);
+                chart.Region.Rails.AddRange(CityApproaches(site,chart.Traffic));
+            }
             foreach(var link in links)
             {
                 if(!link.Open || link.Building || link.Road==null || link.Road.BuiltProgress<.99999f ||
@@ -109,7 +124,7 @@ namespace Orbis.Flat
 
         // Copy only published geometry in the city chart. A buried stretch
         // must not reappear on the surface when a camera changes projection.
-        internal CityAtlasRail[] CityApproaches(TownSite site)
+        internal CityAtlasRail[] CityApproaches(TownSite site,ChartTraffic traffic=null)
         {
             if(site==null || site.Scale<=0 || site.Village || passengerPrint.Count==0)
                 return Array.Empty<CityAtlasRail>();
@@ -124,6 +139,7 @@ namespace Orbis.Flat
                 double radius=CityViewTerrain.MapHalfExtent*1.46*site.Scale;
                 if(path.Left?.Railway==null && Separation(site.Location,path.A)<radius ||
                    path.Right?.Railway==null && Separation(site.Location,path.B)<radius)continue;
+                if(traffic!=null)traffic.Lines[(item.a,item.b)]=path.Track;
                 path.Track.ExportRail(site,result,false);
                 foreach(var tunnel in path.Tunnels)tunnel.ExportRail(site,result,true);
             }

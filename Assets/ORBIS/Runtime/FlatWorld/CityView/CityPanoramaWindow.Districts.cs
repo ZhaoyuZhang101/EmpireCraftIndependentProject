@@ -147,6 +147,7 @@ namespace EmpireCraft.UI
             var survey=shown.Assessment;
             if(survey==null || (uint)i>=(uint)survey.Parcels.Length)return;
             var hit=survey.Parcels[i];
+            if(openedStation>=0)HideStation();
             address=hit.Centre;
             alert.text="";
             card.style.left=local.x>plan.Width*.57f?16:StyleKeyword.Auto;
