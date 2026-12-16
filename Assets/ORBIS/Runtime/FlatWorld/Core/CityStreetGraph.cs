@@ -454,6 +454,7 @@ namespace Orbis.Flat
         // Join a dead end to the road ahead when one is close, otherwise drop short stubs.
         public void TidyDeadEnds(byte era, double reach = 48, double minLength = 40)
         {
+            if (era == 5) CityAvenueConnections.FinishBelt(this);
             int count = Edges.Count;
             for (int id = 0; id < count; id++)
             {

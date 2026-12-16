@@ -28,8 +28,41 @@ internal static class CityBoulevardRegression
         public bool IsSteep(double x,double y)=>false;
     }
 
+    // A clipped outer ring once painted a 35 m motorway in a residential
+    // block. A crossing rail or a vertex in a bend is not a second exit.
+    static void CheckClippedBypass()
+    {
+        var g=new CityStreetGraph();
+        g.Generation=7;
+        void Road(double x,double y,double a,double b,StreetClass cls,byte era=5)=>
+            g.Insert(new CityPoint(x,y),new CityPoint(a,b),cls,era);
+        Road(-100,0,100,0,StreetClass.Arterial,2);
+        Road(-100,100,100,100,StreetClass.Street,3);
+        Road(10,0,10,100,StreetClass.Expressway);
+        Road(10,100,18,132,StreetClass.Expressway);
+        Road(18,132,43,146,StreetClass.Expressway);
+        Road(-50,0,-50,35.5,StreetClass.Expressway);
+        Road(-74,0,-74,-60,StreetClass.Expressway,0);
+        Road(-80,26,-30,26,StreetClass.Rail,4);
+        Road(30,-45,100,-45,StreetClass.Expressway);
+        Road(170,-60,210,-60,StreetClass.Expressway);
+        Road(210,-60,193,-20,StreetClass.Expressway);
+        Road(193,-20,170,-60,StreetClass.Expressway);
+        g.TidyDeadEnds(5);
+        var roads=g.Edges.Where(e=>e.Alive && e.Class==StreetClass.Expressway).ToList();
+        if(roads.Count!=2 || roads.Count(e=>e.Era==0)!=1 ||
+           !roads.Any(e=>(g.PB(e)-g.PA(e)).Length==100) ||
+           Math.Abs(g.Edges.Where(e=>e.Alive && e.Class==StreetClass.Rail).Sum(e=>(g.PB(e)-g.PA(e)).Length)-50)>.01)
+            throw new Exception($"clipped motorway left {roads.Count} pieces instead of one through link and an older trunk");
+        var bytes=g.Encode();
+        g.TidyDeadEnds(5);
+        if(!g.Encode().SequenceEqual(bytes) || !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
+            throw new Exception("repeated junction survey or graph reload moved a driveway");
+    }
+
     public static void Run(string[] args)
     {
+        CheckClippedBypass();
         int count=args.Length>1?int.Parse(args[1]):12;
         // A concave channel can cut a rectangle even though every corner
         // passes the inside test and the annex more than doubles its area.

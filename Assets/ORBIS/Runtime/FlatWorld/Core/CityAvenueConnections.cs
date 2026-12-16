@@ -140,6 +140,71 @@ namespace Orbis.Flat
             }
         }
 
+        // A clipped ring is a set of proposals. A motorway must have two
+        // different public road junctions. A split at a railway, a curve
+        // vertex or the end of a clipped arc is not an interchange. Peeling
+        // from BOTH ends also handles spans split repeatedly by a crossed
+        // line. Only touch this survey's new belt, never a promoted trunk.
+        internal static void FinishBelt(CityStreetGraph g)
+        {
+            bool Proposal(StreetEdge e)=>e.Alive && e.Class==StreetClass.Expressway &&
+                e.Era==5 && e.Born==g.Generation;
+            HashSet<int> visited=null;
+            List<int> nodes=null;
+            List<int> leaves=null;
+            foreach(var start in g.Edges)
+            {
+                if(!Proposal(start) || visited!=null && visited.Contains(start.A))continue;
+                visited??=new HashSet<int>();
+                nodes??=new List<int>();
+                leaves??=new List<int>();
+                nodes.Clear();leaves.Clear();
+                int entrances=0;
+                visited.Add(start.A);nodes.Add(start.A);
+                for(int j=0;j<nodes.Count;j++)
+                {
+                    int n=nodes[j],degree=0;
+                    bool exit=false;
+                    foreach(int i in g.Nodes[n].Edges)
+                    {
+                        var e=g.Edges[i];
+                        if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                        degree++;
+                        if(!Proposal(e)){exit=true;continue;}
+                        int next=e.A==n?e.B:e.A;
+                        if(visited.Add(next))nodes.Add(next);
+                    }
+                    if(exit)entrances++;
+                    else if(degree==1)leaves.Add(n);
+                }
+                if(entrances<2)
+                {
+                    foreach(int n in nodes)
+                        foreach(int i in g.Nodes[n].Edges)
+                            if(Proposal(g.Edges[i]))g.Edges[i].Alive=false;
+                    continue;
+                }
+                foreach(int tip in leaves)
+                {
+                    int n=tip;
+                    while(true)
+                    {
+                        StreetEdge road=null;
+                        foreach(int i in g.Nodes[n].Edges)
+                        {
+                            var e=g.Edges[i];
+                            if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                            if(road!=null || !Proposal(e)){road=null;break;}
+                            road=e;
+                        }
+                        if(road==null)break;
+                        road.Alive=false;
+                        n=road.A==n?road.B:road.A;
+                    }
+                }
+            }
+        }
+
         // Resolve the end of a planned grid line against the next real
         // street before secondary frontages and side streets are assigned.
         // Never construct anything across a municipal boundary or the sea.
