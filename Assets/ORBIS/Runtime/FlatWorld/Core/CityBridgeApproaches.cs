@@ -13,7 +13,8 @@ namespace Orbis.Flat
         int FinishBridgeApproaches(CityGrowth city,CityParcelIndex property)
         {
             var g=city.Graph;
-            if(Bridges.Count<2 || city.Site.Twins.Length!=0)return 0;
+            if(Bridges.Count==0 || city.Site.Twins.Length!=0)return 0;
+            if(Bridges.Count==1)return MatchBridgeStreets(city);
             int changes=0;
             var arm=new List<int>();
             foreach(var deck in Bridges)
@@ -76,7 +77,7 @@ namespace Orbis.Flat
                 }
             }
             if(changes>0)Bridges=CityBridgeSurvey.Build(g,city.Era);
-            return changes;
+            return changes+MatchBridgeStreets(city);
 
             bool Parallel(CityBridge deck,int near)
             {
@@ -93,6 +94,79 @@ namespace Orbis.Flat
                     if(SameApproach(g,near,land,102))return true;
                 }
                 return false;
+            }
+        }
+
+        // A river sight line reserves up to 90 metres beyond the water.
+        // When an older quay already carries through traffic, a continuation
+        // serving only alleys needs one lane each way. Follow all its splits
+        // before changing any width. The deck, detours and delivery nodes stay.
+        int MatchBridgeStreets(CityGrowth city)
+        {
+            var g=city.Graph;
+            var run=new List<int>(6);
+            int changed=0;
+            foreach(var deck in Bridges)
+            {
+                var crossing=g.Edges[deck.Edge];
+                if(deck.Marine || crossing.Era<4 || crossing.Class!=StreetClass.Arterial ||
+                    !crossing.Alive || !crossing.Bridge)continue;
+                changed+=Local(crossing,crossing.A,crossing.B);
+                changed+=Local(crossing,crossing.B,crossing.A);
+            }
+            return changed;
+
+            int Local(StreetEdge crossing,int bank,int opposite)
+            {
+                if(g.Degree(bank)!=4)return 0;
+                var start=g.P(bank);
+                var axis=(start-g.P(opposite)).Normalized;
+                double half=g.PavedHalfWidth(StreetClass.Street);
+                int at=bank,previous=crossing.Id;
+                run.Clear();
+                for(;;)
+                {
+                    int lanes=0,quays=0;
+                    StreetEdge next=null;
+                    foreach(int id in g.Nodes[at].Edges)
+                    {
+                        var edge=g.Edges[id];
+                        if(id==previous || !edge.Alive)continue;
+                        if(edge.Bridge)return 0;
+                        if(at==bank && edge.Class==StreetClass.Arterial && edge.Era<crossing.Era)
+                        {
+                            var side=g.P(edge.A==at?edge.B:edge.A)-start;
+                            quays|=CityPoint.Cross(axis,side)>0?1:2;
+                        }
+                        else if(at!=bank && edge.Class==StreetClass.Lane)lanes++;
+                        else if(edge.Class==StreetClass.Arterial && edge.Era==crossing.Era && next==null)
+                            next=edge;
+                        else return 0;
+                    }
+                    if(at==bank && quays!=3)return 0;
+                    if(next==null)
+                    {
+                        // A through street or a station access is not an
+                        // alley junction, even when its first block looks short.
+                        if(lanes<2)return 0;
+                        foreach(int id in run)g.Edges[id].Class=StreetClass.Street;
+                        return run.Count;
+                    }
+                    var a=g.P(at);
+                    at=next.A==at?next.B:next.A;
+                    var b=g.P(at);
+                    // The last snap to an older lane can be oblique, but
+                    // remains inside the new carriageway. Require progress.
+                    if(CityPoint.Dot(b-a,axis)<=0 || Math.Abs(CityPoint.Cross(b-start,axis))>half ||
+                       (b-start).Length>90+half || g.Survey.IsWater(b.X,b.Y) ||
+                       g.Reserves?.Blocked(a,b,half+3)==true || heritageIndex?.Blocked(a,b,half+3)==true ||
+                       city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<48)return 0;
+                    foreach(var wall in city.Walls)
+                        if(!wall.Demolished)foreach(var gate in wall.Gates)
+                            if(CityGeometry.SegmentDistance(gate,a,b,out _)<24)return 0;
+                    previous=next.Id;
+                    run.Add(previous);
+                }
             }
         }
 

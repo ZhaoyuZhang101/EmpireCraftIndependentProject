@@ -95,6 +95,68 @@ static class CityBridgeRegression
                 "an unserved hamlet acquired a circular bridge");
         }
 
+        // A skew bridge across a pair of quays can leave survey extensions
+        // on both sides. Side alleys split the road several times, and the
+        // final metres may turn sharply to meet the old market lane.
+        foreach(int sign in new[]{-1,1})
+        foreach(string use in new[]{"local","through","freight","early","station","turn","gate","reserve","marine"})
+        {
+            var water=new Coast{Left=-9,Right=9,Sea=use=="marine"};
+            var ward=new CityGrowth(new CitySite{HalfExtent=205,Terrain=water}){Era=5};
+            var net=ward.Graph;net.PlanEra=5;net.Water=water.IsWater;
+            var sheet=new CityLayout();
+            int Road(CityPoint x,CityPoint y,StreetClass kind,byte era)=>
+                net.InsertSurveyed(sign>0?x:y,sign>0?y:x,kind,era).Single();
+            byte age=(byte)(use=="early"?2:4);
+            var westBank=new CityPoint(-26,5);var eastBank=new CityPoint(26,-5);
+            int crossing=Road(westBank,eastBank,StreetClass.Arterial,age);
+            var firstArm=new System.Collections.Generic.List<int>();
+            var secondArm=new System.Collections.Generic.List<int>();
+            foreach(int direction in new[]{-1,1})
+            {
+                var arms=direction<0?firstArm:secondArm;
+                var bank=direction<0?westBank:eastBank;
+                var axis=bank.Normalized;
+                var mid=bank+axis*17;
+                var bend=bank+axis*54;
+                var end=bend+axis*1.6+axis.Perp*1.2;
+                if(direction<0 && use=="turn")end=bend+axis.Perp*28;
+                foreach(int side in new[]{-1,1})
+                {
+                    Road(bank,bank+new CityPoint(0,side*43),StreetClass.Arterial,2);
+                    Road(mid,mid+new CityPoint(0,side*16),StreetClass.Lane,2);
+                    var local=direction<0 && use=="through"?StreetClass.Arterial:
+                        direction<0 && use=="freight"?StreetClass.Street:StreetClass.Lane;
+                    Road(end,end+new CityPoint(0,side*20),local,2);
+                }
+                arms.Add(Road(bank,mid,StreetClass.Arterial,age));
+                arms.Add(Road(mid,bend,StreetClass.Arterial,age));
+                arms.Add(Road(bend,end,StreetClass.Arterial,age));
+                var shop=mid+axis*19+axis.Perp*17;
+                sheet.Facilities.Add(new CityBuilding{Kind=CityBuildingKind.TradeMarket,Centre=shop,
+                    Axis=axis,Footprint=CityGeometry.Quad(shop,axis,6,5)});
+                if(direction<0)
+                {
+                    if(use=="station")ward.Station=end;
+                    if(use=="gate"){var wall=new CityWall();wall.Gates.Add(mid);ward.Walls.Add(wall);}
+                    if(use=="reserve")(net.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(mid,axis,3,3));
+                }
+            }
+            sheet.Bridges.AddRange(CityBridgeSurvey.Build(net,5));
+            var deck=sheet.Bridges.Single();
+            var before=net.Edges.Where(e=>e.Alive).Select(e=>(e.Id,e.A,e.B)).ToArray();
+            sheet.FinishApproaches(ward);
+            Check(before.SequenceEqual(net.Edges.Where(e=>e.Alive).Select(e=>(e.Id,e.A,e.B))),
+                "lost a bridge, market delivery or crosswalk");
+            Check(firstArm.All(id=>net.Edges[id].Class==(use=="local"?StreetClass.Street:StreetClass.Arterial)),
+                $"urban bridge extension west {use} side {sign}");
+            Check(secondArm.All(id=>net.Edges[id].Class==(use=="early" || use=="marine"?StreetClass.Arterial:StreetClass.Street)),
+                $"urban bridge extension east {use} side {sign}");
+            Check(net.Edges[crossing].Class==StreetClass.Arterial && sheet.Bridges.Single().Equals(deck),
+                "a local delivery street changed the actual deck");
+            Check(sheet.FinishApproaches(ward)==0,"market street changed again on reopening");
+        }
+
         // The bank stub may already be present when the new ring street
         // is laid across its end. A millimetre error or cell seam must not
         // leave the roads connected only by the printed line.
@@ -556,6 +618,55 @@ static class CityBridgeRegression
                 "ring broke at a former quay entrance");
             Check(lots.FinishApproaches(ward)==0,"return changed on reopening");
         }
+        // The first village path can run along several bends of the
+        // *same* former ring. Keep the return if the live pavement stops,
+        // the shore is a channel or an address still depends on the lane.
+        foreach(int sign in new[]{1,-1})
+        foreach(string use in new[]{"buried","house","field","station","trunk","reserve","gate","channel",
+            "beyond","bridge","through","split","gap","recent","no gate","live","later","unrelated"})
+        {
+            var water=new Coast{Left=29,Right=118,Sea=use!="channel"};
+            var ward=new CityGrowth(new CitySite{HalfExtent=180,Terrain=water}){Era=5};
+            var net=ward.Graph;
+            CityPoint At(double x,double y)=>new CityPoint(x,sign*y);
+            int Road(CityPoint x,CityPoint y,StreetClass kind,byte era)=>
+                net.InsertSurveyed(sign>0?x:y,sign>0?y:x,kind,era).Single();
+            var ring=new[]{At(-.58,-1.12),At(2.991,5.83),At(6.34,17),At(7.29,25.08),At(7.28,29.79)};
+            var joint=CityPoint.Lerp(ring[0],ring[1],1.12/6.95);
+            var elbow=At(use=="beyond"?14:13.32,1.46);
+            var tip=At(9.23,27.37);
+            int left=Road(ring[0],joint,StreetClass.Arterial,2);
+            int right=Road(joint,ring[1],StreetClass.Arterial,2);
+            int back=Road(ring[1],ring[2],StreetClass.Arterial,2);
+            Road(ring[2],ring[3],StreetClass.Arterial,2);
+            Road(ring[3],ring[4],StreetClass.Arterial,2);
+            int stem=Road(joint,elbow,StreetClass.Arterial,(byte)(use=="later"?2:0));
+            int lane=Road(elbow,tip,StreetClass.Lane,(byte)(use=="recent"?4:1));
+            if(use=="gap")net.Edges[back].Alive=false;
+            if(use=="bridge")net.Edges[back].Bridge=true;
+            if(use=="through")Road(tip,At(22,38),StreetClass.Lane,2);
+            if(use=="split")Road(ring[1],At(-11,10),StreetClass.Lane,2);
+            if(use=="trunk")ward.Site.Trunks.Add(new[]{At(50,50),tip});
+            if(use=="station")ward.Station=tip;
+            var wall=new CityWall{RingStreet=ring.ToList(),Demolished=use!="live",Era=2};
+            if(use=="unrelated")wall.RingStreet[2]=At(18,13);
+            if(use!="no gate")wall.Gates.Add(joint);
+            if(use=="gate")wall.Gates.Add(tip);
+            ward.Walls.Add(wall);
+            var lots=new CityLayout();
+            var roof=CityGeometry.Quad(At(18,24),new CityPoint(1,0),2,2);
+            if(use=="house")lots.Facilities.Add(new CityBuilding{Footprint=roof});
+            if(use=="field")lots.Lots.Add(new CityLot{Zone=CityZone.Field,Outline=roof.ToList()});
+            if(use=="reserve")(net.Reserves=new CityParcelIndex()).Add(roof);
+            lots.FinishApproaches(ward);
+            bool keep=use!="buried";
+            Check(net.Edges[stem].Alive==keep && net.Edges[lane].Alive==keep,
+                $"coastal ring return {use} side {sign}");
+            Check(net.Edges[left].Alive && net.Edges[right].Alive && net.Degree(net.NodeAt(joint))==(keep?3:2),
+                "coastal return broke the old gate boulevard");
+            Check(lots.FinishApproaches(ward)==0,"coastal return changed after reopening");
+        }
+
         // Former wall road on the west island. The radial returns into the
         // *opposite* verge. Its printed cap still protrudes 1.56 m even
         // though the whole centreline lies inside the paved ring.

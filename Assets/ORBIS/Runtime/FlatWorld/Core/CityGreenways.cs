@@ -162,13 +162,105 @@ namespace Orbis.Flat
             foreach(var e in g.Edges)
             {
                 if(!e.Alive || e.Era!=0 || e.Bridge || e.Class!=StreetClass.Arterial ||
-                   (g.PA(e)-g.PB(e)).Length>2*g.PavedHalfWidth(e.Class) ||
-                   g.Degree(e.A)!=3 || g.Degree(e.B)!=3)continue;
+                   (g.PA(e)-g.PB(e)).Length>2*g.PavedHalfWidth(e.Class))continue;
+                int da=g.Degree(e.A),db=g.Degree(e.B);
+                if(da==3 && db==2 || db==3 && da==2)
+                {
+                    if(CoveredReturn(e,da==3?e.A:e.B,da==2?e.A:e.B))changed+=2;
+                    continue;
+                }
+                if(da!=3 || db!=3)continue;
                 if(!Matches(e,e.A,e.B) && !Matches(e,e.B,e.A))continue;
                 e.Class=StreetClass.Lane;
                 changed++;
             }
             return changed;
+
+            // A later village lane may run back *under* the developed
+            // boulevard. Require a blind end and follow the actual paving
+            // around its bends, not just the nearest piece of road.
+            bool CoveredReturn(StreetEdge stem,int root,int bend)
+            {
+                StreetEdge lane=null;
+                foreach(int id in g.Nodes[bend].Edges)
+                    if(id!=stem.Id && g.Edges[id].Alive)lane=g.Edges[id];
+                if(lane==null || lane.Class!=StreetClass.Lane || lane.Era!=1 || lane.Bridge)return false;
+                int leaf=lane.A==bend?lane.B:lane.A;
+                if(g.Degree(leaf)!=1)return false;
+                var a=g.P(root);var b=g.P(bend);var c=g.P(leaf);
+                var axis=(b-a).Normalized;
+                double half=g.PavedHalfWidth(stem.Class),buffer=half+3;
+                if((c-b).Length>3*half || Math.Abs(CityPoint.Dot(axis,(c-b).Normalized))>.35 ||
+                   Reserved(a,b) || Reserved(b,c))return false;
+                foreach(var path in city.Site.Trunks)
+                    if(path.Length!=0 && CityGeometry.SegmentDistance(path[path.Length-1],b,c,out _)<26)return false;
+                for(int i=0;i<3;i++)
+                {
+                    var p=b+axis*(26+i*5);
+                    if(!shore.IsSea(p.X,p.Y))return false;
+                }
+                CityWall former=null;
+                foreach(var w in city.Walls)
+                {
+                    foreach(var p in w.Gates)
+                    {
+                        if((p-a).Length<CityStreetGraph.NodeEps && w.RingStreet!=null)former=w;
+                        else if(CityGeometry.SegmentDistance(p,b,c,out _)<buffer)return false;
+                    }
+                    foreach(var path in w.VillageRoads)
+                        if(CityGeometry.SegmentDistance(b,path.A,path.B,out _)<18+path.HalfWidth ||
+                           CityGeometry.SegmentDistance(c,path.A,path.B,out _)<18+path.HalfWidth)return false;
+                }
+                var ring=former?.RingStreet;
+                if(ring==null)return false;
+                // Both sides of the old gate must still be on this ring.
+                for(int i=0;i<ring.Count;i++)
+                {
+                    int j=(i+1)%ring.Count;
+                    if(CityGeometry.SegmentDistance(a,ring[i],ring[j],out _)>CityStreetGraph.NodeEps)continue;
+                    int l=Neighbour(root,ring[i]),r=Neighbour(root,ring[j]);
+                    if(l<0 || r<0)continue;
+                    bool forward=CityPoint.Dot(c-b,ring[j]-ring[i])>0;
+                    int index=forward?j:i,node=forward?r:l;
+                    var p=a;
+                    int sample=0,steps=(int)Math.Ceiling((c-b).Length);
+                    double budget=5*half;
+                    for(int k=0;k<ring.Count && budget>0;k++)
+                    {
+                        var q=g.P(node);
+                        while(sample<=steps && CityGeometry.SegmentDistance(
+                            CityPoint.Lerp(b,c,(double)sample/steps),p,q,out _)<=half+CityStreetGraph.NodeEps)sample++;
+                        if(sample>steps && CityGeometry.SegmentDistance(c,p,q,out _)<half*.5)
+                        {
+                            stem.Alive=lane.Alive=false;
+                            return true;
+                        }
+                        if(g.Degree(node)!=2)break;
+                        budget-=(q-p).Length;
+                        index=(index+(forward?1:-1)+ring.Count)%ring.Count;
+                        node=Neighbour(node,ring[index]);
+                        if(node<0)break;
+                        p=q;
+                    }
+                }
+                return false;
+
+                int Neighbour(int at,CityPoint target)
+                {
+                    foreach(int id in g.Nodes[at].Edges)
+                    {
+                        var edge=g.Edges[id];
+                        if(!edge.Alive || edge.Bridge || edge.Class!=StreetClass.Arterial || edge.Era<2)continue;
+                        int other=edge.A==at?edge.B:edge.A;
+                        if((g.P(other)-target).Length<CityStreetGraph.NodeEps)return other;
+                    }
+                    return -1;
+                }
+
+                bool Reserved(CityPoint x,CityPoint y)=>plots.Blocked(x,y,buffer) ||
+                    g.Reserves?.Blocked(x,y,buffer)==true || heritageIndex?.Blocked(x,y,buffer)==true ||
+                    city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,x,y,out _)<48;
+            }
 
             bool Matches(StreetEdge stem,int root,int end)
             {
