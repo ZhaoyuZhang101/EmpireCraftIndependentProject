@@ -76,7 +76,7 @@ namespace Orbis.Flat
                 Check(FlatTerrainAnalysis.AreaWater(FlatGeographicSurface.WaterAt(app.World,
                     new FlatSeaPoint(job.Longitude*180/Math.PI,job.Latitude*180/Math.PI))),
                     "the local skiff left its surveyed water");
-                await CentreOn(point,79*Mathf.PI*2/app.World.Width/subject.Scale);
+                await CentreOn(point,64*Mathf.PI*2/app.World.Width/subject.Scale);
                 await Wait(()=>demo.FieldCrews.VisibleActors.Any(a=>a.Job.Id==job.Id),"local fishing boat",35);
                 await Frames(24);
                 var actor=demo.FieldCrews.VisibleActors.Single(a=>a.Job.Id==job.Id);
