@@ -656,6 +656,7 @@ namespace Orbis.Flat
             // landscaping can count as the street's own destination.
             removed+=CompleteAvenueBends(city,property);
             removed+=JoinDetachedGrids(city,property);
+            removed+=FitCroppedCrossStreets(city,property);
 
             // A promenade laid out on the previous print still needs
             // its entrance. Recreate its reservation in this local survey.

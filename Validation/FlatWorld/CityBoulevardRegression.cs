@@ -52,6 +52,7 @@ internal static class CityBoulevardRegression
         CheckStationFronts();
         CheckThroughWidths();
         CheckClippedTurn();
+        CheckClippedCross();
         CheckForeshoreService();
         int count=args.Length>1?int.Parse(args[1]):160;
         if(count<=0)throw new ArgumentOutOfRangeException(nameof(count));
@@ -126,6 +127,7 @@ internal static class CityBoulevardRegression
         public string Limit;
         public ICityGroundLimits StreetGround {get;set;}
         public bool IsWater(double x,double y)=>Limit=="water" && x>34 && x<42 ||
+            Limit=="verge" && x>20 && x<33 && y< -2 ||
             (Limit=="shore" || Limit=="pinch") && y<(Limit=="shore"?5.4:6.1)-.38*Math.Max(0,x-15);
         public bool IsSea(double x,double y)=>IsWater(x,y);
         public bool StopRoad(double x,double y)=>Limit=="border" && x>34 && x<42;
@@ -278,7 +280,7 @@ internal static class CityBoulevardRegression
     // of the same corner. Check the whole turn before adding either arm.
     static void CheckClippedTurn()
     {
-        foreach(string mode in new[]{"open","reverse","modern","shore","pinch","skinny","away","old","gate","bridge",
+        foreach(string mode in new[]{"open","reverse","modern","shore","pinch","rail-root","verge","skinny","away","old","gate","bridge",
             "water","cliff","border","second","rail","roof","reserve","farm","proximity","station","twin"})
         {
             var ground=new WardTerrain{Limit=mode=="second"?"":mode};
@@ -294,7 +296,8 @@ internal static class CityBoulevardRegression
             Avenue(rear,first,(byte)(mode=="old"?2:5));
             if(mode=="bridge")g.Edges.Last().Bridge=true;
             Avenue(last,far,5);
-            Avenue(rear,new CityPoint(10,140),2);
+            if(mode=="rail-root")g.Insert(rear,new CityPoint(10,140),StreetClass.Rail,4);
+            else Avenue(rear,new CityPoint(10,140),2);
             Avenue(far,new CityPoint(far.X,90),2);
             // The rear street already serves both sides. A denied
             // corner must not trigger an unrelated orphan ward survey.
@@ -312,7 +315,8 @@ internal static class CityBoulevardRegression
                 Width=10,Depth=8,Centre=new CityPoint(27,8),Footprint=area});
             var initial=g.Encode();int begin=g.Edges.Count;
             layout.FinishApproaches(city);
-            bool expect=mode is "open" or "reverse" or "modern" or "shore";
+            bool narrow=mode=="shore" || mode=="verge";
+            bool expect=narrow || mode is "open" or "reverse" or "modern";
             if(!expect)
             {
                 if(!g.Encode().SequenceEqual(initial))throw new Exception($"incomplete or unsafe turn {mode}");
@@ -328,14 +332,65 @@ internal static class CityBoulevardRegression
                 var e=g.Edges[next];
                 int point=e.A==n?e.B:e.A;
                 var v=g.P(point)-g.P(n);
-                var expected=mode=="shore"?StreetClass.Street:StreetClass.Arterial;
-                if(e.Bridge || e.Class!=expected || CityPoint.Dot(direction,v.Normalized)<(mode=="shore" && steps==0?-.06:.93) ||
+                var expected=narrow?StreetClass.Street:StreetClass.Arterial;
+                if(e.Bridge || e.Class!=expected || CityPoint.Dot(direction,v.Normalized)<(narrow && steps==0?-.06:.93) ||
                     v.Length<1 || !CityAvenueConnections.DryShoulders(g,g.P(n),g.P(point),expected))
                     throw new Exception($"bad transition at {n} in {mode}");
                 steps++;n=point;direction=v.Normalized;prev=next;
             }
-            if(n!=end || g.Degree(end)!=2 || steps<4 || CityPoint.Dot(direction,(far-last).Normalized)<(mode=="shore"?.76:.93) ||
+            if(n!=end || g.Degree(end)!=2 || steps<4 || CityPoint.Dot(direction,(far-last).Normalized)<(narrow?.76:.93) ||
                 layout.FinishApproaches(city)!=0)throw new Exception("incomplete street turn "+mode);
+        }
+    }
+
+    // Both short arms of a raster-clipped cross street have just one
+    // junction between them. Keep front doors accessible at local width.
+    static void CheckClippedCross()
+    {
+        foreach(string mode in new[]{"empty","south","both","mirrored","through","long","rail","historic",
+            "station","span","twin","walls","reservation","gate","nonorthogonal","track","trunk","parallel"})
+        {
+            var ground=new WardTerrain();
+            ground.StreetGround=ground;
+            var city=new CityGrowth(new CitySite{Terrain=ground,HalfExtent=500}){Era=5};
+            var g=city.Graph;g.PlanEra=5;g.LimitedFrontage=true;
+            var hub=new CityPoint(115,0);
+            var south=new CityPoint(115,-25);
+            var north=new CityPoint(mode=="nonorthogonal"?145:115,mode=="long"?145:50);
+            var way=mode=="rail"?StreetClass.Rail:StreetClass.Street;
+            g.Insert(new CityPoint(0,0),hub,way,4);
+            g.Insert(hub,new CityPoint(240,0),way,4);
+            bool flip=mode=="mirrored";
+            var s=g.Edges[g.Insert(flip?hub:south,flip?south:hub,StreetClass.Arterial,4).Single()];
+            var n=g.Edges[g.Insert(flip?north:hub,flip?hub:north,StreetClass.Arterial,(byte)(mode=="historic"?2:4)).Single()];
+            var wall=new CityWall{Demolished=mode!="walls"};
+            city.Walls.Add(wall);
+            if(mode=="span")n.Bridge=true;
+            if(mode=="twin")city.Site.Twins=new[]{new CityTwinJoin{Centre=north}};
+            if(mode=="through")g.Insert(north,north+new CityPoint(100,0),StreetClass.Street,3);
+            if(mode=="station")city.Station=north;
+            if(mode=="reservation")(g.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(north,new CityPoint(1,0),5,4));
+            if(mode=="gate")wall.Gates.Add(south);
+            if(mode=="track")city.Site.PassengerCorridors=new[]{north};
+            if(mode=="trunk")city.Site.Trunks.Add(new[]{north,north+new CityPoint(80,10)});
+            if(mode=="parallel")city.Site.Trunks.Add(new[]{new CityPoint(132,-80),new CityPoint(132,120)});
+            var layout=new CityLayout();
+            void Home(CityPoint at)
+            {
+                var lot=new CityLot{Zone=CityZone.Slab};
+                lot.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.House,Centre=at,Width=9,Depth=8,
+                    Footprint=CityGeometry.Quad(at,new CityPoint(1,0),9,8)});
+                layout.Lots.Add(lot);
+            }
+            if(mode=="both" || mode=="mirrored")Home(north+new CityPoint(10,-7));
+            if(mode!="empty")Home(south+new CityPoint(10,3));
+            layout.FinishApproaches(city);
+            bool local=mode is "both" or "mirrored" or "south" or "empty";
+            bool Good(StreetEdge e,bool serves)=>!local ? e.Alive && e.Class==StreetClass.Arterial :
+                serves ? e.Alive && e.Class==StreetClass.Street : !e.Alive;
+            if(!Good(n,mode=="both" || mode=="mirrored") || !Good(s,mode!="empty") ||
+               !g.Edges[0].Alive || !g.Edges[1].Alive || layout.FinishApproaches(city)!=0)
+                throw new Exception($"unserved or over-wide grid crossing {mode} south={s.Alive}/{s.Class} north={n.Alive}/{n.Class}");
         }
     }
 

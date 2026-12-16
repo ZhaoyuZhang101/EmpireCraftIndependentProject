@@ -5,6 +5,85 @@ namespace Orbis.Flat
 {
     public sealed partial class CityLayout
     {
+        // A narrow industrial grid can clip BOTH ends of a proposed
+        // avenue, leaving one short bar across a local street. No through
+        // movement uses the bar. Keep access to actual addresses at the
+        // collector width. Run after all opportunities for a real junction.
+        int FitCroppedCrossStreets(CityGrowth city,CityParcelIndex property)
+        {
+            if(city.Site.Twins.Length!=0 || city.Walls.Count==0)return 0;
+            foreach(var wall in city.Walls)if(!wall.Demolished)return 0;
+            var g=city.Graph;
+            double width=g.PavedHalfWidth(StreetClass.Arterial);
+            int changes=0;
+            foreach(var arm in g.Edges)
+            {
+                if(!arm.Alive || arm.Bridge || arm.Era!=4 || arm.Class!=StreetClass.Arterial)continue;
+                int hub=g.Degree(arm.A)==1?arm.B:arm.A;
+                int end=arm.A==hub?arm.B:arm.A;
+                if(g.Degree(end)!=1 || g.Degree(hub)!=4)continue;
+                var a=g.P(hub);var b=g.P(end);var u=(b-a).Normalized;
+                bool left=false,right=false;
+                StreetEdge opposite=null;
+                foreach(int id in g.Nodes[hub].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e==arm || e.Bridge || e.Era!=4)continue;
+                    int peer=e.A==hub?e.B:e.A;
+                    var v=g.P(peer)-a;
+                    double dot=CityPoint.Dot(u,v.Normalized);
+                    if(e.Class==StreetClass.Arterial && id>arm.Id && g.Degree(peer)==1 && dot<-.9999)
+                        opposite=e;
+                    if(e.Class!=StreetClass.Street || v.Length<width*2 || Math.Abs(dot)>.01)continue;
+                    if(CityPoint.Cross(u,v)>0)left=true;else right=true;
+                }
+                if(opposite==null || !left || !right)continue;
+                var c=g.P(opposite.A==hub?opposite.B:opposite.A);
+                if((c-b).Length>96 || Protected(b,c))continue;
+                Fit(arm,b);
+                Fit(opposite,c);
+                changes++;
+                void Fit(StreetEdge edge,CityPoint tip)
+                {
+                    // Do not let an eave behind the junction reserve the
+                    // opposite side of the cross street.
+                    if(property.LastAddress(a,tip,width+11)>0)edge.Class=StreetClass.Street;
+                    else edge.Alive=false;
+                }
+            }
+            return changes;
+
+            bool Protected(CityPoint a,CityPoint b)
+            {
+                bool Near(CityPoint p,double margin=24)=>CityGeometry.SegmentDistance(p,a,b,out _)<margin;
+                bool CloseTo(CityPoint x,CityPoint y,double margin=24)=>Near(x,margin) || Near(y,margin) ||
+                    CityGeometry.Intersect(a,b,x,y,out _,out _) ||
+                    CityGeometry.SegmentDistance(a,x,y,out _)<margin ||
+                    CityGeometry.SegmentDistance(b,x,y,out _)<margin;
+                if(g.Reserves?.Blocked(a,b,width+4)==true || heritageIndex?.Blocked(a,b,width+4)==true ||
+                   city.Station.HasValue && Near(city.Station.Value,57))return true;
+                foreach(var wall in city.Walls)
+                {
+                    foreach(var gate in wall.Gates)if(Near(gate))return true;
+                    foreach(var path in wall.VillageRoads)
+                        if(CloseTo(path.A,path.B,24+path.HalfWidth))return true;
+                }
+                foreach(var gate in PreservedGates)if(Near(gate.Position) || Near(gate.Origin))return true;
+                foreach(var trunk in city.Site.Trunks)
+                    for(int i=0;i<trunk.Length;i++)
+                        if(i==0 ? Near(trunk[i]) : CloseTo(trunk[i-1],trunk[i]))return true;
+                if(city.Site.PassengerCorridors!=null)
+                    foreach(var p in city.Site.PassengerCorridors)if(Near(p))return true;
+                foreach(int id in g.EdgesNear(a,b,24))
+                {
+                    var e=g.Edges[id];
+                    if(!e.Bridge && e.Class<StreetClass.Trunk)continue;
+                    if(CloseTo(g.PA(e),g.PB(e)))return true;
+                }
+                return false;
+            }
+        }
+
         // A bay or a change of planning grid can clip both avenues
         // before the same corner. Round the turn wherever it fits. A
         // narrow strip of dry bank can instead carry a two-lane street.
@@ -57,8 +136,14 @@ namespace Orbis.Flat
             return count;
 
             CityPoint Back(StreetEdge e,int end)=>g.P(e.A==end?e.B:e.A);
-            bool Eligible(StreetEdge e,int end)=>e.Class==kind && e.Era>=4 && !e.Bridge &&
-                g.Degree(e.A==end?e.B:e.A)>=2;
+            bool Eligible(StreetEdge e,int end)
+            {
+                if(e.Class!=kind || e.Era<4 || e.Bridge)return false;
+                // A train line can add a node but cannot feed an avenue.
+                foreach(int id in g.Nodes[e.A==end?e.B:e.A].Edges)
+                    if(id!=e.Id && g.Edges[id].Alive && g.Edges[id].Class!=StreetClass.Rail)return true;
+                return false;
+            }
 
             CityPoint[] Round(CityPoint a,CityPoint b,CityPoint u,CityPoint v,double x,double y)
             {
@@ -85,9 +170,21 @@ namespace Orbis.Flat
             bool NearWater(CityPoint[] turn)
             {
                 var shore=(g.Survey as ICityRoadSurvey)?.StreetGround??g.Survey;
-                foreach(var p in turn)
-                    if(shore.IsWater(p.X,p.Y) || g.Survey.IsWater(p.X,p.Y) ||
-                        city.Site.Terrain?.IsWater(p.X,p.Y)==true)return true;
+                // A centreline may be dry while its sidewalk is in the
+                // inlet. Only a bank obstruction permits a narrower turn.
+                bool Wet(CityPoint p)=>shore.IsWater(p.X,p.Y) || g.Survey.IsWater(p.X,p.Y) ||
+                    city.Site.Terrain?.IsWater(p.X,p.Y)==true;
+                for(int i=1;i<turn.Length;i++)
+                {
+                    var a=turn[i-1];var b=turn[i];
+                    var edge=(b-a).Normalized.Perp*(half+.68);
+                    int n=Math.Max(1,(int)Math.Ceiling((b-a).Length));
+                    for(int j=0;j<=n;j++)
+                    {
+                        var p=CityPoint.Lerp(a,b,(double)j/n);
+                        if(Wet(p) || Wet(p-edge) || Wet(p+edge))return true;
+                    }
+                }
                 return false;
             }
 

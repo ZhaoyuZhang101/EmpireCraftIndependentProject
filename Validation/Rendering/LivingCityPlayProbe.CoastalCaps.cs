@@ -62,6 +62,20 @@ namespace Orbis.Flat
                              (-16.5291,864.5224,-22.7018,829.6035),
                              (57.5321,530.1665,-22.0712,454.1183)}
                 };
+                if(key==24 && expected.Length==2)
+                {
+                    var crossing=new CityPoint(-516.15706,767.49901);
+                    int hub=g.FindNode(crossing,.15);
+                    Check(hub>=0 && g.Degree(hub)==4,"missing peninsula street or local frontage");
+                    foreach(int id in g.Nodes[hub].Edges)
+                    {
+                        var e=g.Edges[id];
+                        if(!e.Alive)continue;
+                        int next=e.A==hub?e.B:e.A;
+                        Report($"PENINSULA street={id} {e.Class} end={g.P(next)} exits={g.Degree(next)}");
+                        if(e.Class!=StreetClass.Street || e.Bridge)errors++;
+                    }
+                }
                 var plots=demo.CityMaps.Access(key)?.Parcels;
                 var ground=((ICityRoadSurvey)plan.City.Site.Terrain).StreetGround;
                 var roads=g.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToArray();
