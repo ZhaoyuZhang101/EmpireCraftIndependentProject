@@ -275,7 +275,7 @@ namespace Orbis.Flat
             internal Vector2 Point, Direction, Stop;
             internal int Next;
             internal float Travel, StopDistanceSq, Waited;
-            internal bool CanQueue, Walking, InView, Crossing, Held, Door;
+            internal bool CanQueue, Walking, InView, Crossing, Held, Door, Returning;
         }
         readonly int[] sidewalkBins=new int[1024];
         readonly Pedestrian[] walkers=new Pedestrian[TownCrowdPopulation.Capacity];
@@ -339,13 +339,14 @@ namespace Orbis.Flat
             }
         }
 
-        // Pedestrians coming off a stripe have priority at its shared tip.
-        // For a shop turn, also consider anyone passing through the doorway.
-        // Ties at a common stop use the census index, independent of bin order.
+        // On the final step into a shop let the turning visitor finish
+        // before an approaching passer-by enters the doorway.
         static bool TakingDoor(in Pedestrian turn,in Pedestrian pass) =>
             turn.Door && turn.StopDistanceSq<.68f*.68f && pass.CanQueue && !pass.Crossing && pass.StopDistanceSq<0 &&
             Vector2.Dot(turn.Direction,pass.Direction)<-.7f && Vector2.Dot(pass.Point-turn.Stop,turn.Direction)>.01f;
 
+        // Pedestrians coming off a stripe have priority at its shared tip.
+        // Ties at a common stop use the census index, independent of bin order.
         static bool StopOccupied(in Pedestrian me,in Pedestrian other,bool otherFirst,bool turningAcross)
         {
             if(me.StopDistanceSq<0 || !me.Door && me.StopDistanceSq>=1.18f*1.18f)return false;
@@ -365,7 +366,7 @@ namespace Orbis.Flat
             walkers[i]=new Pedestrian
             {
                 Point=r.Position, Direction=dir, Travel=travel, Next=sidewalkBins[bin], Crossing=crossing,
-                CanQueue=!rest && r.Companion==null,
+                CanQueue=!rest && r.Companion==null, Returning=returning,
                 Walking=r.Motion==TownStreetMotion.Walk,
                 Waited=r.Motion==TownStreetMotion.Walk ? 0 : walkers[i].Waited+streetDelta
             };
@@ -435,7 +436,8 @@ namespace Orbis.Flat
                     // A person waiting to turn into a shop is yielding to
                     // this stream. Making the stream yield back can stop the
                     // entire block. A common destination still has one owner.
-                    bool turningAcross=other.Door && Vector2.Dot(me.Direction,other.Direction)<.1f &&
+                    float alignment=Vector2.Dot(me.Direction,other.Direction);
+                    bool turningAcross=other.Door && alignment<.1f &&
                         (me.Door || (other.Stop-me.Point).sqrMagnitude<.44f*.44f);
                     if(StopOccupied(in me,in other,j<i,turningAcross))
                     {
@@ -446,9 +448,15 @@ namespace Orbis.Flat
                         stopped=true;
                         continue;
                     }
+                    // At a sharp bend the front person has already turned.
+                    // On a shared itinerary follow its arclength through the
+                    // turn, even when the two current headings are orthogonal.
+                    bool followBend=alignment<.99f && other.CanQueue && me.Returning==other.Returning &&
+                        residents[i].Route==residents[j].Route && residents[i].Route.HasPassingRoom &&
+                        Mathf.Abs(other.Travel-me.Travel)<2*headway;
                     float lateral=d.x*me.Direction.y-d.y*me.Direction.x;
-                    if(Mathf.Abs(lateral)>=.385f)continue;
-                    if(!other.Walking && !turningAcross && (!other.CanQueue || other.Waited>me.Waited ||
+                    if(!followBend && Mathf.Abs(lateral)>=.385f)continue;
+                    if(!followBend && !other.Walking && !turningAcross && (!other.CanQueue || other.Waited>me.Waited ||
                        other.Waited==me.Waited && j<i))
                     {
                         // At a bend the earlier queue may face across this one.
@@ -462,10 +470,12 @@ namespace Orbis.Flat
                         }
                         if(!other.CanQueue)continue;
                     }
-                    if(Vector2.Dot(me.Direction,other.Direction)<.73f)continue;
+                    if(!followBend && alignment<.73f)continue;
                     // Project onto the same axis for both walkers. Otherwise
                     // two approaches to one pavement can each see a leader.
-                    float ahead=Vector2.Dot(d,me.Direction+other.Direction)*.5f;
+                    float ahead=followBend ? (me.Returning ? me.Travel-other.Travel : other.Travel-me.Travel)
+                                           : Vector2.Dot(d,me.Direction+other.Direction)*.5f;
+                    if(followBend && ahead>.01f)ahead=Mathf.Min(ahead,d.magnitude);
                     // Walkers arriving abreast at a merge cannot both be
                     // first. Break a sub-centimetre tie by stable census slot.
                     if(ahead<-.01f || ahead<=.01f && i<j)

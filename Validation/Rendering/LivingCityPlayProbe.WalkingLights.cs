@@ -185,8 +185,8 @@ namespace Orbis.Flat
                     testedEntry=true;
                 }
                 foreach(var car in street.Riders)
-                    if(car.Odometer==0 && street.ValidationStartsOnZebra(car))
-                        Report($"START-ZEBRA city={key} car={street.Riders.IndexOf(car)} pos={car.At} s={car.S:F2}");
+                    if(car.Odometer==0)
+                        Check(!street.ValidationStartsOnZebra(car),$"vehicle started on a zebra in city {key} at {car.At}, station {car.S:F2}");
                 var bridge=street.ValidationBridgeEntries();
                 Report($"WALK-RAIL city={key} spans={bridge.spans} tests={bridge.cases} failed={bridge.invalid} piercings={bridge.throughRail}");
                 Check(bridge.invalid==0 && bridge.throughRail==0,"a walk arrived through a bridge parapet or missed a bank");

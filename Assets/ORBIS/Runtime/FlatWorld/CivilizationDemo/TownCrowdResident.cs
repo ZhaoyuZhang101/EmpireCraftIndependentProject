@@ -350,6 +350,19 @@ namespace Orbis.Flat
             return true;
         }
 
+        // Two itineraries can first appear with both residents already
+        // working at the same doorway. Admit the second at the beginning
+        // of that turn. The first visitor then has time to finish the stop.
+        internal bool DelayFirstArrival(float clock)
+        {
+            float trip=(end-start)/stride;
+            float t=Mathf.Repeat(clock+phase,2*trip+stop+.6f);
+            bool home=t>=2*trip+stop;
+            if(home ? !homeBay : !marketBay || t<trip || t>=trip+stop)return false;
+            TrafficWait+=t-(home?2*trip+stop:trip)+DoorTurn/stride;
+            return true;
+        }
+
         // Red lights need a waiting area beside the junction. Keeping a
         // walking interval free at the tip lets people leave the perpendicular
         // stripe even while the street in front of this walker is closed.

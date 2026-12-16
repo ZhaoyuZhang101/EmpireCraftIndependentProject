@@ -210,6 +210,70 @@ namespace Orbis.Flat
             return (entered,-passed,longest);
         }
 
+        // The same pavement can fold around a corner before a shop queue.
+        // On an inside bend a whole stride of path can be just one shoulder
+        // width apart in the scene.
+        internal (float nearest,float release) ValidationShopBend(bool reverse)
+        {
+            var test=new LivingCitySurface(this){streetDelta=.10f};
+            float angle=-115*Mathf.Deg2Rad;
+            var way=new[]{new Vector2(-20,0),Vector2.zero,50*new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))};
+            if(reverse)Array.Reverse(way);
+            var route=new TownCrowdRoute(way,TownDistrict.Housing,0,0,null,true,null,
+                new[]{(0f,0f),(.275f,.275f),(.275f,.275f)});
+            for(int i=0;i<3;i++)test.residents.Add(new TownCrowdResident(site,i,null,route,80,false,i,3));
+            float nearest=float.MaxValue,release=float.MaxValue;
+            for(int tick=0;tick<=170;tick++)
+            {
+                test.QueueOnStreet();
+                test.ClearWalkers();
+                for(int i=0;i<3;i++)
+                {
+                    var r=test.residents[i];
+                    bool lead=i==0 && tick<80;
+                    float clock=Mathf.Max(0,tick-(i==0?80:0))*.1f;
+                    float station=21.06f-i*2.45f+(clock-r.TrafficWait)*r.Stride;
+                    float at=reverse?route.Length-station:station,side=reverse?-1:1;
+                    route.SampleLocal(at,side,out r.Position,out var axis,out _);
+                    r.Motion=lead || test.walkers[i].Held ? TownStreetMotion.Idle : TownStreetMotion.Walk;
+                    test.RememberWalker(i,r,axis*side,at,false,false,reverse,side);
+                    if(i>0 && tick<80)
+                        nearest=Mathf.Min(nearest,Vector2.Distance(test.residents[i-1].Position,r.Position));
+                    if(tick==170)release=Mathf.Min(release,station-20);
+                }
+            }
+            return (nearest,release);
+        }
+
+        internal bool ValidationFirstDoor()
+        {
+            var route=new TownCrowdRoute(new[]{new Vector2(-20,0),new Vector2(20,0)},
+                TownDistrict.Housing,0,0,null,true,null,new[]{(0f,0f),(.275f,.275f)});
+            foreach(bool home in new[]{false,true})
+            {
+                var r=new TownCrowdResident(site,0,null,route,80,false);
+                float door=home?r.NextStride(0,true):r.NextStride(route.Length,false);
+                bool tested=false;
+                for(float t=0;t<150;t+=.2f)
+                {
+                    r.ComputeScheduledState(t,out float d,out float lane,out _,out bool rest);
+                    if(!rest || Mathf.Abs(door-d)>.01f)continue;
+                    route.SampleLocal(d,lane,out var before,out _,out _);
+                    if(!r.DelayFirstArrival(t))return false;
+                    r.ComputeScheduledState(t-r.TrafficWait,out d,out lane,out bool returning,out rest);
+                    route.SampleLocal(d,lane,out var after,out _,out _);
+                    if(rest || returning!=home || Vector2.Distance(before,after)<1)return false;
+                    r.ComputeScheduledState(t+.1f-r.TrafficWait,out d,out lane,out _,out _);
+                    route.SampleLocal(d,lane,out var step,out _,out _);
+                    if((step-after).magnitude>r.Stride*.11f)return false;
+                    tested=true;
+                    break;
+                }
+                if(!tested)return false;
+            }
+            return true;
+        }
+
         // A vendor turning back to the pavement can emerge between two
         // paused customers. The queue must leave the doorway usable in
         // either order and recover if a street publication put them close.
@@ -381,46 +445,6 @@ namespace Orbis.Flat
             return gap;
         }
 
-        internal void DescribeContact(int i,string label,Vector3 prior,float earlier,Action<string> report)
-        {
-            var r=residents[i];
-            ref var w=ref walkers[i];
-            foreach(var car in Riders)
-            {
-                var d=r.Position-car.At;
-                var along=Vector2.Dot(d,car.Dir);
-                var across=d.x*car.Dir.y-d.y*car.Dir.x;
-                if(Mathf.Abs(along)>car.Half+.11f || Mathf.Abs(across)>car.Width+.11f)continue;
-                bool reverse=earlier>w.Travel;
-                bool present=r.Route.CrossingAhead(w.Travel,r.NextStride(w.Travel,reverse),reverse?-1:1,out var a,out var b);
-                bool reserved=PedestrianAhead(car.At,car.Dir,car.Half,car.Width);
-                bool line=present && AcrossVehicle(a,b,car.At,car.Dir,car.Half,car.Half,car.Width);
-                report($"CAR {label} id={Riders.IndexOf(car)} bus={car.Bus} speed={car.Speed:F3} p={car.At} " +
-                    $"direction={car.Dir} s={car.S:F3} uv={along:F3}/{across:F3} half={car.Half:F2}/{car.Width:F2} "+
-                    $"prev={prior} frame={earlier:F3}..{w.Travel:F3} reserved={reserved} stripe={present} {a}..{b} "+
-                    $"inPath={line} "+ValidationWalker(i));
-            }
-        }
-
-        internal void DescribeBridge(int i,Vector3 prior,Action<string> report)
-        {
-            var r=residents[i];
-            r.Route.SampleLocal(walkers[i].Travel,0,out var axis,out var dir,out _);
-            var at=new CityPoint(r.Position.x,r.Position.y);
-            var last=new CityPoint(prior.x,prior.z);
-            foreach(var b in plan.Layout.Bridges)
-            {
-                if(b.Height(at)==0 && b.Height(last)==0)continue;
-                var edge=plan.City.Graph.Edges[b.Edge];
-                report($"DECK {b.Edge} {b.Class} {b.Kind} {b.Start}..{b.End} "+
-                    $"span={b.Length:F3}m half={b.Half:F3}m peak={b.Rise:F3}m "+
-                    $"along={CityPoint.Dot(at-b.Start,b.Axis):F3} "+
-                    $"side={CityPoint.Dot(last-b.Start,b.Axis.Perp):F3}..{CityPoint.Dot(at-b.Start,b.Axis.Perp):F3} "+
-                    $"y={b.Height(last):F3}..{b.Height(at):F3} path={axis} dir={dir} "+
-                    $"road={plan.City.Graph.PA(edge)}..{plan.City.Graph.PB(edge)}");
-            }
-        }
-
         // A walker can be more than one second away from the far lane.
         // A car may not enter that lane or park on the crossing. An occupied
         // far lane must be visible from the near kerb, in both directions.
@@ -523,19 +547,10 @@ namespace Orbis.Flat
         }
         internal void ReportQueues(string name,Action<string> report)
         {
-            var waiting=Enumerable.Range(0,residents.Count)
-                .Where(i=>walkers[i].CanQueue && walkers[i].InView && walkers[i].Waited>3)
-                .OrderByDescending(i=>walkers[i].Waited).ToList();
-            report($"PAUSE {name} waiting={waiting.Count} arms={StreetSignals?.Arms.Count??0} yields={TrafficYields}");
-            foreach(int i in waiting.Take(4))
-            {
-                report($"PAUSE {name} wait={walkers[i].Waited:F1}s "+ValidationWalker(i));
-                for(int j=0;j<residents.Count;j++)
-                {
-                    if(i==j || (walkers[j].Point-walkers[i].Point).sqrMagnitude>=4)continue;
-                    report($"    near wait={walkers[j].Waited:F1}s "+ValidationWalker(j));
-                }
-            }
+            int waiting=0;
+            for(int i=0;i<residents.Count;i++)
+                if(walkers[i].CanQueue && walkers[i].InView && walkers[i].Waited>3)waiting++;
+            report($"PAUSE {name} waiting={waiting} arms={StreetSignals?.Arms.Count??0} yields={TrafficYields}");
         }
         internal string ValidationWalker(int i)
         {
@@ -711,6 +726,13 @@ namespace Orbis.Flat
                 Report($"OPPOSING both={both} entered={q.entered:F2}m passed={q.passed:F2}m close={q.close:F2}s");
                 Check(q.entered>-.05f && q.passed>1 && q.close<1.6f,
                     "the return stream and a doorstep arrival stopped each other");
+            }
+            Check(demo.Streets.ValidationFirstDoor(),"overlapping visits opened in the same doorway");
+            foreach(bool reverse in new[]{false,true})
+            {
+                var bend=demo.Streets.ValidationShopBend(reverse);
+                Report($"SHOP-BEND reverse={reverse} nearest={bend.nearest:F2}m release={bend.release:F2}m");
+                Check(bend.nearest>=.65f && bend.release>.5f,"a folded pavement compressed the queue at a bend");
             }
             foreach(bool busy in new[]{false,true})
             {
@@ -1045,7 +1067,6 @@ namespace Orbis.Flat
                         {
                             Report($"STEP {id} tick={tick} delta={delta.magnitude:F3}m from={last[i]} to={r.Feet} "+
                                 view.ValidationStep(i,previousTravel[i]));
-                            view.DescribeBridge(i,last[i],Report);
                         }
                         jump=Mathf.Max(jump,delta.magnitude);
                         gate?.Observe(last[i],r.Feet);
@@ -1056,8 +1077,6 @@ namespace Orbis.Flat
                     }
                     stuck[i]=step && walking && delta.sqrMagnitude<.0001f ? stuck[i]+1 : 0;
                     longestStop=Math.Max(longestStop,stuck[i]);
-                    var prior=last[i];
-                    float earlier=previousTravel[i];
                     previousTravel[i]=view.ValidationTravel(i);
                     last[i]=r.Feet;
                     velocity[i]=step && walking && moving[i] ? delta : default;
@@ -1075,7 +1094,6 @@ namespace Orbis.Flat
                         crossed++;
                         if(!walking)waiting++;
                         float gap=view.ValidationVehicleGap(r.Position);
-                        if(gap<=.1f)view.DescribeContact(i,$"{id} tick={tick} gap={gap:F4}",prior,earlier,Report);
                         if(gap<2)nearVehicle++;
                         if(gap<0)inVehicle++;
                     }
