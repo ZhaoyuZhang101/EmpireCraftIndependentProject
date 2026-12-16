@@ -1,6 +1,7 @@
 using UnityEngine;
 using Drive=Orbis.Flat.CityInteriorMotion.MillDrive;
 using Emergency=Orbis.Flat.CityInteriorMotion.Emergency;
+using Clinic=Orbis.Flat.CityInteriorMotion.Clinic;
 
 namespace Orbis.Flat
 {
@@ -62,6 +63,44 @@ namespace Orbis.Flat
                     return i==0 ? new(2.493f,-3.34f,0,LabourCycle.SitRead,"书斋 · 挑灯读书") :
                         new(-2.286f,-3.296f,0,LabourCycle.SitMeal,"堂屋 · 品茶");
             }
+        }
+
+        internal static float DrawerPull(float time)
+        {
+            const LabourCycle action=LabourCycle.OpenDrawer;
+            LabourPose.Grip(action,LabourPose.Playback(action,time),out var hand,out _);
+            return Mathf.Clamp(.557f-hand.z,0,Clinic.Pull);
+        }
+
+        // Reach the back of the long grinding table via its open east
+        // end. An early clock change can also reverse the walk mid-aisle.
+        internal static Vector3 ClinicAisle(Vector3 at,Vector3 target,float width,float depth)
+        {
+            float x=.64f+.37f/width,z=1.254f+.324f/depth;
+            if(at.x<x-.03f && target.x>x && target.z<z ||
+               target.x<x-.03f && at.x>x && at.z<z-.03f)
+                return new Vector3(x,target.y,z);
+            return target;
+        }
+
+        Chore ApothecaryTask(int i)
+        {
+            // Brief consultation, drawers, grinding and decoction advance
+            // with the same appointment as the municipal patient ledger.
+            float phase=BatchProgress,width=Mathf.Max(.48f,RoomScale.x),depth=Mathf.Max(.51f,RoomScale.z);
+            float x=Clinic.PositionX(width);
+            bool examining=phase<.26f && staffCount>=2;
+            if(i==1)return new(x,Clinic.PatientZ(depth),0,examining?LabourCycle.SitPulse:LabourCycle.SitRest,
+                examining?"伸腕候脉":phase<.76f?"候药":"听取医嘱");
+            if(i==2 || phase>=.76f && staffCount<3)
+                return new(3.027f,2.598f-.304f/depth,0,phase>=.76f?LabourCycle.Cook:LabourCycle.Inspect,
+                    phase>=.76f?"煎药分发":"核对药方");
+            if(phase<.26f || phase>=.76f)
+                return new(x,Clinic.DoctorZ(depth),180,examining?LabourCycle.TakePulse:LabourCycle.Converse,
+                    examining?"诊脉问症":phase<.26f?"问诊":"叮嘱用药");
+            if(phase<.46f)return new(Clinic.DrawerX-.116f/width,Clinic.DrawerHandle(depth),0,
+                LabourCycle.OpenDrawer,"按方抓药");
+            return new(Clinic.MortarX+.038f/width,Clinic.MortarZ+.425f/depth,180,LabourCycle.Press,"研磨药材");
         }
 
         Chore OccupationTask(int i)
@@ -151,11 +190,7 @@ namespace Orbis.Flat
                 case CityInteriorUse.TeaHouse:case CityInteriorUse.Bazaar:case CityInteriorUse.Supermarket:
                     return ServiceCounter(i);
                 case CityInteriorUse.Apothecary:
-                    if(i==2)return new(2.372f,-2.255f,0,LabourCycle.SitRest,"候诊听嘱");
-                    if(i==1)return new(3.063f,2.267f,0,LabourCycle.Cook,"煎药");
-                    if(opening)return new(2.325f,-.817f,180,LabourCycle.Sort,"诊脉问症");
-                    return closing ? new(-2.233f,2.339f,0,LabourCycle.Sort,"按方抓药") :
-                        new(-1.171f,1.345f,180,LabourCycle.Press,"研磨药材");
+                    return ApothecaryTask(i);
                 case CityInteriorUse.Hospital:
                     return MedicalTask(i);
                 case CityInteriorUse.School:case CityInteriorUse.Academy:

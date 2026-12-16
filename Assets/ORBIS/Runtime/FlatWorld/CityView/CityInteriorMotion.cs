@@ -169,6 +169,19 @@ namespace Orbis.Flat
             }
         }
 
+        // Patient and physician face each other across the pulse cushion.
+        // Coordinates describe the room, reaches describe the unscaled rig.
+        internal static class Clinic
+        {
+            internal const float CushionX=2.201f,CushionZ=-1.443f,Reach=.592f;
+            internal const float DrawerX=-1.076f,DrawerZ=2.89f,DrawerHeight=1.047f;
+            internal const float MortarX=-1.144f,MortarZ=1.033f,Pull=.176f;
+            internal static float DrawerHandle(float depth)=>DrawerZ-.124f-.557f/depth;
+            internal static float PositionX(float width)=>CushionX+.163f/width;
+            internal static float PatientZ(float depth)=>CushionZ-Reach/depth;
+            internal static float DoctorZ(float depth)=>CushionZ+Reach/depth;
+        }
+
         internal readonly struct Emergency
         {
             internal const float Entrance=-1.739f,BedX=2.779f,BedZ=2.265f,Admitted=.542f,

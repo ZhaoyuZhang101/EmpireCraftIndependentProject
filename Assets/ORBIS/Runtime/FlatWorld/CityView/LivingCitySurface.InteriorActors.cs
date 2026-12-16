@@ -294,6 +294,8 @@ namespace Orbis.Flat
                 // Route via a doorway when changing quarters.
                 goal=ThroughDoor(c.At,goal);
             }
+            else if(interiorUse==CityInteriorUse.Apothecary)
+                goal=ClinicAisle(c.At,goal,RoomScale.x,RoomScale.z);
             var delta=goal-c.At;
             if (delta.sqrMagnitude<.0064f)
             {
@@ -303,6 +305,7 @@ namespace Orbis.Flat
                 if((goal-task.Target).sqrMagnitude>=.0064f)return true;
                 c.Routine=routine;
                 c.Yaw=Mathf.MoveTowardsAngle(c.Yaw,task.Yaw,streetDelta*420f);
+                if(interiorUse==CityInteriorUse.Apothecary && Mathf.Abs(Mathf.DeltaAngle(c.Yaw,task.Yaw))>1)return true;
                 return false;
             }
             float d=Vector3.Scale(delta,RoomScale).magnitude;

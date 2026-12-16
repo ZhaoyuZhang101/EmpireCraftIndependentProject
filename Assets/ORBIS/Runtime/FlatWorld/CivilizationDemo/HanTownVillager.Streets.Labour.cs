@@ -10,7 +10,7 @@ namespace Orbis.Flat
         None,Till,Sow,Reap,Pick,Fell,Quarry,Pan,Net,Row,Hoist,Build,Sort,Inspect,Read,Track,Converse,Fodder,Water,
         // Append only. Saved field and construction cycles retain their indices.
         SitMeal,SitWrite,SitKeys,SitRest,SitRead,Wash,Cook,Knead,Serve,Teach,Press,Carry,Push,Pour,Rest,
-        Conduct, SetShot, Rebound, Survey, ServeStep, PushStep, CarryStep, Plane
+        Conduct, SetShot, Rebound, Survey, ServeStep, PushStep, CarryStep, Plane, TakePulse, SitPulse, OpenDrawer
     }
 
     internal readonly partial struct LabourPose
@@ -28,8 +28,9 @@ namespace Orbis.Flat
         internal readonly float Stroke;
         readonly Matrix4x4 trunk,neck,lower,upperL,foreL,handL,upperR,foreR,handR;
 
-        internal static int Count => (int)LabourCycle.Plane*Frames;
-        internal static bool Seated(LabourCycle job) => job>=LabourCycle.SitMeal && job<=LabourCycle.SitRead;
+        internal static int Count => (int)LabourCycle.OpenDrawer*Frames;
+        internal static bool Seated(LabourCycle job) => job>=LabourCycle.SitMeal && job<=LabourCycle.SitRead ||
+            job==LabourCycle.SitPulse;
         internal static readonly Vector3 SeatOffset=new(0,-.373f,-.386f);
         readonly bool seated;
         internal static float Period(LabourCycle job) => job switch
@@ -46,6 +47,7 @@ namespace Orbis.Flat
             LabourCycle.Press=>1.6f, LabourCycle.Carry=>2.8f, LabourCycle.Push=>2.1f,
             LabourCycle.Pour=>3.23f, LabourCycle.Rest=>5.56f, LabourCycle.Plane=>1.612f, LabourCycle.Conduct=>2.18f,
             LabourCycle.ServeStep or LabourCycle.PushStep or LabourCycle.CarryStep=>1,
+            LabourCycle.TakePulse=>3.29f,LabourCycle.SitPulse=>4.42f,LabourCycle.OpenDrawer=>2.88f,
             LabourCycle.SetShot or LabourCycle.Rebound=>4.26f, LabourCycle.Survey=>6.8f, _=>3.2f
         };
 
@@ -258,6 +260,22 @@ namespace Orbis.Flat
                     bend=-4+3*rock;head=2*swing;twist=6*rock;
                     l=new(-.17f,.972f,.268f+.024f*rock);
                     r=new(.176f,.962f+.061f*u,.258f+.073f*u);break;
+                // The two people breathe independently. Their hands share
+                // one wrist rest in metres, even on a stretched floor plan.
+                case LabourCycle.SitPulse:
+                    bend=13+2*rock;head=4+5*swing;twist=-3;
+                    l=new(-.163f,1.246f,.592f);
+                    r=new(.184f,.952f+.041f*u,.266f+.031f*swing);break;
+                case LabourCycle.TakePulse:
+                    bend=29+4*u;head=10+7*rock;twist=3*swing;
+                    r=new(.163f+.008f*swing,.961f+.008f*rock,.635f);
+                    l=new(-.124f,.895f+.036f*u,.449f+.02f*swing);
+                    grip=Quaternion.Euler(18,0,-12);break;
+                case LabourCycle.OpenDrawer:
+                    bend=8+3*rock;head=6+7*u;twist=-2*swing;
+                    r=new(.116f,1.109f,.557f-.176f*hit);
+                    l=new(-.114f,.958f+.044f*hit,.329f+.071f*u);
+                    grip=Quaternion.Euler(-12,0,-9);break;
                 case LabourCycle.SitRead:
                     bend=5;head=15+3*rock;
                     l=new(-.137f,1.161f+.017f*swing,.394f);

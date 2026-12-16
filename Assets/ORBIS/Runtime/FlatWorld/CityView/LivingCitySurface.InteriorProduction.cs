@@ -1,6 +1,7 @@
 using UnityEngine;
 using Piece=Orbis.Flat.CityInteriorPart;
 using Drive=Orbis.Flat.CityInteriorMotion.MillDrive;
+using Clinic=Orbis.Flat.CityInteriorMotion.Clinic;
 
 namespace Orbis.Flat
 {
@@ -388,7 +389,10 @@ namespace Orbis.Flat
                     if(active)OfficeMotion(t);
                     break;
                 case CityInteriorUse.Apothecary:
-                    if(active)
+                    float draw=active && OnTask(0,LabourCycle.OpenDrawer)?DrawerPull(t):0;
+                    Put(Piece.MedicineDrawer,Clinic.DrawerX,Clinic.DrawerHeight,Clinic.DrawerZ-draw/RoomScale.z);
+                    for(int j=0;j<3;j++)Outbound(Piece.Packet,-3.51f+j*.65f,.777f,-1.873f,.8f);
+                    if(active && (OnTask(0,LabourCycle.Cook) || OnTask(2,LabourCycle.Cook)))
                     {
                         Steam(3.036f,1.189f,3.112f,.832f);
                         Fire(3.04f,.181f,2.578f,.659f);

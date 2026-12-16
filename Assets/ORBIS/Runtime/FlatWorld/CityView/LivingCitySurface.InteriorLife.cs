@@ -65,10 +65,12 @@ namespace Orbis.Flat
                 return;
             }
             bool orderly=index>=4 && interiorUse==CityInteriorUse.Hospital;
-            if (resident.Outside01>.04f || LabourPose.Seated(job) || job==LabourCycle.Rest || index>1 && !orderly)return;
+            bool assistant=index==2 && interiorUse==CityInteriorUse.Apothecary;
+            if (resident.Outside01>.04f || LabourPose.Seated(job) || job==LabourCycle.Rest || index>1 && !orderly && !assistant)return;
             var chest=model*actors.UniformSocket(resident,job);
             switch(interiorUse)
             {
+                case CityInteriorUse.Apothecary when index!=1:
                 case CityInteriorUse.FishShop:case CityInteriorUse.TeaHouse when TeaKitchen:
                     Enqueue(InteriorProp(Piece.Apron),chest);
                     break;

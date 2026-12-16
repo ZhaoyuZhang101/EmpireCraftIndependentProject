@@ -191,7 +191,7 @@ namespace Orbis.Flat
             millSeconds=0;
             waterMill=interiorUse==CityInteriorUse.Mill && plan.City.Field.WaterDistanceAt(b.Centre)<128f;
             var art=new CityInteriorArt(interiorUse,plan.Era,interiorStyle,interiorKey,roomLevel,FloorCount(b),waterMill);
-            roomMesh=art.Furnish();
+            roomMesh=art.Furnish(RoomScale.x,RoomScale.z);
             int sections=art.ServiceSide!=0?4:3;
             for(int i=0;i<sections;i++)upperWalls[i]=art.UpperWall(i);
             if (FloorCount(b)>1)lowerStorey=art.Understorey();

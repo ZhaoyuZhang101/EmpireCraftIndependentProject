@@ -1,4 +1,5 @@
 using UnityEngine;
+using Clinic=Orbis.Flat.CityInteriorMotion.Clinic;
 
 namespace Orbis.Flat
 {
@@ -40,7 +41,21 @@ namespace Orbis.Flat
             }
         }
 
-        void Services()
+        void ConsultDesk(float width,float depth)
+        {
+            float x=Clinic.PositionX(width),z=Clinic.CushionZ;
+            Table(x,z,1.18f/width,.556f/depth);
+            Book(x+.313f/width,.771f,z+.079f/depth,accent);
+            Box(Clinic.CushionX,.771f,z-.066f/depth,.276f/width,.06f,.232f/depth,Teal);
+            Box(Clinic.CushionX,.831f,z-.066f/depth,.255f/width,.012f,.204f/depth,Canvas);
+            Stool(x,Clinic.PatientZ(depth),1);
+            Table(-2.855f,-1.873f,2.468f,.836f,.777f);
+            Rug(-2.855f,-2.704f,2.578f,.705f,textile);
+            Plant(-4.158f,.004f,-2.948f,.28f);
+            for(int i=0;i<3;i++)Stool(-4.016f+i*.703f,-.758f);
+        }
+
+        void Services(float widthScale,float depthScale)
         {
             switch(use)
             {
@@ -107,17 +122,17 @@ namespace Orbis.Flat
                     {
                         float x=-3.851f+i*.555f,y=.036f+row*.337f;
                         Box(x,y,3.322f,.551f,.332f,.813f,Walnut);
+                        if(i==5 && row==3)continue; // Working drawer, brass pull and herbs travel together.
                         Box(x,y+.031f,2.89f,.49f,.262f,.128f,Oak);
                         Box(x,y+.094f,2.815f,.194f,.114f,.038f,Cream);
                         Box(x,y+.04f,2.793f,.061f,.055f,.054f,Bronze);
                     }
                     Table(-1.412f,.831f,4.103f,.844f,.844f);
-                    m.Drum(-1.144f,.844f,.791f,.184f,.173f,.237f,Steel);
-                    m.Drum(-1.144f,1.017f,.791f,.187f,.019f,.194f,0x849638);
+                    m.Drum(Clinic.MortarX,.844f,Clinic.MortarZ,.184f,.173f,.237f,Steel);
+                    m.Drum(Clinic.MortarX,1.017f,Clinic.MortarZ,.187f,.019f,.194f,0x849638);
                     for(int i=0;i<3;i++)Pot(-2.979f+i*.476f,.843f,.871f,.184f,vols[1+i]);
                     Stove(3.039f,3.104f);
-                    Table(2.32f,-1.443f,1.161f,.714f);Book(2.592f,.771f,-1.288f,accent);
-                    Stool(2.372f,-2.255f,1);
+                    ConsultDesk(Mathf.Max(widthScale,.48f),Mathf.Max(depthScale,.51f));
                     break;
 
                 case CityInteriorUse.Hospital:

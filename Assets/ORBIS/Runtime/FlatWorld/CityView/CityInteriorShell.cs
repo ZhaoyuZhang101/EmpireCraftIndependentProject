@@ -209,7 +209,7 @@ namespace Orbis.Flat
             }
         }
 
-        internal Mesh Furnish()
+        internal Mesh Furnish(float widthScale=1,float depthScale=1)
         {
             Floorboards();
             switch (use)
@@ -228,7 +228,7 @@ namespace Orbis.Flat
                 case CityInteriorUse.Station: case CityInteriorUse.Metro: case CityInteriorUse.Harbour:
                 case CityInteriorUse.Parcel: case CityInteriorUse.Depot: case CityInteriorUse.Granary:
                 case CityInteriorUse.Farm: case CityInteriorUse.FishShop: Distribution();break;
-                default: Services();break;
+                default: Services(widthScale,depthScale);break;
             }
             return m.Finish("City / "+use+" · floor "+floor);
         }

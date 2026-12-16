@@ -14,7 +14,7 @@ namespace Orbis.Flat
         Timber,Panel,WoodCurl,CarvedDoor,Ingot,Spindle,MeatBasket,ProduceBasket,
         QuarryBlock,Ashlar,StoneChip,GrainSieve,SiftedGrain,
         MillPulley,MillCog,BeltStitch,RaceFoam,FlourStream,StretcherLegs,
-        Count
+        MedicineDrawer, Count
     }
 
     internal sealed partial class CityInteriorArt
@@ -29,6 +29,19 @@ namespace Orbis.Flat
                 p.Beam(new Vector3(x,y,z),new Vector3(a,b,c),size,size,color);
             switch(part)
             {
+                case CityInteriorPart.MedicineDrawer:
+                    B(0,.031f,0,.49f,.262f,.128f,Oak);
+                    B(0,.094f,-.075f,.194f,.114f,.038f,Cream);
+                    B(0,.04f,-.097f,.061f,.055f,.054f,Bronze);
+                    B(0,.047f,.267f,.469f,.042f,.422f,Walnut);
+                    for(int side=-1;side<=1;side+=2)
+                        B(side*.213f,.087f,.267f,.042f,.147f,.414f,Pine);
+                    for(int j=0;j<6;j++)
+                    {
+                        float x=(j%3-1)*.103f,z=.116f+j/3*.092f;
+                        p.Drum(x,.092f,z,.066f,.106f+.029f*(j%3),.041f,(j&1)==0?0x849638:Straw,6);
+                    }
+                    break;
                 case CityInteriorPart.DoorLeaf:
                     B(.371f,0,0,.726f,.786f,.093f,Oak);
                     B(.372f,.115f,-.049f,.568f,.556f,.023f,Pine);

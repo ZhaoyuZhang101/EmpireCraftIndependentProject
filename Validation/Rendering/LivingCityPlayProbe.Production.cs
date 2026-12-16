@@ -10,6 +10,7 @@ using UnityEngine.UIElements;
 using EC=EmpireCraft.Core;
 using Counter=Orbis.Flat.CityProvisions.Station;
 using Emergency=Orbis.Flat.CityInteriorMotion.Emergency;
+using Clinic=Orbis.Flat.CityInteriorMotion.Clinic;
 
 namespace Orbis.Flat
 {
@@ -64,6 +65,14 @@ namespace Orbis.Flat
             .Select(s=>$"{s.Slot}:{s.Task}/{s.Label}"));
         internal int[] ServingGuests()=>staff.Take(staffCount).Where(s=>s.Present)
             .Select(s=>s.Person.Person.Id).ToArray();
+        internal bool ClinicMatch(LabourCycle action)=>staffCount>=2 &&
+            (OnTask(0,action) || action==LabourCycle.Cook && OnTask(2,action) && OnTask(0,LabourCycle.Converse)) &&
+            OnTask(1,action==LabourCycle.TakePulse?LabourCycle.SitPulse:LabourCycle.SitRest);
+        internal bool DoctorClear()
+        {
+            var at=staff[0].At;
+            return at.x>.64f+.15f/RoomScale.x || at.z>1.254f+.13f/RoomScale.z;
+        }
 
         internal bool DeliveryDestination(CityBuilding b)
         {
@@ -125,6 +134,29 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        static void CheckClinicReach()
+        {
+            float gap=0,stroke=0,pull=0,rest=1;
+            for(int i=0;i<LabourPose.Frames;i++)
+            {
+                var patient=LabourPose.At(LabourCycle.SitPulse,i).Left-Vector3.forward*LabourPose.SeatOffset.z;
+                var doctor=LabourPose.At(LabourCycle.TakePulse,i).Right;
+                var hand=new Vector3(-doctor.x,doctor.y,2*Clinic.Reach-doctor.z);
+                gap=Mathf.Max(gap,Vector3.Distance(hand,patient));
+                Check(patient.y>=.848f && patient.y<.906f && hand.y>patient.y &&
+                    Mathf.Abs(patient.x+.163f)<.014f && Mathf.Abs(patient.z-Clinic.Reach)<.018f,
+                    "patient missed the pulse rest");
+                float time=LabourPose.Period(LabourCycle.OpenDrawer)*i/LabourPose.Frames;
+                float shift=LivingCitySurface.DrawerPull(time);
+                var grip=LabourPose.At(LabourCycle.OpenDrawer,i).Right;
+                float error=Vector3.Distance(new Vector3(.116f,1.103f,.557f-shift),grip);
+                stroke=Mathf.Max(stroke,error);
+                pull=Mathf.Max(pull,shift);rest=Mathf.Min(rest,shift);
+            }
+            Report($"CLINIC wrist gap={gap:F3}m handle error={stroke:F3}m travel={pull-rest:F3}m frames={LabourPose.Frames}");
+            Check(gap<.115f && stroke<.02f && pull-rest>.164f,"floating wrist or stuck medicine drawer");
+        }
+
         static void CheckFlourTransfers()
         {
             int samples=0, delivered=0;
@@ -537,6 +569,7 @@ namespace Orbis.Flat
             app.SetFieldSaveTestPause(true);
             CheckRainTickets();
             CheckFlourTransfers();
+            CheckClinicReach();
             CheckIndustrialMotion();
             CheckEmergencyMotion();
             CheckRetailMotion();
@@ -647,7 +680,8 @@ namespace Orbis.Flat
                         var b=use==CityInteriorUse.Bakery?choices.FirstOrDefault(v.DeliveryDestination)??choices[0]:choices[0];
                         v.SetInteriorMode(1);
                         Restore();
-                        int minute=use==CityInteriorUse.Factory?401:use==CityInteriorUse.Bakery?822:958;
+                        int minute=use==CityInteriorUse.Factory?401:use==CityInteriorUse.Bakery?822:
+                            use==CityInteriorUse.Apothecary?935:958;
                         v.InteriorMinuteOverride=minute;
                         await CentreOn(site.Offset(new Vector2((float)b.Centre.X,(float)b.Centre.Y)),ppt*64);
                         await Wait(()=>v.StreetsOpaque && v.ResidentCount>0 && v.InteriorReveal<.005f,"production census",35);
@@ -703,6 +737,28 @@ namespace Orbis.Flat
                         if(use==CityInteriorUse.Harbour)
                         {
                             v.SeekProduction(9.11f);Step(0);Shot(shot+"-haul");
+                        }
+                        if(use==CityInteriorUse.Apothecary)
+                        {
+                            Check(v.ClinicMatch(LabourCycle.TakePulse),"physician and patient missed the consultation");
+                            var patients=v.ServingGuests();
+                            foreach(var beat in new[]{(940,LabourCycle.OpenDrawer),(949,LabourCycle.Press),
+                                (958,LabourCycle.Cook),(965,LabourCycle.TakePulse)})
+                            {
+                                v.InteriorMinuteOverride=beat.Item1;
+                                int ticks=0;
+                                do
+                                {
+                                    Step(.12f);ticks++;
+                                    Check(v.DoctorClear() && patients.SequenceEqual(v.ServingGuests()),
+                                        "doctor walked through the dispensary or the roster changed during treatment");
+                                }while(!v.ClinicMatch(beat.Item2) && ticks<62);
+                                Check(v.ClinicMatch(beat.Item2) && v.InteriorFinishedPacks==Math.Min(3,v.InteriorShift.Awaiting),
+                                    "dispensary action or medicine stock diverged at "+beat.Item1+" "+v.TradeCrew());
+                                if(beat.Item2==LabourCycle.OpenDrawer){v.SeekProduction(1.74f);Step(0);}
+                                Report($"CLINIC minute={beat.Item1} ticks={ticks} packs={v.InteriorFinishedPacks} {v.TradeCrew()}");
+                                Shot(shot+"-"+beat.Item2);
+                            }
                         }
                         if(use==CityInteriorUse.Hospital)
                         {
