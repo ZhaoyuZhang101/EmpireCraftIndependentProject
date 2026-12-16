@@ -15,7 +15,7 @@ namespace Orbis.Flat
         readonly Mesh[] houses = new Mesh[4*HousesPerLevel];
         Mesh[] villageHouses;
         CityStreetHouses.Region region;
-        bool finest, primeDetail;
+        bool finest, primeDetail, drewLots;
         int modelFrame = -1;
 #if UNITY_EDITOR
         static readonly Unity.Profiling.ProfilerMarker districtSkyline=new("ORBIS.District.Skyline");
@@ -40,6 +40,7 @@ namespace Orbis.Flat
 
         void ReleaseHouses()
         {
+            drewLots = false;
             foreach (var mesh in houses) ReleaseModel(mesh);
             Array.Clear(houses,0,houses.Length);
             if(villageHouses!=null)
@@ -84,8 +85,13 @@ namespace Orbis.Flat
             // keeps roof detail from blinking when the wheel spring comes to rest.
             finest = frame.PixelsPerMetre > (finest ? 2.25f : 2.65f);
             var owner = districtOwner ?? this;
-            primeDetail = !finest && frame.PixelsPerMetre >= 2.15f &&
-                owner.fade >= .999f && owner.modelFrame != Time.frameCount;
+            // The opacity ramp is time based. Waiting for 100% can leave a
+            // fast camera no spare frames to prepare the bends behind the
+            // houses. Use idle slots after the first street pass instead.
+            // Neighbouring sheets still wait for the focus to finish fading.
+            primeDetail = drewLots && !finest && frame.PixelsPerMetre >= 2.15f &&
+                (districtOwner == null || owner.fade >= .999f) && owner.modelFrame != Time.frameCount;
+            drewLots = true;
             float r = SkylineRadius();
             var at = frame.Centre;
             bool approaching=districtOwner!=null && districtOwner.nextDistrictStretch>1 &&
