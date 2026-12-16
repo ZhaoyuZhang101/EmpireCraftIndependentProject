@@ -149,6 +149,63 @@ namespace Orbis.Flat
             return changed;
         }
 
+        // When a later ring cuts across an early radial, the last few
+        // metres can stick out beyond the kerb. Follow the entire old tail
+        // to its junction. Never shorten a trunk, occupied frontage, gate,
+        // station throat or an approach to a bridge.
+        static int RetireOverruns(CityGrowth city,CityParcelIndex plots)
+        {
+            if(city.Site.Twins.Length!=0)return 0;
+            var g=city.Graph;
+            double half=g.PavedHalfWidth(StreetClass.Arterial);
+            double limit=Math.Min(8.5,half*1.4);
+            var tail=new List<int>(4);
+            int count=0;
+            for(int tip=0;tip<g.Nodes.Count;tip++)
+            {
+                if(g.Degree(tip)!=1)continue;
+                tail.Clear();
+                double length=0;
+                int node=tip,previous=-1;
+                while(tail.Count<8)
+                {
+                    StreetEdge arm=null;
+                    foreach(int id in g.Nodes[node].Edges)
+                        if(id!=previous && g.Edges[id].Alive){arm=g.Edges[id];break;}
+                    if(arm==null || arm.Era>1 || arm.Class!=StreetClass.Arterial || arm.Bridge)break;
+                    int to=arm.A==node?arm.B:arm.A;
+                    var a=g.P(node);var b=g.P(to);
+                    length+=(b-a).Length;
+                    if(length>limit || plots.Blocked(a,b,half+2.5) ||
+                       g.Reserves!=null && g.Reserves.Blocked(a,b,half+2.5) ||
+                       city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<30)break;
+                    tail.Add(arm.Id);
+                    previous=arm.Id;node=to;
+                    if(g.Degree(node)!=2)break;
+                }
+                if(tail.Count==0 || g.Degree(node)!=3)continue;
+                CityPoint left=default,right=default;
+                int arms=0;
+                foreach(int id in g.Nodes[node].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || id==previous || e.Class!=StreetClass.Arterial || e.Era<2 || e.Bridge)continue;
+                    var ray=(g.P(e.A==node?e.B:e.A)-g.P(node)).Normalized;
+                    if(arms++==0)left=ray;else right=ray;
+                }
+                if(arms!=2 || CityPoint.Dot(left,right)>-.94)continue;
+                bool gate=false;
+                foreach(var wall in city.Walls)
+                    if(!wall.Demolished)
+                        foreach(var mark in wall.Gates)
+                            if((mark-g.P(tip)).Length<length+half+5)gate=true;
+                if(gate)continue;
+                foreach(int id in tail)g.Edges[id].Alive=false;
+                count+=tail.Count;
+            }
+            return count;
+        }
+
         int OpenGreenways(CityGrowth city)
         {
             var g=city.Graph;
@@ -168,6 +225,7 @@ namespace Orbis.Flat
             int removed=FinishBridgeApproaches(city,property);
             removed+=FinishShoreStreets(city,property);
             removed+=FoldAprons(city,property);
+            removed+=RetireOverruns(city,property);
             bool Minor(StreetEdge e)=>e.Alive && e.Era>=4 && !e.Bridge && e.Class<=StreetClass.Street;
             // A secondary fork which immediately rejoins the same avenue
             // must enclose a usable block. Otherwise it only consumes the

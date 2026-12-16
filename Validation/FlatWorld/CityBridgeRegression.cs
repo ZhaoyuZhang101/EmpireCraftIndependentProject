@@ -326,6 +326,46 @@ static class CityBridgeRegression
             }
             Check(yards.FinishApproaches(district)==0,"market driveway keeps moving");
         }
+        // A widened wall boulevard cuts the old radial just short of its
+        // end. A few metres of unused paving would become a yellow tooth.
+        foreach(int sign in new[]{-1,1})
+        foreach(string use in new[]{"empty","split","cross","field","roof","reserve","far","ramp","early"})
+        {
+            var ward=new CityGrowth(new CitySite{HalfExtent=250,Terrain=new Coast{Left=150,Right=169}}){Era=5};
+            var net=ward.Graph;
+            net.LimitedFrontage=true;
+            net.PlanEra=5;
+            var lots=new CityLayout();
+            var mouth=new CityPoint(72,0);
+            var p=new CityPoint(72+sign*(use=="far"?18:6.6),0);
+            void Road(CityPoint x,CityPoint y,StreetClass type,byte era)=>
+                net.Insert(sign>0?x:y,sign>0?y:x,type,era);
+            Road(new CityPoint(72,60),mouth,StreetClass.Arterial,(byte)(use=="early"?0:2));
+            Road(mouth,new CityPoint(72,-60),StreetClass.Arterial,2);
+            if(use=="split")
+            {
+                var q=CityPoint.Lerp(mouth,p,.48);
+                Road(mouth,q,StreetClass.Arterial,0);
+                Road(q,p,StreetClass.Arterial,0);
+            }
+            else Road(mouth,p,use=="ramp"?StreetClass.Trunk:StreetClass.Arterial,0);
+            if(use=="cross")Road(p,new CityPoint(p.X,-36),StreetClass.Street,1);
+            var post=p+new CityPoint(sign*8,0);
+            var polygon=CityGeometry.Quad(post,new CityPoint(1,0),2,3);
+            if(use=="reserve")(net.Reserves=new CityParcelIndex()).Add(polygon);
+            if(use=="field")lots.Lots.Add(new CityLot{Zone=CityZone.Field,Outline=polygon.ToList()});
+            if(use=="roof")
+            {
+                var lot=new CityLot();
+                lot.Buildings.Add(new CityBuilding{Centre=post,Footprint=polygon});
+                lots.Lots.Add(lot);
+            }
+            lots.FinishApproaches(ward);
+            bool trim=use=="empty" || use=="split";
+            Check((net.Degree(net.NodeAt(p))==0)==trim && net.Degree(net.NodeAt(mouth))==(trim?2:3),
+                $"old radial return {use} side {sign}");
+            Check(lots.FinishApproaches(ward)==0,"radial return changed on reopening");
+        }
         // The survey around an old ford can double back onto the same
         // upgraded ring. A 10 by 19 metre sliver cannot hold a frontage.
         // A real cross street, a parcel or an older protected gate stays.
