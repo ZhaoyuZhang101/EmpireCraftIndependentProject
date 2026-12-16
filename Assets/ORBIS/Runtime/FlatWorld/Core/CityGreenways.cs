@@ -160,6 +160,11 @@ namespace Orbis.Flat
             double half=g.PavedHalfWidth(StreetClass.Arterial);
             double limit=Math.Min(8.5,half*1.4);
             var tail=new List<int>(4);
+            CityBuilding market=null;
+            foreach(var plot in Facilities)
+                if(plot.Kind==CityBuildingKind.TradeMarket && plot.Facility?.Kind==plot.Kind &&
+                    !plot.Facility.Survey.HasValue && plot.Footprint?.Length==4 && plot.ContractIndex<0 &&
+                    !plot.DistrictWorks && plot.Landmark==CityLandmarkKind.None)market=plot;
             int count=0;
             for(int tip=0;tip<g.Nodes.Count;tip++)
             {
@@ -181,9 +186,10 @@ namespace Orbis.Flat
                        city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<30)break;
                     if(plots.FirstHit(a,b,half+2.5) is CityPoint[] roof)
                     {
+                        bool house=homes?.Contains(roof)==true &&
+                            length<CityStreetInk.Radius(arm.Class,g.RoadHalfWidth(arm.Class));
                         if(tail.Count!=0 || arm.Era!=0 || g.Degree(to)!=3 ||
-                           length>=CityStreetInk.Radius(arm.Class,g.RoadHalfWidth(arm.Class)) ||
-                           homes?.Contains(roof)!=true || heritageIndex?.Blocked(a,b,half+2.5)==true ||
+                           (!house && roof!=market?.Footprint) || heritageIndex?.Blocked(a,b,half+2.5)==true ||
                            plots.FirstHitExcept(a,b,half+2.5,roof)!=null)break;
                         opposite=roof;
                     }
@@ -202,12 +208,30 @@ namespace Orbis.Flat
                     if(arms++==0)left=ray;else right=ray;
                 }
                 if(arms!=2 || CityPoint.Dot(left.Normalized,right.Normalized)>-.94)continue;
-                if(opposite!=null && !FacesFormerRing(g.P(node),g.P(tip),left,right,opposite))continue;
+                CityWall formerGate=null;
+                if(opposite!=null)
+                {
+                    var root=g.P(node);var end=g.P(tip);
+                    var start=root+left;var finish=root+right;
+                    var ring=FormerRing(start,root,finish);
+                    if(ring==null)continue;
+                    if(opposite==market?.Footprint)
+                    {
+                        if(!MarketInside(start,root,finish,end))continue;
+                        formerGate=ring;
+                    }
+                    else if(!FacesFormerRing(start,root,finish,end,opposite))continue;
+                }
                 bool gate=false;
                 foreach(var wall in city.Walls)
                     if(!wall.Demolished || opposite!=null)
                         foreach(var mark in wall.Gates)
+                        {
+                            // The demolished gate on the retained ring node
+                            // stays connected on both sides of that node.
+                            if(wall==formerGate && (mark-g.P(node)).Length<CityStreetGraph.NodeEps)continue;
                             if((mark-g.P(tip)).Length<length+half+5)gate=true;
+                        }
                 if(gate)continue;
                 foreach(int id in tail)g.Edges[id].Alive=false;
                 count+=tail.Count;
@@ -217,24 +241,67 @@ namespace Orbis.Flat
             // A widened ring can cover a founding radial completely while
             // the round cap still protrudes on the map. Only disregard a
             // house facing the opposite kerb of that exact former wall.
-            bool FacesFormerRing(CityPoint root,CityPoint end,CityPoint u,CityPoint v,CityPoint[] roof)
+            CityWall FormerRing(CityPoint start,CityPoint root,CityPoint finish)
             {
+                var u=start-root;var v=finish-root;
                 if(CityPoint.Dot(u.Normalized,v.Normalized)>-.999999 ||
-                   Math.Min(u.Length,v.Length)<half)return false;
-                var start=root+u;var finish=root+v;
-                bool found=false;
+                   Math.Min(u.Length,v.Length)<half)return null;
                 foreach(var wall in city.Walls)
                 {
                     var ring=wall.RingStreet;
                     if(!wall.Demolished || ring==null)continue;
-                    for(int i=0;i<ring.Count && !found;i++)
+                    for(int i=0;i<ring.Count;i++)
                     {
                         var x=ring[i];var y=ring[(i+1)%ring.Count];
-                        found=(start-x).Length<.05 && (finish-y).Length<.05 ||
-                            (start-y).Length<.05 && (finish-x).Length<.05;
+                        if((start-x).Length<.05 && (finish-y).Length<.05 ||
+                            (start-y).Length<.05 && (finish-x).Length<.05)return wall;
                     }
                 }
-                if(!found)return false;
+                return null;
+            }
+
+            // A municipal market reserves its entire court as soon as work
+            // begins. Its far corner can enter the survey radius across the
+            // ring. Check a walk from the stall entrance to the inside kerb.
+            bool MarketInside(CityPoint start,CityPoint root,CityPoint finish,CityPoint end)
+            {
+                if(PreservedGates.Count!=0)return false;
+                foreach(var wall in city.Walls)if(!wall.Demolished)return false;
+                var inward=(finish-start).Normalized.Perp;
+                if(CityPoint.Dot(end-root,inward)>0)inward=inward*(-1);
+                if(CityPoint.Dot(root-end,inward)>half+.18)return false;
+                foreach(var p in market.Footprint)
+                    if(CityPoint.Dot(p-root,inward)<half+.35)return false;
+
+                var outwards=market.Axis.Perp*(-1);
+                if(CityPoint.Dot(outwards,inward)>0)return false;
+                var door=market.Centre+outwards*(market.Depth*.5);
+                var landing=door+outwards*1.8;
+                double toRing=CityGeometry.SegmentDistance(landing,start,finish,out double t);
+                if(t<=0 || t>=1 || toRing>market.Depth ||
+                   toRing+1.8>=CityGeometry.SegmentDistance(door,root,end,out _))return false;
+                var kerb=CityPoint.Lerp(start,finish,t)+inward*half;
+                return Clear(door,landing,market.Footprint) && Clear(landing,kerb,null);
+
+                bool Clear(CityPoint a,CityPoint b,CityPoint[] skip)
+                {
+                    const double radius=.75;
+                    if(plots.FirstHitExcept(a,b,radius,skip)!=null ||
+                       g.Reserves?.Blocked(a,b,radius)==true || heritageIndex?.Blocked(a,b,radius)==true)return false;
+                    int steps=Math.Max(1,(int)Math.Ceiling((b-a).Length/.5));
+                    var side=(b-a).Normalized.Perp*radius;
+                    for(int i=0;i<=steps;i++)
+                    for(int j=-1;j<=1;j++)
+                    {
+                        var p=CityPoint.Lerp(a,b,(double)i/steps)+side*j;
+                        if(g.Survey.StopRoad(p.X,p.Y) || g.Survey.IsWater(p.X,p.Y) || g.Survey.IsSteep(p.X,p.Y))return false;
+                    }
+                    return true;
+                }
+            }
+
+            bool FacesFormerRing(CityPoint start,CityPoint root,CityPoint finish,CityPoint end,CityPoint[] roof)
+            {
                 var front=roof[1]-roof[0];var inward=front.Normalized.Perp;
                 if(front.Length<1 || Math.Abs(CityPoint.Dot(inward,(finish-start).Normalized))>.001 ||
                     CityPoint.Dot(end-root,inward)>=0)return false;

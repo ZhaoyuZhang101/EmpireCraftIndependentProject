@@ -436,6 +436,85 @@ static class CityBridgeRegression
             }
             Check(sheet.FinishApproaches(ward)==0,"opposite-frontage trimming changed after reprint");
         }
+        // The old west gate already has a continuous boulevard before the
+        // market arrives. A new corner of its court enters the old survey
+        // radius even though both the stalls and door are on the inside.
+        foreach(int direction in new[]{1,-1})
+        foreach(string use in new[]{"empty","market","crew","live","retained","branch","field","station",
+            "reserve","side","blocked","wet","long","paid","other","bridge","bend","back",
+            "entrance","straddle","unknown","surveyed","historic","later","park"})
+        {
+            var land=new Coast{Left=102,Right=115};
+            var ward=new CityGrowth(new CitySite{HalfExtent=230,Terrain=land}){Era=5};
+            var net=ward.Graph;net.LimitedFrontage=true;net.PlanEra=5;
+            var ringA=new CityPoint(-11.031,0);var ringB=new CityPoint(19.032,use=="bend"?2:0);
+            var tip=new CityPoint(3.829,use=="long"?-6.1:-5.435);
+            int Road(CityPoint a,CityPoint b,byte era)=>
+                net.Insert(direction>0?a:b,direction>0?b:a,StreetClass.Arterial,era).Single();
+            int left=Road(ringA,default,2);
+            int right=Road(default,ringB,2);
+            int spur=Road(default,tip,0);
+            var wall=new CityWall{Demolished=use!="live",RingStreet=new(){ringA,ringB,new CityPoint(20,37)}};
+            wall.Gates.Add(use=="retained"?tip:default);
+            ward.Walls.Add(wall);
+            var sheet=new CityLayout();
+            var axis=new CityPoint(.123,.9924).Normalized*(use=="back"?-1:1);
+            var market=new CityBuilding{Kind=CityBuildingKind.TradeMarket,Centre=new CityPoint(.7145,use=="side"?-20.644:20.644),
+                Width=26,Depth=22,Axis=axis,Facility=new CityFacility(CityBuildingKind.TradeMarket,
+                    construction:use=="crew"?2:0)};
+            if(use=="entrance")
+            {
+                market.Axis=new CityPoint(-1,0);
+                market.Centre=tip+new CityPoint(0,-market.Depth*.5-6.5);
+            }
+            if(use=="straddle")market.Centre=tip;
+            if(use=="surveyed")market.Facility=new CityFacility(market.Kind,survey:market.Centre);
+            if(use=="historic")market.Landmark=CityLandmarkKind.DecoTower;
+            market.Footprint=CityGeometry.Quad(market.Centre,market.Axis,13.5,11.5);
+            var original=(CityPoint[])market.Footprint.Clone();
+            if(use!="empty")
+            {
+                var lot=new CityLot();lot.Buildings.Add(market);
+                sheet.Lots.Add(lot);sheet.Facilities.Add(market);
+            }
+            if(use=="field")sheet.Lots.Add(new CityLot{Zone=CityZone.Field,
+                Outline=CityGeometry.Quad(new CityPoint(4,-13),new CityPoint(1,0),2,2).ToList()});
+            if(use=="station")ward.Station=tip;
+            if(use=="reserve")(net.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(tip,new CityPoint(1,0),1,1));
+            if(use=="blocked")sheet.Facilities.Add(new CityBuilding{Footprint=CityGeometry.Quad(
+                new CityPoint(13.65,12),new CityPoint(1,0),.48,.48)});
+            if(use=="wet"){land.Left=13.25;land.Right=14.1;}
+            if(use=="unknown")net.Survey=null;
+            if(use=="later")net.Edges[spur].Era=1;
+            if(use=="park")(net.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(
+                new CityPoint(13.4,16),new CityPoint(1,0),1,1));
+            if(use=="paid")market.ContractIndex=1;
+            if(use=="other")market.Kind=CityBuildingKind.Academy;
+            if(use=="branch")net.Insert(tip,new CityPoint(20,-35),StreetClass.Street,1);
+            if(use=="bridge")net.Edges[left].Bridge=true;
+            sheet.FinishApproaches(ward);
+            bool trim=use is "empty" or "market" or "crew";
+            Check(net.Edges[spur].Alive!=trim,$"former gate reappeared at inside market {use} direction {direction}");
+            Check(net.Edges[left].Alive && net.Edges[right].Alive && net.Degree(net.NodeAt(default))==(trim?2:3),
+                $"market lost ring approach {use}");
+            if(use!="empty")Check(sheet.Facilities.Contains(market) && market.Footprint.SequenceEqual(original),
+                "street cleanup relocated the market");
+            var door=market.Centre-market.Axis.Perp*(market.Depth*.5);
+            if(use=="entrance")
+                Check(Math.Abs(CityGeometry.SegmentDistance(door,default,tip,out _)-6.5)<1e-6 &&
+                    net.Degree(net.NodeAt(tip))==1,"lost the only street serving the outside door");
+            if(use is "market" or "crew")
+            {
+                var approach=door-market.Axis.Perp*1.8;
+                double walk=CityGeometry.SegmentDistance(approach,default,ringB,out var t);
+                var kerb=ringB*t+new CityPoint(0,net.PavedHalfWidth(StreetClass.Arterial));
+                Check(t>.70 && t<.75 && Math.Abs((approach-kerb).Length-13.71)<.02 &&
+                    walk+1.8<CityGeometry.SegmentDistance(door,default,tip,out _) &&
+                    !CityGeometry.TouchesParcel(approach,kerb,.75,market.Footprint),
+                    "west market lost its clear walk to the inside kerb");
+            }
+            Check(sheet.FinishApproaches(ward)==0,"market frontage changed on reprint");
+        }
         // The survey around an old ford can double back onto the same
         // upgraded ring. A 10 by 19 metre sliver cannot hold a frontage.
         // A real cross street, a parcel or an older protected gate stays.
