@@ -20,10 +20,12 @@ namespace Orbis.Flat
             internal readonly CityLandmarkGeometry.Job Data=new();
             internal Task Pending;
             internal int Seen;
-            internal void Start(CityLandmarkSpec spec)
+            internal float ZoomOutFrom;
+            internal void Start(CityLandmarkSpec spec,float zoomOutFrom)
             {
                 Data.Set(spec);
                 Seen=Time.frameCount;
+                ZoomOutFrom=zoomOutFrom;
                 Pending=Task.Run(Data.Generate);
             }
         }
@@ -61,7 +63,7 @@ namespace Orbis.Flat
             return mesh;
         }
 
-        void RefineModel(CityLandmarkSpec spec)
+        void RefineModel(CityLandmarkSpec spec,float zoomOutFrom=0)
         {
             int free=-1;
             for(int i=0;i<skylineJobs.Length;i++)
@@ -78,7 +80,7 @@ namespace Orbis.Flat
                     return;
                 }
             }
-            if(free>=0)(skylineJobs[free]??=new SkylineJob()).Start(spec);
+            if(free>=0)(skylineJobs[free]??=new SkylineJob()).Start(spec,zoomOutFrom);
         }
 
         void StreamSkyline()
@@ -96,6 +98,7 @@ namespace Orbis.Flat
                 if(job?.Pending==null || !job.Pending.IsCompleted)continue;
                 job.Pending.GetAwaiter().GetResult();
                 job.Pending=null;
+                if(job.ZoomOutFrom>0 && (frame.PixelsPerMetre>=job.ZoomOutFrom || skylineBytes>=SkylineBudget))continue;
                 ulong key=job.Data.Request.Key;
                 if(now-job.Seen<4 && !skylineModels.ContainsKey(key))StoreModel(key,job.Data.Upload());
             }

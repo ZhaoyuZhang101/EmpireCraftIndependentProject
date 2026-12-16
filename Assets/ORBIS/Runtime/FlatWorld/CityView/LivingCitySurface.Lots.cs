@@ -17,6 +17,11 @@ namespace Orbis.Flat
         CityStreetHouses.Region region;
         bool finest, primeDetail;
         int modelFrame = -1;
+#if UNITY_EDITOR
+        static readonly Unity.Profiling.ProfilerMarker districtSkyline=new("ORBIS.District.Skyline");
+        static readonly Unity.Profiling.ProfilerMarker districtHomes=new("ORBIS.District.Homes");
+        static readonly Unity.Profiling.ProfilerMarker districtFacilities=new("ORBIS.District.Facilities");
+#endif
 
         // One extra build per camera frame across all visible districts. A required
         // build also consumes that allowance, so cold entry does no speculative work.
@@ -62,6 +67,12 @@ namespace Orbis.Flat
             }
         }
 
+        Mesh LotModel(CityBuilding b,Vector3 pos,float h,int variant)
+        {
+            if(plan.Era>=4 && CastOffscreenSkyline(b,pos,h,variant))return null;
+            return Model(b,variant);
+        }
+
         void DrawLots()
         {
             BeginRecoveryLots();
@@ -77,6 +88,8 @@ namespace Orbis.Flat
                 owner.fade >= .999f && owner.modelFrame != Time.frameCount;
             float r = SkylineRadius();
             var at = frame.Centre;
+            bool approaching=districtOwner!=null && districtOwner.nextDistrictStretch>1 &&
+                lastWideningFrame==Time.frameCount && skylineRise>0;
             for (int iz=Block(at.z-r); iz<=Block(at.z+r); ++iz)
             for (int ix=Block(at.x-r); ix<=Block(at.x+r); ++ix)
             {
@@ -86,7 +99,13 @@ namespace Orbis.Flat
                     float width = (float)b.Width, depth = (float)b.Depth;
                     var pos = P(b.Centre, .10f);
                     float h = SkylineHeight(b);
-                    if (!frame.Visible(pos + Vector3.up * (.5f*h), (width+depth+h)*.6f)) continue;
+                    var centre=pos+Vector3.up*(.5f*h);
+                    float radius=(width+depth+h)*.6f;
+                    if (!frame.Visible(centre,radius))
+                    {
+                        if(approaching)ConsiderDistrictTower(b,centre,radius);
+                        continue;
+                    }
                     if (DrawRecoveryLot(b,pos)) { HousesDrawn++; continue; }
                     if (b==OpenRoom || b==closingRoom)
                     {
@@ -95,8 +114,16 @@ namespace Orbis.Flat
                         continue;
                     }
                     int variant = CityStreetHouses.Variant(b.Centre);
-                    if (plan.Era>=4 && CastOffscreenSkyline(b,pos,h,variant)) continue;
-                    Mesh mesh = Model(b, variant);
+                    Mesh mesh;
+#if UNITY_EDITOR
+                    if(districtOwner!=null)
+                    {
+                        var group=IsSkyline(b)?districtSkyline:StreetHouse(b)?districtHomes:districtFacilities;
+                        using(group.Auto()) mesh=LotModel(b,pos,h,variant);
+                    }
+                    else
+#endif
+                        mesh=LotModel(b,pos,h,variant);
                     if (!mesh) continue;
                     var bounds = mesh.bounds;
                     // The local model origin need not be the lot centre (notably animal pens and kilns).

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -21,8 +22,11 @@ namespace Orbis.Flat
         readonly List<CityStreetJoin> connected=new();
         CityStreetJoin[] surveyed=Array.Empty<CityStreetJoin>(), inFlight;
         internal int JoinedSpans {get; private set;}
-        bool pavingFailed,wholePlan;
+        bool pavingFailed,wholePlan,earlyDistrictBed;
         int accessWait;
+        static readonly ProfilerMarker createStreetMesh=new("ORBIS.Paving.CreateMesh");
+        static readonly ProfilerMarker createBridgeCasters=new("ORBIS.Paving.BridgeCasters");
+        static readonly ProfilerMarker uploadStreetMesh=new("ORBIS.Paving.UploadMeshData");
 
         // Joined streets arrive as the map survey publishes each frontage.
         // Wait at most two displayed frames, and only where the old complete
@@ -75,26 +79,41 @@ namespace Orbis.Flat
 
         // Only detached layout data reaches the worker. The old mesh stays in the command
         // stream until its successor is uploaded, including while panning across a district.
-        void PrepareStreets()
+        void PrepareStreets(float promised=0)
         {
             connected.Clear();
             (districtOwner??this).Roads?.StreetConnections(site.Key,connected);
-            PrepareStreetBed();
+            PrepareStreetBed(promised);
         }
 
-        void PrepareStreetBed()
+        bool BedContains(float reach)
         {
+            var offset=frame.Centre-bedOrigin;
+            return Mathf.Max(Mathf.Abs(offset.x),Mathf.Abs(offset.z))+reach<=bedCoverage-64f;
+        }
+
+        float ExitRadius(float ppm,float limit)=>Mathf.Min(limit,frame.Radius*ppm/StartPpm);
+
+        void PrepareStreetBed(float promised=0)
+        {
+            float limit=plan.Era<4?1600f:1120f;
+            float reach=Mathf.Min(frame.Radius,limit);
             if (baking != null && baking.IsCompleted)
             {
-                if (baking.IsCompletedSuccessfully && Matches(inFlight))
+                // A reversed wheel can make an early extension obsolete. The
+                // valid bed stays installed; never drop a required expansion.
+                bool cancelled=earlyDistrictBed && promised<=bedCoverage-64f &&
+                    streetBed && BedContains(reach) && Matches(surveyed);
+                if (baking.IsCompletedSuccessfully && !cancelled && Matches(inFlight))
                 {
-                    var replacement = baking.Result.CreateMesh();
+                    Mesh replacement;
+                    using (createStreetMesh.Auto()) replacement=baking.Result.CreateMesh();
                     JoinedSpans=baking.Result.JoinedSpans;
                     if(districtOwner==null && plan.Era>=4)
                         waitForPeer=routes!=null && OnlyAddedAccess() ? 2 : 0;
                     surveyed=inFlight;
                     if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
-                    bridgeCasters=baking.Result.BridgeCasters();
+                    using (createBridgeCasters.Auto()) bridgeCasters=baking.Result.BridgeCasters();
                     DeckCount=baking.Result.BuiltBridges;
                     yards=baking.Result.Yards;
                     yardGeo=null;
@@ -113,7 +132,7 @@ namespace Orbis.Flat
                         if(transit!=null && !transit.UpdateFootways(ownWalks))ClearTransit();
                     }
                     replacement.hideFlags = HideFlags.DontSave;
-                    replacement.UploadMeshData(true);
+                    using (uploadStreetMesh.Auto()) replacement.UploadMeshData(true);
                     if (streetBed) UnityEngine.Object.Destroy(streetBed);
                     streetBed = replacement;
                     bedOrigin = bakingAt;
@@ -128,27 +147,32 @@ namespace Orbis.Flat
                 if(baking.IsCompletedSuccessfully)baking.Result.ReturnStaging();
                 baking = null;
                 inFlight = null;
+                earlyDistrictBed=false;
             }
             if (baking != null || pavingFailed) return;
-            var offset = frame.Centre - bedOrigin;
-            float reach = Mathf.Min(frame.Radius,plan.Era < 4 ? 1600f : 1120f);
-            float required = Mathf.Max(Mathf.Abs(offset.x), Mathf.Abs(offset.z)) + reach;
             bool same=Matches(surveyed);
-            if (streetBed && (wholePlan || required <= bedCoverage-64f))
+            if (streetBed && (wholePlan || BedContains(reach)))
             {
-                if(same){accessWait=0;return;}
-                if(accessWait<2 && OnlyAddedAccess()){accessWait++;return;}
+                if(same)
+                {
+                    accessWait=0;
+                    if(wholePlan || promised<=bedCoverage-64f || Mathf.Min(limit,reach+120f)<=bedCoverage-64f)return;
+                    // Neighbours can have a different metres-per-tile scale.
+                    // Only bring forward a survey which can reach the owner's
+                    // exit on its own, keeping the normal 64 m safety margin.
+                    if(districtOwner==null || ExitRadius(districtOwner.frame.PixelsPerMetre,limit)>
+                        ExitRadius(frame.PixelsPerMetre,limit)+96f-64f)return;
+                    earlyDistrictBed=true;
+                }
+                else if(accessWait<2 && OnlyAddedAccess()){accessWait++;return;}
             }
             accessWait=0;
             bakingAt = frame.Centre;
             bakingCoverage = Mathf.Max(510, reach + 240);
             // A wheel-out crosses the rest of street LOD in just a few frames.
             // Cover it with one survey. Do not enlarge a normal close pan.
-            if(streetBed && reach>bedCoverage-64f)
-            {
-                float outer=frame.Radius*frame.PixelsPerMetre/StartPpm;
-                bakingCoverage=Mathf.Max(bakingCoverage,Mathf.Min(outer,plan.Era<4?1600f:1120f)+96f);
-            }
+            if(streetBed && (earlyDistrictBed || reach>bedCoverage-64f))
+                bakingCoverage=Mathf.Max(bakingCoverage,ExitRadius(frame.PixelsPerMetre,limit)+96f);
             var centre = new CityPoint(bakingAt.x,bakingAt.z);
             float extent = bakingCoverage;
             var snapshot = plan;
@@ -222,7 +246,7 @@ namespace Orbis.Flat
             // Never block the camera or recycle a live job's streams.
             if(baking?.IsCompletedSuccessfully==true)baking.Result.ReturnStaging();
             baking = null;
-            pavingFailed = wholePlan = false;
+            pavingFailed = wholePlan = earlyDistrictBed = false;
         }
     }
 }

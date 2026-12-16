@@ -144,20 +144,24 @@ namespace Orbis.Flat
         Mesh CitySkylineModel(CityBuilding b,int variant,bool casterOnly=false)
         {
             if(!IsSkyline(b))return null;
-            skylineStyle??=CityModernModels.StyleOf(family);
             if(skylineDetailFrame!=Time.frameCount)
             {
                 skylineDetailFrame=Time.frameCount;
                 skylineNear=frame.PixelsPerMetre>(skylineNear?6.35f:7.64f);
             }
+            int level=casterOnly ? 0:skylineNear?2:finest?1:0;
+            return (districtOwner??this).RequestModel(SkylineSpec(b,variant,level));
+        }
+
+        CityLandmarkSpec SkylineSpec(CityBuilding b,int variant,int level)
+        {
+            skylineStyle??=CityModernModels.StyleOf(family);
             uint seed=RoomKey(b);
             int look=(variant+6*(int)((seed>>13)&1))%12;
             int corner=CityLandmarkSpec.NeedsCorner(b)?FrontCorner(b):0;
-            int level=casterOnly ? 0:skylineNear?2:finest?1:0;
             bool entry=MetroEntrance(b);
             int line=entry?metro?.For(b)?.Route.Number??0:0;
-            var spec=new CityLandmarkSpec(b,look,corner,level,skylineStyle.Value,plan.Era==4,entry,line);
-            return (districtOwner??this).RequestModel(spec);
+            return new CityLandmarkSpec(b,look,corner,level,skylineStyle.Value,plan.Era==4,entry,line);
         }
 
         void ReleaseSkyline()

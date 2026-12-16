@@ -15,6 +15,7 @@ namespace Orbis.Flat
         internal PlanetLocation ChartCentre => projection.Center;
         internal bool ReturningFromTown => townZoomReturning;
         internal float StreetTilt => townOblique ? TownTilt : 0f;
+        internal float StreetZoomOutRatio => !atlasMode && targetZoom>zoom ? Mathf.Exp((targetZoom-zoom)*ZoomRate) : 1f;
         internal float CityMetresPerTile { get; private set; }
 
         // Transition from minimum-size transport symbols to the same physical metre
