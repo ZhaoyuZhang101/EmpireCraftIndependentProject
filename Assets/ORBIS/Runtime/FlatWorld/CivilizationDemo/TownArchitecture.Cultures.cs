@@ -276,13 +276,32 @@ namespace Orbis.Flat
 
         // Straight rafters and short courses retain the stepped, hand-built edges at close zoom.
         static void Pitched(Form a, Bay b, float w, float d, float y, float rise, float ridgeRatio,
-            uint roof, uint fascia, bool transverse = false)
+            uint roof, uint fascia, bool transverse = false, bool guildRoof = false)
         {
             float topW = transverse ? 0 : w * ridgeRatio, topD = transverse ? d * ridgeRatio : 0;
             a.Box(b.x,y-.08f,b.z,w,.09f,d,fascia);
             Taper(a,b.x,y,b.z,w,d,rise,topW,topD,roof);
             a.Box(b.x,y+rise-.022f,b.z,Mathf.Max(.085f,topW+.065f),.075f,Mathf.Max(.085f,topD+.065f),fascia);
             if (a.simple) return;
+            if(guildRoof)
+            {
+                // The public hall has a broad, nearly flat-pitched roof. Keep
+                // the slate joints in the two sloped planes, inside the eaves.
+                for(int sign=-1;sign<=1;sign+=2)
+                {
+                    Vector3 Tile(float t,float run,float lift) =>
+                        P(b.x+sign*(1-t)*w*.5f,y+t*rise+lift,b.z+Mathf.Lerp(d,topD,t)*run*.5f);
+                    for(int i=1;i<9;i++)
+                    {
+                        float t=i/9f,u=t*2-1;
+                        a.Quad(Tile(t,-.99f,.013f),Tile(t,.99f,.013f),
+                            Tile(t+.014f,.99f,.013f),Tile(t+.014f,-.99f,.013f),Vector3.up,Shade(roof,-36));
+                        a.Quad(Tile(.01f,u,.017f),Tile(.99f,u,.017f),
+                            Tile(.99f,u+.016f,.017f),Tile(.01f,u+.016f,.017f),Vector3.up,Shade(roof,-22));
+                    }
+                }
+                return;
+            }
             for (int row = 1; row < 4; row++)
             {
                 float t = row / 4f;
@@ -874,15 +893,97 @@ namespace Orbis.Flat
                     a.Box(b.Left+b.w*i/(count*2-1f),b.Top-.07f,z,.064f,.085f,.06f,p.beam);
         }
 
+        internal static bool IsGuildHall(Mesh mesh,bool simplified) => ReferenceEquals(mesh,
+            buildings[PrototypeIndex(CultureStyle.Germanic,TownBuildingKind.Hall,0)*2+(simplified?1:0)]);
+
         static void TimberHall(Form a, Bay b, Pigments p)
         {
-            Shell(a,b,p,true);
-            HalfTimber(a,b,p);
-            Pitched(a,b,b.w+.28f,b.d+.36f,b.Top,.88f,.96f,p.roof,p.beam,true);
+            if(b.kind==TownBuildingKind.Hall)GuildHallBays(a,b,p);
+            else
+            {
+                Shell(a,b,p,true);
+                HalfTimber(a,b,p);
+            }
+            Pitched(a,b,b.w+.28f,b.d+.36f,b.Top,.88f,.96f,p.roof,p.beam,true,b.kind==TownBuildingKind.Hall);
+            if(b.kind==TownBuildingKind.Hall)return;
             Vector3 crest=P(b.x,b.Top+.84f,b.Front-.19f);
             for(int side=-1;side<=1;side+=2)
                 a.Beam(P(b.x+side*b.w*.5f,b.Top+.025f,crest.z),crest,.105f,.11f,p.beam);
             a.Beam(P(b.x,b.Top,crest.z),crest,.10f,.10f,p.beam);
+        }
+
+        // The public hall often faces a second street across its courtyard.
+        // Carry the timber frame and tall leaded glazing around all four sides.
+        static void GuildHallBays(Form a,Bay b,Pigments p)
+        {
+            a.Box(b.x,b.floor,b.z,b.w,b.h,b.d,p.wall);
+            a.Box(b.x,b.floor,b.z,b.w+.09f,.215f,b.d+.09f,p.baseStone);
+            a.Box(b.x,b.Top-.144f,b.z,b.w+.082f,.144f,b.d+.082f,p.beam);
+            for(int face=0;face<4;face++)
+            {
+                bool side=face>=2;
+                int sign=(face&1)==0?-1:1;
+                float span=side?b.d:b.w;
+                int bays=side?3:5;
+                float step=span/bays;
+                var wall=side?new ShopWall(a,b.x+sign*b.w*.5f,b.z,sign,true):
+                    new ShopWall(a,b.x,b.z+sign*b.d*.5f,sign);
+                wall.Panel(0,b.floor+.525f,span,.075f,.027f,p.beam);
+                for(int i=0;i<=bays;i++)
+                    wall.Panel((i/(float)bays-.5f)*(span-.083f),b.floor+.215f,.083f,b.h-.36f,.036f,p.beam);
+                for(int i=0;i<bays;i++)
+                {
+                    float x=(i+.5f)*step-span*.5f;
+                    if(face==0 && i==2)
+                    {
+                        Opening(a,b,p,b.x,b.Front,.73f,b.h*.78f);
+                        continue;
+                    }
+                    float width=step*.60f,y=b.floor+.684f;
+                    wall.Panel(x,y-.051f,width+.11f,.84f,.019f,p.beam);
+                    bool shutter=face==1 && i==0 || face==3 && i==2;
+                    wall.Panel(x,y,width,.726f,.028f,shutter?0x76513bu:(i+face)%3==0?0x667979u:0x394f53u);
+                    if(!a.simple)
+                    {
+                        wall.Panel(x,y+.486f,width,.036f,.034f,shutter?p.beam:0xc4ae84u);
+                        if(shutter)wall.Panel(x,y+.153f,width,.036f,.034f,p.beam);
+                        else wall.Panel(x,y,.037f,.726f,.038f,0xc4ae84);
+                        wall.Panel(x,y-.069f,width+.155f,.068f,.051f,0xb7a48a);
+                    }
+                }
+                // Short braces sit below the sill, leaving the glazing clear.
+                for(int end=-1;end<=1;end+=2)
+                {
+                    Vector3 along=side?Vector3.forward:Vector3.right;
+                    Vector3 outward=(side?Vector3.right:Vector3.forward)*sign;
+                    var lo=P(b.x,b.floor+.202f,b.z)+outward*((side?b.w:b.d)*.5f+.023f)+along*(end*(span*.5f-.08f));
+                    var hi=lo-along*(end*step*.44f)+Vector3.up*.325f;
+                    var edge=Vector3.up*.075f;
+                    a.Quad(lo,hi,hi+edge,lo+edge,outward,p.beam);
+                }
+                if(side)continue;
+                float z=b.z+sign*(b.d*.5f+.188f);
+                var gable=new ShopWall(a,b.x,z,sign);
+                var peak=P(b.x,b.Top+.81f,z);
+                a.Tri(P(b.Left+.18f,b.Top,z),P(b.Right-.18f,b.Top,z),peak,Vector3.forward*sign,0xc5ad86);
+                var faceOffset=Vector3.forward*(sign*.018f);
+                for(int end=-1;end<=1;end+=2)
+                {
+                    var foot=P(b.x+end*b.w*.477f,b.Top,z)+faceOffset;
+                    var apex=peak+faceOffset;
+                    var trim=Vector3.up*.064f;
+                    a.Quad(foot,apex,apex+trim,foot+trim,Vector3.forward*sign,p.beam);
+                }
+                gable.Panel(0,b.Top+.024f,b.w-.21f,.068f,.009f,p.beam);
+                for(int i=-2;i<=2;i++)
+                {
+                    float height=.61f-Mathf.Abs(i)*.16f;
+                    gable.Panel(i*.507f,b.Top+.084f,.068f,height,.013f,p.beam);
+                }
+                if(a.simple)continue;
+                for(int i=-1;i<=1;i+=2)
+                    for(int j=0;j<3;j++)gable.Panel(i*.245f,b.Top+.19f+j*.083f,.256f,.047f,.011f,0x56483e);
+            }
         }
 
         static void TurfHall(Form a, Bay b, Pigments p)

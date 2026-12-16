@@ -715,28 +715,98 @@ namespace Orbis.Flat
             }
         }
 
+        // The flue and stair are mirrored as one instance with the facade.
+        // Smoke is placed from this socket, in the actual submitted transform.
+        internal static readonly Vector3 BrickLoftFlue=new(.826f,5.30f,.812f);
+
+        internal static bool IsBrickLoft(Mesh mesh,bool simplified) =>
+            modernBuildings.TryGetValue(((int)TownBuildingKind.Workshop,1,simplified),out var loft) &&
+            ReferenceEquals(mesh,loft);
+
         static void BrickLoft(Form a)
         {
             const float w = 2.70f, d = 1.94f, cx = -.20f, cz = .23f, fh = 1.30f;
             const int floors = 3;
-            float h = floors * fh;
-            a.Box(cx, 0, cz, w, h, d, MBrick);
-            WindowGrid(a, cx, cz, w, d, 0f, floors, fh, 4, 3, MGlassDark, MDarkMetal, winH: .66f);
-            if (!a.simple)
-                for (int f = 0; f < floors; f++)
-                    a.Box(cx, f * fh + fh * .86f, cz - d * .5f - .04f, w + .02f, .06f, .08f, MBrickDark);
-            // Restored factory chimney & black steel fire stair on the side
-            a.Round(cx + w * .38f, h, cz + d * .30f, .20f, .20f, 1.40f, .80f, MBrickDark, 8);
-            a.Box(cx - w * .5f - .18f, 0, cz, .30f, h, .70f, MDarkMetal);
-            // Sawtooth north-light roof
+            const float h=floors*fh, front=cz-d*.5f, back=cz+d*.5f;
+            const uint brick=0x946453,stone=0xb3aa95,sill=0x71584a,roof=0x626e71;
+            a.Box(cx,0,cz,w,h,d,brick);
+            // Project each sash on the wall once. Keeping the same openings at
+            // both distances avoids the previous two-to-four window jump.
+            for(int face=0;face<4;face++)
+            {
+                bool side=face>=2;
+                int sign=(face&1)==0?-1:1;
+                float span=side?d:w;
+                var wall=side?new ShopWall(a,cx+sign*w*.5f,cz,sign,true):
+                    new ShopWall(a,cx,cz+sign*d*.5f,sign);
+                int count=side?3:4;
+                float bay=span/count;
+                wall.Panel(0,0,span,.19f,.032f,0x605952);
+                wall.Panel(0,h-.10f,span,.10f,.05f,stone);
+                for(int floor=0;floor<floors;floor++)
+                {
+                    if(floor>0)wall.Panel(0,fh*floor-.057f,span,.089f,.04f,sill);
+                    for(int i=0;i<count;i++)
+                    {
+                        // Entrance and fire stair occupy their own bays.
+                        if((face==0 && floor==0 && (i==1 || i==2)) || (face==2 && i==1))continue;
+                        float at=(i+.5f)*bay-span*.5f;
+                        uint glass=(i+floor+face)%3==0?0x556d71u:0x425861u;
+                        wall.Window(at,fh*floor+.29f,bay*.665f,.775f,glass);
+                    }
+                }
+                if(!a.simple)
+                    for(int i=0;i<=count;i++)
+                        wall.Panel((i/(float)count-.5f)*(span-.076f),.19f,.076f,h-.29f,.031f,0x825846);
+            }
+            var street=new ShopWall(a,cx,front,-1);
+            street.Panel(0,0,1.07f,1.13f,.039f,0x332f2b);
+            street.Panel(0,.035f,.95f,1.023f,.045f,0x45615d);
+            street.Panel(0,1.115f,1.22f,.09f,.085f,stone);
+            street.Panel(0,.74f,.85f,.228f,.055f,0x8da9a8);
+            street.Panel(0,.035f,.035f,1.023f,.061f,MDarkMetal);
+            var flue=BrickLoftFlue;
+            a.Round(flue.x,h,flue.z,.20f,.20f,flue.y-h-.008f,.80f,0x764d40,8);
+            var lip=flue+Vector3.right*.122f;
+            for(int j=1;j<=8;j++)
+            {
+                float angle=j*Mathf.PI*.25f;
+                var point=flue+P(Mathf.Cos(angle)*.122f,0,Mathf.Sin(angle)*.122f);
+                a.Tri(flue,lip,point,Vector3.up,0x292322);
+                lip=point;
+            }
+            if(!a.simple)a.Round(flue.x,flue.y-.148f,flue.z,.188f,.188f,.088f,1,stone,8);
+            a.Box(cx-w*.5f-.175f,0,cz,.29f,h,.70f,MDarkMetal);
+            var stair=new ShopWall(a,cx-w*.5f-.33f,cz,-1,true);
+            for(int f=0;f<floors;f++)stair.Panel(0,f*fh+.24f,.56f,.79f,0,0x637678);
+            // Cap both ends of each sawtooth and give its north light a steel
+            // transom. The three bays and the stack silhouette stay fixed.
             for (int i = 0; i < 3; i++)
             {
                 float l = cx - w * .5f + i * w / 3f, r = l + w / 3f;
                 Vector3 lf = P(l, h, cz - d * .5f), rf = P(r, h + .45f, cz - d * .5f), rear = Vector3.forward * d;
-                a.Quad(lf, rf, rf + rear, lf + rear, Vector3.up, MRoofDark);
-                a.Quad(rf, rf + rear, P(r, h, cz + d * .5f), P(r, h, cz - d * .5f), Vector3.right, MGlassLight);
+                a.Quad(lf,rf,rf+rear,lf+rear,Vector3.up,i==1?0x758082u:roof);
+                a.Tri(lf,rf,P(r,h,front),Vector3.back,brick);
+                a.Tri(lf+rear,rf+rear,P(r,h,back),Vector3.forward,brick);
+                a.Quad(rf,rf+rear,P(r,h,back),P(r,h,front),Vector3.right,0x8ca6a9);
+                var light=new ShopWall(a,r,cz,1,true);
+                light.Panel(0,h+.391f,d,.059f,.01f,MDarkMetal);
+                if(!a.simple)
+                {
+                    // Standing seams meet the transoms on the sloped panels.
+                    for(int rib=1;rib<=5;rib++)
+                    {
+                        float ratio=rib/6f;
+                        light.Panel((ratio-.5f)*d,h,.024f,.391f,.01f,0x526263);
+                        var offset=rear*ratio+Vector3.up*.010f;
+                        var seam=Vector3.forward*.018f;
+                        a.Quad(lf+offset,rf+offset,rf+offset+seam,lf+offset+seam,Vector3.up,0x48545a);
+                    }
+                    var cap=rf+Vector3.up*.014f;
+                    var fold=(lf-rf)*.041f;
+                    a.Quad(cap,cap+rear,cap+rear+fold,cap+fold,Vector3.up,0x839394);
+                }
             }
-            a.Box(cx, .06f, cz - d * .5f - .05f, .80f, 1.20f, .05f, MGlassLight);
         }
 
         static void CbdSpire(Form a)

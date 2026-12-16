@@ -141,7 +141,14 @@ namespace Orbis.Flat
                         continue;
                     }
                     var foot = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
-                    var anchor = pos - rotation * Vector3.Scale(foot,scale);
+                    // Mirror only the asymmetric guild shutters / loft stair.
+                    // Both LODs share the lot key and one mesh per type. Keep
+                    // picking extents positive and the door facing the street.
+                    var drawScale=scale;
+                    if((variant is 0 or 1 or 3) && (b.Kind==CityBuildingKind.Workshop && TownArchitecture.IsBrickLoft(mesh,!finest)
+                        || b.Kind==CityBuildingKind.Hall && TownArchitecture.IsGuildHall(mesh,!finest)))
+                        drawScale.x=-drawScale.x;
+                    var anchor = pos - rotation * Vector3.Scale(foot,drawScale);
                     if (b.Kind==CityBuildingKind.Palace && b.Construction==0)
                     {
                         var court=TownArchitecture.PalaceCourtMesh(family);
@@ -155,12 +162,13 @@ namespace Orbis.Flat
                         scale.x*=.815f;
                         scale.z*=.595f;
                         scale.y=Mathf.Clamp(Mathf.Min(scale.x,scale.z),1.65f,3.35f);
+                        drawScale=scale;
                         anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
                     }
-                    Enqueue(mesh, Matrix4x4.TRS(anchor,rotation,scale));
+                    Enqueue(mesh, Matrix4x4.TRS(anchor,rotation,drawScale));
                     if(Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
                     if(frame.PixelsPerMetre>=6f || house && finest)
-                        DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,scale);
+                        DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,drawScale);
                     if (primeDetail && house) HouseMesh(b,variant,true);
                     if (frame.PixelsPerMetre >= 1.5f)
                     {

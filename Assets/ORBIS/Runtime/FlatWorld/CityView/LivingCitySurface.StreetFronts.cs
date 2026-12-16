@@ -51,7 +51,9 @@ namespace Orbis.Flat
             bool cooking=dwelling && k%9==0 && plan.Era<4 &&
                 CityInteriorProgram.Day(minute,k)==CityInteriorRoutine.Cook;
             if(!(kiln && minute>=360 && minute<1080 || cooking) || frame.PixelsPerMetre<10)return;
-            var root=pos+rotation*new Vector3(width*.184f,height-.098f,depth*.046f);
+            var root=b.Kind==CityBuildingKind.Workshop && TownArchitecture.IsBrickLoft(mesh,!finest)
+                ? baseFrame.MultiplyPoint3x4(TownArchitecture.BrickLoftFlue)
+                : pos+rotation*new Vector3(width*.184f,height-.098f,depth*.046f);
             if(!frame.Visible(root,2.84f))return;
             // Use the same prevailing wind as the patrol fires and hanging textiles.
             for(int j=0;j<3;j++)

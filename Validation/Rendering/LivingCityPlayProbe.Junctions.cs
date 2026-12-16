@@ -248,6 +248,7 @@ namespace Orbis.Flat
             if(name=="Verge")test=CheckStreetVerge();
             if(name=="Crowd")test=CheckJunctionCrowd();
             if(name=="Planting")test=CheckStreetPlanting();
+            if(name=="WorksFaces")test=CheckWorksFaces();
         }
 
         static void CheckSurfacePair(LivingCitySurface view,TownMapRoad road)
