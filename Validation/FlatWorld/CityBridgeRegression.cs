@@ -366,6 +366,76 @@ static class CityBridgeRegression
                 $"old radial return {use} side {sign}");
             Check(lots.FinishApproaches(ward)==0,"radial return changed on reopening");
         }
+        // Former wall road on the west island. The radial returns into the
+        // *opposite* verge. Its printed cap still protrudes 1.56 m even
+        // though the whole centreline lies inside the paved ring.
+        foreach(int sign in new[]{1,-1})
+        foreach(string use in new[]{"front","field","roof","reserve","station","gate","landmark","cross",
+            "old","near","back","beyond","turn","bridge","plain","other","works","side","porch","active","deed"})
+        {
+            var ward=new CityGrowth(new CitySite{HalfExtent=230,Terrain=new Coast{Left=106,Right=150}}){Era=5};
+            var net=ward.Graph;net.LimitedFrontage=true;net.PlanEra=5;
+            var sheet=new CityLayout();
+            var u=new CityPoint(3,-5).Normalized;
+            var n=u.Perp;
+            CityPoint Local(double x,double y)=>new CityPoint(18,-43)+u*x+n*y;
+            var p=Local(0,0);var ringA=Local(-5.9644,0);var ringB=Local(8.613,use=="turn"?1:0);
+            var tip=Local(2.83774,-1.56072);
+            int Road(CityPoint a,CityPoint b,byte era)=>
+                net.Insert(sign>0?a:b,sign>0?b:a,StreetClass.Arterial,era).Single();
+            int left=Road(ringA,p,2);int right=Road(p,ringB,2);
+            int spur=Road(p,tip,(byte)(use=="old"?1:0));
+            if(use=="cross")net.Insert(tip,Local(18,-25),StreetClass.Street,0);
+            if(use=="bridge")net.Edges[right].Bridge=true;
+            if(use!="plain")
+            {
+                var wall=new CityWall{Demolished=use!="active",RingStreet=new(){ringA,ringB,Local(11,11)}};
+                if(use=="gate" || use=="active")wall.Gates.Add(tip);
+                ward.Walls.Add(wall);
+            }
+            var axis=use=="back"?u*(-1):use=="side"?n:u;
+            var centre=Local(use=="beyond"?5.45:4.48649,use=="near"?-9.9:9.9);
+            var house=new CityBuilding{Kind=CityBuildingKind.Rowhouse,Width=7.46,Depth=7.64,Centre=centre,Axis=axis,
+                Footprint=CityGeometry.Quad(centre,axis,3.73,3.82)};
+            if(use=="landmark")house.Landmark=CityLandmarkKind.OperaHouse;
+            if(use=="works")house.Construction=1;
+            if(use=="deed")house.ContractIndex=0;
+            var lot=new CityLot();lot.Buildings.Add(house);sheet.Lots.Add(lot);
+            var obstacle=CityGeometry.Quad(Local(3,-9),u,2,2);
+            if(use=="field")sheet.Lots.Add(new CityLot{Zone=CityZone.Field,Outline=obstacle.ToList()});
+            if(use=="roof")lot.Buildings.Add(new CityBuilding{Footprint=obstacle});
+            if(use=="reserve")(net.Reserves=new CityParcelIndex()).Add(obstacle);
+            if(use=="station")ward.Station=tip;
+            if(use=="other")sheet.Facilities.Add(new CityBuilding{Footprint=obstacle});
+            if(use=="porch")sheet.Facilities.Add(new CityBuilding{Footprint=CityGeometry.Quad(Local(7,5.8),u,.3,.12)});
+            int Overhang()
+            {
+                const int size=80;
+                const double mpp=.2;
+                double ink=CityStreetInk.Radius(StreetClass.Arterial,net.RoadHalfWidth(StreetClass.Arterial));
+                int covered=0;
+                CityStreetInk.Paint(ward,size,mpp,p.X-8,p.Y-8,true,(x,y,colour,alpha)=>
+                {
+                    var d=new CityPoint((x+.5)*mpp-8,(y+.5)*mpp-8);
+                    if(alpha>80 && CityPoint.Dot(d,n)<-ink-mpp && Math.Abs(CityPoint.Dot(d,u))<5)covered++;
+                });
+                return covered;
+            }
+            if(use=="front")Check(Overhang()>0,"test no longer reproduces the printed cap");
+            sheet.FinishApproaches(ward);
+            Check(net.Edges[spur].Alive==(use!="front"),$"ring opposite frontage {use} orientation {sign}");
+            Check(net.Edges[left].Alive && net.Edges[right].Alive &&
+                net.Connected(net.NodeAt(ringA),net.NodeAt(p)) && net.Connected(net.NodeAt(p),net.NodeAt(ringB)),
+                $"ring continuity at the former wall {use} orientation {sign}");
+            if(use=="front")
+            {
+                Check(Overhang()==0,"retired return still printed over the ring verge");
+                var door=house.Centre-house.Axis.Perp*(house.Depth*.5);
+                double gap=CityGeometry.SegmentDistance(door,p,ringB,out double along)-net.PavedHalfWidth(StreetClass.Arterial);
+                Check(Math.Abs(gap-.72)<.001 && along>.5 && along<.54,"opposite house lost its direct ring access");
+            }
+            Check(sheet.FinishApproaches(ward)==0,"opposite-frontage trimming changed after reprint");
+        }
         // The survey around an old ford can double back onto the same
         // upgraded ring. A 10 by 19 metre sliver cannot hold a frontage.
         // A real cross street, a parcel or an older protected gate stays.

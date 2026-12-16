@@ -153,7 +153,7 @@ namespace Orbis.Flat
         // metres can stick out beyond the kerb. Follow the entire old tail
         // to its junction. Never shorten a trunk, occupied frontage, gate,
         // station throat or an approach to a bridge.
-        static int RetireOverruns(CityGrowth city,CityParcelIndex plots)
+        int RetireOverruns(CityGrowth city,CityParcelIndex plots,HashSet<CityPoint[]> homes)
         {
             if(city.Site.Twins.Length!=0)return 0;
             var g=city.Graph;
@@ -167,6 +167,7 @@ namespace Orbis.Flat
                 tail.Clear();
                 double length=0;
                 int node=tip,previous=-1;
+                CityPoint[] opposite=null;
                 while(tail.Count<8)
                 {
                     StreetEdge arm=null;
@@ -176,9 +177,16 @@ namespace Orbis.Flat
                     int to=arm.A==node?arm.B:arm.A;
                     var a=g.P(node);var b=g.P(to);
                     length+=(b-a).Length;
-                    if(length>limit || plots.Blocked(a,b,half+2.5) ||
-                       g.Reserves!=null && g.Reserves.Blocked(a,b,half+2.5) ||
+                    if(length>limit || g.Reserves!=null && g.Reserves.Blocked(a,b,half+2.5) ||
                        city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<30)break;
+                    if(plots.FirstHit(a,b,half+2.5) is CityPoint[] roof)
+                    {
+                        if(tail.Count!=0 || arm.Era!=0 || g.Degree(to)!=3 ||
+                           length>=CityStreetInk.Radius(arm.Class,g.RoadHalfWidth(arm.Class)) ||
+                           homes?.Contains(roof)!=true || heritageIndex?.Blocked(a,b,half+2.5)==true ||
+                           plots.FirstHitExcept(a,b,half+2.5,roof)!=null)break;
+                        opposite=roof;
+                    }
                     tail.Add(arm.Id);
                     previous=arm.Id;node=to;
                     if(g.Degree(node)!=2)break;
@@ -190,13 +198,14 @@ namespace Orbis.Flat
                 {
                     var e=g.Edges[id];
                     if(!e.Alive || id==previous || e.Class!=StreetClass.Arterial || e.Era<2 || e.Bridge)continue;
-                    var ray=(g.P(e.A==node?e.B:e.A)-g.P(node)).Normalized;
+                    var ray=g.P(e.A==node?e.B:e.A)-g.P(node);
                     if(arms++==0)left=ray;else right=ray;
                 }
-                if(arms!=2 || CityPoint.Dot(left,right)>-.94)continue;
+                if(arms!=2 || CityPoint.Dot(left.Normalized,right.Normalized)>-.94)continue;
+                if(opposite!=null && !FacesFormerRing(g.P(node),g.P(tip),left,right,opposite))continue;
                 bool gate=false;
                 foreach(var wall in city.Walls)
-                    if(!wall.Demolished)
+                    if(!wall.Demolished || opposite!=null)
                         foreach(var mark in wall.Gates)
                             if((mark-g.P(tip)).Length<length+half+5)gate=true;
                 if(gate)continue;
@@ -204,6 +213,51 @@ namespace Orbis.Flat
                 count+=tail.Count;
             }
             return count;
+
+            // A widened ring can cover a founding radial completely while
+            // the round cap still protrudes on the map. Only disregard a
+            // house facing the opposite kerb of that exact former wall.
+            bool FacesFormerRing(CityPoint root,CityPoint end,CityPoint u,CityPoint v,CityPoint[] roof)
+            {
+                if(CityPoint.Dot(u.Normalized,v.Normalized)>-.999999 ||
+                   Math.Min(u.Length,v.Length)<half)return false;
+                var start=root+u;var finish=root+v;
+                bool found=false;
+                foreach(var wall in city.Walls)
+                {
+                    var ring=wall.RingStreet;
+                    if(!wall.Demolished || ring==null)continue;
+                    for(int i=0;i<ring.Count && !found;i++)
+                    {
+                        var x=ring[i];var y=ring[(i+1)%ring.Count];
+                        found=(start-x).Length<.05 && (finish-y).Length<.05 ||
+                            (start-y).Length<.05 && (finish-x).Length<.05;
+                    }
+                }
+                if(!found)return false;
+                var front=roof[1]-roof[0];var inward=front.Normalized.Perp;
+                if(front.Length<1 || Math.Abs(CityPoint.Dot(inward,(finish-start).Normalized))>.001 ||
+                    CityPoint.Dot(end-root,inward)>=0)return false;
+                foreach(var p in roof)
+                {
+                    if(CityPoint.Dot(p-root,inward)<half+.35)return false;
+                    CityGeometry.SegmentDistance(p,start,finish,out double t);
+                    if(t<=0 || t>=1)return false;
+                }
+                // Keep every possible door bay on a clear strip of dry land.
+                double gap=CityPoint.Dot(roof[0]-root,inward)-half;
+                if(gap>1.5 || plots.FirstHitExcept(roof[0],roof[1],gap+.1,roof)!=null ||
+                    g.Reserves?.Blocked(roof[0],roof[1],gap+.1)==true ||
+                    heritageIndex?.Blocked(roof[0],roof[1],gap+.1)==true)return false;
+                int steps=(int)Math.Ceiling(front.Length/.5);
+                for(int i=0;i<=steps;i++)
+                for(int j=0;j<=3;j++)
+                {
+                    var p=CityPoint.Lerp(roof[0],roof[1],(double)i/steps)-inward*(gap*j/3);
+                    if(g.Survey.StopRoad(p.X,p.Y) || g.Survey.IsWater(p.X,p.Y) || g.Survey.IsSteep(p.X,p.Y))return false;
+                }
+                return true;
+            }
         }
 
         int OpenGreenways(CityGrowth city)
@@ -211,10 +265,18 @@ namespace Orbis.Flat
             var g=city.Graph;
             if(g.Survey==null || city.Site.UnwalledVillage)return 0;
             var property=new CityParcelIndex();
+            HashSet<CityPoint[]> homes=null;
             foreach(var lot in Lots)
             {
                 if(lot.Zone==CityZone.Field)property.Add(lot.Outline?.ToArray());
-                foreach(var b in lot.Buildings)property.Add(b.Footprint);
+                foreach(var b in lot.Buildings)
+                {
+                    property.Add(b.Footprint);
+                    if(lot.Zone==CityZone.Old && b.Kind==CityBuildingKind.Rowhouse &&
+                        b.Footprint?.Length==4 && b.Facility==null && b.ContractIndex<0 &&
+                        !b.DistrictWorks && b.Landmark==CityLandmarkKind.None && b.Construction==0)
+                        (homes??=new HashSet<CityPoint[]>()).Add(b.Footprint);
+                }
             }
             foreach(var b in Facilities)property.Add(b.Footprint);
             if(city.PassengerTerminal is CityRailTerminal stop)
@@ -225,7 +287,7 @@ namespace Orbis.Flat
             int removed=FinishBridgeApproaches(city,property);
             removed+=FinishShoreStreets(city,property);
             removed+=FoldAprons(city,property);
-            removed+=RetireOverruns(city,property);
+            removed+=RetireOverruns(city,property,homes);
             bool Minor(StreetEdge e)=>e.Alive && e.Era>=4 && !e.Bridge && e.Class<=StreetClass.Street;
             // A secondary fork which immediately rejoins the same avenue
             // must enclose a usable block. Otherwise it only consumes the

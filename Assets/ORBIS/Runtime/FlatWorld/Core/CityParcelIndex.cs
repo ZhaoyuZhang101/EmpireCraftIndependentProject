@@ -187,7 +187,12 @@ namespace Orbis.Flat
             return last;
         }
 
-        public CityPoint[] FirstHit(CityPoint a, CityPoint b, double halfWidth)
+        public CityPoint[] FirstHit(CityPoint a, CityPoint b, double halfWidth) =>
+            FirstHitExcept(a,b,halfWidth,null);
+
+        // When checking an existing doorway, ignore that one roof in every
+        // bin. A second address or a field still vetoes the change.
+        internal CityPoint[] FirstHitExcept(CityPoint a,CityPoint b,double halfWidth,CityPoint[] except)
         {
             double minX=Math.Min(a.X,b.X)-halfWidth, maxX=Math.Max(a.X,b.X)+halfWidth;
             double minY=Math.Min(a.Y,b.Y)-halfWidth, maxY=Math.Max(a.Y,b.Y)+halfWidth;
@@ -203,7 +208,7 @@ namespace Orbis.Flat
                 {
                     // A lane often shares a bin with dozens of unrelated roofs.
                     // Keep boundary contacts and the original first-hit ordering.
-                    if (!point && halfWidth>=0 && !parcel.Overlaps(minX,maxX,minY,maxY)) continue;
+                    if (parcel.Roof==except || !point && halfWidth>=0 && !parcel.Overlaps(minX,maxX,minY,maxY)) continue;
                     if (point ? parcel.Covers(a,halfWidth) : CityGeometry.TouchesParcel(a,b,halfWidth,parcel.Roof))
                         return parcel.Roof;
                 }
