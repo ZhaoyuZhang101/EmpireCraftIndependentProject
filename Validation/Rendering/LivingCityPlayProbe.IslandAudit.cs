@@ -122,10 +122,19 @@ namespace Orbis.Flat
                     app.SetFieldSaveTestPause(true);
                 }
                 int narrow=0;
+                bool inspected=false;
                 foreach(var level in new[]{84,52,109,84})
                 {
                     await CentreOn(mid,level);await Frames(44);
                     var image=Shot("island-network-"+level,true);
+                    if(!inspected)
+                    {
+                        // Works can finish between the first street survey and
+                        // the picture. Audit the sheets actually on screen too.
+                        foreach(var key in towns)
+                            CheckFinishedStreets(demo.FindSiteForCity(key),demo.CityMaps.StreetPlan(key));
+                        inspected=true;
+                    }
                     SurveyStreetEnds(all,level,image);
                     if(level<=84 && !IslandStreetExposed(towns,level,image))narrow++;
                 }
@@ -135,6 +144,63 @@ namespace Orbis.Flat
                 Check(narrow==0,"a city connection is lost beneath another map line");
             }
             finally {CityMapLayer.PreviewEra=-1;}
+        }
+
+        static void CheckFinishedStreets(TownSite owner,CityViewResult plan)
+        {
+            Check(plan!=null,"no final street sheet for "+owner.Key);
+            var where=Directory.CreateDirectory(Path.Combine(Folder,"opened")).FullName;
+            WriteCase(owner,plan,where);
+            var g=plan.City.Graph;
+            var degree=new int[g.Nodes.Count];
+            var neighbours=new List<int>[g.Nodes.Count];
+            int start=-1,total=0,blind=0;
+            foreach(var e in g.Edges)
+            {
+                if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                degree[e.A]++; degree[e.B]++;
+                (neighbours[e.A]??=new()).Add(e.B);
+                (neighbours[e.B]??=new()).Add(e.A);
+                total++;
+                start=e.A;
+            }
+            var pending=new Queue<int>();
+            var seen=new HashSet<int>();
+            if(start>=0){pending.Enqueue(start);seen.Add(start);}
+            while(pending.Count!=0)
+                foreach(int k in neighbours[pending.Dequeue()])
+                    if(seen.Add(k))pending.Enqueue(k);
+            string key=owner.Key.ToString();
+            using var file=new StreamWriter(Path.Combine(where,"audit-"+key+".tsv"));
+            file.WriteLine("id	class	era	bridge	group	a	b	x0	y0	x1	y1	degree0	degree1	alive	px0	py0	px1	py1");
+            Vector2 Screen(CityPoint p)
+            {
+                var world=owner.Offset(new Vector2((float)p.X,(float)p.Y)*CityViewTerrain.TownMetresPerCityMetre);
+                nav.TryProjectLocationToScreen(world,out var pixel);
+                return new Vector2(pixel.x,cam.pixelHeight-pixel.y);
+            }
+            foreach(var e in g.Edges)
+            {
+                var a=g.PA(e);var z=g.PB(e);var p=Screen(a);var q=Screen(z);
+                if(e.Alive && e.Class==StreetClass.Expressway && e.Era==5 &&
+                    (degree[e.A]==1 || degree[e.B]==1))blind++;
+                file.WriteLine(FormattableString.Invariant($"{e.Id}	{e.Class}	{e.Era}	{e.Bridge}	{(seen.Contains(e.A)?0:1)}	{e.A}	{e.B}	{a.X:R}	{a.Y:R}	{z.X:R}	{z.Y:R}	{degree[e.A]}	{degree[e.B]}	{e.Alive}	{p.x:R}	{p.y:R}	{q.x:R}	{q.y:R}"));
+            }
+            using var land=new StreamWriter(Path.Combine(where,"plots-"+key+".tsv"));
+            foreach(var b in plan.Layout.Lots.SelectMany(l=>l.Buildings).Distinct())
+                land.WriteLine(b.Kind+"	"+string.Join("	",b.Footprint.Select(q=>FormattableString.Invariant($"{q.X:R}	{q.Y:R}"))));
+            int loose=degree.Count(n=>n>0)-seen.Count;
+            Report($"OPENED #{key} population={plan.Population} streets={total} detached-nodes={loose} blind-expressways={blind}");
+            Check(total>0 && loose==0 && blind==0,"disconnected street after works in "+key);
+            // The trade market is inside the west town. Replacing a house
+            // with its plot must not grow a new cap outside the old wall.
+            if(owner.Key==28)
+            {
+                int spurs=g.Edges.Count(e=>e.Alive && !e.Bridge && e.Class==StreetClass.Arterial &&
+                    e.Era==0 && (degree[e.A]==1 || degree[e.B]==1) && (g.PA(e)-g.PB(e)).Length<8.5);
+                Report($"WEST MARKET former radial caps={spurs}");
+                Check(spurs==0,"a short founding radial came back after the west market opened");
+            }
         }
 
         // Verify the actual coloured road pixels with trains, tunnel mouths
