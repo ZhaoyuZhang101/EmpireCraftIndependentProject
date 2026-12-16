@@ -122,11 +122,13 @@ namespace Orbis.Flat
                     app.SetFieldSaveTestPause(true);
                 }
                 int narrow=0;
+                var villages=all.Where(t=>t.Village).Select(t=>t.Key).ToArray();
+                Check(villages.Length==3,"archived coastal map lost a village");
                 bool inspected=false;
                 foreach(var level in new[]{84,52,109,84})
                 {
                     await CentreOn(mid,level);await Frames(44);
-                    var image=Shot("island-network-"+level,true);
+                    var image=Shot(!inspected?"island-opened-84":"island-network-"+level,true);
                     if(!inspected)
                     {
                         // Works can finish between the first street survey and
@@ -136,7 +138,7 @@ namespace Orbis.Flat
                         inspected=true;
                     }
                     SurveyStreetEnds(all,level,image);
-                    if(level<=84 && !IslandStreetExposed(towns,level,image))narrow++;
+                    if(level<=84 && !IslandStreetExposed(towns,villages,level,image))narrow++;
                 }
                 Report($"AUDIT sites={measured} streets={total} detached={detached} blind-expressways={blind} completed={work.Length}");
                 Check(measured>=6 && blind==0,"missing sites or an avenue with no second exit");
@@ -206,12 +208,18 @@ namespace Orbis.Flat
         // Verify the actual coloured road pixels with trains, tunnel mouths
         // and daylight active. Two matching graph ends alone cannot show
         // whether a railway has covered the entire connecting carriageway.
-        static bool IslandStreetExposed(int[] towns,int level,Color32[] composite)
+        static bool IslandStreetExposed(int[] towns,int[] villages,int level,Color32[] composite)
         {
+            // The map has three city-to-city links and a paid approach for
+            // each village. A free walk to a second town cannot mask the
+            // loss of the route that brought its construction crew.
             var connections=demo.Roads.ValidationApproaches().Where(r=>
-                towns.Contains(r.a) && towns.Contains(r.b) && r.strip.StreetJoin!=null).ToArray();
+                towns.Contains(r.a) && towns.Contains(r.b) && r.strip.StreetJoin!=null ||
+                r.paid && (villages.Contains(r.a) && towns.Contains(r.b) ||
+                           villages.Contains(r.b) && towns.Contains(r.a))).ToArray();
             int w=cam.pixelWidth,h=cam.pixelHeight;
             var shown=new HashSet<(int,int)>();
+            var reached=new HashSet<int>();
             foreach(var line in connections)
             {
                 var renderer=line.strip.ValidationMapInk;
@@ -248,6 +256,20 @@ namespace Orbis.Flat
                     else longest=Math.Max(longest,++streak);
                 }
                 Report($"EXPOSURE {level} {line.a}/{line.b} {first}->{last} length={reach:F1}px visible={exposed}/{samples} longest-cover={longest}");
+                int farm=villages.Contains(line.a)?line.a:villages.Contains(line.b)?line.b:0;
+                if(farm!=0)
+                {
+                    // Payment lives on the persistent link. PaidVillageStreet
+                    // only raises the length limit for a replacement collector.
+                    bool continuous=line.strip.HasContinuousGround();
+                    bool walk=line.strip.StreetJoin?.Passable==true;
+                    Report($"VILLAGE {level} {farm} funded={line.paid} collector={line.strip.PaidVillageStreet} "+
+                           $"printed={line.strip.IsPrinted} continuous={continuous} passable={walk}");
+                    Check(line.paid && line.strip.IsPrinted && continuous && walk,
+                        "broken paid village approach to "+farm);
+                    if(reach>=14 && exposed>=3*samples/4 && longest<=6)reached.Add(farm);
+                    continue;
+                }
                 if(level==84)
                 {
                     var b=demo.FindSiteForCity(line.b);
@@ -259,7 +281,8 @@ namespace Orbis.Flat
                 // parallel overlap at the turnout hides half the road.
                 if(reach>=14 && exposed>=3*samples/4 && longest<=6)shown.Add((Math.Min(line.a,line.b),Math.Max(line.a,line.b)));
             }
-            return shown.Count==3;
+            Report($"CONNECTED {level} cities={shown.Count}/3 villages={reached.Count}/{villages.Length}");
+            return shown.Count==3 && reached.SetEquals(villages);
         }
     }
 }
