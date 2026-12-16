@@ -164,9 +164,38 @@ internal static class CityLightRailRegression
         Console.WriteLine($"Light railway linked metropolitan styles={connected}/4, false transfer count=0");
     }
 
+    static void ApproachClearance()
+    {
+        // Short collectors next to an above-ground switch need lateral
+        // space, even a few metres beyond the district track reservation.
+        foreach(double angle in new[]{.0,1.39,-2.77})
+        foreach(int sign in new[]{-1,1})
+        {
+            var normal=CityPoint.FromAngle(angle);
+            var start=new CityPoint(137,-58);
+            var stop=new CityRailTerminal(start,normal,4,true){PositiveReach=116,NegativeReach=103};
+            var lead=stop.Axis*sign;
+            var p=stop.Stop+lead*(sign>0?116:103);
+            var from=p-lead*5+normal*6;
+            var to=from+lead*32+normal;
+            var parallel=stop.RoadApproachCost(from,to,3.25);
+            Check(parallel>15 && Math.Abs(parallel-stop.RoadApproachCost(to,from,3.25))<.0001,
+                "direction dependent road hidden under a turnout");
+            Check(stop.RoadApproachCost(p-normal*14,p+normal*14,3.25)==0 &&
+                stop.RoadApproachCost(from+normal*22,to+normal*22,3.25)==0 &&
+                stop.RoadApproachCost(from+lead*110,to+lead*110,3.25)==0,
+                "penalised a crossing, remote road or genuine parallel boulevard");
+            if(sign>0)stop.PositiveTerminus=true;else stop.NegativeTerminus=true;
+            Check(stop.RoadApproachCost(from,to,3.25)==0 &&
+                  new CityRailTerminal(start,normal).RoadApproachCost(from,to,3.25)==0,
+                  "imaginary surface track after a buffer stop or subway");
+        }
+    }
+
     public static void Run()
     {
         checks=0;
+        ApproachClearance();
         var city=new CityGrowth(Site());
         int[] population={400,1500,16000,60000,160000,420000};
         for(int era=0;era<population.Length;era++)

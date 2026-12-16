@@ -203,15 +203,20 @@ namespace Orbis.Flat
                     if(!far.Join(to,origin,out var finish,range/to.Scale) ||
                        finish.Kind<StreetClass.Street || finish.Kind>=StreetClass.Expressway)continue;
                     var goal=finish.World(to);
-                    var vec=AtSite(from,goal)-start.Point;
+                    var endFrom=AtSite(from,goal);
+                    var vec=endFrom-start.Point;
                     double length=vec.Length;
                     if(length<.9 || length*from.Scale>range)continue;
                     var dir=vec.Normalized;
-                    var back=(AtSite(to,origin)-finish.Point).Normalized;
+                    var startTo=AtSite(to,origin);
+                    var back=(startTo-finish.Point).Normalized;
                     double x=CityPoint.Dot(start.Out,dir),y=CityPoint.Dot(finish.Out,back);
                     if(x<.53 || y<.38)continue;
                     double cost=length+28*(2-x-y)+(start.Kind==StreetClass.Street?5:0)+
                         (finish.Kind==StreetClass.Street?5:0);
+                    double half=Math.Min(3.25,Math.Min(own.HalfWidth(start.Kind),far.HalfWidth(finish.Kind)));
+                    cost+=Math.Max(own.Railway?.RoadApproachCost(start.Point,endFrom,half)??0,
+                        far.Railway?.RoadApproachCost(startTo,finish.Point,half)??0);
                     choices.Add((cost,reverse?finish:start,reverse?start:finish));
                 }
             }

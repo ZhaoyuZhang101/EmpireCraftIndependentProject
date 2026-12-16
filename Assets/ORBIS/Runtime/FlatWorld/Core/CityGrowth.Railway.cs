@@ -61,6 +61,43 @@ namespace Orbis.Flat
             return CityPoint.Dot(approach-Stop,Axis)>=0?1:-1;
         }
 
+        // Rank competing neighbourhood links in metres. The first part
+        // of a through line needs room to curve away from the station.
+        // Keep this deterministic when trains, tiles or portals are culled.
+        // A legal crossing can still win if the coast leaves no better route.
+        public double RoadApproachCost(CityPoint a,CityPoint b,double roadHalf)
+        {
+            if(Covered || NegativeTerminus && PositiveTerminus)return 0;
+            var delta=b-a;
+            double length=delta.Length;
+            if(length<.1)return 0;
+            double along=CityPoint.Dot(delta,Axis);
+            double alignment=Math.Abs(along)/length;
+            if(alignment<=.62)return 0;
+            double first=CityPoint.Dot(a-Stop,Axis);
+            double last=first+along;
+            double lo=Math.Min(first,last),hi=Math.Max(first,last);
+            // Use the final 24m of track and one coach pair beyond the
+            // throat. Only the part alongside this road contributes.
+            double cost=0;
+            if(!PositiveTerminus)cost=Penalty(PositiveReach-24,PositiveReach+48);
+            if(!NegativeTerminus)cost=Math.Max(cost,Penalty(-NegativeReach-48,-NegativeReach+24));
+            return cost;
+
+            double Penalty(double start,double end)
+            {
+                double l=Math.Max(lo,start),r=Math.Min(hi,end);
+                if(r<=l)return 0;
+                double side=CityPoint.Dot(a-Stop,Outward);
+                double slope=CityPoint.Dot(delta,Outward)/along;
+                // Give a parallel road a verge and turning clearance.
+                double separation=Math.Abs(side+((l+r)*.5-first)*slope);
+                double width=roadHalf+1.72;
+                double near=Math.Clamp((width+9-separation)/9,0,1);
+                return Math.Min(44,r-l)*1.6*near*(alignment-.62)/.38;
+            }
+        }
+
         internal bool Occupies(CityPoint[] polygon,double x0,double y0,double x1,double y1,double pad)
         {
             // This is also called for every planting bed. Reject distant

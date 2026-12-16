@@ -121,16 +121,79 @@ namespace Orbis.Flat
                     await Wait(()=>work.All(l=>l.Open && !l.Building),"complete village routes",150);
                     app.SetFieldSaveTestPause(true);
                 }
+                int narrow=0;
                 foreach(var level in new[]{84,52,109,84})
                 {
                     await CentreOn(mid,level);await Frames(44);
-                    Shot("island-network-"+level);
+                    var image=Shot("island-network-"+level,true);
+                    SurveyStreetEnds(all,level,image);
+                    if(level<=84 && !IslandStreetExposed(towns,level,image))narrow++;
                 }
                 Report($"AUDIT sites={measured} streets={total} detached={detached} blind-expressways={blind} completed={work.Length}");
                 Check(measured>=6 && blind==0,"missing sites or an avenue with no second exit");
                 Check(total>150 && detached==0,"independent street components on the live island");
+                Check(narrow==0,"a city connection is lost beneath another map line");
             }
             finally {CityMapLayer.PreviewEra=-1;}
+        }
+
+        // Verify the actual coloured road pixels with trains, tunnel mouths
+        // and daylight active. Two matching graph ends alone cannot show
+        // whether a railway has covered the entire connecting carriageway.
+        static bool IslandStreetExposed(int[] towns,int level,Color32[] composite)
+        {
+            var connections=demo.Roads.ValidationApproaches().Where(r=>
+                towns.Contains(r.a) && towns.Contains(r.b) && r.strip.StreetJoin!=null).ToArray();
+            int w=cam.pixelWidth,h=cam.pixelHeight;
+            var shown=new HashSet<(int,int)>();
+            foreach(var line in connections)
+            {
+                var renderer=line.strip.ValidationMapInk;
+                if(!renderer || !renderer.enabled)continue;
+                Color32[] bare;
+                try
+                {
+                    renderer.enabled=false;
+                    bare=Shot(null,true);
+                }
+                finally {renderer.enabled=true;}
+                bool Changed(int x,int y)
+                {
+                    if(x<0 || x>=w || y<0 || y>=h)return false;
+                    var a=composite[y*w+x];var b=bare[y*w+x];
+                    return Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)>32;
+                }
+                const int samples=32;
+                int exposed=0,streak=0,longest=0;
+                float reach=0;
+                Vector2 first=default,last=default;
+                for(int j=0;j<samples;j++)
+                {
+                    float t=(j+.5f)/samples;
+                    if(!nav.TryProjectLocationToScreen(line.strip.At(t),out var pixel))continue;
+                    if(j==0)first=pixel;
+                    else reach+=Vector2.Distance(last,pixel);
+                    last=pixel;
+                    int x=Mathf.FloorToInt(pixel.x),y=Mathf.FloorToInt(pixel.y);
+                    bool road=false;
+                    for(int k=-1;k<=1;k++)
+                    for(int m=-1;m<=1;m++)road|=Changed(x+k,y+m);
+                    if(road){exposed++;streak=0;}
+                    else longest=Math.Max(longest,++streak);
+                }
+                Report($"EXPOSURE {level} {line.a}/{line.b} {first}->{last} length={reach:F1}px visible={exposed}/{samples} longest-cover={longest}");
+                if(level==84)
+                {
+                    var b=demo.FindSiteForCity(line.b);
+                    var left=b.LocalMetres(line.strip.At(0));var right=b.LocalMetres(line.strip.At(1));
+                    var stop=demo.CityMaps.Access(line.b)?.Railway;
+                    Report($"ALIGN {line.a}/{line.b} {left}->{right} station={stop?.Stop} axis={stop?.Axis} reach={stop?.NegativeReach:F1}/{stop?.PositiveReach:F1}");
+                }
+                // Allow a normal crossing and train at a signal. A long
+                // parallel overlap at the turnout hides half the road.
+                if(reach>=14 && exposed>=3*samples/4 && longest<=6)shown.Add((Math.Min(line.a,line.b),Math.Max(line.a,line.b)));
+            }
+            return shown.Count==3;
         }
     }
 }
