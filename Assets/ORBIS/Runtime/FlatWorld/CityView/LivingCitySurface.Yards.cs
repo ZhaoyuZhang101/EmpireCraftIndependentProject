@@ -19,8 +19,10 @@ namespace Orbis.Flat
         internal int YardsDrawn {get;private set;}
         internal int YardTreesDrawn {get;private set;}
 
+        static readonly Unity.Profiling.ProfilerMarker drawYards=new("ORBIS.Plants.Yards");
         void DrawCourtyards()
         {
+            using var measure=drawYards.Auto();
             YardsDrawn=YardTreesDrawn=0;
             trees?.BeginCourtyardTrees();
             DrawYards(this);

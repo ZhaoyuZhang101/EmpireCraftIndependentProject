@@ -66,14 +66,19 @@ namespace Orbis.Flat
         // AddNode normally updates a kd-tree at every insertion and at every
         // capacity increase. A street survey is atomic inside the A* work item:
         // ReplacePointGraph rebuilds the final index before any query can see it.
+        static readonly Unity.Profiling.ProfilerMarker bakeGraph=new("ORBIS.Footpaths.Graph");
+        static readonly Unity.Profiling.ProfilerMarker populateGraph=new("ORBIS.Footpaths.Links");
+        static readonly Unity.Profiling.ProfilerMarker buildFootpaths=new("ORBIS.Footpaths.Build");
+        static readonly Unity.Profiling.ProfilerMarker sendRequests=new("ORBIS.Footpaths.Requests");
         internal static PointGraph BuildGraph(AstarPath engine,int capacity,Action<PointGraph> populate)
         {
+            using var measure=bakeGraph.Auto();
             return FlatPlanetPathfinder.ReplacePointGraph(engine,null,g =>
             {
                 g.optimizeForSparseGraph=false;
                 g.nodes=new PointNode[capacity];
                 g.RebuildNodeLookup();
-                populate(g);
+                using (populateGraph.Auto())populate(g);
                 g.optimizeForSparseGraph=true;
             });
         }
@@ -83,6 +88,7 @@ namespace Orbis.Flat
             Func<Vector2,bool> onApproach=null, (int own,float min,float max) projection=default,
             IReadOnlyList<TownCrowdRoute> occupied=null,bool allVisible=false,IReadOnlyList<TrunkWalk> trunkWalks=null)
         {
+            using var measure=buildFootpaths.Auto();
             this.engine = engine;
             era = city.Era;
             centre = XZ(focus);
@@ -460,6 +466,7 @@ namespace Orbis.Flat
             if (disposed || survey==null || !engine || engine!=AstarPath.active) return;
             // Non-blocking. At most two requests in flight. Unity may deliver their callbacks
             // after the camera has returned to the map or the town has changed.
+            using var measure=sendRequests.Auto();
             int limit = sent+2;
             while (sent < limit && pending < 2 && pending + Routes.Count < MaxRoutes && pairs!=null)
             {

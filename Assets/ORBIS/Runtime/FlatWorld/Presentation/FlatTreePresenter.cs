@@ -211,6 +211,11 @@ namespace Orbis.Flat
             PrepareView(vegetationVisible);
         }
 
+        static readonly Unity.Profiling.ProfilerMarker collectPlants=new("ORBIS.Plants.Survey");
+        static readonly Unity.Profiling.ProfilerMarker drawTrees=new("ORBIS.Plants.Trees");
+        static readonly Unity.Profiling.ProfilerMarker drawStones=new("ORBIS.Plants.Stones");
+        static readonly Unity.Profiling.ProfilerMarker drawGrass=new("ORBIS.Plants.Grass");
+        static readonly Unity.Profiling.ProfilerMarker buildTreeMesh=new("ORBIS.Plants.Mesh");
         void PrepareView(bool vegetationVisible)
         {
             if(disposed||!nav||!camera)return;
@@ -263,6 +268,7 @@ namespace Orbis.Flat
                     !hasView || Mathf.Abs(queryMorph-nav.Morph)>.10f;
                 if(changedState||differentChart||wider||desired<queryRadius*.50)
                 {
+                    using var measure=collectPlants.Auto();
                     var rect=camera.pixelRect;
                     // This cap is only a padded broad phase. The minimap inverse avoids a full
                     // terrain-triangle pick at every corner while the wheel is unfolding the map.
@@ -282,12 +288,18 @@ namespace Orbis.Flat
                     crownRoads=null;
                     tileWeather.Clear();tileWind.Clear();
                 }
-                Rebuild(pixels,stature);
-                if (stoneWeight>0) RebuildStones(loc,pixels,changedState);
-                else {stoneCount=0;if(changedState)stoneRadius=0;}
-                if (grassWeight <= 0) WarmGrass(loc,pixels,changedState);
-                else if (changedState || changedGround || !SameGrassSurvey(pixels)) RebuildGrass(loc,pixels,changedState);
-                else if (windChanged) RefreshGrassWind();
+                using (drawTrees.Auto()) Rebuild(pixels,stature);
+                using (drawStones.Auto())
+                {
+                    if (stoneWeight>0) RebuildStones(loc,pixels,changedState);
+                    else {stoneCount=0;if(changedState)stoneRadius=0;}
+                }
+                using (drawGrass.Auto())
+                {
+                    if (grassWeight <= 0) WarmGrass(loc,pixels,changedState);
+                    else if (changedState || changedGround || !SameGrassSurvey(pixels)) RebuildGrass(loc,pixels,changedState);
+                    else if (windChanged) RefreshGrassWind();
+                }
                 revision=treeRevision;terrainRevision=world.EffectiveTerrainRevision;lastTileRevision=world.TileRevision;seasonStamp=stamp;
                 lastCityMetres=nav.CityMetresPerTile;
                 lastVP=vp;lastCentre=centre;lastPixels=pixels;lastMorph=nav.Morph;projectedRevision=nav.TownSurfaceRevision;lastCullingMask=camera.cullingMask;hasView=true;
@@ -555,6 +567,7 @@ namespace Orbis.Flat
             if (street!=null) key+=256;
             if(!groups.TryGetValue(key,out var group))
             {
+                using var measure=buildTreeMesh.Auto();
                 var shape=compact ? FlatTreeModels.BuildRegional(tree.Species,tree.IsStump) :
                     FlatTreeModels.Build(tree.Species,variant,detailed,tree.IsStump,street!=null);
                 var mesh=shape.Upload(tree.IsStump?"Harvested tree stump":tree.Species+(compact?" regional tree":" geographic tree"));

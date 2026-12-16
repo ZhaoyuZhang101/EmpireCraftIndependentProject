@@ -1,0 +1,171 @@
+// The player and Editor must measure the same actual camera path.
+#if UNITY_EDITOR || ORBIS_CITY_PLAYER_TEST
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    public static partial class LivingCityPlayProbe
+    {
+        // Feed actual camera gestures in an unpaused city at local midday.
+        // Buffer the trace: avoid allocations, screenshots and file I/O during motion.
+        static async Task DriveStreet(TownSite target,float ppt)
+        {
+            var street=demo.Streets;
+            var cursor=cam.pixelRect.center+new Vector2(-12,6);
+            const int leg=152, pan=196, n=leg*2+pan;
+            bool oldAtlas=Orbis.Planet.MarkleyProjection.Directions;
+            bool atlasVisited=nav.IsAtlas;
+            var frames=new double[n];
+            var scales=new float[n];
+            var heads=new int[n];
+            var houses=new int[n];
+            var ids=new int[n];
+            var allocs=new long[n];
+            var gen=new int[n];
+            var batches=new int[n];
+            var inputTime=new double[n];
+            using var profile=Mode=="TraceDrive"?new FrameCounters(n,target.Key):null;
+            float travel=0;
+            var centre=target.LocalMetres(nav.ChartCentre);
+            int collection=GC.CollectionCount(0);
+            double hour=app.CalendarDay;
+            long memory=GC.GetAllocatedBytesForCurrentThread();
+            double stamp=Time.realtimeSinceStartupAsDouble;
+            for(int j=0;j<n;j++)
+            {
+                if(j>=leg && j<leg+pan)
+                {
+                    float a=(j-leg)*Mathf.PI*2/pan;
+                    nav.Drag(new Vector2(11f*Mathf.Cos(a),5.5f*Mathf.Sin(a*2)));
+                }
+                else
+                {
+                    int slot=j<leg?j:j-leg-pan;
+                    if(slot<14*8 && slot%8==0)
+                    {
+                        float d=j<leg?-3:3;
+                        demo.BeforeWheel(cursor,d);
+                        nav.Wheel(d,cursor,app.CalendarDay);
+                    }
+                }
+                inputTime[j]=(Time.realtimeSinceStartupAsDouble-stamp)*1000;
+                await Awaitable.NextFrameAsync();
+                double now=Time.realtimeSinceStartupAsDouble;
+                frames[j]=(now-stamp)*1000; stamp=now;
+                long bytes=GC.GetAllocatedBytesForCurrentThread();
+                allocs[j]=bytes-memory; memory=bytes;
+                var loc=target.LocalMetres(nav.ChartCentre);
+                travel+=(centre-loc).magnitude;
+                centre=loc;
+                scales[j]=nav.PixelsPerTile/ppt;
+                atlasVisited|=nav.IsAtlas;
+                heads[j]=street.WalkersDrawn;
+                ids[j]=demo.InStreets ? street.Site.Key : -1;
+                houses[j]=street.HousesDrawn;
+                batches[j]=street.Batches;
+                gen[j]=GC.CollectionCount(0)-collection;
+                profile?.Record(j);
+            }
+            profile?.Save(frames);
+            var csv=new System.Text.StringBuilder("frame,ms,inputMs,ppm,walkers,houses,batches,site,mainThreadBytes,collections\n");
+            for(int i=0;i<n;i++)
+                csv.AppendLine(FormattableString.Invariant($"{i},{frames[i]:F3},{inputTime[i]:F3},{scales[i]:F3},{heads[i]},{houses[i]},{batches[i]},{ids[i]},{allocs[i]},{gen[i]}"));
+            File.WriteAllText(Path.Combine(Folder,$"drive-{target.Key}.csv"),csv.ToString());
+            void Leg(string tag,int at,int count)
+            {
+                var dt=frames.Skip(at).Take(count).OrderBy(x=>x).ToArray();
+                int worst=Array.IndexOf(frames,dt.Last(),at,count);
+                Report($"DRIVE {target.Key} {target.Population} {tag} frames={count} ppm={scales[at]:F1}..{scales[at+count-1]:F1} fps={1000/dt.Average():F1} p50={dt[count/2]:F2} p95={dt[count*95/100]:F2} max={dt.Last():F2}@{worst} >16.67={dt.Count(x=>x>1000.0/60)} >33.33={dt.Count(x=>x>1000.0/30)} >47={dt.Count(x=>x>47)}");
+            }
+            Leg("wheel-in",0,leg); Leg("pan",leg,pan); Leg("wheel-out",leg+pan,leg);
+            bool newAtlas=Orbis.Planet.MarkleyProjection.Directions;
+            Report($"PROJECTION before={oldAtlas} after={newAtlas} visited={atlasVisited}");
+            Check(oldAtlas || atlasVisited || !newAtlas,"city wheel loaded the global atlas lookup");
+            Report($"SIM travel={travel:F1}m days={app.CalendarDay-hour:F3} night={street.Town?.IsNight} visible={heads.Max()} collections={gen[n-1]} uniqueSites={string.Join(",",ids.Distinct())}");
+            Check(scales.Max()>34 && scales.Last()<4 && travel>12 && heads.Max()>0 && app.CalendarDay>hour,"drive missed the active street");
+        }
+
+        static async Task Measure()
+        {
+            float angle=Mathf.PI*2/app.World.Width;
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            var busy=catalogue.Sites.Where(s=>!s.Village && s.Scale>0 && s.Key!=site.Key)
+                .OrderByDescending(s=>s.Population).First();
+            var original=site;
+            int vsync=QualitySettings.vSyncCount, limit=Application.targetFrameRate;
+            QualitySettings.vSyncCount=0;Application.targetFrameRate=-1;
+            Report($"BENCH {cam.pixelWidth}x{cam.pixelHeight} {SystemInfo.processorType} RAM={SystemInfo.systemMemorySize} MB, {(Application.isEditor?"Editor Play":"Windows player")}, original vSync={vsync} cap={limit}");
+            try
+            {
+                foreach(var s in new[]{original,busy})
+                {
+                    site=s;
+                    CityMapLayer.PreviewEra=s==original ? 5 : 2;
+                    float ppt=angle/s.Scale;
+                    if(Mode=="Drive" || Mode=="TraceDrive")
+                    {
+                        app.SetFieldSaveTestPause(true);
+                        double midday=.5-s.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                        app.World.Day+=midday-Math.Floor(midday);
+                        double start=Time.realtimeSinceStartupAsDouble;
+                        nav.BeginTownView(s.Location,ppt*2.35f,app.CalendarDay);
+                        await Wait(()=>demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved &&
+                            demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(s)),"drive ready "+s.Name,60);
+                        Report($"START {s.Key} {s.Name} E{demo.Streets.Plan.Era} day={app.CalendarDay:F3} ready={(Time.realtimeSinceStartupAsDouble-start):F3}s");
+                        app.SetFieldSaveTestPause(false);
+                        await Frames(48);
+                        await DriveStreet(s,ppt);
+                        continue;
+                    }
+                    foreach(float ppm in new[]{2.35f,5f,13f,38f})
+                    {
+                        double enter=Time.realtimeSinceStartupAsDouble;
+                        nav.BeginTownView(s.Location,ppt*ppm,app.CalendarDay);
+                        await Wait(()=>demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved &&
+                            demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(s)) &&
+                            (ppm<=3 || demo.Streets.ResidentCount>0),"benchmark ready "+s.Name,60);
+                        await Frames(2);
+                        double first=Time.realtimeSinceStartupAsDouble-enter;
+                        var city=demo.Streets;
+                        await Frames(38);
+                        int n=96;
+                        double[] frame=new double[n], cpu=new double[n];
+                        long[] alloc=new long[n];
+                        double t=Time.realtimeSinceStartupAsDouble;
+                        for(int i=0;i<n;i++)
+                        {
+                            await Awaitable.NextFrameAsync();
+                            double now=Time.realtimeSinceStartupAsDouble;
+                            frame[i]=(now-t)*1000;t=now;
+                        }
+                        for(int i=0;i<n;i++)
+                        {
+                            long before=GC.GetAllocatedBytesForCurrentThread();
+                            long begin=System.Diagnostics.Stopwatch.GetTimestamp();
+                            city.Tick(nav,demo.CityMaps,s,angle,.016f,city.Town,.016f);
+                            cpu[i]=(System.Diagnostics.Stopwatch.GetTimestamp()-begin)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+                            alloc[i]=GC.GetAllocatedBytesForCurrentThread()-before;
+                        }
+                        Array.Sort(cpu);Array.Sort(frame);Array.Sort(alloc);
+                        Report($"PERF site={s.Key} {s.Name} pop={s.Population} era={city.Plan.Era} ppm={ppm:F2} ready={first:F2}s houses={city.HousesDrawn} residents={city.ResidentCount} visible={city.WalkersDrawn} A*={city.RoutedPaths} batches={city.Batches} " +
+                            $"fps={1000/frame.Average():F1} frameMs p50={frame[n/2]:F2} p95={frame[n*95/100]:F2} worst={frame[n-1]:F2} tickMs p50={cpu[n/2]:F3} p95={cpu[n*95/100]:F3} GC p50={alloc[n/2]} p95={alloc[n*95/100]}");
+                        Check(city.ResidentCount<=240 && city.RoutedPaths<=22,"crowd budget");
+                        if (ppm<3) Check(city.ResidentCount==0 && city.RoutedPaths==0,"unnecessary street simulation");
+                        Shot($"bench-{s.Key}-{Mathf.RoundToInt(ppm*10)}");
+                    }
+                }
+            }
+            finally
+            {
+                QualitySettings.vSyncCount=vsync;Application.targetFrameRate=limit;
+                site=original;
+            }
+        }
+    }
+}
+#endif
