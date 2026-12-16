@@ -442,6 +442,23 @@ public static class ForestStandRegression
         Check(sites.Count > equatorCount * .5 && sites.Count < equatorCount * 1.7,
               "Equal ground areas near the pole and equator have comparable grass density.");
 
+        // A larger survey supplies a superset. Resolve every root against the
+        // exact spherical cap independently of the per-row interior shortcut.
+        foreach(double latitude in new[]{0,1.22,-1.556,Math.PI*.5})
+        foreach(double longitude in new[]{.33,-Math.PI+1e-8})
+        {
+            double radius=tileAngle*1.13;
+            FlatGrassSites.Collect(world,longitude,latitude,radius+tileAngle*.1,opposite,.38f);
+            FlatGrassSites.Collect(world,longitude,latitude,radius,sites,.38f);
+            roots.Clear();
+            foreach(var p in opposite)
+                if(Math.Sin(latitude)*Math.Sin(p.Latitude)+Math.Cos(latitude)*Math.Cos(p.Latitude)*
+                    Math.Cos(p.Longitude-longitude)>=Math.Cos(radius))roots.Add((p.Longitude,p.Latitude));
+            Check(roots.Count>0 && roots.Count==sites.Count,"grass cap admitted an extra edge root");
+            foreach(var p in sites)
+                Check(roots.Remove((p.Longitude,p.Latitude)),"grass cap lost, moved or duplicated an edge root");
+        }
+
         int tile = world.Index(20, 28);
         double lon = ((20.5 / world.Width) - .5) * 2 * Math.PI;
         double lat = ((28.5 / world.Height) - .5) * Math.PI;

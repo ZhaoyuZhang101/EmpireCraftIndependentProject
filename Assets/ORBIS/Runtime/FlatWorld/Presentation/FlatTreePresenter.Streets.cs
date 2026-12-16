@@ -143,6 +143,11 @@ namespace Orbis.Flat
                 if(!known && cache && streetRoots.Count<4096)streetRoots[key]=footing;
                 return false;
             }
+            // Include hidden trunks as well. Removing the obstruction before
+            // culling can uncover one. The site chart is azimuthal equidistant,
+            // so its distance to the origin bounds the spherical chord.
+            float reachMetres=Mathf.Max(radius,height*StreetCrownRatio(tree.Species));
+            streetRootReach=Mathf.Max(streetRootReach,footing.Point.magnitude+reachMetres);
             // A new road in a distant district cannot change this trunk or its
             // eaves. Include the full wind envelope, beyond the root margin.
             if(!footing.Surveyed || footing.Radius!=radius ||
@@ -189,7 +194,8 @@ namespace Orbis.Flat
         }
 
         int treeNeighbours,workRoots,treeSights;
-        bool streetPoseChanged,fallingTree;
+        bool streetPoseChanged,fallingTree,streetSubmissionDirty;
+        float streetRootReach;
 
         // One set of species meshes, harvest identities, weather and motion
         // parameters. Only the final transform changes at street magnification.
@@ -200,7 +206,7 @@ namespace Orbis.Flat
             // transforms, but does not invalidate the padded geographic survey.
             int sights=view.RefreshTreeSights();
             bool moving=view.FieldLumberInMotion;
-            streetPoseChanged=moving || fallingTree || treeSights!=sights || street!=view || treeSite!=view.Site || treeRoom!=view.OpenRoom || treePlan!=view.Plan ||
+            streetPoseChanged=streetSubmissionDirty || moving || fallingTree || treeSights!=sights || street!=view || treeSite!=view.Site || treeRoom!=view.OpenRoom || treePlan!=view.Plan ||
                 streetOpaque!=view.StreetsOpaque || streetReceives!=view.ReceivesStreetShadows ||
                 treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision || !treeClip.Equals(view.Frame.Clip);
             treeSights=sights;
@@ -222,7 +228,7 @@ namespace Orbis.Flat
             treeNeighbours=view.AdjacentSites;
             vegetationRequested=true;
             PrepareView(true);
-            streetPoseChanged=false;
+            streetPoseChanged=streetSubmissionDirty=false;
             if (!IsDrawingModels) return;
             if (!streetCrown)
             {
@@ -507,7 +513,7 @@ namespace Orbis.Flat
             treeSite=null;
             streetRoots.Clear();
             yardSurvey.Clear();
-            streetOpaque=streetReceives=false;
+            streetOpaque=streetReceives=streetSubmissionDirty=false;
             hasView=false;
         }
     }

@@ -41,13 +41,20 @@ namespace Orbis.Flat
         // of the boundary. Never quantise the size at which a crown vanishes.
         struct CrownMask
         {
+            double longitude,latitude;
             float clearThrough,blockedFrom;
             int revision;
-            internal bool Visible;
 
             internal bool Covered(CityRoadCover roads,PlanetLocation root,float height)
             {
-                if(revision!=roads.Revision)
+                if(longitude!=root.Longitude || latitude!=root.Latitude)
+                {
+                    longitude=root.Longitude;
+                    latitude=root.Latitude;
+                    clearThrough=blockedFrom=0;
+                    revision=roads.Revision;
+                }
+                else if(revision!=roads.Revision)
                 {
                     float previous=Mathf.Max(clearThrough,blockedFrom);
                     if(previous>0 && roads.ChangedNear(root,previous*.32,revision))
@@ -62,7 +69,12 @@ namespace Orbis.Flat
                 return covered;
             }
         }
-        CrownMask[] crownMask=Array.Empty<CrownMask>();
+        // Expanding the geographic survey reorders its source array. Keep a
+        // rolling 32x32 tile cache keyed by trunk slot, checking the complete
+        // geographic address above. Aliases cost a query, never a wrong mask.
+        const int CrownSide=32;
+        CrownMask[] crownMask;
+        bool[] visibleCrowns=Array.Empty<bool>();
         CityRoadCover crownRoads;
         readonly List<Drawn> drawn=new List<Drawn>();
         readonly Dictionary<int,Vector2> tileWeather=new Dictionary<int,Vector2>(),tileWind=new Dictionary<int,Vector2>();
@@ -186,11 +198,13 @@ namespace Orbis.Flat
             ConfigureShadowTarget();
             // Canvas resizing, explicit captures and zoom can change projection
             // between simulation Update and camera culling.
-            if (!hasView || roadCover!=nav.StreetCover || roadRevision!=(nav.StreetCover?.Revision??0) || !(camera.projectionMatrix*camera.worldToCameraMatrix).Equals(lastVP) ||
+            bool roadsChanged=roadCover!=nav.StreetCover || roadRevision!=(nav.StreetCover?.Revision??0);
+            if (!hasView || roadsChanged || !(camera.projectionMatrix*camera.worldToCameraMatrix).Equals(lastVP) ||
                 queryRect!=camera.pixelRect || lastCullingMask!=camera.cullingMask || lastCityMetres!=nav.CityMetresPerTile)
             {
                 using var measure=preCullPlants.Auto();
-                PrepareView(vegetationRequested);
+                using var cause=(roadsChanged?preCullRoads:preCullProjection).Auto();
+                PrepareView(vegetationRequested,true);
             }
             previousMode=Shader.GetGlobalFloat(ModeId);Shader.SetGlobalFloat(ModeId,mode);bound=true;
         }
@@ -239,13 +253,15 @@ namespace Orbis.Flat
         static readonly Unity.Profiling.ProfilerMarker collectPlants=new("ORBIS.Plants.Survey");
         static readonly Unity.Profiling.ProfilerMarker drawTrees=new("ORBIS.Plants.Trees");
         static readonly Unity.Profiling.ProfilerMarker preCullPlants=new("ORBIS.Plants.PreCull");
+        static readonly Unity.Profiling.ProfilerMarker preCullRoads=new("ORBIS.Plants.PreCullRoads");
+        static readonly Unity.Profiling.ProfilerMarker preCullProjection=new("ORBIS.Plants.PreCullProjection");
         static readonly Unity.Profiling.ProfilerMarker maskTrees=new("ORBIS.Plants.TreeMask");
         static readonly Unity.Profiling.ProfilerMarker placeMapTrees=new("ORBIS.Plants.MapTrees");
         static readonly Unity.Profiling.ProfilerMarker placeStreetTrees=new("ORBIS.Plants.StreetTrees");
         static readonly Unity.Profiling.ProfilerMarker drawStones=new("ORBIS.Plants.Stones");
         static readonly Unity.Profiling.ProfilerMarker drawGrass=new("ORBIS.Plants.Grass");
         static readonly Unity.Profiling.ProfilerMarker buildTreeMesh=new("ORBIS.Plants.Mesh");
-        void PrepareView(bool vegetationVisible)
+        void PrepareView(bool vegetationVisible,bool preCull=false)
         {
             if(disposed||!nav||!camera)return;
             float pixels=nav.PixelsPerTile;
@@ -280,8 +296,20 @@ namespace Orbis.Flat
                 grassChanged||lastCityMetres!=nav.CityMetresPerTile||queryRect!=camera.pixelRect||lastCullingMask!=camera.cullingMask
                 ||nav.Morph!=lastMorph||projectedRevision!=nav.TownSurfaceRevision;
             bool changedView=changedGround||streetPoseChanged||roadCover!=nav.StreetCover||nextRoad!=roadRevision;
+            if(!preCull && !changedState && !changedView && street!=null && grassMaterial && grassWeight<=0 &&
+                pixels>=2.1f*streetMetres)WarmGrassShape(true);
             if(changedState||changedView)
             {
+                // TickStreets has already submitted the street buffer. A late
+                // camera/road change can only affect the terrain pass here.
+                // Keep picking aligned with the submitted street geometry and
+                // resurvey on the next street tick. During the cross-fade the
+                // terrain still needs an immediate update for every local edit.
+                bool submitted=preCull && hasView && street!=null && !changedState && !streetPoseChanged;
+                bool reuse=submitted && streetOpaque && streetReceives;
+                if(reuse)streetSubmissionDirty=true;
+                else if(submitted && !changedGround && roadCover!=null && roadCover==nav.StreetCover)
+                    reuse=!roadCover.ChangedNear(treeSite.Location,(streetRootReach*1.00001+.01)/streetMetres,roadRevision);
                 if(changedState || roadCover!=nav.StreetCover)streetRoots.Clear();
                 roadCover=nav.StreetCover;
                 roadRevision=nextRoad;
@@ -314,10 +342,14 @@ namespace Orbis.Flat
                     queryCentre=loc;queryRadius=Math.Min(Math.PI,desired*1.17+tileAngle*.26*padding);
                     queryRotation=camera.transform.rotation;queryRect=rect;queryMorph=nav.Morph;
                     FlatPhysicalTrees.CollectNear(world,loc.Longitude,loc.Latitude,queryRadius,candidates);
-                    crownRoads=null;
                     tileWeather.Clear();tileWind.Clear();
                 }
-                using (drawTrees.Auto()) Rebuild(pixels,stature);
+                if(!reuse)
+                {
+                    using var measure=drawTrees.Auto();
+                    Rebuild(pixels,stature);
+                }
+                else if(windChanged)RefreshVisibleWind();
                 using (drawStones.Auto())
                 {
                     if (stoneWeight>0) RebuildStones(loc,pixels,changedState);
@@ -435,29 +467,34 @@ namespace Orbis.Flat
         void FilterCrowns(CityRoadCover roads,bool clipMap,Vector2 window,float stature)
         {
             using var measure=maskTrees.Auto();
-            if(crownMask.Length<candidates.Count)crownMask=new CrownMask[Mathf.NextPowerOfTwo(candidates.Count)];
-            else if(roads!=crownRoads)Array.Clear(crownMask,0,candidates.Count);
-            crownRoads=roads;
+            if(visibleCrowns.Length<candidates.Count)visibleCrowns=new bool[Mathf.NextPowerOfTwo(candidates.Count)];
+            if(roads!=null && roads!=crownRoads)
+            {
+                if(crownMask==null)crownMask=new CrownMask[CrownSide*CrownSide*FlatPhysicalTrees.SlotsPerTile];
+                else Array.Clear(crownMask,0,crownMask.Length);
+                crownRoads=roads;
+            }
             for(int k=0;k<candidates.Count;k++)
             {
                 var tree=candidates[k];
                 var root=new PlanetLocation(tree.Longitude,tree.Latitude);
-                ref var mask=ref crownMask[k];
                 // Leave the revision of an offscreen root untouched until it
                 // comes back into view, including any intervening road edits.
-                mask.Visible=!clipMap || nav.InTownBounds(root,window);
-                if(!mask.Visible || roads==null)continue;
+                visibleCrowns[k]=!clipMap || nav.InTownBounds(root,window);
+                if(!visibleCrowns[k] || roads==null)continue;
                 float height=tree.HeightInTiles*stature;
 #if UNITY_EDITOR
-                if(unfilteredWindow){mask.Visible=!roads.Covers(root,height*.32);continue;}
+                if(unfilteredWindow){visibleCrowns[k]=!roads.Covers(root,height*.32);continue;}
 #endif
-                mask.Visible=!mask.Covered(roads,root,height);
+                int x=tree.Tile%world.Width%CrownSide, y=tree.Tile/world.Width%CrownSide;
+                int index=(y*CrownSide+x)*FlatPhysicalTrees.SlotsPerTile+tree.Slot;
+                visibleCrowns[k]=!crownMask[index].Covered(roads,root,height);
             }
         }
 
         void Rebuild(float pixels,float stature)
         {
-            drawn.Clear();fillCount=0;
+            drawn.Clear();fillCount=0;streetRootReach=0;
             foreach(var group in groups.Values)
             {group.Count=0;foreach(var batch in group.Batches)batch.Count=0;}
             var rect=camera.pixelRect;
@@ -492,7 +529,7 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
                 if(tree.Tile==hiddenTile && tree.Slot==hiddenSlot)continue;
 #endif
-                if (!filtered || crownMask[k].Visible)
+                if (!filtered || visibleCrowns[k])
                     Place(tree,tree.Longitude,tree.Latitude,tree.HeightInTiles*stature,tree.Variation,false,pixels,rect,true);
                 if(fill<=0||tree.IsStump)continue;
                 // The map-scale crown stood for a grove. Scatter it, sunflower-fashion, over that crown.

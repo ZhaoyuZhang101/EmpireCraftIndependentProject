@@ -239,6 +239,7 @@ namespace Orbis.Flat
                 first+=(int)((long)rows*slice/slices);
             }
             double sin = Math.Sin(latitude), cos = Math.Cos(latitude);
+            double innerCap = Math.Cos(Math.Max(0,radius-.55*step))+1e-14;
             double cap = Math.Cos(radius), paddedCap = Math.Cos(Math.Min(Math.PI, radius + step));
             uint seed = FMath.Seed(world.Seed);
             if (bandsPerTile != BandsPerTile) seed ^= FMath.Hash((uint)bandsPerTile ^ 0x7a5193cbu);
@@ -251,10 +252,18 @@ namespace Orbis.Flat
                 double rowLat = (row + .5) * step - Math.PI * .5;
                 double rowCos = Math.Cos(rowLat);
                 int columns = Math.Max(1, (int)Math.Round(world.Width * bandsPerTile * rowCos));
-                double bound = cos * rowCos > 1e-14 ? (paddedCap - sin * Math.Sin(rowLat)) / (cos * rowCos) : -1;
+                double product=cos*rowCos, baseDot=sin*Math.Sin(rowLat);
+                double bound = product > 1e-14 ? (paddedCap - baseDot) / product : -1;
+                // A jittered root is at most .42 of a band from its middle
+                // latitude. Keep .55 of a band in reserve and one whole column
+                // for the unknown longitude within the centre and root cells.
+                // Only the fringe, date-line wrap and poles need the exact dot.
+                int centre=(int)(u*columns);
+                double inner=product>1e-12 ? (innerCap-baseDot)/product : 1;
+                int interior=inner>=1 ? -1 : (int)Math.Floor(Math.Acos(Math.Max(-1,inner))*columns/Tau)-1;
                 int span = 1 + (int)Math.Ceiling(Math.Acos(Math.Min(1, Math.Max(-1, bound))) * columns / Tau);
                 int count = Math.Min(columns, 2 * span + 1);
-                int col = FMath.Wrap((int)(u * columns) - span, columns);
+                int col = FMath.Wrap(centre - span, columns);
                 int firstCol=col,start=0,scan=count;
                 RootSurvey.Approach.Row cached=default;
                 bool reuse=!prime && warm!=null && warm.Covers(row,col,count,columns,maxLodRank,out cached);
@@ -293,7 +302,7 @@ namespace Orbis.Flat
                     double pointU = (col + .08 + .84 * FMath.Unit(id ^ 0x1073u)) / columns;
                     double pointV = (row + .08 + .84 * FMath.Unit(id ^ 0x66a1u)) / bands;
                     double lon = (pointU - .5) * Tau, lat = (pointV - .5) * Math.PI;
-                    if (sin * Math.Sin(lat) + cos * Math.Cos(lat) * Math.Cos(lon - longitude) < cap) continue;
+                    if (Math.Abs(col-centre)>interior && sin * Math.Sin(lat) + cos * Math.Cos(lat) * Math.Cos(lon - longitude) < cap) continue;
                     double x = pointU * world.Width, y = pointV * world.Height;
                     int tile = (int)y * world.Width + (int)x;
                     float density = Density(world.Facts.Vegetation[tile]);

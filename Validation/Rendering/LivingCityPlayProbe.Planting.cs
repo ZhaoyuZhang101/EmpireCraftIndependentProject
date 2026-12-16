@@ -38,6 +38,7 @@ namespace Orbis.Flat
                 Array.Empty<(int,int,Matrix4x4,Vector4,Vector4,Vector4)>();
 
         internal CommandBuffer ProbeForest => forest;
+        internal void ProbeLateCanopy() => PrepareView(vegetationRequested,true);
 
         // Keep this root offscreen over a near edit, over distant edits and
         // past the history limit. Exercise both sides of the same kerb while
@@ -69,6 +70,11 @@ namespace Orbis.Flat
             void Strip(double x,bool add) => cover.Change(owner,0,At(x,-.08),At(x,.08),.02,add);
             Test(false);
             Strip(.05,true);
+            Test(true);
+            var alias=At(CrownSide,0);
+            if(mask.Covered(cover,alias,.14f)!=cover.Covers(alias,.14f*.32))
+                throw new InvalidOperationException("stale canopy after survey address wrap");
+            probes++;
             Test(true);
             Strip(4,true);
             Test(true);
@@ -686,6 +692,14 @@ namespace Orbis.Flat
                 view.SkipOpenGround=true;
                 Check(Draw(),"tree lost with map-shadow fallback");
                 int fallback=forest.sizeInBytes;
+                cover.Change(row,0,a0,a1,.50/span,true);
+                added=true;
+                trees.ProbeLateCanopy();
+                Check(!trees.ProjectsModel(site.Tile,slot),"terrain fallback missed a late road");
+                cover.Change(row,0,a0,a1,.50/span,false);
+                added=false;
+                trees.ProbeLateCanopy();
+                Check(trees.ProjectsModel(site.Tile,slot),"terrain fallback missed a late demolition");
                 view.SkipOpenGround=false;
                 Check(Draw(),"tree lost after restoring ground receiver");
                 int restored=forest.sizeInBytes;
@@ -693,7 +707,10 @@ namespace Orbis.Flat
                 // The lip lies .75 m from this trunk, between its two uncorrected LOD radii.
                 cover.Change(row,0,a0,a1,.50/span,true);
                 added=true;
+                trees.ProbeLateCanopy();
+                Check(trees.ProjectsModel(site.Tile,slot),"pre-cull changed picking after street submission");
                 bool far=Draw();
+                Report($"LATE-ROOT fallback changed on edit and demolition, submitted trunk cleared next tick={!far}");
                 float farPixels=view.Frame.PixelsPerMetre*h;
                 await CentreOn(site.Location,span*5.5f);
                 await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.StreetsOpaque,"planting close");

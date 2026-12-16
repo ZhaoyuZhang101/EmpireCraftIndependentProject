@@ -25,7 +25,7 @@ namespace Orbis.Flat
         // visibility, blade density, season and wind are always evaluated live.
         byte[] grassRoadMask = Array.Empty<byte>();
         CityRoadCover grassRoads;
-        int grassRoadRevision,warmStep,warmRoot;
+        int grassRoadRevision,warmStep,warmRoot,warmSlices;
         float grassRoadMetre;
         bool grassRoadBanks;
         bool StreetBanks => street!=null && nav.StreetCover!=null && !nav.StreetCover.Empty;
@@ -90,6 +90,11 @@ namespace Orbis.Flat
         }
         int grassCount, cachedBands;
         bool triedGrassMaterial, grassCastsShadows;
+        static readonly Unity.Profiling.ProfilerMarker collectGrassSites=new("ORBIS.Plants.GrassSurvey");
+        static readonly Unity.Profiling.ProfilerMarker primeGrassSites=new("ORBIS.Plants.GrassPrime");
+        static readonly Unity.Profiling.ProfilerMarker warmGrassRoads=new("ORBIS.Plants.GrassRoads");
+        static readonly Unity.Profiling.ProfilerMarker placeGrassSites=new("ORBIS.Plants.GrassProject");
+        static readonly Unity.Profiling.ProfilerMarker buildGrassMesh=new("ORBIS.Plants.GrassMesh");
 
 #if UNITY_EDITOR
         bool suppressGrass, hideGrass;
@@ -209,14 +214,17 @@ namespace Orbis.Flat
 
         void CollectGrass(PlanetLocation centre,double radius,int bands,float tier)
         {
+            using var measure=collectGrassSites.Auto();
             PrepareGrassSurvey();
             FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,radius,grassSites,bands,tier,grassSurvey);
         }
 
-        Group GrassGroup(int key) => grassGroups[key] ??= new Group
+        Group GrassGroup(int key)
         {
-            Mesh = FlatGrassModels.Build(key%6>=3,key%3,key%12>=6,key>=12)
-        };
+            if(grassGroups[key]!=null)return grassGroups[key];
+            using var measure=buildGrassMesh.Auto();
+            return grassGroups[key]=new Group{Mesh=FlatGrassModels.Build(key%6>=3,key%3,key%12>=6,key>=12)};
+        }
 
         // Distribute cold mesh uploads over wheel steps. Building a mesh
         // does not admit a root or submit a batch before its normal rank.
@@ -237,7 +245,7 @@ namespace Orbis.Flat
         void WarmGrass(PlanetLocation centre,float pixels,bool changedState)
         {
             if(changedState){grassRadius=0;warmStep=0;}
-            if(street==null || !grassMaterial || pixels<=lastPixels || pixels<2.75f*streetMetres)return;
+            if(street==null || !grassMaterial || pixels<=lastPixels || pixels<2.45f*streetMetres)return;
 #if UNITY_EDITOR
             if(suppressGrass)return;
 #endif
@@ -245,6 +253,9 @@ namespace Orbis.Flat
             float first=6.85f*streetMetres;
             GrassLayers(first,rect,out int bands,out _,out _,out float tier);
             if(bands!=FlatGrassSites.BandsPerTile)return;
+            // Start the rolling mesh upload with the terrain rows, so the
+            // first visible frame never has to build all twelve forms at once.
+            WarmGrassShape(true);
             double radius=tileAngle*Math.Min(FlatGrassSites.LocalRadiusInTiles(bands,tier),
                 .90*rect.size.magnitude/first+4/streetMetres);
             if(grassSurvey?.StreetBanks==StreetBanks && cachedBands==bands && cachedRank>=tier && grassRadius>=radius*.9 &&
@@ -252,7 +263,7 @@ namespace Orbis.Flat
             {
                 // The terrain list is complete. Use the remaining approach
                 // frames to spread the first road queries over small batches.
-                WarmGrassShape(true);
+                using var measure=warmGrassRoads.Auto();
                 float metre=1/streetMetres;
                 if(GrassSurveyChanged(metre) && !SameGrassSurvey(pixels))ClearGrassRoadMask(metre);
                 if(grassRoads==null || grassRoads.Empty)return;
@@ -273,14 +284,18 @@ namespace Orbis.Flat
             if(next<=tier*1.6f && Math.PI*cells*cells*next<FlatGrassSites.MaxLocalSites &&
                 radius<tileAngle*FlatGrassSites.LocalRadiusInTiles(bands,next))tier=next;
             grassRadius=0;
-            const int steps=6;
-            if(++warmStep<steps)
+            // A late harvest/terrain revision can invalidate a completed cap
+            // just before the first visible blades. Finish the replacement in
+            // the remaining approach frames without publishing a partial cap.
+            if(warmStep==0)warmSlices=pixels>=5.3f*streetMetres ? 3 : 10;
+            if(++warmStep<warmSlices)
             {
+                using var measure=primeGrassSites.Auto();
                 // Reserve the common first cap once. Growing from four slots
                 // at publication used to copy every preceding buffer too.
                 if(grassSites.Capacity<4096)grassSites.Capacity=4096;
                 PrepareGrassSurvey();
-                FlatGrassSites.PrimeRows(world,centre.Longitude,centre.Latitude,radius,tier,grassSurvey,warmStep-1,steps);
+                FlatGrassSites.PrimeRows(world,centre.Longitude,centre.Latitude,radius,tier,grassSurvey,warmStep-1,warmSlices);
                 return;
             }
             CollectGrass(centre,radius,bands,tier);
@@ -352,6 +367,7 @@ namespace Orbis.Flat
             else if(GrassSurveyChanged(metre) && !SameGrassSurvey(pixels))
                 ClearGrassRoadMask(metre);
 
+            using var placement=placeGrassSites.Auto();
             grassCount = 0;
             foreach (var group in grassGroups)
                 if (group != null)
