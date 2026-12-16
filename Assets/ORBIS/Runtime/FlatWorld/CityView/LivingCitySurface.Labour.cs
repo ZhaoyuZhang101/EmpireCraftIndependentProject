@@ -124,7 +124,7 @@ namespace Orbis.Flat
                 member.Motion=crew.Cycle!=LabourCycle.None?TownStreetMotion.Work:
                     crew.Walk>.04f?TownStreetMotion.Walk:TownStreetMotion.Idle;
                 var deck=model*Matrix4x4.TRS(crew.DeckAt,crew.DeckRotation,Vector3.one);
-                actors.Add(member,LabourersDrawn,deck,crew.Clock,crew.Cycle);
+                actors.Add(member,LabourersDrawn,deck,crew.Clock,crew.Cycle,fieldMember:crew.Person);
                 crew.OnStreetFrame=Time.frameCount;
                 crew.ScreenFoot=frame.Screen(deck.MultiplyPoint3x4(Vector3.zero));
                 crew.ScreenHead=frame.Screen(deck.MultiplyPoint3x4(Vector3.up*1.75f));

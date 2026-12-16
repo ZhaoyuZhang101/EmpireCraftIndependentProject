@@ -69,6 +69,7 @@ namespace Orbis.Flat
             Step(4);
             Check(Fish()==original.fish,"fish arrived without a returning boat");
             var subject=fishers[0];
+            Vector4? castingLook=null;
             async Task Visit(bool returning)
             {
                 var job=jobs.Single(w=>w.Kind==CityWorkKind.Fish && w.Target==subject.Rural.id);
@@ -90,6 +91,18 @@ namespace Orbis.Flat
                 Check(owns && hover && actor.Person && actor.Hull && actor.Wake && actor.Foam.sharedMaterial.name.StartsWith("SW3") &&
                     actor.Foam.sharedMaterial.GetFloat("_VendorWaterReady")>.5f && actor.Loading==returning &&
                     actor.Cycle==(returning?LabourCycle.Row:LabourCycle.Net),"the village skiff lost its crew, manifest or water");
+                var worker=actor.Representative;
+                var look=actor.Person.PoseProperties.GetVector("_HanLook");
+                int outfit=HanTownVillager.ModernOutfitFor(worker.Profession,(int)(worker.Appearance%1000000)*31+worker.Style);
+                int shape=worker.Style%3*2+(worker.Female?1:0);
+                Report($"FLEET UNIFORM {actor.Job.Id} shape={actor.Person.AppearanceIndex}/{shape} "+
+                    $"outfit={actor.Person.ModernOutfit}/{outfit} map={look} street={actor.InStreet}/{actor.Person.SubmittedFieldLook}");
+                Check(worker.Profession==TownProfession.Fisher && worker.RainGearPref.HandsFree &&
+                    actor.Person.AppearanceIndex==shape && actor.Person.ModernOutfit==outfit &&
+                    (int)(look.y/10)==outfit && (!returning || castingLook==look) &&
+                    (!actor.InStreet || actor.Person.SubmittedFieldLook==look),
+                    "the skiff changed its worker, clothes, or waterproof preference between jobs");
+                castingLook=look;
             }
             await Visit(false);
             Step(5);

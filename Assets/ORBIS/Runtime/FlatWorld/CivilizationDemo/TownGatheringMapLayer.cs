@@ -105,7 +105,7 @@ namespace Orbis.Flat
         readonly Dictionary<int, Actor> actors = new();
         readonly Dictionary<int,TownSite> fishingVillages=new();
         readonly List<GatheringWorkerView> jobs = new();
-        readonly List<TownSite> candidates = new();
+        readonly List<(TownSite site,int era)> candidates = new();
         readonly List<int> expired = new();
         internal readonly List<Actor> VisibleActors = new();
         internal void EndFrame(LivingCitySurface streets)
@@ -124,7 +124,11 @@ namespace Orbis.Flat
         public int VisibleCount { get; private set; }
         internal LivingCitySurface Streets;
         internal double Day {get;private set;}
-        int previousStreet=int.MinValue;
+        int previousStreet=int.MinValue,previousPreview=-1;
+
+        // The parent city owns the work shift and its technology. Rural sites
+        // deliberately have smaller footprints even in an industrial country.
+        void AddCandidate(TownSite site)=>candidates.Add((site,Math.Max(CityViewBuilder.EraOf(site),CityMapLayer.PreviewEra)));
 
         public TownGatheringMapLayer(Transform parent) => root = TownDemoView.Child(parent, "城外作业队");
 
@@ -137,7 +141,8 @@ namespace Orbis.Flat
             float now = Time.unscaledTime;
             if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
             int street=Streets?.Visible==true?Streets.Site.Key:int.MinValue;
-            if (previousStreet!=street || now >= refreshAt || Math.Abs(day - previousDay) >= .5 || previousRadius == 0 ||
+            if (previousStreet!=street || previousPreview!=CityMapLayer.PreviewEra ||
+                now >= refreshAt || Math.Abs(day - previousDay) >= .5 || previousRadius == 0 ||
                 radius > previousRadius * 1.25f || TownRoadNetwork.Separation(previousCenter, center) > radius * .25f)
             {
                 candidates.Clear();
@@ -146,18 +151,19 @@ namespace Orbis.Flat
                 {
                     if(site.Rural?.fishing_boat?.HasBoat==true)fishingVillages[site.Rural.id]=site;
                     if (site.City == null || site.Village || !site.City.Alive) continue;
-                    if(street==site.Key){candidates.Add(site);continue;}
+                    if(street==site.Key){AddCandidate(site);continue;}
                     jobs.Clear();
                     CityGatheringSites.CollectWorkers(site.City, day, jobs);
                     foreach (var job in jobs)
                     {
                         var location = new PlanetLocation(job.Longitude, job.Latitude);
                         if (TownRoadNetwork.Separation(center, location) > radius * 1.5 + tileAngle) continue;
-                        candidates.Add(site);
+                        AddCandidate(site);
                         break;
                     }
                 }
                 previousStreet=street;
+                previousPreview=CityMapLayer.PreviewEra;
                 refreshAt = now + .5f; previousCenter = center; previousRadius = radius; previousDay = day;
             }
 
@@ -165,7 +171,7 @@ namespace Orbis.Flat
             foreach (var a in actors.Values) a.Visible = false;
             VisibleCount = 0;
             var rect = camera.pixelRect;
-            foreach (var site in candidates)
+            foreach (var (site,era) in candidates)
             {
                 jobs.Clear();
                 CityGatheringSites.CollectWorkers(site.City, day, jobs);
@@ -178,12 +184,13 @@ namespace Orbis.Flat
                     if (!nav.TryProjectLocationToScreen(location, out var screen) || !rect.Contains(screen)) continue;
                     var source=job.Kind==CityWorkKind.Fish && job.Target>0 &&
                         fishingVillages.TryGetValue(job.Target,out var village)?village:site;
-                    if (!actors.TryGetValue(job.Id, out var actor) || actor.Origin.Key!=source.Key)
+                    if (!actors.TryGetValue(job.Id, out var actor) || actor.Origin.Key!=source.Key || actor.Job.Kind!=job.Kind)
                     {
                         if(actor!=null) UnityEngine.Object.Destroy(actor.Root.gameObject);
                         actor = Create(source, job);
                         actors[job.Id]=actor;
                     }
+                    actor.Person.SetFieldEra(actor.Representative,era);
                     float scale = Mathf.Clamp(tileAngle * 8f / Mathf.Max(1, nav.PixelsPerTile),
                         source.Scale, Mathf.Max(source.Scale * 2.1f, tileAngle * .095f));
                     scale = nav.StreetModelScale(scale,tileAngle);
@@ -327,7 +334,7 @@ namespace Orbis.Flat
 
         Actor Create(TownSite site, GatheringWorkerView job)
         {
-            var a = new Actor { Root = TownDemoView.Child(root, $"作业队 {job.Id}"), City = site.Name, Origin=site, Clock=job.Id%47*.237f };
+            var a = new Actor { Root = TownDemoView.Child(root, $"作业队 {job.Id}"), City = site.Name, Origin=site, Job=job, Clock=job.Id%47*.237f };
             var trade = job.Kind switch
             {
                 CityWorkKind.Grain or CityWorkKind.Fruit => TownProfession.Farmer,
@@ -351,10 +358,9 @@ namespace Orbis.Flat
                 a.LoadScale=Vector3.one*.65f;
             }
             Transform parent=a.Hull?a.Hull:a.Root;
-            a.Person=HanTownVillager.Create(parent,job.Id,site.Family,site.Key);
-            a.Person.SetLife(trade,0);
             var id=new TownResidentIdentity(site.Key,job.Id);
             a.Representative=new TownCrowdResident(site.Name,unchecked((uint)id.Subject*2654435761u),trade,id.Female,handsFree:true);
+            a.Person=HanTownVillager.CreateFieldMember(parent,site.Family,a.Representative);
             if(job.Kind==CityWorkKind.Wood)
             {
                 a.LoadAt=Vector3.zero; a.LoadScale=Vector3.one;

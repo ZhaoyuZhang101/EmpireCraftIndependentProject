@@ -6,6 +6,37 @@ namespace Orbis.Flat
 {
     public sealed partial class HanTownVillager
     {
+        // A field assignment has one visual identity at both map scales. The
+        // resident also owns the hands-free rain preference for the whole trip.
+        internal static HanTownVillager CreateFieldMember(Transform parent,string family,TownCrowdResident worker)
+        {
+            assets??=new SharedAssets();
+            int shape=worker.Style%3*2+(worker.Female?1:0);
+            var actor=CreateResident(parent,family,worker.Appearance,worker.Style,shape,worker.Female);
+            actor.SetLife(worker.Profession,0);
+            return actor;
+        }
+
+        static int EverydayOutfit(TownCrowdResident worker)=>ModernOutfitFor(worker.Profession,
+            (worker.Record?.Id ?? (int)(worker.Appearance%1000000))*31+worker.Style);
+
+        int fieldEra=-1;
+        internal void SetFieldEra(TownCrowdResident worker,int era)
+        {
+            if(fieldEra==era)return;
+            fieldEra=era;
+            int outfit=era>=4 ? EverydayOutfit(worker) : 0;
+            if(outfit==ModernOutfit)return;
+            // A work pose has a temporary property block. Update the base
+            // block as well so setting down the tool cannot restore old attire.
+            EndLabour();
+            SetModernOutfit(outfit);
+        }
+
+#if UNITY_EDITOR
+        internal Vector4 SubmittedFieldLook { get; private set; }
+#endif
+
         // Just two rigged meshes are resident for a detailed street, with individual
         // clothing pigments, poses and phase offsets delivered in the instance block.
         internal sealed partial class StreetArt : IDisposable
@@ -121,7 +152,7 @@ namespace Orbis.Flat
             internal bool Modern;
 
             internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock, LabourCycle job=LabourCycle.None,
-                bool indoor=false,int uniform=0)
+                bool indoor=false,int uniform=0,HanTownVillager fieldMember=null)
             {
                 int sex = person.Female ? 1 : 0;
                 var batch = DetailBatch(sex,person) ?? batches[sex];
@@ -161,24 +192,34 @@ namespace Orbis.Flat
                     look.z=person.IsRoyal ? ((person.Roles&EmpireCraft.Core.LifeRole.Ruler)!=0 ? 17 : 14) :
                         person.IsOfficial ? 12 : person.IsScholar ? 16 : 13;
                 }
-                if (Modern)
+                if (fieldMember is not null)
+                {
+                    // A boat or returning worker can cross a neighbour's street
+                    // overlay. Keep the home culture's palette and period.
+                    look=fieldMember.properties.GetVector(LookId);
+                    hat=Mathf.Repeat(look.w,10f);
+                }
+                else if (Modern)
                 {
                     // Contemporary street wardrobe; carried loads read as shopping bags.
                     // The shift uniform is a presentation role. Never replace
                     // the resident's profession, identity or rain preference.
                     int suit=uniform>0 && uniform<=ModernOutfitCount && !special && person.AgeClass==0 ?
-                        uniform:ModernOutfitFor(person.Profession,(person.Record?.Id ?? (int)(person.Appearance%1000000))*31+person.Style);
+                        uniform:EverydayOutfit(person);
                     look.y=Mathf.Repeat(look.y,10f)+suit*10f;
                     hat = 0f;
                 }
                 // Outdoor work, transit, walking and callers crossing a doorway
                 // use the same latched city event and the same identity ticket.
                 if(!indoor && RainActive && person.Outside01>0 && GearQueue!=null &&
-                    Shelter(person,matrix,job,batch,i,fit,RainEra))
+                    Shelter(person,matrix,job,batch,i,fit,fieldMember?.fieldEra ?? RainEra))
                     hat=hat>=2f ? 2f : 0f;
                 if (person.HasBasket && hat < 2f) hat += 2f;
                 look.w = PackLookW(hat, person.AgeClass, !indoor && person.Running);
                 batch.Looks[i] = look;
+#if UNITY_EDITOR
+                if(fieldMember is not null)fieldMember.SubmittedFieldLook=look;
+#endif
                 batch.Matrices[i] = matrix;
                 batch.Ids[i] = (Color)ReadbackColor(slot);
                 if (special && detailed && person.AgeClass==0 && GearQueue!=null && job is LabourCycle.None or LabourCycle.Converse)
