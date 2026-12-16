@@ -212,7 +212,7 @@ namespace Orbis.Flat
         {
             if(SealedByWall(a,b) || TouchesStreetWall(a,b))return true;
             var ground=plan.City.Site.Terrain;
-            if(ground==null)return false;
+            if(ground==null || ground is CityViewTerrain grid && grid.DryPavement(a,b,TownCrowdRoute.LaneWidth))return false;
             var side=(b-a).Normalized.Perp*TownCrowdRoute.LaneWidth;
             int steps=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/.95));
             for(int i=0;i<=steps;i++)

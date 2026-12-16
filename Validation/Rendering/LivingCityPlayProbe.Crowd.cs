@@ -179,10 +179,75 @@ namespace Orbis.Flat
         }
     }
 
+    internal sealed partial class CityViewTerrain
+    {
+        // Exercise inner and outer band boundaries, the last clamped samples,
+        // diagonal pavements and both sides of a bridge approach.
+        internal static (int total,int dry,int water,int skippedWater) ValidatePavementSurvey()
+        {
+            var random=new System.Random(311074);
+            int total=0,dry=0,water=0,skippedWater=0;
+            foreach(double half in new[]{MapHalfExtent,168})
+            {
+                var ground=new CityViewTerrain(half,null,null);
+                foreach(var band in ground.bands)
+                {
+                    for(int i=0;i<band.Kind.Length;i++)
+                    {
+                        int n=random.Next(50);
+                        band.Kind[i]=n==0?Sea:n==1?River:n==2?Slope:n==3?Occupied:Dry;
+                    }
+                    // A wet outer rim at a switch to a different resolution.
+                    for(int i=0;i<band.N;i+=3)
+                        band.Kind[i*band.N+(i%2==0?0:band.N-1)]=i%2==0?River:Sea;
+                }
+                foreach(var band in ground.bands)
+                for(int n=0;n<2400;n++)
+                {
+                    double edge=band.Half-band.Pitch*.5;
+                    double x=n%3==0?edge:(n%3==1?edge+(random.NextDouble()-.5)*32:random.NextDouble()*band.Half);
+                    double y=(random.NextDouble()*2-1)*(band.Half+12);
+                    if((n&1)!=0)x=-x;
+                    if((n&2)!=0)(x,y)=(y,x);
+                    double angle=random.NextDouble()*Math.PI*2;
+                    var a=new CityPoint(x,y);
+                    var b=a+new CityPoint(Math.Cos(angle),Math.Sin(angle))*(random.NextDouble()*23+.01);
+                    var side=(b-a).Normalized.Perp*TownCrowdRoute.LaneWidth;
+                    bool fast=ground.DryPavement(a,b,TownCrowdRoute.LaneWidth);
+                    bool wet=false;
+                    int steps=(int)Math.Ceiling(CityPoint.Distance(a,b)/.35);
+                    for(int i=0;i<=steps;i++)
+                    {
+                        var p=CityPoint.Lerp(a,b,(double)i/steps);
+                        if(ground.IsWater(p.X,p.Y) || ground.IsWater(p.X+side.X,p.Y+side.Y) ||
+                           ground.IsWater(p.X-side.X,p.Y-side.Y)){wet=true;break;}
+                    }
+                    total++;
+                    if(fast)dry++;
+                    if(wet)water++;
+                    if(wet && fast)skippedWater++;
+                }
+            }
+            return (total,dry,water,skippedWater);
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         static async Task CheckJunctionCrowd()
         {
+            var drySurvey=CityViewTerrain.ValidatePavementSurvey();
+            Report($"FOOTPATH surveyed={drySurvey.total} dry={drySurvey.dry} water={drySurvey.water} skipped-water={drySurvey.skippedWater}");
+            Check(drySurvey.skippedWater==0 && drySurvey.water>200 && drySurvey.dry>1800,"pavement water survey");
+            // The current opening generator deliberately spaces towns farther
+            // apart. Keep the original densely settled delta for the 55/-11
+            // stress case, with the same funded crossing as Junctions.
+            string slot=Environment.GetEnvironmentVariable("ORBIS_QA_SLOT");
+            if(!string.IsNullOrEmpty(slot))
+            {
+                await RestoreCampaign(slot);
+                site=demo.DemonstrationSite;
+            }
             // Let the funded project and its own survey finish before freezing
             // the clock. The renderer may replace either link while we zoom.
             app.SetFieldSaveTestPause(false);

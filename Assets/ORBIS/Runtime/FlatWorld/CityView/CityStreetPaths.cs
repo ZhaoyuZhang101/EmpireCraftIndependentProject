@@ -70,7 +70,8 @@ namespace Orbis.Flat
         static readonly Unity.Profiling.ProfilerMarker populateGraph=new("ORBIS.Footpaths.Links");
         static readonly Unity.Profiling.ProfilerMarker buildFootpaths=new("ORBIS.Footpaths.Build");
         static readonly Unity.Profiling.ProfilerMarker sendRequests=new("ORBIS.Footpaths.Requests");
-        internal static PointGraph BuildGraph(AstarPath engine,int capacity,Action<PointGraph> populate)
+        internal static PointGraph BuildGraph(AstarPath engine,int capacity,Action<PointGraph> populate,
+            bool sparse=true)
         {
             using var measure=bakeGraph.Auto();
             return FlatPlanetPathfinder.ReplacePointGraph(engine,null,g =>
@@ -79,7 +80,11 @@ namespace Orbis.Flat
                 g.nodes=new PointNode[capacity];
                 g.RebuildNodeLookup();
                 using (populateGraph.Auto())populate(g);
-                g.optimizeForSparseGraph=true;
+                // The residential window has at most 22 shared trips, issued
+                // two at a time, and very few additional worker requests.
+                // A lookup tree costs more than all those endpoint lookups.
+                // A* still uses every connection and the same graph mask.
+                g.optimizeForSparseGraph=sparse;
             });
         }
 
@@ -261,7 +266,7 @@ namespace Orbis.Flat
                     ContinueRoad(start,e.A);
                     ContinueRoad(end,e.B);
                 }
-            });
+            },sparse:false);
             if (points.Count < 2 || Routes.Count==MaxRoutes) return;
             // Survey points are very dense around joins and crossings. Distribute
             // trips by metres of street instead of by the order of nearby vertices.
