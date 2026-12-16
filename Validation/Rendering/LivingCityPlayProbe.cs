@@ -1478,8 +1478,18 @@ namespace Orbis.Flat
             Check(builder.Age>=18 && !builder.IsRoyal && builder.AtWork==lot && layer.Activity(builder).Contains("施工"),"wrong construction roster");
             await CentreOn(site.Offset(builder.Position),ppt*54);
             await Frames(32);
-            Check(builder.Drawn && layer.PersonAt(layer.Frame.Screen((builder.Head+builder.Feet)*.5f),out var hit) && hit==builder,
-                "construction worker is not selectable");
+            int selected=0;
+            foreach(var r in layer.Residents.Where(a=>a.AtWork==lot && a.Drawn))
+            {
+                var pixel=layer.Frame.Screen((r.Head+r.Feet)*.5f);
+                Check(layer.PersonAt(pixel,out var actual) && actual==r,
+                    $"construction worker {r.Name} ({r.Assignment}) is not selectable");
+                selected++;
+            }
+            var foundation=layer.Frame.Screen(new Vector3(at.x,.3f,at.y));
+            Check(selected==3 && layer.HouseAt(foundation,out _)==lot,
+                "crew count or picking the actual construction plinth");
+            Report($"CREW {selected}/3 selected on the apron, plinth selectable");
             var start=builder.Pose;
             Shot("beam");
             app.SetFieldSaveTestPause(false);
@@ -1656,6 +1666,26 @@ namespace Orbis.Flat
             throw new Exception("no fishery trip in 12 days at "+fishery.Id);
         }
 
+        // Work at a bench locks both soles. A porter instead advances by
+        // StepMetres each cycle, exactly cancelling the planted foot's travel.
+        static void CheckWorkerFeet(LabourCycle cycle,int k,LabourPose pose)
+        {
+            if(!LabourPose.Travelling(cycle))
+            {
+                Check(pose.Motor(7)==Matrix4x4.identity && pose.Motor(16)==Matrix4x4.identity,"sliding sole "+cycle);
+                return;
+            }
+            int support=k<LabourPose.Frames/2?7:16;
+            var at=pose.Motor(support).MultiplyPoint3x4(Vector3.zero);
+            var next=LabourPose.At(cycle,(k+1)%LabourPose.Frames).Motor(support).MultiplyPoint3x4(Vector3.zero);
+            float lift=pose.Motor(23-support).MultiplyPoint3x4(Vector3.zero).y;
+            Check(Mathf.Abs(at.y)<.0001f && Mathf.Abs(next.y)<.0001f && Mathf.Abs(next.x-at.x)<.0001f &&
+                Mathf.Abs(next.z-at.z+LabourPose.StepMetres/LabourPose.Frames)<.0001f,
+                $"sliding loaded walk {cycle} {k}");
+            Check(lift>=-.0001f && lift<.12f && (k%(LabourPose.Frames/2)!=LabourPose.Frames/4 || lift>.08f),
+                $"swing sole height {cycle} {k} {lift}");
+        }
+
         static async Task CheckLabour()
         {
             // Bind-pose lengths, planted soles and end effectors, independent of
@@ -1669,13 +1699,11 @@ namespace Orbis.Flat
                 for(int n=0;n<=LabourPose.Frames;n++)
                 {
                     var key=LabourPose.At(cycle,n%LabourPose.Frames);
-                    int index=0;
+                    CheckWorkerFeet(cycle,n%LabourPose.Frames,key);
                     foreach(int k in new[]{0,7,16,18,23,25,27,28,30,32,242})
                     {
                         var m=key.Motor(k);
                         Check(Mathf.Abs(m.determinant-1)<.0002f,"non-rigid work pose "+cycle+"/"+k);
-                        if(k==7 || k==16)Check(m==Matrix4x4.identity,"sliding sole "+cycle);
-                        index++;
                     }
                     float reach=Vector3.Distance(key.Right,key.RightElbow);
                     Check(Mathf.Abs(reach-.32f)<.012f && Mathf.Abs(Vector3.Distance(key.Left,key.LeftElbow)-.32f)<.012f,

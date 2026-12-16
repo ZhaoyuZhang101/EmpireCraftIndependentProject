@@ -69,6 +69,37 @@ namespace Orbis.Flat
         }
         readonly List<LotHit> lotsInFront = new List<LotHit>();
 
+        // A construction lot has open frames, a low plinth and an apron.
+        // Only its visible surfaces can obscure a worker. Keep this exceptional
+        // geometry out of the ordinary per-house array. Mesh buffers are read
+        // only when a pointer actually crosses the bounds of an active site.
+        readonly List<(CityBuilding site,Mesh frame,Matrix4x4 inverse)> scaffoldHits=new();
+        List<Vector3> frameVertices;
+        List<int> frameTriangles;
+
+        void CheckScaffolds(Ray ray,ref CityBuilding nearestSite,ref float nearest)
+        {
+            foreach(var (building,mesh,inverse) in scaffoldHits)
+            {
+                var direction=inverse.MultiplyVector(ray.direction);
+                float rate=direction.magnitude;
+                if(rate<1e-6f)continue;
+                var local=new Ray(inverse.MultiplyPoint3x4(ray.origin),direction);
+                if(!mesh.bounds.IntersectRay(local,out float start) || start/rate>=nearest)continue;
+                mesh.GetVertices(frameVertices??=new List<Vector3>());
+                mesh.GetTriangles(frameTriangles??=new List<int>(),0);
+                for(int i=0;i<frameTriangles.Count;i+=3)
+                {
+                    if(!FlatGlobeGeometry.IntersectTriangle(local,frameVertices[frameTriangles[i]],
+                        frameVertices[frameTriangles[i+1]],frameVertices[frameTriangles[i+2]],out _,out float d))continue;
+                    // Unity normalizes the transformed ray. Compare in street metres.
+                    if(d/rate>=nearest)continue;
+                    nearest=d/rate;
+                    nearestSite=building;
+                }
+            }
+        }
+
         // LogisticsDepot has a shallow parked van and an open loading apron
         // in front of the hall. A single mesh AABB made that air a solid wall.
         void DepotHits(CityBuilding building,Vector3 anchor,Quaternion rotation,Vector3 scale)
@@ -97,6 +128,7 @@ namespace Orbis.Flat
                     item = lot.Building;
                 }
             }
+            if(scaffoldHits.Count>0)CheckScaffolds(ray,ref item,ref nearest);
             return item;
         }
 

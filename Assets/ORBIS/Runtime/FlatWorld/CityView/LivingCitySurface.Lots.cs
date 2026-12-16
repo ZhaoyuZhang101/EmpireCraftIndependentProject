@@ -78,6 +78,7 @@ namespace Orbis.Flat
         {
             BeginRecoveryLots();
             lotsInFront.Clear();
+            scaffoldHits.Clear();
             ForegroundRoofs=0;
             if (OpenRoom!=null && (frame.PixelsPerMetre<7 ||
                 !frame.Visible(P(OpenRoom.Centre),(float)(OpenRoom.Width+OpenRoom.Depth)))) CloseRoom();
@@ -171,14 +172,17 @@ namespace Orbis.Flat
                         drawScale=scale;
                         anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
                     }
-                    Enqueue(mesh, Matrix4x4.TRS(anchor,rotation,drawScale));
+                    var model=Matrix4x4.TRS(anchor,rotation,drawScale);
+                    Enqueue(mesh,model);
                     if(Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
                     if(frame.PixelsPerMetre>=6f || house && finest)
                         DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,drawScale);
                     if (primeDetail && house) HouseMesh(b,variant,true);
                     if (frame.PixelsPerMetre >= 1.5f)
                     {
-                        if(plan.Era>=5 && b.Kind==CityBuildingKind.Granary && b.Construction==0 &&
+                        if(b.Construction>0 || b.Facility?.Construction>0)
+                            scaffoldHits.Add((b,mesh,model.inverse));
+                        else if(plan.Era>=5 && b.Kind==CityBuildingKind.Granary &&
                             b.Facility==null && b.VillageWork==CountryTrade.None)
                             DepotHits(b,anchor,rotation,scale);
                         else lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));

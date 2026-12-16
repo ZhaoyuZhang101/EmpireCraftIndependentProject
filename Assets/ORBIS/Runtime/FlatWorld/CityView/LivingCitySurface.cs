@@ -387,6 +387,7 @@ namespace Orbis.Flat
             occupiedGround.Clear();
             workOrders.Clear(); construction.Clear();
             lotsInFront.Clear();
+            scaffoldHits.Clear();
             CloseRoom();
             ReleaseInteriors();
             ReleaseSkyline();
