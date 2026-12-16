@@ -112,7 +112,7 @@ namespace Orbis.Flat
             public float Half, BoundHalf;
             public GameObject Go; public MeshFilter Filter; public FlatScrollNavigator.CityDrape Terrain; public Mesh Mesh; public Material Mat;
             public MeshRenderer Renderer;
-            public float SceneryWeight = 1, PaperWeight = 1, Blend;
+            public float SceneryWeight = 1, PaperWeight = 1, Blend, StreetFade = -1;
             public int Revision = -1; public DrapeGrid Grid; public float LastSeen, NextCheck; public bool Failed;
             public int[] History;
             public CitySiegeMarks Marks; public long Siege, TaskSiege, ShownSiege;
@@ -257,10 +257,18 @@ namespace Orbis.Flat
                 if (e.Site.Key!=focus && e.WantNear && StreetPlan(e.Site.Key)!=null) output.Add(e.Site);
         }
 
+        // This frame's actual street draw, independent of parchment opacity.
+        // Zero is a visible paper-only sheet. An absent or superseded survey
+        // has no claim on a junction still using its old frontage.
+        internal float StreetFade(int key, CityStreetAccess survey) =>
+            survey != null && entries.TryGetValue(key, out var e) && e.Access == survey ? e.StreetFade : -1;
+
         internal void SetPaperOpacity(int key, float opacity, FlatScrollNavigator nav)
         {
             if (!entries.TryGetValue(key, out var entry) || !entry.Mat) return;
-            entry.PaperWeight = Mathf.Clamp01(opacity) * nav.ParchmentSceneryWeight;
+            float paper = Mathf.Clamp01(opacity);
+            entry.StreetFade = 1 - paper;
+            entry.PaperWeight = paper * nav.ParchmentSceneryWeight;
         }
         internal int PioneerBuildingCount(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.PioneerBuildings : -1;
         internal int PioneerConstructionCount(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.PioneerConstruction : -1;
@@ -510,6 +518,7 @@ namespace Orbis.Flat
                 if ((fullyPrinted || now - e.LastSeen > .5f) && e.Go && e.Go.activeSelf) e.Go.SetActive(false);
                 bool active = e.Go && e.Go.activeSelf;
                 Register(e, active ? nav.StreetCover : null);
+                e.StreetFade = active && !e.PioneerMode ? 0 : -1;
                 if (active && !e.PioneerMode)
                 {
                     e.PaperWeight = nav.ParchmentSceneryWeight;

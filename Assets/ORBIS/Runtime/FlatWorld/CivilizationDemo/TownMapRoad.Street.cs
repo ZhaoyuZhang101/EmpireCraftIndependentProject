@@ -25,9 +25,32 @@ namespace Orbis.Flat
         static readonly int MarketClassId=Shader.PropertyToID("_MarketClass");
         static readonly int MarketFillId=Shader.PropertyToID("_MarketFill");
         static readonly int MarketRimId=Shader.PropertyToID("_MarketRim");
+        static readonly int StreetEndsId=Shader.PropertyToID("_CityStreetEnds");
+        Vector4 previousStreetEnds;
         CityStreetAccess inkLeft,inkRight;
         float collectorRadius;
         internal float CollectorTrafficRadius=>collectorRadius>0?collectorRadius:(float)(tileAngle*.022);
+
+        // The camera can see more settlements than the street cache holds.
+        // Fade each dry approach into the sheet actually drawn at that end.
+        // This also runs on a cached survey while a neighbour's mesh uploads.
+        internal void BindStreetEnds(CityMapLayer maps,TownSite a,TownSite b,
+            CityStreetAccess left,CityStreetAccess right)
+        {
+            if(!HasPath)return;
+            var ends=Vector4.zero;
+            if(maps!=null && mapClass is (StreetClass.Lane or StreetClass.Street or StreetClass.Trunk or StreetClass.Arterial) &&
+                Style is not (SurfaceStyle.Expressway or SurfaceStyle.Railway or SurfaceStyle.LightRail) &&
+                WorksiteScale<=0 && builtProgress>=.99999f)
+            {
+                float firstFade=maps.StreetFade(a.Key,left),lastFade=maps.StreetFade(b.Key,right);
+                if(firstFade>=0 || lastFade>=0)
+                    ends=new Vector4(firstFade,lastFade,(float)(Math.Min(length,20*Math.Min(a.Scale,b.Scale))/tileAngle),0);
+            }
+            if(previousStreetEnds.Equals(ends))return;
+            previousStreetEnds=ends;
+            material.SetVector(StreetEndsId,ends);
+        }
 
         // Print the actual frontage on the village sheet and let the shorter
         // lane blend into the regional collector. These are cartographic
@@ -72,6 +95,7 @@ namespace Orbis.Flat
             CityStreetAccess left, CityStreetAccess right, bool open,
             List<(TownSite site,CityStreetAccess access)> nearby,LivingCitySurface view=null)
         {
+            BindStreetEnds(maps,a,b,left,right);
             bool branch=a.Village!=b.Village && a.City!=null && mapClass==StreetClass.Street &&
                 (a.City==b.City || NeighbourRadius>0 && a.City.Realm!=null && a.City.Realm==b.City?.Realm);
             if(branch && rowCentres!=null)SurveyMarketInk(a,b,left,right);

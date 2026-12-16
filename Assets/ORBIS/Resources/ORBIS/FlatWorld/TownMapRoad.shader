@@ -19,6 +19,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
         [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
         [HideInInspector] _CityStreetBlend ("Street surface", Range(0,1)) = 0
+        [HideInInspector] _CityStreetEnds ("Street weights at both ends and transition in tiles", Vector) = (0,0,0,0)
         [HideInInspector] _CityRoadInk ("Printed road", Float) = 0
         [HideInInspector] _MarketInk ("Market widths and taper", Vector) = (0,0,0,0)
         [HideInInspector] _MarketClass ("Market grading", Vector) = (0,0,0,0)
@@ -50,7 +51,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "FlatSurfaceField.cginc"
             #include "FlatSkyComposite.cginc"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
-            float4 _RoadShape;
+            float4 _RoadShape, _CityStreetEnds;
             float _RoadHasCrossings;
             float _MapHalfPixel;
             half _CityRoadInk, _CityStreetBlend, _PassengerTunnel;
@@ -71,7 +72,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             struct Out
             {
                 float4 pos : SV_POSITION;
-                float3 road : TEXCOORD0;
+                float4 road : TEXCOORD0;
                 half daylight : TEXCOORD1;
                 half3 illumination : TEXCOORD2;
                 float3 world : TEXCOORD3;
@@ -85,15 +86,25 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 // contracts on the atlas. Return to the full dry shoulders
                 // as the camera enters the street. Both ends use real metres.
                 float widthScale=1;
-                o.road=float3(v.road,0);
+                float2 distanceToEnds=float2(v.road.y,_RoadShape.x-v.road.y);
+                float streetBlend=_CityStreetBlend;
+                // Local street beds can arrive on different frames. A negative
+                // end has no matching sheet and follows the regional scale.
+                // For short aprons the two smooth ramps meet without overlap
+                // beyond unity. Keep the bridge deck and rail treatment intact.
+                UNITY_BRANCH if (_CityStreetEnds.z>0 && _RoadHasCrossings<.5 && _CityRoadInk>.5h)
+                {
+                    float2 intoSheet=(1-smoothstep(0,_CityStreetEnds.z,distanceToEnds))*step(0,_CityStreetEnds.xy);
+                    streetBlend=saturate(streetBlend+dot(intoSheet,_CityStreetEnds.xy-streetBlend));
+                }
+                o.road=float4(v.road,0,streetBlend);
                 UNITY_BRANCH if (_MarketInk.w>0 && _CityRoadInk>.5h)
                 {
-                    float2 distanceToEnds=float2(v.road.y,_RoadShape.x-v.road.y);
                     float2 proximity=1-smoothstep(0,_MarketInk.w,distanceToEnds);
                     float2 section=1-smoothstep(0,max(.0001,min(.38,_RoadShape.x*.45)),distanceToEnds);
                     float paved=_RoadShape.w+dot(section,_RoadShape.yz-_RoadShape.ww);
                     float ink=_MarketInk.z+dot(proximity,_MarketInk.xy-_MarketInk.zz);
-                    widthScale=lerp(saturate(ink/max(.0001,paved)),1,_CityStreetBlend);
+                    widthScale=lerp(saturate(ink/max(.0001,paved)),1,streetBlend);
                     o.road.z=_MarketClass.z+dot(proximity,_MarketClass.xy-_MarketClass.zz);
                 }
                 // Preserve the surveyed centreline when the two wheel tracks merge into a
@@ -197,7 +208,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     }
                     // The short connector sits outside both paved sheets. Fade
                     // from ink into their stone/asphalt palette at street scale.
-                    UNITY_BRANCH if (_CityStreetBlend > 0)
+                    UNITY_BRANCH if (_CityStreetBlend > 0 || _CityStreetEnds.x > 0 || _CityStreetEnds.y > 0)
                     {
                         half3 paving = _RoadStyle < .5h ? half3(.68,.59,.48) :
                             _RoadStyle > 4.5h ? half3(.56,.51,.46) : half3(.43,.43,.41);
@@ -222,7 +233,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                         float grain = Noise(float2(x,along/max(.0001,_RoadShape.w))*4) - .5;
                         paving *= 1 + .08h*grain*(1-smoothstep(.09,.35,pixel));
                         paving = lerp(paving,half3(.73,.70,.65),rim);
-                        colour = lerp(colour,paving,_CityStreetBlend);
+                        colour = lerp(colour,paving,i.road.w);
                     }
                     // Keep the route colour through the crossing. Two dark
                     // parapets, pale kerbs, splayed wing walls and discreet
