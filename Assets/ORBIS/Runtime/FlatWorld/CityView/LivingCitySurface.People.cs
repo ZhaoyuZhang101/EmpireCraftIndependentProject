@@ -330,9 +330,11 @@ namespace Orbis.Flat
                         max=Mathf.Max(max,scale);
                     }
                 IndexStreetWalls();
+                CityStreetPaths.PavementDraft prepared=null;
+                var water=upcomingPavement?.Consume(this,out prepared);
                 routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,BlockedFootpath,footways,crossings,
                     walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks,
-                    upcomingPavement?.Consume(this),FootpathBarrier);
+                    water,FootpathBarrier,prepared);
                 upcomingPavement=null;
                 occupiedWalks.Clear();
                 continuingWalks.Clear();

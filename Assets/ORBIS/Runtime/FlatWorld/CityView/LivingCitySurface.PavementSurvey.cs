@@ -16,6 +16,7 @@ namespace Orbis.Flat
             readonly CityViewResult city;
             readonly List<(CityPoint a,CityPoint b,float room)> segments;
             readonly uint[] water;
+            readonly CityStreetPaths.PavementDraft draft;
             int ready;
 
             internal PavementSurvey(LivingCitySurface view)
@@ -24,6 +25,9 @@ namespace Orbis.Flat
                 segments=view.ownWalks;
                 ground=new CityViewTerrain.GroundRevision(view.Town);
                 water=new uint[Math.Min(segments.Count,16384)];
+                // Only dense, local sheets repay the extra scratch space.
+                if(segments.Count>=512 && segments.Count<=8192)
+                    draft=new CityStreetPaths.PavementDraft(segments.Count);
             }
 
             internal bool Matches(LivingCitySurface view) =>
@@ -44,11 +48,14 @@ namespace Orbis.Flat
                     if(n<=31)
                     {
                         uint bits=CityStreetPaths.KnownShore;
+                        bool keep=draft!=null && draft.BeginRow(ready,n);
                         var last=a;
                         for(int j=1;j<=n;j++)
                         {
                             var p=CityPoint.Lerp(a,b,j/(double)n);
-                            if(view.FootpathWater(last,p))bits|=1u<<(j-1);
+                            bool wet=view.FootpathWater(last,p);
+                            if(wet)bits|=1u<<(j-1);
+                            if(keep)draft.Append(last,p,!wet);
                             last=p;
                         }
                         water[ready]=bits;
@@ -57,13 +64,15 @@ namespace Orbis.Flat
                 }
             }
 
-            internal uint[] Consume(LivingCitySurface view)
+            internal uint[] Consume(LivingCitySurface view,out CityStreetPaths.PavementDraft prepared)
             {
+                prepared=null;
                 if(!Matches(view) || ready==0)return null;
                 // Joined neighbours are appended after the exact ownWalks
                 // prefix. Never reuse a row against a different sheet.
                 if(view.footways!=segments && (view.footways!=view.combinedWalks ||
                    view.footways==null || view.footways.Count<segments.Count || view.localWalksChanged))return null;
+                if(draft?.Rows>0)prepared=draft;
                 return water;
             }
         }
