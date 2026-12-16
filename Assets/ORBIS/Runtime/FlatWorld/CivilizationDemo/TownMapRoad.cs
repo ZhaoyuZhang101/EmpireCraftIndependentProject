@@ -68,6 +68,12 @@ namespace Orbis.Flat
         readonly int[] rowTiles;
         readonly HashSet<int> empireTiles;
         readonly ArraySegment<int> firstPlanTiles, lastPlanTiles;
+        // A village crew stamps its A* tiles in order. The final mouth can
+        // move inland when surveying a harbour, so a stamped tile need not
+        // contain any vertex of the replacement road.
+        struct WorkStamp { internal int Tile, Span; internal bool Covered; }
+        readonly WorkStamp[] workStamps;
+        int paidStamps;
         readonly float[] planBoundaries;
         readonly (long, long)[] empireSpans;
         readonly bool[] sharedSpansHidden;
@@ -221,6 +227,11 @@ namespace Orbis.Flat
                 if (empireCorridor) empireTiles = new HashSet<int>(constructionTiles);
                 if (startPlanCount < 1 || endPlanCount < 1 || startPlanCount + endPlanCount > constructionTiles.Length)
                     throw new ArgumentException("Overlapping road approaches.", nameof(constructionTiles));
+                if (!empireCorridor && roadSymbols && constructionTiles.Length > 2)
+                {
+                    startPlanCount = endPlanCount = 1;
+                    workStamps = new WorkStamp[constructionTiles.Length - 2];
+                }
                 firstPlanTiles = new ArraySegment<int>(constructionTiles, 0, startPlanCount);
                 lastPlanTiles = new ArraySegment<int>(constructionTiles, constructionTiles.Length - endPlanCount, endPlanCount);
             }
@@ -248,6 +259,19 @@ namespace Orbis.Flat
                 {
                     int tile = TileAt(rows[i].Center);
                     rowTiles[i] = corridor.Contains(tile) ? tile : -1;
+                }
+                if (workStamps != null && rows.Length > 1)
+                {
+                    // At tile i the simulation has paid for i / (N-1) of
+                    // the road. Bind that tile to the last complete span
+                    // behind the workers, even on a much shorter survey.
+                    int span = 1;
+                    for (int i = 1; i + 1 < constructionTiles.Length; i++)
+                    {
+                        double at = length * i / (constructionTiles.Length - 1);
+                        while (span + 1 < rows.Length && rows[span + 1].Distance <= at) span++;
+                        workStamps[i - 1] = new WorkStamp { Tile = constructionTiles[i], Span = span };
+                    }
                 }
                 if (empireTiles != null)
                 {
@@ -784,6 +808,24 @@ namespace Orbis.Flat
             replacesRoadSymbols = active;
             for (int i = 1; i < stripMask.Length; i++)
                 if (stripMask[i] != 0) ChangeSpanCoverage(i,active);
+            UpdateWorkCoverage(true);
+        }
+
+        void UpdateWorkCoverage(bool projectionChanged)
+        {
+            if (workStamps == null) return;
+            int paid = replacesRoadSymbols ? Math.Min(workStamps.Length,
+                (int)(builtProgress * (workStamps.Length + 1))) : 0;
+            if (!projectionChanged && paid == paidStamps) return;
+            for (int i = 0; i < Math.Max(paid, paidStamps); i++)
+            {
+                ref var stamp = ref workStamps[i];
+                bool cover = i < paid && stripMask[stamp.Span] != 0;
+                if (stamp.Covered == cover) continue;
+                roadSymbols.ChangeRoadCoverage(stamp.Tile,cover);
+                stamp.Covered = cover;
+            }
+            paidStamps = paid;
         }
 
         void ChangeSpanCoverage(int row, bool add)
@@ -926,6 +968,7 @@ namespace Orbis.Flat
                 }
                 previousMask = mask;
             }
+            UpdateWorkCoverage(topologyChanged);
             UploadGeometry(positionsChanged,topologyChanged);
         }
 

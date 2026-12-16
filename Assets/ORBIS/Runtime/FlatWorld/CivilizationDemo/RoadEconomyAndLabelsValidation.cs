@@ -151,11 +151,37 @@ namespace Orbis.Flat
 
                 using var retarget = new TownMapRoad(root.transform,world,
                     new[] { points[2], points[3] },angle,map,tiles, startPlanCount: 3, endPlanCount: 2);
+                retarget.SetBuildProgress(.35f);
+                retarget.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[1],mesh,"first village instalment moves with the new approach");
+                Expect(tiles[4],road,"no claim on the remote stop before completion");
+                Expect(manual,road,"nearby painted roads stay visible during construction");
+                retarget.Refresh(null); map.FlushRoadSymbols();
+                Expect(tiles[1],road,"unloading a half-built approach restores its old map stroke");
+                retarget.SetBuildProgress(1);
                 retarget.Refresh(nav); map.FlushRoadSymbols();
                 Expect(tiles[1],mesh,"interior waypoint replaced by the town streets");
                 Expect(manual,road,"retargeted route leaves the neighbour alone");
                 retarget.Dispose(); map.FlushRoadSymbols();
                 Expect(tiles[1],road,"retargeted route releases its interior waypoints");
+
+                // The road bends around a headland and no longer passes
+                // through the penultimate tile stamped by the crew.
+                using var headland = new TownMapRoad(root.transform,world,
+                    new[] { points[0],points[1] },angle,map,tiles,startPlanCount:2,endPlanCount:3);
+                headland.SetBuildProgress(.49f);
+                headland.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[2],road,"future section is still a fallback");
+                headland.SetBuildProgress(.51f);
+                headland.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[2],mesh,"displaced turn belongs to the visible half-built survey");
+                Expect(tiles[3],(byte)Structure.Bridge,"nearby bridge keeps its own symbol");
+                headland.Refresh(null); map.FlushRoadSymbols();
+                Expect(tiles[2],road,"displaced turn released on hide");
+                headland.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[2],mesh,"displaced turn restored on re-entry");
+                headland.Dispose(); map.FlushRoadSymbols();
+                Expect(tiles[2],road,"displaced turn released on disposal");
 
                 int[] newRoad = {world.Index(4,5),world.Index(5,5),world.Index(6,5)};
                 var build = RoadConstructionProject.Create(7,world,1,2,"A","B","","",newRoad);
