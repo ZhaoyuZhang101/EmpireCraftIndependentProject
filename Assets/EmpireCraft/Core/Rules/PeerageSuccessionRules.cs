@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/Layer/PeerageSuccessionRules.cs @ 55d6d4f8. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/Layer/PeerageSuccessionRules.cs @ 2965dd88. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -25,7 +25,7 @@ namespace EmpireCraft.Core
             return null;
         }
 
-        // A vacant hereditary title remains reserved for its recorded lineage.
+        // A vacant hereditary title remains reserved for its recorded lineage until that lineage dies out (Empire.ReleaseHonoraryPeerage).
         public static bool IsReserved<TKey>(IDictionary<TKey, long> holders, TKey title)
         {
             return holders != null && holders.ContainsKey(title);

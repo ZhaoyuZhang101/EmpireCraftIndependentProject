@@ -15,13 +15,20 @@ public sealed class ScenarioEventSave
     public Dictionary<string, long> realms = new();
     public Dictionary<string, long> cities = new();
     public Dictionary<string, long> titles = new();
+    // 名字 → 单位编号(开局有实体的人；旧档全都记在这里)
     public Dictionary<string, long> people = new();
+    // 名字 → 族谱身份(2026-12-01 第 6 期：剧本人物多半开局就没有实体，按人认；旧档读档后按单位编号补上，见 BackfillIdentities)
+    public Dictionary<string, long> people_identity = new();
     public double started = -1d;
     public double last_check = -1d;
+    // 这一年的事件查到第几条(-1 为查完了)、按开局满几年查的：分到多帧做(见 Step)，存档时可能正做到一半
+    public int sweep = -1;
+    public int sweep_years;
     public int era_year;
     public List<int> fired = new();
-    // 开局不任官、等事件起事的人(famous 的 post 写 none，见 Reserved)
+    // 开局不任官、等事件起事的人(famous 的 post 写 none，见 Reserved)：单位编号(有实体的)与族谱身份
     public List<long> reserved = new();
+    public List<long> reserved_identity = new();
     // 没做成、每年再试的结果：事件序号 → 第几条(见 ScenarioPlotRules.Retriable)
     public Dictionary<int, List<int>> retry = new();
     // 起兵的领头人(见 WatchRebelLeaders)
@@ -41,10 +48,11 @@ public sealed class ScenarioRally
     public long court;
 }
 
-// 起兵的领头人：人、他立的国、他反的国(都是编号)
+// 起兵的领头人：人(单位编号与族谱身份；人并回人口、再落成都按族谱身份认)、他立的国、他反的国(都是编号)
 public sealed class ScenarioRebelLeader
 {
     public long actor;
+    public long identity = -1L;
     public long rebel;
     public long origin;
 }
@@ -66,27 +74,32 @@ public static class ScenarioEventSystem
         "banner_city", "banner_enclosure", "banner_law", "puppet", "ideology", "exile" };
 
     private static ScenarioEventSave _state;
-    // 剧本人物的编号；还没演完戏份的人护到第几年；还没起事、不让朝廷派官的人(都从存档现算，见 RebuildPlot)
-    private static readonly HashSet<long> _scripted = new();
+    // 还没演完戏份的人护到第几年；还没起事、不让朝廷派官的人(都从存档现算，见 RebuildPlot)。
+    // 按族谱身份记；旧档里认不出族谱身份的人照单位编号另记(…Actors)
     private static Dictionary<long, int> _plot = new();
+    private static Dictionary<long, int> _plotActors = new();
     private static readonly HashSet<long> _reservedNow = new();
+    private static readonly HashSet<long> _reservedActors = new();
     // 事件亲手安排的身故，不挡
     private static bool _scriptedDeath;
 
     public static bool Active => _state?.events?.Count > 0;
 
-    // people：剧本人物(君主、宗室后妃、名将名臣)的名字(简体、繁体、英文各一个键)对上的人物编号，起兵割据按名字找人
+    // people：剧本人物(君主、宗室后妃、名将名臣)的名字(简体、繁体、英文各一个键)对上的人物编号(开局有实体的人)，
+    // peopleIdentity：同样的名字对上的族谱身份(开局没有实体的人也有)；起兵割据等按名字找人。
+    // reserved、reservedIdentity：开局不任官、等事件起事的人(单位编号、族谱身份)
     public static void Begin(WorldMapEra era, Dictionary<string, long> realms, Dictionary<string, long> cities, Dictionary<string, long> titles,
-        Dictionary<string, long> people = null, List<long> reserved = null)
+        Dictionary<string, long> people = null, List<long> reserved = null, Dictionary<string, long> peopleIdentity = null,
+        List<long> reservedIdentity = null)
     {
         _state = null;
         if (era?.events == null || era.events.Count == 0 || EmpireWorld.Current == null) return;
         _state = new ScenarioEventSave
         {
             events = era.events.Select(Clone).ToList(), realms = realms ?? new(), cities = cities ?? new(), titles = titles ?? new(),
-            people = people ?? new(),
+            people = people ?? new(), people_identity = peopleIdentity ?? new(),
             started = GameClock.Now, last_check = GameClock.Now, era_year = era.year,
-            reserved = reserved ?? new List<long>()
+            reserved = reserved ?? new List<long>(), reserved_identity = reservedIdentity ?? new List<long>()
         };
         RebuildPlot();
         LogService.LogInfo($"[EmpireCraft][剧情事件] {era.Name}：{_state.events.Count} 条事件");
@@ -100,8 +113,10 @@ public static class ScenarioEventSystem
         saved.cities ??= new Dictionary<string, long>();
         saved.titles ??= new Dictionary<string, long>();
         saved.people ??= new Dictionary<string, long>();
+        saved.people_identity ??= new Dictionary<string, long>();
         saved.fired ??= new List<int>();
         saved.reserved ??= new List<long>();
+        saved.reserved_identity ??= new List<long>();
         saved.retry ??= new Dictionary<int, List<int>>();
         saved.rebel_leaders ??= new List<ScenarioRebelLeader>();
         _state = saved;
@@ -110,33 +125,42 @@ public static class ScenarioEventSystem
 
     public static ScenarioEventSave Save() => Active ? _state : null;
 
-    private static bool _namesRepaired;
+    private static bool _namesRepaired, _identitiesBackfilled;
 
     public static void ResetWorldState()
     {
+        Sweep.Cancel();
         _namesRepaired = false;
+        _identitiesBackfilled = false;
         _state = null;
-        _scripted.Clear();
         _plot = new Dictionary<long, int>();
+        _plotActors = new Dictionary<long, int>();
         _reservedNow.Clear();
+        _reservedActors.Clear();
     }
 
     #region 剧情人物
 
-    // 按现在的进度算：谁是剧本人物、谁的戏还没演完、谁还在等着起事
+    // 按现在的进度算：谁的戏还没演完、谁还在等着起事(有族谱身份的按族谱身份，旧档里认不出的照单位编号)
     private static void RebuildPlot()
     {
-        _scripted.Clear();
         _reservedNow.Clear();
+        _reservedActors.Clear();
         _plot = new Dictionary<long, int>();
+        _plotActors = new Dictionary<long, int>();
         if (_state?.events == null) return;
-        foreach (long id in _state.people.Values) _scripted.Add(id);
-        _plot = ScenarioPlotRules.ProtectUntil(_state.events.Select((item, index) => (
+        Dictionary<string, long> byIdentity = _state.people_identity ?? new Dictionary<string, long>();
+        Dictionary<string, long> byActor = _state.people.Where(pair => !byIdentity.ContainsKey(pair.Key))
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+        var events = _state.events.Select((item, index) => (
             item?.after ?? 0,
             item == null || !item.repeat && _state.fired.Contains(index),
-            (item?.then ?? new List<WorldMapEventStep>()).Select(step => step.person))), _state.people);
+            (item?.then ?? new List<WorldMapEventStep>()).Select(step => step.person))).ToList();
+        _plot = ScenarioPlotRules.ProtectUntil(events, byIdentity);
+        if (byActor.Count > 0) _plotActors = ScenarioPlotRules.ProtectUntil(events, byActor);
         // 还点着名要起事、投奔的才算等着：事情过了就和别人一样能任官
         var pending = new HashSet<long>();
+        var pendingActors = new HashSet<long>();
         for (int i = 0; i < _state.events.Count; i++)
         {
             WorldMapEvent item = _state.events[i];
@@ -144,20 +168,107 @@ public static class ScenarioEventSystem
             foreach (WorldMapEventStep step in item.then)
                 if (step.kind is "rebel" or "cede" or "puppet")
                     foreach (string name in ScenarioPlotRules.Names(step.person))
-                        if (_state.people.TryGetValue(name, out long id)) pending.Add(id);
+                    {
+                        if (byIdentity.TryGetValue(name, out long identity)) pending.Add(identity);
+                        else if (byActor.TryGetValue(name, out long id)) pendingActors.Add(id);
+                    }
         }
-        foreach (long id in _state.reserved)
+        foreach (long id in _state.reserved_identity ?? new List<long>())
             if (pending.Contains(id)) _reservedNow.Add(id);
+        foreach (long id in _state.reserved)
+            if (pendingActors.Contains(id)) _reservedActors.Add(id);
+    }
+
+    // 旧档(只记了单位编号)：读档后头一回结算时按单位编号认回族谱身份补上(人后来并回了人口、再落成都认得)，重算戏份
+    private static void BackfillIdentities()
+    {
+        _state.people_identity ??= new Dictionary<string, long>();
+        _state.reserved_identity ??= new List<long>();
+        int found = 0;
+        foreach (KeyValuePair<string, long> pair in _state.people.ToList())
+        {
+            if (_state.people_identity.ContainsKey(pair.Key)) continue;
+            PersonalClanIdentity person = IdentityOfActor(pair.Value);
+            if (person == null) continue;
+            _state.people_identity[pair.Key] = person.id;
+            found++;
+        }
+        foreach (long actorId in _state.reserved)
+        {
+            PersonalClanIdentity person = IdentityOfActor(actorId);
+            if (person != null && !_state.reserved_identity.Contains(person.id)) _state.reserved_identity.Add(person.id);
+        }
+        if (found > 0) LogService.LogInfo($"[EmpireCraft][剧情事件] 旧档剧本人物按单位编号认回族谱身份 {found} 个名字");
+        RebuildPlot();
+    }
+
+    // 单位编号 → 族谱身份：地图上的人(没入谱的先入谱)，并回了人口的按族谱的单位编号表、人物表认
+    private static PersonalClanIdentity IdentityOfActor(long actorId)
+    {
+        if (actorId <= 0) return null;
+        Person actor = EmpireWorld.Current?.PersonByKey(actorId);
+        if (actor?.Record != null && !actor.IsGone() && actor.Alive)
+        {
+            actor.CheckSpecificClan(false);
+            if (actor.GetPersonalIdentity() is PersonalClanIdentity own) return own;
+        }
+        PersonalClanIdentity person = PersonRef.Person(actorId, -1L);
+        if (person != null) return person;
+        EmpireCraft.Core.PersonRecord record = PersonRef.Look(actorId, -1L);
+        return record != null && record.identity > 0 ? SpecificClanManager.getPerson(record.identity) : null;
     }
 
     private static int YearsSinceStart() =>
         _state == null || _state.started < 0d ? 0 : Math.Max(0, GameClock.YearsSince(_state.started));
 
-    // 剧本人物留在地图上，不并入背景人口：并了事件就按编号找不到人了(卢象升开局半年就被并了)
-    public static bool IsScripted(Person actor) => actor?.Record != null && _scripted.Contains(actor.Key);
+    // 地图上这个人的族谱身份编号(不给普通人建扩展数据：按族谱的单位编号表认，并回人口半途的不算)
+    private static long IdentityId(Person actor)
+    {
+        if (actor?.Record == null || !SpecificClanManager._actorToPersonLookup.TryGetValue(actor.Key, out PersonalClanIdentity person) ||
+            person == null || person.actor_id != actor.Key || person.is_virtual) return -1L;
+        return person.id;
+    }
+
+    // 留在地图上、不并入背景人口的剧本人物：只有事件点了名、戏还没演完的(2026-12-01 第 6 期；以前全部剧本人物都常驻地图)。
+    // 戏演完了的和别人一样可以并回人口，事件按族谱身份找人，要他出面时再落成
+    public static bool IsScripted(Person actor) => IsProtected(actor) || IsReserved(actor);
 
     // 还没起事的流寇：朝廷别派他们当官、统兵(李自成当过锦州知县，张献忠当过南京布政使)
-    public static bool IsReserved(Person actor) => actor?.Record != null && _reservedNow.Contains(actor.Key);
+    public static bool IsReserved(Person actor)
+    {
+        if (actor?.Record == null || _reservedNow.Count == 0 && _reservedActors.Count == 0) return false;
+        if (_reservedActors.Contains(actor.Key)) return true;
+        long identity = _reservedNow.Count > 0 ? IdentityId(actor) : -1L;
+        return identity > 0 && _reservedNow.Contains(identity);
+    }
+
+    // 按人(2026-12-01 第 7 期：纯净地图选官、挑统领会挑到没有实体的人)：有实体的同上；没有实体的按族谱身份认
+    public static bool IsReserved(PersonView person)
+    {
+        if (person.Body != null) return IsReserved(person.Body);
+        if (_reservedNow.Count == 0 && _reservedActors.Count == 0) return false;
+        if (person.Id > 0 && _reservedActors.Contains(person.Id)) return true;
+        return person.Identity != null && _reservedNow.Contains(person.Identity.id);
+    }
+
+    // 按人(同 IsScripted(Person))：有实体的同上；没有实体的按人物编号、族谱身份认剧本点名、戏没演完的人
+    public static bool IsScripted(PersonView person)
+    {
+        if (person.Body != null) return IsScripted(person.Body);
+        if (!person.Exists) return false;
+        if (IsReserved(person)) return true;
+        if (_state == null || _plot.Count == 0 && _plotActors.Count == 0) return false;
+        int years = YearsSinceStart();
+        if (_plotActors.Count > 0 && person.Id > 0 && ScenarioPlotRules.Protected(_plotActors, person.Id, years)) return true;
+        return person.Identity != null && _plot.Count > 0 && ScenarioPlotRules.Protected(_plot, person.Identity.id, years);
+    }
+
+    // 起了事(起兵、投奔、立傀儡)的人这件事里就不再算等着(部将当场能统兵；整件事做完照进度重算)
+    private static void Unreserve(PersonView person)
+    {
+        if (person.Identity != null) _reservedNow.Remove(person.Identity.id);
+        if (person.Body?.Record != null) _reservedActors.Remove(person.Body.Key);
+    }
 
     // 戏份没演完的人：刀兵、老病、政争都不死，血补满。事件安排的身故放行；过了预定年份太久也放手(见 ScenarioPlotRules)
     public static bool Shield(Person actor, bool countDeath)
@@ -167,31 +278,72 @@ public static class ScenarioEventSystem
         return true;
     }
 
-    public static bool IsProtected(Person actor) =>
-        actor?.Record != null && _plot.Count > 0 && ScenarioPlotRules.Protected(_plot, actor.Key, YearsSinceStart());
+    public static bool IsProtected(Person actor)
+    {
+        if (actor?.Record == null || _state == null || _plot.Count == 0 && _plotActors.Count == 0) return false;
+        int years = YearsSinceStart();
+        if (_plotActors.Count > 0 && ScenarioPlotRules.Protected(_plotActors, actor.Key, years)) return true;
+        long identity = _plot.Count > 0 ? IdentityId(actor) : -1L;
+        return identity > 0 && ScenarioPlotRules.Protected(_plot, identity, years);
+    }
+
+    // 开局时剧本里哪些名字还有戏(事件结果里点了名的)：这些人开局生成实体、留在地图上，其余记成族谱人(见 WorldMapScenario)
+    public static HashSet<string> PlotNames(WorldMapEra era)
+    {
+        var names = new HashSet<string>();
+        foreach (WorldMapEvent item in era?.events ?? new List<WorldMapEvent>())
+        foreach (WorldMapEventStep step in item?.then ?? new List<WorldMapEventStep>())
+            names.UnionWith(ScenarioPlotRules.Names(step?.person));
+        return names;
+    }
 
     #endregion
 
     private static WorldMapEvent Clone(WorldMapEvent source) =>
         Newtonsoft.Json.JsonConvert.DeserializeObject<WorldMapEvent>(Newtonsoft.Json.JsonConvert.SerializeObject(source));
 
-#if EC_PENDING
     public static void Tick()
     {
         if (!Active || EmpireWorld.Current == null) return;
+        if (!_identitiesBackfilled)
+        {
+            _identitiesBackfilled = true;
+            BackfillIdentities();
+        }
         WatchRebelLeaders();
         double now = GameClock.Now;
-        if (_state.last_check >= 0d && now >= _state.last_check && GameClock.YearsSince(_state.last_check) < 1) return;
-        _state.last_check = now;
-        NotePeaks();
-        if (!_namesRepaired)
+        if (_state.last_check < 0d || now < _state.last_check || GameClock.YearsSince(_state.last_check) >= 1)
         {
-            _namesRepaired = true;
-            RepairProclaimedNames();
+            // 倍速太快、上一年的还没查完：先补完
+            Sweep.Drain();
+            _state.last_check = now;
+            NotePeaks();
+            if (!_namesRepaired)
+            {
+                _namesRepaired = true;
+                RepairProclaimedNames();
+            }
+            _state.sweep_years = YearsSinceStart();
+            _state.sweep = 0;
         }
-        int years = _state.started < 0d ? 0 : Math.Max(0, GameClock.YearsSince(_state.started));
-        for (int i = 0; i < _state.events.Count; i++)
+        if (_state.sweep < 0) return;
+        // 没在推进：新的一年，或读档时上一年正做到一半，接着做
+        if (Sweep.Running) Sweep.Pump();
+        else Sweep.Start(null, Step);
+    }
+
+    // 一年的事件分到多帧(2026-12-15 明清鼎革：迁都、圈地、南下几件撞在同一帧，一顿一秒多)：按原来的次序逐条查，
+    // 触发了一件就算一步，这一帧的预算用完了下一帧接着查。一件事里的几条结果仍在同一帧做完，不留半截(都城献了、朝廷还没迁)
+    private static readonly YearlySlices Sweep = new("剧情事件", selfPumped: true);
+
+    // 往下查，直到触发一件；返回还有没有。查完了最后号召归附
+    private static bool Step()
+    {
+        if (_state == null || _state.sweep < 0) return false;
+        int years = _state.sweep_years;
+        while (_state.sweep < _state.events.Count)
         {
+            int i = _state.sweep++;
             WorldMapEvent item = _state.events[i];
             if (item == null || years < item.after) continue;
             bool fired = _state.fired.Contains(i);
@@ -219,17 +371,19 @@ public static class ScenarioEventSystem
             {
                 LogService.LogWarning($"[EmpireCraft][剧情事件] {item.name} 出错: {exception.Message}");
             }
+            return true;
         }
+        _state.sweep = -1;
         try
         {
-            Rally();
+            using (FrameProfiler.Measure("剧情事件·号召归附")) Rally();
         }
         catch (Exception exception)
         {
             LogService.LogWarning($"[EmpireCraft][剧情事件] 号召归附出错: {exception.Message}");
         }
+        return false;
     }
-#endif
 
     #region 对上
 
@@ -254,13 +408,23 @@ public static class ScenarioEventSystem
         return title?.data == null || title.IsGone() ? null : title;
     }
 
-    // 剧本人物(还活着的)：按名字找
-    private static Person Person(string name)
+    // 剧本人物(还活着的)：按名字找，返回人物视图(地图上有没有实体都行，不落成)。
+    // 族谱身份优先(开局就没有实体的人、并回了人口的人都认得)，旧档只记了单位编号的照单位编号认，认出族谱身份就补记
+    private static PersonView Person(string name)
     {
-        if (string.IsNullOrWhiteSpace(name) || !_state.people.TryGetValue(name.Trim(), out long id)) return null;
-        Person actor = EmpireWorld.Current.PersonByKey(id);
-        return actor?.Record == null || actor.IsGone() || !actor.Alive ? null : actor;
+        if (string.IsNullOrWhiteSpace(name) || _state == null) return default;
+        string key = name.Trim();
+        long identityId = _state.people_identity != null && _state.people_identity.TryGetValue(key, out long found) ? found : -1L;
+        long actorId = _state.people.TryGetValue(key, out long id) ? id : -1L;
+        if (identityId <= 0 && actorId <= 0) return default;
+        PersonView person = PersonView.Of(actorId, identityId);
+        if (identityId <= 0 && person.Identity != null) (_state.people_identity ??= new Dictionary<string, long>())[key] = person.Identity.id;
+        return person.Alive ? person : default;
     }
+
+    // 同一个人(地图上的比实体，没有实体的比族谱身份)
+    private static bool Same(PersonView person, Person actor) =>
+        actor?.Record != null && (person.Body == actor || person.Identity != null && actor.GetPersonalIdentity()?.id == person.Identity.id);
 
     // 剧本人物的名字键：姓名"简体|英文|繁体"各拼一个(简体、繁体姓在前连写，英文姓名之间空一格；没有姓的只用名)
     public static IEnumerable<string> NameKeys(string family, string given)
@@ -334,7 +498,6 @@ public static class ScenarioEventSystem
     private static readonly List<(long empire, long from, long to)> Moved = new();
 
     // only：只做这几条(重试)，空为全做。返回没做成、下一年再试的是第几条
-#if EC_PENDING
     private static List<int> Fire(WorldMapEvent item, List<int> only = null)
     {
         Moved.Clear();
@@ -348,7 +511,8 @@ public static class ScenarioEventSystem
             WorldMapEventStep step = steps[index];
             Realm a = ModRealm(step.a);
             first ??= a;
-            string failed = Apply(step, a);
+            string failed;
+            using (FrameProfiler.Measure("剧情事件·" + step.kind)) failed = Apply(step, a);
             if (failed == null) done.Add(step.kind);
             else if (failed != ScenarioPlotRules.AlreadyAtWar)
             {
@@ -371,7 +535,6 @@ public static class ScenarioEventSystem
         LogService.LogInfo($"[EmpireCraft][剧情事件] 触发 {item.name}：{string.Join("、", done)}");
         return again;
     }
-#endif
 
     // 剧本迁都，整件事做完再看(用户 2026-11-10 "这大请不对""没剃发易服也没有入关""但是明明都打下全境了")：
     //   · 原记的京师还在本帝国手里 —— 定都(清迁都北京、元都大都、燕都洛阳)：帝国记的京师改成新都。
@@ -400,7 +563,6 @@ public static class ScenarioEventSystem
     }
 
     // 做一条结果；做不了返回原因
-#if EC_PENDING
     private static string Apply(WorldMapEventStep step, Realm a)
     {
         // 人物身故不看国在不在：张献忠的大西亡了，他照样该死于凤凰山
@@ -500,12 +662,24 @@ public static class ScenarioEventSystem
                 // 封官授爵：王号照写的(平西王)，存在族谱上(见 PrinceLineage.NoteGrant)，不占法理；人留在原任
                 Empire empire = a.GetEmpire();
                 if (empire == null) return "不是帝国";
-                Person person = People(step.person).FirstOrDefault(actor => actor.Realm == a || actor.Realm?.GetEmpire() == empire);
-                if (person == null) return "人不在本国";
+                PersonView person = People(step.person).FirstOrDefault(view => view.Realm == a || view.Realm?.GetEmpire() == empire);
+                if (!person.Exists) return "人不在本国";
                 string title = Text(step.name);
                 if (string.IsNullOrWhiteSpace(title)) return "没写爵位";
-                person.SetPeeragesLevel(PeeragesLevel.peerages_2);
-                TranslateHelper.LogPeerageGranted(person, empire, title);
+                // 授爵要记在人身上(爵位、受封生平、王号)：没有实体的这时落成，记完并回人口(爵位、王号随族谱、官身留着)
+                Person actor = person.Body;
+                bool fresh = false;
+                if (actor == null) actor = PersonRef.Take(person.Identity, body => body.Alive, out fresh);
+                if (actor == null) return "人落成不了";
+                try
+                {
+                    actor.SetPeeragesLevel(PeeragesLevel.peerages_2);
+                    TranslateHelper.LogPeerageGranted(actor, empire, title);
+                }
+                finally
+                {
+                    PersonRef.Release(actor, fresh);
+                }
                 return null;
             }
             case "rally":
@@ -546,27 +720,32 @@ public static class ScenarioEventSystem
                 // 写了城的是候补：人到那座城候着，排在继承名单最后(唐王在福州、桂王在广州，南京陷落不被一锅端)。
                 // 名单优先于继承法(见 EmpireCraftKingdomBehCheckHeir.ScriptedHeir)：以前只记储君，君主一死按继承法重排，
                 // 崇祯开局后添的皇子顶替了福王，南明没立起来
-                Person heir = People(step.person).FirstOrDefault(actor => actor.Realm == a || a.IsEmpire() && actor.Realm?.GetEmpire() == a.GetEmpire());
-                if (heir == null) return "人不在本国";
+                // 按人认，不落成(立储不落成，即位时才落成)：没有实体的族谱人只改族谱记的所在城
+                PersonView heir = People(step.person)
+                    .FirstOrDefault(view => view.Realm == a || a.IsEmpire() && view.Realm?.GetEmpire() == a.GetEmpire());
+                // 只有人物表记录、没有族谱身份也没有实体的立不了(SetHeir 会当成撤储)
+                if (!heir.Exists || heir.Body == null && heir.Identity == null) return "人不在本国";
                 City post = CityOf(step.city);
                 bool reserve = post != null && Holds(a, post);
-                if (heir.Realm != a) heir.SetRealm(a);
                 City stay = reserve ? post : a.Capital;
-                if (stay != null && heir.City != stay) heir.JoinCity(stay);
-                ScenarioPlotRules.AddHeir(a.GetOrCreate().scripted_heirs ??= new List<long>(), heir.Key, reserve);
+                if (heir.Body != null)
+                {
+                    if (heir.Body.Realm != a) heir.Body.SetRealm(a);
+                    if (stay != null && heir.Body.City != stay) heir.Body.JoinCity(stay);
+                }
+                else if (stay != null) heir.MoveTo(stay);
+                a.AddScriptedHeir(heir, reserve);
                 if (!reserve) a.SetHeir(heir);
                 return null;
             }
         }
         return "不认得的结果";
     }
-#endif
 
     // 起兵割据：person 里第一位领头、其余为部将("安禄山、史思明")，据 city 与 cities 所列之城(第一座为治所)脱离 a 另立一国，
     // 国号照 name，与 a 所在的帝国(没有帝国就是 a)开战；b 写了的，新国记在这个编号下，之后的条件、结果用得上(洛阳称帝)。
     // 照拥兵自立(ThroneSuspicion.Rebel)：只带走还在 a 手里的城，帝国京城不带；领头的死了、投了别国，由治所的城主领头；
     // 驻在这些城的军、领头与部将统的军都改投新国，再按新国军制当场编满(范阳兵是节度使自己的兵)
-#if EC_PENDING
     private static string Rebel(WorldMapEventStep step, Realm origin)
     {
         Empire empire = origin.GetEmpire();
@@ -581,22 +760,25 @@ public static class ScenarioEventSystem
         }
         if (seats.Count == 0) return "城都不在本国";
         City seat = seats[0];
-        List<Person> people = (step.person ?? "").Split(new[] { '、', ',', '，' }, StringSplitOptions.RemoveEmptyEntries)
-            .Select(Person).Where(actor => actor != null && Ours(actor.Realm) && actor != target.Ruler).Distinct().ToList();
-        Person leader = people.FirstOrDefault(actor => actor.IsAdult() && actor.CanFoundCivKingdom());
-        if (leader == null && seat.Leader is Person holder && holder.Alive && holder.IsAdult() && holder.CanFoundCivKingdom() &&
-            Ours(holder.Realm) && holder != target.Ruler && MayLead(holder, seat)) leader = holder;
+        // 点名的人按人认(没有实体的族谱人也算)；领头的要立国称王，这时才落成(没立成并回人口)
+        List<PersonView> people = People(step.person).Where(person => Ours(person.Realm) && !KingdomRulers.IsRulerOf(person, target))
+            .ToList();
+        Person leader = Lead(people, actor => Ours(actor.Realm) && !KingdomRulers.IsRulerOf(PersonView.Of(actor), target), out bool fresh);
+        // 点名的人都领不了头：治所的城主领头(按人认，纯净地图下城主是城官职上的纯数据人，见 CityLeaders；这时才落成，没立成并回)
+        if (leader == null)
+            leader = Lead(new List<PersonView> { seat.LeaderPerson() },
+                actor => Ours(actor.Realm) && !KingdomRulers.IsRulerOf(PersonView.Of(actor), target) && MayLead(actor, seat), out fresh);
         if (leader == null) return "没人领头";
         // 领头、部将统的军，驻在这些城的军：先记下(改投之后按国家找不到了)
         var corps = new List<(Realm from, CorpsData corps)>();
         foreach ((Realm kingdom, CorpsData entry) in CorpsSystem.All().ToList())
         {
             if (!Ours(kingdom) || entry.militia || entry.order_id >= 0) continue;
-            Person general = entry.general_id < 0 ? null : EmpireWorld.Current.PersonByKey(entry.general_id);
-            if (people.Contains(general) || seats.Contains(CorpsSystem.Home(entry))) corps.Add((kingdom, entry));
+            // 统领按人认(统领实体，或挂名的人，见 CorpsSystem.Generals)
+            if (Commands(people, CorpsSystem.GeneralView(entry)) || seats.Contains(CorpsSystem.Home(entry))) corps.Add((kingdom, entry));
         }
         Realm rebel;
-        if (leader.IsRuler())
+        if (leader.IsRulerPerson())
         {
             // 帝国的成员国君领头：整个成员国随他起兵
             if (leader.Realm == target || empire == null) return "领头的是君主";
@@ -605,11 +787,25 @@ public static class ScenarioEventSystem
         }
         else
         {
-            Leave(leader);
-            leader.JoinCity(seat);
-            rebel = seat.MakeOwnRealm(leader, rebellion: true);
+            try
+            {
+                Leave(leader);
+                leader.JoinCity(seat);
+                rebel = seat.MakeOwnRealm(leader, rebellion: true);
+            }
+            catch
+            {
+                // 立国出错：为此刚落成的领头人并回人口
+                PersonRef.Release(leader, fresh);
+                throw;
+            }
         }
-        if (rebel == null) return "立国失败";
+        if (rebel == null)
+        {
+            PersonRef.Release(leader, fresh);
+            return "立国失败";
+        }
+        foreach (PersonView person in people) Unreserve(person);
         if (empire != null && rebel.GetEmpire() == empire) empire.leave(rebel, true, true);
         rebel.RememberRebellionOrigin(empire);
         CultureService.ApplyLocalCulture(rebel, seat);
@@ -627,42 +823,50 @@ public static class ScenarioEventSystem
             rebel.SetKingdomCoreName(name, name);
             rebel.SetCustomCountryName(name);
         }
-        // 部将随领头改投新国(人在新国的城里的留在原城，否则到治所)
-        foreach (Person follower in people.Where(actor => actor != leader && actor.Realm != rebel && !actor.IsRuler()))
+        // 部将随领头改投新国(人在新国的城里的留在原城，否则到治所)；没有实体的只改族谱记的所在城
+        foreach (PersonView follower in people.Where(person => !Same(person, leader) && person.Realm != rebel && !person.IsKing))
         {
-            Leave(follower);
-            follower.SetRealm(rebel);
-            if (follower.City?.Realm != rebel) follower.JoinCity(seat);
+            if (follower.Body == null)
+            {
+                if (follower.City?.Realm != rebel) follower.MoveTo(seat);
+                continue;
+            }
+            Leave(follower.Body);
+            follower.Body.SetRealm(rebel);
+            if (follower.Body.City?.Realm != rebel) follower.Body.JoinCity(seat);
         }
         foreach ((Realm from, CorpsData entry) in corps)
         {
             // 统这支军的不是起兵的人(朝廷派来的将领)：卸去兵权留在本朝，军照样改投
-            Person general = entry.general_id < 0 ? null : EmpireWorld.Current.PersonByKey(entry.general_id);
-            if (general?.Record != null && general.Realm != rebel) CorpsSystem.LoseGeneral(general);
+            PersonView general = CorpsSystem.GeneralView(entry);
+            if (general.Alive && general.Realm != rebel) CorpsSystem.LoseGeneral(general);
             City home = CorpsSystem.Home(entry);
             CorpsSystem.Transfer(entry, from, rebel, home != null && home.Realm == rebel ? home : seat);
         }
         if (CorpsSystem.Enabled) CorpsSystem.Prefill(rebel);
         else RebellionStartupService.RaiseUprisingMilitia(rebel, 1f);
-        foreach (Person follower in people.Where(actor => actor != leader && actor.Realm == rebel && !CorpsSystem.IsGeneral(actor)))
+        foreach (PersonView follower in people.Where(person => !Same(person, leader) && person.Realm == rebel && !CorpsSystem.IsGeneral(person)))
         {
-            CorpsData free = CorpsSystem.Of(rebel).Where(entry => entry.general_id < 0 && !entry.militia)
+            CorpsData free = CorpsSystem.Of(rebel).Where(entry => !CorpsSystem.HasGeneral(entry) && !entry.militia)
                 .OrderByDescending(entry => entry.strength).FirstOrDefault();
-            if (free != null) CorpsSystem.AssignGeneral(rebel, free, follower);
+            if (free != null) AssignCommand(rebel, free, follower);
         }
         War war = EmpireWorld.Current.StartWar(rebel, target, WarKinds.Normal);
         if (war != null)
         {
             war.SetEmpireWarType(EmpireWarType.地方独立);
             // 战争名：两人以上取领头与第一位部将的姓(安史之乱)，否则称领头之名(某某之乱)
-            Person second = people.FirstOrDefault(actor => actor != leader && actor.Realm == rebel);
-            string a = Surname(leader), b = Surname(second);
-            war.Name = second != null && a.Length > 0 && b.Length > 0 && a != b
+            PersonView second = people.FirstOrDefault(person => !Same(person, leader) && person.Realm == rebel);
+            string a = Surname(leader), b = second.Exists ? Surname(second) : "";
+            war.Name = second.Exists && a.Length > 0 && b.Length > 0 && a != b
                 ? string.Format(LM.Get("faction_war_pair"), a, b)
                 : string.Format(LM.Get("faction_rebellion_war_name"), leader.FullName());
         }
         if (!string.IsNullOrEmpty(step.b)) _state.realms[step.b] = rebel.Key;
-        _state.rebel_leaders.Add(new ScenarioRebelLeader { actor = leader.Key, rebel = rebel.Key, origin = target.Key });
+        _state.rebel_leaders.Add(new ScenarioRebelLeader
+        {
+            actor = leader.Key, identity = leader.GetPersonalIdentity()?.id ?? -1L, rebel = rebel.Key, origin = target.Key
+        });
         // 流寇以战养战(用户 2026-11-09 "那大顺也应该稍微加强一点"：剧本起兵的顺、西打的是地方独立之战，不算起义军，
         // 养兵看国库，可新国年入是零，起兵三个月后军费系数掉到 0，五千兵剩三百，西安又被明军收复，大顺没建成国)
         if (step.roving && !(_state.roving ??= new List<long>()).Contains(rebel.Key)) _state.roving.Add(rebel.Key);
@@ -672,10 +876,9 @@ public static class ScenarioEventSystem
         string text = string.Format(LM.Get("scenario_rebel_history"), leader.FullName(), seat.GetCityName(), rebel.GetKingdomName(), targetName);
         if (empire != null) EventRecorder.Record(empire, text, leader, rebel);
         else EventRecorder.Record(target, text, leader);
-        BiographySystem.Note(leader, string.Format(LM.Get("scenario_rebel_bio"), seat.GetCityName(), rebel.GetKingdomName(), targetName), target.Ruler);
+        BiographySystem.Note(leader, string.Format(LM.Get("scenario_rebel_bio"), seat.GetCityName(), rebel.GetKingdomName(), targetName), target.RulerBody());
         return null;
     }
-#endif
 
     // 号召归附：入侵者兵锋越盛，同族的独立势力越容易奉表归附朝廷(明清鼎革：清军越逼越紧，各路势力越肯投南明)。
     // 每年结算，一年至多 RallyMaxPerYear 家；压力见 ConquestPressure，机会见 ScenarioPlotRules.RallyChance
@@ -750,7 +953,7 @@ public static class ScenarioEventSystem
     // 以前朝鲜这样的外藩也"迫于清兵势"并进了明
     private static bool RallyCandidate(Realm kingdom, Realm conqueror, Realm court, Empire target, string culture, float pressure)
     {
-        if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.IsCivilized() || !kingdom.HasRuler() || (kingdom.Cities?.Count ?? 0) == 0 ||
+        if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.IsCivilized() || !kingdom.HasRulerPerson() || (kingdom.Cities?.Count ?? 0) == 0 ||
             kingdom == court || kingdom == conqueror || LedByRebelFounder(kingdom)) return false;
         Empire own = kingdom.GetEmpire();
         if (own != null && (own.CoreKingdom != kingdom || own == target || own == conqueror.GetEmpire())) return false;
@@ -793,17 +996,26 @@ public static class ScenarioEventSystem
     }
 
     // 起兵的领头人还在世、还领着这个国(李自成、张献忠)：不会奉表归附。大顺余部、大西军都是领头人死后才联明抗清
-    // (用户 2026-11-10 "清军才拿下北京而已, 顺就投了?")；号召归附、南明来投都看它
+    // (用户 2026-11-10 "清军才拿下北京而已, 顺就投了?")；号召归附、南明来投都看它。领头人按人认(并回了人口的按族谱)
     internal static bool LedByRebelFounder(Realm kingdom)
     {
         if (_state?.rebel_leaders == null || kingdom?.Record == null) return false;
         foreach (ScenarioRebelLeader entry in _state.rebel_leaders)
         {
             if (entry.rebel != kingdom.Key) continue;
-            Person leader = EmpireWorld.Current.PersonByKey(entry.actor);
-            if (leader?.Record != null && !leader.IsGone() && leader.Alive && leader.Realm == kingdom) return true;
+            PersonView leader = LeaderOf(entry);
+            if (leader.Alive && leader.Realm == kingdom) return true;
         }
         return false;
+    }
+
+    // 起兵的领头人(人物视图)：按族谱身份认，旧档只记了单位编号的照单位编号认、认出族谱身份就补记
+    private static PersonView LeaderOf(ScenarioRebelLeader entry)
+    {
+        PersonView leader = PersonView.Of(entry.actor, entry.identity);
+        if (leader.Identity != null) entry.identity = leader.Identity.id;
+        if (leader.Body?.Record != null) entry.actor = leader.Body.Key;
+        return leader;
     }
 
     // 也给南明结成用(见 SouthernRetreatSystem)
@@ -824,7 +1036,7 @@ public static class ScenarioEventSystem
         _state?.settled_roving?.Remove(kingdom.Key);
         EmpireCraft.Core.EmpireCraftKingdomBehCheckKingdomType.SyncKingdomStatus(kingdom);
         string text = string.Format(LM.Get("scenario_rally_history"), kingdom.GetKingdomName(), conqueror.GetKingdomName(), target.GetEmpireName());
-        EventRecorder.Record(target, text, kingdom.Ruler, kingdom);
+        EventRecorder.Record(target, text, kingdom.RulerPerson(), kingdom);
         TranslateHelper.LogEventMessage(text, kingdom);
         LogService.LogInfo($"[EmpireCraft][剧情事件] 号召归附：压力 {pressure:P0}，{kingdom.GetKingdomName()} 归附 {target.GetEmpireName()}");
         return true;
@@ -837,30 +1049,50 @@ public static class ScenarioEventSystem
         for (int i = leaders.Count - 1; i >= 0; i--)
         {
             ScenarioRebelLeader entry = leaders[i];
-            Person leader = EmpireWorld.Current.PersonByKey(entry.actor);
-            if (leader?.Record == null || leader.IsGone() || !leader.Alive)
+            // 按人认：领头人并回了人口(城破时被收编、又成了白身)照样在世，所在的国看族谱记的城
+            PersonView leader = LeaderOf(entry);
+            if (!leader.Alive)
             {
                 leaders.RemoveAt(i);
                 continue;
             }
+            Realm at = leader.Realm;
             Realm rebel = EmpireWorld.Current.RealmByKey(entry.rebel), origin = EmpireWorld.Current.RealmByKey(entry.origin);
             bool rebelAlive = rebel?.Record != null && !rebel.IsGone();
-            bool withOrigin = origin?.Record != null && !origin.IsGone() && leader.Realm != null &&
-                              (leader.Realm == origin || origin.GetEmpire() != null && leader.Realm.GetEmpire() == origin.GetEmpire());
-            switch (ScenarioPlotRules.FateOfRebelLeader(rebelAlive && leader.Realm == rebel, withOrigin, rebelAlive, rebelAlive && rebel.Capital != null))
+            bool withOrigin = origin?.Record != null && !origin.IsGone() && at != null &&
+                              (at == origin || origin.GetEmpire() != null && at.GetEmpire() == origin.GetEmpire());
+            switch (ScenarioPlotRules.FateOfRebelLeader(rebelAlive && at == rebel, withOrigin, rebelAlive, rebelAlive && rebel.Capital != null))
             {
                 case ScenarioPlotRules.RebelFate.Return:
-                    Leave(leader);
-                    leader.SetRealm(rebel);
-                    leader.JoinCity(rebel.Capital);
-                    if (!rebel.HasRuler()) rebel.SetRuler(leader);
-                    LogService.LogInfo($"[EmpireCraft][剧情事件] {leader.FullName()} 城破后逃回 {rebel.GetKingdomName()}");
+                {
+                    // 本国没了君主要他回去即位：没有实体的这时落成(没即位成并回人口)；不用即位的只改族谱记的所在城
+                    Person body = leader.Body;
+                    bool fresh = false;
+                    if (body == null && !rebel.HasRulerPerson()) body = PersonRef.Take(leader.Identity, actor => actor.Alive, out fresh);
+                    if (body != null)
+                    {
+                        try
+                        {
+                            Leave(body);
+                            body.SetRealm(rebel);
+                            body.JoinCity(rebel.Capital);
+                            if (!rebel.HasRulerPerson()) KingdomRulers.Appoint(rebel, body);
+                        }
+                        finally
+                        {
+                            if (fresh && !KingdomRulers.IsRulerOf(PersonView.Of(body), rebel)) PersonRef.Release(body, true);
+                        }
+                    }
+                    else leader.MoveTo(rebel.Capital);
+                    LogService.LogInfo($"[EmpireCraft][剧情事件] {leader.Name} 城破后逃回 {rebel.GetKingdomName()}");
                     break;
+                }
                 case ScenarioPlotRules.RebelFate.Execute:
                     _scriptedDeath = true;
                     try
                     {
-                        BiographySystem.Kill(leader, LM.Get("scenario_rebel_executed"));
+                        if (leader.Body != null) BiographySystem.Kill(leader.Body, LM.Get("scenario_rebel_executed"));
+                        else VirtualGenealogySystem.Kill(leader.Identity, LM.Get("scenario_rebel_executed"), executed: true);
                     }
                     finally
                     {
@@ -891,7 +1123,6 @@ public static class ScenarioEventSystem
     // 扶植傀儡政权(伪满、蒙疆、华北临时政府、汪伪)：a(占领者一方)手里的这些城(city、cities，或 region 地区里的)交给新立的 b，
     // 立为 a 的傀儡(见 PuppetStateSystem)。person 里头一位还活着的成年人领头，可以是别国的人(投敌的汪精卫，连同部将改投)，
     // 都找不到由治所城主领头；name 国号；culture 写了改新国文化。a 的京城不给
-#if EC_PENDING
     private static string Puppet(WorldMapEventStep step, Realm master)
     {
         Realm core = master.GetEmpire()?.CoreKingdom ?? master;
@@ -901,29 +1132,99 @@ public static class ScenarioEventSystem
             .Distinct().ToList();
         if (seats.Count == 0) return "城都不在本国";
         City seat = seats[0];
-        List<Person> people = People(step.person).Where(actor => !actor.IsRuler()).ToList();
-        Person leader = people.FirstOrDefault(actor => actor.IsAdult() && actor.CanFoundCivKingdom());
-        if (leader == null && seat.Leader is Person holder && holder.Alive && holder.IsAdult() && holder.CanFoundCivKingdom() &&
-            !holder.IsRuler() && MayLead(holder, seat)) leader = holder;
+        // 领头的要立国称王，这时才落成(没立成并回人口)；没有实体的部将不落成，只改族谱记的所在城
+        List<PersonView> people = People(step.person).Where(person => !person.IsKing).ToList();
+        Person leader = Lead(people, actor => !actor.IsRulerPerson(), out bool fresh);
+        // 点名的人都领不了头：治所的城主领头(按人认，纯净地图下城主是城官职上的纯数据人，见 CityLeaders；这时才落成，没立成并回)
+        if (leader == null)
+            leader = Lead(new List<PersonView> { seat.LeaderPerson() }, actor => !actor.IsRulerPerson() && MayLead(actor, seat), out fresh);
         if (leader == null) return "没人领头";
         string name = Text(step.name);
-        Realm puppet = PuppetStateSystem.Found(master, seat, seats.Where(city => Holds(master, city)), leader, name, step.culture,
-            people.Where(actor => actor != leader && !actor.IsRuler()));
-        if (puppet == null) return "立国失败";
+        Realm puppet;
+        try
+        {
+            puppet = PuppetStateSystem.Found(master, seat, seats.Where(city => Holds(master, city)), PersonView.Of(leader), name, step.culture,
+
+                people.Where(person => person.Body != null && person.Body != leader && !person.Body.IsRulerPerson()).Select(person => person.Body));
+        }
+        catch
+        {
+            PersonRef.Release(leader, fresh);
+            throw;
+        }
+        if (puppet == null)
+        {
+            PersonRef.Release(leader, fresh);
+            return "立国失败";
+        }
+        foreach (PersonView person in people)
+        {
+            Unreserve(person);
+            if (person.Body == null && !Same(person, leader) && person.Adult && person.City?.Realm != puppet) person.MoveTo(seat);
+        }
         if (!string.IsNullOrEmpty(step.b)) _state.realms[step.b] = puppet.Key;
         string text = string.Format(LM.Get("scenario_puppet_history"), master.GetKingdomName(), leader.FullName(), seat.GetCityName(),
             puppet.GetKingdomName());
         EventRecorder.Record(master, text, leader);
         BiographySystem.Note(leader, string.Format(LM.Get("scenario_puppet_bio"), seat.GetCityName(), puppet.GetKingdomName(),
-            master.GetKingdomName()), master.Ruler);
+            master.GetKingdomName()), master.RulerBody());
         return null;
     }
-#endif
 
-    // 剧本人物的名单：顿号、逗号隔开，找得到又还活着的，按写的顺序
-    private static List<Person> People(string names) =>
-        (names ?? "").Split(new[] { '、', ',', '，' }, StringSplitOptions.RemoveEmptyEntries)
-        .Select(Person).Where(actor => actor != null).Distinct().ToList();
+    // 剧本人物的名单：顿号、逗号隔开，找得到又还活着的，按写的顺序(人物视图；同一人写了两个名字的只算一次)
+    private static List<PersonView> People(string names)
+    {
+        var result = new List<PersonView>();
+        var seen = new HashSet<long>();
+        foreach (string name in (names ?? "").Split(new[] { '、', ',', '，' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            PersonView person = Person(name);
+            if (!person.Alive) continue;
+            long key = person.Identity?.id ?? -(person.Body?.Key ?? 0L) - 1L;
+            if (seen.Add(key)) result.Add(person);
+        }
+        return result;
+    }
+
+    // 点名的人里头一位能领头立国的(成年、能立国，再加 fit)：地图上的照实体判；没有实体的按族谱先看成年，
+    // 再落成复核(不合格的当场并回人口)。fresh：领头的人是为这件事刚落成的(事没办成交给 PersonRef.Release)
+    private static Person Lead(List<PersonView> people, Func<Person, bool> fit, out bool fresh)
+    {
+        fresh = false;
+        foreach (PersonView person in people)
+        {
+            if (person.Body != null)
+            {
+                if (person.Body.IsAdult() && person.Body.CanFoundCivKingdom() && fit(person.Body)) return person.Body;
+                continue;
+            }
+            if (!person.Virtual || !person.Adult || person.Identity == null) continue;
+            Person actor = PersonRef.Take(person.Identity, body => body.IsAdult() && body.CanFoundCivKingdom() && fit(body), out fresh);
+            if (actor != null) return actor;
+        }
+        fresh = false;
+        return null;
+    }
+
+    // 叫这个人统领这支军：地图上的直接派；没有实体的这时落成了派——挂名统领(纯净地图)按族谱身份记，派完并回人口；
+    // 统领实体留在地图上。没派成的并回
+    private static bool AssignCommand(Realm kingdom, CorpsData corps, PersonView person)
+    {
+        if (person.Body != null) return CorpsSystem.AssignGeneral(kingdom, corps, person.Body);
+        if (!person.Virtual || !person.Adult || person.Identity == null) return false;
+        Person actor = PersonRef.Take(person.Identity, body => body.IsAdult() && body.Realm == kingdom, out bool fresh);
+        if (actor == null) return false;
+        bool done = false;
+        try
+        {
+            done = CorpsSystem.AssignGeneral(kingdom, corps, actor);
+        }
+        finally
+        {
+            if (!done || CorpsSystem.NamedGenerals) PersonRef.Release(actor, fresh);
+        }
+        return done;
+    }
 
     // 献城改投：city、cities 里还在 a(帝国连同成员国)手里的城归 b，person 里的人连同所统之军投奔 b，驻在这些城的军也跟着走。
     // 只写 person 不写城就是单纯投奔。都城也能给，要留朝廷的先写一条 move_capital 迁走(甲申城破、南京监国)。
@@ -940,36 +1241,74 @@ public static class ScenarioEventSystem
             .Concat(RegionCities(step.region))
             .Concat(step.all ? EmpireWorld.Current.Cities.Where(city => city?.Record != null && !city.IsGone()) : Enumerable.Empty<City>())
             .Where(city => city != null && Ours(city.Realm)).Distinct().ToList();
-        List<Person> people = People(step.person).Where(actor => Ours(actor.Realm) && !actor.IsRuler()).ToList();
+        List<PersonView> people = People(step.person).Where(person => Ours(person.Realm) && !person.IsKing).ToList();
         if (cities.Count == 0 && people.Count == 0) return "城和人都不在本国";
         // 要走的军先记下：改投之后按国家找不到了
         var corps = new List<(Realm from, CorpsData corps)>();
         foreach ((Realm kingdom, CorpsData entry) in CorpsSystem.All().ToList())
         {
             if (!Ours(kingdom) || entry.militia || entry.order_id >= 0) continue;
-            Person general = entry.general_id < 0 ? null : EmpireWorld.Current.PersonByKey(entry.general_id);
-            if (people.Contains(general) || cities.Contains(CorpsSystem.Home(entry))) corps.Add((kingdom, entry));
+            if (Commands(people, CorpsSystem.GeneralView(entry)) || cities.Contains(CorpsSystem.Home(entry))) corps.Add((kingdom, entry));
         }
         foreach (City city in cities) city.JoinRealm(to);
         City seat = cities.FirstOrDefault(city => city.Realm == to) ?? to.Capital;
-        foreach (Person person in people)
+        foreach (PersonView person in people)
         {
+            Unreserve(person);
             // 人本来就在献出去的城里的留在原城，空着的城主之位归他(祖大寿仍守锦州)
-            City home = person.City != null && cities.Contains(person.City) && person.City.Realm == to ? person.City : seat;
-            Leave(person);
-            if (person.Realm != to) person.SetRealm(to);
-            if (home != null && person.City != home) person.JoinCity(home);
-            if (home != null && cities.Contains(home) && home.Leader == null)
+            City at = person.City;
+            City home = at != null && cities.Contains(at) && at.Realm == to ? at : seat;
+            // 城主之位空没空按人认(纯净地图下城主是城官职上的纯数据人，原版 City.leader 一直空着，见 CityLeaders)
+            bool vacant = home != null && cities.Contains(home) && !home.HasLeaderPerson();
+            // 纯净地图：没有实体的照人办，不落成——本是这座城的城主、城又献了出去的照旧；别处的官职、城主之位卸去，
+            // 城主之位空着的按人接任(OfficeObject.SetPerson，人随官职住进本城)
+            if (person.Body == null && home != null && CityLeaders.DataMode(home))
             {
-                home.GetOffice()?.SetActor(person);
-                if (home.Leader != person) home.SetLeader(person, true);
+                if (!cities.Contains(home) || CityLeaders.CityOf(person) != home)
+                {
+                    Leave(person);
+                    if (vacant && person.Virtual && person.Adult) CityLeaders.Seat(home)?.SetPerson(person);
+                }
+                if (person.City != home) person.MoveTo(home);
+                person.Note(string.Format(LM.Get("scenario_cede_bio"), to.GetKingdomName()), relatedActorId: origin.RulerPerson().Id,
+                    major: true);
+                continue;
             }
-            BiographySystem.Note(person, string.Format(LM.Get("scenario_cede_bio"), to.GetKingdomName()), origin.Ruler);
+            // 没有实体的：要接城主之位才落成(没接上并回人口)，不然只改族谱记的所在城
+            Person actor = person.Body;
+            bool fresh = false;
+            if (actor == null && vacant && person.Virtual && person.Adult)
+                actor = PersonRef.Take(person.Identity, body => body.Alive && body.IsAdult(), out fresh);
+            if (actor == null)
+            {
+                if (home != null) person.MoveTo(home);
+                person.Note(string.Format(LM.Get("scenario_cede_bio"), to.GetKingdomName()), relatedActorId: origin.RulerPerson().Id,
+                    major: true);
+                continue;
+            }
+            try
+            {
+                Leave(actor);
+                if (actor.Realm != to) actor.SetRealm(to);
+                if (home != null && actor.City != home) actor.JoinCity(home);
+                // 他本是这座城的城主的，卸任后城主之位空出来，照旧归他(纯净地图下 setLeader 就是任城官职，见 CityLeaders.Appoint)
+                if (home != null && cities.Contains(home) && !home.HasLeaderPerson())
+                {
+                    home.GetOffice()?.SetActor(actor);
+                    if (CityLeaders.CityOf(actor) != home) home.SetLeader(actor, true);
+                }
+                BiographySystem.Note(actor, string.Format(LM.Get("scenario_cede_bio"), to.GetKingdomName()), origin.RulerBody());
+            }
+            finally
+            {
+                // 为接城主之位刚落成、没接上的并回人口
+                if (fresh && CityLeaders.CityOf(actor) != home) PersonRef.Release(actor, true);
+            }
         }
         foreach ((Realm from, CorpsData entry) in corps)
         {
-            Person general = entry.general_id < 0 ? null : EmpireWorld.Current.PersonByKey(entry.general_id);
-            if (general?.Record != null && general.Realm != to) CorpsSystem.LoseGeneral(general);
+            PersonView general = CorpsSystem.GeneralView(entry);
+            if (general.Alive && general.Realm != to) CorpsSystem.LoseGeneral(general);
             City home = CorpsSystem.Home(entry);
             City station = home != null && home.Realm == to ? home : seat;
             if (station != null) CorpsSystem.Transfer(entry, from, to, station);
@@ -978,14 +1317,19 @@ public static class ScenarioEventSystem
     }
 
     // 人物身故：person 里还活着的按写的顺序走(储君写在君主前面，君主一死就轮到后面的人继位)；走正常的死亡与继位流程
+    // 没有实体的人按族谱身故(不落成，见 VirtualGenealogySystem.Kill)
     private static string Dies(WorldMapEventStep step)
     {
-        List<Person> people = People(step.person);
+        List<PersonView> people = People(step.person);
         if (people.Count == 0) return "人都不在";
         _scriptedDeath = true;
         try
         {
-            foreach (Person person in people) BiographySystem.Kill(person, Text(step.name));
+            foreach (PersonView person in people)
+            {
+                if (person.Body != null) BiographySystem.Kill(person.Body, Text(step.name));
+                else if (person.Virtual) VirtualGenealogySystem.Kill(person.Identity, Text(step.name), violent: false);
+            }
         }
         finally
         {
@@ -993,6 +1337,11 @@ public static class ScenarioEventSystem
         }
         return null;
     }
+
+    // 这几个人里有没有这支军的统领(地图上的比实体，没有实体的比族谱身份)
+    private static bool Commands(List<PersonView> people, PersonView general) =>
+        general.Alive && people.Any(person => person.Body != null && person.Body == general.Body ||
+                                              general.Identity != null && person.Identity?.id == general.Identity.id);
 
     // 卸去本国官职、城主之位(改投新国前)
     private static void Leave(Person actor)
@@ -1005,11 +1354,32 @@ public static class ScenarioEventSystem
         if (actor.IsCityLeader() && actor.City != null) actor.City.RemoveLeader();
     }
 
+    // 没有实体的人(纯净地图下官员、城主多是纯数据人)：卸去任上的官职、城主之位
+    private static void Leave(PersonView person)
+    {
+        if (person.Body != null)
+        {
+            Leave(person.Body);
+            return;
+        }
+        person.CurrentOffice?.ReleaseVirtualHolder();
+    }
+
     private static string Surname(Person actor)
     {
         if (actor?.Record == null) return "";
         string surname = actor.GetModName()?.familyName;
         if (string.IsNullOrWhiteSpace(surname)) surname = SurnameInheritanceSystem.SurnameOf(actor.GetPersonalIdentity());
+        return string.IsNullOrWhiteSpace(surname) ? "" : surname.Trim();
+    }
+
+    // 没有实体的人取族谱记的姓
+    private static string Surname(PersonView person)
+    {
+        if (person.Body != null) return Surname(person.Body);
+        if (person.Identity == null) return "";
+        string surname = person.Identity.surname;
+        if (string.IsNullOrWhiteSpace(surname)) surname = SurnameInheritanceSystem.SurnameOf(person.Identity);
         return string.IsNullOrWhiteSpace(surname) ? "" : surname.Trim();
     }
 

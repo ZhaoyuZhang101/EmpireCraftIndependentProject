@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CompositeEmpireService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/CompositeEmpireService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -54,8 +54,16 @@ public static partial class CompositeEmpireService
     {
         if (empire?.data == null) return false;
         if (empire.data.composite_integration_stage >= CompositeEmpireIntegrationStage.CompositeEmpire) return true;
+        (int total, int foreign) = ForeignCities(empire);
+        return total > 0 && foreign * 4 >= total;
+    }
+
+    // 治下有文化的城、其中异族(不同天下的文化)的城(多元帝国称帝国也按它，见 MultiethnicTitleRules)
+    public static (int total, int foreign) ForeignCities(Empire empire)
+    {
+        if (empire?.data == null) return (0, 0);
         string ruling = GetRulingCulture(empire);
-        if (!CultureService.IsValidCulture(ruling)) return false;
+        if (!CultureService.IsValidCulture(ruling)) return (0, 0);
         int total = 0, foreign = 0;
         foreach (Realm kingdom in empire.kingdoms_list ?? new List<Realm>())
         {
@@ -68,7 +76,7 @@ public static partial class CompositeEmpireService
                 if (!CultureService.SameKin(main, ruling)) foreign++;
             }
         }
-        return total > 0 && foreign * 4 >= total;
+        return (total, foreign);
     }
 
     public static bool IsComposite(Empire empire)
@@ -259,7 +267,7 @@ public static partial class CompositeEmpireService
     public static bool CanAdoptCentralInstitutions(Person actor)
     {
         Realm kingdom = actor?.Realm;
-        if (actor == null || kingdom == null || kingdom.IsGone() || !actor.IsRuler() || kingdom.Ruler != actor ||
+        if (actor == null || kingdom == null || kingdom.IsGone() || !KingdomRulers.IsRulerOf(PersonView.Of(actor), kingdom) ||
             !kingdom.IsEmpire()) return false;
         Empire empire = kingdom.GetEmpire();
         return GetAdoptionStatus(empire).IsEligible;
@@ -269,7 +277,8 @@ public static partial class CompositeEmpireService
     {
         AdoptionStatus status = new AdoptionStatus
         {
-            Mandate = empire?.Mandate ?? 0
+            // 异族之地扣的那份不计：采用了当地制度那里就不算异族，计进来反倒永远够不上(见 ForeignLandSystem)
+            Mandate = empire == null ? 0 : empire.Mandate - (MonarchyLegitimacy.Applies(empire) ? ForeignLandSystem.LegitimacyItem(empire).value : 0)
         };
         if (empire?.data == null || empire.IsArchived() || empire.IsGone() ||
             empire.CoreKingdom == null || empire.CoreKingdom.IsGone() || IsComposite(empire))
@@ -437,12 +446,12 @@ public static partial class CompositeEmpireService
         foreach (long founderId in founderIds.Distinct())
         {
             if (founderId <= 0) continue;
-            Person founder = EmpireWorld.Current?.PersonByKey(founderId);
-            string founderCulture = CultureService.GetActorCulture(founder);
+            // 开国之君按人认(多半已不在地图上：并回人口或故去，人物表里还记着)
+            string founderCulture = CultureService.GetPersonCulture(PersonView.Of(founderId, -1L));
             if (CultureService.IsValidCulture(founderCulture)) return founderCulture;
         }
 
-        string emperorCulture = CultureService.GetActorCulture(empire?.Emperor);
+        string emperorCulture = empire == null ? "" : CultureService.GetPersonCulture(empire.EmperorPerson);
         if (IsNomadicCulture(emperorCulture)) return emperorCulture;
 
         string survivingNomadicCulture = EmpirePopulation.Enumerate(empire?.kingdoms_hashset)
@@ -543,11 +552,12 @@ public static partial class CompositeEmpireService
             loaded.SetAllowDiplomacy(false);
             loaded.SetLeaderSelectMethod(LeaderSelectMethod.Exam);
         }
-        else if (delegatedTitle != null && !delegatedTitle.IsGone() && member.HasRuler())
+        else if (delegatedTitle != null && !delegatedTitle.IsGone() && member.HasRulerPerson())
         {
             delegatedTitle.EndJurisdiction(member, KingdomTitle.JurisdictionAdministration);
             member.GetOrCreate().AdministrativeTitle = -1L;
-            member.Ruler.AddOwnedTitle(delegatedTitle);
+            // 头衔按人记(见 TitleHolders)：封国之君没有实体也拿得到行政法理当主头衔
+            TitleHolders.Grant(member.RulerPerson(), delegatedTitle);
             member.SetMainTitle(delegatedTitle);
             member.ReconcileMainTitle(new[] { delegatedTitle });
         }
@@ -573,7 +583,6 @@ public static partial class CompositeEmpireService
         return changed;
     }
 
-#if EC_PENDING
     public static bool AdoptCentralInstitutions(Person actor)
     {
         if (!CanAdoptCentralInstitutions(actor)) return false;
@@ -619,7 +628,6 @@ public static partial class CompositeEmpireService
         TranslateHelper.LogCompositeEmpireAdopted(empire, rulingCulture, institutionalCulture);
         return true;
     }
-#endif
 
     // 守老家的帝国(编旗的、剧本开局定下朝廷的大清大金)：统治文化；别的返回 null。
     // 本族老家留作直辖，不按当地文化分成游牧封国、也不设省(见 Empire.GetProtectedDirectCityIds)：
@@ -701,7 +709,7 @@ public static partial class CompositeEmpireService
         bool integrated = string.Equals(rulingCulture, institutionalCulture, StringComparison.Ordinal);
         if (!integrated) UpdateRoute(empire, rulingCulture, institutionalCulture, rulingShare);
         int route = GetRoute(empire);
-        string emperorCulture = CultureService.GetActorCulture(empire.Emperor);
+        string emperorCulture = CultureService.GetPersonCulture(empire.EmperorPerson);
         bool emperorUsesRuling = string.Equals(emperorCulture, rulingCulture, StringComparison.Ordinal);
         bool emperorUsesInstitution = string.Equals(emperorCulture, institutionalCulture, StringComparison.Ordinal);
 
@@ -936,7 +944,7 @@ public static partial class CompositeEmpireService
         if (!string.IsNullOrWhiteSpace(mainHistoricName))
             return NewNameCandidate(mainHistoricName, "main_title_history");
 
-        City seat = empire.Emperor?.City;
+        City seat = empire.EmperorPerson.City;
         if (seat == null || seat.IsGone()) seat = empire.CoreKingdom.Capital;
 
         List<KingdomTitle> culturalCoreTitles = EmpireCoreManager.EmpireCores.Values

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PapacySystem.Actions.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/Papacy/PapacySystem.Actions.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Linq;
 
@@ -14,9 +14,9 @@ public static partial class PapacySystem
     {
         if (!Applies(empire)) return "papacy_block_regime";
         if (IsHolySee(empire)) return "papacy_block_holy_see";
-        if (empire.Emperor == null) return "papacy_crown_block_vacant";
+        if (!empire.HasEmperorPerson()) return "papacy_crown_block_vacant";
         if (IsExcommunicated(empire)) return "papacy_crown_block_banned";
-        if (IsCrowned(empire)) return "papacy_crown_block_done";
+        if (IsCrowned(empire) && !SeeksRomanCrown(empire, ReligionOf(empire))) return "papacy_crown_block_done";
         return null;
     }
 
@@ -27,12 +27,12 @@ public static partial class PapacySystem
         // 大分裂中奉对立教宗的，由对立教宗加冕(见 PapacySystem.Antipope)
         if (!BrokeWithRome(empire) && FollowsAntipope(empire) && AntipopeSee(religion) is Realm see)
         {
-            Crown(empire, State(empire), empire.Emperor, self: false, see, antipope: true);
+            Crown(empire, State(empire), empire.EmperorPerson, self: false, see, antipope: true);
             return true;
         }
         Realm papacy = Papacy(religion);
-        bool self = BrokeWithRome(empire) || papacy == null;
-        Crown(empire, State(empire), empire.Emperor, self, papacy);
+        bool self = SelfCrownOnly(empire, religion) || papacy == null;
+        Crown(empire, State(empire), empire.EmperorPerson, self, papacy);
         if (!self) RealmNamingSystem.OnPapalCoronation(empire, RealmNamingSystem.CoronationVia(empire, papacy, false));
         return true;
     }
@@ -40,12 +40,12 @@ public static partial class PapacySystem
     // 逼冕得手(见 RealmNamingSystem.Universal)：解除这场战争招来的绝罚，没由教宗加冕过的由教宗加冕
     public static bool CrownByForce(Empire empire)
     {
-        if (!Applies(empire) || IsHolySee(empire) || empire.Emperor == null || BrokeWithRome(empire)) return false;
+        if (!Applies(empire) || IsHolySee(empire) || !empire.HasEmperorPerson() || BrokeWithRome(empire)) return false;
         Realm papacy = Papacy(ReligionOf(empire));
         if (papacy == null) return false;
         PapalRelationState state = State(empire);
         if (IsExcommunicated(empire)) Lift(empire, state, LM.Get("realm_coerce_ban_lifted_history"));
-        if (!IsCrowned(empire) || state.self_crowned || state.crowned_by_rival) Crown(empire, state, empire.Emperor, self: false, papacy);
+        if (!IsCrowned(empire) || state.self_crowned || state.crowned_by_rival) Crown(empire, state, empire.EmperorPerson, self: false, papacy);
         return true;
     }
 
@@ -73,7 +73,7 @@ public static partial class PapacySystem
         if (!Applies(empire)) return "papacy_block_regime";
         // 皇帝就是教宗的不称神圣(上帝按钮也一样)
         if (PopeIsEmperor(empire)) return "papacy_holy_block_pope";
-        if (empire.Emperor == null) return "papacy_crown_block_vacant";
+        if (!empire.HasEmperorPerson()) return "papacy_crown_block_vacant";
         if (IsExcommunicated(empire)) return "papacy_crown_block_banned";
         Religion religion = ReligionOf(empire);
         if (religion != TheChurch()) return "papacy_holy_block_church";
@@ -167,7 +167,7 @@ public static partial class PapacySystem
         Religion religion = ReligionOf(empire);
         Realm papacy = Papacy(religion);
         PapalRelationState state = State(empire);
-        Person emperor = empire.Emperor;
+        PersonView emperor = empire.EmperorPerson;
         bool self = BrokeWithRome(empire) || papacy == null;
         if (crownFirst && (!IsCrowned(empire) || state.self_crowned && !self))
         {
@@ -181,9 +181,9 @@ public static partial class PapacySystem
         string seatName = RealmNamingSystem.Enabled ? null : papacy?.Capital?.GetTitle()?.Name;
         empire.SetEmpireName(string.IsNullOrWhiteSpace(seatName) ? empire.GetEmpireName() : seatName);
         // 帝国自称神圣(承天受命、不假教宗)
-        string text = string.Format(LM.Get("holy_name_self_history"), emperor.FullName(), people, before, empire.GetEmpireFullName());
+        string text = string.Format(LM.Get("holy_name_self_history"), emperor.Name, people, before, empire.GetEmpireFullName());
         EventRecorder.Record(empire, text);
-        emperor.RecordPersonalHistory(text);
+        emperor.Note(text);
         ReligionChronicle.Record(religion, ReligionChronicle.KindPapacy, text);
         MonarchyLegitimacy.Invalidate(empire);
         LogService.LogInfo($"[EmpireCraft][教廷] {before} 得神圣之名，称 {empire.GetEmpireFullName()}");
@@ -198,6 +198,17 @@ public static partial class PapacySystem
         if (state != null) state.holy_previous_prefix = "";
         empire.SetEmpireName(empire.GetEmpireName());
         EventRecorder.Record(empire, string.Format(LM.Get("holy_name_revoked_history"), before, empire.GetEmpireFullName()));
+        MonarchyLegitimacy.Invalidate(empire);
+    }
+
+    // 绝罚解除、复称本天下之名时复称神圣(见 PapalRelationState.holy_suspended)：不另记自称神圣，复称的那条大事记写全称
+    public static void RestoreHoly(Empire empire)
+    {
+        if (empire?.data == null || HasHolyName(empire)) return;
+        PapalRelationState state = State(empire);
+        if (state != null) state.holy_previous_prefix = empire.data.directPre ?? "";
+        empire.data.directPre = OverallHelperFunc.HolyPrefixKey;
+        empire.SetEmpireName(empire.GetEmpireName());
         MonarchyLegitimacy.Invalidate(empire);
     }
 
@@ -218,7 +229,6 @@ public static partial class PapacySystem
         return IsExcommunicated(empire);
     }
 
-#if EC_PENDING
     public static bool ActCrusade(Empire empire)
     {
         Religion religion = ReligionOf(empire);
@@ -232,7 +242,6 @@ public static partial class PapacySystem
         Declare(religion, caller, target, kind);
         return ActiveCrusade(religion) != null;
     }
-#endif
 
     public static bool ActFoundOrder(Empire empire)
     {

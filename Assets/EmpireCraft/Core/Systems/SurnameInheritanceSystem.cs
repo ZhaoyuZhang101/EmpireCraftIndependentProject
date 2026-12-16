@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SurnameInheritanceSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Clans/SurnameInheritanceSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System;
@@ -27,9 +27,9 @@ public static class SurnameInheritanceSystem
     public static bool Reigns(Person actor)
     {
         if (actor?.Record == null || actor.IsGone()) return false;
-        if (actor.IsRuler()) return true;
+        if (actor.IsRulerPerson()) return true;
         Realm kingdom = actor.Realm;
-        return kingdom?.Record != null && !kingdom.IsGone() && kingdom.GetOrCreate().HeirID == actor.Key;
+        return kingdom?.Record != null && !kingdom.IsGone() && kingdom.IsHeir(actor);
     }
 
     // 宗室：生在统治某国、某帝国的世系里(本宗主位，不含嫁入的、妾)，又是这一族继承的性别(男先的族里是男子)。
@@ -59,7 +59,7 @@ public static class SurnameInheritanceSystem
                 if (kingdom?.Record == null || kingdom.IsGone()) continue;
                 bool empire = kingdom.IsEmpire();
                 SpecificClan ruling = empire ? kingdom.GetEmpire()?.EmpireSpecificClan : null;
-                ruling ??= kingdom.Ruler != null && !kingdom.Ruler.IsGone() ? kingdom.Ruler.GetSpecificClan() : null;
+                ruling ??= RulerPersonText.ClanOf(kingdom.RulerPerson());
                 if (ruling == null) continue;
                 long root = ruling.GetRootClan().id;
                 int rank = empire ? 2 : 1;

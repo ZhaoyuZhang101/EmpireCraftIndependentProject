@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FactionRebelNaming.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Factions/FactionRebelNaming.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using System.Linq;
@@ -14,7 +14,7 @@ namespace EmpireCraft.Core
 //     三家以上按数称(七国、八王、三藩式)，字按多数人的官称：王、镇、省、州，余称国。
 public static class FactionRebelNaming
 {
-    private enum Kind { Prince, Garrison, Province, Prefecture, ModRealm }
+    private enum Kind { Prince, Garrison, Province, Prefecture, Realm }
 
     private static readonly string[] Digits = { "", "一", "二", "三", "四", "五", "六", "七", "八", "九" };
 
@@ -29,7 +29,6 @@ public static class FactionRebelNaming
     }
 
     // 这场派系起兵的战争名
-#if EC_PENDING
     public static string WarName(IReadOnlyList<Realm> rebels)
     {
         List<Realm> list = rebels?.Where(kingdom => kingdom?.Record != null).Distinct().ToList() ?? new List<Realm>();
@@ -38,7 +37,7 @@ public static class FactionRebelNaming
         {
             Realm only = list[0];
             string title = Title(only);
-            string who = KindOf(only, title) == Kind.Prince ? title : only.Ruler?.FullName();
+            string who = KindOf(only, title) == Kind.Prince ? title : only.RulerPerson().Name;
             if (string.IsNullOrWhiteSpace(who)) who = !string.IsNullOrWhiteSpace(title) ? title : only.GetKingdomName();
             return string.Format(LM.Get("faction_rebellion_war_name"), who);
         }
@@ -52,7 +51,6 @@ public static class FactionRebelNaming
             .ThenBy(group => group.Key).First().Key;
         return string.Format(LM.Get("faction_war_many"), Number(list.Count), LM.Get("faction_war_unit_" + kind.ToString().ToLowerInvariant()));
     }
-#endif
 
     // 本国官职的称呼(地名 + 官称)
     private static string Title(Realm kingdom)
@@ -68,21 +66,18 @@ public static class FactionRebelNaming
     }
 
     // 两家合称时的一字：王取封号首字，余取首领之姓
-#if EC_PENDING
     private static string Short(Realm kingdom)
     {
         string title = Title(kingdom);
         if (KindOf(kingdom, title) == Kind.Prince && title.Length > 1) return title.Substring(0, 1);
-        Person king = kingdom.Ruler;
-        string surname = king == null ? null : SurnameInheritanceSystem.SurnameOf(king.GetPersonalIdentity());
-        string name = king?.FullName();
+        PersonView king = kingdom.RulerPerson();
+        string surname = king.Exists ? SurnameInheritanceSystem.SurnameOf(king.Identity) : null;
+        string name = king.Exists ? king.Name : null;
         if (string.IsNullOrWhiteSpace(surname) && !string.IsNullOrEmpty(name)) surname = name.Substring(0, 1);
         return surname;
     }
-#endif
 
     // 按政区类别分(以前按官称字样猜，繁体、别朝官名都对不上，多半落成"国")；宗室封王看官称是不是"某王"
-#if EC_PENDING
     private static Kind KindOf(Realm kingdom, string title)
     {
         if (!string.IsNullOrWhiteSpace(title) && title.EndsWith("王")) return Kind.Prince;
@@ -106,7 +101,6 @@ public static class FactionRebelNaming
                 return Kind.Realm;
         }
     }
-#endif
 
     private static bool Chinese()
     {

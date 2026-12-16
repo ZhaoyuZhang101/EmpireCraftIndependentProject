@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/BannerSystem.Livelihood.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Banners/BannerSystem.Livelihood.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -130,7 +130,8 @@ public static partial class BannerSystem
         province.GetRegime()?.SetAllowSupportCenterArmy(false);
         float people = Mathf.Max(MilitiaPeopleMin, CityPopulationSystem.GetBackgroundTotal(province.Capital) * MilitiaPeopleShare);
         CorpsData corps = CorpsSystem.RaiseStanding(province, province.Capital, people, "yongying");
-        string leader = province.Ruler?.FullName() ?? province.GetKingdomName();
+        PersonView head = province.RulerPerson();
+        string leader = head.Exists ? head.Name : province.GetKingdomName();
         Announce(empire, core, string.Format(LM.Get("banner_yongying_history"), empire.GetEmpireName(), province.GetKingdomName(), leader));
         LogService.LogInfo($"[EmpireCraft][八旗] {province.GetKingdomName()} 团练成勇营，兵 {(int)(corps?.strength ?? 0f)}");
     }

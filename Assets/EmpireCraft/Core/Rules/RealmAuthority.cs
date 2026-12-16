@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RealmAuthority.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rulers/RealmAuthority.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System.Collections.Generic;
@@ -37,8 +37,8 @@ public static class RealmAuthority
         var items = new List<(string key, int value)>();
         if (kingdom?.Record == null || kingdom.IsGone()) return items;
         items.Add(("realm_authority_base", RealmAuthorityRules.Base));
-        Person ruler = kingdom.Ruler;
-        bool reigning = ruler != null && !ruler.IsGone() && ruler.Alive;
+        PersonView ruler = kingdom.RulerPerson();
+        bool reigning = ruler.Alive;
         items.Add(reigning ? RulerQualitySystem.LegitimacyItem(ruler) : ("mandate_interregnum", RealmAuthorityRules.Interregnum));
         int treasury = RealmAuthorityRules.Treasury(kingdom.GetTreasuryBalance());
         if (treasury != 0) items.Add((treasury > 0 ? "mandate_solvent_treasury" : "mandate_debt", treasury));

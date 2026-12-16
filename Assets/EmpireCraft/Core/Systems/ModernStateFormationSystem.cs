@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ModernStateFormationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Modern/ModernStateFormationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -12,7 +12,8 @@ namespace EmpireCraft.Core
 // remain armed, warlord or separatist governments until they acquire one.
 public static class ModernStateFormationSystem
 {
-    public static bool TryUpdate(Realm kingdom)
+    // settle：政府组建好、还没播报时再定一遍政体的(独立的殖民地，见 ColonySystem.FormRepublic)，播报里的国号才对
+    public static bool TryUpdate(Realm kingdom, Action<Empire> settle = null)
     {
         // 一座城都没有的残余政权：谈不上组建政府，也不用改名、认领法理，等它收复城池或者君主寿终
         if (kingdom == null || kingdom.IsGone() || !kingdom.HasCities() || kingdom.GetRegime()?.type != RegimeType.Modern ||
@@ -42,7 +43,7 @@ public static class ModernStateFormationSystem
             ApplyNonGovernmentName(kingdom);
             return false;
         }
-        return FormGovernment(kingdom) != null;
+        return FormGovernment(kingdom, settle: settle) != null;
     }
 
     // 现代国家的省、州建制时关了自主外交(见 Empire 的直辖区划分)，政府解散或脱离后这项留在了独立的地方势力身上：
@@ -62,7 +63,7 @@ public static class ModernStateFormationSystem
     // 能不战而得的，就从旧主名下承袭过来(同法理谋划 kingdom_get_title 的承袭方式)
     internal static bool TryClaimSeatTitle(Realm kingdom)
     {
-        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRuler()) return false;
+        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRulerPerson()) return false;
         if (kingdom.HasMainTitle()) return true;
         kingdom.ReconcileMainTitle(kingdom.GetControlledTitle());
         if (kingdom.HasMainTitle() || kingdom.IsInEmpire()) return kingdom.HasMainTitle();
@@ -74,12 +75,14 @@ public static class ModernStateFormationSystem
     }
 
     // 组建政府：现代政体下取代"称帝"(所有文化)，政权由此进入帝国层、享有正常国家的全部机制
-    public static Empire FormGovernment(Realm kingdom)
+    // byGod：神力组建政府，不受「禁止帝国」法则限制(法则只禁自动产生，用户 2026-12-08 "世界法则不生效")
+    public static Empire FormGovernment(Realm kingdom, bool byGod = false, Action<Empire> settle = null)
     {
-        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRuler() || kingdom.IsEmpire() || kingdom.IsInEmpire() ||
+        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRulerPerson() || kingdom.IsEmpire() || kingdom.IsInEmpire() ||
             AncientWarfareCompatibility.BlocksEmpireFormation(kingdom) ||
-            WorldLaws.BanEmpire.IsEnabled()) return null;
+            !byGod && WorldLaws.BanEmpire.IsEnabled()) return null;
         kingdom.GetOrCreate().ideology_country_suffix = "";
+        bool republic = kingdom.GetOrCreate().modern_origin == 1 && kingdom.GetRegime()?.type == RegimeType.Modern;
         EmpireCore contestedCore = EmpireCoreManager.GetRiseCandidateCore(kingdom);
         Empire empire = ModClass.EMPIRE_MANAGER?.NewEmpire(kingdom, allowCultureRival: true,
             suppressFoundingLog: true);
@@ -92,6 +95,15 @@ public static class ModernStateFormationSystem
             governmentCore.warlord_parent_core_id = contestedCore.id;
             EmpireCoreManager.RestoreParentCities(governmentCore);
         }
+        // 立国时就是共和国的，上面建帝国时按本文化又解析成了君主国(没废君的文化)：改回来
+        // (独立时还没有法理、过几年才组建政府的殖民地，1964 年成了"东非王国")
+        if (republic && kingdom.GetRegime()?.type != RegimeType.Modern)
+        {
+            kingdom.SetRegimeType(RegimeType.Modern);
+            kingdom.LoadRegime();
+            kingdom.SystemChange();
+            kingdom.GetOrCreate().regime_manually_selected = true;
+        }
         PartyIdeology ideology = ResolveGovernmentIdeology(kingdom);
         RepublicSystem.SyncWithRegime(empire, foundingIdeology: ideology);
         // 革命打成僵局后自立的那一块(见 RevolutionSystem.OnPeace)：革命建立的政府，军阀时期里不因势弱被撤销
@@ -101,9 +113,10 @@ public static class ModernStateFormationSystem
         // 华夏的唯一合法政府当即以天下之名为号(见 RealmNamingSystem.ClaimModernRealmName)
         RealmNamingSystem.ClaimModernRealmName(empire);
         EmpireCraftKingdomBehCheckKingdomType.SyncKingdomStatus(kingdom);
+        settle?.Invoke(empire);
         string text = string.Format(LM.Get("modern_state_founded_log"),
-            kingdom.Ruler?.FullName() ?? LM.Get("label_none"), empire.GetEmpireFullName());
-        empire.RecordHistory(directContent: text, actorId: kingdom.Ruler?.Key ?? -1L, kingdomId: kingdom.Key);
+            RulerPersonText.NameOr(kingdom.RulerPerson(), LM.Get("label_none")), empire.GetEmpireFullName());
+        empire.RecordHistory(directContent: text, actorId: kingdom.RulerPerson().Id, kingdomId: kingdom.Key);
         TranslateHelper.LogEventMessage(text, kingdom);
         return empire;
     }
@@ -128,6 +141,7 @@ public static class ModernStateFormationSystem
     private static bool TryGetSameCoreOverlord(Realm subject, out Realm overlord)
     {
         overlord = null;
+        if (WarlordEraSystem.Sovereign(subject)) return false;
         EmpireCore core = LawfulCore(subject);
         if (core == null) return false;
         var visited = new HashSet<long> { subject.Key };
@@ -228,7 +242,7 @@ public static class ModernStateFormationSystem
     // 已解锁理念。文化刚进入现代、批量承接旧法理王国时也必须走同一套判定。
     public static PartyIdeology ResolveGovernmentIdeology(Realm kingdom)
     {
-        PartyIdeology personal = IdeologyPopulationSystem.Get(kingdom.Ruler);
+        PartyIdeology personal = RulerPersonText.IdeologyOf(kingdom.RulerPerson());
         string culture = CultureService.GetRealmCulture(kingdom);
         if (PartySystem.IsResearched(culture, personal) &&
             TechnologySystem.AreFeatureTechsMet(culture, IdeologySpreadSystem.FeatureKey(personal)))

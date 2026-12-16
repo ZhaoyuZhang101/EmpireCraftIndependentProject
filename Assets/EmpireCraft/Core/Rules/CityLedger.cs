@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityLedger.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Cities/CityLedger.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -169,7 +169,6 @@ public static class CityLedger
 
     #region 改
 
-#if EC_PENDING
     private static void Touch(City city, CityWorks works)
     {
         works.summary = null;
@@ -183,7 +182,6 @@ public static class CityLedger
             // 城正在销毁：不用管
         }
     }
-#endif
 
     private static WorkLot Find(CityWorks works, string id, int zone)
     {
@@ -193,7 +191,6 @@ public static class CityLedger
     }
 
     // 记 n 座(篝火一城只记一处)
-#if EC_PENDING
     public static void Add(City city, BuildingKind asset, int zone = -1, int n = 1)
     {
         if (city?.Record == null || asset?.Id == null || n <= 0) return;
@@ -208,10 +205,8 @@ public static class CityLedger
         else lot.n += n;
         Touch(city, works);
     }
-#endif
 
     // 销 n 座这一种的：zone 不为 null 时只销那块地上的；返回销了几座
-#if EC_PENDING
     public static int Remove(City city, string id, int? zone = null, int n = 1)
     {
         CityWorks works = Works(city);
@@ -229,10 +224,8 @@ public static class CityLedger
         if (removed > 0) Touch(city, works);
         return removed;
     }
-#endif
 
     // 挪 n 座到另一块地(手动城区对账用)；返回挪了几座
-#if EC_PENDING
     public static int Move(City city, string id, int from, int to, int n = 1)
     {
         if (from == to) return 0;
@@ -242,10 +235,8 @@ public static class CityLedger
         if (moved > 0) Add(city, asset, to, moved);
         return moved;
     }
-#endif
 
     // 一座 from 换成 to(升级、降级)，留在原来那块地；zone 为 null 时随便挑一座
-#if EC_PENDING
     public static bool Swap(City city, string from, BuildingKind to, int? zone = null)
     {
         CityWorks works = Works(city);
@@ -260,7 +251,6 @@ public static class CityLedger
         }
         return false;
     }
-#endif
 
     // 台账里的各笔(只读着用；要改走 Add / Remove / Swap)
     public static IReadOnlyList<WorkLot> Lots(City city) => Works(city)?.lots ?? (IReadOnlyList<WorkLot>)Array.Empty<WorkLot>();
@@ -292,7 +282,6 @@ public static class CityLedger
     }
 
     // 推进在建的那一座，返回用掉的施工点；够了就记成一座
-#if EC_PENDING
     public static int Advance(City city, int points)
     {
         CityWorks works = Works(city);
@@ -314,7 +303,6 @@ public static class CityLedger
         Add(city, asset, zone);
         return share;
     }
-#endif
 
     // 照原版城市规划开下一处工地(同 CityBehBuild.buildTick，不修路)：挑一张可建的订单；升级订单把一座升一级(照原版扣造价)；
     // 记台账的建筑照原版扣造价后只记在建，别的(码头、公所之类)照旧落成实体。手动城区的城要城区里还有空的建筑位。

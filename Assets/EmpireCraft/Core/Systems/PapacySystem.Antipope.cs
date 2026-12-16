@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PapacySystem.Antipope.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/Papacy/PapacySystem.Antipope.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Vector2 = EmpireCraft.Core.EcVector2;
@@ -65,11 +65,29 @@ public static partial class PapacySystem
         return data.Schism && schism != null && schism.started_at >= 0d && schism.ended_at < 0d ? schism : null;
     }
 
-    public static Person Antipope(Religion religion)
+    // 对立教宗按族谱身份认人(2026-12-01 第 6 期)，不落成：并回人口的虚拟族人照样在位，不算出缺(以前人一并回人口就另推一位)；
+    // 要他本人立教时才落成(见 Separate)。故去的、"悬空"的(族谱记在世、实体没了又不是虚拟族人)算出缺
+    public static PersonView AntipopePerson(Religion religion)
     {
         PapalSchismData schism = ActiveSchism(religion);
-        Person pope = schism != null && schism.pope_id >= 0 ? EmpireWorld.Current.PersonByKey(schism.pope_id) : null;
-        return pope?.Record != null && !pope.IsGone() && pope.Alive ? pope : null;
+        if (schism == null || schism.pope_id < 0 && schism.pope_identity <= 0) return default;
+        // 族谱判不在世时再看记着的编号上的实体(见 Empire.LivingPerson)
+        PersonView person = Empire.LivingPerson(schism.pope_id, schism.pope_identity);
+        if (!person.Exists) return default;
+        // 旧档没记身份的补上；落成换了编号的改记新编号
+        if (person.Identity != null) schism.pope_identity = person.Identity.id;
+        if (person.Body != null) schism.pope_id = person.Body.Key;
+        return person;
+    }
+
+    // 地图上的对立教宗(只读；并回人口的为空，判出缺、取名字用 AntipopePerson、AntipopeName)
+    public static Person Antipope(Religion religion) => AntipopePerson(religion).Body;
+
+    // 对立教宗的名字(出缺为"无")
+    public static string AntipopeName(Religion religion)
+    {
+        PersonView person = AntipopePerson(religion);
+        return person.Exists ? person.Name : LM.Get("label_none");
     }
 
     // 对立教廷(扶立者，帝国按中央)与所在城
@@ -107,6 +125,10 @@ public static partial class PapacySystem
 
     public static Person ObeyedPope(Empire empire, Religion religion) =>
         FollowsAntipope(empire) ? Antipope(religion) : Pope(religion);
+
+    // 本帝国服从的教宗的名字：对立一边按人认(并回人口的对立教宗也取得到，见 AntipopeName)，出缺为"无"
+    public static string ObeyedPopeName(Empire empire, Religion religion) =>
+        FollowsAntipope(empire) ? AntipopeName(religion) : RulerPersonText.NameOr(PopePerson(religion), LM.Get("label_none"));
 
     // 本帝国服从的教廷所在城(加冕、悔罪的地方)
     public static City ObeyedSeeCity(Empire empire, Religion religion) =>
@@ -222,7 +244,7 @@ public static partial class PapacySystem
         SeatAntipope(religion, schism, pope, now);
         string text = string.Format(LM.Get("antipope_schism_log"), religion.Name, LM.Get("antipope_cause_" + cause),
             patron.GetKingdomName(), pope.FullName(), schism.see_city_name, HolyCity(religion)?.GetCityName() ?? "",
-            Pope(religion)?.FullName() ?? LM.Get("label_none"));
+            RulerPersonText.NameOr(PopePerson(religion), LM.Get("label_none")));
         TranslateHelper.LogEventMessage(text, patron);
         ReligionChronicle.Record(religion, ReligionChronicle.KindPapacy, text);
         pope.RecordPersonalHistory(text);
@@ -243,7 +265,7 @@ public static partial class PapacySystem
         foreach (Realm kingdom in EmpireWorld.Current.LiveRealms.ToList())
         {
             if (!SchismAlive(kingdom) || ModRealm(kingdom) != kingdom || kingdom == see || kingdom.Religion != religion ||
-                kingdom.Capital == null || kingdom.Ruler?.Record == null || !kingdom.Ruler.Alive || HoldsHolyCity(kingdom)) continue;
+                kingdom.Capital == null || !kingdom.RulerPerson().Alive || HoldsHolyCity(kingdom)) continue;
             int cities = SchismCities(kingdom);
             if (cities < RivalMinCities) continue;
             float grievance = 1f;
@@ -270,10 +292,11 @@ public static partial class PapacySystem
             if (SchismAlive(kingdom) && kingdom.Religion == religion && kingdom.Capital != null && HolyRomanSystem.IsChurchEstate(kingdom) &&
                 (ModRealm(kingdom) == patron || schism.obedience.Contains(ModRealm(kingdom).Key)))
                 cities.Add(kingdom.Capital);
-        Person rome = Pope(religion);
-        Person pick = PapalElection.PickCandidate(cities, patron.Ruler);
-        if (pick == rome) pick = null;
-        return pick ?? CityPopulationSystem.SpawnOfficial(patron.Capital, patron);
+        Person pick = PapalElection.PickCandidate(cities, patron.RulerPerson());
+        // 挑到罗马教宗本人的不算(按人认：教宗多半没有实体，被挑中落成的也是他，见 KingdomRulers)
+        if (pick != null && KingdomRulers.IsRulerOf(PersonView.Of(pick), Papacy(religion))) pick = null;
+        // 挑不出人：从扶立者都城的人口里出一位(纯净地图下记一位新人入谱，这时落成办完立教宗的事；他按族谱认，并回不算出缺，见 RoleRecruit)
+        return pick ?? RoleRecruit.Body(patron.Capital, patron, out _);
     }
 
     private static void SeatAntipope(Religion religion, PapalSchismData schism, Person pope, double now)
@@ -282,10 +305,16 @@ public static partial class PapacySystem
         if (see?.Record != null && !see.IsGone() && pope.City != see) pope.JoinCity(see);
         if (!pope.HasTrait("cleric")) pope.AddTrait("cleric");
         if (pope.Religion != religion) pope.SetReligion(religion);
+        // 记进族谱(没有宗族的先立一族)：并回人口后照样认得是他，不算出缺(见 AntipopePerson)
+        pope.CheckSpecificClan(false);
         CloseAntipopeRecord(schism, now);
         schism.pope_id = pope.Key;
+        schism.pope_identity = pope.GetPersonalIdentity()?.id ?? -1L;
         schism.line ??= new List<RivalPopeRecord>();
-        schism.line.Add(new RivalPopeRecord { actor_id = pope.Key, name = pope.FullName(), from = now });
+        schism.line.Add(new RivalPopeRecord
+        {
+            actor_id = pope.Key, identity_id = schism.pope_identity, name = pope.FullName(), from = now
+        });
         if (schism.line.Count > RivalLineMax) schism.line.RemoveRange(0, schism.line.Count - RivalLineMax);
     }
 
@@ -293,8 +322,9 @@ public static partial class PapacySystem
     {
         RivalPopeRecord last = schism.line?.LastOrDefault();
         if (last == null || last.to >= 0d) return;
-        Person former = EmpireWorld.Current.PersonByKey(last.actor_id);
-        if (former?.Record != null && !former.IsGone() && former.Alive) last.name = former.FullName();
+        // 按族谱认人(并回人口的也取得到现在的名字)
+        PersonView former = PersonView.Of(last.actor_id, last.identity_id);
+        if (former.Body != null || KinRoster.Virtual(former.Identity)) last.name = former.Name;
         last.to = now;
     }
 
@@ -303,7 +333,6 @@ public static partial class PapacySystem
     #region 年度结算
 
     // 每年(挂在 ReligionSchismSystem.YearlyPass，奉本教的帝国有没有都结)：补扶立旧档、对立教廷迁移、对立一线推举、服从、收场
-#if EC_PENDING
     public static void SchismYearly(Religion religion)
     {
         try
@@ -330,7 +359,8 @@ public static partial class PapacySystem
                     string.Format(LM.Get("antipope_extinct_log"), schism.see_city_name, religion.Name, SchismAge(schism)));
                 return;
             }
-            if (Antipope(religion) == null && !ElectSuccessor(religion, schism, patron))
+            // 出缺才另推(并回人口的对立教宗照样在位，见 AntipopePerson)
+            if (!AntipopePerson(religion).Exists && !ElectSuccessor(religion, schism, patron))
             {
                 Finish(religion, schism, SchismEndExtinct, schism.see_city_name, ReligionChronicle.KindPapacy,
                     string.Format(LM.Get("antipope_extinct_log"), schism.see_city_name, religion.Name, SchismAge(schism)));
@@ -363,13 +393,11 @@ public static partial class PapacySystem
             LogService.LogWarning($"[EmpireCraft][教廷] 大分裂结算失败: {exception.Message}");
         }
     }
-#endif
 
     private static int SchismAge(PapalSchismData schism) =>
         schism.started_at >= 0d ? GameClock.YearsSince(schism.started_at) : 0;
 
     // 旧档的大分裂标记：教廷脱困、教宗正统(不计对立教宗那一项)回到 HealedAt 以上才弥合(本功能之前的规则)
-#if EC_PENDING
     private static void LegacyHeal(Religion religion)
     {
         var data = religion.GetOrCreate();
@@ -380,7 +408,6 @@ public static partial class PapacySystem
         TranslateHelper.LogEventMessage(ended, Papacy(religion));
         ReligionChronicle.Record(religion, ReligionChronicle.KindPapacy, ended);
     }
-#endif
 
     // 对立教廷还在不在：所在城仍归扶立者(或对立一边的国)；失陷了迁到对立一边最强一国的都城，没有就返回 null(断绝)
     private static Realm KeepAntipopeSee(Religion religion, PapalSchismData schism)
@@ -404,8 +431,9 @@ public static partial class PapacySystem
         schism.see_city_id = next.Capital.Key;
         schism.see_city_name = next.Capital.GetCityName();
         schism.patron_id = next.Key;
-        Person pope = Antipope(religion);
-        if (pope != null && pope.City != next.Capital) pope.JoinCity(next.Capital);
+        // 对立教宗随迁(并回人口的改记所在城)
+        PersonView pope = AntipopePerson(religion);
+        if (pope.Exists && pope.City != next.Capital) pope.MoveTo(next.Capital);
         string text = string.Format(LM.Get("antipope_see_moved_log"), from, schism.see_city_name, next.GetKingdomName());
         TranslateHelper.LogEventMessage(text, next);
         ReligionChronicle.Record(religion, ReligionChronicle.KindPapacy, text);
@@ -464,9 +492,9 @@ public static partial class PapacySystem
         }
         schism.obedience = next;
         if (!initial) return;
-        string summary = string.Format(LM.Get("antipope_obedience_summary"), Pope(religion)?.FullName() ?? LM.Get("label_none"),
+        string summary = string.Format(LM.Get("antipope_obedience_summary"), RulerPersonText.NameOr(PopePerson(religion), LM.Get("label_none")),
             romeMajors.Count == 0 ? LM.Get("label_none") : string.Join("、", romeMajors.Take(8)),
-            Antipope(religion)?.FullName() ?? LM.Get("label_none"),
+            AntipopeName(religion),
             rivalMajors.Count == 0 ? LM.Get("label_none") : string.Join("、", rivalMajors.Take(8)));
         TranslateHelper.LogEventMessage(summary, patron);
         ReligionChronicle.Record(religion, ReligionChronicle.KindPapacy, summary);
@@ -514,13 +542,12 @@ public static partial class PapacySystem
 
     private static void ObedienceChanged(Religion religion, PapalSchismData schism, Realm kingdom, bool rival)
     {
-        Person pope = rival ? Antipope(religion) : Pope(religion);
+        string popeName = rival ? AntipopeName(religion) : RulerPersonText.NameOr(PopePerson(religion), LM.Get("label_none"));
         string place = rival ? schism.see_city_name : HolyCity(religion)?.GetCityName() ?? "";
-        string text = string.Format(LM.Get("antipope_obedience_log"), kingdom.GetKingdomName(), pope?.FullName() ?? LM.Get("label_none"),
-            place);
+        string text = string.Format(LM.Get("antipope_obedience_log"), kingdom.GetKingdomName(), popeName, place);
         TranslateHelper.LogEventMessage(text, kingdom);
         ReligionChronicle.Record(religion, ReligionChronicle.KindPapacy, text);
-        RecordRealm(kingdom, text, kingdom.Ruler);
+        RecordRealm(kingdom, text, kingdom.RulerPerson());
     }
 
     #endregion
@@ -536,12 +563,12 @@ public static partial class PapacySystem
                               kingdom.Key != schism.patron_id && kingdom != rome)
             .OrderByDescending(SchismCities).FirstOrDefault() ?? rome;
         string venue = host?.Capital?.GetCityName() ?? HolyCity(religion)?.GetCityName() ?? "";
-        Person antipope = Antipope(religion);
-        string name = antipope?.FullName() ?? schism.line?.LastOrDefault()?.name ?? LM.Get("label_none");
+        PersonView antipope = AntipopePerson(religion);
+        string name = antipope.Exists ? antipope.Name : schism.line?.LastOrDefault()?.name ?? LM.Get("label_none");
         string text = string.Format(LM.Get(outcome == SchismEndCollapse ? "antipope_collapse_log" : "antipope_council_log"), venue, name,
             religion.Name, SchismAge(schism));
         AddAuthority(religion, 5f);
-        antipope?.RecordPersonalHistory(text);
+        if (antipope.Exists) antipope.Note(text);
         Finish(religion, schism, outcome, venue, ReligionChronicle.KindPapacy, text);
     }
 
@@ -551,10 +578,20 @@ public static partial class PapacySystem
         Realm patron = EmpireWorld.Current.RealmByKey(schism.patron_id);
         City see = EmpireWorld.Current.CityByKey(schism.see_city_id);
         if (!SchismAlive(patron) || see?.Record == null || see.IsGone() || see.Realm == null || ModRealm(see.Realm) != patron) return false;
-        Person founder = Antipope(religion) ?? patron.Ruler;
+        // 对立教宗本人立教：并回人口的这时才落成，立教不成的当场并回人口；落成不了由扶立者之君立
+        PersonView antipope = AntipopePerson(religion);
+        bool fresh = false;
+        Person founder = antipope.Body ??
+                        (antipope.Identity != null ? PersonRef.Take(antipope.Identity, actor => actor.Alive, out fresh) : null);
+        // 扶立者之君出面：纯数据君主这时落成(见 KingdomRulerSummon)，没立成同样并回
+        if (founder == null) founder = KingdomRulerSummon.Take(patron, null, out fresh);
         if (founder?.Record == null || !founder.Alive) return false;
         Religion church = EmpireWorld.Current.Religions.NewReligion(founder, false);
-        if (church?.data == null) return false;
+        if (church?.data == null)
+        {
+            PersonRef.Release(founder, fresh);
+            return false;
+        }
         church.data.name = string.Format(LM.Get("antipope_church_name"), see.GetCityName());
         church.SetCity(see);
         double now = GameClock.Now;
@@ -621,10 +658,10 @@ public static partial class PapacySystem
     #region 对立教宗加冕
 
     // 对立一边的皇帝在对立教廷受冕：扶立者自家或在本帝国的直接加冕，否则每年 CoronationChance 遣使(献礼同原教宗)，不必远征
-    private static void AntipopeCoronation(Empire empire, PapalRelationState state, Religion religion, Person emperor)
+    private static void AntipopeCoronation(Empire empire, PapalRelationState state, Religion religion, PersonView emperor)
     {
         Realm see = AntipopeSee(religion), core = empire.CoreKingdom;
-        if (see == null || Antipope(religion) == null) return;
+        if (see == null || !AntipopePerson(religion).Exists) return;
         if (see != core && see.GetEmpire() != empire)
         {
             if (EcRandom.value >= CoronationChance || see.IsAtWarWith(core)) return;
@@ -641,6 +678,13 @@ public static partial class PapacySystem
     #endregion
 
     // 帝国史书记一笔(不在帝国里的国只记世界日志)
+    private static void RecordRealm(Realm kingdom, string text, PersonView person)
+    {
+        Empire empire = kingdom?.GetEmpire();
+        if (empire?.data == null || empire.IsGone()) return;
+        empire.RecordHistory(directContent: text, actorId: person.Id, kingdomId: kingdom.Key);
+    }
+
     private static void RecordRealm(Realm kingdom, string text, Person actor)
     {
         Empire empire = kingdom?.GetEmpire();

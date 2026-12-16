@@ -63,6 +63,8 @@ public static class WarReach
         if (!ExemptType(type) && !ColonySystem.Rising && ColonySystem.Bound(attacker, defender)) return false;
         // 穿越政权伪装成属国期间：朝廷与各省(连统一战争)不来开战(见 TransmigrantSystem.DisguiseForbids)
         if (!ExemptType(type) && TransmigrantSystem.DisguiseForbids(attacker, defender)) return false;
+        // 战国列国不轻攻王畿(见 ZhouAllegiance.Shielded)
+        if (!ScenarioDeclaring && !ExemptType(type) && !MembershipCooldown.GodActing && ZhouAllegiance.Shielded(attacker, defender)) return false;
         if (ScenarioDeclaring || ExemptType(type) || Related(attacker, defender) || Young(attacker)) return true;
         if (Reachable(attacker, defender)) return true;
         string caller = Caller();
@@ -335,7 +337,6 @@ public static class WarReach
     }
 
     // 每月一次(CityPatch 的全世界扫描轮到时)：标出够不着的战争，久不接触的判和
-#if EC_PENDING
     public static void TryMonthlyScan()
     {
         if (EmpireWorld.Current?.LiveWars == null || ModClass.IS_CLEAR) return;
@@ -412,7 +413,6 @@ public static class WarReach
         foreach (long id in FarMonths.Keys.Where(id => !alive.Contains(id)).ToList()) FarMonths.Remove(id);
         foreach (var key in AllyFarMonths.Keys.Where(key => !alive.Contains(key.war)).ToList()) AllyFarMonths.Remove(key);
     }
-#endif
 
     // 叛乱开战不拦(起事的城本来就在原主境内)，可打着打着两边隔开了：归化的明教军隔着燕国、隔着海跟济南国打了二十多年，
     // 谁也够不着谁，地图上一条箭头横穿燕国，看着像燕国的仗僵在那里。叛军与原主(连同两边盟友)都够不着的不画箭头，
@@ -443,7 +443,6 @@ public static class WarReach
     }
 
     // 主攻主守够不着：换成够得着的一对——先留主攻换主守，再留主守换主攻，再两家都换；各边军队多的先(同原版另选主攻主守)
-#if EC_PENDING
     private static bool Refocus(War war, Realm attacker, Realm defender, Dictionary<(long, long), bool> cache)
     {
         List<Realm> attackers = Ranked(war.Attackers), defenders = Ranked(war.Defenders);
@@ -462,8 +461,8 @@ public static class WarReach
         }
         if (newAttacker == null && newDefender == null) return false;
         string before = war.Name;
-        if (newAttacker != null) war.Record.MainAttacker = newAttacker.Key;
-        if (newDefender != null) war.Record.MainDefender = newDefender.Key;
+        if (newAttacker != null) war.MainAttackerKey = newAttacker.Key;
+        if (newDefender != null) war.MainDefenderKey = newDefender.Key;
         WarGoalSystem.Refocus(war);
         LogService.LogInfo($"{LogTag} {before}：{attacker.GetKingdomName()} 与 {defender.GetKingdomName()} 够不着，" +
                            $"主攻主守改为够得着的 {war.MainAttacker.GetKingdomName()} 与 {war.MainDefender.GetKingdomName()}(今称 {war.Name})");
@@ -476,7 +475,6 @@ public static class WarReach
         list.Sort(KingdomListComponent.sortByArmy);
         return list;
     }
-#endif
 
     // 主攻主守以外的参战国：连续 ClearMonths 个月一个敌方都够不着的退出战争
     private static void PruneDistant(War war, Dictionary<(long, long), bool> cache)

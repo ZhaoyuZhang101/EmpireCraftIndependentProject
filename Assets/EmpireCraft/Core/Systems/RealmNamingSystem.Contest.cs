@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RealmNamingSystem.Contest.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Naming/RealmNamingSystem.Contest.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -203,7 +203,7 @@ public static partial class RealmNamingSystem
         if (total <= 0) return null;
         List<Empire> halves = claimants.Where(empire => held.TryGetValue(empire.CoreKingdom, out int count) && count * 2 >= total).ToList();
         if (halves.Count == 1) return halves[0];
-        List<Empire> mandated = halves.Where(empire => lead != null && TianxiaSystem.MandateOf(empire.CoreKingdom) == lead).ToList();
+        List<Empire> mandated = halves.Where(empire => TianxiaSystem.HoldsMandate(empire.CoreKingdom, lead)).ToList();
         return mandated.Count == 1 ? mandated[0] : null;
     }
 

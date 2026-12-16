@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FrontierRelations.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Diplomacy/FrontierRelations.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -72,15 +72,17 @@ public static class FrontierRelations
     private static void TryHeqin(Empire empire, Realm khan)
     {
         Realm core = empire.CoreKingdom;
+        // 世界法则「禁止AI和亲」：整件和亲(连同岁币、停战)都不办
+        if (DiplomacyLaws.MarriageBlocked) return;
         if (!RegimeManager.IsMonarchy(core.GetRegime()?.type) || khan.HasGivenAlliance() || empire.given_Kingdoms.Contains(khan) ||
             RepublicSystem.IsRepublic(empire) || EcRandom.value >= HeqinChance) return;
         bool raided = RaidedWithin(core, HeqinRaidYears);
         if (!raided && WarSituation.Power(khan) < WarSituation.Power(empire) * HeqinPowerShare) return;
-        Person bride = RoyalMarriageSystem.ArrangeHeqin(core, khan);
+        PersonView bride = RoyalMarriageSystem.ArrangeHeqin(core, khan);
         khan.JoinGivenAlliance(empire);
         khan.EndWarWith(core);
-        string text = bride != null
-            ? string.Format(LM.Get("frontier_heqin_history"), empire.GetEmpireName(), bride.FullName(), khan.GetKingdomName())
+        string text = bride.Exists
+            ? string.Format(LM.Get("frontier_heqin_history"), empire.GetEmpireName(), bride.Name, khan.GetKingdomName())
             : string.Format(LM.Get("frontier_heqin_plain_history"), empire.GetEmpireName(), khan.GetKingdomName());
         empire.RecordHistory(directContent: text, kingdomId: core.Key);
         khan.GetEmpire()?.RecordHistory(directContent: text, kingdomId: khan.Key);

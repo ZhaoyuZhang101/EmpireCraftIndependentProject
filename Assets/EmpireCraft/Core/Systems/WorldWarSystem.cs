@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WorldWarSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WarGoals/WorldWarSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -95,7 +95,8 @@ public static class WorldWarSystem
                 Empire = empire,
                 Power = empire?.GetNationalPower() ?? kingdom.GetNationalPower(),
                 Modern = representative?.GetRegime()?.type == RegimeType.Modern ||
-                         !string.IsNullOrWhiteSpace(culture) && TechnologySystem.HasTech(culture, "industrialization")
+                         !string.IsNullOrWhiteSpace(culture) && !TechnologySystem.IsBeyondPremodern("industrialization") &&
+                         TechnologySystem.HasTech(culture, "industrialization")
             };
         }
         return blocs.Values.ToList();

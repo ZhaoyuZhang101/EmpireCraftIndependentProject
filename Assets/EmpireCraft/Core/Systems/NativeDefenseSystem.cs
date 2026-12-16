@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/NativeDefenseSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/NativeDefenseSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -170,7 +170,7 @@ public static class NativeDefenseSystem
         if (joined.Count == 0) return;
         string text = string.Format(LM.Get("native_rally_log"), empire.GetEmpireFullName(), invader.GetKingdomName(),
             string.Join("、", joined.Select(kin => kin.GetKingdomName())));
-        EventRecorder.Record(empire, text, empire.Emperor);
+        EventRecorder.Record(empire, text, empire.EmperorPerson);
         TranslateHelper.LogEventMessage(text, native);
         LogService.LogInfo($"[EmpireCraft][御侮] {empire.GetEmpireName()} 抗 {invader.GetKingdomName()}，来援：" +
                            string.Join("、", joined.Select(kin => kin.GetKingdomName())));

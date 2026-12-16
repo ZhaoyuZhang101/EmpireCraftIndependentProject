@@ -94,6 +94,7 @@ public abstract class TemporaryFaction
     public void RunExecute()
     {
         ExecutedThisRun = true;
+        PresentFoldedTarget();
         Execute();
         if (CooldownYears > 0) MarkDone();
     }
@@ -121,8 +122,10 @@ public abstract class TemporaryFaction
 
     public bool OwnEnoughRenown(Realm target)
     {
-        if ((GetEmpire().Emperor?.Renown??0f)==0f) return false;
-        return (GetEmpire().Emperor?.Renown ?? 0f) >(target?.Ruler?.Renown ?? 0f) * RequireRenownMultiplier ;
+        // 皇帝、对方国君的名望按人读(没有实体的也有名望，见 KingdomRulers)
+        float own = GetEmpire().EmperorPerson.Renown;
+        if (own == 0f) return false;
+        return own > target.RulerPerson().Renown * RequireRenownMultiplier;
     }
     public void CopyRuntimeStateFrom(TemporaryFaction other)
     {
@@ -196,6 +199,19 @@ public abstract class TemporaryFaction
     // 朝廷自己挑时走决议自带写法的(ClaimRules.json 里 auto = builtin)在这里挑、设好目标
     protected virtual bool PickBuiltinTarget() => false;
 
+    // 人物目标是族谱里还没落成的人时，发起、上奏、议决都按族谱(人物视图)认，真施行(Execute)时才由决议自己落成复核
+    // (2026-12-01，分封，见 TempFac_分封)；其余决议照旧在交付时落成(见 ClaimTargetRules.Deliver)
+    [JsonIgnore]
+    public virtual bool DefersUnitTarget => false;
+
+    // 眼下的人物目标(人物视图)：地图上的取实体；还没落成的按目标编号(人物表编号)认
+    protected PersonView UnitTargetPerson()
+    {
+        if (TargetType != EntityKind.Person) return default;
+        Person actor = GetActorTarget();
+        return actor != null ? PersonView.Of(actor) : TargetID > 0 ? PersonView.Of(TargetID, -1L) : default;
+    }
+
     // 决议自带的候选(ClaimRules.json 里 pool = builtin)：候选怎么来的判断太专门、数据里写不下的，在各决议里列。
     // 按朝廷自己挑的先后排(没有加分项时取第一个可选的)；可以自带缘由、中间一列的数，也可以列出不可选的并写明原因
     public virtual List<ClaimTargetOption> BuiltinCandidates() => null;
@@ -213,15 +229,11 @@ public abstract class TemporaryFaction
     }
 
     // 全部候选(连同不可选的与原因)；不能指定的返回 null，前提没过的返回空表
-#if EC_PENDING
     public List<ClaimTargetOption> TargetOptions() =>
         !CanDesignate ? null : TargetReady() ? ClaimTargetRules.Options(this) : new List<ClaimTargetOption>();
-#endif
 
     // 神力眼下有没有可指定的目标(前提过了、候选里有过关的)
-#if EC_PENDING
     public bool HasSelectableTarget() => CanDesignate && TargetReady() && ClaimTargetRules.AnySelectable(this);
-#endif
 
     public void Designate(ClaimTargetOption option)
     {
@@ -236,7 +248,6 @@ public abstract class TemporaryFaction
     }
 
     // 按目标规则定目标：神力指定了的照指定的(它眼下不合规则就算条件不满足，不改挑别的)，否则朝廷自己挑。没有可选的返回 false
-#if EC_PENDING
     protected bool PickRuleTarget()
     {
         if (!CanDesignate)
@@ -249,7 +260,15 @@ public abstract class TemporaryFaction
             foreach (ClaimTargetOption option in ClaimTargetRules.Options(this))
             {
                 if (!option.Selectable || option.Type != DesignatedType || option.Id != DesignatedID) continue;
-                ApplyTarget(option);
+                // 指定的人后来又并回了人口：真要交付时落成他(复核不过的并回人口、不换人)，指定改记新编号
+                ClaimTargetOption target = option;
+                if (option.Unrealized && !ClaimTargetRules.Previewing && !DefersUnitTarget)
+                {
+                    target = ClaimTargetRules.Deliver(option, null);
+                    if (target == null) return false;
+                    Designate(target);
+                }
+                ApplyTarget(target);
                 return true;
             }
             return false;
@@ -260,19 +279,27 @@ public abstract class TemporaryFaction
         ApplyTarget(auto);
         return true;
     }
-#endif
 
     private void ApplyTarget(ClaimTargetOption option)
     {
         if (option.Type == EntityKind.Realm) SetKingdomTarget(option.Realm);
         else if (option.Type == EntityKind.City) SetCityTarget(option.City);
-        else if (option.Type == EntityKind.Person) SetActorTarget(option.Person);
+        else if (option.Type == EntityKind.Person)
+        {
+            // 只是看看(ClaimTargetRules.Preview)时挑中还没落成的族谱人：记下他的编号，算有目标(见 PreviewingUnrealized)；
+            // 施行时才落成的决议(DefersUnitTarget)也这样记
+            if (option.Unrealized && (ClaimTargetRules.Previewing || DefersUnitTarget))
+            {
+                TargetType = EntityKind.Person;
+                TargetID = option.Id;
+            }
+            else SetActorTarget(option.Person);
+        }
         else if (option.Type == EntityKind.Religion) SetReligionTarget(option.Religion);
         else SetTitleTarget(option.Title);
     }
 
     // 不指定时朝廷会挑谁(选择窗口里标出来)：照自己挑的规矩走一遍，目标与指定都还原
-#if EC_PENDING
     public ClaimTargetOption AutoTarget()
     {
         if (!CanDesignate || !TargetReady()) return null;
@@ -289,7 +316,6 @@ public abstract class TemporaryFaction
         TargetType = targetType;
         return picked;
     }
-#endif
 
     // 临时把目标换成这个候选来估算(各派因目标而起的立场，见 TargetStance)；用完要 RestoreTarget
     public (long id, EntityKind type) SwapTarget(ClaimTargetOption option)
@@ -311,7 +337,9 @@ public abstract class TemporaryFaction
     {
         EntityKind.Realm => GetKingdomTarget()?.GetKingdomName(),
         EntityKind.City => GetCityTarget()?.GetCityName(),
-        EntityKind.Person => GetActorTarget()?.FullName(),
+        // 还没落成的族谱人(只是看看时朝廷挑中的，见 PreviewingUnrealized)写族谱上的名字
+        EntityKind.Person => GetActorTarget()?.FullName() ?? (TargetID > 0 && PersonView.Of(TargetID, -1L).Virtual
+            ? PersonView.Of(TargetID, -1L).Name : null),
         EntityKind.Religion => GetReligionTarget()?.data?.name,
         _ => TargetType == MetaTypeExtension.KingdomTitle ? GetTitleTarget()?.data?.name : null
     };
@@ -384,6 +412,18 @@ public abstract class TemporaryFaction
         this.TargetID = pActor?.Record == null || pActor.IsGone() ? -1L : pActor.Key;
     }
 
+    // 人物目标按人认：地图上的记实体；没有实体的记人物编号(施行时才落成的决议用，见 DefersUnitTarget)
+    protected void SetPersonTarget(PersonView person)
+    {
+        if (person.Body != null)
+        {
+            SetActorTarget(person.Body);
+            return;
+        }
+        TargetType = EntityKind.Person;
+        TargetID = person.Alive ? person.Id : -1L;
+    }
+
     protected Person GetActorTarget()
     {
         if (TargetType == EntityKind.Person)
@@ -398,7 +438,7 @@ public abstract class TemporaryFaction
     protected bool TrySetTarget(Realm kingdom, string reason = "")
     {
         if (kingdom?.Record == null || kingdom.IsGone()) return false;
-        if (!CanUseCrimeRestrictedTarget(kingdom?.Ruler, kingdom))
+        if (!CanUseCrimeRestrictedTarget(kingdom.RulerPerson(), kingdom))
         {
             return false;
         }
@@ -422,9 +462,9 @@ public abstract class TemporaryFaction
     protected bool TrySetTarget(City city, string reason = "")
     {
         if (city?.Record == null || city.IsGone()) return false;
-        Person actor = city?.Leader ?? city?.Realm?.Ruler;
+        PersonView subject = CrimeSubject(city);
         Realm kingdom = city?.Realm;
-        if (!CanUseCrimeRestrictedTarget(actor, kingdom))
+        if (!CanUseCrimeRestrictedTarget(subject, kingdom))
         {
             return false;
         }
@@ -449,7 +489,7 @@ public abstract class TemporaryFaction
     {
         if (title?.data == null || title.IsGone()) return false;
         Realm kingdom = title?.title_capital?.Realm;
-        if (!CanUseCrimeRestrictedTarget(kingdom?.Ruler, kingdom))
+        if (!CanUseCrimeRestrictedTarget(kingdom.RulerPerson(), kingdom))
         {
             return false;
         }
@@ -465,8 +505,8 @@ public abstract class TemporaryFaction
             return true;
         }
 
-        GetCrimeScopeForCurrentTarget(out Person actor, out Realm kingdom);
-        return CanUseCrimeRestrictedTarget(actor, kingdom);
+        GetCrimeScopeForCurrentTarget(out PersonView subject, out Realm kingdom);
+        return CanUseCrimeRestrictedTarget(subject, kingdom);
     }
 
     protected bool TryEnforceCrimeForCurrentTarget()
@@ -476,9 +516,9 @@ public abstract class TemporaryFaction
             return true;
         }
 
-        GetCrimeScopeForCurrentTarget(out Person actor, out Realm kingdom);
-        if (!CanUseCrimeRestrictedTarget(actor, kingdom)) return false;
-        return EmpireLawSystem.TryEnforceCrimeForClaim(actor, kingdom) != null;
+        GetCrimeScopeForCurrentTarget(out PersonView subject, out Realm kingdom);
+        if (!CanUseCrimeRestrictedTarget(subject, kingdom)) return false;
+        return EmpireLawSystem.TryEnforceCrimeForClaim(subject, kingdom) != null;
     }
 
     public string GetCurrentTargetCrimeName()
@@ -488,9 +528,9 @@ public abstract class TemporaryFaction
             return null;
         }
 
-        GetCrimeScopeForCurrentTarget(out Person actor, out Realm kingdom);
-        if (!CanUseCrimeRestrictedTarget(actor, kingdom)) return null;
-        return EmpireLawSystem.GetResolvableCrimeName(actor, kingdom);
+        GetCrimeScopeForCurrentTarget(out PersonView subject, out Realm kingdom);
+        if (!CanUseCrimeRestrictedTarget(subject, kingdom)) return null;
+        return EmpireLawSystem.GetResolvableCrimeName(subject, kingdom);
     }
 
     private bool CanUseCrimeRestrictedTarget(Person actor, Realm kingdom)
@@ -505,13 +545,45 @@ public abstract class TemporaryFaction
             return false;
         }
 
-        if (IsLocallyPushed && actor == GetEmpire()?.Emperor) return false;
+        if (IsLocallyPushed && IsReigningEmperor(PersonView.Of(actor))) return false;
         return EmpireLawSystem.CanEnforceLawInEmpireScope(actor, kingdom) &&
                EmpireLawSystem.HasResolvableCrimeRecord(actor, kingdom);
     }
 
-    private void GetCrimeScopeForCurrentTarget(out Person actor, out Realm kingdom)
+    // 当今天子(按人认：君主改纯数据的国里皇帝没有实体，见 KingdomRulers)
+    private bool IsReigningEmperor(PersonView person) =>
+        GetEmpire() is Empire empire && KingdomRulers.IsRulerOf(person, empire.CoreKingdom);
+
+    // 罪责主体按人(纯净地图下城主、国君多是没有实体的纯数据人)：有实体的照实体判；没有实体的按族谱上的未发之罪查
+    // (见 EmpireLawSystem.ClaimPerson)，不为查罪落成。"地方不得推动处置天子"那一条同样按人判
+    private bool CanUseCrimeRestrictedTarget(PersonView subject, Realm kingdom)
     {
+        if (subject.Body != null) return CanUseCrimeRestrictedTarget(subject.Body, kingdom);
+        if (!RequireCrimeTarget) return true;
+        if (!subject.Alive || kingdom == null || kingdom.IsGone()) return false;
+        if (IsLocallyPushed && IsReigningEmperor(subject)) return false;
+        return EmpireLawSystem.CanEnforceLawInEmpireScope(subject, kingdom) &&
+               EmpireLawSystem.HasResolvableCrimeRecord(subject, kingdom);
+    }
+
+    // 城目标的罪责主体：城主，没有城主看国君。城主按人认(纯净地图下多是纯数据人，见 CityLeaders)，查罪、论处都按人办，不落成
+    private static PersonView CrimeSubject(City city)
+    {
+        if (city?.Record == null) return default;
+        PersonView leader = city.LeaderPerson();
+        return leader.Alive ? leader : city.Realm.RulerPerson();
+    }
+
+    private void GetCrimeScopeForCurrentTarget(out PersonView subject, out Realm kingdom)
+    {
+        ScopeForCurrentTarget(out subject, out Person actor, out kingdom);
+        if (!subject.Exists && actor != null) subject = PersonView.Of(actor);
+    }
+
+    // 城、国、法理目标直接给人(subject：城主、国君按人认，可以没有实体)，人物目标给实体(actor，由上面转成人)
+    private void ScopeForCurrentTarget(out PersonView subject, out Person actor, out Realm kingdom)
+    {
+        subject = default;
         actor = null;
         kingdom = null;
 
@@ -519,22 +591,28 @@ public abstract class TemporaryFaction
         {
             case EntityKind.Realm:
                 kingdom = GetKingdomTarget();
-                actor = kingdom?.Ruler;
+                subject = kingdom.RulerPerson();
                 return;
             case EntityKind.City:
                 City city = GetCityTarget();
                 kingdom = city?.Realm;
-                actor = city?.Leader ?? kingdom?.Ruler;
+                subject = CrimeSubject(city);
                 return;
             case EntityKind.Person:
                 actor = GetActorTarget();
                 kingdom = actor?.Realm;
+                // 并回了人口的目标按人认(见 FoldedTarget)
+                if (actor == null && FoldedTarget())
+                {
+                    subject = PersonView.Of(TargetID, -1L);
+                    kingdom = subject.Realm;
+                }
                 return;
             default:
                 if (TargetType == MetaTypeExtension.KingdomTitle)
                 {
                     kingdom = GetTitleTarget()?.title_capital?.Realm;
-                    actor = kingdom?.Ruler;
+                    subject = kingdom.RulerPerson();
                 }
 
                 return;
@@ -543,13 +621,22 @@ public abstract class TemporaryFaction
 
   
 
+    // 国君所在的派系：有实体的照实体；没有实体的君主(见 KingdomRulers)照派系名单按人查
+    protected static FixedFaction RulerFaction(Realm kingdom, Empire empire)
+    {
+        PersonView ruler = kingdom.RulerPerson();
+        if (!ruler.Exists) return null;
+        return ruler.Body != null ? ruler.Body.GetFaction() : CourtSystem.FactionOf(empire, ruler);
+    }
+
     protected bool CheckRebelling(Realm kingdom)
     {
         Empire empire = GetEmpire();
         if (kingdom == null || kingdom.IsGone() || empire == null || empire.IsGone() ||
             empire.CoreKingdom == null || empire.CoreKingdom.IsGone() || kingdom == empire.CoreKingdom ||
             !RebellionSystem.CanAttempt(kingdom) || !CityStabilitySystem.CanRise(kingdom.Capital)) return false;
-        var targetFaction = kingdom?.Ruler?.GetFaction();
+        // 国君的派系按人认(没有实体的国君照派系名单查)
+        var targetFaction = RulerFaction(kingdom, empire);
         //全部势力
         var cities = new List<City>();
         if (targetFaction != null)
@@ -562,25 +649,30 @@ public abstract class TemporaryFaction
                     if (targetMembers.Contains(a))
                     {
                         Person actor = EmpireWorld.Current.PersonByKey(a);
-                        if (actor?.IsRuler() ?? false)
+                        // 派系里的国君带本国入叛：按人物编号反查是哪国的君主(纯数据君主没有实体)
+                        Realm led = KingdomRulers.RealmOf(actor != null ? PersonView.Of(actor) : PersonView.Of(a, -1L));
+                        if (led != null)
                         {
                             targetMembers.Remove(a);
-                            foreach (var city in actor.Realm.Cities.Where(city => city != null && !city.IsGone()))
+                            foreach (var city in led.Cities.Where(city => city != null && !city.IsGone()))
                             {
                                 if (empire.CoreKingdom.Capital != city)
                                 {
                                     cities.Add(city);
                                 }
-                                targetMembers.Remove(city.Leader?.Key ?? -1L);
+                                // 城主按人认(纯净地图下多是纯数据人，见 CityLeaders)
+                                targetMembers.Remove(city.LeaderPerson().Id);
                             }
                         }
                         else
                         {
-                            if (actor?.IsCityLeader() ?? false)
+                            // 派系里的城主带本城入叛：按人物编号反查是哪城的城主(纯数据城主没有实体)
+                            City seat = CityLeaders.CityOf(actor != null ? PersonView.Of(actor) : PersonView.Of(a, -1L));
+                            if (seat != null)
                             {
-                                if (empire.CoreKingdom.Capital != actor.City)
+                                if (empire.CoreKingdom.Capital != seat)
                                 {
-                                    cities.Add(actor.City);
+                                    cities.Add(seat);
                                 }
                                 targetMembers.Remove(a);
                             }
@@ -596,17 +688,11 @@ public abstract class TemporaryFaction
         if (totalWarriors > 0 && (totalWarriors >= empire.countWarriors() - totalWarriors ||
             empire.CoreKingdom.GetMoney() < 0))
         {
-            var leader = targetFaction?.GetLeader()??kingdom?.Ruler;
-            var royalMembers = targetFaction?.Members?
-                .Select(id => EmpireWorld.Current.PersonByKey(id))
-                .Where(actor => actor != null && !actor.IsGone() && SpecificClanManager.SameLineage(actor.GetSpecificClan(), empire.EmpireSpecificClan))
-                .ToList();
-            if (royalMembers?.Any()??false)
-            {
-                leader = royalMembers?.OrderByDescending(a => a.Age()).First();
-            }
-
-            if (leader != null)
+            // 要有人领头：派系首领(按人认，纯净地图下没有实体的也算)、本国君主，或派系里的宗室
+            bool led = targetFaction?.HasLeader == true || kingdom.HasRulerPerson() ||
+                       targetFaction?.MemberViews.Any(person =>
+                           SpecificClanManager.SameLineage(FactionPeople.ClanOf(person), empire.EmpireSpecificClan)) == true;
+            if (led)
             {
                 var cause = RebellionSystem.Capture(kingdom, kingdom.Capital, "rebellion_reason_faction",
                     targetFaction?.Name ?? kingdom.GetOffice()?.GetName() ?? kingdom.GetKingdomName());
@@ -654,7 +740,6 @@ public abstract class TemporaryFaction
     {
         return ModClass.EMPIRE_MANAGER?.Get(EmpireID);
     }
-#if EC_PENDING
     public void Start()
     {
         if (!Active || started || Empire == null ||
@@ -689,20 +774,17 @@ public abstract class TemporaryFaction
             }
             if (ShowAsPlot)
             {
-                var plot = PlotKinds.Library.get("empire_plots");
-                var emperor = empire?.Emperor;
-                if (emperor != null)
+                // 皇帝名下办着这件诉求(谋划按人认，见 DecisionSystem.Start)
+                PersonView emperor = empire == null ? default : empire.EmperorPerson;
+                if (emperor.Exists)
                 {
-                    if (!emperor.Plot?.IsSameType(plot) ?? true)
-                    {
-                        if (plot?.try_to_start_advanced(emperor, plot, true) != true) End();
-                    } 
+                    if (!EmpireCraft.Core.Schemes.Running(emperor, "empire_plots") &&
+                        EmpireCraft.Core.DecisionSystem.Start(emperor, "empire_plots") == null) End();
                 }
                 else End();
             }
-        }
+}
     }
-#endif
 
     public bool IsStarted()
     {
@@ -806,7 +888,7 @@ public abstract class TemporaryFaction
             {
                 if (GetEmpire().CoreKingdom.GetRegime().type != RegimeType.Feudalism)
                 {
-                    if (GetEmpire().GetCabinetLeader()?.GetFaction()?.GetID() != factionID)
+                    if (GetEmpire().GetCabinetLeaderFaction()?.GetID() != factionID)
                     {
                         End();
                         return;
@@ -855,12 +937,32 @@ public abstract class TemporaryFaction
         return progressRate;
     }
 
+    // 只是看看(界面判能不能发起、朝廷会挑谁，见 ClaimTargetRules.Preview)时，挑中的是族谱里在世、还没落成的人也算有目标；
+    // 真发起、真交付时不包这一层，照旧落成后用实体判(见 ClaimTargetRules.Deliver)
+    // 目标编号是候选的编号(人物表编号，族谱里新添的虚拟皇子没有旧单位编号)：按人物视图认
+    // 施行时才落成的决议(DefersUnitTarget)不只是看看时也这样认
+    private bool PreviewingUnrealized() => (ClaimTargetRules.Previewing || DefersUnitTarget) && TargetID > 0 &&
+                                           PersonView.Of(TargetID, -1L).Virtual;
+
+    // 交付时落成的人物目标、议决期间并回了人口(纯净地图下办事租约过了就并，见 CourtBodies)：人还在，诉求照旧，施行时再落成
+    private bool FoldedTarget() => PureMapMode.Enabled && TargetType == EntityKind.Person && TargetID > 0 &&
+                                   PersonView.Of(TargetID, -1L).Virtual;
+
+    // 施行前(RunExecute)：并回了人口的人物目标这时落成，改记新编号(施行时才落成的决议各自落成，不在这里)
+    private void PresentFoldedTarget()
+    {
+        if (DefersUnitTarget || GetActorTarget() != null || !FoldedTarget()) return;
+        PersonalClanIdentity identity = PersonView.Of(TargetID, -1L).Identity;
+        Person body = identity == null ? null : PersonRef.Take(identity, null, out _);
+        if (body != null) SetActorTarget(body);
+    }
+
     public bool CheckTarget()
     {
         bool exists = TargetType switch
         {
             EntityKind.None => !RequireCrimeTarget,
-            EntityKind.Person => GetActorTarget() != null && !GetActorTarget().IsGone(),
+            EntityKind.Person => GetActorTarget() != null && !GetActorTarget().IsGone() || PreviewingUnrealized() || FoldedTarget(),
             EntityKind.Realm => GetKingdomTarget() != null && !GetKingdomTarget().IsGone(),
             EntityKind.City => GetCityTarget() != null && !GetCityTarget().IsGone(),
             EntityKind.Religion => GetReligionTarget() != null && !GetReligionTarget().IsGone(),
@@ -895,9 +997,9 @@ public abstract class TemporaryFaction
         if (empire == null || empire.IsGone() || !Active || !canBePushByLocal) return false;
         // 与文化制度树、科技时代挂钩的前提(见 ClaimRules)：地方推动同样受限
         if (!EmpireCraft.Core.ClaimRules.IsAllowed(empire, type, out _)) return false;
-        if (actor == null || actor.IsGone() || actor.Ruler == null || actor.Ruler.IsGone() ||
+        if (actor == null || actor.IsGone() || !actor.HasRulerPerson() ||
             actor == empire.CoreKingdom || actor.GetEmpire() != empire || actor.IsAtWarWith(empire.CoreKingdom)) return false;
-        var actorFaction = actor.Ruler.GetFaction();
+        var actorFaction = RulerFaction(actor, empire);
         if (actorFaction == null || actorFaction.Ban) return false;
         if (actorFaction != GetFaction()) return false;
         return true;
@@ -922,8 +1024,7 @@ public abstract class TemporaryFaction
     {
         var empire = GetEmpire();
         if (empire == null || empire.IsGone() || !Active) return false;
-        var emperor = empire.Emperor;
-        if (ShowAsPlot && (emperor == null || emperor.IsGone()))
+        if (ShowAsPlot && !empire.HasEmperorPerson())
         {
             return false;
         }

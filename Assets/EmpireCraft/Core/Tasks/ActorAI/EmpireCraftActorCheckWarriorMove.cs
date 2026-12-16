@@ -256,7 +256,6 @@ public class EmpireCraftActorCheckWarriorMove : GameAIActorBase
     // 战争开始：只排队，不同步处理全部士兵
     // ============================================================
 
-#if EC_PENDING
     public static void QueueKingdomMobilizationOnWarStart(Realm kingdom)
     {
         if (kingdom == null ||
@@ -269,9 +268,9 @@ public class EmpireCraftActorCheckWarriorMove : GameAIActorBase
         if (!WorldLaws.SwitchOccupyMode.IsEnabled())
             return;
 
-        // 开战时刷新一次该国前线缓存，之后所有士兵共享。
+        // 开战时把该国的前线缓存作废，头一个要找目标的士兵现算，之后所有士兵共享。
+        // 不在这里先算好：连附庸十几国一起入战时各算一遍要一百多毫秒，纯净地图没有实体士兵，算了也没人用(2026-12-15)
         InvalidateFrontZoneCache(kingdom);
-        GetCachedFrontZones(kingdom);
 
         if (!_plannedFrontCounts.ContainsKey(kingdom))
         {
@@ -287,7 +286,6 @@ public class EmpireCraftActorCheckWarriorMove : GameAIActorBase
             QueueActorForWarMobilization(actor, kingdom);
         }
     }
-#endif
 
     // 新征召成功的 Warrior 可直接加入同一个分帧队列。
     public static void QueueActorForWarMobilization(Person actor, Realm kingdom)

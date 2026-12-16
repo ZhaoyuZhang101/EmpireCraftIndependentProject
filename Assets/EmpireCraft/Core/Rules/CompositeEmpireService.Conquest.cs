@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CompositeEmpireService.Conquest.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/CompositeEmpireService.Conquest.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -80,7 +80,7 @@ public static partial class CompositeEmpireService
         foreach (Realm member in (empire.kingdoms_list ?? new List<Realm>()).ToList())
         {
             if (risen >= OldGuardMax) break;
-            if (member?.Record == null || member.IsGone() || member == core || !member.HasRuler() ||
+            if (member?.Record == null || member.IsGone() || member == core || !member.HasRulerPerson() ||
                 member.Cities == null || member.Cities.Count == 0 ||
                 !string.Equals(ResolveRegionalInstitutionCulture(member), oldRuling, StringComparison.Ordinal) ||
                 EcRandom.value >= OldGuardChance) continue;
@@ -88,7 +88,7 @@ public static partial class CompositeEmpireService
             empire.leave(member);
             War war = EmpireWorld.Current.StartWar(member, core, WarKinds.Normal);
             war?.SetEmpireWarType(EmpireCraft.Core.EmpireWarType.地方独立);
-            EventRecorder.Record(empire, actor: member.Ruler, logKingdom: member, text: string.Format(
+            EventRecorder.Record(empire, person: member.RulerPerson(), logKingdom: member, text: string.Format(
                 LM.Get("composite_old_guard_history"), oldRuling.GetCultureTranslate(), empire.GetEmpireName(),
                 adopted.GetCultureTranslate(), name));
             risen++;

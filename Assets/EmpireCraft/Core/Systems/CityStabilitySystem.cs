@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityStabilitySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Cities/CityStabilitySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -67,7 +67,6 @@ public static class CityStabilitySystem
         FiscalBudgetPlanner.ResetWorldState();
     }
 
-#if EC_PENDING
     public static void Tick()
     {
         if (ModClass.IS_CLEAR || EmpireWorld.Current == null) { ResetWorldState(); return; }
@@ -130,18 +129,17 @@ public static class CityStabilitySystem
                 SubmittedAt = Time.realtimeSinceStartup });
         }
     }
-#endif
 
     private const int CatchUpMonths = 24;
 
     private static bool Due(CityStabilityData state) => state != null &&
         (state.last_update < 0d || GameClock.MonthsSince(state.last_update) >= 1);
 
+    // 城主按人认(纯净地图下落成的城主原版 City.leader 是空的，见 CityLeaders)
     private static bool CanRetire(Person actor, City city) => actor != null && actor.Alive && actor.IsWarrior() &&
-        !actor.IsRuler() && !actor.IsCityLeader() && actor.City == city && actor.Cell?.City == city &&
+        !actor.IsRulerPerson() && CityLeaders.CityOf(actor) == null && actor.City == city && actor.Cell?.City == city &&
         actor.Realm != null && (actor.Realm == city.Realm || actor.Realm.IsInSameEmpire(city.Realm));
 
-#if EC_PENDING
     private static void DrainRetirements()
     {
         if (Retirements.Count == 0) return;
@@ -163,7 +161,6 @@ public static class CityStabilitySystem
         CityStabilityBudget budget = CityStabilityMath.Compute(CaptureInput(city));
         ReviewWithdrawal(city, work.State, budget.GuardMonthly + budget.GovernanceAnnual / 12d);
     }
-#endif
 
     public static CityStabilityData State(City city)
     {
@@ -446,7 +443,6 @@ public static class CityStabilitySystem
         return Math.Max(0, bill) - remaining;
     }
 
-#if EC_PENDING
     private static void Recruit(City city, int needed)
     {
         if (needed <= 0 || !WorldLaws.CivArmy.IsEnabled()) return;
@@ -475,7 +471,7 @@ public static class CityStabilitySystem
             if (cursor >= city.People.Count) cursor = 0;
             Person actor = city.People[cursor++]; visited++;
             if (actor == null || actor.IsGone() || !actor.Alive || !actor.IsAdult() || actor.IsWarrior() ||
-                actor.IsRuler() || actor.IsCityLeader() || actor.Equipment == null || !actor.CanFoundCivKingdom()) continue;
+                actor.IsRulerPerson() || actor.Equipment == null || !actor.CanFoundCivKingdom() || CityLeaders.CityOf(actor) != null) continue;
             city.makeWarrior(actor);
             if (actor.IsWarrior()) filled++;
         }
@@ -584,7 +580,6 @@ public static class CityStabilitySystem
         RemitSurplus(city, state);
         ReviewWithdrawal(city, state, plannedMonthly + governanceAnnual / 12d);
     }
-#endif
 
     // 城库余钱上缴：超过两年开支(与安全储备)的部分每月上缴一成，按税款分成比例交本国与中央；拒缴的城不交。
     // 以前城市留成而开支极小，城库越攒越多(本地存档里各城合计与全部国库相当)，却从不上缴
@@ -619,7 +614,6 @@ public static class CityStabilitySystem
         return Math.Max(TreasurySystem.SafetyReserve(city), monthly * 24L);
     }
 
-#if EC_PENDING
     private static void ReviewWithdrawal(City city, CityStabilityData state, double monthlyCost)
     {
         Realm origin = city.Realm;
@@ -654,19 +648,23 @@ public static class CityStabilitySystem
         Realm independent;
         if (city == origin.Capital)
         {
-            if (empire == null || origin == authority || !origin.HasRuler() ||
+            if (empire == null || origin == authority || !origin.HasRulerPerson() ||
                 origin.Cities.Any(held => Effective(held) >= CityStabilityRules.RebellionThreshold)) return;
             empire.leave(origin);
             independent = origin;
         }
         else
         {
-            Person founder = city.Leader;
-            if (founder?.CanFoundCivKingdom() != true)
-                founder = city.People?.FirstOrDefault(actor => actor.CanFoundCivKingdom() && actor.Alive && actor.IsAdult());
-            founder ??= CityPopulationSystem.SpawnRebelLeader(city);
-            if (founder == null) return;
-            independent = city.MakeOwnRealm(founder);
+            // 城主出面据城自立(纯净地图下多是纯数据人，见 CityLeaders，按人立国不落成，见 KingdomFounding.Found)
+            PersonView founder = KingdomFounding.Leader(city);
+            if (founder.Body != null && !founder.Body.CanFoundCivKingdom()) founder = default;
+            Person local = founder.Exists ? null
+                : city.People?.FirstOrDefault(actor => actor.CanFoundCivKingdom() && actor.Alive && actor.IsAdult());
+            if (local != null) founder = PersonView.Of(local);
+            // 一个人都没有：纯净地图下记一位新人入谱带头，别的照旧从人口生一位(见 RoleRecruit.Rebel)
+            if (!founder.Exists) founder = RoleRecruit.Rebel(city);
+            if (!founder.Exists) return;
+            independent = KingdomFounding.Found(city, founder);
             if (independent == null) return;
             // 据城自立的取当地之俗(见 CultureService.ApplyLocalCulture)
             CultureService.ApplyLocalCulture(independent, city);
@@ -679,9 +677,8 @@ public static class CityStabilitySystem
         independent.GetRegime()?.SetAllowArmy(true);
         authority.GetOrCreate().last_stability_release = GameClock.Now;
         EventRecorder.Record(empire, string.Format(LM.Get("stability_release_history"), authority.GetKingdomFullName(),
-            city.GetCityName(), state.unfunded_months, state.stability), independent.Ruler, independent);
+            city.GetCityName(), state.unfunded_months, state.stability), independent.RulerPerson(), independent);
     }
-#endif
 
     public static string GarrisonText(City city)
     {

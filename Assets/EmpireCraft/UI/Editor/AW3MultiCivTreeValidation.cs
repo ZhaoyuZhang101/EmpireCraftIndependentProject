@@ -222,7 +222,7 @@ namespace EmpireCraft.EditorTools
                         bool hasAdoptedRow = labels.Any(l => l.text.Contains("采纳外邦学派"));
                         bool hasWikiBtn = labels.Any(l => l.text.Contains("万国史馆"));
                         Check(hasStateRel && hasAdoptedRow && hasWikiBtn,
-                            "Non-Huaxia Steppe 国务 -> 文明 shows school-backed 国教·儒教, 采纳外邦学派 & 万国史馆 cards");
+                            "Non-Huaxia Steppe 国务 -> 文明 shows school-backed 国教·儒教, 采纳外邦学派 & the way to 万国史馆");
                         var mainScroll = hudWin?.Root.Q<ScrollView>(className: "ec-win-main");
                         if (mainScroll != null) mainScroll.scrollOffset = new Vector2(0, 620);
                         stage = 5; waitFrames = 4;

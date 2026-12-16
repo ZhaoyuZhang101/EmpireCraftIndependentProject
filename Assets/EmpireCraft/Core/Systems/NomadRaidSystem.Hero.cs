@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/NomadRaidSystem.Hero.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Nomads/NomadRaidSystem.Hero.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -26,7 +26,7 @@ public static partial class NomadRaidSystem
     {
         if (leader == null) return;
         SteppeState steppe = State(leader);
-        long ruler = leader.Ruler?.Key ?? -1L;
+        long ruler = leader.RulerPerson().Id;
         if (steppe.prestige_ruler_id != ruler)
         {
             steppe.prestige = 0;
@@ -37,7 +37,7 @@ public static partial class NomadRaidSystem
         {
             int before = steppe.prestige;
             steppe.prestige = 0;
-            leader.Ruler?.editRenown(-RepulsedRenown);
+            if (leader.RulerPerson() is { Alive: true } chief) chief.AddRenown(-RepulsedRenown);
             if (league)
                 steppe.rift_members = members.Where(member => member != leader && EcRandom.value < InfightChance)
                     .Select(member => member.Key).ToList();
@@ -63,8 +63,11 @@ public static partial class NomadRaidSystem
         if (!IsRealm(leader) || !IsNomad(leader) || TribalFissionService.IsTribal(leader)) return false;
         // 别国的从属不称汗建国(见 EmpireFormationService.IsSubject)；已是汗国的大汗照旧能得雄主之号
         if (!leader.IsEmpire() && EmpireFormationService.IsSubject(leader)) return false;
-        Person khan = leader.Ruler;
-        if (khan == null || !khan.Alive || !khan.IsAdult() || RulerTraitSystem.FounderReigns(leader)) return false;
+        // 禁止帝国：还不是汗国的不称汗建国(用户 2026-12-08 "世界法则不生效")
+        if (!leader.IsEmpire() && EmpireCraft.Core.WorldLaws.BanEmpire.IsEnabled())
+            return false;
+        PersonView khan = leader.RulerPerson();
+        if (!khan.Alive || !khan.Adult || RulerTraitSystem.FounderReigns(leader)) return false;
         if (!RegimeManager.IsMonarchy(leader.GetRegime()?.type)) return false;
         Empire empire = leader.GetEmpire();
         return empire == null || !RepublicSystem.IsRepublic(empire);
@@ -98,7 +101,8 @@ public static partial class NomadRaidSystem
         List<long> followers = steppe.hero_members ?? new List<long>();
         steppe.hero_members = null;
         if (!HeroEligible(leader) || ModClass.EMPIRE_MANAGER == null) return;
-        Person khan = leader.Ruler;
+        // 盟主按人认：雄主之号记在人身上(纯数据君主记进人物表，见 PersonView.AddTrait)
+        PersonView khan = leader.RulerPerson();
         Empire empire = leader.GetEmpire();
         bool founded = empire == null;
         if (founded)
@@ -106,13 +110,13 @@ public static partial class NomadRaidSystem
             empire = ModClass.EMPIRE_MANAGER.NewEmpire(leader, allowCultureRival: true);
             if (empire == null)
             {
-                LogService.LogInfo($"{LogTag} {leader.GetKingdomName()} 盟主{khan.FullName()} 该成雄主，称汗不成(建帝国失败)");
+                LogService.LogInfo($"{LogTag} {leader.GetKingdomName()} 盟主{khan.Name} 该成雄主，称汗不成(建帝国失败)");
                 return;
             }
             EmpireFormationService.CompleteFormation(empire, leader, EmpireFormationRoute.Hegemony);
         }
         else if (empire.CoreKingdom != leader) return;
-        if (khan != null && khan.Alive && !khan.HasTrait(RulerTraitSystem.Founder)) khan.AddTrait(RulerTraitSystem.Founder);
+        if (khan.Alive && !khan.HasTrait(RulerTraitSystem.Founder)) khan.AddTrait(RulerTraitSystem.Founder);
         // 记为雄主：他一不在位，第一回换汗先分兀鲁思、再必乱(用户 2026-10-21 选"游牧雄主死后真分裂")
         NomadCycleSystem.RememberHero(empire, "袭掠成雄主");
         var joined = new List<string>();
@@ -130,12 +134,12 @@ public static partial class NomadRaidSystem
         }
         steppe.prestige = 0;
         string text = founded
-            ? string.Format(LM.Get("nomad_raid_hero_khanate_history"), leader.GetKingdomName(), khan?.FullName() ?? "",
+            ? string.Format(LM.Get("nomad_raid_hero_khanate_history"), leader.GetKingdomName(), khan.Name,
                 empire.GetEmpireName())
-            : string.Format(LM.Get("nomad_raid_hero_history"), khan?.FullName() ?? "", empire.GetEmpireName());
+            : string.Format(LM.Get("nomad_raid_hero_history"), khan.Name, empire.GetEmpireName());
         if (joined.Count > 0) text += string.Format(LM.Get("nomad_raid_hero_followers"), string.Join("、", joined));
         Chronicle(text, new[] { leader });
-        LogService.LogInfo($"{LogTag} 雄主出：{khan?.FullName()}({leader.GetKingdomName()}){(founded ? "称汗建国" : "得雄主之号")}" +
+        LogService.LogInfo($"{LogTag} 雄主出：{khan.Name}({leader.GetKingdomName()}){(founded ? "称汗建国" : "得雄主之号")}" +
                            $"{empire.GetEmpireName()}，并入{joined.Count}部");
     }
 

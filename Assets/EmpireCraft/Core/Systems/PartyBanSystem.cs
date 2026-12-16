@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PartyBanSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Modern/Parties/PartyBanSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -202,8 +202,8 @@ public static class PartyBanSystem
             ? state.parliament_seats.Count(seat => seat.faction_id == party.GetID()) / (float)seats
             : party.CentralRatio / 100f;
         float authority = Mathf.Clamp01(-PartySystem.GetPosition(party.Ideology).y / 75f);
-        Person leader = party.GetLeader();
-        bool personalRule = leader != null && empire.Emperor != null && leader.Key == empire.Emperor.Key;
+        PersonView leader = party.GetLeaderPerson();
+        bool personalRule = leader.Exists && empire.HasEmperorPerson() && leader.Id == empire.EmperorPerson.Id;
         float years = state.ruling_streak_party_id == party.GetID() && state.ruling_streak_since >= 0d
             ? Mathf.Min(20f, GameClock.YearsSince(state.ruling_streak_since))
             : 0f;
@@ -319,8 +319,8 @@ public static class PartyBanSystem
         // 党禁由政变、独裁等途径改变：宪法里手定的政党制度随之失效(宪法页修改时会重新手定)
         ConstitutionSystem.ReleaseLock(empire, ConstitutionSystem.ClausePartySystem);
         string allyNames = allowed.Count == 0 ? LM.Get("label_none") : string.Join("、", allowed.Select(ally => ally.Name));
-        EventRecorder.Record(empire, string.Format(LM.Get(historyKey), empire.GetEmpireFullName(), leader.Name, allyNames),
-            leader.GetLeader());
+        PartyPeople.Record(empire, string.Format(LM.Get(historyKey), empire.GetEmpireFullName(), leader.Name, allyNames),
+            leader.GetLeaderPerson());
     }
 
     public static void Open(Empire empire, string historyKey)
@@ -468,7 +468,6 @@ public static class PartyBanSystem
 
     #region 年度更新(由 ConstitutionalEconomySystem 调用)
 
-#if EC_PENDING
     public static void Update(Empire empire)
     {
         ConstitutionalEconomyState state = State(empire);
@@ -500,7 +499,6 @@ public static class PartyBanSystem
         }
         TrySocialistCoup(empire);
     }
-#endif
 
     private static void TrackRulingStreak(Empire empire, ConstitutionalEconomyState state)
     {
@@ -557,7 +555,6 @@ public static class PartyBanSystem
     }
 
     // 社会主义政党掌握军队(过半士兵信奉其理念、理念已完成第三阶段)时，在动荡中发动政变并修改宪法
-#if EC_PENDING
     private static void TrySocialistCoup(Empire empire)
     {
         FixedFaction party = PartySystem.GetParties(empire)
@@ -576,7 +573,6 @@ public static class PartyBanSystem
         }
         Close(empire, party, DefaultAllies(empire, party), "party_ban_socialist_coup_history");
     }
-#endif
 
     // 君主在革命压力下会不会让步、和平开放党禁(类明治立宪)：改革派(明君)、弱势之君(庸弱、冲龄、昏聩)让步；
     // 暴君强压到底；中主、荒淫之君守成恋权，只有正统低(自身难保)时才被迫让步。
@@ -584,8 +580,8 @@ public static class PartyBanSystem
 
     private static bool MonarchWouldConcede(Empire empire)
     {
-        Person ruler = empire?.Emperor;
-        if (ruler == null) return true; // 无主/摄政：朝廷无力弹压，被迫让步
+        PersonView ruler = empire == null ? default : empire.EmperorPerson;
+        if (!ruler.Exists) return true; // 无主/摄政：朝廷无力弹压，被迫让步
         switch (RulerQualitySystem.Of(ruler))
         {
             case RulerQualitySystem.Grade.Wise:    // 明君顺势立宪

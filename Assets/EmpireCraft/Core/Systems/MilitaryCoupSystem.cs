@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/MilitaryCoupSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rebellion/MilitaryCoupSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -17,6 +17,8 @@ namespace EmpireCraft.Core
 //   · 发动：大将入主都城登基(照常走易姓的后果：旧宗室诸侯起兵、新朝开国)，
 //     以大将驻地(所统最大军团的驻城)的法理名号为新国号，没有就沿用旧号；
 //     王朝积弊、六弊减半(改朝换代三档之"减半"，用户 2026-10-26，见 DynasticCycleSystem)。
+// 大将按人认(人物视图)：挂名的统领(没有实体，见 CorpsSystem.Generals)照样算兵权、照样拥立；要登基的那一刻才落成，
+// 按实体复核(成年、在本国、不是宗室)，不合格当场并回人口、作罢。
 public static class MilitaryCoupSystem
 {
     private const int LegitimacyLine = 50;
@@ -47,19 +49,19 @@ public static class MilitaryCoupSystem
                 return;
             int legitimacy = empire.Legitimacy;
             if (legitimacy >= LegitimacyLine || !RebellionSystem.CanAttempt(empire.CoreKingdom)) return;
-            (Person general, float share, City seat) = Strongest(empire);
-            if (general == null || share < PowerLine) return;
-            Person emperor = empire.Emperor;
-            bool minor = RealisticAgeSystem.IsMinor(emperor);
+            (PersonView general, float share, City seat) = Strongest(empire);
+            if (!general.Alive || share < PowerLine) return;
+            PersonView emperor = empire.EmperorPerson;
+            bool minor = RulerQualitySystem.IsMinor(emperor);
             // 由头：主少国疑、欠饷军心浮动、将领功高震主，至少占两条
             int pretexts = (minor ? 1 : 0) + (!CorpsSystem.WellPaid(empire.CoreKingdom) ? 1 : 0) +
-                           (emperor == null || general.Renown > emperor.Renown ? 1 : 0);
+                           (!emperor.Exists || general.Renown > emperor.Renown ? 1 : 0);
             if (pretexts < 2) return;
             float chance = (LegitimacyLine - legitimacy) / (float)LegitimacyLine * (share - PowerLine) / (1f - PowerLine) * BaseChance;
             if (minor) chance *= 2f;
             if (general.HasTrait("ambitious") || general.HasTrait("evil")) chance *= 1.5f;
             if (EcRandom.value >= chance) return;
-            Execute(empire, state, general, seat);
+            Seize(empire, state, general, seat);
         }
         catch (Exception exception)
         {
@@ -68,50 +70,80 @@ public static class MilitaryCoupSystem
     }
 
     // 宫廷政变而宗室无人可立：禁军统领自立(见 PalaceArmySystem)
-    internal static void PalaceSeize(Empire empire, ConstitutionalEconomyState state, Person general, City seat)
+    internal static void PalaceSeize(Empire empire, ConstitutionalEconomyState state, PersonView general, City seat)
     {
-        if (!Applies(empire) || general?.Record == null || !Eligible(empire, general)) return;
-        Execute(empire, state, general, seat);
+        if (!Applies(empire) || !Eligible(empire, general)) return;
+        Seize(empire, state, general, seat);
+    }
+
+    // 登基：地图上的直接拥立；没有实体的(挂名的统领)这时才落成，按实体复核，不合格当场并回人口、作罢；
+    // 落成了而易姓没成(没当上君主)的也并回
+    private static void Seize(Empire empire, ConstitutionalEconomyState state, PersonView general, City seat)
+    {
+        Person actor = general.Body;
+        if (actor != null)
+        {
+            if (Eligible(empire, actor)) Execute(empire, state, actor, seat);
+            return;
+        }
+        if (general.Identity == null) return;
+        actor = KinRoster.RealizeFirst(new[] { general.Identity }, candidate => Eligible(empire, candidate), 1);
+        if (actor == null) return;
+        Execute(empire, state, actor, seat);
+        if (!actor.IsRulerPerson()) VirtualGenealogySystem.Unrealize(actor);
     }
 
     private static bool Eligible(Empire empire, Person actor) =>
-        actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && !actor.IsRuler() &&
+        actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && !actor.IsRulerPerson() &&
         actor.Realm == empire.CoreKingdom &&
         !SpecificClanManager.SameLineage(actor.GetSpecificClan(), empire.EmpireSpecificClan);
 
-    // 兵权最重的大将、他的兵权占比、驻地
-    private static (Person general, float share, City seat) Strongest(Empire empire)
+    // 按人(没有实体的按族谱)：成年、不是君主、在中央、不是皇族世系
+    private static bool Eligible(Empire empire, PersonView person)
+    {
+        if (person.Body != null) return Eligible(empire, person.Body);
+        return person.Alive && person.Identity != null && person.Adult && person.Realm == empire.CoreKingdom &&
+               !SpecificClanManager.SameLineage(person.Identity._specificClan, empire.EmpireSpecificClan);
+    }
+
+    // 兵权最重的大将、他的兵权占比、驻地。大将按人认(统领实体，或挂名的人)
+    private static (PersonView general, float share, City seat) Strongest(Empire empire)
     {
         Realm core = empire.CoreKingdom;
         List<CorpsData> corps = CorpsSystem.Of(core);
         float total = corps.Sum(item => Mathf.Max(0f, item.strength));
-        var commanded = new Dictionary<long, (float strength, CorpsData biggest)>();
+        var commanded = new Dictionary<long, (float strength, CorpsData biggest, PersonView person)>();
         foreach (CorpsData item in corps)
         {
-            if (item.general_id < 0) continue;
-            commanded.TryGetValue(item.general_id, out var entry);
+            PersonView general = CorpsSystem.GeneralView(item);
+            long key = CorpsSystem.GeneralKey(item);
+            if (!general.Alive || key < 0) continue;
+            commanded.TryGetValue(key, out var entry);
             float strength = Mathf.Max(0f, item.strength);
-            commanded[item.general_id] = (entry.strength + strength,
-                entry.biggest == null || strength > entry.biggest.strength ? item : entry.biggest);
+            commanded[key] = (entry.strength + strength,
+                entry.biggest == null || strength > entry.biggest.strength ? item : entry.biggest, general);
         }
-        Person best = null;
+        PersonView best = default;
         float bestShare = 0f;
         City seat = null;
         foreach (var pair in commanded)
         {
-            Person actor = EmpireWorld.Current.PersonByKey(pair.Key);
-            if (!Eligible(empire, actor) || total <= 0f) continue;
+            if (!Eligible(empire, pair.Value.person) || total <= 0f) continue;
             float share = pair.Value.strength / total;
             if (share <= bestShare) continue;
-            best = actor;
+            best = pair.Value.person;
             bestShare = share;
             seat = CorpsSystem.Home(pair.Value.biggest);
         }
         // 战时统帅节制诸军
-        Person commander = WarCommandSystem.Commander(core);
-        if (Eligible(empire, commander))
+        // 纯净地图下统帅多是纯数据人(见 WarCommandSystem.CommanderPerson)：按人认、按人比
+        PersonView commander = WarCommandSystem.CommanderPerson(core);
+        if (commander.Alive && Eligible(empire, commander))
         {
-            float share = commanded.TryGetValue(commander.Key, out var own) && total > 0f ? own.strength / total : 0f;
+            (float strength, CorpsData biggest, PersonView person) own = default;
+            foreach (var entry in commanded.Values)
+                if (entry.person.Id == commander.Id) own = entry;
+            float share = own.biggest != null && total > 0f ? own.strength / total : 0f;
             share = Mathf.Max(share, CommanderShare);
             if (share > bestShare)
             {
@@ -128,7 +160,7 @@ public static class MilitaryCoupSystem
         Realm core = empire.CoreKingdom;
         City capital = core.Capital;
         if (capital == null) return;
-        Person former = empire.Emperor;
+        PersonView former = empire.EmperorPerson;
         string oldName = empire.GetEmpireName();
         // 元首更替沿用帝国国号，不把军队拥立写成以驻地法理命名的新王朝。
         bool principate = empire.IsPrincipate();
@@ -139,13 +171,13 @@ public static class MilitaryCoupSystem
         string place = (seat ?? general.City ?? capital).GetCityName();
         state.last_coup_at = GameClock.Now;
         PrinceStruggleSystem.Note(core, general, PrinceStruggleSystem.NoteMilitaryCoup);
-        if (former != null && former.Key != general.Key) core.RemoveRuler();
+        if (former.Exists && former.Id != general.Key) KingdomRulers.Vacate(core);
         general.JoinCity(capital);
         general.SetRealm(core);
         // 军阀兵变禅让上位(赵匡胤式)：改朝换代按"减半"一档，王朝积弊、六弊减半，另加篡位的一笔
         // (用户 2026-10-26，见 DynasticCycleSystem.OnDynastyChanged)
-        DynasticCycleSystem.Expect(empire, DynasticCycleSystem.Transition.Halve, () => core.SetRuler(general));
-        if (empire.Emperor?.Key != general.Key) return;
+        DynasticCycleSystem.Expect(empire, DynasticCycleSystem.Transition.Halve, () => KingdomRulers.Appoint(core, general));
+        if (!KingdomRulers.IsRulerOf(PersonView.Of(general), core)) return;
         if (!string.IsNullOrWhiteSpace(newName) && newName != empire.GetEmpireName())
         {
             empire.SetEmpireName(newName);
@@ -156,12 +188,15 @@ public static class MilitaryCoupSystem
             }
         }
         string text = string.Format(LM.Get(principate ? "coup_history_principate" : "coup_history"), place, general.FullName(),
-            former?.FullName() ?? LM.Get("label_none"), empire.GetEmpireName());
+            RulerPersonText.NameOr(former, LM.Get("label_none")), empire.GetEmpireName());
         empire.RecordHistory(directContent: text, actorId: general.Key, kingdomId: core.Key);
         TranslateHelper.LogEventMessage(text, core);
         general.RecordPersonalHistory(string.Format(LM.Get("personal_history_coup_leader"), place, oldName),
-            relatedActorId: former?.Key ?? -1L);
-        former?.RecordPersonalHistory(string.Format(LM.Get("personal_history_coup_deposed"), general.FullName()),
+            relatedActorId: former.Id);
+        // (废帝离位后多已并回人口：照族谱身份记)
+        if (former.Identity != null) PersonView.Of(former.Identity).Note(string.Format(LM.Get("personal_history_coup_deposed"), general.FullName()),
+            relatedActorId: general.Key);
+        else if (former.Exists) former.Note(string.Format(LM.Get("personal_history_coup_deposed"), general.FullName()),
             relatedActorId: general.Key);
     }
 }

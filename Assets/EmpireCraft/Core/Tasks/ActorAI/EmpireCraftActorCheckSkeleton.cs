@@ -12,7 +12,7 @@ public class EmpireCraftActorCheckSkeleton: GameAIActorBase
     {
         if(pActor.IsGone()) return BehResult.Continue;
         if (pActor.Subspecies == null) return BehResult.Continue;
-        if (pActor.Subspecies.SpeciesId != "skeleton") return BehResult.Continue;
+        if (pActor.Subspecies.species_id != "skeleton") return BehResult.Continue;
         if (!pActor.HasTrait("death_mark"))
         {
             pActor.AddTrait("death_mark");

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/NationWiki.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/History/NationWiki.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -90,11 +90,13 @@ public static class NationWiki
         EmpireCraftHistory first = article.Reigns.FirstOrDefault();
         EmpireCraftHistory last = article.Reigns.LastOrDefault();
         bool isEmpire = empire != null || fallen != null;
+        // 西方封建制只称王的(在世的按眼下定级，已亡的按亡时所记)：类别、称帝句、亡国句都按王国写
+        bool king = empire != null ? WesternTitles.StyledAsKingdom(empire) : fallen?.styled_king == true;
 
         article.Title = empire != null ? Safe(empire.GetEmpireFullName) : fallen != null ? fallen.name : Safe(kingdom.GetKingdomFullName);
         if (string.IsNullOrWhiteSpace(article.Title)) article.Title = last?.empire_full_name ?? kingdom?.Name ?? "";
         article.Kind = kingdom != null && empire == null ? LM.Get(kingdom.GetKingdomTypeDisplayKey())
-            : LM.Get(isEmpire ? "nation_wiki_kind_empire" : "nation_wiki_kind_kingdom");
+            : LM.Get(isEmpire && !king ? "nation_wiki_kind_empire" : "nation_wiki_kind_kingdom");
         article.Status = LM.Get(fallen != null ? "nation_wiki_status_fallen" : "nation_wiki_status_alive");
 
         // 年代：立国(王国立国时刻；帝国按称帝时刻，没有就取王国)到亡国或今天
@@ -125,7 +127,7 @@ public static class NationWiki
         if (!string.IsNullOrWhiteSpace(founder)) lead.Add(string.Format(LM.Get("nation_wiki_lead_founded_by"), startText, founder));
         else if (!string.IsNullOrWhiteSpace(startText)) lead.Add(string.Format(LM.Get("nation_wiki_lead_founded"), startText));
         if (empire != null && kingdom?.Record != null && proclaimed > 0d && GameClock.YearOf(proclaimed) > GameClock.YearOf(founded))
-            lead.Add(string.Format(LM.Get("nation_wiki_lead_empire"), Year(proclaimed), article.Title));
+            lead.Add(string.Format(LM.Get(WesternTitles.KingKey("nation_wiki_lead_empire", king)), Year(proclaimed), article.Title));
         if (rulers > 0)
             lead.Add(string.Format(LM.Get(fallen != null ? "nation_wiki_lead_rulers_fallen" : "nation_wiki_lead_rulers_alive"), years, rulers));
         if (peak > 0)
@@ -166,7 +168,7 @@ public static class NationWiki
             founding.Paragraphs.Add(string.Format(LM.Get("nation_wiki_founding_cities"), first.initial_cities.Count,
                 string.Join(LM.Get("nation_wiki_list_sep"), first.initial_cities.Take(6))));
         if (empire != null && proclaimed > 0d)
-            founding.Paragraphs.Add(string.Format(LM.Get("nation_wiki_lead_empire"), Year(proclaimed), article.Title));
+            founding.Paragraphs.Add(string.Format(LM.Get(WesternTitles.KingKey("nation_wiki_lead_empire", king)), Year(proclaimed), article.Title));
         double foundingEnd = start >= 0d ? start + FoundingYears * YearTime : double.MaxValue;
         AddEvents(founding, told.Where(e => e.kind == WorldChronicle.ModRealm && e.t <= foundingEnd), FoundingEvents, oldest: true);
 
@@ -254,7 +256,7 @@ public static class NationWiki
         for (int i = 0; i < past.Count; i++)
         {
             LeaderEntry entry = past[i];
-            bool current = kingdom.Ruler != null && entry.id == kingdom.Ruler.Key && i == past.Count - 1;
+            bool current = kingdom.HasRulerPerson() && entry.id == kingdom.RulerPerson().Id && i == past.Count - 1;
             double stop = entry.timestamp_end > 0d ? entry.timestamp_end : i + 1 < past.Count ? past[i + 1].timestamp_ago : -1d;
             int span = stop > 0d && entry.timestamp_ago >= 0d ? Math.Max(1, (int)((stop - entry.timestamp_ago) / YearTime)) : 0;
             string from = entry.timestamp_ago >= 0d ? Year(entry.timestamp_ago) : "?";
@@ -320,7 +322,7 @@ public static class NationWiki
     private static string RulerNow(Realm kingdom, FallenEmpireRecord fallen, EmpireCraftHistory last)
     {
         if (fallen != null) return string.IsNullOrWhiteSpace(fallen.last_ruler) ? last?.emperor ?? "" : fallen.last_ruler;
-        if (kingdom?.Ruler != null && !kingdom.Ruler.IsGone()) return kingdom.Ruler.FullName();
+        if (kingdom.HasRulerPerson()) return kingdom.RulerPerson().Name;
         return "";
     }
 
@@ -419,7 +421,7 @@ public static class NationWiki
     {
         if (string.IsNullOrWhiteSpace(endText)) return LM.Get("nation_wiki_fall_unknown");
         if (!string.IsNullOrWhiteSpace(fallen.fallen_by)) return string.Format(LM.Get("nation_wiki_lead_fall_by"), endText, fallen.fallen_by);
-        if (!string.IsNullOrWhiteSpace(fallen.remnant)) return string.Format(LM.Get("nation_wiki_lead_fall_remnant"), endText, fallen.remnant);
+        if (!string.IsNullOrWhiteSpace(fallen.remnant)) return string.Format(LM.Get(WesternTitles.KingKey("nation_wiki_lead_fall_remnant", fallen.styled_king)), endText, fallen.remnant);
         return string.Format(LM.Get("nation_wiki_lead_fall"), endText);
     }
 

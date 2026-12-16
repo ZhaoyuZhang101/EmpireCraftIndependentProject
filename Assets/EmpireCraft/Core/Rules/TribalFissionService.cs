@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/TribalFissionService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Tribal/TribalFissionService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -173,8 +173,28 @@ public static class TribalFissionService
         Realm mother = city?.Realm;
         if (!IsTribal(mother) || mother.Cities == null || mother.Cities.Count <= 1 || city == mother.Capital ||
             EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(mother)) return;
-        Person leader = Fit(founder, city) ? founder : Fit(city.Leader, city) ? city.Leader : CityStateService.FindLocalLeader(city, mother.Ruler);
-        if (leader != null) Split(city, mother, leader);
+        if (Fit(founder, city))
+        {
+            Split(city, mother, PersonView.Of(founder));
+            return;
+        }
+        SplitUnderLeader(city, mother);
+    }
+
+    // 由城主分出部落(城主不合适就城里的头面人物)：纯净地图下城主多是纯数据人(原版 City.leader 空着，以前认不出，
+    // 部落一座都分不出去，见 CityLeaders)，按人立部落不落成(见 KingdomFounding.Found)
+    private static void SplitUnderLeader(City city, Realm mother)
+    {
+        // 不许自立时(见 SecessionGate)立不成，不必每月去挑人
+        if (SecessionGate.Forbids()) return;
+        PersonView leader = KingdomFounding.Leader(city);
+        if (leader.Exists && (leader.Body != null ? !Fit(leader.Body, city) : leader.City != city)) leader = default;
+        if (!leader.Exists)
+        {
+            Person local = CityStateService.FindLocalLeader(city, mother.RulerBody());
+            if (local != null) leader = PersonView.Of(local);
+        }
+        if (leader.Exists) Split(city, mother, leader);
     }
 
     // 每月(RoyalHouseSystem)：名下不止一座城的部落分出一座(离都城最远的先分)；部落联盟的成员离开帝国、奉其为共主；
@@ -211,9 +231,8 @@ public static class TribalFissionService
                 .OrderByDescending(candidate => seat == null || candidate.SeatCell() == null ? 0f : Land.SquaredDist(candidate.SeatCell(), seat))
                 .FirstOrDefault();
             if (city == null) continue;
-            if (!city.HasLeader()) CityPopulationSystem.EnsureLeader(city);
-            Person leader = Fit(city.Leader, city) ? city.Leader : CityStateService.FindLocalLeader(city, mother.Ruler);
-            if (leader != null) Split(city, mother, leader);
+            if (!city.HasLeaderPerson()) CityPopulationSystem.EnsureLeader(city);
+            SplitUnderLeader(city, mother);
         }
         try
         {
@@ -235,16 +254,17 @@ public static class TribalFissionService
     }
 
     private static bool Fit(Person actor, City city) =>
-        actor != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && !actor.IsRuler() && actor.City == city &&
+        actor != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && !actor.IsRulerPerson() && actor.City == city &&
         actor.IsFitToRule();
 
-    private static void Split(City city, Realm mother, Person leader)
+    // 分出新部落；没立成返回 false。leader 没有实体的按人立国(见 KingdomFounding.Found)
+    private static bool Split(City city, Realm mother, PersonView leader)
     {
         try
         {
             string motherName = mother.GetKingdomName();
-            Realm tribe = city.MakeOwnRealm(leader);
-            if (tribe == null || tribe.IsGone()) return;
+            Realm tribe = KingdomFounding.Found(city, leader);
+            if (tribe == null || tribe.IsGone()) return false;
             // 新部落照母部落的政体(各文化的原始政体，或华夏原始政体)
             RegimeType primitive = mother.GetRegime()?.type == RegimeType.HuaxiaOrigin ? RegimeType.HuaxiaOrigin : RegimeType.Origin;
             if (tribe.GetRegime()?.type != primitive)
@@ -257,10 +277,14 @@ public static class TribalFissionService
             string content = string.Format(LM.Get("tribal_fission_history"), motherName, city.GetCityName(), tribe.GetKingdomName());
             LogService.LogInfo("[EmpireCraft][部落分迁] " + content);
             (mother.GetEmpire() ?? OverlordOf(mother))?.RecordHistory(directContent: content, kingdomId: tribe.Key);
+            return true;
         }
         catch (global::System.Exception exception)
         {
             LogService.LogWarning($"[EmpireCraft][部落分迁] {mother.GetKingdomName()} 分出新部落失败: {exception.Message}");
+            // 立国途中出错：人已当上新部落之主的不算没成
+            return leader.Exists && KingdomRulers.IsRuler(leader);
+
         }
     }
 
@@ -284,6 +308,8 @@ public static class TribalFissionService
     private static Empire Confederation(Realm head)
     {
         if (head.IsInEmpire() || ModClass.EMPIRE_MANAGER == null || EmpireFormationService.IsSubject(head)) return null;
+        // 禁止帝国：不结部落联盟(联盟就是帝国)，在退出同盟之前先问(用户 2026-12-08 "世界法则不生效")
+        if (EmpireCraft.Core.WorldLaws.BanEmpire.IsEnabled()) return null;
         Alliance alliance = head.HasAlliance() ? head.GetAlliance() : null;
         if (alliance != null)
         {
@@ -894,6 +920,8 @@ public static class TribalFissionService
     private static Empire Proclaim(Realm head)
     {
         if (head.IsInEmpire() || EmpireFormationService.IsSubject(head)) return null;
+        // 禁止帝国：不给独立部落立帝国，退出同盟之前先问(用户 2026-12-08 "世界法则不生效")
+        if (EmpireCraft.Core.WorldLaws.BanEmpire.IsEnabled()) return null;
         if (head.HasAlliance()) head.GetAlliance().Leave(head);
         Empire empire = ModClass.EMPIRE_MANAGER.NewEmpire(head, allowCultureRival: true, suppressFoundingLog: true);
         if (empire == null || empire.IsGone()) return null;
@@ -947,7 +975,11 @@ public static class TribalFissionService
             if (!IsTribal(kingdom) || EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(kingdom)) continue;
             Empire empire = kingdom.GetEmpire();
             if (empire != null && empire.CoreKingdom != kingdom) continue;
-            string culture = CultureService.GetRealmCulture(kingdom);
+            // 按定政体用的那个文化看(帝国核心是帝国的制度文化，见 CultureService.GetRegimeCulture)，同修复默认值政体(RepairDefaultRegime)一个口径。
+            // 以前这里按本国文化：本国文化已走出原始阶段、帝国的制度文化还在原始阶段的部落一称帝，这里撤帝号改律令，
+            // 称帝后那边又当默认值污染改回原始政体，下个月再撤，国名在部落、朝、国之间来回跳
+            // (用户 2026-12-15 "这个遼国一直在部落朝代和王国之间反复切换"，日志里称帝、撤帝号各十六七回)
+            string culture = CultureService.GetRegimeCulture(kingdom);
             RegimeType current = kingdom.GetRegime().type, target = current;
             if (InstitutionSystem.TryResolveCultureRegime(culture, out RegimeType resolved))
                 target = resolved;

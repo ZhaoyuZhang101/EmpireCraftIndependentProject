@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/HolyRomanSystem.Electors.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Western/HolyRomanSystem.Electors.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -40,8 +40,8 @@ public static partial class HolyRomanSystem
         {
             Realm realm = id >= 0 ? EmpireWorld.Current.RealmByKey(id) : null;
             bool sitting = realm?.Record != null && !realm.IsGone() && realm.GetEmpire() == empire && !IsBanned(realm) &&
-                           realm.HasRuler() && realm.Ruler?.Record != null;
-            result.Add(sitting ? realm.Ruler.Key : -1L);
+                           realm.HasRulerPerson();
+            result.Add(sitting ? realm.RulerPerson().Id : -1L);
         }
         while (result.Count < SecularSeats) result.Add(-1L);
         return result;
@@ -53,10 +53,10 @@ public static partial class HolyRomanSystem
         List<long> seats = Seats(state);
         if (seats.Count >= SecularSeats) return;
         if (seats.Count == 0)
-            foreach (Person actor in empire.GetCabinetMembers())
+            foreach (Prince elector in ElectorPrinces(empire))
             {
-                Realm realm = actor?.Realm;
-                if (seats.Count >= SecularSeats || realm == null || realm.Ruler != actor || realm == empire.CoreKingdom ||
+                Realm realm = elector.realm;
+                if (seats.Count >= SecularSeats || realm == null || !KingdomRulers.IsRulerOf(elector.who, realm) || realm == empire.CoreKingdom ||
                     !SecularSeatEligible(empire, realm) || seats.Contains(realm.Key)) continue;
                 seats.Add(realm.Key);
             }
@@ -71,7 +71,7 @@ public static partial class HolyRomanSystem
 
     // 旧例：兵力最强的普通诸侯(非中央、非被禁、未在座)
     private static IEnumerable<Realm> StrongestPrinces(Empire empire, List<long> seated) =>
-        Members(empire).Where(realm => SecularSeatEligible(empire, realm) && realm.HasRuler() && !IsBanned(realm) &&
+        Members(empire).Where(realm => SecularSeatEligible(empire, realm) && realm.HasRulerPerson() && !IsBanned(realm) &&
                                        !seated.Contains(realm.Key))
             .OrderByDescending(realm => realm.Warriors());
 
@@ -118,14 +118,14 @@ public static partial class HolyRomanSystem
         HolyRomanState state = State(empire);
         EnsureSeats(empire, state);
         Realm core = empire.CoreKingdom;
-        List<Realm> pool = Members(empire).Where(realm => SecularSeatEligible(empire, realm) && realm.HasRuler() &&
+        List<Realm> pool = Members(empire).Where(realm => SecularSeatEligible(empire, realm) && realm.HasRulerPerson() &&
                                                             !IsBanned(realm) && !Seats(state).Contains(realm.Key)).ToList();
         if (pool.Count == 0) return null;
         List<Realm> bySize = pool.OrderByDescending(realm => realm.Cities.Count).ToList();
         float Score(Realm realm)
         {
             float score = Opinion(realm, core) / 100f;
-            if (SameHouse(realm.Ruler, empire.Emperor)) score += 0.5f;
+            if (SameHouse(realm.RulerPerson(), empire.EmperorPerson)) score += 0.5f;
             if (PapacySystem.Party(realm) == PapacySystem.PartyEmperor) score += 0.2f;
             score += 0.1f * (1f - bySize.IndexOf(realm) / (float)bySize.Count);
             return score;
@@ -143,10 +143,10 @@ public static partial class HolyRomanSystem
         seats[index] = pick.Key;
         state.elector_vacant_at = seats.Contains(-1L) ? GameClock.Now : -1d;
         if (spend) Spend(empire, ElectorGrantCost, "hre_auth_elector_grant", pick.GetKingdomName());
-        pick.Ruler?.RecordPersonalHistory(LM.Get("personal_history_became_elector"));
+        pick.RulerPerson().Note(LM.Get("personal_history_became_elector"));
         FiscalDiagnostics.Count("神罗·授选帝侯");
         ElectorLog(empire, state, string.Format(LM.Get("hre_elector_granted_history"),
-            empire.Emperor?.FullName() ?? empire.CoreKingdom.GetKingdomName(), pick.GetKingdomName()), history: true);
+            EmperorName(empire), pick.GetKingdomName()), history: true);
         return pick;
     }
 
@@ -175,7 +175,7 @@ public static partial class HolyRomanSystem
         Spend(empire, ElectorStripCost, "hre_auth_elector_strip", name);
         FiscalDiagnostics.Count("神罗·褫夺选帝侯");
         ElectorLog(empire, state, string.Format(LM.Get("hre_elector_stripped_history"),
-            empire.Emperor?.FullName() ?? empire.CoreKingdom.GetKingdomName(), name), history: true);
+            EmperorName(empire), name), history: true);
         return true;
     }
 
@@ -205,17 +205,41 @@ public static partial class HolyRomanSystem
             Realm realm = id >= 0 ? EmpireWorld.Current.RealmByKey(id) : null;
             if (realm?.Record == null || realm.IsGone() || realm.GetEmpire() != empire)
                 result.Add((null, null, 2));
-            else result.Add((realm, realm.Ruler, IsBanned(realm) || !realm.HasRuler() ? 1 : 0));
+            else result.Add((realm, realm.RulerBody(), IsBanned(realm) || !realm.HasRulerPerson() ? 1 : 0));
         }
         return result;
     }
 
-    // 界面用：教会席(内阁里不是世俗席在座者的人)
-    public static List<Person> ChurchElectorsView(Empire empire)
+    // 界面用：教会席(内阁里不是世俗席在座者的人)。按人：主教、城主多半没有实体
+    public static List<PersonView> ChurchElectorPeople(Empire empire)
     {
         var secular = new HashSet<long>(SecularElectorKings(empire).Where(id => id >= 0));
-        return empire.GetCabinetMembers().Where(actor => actor?.Record != null && !secular.Contains(actor.Key))
+        return empire.GetCabinetPeople().Where(person => person.Alive && !secular.Contains(person.Id))
             .Take(ChurchSeats).ToList();
+    }
+
+    // 旧接口(只给有实体的)：界面改读 ChurchElectorPeople 之前留着
+    public static List<Person> ChurchElectorsView(Empire empire) =>
+        ChurchElectorPeople(empire).Where(person => person.Body != null).Select(person => person.Body).ToList();
+
+    // 界面用：世俗四席按人(席位国、在座者、状态 0 在座 / 1 停权 / 2 出缺)
+    public static List<(Realm realm, PersonView holder, int status)> SecularSeatPeople(Empire empire)
+    {
+        HolyRomanState state = State(empire);
+        EnsureSeats(empire, state);
+        var result = new List<(Realm, PersonView, int)>();
+        foreach (long id in Seats(state))
+        {
+            Realm realm = id >= 0 ? EmpireWorld.Current.RealmByKey(id) : null;
+            if (realm?.Record == null || realm.IsGone() || realm.GetEmpire() != empire)
+                result.Add((null, default, 2));
+            else
+            {
+                PersonView holder = realm.RulerPerson();
+                result.Add((realm, holder, IsBanned(realm) || !holder.Exists ? 1 : 0));
+            }
+        }
+        return result;
     }
 
     public static bool HasVacantSeat(Empire empire)
@@ -235,7 +259,7 @@ public static partial class HolyRomanSystem
     private static string ElectorStatus(Empire empire, HolyRomanState state)
     {
         List<(Realm realm, Person holder, int status)> seats = SecularSeatsView(empire);
-        int church = ChurchElectorsView(empire).Count;
+        int church = ChurchElectorPeople(empire).Count;
         string vacancy = state.elector_vacant_at >= 0d ? $"，出缺已{GameClock.YearsSince(state.elector_vacant_at)}年" : "";
         return $"在座{seats.Count(seat => seat.status == 0) + church}/7(教会{church}，世俗：" +
                string.Join("、", seats.Select(seat => seat.realm == null ? "出缺" : seat.realm.GetKingdomName() +

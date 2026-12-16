@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/GuoyeSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Huaxia/GuoyeSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Random = EmpireCraft.Core.EcRandom;
 using System.Collections.Generic;
@@ -71,8 +71,9 @@ public static class GuoyeSystem
 
     private static void Riot(Empire empire, Realm core, double now)
     {
-        Person former = empire.Emperor;
-        if (former?.Record == null || !former.Alive) return;
+        // 皇帝按人认(纯数据皇帝没有实体，被逐出京时只改记所在的城，见 KingdomRulers)
+        PersonView former = empire.EmperorPerson;
+        if (!former.Alive) return;
         empire.data.last_guoren_riot_at = now;
         empire.AddMandate(-RiotMandateLoss);
         ClaimPolicySystem.AddGrievance(empire, SocialClass.Guoren, -RiotRelief);
@@ -80,38 +81,44 @@ public static class GuoyeSystem
         empire.data.institution_state.class_mobilization[SocialClass.Guoren] = 0f;
         Person successor = Successor(empire, former);
         City refuge = Refuge(empire, core);
-        string formerName = former.FullName();
+        string formerName = former.Name;
         string content;
         if (successor != null && refuge != null)
         {
-            core.RemoveRuler();
+            KingdomRulers.Vacate(core);
             OfficeObject office = core.GetOffice();
             if (office != null)
             {
                 office.meta_object = core;
                 office.SetActor(successor);
             }
-            else core.SetRuler(successor);
-            former.JoinCity(refuge);
-            former.SetRealm(refuge.Realm);
+            else KingdomRulers.Appoint(core, successor);
+            if (former.Body is Person exiled)
+            {
+                exiled.JoinCity(refuge);
+                exiled.SetRealm(refuge.Realm);
+            }
+            else former.MoveTo(refuge);
             content = string.Format(LM.Get("guoren_riot_exile_history"), formerName, refuge.GetCityName(), successor.FullName());
-            successor.RecordPersonalHistory(content, relatedActorId: former.Key);
+            successor.RecordPersonalHistory(content, relatedActorId: former.Id);
         }
         else content = string.Format(LM.Get("guoren_riot_history"), formerName);
-        former.RecordPersonalHistory(content);
+        former.Note(content);
         LogService.LogInfo("[EmpireCraft][国人暴动] " + content);
-        empire.RecordHistory(directContent: content, actorId: former.Key, kingdomId: core.Key);
+        empire.RecordHistory(directContent: content, actorId: former.Id, kingdomId: core.Key);
         TranslateHelper.LogEventMessage(content, core);
     }
 
     // 国人改立：储君，否则成年的宗亲(名望最高)
-    private static Person Successor(Empire empire, Person former)
+    private static Person Successor(Empire empire, PersonView formerRuler)
     {
+        Person former = formerRuler.Body;
         Realm core = empire.CoreKingdom;
-        Person heir = core.HasHeir() ? core.GetHeir() : null;
+        // 改立即是即位：储君没有实体(立储不落成)的这时落成复核(见 EmpireCraftKingdomBehCheckHeir.HeirBody)
+        Person heir = core.HasHeir() ? EmpireCraft.Core.EmpireCraftKingdomBehCheckHeir.HeirBody(core) : null;
         if (heir?.Record != null && heir != former && heir.Alive && !heir.IsGone()) return heir;
         bool Fit(Person actor) => actor?.Record != null && actor != former && actor.Alive && !actor.IsGone() && actor.IsAdult() &&
-                                 !actor.IsRuler() && actor.Realm?.GetEmpire() == empire;
+                                 !actor.IsRulerPerson() && actor.Realm?.GetEmpire() == empire;
         // 纯净地图下宗亲多是虚拟族人：地图上没有就从世系里落成一位成年的(以前宗室在世也"无人可立")
         return empire.EmpireSpecificClan?.AllAliveMembers?.Where(Fit).OrderByDescending(actor => actor.Renown).FirstOrDefault() ??
                KinRoster.RealizeAdultKin(empire.EmpireSpecificClan, kingdom => kingdom?.GetEmpire() == empire, Fit);

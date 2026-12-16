@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/NativeFaithSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/NativeFaithSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -37,10 +37,11 @@ public static class NativeFaithSystem
 
     private static bool Alive(Religion religion) => religion?.data != null && !religion.IsGone();
 
-#if EC_PENDING
     public static void YearlyPass()
     {
         if (EmpireWorld.Current?.Cities == null || ModClass.IS_CLEAR) return;
+        // 立教、复兴前按眼下的信仰重算正教，不用一年前的旧账(见 ReligionSphere.RefreshNow)
+        ReligionSphere.RefreshNow();
         Dictionary<string, List<City>> bySphere = CitiesBySphere();
         foreach (KeyValuePair<string, List<City>> pair in bySphere.OrderByDescending(pair => pair.Value.Count))
         {
@@ -67,7 +68,6 @@ public static class NativeFaithSystem
         ReligionDiagnostics.Add(ReligionDiagnostics.Returned, returned);
         if (returned > 0) LogService.LogInfo($"[EmpireCraft][宗教] 本年 {returned} 城由外来民族宗教回归本土大教");
     }
-#endif
 
     private static Dictionary<string, List<City>> CitiesBySphere()
     {
@@ -87,7 +87,6 @@ public static class NativeFaithSystem
     private static bool OldGodsFirst(FaithType type) => ReligionTenets.Revelation.enabled && ReligionFaith.IsLateFaith(type);
 
     // 本天下到了立这一类教的时代：有文化研究出礼仪祭祀；一神教还要冶铁与文字(两段式的 revelation.techs)
-#if EC_PENDING
     private static bool Ready(List<City> cities, FaithType type)
     {
         if (!TechnologySystem.IsEnabled) return cities.Any(city => city.getAge() >= FallbackCityAge);
@@ -99,7 +98,6 @@ public static class NativeFaithSystem
         }
         return false;
     }
-#endif
 
     private static List<string> LateTechs()
     {
@@ -107,7 +105,6 @@ public static class NativeFaithSystem
         return techs != null && techs.Count > 0 ? techs : new List<string> { MonotheismTech };
     }
 
-#if EC_PENDING
     private static bool TryFound(string sphere, List<City> cities)
     {
         // 本天下人口最多的城(别教的圣地不算)
@@ -133,22 +130,28 @@ public static class NativeFaithSystem
         Announce(founded, seat, null);
         return true;
     }
-#endif
 
     // 本天下以前立过、如今没有城奉的本土宗教
+    // (还有城奉着的不算：以前没查，正教账目一过时，奉者遍地的天主教会也被当成断了香火"复兴"到别处)
     private static Religion Dormant(string sphere)
     {
         foreach (Religion religion in EmpireWorld.Current.Religions.list)
             if (religion?.data != null && !religion.IsGone() && ReligionSphere.IsNative(religion) &&
-                ReligionSphere.SphereOf(religion) == sphere) return religion;
+                ReligionSphere.SphereOf(religion) == sphere && !Followed(religion)) return religion;
         return null;
     }
 
+    private static bool Followed(Religion religion)
+    {
+        foreach (City city in EmpireWorld.Current.Cities)
+            if (city?.Record != null && !city.IsGone() && city.HasReligion() && city.Religion == religion) return true;
+        return false;
+    }
+
     // asType：立古神时按民间型立(创教时 ReligionPatch 按文化定成了教会/伊斯兰，这里改回并按古神名库取名)
-#if EC_PENDING
     private static Religion Found(City city, Religion old, FaithType? asType = null, string culture = null, string sphere = null)
     {
-        Person founder = Founder(city);
+        Person founder = Founder(city, out bool fresh);
         if (founder == null) return null;
         Religion religion;
         try
@@ -158,9 +161,14 @@ public static class NativeFaithSystem
         catch (Exception exception)
         {
             LogService.LogWarning($"[EmpireCraft][宗教] {city.Name} 立本土宗教失败: {exception.Message}");
+            CityLeaderSummon.Release(founder, fresh);
             return null;
         }
-        if (religion?.data == null) return null;
+        if (religion?.data == null)
+        {
+            CityLeaderSummon.Release(founder, fresh);
+            return null;
+        }
         if (asType != null)
         {
             ReligionFaith.Record(religion, asType.Value);
@@ -177,9 +185,10 @@ public static class NativeFaithSystem
         string text = string.Format(LM.Get("religion_founded_log"), founder.FullName(), city.GetCityName(), religion.Name);
         TranslateHelper.LogEventMessage(text, city.Realm);
         if (asType != null) ReligionChronicle.Record(religion, ReligionChronicle.KindFounding, text);
+        // 立成了也并回(城官职照旧留着)：刚落成的城主只是给原版立教当底子，留着就一直是实体(人在城官职上，月度并入不收他)
+        CityLeaderSummon.Release(founder, fresh);
         return religion;
     }
-#endif
 
     // 古神的名字：本文化(faith_name_oldgods_<文化小写>)，再本天下(faith_name_oldgods_<天下小写>_1..3)
     private static string OldGodsName(string culture, string sphere)
@@ -193,15 +202,21 @@ public static class NativeFaithSystem
         return string.IsNullOrEmpty(sphere) ? null : ReligionFaith.PickName("oldgods_" + sphere.ToLowerInvariant(), 3);
     }
 
-    // 立教者：本城城主，没有就从本城人口里补一位(见 CityPopulationSystem.SpawnOfficial)，再没有才是都城的君主
-    private static Person Founder(City city)
+    // 立教者：本城城主，没有就从本城人口里补一位(见 CityPopulationSystem.SpawnOfficial)，再没有才是都城的君主。
+    // 城主纯净地图下多是纯数据人(见 CityLeaders)：这时落成(fresh 为真)，没立成并回人口；
+    // 纯净地图下"从人口补一位"也不生成实体：记一位新人入谱，这时落成给原版立教当底子，办完并回(见 RoleRecruit)
+    private static Person Founder(City city, out bool fresh)
     {
-        Person leader = city.Leader;
-        if (Alive(leader) && leader.HasCulture() && leader.City == city) return leader;
-        Person official = CityPopulationSystem.SpawnOfficial(city, city.Realm);
+        Person leader = CityLeaderSummon.Take(city, actor => Alive(actor) && actor.HasCulture() && actor.City == city, out fresh);
+        if (leader != null) return leader;
+        Person official = RoleRecruit.Body(city, city.Realm, out fresh);
         if (Alive(official) && official.HasCulture()) return official;
-        Person king = city.IsCapital() ? city.Realm.Ruler : null;
-        return Alive(king) && king.HasCulture() ? king : null;
+        if (official != null) PersonRef.Release(official, fresh);
+        fresh = false;
+        // 君主也可能是纯数据人(见 KingdomRulers)：同城主，这时落成，没立成由调用处并回
+        return city.IsCapital()
+            ? KingdomRulerSummon.Take(city.Realm, actor => Alive(actor) && actor.HasCulture(), out fresh)
+            : null;
     }
 
     private static void Announce(Religion religion, City city, string key)
@@ -233,7 +248,6 @@ public static class NativeFaithSystem
         return null;
     }
 
-#if EC_PENDING
     private static void TryRevelation(Dictionary<string, List<City>> bySphere)
     {
         if (!ReligionTenets.Revelation.enabled) return;
@@ -274,12 +288,11 @@ public static class NativeFaithSystem
         Announce(revealed, seat, "religion_revealed_log");
         // 立在一国都城：君主率国改奉(此后四十年国教势能加倍、按皈依冷却)
         Realm kingdom = seat.Realm;
-        if (seat.IsCapital() && kingdom?.Record != null && !kingdom.IsWild && kingdom.Religion != revealed && Alive(kingdom.Ruler) &&
+        if (seat.IsCapital() && kingdom?.Record != null && !kingdom.IsWild && kingdom.Religion != revealed && kingdom.HasRulerPerson() &&
             CaliphateFaith.MayAdopt(kingdom, revealed))
             ReligionConversionSystem.Convert(kingdom, revealed, kingdom.Religion, "revelation_ruler_log");
         return true;
     }
-#endif
 
     // 启示之地：本天下城数最少的独立之国的都城(别教的圣地不算；小国先奉，像亚美尼亚)，没有就取人口居中的城
     private static City RevelationSeat(List<City> cities)
@@ -297,7 +310,6 @@ public static class NativeFaithSystem
 
     // 有小人时原版创教谋划(new_religion)：教会、伊斯兰的天下交给这里的两段式(不许原版直接立出教会)；
     // 别的天下要到了立教的时代(礼仪祭祀)。不是模组文化的照原版
-#if EC_PENDING
     public static bool AllowsVanillaFounding(Person founder)
     {
         if (founder?.Record == null) return true;
@@ -310,6 +322,5 @@ public static class NativeFaithSystem
         List<City> cities = EmpireWorld.Current.Cities.Where(city => Valid(city) && ReligionSphere.SphereOfCity(city) == sphere).ToList();
         return cities.Count == 0 || Ready(cities, type);
     }
-#endif
 }
 }

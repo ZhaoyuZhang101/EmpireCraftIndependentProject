@@ -13,6 +13,7 @@ namespace EmpireCraft.Core
         public bool IsForced() => false;
         public int FoundedMonth;
         public int EndedMonth = -1;
+        public int LastJoinedMonth;            // when its newest member came in; its founding for one nobody has joined since
         public readonly List<Realm> Members = new List<Realm>();       // in the order they joined
         public readonly List<Realm> PastMembers = new List<Realm>();   // those who left, and all of them once it ends
         public override long Key => Id;
@@ -24,6 +25,9 @@ namespace EmpireCraft.Core
         public void SetName(string name) { if (!string.IsNullOrWhiteSpace(name)) Name = name; }
         // The troops of all its members.
         public int CountWarriors() { long total = 0; foreach (var realm in Members) if (realm.Alive) total += realm.Warriors(); return (int)System.Math.Min(int.MaxValue, total); }
+        public float power { get { float total = 0f; foreach (var realm in Members) if (realm.Alive) total += realm.power; return total; } }
+        public double timestamp_member_joined => LastJoinedMonth;
+        public int getAge() => EmpireWorld.Current == null ? 0 : System.Math.Max(0, (EmpireWorld.Current.Month - FoundedMonth) / 12);
         public static bool IsSame(Alliance a, Alliance b) => a != null && b != null && a == b;
     }
 
@@ -61,6 +65,28 @@ namespace EmpireCraft.Core
         readonly EmpireWorld _world;
         readonly Dictionary<(int, int), RealmRelation> _relations = new Dictionary<(int, int), RealmRelation>();
         internal Diplomacy(EmpireWorld world) { _world = world; }
+
+        // The two strongest living realms, looked up once a frame (a month's step has one for every system).
+        int _standingFrame = -1;
+        Realm _first, _second;
+        // 0 for the strongest realm, 1 for the next, 2 for any other; of two as strong, the older record stands higher.
+        public int Standing(Realm realm)
+        {
+            if (_standingFrame != FrameClock.frameCount)
+            {
+                _standingFrame = FrameClock.frameCount;
+                _first = _second = null;
+                float first = -1f, second = -1f;
+                foreach (var other in _world.Realms)
+                {
+                    if (!other.Alive) continue;
+                    float power = other.power;
+                    if (power > first) { _second = _first; second = first; _first = other; first = power; }
+                    else if (power > second) { _second = other; second = power; }
+                }
+            }
+            return realm == null ? 2 : realm == _first ? 0 : realm == _second ? 1 : 2;
+        }
 
         public RealmRelation GetRelation(Realm a, Realm b)
         {

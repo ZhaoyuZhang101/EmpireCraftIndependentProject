@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/GeneralSystems/BannerRules.cs @ 647df4e5. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Banners/BannerRules.cs @ 36032e26. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 
@@ -11,7 +11,7 @@ public static class BannerRules
     // 旗下旧地五成编旗(用户 2026-11-09 "很多汉人都被编入汉八旗了"：辽东汉民编作汉军、包衣，以前三成)
     public const float HomeShare = 0.50f, GarrisonShare = 0.08f, SettleRate = 0.35f, ReleaseRate = 0.10f;
     public const float EnclosureStep = 0.30f, EnclosureCap = 0.60f, EnclosureFlight = 0.06f, LandTaxLoss = 0.60f;
-    public const float StipendPerHead = 0.02f, StipendTreasuryCap = 0.15f;
+    public const float StipendPerHead = 0.02f, StipendTreasuryCap = 0.5f;
     public const float VigorFloor = 30f, VigorMax = 100f, VigorEntry = 90f, VigorPeaceDecay = 0.6f, VigorWarGain = 0.4f;
     public const int CityIntervalYears = 3, CityMax = 14, CitiesPerGarrison = 10;
 

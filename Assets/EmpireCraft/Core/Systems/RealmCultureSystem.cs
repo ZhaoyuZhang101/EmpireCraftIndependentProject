@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RealmCultureSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Culture/RealmCultureSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -133,6 +133,10 @@ public static class RealmCultureSystem
                 if (actor?.Record != null && !actor.IsGone() && actor.Alive &&
                     string.Equals(CultureService.GetActorCulture(actor), from, StringComparison.Ordinal))
                     actor.SetCulture(native);
+        // 没有实体的城主(纯净地图，见 CityLeaders)不在 units 里：记着 from 的一并改记 to(主流文化是 from 的城上面 ForceCityCulture 已改)
+        if (native != null)
+            foreach (City city in EmpireWorld.Current.Cities.ToList())
+                if (city?.Record != null && !city.IsGone()) CityLeaderBonus.ConvertCulture(city.LeaderPerson(), from, native);
         // 沿用 from 旧制的国家：旧制作罢，照本国文化之制(帝国核心由制度系统重算)
         foreach (Realm kingdom in EmpireWorld.Current.LiveRealms.ToList())
         {

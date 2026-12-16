@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WildernessDevelopmentSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Terrain/WildernessDevelopmentSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -479,6 +479,8 @@ public static partial class WildernessDevelopmentSystem
     private static void Hand(Cell zone, long by)
     {
         if (zone == null || zone.City != null || EmpireWorld.Current == null || !GameClock.Running || GameClock.Loading) return;
+        // 「城市边界固定」开荒不并地、关了原版「王国扩张」不自动建城扩地：开满的地照旧空着(用户 2026-12-08 "世界法则不生效")
+        if (CityTerritoryProtection.BordersFixed || !WorldLaws.KingdomExpansion.IsEnabled()) return;
         try
         {
             if (WildernessPlotSystem.Claim(zone)) return;
@@ -718,6 +720,13 @@ public static partial class WildernessDevelopmentSystem
     // 能下诏(玩家强行发起、谋划进行中)：国君、本国眼下没有诏令、有够科技的雨林大泽前沿、国库够一年开支
     public static bool CanDecree(Person actor) => Candidate(actor, out _, out _, out _);
 
+    // 按国判(君主多半没有实体，见 KingdomRulers)
+    public static bool CanDecree(Realm kingdom) => Candidate(kingdom, out _, out _);
+
+    public static bool WantsDecree(Realm kingdom) =>
+        Candidate(kingdom, out _, out float pressure) && pressure >= PressureBoost &&
+        kingdom.GetMoney() >= Cost(kingdom) * ReserveYears;
+
     // AI 自己下诏：另要国库够 ReserveYears 年开支、前沿的城人多地少(到上限九成)
     public static bool WantsDecree(Person actor) =>
         Candidate(actor, out Realm kingdom, out _, out float pressure) && pressure >= PressureBoost &&
@@ -746,8 +755,15 @@ public static partial class WildernessDevelopmentSystem
     {
         region = null;
         pressure = 1f;
-        kingdom = actor?.Realm;
-        if (!WildernessSystem.Enabled || !Civil(kingdom) || kingdom.Ruler != actor || HasEdict(kingdom) ||
+        kingdom = KingdomRulers.RealmOf(actor) ?? actor?.Realm;
+        return kingdom != null && KingdomRulers.IsRulerOf(PersonView.Of(actor), kingdom) && Candidate(kingdom, out region, out pressure);
+    }
+
+    private static bool Candidate(Realm kingdom, out WildRegion region, out float pressure)
+    {
+        region = null;
+        pressure = 1f;
+        if (!WildernessSystem.Enabled || !Civil(kingdom) || !kingdom.RulerPerson().Alive || HasEdict(kingdom) ||
             kingdom.GetMoney() < Cost(kingdom)) return false;
         double now = GameClock.Now;
         if (!Candidates.TryGetValue(kingdom.Key, out var hit) || now < hit.at || GameClock.MonthsSince(hit.at) >= 1)

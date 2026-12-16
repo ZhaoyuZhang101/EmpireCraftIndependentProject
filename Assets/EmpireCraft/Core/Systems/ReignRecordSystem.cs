@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ReignRecordSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/History/ReignRecordSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -26,22 +26,30 @@ public static class ReignRecordSystem
     {
         EmpireCraftHistory reign = empire?.data?.currentHistory;
         if (reign == null || reign.start_cities < 0) return;
-        reign.max_cities = Math.Max(reign.max_cities, empire.countCities());
+        int cities = empire.countCities();
+        // 开国那一刻城还没归到帝国名下，记成了 0 座：头一回年结补上起家时的城数(不然开国之君的拓土、失地都算不出来)
+        if (reign.start_cities == 0) reign.start_cities = cities;
+        reign.max_cities = Math.Max(reign.max_cities, cities);
         if (empire.data.is_been_controlled) reign.was_controlled = true;
     }
 
-    public static void OnReignEnd(Empire empire, Person emperor)
+    // 先帝离位(身故、失位、亡国)，按人记(有没有实体都行)。alive 由调用方给：身故那一刻实体、族谱未必都已记死
+    public static void OnReignEnd(Empire empire, PersonView emperor, bool alive)
     {
         EmpireCraftHistory reign = empire?.data?.currentHistory;
-        if (reign == null || emperor?.Record == null) return;
-        if (reign.start_cities >= 0) reign.max_cities = Math.Max(reign.max_cities, empire.countCities());
-        reign.end_cities = empire.countCities();
+        if (reign == null) return;
+        int cities = empire.countCities();
+        if (reign.start_cities == 0) reign.start_cities = Math.Max(reign.max_cities, 0);
+        if (reign.start_cities >= 0) reign.max_cities = Math.Max(reign.max_cities, cities);
+        reign.end_cities = cities;
         reign.end_mandate = empire.Mandate;
-        reign.ended_alive = emperor.Alive;
-        reign.age_at_end = emperor.Age();
+        reign.ended_alive = alive;
+        if (empire.data.is_been_controlled) reign.was_controlled = true;
+        if (!emperor.Exists) return;
+        reign.ended_killed = !alive && (PersonDeath.FallOf(emperor.Identity) is TalentFall.Battle or TalentFall.Executed);
+        reign.age_at_end = Math.Max(0, emperor.Age);
         reign.restorer = emperor.HasTrait(RulerTraitSystem.Restorer) || emperor.HasTrait(RulerTraitSystem.GreatRestorer);
         reign.ruler_grade = RulerQualitySystem.Of(emperor).ToString();
-        if (empire.data.is_been_controlled) reign.was_controlled = true;
     }
 
     // 旧档的在位年数校正(读档后头一回帝国月度结算，见 Empire.RepairUnregisteredEmperor；每个存档只做一次)。
@@ -76,7 +84,7 @@ public static class ReignRecordSystem
             List<EmpireCraftHistory> history = empire.data.history ??= new List<EmpireCraftHistory>();
             var known = new HashSet<long>(history.Where(reign => reign != null).Select(reign => reign.id));
             if (empire.data.currentHistory is { } current) known.Add(current.id);
-            if (empire.Emperor?.Record != null) known.Add(empire.Emperor.Key);
+            if (empire.HasEmperorPerson()) known.Add(empire.EmperorPerson.Id);
             var records = byEmpire[empire.Key].OrderBy(entry => entry.record.timestamp).ToArray();
             if (records.All(entry => known.Contains(entry.person.actor_id))) continue;
             var timelines = records.ToLookup(entry => entry.person.actor_id, entry => entry.record.timestamp);
@@ -165,10 +173,13 @@ public static class ReignRecordSystem
     }
 
     // 在位起算：登记过的按即位时间；没登记的(中央改成继承人的国，还没等到月度补登记就走了)按上一位最后一条记事
-    public static double ReignStart(Empire empire, Person emperor)
+    public static double ReignStart(Empire empire, Person emperor) => ReignStart(empire, emperor?.Key ?? -1L);
+
+    // 按人物编号(没有实体的先帝离位收页用，见 Empire.EmperorLeftData)
+    public static double ReignStart(Empire empire, long emperorId)
     {
         double since = empire.data.newEmperor_timestamp;
-        if (empire.data.reign_emperor_id < 0 || emperor?.Record == null || empire.data.reign_emperor_id == emperor.Key)
+        if (empire.data.reign_emperor_id < 0 || emperorId <= 0 || empire.data.reign_emperor_id == emperorId)
             return since;
         EmpireCraftHistory previous = empire.data.history?.LastOrDefault(reign => reign != null);
         double end = previous == null ? -1d : LastRecord(previous);

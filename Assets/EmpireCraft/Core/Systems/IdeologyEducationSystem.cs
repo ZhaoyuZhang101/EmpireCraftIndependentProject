@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/IdeologyEducationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Ideology/IdeologyEducationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -58,8 +58,8 @@ public static class IdeologyEducationSystem
         if (share >= consolidated) return;
         int quota = Math.Max(1, Mathf.RoundToInt(total * push));
         List<Person> pupils = city.People?
-            .Where(actor => actor != null && !actor.IsGone() && actor.Alive && !actor.IsRuler() &&
-                            !actor.IsCityLeader() && IdeologyPopulationSystem.Get(actor) != ideology &&
+            .Where(actor => actor != null && !actor.IsGone() && actor.Alive && !actor.IsRulerPerson() &&
+                            !actor.IsCityLeaderPerson() && IdeologyPopulationSystem.Get(actor) != ideology &&
                             actor.GetFaction()?.IsParty != true)
             .OrderBy(actor => actor.Age())
             .Take(quota).ToList() ?? new List<Person>();

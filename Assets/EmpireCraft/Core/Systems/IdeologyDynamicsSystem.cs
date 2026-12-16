@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/IdeologyDynamicsSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Ideology/IdeologyDynamicsSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -184,7 +184,7 @@ public static class IdeologyDynamicsSystem
             List<PartyIdeology> emerging = targets.Where(ideology => !local.ContainsKey(ideology)).ToList();
             List<Person> conformists = city.People.Where(actor => actor != null && !actor.IsGone() && actor.Alive &&
                     actor.IsAdult() &&
-                    !actor.IsRuler() && !actor.IsCityLeader() && actor.GetFaction()?.IsParty != true &&
+                    !actor.IsRulerPerson() && !actor.IsCityLeaderPerson() && actor.GetFaction()?.IsParty != true &&
                     IdeologyPopulationSystem.Get(actor) == founding)
                 .ToList();
             int quota = conformists.Count == 0 ? 0 : Mathf.Max(1, Mathf.RoundToInt(conformists.Count * share));
@@ -347,11 +347,12 @@ public static class IdeologyDynamicsSystem
 
     private static void UpdateLine(Empire empire, ConstitutionalEconomyState state, ConstitutionData constitution)
     {
-        Person head = empire.Emperor ?? empire.CoreKingdom.Ruler;
-        if (head == null || head.IsGone()) return;
-        if (state.ideology_line_head_id == head.Key) return;
+        // 领导人按人认(君主改纯数据后没有实体也算在位，见 KingdomRulers)
+        PersonView head = empire.EmperorPerson;
+        if (!head.Alive || head.Id <= 0) return;
+        if (state.ideology_line_head_id == head.Id) return;
         bool first = state.ideology_line_head_id < 0;
-        state.ideology_line_head_id = head.Key;
+        state.ideology_line_head_id = head.Id;
         if (first || constitution.provisional) return;
 
         // 领导人更替：被压抑的思想趁机爆发；压不住了，新领导层只能走改革路线
@@ -373,9 +374,9 @@ public static class IdeologyDynamicsSystem
             state.speech_pressure = Mathf.Clamp(state.speech_pressure + 30f, -100f, 100f);
             // 找不到相近的温和理念时不写"部分民众转向……"
             EventRecorder.Record(empire, moderate.HasValue
-                ? string.Format(LM.Get("ideology_line_reform_history"), empire.GetEmpireFullName(), head.FullName(),
+                ? string.Format(LM.Get("ideology_line_reform_history"), empire.GetEmpireFullName(), head.Name,
                     PartySystem.GetIdeologyName(moderate.Value))
-                : string.Format(LM.Get("ideology_line_reform_plain_history"), empire.GetEmpireFullName(), head.FullName()));
+                : string.Format(LM.Get("ideology_line_reform_plain_history"), empire.GetEmpireFullName(), head.Name));
         }
         else
         {
@@ -388,7 +389,7 @@ public static class IdeologyDynamicsSystem
             state.speech_pressure = Mathf.Clamp(state.speech_pressure - 30f, -100f, 100f);
             AdjustGrievances(empire, 5f);
             EventRecorder.Record(empire, string.Format(LM.Get("ideology_line_hardline_history"),
-                empire.GetEmpireFullName(), head.FullName(), PartySystem.GetIdeologyName(founding)));
+                empire.GetEmpireFullName(), head.Name, PartySystem.GetIdeologyName(founding)));
         }
     }
 
@@ -428,7 +429,7 @@ public static class IdeologyDynamicsSystem
         {
             if (city?.People == null || city.IsGone()) continue;
             List<Person> candidates = city.People.Where(actor => actor != null && !actor.IsGone() && actor.Alive &&
-                    !actor.IsRuler() && !actor.IsCityLeader() && actor.GetFaction()?.IsParty != true &&
+                    !actor.IsRulerPerson() && !actor.IsCityLeaderPerson() && actor.GetFaction()?.IsParty != true &&
                     IdeologyPopulationSystem.Get(actor) != to &&
                     (!from.HasValue || IdeologyPopulationSystem.Get(actor) == from.Value))
                 .ToList();

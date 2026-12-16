@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/EmpireFormationService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/EmpireFormationService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -39,7 +39,8 @@ public static class EmpireFormationService
     // 亡国后至少这么多年才能复国(乱世最短时长，见 MeetsRestoration)
     private const int RestorationMinYears = 20;
     private const float HegemonyRatio = 2f;
-    private const int FailureCooldownYears = 10;
+    // 筹备失败后几年内不再图帝业、大败与被超越的门槛(见 EmpireFormationRules)
+    private const int FailureCooldownYears = EmpireFormationRules.FailureCooldownYears;
     private const int FailureRenownPenalty = 30;
     private const int AllyJoinOpinion = 50;
     private const int GrudgeYears = 20;
@@ -66,10 +67,19 @@ public static class EmpireFormationService
 
     // 独立行省/旧王国可能实际占领了都城法理，却仍记在前任君主名下。
     // ReconcileMainTitle 只选择已持有的头衔，不能完成承接，因此再大也过不了称帝门槛。
+    // 有君主、且本国是他的主位(共主兼领过来的国不算)。按人认：纯数据君主(国官职任上者)原版 king 是空的，见 KingdomRulers
+    private static bool RulesAtHome(Realm kingdom)
+    {
+        // 原版 king 实体直接看(称帝检查逐国扫、调得多，不绕人物视图)
+        Person king = kingdom?.Ruler;
+        if (king?.Record != null && !king.IsGone() && king.Alive) return king.Realm == kingdom;
+        return KingdomRulers.Active && KingdomRulers.RealmOf(kingdom.RulerPerson()) == kingdom;
+    }
+
     internal static bool RepairFoundingTitle(Realm kingdom)
     {
-        if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.HasRuler() || !kingdom.HasCapital() ||
-            kingdom.Ruler?.Realm != kingdom || kingdom.IsEmpire() || kingdom.IsInEmpire() ||
+        if (kingdom?.Record == null || kingdom.IsGone() || !RulesAtHome(kingdom) || !kingdom.HasCapital() ||
+            kingdom.IsEmpire() || kingdom.IsInEmpire() ||
             FeudalVassalService.GetOverlord(kingdom) != null || TribalFissionService.OverlordOf(kingdom) != null ||
             kingdom.HasTakenAlliance() || AncientWarfareCompatibility.BlocksEmpireFormation(kingdom)) return false;
         if (kingdom.HasMainTitle()) return true;
@@ -77,18 +87,39 @@ public static class EmpireFormationService
         kingdom.GetRegime()?.SetAllowDiplomacy(true);
         // 此方法的法理承接规则不限定现代政体：须控制法理首府且可以合法不战而得，不抢现存国家的主法理。
         if (ModernStateFormationSystem.TryClaimSeatTitle(kingdom)) return true;
-        // 首府根本未立过法理时，达到通常称帝规模的国家可先立首府头衔，再照常筹备；不覆盖既有法理。
-        if (kingdom.Capital.hasTitle() || Population(kingdom) < MinimumPopulation || kingdom.Cities.Count < MinimumCities ||
+        // 自动补主法理(用户 2026-11-30 选：核心里两城以上的独立国卡在"没有主法理"的最多——都城挂在别国法理下、承袭不来，
+        // 以前到此为止，一辈子称不了帝)：先认本国握着首府、能不战而得的别的法理(不抢现存国家的主法理)
+        if (ClaimHeldSeat(kingdom)) return true;
+        // 达到通常称帝规模的国家另立头衔：首府没立过法理就立在首府，否则立在本国最大的一座还没立法理的城；不覆盖既有法理
+        if (Population(kingdom) < MinimumPopulation || kingdom.Cities.Count < MinimumCities ||
             ModClass.KINGDOM_TITLE_MANAGER == null || WorldLaws.BanEmpire.IsEnabled()) return false;
-        KingdomTitle title = ModClass.KINGDOM_TITLE_MANAGER.newKingdomTitle(kingdom.Capital);
+        City seat = !kingdom.Capital.hasTitle() ? kingdom.Capital
+            : kingdom.Cities.Where(city => city?.Record != null && !city.IsGone() && !city.hasTitle() &&
+                                           !AncientWarfareCompatibility.OwnsObject(city))
+                .OrderByDescending(CityPopulationSystem.GetBackgroundTotal).FirstOrDefault();
+        if (seat == null) return false;
+        KingdomTitle title = ModClass.KINGDOM_TITLE_MANAGER.newKingdomTitle(seat);
         if (title == null) return false;
-        title.owner = kingdom.Ruler;
-        kingdom.Ruler.AddOwnedTitle(title);
+        // 头衔按人记(见 TitleHolders)：君主没有实体也记到他名下
+        TitleHolders.Grant(kingdom.RulerPerson(), title);
         kingdom.SetMainTitle(title);
         EmpireCraft.Core.TranslateHelper.LogCreateTitle(kingdom, title);
         // 同"立法理"谋划：本国其余无法理的城一并收进来，否则称帝后帝国法理只有都城一座
         KingdomTitleManager.AddUntitledCities(title, kingdom);
         return kingdom.HasMainTitle();
+    }
+
+    // 本国握着首府、能不战而得的法理(都城所在那片之外的)，认来作主法理
+    private static bool ClaimHeldSeat(Realm kingdom)
+    {
+        foreach (City city in kingdom.Cities.ToList())
+        {
+            KingdomTitle title = city?.Record == null || city.IsGone() || !city.hasTitle() ? null : city.GetTitle();
+            if (title?.title_capital != city || !kingdom.CanAcquireDeJureTitleWithoutWar(title)) continue;
+            kingdom.InheritRealmTitles(title.FindRealmTitleHolder(), new[] { title.Key });
+            if (kingdom.HasMainTitle()) return true;
+        }
+        return false;
     }
 
     public static bool IsInFailureCooldown(Realm kingdom)
@@ -99,7 +130,7 @@ public static class EmpireFormationService
 
     public static EmpireFormationRoute GetBestRoute(Realm kingdom)
     {
-        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRuler()) return EmpireFormationRoute.None;
+        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRulerPerson()) return EmpireFormationRoute.None;
         string culture = CultureService.GetRealmCulture(kingdom);
         if (!CultureService.IsValidCulture(culture)) return EmpireFormationRoute.None;
         if (!IsAllianceRepresentative(kingdom, culture)) return EmpireFormationRoute.None;
@@ -161,7 +192,7 @@ public static class EmpireFormationService
     // 宗室复国：国王所在宗族曾是某个帝国的皇族，该帝国灭亡不满百年，且宗族眼下没有在统治任何帝国
     private static bool MeetsRestoration(Realm kingdom)
     {
-        SpecificClan clan = kingdom.Ruler?.GetSpecificClan();
+        SpecificClan clan = EmpireCraft.Core.FactionPeople.ClanOf(kingdom.RulerPerson());
         if (clan == null || !clan.HasHistoryEmpire()) return false;
         if (clan.empire_fall_timestamp < 0 || GameClock.YearsSince(clan.empire_fall_timestamp) > RestorationYears)
             return false;
@@ -182,7 +213,7 @@ public static class EmpireFormationService
         HashSet<Realm> bloc = GetBlocMembers(kingdom).ToHashSet();
         List<Realm> deJurePeers = EmpireWorld.Current.LiveRealms.Where(other =>
                 other != null && other != kingdom && !other.IsGone() &&
-                other.HasRuler() && other.Ruler?.Realm == other && other.Ruler != kingdom.Ruler &&
+                RulesAtHome(other) && !KingdomRulers.IsRulerOf(other.RulerPerson(), kingdom) &&
                 !other.IsEmpire() && !other.IsInEmpire() && FeudalVassalService.GetOverlord(other) == null &&
                 EmpireCoreManager.ContainsTitle(core, other.GetMainTitle()))
             .GroupBy(other => other.GetMainTitle().Key).Select(group => group.First()).ToList();
@@ -207,10 +238,9 @@ public static class EmpireFormationService
         IEnumerable<Realm> allies = kingdom.HasAlliance()
             ? kingdom.GetAlliance().MemberSet
             : Enumerable.Empty<Realm>();
-        IEnumerable<Realm> coRuled = kingdom.Ruler == null
-            ? Enumerable.Empty<Realm>()
-            : PersonalUnionService.GetRealms(kingdom.Ruler);
-        return new[] { kingdom }.Concat(allies).Concat(coRuled)
+        IEnumerable<Realm> coRuled = KingdomRulers.RealmsOf(kingdom.RulerPerson());
+        // 直属的附庸、傀儡、属地也算宗主一份(见 SubjectRules)：以前不算，宗主收了附庸反而凑不够称帝
+        return new[] { kingdom }.Concat(allies).Concat(coRuled).Concat(SubjectRules.DirectSubjects(kingdom))
             .Where(member => member != null && !member.IsGone() &&
                              (member == kingdom || !member.IsEmpire() && !member.IsInEmpire()))
             .Distinct();
@@ -223,7 +253,7 @@ public static class EmpireFormationService
     {
         if (kingdom?.HasAlliance() != true) return true;
         return !kingdom.GetAlliance().MemberSet.Any(member =>
-            member != null && member != kingdom && member.Ruler?.Realm == member &&
+            member != null && member != kingdom && RulesAtHome(member) &&
             string.Equals(CultureService.GetRealmCulture(member), culture, StringComparison.Ordinal) &&
             MeetsBaseRequirements(member) && !IsInFailureCooldown(member) &&
             KingdomExtension.IsStrongerEmpireCandidate(member, kingdom));
@@ -271,7 +301,7 @@ public static class EmpireFormationService
         HashSet<Realm> bloc = GetBlocMembers(kingdom).ToHashSet();
         return EmpireWorld.Current.LiveRealms.Where(other =>
                 other != null && other != kingdom && !bloc.Contains(other) && !other.IsGone() &&
-                other.HasRuler() && other.Ruler?.Realm == other &&
+                RulesAtHome(other) &&
                 !other.IsEmpire() && !other.IsInEmpire() && FeudalVassalService.GetOverlord(other) == null &&
                 string.Equals(CultureService.GetRealmCulture(other), culture, StringComparison.Ordinal))
             .ToList();
@@ -333,20 +363,32 @@ public static class EmpireFormationService
         data.empire_formation_route = route;
         data.empire_formation_started_timestamp = GameClock.Now;
         data.empire_formation_stronger_rivals = CountStrongerRivals(kingdom);
+        data.empire_formation_start_cities = kingdom.Cities?.Count ?? 0;
+        data.empire_formation_start_capital = kingdom.Capital?.Key ?? -1L;
     }
 
-    private static int CountStrongerRivals(Realm kingdom)
+    // 同文化独立国里国力超过本国 margin 倍的有几家
+    private static int CountStrongerRivals(Realm kingdom, float margin = 1f)
     {
         string culture = CultureService.GetRealmCulture(kingdom);
-        double power = GetBlocPower(kingdom);
+        double power = GetBlocPower(kingdom) * margin;
         return GetSameCultureIndependents(kingdom, culture).Count(other => GetBlocPower(other) > power);
     }
 
     // 称帝剧情的 check_should_continue。返回 false 即剧情中止；只有"筹备失败"才会进入冷却。
     public static bool ShouldContinuePreparation(Person actor)
     {
-        Realm kingdom = actor?.Realm;
-        if (kingdom == null || kingdom.IsGone() || !actor.IsRuler() || kingdom.Ruler != actor) return false;
+        Realm kingdom = KingdomRulers.RealmOf(actor) ?? actor?.Realm;
+        if (kingdom == null || kingdom.IsGone() || !KingdomRulers.IsRulerOf(PersonView.Of(actor), kingdom)) return false;
+        return ShouldContinuePreparation(kingdom);
+    }
+
+    // 按国判(君主改纯数据后筹备的那位君主多半没有实体，见 KingdomRulers)：君位空了即中止
+    public static bool ShouldContinuePreparation(Realm kingdom)
+    {
+        if (kingdom == null || kingdom.IsGone()) return false;
+        PersonView ruler = kingdom.RulerPerson();
+        if (!ruler.Alive) return false;
         // 国库转负属于筹备失败，其余基础资格变化仍直接取消。
         if (!MeetsBaseRequirements(kingdom, requireNonNegativeTreasury: false)) return false;
 
@@ -357,36 +399,40 @@ public static class EmpireFormationService
             reason = "empire_formation_fail_war";
         else if (kingdom.GetMoney() < 0)
             reason = "empire_formation_fail_money";
-        else if (CountStrongerRivals(kingdom) > data.empire_formation_stronger_rivals)
+        // 被超越：开筹时比本国强的不算，新冒出来、强出两成的才算(以前强一点点就算，打仗时国力来回起落，屡屡判败)
+        else if (CountStrongerRivals(kingdom, EmpireFormationRules.SurpassMargin) > data.empire_formation_stronger_rivals)
             reason = "empire_formation_fail_surpassed";
         else if (GetBestRoute(kingdom) == EmpireFormationRoute.None)
             reason = "empire_formation_fail_route";
         if (reason == null) return true;
 
-        FailPreparation(kingdom, actor, reason);
+        FailPreparation(kingdom, ruler, reason);
         return false;
     }
 
-    private static void FailPreparation(Realm kingdom, Person king, string reasonKey)
+    private static void FailPreparation(Realm kingdom, PersonView king, string reasonKey)
     {
         KingdomExtension.KingdomExtraData data = kingdom.GetOrCreate();
         data.empire_formation_failed_timestamp = GameClock.Now;
         data.empire_formation_route = EmpireFormationRoute.None;
         data.empire_formation_started_timestamp = -1d;
-        king.editRenown(-FailureRenownPenalty);
-        string content = string.Format(LM.Get("empire_formation_failed_history"), king.FullName(),
+        king.AddRenown(-FailureRenownPenalty);
+        string content = string.Format(LM.Get("empire_formation_failed_history"), king.Name,
             kingdom.GetKingdomName(), LM.Get(reasonKey));
-        king.RecordPersonalHistory(content);
+        king.Note(content);
         EmpireCraft.Core.TranslateHelper.LogEventMessage(content, kingdom);
         LogService.LogInfo(content);
     }
 
-    // 战争结束时对战败方调用：正在筹备称帝的国家会因此失败
+    // 战争结束时对战败方调用：正在筹备称帝的国家大败(丢了都城，或比开筹时少了三成以上的城)才因此失败。
+    // 以前输一场仗就算兵败失威，边境小仗、被拖进盟友的仗输了也算(用户 2026-11-30 选"筹备放宽")
     public static void OnWarLost(Realm kingdom)
     {
         if (kingdom == null || kingdom.IsGone()) return;
         KingdomExtension.KingdomExtraData data = kingdom.GetOrCreate();
-        if (data.empire_formation_started_timestamp >= 0)
+        if (data.empire_formation_started_timestamp < 0) return;
+        bool lostCapital = data.empire_formation_start_capital >= 0 && kingdom.Capital?.Key != data.empire_formation_start_capital;
+        if (lostCapital || EmpireFormationRules.MajorDefeat(data.empire_formation_start_cities, kingdom.Cities?.Count ?? 0))
             data.empire_formation_lost_war_timestamp = GameClock.Now;
     }
 
@@ -454,11 +500,12 @@ public static class EmpireFormationService
     public static string Diagnose(Realm kingdom)
     {
         if (kingdom?.Record == null || kingdom.IsGone()) return "国家已灭";
-        if (!kingdom.HasRuler() || kingdom.Ruler == null || kingdom.Ruler.IsGone()) return "没有君主";
+        if (!kingdom.HasRulerPerson()) return "没有君主";
         if (kingdom.GetRegime()?.type == EmpireCraft.Core.RegimeType.Modern) return "现代政体(不称帝，走组建政府)";
         if (ZhouEraSystem.BlocksRivalEmpire(kingdom)) return "周制：本文化已有周王朝";
         if (ConstitutionalSuccessionSystem.BlocksRivalThrone(kingdom)) return "万世一系：同一天下已有天皇在位(只能当将军)";
-        if (kingdom.Ruler.Realm != kingdom) return "君主兼领、本国另在别处";
+        if (PapacySystem.ScenarioSeeBarred(kingdom)) return "剧本里教宗国不称帝";
+        if (!RulesAtHome(kingdom)) return "君主兼领、本国另在别处";
         if (AncientWarfareCompatibility.BlocksEmpireFormation(kingdom)) return "古战兼容不许称帝";
         if (ZhouEraSystem.IsDetachedVassal(kingdom)) return "战国周诸侯(只称王)";
         if (TribalFissionService.IsTribal(kingdom)) return "原始政体的部落(只能打赢收部结成部落联盟)";
@@ -483,7 +530,7 @@ public static class EmpireFormationService
         if (OutmatchedByEmpire(kingdom, culture)) return "比不过同文化已有的帝国";
         EmpireFormationRoute route = GetBestRoute(kingdom);
         if (route == EmpireFormationRoute.None) return "没有称帝路线(不是本文化最强的候选)";
-        if (kingdom.Ruler.Plot?.IsActive() == true) return $"君主正忙别的剧情({kingdom.Ruler.Plot.GetKind()?.Id})，路线 {route}";
+        if (Schemes.Busy(kingdom.RulerPerson())) return $"君主正忙别的剧情({Schemes.Doing(kingdom.RulerPerson())})，路线 {route}";
         return $"条件都满足(路线 {route}{RealmNamingSystem.DominionNote(kingdom)})，等称帝剧情";
     }
 
@@ -523,7 +570,7 @@ public static class EmpireFormationService
         // 称帝要先推行本文明的称帝制度(见 HasImperialRule)
         if (!HasImperialRule(kingdom)) return false;
         if (requireNonNegativeTreasury && kingdom.GetMoney() < 0) return false;
-        if (!kingdom.HasRuler() || kingdom.Ruler == null || kingdom.Ruler.IsGone()) return false;
+        if (!kingdom.HasRulerPerson()) return false;
         if (kingdom.IsEmpire() || kingdom.IsInEmpire() || IsSubject(kingdom))
             return false;
         string culture = CultureService.GetRealmCulture(kingdom);
@@ -554,7 +601,7 @@ public static class EmpireFormationService
     {
         Alliance alliance = founder?.HasAlliance() == true ? founder.GetAlliance() : null;
         CompleteFormation(empire, founder, route, alliance, alliance?.MemberSet?.ToList(),
-            PersonalUnionService.GetRealms(founder?.Ruler));
+            KingdomRulers.RealmsOf(founder.RulerPerson()));
     }
 
     public static void CompleteFormation(Empire empire, Realm founder, EmpireFormationRoute route,
@@ -568,15 +615,18 @@ public static class EmpireFormationService
 
         // 华夏有别家怀着传国玉玺时称帝，开国天命 -10(见 ImperialSealSystem)
         empire.data.Mandate = Math.Max(40, GetInitialMandate(route) + ImperialSealSystem.FoundingMandateAdjustment(founder));
-        string content = string.Format(LM.Get("empire_formation_route_history"), founder.Ruler?.FullName() ?? "",
-            GetRouteName(route), empire.GetEmpireName());
-        empire.RecordHistory(directContent: content, actorId: founder.Ruler?.Key ?? -1L, kingdomId: founder.Key);
+        bool king = WesternTitles.StyledAsKingdom(empire);
+        string content = string.Format(LM.Get(WesternTitles.KingKey("empire_formation_route_history", king)), founder.RulerPerson().Name,
+            LM.Get(WesternTitles.KingKey($"empire_formation_route_{route}", king)), empire.GetEmpireName());
+        empire.RecordHistory(directContent: content, actorId: founder.RulerPerson().Id, kingdomId: founder.Key);
         EmpireCraft.Core.TranslateHelper.LogEventMessage(content, founder);
         // 阿拉伯帝国称帝就是哈里发国：国教不是伊斯兰的当场定教(见 CaliphateFaith)
         CaliphateFaith.TrySettle(empire);
 
         var dissenters = new List<Realm>();
         ResolveAllianceMembers(empire, founder, foundingAlliance, allianceMembers, coRuledRealms, dissenters);
+        // 法理在本帝国里的附庸、傀儡改为成员国(见 SubjectRules.AbsorbSubjects)
+        SubjectRules.AbsorbSubjects(empire, founder);
         // 帝国与同盟不兼容：成员表态完毕后，开国者原来的同盟立即解散
         if (foundingAlliance?.Alive == true && foundingAlliance.MemberSet.Contains(founder))
             EmpireWorld.Current.DissolveAlliance(foundingAlliance);
@@ -627,7 +677,8 @@ public static class EmpireFormationService
             {
                 LeaveFoundingAlliance(alliance, member);
                 member.JoinTakenAlliance(empire, pForce: true);
-                key = "empire_formation_ally_tributary";
+                // 称臣没成(法则禁止朝贡等)：只记退盟
+                key = member.GetTakenAllianceEmpire() == empire ? "empire_formation_ally_tributary" : "empire_formation_ally_parted";
             }
             else if (opinion >= 0)
             {
@@ -641,8 +692,8 @@ public static class EmpireFormationService
                 dissenters.Add(member);
                 key = "empire_formation_ally_left";
             }
-            empire.RecordHistory(directContent: string.Format(LM.Get(key), member.GetKingdomName(),
-                empire.GetEmpireName()), kingdomId: member.Key);
+            empire.RecordHistory(directContent: string.Format(LM.Get(WesternTitles.KingKey(key, WesternTitles.StyledAsKingdom(empire))),
+                member.GetKingdomName(), empire.GetEmpireName()), kingdomId: member.Key);
         }
     }
 
@@ -674,13 +725,15 @@ public static class EmpireFormationService
                     frontier.Enqueue(neighbour);
                 }
             }
-            if (group.Count < 2) continue;
+            // 世界法则「禁止AI结盟」(见 DiplomacyLaws)
+            if (group.Count < 2 || DiplomacyLaws.AllianceBlocked) continue;
             Alliance alliance = EmpireWorld.Current.NewAlliance(group[0], group[1]);
             if (alliance == null) continue;
             ModAllianceService.Mark(alliance);
             alliance.SetName(string.Format(LM.Get("empire_formation_anti_alliance_name"), empire.GetEmpireName()));
             foreach (Realm member in group.Skip(2)) alliance.Join(member, true, true);
-            empire.RecordHistory(directContent: string.Format(LM.Get("empire_formation_anti_alliance"),
+            empire.RecordHistory(directContent: string.Format(LM.Get(WesternTitles.KingKey("empire_formation_anti_alliance",
+                    WesternTitles.StyledAsKingdom(empire))),
                 string.Join("、", group.Select(kingdom => kingdom.GetKingdomName())), empire.GetEmpireName()));
         }
     }

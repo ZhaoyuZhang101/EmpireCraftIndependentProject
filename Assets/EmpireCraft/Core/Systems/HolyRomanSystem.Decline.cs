@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/HolyRomanSystem.Decline.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Western/HolyRomanSystem.Decline.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -90,11 +90,11 @@ public static partial class HolyRomanSystem
     private static void Abdicate(Empire empire, HolyRomanState state)
     {
         Realm core = empire.CoreKingdom;
-        Person emperor = empire.Emperor;
-        string text = string.Format(LM.Get("hre_dissolve_history"), emperor?.FullName() ?? core.GetKingdomName(),
+        PersonView emperor = empire.EmperorPerson;
+        string text = string.Format(LM.Get("hre_dissolve_history"), EmperorName(empire),
             empire.GetEmpireFullName());
         Record(empire, text);
-        emperor?.RecordPersonalHistory(text);
+        if (emperor.Exists) emperor.Note(text);
         foreach (Realm member in Members(empire))
         {
             Regime regime = member.GetRegime();
@@ -215,7 +215,8 @@ public static partial class HolyRomanSystem
     {
         List<Realm> group = realms.Where(kingdom => kingdom?.Record != null && !kingdom.IsGone() && !kingdom.IsInEmpire() &&
                                                       !kingdom.IsEmpire()).ToList();
-        if (group.Count < 2) return;
+        // 世界法则「禁止AI结盟」：只受保护、不结保护同盟
+        if (group.Count < 2 || DiplomacyLaws.AllianceBlocked) return;
         try
         {
             Realm head = group[0];

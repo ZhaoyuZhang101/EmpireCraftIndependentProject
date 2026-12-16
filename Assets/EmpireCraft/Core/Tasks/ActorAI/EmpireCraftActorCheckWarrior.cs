@@ -96,6 +96,8 @@ public class EmpireCraftActorCheckWarrior : GameAIActorBase
 
     private static readonly Queue<KingdomRecruitJob> _recruitJobs = new();
     private static readonly HashSet<long> _queuedRecruitKingdomIds = new();
+    // 「建筑不受损」改过的物种资产 → 原来的 can_attack_buildings
+    private static readonly Dictionary<PersonKind, bool> _attackBuildings = new();
 
     public static void ClearRuntimeState()
     {
@@ -120,22 +122,34 @@ public class EmpireCraftActorCheckWarrior : GameAIActorBase
         if (pActor == null || pActor.IsGone())
             return BehResult.Continue;
 
-        if (pActor.IsRuler())
+        // 君主不当兵(君主改纯数据的国里为办事落成的君主实体 isKing 是假，见 KingdomRulerChecks)
+        if (pActor.IsRulerPerson())
         {
             pActor.StopBeingWarrior();
         }
 
-        if (EmpireCraftWorldLawLibrary
-            .empirecraft_law_prevent_building_destroy
-            .isEnabled())
+        // 物种资产是全物种共用的：开着「建筑不受损」时关掉攻城并记下原值，法则关了按原值还回去
+        // (以前关掉就不还，法则关了也不攻建筑——用户 2026-12-08 "世界法则不生效")
+        PersonKind species = pActor.Asset;
+        if (species != null)
         {
-            pActor.Asset.can_attack_buildings = false;
+            if (WorldLaws.PreventBuildingDestroy.IsEnabled())
+            {
+                if (!_attackBuildings.ContainsKey(species)) _attackBuildings[species] = species.can_attack_buildings;
+                species.can_attack_buildings = false;
+            }
+            else if (_attackBuildings.Count > 0 && _attackBuildings.TryGetValue(species, out bool original))
+            {
+                species.can_attack_buildings = original;
+                _attackBuildings.Remove(species);
+            }
         }
 
         if (!pActor.IsFitToRule()) return BehResult.Continue;
         if (!pActor.HasRealm()) return BehResult.Continue;
-        if (pActor.IsRuler()) return BehResult.Continue;
-        if (pActor.IsCityLeader()) return BehResult.Continue;
+        if (pActor.IsRulerPerson()) return BehResult.Continue;
+        // 城主不当兵(纯净地图下城主是城官职任上者，原版 isCityLeader 认不出他落成的实体，见 CityLeaderChecks)
+        if (EmpireCraft.Core.CityLeaderChecks.IsCityLeaderPerson(pActor)) return BehResult.Continue;
         if (!pActor.IsAdult()) return BehResult.Continue;
         if (!pActor.HasCity()) return BehResult.Continue;
         if (pActor.IsWarrior()) return BehResult.Continue;
@@ -497,6 +511,7 @@ public class EmpireCraftActorCheckWarrior : GameAIActorBase
         state.candidates.AddRange(femalesWithoutLover);
         state.candidates.AddRange(femalesWithLover);
     }
+#endif
 
     private static bool TryMakeWarrior(
         City city,
@@ -536,6 +551,7 @@ public class EmpireCraftActorCheckWarrior : GameAIActorBase
         }
     }
 
+#if EC_PENDING
     private static bool CanEmergencyMobilizeKingdom(
         Realm kingdom)
     {
@@ -577,8 +593,8 @@ public class EmpireCraftActorCheckWarrior : GameAIActorBase
         }
 
         if (actor.IsWarrior() ||
-            actor.IsRuler() ||
-            actor.IsCityLeader() ||
+            actor.IsRulerPerson() ||
+            EmpireCraft.Core.CityLeaderChecks.IsCityLeaderPerson(actor) ||
             !actor.IsAdult() ||
             !actor.IsFitToRule())
         {
@@ -891,7 +907,7 @@ public class EmpireCraftActorCheckWarrior : GameAIActorBase
             try
             {
                 if (actor.IsWarrior() &&
-                    !actor.IsRuler() &&
+                    !actor.IsRulerPerson() &&
                     !actor.IsCityLeader())
                 {
                     actor.ClearFrontLineMoveTarget();
@@ -978,6 +994,8 @@ public class EmpireCraftActorCheckWarrior : GameAIActorBase
 #if EC_PENDING
     private static void TryNormalRecruit(Person pActor)
     {
+        // 关闭军团统领实体：不把小人征成士兵(2026-12-08 用户：世界法则不生效)
+        if (EmpireCraft.Core.CorpsSystem.NoMilitaryUnits) return;
         Realm pKingdom = pActor.Realm;
 
         if (!pKingdom.IsInEmpire())

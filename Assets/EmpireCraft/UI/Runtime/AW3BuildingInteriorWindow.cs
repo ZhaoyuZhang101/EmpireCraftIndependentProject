@@ -8,31 +8,22 @@ using UnityEngine.UIElements;
 namespace EmpireCraft.UI
 {
     /// <summary>
-    /// Interactive Lacquer & Gold 3D Cutaway Building Interior window:
+    /// 房屋内构：外框照外壳样式，当中是剖开的 3D 屋子。
     /// Shows inside any clicked house, residence, workshop, market, granary, watchtower, or hall —
     /// who is inside, their kinship/role/vitals, and what each 3D resident is actively doing right now!
     /// </summary>
     public sealed class AW3BuildingInteriorWindow : IHudWindow, IDisposable
     {
-        static readonly Color32 BgDark = new Color32(22, 17, 15, 255);
-        static readonly Color32 CardBg = new Color32(32, 25, 21, 255);
-        static readonly Color32 CardSelectedBg = new Color32(54, 41, 30, 255);
-        static readonly Color32 BorderMuted = new Color32(94, 76, 62, 255);
-        static readonly Color32 BorderGold = new Color32(226, 184, 88, 255);
-        static readonly Color32 TextIvory = new Color32(246, 237, 218, 255);
-        static readonly Color32 TextGold = new Color32(238, 198, 108, 255);
-        static readonly Color32 TextMuted = new Color32(176, 160, 142, 255);
+        static readonly Color32 BgDark = ShellColors.Cell, CardBg = ShellColors.Card, CardSelectedBg = ShellColors.CellOn, BorderMuted = ShellColors.CardRing, BorderGold = ShellColors.RingOn,
+            TextIvory = ShellColors.Text, TextGold = ShellColors.Gold, TextMuted = ShellColors.Muted;
 
-        public VisualElement Root { get; }
+        public VisualElement Root => frame.Root;
         public bool CurrentIsLive => true;
-        public HudFloatingPanel Floating => floating;
+        public HudFloatingPanel Floating => frame.Floating;
         public BuildingInteriorSnapshot Snapshot => snapshot;
         public BuildingInteriorStage Stage => stage;
 
-        HudFloatingPanel floating;
-        readonly VisualElement titleBar;
-        readonly Label titleLabel;
-        readonly Label subtitleLabel;
+        readonly ShellFrame frame;
         readonly VisualElement stageHost;
         readonly Image stageImage;
         readonly VisualElement bubbleBox;
@@ -60,42 +51,13 @@ namespace EmpireCraft.UI
             this.onOpenPerson = onOpenPerson;
             stage = new BuildingInteriorStage(1024, 500);
 
-            Root = new VisualElement();
-            Root.AddToClassList("ec-frame");
-            Root.AddToClassList("ec-win");
-            Root.AddToClassList("ec-arc");
-            Root.style.width = 1040;
-            Root.style.height = 694;
-
-            titleBar = new VisualElement { tooltip = "按住标题栏可拖动窗口" };
-            titleBar.AddToClassList("ec-win-tb");
-            titleBar.Add(Hud.Icon("TabPopulation"));
-            titleLabel = Hud.Text("房屋内构观察", "ec-win-title");
-            titleBar.Add(titleLabel);
-
-            subtitleLabel = new Label("");
-            subtitleLabel.style.fontSize = 11;
-            subtitleLabel.style.color = (Color)TextMuted;
-            subtitleLabel.style.marginLeft = 8;
-            subtitleLabel.style.flexGrow = 1;
-            titleBar.Add(subtitleLabel);
-
-            titleBar.Add(Hud.Button("ec-win-min", null, "−", () => SetCollapsed(true)));
-            titleBar.Add(Hud.Button("ec-win-close", null, "×", () => { Dispose(); this.onClose?.Invoke(); }));
-            Root.Add(titleBar);
-
-            var body = new VisualElement();
-            body.style.flexGrow = 1;
-            body.style.flexDirection = FlexDirection.Column;
-            body.style.paddingLeft = 10;
-            body.style.paddingRight = 10;
-            body.style.paddingTop = 8;
-            body.style.paddingBottom = 8;
+            frame = new ShellFrame("aw3_building_interior", "房屋内构观察", "houses", () => { Dispose(); this.onClose?.Invoke(); }, null);
+            var body = frame.Column();
 
             // 1. Live 3D Cutaway Room Stage
             stageHost = new VisualElement();
             stageHost.style.position = Position.Relative;
-            stageHost.style.height = 382;
+            stageHost.style.height = 434;
             stageHost.style.backgroundColor = (Color)BgDark;
             SetBorder(stageHost, 2, BorderMuted);
             stageHost.style.overflow = Overflow.Hidden;
@@ -148,12 +110,12 @@ namespace EmpireCraft.UI
             // Floating Selected Occupant Activity Bubble (projected over 3D head!)
             bubbleBox = new VisualElement { pickingMode = PickingMode.Ignore };
             bubbleBox.style.position = Position.Absolute;
-            bubbleBox.style.width = 330;
+            bubbleBox.style.width = 440;
             bubbleBox.style.paddingLeft = 9;
             bubbleBox.style.paddingRight = 9;
             bubbleBox.style.paddingTop = 6;
             bubbleBox.style.paddingBottom = 7;
-            bubbleBox.style.backgroundColor = (Color)new Color32(26, 20, 16, 240);
+            bubbleBox.style.backgroundColor = (Color)ShellColors.Alpha(ShellColors.Slot, .95f);
             SetBorder(bubbleBox, 2, BorderGold);
             bubbleBox.style.borderLeftWidth = 4;
 
@@ -163,21 +125,25 @@ namespace EmpireCraft.UI
             bHeadRow.style.marginBottom = 3;
 
             bubbleHeader = new Label("");
-            bubbleHeader.style.fontSize = 12;
+            bubbleHeader.style.fontSize = 15;
             bubbleHeader.style.color = (Color)TextGold;
+            bubbleHeader.style.flexShrink = 1;
+            bubbleHeader.style.overflow = Overflow.Hidden;
+            bubbleHeader.style.textOverflow = TextOverflow.Ellipsis;
             bHeadRow.Add(bubbleHeader);
 
             bubbleAct = new Label("");
-            bubbleAct.style.fontSize = 11;
+            bubbleAct.style.fontSize = 14;
             bubbleAct.style.color = (Color)TextIvory;
-            bubbleAct.style.backgroundColor = (Color)new Color32(72, 52, 34, 255);
+            bubbleAct.style.backgroundColor = (Color)ShellColors.CellOn;
             bubbleAct.style.paddingLeft = 5;
             bubbleAct.style.paddingRight = 5;
+            bubbleAct.style.flexShrink = 0;
             bHeadRow.Add(bubbleAct);
             bubbleBox.Add(bHeadRow);
 
             bubbleSpeech = new Label("");
-            bubbleSpeech.style.fontSize = 12;
+            bubbleSpeech.style.fontSize = 15;
             bubbleSpeech.style.color = (Color)TextIvory;
             bubbleSpeech.style.whiteSpace = WhiteSpace.Normal;
             bubbleBox.Add(bubbleSpeech);
@@ -189,9 +155,9 @@ namespace EmpireCraft.UI
                 int slot = i;
                 var pin = new Label("");
                 pin.style.position = Position.Absolute;
-                pin.style.fontSize = 11;
+                pin.style.fontSize = 14;
                 pin.style.color = (Color)TextIvory;
-                pin.style.backgroundColor = (Color)new Color32(24, 19, 16, 218);
+                pin.style.backgroundColor = (Color)ShellColors.Alpha(ShellColors.Slot, .85f);
                 SetBorder(pin, 1, BorderMuted);
                 pin.style.paddingLeft = 5;
                 pin.style.paddingRight = 5;
@@ -208,9 +174,9 @@ namespace EmpireCraft.UI
             hint.style.position = Position.Absolute;
             hint.style.right = 8;
             hint.style.top = 6;
-            hint.style.fontSize = 11;
-            hint.style.color = (Color)new Color32(215, 198, 168, 210);
-            hint.style.backgroundColor = (Color)new Color32(20, 16, 14, 180);
+            hint.style.fontSize = 14;
+            hint.style.color = (Color)ShellColors.Muted;
+            hint.style.backgroundColor = (Color)ShellColors.Alpha(ShellColors.Slot, .8f);
             hint.style.paddingLeft = 6;
             hint.style.paddingRight = 6;
             hint.style.paddingTop = 2;
@@ -227,14 +193,14 @@ namespace EmpireCraft.UI
             controlsHost.style.marginBottom = 7;
 
             atmosphereLabel = new Label("");
-            atmosphereLabel.style.fontSize = 11;
+            atmosphereLabel.style.fontSize = 14;
             atmosphereLabel.style.color = (Color)TextMuted;
             atmosphereLabel.style.flexShrink = 1;
             body.Add(controlsHost);
 
             // 3. Clickable Indoor Residents Cards Row (谁在里面、身份亲属与当前在干嘛)
             var rosterHeader = new Label("室内人物一览（点击切换聚焦）");
-            rosterHeader.style.fontSize = 11;
+            rosterHeader.style.fontSize = 14;
             rosterHeader.style.color = (Color)TextGold;
             rosterHeader.style.marginBottom = 4;
             body.Add(rosterHeader);
@@ -255,32 +221,19 @@ namespace EmpireCraft.UI
             scroll.Add(rosterRow);
             body.Add(scroll);
 
-            Root.Add(body);
         }
 
-        public bool IsCollapsed => floating != null && floating.IsCollapsed;
+        public bool IsCollapsed => frame.IsCollapsed;
 
-        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null)
-        {
-            if (floating != null) return;
-            floating = new HudFloatingPanel(
-                "aw3_building_interior",
-                Root, container, titleBar,
-                "TabPopulation",
-                snapshot != null ? snapshot.BuildingName : "房屋内构",
-                rightAligned: false, bottomAligned: false,
-                dragOnPanelSurface: false, persist: false,
-                onCollapsedChanged: onCollapsedChanged);
-        }
+        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null) => frame.AttachFloating(container, onCollapsedChanged);
 
-        public void SetCollapsed(bool collapsed) => floating?.SetCollapsed(collapsed, save: false);
+        public void SetCollapsed(bool collapsed) => frame.SetCollapsed(collapsed);
 
         public void LoadSnapshot(BuildingInteriorSnapshot snap)
         {
             snapshot = snap;
             if (snap == null) return;
-            titleLabel.text = snap.BuildingName;
-            subtitleLabel.text = snap.Subtitle;
+            frame.SetTitle(string.IsNullOrEmpty(snap.Subtitle) ? snap.BuildingName : snap.BuildingName + " · " + snap.Subtitle);
             atmosphereLabel.text = snap.AtmosphereNote;
             stage.Load(snap);
             RebuildControls();
@@ -322,6 +275,7 @@ namespace EmpireCraft.UI
                 int pid = sel.RecordedPersonId;
                 btns.Add(Arc.Chip("查看宗族族谱", false, () => onOpenPerson.Invoke(pid)));
             }
+            ShellSkin.Apply(btns);
             controlsHost.Add(btns);
         }
 
@@ -336,14 +290,14 @@ namespace EmpireCraft.UI
                 bool isSel = i == stage.SelectedIndex;
 
                 var card = new VisualElement();
-                card.style.width = 234;
+                card.style.width = 270;
                 card.style.marginRight = 8;
                 card.style.paddingLeft = 9;
                 card.style.paddingRight = 9;
                 card.style.paddingTop = 7;
                 card.style.paddingBottom = 7;
                 card.style.backgroundColor = (Color)(isSel ? CardSelectedBg : CardBg);
-                SetBorder(card, 1, isSel ? BorderGold : BorderMuted);
+                SetBorder(card, 2, isSel ? BorderGold : BorderMuted);
                 card.style.borderLeftWidth = 4;
                 card.style.borderLeftColor = Hud.Rgb(occ.RobeRgb);
 
@@ -353,21 +307,22 @@ namespace EmpireCraft.UI
                 topRow.style.marginBottom = 3;
 
                 var nameLbl = new Label($"{occ.Name}（{(occ.Female ? "女" : "男")} · {occ.Age}岁）");
-                nameLbl.style.fontSize = 12;
+                nameLbl.style.fontSize = 15;
                 nameLbl.style.color = (Color)(isSel ? TextGold : TextIvory);
                 topRow.Add(nameLbl);
                 card.Add(topRow);
 
                 var roleLbl = new Label($"{occ.RoleTitle} · {occ.KinshipNote}");
-                roleLbl.style.fontSize = 11;
+                roleLbl.style.fontSize = 14;
                 roleLbl.style.color = (Color)TextMuted;
                 roleLbl.style.marginBottom = 4;
+                roleLbl.style.whiteSpace = WhiteSpace.Normal;
                 card.Add(roleLbl);
 
                 var actBadge = new Label($"正在：{occ.ActivityTitle}");
-                actBadge.style.fontSize = 11;
-                actBadge.style.color = (Color)new Color32(242, 224, 174, 255);
-                actBadge.style.backgroundColor = (Color)new Color32(58, 44, 30, 255);
+                actBadge.style.fontSize = 14;
+                actBadge.style.color = (Color)ShellColors.Cream;
+                actBadge.style.backgroundColor = (Color)ShellColors.Cell;
                 actBadge.style.paddingLeft = 5;
                 actBadge.style.paddingRight = 5;
                 actBadge.style.paddingTop = 2;
@@ -376,14 +331,14 @@ namespace EmpireCraft.UI
                 card.Add(actBadge);
 
                 var detailLbl = new Label(occ.ActivityDetail);
-                detailLbl.style.fontSize = 11;
+                detailLbl.style.fontSize = 14;
                 detailLbl.style.color = (Color)TextIvory;
                 detailLbl.style.whiteSpace = WhiteSpace.Normal;
                 detailLbl.style.flexGrow = 1;
                 card.Add(detailLbl);
 
                 var vitalsLbl = new Label($"健康 {occ.Health}  ·  饱食 {occ.Satiety}");
-                vitalsLbl.style.fontSize = 10;
+                vitalsLbl.style.fontSize = 13;
                 vitalsLbl.style.color = (Color)TextMuted;
                 vitalsLbl.style.marginTop = 4;
                 card.Add(vitalsLbl);
@@ -398,8 +353,8 @@ namespace EmpireCraft.UI
             if (snapshot == null) return;
             float w = stageHost.resolvedStyle.width;
             float h = stageHost.resolvedStyle.height;
-            if (float.IsNaN(w) || w < 100f) w = 1016f;
-            if (float.IsNaN(h) || h < 100f) h = 382f;
+            if (float.IsNaN(w) || w < 100f) w = 1156f;
+            if (float.IsNaN(h) || h < 100f) h = 434f;
 
             var sel = SelectedOccupant();
             if (sel != null)
@@ -413,7 +368,7 @@ namespace EmpireCraft.UI
                 Vector2 vp = stage.ViewportPosOfOccupantHead(stage.SelectedIndex);
                 float sx = vp.x * w;
                 float sy = (1f - vp.y) * h;
-                float bw = 330f;
+                float bw = 440f;
                 float bh = 78f;
                 float left = Mathf.Clamp(sx - bw * 0.5f, 10f, w - bw - 10f);
                 float top = Mathf.Clamp(sy - bh - 12f, 28f, h - bh - 10f);

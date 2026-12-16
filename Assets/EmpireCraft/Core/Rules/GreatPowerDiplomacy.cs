@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/GreatPowerDiplomacy.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Diplomacy/GreatPowerDiplomacy.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Vector2 = EmpireCraft.Core.EcVector2;
 using System;
@@ -12,7 +12,11 @@ namespace EmpireCraft.Core
 //   · 两个皇帝：同一文明(同天下，见 CultureService.SameKin)的两个帝国是宿敌(-200)；不同文明的帝国按远近相忌——
 //     都城相距远的几乎无碍(-5)，中等(-20)，近的(-50)；通达层算好后(用户 2026-11-06 同意，见 ConnectivitySystem)不量都城直线距离，
 //     按两国人员往来的隔绝度(隔着高原大漠的算远)：≥0.8 −5、≥0.5 −20，否则 −50；
-//   · 通好：不同文明的两个帝国不在打仗、好感不太坏时，每年有机会遣使通好(有共同的敌人时更容易)——互认对方的称号
+//   · 通好：不同文明的两个帝国不在打仗、两边好感都到亲善(25，有共同的敌人放宽到 0)时，每年有机会遣使通好，
+//     好感越高越容易(用户 2026-12-14 "这不应该是好感度高之后的结果吗"；以前好感不低于 -60 就掷 8%。数值见 ConnectivityConfig.PactChance)——互认对方的称号
+//     群友 2026-12-14 "能不能别通好了""世界和平了"(法蒂玛同拜占庭、神圣罗马都通好，约满就续，神圣罗马还依约助法蒂玛打拜占庭)：
+//     信仰相斥的(各奉各的排他之教、不是同一本宗)没有共同的敌人不通好；一个帝国同时至多与 pact_max_partners(2)国通好；
+//     约满后隔 pact_renew_gap_years(20)年才再议；来犯的与本国同教、通好之国却是异教的，不出兵
 //     (皇帝、大可汗、哈里发、元首……)，三十年内互不侵犯(见 WarGate、WarTargetPatch)、好感 +40；
 //     一方遭第三国攻打，另一方没在打仗、过得了开战闸门时，每月有机会依约出兵相助；
 //   · 只与够得着的帝国通好、只援够得着的仗(用户 2026-11-04 "超远距离外交的bug"；以前任意两个不同文明的帝国都能通好、隔半个地图出兵)：
@@ -22,7 +26,7 @@ namespace EmpireCraft.Core
 public static class GreatPowerDiplomacy
 {
     private const int PactYears = 30, PactOpinion = 40;
-    private const float PactChance = 0.08f, CommonEnemyChance = 0.4f, AidChance = 0.15f, MinOpinion = -60f;
+    private const float AidChance = 0.15f;
     // 同一天下的两个皇帝：-999 → -200(用户 2026-10-21 选"同天下帝国不再死斗")。仍是宿敌、好感照样压到谈不拢，
     // 但不再是什么都抵不过的死仇；罗马天下有六个文化、最多并立六个帝国，以前彼此 -999，西欧内耗最重。华夏、乌玛一样
     private const int SameCivilizationRivalry = -200;
@@ -76,39 +80,80 @@ public static class GreatPowerDiplomacy
         double now = GameClock.Now;
         if (_lastScan >= 0d && now >= _lastScan && GameClock.YearsSince(_lastScan) < 1) return;
         _lastScan = now;
-        List<Empire> empires = ModClass.EMPIRE_MANAGER.Where(empire => empire?.data != null && !empire.IsGone() &&
-            !empire.IsArchived() && empire.CoreKingdom?.Record != null && !empire.CoreKingdom.IsGone()).ToList();
-        for (int i = 0; i < empires.Count; i++)
-        for (int j = i + 1; j < empires.Count; j++)
+        // 逐对分帧做，次序照旧
+        Yearly.StartEach(Pairs, pair =>
         {
+            (Empire a, Empire b) = pair;
+            if (!Counts(a) || !Counts(b)) return;
             try
             {
-                Consider(empires[i], empires[j]);
+                Consider(a, b);
             }
             catch (Exception exception)
             {
-                LogService.LogWarning($"[EmpireCraft][通好] {empires[i].GetEmpireName()}、{empires[j].GetEmpireName()} 结算失败: {exception.Message}");
+                LogService.LogWarning($"[EmpireCraft][通好] {a.GetEmpireName()}、{b.GetEmpireName()} 结算失败: {exception.Message}");
             }
-        }
+        }, batch: 12);
+    }
+
+    private static readonly YearlySlices Yearly = new("年度扫描·大国通好·分帧");
+
+    private static bool Counts(Empire empire) => empire?.data != null && !empire.IsGone() && !empire.IsArchived() &&
+                                                 empire.CoreKingdom?.Record != null && !empire.CoreKingdom.IsGone();
+
+    private static List<(Empire, Empire)> Pairs()
+    {
+        List<Empire> empires = ModClass.EMPIRE_MANAGER.Where(Counts).ToList();
+        var pairs = new List<(Empire, Empire)>();
+        for (int i = 0; i < empires.Count; i++)
+        for (int j = i + 1; j < empires.Count; j++) pairs.Add((empires[i], empires[j]));
+        return pairs;
     }
 
     private static void Consider(Empire a, Empire b)
     {
         Realm ca = a.CoreKingdom, cb = b.CoreKingdom;
         if (Active(a, b) || SameCivilization(ca, cb) || ca.IsAtWarWith(cb) || BarredByConquest(ca, cb)) return;
-        float opinion = EmpireWorld.Current.Diplomacy?.GetOpinion(ca, cb)?.Total ?? 0f;
-        if (opinion < MinOpinion) return;
+        ConnectivityConfig config = ConnectivitySystem.Config;
+        // 约满不久的不续；手上的约已经够数的不再添
+        if (Pacts(a).TryGetValue(b.Key, out double last) && last >= 0d &&
+            GameClock.YearsSince(last) < PactYears + config.pact_renew_gap_years) return;
+        if (ActiveCount(a) >= config.pact_max_partners || ActiveCount(b) >= config.pact_max_partners) return;
+        // 交情到了才通好：两边好感都要够(取低的一边)，越好越容易
+        int opinionA = EmpireWorld.Current.Diplomacy?.GetOpinion(ca, cb)?.Total ?? 0;
+        int opinionB = EmpireWorld.Current.Diplomacy?.GetOpinion(cb, ca)?.Total ?? 0;
+        if (Math.Min(opinionA, opinionB) < config.pact_min_opinion_common_enemy) return;
         bool common = ca.GetEnemies().Intersect(cb.GetEnemies()).Any();
-        if (EcRandom.value >= (common ? CommonEnemyChance : PactChance)) return;
+        if (EcRandom.value >= config.PactChance(opinionA, opinionB, common, RivalFaith(ca, cb))) return;
         // 够不着的不通好(见类头)：先掷机会再量远近，省得每年两两都量
         if (!(ConnectivitySystem.CanContactEither(ca, cb) ?? WarReach.Reachable(ca, cb))) return;
         double now = GameClock.Now;
         Pacts(a)[b.Key] = now;
         Pacts(b)[a.Key] = now;
-        string text = string.Format(LM.Get("great_power_pact_history"), a.GetEmpireName(), b.GetEmpireName(), Title(ca), Title(cb));
+        bool modern = StateModernization.IsModernPower(ca) && StateModernization.IsModernPower(cb);
+        string text = string.Format(LM.Get(modern ? "great_power_pact_history_modern" : "great_power_pact_history"), a.GetEmpireName(), b.GetEmpireName(), Title(ca), Title(cb));
         a.RecordHistory(directContent: text, kingdomId: ca.Key);
         b.RecordHistory(directContent: text, kingdomId: cb.Key);
         TranslateHelper.LogEventMessage(text, ca);
+    }
+
+    private static int ActiveCount(Empire empire)
+    {
+        int count = 0;
+        foreach (long id in Pacts(empire).Keys)
+        {
+            Empire other = ModClass.EMPIRE_MANAGER.Get(id);
+            if (other?.data != null && !other.IsGone() && Active(empire, other)) count++;
+        }
+        return count;
+    }
+
+    // 信仰相斥：两国国教不是同一本宗(教派随本宗，见 ReligionSphere.Root)，且至少一方奉排他之教
+    private static bool RivalFaith(Realm a, Realm b)
+    {
+        Religion ra = ReligionSphere.Root(a?.Religion), rb = ReligionSphere.Root(b?.Religion);
+        if (ra?.data == null || rb?.data == null || ra == rb) return false;
+        return ReligionFaith.IsExclusive(ra) || ReligionFaith.IsExclusive(rb);
     }
 
     // 编旗的政权(入关前的后金也算)要入主中原：不与华夏各朝通好(一纸三十年互不侵犯，入关就打不下去了)
@@ -146,6 +191,8 @@ public static class GreatPowerDiplomacy
             if (attacker?.Record == null || attacker.IsGone() || EmpirePeacePatch.HasLeft(core, war, joiningAttackers: false) ||
                 WarSituation.TooBusyForWar(core) || CorpsSystem.CannotFundWar(core) || !WarGate.CanDeclare(core, attacker) ||
                 !WarReach.Reachable(core, attacker)) continue;
+            // 不帮异教打同教
+            if (RivalFaith(core, ally) && !RivalFaith(core, attacker)) continue;
             war.JoinDefenders(core);
             if (!war.Defenders.Contains(core)) continue;
             TranslateHelper.LogEventMessage(string.Format(LM.Get("great_power_aid"), empire.GetEmpireName(),

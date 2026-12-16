@@ -75,6 +75,10 @@ public static class DataManager
         {
             InitialRegimeForAll();
             RepairTemplateNamesWithoutSave();
+            // 没有模组存档(原版档、模组档丢了)也转：不然这些城留着原版城主实体，与别的档两样
+            CityLeaders.ScheduleConversion(loadRootPath);
+            KingdomRulers.ScheduleConversion(loadRootPath);
+            CourtBodies.ScheduleConversion(loadRootPath);
             LogService.LogInfo("没有找到任何保存数据。");
             return;
         }
@@ -114,6 +118,9 @@ public static class DataManager
         {
             InitialRegimeForAll();
             RepairTemplateNamesWithoutSave();
+            CityLeaders.ScheduleConversion(loadRootPath);
+            KingdomRulers.ScheduleConversion(loadRootPath);
+            CourtBodies.ScheduleConversion(loadRootPath);
             LogService.LogInfo("没有找到任何保存数据。");
             return;
         }
@@ -134,11 +141,11 @@ public static class DataManager
         LogService.LogInfo("准备各项数据");
         OfficeManager.Offices = saveData.officeObjects;
         // 批量同步
+        // 人物扩展数据按人物编号放(见 PersonExtras)：地图上的人、族谱里的虚拟族人都接回来
         foreach (var entry in saveData.actorsExtraData)
         {
-            if (entry == null) continue;
-            if (unitById.TryGetValue(entry.id, out Person actor))
-                actor.SyncData(entry);
+            if (entry == null || entry.id <= 0) continue;
+            PersonExtras.Set(entry.id, entry);
         }
         LogService.LogInfo("Sync Person Data");
         Lap("人物");
@@ -153,22 +160,9 @@ public static class DataManager
                 {
                     if (entry.saved_regime_options == null) legacyRegimeKingdoms.Add(entry.id);
                     kingdom.SyncData(entry);
-                    if (kingdom.GetOfficeID() == -1L)
+                    if (kingdom.GetOffice() == null)
                     {
-                        bool manuallySelected = kingdom.GetOrCreate().regime_manually_selected;
-                        // 旧制犹存的按旧制所属的文化(见 LegacyInstitutionSystem)
-                        var culture = CultureService.GetInstitutionCulture(kingdom);
-                        RegimeType regimeType = InstitutionSystem.TryResolveCultureRegime(culture, out RegimeType resolvedRegime)
-                ? resolvedRegime
-                : OnomasticsRule.ALL_CULTURE_RULE.TryGetValue(culture, out Setting setting)
-                    ? setting.regime
-                    : RegimeType.Feudalism;
-                        if (manuallySelected || RepublicSystem.IsRegimeLocked(kingdom))
-                            regimeType = kingdom.GetOrCreate().regimeType;
-                        // 君主制帝国里的成员不因本文化已废君主制而成了现代政体(同 CultureService 的政体换算)
-                        else regimeType = InstitutionSystem.AdjustForMonarchyEmpire(kingdom, regimeType);
-                        kingdom.SetRegimeType(regimeType);
-                        kingdom.GetOrCreate().regime_manually_selected = manuallySelected;
+                        // 缺官职只重建官职与模板。科技首扫还没按存下的政体补制度，不在这里按制度重定政体。
                         kingdom.LoadRegime();
                         EmpireCraftKingdomBehCheckKingdomType.SyncKingdomStatus(kingdom);
                     }
@@ -214,6 +208,10 @@ public static class DataManager
                 }
             }
         }
+        // 城官职当场挂回各城(纯净地图下城主是城官职上的纯数据人，挂回前认不出，见 CityLeaders)
+        CityLeaders.ReattachOffices();
+        // 国官职(君位)同样当场挂回各国、与原版 king 对账(按人认君主的反查靠它，见 KingdomRulers)
+        KingdomRulers.ReattachOffices();
         LogService.LogInfo("Sync City Data");
         Lap("城市");
         foreach (var entry in saveData.clanExtraData)
@@ -260,7 +258,7 @@ public static class DataManager
             {
                 NormalizeEmpireData(empireData);
                 // 旧版"减税随时能提、加税几乎提不成"把基础税率压到了 0(见 TempFac_提高赋税)：恢复默认税率
-                if (empireData.TaxRate < Empire.MinimumTaxRate) empireData.TaxRate = 0.2f;
+                if (empireData.TaxRate < Empire.MinimumTaxRate - 0.001f) empireData.TaxRate = 0.2f;
                 Empire empire = new Empire();
                 empire.LoadData(empireData);
                 ModClass.EMPIRE_MANAGER.AddObject(empire);
@@ -341,8 +339,11 @@ public static class DataManager
         // 本朝法理里因水土设的羁縻改回直辖(一次)
         Guarded("水土羁縻", ShuiTuSystem.RestoreHomelandJimi);
         Guarded("文化数据迁移", CultureService.MigrateWorldCultureData);
+        Guarded("旧档科技补记", () => TechnologySystem.RestoreMissingCultureResearch(saveData.cultureTechStates));
         SpecificClanManager._specificClans = saveData.specificClans;
         SpecificClanManager.RebuildCache();
+        // 人物表(旧档没有：进世界后从实体与族谱补建，见 People)
+        People.Load(saveData.people);
         Guarded("补回历代君主", ReignRecordSystem.RecoverMissingAccessions);
         // Run after culture bindings, extra data and genealogy links are restored.
         foreach (Person actor in EmpireWorld.Current.Living)
@@ -380,9 +381,18 @@ public static class DataManager
         CompanySystem.Load(saveData.companies);
         EmpireCraft.Core.DecisionSystem.Load(saveData.decisions);
         PrivyPurse.Load(saveData.privy_purse);
+        EmpireCraft.Core.PrinceBook.Load(saveData.terminal_princes);
+        EmpireCraft.Core.GentryBook.Load(saveData.terminal_gentry);
+        EmpireCraft.Core.OfficialBook.Load(saveData.terminal_official);
+        EmpireCraft.Core.LifeBook.Load(saveData.terminal_lives);
+        EmpireCraft.Core.GeneralBook.Load(saveData.terminal_generals);
+        EmpireCraft.Core.AmbitionBook.Load(saveData.terminal_ambitions);
+        EmpireCraft.Core.PalaceBook.Load(saveData.terminal_palace);
+        EmpireCraft.Core.RitesBook.Load(saveData.terminal_rites);
         // 模组数据里没记的(旧档、核心读档时已从 world.json 头上取到)不覆盖
         if (!string.IsNullOrEmpty(saveData.core_game_id)) EmpireCraft.Core.CoreGameId.Value = saveData.core_game_id;
         WorldChronicle.Load(saveData.world_chronicle);
+        ScribeArchive.Load(saveData.scribe_drafts);
         if (GameOptions.All.TryGetValue("switch_real_num", out GameOption realNumOption))
         {
             realNumOption.BoolVal = saveData.switch_real_num;
@@ -398,11 +408,6 @@ public static class DataManager
             simpleNameplateOption.BoolVal = saveData.switch_simple_nameplate;
         }
         ModClass.SIMPLE_NAMEPLATE_SWITCH = saveData.switch_simple_nameplate;
-        if (GameOptions.All.TryGetValue("switch_empire_show_alliance", out GameOption empireAllianceOption))
-        {
-            empireAllianceOption.BoolVal = saveData.switch_empire_show_alliance;
-        }
-        ModClass.EMPIRE_SHOW_ALLIANCE_SWITCH = saveData.switch_empire_show_alliance;
         // 世界法则跟着存档走：存档里没记的法则回到各自的默认值
         EmpireCraft.Core.EmpireCraftWorldLawLibrary.Apply(saveData.empirecraft_world_laws);
         foreach (var worldKingdom in EmpireWorld.Current.LiveRealms)
@@ -421,6 +426,7 @@ public static class DataManager
                 worldKingdom.ReconcileMainTitle();
                 worldKingdom.GetInitialRandomKingdomName();
                 if (legacyRegimeKingdoms.Contains(worldKingdom.Key)) worldKingdom.RepairLegacyRegimeRole();
+                TransmigrantSystem.RepairRestoredName(worldKingdom);
                 EmpireCraftKingdomBehCheckKingdomType.SyncKingdomStatus(worldKingdom);
             }
             catch (Exception e)
@@ -430,6 +436,16 @@ public static class DataManager
         }
         NomadFeudalismSystem.RepairAfterLoad();
         OfficeManager.Prune();
+        // 族谱已故却还挂在官位、派系、内阁、法定爵位、权臣宠臣上的人(旧版族谱身故不收尾留下的)：补办收尾(见 PersonDeath)
+        Guarded("身故收尾补扫", PersonDeath.SweepAfterLoad);
+        // 纯净地图：原版城主实体读完档后转成纯数据城主(先备份存档，见 CityLeaders.TickConversion)
+        CityLeaders.ScheduleConversion(loadRootPath);
+        // 君主改纯数据的国：原版君主实体读完档后转成纯数据君主(不是纯净地图时不转，见 KingdomRulers.TickConversion)
+        KingdomRulers.ScheduleConversion(loadRootPath);
+        // 纯净地图：旧版留下的其余朝堂实体(在任官员、要紧贵族、派系成员、科名、名将要角……)读完档后按收紧后的口径一次并回(先备份，见 CourtBodies)
+        // 存档里记着已转换的(7.6 之后转过、存过的档)不再转、不再备份；租约跟着存档接回，存档前刚为办事落成的人不在读档后头一次扫就被并掉
+        CourtBodies.ImportLeases(saveData.court_leases);
+        CourtBodies.ScheduleConversion(loadRootPath, saveData.court_bodies_converted);
         foreach (Empire empire in ModClass.EMPIRE_MANAGER
                      .Where(value => value != null && !value.IsArchived() && !value.IsGone()).ToList())
         {
@@ -541,12 +557,15 @@ public static class DataManager
             LogService.LogError("保存路径为空，无法保存mod数据");
             return;
         }
+        // 上一份自动存档还在后台写：先等它写完
+        BackgroundSave.Finish();
         string savePath = Path.Combine(saveRootPath, EmpireCraftSaveFileName);
         CurrentSaveDataPath = savePath;
         var saveTimer = SimWatch.StartNew();
         CultureService.MigrateWorldCultureData();
         SaveData saveData = new SaveData();
-        saveData.actorsExtraData = EmpireWorld.Current.Living.Select(a=>a.GetExtraData<Person, ActorExtraData>(true)).Where(ed=>ed!=null).ToList();
+        // 地图上在世的人 + 族谱里在世的虚拟族人(官身跟人走，见 PersonExtras)
+        saveData.actorsExtraData = PersonExtras.ForSave();
         saveData.cityExtraData = EmpireWorld.Current.Cities.Select(a => a.GetExtraData<City, CityExtraData>(true)).Where(ed => ed != null).ToList();
         saveData.religionExtraData = EmpireWorld.Current.Religions.Select(a => a.GetExtraData<Religion, ReligionExtension.ReligionExtraData>(true)).Where(ed => ed != null).ToList();
         // 派系与政党随王国一起存(政体对象本身不存，见 KingdomExtraData.saved_factions)；
@@ -560,6 +579,7 @@ public static class DataManager
                 extra.saved_regime_options = extra.regime.options.Where(option => option.Value != null && option.Value.Length > 0)
                     .ToDictionary(option => option.Key, option => option.Value[0]);
                 extra.saved_regime_options_type = extra.regime.type;
+                extra.saved_tax_scale = Regime.TaxScaleVersion;
             }
             if (extra?.regime?.PlayerFactions == null) continue;
             extra.saved_factions = extra.regime.PlayerFactions.Where(f => f != null).Select(f => f.ToSaveCopy()).ToList();
@@ -569,7 +589,7 @@ public static class DataManager
         saveData.warExtraData = EmpireWorld.Current.LiveWars.Select(a => a.GetExtraData<War, WarExtraData>(true)).Where(ed => ed != null).ToList(); ;
         saveData.clanExtraData = EmpireWorld.Current.Clans.Select(a => a.GetExtraData<Clan, ClanExtraData>(true)).Where(ed => ed != null).ToList(); ;
         saveData.bookExtraData = EmpireWorld.Current.Books.Select(b => b.GetExtraData<Book, BookExtension.BookExtraData>(true))
-            .Where(ed => ed != null && (!string.IsNullOrEmpty(ed.landmark_id) || !string.IsNullOrEmpty(ed.culture))).ToList();
+            .Where(ed => ed != null && (!string.IsNullOrEmpty(ed.landmark_id) || !string.IsNullOrEmpty(ed.culture) || !string.IsNullOrEmpty(ed.kind))).ToList();
         OfficeManager.Prune();
         saveData.empireDatas = new List<EmpireData>(ModClass.EMPIRE_MANAGER.Count);
         saveData.empireCoreDatas = EmpireCoreManager.EmpireCores.Values.Where(c => c != null).ToList();
@@ -584,6 +604,8 @@ public static class DataManager
         ModClass.KINGDOM_TITLE_MANAGER.Update(-1L);
         saveData.officeObjects = OfficeManager.Offices;
         saveData.mod_version = ModClass.MOD_DATA_VERSION;
+        saveData.court_bodies_converted = CourtBodies.Converted;
+        saveData.court_leases = CourtBodies.ExportLeases();
         foreach (Empire empire in ModClass.EMPIRE_MANAGER)
         {
             try
@@ -637,9 +659,19 @@ public static class DataManager
         saveData.companies = CompanySystem.Save();
         saveData.decisions = EmpireCraft.Core.DecisionSystem.Save();
         saveData.privy_purse = PrivyPurse.Save();
+        saveData.terminal_princes = EmpireCraft.Core.PrinceBook.Save();
+        saveData.terminal_gentry = EmpireCraft.Core.GentryBook.Save();
+        saveData.terminal_official = EmpireCraft.Core.OfficialBook.Save();
+        saveData.terminal_lives = EmpireCraft.Core.LifeBook.Save();
+        saveData.terminal_generals = EmpireCraft.Core.GeneralBook.Save();
+        saveData.terminal_ambitions = EmpireCraft.Core.AmbitionBook.Save();
+        saveData.terminal_palace = EmpireCraft.Core.PalaceBook.Save();
+        saveData.terminal_rites = EmpireCraft.Core.RitesBook.Save();
         saveData.core_game_id = EmpireCraft.Core.CoreGameId.Value;
         saveData.world_chronicle = WorldChronicle.Save();
+        saveData.scribe_drafts = ScribeArchive.Save();
         saveData.specificClans = SpecificClanManager._specificClans;
+        saveData.people = People.Save();
         saveData.switch_real_num = ModClass.REAL_NUM_SWITCH;
         saveData.world_map_zone_km = EmpireCraft.Core.WorldMapScale.ZoneKm;
         saveData.world_map_wild = EmpireCraft.Core.WorldMapWilderness.Save();
@@ -647,12 +679,17 @@ public static class DataManager
         saveData.world_map_silk = EmpireCraft.Core.SilkRoadSystem.Save();
         saveData.world_map_walls = EmpireCraft.Core.FrontierWalls.Save();
         saveData.switch_simple_nameplate = ModClass.SIMPLE_NAMEPLATE_SWITCH;
-        saveData.switch_empire_show_alliance = ModClass.EMPIRE_SHOW_ALLIANCE_SWITCH;
         saveData.empirecraft_world_laws = EmpireCraft.Core.EmpireCraftWorldLawLibrary.Capture();
         double collectMs = saveTimer.Elapsed.TotalMilliseconds;
+        // 自动存档：转后台写，画面不停(见 BackgroundSave)
+        if (BackgroundSave.TryTake(savePath, saveData, writeMs => AfterWrite(savePath, saveData, collectMs, writeMs))) return;
         // 流式序列化直接写盘；独立核心上分给几个核同时转文字、主线程按序写盘(见 ParallelSaveWriter)
         ParallelSaveWriter.Write(savePath, saveData);
-        double serializeMs = saveTimer.Elapsed.TotalMilliseconds - collectMs;
+        AfterWrite(savePath, saveData, collectMs, saveTimer.Elapsed.TotalMilliseconds - collectMs);
+    }
+
+    private static void AfterWrite(string savePath, SaveData saveData, double collectMs, double serializeMs)
+    {
         // 序列化完再清掉内存里的派系副本：政体已在内存中的王国不需要它，留着反而会在之后重建政体时被误用
         foreach (KingdomExtraData extra in saveData.kingdomExtraData)
             if (extra?.regime != null)
@@ -660,10 +697,10 @@ public static class DataManager
                 extra.saved_factions = null;
                 extra.saved_regime_options = null;
             }
+        if (!File.Exists(savePath)) return;
         LogService.LogInfo($"Save Data: actors={saveData.actorsExtraData.Count}, wars={saveData.warExtraData.Count}, kingdoms={saveData.kingdomExtraData.Count}, cities={saveData.cityExtraData.Count}, religions={saveData.religionExtraData.Count}");
-        double totalMs = saveTimer.Elapsed.TotalMilliseconds;
         LogService.LogInfo($"[EmpireCraft][存档] 收集 {collectMs:0} ms / 序列化写盘 {serializeMs:0} ms，" +
-                           $"共 {totalMs:0} ms，文件 {new FileInfo(savePath).Length / 1048576d:0.0} MB");
+                           $"共 {collectMs + serializeMs:0} ms，文件 {new FileInfo(savePath).Length / 1048576d:0.0} MB");
         LogService.LogInfo("Save Finished");
     }
 
@@ -692,6 +729,7 @@ public static class DataManager
         saveData.all_history ??= new Dictionary<long, List<EmpireCraftHistory>>();
         saveData.specificClans = saveData.specificClans?.Where(sc => sc != null).ToList() ?? new List<SpecificClan>();
         saveData.officeObjects ??= new Dictionary<long, OfficeObject>();
+        saveData.people = saveData.people?.FindAll(person => person != null) ?? new List<PersonRecord>();
         foreach (EmpireData empireData in saveData.empireDatas)
         {
             NormalizeEmpireData(empireData);

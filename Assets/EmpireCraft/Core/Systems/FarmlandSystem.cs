@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FarmlandSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Livelihood/FarmlandSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -556,6 +556,8 @@ public static class FarmlandSystem
     private static int ClearHousing(City city, Cell zone)
     {
         if (zone?.City != city || zone.Tiles == null || city?.Status == null) return 0;
+        // 「建筑不受损」开着民居不让位(用户 2026-12-08 "世界法则不生效")
+        if (EmpireCraft.Core.WorldLaws.PreventBuildingDestroy?.IsEnabled() == true) return 0;
         int spare = city.Status.HousingTotal - CityPopulationSystem.Households(city);
         if (spare <= 0) return 0;
         var houses = new HashSet<Building>();

@@ -1,6 +1,7 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/BakufuSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Japan/BakufuSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace EmpireCraft.Core
@@ -22,7 +23,7 @@ public static class BakufuSystem
         if (empire?.data == null || empire.CoreKingdom == null || previous == current) return;
         try
         {
-            if (current == RegimeType.Bakufu) MilitaryRegency.Refresh(empire);
+            if (current == RegimeType.Bakufu) empire.TendMilitaryRegency(refresh: true);
             else if (previous == RegimeType.Bakufu)
             {
                 // 旧档(将军坐在君位上)先请天皇家复位
@@ -41,22 +42,30 @@ public static class BakufuSystem
     {
         Realm core = empire.CoreKingdom;
         SpecificClan court = SpecificClanManager.Get(empire.data.court_clan_id);
-        Person emperor = Emperor(empire);
+        // 请天皇复位：这时才落成(天皇家没有了就不落成)，复位不成的当场并回人口
+        bool fresh = false;
+        Person emperor = court != null ? TakeEmperor(empire, out fresh) : null;
         empire.data.court_clan_id = -1L;
         empire.data.court_emperor_id = -1L;
-        if (court == null || emperor == null || emperor == core.Ruler) return;
-        Person shogun = core.Ruler;
+        if (court == null || emperor == null) return;
+        // 天皇已在君位上(按人认，见 KingdomRulers)：不用复位，为这事落成的并回
+        if (KingdomRulers.IsRulerOf(PersonView.Of(emperor), core))
+        {
+            PersonRef.Release(emperor, fresh);
+            return;
+        }
+        PersonView shogun = core.RulerPerson();
         // 先把皇室记回天皇家(万世一系只许皇室一系坐皇位，见 MilitaryRegency.Migrate)
         long shogunHouse = empire.data.empire_specific_clan;
         empire.data.empire_specific_clan = court.id;
-        core.GetOffice().meta_object = core;
-        core.GetOffice().SetActor(emperor);
-        if (core.Ruler != emperor)
+        KingdomRulers.Seat(core)?.SetActor(emperor);
+        if (!KingdomRulers.IsRulerOf(PersonView.Of(emperor), core))
         {
             empire.data.empire_specific_clan = shogunHouse;
+            PersonRef.Release(emperor, fresh);
             return;
         }
-        Record(empire, string.Format(LM.Get("bakufu_restoration_history"), empire.GetEmpireName(), shogun?.FullName() ?? "",
+        Record(empire, string.Format(LM.Get("bakufu_restoration_history"), empire.GetEmpireName(), shogun.Name,
             emperor.FullName()));
     }
 
@@ -80,32 +89,58 @@ public static class BakufuSystem
             Record(empire, string.Format(LM.Get("bakufu_han_abolished_history"), empire.GetEmpireName(), abolished));
     }
 
-    // 旧档(将军坐在君位上)的天皇：开幕时的天皇在世就是他；否则天皇家在世族人里辈分最高、年纪最大的男子(没有男子取女子)
-    public static Person Emperor(Empire empire)
+    // 旧档(将军坐在君位上)的天皇(只读，不落成；2026-12-01 第 6 期：以前一读就落成)：开幕时的天皇在世(地图上的或
+    // 并回人口的虚拟族人，按族谱找回)就是他；否则天皇家在世族人里辈分最高、年纪最大的男子(没有男子取女子)，地图上的在先
+    public static PersonView Emperor(Empire empire)
     {
+        if (empire?.data == null || empire.data.court_clan_id < 0) return default;
+        foreach (PersonView person in EmperorCandidates(empire)) return person;
+        return default;
+    }
+
+    // 请天皇复位(MilitaryRegency.Migrate、大政奉还)：真要用了才落成，照先后至多落成两位；
+    // fresh 为真表示是为这件事刚落成的，复位不成要 PersonRef.Release 并回人口
+    public static Person TakeEmperor(Empire empire, out bool fresh)
+    {
+        fresh = false;
         if (empire?.data == null || empire.data.court_clan_id < 0) return null;
-        // 记着的天皇按族谱找回(并回人口、落成换了编号的，见 PersonRef；之后作天皇留在地图上)
-        long recordedId = empire.data.court_emperor_id, recordedIdentity = -1L;
-        Person recorded = recordedId > 0 ? PersonRef.Resolve(ref recordedId, ref recordedIdentity) : null;
-        if (recorded != null)
+        int realized = 0;
+        foreach (PersonView person in EmperorCandidates(empire))
         {
-            empire.data.court_emperor_id = recorded.Key;
-            return recorded;
+            if (person.Body != null) return person.Body;
+            if (realized >= 2) break;
+            realized++;
+            Person actor = PersonRef.Take(person.Identity, unit => unit.Alive && !unit.IsGone(), out fresh);
+            if (actor != null) return actor;
+        }
+        fresh = false;
+        return null;
+    }
+
+    // 天皇人选(不落成)：记着的天皇在世的先；再按天皇家主支在世族人——地图上的在先，男子、辈分高、年长的在前
+    private static IEnumerable<PersonView> EmperorCandidates(Empire empire)
+    {
+        var seen = new HashSet<long>();
+        PersonalClanIdentity recorded = PersonRef.Person(empire.data.court_emperor_id, -1L);
+        if (KinRoster.OnMap(recorded) || KinRoster.Virtual(recorded))
+        {
+            seen.Add(recorded.id);
+            yield return PersonView.Of(recorded);
         }
         SpecificClan court = SpecificClanManager.Get(empire.data.court_clan_id);
-        Person heir = court?.AllAliveMembers?
+        if (court == null) yield break;
+        Person heir = court.AllAliveMembers?
             .Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive && actor.GetPersonalIdentity()?.is_main == true)
             .OrderByDescending(actor => actor.IsMale())
             .ThenBy(actor => actor.GetPersonalIdentity()?.generation ?? int.MaxValue)
             .ThenByDescending(actor => actor.Age()).FirstOrDefault();
-        // 天皇家只剩虚拟族人(纯净地图下多是这样，以前就找不到天皇)：照同样的先后落成一位
-        heir ??= KinRoster.RealizeFirst(court?.LivingPeople
+        if (heir != null && seen.Add(heir.GetPersonalIdentity()?.id ?? -heir.Key)) yield return PersonView.Of(heir);
+        // 天皇家只剩虚拟族人(纯净地图下多是这样)：照同样的先后
+        foreach (PersonalClanIdentity person in court.LivingPeople
                      .Where(person => KinRoster.Virtual(person) && person.is_main)
                      .OrderByDescending(person => person.sex == Sex.Male).ThenBy(person => person.generation)
-                     .ThenByDescending(person => person.age),
-            actor => actor.Alive && !actor.IsGone(), 2);
-        if (heir != null) empire.data.court_emperor_id = heir.Key;
-        return heir;
+                     .ThenByDescending(person => person.age).ToList())
+            if (seen.Add(person.id)) yield return PersonView.Of(person);
     }
 
     private static void Record(Empire empire, string content)

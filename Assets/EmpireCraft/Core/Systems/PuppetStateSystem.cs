@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PuppetStateSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Dependencies/PuppetStateSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -106,18 +106,21 @@ public static class PuppetStateSystem
     }
 
     // 立一个傀儡政权：seat 作治所，leader 领头(另立门户，离了原来的官职)，cities 里别的城一并交过去，followers 随他改投；
-    // name 国号(锁定)；culture 写了改新国文化，否则取当地之俗。剧情事件(扶植傀儡政权)与近代占领(OccupationPuppetSystem)共用
-    public static Realm Found(Realm master, City seat, IEnumerable<City> cities, Person leader, string name, string culture = null,
+    // name 国号(锁定)；culture 写了改新国文化，否则取当地之俗。剧情事件(扶植傀儡政权)与近代占领(OccupationPuppetSystem)共用。
+    // leader 没有实体的按人立国，不落成(见 KingdomFounding.Found)
+    public static Realm Found(Realm master, City seat, IEnumerable<City> cities, PersonView leader, string name, string culture = null,
         IEnumerable<Person> followers = null)
     {
-        if (master?.Record == null || master.IsGone() || seat?.Record == null || seat.IsGone() || leader?.Record == null || leader.IsGone()) return null;
+        if (master?.Record == null || master.IsGone() || seat?.Record == null || seat.IsGone() || !leader.Exists || !leader.Alive) return null;
         Detach(leader);
-        if (leader.City != seat) leader.JoinCity(seat);
+        if (leader.City != seat) leader.MoveTo(seat);
         // 立傀儡(占领、剧本)：受命立国，不许自立的闸放行(见 SecessionGate)
-        Realm puppet = SecessionGate.Sanctioned(() => seat.MakeOwnRealm(leader, rebellion: false));
+        Realm puppet = SecessionGate.Sanctioned(() => KingdomFounding.Found(seat, leader));
         if (puppet?.Record == null) return null;
         if (puppet.IsInEmpire()) SecessionGate.Sanctioned(() => puppet.GetEmpire()?.leave(puppet, true, true));
-        if (CultureService.IsValidCulture(culture)) RealmCultureSystem.Convert(puppet, culture, wholeEmpire: false);
+        // 「固定法理文化」开着不按指定文化改宗(Convert 连法理一起改)，取当地之俗(用户 2026-12-08 "世界法则不生效")
+        if (CultureService.IsValidCulture(culture) && !CultureService.IsFixedDeJureCultureEnabled())
+            RealmCultureSystem.Convert(puppet, culture, wholeEmpire: false);
         else CultureService.ApplyLocalCulture(puppet, seat);
         puppet.ClearAdministrativeTitle();
         puppet.SetKingdomType(KingdomType.default_country_post);
@@ -132,7 +135,7 @@ public static class PuppetStateSystem
             puppet.SetCustomCountryName(name);
         }
         foreach (Person follower in (followers ?? Enumerable.Empty<Person>())
-                 .Where(actor => actor?.Record != null && !actor.IsGone() && actor != leader && actor.IsAdult() && !actor.IsRuler()).ToList())
+                 .Where(actor => actor?.Record != null && !actor.IsGone() && actor != leader.Body && actor.IsAdult() && !actor.IsRulerPerson()).ToList())
         {
             Detach(follower);
             if (follower.Realm != puppet) follower.SetRealm(puppet);
@@ -154,7 +157,7 @@ public static class PuppetStateSystem
             if (party != null) return party.Ideology;
             return WarlordEraSystem.GovernmentIdeology(empire);
         }
-        return master?.Ruler != null ? IdeologyPopulationSystem.Get(master.Ruler) : PartyIdeology.Centrism;
+        return master.HasRulerPerson() ? RulerPersonText.IdeologyOf(master.RulerPerson()) : PartyIdeology.Centrism;
     }
 
     // 傀儡奉行主国的理念：元首与京城的官员、名人随之改；傀儡自己有政党的，由这一理念的党一党执政
@@ -163,29 +166,49 @@ public static class PuppetStateSystem
         if (puppet?.Record == null || master?.Record == null) return;
         PartyIdeology ideology = MasterIdeology(master);
         KingdomExtension.KingdomExtraData data = puppet.GetOrCreate();
-        if (data.puppet_ideology == ideology.ToString() && (puppet.Ruler == null || IdeologyPopulationSystem.Get(puppet.Ruler) == ideology)) return;
+        // 元首按人认(纯数据君主的立场记在扩展数据里，见 FactionPeople.SetIdeology)
+        PersonView head = puppet.RulerPerson();
+        if (data.puppet_ideology == ideology.ToString() && (!head.Exists || RulerPersonText.IdeologyOf(head) == ideology)) return;
         data.puppet_ideology = ideology.ToString();
-        if (puppet.Ruler != null) IdeologyPopulationSystem.Set(puppet.Ruler, ideology);
+        if (head.Exists) FactionPeople.SetIdeology(head, ideology);
+        // 朝堂要人按人判(纯净地图下 IsNotable 只剩办事租约内或必留的，见 CityPopulationSystem.IsCourtFigure)
         foreach (Person actor in puppet.Capital?.People?.ToList() ?? new List<Person>())
-            if (actor?.Record != null && !actor.IsGone() && actor.Alive && actor.Realm == puppet && CityPopulationSystem.IsNotable(actor))
+            if (actor?.Record != null && !actor.IsGone() && actor.Alive && actor.Realm == puppet && CityPopulationSystem.IsCourtFigure(actor))
                 IdeologyPopulationSystem.Set(actor, ideology);
+        // 纯净地图下官员多是纯数据：本国官职表上的任上者按人改立场(有实体的上面已改过)
+        if (PureMapMode.Enabled)
+            foreach (PersonView official in CourtSystem.CoreOfficeHolders(puppet).ToList())
+                if (official.Body == null) FactionPeople.SetIdeology(official, ideology);
         Empire empire = puppet.GetEmpire();
         if (empire != null && empire.CoreKingdom == puppet && PartySystem.IsActive(empire))
         {
-            FixedFaction ruling = PartySystem.ScenarioFoundParty(empire, ideology, puppet.Ruler, null);
+            FixedFaction ruling = PartySystem.ScenarioFoundParty(empire, ideology, puppet.RulerBody(), null);
             if (ruling != null) PartyBanSystem.Close(empire, ruling, Enumerable.Empty<FixedFaction>(), "party_ban_one_party_history");
         }
     }
 
     // 离了原来的官职、城主之位
+    // 领头的另立门户：离了原来的官职、城主之位(没有实体的按人卸)
+    private static void Detach(PersonView person)
+    {
+        if (person.Body != null)
+        {
+            Detach(person.Body);
+            return;
+        }
+        person.CurrentOffice?.RemoveActor();
+        CityLeaders.CityOf(person)?.RemoveLeader();
+    }
+
     private static void Detach(Person actor)
     {
+
         if (actor.IsOnOffice())
         {
             actor.GetOffice()?.RemoveActor();
             actor.EndOffice();
         }
-        if (actor.IsCityLeader() && actor.City != null) actor.City.RemoveLeader();
+        CityLeaderSummon.StepDown(actor);
     }
 
     public static void Release(Realm puppet, string historyKey)

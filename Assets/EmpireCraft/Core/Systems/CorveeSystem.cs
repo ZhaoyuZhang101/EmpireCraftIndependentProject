@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CorveeSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rulers/CorveeSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -80,12 +80,16 @@ public static class CorveeSystem
 
     // 苛政：好大喜功之君在位
     public static float AmbitionBurden(Person ruler) => Ambitious(ruler) ? AmbitionHarsh : 0f;
+    public static float AmbitionBurden(PersonView ruler) => Ambitious(ruler) ? AmbitionHarsh : 0f;
 
     public static bool Ambitious(Person ruler) =>
         ruler?.Record != null && !ruler.IsGone() && ruler.Alive && ruler.HasTrait(AmbitiousTrait);
 
     // 好大喜功之君多开一项修路工程(见 RoadBuildingSystem)
-    public static int ExtraRoadProjects(Realm kingdom) => Ambitious(kingdom?.Ruler) ? 1 : 0;
+    public static int ExtraRoadProjects(Realm kingdom) => Ambitious(kingdom.RulerPerson()) ? 1 : 0;
+
+    // 按人认(纯数据君主看人物表记的特质，见 KingdomRulers)
+    public static bool Ambitious(PersonView ruler) => ruler.Alive && ruler.HasTrait(AmbitiousTrait);
 
     // 农民(国人、野人)怨气目标值的徭役压力(InstitutionSystem.UpdateSocialUnrest 用)
     public static float PeasantPressure(Empire empire)

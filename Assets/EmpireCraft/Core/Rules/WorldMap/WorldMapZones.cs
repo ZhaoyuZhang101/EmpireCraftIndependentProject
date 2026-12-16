@@ -47,6 +47,13 @@ internal static class WorldMapZones
     private static readonly HashSet<long> _blocked = new(EmpireCraft.Core.PackedKeyComparer.Instance);
     private static readonly (int dx, int dy)[] HalfNeighbours = { (1, 0), (0, 1), (1, 1), (1, -1) };
 
+    // 铺地时谁都不领的地块(地块编号，见 WorldMapScenario.MarkFrontier)：补空城铺辖地、铺满都不进；剧本城头一轮照预算铺的不管
+    private static HashSet<int> _closed;
+    public static void SetClosed(HashSet<int> zoneIds) => _closed = zoneIds is { Count: > 0 } ? zoneIds : null;
+    // 这块地有没有陆地(够得上分给城的，见 MinLand)
+    public static bool HasLand(int index) => index >= 0 && index < _land.Length && _land[index] >= MinLand;
+    private static bool Closed(int index) => _closed != null && _zones[index] != null && _closed.Contains(_zones[index].Index);
+
     public const float SeaCost = 6f;
     private const float Mountain = 6f, RiverCost = TerrainResistance.RiverCrossing, NoiseCell = 4f, NoiseAmplitude = 0.25f;
 
@@ -129,8 +136,12 @@ internal static class WorldMapZones
 
     // 从 seat(城心)看这块地在墙后，或隔着高原外缘(见 PlateauSides)：城不领它(见 FrontierWalls.Behind)
     public static bool Behind(Vector2Int seat, int index) =>
-        index >= 0 && (_lines.Count > 0 && FrontierWalls.Behind(_lines, seat, new Vector2(index % Width * 8 + 4, index / Width * 8 + 4)) ||
+        index >= 0 && (Walled(seat, index) ||
                        PlateauSides.Differ(EmpireWorld.Current?.CellAt(seat.x, seat.y)?.Zone, Zone(index)));
+
+    // 只看边墙
+    public static bool Walled(Vector2Int seat, int index) =>
+        index >= 0 && _lines.Count > 0 && FrontierWalls.Behind(_lines, seat, new Vector2(index % Width * 8 + 4, index / Width * 8 + 4));
 
     private static bool Behind(City city, int index)
     {
@@ -200,7 +211,7 @@ internal static class WorldMapZones
             {
                 if (wild ? _land[next] < MinLand || Blocked(index, next)
                         : !_claimable[next] || _land[next] < MinLand || _barren[next] != BarrenLandSystem.None || !Open(index, next)) continue;
-                float total = at + Step(index, next) * Grain(next);
+                float total = at + Step(index, next, at == 0f) * Grain(next);
                 if (total > limit[index] || total >= cost[next]) continue;
                 cost[next] = total;
                 label[next] = label[index];
@@ -299,7 +310,7 @@ internal static class WorldMapZones
                 if (Blocked(index, next)) continue;
                 if (landOnly && (!_claimable[next] || _land[next] < MinLand ||
                     _barren[next] != BarrenLandSystem.None || !Open(index, next))) continue;
-                float total = at + Step(index, next);
+                float total = at + Step(index, next, at == 0f);
                 if (total >= cost[next]) continue;
                 cost[next] = total;
                 label[next] = label[index];
@@ -311,6 +322,18 @@ internal static class WorldMapZones
 
     // 从 a 走到相邻的 b：按要进的那块的地形，山脉腹地(从山里再往山里走)加倍，过河另加，再乘平滑起伏
     private static float Grain(int index) => index < _grain.Length ? _grain[index] : 1f;
+
+    // seat：a 是起点(城心、治所)那块。城多半依河而建，河两岸都是它的(襄阳—樊城)：从城心那块出去不加过河代价。
+    // 以前城心落在河流区块的(宋金襄阳)出门每步都多 2，周围的地全被旁边不临河的州府城抢走，襄阳只剩城心一块(用户 2026-12-11 一比一刻画)
+    private static float Step(int a, int b, bool seat)
+    {
+        if (!seat) return Step(a, b);
+        float travel = _travel[b];
+        if (travel >= Mountain && _travel[a] >= Mountain) travel *= 2f;
+        else if (!_claimable[b] && !_claimable[a]) travel *= 1.4f;
+        float step = (travel * 0.7f + _travel[a] * 0.3f) * (Diagonal(a, b) ? 1.414f : 1f);
+        return step * (b < _noise.Length ? _noise[b] : 1f);
+    }
 
     private static float Step(int a, int b)
     {
@@ -470,7 +493,7 @@ internal static class WorldMapZones
             }
             foreach (int next in Neighbours(index))
             {
-                if (!_claimable[next] || owner[next] >= 0) continue;
+                if (!_claimable[next] || owner[next] >= 0 || Closed(next)) continue;
                 Cell zone = _zones[next];
                 if (zone == null || zone.City != null || !Open(index, next)) continue;
                 float total = at + Step(index, next) * Grain(next);
@@ -639,7 +662,7 @@ internal static class WorldMapZones
                 int inward = _travel[next] >= Mountain ? depth[index] + 1 : 0;
                 if (inward > mountainDepth) continue;
                 // 整块荒漠、冻土哪座城都不进也不穿过去(进世界后划成无人区)
-                if (_barren[next] != BarrenLandSystem.None) continue;
+                if (_barren[next] != BarrenLandSystem.None || Closed(next)) continue;
                 Cell zone = _zones[next];
                 if (zone == null || zone.City != null) continue;
                 // 进哪块地都要交界有路口(用户 10-29 "为什么你这个城市边界总是会跨山""印度都管到西藏去了，这么大个喜马拉雅")：

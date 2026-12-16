@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PrivyPurse.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rulers/PrivyPurse.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -83,8 +83,10 @@ public static class PrivyPurse
 
     private static void Credit(Realm realm, string source, int amount)
     {
-        if (amount <= 0 || realm?.Ruler == null) return;
-        realm.Ruler.AddMoney(amount);
+        // 内帑记在君主本人身上(纯数据君主记进族谱钱包，见 PersonView.AddMoney)
+        PersonView king = realm.RulerPerson();
+        if (amount <= 0 || !king.Exists) return;
+        king.AddMoney(amount);
         Note(realm, source, amount);
     }
 
@@ -109,7 +111,7 @@ public static class PrivyPurse
         foreach (PrivyPurseData data in Books.Values.ToArray())
         {
             Realm realm = EmpireWorld.Current.RealmByKey(data.kingdom);
-            if (!data.active || realm?.Record == null || realm.IsGone() || realm.Ruler == null || !realm.Ruler.Alive) continue;
+            if (!data.active || realm?.Record == null || realm.IsGone() || !realm.RulerPerson().Alive) continue;
             Roll(data);
             if (data.tier > 0)
             {
@@ -134,7 +136,7 @@ public static class PrivyPurse
     public static float RoyalLand(Realm realm, out List<(City city, float share)> holdings)
     {
         holdings = new List<(City, float)>();
-        SpecificClan clan = realm?.Ruler?.GetSpecificClan();
+        SpecificClan clan = RulerPersonText.ClanOf(realm.RulerPerson());
         if (clan == null || realm.Cities == null) return 0f;
         float total = 0f;
         foreach (City city in realm.Cities)
@@ -175,19 +177,19 @@ public static class PrivyPurse
     public static int LandPrice(City city) => Mathf.CeilToInt(LandEconomySystem.LandPrice(BuyPoints));
 
     public static bool CanBuyLand(Realm realm, City city) =>
-        city?.Record != null && !city.IsGone() && city.Realm == realm && realm?.Ruler?.GetSpecificClan() != null &&
+        city?.Record != null && !city.IsGone() && city.Realm == realm && RulerPersonText.ClanOf(realm.RulerPerson()) != null &&
         CityPopulationSystem.AbstractPopulationEnabled && LandEconomySystem.IsLandMarketOpen(realm);
 
     public static string BuyLand(Realm realm, City city)
     {
-        Person king = realm?.Ruler;
+        PersonView king = realm.RulerPerson();
         if (!CanBuyLand(realm, city)) return "purse_land_closed";
         int price = LandPrice(city);
         if (king.Money < price) return "purse_poor";
-        float got = LandEconomySystem.AnnexForClan(city, king.GetSpecificClan(), BuyPoints);
+        float got = LandEconomySystem.AnnexForClan(city, RulerPersonText.ClanOf(king), BuyPoints);
         if (got <= 0f) return "purse_land_none";
         int paid = Mathf.CeilToInt(LandEconomySystem.LandPrice(got));
-        king.SpendMoney(paid);
+        king.AddMoney(-paid);
         LandEconomySystem.PaySellers(city, paid);
         return null;
     }
@@ -207,8 +209,8 @@ public static class PrivyPurse
             // 后宫的位分、君主本人的位子不卖
             if (office == null || office.leader_select_method == LeaderSelectMethod.Harem ||
                 office.meta_object is Realm ruled && ruled.GetOffice() == office) continue;
-            Person holder = office.GetActor();
-            if (holder == null || !holder.Alive) list.Add((i, office));
+            // 任上的人按人认(纯净地图下的数据官员没有实体，不算空缺)
+            if (!office.GetHolder().Alive) list.Add((i, office));
         }
         return list;
     }
@@ -218,21 +220,24 @@ public static class PrivyPurse
         buyer = null;
         Realm realm = empire?.CoreKingdom;
         List<OfficeObject> all = empire?.data?.centerOffice?.GetAllOffices(empire);
-        if (realm?.Ruler == null || all == null || slot < 0 || slot >= all.Count || all[slot] == null) return "purse_fail";
-        Person holder = all[slot].GetActor();
-        if (holder != null && holder.Alive) return "purse_office_taken";
+        if (!realm.HasRulerPerson() || all == null || slot < 0 || slot >= all.Count || all[slot] == null) return "purse_fail";
+        if (all[slot].GetHolder().Alive) return "purse_office_taken";
         OfficeObject office = all[slot];
         if (VacantOffices(empire).All(found => found.slot != slot)) return "purse_fail";
-        Person pick = CourtSystem.CabinetCandidates(empire).Where(office.Accepts).OrderByDescending(actor => actor.Money).FirstOrDefault();
-        if (pick == null) return "purse_no_buyer";
+        // 买官的人按人认(纯净地图下入阁人选多半没有实体，钱看族谱钱包)
+        PersonView pick = CourtSystem.CabinetCandidatePeople(empire).Where(office.Accepts)
+            .OrderByDescending(person => person.Money).FirstOrDefault();
+        if (!pick.Alive) return "purse_no_buyer";
         int price = OfficePrice(realm);
-        office.SetActor(pick);
-        if (office.GetActor() != pick) return "purse_no_buyer";
-        pick.SpendMoney(Math.Min(pick.Money, price));
-        Credit(realm, Offices, price);
+        office.SetPerson(pick);
+        if (office.GetHolder().Id != pick.Id) return "purse_no_buyer";
+        // 买官人钱不够价的照他拿得出的收(以前照全价入账，凭空多出一截)
+        int paid = (int)Math.Max(0L, Math.Min(pick.Money, price));
+        pick.AddMoney(-paid);
+        Credit(realm, Offices, paid);
         realm.AddCorruptionRate(0.02d);
         foreach (FixedFaction faction in CourtSystem.Factions(empire)) CourtSystem.AdjustFaction(empire, faction, "grievance", 3f);
-        buyer = pick.FullName();
+        buyer = pick.Name;
         return null;
     }
 
@@ -244,8 +249,8 @@ public static class PrivyPurse
     {
         exposed = false;
         taken = TakeAmount(realm, share);
-        Person king = realm?.Ruler;
-        if (king == null || taken <= 0) return "purse_poor";
+        PersonView king = realm.RulerPerson();
+        if (!king.Exists || taken <= 0) return "purse_poor";
         if (!TreasurySystem.TrySpend(realm, taken, TreasuryCategory.Corruption, false)) return "purse_poor";
         Credit(realm, Taken, taken);
         EmpireLawSystem.AddCrimeAmount(king, LawType.贪污, taken);

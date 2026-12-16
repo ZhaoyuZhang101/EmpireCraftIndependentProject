@@ -37,6 +37,12 @@ public partial class CityExpansionPatch : GamePatch
         // 无人区：地块归了城就退出无人区；新城(移民、殖民、穿越者降临、原版建城)不选在无人区里
         harmony.Patch(AccessTools.Method(typeof(City), nameof(City.AddZone)),
             postfix: new HarmonyMethod(typeof(CityExpansionPatch), nameof(AfterAddZone)));
+        // 平滑国界的画布：换了城的块当场记下(见 SmoothBorders.ZoneMoved)
+        foreach (string name in new[] { nameof(City.AddZone), nameof(City.RemoveZone) })
+            harmony.Patch(AccessTools.Method(typeof(City), name),
+                postfix: new HarmonyMethod(typeof(CityExpansionPatch), nameof(AfterZoneMoved)));
+        harmony.Patch(AccessTools.Method(typeof(City), nameof(City.destroyCity)),
+            prefix: new HarmonyMethod(typeof(CityExpansionPatch), nameof(BeforeDestroyCity)));
         harmony.Patch(AccessTools.Method(typeof(Cell), nameof(Cell.CanStartCityHere)),
             postfix: new HarmonyMethod(typeof(CityExpansionPatch), nameof(AfterCanStartCityHere)));
         // 原版边界画笔(神力 border_brush)：画的这一下算神力手动划地，不受每城地块上限(见 CanAddZone)
@@ -55,6 +61,14 @@ public partial class CityExpansionPatch : GamePatch
                 finalizer: new HarmonyMethod(typeof(CityTerritoryProtection), nameof(CityTerritoryProtection.EndFounding)));
     }
 #endif
+
+    public static void AfterZoneMoved(Cell __0) => SmoothBorders.ZoneMoved(__0);
+
+    public static void BeforeDestroyCity(City __instance)
+    {
+        if (__instance?.Zones == null) return;
+        foreach (Cell zone in __instance.Zones) SmoothBorders.ZoneMoved(zone);
+    }
 
 #if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static bool AtLimit(City city)
@@ -134,6 +148,9 @@ public partial class CityExpansionPatch : GamePatch
         if (city.Zones?.Contains(zone) == true || ModClass.IS_CLEAR || !GameClock.Running || GameClock.Loading ||
             AncientWarfareCompatibility.OwnsObject(city)) return true;
         if (CityTerritoryProtection.LocksAdd(city)) return false;
+        // 化外之地(剧本里哪块法理范围都不在的地，见 WorldMapWilderness.SetFrontier)：放开以前城不往里扩，没划进无人区的零碎地块、
+        // 里头的高原也一样；神力手动划地、建城与新城落脚的头一块地照旧放行
+        if (!ManualClaim && !WildernessSystem.CanTake(city) && WorldMapWilderness.IsFrontier(zone)) return false;
         if (WildernessSystem.IsWild(zone) && !WildernessSystem.CanTake(city) && !WildernessSystem.SettlesPlateau(city, zone)) return false;
         // 高原外缘作界线(见 PlateauSides)：城不翻外缘往那边扩；神力手动划地、建城与新城落脚的头一块地照旧放行
         if (!ManualClaim && !WildernessSystem.CanTake(city) && PlateauSides.Differ(city, zone)) return false;
@@ -455,8 +472,11 @@ public partial class CityExpansionPatch : GamePatch
         Cell origin = city.SeatCell();
         CityZoneGrowth growth = CityZoneGrowth.Instance;
         if (origin == null || growth == null || CityTerritoryProtection.BordersLocked) return;
-        Person actor = city.Leader;
+        // 城主眼下有实体才拿他核对地貌(原版按他的亚种)；纯净地图下城主多是没有实体的纯数据人(见 CityLeaders)，
+        // 人物表、族谱不记亚种，改按本城住民的亚种核对(见 SettlerSubspecies)，取不到才照原版无城主时的核对；非都城照常扩
+        Person actor = city.LeaderBody();
         if (actor?.Record == null || actor.IsGone() || !actor.Alive) actor = null;
+        Subspecies settlers = actor == null ? SettlerSubspecies(city) : null;
         for (int attempt = 0; attempt < VirtualClaimTries; attempt++)
         {
             Cell target = growth.getZoneToClaim(actor, city);
@@ -464,12 +484,29 @@ public partial class CityExpansionPatch : GamePatch
             if (!CanClaimZone(city, target) || !Reachable(target, city) || !Bordering(city, target)) continue;
             bool good = actor != null
                 ? city.IsZoneToClaimStillGood(actor, target, origin)
-                : target.CanBeClaimedByCity(city) && target.Neighbours.Any(neighbour => neighbour?.City == city);
+                : target.CanBeClaimedByCity(city) && (settlers == null || target.CheckCanSettleInThisBiomes(settlers)) &&
+                  target.Neighbours.Any(neighbour => neighbour?.City == city);
             if (!good) continue;
             city.AddZone(target);
             return;
         }
     }
+
+    // 城主没有实体时拿谁的亚种核对"这种地貌能不能定居"(原版 isZoneToClaimStillGood 按去领地的人的亚种，只有带地貌限制的亚种才分得出)：
+    // 本城还有实体的照头一个(同原版 City.getMainSubspecies 无城主时)；一个实体都没有的，君主与本城同种就照君主的
+    // (纯数据城主本人不记亚种)；都取不到给空，照原版无城主时不核对
+    private static Subspecies SettlerSubspecies(City city)
+    {
+        if (city.People != null)
+            foreach (Person unit in city.People)
+                if (unit?.Record != null && !unit.IsGone() && unit.Alive && Usable(unit.Subspecies)) return unit.Subspecies;
+        Person king = city.Realm.RulerBody();
+        if (king?.Record != null && !king.IsGone() && king.Alive && Usable(king.Subspecies) &&
+            king.Asset?.Id == city.GetSpecies()) return king.Subspecies;
+        return null;
+    }
+
+    private static bool Usable(Subspecies subspecies) => subspecies?.data != null && !subspecies.IsGone();
 
     // 原版的"断开的地放弃"(CityZoneAbandon)：从城里各建筑沿陆路连得到的地块才算本城，连不上的(隔水、翻山)放弃，
     // 断成几片的只留最大的一片。原版只在城失去地块时查一次；读档后每座城都查一次，

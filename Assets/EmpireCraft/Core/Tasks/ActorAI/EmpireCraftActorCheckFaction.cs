@@ -21,8 +21,11 @@ public class EmpireCraftActorCheckFaction : GameAIActorBase
 
     // 年度补录：在任官员入派以前只靠人物自己的 AI(本行为)，可这套 AI 只在无小人模式的闲居者身上按时跑，
     // 城主、成员国君主、有小人模式下的官员几乎轮不到，派系里常年只有几个人。每年由帝国把还没入派的在任官员
-    // 照同样的规矩过一遍，每帝国每年至多 MaxEnrollPerYear 人
-    private const int MaxEnrollPerYear = 12;
+    // 照同样的规矩过一遍，每帝国每年至多 MaxEnrollPerYear 人。
+    // 纯净地图(2026-12-01 第 7 期)：官员多半没有实体，候选另加官职表上没有实体的任上者(见 FactionPeople.VirtualHolders)，
+    // 按人物视图判、入派记进扩展数据
+    // 2026-12-10 起放开到 400(用户嫌派系人太少)；朋党朝廷按立场归最近的一派，不再按特质抽签
+    private const int MaxEnrollPerYear = 400;
     private static readonly Dictionary<long, double> LastEnroll = new();
     private static object _enrollWorld;
 
@@ -38,15 +41,53 @@ public class EmpireCraftActorCheckFaction : GameAIActorBase
         if (LastEnroll.TryGetValue(empire.Key, out double last) && now >= last && GameClock.YearsSince(last) < 1) return 0;
         LastEnroll[empire.Key] = now;
         int joined = 0;
-        foreach (Person actor in empire.GetUnits()
-                     .Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive && !actor.HasFaction() &&
-                                     actor.IsOnOffice())
-                     .OrderByDescending(actor => actor.Renown).ToList())
+        if (CliqueSystem.Applies(empire))
+        {
+            foreach (PersonView person in CliqueSystem.Courtiers(empire).Where(person => FactionPeople.FactionOf(person) == null &&
+                                                                                       (person.Body == null || !person.Body.HasFaction()))
+                         .OrderByDescending(person => person.Renown).ToList())
+            {
+                if (joined >= MaxEnrollPerYear) break;
+                FixedFaction home = CliqueSystem.NearestClique(empire, person);
+                if (home == null) break;
+                FactionPeople.Join(person, home);
+                joined++;
+            }
+            return joined;
+        }
+        List<PersonView> pool = empire.GetUnits()
+            .Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive && !actor.HasFaction() &&
+                            actor.IsOnOffice())
+            .Select(PersonView.Of).ToList();
+        pool.AddRange(FactionPeople.VirtualHolders(empire).Where(person => FactionPeople.FactionOf(person) == null));
+        foreach (PersonView person in pool.OrderByDescending(person => person.Renown).ToList())
         {
             if (joined >= MaxEnrollPerYear) break;
-            if (TryJoin(actor)) joined++;
+            if (person.Body != null ? TryJoin(person.Body) : TryJoin(person)) joined++;
         }
         return joined;
+    }
+
+    // 没有实体的人入派(纯净地图的官员)：同 TryJoin(Person) 的规矩，按人物视图判，派系编号记进扩展数据
+    public static bool TryJoin(PersonView person)
+    {
+        if (person.Body != null) return TryJoin(person.Body);
+        if (!FactionPeople.Living(person) || !person.Adult) return false;
+        // 扩展数据记着的派系已经没了(朋党散了、政党解散)的也算没入派
+        if (FactionPeople.FactionOf(person) != null) return false;
+        if (!person.IsOnOffice() || person.GetIdentity() == null) return false;
+        Realm kingdom = FactionPeople.KingdomOf(person);
+        if (kingdom == null || kingdom.IsGone()) return false;
+        Empire empire = kingdom.GetEmpire();
+        if (empire == null) return false;
+        PersonView emperor = empire.EmperorPerson;
+        if (emperor.Exists && emperor.Id == person.Id) return false;
+        FixedFaction chosen = CliqueSystem.Applies(empire)
+            ? CliqueSystem.NearestClique(empire, person)
+            : Choose(kingdom, empire, faction => faction.CalcPossibility(person));
+        if (chosen == null) return false;
+        FactionPeople.Join(person, chosen);
+        return true;
     }
 
     public static bool TryJoin(Person pActor)
@@ -57,7 +98,7 @@ public class EmpireCraftActorCheckFaction : GameAIActorBase
         if (pActor.HasFaction()) return false;
         if (!pActor.IsOnOffice()) return false;
         if (!pActor.HasOfficeIdentity()) return false;
-        if (pActor.IsEmperor()) return false;
+        if (pActor.IsEmperorPerson()) return false;
 
         Realm pKingdom = pActor.Realm;
 
@@ -71,26 +112,41 @@ public class EmpireCraftActorCheckFaction : GameAIActorBase
             return false;
         }
 
+        FixedFaction chosen = CliqueSystem.Applies(empire)
+            ? CliqueSystem.NearestClique(empire, PersonView.Of(pActor))
+            : Choose(pKingdom, empire, f => f.CalcPossibility(pActor));
+        if (chosen != null)
+        {
+            pActor.SetFaction(chosen);
+            // TranslateHelper.LogOfficerJoinFaction(pActor.GetOffice(), pActor, chosen);
+        }
+
+        return chosen != null;
+    }
+
+    // 按本国各派系的势力与入派倾向(basePossibility)抽一个派系；国家已有派系影响力时必入其一
+    private static FixedFaction Choose(Realm pKingdom, Empire empire, Func<FixedFaction, double> basePossibilityOf)
+    {
         var coreKingdom = empire.CoreKingdom;
 
         if (coreKingdom == null)
         {
             empire.CheckDissolve(null);
-            return false;
+            return null;
         }
 
         Regime regime = coreKingdom.GetRegime();
 
         if (regime == null)
         {
-            return false;
+            return null;
         }
 
         var factions = regime.GetPlayerFactions();
 
         if (factions == null || factions.Count == 0)
         {
-            return false;
+            return null;
         }
 
         int kingdomFactionRatioTotal = pKingdom.GetFactionRatioTotal();
@@ -126,7 +182,7 @@ public class EmpireCraftActorCheckFaction : GameAIActorBase
                 continue;
             }
 
-            double basePossibility = f.CalcPossibility(pActor);
+            double basePossibility = basePossibilityOf(f);
 
             if (basePossibility < 0)
             {
@@ -157,14 +213,14 @@ public class EmpireCraftActorCheckFaction : GameAIActorBase
 
         if (ps.Count == 0)
         {
-            return false;
+            return null;
         }
 
         double sum = ps.Sum(t => t.p);
 
         if (sum <= 0)
         {
-            return false;
+            return null;
         }
 
         // 国家已有派系影响力时，不能有“不加入”的概率
@@ -187,13 +243,7 @@ public class EmpireCraftActorCheckFaction : GameAIActorBase
             }
         }
 
-        if (chosen != null)
-        {
-            pActor.SetFaction(chosen);
-            // TranslateHelper.LogOfficerJoinFaction(pActor.GetOffice(), pActor, chosen);
-        }
-
-        return chosen != null;
+        return chosen;
     }
 }
 }

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/AirPowerSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/AirPowerSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -31,7 +31,9 @@ public static class AirPowerSystem
         Bombed.Clear();
     }
 
-    private static bool Has(Realm kingdom, string tech) => TechnologySystem.HasTech(TechnologySystem.GetCultureOf(kingdom), tech);
+    // 「停在近代以前」超出的科技不算(用户 2026-12-08 "世界法则不生效")
+    private static bool Has(Realm kingdom, string tech) =>
+        !TechnologySystem.IsBeyondPremodern(tech) && TechnologySystem.HasTech(TechnologySystem.GetCultureOf(kingdom), tech);
 
     // 每年(WorldOrderSystem.Scan)
     internal static void Yearly(double now)
@@ -52,6 +54,8 @@ public static class AirPowerSystem
             };
             if (air <= 0f) continue;
             if (Has(kingdom, JetTech)) air *= 1.3f;
+            // 空军国策(见 NationalProgramSystem)
+            air *= NationalProgramSystem.AirFactor(kingdom);
             fighters[kingdom.Key] = (fighters.TryGetValue(kingdom.Key, out float sum) ? sum : 0f) + air;
             if (arm == CorpsArmSystem.Arm.Bomber)
                 bombers[kingdom.Key] = (bombers.TryGetValue(kingdom.Key, out float load) ? load : 0f) + corps.strength;
@@ -145,6 +149,20 @@ public static class AirPowerSystem
     public static float FirepowerFactor(Realm kingdom) => kingdom?.Record == null ? 1f
         : (Fire.TryGetValue(kingdom.Key, out float value) ? value : 1f) *
           TechnologySystem.RepeatFactor(TechnologySystem.GetCultureOf(kingdom), "military");
+
+    // 眼下在战争里是占着制空权还是落了下风(1 / 0 / -1)
+    public static int Standing(Realm kingdom) => kingdom?.Record == null || !Fire.TryGetValue(kingdom.Key, out float value) ? 0 : value > 1.01f ? 1 : value < 0.99f ? -1 : 0;
+
+    // 一国的飞机兵额(战斗机、轰炸机、直升机)：国情页比空中力量用
+    public static float Strength(Empire empire)
+    {
+        float total = 0f;
+        if (empire?.kingdoms_list == null) return total;
+        foreach (Realm kingdom in empire.kingdoms_list)
+            foreach (CorpsData corps in CorpsSystem.Of(kingdom))
+                if (corps != null && CorpsArmSystem.Of(corps) is CorpsArmSystem.Arm.Fighter or CorpsArmSystem.Arm.Bomber or CorpsArmSystem.Arm.Helicopter) total += corps.strength;
+        return total;
+    }
 
     // 挨了轰炸的城工厂减产(见 FactorySystem.Produce)
     public static float BombedFactor(City city) =>

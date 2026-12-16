@@ -140,6 +140,28 @@ namespace EmpireCraft.Core
         public static void PerformanceDiagnosticsCallBack(bool on)
         {
             FrameProfiler.SetEnabled(on);
+#if !EC_SERVER
+            // 性能面板、战线调试两个按钮跟着显隐
+            EmpireCraft.Core.MainTab.ShowDebugButtons(on);
+#endif
+        }
+#endif
+        // 神力栏一次只看一类(见 PowerCategories)；设置里没有这一项时默认开
+#if EC_PENDING
+        public static void PowerTabSingleCallBack(bool on)
+        {
+#if !EC_SERVER
+            EmpireCraft.Core.PowerCategories.Single = on;
+#endif
+        }
+#endif
+        // 图外场景：地图外铺案面、裱边与陈设，镜头最远收到看得全整张图(见 MapDeskScene)；设置里没有这一项时默认开
+#if EC_PENDING
+        public static void MapDeskCallBack(bool on)
+        {
+#if !EC_SERVER
+            EmpireCraft.Core.MapDeskScene.Set(on);
+#endif
         }
 #endif
         // 稳定帧率：锁每秒 30 帧、关垂直同步(见 StableFrameRate)

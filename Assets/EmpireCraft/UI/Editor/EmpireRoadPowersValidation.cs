@@ -112,7 +112,7 @@ namespace EmpireCraft.EditorTools
             ClickControl("ecModesBody", "营建");
             yield return null;
             var menu = root.Q("ecRailList");
-            Require(new[] { "绘制道路", "擦除道路", "连路", "道路" }.All(name =>
+            Require(new[] { "铺路", "擦路", "修干道", "道路" }.All(name =>
                 menu.Query<Label>().ToList().Any(label => label.text == name)), "Construction rail exposes all three powers and the original paid road.");
             Require(Resources.Load<Texture2D>("EmpireCraft/Icons/road_erase"), "The eraser artwork loads in Play mode.");
 
@@ -120,7 +120,7 @@ namespace EmpireCraft.EditorTools
                 Enumerable.Range(-4, 9).All(x => RoadPaintSystem.GradeAt(w.CellAt(map.Index(x, y))) > 0));
             int west = map.Index(-3, row), east = map.Index(3, row), center = map.Index(0, row);
             GlobeAt(center);
-            ClickControl("ecRailList", "绘制道路");
+            ClickControl("ecRailList", "铺路");
             yield return null;
             ClickControl("ecBrushBody", "1 格");
             var start = PanelTile(west); var end = PanelTile(east);
@@ -132,13 +132,13 @@ namespace EmpireCraft.EditorTools
                     road.grade == RoadPaintSystem.GradeAt(w.CellAt(t))) && RoadPaintSystem.Tiles.Count == before.Count + 7,
                 "One fast globe drag paints exactly seven graded cells across the short side of the dateline.");
 
-            ClickControl("ecRailList", "擦除道路");
+            ClickControl("ecRailList", "擦路");
             LocalAt(center);
             yield return null;
             Require(app.Navigation.IsFlat, $"Local terrain is unfolded for the reverse stroke (morph {app.Navigation.Morph:F2}, {app.Navigation.PixelsPerTile:F1} px/tile).");
             Drag(PanelTile(east), PanelTile(west));
             Require(before.SetEquals(RoadPaintSystem.Tiles.Keys), "A reverse local drag erases the same seven cells.");
-            ClickControl("ecRailList", "绘制道路");
+            ClickControl("ecRailList", "铺路");
             yield return null;
             ClickControl("ecBrushBody", "3×3");
             TapTile(center);
@@ -165,13 +165,11 @@ namespace EmpireCraft.EditorTools
 
             // A city takes its whole natural province, so the two fixture cities need adjoining
             // tiles in different provinces that the game would let a new city claim.
-            var canFound = typeof(WorldOps).GetMethod("CanFoundAt", BindingFlags.Static | BindingFlags.NonPublic);
-            bool CanFound(int k) => (bool)canFound.Invoke(null, new object[] { w, k, null });
             var provinces = map.NaturalProvinces;
             int site = Enumerable.Range(map.Width * (map.Height / 3), map.Width * (map.Height / 3)).First(t =>
                 t % map.Width > 10 && t % map.Width < map.Width - 3 &&
                 (provinces == null || provinces.ProvinceAt(t) != provinces.ProvinceAt(t + 1)) &&
-                new[] { t, t + 1 }.All(k => w.CityAt(k) == null && w.Settleable(k) && RoadPaintSystem.GradeAt(w.CellAt(k)) > 0 && CanFound(k)));
+                new[] { t, t + 1 }.All(k => w.CityAt(k) == null && w.Settleable(k) && RoadPaintSystem.GradeAt(w.CellAt(k)) > 0 && WorldOps.CanFoundAt(w, k)));
             var clan = WorldOps.NewClan(w, "路");
             var ruler = WorldOps.Birth(w, "平", Sex.Male, clan, null, ageYears: 28);
             var realm = WorldOps.FoundRealmAt(w, "测试国", 0xffbb58ff, site, "西城", ruler);
@@ -182,15 +180,15 @@ namespace EmpireCraft.EditorTools
             while (!RoadNetwork.Plans.TryGetValue(key, out var plan) || plan.tiles.Count == 0) yield return null;
             Require(RoadBuildingSystem.Get(key)?.grade is null or 0, "The two cities have a planned but unbuilt highway.");
             GlobeAt(a.Tile);
-            ClickControl("ecRailList", "连路");
+            ClickControl("ecRailList", "修干道");
             yield return null;
             TapTile(a.Tile);
             ExpectTip(string.Format(LM.Get("road_connect_first"), a.Name));
             TapTile(a.Tile);
             ExpectTip(LM.Get("road_connect_cancel"));
             TapTile(a.Tile);
-            ClickControl("ecRailList", "擦除道路");
-            ClickControl("ecRailList", "连路");
+            ClickControl("ecRailList", "擦路");
+            ClickControl("ecRailList", "修干道");
             TapTile(b.Tile);
             ExpectTip(string.Format(LM.Get("road_connect_first"), b.Name));
             // Age the real selection instead of waiting through a minute of rendered frames.
@@ -213,7 +211,7 @@ namespace EmpireCraft.EditorTools
             Send(EventType.MouseDown, cancelAt, button: 1);
             Send(EventType.MouseUp, cancelAt, button: 1);
             Require(root.Q<DropdownField>("tool").index == 0, "Right-click ends the connect power.");
-            ClickControl("ecRailList", "连路");
+            ClickControl("ecRailList", "修干道");
             TapTile(b.Tile);
             ExpectTip(string.Format(LM.Get("road_connect_first"), b.Name));
             using (var escape = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape }))
@@ -222,10 +220,10 @@ namespace EmpireCraft.EditorTools
                 viewport.SendEvent(escape);
             }
             Require(root.Q<DropdownField>("tool").index == 0, "Escape clears the active road power.");
-            ClickControl("ecRailList", "擦除道路");
+            ClickControl("ecRailList", "擦路");
             TapTile(a.Tile);
             Require(RoadBuildingSystem.Get(key)?.grade > 0, "The eraser preserves a constructed city highway.");
-            ClickControl("ecRailList", "连路");
+            ClickControl("ecRailList", "修干道");
             TapTile(a.Tile);
             Require(app.ExitIsolatedDemoWorld(), "A second world is installed through the normal world switch.");
             while (app.Busy || app.World == map || EmpireCoreDriver.Instance.World?.Map != app.World) yield return null;
@@ -245,7 +243,7 @@ namespace EmpireCraft.EditorTools
             double phase = (-lon + 35 * Math.PI / 180) / (Math.PI * 2) - .5;
             real.Day = Math.Floor(real.Day) + phase - Math.Floor(phase);
             LocalAt(scenic + 1);
-            ClickControl("ecRailList", "绘制道路");
+            ClickControl("ecRailList", "铺路");
             yield return null;
             ClickControl("ecBrushBody", "1 格");
             Drag(PanelTile(scenic), PanelTile(scenic + 2));

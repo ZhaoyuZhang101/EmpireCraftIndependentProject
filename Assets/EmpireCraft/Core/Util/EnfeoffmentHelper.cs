@@ -117,37 +117,100 @@ public static class EnfeoffmentHelper
     public static City FindEnfeoffableCity(Empire empire, EmpireCore empireCore) =>
         FindEnfeoffableTitle(empire)?.title_capital;
 
-    public static Person FindEnfeoffmentCandidate(Empire empire)
+    // 分封人选：地图上够资格的兄弟(按长幼)优先；没有就在族谱里的虚拟兄弟里挑(见 VirtualCandidates)。
+    // 这里落成：真要封出去时用(批量分封、分封诉求施行)；只是挑人、发起诉求用 EnfeoffmentCandidatePerson(不落成)
+    public static Person FindEnfeoffmentCandidate(Empire empire) => FindEnfeoffmentCandidate(empire, out _);
+
+    // realized：返回的人是不是这次刚落成的(封不成要并回人口)
+    public static Person FindEnfeoffmentCandidate(Empire empire, out bool realized)
     {
-        PersonalClanIdentity emperorIdentity = empire?.Emperor?.GetPersonalIdentity();
-        Person actor = SpecificClanManager.GetSiblingsWithRelation(emperorIdentity)
+        realized = false;
+        Person actor = OnMapCandidate(empire);
+        if (actor != null || !CityPopulationSystem.AbstractPopulationEnabled) return actor;
+        // 无小人模式：皇帝的兄弟多半已转为虚拟族人(族谱里在世、但地图上没有单位)。
+        // 按族谱先筛，按长幼落成一位够资格的，落成后照实体复核(IsEligibleSibling)，
+        // 不合格的当场并回人口、换下一位(以前落成后不合格的留在地图上)
+        actor = KinRoster.RealizeFirst(VirtualCandidates(empire).Take(3), candidate => IsEligibleSibling(candidate, empire), 3);
+        realized = actor != null;
+        return actor;
+    }
+
+    // 分封人选(人物视图，不落成)：挑法同 FindEnfeoffmentCandidate
+    public static PersonView EnfeoffmentCandidatePerson(Empire empire)
+    {
+        Person actor = OnMapCandidate(empire);
+        if (actor != null) return PersonView.Of(actor);
+        if (!CityPopulationSystem.AbstractPopulationEnabled) return default;
+        PersonalClanIdentity person = VirtualCandidates(empire).FirstOrDefault();
+        return person == null ? default : PersonView.Of(person);
+    }
+
+    // 皇帝的族谱身份(按人认：没有实体的皇帝也有兄弟可封，见 KingdomRulers)
+    private static PersonalClanIdentity EmperorIdentity(Empire empire) =>
+        empire == null ? null : empire.EmperorPerson.Identity;
+
+    private static Person OnMapCandidate(Empire empire)
+    {
+        PersonalClanIdentity emperorIdentity = EmperorIdentity(empire);
+        return SpecificClanManager.GetSiblingsWithRelation(emperorIdentity)
             .Select(item => item.Item2)
             .Where(identity => identity != null && IsEligibleSibling(identity._actor, empire))
             .OrderBy(identity => identity.rank)
             .Select(identity => identity._actor)
             .FirstOrDefault();
-        if (actor != null || !CityPopulationSystem.AbstractPopulationEnabled) return actor;
-        // 无小人模式：皇帝的兄弟多半已转为虚拟族人(族谱里在世、但地图上没有单位)。
-        // 按长幼挑一位够资格的虚拟兄弟落成实体，再按常规条件校验
-        foreach (PersonalClanIdentity sibling in SpecificClanManager.GetSiblingsWithRelation(emperorIdentity)
-                     .Select(item => item.Item2)
-                     .Where(identity => identity != null && identity.is_alive && identity.is_virtual &&
-                                        identity.CanHeir(emperorIdentity) &&
-                                        SpecificClanManager.SameLineage(identity._specificClan, empire.EmpireSpecificClan))
-                     .OrderBy(identity => identity.rank)
-                     .Take(3))
-        {
-            Person realized = sibling.Realize();
-            if (IsEligibleSibling(realized, empire)) return realized;
-        }
-        return null;
+    }
+
+    // 族谱里够资格的虚拟兄弟(见 VirtualSiblingFit)，长幼为序
+    private static IEnumerable<PersonalClanIdentity> VirtualCandidates(Empire empire)
+    {
+        PersonalClanIdentity emperorIdentity = EmperorIdentity(empire);
+        if (emperorIdentity == null) return Enumerable.Empty<PersonalClanIdentity>();
+        // 储君的族谱编号循环外取一次(取一次要构造人物视图)
+        long heir = empire.CoreKingdom?.GetHeirPerson().Identity?.id ?? -1L;
+        return KinRoster.Siblings(emperorIdentity).Where(identity => VirtualSiblingFit(identity, empire, emperorIdentity, heir))
+            .OrderBy(identity => identity.rank);
+    }
+
+    // 没有实体的兄弟按族谱判分封资格——挑人(VirtualCandidates)、分封诉求续议与施行(TempFac_分封)共用，
+    // 与诉求选目标名单(ClaimTargetRules 的 emperor_siblings + enfeoff_eligible)同一口径：成年、可继位、与皇室同一世系、
+    // 不是现储君；所在城在本帝国——族谱记的城没了的先算够格(落成时另找城，落成后照实体复核 IsEligibleSibling)。
+    // 是不是皇帝的兄弟由调用方保证
+    private static bool VirtualSiblingFit(PersonalClanIdentity identity, Empire empire, PersonalClanIdentity emperorIdentity,
+        long heirIdentity)
+    {
+        if (!KinRoster.Virtual(identity) || emperorIdentity == null || !KinRoster.Adult(identity) ||
+            !identity.CanHeir(emperorIdentity) || identity.id == heirIdentity ||
+            !SpecificClanManager.SameLineage(identity._specificClan, empire.EmpireSpecificClan)) return false;
+        PersonView view = PersonView.Of(identity);
+        // 纯数据君主并回后也是族谱人：已是某国之君(含受封之君)、已受虚封的不再封，免得一人兼领几国(同实体版 IsEligibleSibling)
+        if (KingdomRulers.IsRuler(view) || HasVirtualEnfeoff(view, empire)) return false;
+        return view.City == null || view.Realm?.GetEmpire() == empire;
+    }
+
+    // 按人判虚封：有实体照实体，没有实体的读他的扩展数据(PersonExtras，并回不卸虚封的纯数据君主、受封者)
+    internal static bool HasVirtualEnfeoff(PersonView person, Empire empire)
+    {
+        if (person.Body != null) return person.Body.HasVirtualEnfeoff(empire);
+        if (empire != null && empire.data == null) return false;
+        var data = PersonExtras.Get(person.Id);
+        return data != null && data.virtual_enfeoff && (empire == null || data.virtual_enfeoff_empire_id == empire.data.id);
+    }
+
+    // 分封人选够不够资格(人物视图)：地图上的照实体判(IsEligibleSibling)，虚拟族人按族谱判(VirtualSiblingFit，且是皇帝的兄弟)
+    public static bool IsEligibleSibling(PersonView person, Empire empire)
+    {
+        if (person.Body != null) return IsEligibleSibling(person.Body, empire);
+        PersonalClanIdentity emperorIdentity = EmperorIdentity(empire);
+        return person.Identity != null && emperorIdentity != null &&
+               VirtualSiblingFit(person.Identity, empire, emperorIdentity, empire.CoreKingdom?.GetHeirPerson().Identity?.id ?? -1L) &&
+               KinRoster.Siblings(emperorIdentity).Any(sibling => sibling.id == person.Identity.id);
     }
 
     public static bool IsEligibleSibling(Person actor, Empire empire)
     {
-        if (actor == null || actor.IsGone() || actor.IsRuler() || empire?.Emperor == null)
+        if (actor == null || actor.IsGone() || actor.IsRulerPerson() || empire == null || !empire.HasEmperorPerson())
             return false;
-        PersonalClanIdentity emperorIdentity = empire.Emperor.GetPersonalIdentity();
+        PersonalClanIdentity emperorIdentity = EmperorIdentity(empire);
         PersonalClanIdentity actorIdentity = actor.GetPersonalIdentity();
         if (emperorIdentity == null || actorIdentity == null || !actorIdentity.CanHeir(emperorIdentity)) return false;
         if (!SpecificClanManager.SameLineage(actorIdentity._specificClan, empire.EmpireSpecificClan)) return false;
@@ -166,10 +229,22 @@ public static class EnfeoffmentHelper
         return GrantTitle(empire, actor, FindEnfeoffableTitle(empire), mandateReward);
     }
 
-    // 把一块法理整块封给 actor 立为成员国(兄弟分封、宗王分兀鲁思共用，见 PartialEnfeoffment)；人选由调用方校验
-    internal static bool GrantTitle(Empire empire, Person actor, KingdomTitle fief, int mandateReward)
+    // 按人分封(纯数据君主的世界里受封的兄弟不落成，立国见 KingdomFounding.Found)：有实体的同 TryEnfeoffActor
+    public static bool TryEnfeoffPerson(Empire empire, PersonView person, int mandateReward = 10)
     {
-        if (empire == null || actor == null || actor.IsGone() || RegimeForbids(empire)) return false;
+        if (person.Body != null) return TryEnfeoffActor(empire, person.Body, mandateReward);
+        if (empire == null || WarBlocks(empire) || RegimeForbids(empire) || !IsEligibleSibling(person, empire)) return false;
+        return GrantTitle(empire, person, FindEnfeoffableTitle(empire), mandateReward);
+    }
+
+    // 把一块法理整块封给 actor 立为成员国(兄弟分封、宗王分兀鲁思共用，见 PartialEnfeoffment)；人选由调用方校验
+    internal static bool GrantTitle(Empire empire, Person actor, KingdomTitle fief, int mandateReward) =>
+        actor != null && !actor.IsGone() && GrantTitle(empire, PersonView.Of(actor), fief, mandateReward);
+
+    // 按人：受封的人没有实体的按人立国，不落成(见 KingdomFounding.Found)
+    internal static bool GrantTitle(Empire empire, PersonView prince, KingdomTitle fief, int mandateReward)
+    {
+        if (empire == null || !prince.Exists || !prince.Alive || RegimeForbids(empire)) return false;
         Realm coreKingdom = empire.CoreKingdom;
         Regime empireRegime = coreKingdom?.GetRegime();
         City city = fief?.title_capital;
@@ -183,7 +258,7 @@ public static class EnfeoffmentHelper
         List<City> grantedCities = fief.GetCities().ToList();
         if (grantedCities.Any(other => other == retainedCapital || other?.Key == retainedCapital?.Key)) return false;
         // 分封：受命立国，不许自立的闸放行(见 SecessionGate)
-        Realm kingdom = SecessionGate.Sanctioned(() => city.MakeOwnRealm(actor));
+        Realm kingdom = SecessionGate.Sanctioned(() => KingdomFounding.Found(city, prince));
         if (kingdom == null) return false;
         // 整块法理一起封出去：法理首府立国之后，同一法理下仍归核心王国的城市随之划入封国
         foreach (City other in grantedCities)
@@ -207,24 +282,38 @@ public static class EnfeoffmentHelper
         if (title?.title_capital == city)
         {
             kingdom.SetMainTitle(title);
-            kingdom.Ruler?.AddOwnedTitle(title);
+            EmpireCraft.Core.TitleHolders.Grant(kingdom.RulerPerson(), title);
         }
         empire.join(kingdom, pForce: true);
         kingdom.ReconcileMainTitle(title == null ? null : new[] { title });
         empire.SynchronizeLandedLegalTitles(kingdom);
         empire.AddMandate(mandateReward);
-        actor.CheckSpecificClan(false);
-        TranslateHelper.LogPeerageGranted(actor, empire,
-            (title?.data?.name ?? kingdom.Name) + LM.Get("default_peerages_2"));
+        string peerage = (title?.data?.name ?? kingdom.Name) + LM.Get("default_peerages_2");
+        // 受封的人眼下有实体(本来在地图上，或没启用纯数据君主的世界里为立国刚落成)：照原样记；没有实体的记进族谱
+        PersonView seated = kingdom.RulerPerson();
+        Person body = prince.Body ?? (seated.Body != null && seated.Identity != null && seated.Identity == prince.Identity ? seated.Body : null);
+        if (body != null)
+        {
+            body.CheckSpecificClan(false);
+            TranslateHelper.LogPeerageGranted(body, empire, peerage);
+        }
+        else
+        {
+            prince.Note(string.Format(LM.Get("personal_history_peerage_granted"), empire.GetEmpireFullName(), peerage),
+                relatedActorId: empire.EmperorPerson.Id);
+            // 王号记在族谱上(同 PrinceLineage.NoteGrant)
+            if (prince.Identity != null) prince.Identity.prince_title = peerage;
+        }
         return true;
     }
+
 
     // 分割继承法在没有城池可分/政体不支持真实分封(如 enfeoff_virtual_only)时的退路:
     // 数一数有几个兄弟本来"够资格"分到一份(除了缺地之外没有别的理由被排除)，
     // 好让调用方用头衔/俸禄+正统性做补偿，而不是直接假装分割继承法没发生。
     public static int CountCompensableSiblings(Empire empire)
     {
-        PersonalClanIdentity emperorIdentity = empire?.Emperor?.GetPersonalIdentity();
+        PersonalClanIdentity emperorIdentity = EmperorIdentity(empire);
         if (emperorIdentity == null) return 0;
         // 连虚拟族人一起数(纯净地图下兄弟多不在地图上，以前补偿几乎总是 0)；只是计数，不落成
         return KinRoster.Siblings(emperorIdentity).Count(identity => KinRoster.Counts(identity,
@@ -255,7 +344,7 @@ public static class EnfeoffmentHelper
     public static void OnEmperorSucceeded(Empire empire)
     {
         Realm coreKingdom = empire?.CoreKingdom;
-        if (coreKingdom == null || coreKingdom.IsGone() || empire.Emperor == null) return;
+        if (coreKingdom == null || coreKingdom.IsGone() || !empire.HasEmperorPerson()) return;
         empire.data.succession_enfeoff_pending = false;
         bool divisionLaw = coreKingdom.GetSuccessionLaw() == SuccessionLawType.分割继承法 || UlusPartition(empire);
         bool enfeoffmentEnacted =
@@ -291,9 +380,16 @@ public static class EnfeoffmentHelper
         if (empireRegime == null || empireRegime.enfeoff_virtual_only) return 0;
 
         Person candidate;
-        while ((candidate = FindEnfeoffmentCandidate(empire)) != null)
+        bool realized = false;
+        // 先看还有没有可封的法理：没有就不找人(找人会把虚拟兄弟落成，封不出去又留在地图上)
+        while (FindEnfeoffableTitle(empire) != null && (candidate = FindEnfeoffmentCandidate(empire, out realized)) != null)
         {
-            if (!TryEnfeoffActor(empire, candidate, mandateRewardPerHeir)) break;
+            if (!TryEnfeoffActor(empire, candidate, mandateRewardPerHeir))
+            {
+                // 封不成：这次刚落成的并回人口
+                if (realized) VirtualGenealogySystem.Unrealize(candidate);
+                break;
+            }
             enfeoffedCount++;
         }
         return enfeoffedCount;

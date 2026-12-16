@@ -40,6 +40,9 @@ namespace EmpireCraft.Core
         PersonKind(string id, bool boat, bool civ) { Id = id; IsBoat = boat; Civ = civ; }
         public const string HumanId = "human";
         public static readonly PersonKind Human = new PersonKind(HumanId, false, true);
+        // The base game's kingdom asset a civilised people founds (the mod only lets peoples with one found realms).
+        public string kingdom_id_civilization => Civ ? Id : null;
+        public string banner_id => Id;
     }
 
     // Whether a trait counts for or against its bearer. Traits are plain ids; a system that
@@ -47,11 +50,41 @@ namespace EmpireCraft.Core
     public enum TraitType : byte { Other, Positive, Negative }
 
     // A trait as the ported code walks over a person's traits: its id and which way it counts.
+    public sealed class KingdomAsset { public string id; public bool civ; }
+
+    // The base game's asset libraries the mod reads. Only traits: a trait here is its id (see PersonTrait).
+    public static class AssetManager
+    {
+        public static readonly TraitLibrary traits = new TraitLibrary();
+        // The base game's kingdom assets: the one civilised people's (see PersonKind.kingdom_id_civilization).
+        public static readonly KingdomLibrary kingdoms = new KingdomLibrary();
+        // Where a realm's colours come from (Core/Host/News.cs).
+        public static Palette kingdom_colors_library => Palette.Realms;
+        public sealed class KingdomLibrary
+        {
+            public readonly Dictionary<string, KingdomAsset> dict = new Dictionary<string, KingdomAsset> { [PersonKind.HumanId] = new KingdomAsset { id = PersonKind.HumanId, civ = true } };
+            public KingdomAsset get(string id) => id != null && dict.TryGetValue(id, out KingdomAsset asset) ? asset : null;
+        }
+        public sealed class TraitLibrary
+        {
+            public bool has(string id) => !string.IsNullOrEmpty(id);
+            public PersonTrait get(string id) => string.IsNullOrEmpty(id) ? null : new PersonTrait(id);
+            // The base game's full trait list. No trait here is handed out at birth (see PersonTrait.rate_birth).
+            public readonly List<PersonTrait> list = new List<PersonTrait>();
+        }
+    }
+
     public sealed class PersonTrait
     {
         public readonly string Id;
         public PersonTrait(string id) { Id = id; }
         public TraitType Kind => Id.TraitKindOf();
+        // The base game's trait group (mod EmpireCraftActorTraitLibrary): only the exam degrees are read by group.
+        // How often the base game hands the trait out at birth: never here.
+        public int rate_birth => 0;
+        // The base game's traits a trait rules out: none are paired here.
+        public List<string> opposite_list => null;
+        public string group_id => Id is "jingshi" or "gongshi" or "juren" ? "EmpireExam" : "";
         public override string ToString() => Id;
     }
 
@@ -59,6 +92,10 @@ namespace EmpireCraft.Core
     public sealed class Subspecies
     {
         public string SpeciesId = PersonKind.HumanId;
+        // The base game's record and liveness of a branch the mod checks before using one; no branch is ever made here.
+        public Subspecies data => this;
+        public string species_id => SpeciesId;
+        public bool IsGone() => false;
     }
 
     public static class TraitKinds
@@ -74,6 +111,8 @@ namespace EmpireCraft.Core
     public sealed class NameParts
     {
         public string GenerateName() => null;
+        // The base game's seeded form (CultureService.GenerateNativeName): no name parts here either.
+        public string GenerateName(Sex sex, int part = 0, long seed = 0L) => null;
     }
 
     // What the ported systems ask about a culture beyond its record.

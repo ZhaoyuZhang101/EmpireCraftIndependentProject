@@ -130,7 +130,7 @@ public class Law
 
 public class LawEnforcementContext
 {
-    public Person Person { get; set; }
+    public Person Actor { get; set; }
     public Realm Realm { get; set; }
     public Regime Regime { get; set; }
     public LawType LawType { get; set; }
@@ -151,6 +151,8 @@ public class LawEnforcementContext
     // 案由(本地化键)与告发者
     public string ReasonKey { get; set; }
     public Person Accuser { get; set; }
+    // 告发者没有实体时按人记(纯净地图下的数据官员查账告发，见 TerminalHost.Audit)；有实体的照旧记在 Accuser
+    public PersonView AccuserPerson { get; set; }
     // 十恶：不减等、不许赎、不在大赦之列
     public bool Grave { get; set; }
     // 本国宽严(-1 宽仁 ~ +1 严苛)
@@ -186,6 +188,12 @@ public class LawEnforcementContext
     // 犯人所在的派系(硬判的怨望记在这一派，见 ApplyScaleCosts；施刑前记下，伏诛后也找得到)
     public FixedFaction Faction { get; set; }
     public bool StripRoyal { get; set; }
+    // 犯人是虚拟族人(族谱在世、地图上没有实体；2026-12-01 用户定"神力判罪也能判虚拟族人")：Actor 为空，
+    // 人按 Identity 读写(见 PersonView、EmpireLawSystem.ApplyVirtualPunishment)。地图上的人恒为 false，走原来的路子
+    public bool Virtual { get; set; }
+    // 立案时已判过管辖(PrepareEnforcement)：没有实体的人管辖按官职所属认，罢了官就认不出原来的朝廷，施刑时不再重判
+    public bool JurisdictionHeld { get; set; }
+    public PersonView Person => Actor != null ? PersonView.Of(Actor) : PersonView.Of(Identity);
 
     public string LawName => EmpireLawSystem.GetLawName(LawType);
 }
@@ -282,6 +290,8 @@ public static partial class EmpireLawSystem
     //   · 不在帝国里的国家(2026-11 起)：本国只管本国的人；本国君主不受本国审判，现代政体走宪政程序可以审。
     public static bool CanEnforceLawInEmpireScope(Person actor, Realm kingdom)
     {
+        // 世界法则「律法」关着：谁也不管，记罪、审判都不走(2026-12-08 用户：世界法则不生效)
+        if (!Enabled) return false;
         if (actor == null || actor.IsGone() || kingdom == null || kingdom.IsGone())
         {
             return false;
@@ -291,7 +301,8 @@ public static partial class EmpireLawSystem
         if (!kingdom.IsInEmpire())
         {
             if (actor.Realm != kingdom) return false;
-            return actor != kingdom.Ruler || ModernStability.IsModern(kingdom);
+            // 本国之主按人认(君主改纯数据的国里落成的君主实体不是原版 king，见 KingdomRulerChecks)
+            return actor != kingdom.Ruler && !(KingdomRulers.DataMode(kingdom) && actor.IsRulerPerson()) || ModernStability.IsModern(kingdom);
         }
 
         Empire empire = kingdom.GetEmpire();
@@ -302,7 +313,8 @@ public static partial class EmpireLawSystem
 
         // Membership is not jurisdiction: local authorities cannot accuse or punish the sovereign.
         // Central procedures keep their existing rules, including modern constitutional cases.
-        if (actor == empire.Emperor && kingdom != empire.CoreKingdom) return false;
+        if ((actor == empire.Emperor || KingdomRulers.Active && actor.Realm == empire.CoreKingdom && actor.IsEmperorPerson()) &&
+            kingdom != empire.CoreKingdom) return false;
 
         if (!actor.HasRealm() || !actor.Realm.IsInEmpire())
         {
@@ -313,6 +325,22 @@ public static partial class EmpireLawSystem
     }
 
     public static bool CanEnforceLaw(Person actor, Realm kingdom) => CanEnforceLawInEmpireScope(actor, kingdom);
+
+    // 管不管得着(按人物：有实体的照实体判；虚拟族人不是君主，按所在城现在的国判)
+    public static bool CanEnforceLawInEmpireScope(PersonView person, Realm kingdom)
+    {
+        if (!Enabled) return false;
+        if (person.Body != null) return CanEnforceLawInEmpireScope(person.Body, kingdom);
+        if (!person.Alive || kingdom == null || kingdom.IsGone()) return false;
+        if (EmpireCraft.Core.AncientWarfareCompatibility.Owns(kingdom)) return false;
+        // 归哪国管：在任的按官职所属(中枢官看朝廷)，不在任的看所在城(见 FactionPeople.KingdomOf)
+        Realm own = FactionPeople.KingdomOf(person);
+        if (!kingdom.IsInEmpire()) return own == kingdom;
+        Empire empire = kingdom.GetEmpire();
+        if (empire == null || empire.IsGone() || empire.IsArchived()) return false;
+        if (own == null || !own.IsInEmpire()) return false;
+        return own.GetEmpireID() == kingdom.GetEmpireID();
+    }
 
     // 这桩未发的罪归不归 kingdom 管：帝国之内按帝国(独立时犯下的按国)，不在帝国里的按本国
     private static bool InJurisdiction(CrimeRecord record, Realm kingdom)
@@ -364,7 +392,7 @@ public static partial class EmpireLawSystem
 
         var context = new LawEnforcementContext
         {
-            Person = actor,
+            Actor = actor,
             Realm = kingdom,
             Regime = regime,
             LawType = type,
@@ -392,19 +420,49 @@ public static partial class EmpireLawSystem
     // 当场拿获、罪证确凿：不掷发现骰，直接按律论处(走完整的量刑：时代与政体、宽严、八议减等、赎刑)，记卷宗与日志。
     // reasonKey 为可选的本地化键，写进卷宗备注和日志(如 "law_reason_failed_rebellion")；accuser 可空。
     // 律法关闭、本政体无此律、无管辖权、本人已死等返回 null。同一罪名尚未发觉的旧案一并了结
-    public static LawEnforcementContext Prosecute(Person actor, LawType type, Realm kingdom, string reasonKey = null, Person accuser = null)
+    public static LawEnforcementContext Prosecute(Person actor, LawType type, Realm kingdom, string reasonKey = null, Person accuser = null,
+        PersonView accuserPerson = default)
     {
         LawEnforcementContext context = PrepareEnforcement(actor, type, kingdom);
         if (context == null) return null;
         context.Explicit = true;
         context.ReasonKey = reasonKey;
         context.Accuser = accuser != null && !accuser.IsGone() && accuser != actor ? accuser : null;
+        if (context.Accuser == null) context.AccuserPerson = OtherAccuser(accuserPerson, PersonView.Of(actor));
         // 当场拿获的是实事，不论国大国小都上公屏；有名望、爵位的要人也上，不只官员
         context.Broadcast = TranslateHelper.ShouldBroadcastLawActor(actor) || actor.Renown >= 30 ||
                             actor.GetPeeragesLevel() != PeeragesLevel.peerages_6 || actor.HasTitle();
         ResolvePendingRecords(context.Identity, type, context.Realm);
         return Execute(context, null);
     }
+
+    // 当场拿获(按人)：地图上的照 Prosecute(Actor)(原版那一路，终端拦案照旧)；没有实体的虚拟族人(纯净地图下的数据官员)
+    // 按族谱立案，同一套——案由、告发者在量刑前记上(进生平、天平、卷宗)，同名罪的未发旧案一并了结，走 ExecuteVirtual
+    public static LawEnforcementContext Prosecute(PersonView person, LawType type, Realm kingdom, string reasonKey = null,
+        Person accuser = null, PersonView accuserPerson = default)
+    {
+        if (person.Body != null) return Prosecute(person.Body, type, kingdom, reasonKey, accuser, accuserPerson);
+        LawEnforcementContext context = PrepareEnforcement(person, type, kingdom);
+        if (context == null) return null;
+        context.Explicit = true;
+        context.ReasonKey = reasonKey;
+        context.Accuser = accuser?.Record != null && !accuser.IsGone() ? accuser : null;
+        if (context.Accuser == null) context.AccuserPerson = OtherAccuser(accuserPerson, person);
+        // 当场拿获的要人上公屏(同实体那一路)：在任的官员、有名望、爵位封号的
+        PersonalClanIdentity identity = context.Identity;
+        context.Broadcast = person.IsOnOffice() || person.Renown >= 30 ||
+                            VirtualPeerage(identity) != PeeragesLevel.peerages_6 || VirtualHasTitle(identity);
+        ResolvePendingRecords(identity, type, context.Realm);
+        return ExecuteVirtual(context, null);
+    }
+
+    // 没有实体的告发者(在世、不是犯人本人)；有实体的走 Accuser
+    private static PersonView OtherAccuser(PersonView accuser, PersonView subject) =>
+        accuser.Body == null && accuser.Alive && accuser.Id > 0 && accuser.Id != subject.Id ? accuser : default;
+
+    // 告发者的人物编号、名字(有实体的照 Accuser，没有的照 AccuserPerson)
+    public static long AccuserId(LawEnforcementContext context) =>
+        context?.Accuser?.Record != null ? context.Accuser.Key : context != null && context.AccuserPerson.Alive ? context.AccuserPerson.Id : -1L;
 
     // 致死的刑罚放最后(人死了后面的刑罚施不上)；有夷三族就不另施死刑(夷三族连本人一起)
     private static List<PunishmentLevel> OrderedPunishments(List<PunishmentLevel> punishments)
@@ -427,11 +485,114 @@ public static partial class EmpireLawSystem
         return Execute(context, extraPunishment);
     }
 
+    // 虚拟族人(族谱在世、地图上没有实体)：神力判罪的新路子只给这些人，地图上的人照旧走实体
+    private static bool IsVirtualSubject(PersonView person) => person.Body == null && KinRoster.Virtual(person.Identity);
+
+    // 立案(按人物)：有实体的照实体立案；虚拟族人按族谱立案，管辖按官职所属、不在任的按所在城现在的国
+    // (见 CanEnforceLawInEmpireScope(PersonView))。上不上公屏同实体(ShouldBroadcast)：纯净地图下在任的数据官员、有官身封号的上
+    public static LawEnforcementContext PrepareEnforcement(PersonView person, LawType type, Realm kingdom, string crimeDate = null)
+    {
+        if (person.Body != null) return PrepareEnforcement(person.Body, type, kingdom, crimeDate);
+        if (!Enabled || !IsVirtualSubject(person)) return null;
+        kingdom ??= FactionPeople.KingdomOf(person);
+        if (kingdom == null || kingdom.IsGone() || !CanEnforceLawInEmpireScope(person, kingdom)) return null;
+        Regime regime = kingdom.GetRegime();
+        if (!regime.HasLaw(type)) return null;
+        Law law = type.GetConfig();
+        if (law == null) return null;
+        return new LawEnforcementContext
+        {
+            Realm = kingdom,
+            Regime = regime,
+            LawType = type,
+            Law = law,
+            CrimeDate = crimeDate,
+            Grave = IsGraveCrime(type),
+            Identity = person.Identity,
+            ActorName = person.Name,
+            ActorLogName = person.Name,
+            Virtual = true,
+            JurisdictionHeld = true,
+            // 年审查出的寻常案子：独立的小国不上公屏(同实体那一路)
+            Broadcast = ShouldBroadcast(person) && (kingdom.IsInEmpire() || kingdom.CountCities() >= SmallRealmCities)
+        };
+    }
+
+    // 判决上不上公屏(按人，同 TranslateHelper.ShouldBroadcastLawActor)：有实体的照实体；没有实体的看在任、官身、封号
+    public static bool ShouldBroadcast(PersonView person)
+    {
+        if (person.Body != null) return TranslateHelper.ShouldBroadcastLawActor(person.Body);
+        if (!person.Alive) return false;
+        return person.IsOnOffice() || person.IsOfficer() || VirtualHasTitle(person.Identity);
+    }
+
+    // 发觉旧案(按人物)：有实体的照实体论处；虚拟族人走 ExecuteVirtual(同一套量刑)
+    public static LawEnforcementContext TryEnforceLaw(PersonView person, LawType type, Realm kingdom,
+        Action<LawEnforcementContext> extraPunishment, string crimeDate, int loot = 0)
+    {
+        if (person.Body != null) return TryEnforceLaw(person.Body, type, kingdom, extraPunishment, crimeDate, loot);
+        LawEnforcementContext context = PrepareEnforcement(person, type, kingdom, crimeDate);
+        if (context == null) return null;
+        context.Loot = Math.Max(0, loot);
+        return ExecuteVirtual(context, extraPunishment);
+    }
+
+    // 虚拟族人的定罪量刑，顺序同 Execute：量刑 → 收赎金 → 记生平 → 施刑(见 ApplyVirtualPunishment) → 附加处分 →
+    // 宗人府与天平的代价 → 追赃整吏治 → 卷宗 → 日志。追赃整吏治按施刑前任上的官职定城与中枢(纯净地图下的数据官员)，不在任的只按本国
+    private static LawEnforcementContext ExecuteVirtual(LawEnforcementContext context, Action<LawEnforcementContext> extraPunishment)
+    {
+        Realm kingdom = context.Realm;
+        PersonalClanIdentity identity = context.Identity;
+        // 追赃整吏治的城与中枢(同 Execute)：纯净地图下的数据官员在任，按施刑前任上的官职定(罢了官就认不出了)
+        OfficeObject servedOffice = context.Person.GetOffice();
+        City corruptionCity = servedOffice?.meta_object as City;
+        bool corruptionAdministration = servedOffice != null && servedOffice.meta_object == kingdom;
+
+        BuildSentence(context);
+        PayRansom(context);
+        RecordSentenceHistory(context);
+
+        int moneyBefore = VirtualCash(context.Person);
+        int moneyAfter = moneyBefore;
+        foreach (PunishmentLevel punishment in OrderedPunishments(context.Sentence))
+        {
+            // 伏诛后家产归继承人(见 VirtualGenealogySystem.Kill)：追赃按临刑前的钱包算
+            if (IsLethal(punishment)) moneyAfter = VirtualCash(context.Person);
+            if (ApplyPunishment(context, punishment))
+            {
+                context.AppliedPunishments.Add(punishment);
+            }
+        }
+        if (identity != null && identity.is_alive) moneyAfter = VirtualCash(context.Person);
+
+        extraPunishment?.Invoke(context);
+
+        ApplyRoyalCourt(context);
+        ApplyScaleCosts(context);
+
+        CorruptionSystem.OnLawEnforced(kingdom, corruptionCity, corruptionAdministration, context.LawType, context.AppliedPunishments,
+            moneyBefore, moneyAfter);
+
+        FinishCase(context);
+
+        if (context.AppliedPunishments.Count > 0 || context.RansomPaid > 0)
+        {
+            LogService.LogInfo("Law enforced (virtual): " + context.LawType + " -> " + context.ActorLogName + " | " +
+                               string.Join(", ", context.AppliedPunishments) + " | " + context.Outcome);
+        }
+
+        TranslateHelper.LogLawEnforcement(context);
+        return context;
+    }
+
+    // 虚拟族人钱包里的钱(按 int 算罚金、赎金)
+    private static int VirtualCash(PersonView person) => (int)Math.Min(int.MaxValue, Math.Max(0L, person.Money));
+
     // 定罪量刑、施刑、记卷宗与前科、写日志。顺序：量刑(时代政体 → 宽严 → 八议 → 赎刑) → 收赎金 → 记生平 →
     // 施刑(致死的放最后) → 附加处分 → 追赃整吏治 → 处决的后果 → 卷宗 → 日志
     private static LawEnforcementContext Execute(LawEnforcementContext context, Action<LawEnforcementContext> extraPunishment)
     {
-        Person actor = context.Person;
+        Person actor = context.Actor;
         Realm kingdom = context.Realm;
         LawType type = context.LawType;
 
@@ -442,8 +603,9 @@ public static partial class EmpireLawSystem
         }
 
         City corruptionCity = actor.GetOffice()?.meta_object as City;
-        if (corruptionCity == null && actor.IsCityLeader()) corruptionCity = actor.City;
-        bool corruptionAdministration = kingdom.Ruler == actor || actor.GetOffice()?.meta_object == kingdom;
+        // 城主(纯净地图下落成的纯数据城主也认，见 CityLeaders)
+        if (corruptionCity == null) corruptionCity = CityLeaders.CityOf(actor);
+        bool corruptionAdministration = KingdomRulers.IsRulerOf(PersonView.Of(actor), kingdom) || actor.GetOffice()?.meta_object == kingdom;
 
         BuildSentence(context);
         PayRansom(context);
@@ -508,6 +670,29 @@ public static partial class EmpireLawSystem
         TryTriggerGeneralLaws(actor, kingdom);
     }
 
+    // 每年自动查罪(按人)：有实体的照实体；没有实体的(纯净地图下的纯数据城主，见 CityLeaders)同一套——每年一查(记在按人物编号放的
+    // 扩展数据里)，先查未发的旧案，再按特质、才干、钱掷官员之罪与寻常之罪(记进族谱)。归哪国管按官职所属(见 FactionPeople.KingdomOf)
+    public static void CheckAutomaticLawTriggers(PersonView person)
+    {
+        if (person.Body != null)
+        {
+            CheckAutomaticLawTriggers(person.Body);
+            return;
+        }
+        if (!Enabled || !person.Virtual || person.Id <= 0 || !ShouldAutoCheckCrime(person)) return;
+        Realm kingdom = FactionPeople.KingdomOf(person);
+        if (kingdom == null || kingdom.IsGone() || !CanEnforceLawInEmpireScope(person, kingdom)) return;
+        ActorExtension.ActorExtraData data = PersonExtras.GetOrCreate(person.Id);
+        data.law_check_timestamps ??= new Dictionary<string, double>();
+        if (data.law_check_timestamps.TryGetValue(AUTO_SCAN_KEY, out double last) && last >= 0d &&
+            GameClock.YearsSince(last) < 1f) return;
+        data.law_check_timestamps[AUTO_SCAN_KEY] = GameClock.Now;
+
+        if (TryDetectRecordedCrime(person, kingdom)) return;
+        if (TryTriggerOfficialLaws(person, kingdom)) return;
+        TryTriggerGeneralLaws(person, kingdom);
+    }
+
     public static bool CheckAutomaticLawTriggersForCity(City city)
     {
         if (!Enabled) return false;
@@ -529,9 +714,20 @@ public static partial class EmpireLawSystem
             return true;
         }
 
+        // 纯净地图下城主是城官职上的纯数据人(原版 City.leader 空着，见 CityLeaders)：没有实体的按人查，同实体那一套
+        bool TryCheckPerson(PersonView person)
+        {
+            if (person.Body != null) return TryCheckActor(person.Body);
+            if (!person.Virtual || !ShouldAutoCheckCrime(person) || !checkedActors.Add(person.Id)) return false;
+            CheckAutomaticLawTriggers(person);
+            return true;
+        }
+
         if (TryCheckActor(city.Leader)) return true;
+        if (city.Leader == null && TryCheckPerson(city.LeaderPerson())) return true;
         if (TryCheckActor(city.GetOffice()?.GetActor())) return true;
-        if (city.IsCapital() && TryCheckActor(kingdom.Ruler)) return true;
+        // 国君按人查(没有实体的国君同纯数据城主，按人那一套)
+        if (city.IsCapital() && TryCheckPerson(kingdom.RulerPerson())) return true;
 
         foreach (Person actor in city.People)
         {
@@ -554,14 +750,23 @@ public static partial class EmpireLawSystem
         Empire empire = kingdom.GetEmpire();
         if (empire == null || empire.IsGone() || empire.IsArchived()) return;
         if (kingdom == empire.CoreKingdom) return;
-        if (!kingdom.HasRuler()) return;
-
-        Person leader = kingdom.Ruler;
-        Person emperor = empire.Emperor;
-        if (leader == null || leader.IsGone() || emperor == null || emperor.IsGone()) return;
-        if (!leader.IsLawCheckDue(MERCENARY_OVERMIGHTY_KEY, 1f)) return;
-
-        leader.RecordLawCheck(MERCENARY_OVERMIGHTY_KEY);
+        // 成员国君、皇帝都按人认(君主改纯数据后多半没有实体)："查过没有"有实体的记在实体的扩展数据上，
+        // 没有的记在按人物编号放的扩展数据上(PersonExtras，落成、并回时跟着走)
+        PersonView leader = kingdom.RulerPerson();
+        PersonView emperor = empire.EmperorPerson;
+        if (!leader.Alive || !emperor.Exists) return;
+        if (leader.Body != null)
+        {
+            if (!leader.Body.IsLawCheckDue(MERCENARY_OVERMIGHTY_KEY, 1f)) return;
+            leader.Body.RecordLawCheck(MERCENARY_OVERMIGHTY_KEY);
+        }
+        else
+        {
+            if (leader.Id <= 0) return;
+            Dictionary<string, double> checks = PersonExtras.GetOrCreate(leader.Id).law_check_timestamps ??= new Dictionary<string, double>();
+            if (checks.TryGetValue(MERCENARY_OVERMIGHTY_KEY, out double last) && last >= 0d && GameClock.YearsSince(last) < 1f) return;
+            checks[MERCENARY_OVERMIGHTY_KEY] = GameClock.Now;
+        }
 
         LawType lawType = LawType.过于强大;
         if (!kingdom.HasLaw(lawType)) return;
@@ -570,62 +775,88 @@ public static partial class EmpireLawSystem
         if (empireWarriors <= 0) return;
         if (kingdom.Warriors() * 2 < empireWarriors) return;
 
-        int emperorInfluence = emperor.Record != null ? emperor.Renown : 0;
-        int leaderInfluence = leader.Record != null ? leader.Renown : 0;
+        int emperorInfluence = emperor.Renown;
+        int leaderInfluence = leader.Renown;
         if (leaderInfluence <= 0 || emperorInfluence <= leaderInfluence) return;
 
-        leader.RecordCrime(lawType);
+        RecordCrime(leader, lawType);
     }
 
     private static bool TryTriggerOfficialLaws(Person actor, Realm kingdom)
     {
         if (actor == null || kingdom == null) return false;
 
-        bool isOfficial = actor.isOfficer() || actor.IsOnOffice() || actor.GetOffice() != null || actor.IsRuler();
+        bool isOfficial = actor.isOfficer() || actor.IsOnOffice() || actor.GetOffice() != null || actor.IsRulerPerson();
         if (!isOfficial) return false;
+        return TryOfficialCrimes(PersonView.Of(actor));
+    }
 
-        float corruptionModifier = GetEconomicCrimeModifier(actor);
-        float abuseModifier = GetAuthorityCrimeModifier(actor);
-        float negligenceModifier = GetNeglectCrimeModifier(actor);
+    // 同上，没有实体的(纯净地图下的纯数据城主)：做官的、在任的才查
+    private static bool TryTriggerOfficialLaws(PersonView person, Realm kingdom)
+    {
+        if (person.Body != null) return TryTriggerOfficialLaws(person.Body, kingdom);
+        if (!person.Alive || kingdom == null || !(person.IsOfficer() || person.InOffice)) return false;
+        return TryOfficialCrimes(person);
+    }
 
-        if (TryAutoCrime(actor, LawType.受贿, 0.03f + corruptionModifier, ApplyOptionalPeerageRemoval)) return true;
-        if (TryAutoCrime(actor, LawType.买官, 0.02f + corruptionModifier, ApplyOptionalPeerageRemoval)) return true;
-        if (TryAutoCrime(actor, LawType.卖官, 0.025f + corruptionModifier, ApplyOptionalPeerageRemoval)) return true;
-        if (TryAutoCrime(actor, LawType.滥用职权, 0.03f + abuseModifier, ApplyOptionalPeerageRemoval)) return true;
-        if (TryAutoCrime(actor, LawType.玩忽职守, 0.025f + negligenceModifier, null)) return true;
+    // 官员之罪：地图上的人与纯数据人同一张表，倾向按特质、才干、钱(见下面各 Get*Modifier)
+    private static bool TryOfficialCrimes(PersonView person)
+    {
+        float corruptionModifier = GetEconomicCrimeModifier(person);
+        float abuseModifier = GetAuthorityCrimeModifier(person);
+        float negligenceModifier = GetNeglectCrimeModifier(person);
 
-        return TryAutoCrime(actor, LawType.谎报军功, 0.02f + GetMilitaryCrimeModifier(actor), null);
+        if (TryAutoCrime(person, LawType.受贿, 0.03f + corruptionModifier, ApplyOptionalPeerageRemoval)) return true;
+        if (TryAutoCrime(person, LawType.买官, 0.02f + corruptionModifier, ApplyOptionalPeerageRemoval)) return true;
+        if (TryAutoCrime(person, LawType.卖官, 0.025f + corruptionModifier, ApplyOptionalPeerageRemoval)) return true;
+        if (TryAutoCrime(person, LawType.滥用职权, 0.03f + abuseModifier, ApplyOptionalPeerageRemoval)) return true;
+        if (TryAutoCrime(person, LawType.玩忽职守, 0.025f + negligenceModifier, null)) return true;
+
+        return TryAutoCrime(person, LawType.谎报军功, 0.02f + GetMilitaryCrimeModifier(person), null);
     }
 
     private static bool TryTriggerGeneralLaws(Person actor, Realm kingdom)
     {
         if (actor == null || kingdom == null) return false;
+        return TryGeneralCrimes(PersonView.Of(actor));
+    }
 
-        float economicModifier = GetEconomicCrimeModifier(actor);
-        float violentModifier = GetViolentCrimeModifier(actor);
-        float deceitModifier = GetDeceitCrimeModifier(actor);
-        float disorderModifier = GetDisorderCrimeModifier(actor);
+    // 同上，没有实体的(纯净地图下的纯数据城主)
+    private static bool TryTriggerGeneralLaws(PersonView person, Realm kingdom)
+    {
+        if (person.Body != null) return TryTriggerGeneralLaws(person.Body, kingdom);
+        if (!person.Alive || kingdom == null) return false;
+        return TryGeneralCrimes(person);
+    }
 
-        if (TryAutoCrime(actor, LawType.杀人, 0.005f + violentModifier, null)) return true;
-        if (TryAutoCrime(actor, LawType.故意伤害, 0.015f + violentModifier, null)) return true;
-        if (TryAutoCrime(actor, LawType.绑架, 0.008f + violentModifier + deceitModifier * 0.5f, null)) return true;
-        if (TryAutoCrime(actor, LawType.陷害, 0.012f + deceitModifier, null)) return true;
-        if (TryAutoCrime(actor, LawType.盗窃, 0.02f + economicModifier, null)) return true;
-        if (TryAutoCrime(actor, LawType.诈骗, 0.02f + deceitModifier + economicModifier * 0.5f, null)) return true;
-        if (TryAutoCrime(actor, LawType.偷税漏税, 0.02f + economicModifier, null)) return true;
-        if (TryAutoCrime(actor, LawType.走私, 0.015f + economicModifier + deceitModifier * 0.5f, null)) return true;
-        if (TryAutoCrime(actor, LawType.哄抬物价, 0.012f + economicModifier, null)) return true;
-        if (TryAutoCrime(actor, LawType.非法侵占土地, 0.01f + economicModifier + GetNobleCrimeModifier(actor), null)) return true;
-        if (TryAutoCrime(actor, LawType.隐瞒田亩, 0.015f + economicModifier, null)) return true;
-        if (TryAutoCrime(actor, LawType.逃避徭役, 0.02f + GetDutyEvasionModifier(actor), null)) return true;
-        if (TryAutoCrime(actor, LawType.违约, 0.015f + deceitModifier, null)) return true;
-        if (TryAutoCrime(actor, LawType.欺诈交易, 0.018f + deceitModifier + economicModifier * 0.5f, null)) return true;
-        if (TryAutoCrime(actor, LawType.缺斤少两, 0.012f + deceitModifier, null)) return true;
-        if (TryAutoCrime(actor, LawType.非法持械, 0.01f + violentModifier, null)) return true;
-        if (TryAutoCrime(actor, LawType.聚众斗殴, 0.02f + disorderModifier + violentModifier * 0.5f, null)) return true;
-        if (TryAutoCrime(actor, LawType.扰乱集市, 0.015f + disorderModifier, null)) return true;
+    // 寻常之罪：同官员之罪，地图上的人与纯数据人同一张表
+    private static bool TryGeneralCrimes(PersonView person)
+    {
+        float economicModifier = GetEconomicCrimeModifier(person);
+        float violentModifier = GetViolentCrimeModifier(person);
+        float deceitModifier = GetDeceitCrimeModifier(person);
+        float disorderModifier = GetDisorderCrimeModifier(person);
 
-        return TryAutoCrime(actor, LawType.散布恐慌谣言, 0.02f + deceitModifier + disorderModifier * 0.5f, null);
+        if (TryAutoCrime(person, LawType.杀人, 0.005f + violentModifier, null)) return true;
+        if (TryAutoCrime(person, LawType.故意伤害, 0.015f + violentModifier, null)) return true;
+        if (TryAutoCrime(person, LawType.绑架, 0.008f + violentModifier + deceitModifier * 0.5f, null)) return true;
+        if (TryAutoCrime(person, LawType.陷害, 0.012f + deceitModifier, null)) return true;
+        if (TryAutoCrime(person, LawType.盗窃, 0.02f + economicModifier, null)) return true;
+        if (TryAutoCrime(person, LawType.诈骗, 0.02f + deceitModifier + economicModifier * 0.5f, null)) return true;
+        if (TryAutoCrime(person, LawType.偷税漏税, 0.02f + economicModifier, null)) return true;
+        if (TryAutoCrime(person, LawType.走私, 0.015f + economicModifier + deceitModifier * 0.5f, null)) return true;
+        if (TryAutoCrime(person, LawType.哄抬物价, 0.012f + economicModifier, null)) return true;
+        if (TryAutoCrime(person, LawType.非法侵占土地, 0.01f + economicModifier + GetNobleCrimeModifier(person), null)) return true;
+        if (TryAutoCrime(person, LawType.隐瞒田亩, 0.015f + economicModifier, null)) return true;
+        if (TryAutoCrime(person, LawType.逃避徭役, 0.02f + GetDutyEvasionModifier(person), null)) return true;
+        if (TryAutoCrime(person, LawType.违约, 0.015f + deceitModifier, null)) return true;
+        if (TryAutoCrime(person, LawType.欺诈交易, 0.018f + deceitModifier + economicModifier * 0.5f, null)) return true;
+        if (TryAutoCrime(person, LawType.缺斤少两, 0.012f + deceitModifier, null)) return true;
+        if (TryAutoCrime(person, LawType.非法持械, 0.01f + violentModifier, null)) return true;
+        if (TryAutoCrime(person, LawType.聚众斗殴, 0.02f + disorderModifier + violentModifier * 0.5f, null)) return true;
+        if (TryAutoCrime(person, LawType.扰乱集市, 0.015f + disorderModifier, null)) return true;
+
+        return TryAutoCrime(person, LawType.散布恐慌谣言, 0.02f + deceitModifier + disorderModifier * 0.5f, null);
     }
 
     // 每年自动查的犯罪按 AutoCrimeScale 压低；计谋里点名的(概率 1)不压。
@@ -634,6 +865,17 @@ public static partial class EmpireLawSystem
     {
         float deterrence = actor?.Realm != null ? GetLawStance(actor.Realm).CrimeRateFactor : 1f;
         return TryTriggerProbabilisticLaw(actor, lawType, chance * AutoCrimeScale * deterrence, extraPunishment);
+    }
+
+    // 同上，按人：有实体的照实体；没有实体的掷中了记进族谱(归哪国管按官职所属，见 FactionPeople.KingdomOf)
+    private static bool TryAutoCrime(PersonView person, LawType lawType, float chance, Action<LawEnforcementContext> extraPunishment)
+    {
+        if (person.Body != null) return TryAutoCrime(person.Body, lawType, chance, extraPunishment);
+        Realm kingdom = FactionPeople.KingdomOf(person);
+        if (kingdom == null || !kingdom.HasLaw(lawType)) return false;
+        float finalChance = Mathf.Clamp01(chance * AutoCrimeScale * GetLawStance(kingdom).CrimeRateFactor);
+        if (finalChance <= 0f || EcRandom.value > finalChance) return false;
+        return RecordCrime(person, lawType);
     }
 
     public static bool TryTriggerProbabilisticLaw(this Person actor, LawType lawType, float chance,
@@ -658,7 +900,7 @@ public static partial class EmpireLawSystem
         if (kingdom == null || !CanEnforceLawInEmpireScope(actor, kingdom)) return false;
         if (!kingdom.HasLaw(lawType)) return false;
 
-        if (actor.IsRuler())
+        if (actor.IsRulerPerson())
         {
             actor.AddTyrantValue(10);
             return true;
@@ -669,7 +911,28 @@ public static partial class EmpireLawSystem
         if (identity == null) return false;
         // 保释期间再犯：取保作废(见 EmpireLawSystem.Divine)
         BreakBail(actor, identity);
+        return AppendCrime(identity, kingdom, lawType, amount);
+    }
 
+    // 记罪(按人物)：有实体的照实体记；虚拟族人记在族谱上，管辖按所在城现在的国
+    public static bool RecordCrime(PersonView person, LawType lawType, int amount = 0)
+    {
+        if (person.Body != null) return person.Body.RecordCrime(lawType, amount);
+        PersonalClanIdentity identity = person.Identity;
+        if (!person.Alive || identity == null) return false;
+        Realm kingdom = person.Realm;
+        if (kingdom == null || !CanEnforceLawInEmpireScope(person, kingdom) || !kingdom.HasLaw(lawType)) return false;
+        if (identity.law_bail != null && !identity.law_bail.revoked)
+        {
+            identity.law_bail.revoked = true;
+            TranslateHelper.LogEventOnly(string.Format(LM.Get("law_bail_revoked_log"), person.Name), kingdom);
+        }
+        return AppendCrime(identity, kingdom, lawType, amount);
+    }
+
+    // 记进族谱的未发之罪：同一罪名二十年内未发的旧案只累计赃额，不另立案
+    private static bool AppendCrime(PersonalClanIdentity identity, Realm kingdom, LawType lawType, int amount)
+    {
         CleanupCrimeRecords(identity);
         List<CrimeRecord> records = identity.crime_records;
         if (records == null)
@@ -709,9 +972,26 @@ public static partial class EmpireLawSystem
     // 赃款记到这人本国尚未发觉的同一罪名的旧案上(没有旧案返回 false，由调用方另行立案)
     public static bool AddCrimeAmount(Person actor, LawType lawType, int amount)
     {
-        if (amount <= 0 || actor == null || actor.IsGone() || actor.IsRuler()) return false;
+        if (amount <= 0 || actor == null || actor.IsGone() || actor.IsRulerPerson()) return false;
         PersonalClanIdentity identity = actor.GetPersonalIdentity();
         Realm kingdom = actor.Realm;
+        if (identity?.crime_records == null || kingdom == null) return false;
+        foreach (CrimeRecord record in identity.crime_records)
+        {
+            if (record == null || record.resolved || record.law_type != (int)lawType || !InJurisdiction(record, kingdom)) continue;
+            record.amount += amount;
+            return true;
+        }
+        return false;
+    }
+
+    // 同上，按人(纯净地图下的纯数据城主)：有实体的照实体；没有实体的记在族谱的未发之罪上，管辖按所在城现在的国(同 RecordCrime(PersonView))
+    public static bool AddCrimeAmount(PersonView person, LawType lawType, int amount)
+    {
+        if (person.Body != null) return AddCrimeAmount(person.Body, lawType, amount);
+        if (amount <= 0 || !person.Alive) return false;
+        PersonalClanIdentity identity = person.Identity;
+        Realm kingdom = person.Realm;
         if (identity?.crime_records == null || kingdom == null) return false;
         foreach (CrimeRecord record in identity.crime_records)
         {
@@ -843,6 +1123,66 @@ public static partial class EmpireLawSystem
         return false;
     }
 
+    // 同上，没有实体的(纯净地图下的纯数据城主)：未发之罪记在族谱上，查出的机会同实体(见 VirtualDiscoveryChance)。
+    // "过于强大"是诸侯君主的罪(君主都有实体)，这里不会有，跳过
+    private static bool TryDetectRecordedCrime(PersonView person, Realm kingdom)
+    {
+        if (person.Body != null) return TryDetectRecordedCrime(person.Body, kingdom);
+        PersonalClanIdentity identity = person.Identity;
+        if (kingdom == null || identity?.crime_records == null || identity.crime_records.Count <= 0) return false;
+
+        CleanupCrimeRecords(identity);
+
+        for (int i = 0; i < identity.crime_records.Count; i++)
+        {
+            CrimeRecord record = identity.crime_records[i];
+            if (record == null || record.resolved || (LawType)record.law_type == LawType.过于强大) continue;
+            if (!InJurisdiction(record, kingdom)) continue;
+            if (EcRandom.value > VirtualDiscoveryChance(person, kingdom)) continue;
+
+            record.discovered = true;
+            record.discovered_timestamp = GameClock.Now;
+            record.discovered_date = GameClock.DateText(record.discovered_timestamp);
+
+            LawEnforcementContext context = TryEnforceLaw(person, (LawType)record.law_type, kingdom, ApplyRecordedOptionalPunishments,
+                record.crime_date, record.amount);
+            if (context != null)
+            {
+                record.resolved = true;
+                return true;
+            }
+        }
+
+        CleanupCrimeRecords(identity);
+        return false;
+    }
+
+    // 未发之罪被查出的机会(同 GetDiscoveryChanceInfo，按人)：犯人智谋定底数，乘本国司法、吏治(本国与所在城的腐败率各半)、
+    // 身份(宗室、爵位封号、名望)；身份按族谱与扩展数据读
+    private static float VirtualDiscoveryChance(PersonView person, Realm kingdom)
+    {
+        int intelligence = Mathf.Clamp(person.Stat("intelligence"), 0, 40);
+        float chance = Mathf.Clamp(0.45f - intelligence / 40f * 0.30f, 0.05f, 0.45f);
+        if (kingdom != null && !kingdom.IsGone())
+        {
+            chance *= GetJudicialStrength(kingdom).Factor;
+            double rate = CorruptionRules.Bound(kingdom.GetCorruptionRate());
+            City city = person.City;
+            if (city != null && !city.IsGone() && city.Realm == kingdom)
+                rate = rate * 0.5d + CorruptionRules.Bound(city.GetCorruptionRate()) * 0.5d;
+            chance *= Mathf.Clamp(1.1f - 0.5f * (float)rate, 0.6f, 1.1f);
+            float standing = IsRoyalKin(person, kingdom) ? 0.7f : 1f;
+            int peerage = (int)VirtualPeerage(person.Identity);
+            standing *= peerage >= (int)PeeragesLevel.peerages_3 ? 0.8f
+                : peerage > (int)PeeragesLevel.peerages_6 || VirtualHasTitle(person.Identity) ? 0.9f
+                : 1f;
+            int renown = person.Renown;
+            standing *= renown >= 300 ? 0.8f : renown >= 120 ? 0.9f : 1f;
+            chance *= Mathf.Max(MinStandingFactor, standing);
+        }
+        return Mathf.Clamp(chance, MinDiscovery, MaxDiscovery);
+    }
+
     private static bool ShouldAutoCheckCrimeActor(Person actor)
     {
         if (actor == null || actor.IsGone() || !actor.Alive || !actor.IsAdult())
@@ -850,12 +1190,20 @@ public static partial class EmpireLawSystem
             return false;
         }
 
-        if (actor.IsEmperor())
+        if (actor.IsEmperorPerson())
         {
             return false;
         }
 
-        return actor.isOfficer() || actor.IsOnOffice() || actor.GetOffice() != null || actor.IsRuler() || actor.HasTitle() || actor.IsCityLeader();
+        return actor.isOfficer() || actor.IsOnOffice() || actor.GetOffice() != null || actor.IsRulerPerson() || actor.HasTitle() || actor.IsCityLeader();
+    }
+
+    // 同上，按人(纯净地图下的纯数据城主)：做官的、在任的(城主任着城官职)、有封号的
+    private static bool ShouldAutoCheckCrime(PersonView person)
+    {
+        if (person.Body != null) return ShouldAutoCheckCrimeActor(person.Body);
+        if (!person.Alive || !person.Adult) return false;
+        return person.IsOfficer() || person.InOffice || person.IsCityLeader || VirtualHasTitle(person.Identity);
     }
 
     private static void CleanupCrimeRecords(PersonalClanIdentity identity)
@@ -894,10 +1242,10 @@ public static partial class EmpireLawSystem
             if (kingdom == empire.CoreKingdom) return false;
             if (kingdom.Warriors() * 2 < empire.countWarriors()) return false;
 
-            Person emperor = empire.Emperor;
-            int emperorInfluence = emperor != null && emperor.Record != null ? emperor.Renown : 0;
+            PersonView emperor = empire.EmperorPerson;
+            int emperorInfluence = emperor.Renown;
             int actorInfluence = actor.Renown;
-            return emperor != null && emperorInfluence > actorInfluence && actorInfluence > 0;
+            return emperor.Exists && emperorInfluence > actorInfluence && actorInfluence > 0;
         }
 
         return true;
@@ -924,9 +1272,12 @@ public static partial class EmpireLawSystem
 
     private static void ApplyOptionalPeerageRemoval(LawEnforcementContext context)
     {
-        Person actor = context != null ? context.Person : null;
-        if (actor == null) return;
-        if (actor.HasTitle() || actor.GetPeeragesLevel() != PeeragesLevel.peerages_6)
+        Person actor = context != null ? context.Actor : null;
+        // 虚拟族人的爵位、封号看扩展数据与族谱快照(见 VirtualPeerage)
+        bool noble = context?.Virtual == true
+            ? VirtualPeerage(context.Identity) != PeeragesLevel.peerages_6 || VirtualHasTitle(context.Identity)
+            : actor != null && (actor.HasTitle() || actor.GetPeeragesLevel() != PeeragesLevel.peerages_6);
+        if (noble)
         {
             // 量刑天平减到三等：免削爵(见 EmpireLawSystem.ApplyScale)
             if (context.SparePeerage)
@@ -940,97 +1291,106 @@ public static partial class EmpireLawSystem
 
     private static void ConsumeMercenaryOvermightyInfluence(LawEnforcementContext context)
     {
-        if (context == null || context.Realm == null || context.Person == null) return;
+        if (context == null || context.Realm == null || context.Actor == null) return;
 
         Empire empire = context.Realm.GetEmpire();
-        Person emperor = empire?.Emperor;
-        if (emperor == null || emperor.Record == null || context.Person.Record == null) return;
+        // 皇帝的名望按人扣(没有实体的皇帝扣在人物表上，见 PersonView.AddRenown)
+        PersonView emperor = empire == null ? default : empire.EmperorPerson;
+        if (!emperor.Exists || context.Actor.Record == null) return;
 
-        int cost = context.Person.Renown;
+        int cost = context.Actor.Renown;
         if (cost <= 0) return;
         if (emperor.Renown < cost) return;
 
-        emperor.Renown -= cost;
-        if (emperor.Renown < 0)
-        {
-            emperor.Renown = 0;
-        }
+        emperor.AddRenown(-cost);
     }
 
-    private static float GetEconomicCrimeModifier(Person actor)
+    // 犯罪倾向(实体与纯数据人同一口径，见 TryOfficialCrimes)：特质、钱、才干按人物视图读——有实体的读实体(同以前)，
+    // 没有实体的读人物表与族谱
+    private static float GetEconomicCrimeModifier(PersonView person)
     {
         float chance = 0f;
-        if (HasAnyTrait(actor, "greedy", "deceitful", "evil", "ambitious")) chance += 0.04f;
-        if (HasAnyTrait(actor, "honest", "content", "wise")) chance -= 0.02f;
-        if (actor.Money > 150) chance += 0.015f;
-        if (actor.Stewardship >= 10) chance += 0.01f;
+        if (HasAnyTrait(person, "greedy", "deceitful", "evil", "ambitious")) chance += 0.04f;
+        if (HasAnyTrait(person, "honest", "content", "wise")) chance -= 0.02f;
+        if (person.Money > 150) chance += 0.015f;
+        if (person.Stat("stewardship") >= 10) chance += 0.01f;
         return chance;
     }
 
-    private static float GetAuthorityCrimeModifier(Person actor)
+    private static float GetAuthorityCrimeModifier(PersonView person)
     {
         float chance = 0f;
-        if (HasAnyTrait(actor, "ambitious", "evil", "deceitful")) chance += 0.05f;
-        if (HasAnyTrait(actor, "content", "honest")) chance -= 0.015f;
-        if (actor.Stewardship >= 8 || actor.Intelligence >= 8) chance += 0.01f;
+        if (HasAnyTrait(person, "ambitious", "evil", "deceitful")) chance += 0.05f;
+        if (HasAnyTrait(person, "content", "honest")) chance -= 0.015f;
+        if (person.Stat("stewardship") >= 8 || person.Stat("intelligence") >= 8) chance += 0.01f;
         return chance;
     }
 
-    private static float GetNeglectCrimeModifier(Person actor)
+    private static float GetNeglectCrimeModifier(PersonView person)
     {
         float chance = 0f;
-        if (HasAnyTrait(actor, "lazy", "stupid", "madness")) chance += 0.05f;
-        if (HasAnyTrait(actor, "wise", "honest")) chance -= 0.02f;
+        if (HasAnyTrait(person, "lazy", "stupid", "madness")) chance += 0.05f;
+        if (HasAnyTrait(person, "wise", "honest")) chance -= 0.02f;
         return chance;
     }
 
-    private static float GetViolentCrimeModifier(Person actor)
+    private static float GetViolentCrimeModifier(PersonView person)
     {
         float chance = 0f;
-        if (HasAnyTrait(actor, "evil", "bloodlust", "madness")) chance += 0.04f;
-        if (actor.Warfare >= 10) chance += 0.01f;
-        if (HasAnyTrait(actor, "pacifist")) chance -= 0.02f;
+        if (HasAnyTrait(person, "evil", "bloodlust", "madness")) chance += 0.04f;
+        if (person.Stat("warfare") >= 10) chance += 0.01f;
+        if (HasAnyTrait(person, "pacifist")) chance -= 0.02f;
         return chance;
     }
 
-    private static float GetDeceitCrimeModifier(Person actor)
+    private static float GetDeceitCrimeModifier(PersonView person)
     {
         float chance = 0f;
-        if (HasAnyTrait(actor, "deceitful", "greedy", "evil")) chance += 0.04f;
-        if (actor.Intelligence >= 10) chance += 0.01f;
-        if (HasAnyTrait(actor, "honest")) chance -= 0.02f;
+        if (HasAnyTrait(person, "deceitful", "greedy", "evil")) chance += 0.04f;
+        if (person.Stat("intelligence") >= 10) chance += 0.01f;
+        if (HasAnyTrait(person, "honest")) chance -= 0.02f;
         return chance;
     }
 
-    private static float GetDisorderCrimeModifier(Person actor)
+    private static float GetDisorderCrimeModifier(PersonView person)
     {
         float chance = 0f;
-        if (HasAnyTrait(actor, "evil", "madness", "deceitful")) chance += 0.03f;
-        if (HasAnyTrait(actor, "wise", "pacifist")) chance -= 0.015f;
+        if (HasAnyTrait(person, "evil", "madness", "deceitful")) chance += 0.03f;
+        if (HasAnyTrait(person, "wise", "pacifist")) chance -= 0.015f;
         return chance;
     }
 
-    private static float GetNobleCrimeModifier(Person actor)
+    // 封号、贵族、君主：有实体的照实体；没有实体的看扩展数据与族谱快照的封号、爵位(见 VirtualHasTitle、VirtualPeerage)
+    private static float GetNobleCrimeModifier(PersonView person)
     {
-        if (actor == null) return 0f;
-        if (actor.HasTitle() || actor.isNoble() || actor.IsRuler()) return 0.015f;
-        return 0f;
+        Person actor = person.Body;
+        if (actor != null) return actor.HasTitle() || actor.isNoble() || actor.IsRulerPerson() ? 0.015f : 0f;
+        if (!person.Alive) return 0f;
+        return VirtualHasTitle(person.Identity) || VirtualPeerage(person.Identity) != PeeragesLevel.peerages_6 ? 0.015f : 0f;
     }
 
-    private static float GetDutyEvasionModifier(Person actor)
+    private static float GetDutyEvasionModifier(PersonView person)
     {
         float chance = 0f;
-        if (HasAnyTrait(actor, "lazy", "pacifist")) chance += 0.03f;
-        if (HasAnyTrait(actor, "honest")) chance -= 0.015f;
+        if (HasAnyTrait(person, "lazy", "pacifist")) chance += 0.03f;
+        if (HasAnyTrait(person, "honest")) chance -= 0.015f;
         return chance;
     }
 
-    private static float GetMilitaryCrimeModifier(Person actor)
+    private static float GetMilitaryCrimeModifier(PersonView person)
     {
         float chance = 0f;
-        if (HasAnyTrait(actor, "ambitious", "evil", "deceitful")) chance += 0.03f;
-        if (actor.Warfare >= 10) chance += 0.015f;
+        if (HasAnyTrait(person, "ambitious", "evil", "deceitful")) chance += 0.03f;
+        if (person.Stat("warfare") >= 10) chance += 0.015f;
         return chance;
+    }
+
+    private static bool HasAnyTrait(PersonView person, params string[] traitIds)
+    {
+        if (!person.Exists || traitIds == null) return false;
+        for (int i = 0; i < traitIds.Length; i++)
+            if (!string.IsNullOrEmpty(traitIds[i]) && person.HasTrait(traitIds[i])) return true;
+        return false;
     }
 
     private static bool HasAnyTrait(Person actor, params string[] traitIds)
@@ -1049,7 +1409,9 @@ public static partial class EmpireLawSystem
 
     public static bool ApplyPunishment(LawEnforcementContext context, PunishmentLevel punishment)
     {
-        if (context == null || !CanEnforceLawInEmpireScope(context.Person, context.Realm)) return false;
+        // 虚拟族人另走一路(见 ApplyVirtualPunishment)；地图上的人照旧
+        if (context?.Virtual == true) return ApplyVirtualPunishment(context, punishment);
+        if (context == null || !CanEnforceLawInEmpireScope(context.Actor, context.Realm)) return false;
         switch (punishment)
         {
             case PunishmentLevel.无罪:
@@ -1057,18 +1419,18 @@ public static partial class EmpireLawSystem
             case PunishmentLevel.罚金:
                 return ApplyFine(context);
             case PunishmentLevel.笞刑:
-                return ApplyCaning(context.Person, 60);
+                return ApplyCaning(context.Actor, 60);
             case PunishmentLevel.杖刑:
-                return ApplyCaning(context.Person, 20);
+                return ApplyCaning(context.Actor, 20);
             case PunishmentLevel.监禁:
                 return ApplyImprisonment(context);
             case PunishmentLevel.流放:
                 return ApplyExile(context);
             case PunishmentLevel.没收财产:
-                return ApplyConfiscateProperty(context.Person);
+                return ApplyConfiscateProperty(context.Actor);
             case PunishmentLevel.剥夺爵位:
                 // 宗人府议处：皇室削爵改降一等(见 ApplyScale)
-                return context.DemotePeerage ? ApplyDemotePeerage(context.Person) : ApplyStripPeerage(context.Person);
+                return context.DemotePeerage ? ApplyDemotePeerage(context.Actor) : ApplyStripPeerage(context.Actor);
             case PunishmentLevel.剥夺官职:
                 return ApplyStripOffice(context);
             case PunishmentLevel.死刑:
@@ -1086,7 +1448,7 @@ public static partial class EmpireLawSystem
 
     private static bool ApplyFine(LawEnforcementContext context)
     {
-        Person actor = context?.Person;
+        Person actor = context?.Actor;
         if (actor == null || actor.IsGone()) return false;
         int amount = FineAmount(actor, context.Realm);
         if (amount > 0) actor.AddMoney(-amount);
@@ -1097,7 +1459,13 @@ public static partial class EmpireLawSystem
     public static int FineAmount(Person actor, Realm kingdom)
     {
         if (actor == null) return 0;
-        int money = Math.Max(0, actor.Money);
+        return FineAmount(actor.Money, kingdom);
+    }
+
+    // 按家资算罚金(虚拟族人按钱包，见 ApplyVirtualPunishment)
+    public static int FineAmount(int wealth, Realm kingdom)
+    {
+        int money = Math.Max(0, wealth);
         float factor = kingdom != null ? GetLawStance(kingdom).FineFactor : 1f;
         int amount = Math.Max(FineFloor, Mathf.RoundToInt(money * FineShare * factor));
         return Math.Min(amount, money);
@@ -1118,11 +1486,11 @@ public static partial class EmpireLawSystem
     // 以前挂 death_mark、加死亡率，死亡率没有地方读，等于只挂个标记
     private static bool ApplyImprisonment(LawEnforcementContext context)
     {
-        Person actor = context?.Person;
+        Person actor = context?.Actor;
         if (actor == null || actor.IsGone()) return false;
         ApplyStripOffice(new LawEnforcementContext
         {
-            Person = actor,
+            Actor = actor,
             Realm = context.Realm,
             Law = new Law()
         });
@@ -1132,13 +1500,13 @@ public static partial class EmpireLawSystem
 
     private static bool ApplyExile(LawEnforcementContext context)
     {
-        Person actor = context != null ? context.Person : null;
+        Person actor = context != null ? context.Actor : null;
         if (actor == null || actor.IsGone()) return false;
 
         Realm kingdom = context != null ? context.Realm : actor.Realm;
         ApplyStripOffice(new LawEnforcementContext
         {
-            Person = actor,
+            Actor = actor,
             Realm = kingdom,
             Law = new Law()
         });
@@ -1193,25 +1561,28 @@ public static partial class EmpireLawSystem
 
     private static bool ApplyStripOffice(LawEnforcementContext context)
     {
-        Person actor = context != null ? context.Person : null;
+        Person actor = context != null ? context.Actor : null;
         Realm kingdom = context != null ? context.Realm : null;
         if (actor == null || actor.IsGone()) return false;
 
         bool changed = false;
-        OfficeObject actorOffice = actor.GetOffice();
+        // 在位的君主(君主改纯数据的国，他的"官职"就是君位)：罢官不动君位——以前(原版 king)这里卸的只是官职这个影子，
+        // 下一轮照 king 写回，君位不动；废立另有其路(KingdomRulers.Vacate)。株连禁锢照旧
+        bool reigning = KingdomRulers.OnDataThrone(PersonView.Of(actor));
+        OfficeObject actorOffice = reigning ? null : actor.GetOffice();
         if (actorOffice != null)
         {
             actorOffice.RemoveActor();
             changed = true;
         }
 
-        if (actor.HasOfficeIdentity() && actor.GetIdentity() != null && actor.GetIdentity().HasOffice())
+        if (!reigning && actor.HasOfficeIdentity() && actor.GetIdentity() != null && actor.GetIdentity().HasOffice())
         {
             actor.GetIdentity().RemoveOffice();
             changed = true;
         }
 
-        OfficeObject localOffice = kingdom != null ? kingdom.GetOffice() : null;
+        OfficeObject localOffice = kingdom != null && !reigning ? kingdom.GetOffice() : null;
         if (localOffice != null && localOffice.actor_id == actor.Key)
         {
             localOffice.RemoveActor();
@@ -1235,7 +1606,7 @@ public static partial class EmpireLawSystem
     // 监斩的是本朝君主(帝国之内是天子)；没杀成(穿越者的护体之类)不算施刑
     private static bool ApplyDeathPenalty(LawEnforcementContext context, bool kin)
     {
-        Person actor = context?.Person;
+        Person actor = context?.Actor;
         if (actor == null || actor.IsGone() || !actor.Alive) return false;
         Realm kingdom = context.Realm;
         Person judge = RealmRuler(kingdom);
@@ -1249,13 +1620,17 @@ public static partial class EmpireLawSystem
             foreach (Person child in actor.GetChildren() ?? Enumerable.Empty<Person>())
                 if (child != null && !child.IsGone() && child.Alive) kinfolk.Add(child);
             if (actor.Spouse != null && !actor.Spouse.IsGone() && actor.Spouse.Alive) kinfolk.Add(actor.Spouse);
-            // 子女、配偶是虚拟族人的(纯净地图下多是这样，以前族诛漏掉、族谱上照旧在世)：落成后一并处死，照常记生平、分家产
+            // 子女、配偶是虚拟族人的(纯净地图下多是这样，以前族诛漏掉、族谱上照旧在世)：按族谱一并处死，
+            // 照常记生平、分家产，不落成(见 VirtualGenealogySystem.Kill)
             PersonalClanIdentity self = actor.GetPersonalIdentity();
             var virtualKin = KinRoster.Children(actor).Where(KinRoster.Virtual).ToList();
             PersonalClanIdentity spouse = self != null && self.lover.identity > 0 ? SpecificClanManager.getPerson(self.lover.identity) : null;
             if (KinRoster.Virtual(spouse)) virtualKin.Add(spouse);
-            foreach (Person relative in KinRoster.Realize(virtualKin, relative => relative.Alive))
-                if (!kinfolk.Contains(relative)) kinfolk.Add(relative);
+            foreach (PersonalClanIdentity relative in virtualKin)
+            {
+                VirtualGenealogySystem.Kill(relative, kinCause, killer: PersonView.Of(judge), executed: true);
+                if (!relative.is_alive) killed++;
+            }
             foreach (Person relative in kinfolk)
             {
                 BiographySystem.Kill(relative, kinCause, judge, executed: true);
@@ -1268,5 +1643,247 @@ public static partial class EmpireLawSystem
         if (killed > 0) OnExecutions(context, killed, kin);
         return died;
     }
+
+    #region 虚拟族人的施刑
+
+    // 虚拟族人(族谱在世、地图上没有实体)的施刑(2026-12-01 用户定"神力判罪也能判虚拟族人")，各刑对着实体那一路：
+    //   · 罚金：照家资算(同 FineAmount)，从钱包扣；没收财产：钱包清空(同原版抄家，钱不入库，贪墨类由追赃整吏治入库)；
+    //   · 笞、杖：伤身的刑，判词已写进生平(见 RecordSentenceHistory)，不另施；
+    //   · 监禁：照族谱收押(同 Imprison)；流放：所在城改为流放之地(PersonView.MoveTo)；
+    //   · 削爵：清扩展数据与族谱快照里的爵位、封号；宗人府议处的降一等同理；
+    //   · 罢官：并回人口时已卸任(见 PersonExtras.Shed)，没有官可罢；律文株连子孙的照记禁锢(记在族谱上，见 OfficeBans)；
+    //   · 死刑：按族谱处死(VirtualGenealogySystem.Kill)；夷三族连子女、配偶，地图上的亲属照常处死、虚拟的按族谱处死
+    private static bool ApplyVirtualPunishment(LawEnforcementContext context, PunishmentLevel punishment)
+    {
+        PersonView person = context.Person;
+        if (!IsVirtualSubject(person) || context.Realm == null || context.Realm.IsGone()) return false;
+        if (!context.JurisdictionHeld && !CanEnforceLawInEmpireScope(person, context.Realm)) return false;
+        switch (punishment)
+        {
+            case PunishmentLevel.罚金:
+            {
+                int amount = FineAmount(VirtualCash(person), context.Realm);
+                if (amount > 0) person.AddMoney(-amount);
+                context.FinePaid += amount;
+                return true;
+            }
+            case PunishmentLevel.笞刑:
+            case PunishmentLevel.杖刑:
+                return true;
+            case PunishmentLevel.监禁:
+                // 下狱去官(同 ApplyImprisonment：不禁子孙出仕)，再收押(在押不得出任官职，见 IsBarredFromOffice)。
+                // 纯净地图下的数据官员也在任：照样罢官、出阁
+                VirtualDismiss(person, context.Realm);
+                Imprison(context);
+                return true;
+            case PunishmentLevel.流放:
+            {
+                // 同 ApplyExile：去官(不禁子孙)、出派，再迁到流放之地
+                VirtualDismiss(person, context.Realm);
+                FactionPeople.Leave(person);
+                City exileCity = context.Realm?.FindExileCity();
+                if (exileCity == null || exileCity.IsGone()) return false;
+                person.MoveTo(exileCity);
+                return true;
+            }
+            case PunishmentLevel.没收财产:
+            {
+                int cash = VirtualCash(person);
+                if (cash > 0) person.AddMoney(-cash);
+                return true;
+            }
+            case PunishmentLevel.剥夺爵位:
+                // 宗人府议处：皇室削爵改降一等(见 ApplyScale)
+                return context.DemotePeerage ? VirtualDemotePeerage(context.Identity) : VirtualStripPeerage(context.Identity);
+            case PunishmentLevel.剥夺官职:
+                return VirtualStripOffice(context);
+            case PunishmentLevel.死刑:
+                return VirtualDeathPenalty(context, false);
+            case PunishmentLevel.夷三族:
+                return VirtualDeathPenalty(context, true);
+            default:
+                return false;
+        }
+    }
+
+    // 虚拟族人的爵位：扩展数据里留着的(人物编号 = 族谱的 actor_id，见 PersonExtras)；没有扩展数据的(并回人口在扩展数据跟人走之前的旧档)
+    // 看族谱快照"文化_peerages_N"(见 PersonalClanIdentity.recordAllInfo)
+    public static PeeragesLevel VirtualPeerage(PersonalClanIdentity identity)
+    {
+        if (identity == null) return PeeragesLevel.peerages_6;
+        ActorExtension.ActorExtraData data = PersonExtras.Get(identity.actor_id);
+        return data != null ? data.peeragesLevel : SnapshotPeerage(identity.PeeragesLevel);
+    }
+
+    // 虚拟族人的封号：扩展数据里的(并回人口时已交出，一般为空)，或族谱快照记下的封号名(族谱上的人照快照判，同 PersonView.OnOffice 看官名)
+    public static bool VirtualHasTitle(PersonalClanIdentity identity)
+    {
+        if (identity == null) return false;
+        ActorExtension.ActorExtraData data = PersonExtras.Get(identity.actor_id);
+        return data?.owned_title?.Count > 0 || identity.ownedTitleNames?.Count > 0;
+    }
+
+    private const string PeerageSnapshotMark = "peerages_";
+
+    internal static PeeragesLevel SnapshotPeerage(string snapshot)
+    {
+        if (string.IsNullOrEmpty(snapshot)) return PeeragesLevel.peerages_6;
+        int at = snapshot.LastIndexOf(PeerageSnapshotMark, StringComparison.Ordinal);
+        return at >= 0 && Enum.TryParse(snapshot.Substring(at), out PeeragesLevel level) && Enum.IsDefined(typeof(PeeragesLevel), level)
+            ? level
+            : PeeragesLevel.peerages_6;
+    }
+
+    // 族谱快照里的爵位改成 level(格式同 recordAllInfo："文化_peerages_N")；没记过、又改成无爵的不动。返回改了没有
+    internal static bool SetSnapshotPeerage(PersonalClanIdentity identity, PeeragesLevel level)
+    {
+        string snapshot = identity.PeeragesLevel ?? "";
+        if (snapshot.Length == 0 && level == PeeragesLevel.peerages_6) return false;
+        if (snapshot.Length > 0 && SnapshotPeerage(snapshot) == level) return false;
+        int at = snapshot.LastIndexOf(PeerageSnapshotMark, StringComparison.Ordinal);
+        string prefix = at >= 0 ? snapshot.Substring(0, at) : (identity.culture ?? "") + "_";
+        identity.PeeragesLevel = prefix + level;
+        return true;
+    }
+
+    // 削爵(同 ApplyStripPeerage)：爵位归无、封号清掉——扩展数据与族谱快照两处
+    private static bool VirtualStripPeerage(PersonalClanIdentity identity)
+    {
+        if (identity == null) return false;
+        bool changed = false;
+        ActorExtension.ActorExtraData data = PersonExtras.Get(identity.actor_id);
+        if (data != null)
+        {
+            if (data.peeragesLevel != PeeragesLevel.peerages_6)
+            {
+                data.peeragesLevel = PeeragesLevel.peerages_6;
+                changed = true;
+            }
+            if (data.owned_title?.Count > 0)
+            {
+                data.owned_title.Clear();
+                data.want_acuired_title?.Clear();
+                changed = true;
+            }
+        }
+        if (SetSnapshotPeerage(identity, PeeragesLevel.peerages_6)) changed = true;
+        if (identity.ownedTitleNames?.Count > 0)
+        {
+            identity.ownedTitleNames.Clear();
+            changed = true;
+        }
+        return changed;
+    }
+
+    // 降爵(同 ApplyDemotePeerage)：爵位降一等(无爵的不动)，扩展数据与族谱快照两处
+    private static bool VirtualDemotePeerage(PersonalClanIdentity identity)
+    {
+        if (identity == null) return false;
+        PeeragesLevel level = VirtualPeerage(identity);
+        if (level == PeeragesLevel.peerages_6) return false;
+        PeeragesLevel lower = (PeeragesLevel)Math.Max((int)PeeragesLevel.peerages_6, (int)level - 1);
+        ActorExtension.ActorExtraData data = PersonExtras.Get(identity.actor_id);
+        if (data != null) data.peeragesLevel = lower;
+        SetSnapshotPeerage(identity, lower);
+        return true;
+    }
+
+    // 罢官(同 ApplyStripOffice)：纯净地图下的数据官员在任(官职表、扩展数据记着)，照样去官、出阁(见 VirtualDismiss)；
+    // 律文株连子孙的(AffectDescendants，皇室除外)照记禁锢，记在族谱上——帝国之内禁锢于本帝国，不在帝国里的禁锢于本国
+    // (子孙按族谱往上查，见 OfficeBans、IsBarredFromOffice)
+    private static bool VirtualStripOffice(LawEnforcementContext context)
+    {
+        PersonalClanIdentity identity = context?.Identity;
+        Realm kingdom = context?.Realm;
+        bool changed = context != null && VirtualDismiss(context.Person, kingdom);
+        if (identity == null || kingdom == null || context.Law?.AffectDescendants != true || context.NoDescendantBan) return changed;
+        if (kingdom.IsInEmpire())
+        {
+            long empireId = kingdom.GetEmpireID();
+            if (empireId < 0) return changed;
+            OfficeBans.Add(identity, empireId, kingdom: false);
+            return true;
+        }
+        OfficeBans.Add(identity, kingdom.Key, kingdom: true);
+        LawRealmState state = GetRealmState(kingdom, true);
+        if (state != null) state.descendant_bans = true;
+        return true;
+    }
+
+    // 没有实体的在任官员去官(同实体那一路的 RemoveActor + 官身 RemoveOffice)：官职表上摘掉、官身记不在任，
+    // 再出阁(以前当他"不在任"，判了罢官、下狱、流放还照样在任、在阁)。返回去没去成
+    private static bool VirtualDismiss(PersonView person, Realm kingdom)
+    {
+        if (!IsVirtualSubject(person) || person.Id <= 0) return false;
+        // 在位的君主不因罢官、下狱、流放丢君位(同 ApplyStripOffice；废立走 KingdomRulers.Vacate)
+        if (KingdomRulers.OnDataThrone(person)) return false;
+        // 出阁要知道他在哪一朝：先按官职所属认(去官后就认不出了)
+        Empire court = FactionPeople.EmpireOf(person) ?? kingdom?.GetEmpire();
+        bool changed = false;
+        OfficeObject office = person.GetOffice();
+        if (office != null)
+        {
+            office.ReleaseVirtualHolder();
+            if (person.GetOffice() != null) FactionPeople.Dismiss(person);
+            changed = true;
+        }
+        OfficeIdentity identity = person.GetIdentity();
+        // 官身记着的官职已换了人的不动那个官(免得把接任的人摘掉)，只清官身
+        if (identity != null && identity.HasOffice() &&
+            (!OfficeManager.Offices.TryGetValue(identity.GetOfficeId(), out OfficeObject recorded) || recorded == null ||
+             recorded.actor_id == person.Id))
+        {
+            identity.RemoveOffice();
+            changed = true;
+        }
+        foreach (Empire empire in new[] { court, kingdom?.GetEmpire() }.Distinct())
+        {
+            if (empire?.data?.CabinetMembers == null || !empire.data.CabinetMembers.Contains(person.Id)) continue;
+            empire.RemoveCabinetMember(person);
+            changed = true;
+        }
+        return changed;
+    }
+
+    // 处死(同 ApplyDeathPenalty)：死刑只杀本人；夷三族连子女、配偶——地图上的亲属照常处死(监斩的是本朝君主)，
+    // 虚拟的按族谱处死。本人按族谱处死，记死因、分家产(见 VirtualGenealogySystem.Kill)
+    private static bool VirtualDeathPenalty(LawEnforcementContext context, bool kin)
+    {
+        PersonalClanIdentity identity = context?.Identity;
+        if (!KinRoster.Virtual(identity)) return false;
+        string name = !string.IsNullOrEmpty(context.ActorName) ? context.ActorName : identity.name ?? "";
+        int killed = 0;
+        if (kin)
+        {
+            Person judge = RealmRuler(context.Realm);
+            string kinCause = string.Format(LM.Get("death_cause_law_kin"), name);
+            List<PersonalClanIdentity> relatives = KinRoster.Children(identity);
+            PersonalClanIdentity spouse = identity.lover.identity > 0 ? SpecificClanManager.getPerson(identity.lover.identity) : null;
+            if (spouse != null && spouse.is_alive && relatives.All(relative => relative.id != spouse.id)) relatives.Add(spouse);
+            foreach (PersonalClanIdentity relative in relatives)
+            {
+                if (relative == null || relative.id == identity.id) continue;
+                if (KinRoster.OnMap(relative))
+                {
+                    Person body = relative._actor;
+                    BiographySystem.Kill(body, kinCause, judge, executed: true);
+                    if (body.IsGone() || !body.Alive) killed++;
+                }
+                else if (KinRoster.Virtual(relative))
+                {
+                    VirtualGenealogySystem.Kill(relative, kinCause, killer: PersonView.Of(judge), executed: true);
+                    if (!relative.is_alive) killed++;
+                }
+            }
+        }
+        VirtualGenealogySystem.Kill(identity, string.Format(LM.Get("death_cause_law_execution"), GetLawName(context.LawType)),
+            killer: PersonView.Of(RealmRuler(context.Realm)), executed: true);
+        bool died = !identity.is_alive;
+        if (died) killed++;
+        if (killed > 0) OnExecutions(context, killed, kin);
+        return died;
+    }
+
+    #endregion
 }
 }

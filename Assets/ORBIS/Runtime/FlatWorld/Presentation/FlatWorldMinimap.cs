@@ -33,6 +33,8 @@ namespace Orbis.Flat
         int previousRevision, basemapRevision, pointer = -1;
         bool previousAtlas, valid, wholeAtlas;
         internal bool Collapsed { get; set; }
+        // The HUD stands the map in its own frame: the sizes are set there, not here.
+        internal bool FixedLayout;
         internal VisualElement Frame => frame;
 
         internal FlatWorldMinimap(VisualElement viewport, Action<PlanetLocation> recenter)
@@ -84,6 +86,7 @@ namespace Orbis.Flat
 
         void Resize(Vector2 size)
         {
+            if (FixedLayout) { nextRefresh = 0; valid = false; return; }
             float width = Mathf.Max(0, Mathf.Min(240, Mathf.Min(size.x * .26f, size.y * .46f)));
             frame.style.width = width;
             bool hasHeader = frame.childCount > 1;

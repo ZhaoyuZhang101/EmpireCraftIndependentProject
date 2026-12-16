@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityPopulationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Population/CityPopulationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -198,8 +198,8 @@ public static partial class CityPopulationSystem
     // 战备状态：已经开战，或者本国(帝国则为整个帝国)正在谋划发动战争。谋划期间各军镇就按战时兵额征兵集结，
     // 谋划完成宣战时大军已在城下——"陈兵百万，一举灭敌"。被攻击的一方起初不知情，
     // 看到对方大军开到边境(见 WarReadinessSystem.Massing)才跟着动员，所属帝国的中央也一并动员
-    // 发动战争的谋划：普通开战、帝国开战、索取法理、宗教战争(进度满了还要等陈兵边境才宣战，见 WarReadinessSystem)
-    public static readonly string[] WarPlots = { "new_war", "empirecraft_war", "king_acquire_title", "kingdom_start_religion_war" };
+    // 发动战争的谋划：普通开战(原版 new_war、独立王国宣战 kingdom_declare_war)、帝国开战、索取法理、宗教战争(进度满了还要等陈兵边境才宣战，见 WarReadinessSystem)
+    public static readonly string[] WarPlots = { "new_war", "kingdom_declare_war", "empirecraft_war", "king_acquire_title", "kingdom_start_religion_war" };
     private static readonly HashSet<Realm> Mobilizing = new();
     // 谋划开战的目标国(兵往哪一侧的边境集结)
     private static readonly Dictionary<Realm, Realm> MobilizationTargets = new();
@@ -224,13 +224,24 @@ public static partial class CityPopulationSystem
             {
                 foreach (Plot plot in EmpireWorld.Current.Plots)
                 {
-                    if (plot == null || !plot.IsActive()) continue;
+                    // 模组谋划按谋划数据看(下面)，这里只看原版自己的开战谋划
+                    if (plot == null || !plot.IsActive() || DecisionSystem.Manages(plot.GetKind())) continue;
                     string id = plot.GetKind()?.Id;
                     if (id == null || Array.IndexOf(WarPlots, id) < 0) continue;
                     Realm author = plot.GetAuthor()?.Realm;
                     if (author == null) continue;
                     Realm target = plot.TargetRealm;
                     // 只有谋划的国家动员(朝向目标国的一侧，见 WarScopeSystem)；帝国的成员开战后按远近各自动员
+                    Mobilizing.Add(author);
+                    if (target != null) MobilizationTargets[author] = target;
+                }
+                // 模组的开战谋划(发起人可以没有实体)：发起时的国朝目标国动员
+                foreach (DecisionCase item in Schemes.All())
+                {
+                    if (item?.def == null || Array.IndexOf(WarPlots, item.def) < 0) continue;
+                    Realm author = Schemes.ModRealm(item);
+                    if (author == null) continue;
+                    Realm target = Schemes.TargetKingdom(item);
                     Mobilizing.Add(author);
                     if (target != null) MobilizationTargets[author] = target;
                 }
@@ -377,7 +388,9 @@ public static partial class CityPopulationSystem
     // 军团与实体征召共用的有效兵源；手动组军也不能绕过役籍、宗教和水土限制。
     public static float LevyBackground(City city) => city?.Record == null || city.IsGone() ? 0f
         : Mathf.Max(0f, GetBackgroundTotal(city) - SlaverySystem.Unfree(city)) *
-          ReligiousTension.LevyFactor(city) * AdministrativeControlSystem.Yield(city) * ShuiTuSystem.LevyFactor(city);
+          ReligiousTension.LevyFactor(city) * AdministrativeControlSystem.Yield(city) * ShuiTuSystem.LevyFactor(city) *
+          // 伯爵领城主的私兵国王征不到(见 RoyalPower)
+          RoyalPower.LevyFactor(city);
 
     public static float KingdomLevyBackground(Realm kingdom) =>
         kingdom?.Cities?.Sum(LevyBackground) ?? 0f;
@@ -593,8 +606,7 @@ public static partial class CityPopulationSystem
         // 虚拟族人的年度身故：关掉无小人模式后已有的虚拟族人仍会老去
         _foldsFirst = !_foldsFirst;
         if (AbstractPopulationEnabled && _foldsFirst) TickFolds(world, now);
-        if (SimulationFrameBudget.HasTime) VirtualGenealogySystem.Tick();
-        if (SimulationFrameBudget.HasTime) GentrySystem.Tick();
+        TickLineages();
         if (AbstractPopulationEnabled)
         {
             // 预算用完也照样推进(TickFolds 里每帧至少一步)：并入普通人是减负的活，不能被慢帧饿着
@@ -726,11 +738,12 @@ public static partial class CityPopulationSystem
         if (actor.Asset == null || !actor.Asset.Civ) return "非文明生物";
         if (actor.Realm == null || actor.Realm.IsWild) return "无国";
         if (actor.City == null) return IsSoldier(actor) ? "无城士兵" : IsNotable(actor) ? "无城名人" : "流民";
-        if (actor.IsRuler()) return "君主";
-        if (actor.IsCityLeader()) return "城主";
+        if (actor.IsRulerPerson()) return "君主";
+        // 纯净地图下城主多是纯数据人，留在地图上的城主实体也按城官职认(见 CityLeaderChecks)
+        if (actor.IsCityLeaderPerson()) return "城主";
         if (IsSoldier(actor)) return "士兵";
         if (actor.IsFavorite() || actor.IsCameraFollowingUnit()) return "收藏";
-        if (actor.Plot != null) return "谋划";
+        if (DecisionSystem.PinsBody(actor)) return "谋划";
         SocialClass socialClass = EmpireCaftActorJudgeClass.JudgeClass(actor);
         if (socialClass == SocialClass.Officer) return "官员";
         if (socialClass == SocialClass.Landlord) return "地主";
@@ -923,7 +936,7 @@ public static partial class CityPopulationSystem
     public static float BrushCapacity(City city)
     {
         CityPopulationData data = city?.Record == null ? null : city.GetOrCreate().population;
-        return data == null ? 0f : Mathf.Max(0f, data.brush_capacity);
+        return UrbanizationSystem.Scaled(city, data);
     }
 
     // ---- 城市间迁徙(无小人模式) ----
@@ -942,7 +955,7 @@ public static partial class CityPopulationSystem
         if (factors.Capacity > 0f && factors.Total > factors.Capacity) push += Mathf.Clamp01(factors.Total / factors.Capacity - 1f);
         if (data.last_food_shortage > 0f || factors.Famine) push += 0.5f;
         if (data.last_workforce > 0f) push += 0.5f * (1f - Mathf.Clamp01(data.last_jobs / data.last_workforce));
-        return Mathf.Clamp01(push);
+        return Mathf.Clamp01(push + UrbanizationSystem.Push(city, data));
     }
 
     private static float Pull(City city, CityPopulationData data)
@@ -952,7 +965,7 @@ public static partial class CityPopulationSystem
         float room = Mathf.Clamp01((factors.Capacity - factors.Total) / factors.Capacity);
         float jobs = data.last_workforce > 0f ? Mathf.Clamp01(data.last_jobs / data.last_workforce) : 1f;
         // 人往地利好的地方走(见 CityGeographySystem)
-        return room * (0.5f + 0.5f * jobs) * CityGeographySystem.Factor(city);
+        return room * (0.5f + 0.5f * jobs) * CityGeographySystem.Factor(city) * UrbanizationSystem.Pull(city, data);
     }
 
     private static void Migrate(City city, CityPopulationData data, double now)
@@ -1363,9 +1376,11 @@ public static partial class CityPopulationSystem
         float employment = data != null && data.last_workforce > 0f
             ? Mathf.Clamp01(data.last_jobs / data.last_workforce) : 1f;
         float employmentFactor = 0.5f + 0.5f * employment;
+        // 近代科技：死得少，后来生得也少(见 UrbanizationSystem)
+        UrbanizationSystem.Demography demography = UrbanizationSystem.Of(city);
         float birth = BaseBirthRate * foodFactor * (1f - ProsperityBirthReduction * prosperity) * housingFactor *
-                      employmentFactor;
-        float death = BaseDeathRate * (1f - ProsperityDeathReduction * prosperity) +
+                      employmentFactor * demography.Birth;
+        float death = BaseDeathRate * (1f - ProsperityDeathReduction * prosperity) * demography.Death +
                       (famine ? FamineDeathRate : 0f) + (war ? WarDeathRate : 0f);
         return new GrowthFactors(total, capacity, foodPerCapita, prosperity, birth, death, famine, war);
     }
@@ -1381,6 +1396,39 @@ public static partial class CityPopulationSystem
         if (world?.Cities == null || !GameClock.Running || GameClock.Paused || GameClock.Loading ||
             !ReferenceEquals(_world, world) || !AbstractPopulationEnabled) return;
         TickFolds(world, world.Now());
+        TickLineages();
+    }
+
+    // 虚拟族谱、世家门第的年结(见 VirtualGenealogySystem、GentrySystem)。以前排在人口这档最后、各看一眼预算：慢帧时前面的
+    // 军团战线、战略调度总把每帧预算用光，人口这档靠顺延到头硬跑才轮得上，硬跑时预算早没了，这两项一步也走不动——
+    // 用户 2026-11-30 明清剧本(7 帧)119 年没评过一家世家、没记过一个宗族绝嗣。现在月结没轮上的帧也来；预算用光时
+    // 借一点保底时间(上一帧的 1%，0.5~2 毫秒：7 帧时一帧 140 毫秒，借 1.4 毫秒)，两项都没轮上就隔帧轮流借(见 FrameGrantRules)
+    private static int _lineageFrame = -1;
+    private static bool _lineageTurn;
+
+    private static void TickLineages()
+    {
+        if (_lineageFrame == Time.frameCount) return;
+        _lineageFrame = Time.frameCount;
+        bool genealogy = false, gentry = false;
+        if (SimulationFrameBudget.HasTime)
+        {
+            VirtualGenealogySystem.Tick();
+            genealogy = true;
+        }
+        if (SimulationFrameBudget.HasTime)
+        {
+            GentrySystem.Tick();
+            gentry = true;
+        }
+        if (genealogy && gentry) return;
+        _lineageTurn = !_lineageTurn;
+        int to = FrameGrantRules.GrantTo(genealogy, gentry, _lineageTurn);
+        using (SimulationFrameBudget.Grant(FrameGrantRules.LineageGrant(Time.unscaledDeltaTime * 1000d)))
+        {
+            if (to == FrameGrantRules.GrantGentry) GentrySystem.Tick();
+            else VirtualGenealogySystem.Tick();
+        }
     }
 
     private static void EnqueuePriorityFolds(double now)
@@ -1558,9 +1606,17 @@ public static partial class CityPopulationSystem
     public static string NotableReason(Person actor)
     {
         if (actor?.Record == null || actor.IsGone()) return "无效";
-        if (actor.IsRuler() || actor.IsCityLeader()) return "君主城主";
+        // 纯净地图(7.6 收尾)：只有办事租约内的与非留不可的(见 CourtBodies)
+        if (PureMapMode.Enabled && !CourtBodies.Holding)
+        {
+            if (CourtBodies.Leased(actor)) return "办事租约";
+            if (actor.IsFavorite() || actor.IsCameraFollowingUnit()) return "收藏";
+            if (CourtBodies.MustStay(actor)) return "必留";
+            return "普通(待并入)";
+        }
+        if (actor.IsRulerPerson() || actor.IsCityLeaderPerson()) return "君主城主";
         if (actor.IsFavorite() || actor.IsCameraFollowingUnit()) return "收藏";
-        if (actor.Plot != null) return "谋划";
+        if (DecisionSystem.PinsBody(actor)) return "谋划";
         SocialClass socialClass = EmpireCaftActorJudgeClass.JudgeClass(actor);
         if (socialClass == SocialClass.Officer) return "官员";
         if (socialClass == SocialClass.Landlord) return "地主";
@@ -1572,13 +1628,15 @@ public static partial class CityPopulationSystem
         return "普通(待并入)";
     }
 
-    // 进行中的谋划所针对的人物(几秒重算一次)
+    // 原版自己的谋划所针对的人物(几秒重算一次)；模组谋划的目标按谋划数据的索引看(见 DecisionSystem.PinsTarget)
     private static readonly HashSet<long> PlotTargets = new();
     private static float _plotTargetsAt = -100f;
 
     public static bool IsPlotTarget(Person actor)
     {
-        if (actor?.Record == null || EmpireWorld.Current?.Plots == null) return false;
+        if (actor?.Record == null) return false;
+        if (DecisionSystem.PinsTarget(actor)) return true;
+        if (EmpireWorld.Current?.Plots == null) return false;
         if (Time.realtimeSinceStartup - _plotTargetsAt > 3f)
         {
             _plotTargetsAt = Time.realtimeSinceStartup;
@@ -1586,7 +1644,8 @@ public static partial class CityPopulationSystem
             try
             {
                 foreach (Plot plot in EmpireWorld.Current.Plots)
-                    if (plot?.data != null && plot.TargetPerson?.Record != null) PlotTargets.Add(plot.TargetPerson.Key);
+                    if (plot?.data != null && plot.TargetPerson?.Record != null && !DecisionSystem.Manages(plot.GetKind()))
+                        PlotTargets.Add(plot.TargetPerson.Key);
             }
             catch
             {
@@ -1599,18 +1658,21 @@ public static partial class CityPopulationSystem
     public static bool IsNotable(Person actor, bool includeClanHead)
     {
         if (actor?.Record == null || actor.IsGone()) return true;
-        // 剧本人物留在地图上，事件还要按编号找他们(见 ScenarioEventSystem)
+        // 事件点了名、戏还没演完的剧本人物留在地图上(见 ScenarioEventSystem.IsScripted)；其余剧本人物照常并回人口，事件按族谱身份找人
         if (EmpireCraft.Core.ScenarioEventSystem.IsScripted(actor)) return true;
         // 谋划的目标(要刺杀、废立的人)也留着：并入人口后谋划还指着这个已回收的单位，存档时原版空引用
         if (IsPlotTarget(actor)) return true;
+        // 纯净地图(7.6 收尾)：在任、派系、科名、储君、名将权臣外戚、君主城主都已按人记，只留非留不可的与办事租约内的(见 CourtBodies)；
+        // 读档后旧档的朝堂实体还没转换(或备份没成功)时照旧口径
+        if (PureMapMode.Enabled) return CourtBodies.Holding ? LegacyPureNotable(actor) : PureNotable(actor);
         // 记着族谱身份的要角(名将名臣、权臣、君主的生父母与配偶妃嫔、太后)：并回人口会丢名望政绩、存着的编号也跟着失效
         using (FrameProfiler.Measure("名人判定·要角"))
             if (PersonRef.Keeps(actor)) return true;
-        if (PureMapMode.Enabled) return PureNotable(actor);
         // 在任官员一律留着：宗室远支先判成贵族、不算要紧，以前在任也会被月度并入回收，官位跟着空出来
-        if (actor.IsRuler() || actor.IsCityLeader() || actor.IsOnOffice()) return true;
+        if (actor.IsRulerPerson() || actor.IsCityLeader() || actor.IsOnOffice()) return true;
         if (actor.IsFavorite() || actor.IsCameraFollowingUnit()) return true;
-        if (actor.Plot != null) return true;
+        // 谋划：原版自己的、还要实体的模组谋划(有小人的模式凡在谋划里都留着，见 DecisionSystem.PinsBody)
+        if (DecisionSystem.PinsBody(actor)) return true;
         // 各步分别累计计时(见 FrameProfiler)，用来找月度并入"分类"一步的大头
         SocialClass socialClass;
         using (FrameProfiler.Measure("名人判定·阶层")) socialClass = EmpireCaftActorJudgeClass.JudgeClass(actor);
@@ -1634,12 +1696,19 @@ public static partial class CityPopulationSystem
         return false;
     }
 
-    // 纯净地图模式(接近零实体)只留朝堂离不开的人：君主、城主、在任官员、要紧宗室(储君、君主配偶子女、有封号的)、科举考生(进士、贡士、每城两位举人)、
-    // 派系成员、谋划中、收藏的；宗族族长、地主、举人进士都并回人口(宗族转为虚拟，需要时再落成)
-    private static bool PureNotable(Person actor)
+    // 纯净地图模式(接近零实体，2026-12-03 7.6 收尾)：只留非留不可的(收藏、镜头、剧本有戏、原版谋划、古战、原版君主城主、统领、
+    // 任着要实体的官位、爵位还按实体记的)与办事租约内的(落成办事后两个月内)，其余月度并入时并回人口
+    private static bool PureNotable(Person actor) => CourtBodies.Leased(actor) || CourtBodies.MustStay(actor);
+
+    // 7.6 之前纯净地图的口径(旧档转换前、备份没成功的这一局用；CourtBodies 转换时按它挑出要转的人)：
+    // 名将要角、君主、城主、在任官员、要紧宗室(储君、君主配偶子女、有封号的)、科举考生(进士、贡士、每城两位举人)、派系成员、谋划中、收藏的
+    internal static bool LegacyPureNotable(Person actor)
     {
-        if (actor.IsRuler() || actor.IsCityLeader() || actor.IsFavorite() || actor.IsCameraFollowingUnit() ||
-            actor.Plot != null || actor.IsOnOffice()) return true;
+        using (FrameProfiler.Measure("名人判定·要角"))
+            if (PersonRef.Keeps(actor)) return true;
+        // 谋划只留还要实体的(原版自己的)；模组谋划没有实体照样办(见 DecisionSystem.PinsBody)
+        if (actor.IsRulerPerson() || actor.IsCityLeader() || actor.IsFavorite() || actor.IsCameraFollowingUnit() ||
+            DecisionSystem.PinsBody(actor) || actor.IsOnOffice()) return true;
         if (EmpireCaftActorJudgeClass.IsNoble(actor) && IsImportantNoble(actor)) return true;
         if (actor.GetFaction() != null) return true;
         // 科举要实体考生：乡试从各城的举人里取、会试从贡士里取。进士、贡士全留(全图百来人)，举人每城只留最好的两位
@@ -1648,6 +1717,15 @@ public static partial class CityPopulationSystem
     }
 
     private const int PureKeptJuren = 2;
+
+    // 朝堂要人(挑人、排序用，不管他留不留实体)：有小人的模式同 IsNotable；纯净地图下 IsNotable 只剩"办事租约内或必留"
+    // (2026-12-03 7.6 收尾)，不能再当"要人"用，这里按人判——君主城主、在任官员、名将要角、要紧宗室、派系成员、科名
+    public static bool IsCourtFigure(Person actor, bool includeClanHead = true)
+    {
+        if (actor?.Record == null || actor.IsGone() || !actor.Alive) return false;
+        if (!PureMapMode.Enabled) return IsNotable(actor, includeClanHead);
+        return actor.IsCityLeaderPerson() || LegacyPureNotable(actor);
+    }
 
     // 月度并入最多重算十二人，由每城游标轮转，未知者等待检查。
     private const int MaxNotableRecomputes = 12;
@@ -1659,14 +1737,19 @@ public static partial class CityPopulationSystem
         PopulationJurenRanking.Reset();
     }
 
-    private static bool ImmediatelyProtected(Person actor) => actor.IsRuler() || actor.IsCityLeader() || actor.IsOnOffice() ||
-        actor.IsFavorite() || actor.IsCameraFollowingUnit() || actor.Plot != null || CorpsSystem.IsGeneral(actor);
+    // 连分类都不进、直接留下的。纯净地图(7.6 收尾)：在任、君主城主不再直接留(按人记着，并回照旧在任在位)，换成办事租约内的、
+    // 原版君主城主实体(古战、旧档)与任着要实体的官位的
+    private static bool ImmediatelyProtected(Person actor) => PureMapMode.Enabled && !CourtBodies.Holding
+        ? CourtBodies.Leased(actor) || actor.IsRuler() || actor.IsCityLeader() || actor.IsFavorite() || actor.IsCameraFollowingUnit() ||
+          DecisionSystem.PinsBody(actor) || CorpsSystem.IsGeneral(actor) || CourtBodies.HoldsBodyOffice(actor)
+        : actor.IsRulerPerson() || actor.IsCityLeader() || actor.IsOnOffice() ||
+          actor.IsFavorite() || actor.IsCameraFollowingUnit() || DecisionSystem.PinsBody(actor) || CorpsSystem.IsGeneral(actor);
 
     // 要紧的贵族：君主、继承人、君主与储君的配偶和子女、有封地或爵位的人。其余宗室并入虚拟族谱，需要时再落成。
     // 储君的配偶、子女(皇孙)以前不算，会被并回人口，储君一即位就无妻无子
     private static bool IsImportantNoble(Person actor)
     {
-        if (actor.IsRuler()) return true;
+        if (actor.IsRulerPerson()) return true;
         Realm kingdom = actor.Realm;
         if (kingdom != null && kingdom.GetHeir() == actor) return true;
         if (actor.Spouse != null && !actor.Spouse.IsGone() && IsRoyalLine(actor.Spouse)) return true;
@@ -1676,7 +1759,7 @@ public static partial class CityPopulationSystem
         return actor.HasHonoraryPeerage() || actor.HasVirtualEnfeoff();
     }
 
-    private static bool IsRoyalLine(Person actor) => actor.IsRuler() || actor.Realm != null && actor.Realm.GetHeir() == actor;
+    private static bool IsRoyalLine(Person actor) => actor.IsRulerPerson() || actor.Realm != null && actor.Realm.GetHeir() == actor;
 
     private const int MaxKeptJuren = 5;
 
@@ -1722,7 +1805,6 @@ public static partial class CityPopulationSystem
         var commoners = new List<Person>();
         var soldiers = new List<Person>();
         var liveIds = new List<long>();
-        bool unknown = false;
         // 分段计时：整段超过 8 ms 时在日志里列出各段耗时，定位月度结算的大头
         long t0 = SimWatch.GetTimestamp();
         // 积压多时(旧存档刚转成虚拟人口)每次多鉴别一些，否则每月只认出十几人、并入跟不上
@@ -1742,9 +1824,9 @@ public static partial class CityPopulationSystem
             if (actor.Asset == null || IsVehicle(actor)) continue;
             liveIds.Add(actor.Key);
             if (ImmediatelyProtected(actor)) continue;
-            if (!cache.TryGet(actor.Key, now, GameClock.MonthsSince, out bool notable)) { unknown = true; continue; }
+            if (!cache.TryGet(actor.Key, now, GameClock.MonthsSince, out bool notable)) continue;
             // 不留军人实体：被拉去当兵的名人恢复文职
-            if (notable && CorpsSystem.NoMilitaryUnits && IsSoldier(actor) && !actor.IsRuler())
+            if (notable && CorpsSystem.NoMilitaryUnits && IsSoldier(actor) && !actor.IsRulerPerson())
             {
                 actor.RemoveFromArmy();
                 actor.StopBeingWarrior();
@@ -1758,8 +1840,10 @@ public static partial class CityPopulationSystem
         long tClassify = SimWatch.GetTimestamp();
         // 城主由士兵兼任(城里只剩征召兵时原版会这样选)：卸任城主，另行补位，士兵留在军中
         if (city.Leader != null && !city.Leader.IsGone() && IsSoldier(city.Leader)) city.RemoveLeader();
-        // 城主空缺：从人口中当场生成一人出任(总人口不变)
-        if (city.Leader == null || city.Leader.IsGone() || !city.Leader.Alive)
+        // 纯净地图下城主是城官职的任上者：任上的实体成了军人的同样卸任(见 CityLeaders.DismissSoldier)
+        if (CityLeaders.DataMode(city)) CityLeaders.DismissSoldier(city);
+        // 城主空缺：从人口中当场生成一人出任(总人口不变)；纯净地图下城主是纯数据人，由城主补位按人挑(见 CityLeaders.Fill)
+        if (!CityLeaders.DataMode(city) && (city.Leader == null || city.Leader.IsGone() || !city.Leader.Alive))
         {
             Person leader = SpawnOfficial(city);
             if (leader != null) city.SetLeader(leader, true);
@@ -1785,14 +1869,6 @@ public static partial class CityPopulationSystem
             // 现任统领优先留下，其次带着部队的人
             soldiers.Sort((left, right) => GeneralRank(right).CompareTo(GeneralRank(left)));
             for (int i = Mathf.Max(0, keep); i < soldiers.Count; i++) toFold.Add(soldiers[i]);
-        }
-        // 劳动者不够(被征去当兵、死亡)时，从背景人口里补上
-        for (int missing = unknown ? 0 : KeptWorkersPerCity - commoners.Count; missing > 0; missing--)
-        {
-            PopGroup group = DrawBackground(city, candidate => candidate.Background >= 1f &&
-                                                               !string.IsNullOrEmpty(candidate.species));
-            if (group == null || SpawnFromGroup(city, group, soldier: false) == null) break;
-            RemoveBackground(group, 1f);
         }
         if (commoners.Count > KeptWorkersPerCity)
         {
@@ -1845,7 +1921,7 @@ public static partial class CityPopulationSystem
 
     public static void DemobilizeSoldier(Person actor, City home)
     {
-        if (actor == null || !actor.Alive || home == null || actor.IsRuler() || actor.IsCityLeader()) return;
+        if (actor == null || !actor.Alive || home == null || actor.IsRulerPerson() || actor.IsCityLeader()) return;
         if (AbstractPopulationEnabled)
         {
             LegionAlive(actor);
@@ -1945,6 +2021,8 @@ public static partial class CityPopulationSystem
         if (extra.legion_home_city_id >= 0L) socialClass = extra.legion_home_social_class;
         if (socialClass == SocialClass.Army) socialClass = SocialClass.Peasant;
         var identity = actor.GetPersonalIdentity();
+        // 纯数据君主的实体并回：名下的头衔先补记族谱身份(下面先摘族谱身份再放头衔，那时就记不上了，见 TitleHolders.NoteOwner)
+        if (identity != null && KingdomRulers.Active && actor.IsRulerPerson()) TitleHolders.NoteOwner(actor);
         int capturedCash = actor.Money, capturedLoot = actor.Record.Loot;
         float oldLegionSize = extra.legion_size, oldLegionFull = extra.legion_full;
         long oldLegionHome = extra.legion_home_city_id;
@@ -1955,6 +2033,8 @@ public static partial class CityPopulationSystem
         extra.legion_size = extra.legion_full = 0f;
         extra.legion_population = null;
         extra.legion_home_city_id = -1L;
+        // 并回不是身故：给 ActorPatch.Die 一个"正在并回"的记号，只走并回一支(不出阁、不离派、不交头衔、不记死亡，见 PersonDeath.OnFolded)
+        long folding = PersonDeath.BeginFold(actor);
         try
         {
             actor.Die(true, DeathCause.Other, false, false);
@@ -1974,6 +2054,10 @@ public static partial class CityPopulationSystem
                 return false;
             }
             // Removal already happened: finish the population handoff once.
+        }
+        finally
+        {
+            PersonDeath.EndFold(folding);
         }
         AddBackground(home, socialClass, culture, species, ideology, 1f);
         if (origins == null) return true;
@@ -2279,6 +2363,9 @@ public static partial class CityPopulationSystem
                     LogService.LogWarning($"[EmpireCraft] 无小人模式生成平民建氏族失败: {exception.Message}");
                 }
             }
+            // 纯净地图：从人口里落成、生成的人都是为某件事来的(虚拟族人落成也走这里)，记办事租约——租约内不并，
+            // 过期且不在必留之列的月度并入时并回(见 CourtBodies)
+            CourtBodies.Lease(actor);
         }
         return actor;
     }
@@ -2368,16 +2455,25 @@ public static partial class CityPopulationSystem
     // 执笔的读书人(无小人模式)：写书不需要实体居民，但书要有作者。城里没有合适的实体单位时，
     // 从人口里请一位读书人(优先官僚、市民、商人、贵族、地主这些识字阶层)落成实体执笔，书署他的名字；
     // 写完他照常是普通人，下次并入时回到人口数据里
-    public static Person SpawnScholar(City city)
+    public static Person SpawnScholar(City city) => RealizeScholar(city, DrawScholarGroup(city));
+
+    // 读书人从哪组背景人口里出：官僚、市民、商人、贵族、地主优先(科举考生只在数据里应考，见 ExamSystem)
+    public static PopGroup DrawScholarGroup(City city)
     {
         if (!AbstractPopulationEnabled || city?.Record == null || city.IsGone() || city.Realm == null) return null;
-        PopGroup group = DrawBackground(city, candidate => candidate.Background >= 1f &&
-                                                           !string.IsNullOrEmpty(candidate.species) &&
-                                                           candidate.social_class is SocialClass.Officer or SocialClass.Citizen or
-                                                               SocialClass.Merchant or SocialClass.Noble or SocialClass.Landlord)
-                         ?? DrawBackground(city, candidate => candidate.Background >= 1f &&
-                                                              !string.IsNullOrEmpty(candidate.species));
-        if (group == null) return null;
+        return DrawBackground(city, candidate => candidate.Background >= 1f &&
+                                                 !string.IsNullOrEmpty(candidate.species) &&
+                                                 candidate.social_class is SocialClass.Officer or SocialClass.Citizen or
+                                                     SocialClass.Merchant or SocialClass.Noble or SocialClass.Landlord)
+               ?? DrawBackground(city, candidate => candidate.Background >= 1f &&
+                                                    !string.IsNullOrEmpty(candidate.species));
+    }
+
+    // 这组人口里的一位读书人落成实体(中了举的考生，见 ExamSystem)，从背景人口里扣掉
+    public static Person RealizeScholar(City city, PopGroup group)
+    {
+        if (!AbstractPopulationEnabled || city?.Record == null || city.IsGone() || city.Realm == null) return null;
+        if (group == null || group.Background < 1f) return null;
         Person actor = SpawnFromGroup(city, group, soldier: false);
         if (actor == null) return null;
         RemoveBackground(group, 1f);
@@ -2735,9 +2831,40 @@ public static partial class CityPopulationSystem
 
     // 每座城至少保有这么多户背景人口：城里永远有人，可以随时补位城主、官员
     private const float MinimumHouseholds = 1f;
-    // 城主补位失败后隔多久(世界时间秒)再试，免得每帧都跑选官
-    private const double LeaderRetrySeconds = 1d;
+    // 城主补位隔多久(世界时间秒)查一回，免得每帧都按人认一遍城主。
+    // 以前一秒：二十倍速时世界一秒才两三帧，五百座城几乎每帧都按人认一遍(12-15 日志每帧 1.6 毫秒)；
+    // 现在一个月(五秒)，城主空缺至多一个月内补上；各城错开(见 EnsureLeader)
+    private const double LeaderRetrySeconds = 5d;
+    // 选过一遍官还是没补上的(城里出不了人、起不出名……)：隔一个月再选。整套选官一次几百微秒，
+    // 补不上的城以前每秒重选一遍(明清剧本几十座城，核心里城主补位九成多的开销是这样落空的)
+    private const double LeaderFailedRetrySeconds = 5d;
     private static readonly Dictionary<City, double> LeaderRetryAt = new();
+    // 例行补位一帧里选官至多花多少毫秒(至少补一座)：剧本一开局几百座城同时空缺，
+    // 整套选官一次约三毫秒，以前挤在头几遍城市更新里(12-15 日志 654 座约两秒)
+    private const double LeaderFillMilliseconds = 6d;
+    private static int _leaderFillFrame = -1;
+    private static long _leaderFillTicks;
+
+    // 这座城这一遍要不要查城主(城市钩子先问这一句，没轮到的连计时段都不开)
+    public static bool LeaderCheckDue(City city)
+    {
+        if (city == null || EmpireWorld.Current == null) return false;
+        double now = GameClock.Now;
+        if (LeaderRetryAt.TryGetValue(city, out double retry) && now >= 0d && now < retry) return false;
+        return CityLeaders.DataMode(city) || !city.HasLeader();
+    }
+
+    private static bool LeaderShareSpent()
+    {
+        // 独立核心没有画面，一步里补完
+        if (SimulationFrameBudget.ServerMilliseconds.HasValue) return false;
+        if (_leaderFillFrame != Time.frameCount)
+        {
+            _leaderFillFrame = Time.frameCount;
+            _leaderFillTicks = 0L;
+        }
+        return _leaderFillTicks * 1000d / SimWatch.Frequency >= LeaderFillMilliseconds;
+    }
 
     // 背景人口不足保底时补足：按现有人口组(没有背景人口就按名人)的构成补，一个人口组都没有时按城市的物种、主流文化补
     public static void EnsureFloor(City city)
@@ -2814,15 +2941,45 @@ public static partial class CityPopulationSystem
         return seeded;
     }
 
-    // 城主空缺时立即补位(每帧由城市更新调用)：先按官职选人，选不到就从背景人口里生成一人接任
-    public static void EnsureLeader(City city)
+    // 城主空缺时立即补位(每帧由城市更新调用)：先按官职选人，选不到就从背景人口里生成一人接任。
+    // 纯净地图下城主是纯数据人(见 CityLeaders)：按人选官，都没有记一位新人入谱，不生成实体
+    // spread：逐城例行来补的(城市更新、城市 AI)，一帧里选官至多花 LeaderFillMilliseconds，用完的下一帧接着补；
+    // 建城、迁都、剧本这些当场就要有城主的不传
+    public static void EnsureLeader(City city, bool spread = false)
     {
         if (!AbstractPopulationEnabled || city?.Record == null || city.IsGone() || city.Realm == null ||
-            city.Realm.IsWild || city.HasLeader()) return;
+            city.Realm.IsWild) return;
+        bool data = CityLeaders.DataMode(city);
+        if (!data && city.HasLeader()) return;
         if (EmpireWorld.Current == null || !GameClock.Running || GameClock.Loading) return;
         double now = GameClock.Now;
+        // 每帧每城都调：纯净地图下"有没有城主"要按人认(官职表、扩展数据、人物表、族谱十来次查找，不像原版一个字段)，
+        // 放在限频后面，一座城一秒查一次(空缺照样一秒内补上)
         if (LeaderRetryAt.TryGetValue(city, out double retry) && now >= 0d && now < retry) return;
-        LeaderRetryAt[city] = now + LeaderRetrySeconds;
+        // 这一帧的份额用完了：不记限频，下一帧接着问
+        if (spread && data && LeaderShareSpent()) return;
+        // 头一回按城号错开，各城不挤在同一帧
+        LeaderRetryAt[city] = now + (retry > 0d || LeaderRetryAt.ContainsKey(city) ? LeaderRetrySeconds
+            : LeaderRetrySeconds * ((city.Key & 15) + 1) / 16d);
+        if (data)
+        {
+            if (city.HasLeaderPerson()) return;
+            // 真正的空城(人口不足一人)不补城主：等移民，免得弃城迁空后又调人进来
+            if (GetTotal(city) < 1f) return;
+            try
+            {
+                using (FrameProfiler.Measure("城主补位·保底人口")) EnsureFloor(city);
+                long started = SimWatch.GetTimestamp();
+                using (FrameProfiler.Measure("城主补位·选官")) CityLeaders.Fill(city);
+                _leaderFillTicks += SimWatch.GetTimestamp() - started;
+                if (!city.HasLeaderPerson()) LeaderRetryAt[city] = now + LeaderFailedRetrySeconds;
+            }
+            catch (Exception exception)
+            {
+                LogService.LogWarning($"[EmpireCraft] 纯净地图城主补位失败({city.Name}): {exception.Message}");
+            }
+            return;
+        }
         try
         {
             OfficeObject office = city.GetOffice();
@@ -3095,6 +3252,20 @@ public static partial class CityPopulationSystem
     #region 查询
 
     public static float GetTotal(City city) => GetTotal(Get(city));
+
+    // 城里还有人(人口够一人)：只问有没有，够了就不往下加(每帧每座没有实体的城都问一次，见 CityLeaderPatch.Populated)
+    public static bool HasPeople(City city)
+    {
+        CityPopulationData data = Get(city);
+        if (data?.groups == null) return false;
+        float total = 0f;
+        foreach (PopGroup group in data.groups)
+        {
+            total += group.size;
+            if (total >= 1f) return true;
+        }
+        return false;
+    }
 
     public static float GetTotal(CityPopulationData data)
     {

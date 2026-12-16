@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityPlacementSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Cities/CityPlacementSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System.Linq;
@@ -86,10 +86,10 @@ public static class CityPlacementSystem
         if (founder != null && !founder.IsGone() && CultureService.GetNativeCultureObject(culture) is Culture native &&
             founder.Culture != native)
             founder.SetCulture(native);
-        // 建城人：落成的官员，没有就本城城主、本国君主、本国随便一位活着的人
+        // 建城人：落成的官员，没有就本城城主(有实体的；纯净地图下城主多是纯数据人，见 CityLeaders)、本国君主、本国随便一位活着的人
         bool Fits(Person actor) => actor != null && !actor.IsGone() && actor.Alive && actor.Realm == owner;
-        if (!Fits(founder)) founder = source.Leader;
-        if (!Fits(founder)) founder = owner.Ruler;
+        if (!Fits(founder)) founder = source.LeaderBody();
+        if (!Fits(founder)) founder = owner.RulerBody();
         if (!Fits(founder)) founder = owner.People?.FirstOrDefault(Fits);
         if (!Fits(founder))
         {
@@ -176,7 +176,7 @@ public static class CityPlacementSystem
         GameView.Redraw(city);
         if (current != null) GameView.Redraw(current);
         string content = string.Format(LM.Get("palace_built"), empire.GetEmpireFullName(), city.GetCityName());
-        EventRecorder.Record(empire, content, empire.Emperor);
+        EventRecorder.Record(empire, content);
         return content;
     }
 

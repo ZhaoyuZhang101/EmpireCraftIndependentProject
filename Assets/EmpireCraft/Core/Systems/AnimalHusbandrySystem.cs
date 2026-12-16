@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/AnimalHusbandrySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Livelihood/AnimalHusbandrySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -103,15 +103,12 @@ public static class AnimalHusbandrySystem
     public static float Slaughterhouses(City city) =>
         LivelihoodSystem.Active ? LivelihoodSystem.Slaughterhouses(city) : CountBuildings(city, SlaughterhouseType);
 
-#if EC_PENDING
     public static float HerdCapacity(City city) =>
         Pastures(city) * HerdPerPasture * (IsNomadic(city?.Realm) ? 2f : 1f) * (0.4f + 1.2f * Rangeland(city));
-#endif
 
     // 地形：草场比例(城市区块里空着的可耕地占比)、山林程度(每块区块平均树木数 / 8，最多 1)。每月算一次缓存
     private static readonly Dictionary<City, (double at, float range, float wild)> Terrain = new();
 
-#if EC_PENDING
     public static float Rangeland(City city) => TerrainOf(city).range;
     public static float Wildness(City city) => TerrainOf(city).wild;
 
@@ -126,13 +123,11 @@ public static class AnimalHusbandrySystem
         Terrain[city] = result;
         return result;
     }
-#endif
 
     // 每月开一轮时把各城的草场、山林程度分给几个核一起数(只读地块，各城互不相干)，主线程收回来记进缓存，
     // 这个月里谁来问都是现成的。以前轮到哪座城现数：六百城一个月要过上百万格，流速三千时占主线程 3.5%
     // 只在独立核心里这样做(2026-11-24 群友"11/5 那版更流畅，之后越来越卡")：游戏里主线程要在这一帧干等各核把全图数完，
     // 每月卡一下(核少的机器更明显)；游戏里照旧轮到哪座城现数、记一个月，散在各帧里
-#if EC_PENDING
     private static void PrewarmTerrain(List<City> cities, double now)
     {
         if (!SimulationFrameBudget.ServerMilliseconds.HasValue) return;
@@ -155,10 +150,8 @@ public static class AnimalHusbandrySystem
         for (int i = 0; i < cities.Count; i++)
             if (measured[i].ok) Terrain[cities[i]] = (now, measured[i].range, measured[i].wild);
     }
-#endif
 
     // 工作线程也调：只读城的地块，不碰别的
-#if EC_PENDING
     private static (float range, float wild) MeasureTerrain(City city)
     {
         int tiles = 0, trees = 0;
@@ -181,7 +174,6 @@ public static class AnimalHusbandrySystem
         }
         return (tiles == 0 ? 0f : open / tiles, Mathf.Clamp01(trees / (city.Zones.Count * 8f)));
     }
-#endif
 
     private static float Grazing(TerrainKind type)
     {

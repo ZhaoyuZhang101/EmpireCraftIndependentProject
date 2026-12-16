@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/EmpireCraftStrategicScheduler.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Core/EmpireCraftStrategicScheduler.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System;
@@ -50,10 +50,10 @@ public static class EmpireCraftStrategicScheduler
         if (!ReferenceEquals(_boundWorld, currentWorld)) Reset(currentWorld);
         // 世界地图剧本进世界后的安排(行政区、多京、殖民地、兵力、名人……)，等各国的城表就绪再做(见 WorldMapScenario.TickAfterLoad)；
         // 加载界面等它做完才揭开，暂停着也照做
-        EmpireCraft.Core.WorldMapScenario.TickAfterLoad();
+        using (FrameProfiler.Measure("剧本·进世界安排")) EmpireCraft.Core.WorldMapScenario.TickAfterLoad();
         if (GameClock.Paused) return;
         // 自定剧本的剧情事件(每年查一次，见 ScenarioEventSystem)
-        EmpireCraft.Core.ScenarioEventSystem.Tick();
+        using (FrameProfiler.Measure("剧情事件")) EmpireCraft.Core.ScenarioEventSystem.Tick();
         // 读档后第 1、6、12、36 个月对一次帝国的账(见 EmpireLossDiagnostics)，平时第一行就返回
         EmpireCraft.Core.EmpireLossDiagnostics.Tick();
         // 计时标签都是字面量(不每帧拼字符串)；路网、行政控制力、文化辐射、地方稳定与财政在各自里面计时
@@ -101,10 +101,8 @@ public static class EmpireCraftStrategicScheduler
         // 商品市场：各城记账、市场结算、市场间贸易、关税同盟(每年一次分帧，见 CommodityMarketSystem)
         FrameJobs.Run("商品市场", FrameJobs.Priority.Low, CommodityMarketSystem.Tick);
         FrameJobs.Run("帝国改划", FrameJobs.Priority.Low, AdministrationReorganizationSystem.Tick);
-        // 决议：每月推进在办的，按人轮转想发起新的(见 DecisionSystem，自己里面分段计时)
         // 内帑：年例、皇庄收租(每月一回，只算有人亲自掌着的，见 PrivyPurse)
         FrameJobs.Run("内帑", FrameJobs.Priority.Low, PrivyPurse.Tick);
-        FrameJobs.Run("决议", FrameJobs.Priority.Normal, EmpireCraft.Core.DecisionSystem.Tick, measure: false);
 
         float realtime = Time.realtimeSinceStartup;
         if (realtime >= _nextCompatibilityRefresh)
@@ -172,6 +170,9 @@ public static class EmpireCraftStrategicScheduler
         bool empiresBehind = Behind(ref _empireSweepAt);
         int forcedEmpires = empiresBehind ? minimumEmpires : Math.Min(minimumEmpires, ForcedEmpiresPerFrame);
         int forcedKingdoms = _kingdomsBehind ? minimumKingdoms : Math.Min(minimumKingdoms, ForcedKingdomsPerFrame);
+        // 排着的帝国年结每帧做几项(见 ConstitutionalEconomySystem.TickYears)
+        ConstitutionalEconomySystem.TickYears();
+        CliqueSystem.TickYears();
         int processedEmpires = 0;
         do
         {
@@ -209,6 +210,8 @@ public static class EmpireCraftStrategicScheduler
     private static void Reset(EmpireWorld world)
     {
         StateSettlementSystem.ResetWorldState();
+        ConstitutionalEconomySystem.ResetWorldState();
+        CliqueSystem.ResetWorldState();
         CityStabilitySystem.ResetWorldState();
         AdministrationReorganizationSystem.ResetWorldState();
         _boundWorld = world;
@@ -420,7 +423,6 @@ public static class EmpireCraftStrategicScheduler
     private const double EmpireBudgetShare = 0.35d;
     private const double MinimumEmpireBudgetMilliseconds = 0.25d;
 
-#if EC_PENDING
     private static bool ProcessNextEmpire(float realtime, IList<Empire> empires)
     {
         if (empires == null || empires.Count == 0) return false;
@@ -441,7 +443,7 @@ public static class EmpireCraftStrategicScheduler
                 state = new EmpireScheduleState();
                 EmpireStates[empire.Key] = state;
             }
-            long emperorId = empire.Emperor?.Key ?? -1L;
+            long emperorId = RulerKeys.Of(empire);
             bool successionChanged = emperorId != state.EmperorId;
             if (successionChanged || state.LastStrategicWorldTime < 0d ||
                 GameClock.MonthsSince(state.LastStrategicWorldTime) >= 1)
@@ -459,7 +461,6 @@ public static class EmpireCraftStrategicScheduler
         }
         return true;
     }
-#endif
 
     private static double ElapsedMilliseconds(long started)
     {

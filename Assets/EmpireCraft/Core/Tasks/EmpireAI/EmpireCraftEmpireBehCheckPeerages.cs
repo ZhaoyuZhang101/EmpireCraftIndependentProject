@@ -11,7 +11,6 @@ public class EmpireCraftEmpireBehCheckPeerages : GameAIEmpireBase
 {
     public override Type OriginalBeh => GetType();
 
-#if EC_PENDING
     public override BehResult Execute(Realm kingdom)
     {
         kingdom.CheckEmpire();
@@ -21,6 +20,5 @@ public class EmpireCraftEmpireBehCheckPeerages : GameAIEmpireBase
         empire.update();
         return base.Execute(kingdom);
     }
-#endif
 }
 }

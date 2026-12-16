@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RevolutionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rebellion/RevolutionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -71,7 +71,6 @@ public static class RevolutionSystem
     #region 年度
 
     // 每年(ConstitutionalEconomySystem，先于民意结算)
-#if EC_PENDING
     public static void Update(Empire empire, ConstitutionalEconomyState state)
     {
         if (empire?.CoreKingdom == null || state == null) return;
@@ -134,7 +133,6 @@ public static class RevolutionSystem
         EventRecorder.Record(empire, string.Format(LM.Get("revolution_spark_" + spark + "_history"), country, movement));
         Ignite(empire, state, ideology);
     }
-#endif
 
     // 形势该到多高(0~100)，连同最大的那条成因(界面显示)
     private static float Target(Empire empire, ConstitutionalEconomyState state, out string cause)
@@ -155,7 +153,7 @@ public static class RevolutionSystem
         bool monarchy = !RepublicSystem.IsRepublic(empire);
         if (monarchy)
         {
-            parts.Add(("ruler", RulerQualitySystem.Of(empire.Emperor) switch
+            parts.Add(("ruler", RulerQualitySystem.Of(empire) switch
             {
                 RulerQualitySystem.Grade.Tyrant => 8f,
                 RulerQualitySystem.Grade.Fatuous or RulerQualitySystem.Grade.Dissolute => 4f,
@@ -168,7 +166,7 @@ public static class RevolutionSystem
         // 让步之后的几年里缓和；明君在位人心稍安
         if (state.revolution_response == "concede" && state.revolution_response_at >= 0d &&
             GameClock.YearsSince(state.revolution_response_at) < 5) total -= 10f;
-        if (monarchy && RulerQualitySystem.Of(empire.Emperor) == RulerQualitySystem.Grade.Wise) total -= 5f;
+        if (monarchy && RulerQualitySystem.Of(empire) == RulerQualitySystem.Grade.Wise) total -= 5f;
         cause = parts.OrderByDescending(part => part.value).First().key;
         return Mathf.Clamp(total, 0f, 100f);
     }
@@ -185,7 +183,7 @@ public static class RevolutionSystem
                 ? party != governing && PartySystem.IdeologyDistance(party.Ideology, ruling) >= CloseIdeology
                 : party.Ideology != PartyIdeology.Conservatism))
             .OrderByDescending(party => IdeologyPopulationSystem.GetEmpireShare(empire, party.Ideology))
-            .ThenByDescending(party => party.GetLeader() != null).FirstOrDefault();
+            .ThenByDescending(party => party.HasLeader).FirstOrDefault();
         if (best != null)
         {
             ideology = best.Ideology;
@@ -229,7 +227,7 @@ public static class RevolutionSystem
             if (PartySystem.GetAffinity(ideology, socialClass) >= 40f)
                 mobilization = Mathf.Max(mobilization, SocialCrisisSystem.GetMobilization(empire, socialClass));
         float target = share * 60f + state.revolution_tension * 0.4f + mobilization * 0.15f +
-                       (party?.GetLeader() != null ? 8f : 0f);
+                       (party?.HasLeader == true ? 8f : 0f);
         if (state.revolution_tension < UndercurrentAt) target *= 0.5f;
         target = Mathf.Clamp(target, 0f, 100f);
         // 没有合法的党，只能在地下串联，长得慢
@@ -279,8 +277,8 @@ public static class RevolutionSystem
 
     private static bool MonarchConcedes(Empire empire)
     {
-        Person ruler = empire?.Emperor;
-        if (ruler == null) return true;
+        PersonView ruler = empire == null ? default : empire.EmperorPerson;
+        if (!ruler.Exists) return true;
         return RulerQualitySystem.Of(ruler) switch
         {
             RulerQualitySystem.Grade.Wise or RulerQualitySystem.Grade.Weak or RulerQualitySystem.Grade.Minor or
@@ -387,7 +385,7 @@ public static class RevolutionSystem
         if (!RepublicSystem.IsRepublic(empire))
         {
             bool newReign = state.reign_ruler_since >= 0d && GameClock.YearsSince(state.reign_ruler_since) < 1;
-            if (newReign || RulerQualitySystem.Of(empire.Emperor) == RulerQualitySystem.Grade.Minor) return "succession";
+            if (newReign || RulerQualitySystem.Of(empire) == RulerQualitySystem.Grade.Minor) return "succession";
         }
         // 一桩偶然的冲突：形势越紧越容易擦枪走火
         float chance = 0.04f + Mathf.Max(0f, state.revolution_tension - RipeAt) / 150f;
@@ -395,7 +393,6 @@ public static class RevolutionSystem
     }
 
     // 点着了：君主国走建立共和(够票的先谈判，不然起兵)，共和国走夺权、垮台、提前大选或现代革命(见 PublicOpinionSystem.Revolt)
-#if EC_PENDING
     private static void Ignite(Empire empire, ConstitutionalEconomyState state, PartyIdeology ideology)
     {
         PublicOpinionSystem.Revolt(empire, state, ideology);
@@ -407,7 +404,6 @@ public static class RevolutionSystem
         // 没打起来(和平转了、让步了，或者找不到起事的地方)：这把火烧过去了
         state.revolution_tension = Mathf.Max(0f, state.revolution_tension - 8f);
     }
-#endif
 
     private static War RevolutionWar(Empire empire) => empire?.CoreKingdom?.GetWars()
         ?.FirstOrDefault(war => war != null && !war.HasEnded() && RepublicSystem.IsRevolutionWar(war));
@@ -463,7 +459,7 @@ public static class RevolutionSystem
         foreach (Realm other in EmpireWorld.Current.LiveRealms.ToList())
         {
             if (state.revolution_interventions >= MaxInterventions) break;
-            if (other?.Record == null || other.IsGone() || !other.HasRuler() || other.IsWild || other == core ||
+            if (other?.Record == null || other.IsGone() || !other.HasRulerPerson() || other.IsWild || other == core ||
                 empire.kingdoms_hashset.Contains(other) || other.IsInEmpire() && !other.IsEmpire() ||
                 WarlordEraSystem.Dependent(other) || FeudalVassalService.GetOverlord(other) != null ||
                 (other.Cities?.Count ?? 0) < weight || other.GetWars().Any(active => active != null && !active.HasEnded()) ||
@@ -560,7 +556,7 @@ public static class RevolutionSystem
         state.abdication_party_id = party.GetID();
         state.abdication_route = route;
         EventRecorder.Record(empire, string.Format(LM.Get("republic_abdication_talks_history"), party.Name,
-            empire.Emperor?.FullName() ?? LM.Get("label_none"), empire.GetEmpireFullName()), party.GetLeader());
+            RulerPersonText.NameOr(empire.EmperorPerson, LM.Get("label_none")), empire.GetEmpireFullName()), party.GetLeader());
         return true;
     }
 
@@ -578,7 +574,7 @@ public static class RevolutionSystem
         if (party == null || RepublicSystem.IsRepublic(empire)) return;
         bool coup = route == "coup";
         bool stillHolds = coup ? RepublicSystem.CanAbdicate(empire, party) : RepublicSystem.CanMassPoliticsTransition(empire, party);
-        string monarch = empire.Emperor?.FullName() ?? LM.Get("label_none");
+        string monarch = RulerPersonText.NameOr(empire.EmperorPerson, LM.Get("label_none"));
         if (!stillHolds)
         {
             EventRecorder.Record(empire, string.Format(LM.Get("republic_abdication_lapsed_history"), party.Name, monarch),
@@ -595,7 +591,7 @@ public static class RevolutionSystem
         state.revolution_org = Mathf.Min(100f, state.revolution_org + 15f);
         empire.AddMandate(-5);
         EventRecorder.Record(empire, string.Format(LM.Get("republic_abdication_refused_history"), monarch, party.Name),
-            empire.Emperor);
+            empire.EmperorPerson);
     }
 
     #endregion
@@ -709,17 +705,17 @@ public static class RevolutionSystem
         state.post_revolution_radical = 30f;
         state.revolution_tension = Mathf.Max(0f, state.revolution_tension - 10f);
         empire.AddMandate(5);
-        Person head = empire.Emperor;
-        string fallen = head?.FullName() ?? LM.Get("label_none");
-        // 领着革命的那个人还在台上：换一个本党里威望最高的别人
+        PersonView head = empire.EmperorPerson;
+        string fallen = RulerPersonText.NameOr(head, LM.Get("label_none"));
+        // 领着革命的那个人还在台上：换一个本党里威望最高的别人(党员按人认，出任时才落成，见 RepublicSystem.InstallHead)
         Person successor = null;
-        if (head != null && head.Key == state.post_revolution_leader_id)
+        if (head.Exists && head.Id == state.post_revolution_leader_id)
         {
             FixedFaction governing = PartySystem.GetGovernmentParty(empire) ?? empire.CoreKingdom.GetRegime()?.GetDominateFaction();
-            successor = governing?.AllMembers?
-                .Where(actor => actor != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && actor.Key != head.Key)
-                .OrderByDescending(actor => actor.Renown).FirstOrDefault();
-            if (successor != null) empire.InstallHeadOfState(successor);
+            PersonView pick = governing == null ? default : PartyPeople.LivingMembers(governing)
+                .Where(person => person.Adult && person.Id != head.Id)
+                .OrderByDescending(person => person.Renown).FirstOrDefault();
+            if (pick.Exists) successor = RepublicSystem.InstallHead(empire, pick);
         }
         EventRecorder.Record(empire, successor != null
             ? string.Format(LM.Get("post_revolution_thermidor_history"), empire.GetEmpireFullName(), successor.FullName(), fallen)

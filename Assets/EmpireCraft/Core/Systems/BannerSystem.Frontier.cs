@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/BannerSystem.Frontier.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Banners/BannerSystem.Frontier.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -52,10 +52,11 @@ public static partial class BannerSystem
             .OrderBy(member => member.Key).FirstOrDefault();
         if (league == null) return;
         // 两头都嫁：宗女下嫁外藩，外藩之女入宫
-        Person bride = EcRandom.Chance(0.5f) ? RoyalMarriageSystem.ArrangeHeqin(core, league) : RoyalMarriageSystem.ArrangeHeqin(league, core);
-        bride ??= RoyalMarriageSystem.ArrangeHeqin(core, league) ?? RoyalMarriageSystem.ArrangeHeqin(league, core);
-        if (bride == null) return;
-        string text = string.Format(LM.Get("banner_league_marriage_history"), empire.GetEmpireName(), league.GetKingdomName(), bride.FullName());
+        PersonView bride = EcRandom.Chance(0.5f) ? RoyalMarriageSystem.ArrangeHeqin(core, league) : RoyalMarriageSystem.ArrangeHeqin(league, core);
+        if (!bride.Exists) bride = RoyalMarriageSystem.ArrangeHeqin(core, league);
+        if (!bride.Exists) bride = RoyalMarriageSystem.ArrangeHeqin(league, core);
+        if (!bride.Exists) return;
+        string text = string.Format(LM.Get("banner_league_marriage_history"), empire.GetEmpireName(), league.GetKingdomName(), bride.Name);
         empire.RecordHistory(directContent: text, kingdomId: core.Key);
         TranslateHelper.LogEventOnly(text, core);
     }
@@ -78,7 +79,7 @@ public static partial class BannerSystem
     // 迁徙(见 CityPopulationSystem.Migrate)：属地之民不许迁进封禁之城，旧地之间照常
     public static bool MigrationBarred(City from, City to) => Sealed(to) && !from.GetOrCreate().banner_home;
 
-    private static void SealYearly(Empire empire, Realm core, KingdomExtension.KingdomExtraData extra)
+    private static void SealYearly(Empire empire, Realm core, KingdomExtension.KingdomExtraData extra, bool due)
     {
         if (extra.banner_entered_at < 0d) return;
         float years = YearsSince(extra.banner_entered_at);
@@ -91,7 +92,7 @@ public static partial class BannerSystem
             }
             return;
         }
-        Migrate(empire);
+        if (due) Migrate(empire);
     }
 
     // 闯关东：属地之城里最挤的几座各迁一成之一到旧地里最空的城

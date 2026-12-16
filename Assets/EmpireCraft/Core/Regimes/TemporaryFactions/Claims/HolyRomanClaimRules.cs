@@ -19,7 +19,7 @@ internal static class HolyRomanClaimRules
     {
         if (!IsEligible(empire)) return Enumerable.Empty<Realm>();
         return empire.kingdoms_list.Where(kingdom => kingdom != null && !kingdom.IsGone() &&
-                                                     kingdom != empire.CoreKingdom && kingdom.HasRuler());
+                                                     kingdom != empire.CoreKingdom && kingdom.HasRulerPerson());
     }
 
     // 世俗诸侯：自由城市、主教领本就不开战、不给中央出兵，治安令与诸侯特权都不涉及它们
@@ -29,7 +29,7 @@ internal static class HolyRomanClaimRules
     public static bool HasElectoralCollege(Empire empire)
     {
         if (!IsEligible(empire)) return false;
-        int validElectors = empire.GetCabinetMembers().Count(actor => actor != null && !actor.IsGone());
+        int validElectors = empire.GetCabinetPeople().Count(person => person.Alive);
         return validElectors >= 2 && GetPrinces(empire).Count() >= 2;
     }
 }

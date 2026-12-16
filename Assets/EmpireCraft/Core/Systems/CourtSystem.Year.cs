@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CourtSystem.Year.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/CourtSystem.Year.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Random = EmpireCraft.Core.EcRandom;
@@ -25,7 +25,6 @@ public static partial class CourtSystem
     // 以前罢朝的派系不出招，圣眷停在 50、永远够不着兵谏的 25；现在约六年降到 25 以下
     private const float BoycottFavorLoss = 6f;
 
-#if EC_PENDING
     private static void YearlyIfDue(Empire empire, CourtState state, double now)
     {
         if (state.last_year >= 0d && now >= state.last_year && GameClock.YearsSince(state.last_year) < 1) return;
@@ -37,27 +36,31 @@ public static partial class CourtSystem
         foreach (FixedFaction faction in factions) FactionState(empire, faction);
         if (first) return;
 
-        List<Person> council = Council(empire);
+        List<PersonView> council = CouncilPeople(empire);
         foreach (FixedFaction faction in factions) Income(empire, faction, council);
+        // 战和倾向随失地、得地、久战摆动(见 FactionStanceSystem)
+        FactionStanceSystem.Yearly(empire, state, factions);
+        // 清议回落、影响正统与怨望(见 QingyiSystem)
+        QingyiSystem.Yearly(empire, state, factions);
         // 帝位虚悬：没有可罢的朝、可邀的宠，各派不出招(虚悬久了无人可立就降为王国，见 EmpireCraftKingdomBehCheckKing)
-        if (empire.Emperor == null) return;
+        if (!empire.HasEmperorPerson()) return;
         UpdateStrategy(empire, state, factions);
         if (CouncilKind(empire) == CourtCouncilKind.Cabinet) ReshuffleCabinet(empire, state);
         foreach (FixedFaction faction in factions.OrderBy(_ => Random.value))
-            TakeAction(empire, state, faction, factions, Council(empire));
+            TakeAction(empire, state, faction, factions, CouncilPeople(empire));
         AdvanceCrisis(empire, state, factions);
         Escalate(empire, state, factions);
         if (CouncilKind(empire) == CourtCouncilKind.Cabinet) CabinetAdministration(empire);
     }
-#endif
 
     #region 资本、圣眷、怨望
 
-    private static void Income(Empire empire, FixedFaction faction, List<Person> council)
+    private static void Income(Empire empire, FixedFaction faction, List<PersonView> council)
     {
         CourtFactionState data = FactionState(empire, faction);
-        int seats = council.Count(actor => actor.GetFaction() == faction);
-        int officials = faction.AllMembers.Count(actor => actor != null && !actor.IsGone() && actor.IsOnOffice());
+        int seats = council.Count(person => FactionOf(empire, person) == faction);
+        // 在任的成员按人认(纯净地图下官员多半没有实体)
+        int officials = faction.MemberViews.Count(person => person.IsOnOffice());
         float income = 3f + seats * 3f + Mathf.Min(8f, officials * 0.5f) + faction.CentralRatio / 10f +
                        Mathf.Clamp(faction.ClassPower / 20f, 0f, 3f);
         // 背后大家族的门第(见 GentrySystem.Backing)
@@ -84,7 +87,7 @@ public static partial class CourtSystem
         (Person _, string role) = Decider(empire);
         // 批红不出于皇帝(幼主、被挟制、昏聩怠政)才是摄政；皇帝亲政而朝中没有派系的，照旧算亲政(以前也记成摄政)
         if (role != "emperor") return ("regency", "");
-        if (factions.Count == 0 || empire.Emperor == null) return ("personal", "");
+        if (factions.Count == 0 || !empire.HasEmperorPerson()) return ("personal", "");
         int legitimacy = empire.Legitimacy;
         FixedFaction top = factions.OrderByDescending(faction => faction.CentralRatio).First();
         FixedFaction darling = factions.Where(faction => FactionState(empire, faction).favor >= 75f)
@@ -93,7 +96,7 @@ public static partial class CourtSystem
             .OrderByDescending(faction => FactionState(empire, faction).grievance).FirstOrDefault();
         if (top.CentralRatio >= 55) return ("balance", top.GetID());
         if (darling != null && legitimacy < 60) return ("favorite", darling.GetID());
-        if (angry != null && (legitimacy >= 70 || empire.Emperor.HasTrait("paranoid"))) return ("suppress", angry.GetID());
+        if (angry != null && (legitimacy >= 70 || empire.EmperorPerson.HasTrait("paranoid"))) return ("suppress", angry.GetID());
         return ("personal", "");
     }
 
@@ -110,7 +113,7 @@ public static partial class CourtSystem
     // 只改方略本身，圣眷的增减仍按年度结算
     private static void RefreshStrategyOnRuleChange(Empire empire, CourtState state)
     {
-        if (string.IsNullOrEmpty(state.strategy) || empire.Emperor == null) return;
+        if (string.IsNullOrEmpty(state.strategy) || !empire.HasEmperorPerson()) return;
         bool emperorRules = Decider(empire).role == "emperor";
         if (emperorRules == (state.strategy != "regency")) return;
         (string strategy, string target) = ChooseStrategy(empire, Factions(empire));
@@ -149,9 +152,8 @@ public static partial class CourtSystem
 
     // 每派每年一招：罢朝 / 掣肘 / 弹劾 / 邀宠 / 结盟 / 拉拢，都没条件就蓄势。
     // 邀宠、结盟、拉拢要给上奏留出本钱
-#if EC_PENDING
     private static void TakeAction(Empire empire, CourtState state, FixedFaction faction, List<FixedFaction> factions,
-        List<Person> council)
+        List<PersonView> council)
     {
         CourtFactionState data = FactionState(empire, faction);
         if (IsBoycotting(data))
@@ -195,7 +197,6 @@ public static partial class CourtSystem
         }
         Act(data, "save", "");
     }
-#endif
 
     private static void Act(CourtFactionState data, string action, string detail)
     {
@@ -203,15 +204,16 @@ public static partial class CourtSystem
         data.last_action_detail = detail ?? "";
     }
 
-    // 弹劾对手：内阁制弹劾别派阁臣，其他朝廷弹劾别派的中央官员。罪证(贪腐、近年财政案)越多越容易成，失败反坐
+    // 弹劾对手：内阁制弹劾别派阁臣，其他朝廷弹劾别派的中央官员。罪证(贪腐、近年财政案)越多越容易成，失败反坐。
+    // 按人认(纯净地图下阁臣、中央官员多半没有实体，见 CourtSystem.People)
     private static bool TryImpeach(Empire empire, CourtState state, FixedFaction faction, CourtFactionState data,
-        List<Person> council)
+        List<PersonView> council)
     {
         bool cabinet = CouncilKind(empire) == CourtCouncilKind.Cabinet;
-        var targets = new List<(Person actor, OfficeObject office)>();
+        var targets = new List<(PersonView person, OfficeObject office)>();
         if (cabinet)
         {
-            targets.AddRange(council.Select(actor => (actor, (OfficeObject)null)));
+            targets.AddRange(council.Select(person => (person, (OfficeObject)null)));
         }
         else if (empire.data.centerOffice != null)
         {
@@ -219,45 +221,46 @@ public static partial class CourtSystem
                      .Concat(empire.data.centerOffice.Divisions ?? new List<long>()))
             {
                 if (!OfficeManager.Offices.TryGetValue(id, out OfficeObject office)) continue;
-                Person holder = office.GetActor();
-                if (holder != null) targets.Add((holder, office));
+                PersonView holder = HolderOf(office);
+                if (holder.Alive) targets.Add((holder, office));
             }
         }
-        (Person actor, OfficeObject office) target = targets
-            .Where(item => item.actor?.Record != null && !item.actor.IsGone() && item.actor != empire.Emperor)
-            .Where(item =>
-            {
-                FixedFaction rival = item.actor.GetFaction();
-                return rival != null && rival != faction && rival.GetID() != data.ally;
-            })
-            .OrderByDescending(item => (cabinet && council.FirstOrDefault() == item.actor ? 2f : 1f) *
-                                       (0.5f + (float)item.actor.CalcCorruptionValue()) *
-                                       Mathf.Max(5, item.actor.GetFaction().CentralRatio))
+        long emperorId = empire.EmperorPerson.Id;
+        long chiefId = cabinet && council.Count > 0 ? council[0].Id : -1L;
+        (PersonView person, OfficeObject office) target = targets
+            .Where(item => item.person.Alive && item.person.Id != emperorId)
+            .Select(item => (item, rival: FactionOf(empire, item.person)))
+            .Where(pair => pair.rival != null && pair.rival != faction && pair.rival.GetID() != data.ally)
+            .OrderByDescending(pair => (pair.item.person.Id == chiefId ? 2f : 1f) *
+                                       (0.5f + Corruption(pair.item.person)) *
+                                       Mathf.Max(5, pair.rival.CentralRatio))
+            .Select(pair => pair.item)
             .FirstOrDefault();
-        if (target.actor == null) return false;
-        FixedFaction rivalFaction = target.actor.GetFaction();
+        if (!target.person.Alive) return false;
+        FixedFaction rivalFaction = FactionOf(empire, target.person);
         CourtFactionState rivalData = FactionState(empire, rivalFaction);
-        double crime = target.actor.GetOrCreate().last_fiscal_corruption_crime_timestamp;
+        double crime = PersonExtras.Get(target.person.Id)?.last_fiscal_corruption_crime_timestamp ?? -1d;
         bool evidence = crime >= 0d && GameClock.YearsSince(crime) < 5;
-        float chance = 0.3f + (float)target.actor.CalcCorruptionValue() * 0.4f + (evidence ? 0.2f : 0f) +
+        float chance = 0.3f + Corruption(target.person) * 0.4f + (evidence ? 0.2f : 0f) +
                        (data.favor - rivalData.favor) / 200f;
         // 秦汉：御史大夫监察百官，他所属的派系弹劾更容易成
-        if (CouncilKind(empire) == CourtCouncilKind.Han && DepartmentHead(empire, CensorOffice)?.GetFaction() == faction)
+        if (CouncilKind(empire) == CourtCouncilKind.Han && FactionOf(empire, DepartmentHeadPerson(empire, CensorOffice)) == faction)
             chance += 0.2f;
         // 个人恩怨(见 PersonalTieSystem)：门生在朝替恩主说话，每人难成一成(至多两成)；弹劾的是宿敌易成一成五
-        Person impeacher = faction.GetLeader();
-        chance -= 0.1f * Mathf.Min(2, PersonalTieSystem.ProtegesInOffice(target.actor));
-        if (impeacher != null && PersonalTieSystem.AreRivals(impeacher, target.actor)) chance += 0.15f;
+        PersonView impeacher = faction.GetLeaderPerson();
+        int proteges = PersonalTieSystem.ProtegesInOffice(target.person);
+        chance -= 0.1f * Mathf.Min(2, proteges);
+        if (impeacher.Alive && AreRivals(impeacher, target.person)) chance += 0.15f;
         data.capital -= ImpeachCost;
-        string name = target.actor.FullName();
+        string name = target.person.Name;
         if (Random.value < Mathf.Clamp(chance, 0.05f, 0.9f))
         {
-            if (cabinet) empire.RemoveCabinetMember(target.actor);
+            if (cabinet) empire.RemoveCabinetMember(target.person);
             else target.office?.RemoveActor();
             rivalData.grievance = Mathf.Min(100f, rivalData.grievance + 8f);
             rivalData.favor = Mathf.Max(0f, rivalData.favor - 4f);
-            target.actor.RecordPersonalHistory(string.Format(LM.Get("personal_history_impeached"), faction.Name));
-            if (impeacher != null) PersonalTieSystem.MakeRivals(target.actor, impeacher, PersonalTieSystem.CauseImpeached);
+            target.person.Note(string.Format(LM.Get("personal_history_impeached"), faction.Name));
+            if (impeacher.Alive) PersonalTieSystem.MakeRivals(target.person, impeacher, PersonalTieSystem.CauseImpeached);
             Act(data, "impeach", name);
             Log(state, "court_log_impeach_success", faction.Name, rivalFaction.Name, name);
         }
@@ -312,11 +315,10 @@ public static partial class CourtSystem
 
     // 兵谏：怨望极高、圣眷尽失、又有成员国君主做本钱的派系起兵(派系叛乱)；每年最多一起。
     // 没有成员国可起兵(只剩京畿)的：在都城逼宫，废今上、另立宗室(见 Empire.CompleteFactionDeposition)
-#if EC_PENDING
     private static void Escalate(Empire empire, CourtState state, List<FixedFaction> factions)
     {
         Realm core = empire.CoreKingdom;
-        if (empire.Emperor == null || core == null || !RebellionSystem.CanAttempt(core)) return;
+        if (!empire.HasEmperorPerson() || core == null || !RebellionSystem.CanAttempt(core)) return;
         double now = GameClock.Now;
         if (state.last_escalation >= 0d && now >= state.last_escalation && GameClock.YearsSince(state.last_escalation) < 5)
             return;
@@ -329,7 +331,7 @@ public static partial class CourtSystem
             if (data.grievance < 90f || data.favor > 25f || faction.CentralRatio < 20) continue;
             Realm rebel = empire.kingdoms_list
                 .Where(kingdom => kingdom != null && !kingdom.IsGone() && kingdom != core &&
-                                  kingdom.Ruler?.GetFaction() == faction && RebellionSystem.CanAttempt(kingdom) &&
+                                  RulerFaction(empire, kingdom) == faction && RebellionSystem.CanAttempt(kingdom) &&
                                   kingdom.Capital != null && CityStabilitySystem.CanRise(kingdom.Capital) &&
                                   !kingdom.IsFactionRebelling() && !kingdom.GetWars().Any())
                 .OrderByDescending(kingdom => kingdom.Warriors()).FirstOrDefault();
@@ -369,12 +371,11 @@ public static partial class CourtSystem
             state.last_escalation = now;
             Act(data, "mutiny", rebel.GetKingdomName());
             Log(state, "court_log_mutiny", faction.Name, rebel.GetKingdomName());
-            empire.RecordHistory(directContent: string.Format(ModernWording.Get(empire, "court_history_mutiny"), faction.Name,
+            empire.RecordHistory(directContent: string.Format(CourtCustoms.Text("court_history_mutiny", empire), faction.Name,
                 rebel.GetKingdomName()), kingdomId: core.Key);
             return;
         }
     }
-#endif
 
     #endregion
 
@@ -382,6 +383,7 @@ public static partial class CourtSystem
 
     // 内阁由皇帝任命(幼主、傀儡时由权臣/议程官按同样规则补缺)：人数随皇帝治理能力，
     // 缺额按"才干 + 所属派系圣眷 + 方略"取人；首辅出缺由得分最高的阁臣接任。
+    // 阁臣按人认(纯净地图下从官职表任上者、派系成员里挑，没有实体也能入阁，见 Empire.GetCabinetPeople)
     public static void MaintainCabinet(Empire empire)
     {
         if (empire?.CoreKingdom?.GetRegime() == null) return;
@@ -389,70 +391,71 @@ public static partial class CourtSystem
         // 周、汉、唐的朝廷不设内阁(内阁制施行前)：旧档里已有的阁臣出阁
         if (CouncilKind(empire) != CourtCouncilKind.Cabinet)
         {
-            foreach (Person actor in empire.GetCabinetMembers().ToList()) empire.RemoveCabinetMember(actor);
+            foreach (PersonView person in empire.GetCabinetPeople()) empire.RemoveCabinetMember(person);
             return;
         }
         int size = CabinetSize(empire);
-        List<Person> members = empire.GetCabinetMembers();
-        foreach (Person actor in members.Where(actor => !actor.HasOfficeIdentity()).ToList())
+        List<PersonView> members = empire.GetCabinetPeople();
+        foreach (PersonView person in members.Where(person => person.GetIdentity() == null).ToList())
         {
-            empire.RemoveCabinetMember(actor);
-            members.Remove(actor);
+            empire.RemoveCabinetMember(person);
+            members.RemoveAll(member => member.Id == person.Id);
         }
         while (members.Count > size)
         {
-            Person drop = members.Skip(1).OrderBy(actor => AppointScore(empire, actor, members, size)).FirstOrDefault();
-            if (drop == null) break;
+            PersonView drop = members.Skip(1).OrderBy(person => AppointScore(empire, person, members, size)).FirstOrDefault();
+            if (!drop.Alive) break;
             empire.RemoveCabinetMember(drop);
-            members.Remove(drop);
+            members.RemoveAll(member => member.Id == drop.Id);
         }
         while (members.Count < size)
         {
-            Person pick = CabinetCandidates(empire).Where(actor => !members.Contains(actor))
-                .OrderByDescending(actor => AppointScore(empire, actor, members, size)).FirstOrDefault();
-            if (pick == null || !empire.AddCabinetMember(pick)) break;
+            PersonView pick = CabinetCandidatePeople(empire).Where(person => members.All(member => member.Id != person.Id))
+                .OrderByDescending(person => AppointScore(empire, person, members, size)).FirstOrDefault();
+            if (!pick.Alive || !empire.AddCabinetMember(pick)) break;
             members.Add(pick);
-            Log(State(empire), "court_log_appointed", pick.FullName(), pick.GetFaction()?.Name ?? LM.Get("label_none"));
+            Log(State(empire), "court_log_appointed", pick.Name, FactionOf(empire, pick)?.Name ?? LM.Get("label_none"));
         }
-        Person leader = empire.GetCabinetLeader();
-        if (leader == null || !members.Contains(leader))
+        PersonView leader = empire.GetCabinetLeaderPerson();
+        if (!leader.Alive || members.All(member => member.Id != leader.Id))
         {
-            Person best = members.OrderByDescending(actor => AppointScore(empire, actor, members, size)).FirstOrDefault();
-            if (best != null && empire.SetCabinetLeader(best))
-                Log(State(empire), "court_log_new_leader", best.FullName(), best.GetFaction()?.Name ?? LM.Get("label_none"));
+            PersonView best = members.OrderByDescending(person => AppointScore(empire, person, members, size)).FirstOrDefault();
+            if (best.Alive && empire.SetCabinetLeader(best))
+                Log(State(empire), "court_log_new_leader", best.Name, FactionOf(empire, best)?.Name ?? LM.Get("label_none"));
         }
     }
 
     // 一年一次按方略换一人：制衡时拆掉占过半阁席的派系的一席，偏宠时给宠信派系一席
     private static void ReshuffleCabinet(Empire empire, CourtState state)
     {
-        List<Person> members = empire.GetCabinetMembers();
+        List<PersonView> members = empire.GetCabinetPeople();
         if (members.Count < 2) return;
         int size = members.Count;
-        Person drop = null;
-        Func<Person, bool> wanted = null;
+        PersonView drop = default;
+        Func<PersonView, bool> wanted = null;
         if (state.strategy == "balance")
         {
-            IGrouping<FixedFaction, Person> dominant = members.Where(actor => actor.GetFaction() != null)
-                .GroupBy(actor => actor.GetFaction()).OrderByDescending(group => group.Count()).FirstOrDefault();
+            IGrouping<FixedFaction, PersonView> dominant = members.Where(person => FactionOf(empire, person) != null)
+                .GroupBy(person => FactionOf(empire, person)).OrderByDescending(group => group.Count()).FirstOrDefault();
             if (dominant == null || dominant.Count() * 2 <= size) return;
-            drop = dominant.Where(actor => actor != members[0])
-                .OrderBy(actor => AppointScore(empire, actor, members, size)).FirstOrDefault();
-            wanted = actor => actor.GetFaction() != dominant.Key;
+            drop = dominant.Where(person => person.Id != members[0].Id)
+                .OrderBy(person => AppointScore(empire, person, members, size)).FirstOrDefault();
+            wanted = person => FactionOf(empire, person) != dominant.Key;
         }
         else if (state.strategy == "favorite")
         {
-            if (members.Any(actor => actor.GetFaction()?.GetID() == state.strategy_target)) return;
-            drop = members.Skip(1).OrderBy(actor => AppointScore(empire, actor, members, size)).FirstOrDefault();
-            wanted = actor => actor.GetFaction()?.GetID() == state.strategy_target;
+            if (members.Any(person => FactionOf(empire, person)?.GetID() == state.strategy_target)) return;
+            drop = members.Skip(1).OrderBy(person => AppointScore(empire, person, members, size)).FirstOrDefault();
+            wanted = person => FactionOf(empire, person)?.GetID() == state.strategy_target;
         }
-        if (drop == null || wanted == null) return;
-        Person pick = CabinetCandidates(empire).Where(actor => !members.Contains(actor) && wanted(actor))
-            .OrderByDescending(actor => AppointScore(empire, actor, members, size)).FirstOrDefault();
-        if (pick == null) return;
+        if (!drop.Alive || wanted == null) return;
+        PersonView pick = CabinetCandidatePeople(empire)
+            .Where(person => members.All(member => member.Id != person.Id) && wanted(person))
+            .OrderByDescending(person => AppointScore(empire, person, members, size)).FirstOrDefault();
+        if (!pick.Alive) return;
         empire.RemoveCabinetMember(drop);
         if (!empire.AddCabinetMember(pick)) return;
-        Log(state, "court_log_reshuffle", drop.FullName(), pick.FullName(), pick.GetFaction()?.Name ?? LM.Get("label_none"));
+        Log(state, "court_log_reshuffle", drop.Name, pick.Name, FactionOf(empire, pick)?.Name ?? LM.Get("label_none"));
     }
 
     // 阁席数随皇帝治理能力(3~15 线性对应 1~满员)
@@ -460,39 +463,83 @@ public static partial class CourtSystem
     {
         Regime regime = empire?.CoreKingdom?.GetRegime();
         if (regime == null) return 0;
-        int stewardship = empire.Emperor?.Stewardship ?? 0;
+        int stewardship = empire.EmperorPerson.Stat("stewardship");
         if (stewardship < 3) stewardship = 0;
         if (stewardship > 15) stewardship = 15;
         return Mathf.Max(1, 1 + (stewardship * regime.cabinet_number - 1) / 15);
     }
 
-    public static IEnumerable<Person> CabinetCandidates(Empire empire)
+    // 入阁人选：派系成员与核心国的人；纯净地图下另加核心国官职表上的任上者(多半没有实体)。
+    // 要成年、有官身、能任官，不是皇帝本人。惰性一个个给(终端只取前十几个就停)：核心国的人先按实体筛过有官身的，
+    // 才建人物视图(同以前 Distinct 的惰性，不先给全国的人都建一遍)
+    public static IEnumerable<PersonView> CabinetCandidatePeople(Empire empire)
     {
-        Realm core = empire.CoreKingdom;
-        IEnumerable<Person> pool = (core.GetRegime()?.GetAllFactionMembers() ?? new List<Person>())
-            .Concat(core.People?.ToList() ?? new List<Person>());
-        return pool.Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() &&
-                                   actor != empire.Emperor && !actor.IsWarMachine() && actor.HasOfficeIdentity() &&
-                                   actor.CanServeOffice(core))
-            .Distinct();
+        Realm core = empire?.CoreKingdom;
+        if (core == null) yield break;
+        long emperorId = empire.EmperorPerson.Id;
+        var seen = new HashSet<long>();
+        foreach (PersonView person in CandidatePool(core))
+        {
+            if (!person.Alive || person.Id <= 0 || !seen.Add(person.Id)) continue;
+            if (!Present(person) || !person.Adult || person.Id == emperorId || person.Body?.IsWarMachine() == true ||
+                person.GetIdentity() == null || !person.CanServeOffice(core)) continue;
+            yield return person;
+        }
+    }
+
+    private static IEnumerable<PersonView> CandidatePool(Realm core)
+    {
+        foreach (FixedFaction faction in (core.GetRegime()?.GetPlayerFactions() ?? new List<FixedFaction>()).ToList())
+        {
+            if (faction?.Members == null) continue;
+            foreach (long id in faction.Members.ToList()) yield return PersonView.Of(id, -1L);
+        }
+        foreach (Person actor in core.People?.ToList() ?? new List<Person>())
+            if (actor?.Record != null && !actor.IsGone() && actor.Alive && actor.HasOfficeIdentity())
+                yield return PersonView.Of(actor);
+        if (!PureMapMode.Enabled) yield break;
+        foreach (PersonView holder in CoreOfficeHolders(core)) yield return holder;
+    }
+
+    // 地图上的入阁人选(给只认实体的地方用：内帑、终端)
+    public static IEnumerable<Person> CabinetCandidates(Empire empire) =>
+        CabinetCandidatePeople(empire).Where(person => person.Body != null).Select(person => person.Body);
+
+    // 核心国官职表上的任上者(中央各官与核心国各城的官)
+    public static IEnumerable<PersonView> CoreOfficeHolders(Realm core)
+    {
+        var result = new List<PersonView>();
+        foreach (OfficeObject office in OfficeManager.Offices.Values)
+        {
+            if (office == null || office.actor_id <= 0) continue;
+            object meta = office.meta_object;
+            if (!ReferenceEquals(meta, core) && !(meta is City city && city.Realm == core)) continue;
+            PersonView holder = HolderOf(office);
+            if (holder.Alive) result.Add(holder);
+        }
+        return result;
     }
 
     public static float Competence(Person actor) => actor == null ? 0f : actor.Stewardship + actor.Intelligence;
 
-    public static float AppointScore(Empire empire, Person actor, List<Person> members, int size)
+    // 才干(治事 + 智谋)：有实体的读实体，没有实体的读人物表记的才干
+    public static float Competence(PersonView person) =>
+        person.Body != null ? Competence(person.Body) : person.Stat("stewardship") + person.Stat("intelligence");
+
+    public static float AppointScore(Empire empire, PersonView person, List<PersonView> members, int size)
     {
         CourtState state = State(empire);
-        FixedFaction faction = actor.GetFaction();
+        FixedFaction faction = FactionOf(empire, person);
         float favor = faction == null ? 50f : FactionState(empire, faction).favor;
-        float score = Competence(actor) + (favor - 50f) / 5f;
+        float score = Competence(person) + (favor - 50f) / 5f;
         // 外戚得势时(皇帝庸弱昏聩、或年轻而有太后撑腰)外家子弟优先入阁(见 ConsortKinSystem)
-        if (ConsortKinSystem.Backed(empire) && ConsortKinSystem.IsConsortKin(empire, actor)) score += 12f;
+        if (ConsortKinSystem.Backed(empire) && IsConsortKin(empire, person)) score += 12f;
         string id = faction?.GetID() ?? "";
         switch (state.strategy)
         {
             case "balance":
-                if (faction != null && !members.Contains(actor) &&
-                    members.Count(member => member.GetFaction() == faction) * 2 >= size)
+                if (faction != null && members.All(member => member.Id != person.Id) &&
+                    members.Count(member => FactionOf(empire, member) == faction) * 2 >= size)
                     score -= 8f;
                 if (id == state.strategy_target) score -= 6f;
                 break;
@@ -509,9 +556,9 @@ public static partial class CourtSystem
     // 内阁吏治：阁臣才干均值高于 20 时逐年压低中央腐败，低于时推高(每年最多 ±2%)
     public static float CabinetEfficiency(Empire empire)
     {
-        List<Person> members = Council(empire);
+        List<PersonView> members = CouncilPeople(empire);
         if (members.Count == 0) return 0f;
-        return Mathf.Clamp((members.Average(Competence) - 20f) / 20f, -1f, 1f);
+        return Mathf.Clamp((members.Average(person => Competence(person)) - 20f) / 20f, -1f, 1f);
     }
 
     private static void CabinetAdministration(Empire empire)

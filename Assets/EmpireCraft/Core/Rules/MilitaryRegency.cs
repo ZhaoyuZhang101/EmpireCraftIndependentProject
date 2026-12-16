@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/MilitaryRegency.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/MilitaryRegency.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -133,7 +133,7 @@ public static class MilitaryRegency
         data.powerful_minister_progress = 100;
         if (data.powerful_minister_stage < Empire.PowerfulMinisterStageDominant)
             data.powerful_minister_stage = Empire.PowerfulMinisterStageDominant;
-        data.powerful_minister_emperor_id = empire.Emperor?.Key ?? -1L;
+        data.powerful_minister_emperor_id = empire.EmperorPerson.Id;
     }
 
     private static void Install(Empire empire, Person regent, int kind)
@@ -174,14 +174,16 @@ public static class MilitaryRegency
 
     private static bool Establish(Empire empire, int kind, Person chosen = null)
     {
-        Person emperor = empire.Emperor;
+        // 先看有没有皇帝再挑人：Pick 会把人选(成员国君主)落成，帝位空着的月份白落成一回、等那国王位检查再并回
+        PersonView emperor = empire.EmperorPerson;
+        if (!emperor.Exists) return false;
         Person regent = chosen ?? Pick(empire, kind);
-        if (emperor?.Record == null || regent == null) return false;
+        if (regent == null) return false;
         Install(empire, regent, kind);
         string culture = CultureService.GetRealmCulture(empire.CoreKingdom);
         string key = kind == Shogun ? "bakufu_established_history" : "sultanate_established_history";
         Record(empire, string.Format(LM.Get(DynastyNaming.CultureVariant(key, culture) ?? key), empire.GetEmpireName(),
-            regent.FullName(), emperor.FullName()));
+            regent.FullName(), emperor.Name));
         return true;
     }
 
@@ -286,19 +288,22 @@ public static class MilitaryRegency
     private static bool RestiveHan(Empire empire, Realm member, Person shogun)
     {
         if (member?.Record == null || member.IsGone() || member == empire.CoreKingdom || member.GetEmpire() != empire ||
-            !member.HasRuler() || member.Capital == null || member.Cities == null || member.Cities.Count == 0 ||
+            !member.HasRulerPerson() || member.Capital == null || member.Cities == null || member.Cities.Count == 0 ||
             member.IsFactionRebelling() || member.IsLocalRebelling() || member.IsAtWarWith(empire.CoreKingdom) ||
             !RebellionSystem.CanAttempt(member)) return false;
         if (member.GetKingdomType() == KingdomType.Bakufu_tenryo || JimiSystem.IsJimiAdministration(member) ||
             JimiSystem.IsJimiRegion(member, empire)) return false;
         if (shogun?.Record == null) return true;
         SpecificClan clan = shogun.GetSpecificClan();
-        return member.Ruler != shogun && member != shogun.Realm &&
-               (clan == null || !SpecificClanManager.SameLineage(member.Ruler.GetSpecificClan(), clan));
+        return !KingdomRulers.IsRulerOf(PersonView.Of(shogun), member) && member != shogun.Realm &&
+               (clan == null || !SpecificClanManager.SameLineage(RulerPersonText.ClanOf(member.RulerPerson()), clan));
     }
 
     // 够不够格执政(分裂进程挑争位者用，见 SchismSystem.PickClaimant)：有将军、苏丹的帝国里，不属皇族一系的成年人
     public static bool CanTakeOver(Empire empire, Person actor) => Active(empire) && Eligible(empire, actor);
+
+    // 按人判(成员国君主多半没有实体，见 KingdomRulers)
+    public static bool CanTakeOver(Empire empire, PersonView person) => Active(empire) && Eligible(empire, person);
 
     // 分裂进程的争位之战里争位者得胜(见 SchismSystem，用户 2026-10-21 选"争位内战代替集体出走")：争位者一家取代原执政家，
     // 成为将军家、苏丹家——照被拉下马另择一家的写法(Install；将军家换了一家另开幕府，王朝积弊重新起算，见 Succeed)。
@@ -326,27 +331,42 @@ public static class MilitaryRegency
         empire.data.military_regency = None;
         empire.data.regent_clan_id = -1L;
         empire.ResetPowerfulMinister();
-        if (historyKey != null && regent != null && empire.Emperor != null)
-            Record(empire, string.Format(LM.Get(historyKey), empire.GetEmpireName(), regent.FullName(), empire.Emperor.FullName()));
+        if (historyKey != null && regent != null && empire.HasEmperorPerson())
+            Record(empire, string.Format(LM.Get(historyKey), empire.GetEmpireName(), regent.FullName(), empire.EmperorPerson.Name));
     }
 
     private static bool Eligible(Empire empire, Person actor) =>
-        actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && actor != empire.Emperor &&
+        actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && !(actor.IsEmperorPerson() && actor.Realm == empire.CoreKingdom) &&
         actor.Realm?.GetEmpire() == empire &&
         !SpecificClanManager.SameLineage(actor.GetSpecificClan(), empire.EmpireSpecificClan);
 
     // 人选：不属皇族一系、领地最大的成员国君主(苏丹国、镇守府优先)；没有就取朝中最高的武官。
     // formerHouse：将军家易主时不再选原将军家一系(见 Succeed)
+    // 同 Eligible(Person)，按人判(没有实体的成员国君主：所在的帝国按他君临的国认)
+    private static bool Eligible(Empire empire, PersonView person)
+    {
+        if (person.Body != null) return Eligible(empire, person.Body);
+        if (!person.Alive || !person.Adult) return false;
+        Realm realm = KingdomRulers.RealmOf(person) ?? person.Realm;
+        return realm != null && realm != empire.CoreKingdom && realm.GetEmpire() == empire &&
+               !SpecificClanManager.SameLineage(RulerPersonText.ClanOf(person), empire.EmpireSpecificClan);
+    }
+
     private static Person Pick(Empire empire, int kind, SpecificClan formerHouse = null)
     {
         bool Fresh(Person actor) => formerHouse == null || !SpecificClanManager.SameLineage(actor.GetSpecificClan(), formerHouse);
-        Person lord = empire.kingdoms_list?
-            .Where(kingdom => kingdom != null && !kingdom.IsGone() && kingdom != empire.CoreKingdom && Eligible(empire, kingdom.Ruler) &&
-                              Fresh(kingdom.Ruler))
+        bool FreshHouse(PersonView person) =>
+            formerHouse == null || !SpecificClanManager.SameLineage(EmpireCraft.Core.FactionPeople.ClanOf(person), formerHouse);
+        // 成员国君主按人挑(君主改纯数据后多半没有实体，见 KingdomRulers)；将军、苏丹记作权臣，要他本人在地图上
+        // (权臣留在地图上，见 PersonRef.Keeps)——挑定了才请他出面
+        Realm house = empire.kingdoms_list?
+            .Where(kingdom => kingdom != null && !kingdom.IsGone() && kingdom != empire.CoreKingdom && Eligible(empire, kingdom.RulerPerson()) &&
+                              FreshHouse(kingdom.RulerPerson()))
             .OrderByDescending(kingdom => kingdom.GetKingdomType() ==
                                           (kind == Sultan ? KingdomType.Arabic_sultanate : KingdomType.LvLing_jiedushi))
             .ThenByDescending(kingdom => kingdom.Cities?.Count ?? 0)
-            .Select(kingdom => kingdom.Ruler).FirstOrDefault();
+            .FirstOrDefault();
+        Person lord = house == null ? null : KingdomRulerSummon.Take(house, actor => Eligible(empire, actor), out _);
         if (lord != null) return lord;
         return empire.CoreKingdom.People?
             .Where(actor => Eligible(empire, actor) && Fresh(actor) && actor.HasOfficeIdentity() &&
@@ -359,12 +379,24 @@ public static class MilitaryRegency
     private static void Migrate(Empire empire)
     {
         var data = empire.data;
-        Person shogun = empire.CoreKingdom.Ruler;
-        Person emperor = BakufuSystem.Emperor(empire);
         SpecificClan court = SpecificClanManager.Get(data.court_clan_id);
+        // 坐着君位的将军要本人出面(复位后改立为权臣)：读档转换已把君主并回成纯数据，这时才落成(见 KingdomRulerSummon)。
+        // 以前只取眼下的实体，纯净地图下恒为空，不请天皇复位却照样把天皇家的记录清掉，将军永远留在皇位上。
+        // 天皇家还在、将军一时请不出来的(君位正空着、没处落)不清记录，留到下个月再试
+        bool freshShogun = false;
+        Person shogun = court == null ? null : KingdomRulerSummon.Take(empire, null, out freshShogun);
+        if (court != null && shogun?.Record == null) return;
+        // 请天皇复位：这时才落成(天皇家没有了就不落成)，复位不成的当场并回人口(见 BakufuSystem.TakeEmperor)
+        bool fresh = false;
+        Person emperor = court != null ? BakufuSystem.TakeEmperor(empire, out fresh) : null;
         data.court_clan_id = -1L;
         data.court_emperor_id = -1L;
-        if (court == null || emperor?.Record == null || shogun?.Record == null || emperor == shogun) return;
+        if (court == null || emperor?.Record == null || emperor == shogun)
+        {
+            if (emperor != shogun) PersonRef.Release(emperor, fresh);
+            KingdomRulerSummon.Release(shogun, freshShogun);
+            return;
+        }
         Realm core = empire.CoreKingdom;
         // 先把皇室记回天皇家再请他复位：万世一系(ConstitutionalSuccessionSystem.ThroneBound)只许皇室一系坐皇位，
         // 皇室还记着将军家时天皇会被挡下
@@ -372,12 +404,16 @@ public static class MilitaryRegency
         data.empire_specific_clan = court.id;
         core.GetOffice().meta_object = core;
         core.GetOffice().SetActor(emperor);
-        if (core.Ruler != emperor)
+        if (!KingdomRulers.IsRulerOf(PersonView.Of(emperor), core))
         {
             data.empire_specific_clan = shogunHouse;
+            PersonRef.Release(emperor, fresh);
+            KingdomRulerSummon.Release(shogun, freshShogun);
             return;
         }
+        // 立为权臣的留在地图上(见 PersonRef.Keeps)；不够格的，为这件事落成的并回人口
         if (Eligible(empire, shogun)) Install(empire, shogun, Wanted(empire) == None ? Shogun : Wanted(empire));
+        else KingdomRulerSummon.Release(shogun, freshShogun);
         LogService.LogInfo($"[EmpireCraft][武家执政] {empire.GetEmpireName()} 旧档迁移：{emperor.FullName()} 复位，{shogun.FullName()} 为权臣");
     }
 

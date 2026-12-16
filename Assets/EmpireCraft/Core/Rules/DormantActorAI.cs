@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/DormantActorAI.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/People/DormantActorAI.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 
@@ -28,9 +28,9 @@ public static class DormantActorAI
 
     public static bool Dormant(Person actor) =>
         CityPopulationSystem.AbstractPopulationEnabled && actor?.Record != null && !actor.IsGone() && actor.Alive &&
-        actor.IsSapient() && actor.HasCity() && !actor.IsRuler() && !actor.IsCityLeader() && !actor.IsWarrior() &&
+        actor.IsSapient() && actor.HasCity() && !actor.IsRulerPerson() && !actor.IsCityLeader() && !actor.IsWarrior() &&
         !actor.HasArmy() && (actor.Plot == null || EmpireCraft.Core.DecisionSystem.Manages(actor.Plot.GetKind())) && !actor.IsFavorite() && !actor.IsCameraFollowingUnit() &&
-        !CorpsSystem.IsGeneral(actor) && !AncientWarfareCompatibility.OwnsObject(actor);
+        !CorpsSystem.IsEntityGeneral(actor) && !AncientWarfareCompatibility.OwnsObject(actor);
 
     // 该做的下一件事：到时候了跑一次模组的人物逻辑，或让原版决策一次(返回 null)，否则闲居
     public static string NextTask(Person actor)

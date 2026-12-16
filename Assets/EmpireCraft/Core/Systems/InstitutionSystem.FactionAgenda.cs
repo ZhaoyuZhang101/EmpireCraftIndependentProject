@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/InstitutionSystem.FactionAgenda.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Institutions/InstitutionSystem.FactionAgenda.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -238,7 +238,7 @@ public static partial class InstitutionSystem
         };
         string content = string.Format(LM.Get("institution_revert_started_history"), realm.Name, GetNodeName(node, realm.Culture),
             sponsor?.Name ?? LM.Get("institution_reform_origin_ruler"));
-        realm.Record(content, actorId: realm.Ruler?.Key ?? -1L, kingdomId: realm.Core?.Key ?? -1L);
+        realm.Record(content, actorId: realm.RulerPerson.Id, kingdomId: realm.Core?.Key ?? -1L);
         EmpireCraft.Core.TranslateHelper.LogEventMessage(content, realm.Core);
         return true;
     }
@@ -286,7 +286,7 @@ public static partial class InstitutionSystem
         }
         string content = string.Format(LM.Get("institution_revert_collapsed_history"), realm.Name, GetNodeName(node, realm.Culture),
             sponsor?.Name ?? LM.Get("institution_reform_origin_ruler"));
-        realm.Record(content, actorId: realm.Ruler?.Key ?? -1L, kingdomId: realm.Core?.Key ?? -1L);
+        realm.Record(content, actorId: realm.RulerPerson.Id, kingdomId: realm.Core?.Key ?? -1L);
         EmpireCraft.Core.TranslateHelper.LogEventMessage(content, realm.Core);
     }
 
@@ -306,7 +306,7 @@ public static partial class InstitutionSystem
         }
         string content = string.Format(LM.Get("institution_revert_completed_history"), realm.Name, GetNodeName(node, culture),
             culture.GetCultureTranslate());
-        realm.Record(content, actorId: realm.Ruler?.Key ?? -1L, kingdomId: realm.Core?.Key ?? -1L);
+        realm.Record(content, actorId: realm.RulerPerson.Id, kingdomId: realm.Core?.Key ?? -1L);
         EmpireCraft.Core.TranslateHelper.LogEventMessage(content, realm.Core);
     }
 

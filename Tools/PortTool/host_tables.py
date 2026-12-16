@@ -84,7 +84,7 @@ def laws(mod, commit):
         "",
         "    // How a person died, as the ported systems record it. People here die of age or by a",
         "    // system's hand; the rest are labels those systems may write into a biography.",
-        "    public enum DeathCause : byte { Other, Age, Weapon, Fire, Water, Starvation, Poison, Plague, Infection, Tumor, Explosion, Eaten }",
+        "    public enum DeathCause : byte { Other, Age, Weapon, Fire, Water, Starvation, Poison, Plague, Infection, Tumor, Explosion, Eaten, AshFever, Acid, Drowning }",
         "}",
         "",
     ]

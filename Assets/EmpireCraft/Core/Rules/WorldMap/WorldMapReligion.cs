@@ -35,6 +35,8 @@ public static class WorldMapReligion
     public sealed class Place
     {
         public string id, region;
+        // 剧本给都城写明的教(见 WorldMapPolity.faith)，不写为空
+        public string faith;
         public int rank;
         public City city;
     }
@@ -89,8 +91,8 @@ public static class WorldMapReligion
         var faithOf = new Dictionary<City, string>();
         foreach (Place place in places.Where(place => place.city?.Record != null && !place.city.IsGone()))
         {
-            string religion = null;
-            if (file.cities != null && file.cities.TryGetValue(place.id, out Dictionary<string, string> row))
+            string religion = string.IsNullOrEmpty(place.faith) ? null : place.faith;
+            if (religion == null && file.cities != null && file.cities.TryGetValue(place.id, out Dictionary<string, string> row))
                 row.TryGetValue(yearKey, out religion);
             if (religion == null && place.region != null && file.regions.TryGetValue(place.region, out List<string> columns) &&
                 column < columns.Count)
@@ -149,7 +151,8 @@ public static class WorldMapReligion
             if (kingdom?.Record == null || kingdom.IsGone() || capital?.Record == null) continue;
             if (!faithOf.TryGetValue(capital, out string id) || !made.TryGetValue(id, out Religion religion)) continue;
             kingdom.SetReligion(religion);
-            if (kingdom.Ruler != null && !kingdom.Ruler.IsGone()) kingdom.Ruler.SetReligion(religion);
+            Person faithful = kingdom.RulerBody();
+            if (faithful != null && !faithful.IsGone()) faithful.SetReligion(religion);
             if (empire != null && empire.CoreKingdom == kingdom)
             {
                 empire.Religion = religion;
@@ -157,6 +160,8 @@ public static class WorldMapReligion
                 CaliphateFaith.MarkScenarioFaith(empire, religion);
             }
         }
+        // 各天下的正教按刚立的教重算(建世界时算过一回空账，不重算要等一年，见 ReligionSphere.RefreshNow)
+        ReligionSphere.RefreshNow();
         LogService.LogInfo($"[EmpireCraft][世界地图] 开局宗教：{string.Join("、", made.Values.Select(religion => religion.data.name))}");
     }
 
@@ -164,8 +169,10 @@ public static class WorldMapReligion
     {
         if (holy?.Record == null) return null;
         CityPopulationSystem.EnsureLeader(holy);
-        Person founder = holy.Leader;
-        if (founder == null || founder.IsGone() || founder.Subspecies == null) founder = holy.Realm?.Ruler;
+        // 创教人只给原版造教提供底子(古已有之的教，创立记录随后清掉)：圣城城主的实体，没有就君主。
+        // 纯净地图下城主多是纯数据人(见 CityLeaders)，不为这个落成
+        Person founder = holy.LeaderBody();
+        if (founder == null || founder.IsGone() || founder.Subspecies == null) founder = holy.Realm.RulerBody();
         if (founder == null || founder.IsGone() || founder.Subspecies == null || founder.Realm == null) return null;
         Religion religion = EmpireWorld.Current.Religions.NewReligion(founder, false);
         if (religion?.data == null) return null;

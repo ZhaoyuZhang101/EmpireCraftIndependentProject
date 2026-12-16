@@ -36,6 +36,9 @@ public class KingdomTitleData: RecordData
     public double title_controlled_rate = 0.9;
 
     public long owner = -1L;
+    // 主人的族谱身份(2026-12-02 头衔按人，见 TitleHolders)：主人并回人口没有实体了、再落成换了编号，都按它认
+    public long owner_identity = -1L;
+    public bool ShouldSerializeowner_identity() => owner_identity > 0;
     public string province_name { get; set; }
     // 名字照地名起的(城名、当时所属行政区的名字)：王国照旧可以这么叫，称帝时不拿它当帝国号(见 RealmNamingSystem.PlaceTitle)
     public bool place_name;
@@ -49,6 +52,28 @@ public class KingdomTitleData: RecordData
     // 年度扫描上次看到的所属帝国法理(看换没换，见 DeJureShareSystem)
     public long dejure_last_core = -1L;
     public bool ShouldSerializedejure_last_core() => dejure_last_core >= 0;
+
+    // 法理亲疏：与编号更大的那些法理的同省之谊、手动固定的数(见 TitleAffinitySystem)
+    public Dictionary<long, float> province_bonds;
+    public bool ShouldSerializeprovince_bonds() => province_bonds is { Count: > 0 };
+    public Dictionary<long, float> affinity_pins;
+    public bool ShouldSerializeaffinity_pins() => affinity_pins is { Count: > 0 };
+    // 法理重要度：做京师、国都攒下的底蕴，手动固定的数(见 TitleImportanceSystem)
+    public float prestige;
+    public bool ShouldSerializeprestige() => prestige > 0f;
+    public float? importance_pin;
+    public bool ShouldSerializeimportance_pin() => importance_pin != null;
+    // 世界法则「法理亲疏固定」开着时停在的数
+    public float? importance_frozen;
+    public bool ShouldSerializeimportance_frozen() => importance_frozen != null;
+
+    // 法理图层上手动定的颜色(DeJureMap 调色板里第几色)；-1 自动着色
+    public int map_color = -1;
+    public bool ShouldSerializemap_color() => map_color >= 0;
+
+    // 宣称账本：手添、手否的宣称(见 TitleClaims)
+    public List<EmpireCraft.Core.TitleClaim> claims;
+    public bool ShouldSerializeclaims() => claims is { Count: > 0 };
 
     public double timestamp_been_controlled;
 

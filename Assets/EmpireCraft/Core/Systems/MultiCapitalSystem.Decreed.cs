@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/MultiCapitalSystem.Decreed.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/MultiCapitalSystem.Decreed.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using System.Linq;
@@ -128,7 +128,6 @@ public static partial class MultiCapitalSystem
     }
 
     // 奉诏设陪京：记下来并当场安排；没排上(四方都占了)就不记，返回 false
-#if EC_PENDING
     public static bool DecreeJing(Empire empire, City city)
     {
         if (empire?.data == null || !Holds(empire, city) || city == empire.CoreKingdom?.Capital || !RealmNamingSystem.MultiCapitalEnabled) return false;
@@ -139,10 +138,8 @@ public static partial class MultiCapitalSystem
         empire.data.decreed_jing.Remove(city.Key);
         return false;
     }
-#endif
 
     // 撤掉奉诏设的陪京(设在它上面的直隶一并撤)
-#if EC_PENDING
     public static bool RevokeJing(Empire empire, City city)
     {
         if (empire?.data?.decreed_jing == null || city?.Record == null || !empire.data.decreed_jing.Remove(city.Key)) return false;
@@ -150,10 +147,8 @@ public static partial class MultiCapitalSystem
         Yearly(empire);
         return true;
     }
-#endif
 
     // 奉诏设直隶：设在这座陪京；没设成(那片地不在中央或行政区手里)返回 false
-#if EC_PENDING
     public static bool DecreeZhili(Empire empire, City city)
     {
         if (empire?.data == null || city?.Record == null || !ZhiliCandidates(empire).Contains(city)) return false;
@@ -166,6 +161,5 @@ public static partial class MultiCapitalSystem
         LogService.LogInfo($"[EmpireCraft][直隶] {empire.GetEmpireFullName()} 奉诏在 {city.GetCityName()} 设直隶没设成");
         return false;
     }
-#endif
 }
 }

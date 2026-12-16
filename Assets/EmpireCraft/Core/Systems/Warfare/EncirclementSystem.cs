@@ -138,8 +138,9 @@ public static class EncirclementSystem
     private static bool TryBreakout(Realm kingdom, CorpsData corps, Cell zone)
     {
         if (corps.org < BreakoutOrg) return false;
-        Person general = corps.general_id >= 0 ? EmpireWorld.Current.PersonByKey(corps.general_id) : null;
-        float chance = BreakoutChance + (general != null && FamousTalentSystem.IsFamous(general) ? FamousBonus : 0f);
+        // 统领按人认(统领实体，或挂名的人，见 CorpsSystem.Generals)
+        PersonView general = CorpsSystem.GeneralView(corps);
+        float chance = BreakoutChance + (general.Alive && FamousTalentSystem.IsFamous(general) ? FamousBonus : 0f);
         if (EcRandom.value >= chance) return false;
         Cell exit = NearestFriendly(kingdom, zone);
         if (exit == null) return false;

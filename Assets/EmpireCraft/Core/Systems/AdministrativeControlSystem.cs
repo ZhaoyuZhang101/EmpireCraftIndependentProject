@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/AdministrativeControlSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Administration/AdministrativeControlSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Vector2 = EmpireCraft.Core.EcVector2;
@@ -161,6 +161,8 @@ public static class AdministrativeControlSystem
     public static void MarkConquered(City city, Realm receiver)
     {
         if (city?.Record == null || receiver?.Record == null) return;
+        // 西方之国打下别家的城记恶名(调用时城还在原主手里，见 WesternRealm)
+        WesternRealm.OnConquered(city, receiver);
         var data = city.GetOrCreate();
         data.conquered_at = GameClock.Now;
         data.conquered_by = ModRealm(receiver).Key;
@@ -251,7 +253,7 @@ public static class AdministrativeControlSystem
         if (UnificationSystem.ExpansionExempt(war, attacker)) return false;
         (int kingdoms, int empires) = GenerationConquests(attacker);
         if (kingdoms < KingdomCoresPerGeneration && empires < EmpireCoresPerGeneration) return false;
-        why = $"{GenerationYears:0} 年内已侵占王国法理 {kingdoms} 个、帝国法理 {empires} 个";
+        why = WesternTerms.Text($"{GenerationYears:0} 年内已侵占王国法理 {kingdoms} 个、帝国法理 {empires} 个", WesternTerms.Western(attacker));
         return true;
     }
 
@@ -453,7 +455,7 @@ public static class AdministrativeControlSystem
     // 君主：雄主 ×1.15、平庸 ×1、懦弱放纵 ×0.9、昏聩 ×0.85、暴君 ×0.95；帝国再按正统 0.85~1.15 折算
     private static float RulerFactor(Realm realm)
     {
-        float factor = RulerQualitySystem.Of(realm.Ruler) switch
+        float factor = RulerQualitySystem.Of(realm) switch
         {
             RulerQualitySystem.Grade.Wise => 1.15f,
             RulerQualitySystem.Grade.Weak or RulerQualitySystem.Grade.Dissolute => 0.9f,
@@ -761,13 +763,14 @@ public static class AdministrativeControlSystem
         // 不许自立(见 SecessionGate)：管不到的、飞地、水土北归都不放出；立国前要先给城补首领，在这里先问
         if (SecessionGate.Forbids("放给当地首领", seed.Name)) return null;
         Realm former = seed.Realm;
-        if (!seed.HasLeader()) CityPopulationSystem.EnsureLeader(seed);
-        Person leader = LocalLeader(seed);
-        if (leader == null) return null;
+        // 城主按人认(纯净地图下多是纯数据人，见 CityLeaders)：没有先补；按人立国，不落成(见 KingdomFounding.Found)
+        if (!seed.HasLeaderPerson()) CityPopulationSystem.EnsureLeader(seed);
+        PersonView leader = LocalLeader(seed);
+        if (!leader.Exists) return null;
         Realm local;
         try
         {
-            local = seed.MakeOwnRealm(leader);
+            local = KingdomFounding.Found(seed, leader, fit: LocalFit);
         }
         catch (Exception error)
         {
@@ -788,17 +791,20 @@ public static class AdministrativeControlSystem
         return local;
     }
 
-    private static Person LocalLeader(City city)
+    // 当地首领：城主出面(纯数据城主这时落成，fresh 为真)，其次城里的贵族、名望高的人
+    private static PersonView LocalLeader(City city)
     {
-        Person current = city.Leader;
-        if (current != null && !current.IsGone() && current.Alive && current.IsAdult() && !current.IsRuler() &&
-            current.IsFitToRule()) return current;
-        return (city.People ?? new List<Person>()).ToList()
-            .Where(actor => actor != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && !actor.IsRuler() &&
-                            actor.IsFitToRule())
+        PersonView current = KingdomFounding.Leader(city);
+        if (current.Exists && (current.Body == null || LocalFit(current.Body))) return current;
+        Person local = (city.People ?? new List<Person>()).ToList().Where(LocalFit)
             .OrderByDescending(actor => actor.GetOrCreate().socialClass == SocialClass.Noble)
             .ThenByDescending(actor => actor.Renown).FirstOrDefault();
+        return local == null ? default : PersonView.Of(local);
     }
+
+    private static bool LocalFit(Person actor) => actor != null && !actor.IsGone() && actor.Alive && actor.IsAdult() &&
+                                                 !actor.IsRulerPerson() && actor.IsFitToRule();
+
 
     // 周制天下、部落联盟或青铜时代及以前的帝国 → 分封诸侯、附从的部落(帝国成员)；施行羁縻的帝国 → 羁縻州；
     // 封建政体或不是帝国 → 附庸诸侯；其余帝国 → 朝贡国

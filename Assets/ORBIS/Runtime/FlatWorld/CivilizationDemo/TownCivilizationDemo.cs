@@ -611,7 +611,8 @@ namespace Orbis.Flat
                 foreach (var view in views.Values) view.Root.gameObject.SetActive(true);
                 refreshIn = 0;
             }
-            if (catalog.Refresh()) PublishCatalog();
+            // A month being settled over several frames changes the land more than once; the towns follow when it is done.
+            if (!EmpireSimulation.InMonth(empire) && catalog.Refresh()) PublishCatalog();
             if (nav.MovingResident>=0) UpdateTrackedResident();
             else UpdateTrackedShipment();
             AdvanceBackground(host.CalendarDay, sun);

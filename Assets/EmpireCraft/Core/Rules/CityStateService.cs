@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityStateService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Western/CityStateService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using System.Linq;
@@ -86,11 +86,12 @@ public static class CityStateService
             return;
         }
         if (IsPrincipateRealm(mother)) return;
-        Person leader = founder != null && !founder.IsGone() && founder.Alive && !founder.IsRuler() &&
-                       founder.City == city
-            ? founder
-            : FindLocalLeader(city, null);
-        if (leader == null) return;
+        // 建城人不在、城里也没有合适实体的(纯净地图)：新城的城主出面(多是纯数据人，见 CityLeaders，按人立国不落成)
+        PersonView leader = founder != null && !founder.IsGone() && founder.Alive && !founder.IsRulerPerson() &&
+                            founder.City == city
+            ? PersonView.Of(founder)
+            : Local(FindLocalLeader(city, null), city, null);
+        if (!leader.Exists) return;
         Realm colony = SpinOff(city, leader, mother);
         if (colony == null) return;
         bool inEmpire = Attach(mother, colony);
@@ -112,16 +113,19 @@ public static class CityStateService
                                                          candidate != mother.Capital && !candidate.IsMotherCountrySettlement && !candidate.GetOrCreate().placed_by_hand)
                 .OrderBy(candidate => candidate.Key).FirstOrDefault();
             if (city == null) continue;
-            if (!city.HasLeader()) CityPopulationSystem.EnsureLeader(city);
-            Person current = city.Leader;
-            Person leader = current != null && !current.IsGone() && current.Alive && current.IsAdult() &&
-                           !current.IsRuler() && current.IsFitToRule()
-                ? current
-                : FindLocalLeader(city, mother.Ruler);
-            if (leader == null) continue;
+            // 城主按人认(纯净地图下多是纯数据人，见 CityLeaders)：没有先补；按人分出城邦，不落成
+            if (!city.HasLeaderPerson()) CityPopulationSystem.EnsureLeader(city);
+            PersonView leader = Local(null, city, null);
+            if (!leader.Exists)
+            {
+                Person local = FindLocalLeader(city, mother.RulerBody());
+                if (local != null) leader = PersonView.Of(local);
+            }
+            if (!leader.Exists) continue;
+            Realm colony = null;
             try
             {
-                Realm colony = SpinOff(city, leader, mother);
+                colony = SpinOff(city, leader, mother);
                 if (colony == null) continue;
                 bool inEmpire = Attach(mother, colony);
                 Record(mother, inEmpire ? "city_state_colony_empire_history" : "city_state_colony_history",
@@ -152,22 +156,41 @@ public static class CityStateService
             return true;
         }
 
-        // 否则由本地贵族把这座城立为新城邦，加入攻城方的同盟；找不到人就守不住，城仍归原主
-        Person leader = FindLocalLeader(city, defender.Ruler);
-        if (leader == null) return true;
+        // 否则由本地贵族把这座城立为新城邦，加入攻城方的同盟；找不到人就守不住，城仍归原主。
+        // 城里没有合适实体的(纯净地图)由本城城主出面(多是纯数据人，见 CityLeaders，按人立国不落成)
+        Person defenderLord = defender.RulerBody();
+        PersonView leader = Local(FindLocalLeader(city, defenderLord), city, defenderLord);
+        if (!leader.Exists) return true;
+        // 君主在这城里：有实体的照原版出奔；纯数据君主(见 KingdomRulers)改记到都城，免得跟着这城归了别国
         if (defender.Ruler?.City == city) defender.KingFledCity();
+        else if (KingdomRulers.DataMode(defender))
+        {
+            PersonView lord = defender.RulerPerson();
+            if (lord.Virtual && lord.City == city && defender.Capital != null && defender.Capital != city) lord.MoveTo(defender.Capital);
+        }
         Realm newState = SpinOff(city, leader, captor);
         if (newState == null) return true;
         bool spunIntoEmpire = Attach(captor, newState);
         Record(captor, spunIntoEmpire ? "city_state_capture_spin_empire_history" : "city_state_capture_spin_history",
-            captorName, newState.GetKingdomName(), leader.FullName());
+            captorName, newState.GetKingdomName(), leader.Name);
         return true;
     }
 
-    private static Realm SpinOff(City city, Person leader, Realm parent)
+    // 本地领袖这个人：城里现成的实体(local)优先，其次本城城主(纯数据的不落成，见 KingdomFounding.Leader)
+    private static PersonView Local(Person local, City city, Person exclude)
     {
-        // 攻下的城立为城邦(战果)：不许自立的闸放行(见 SecessionGate)
-        Realm state = SecessionGate.Sanctioned(() => city.MakeOwnRealm(leader));
+        if (local != null) return PersonView.Of(local);
+        PersonView leader = KingdomFounding.Leader(city);
+        return leader.Exists && (leader.Body == null || LocalFit(exclude)(leader.Body)) ? leader : default;
+    }
+
+    // leader 已由调用方挑过(实体照 LocalFit 判过)
+    private static Realm SpinOff(City city, PersonView leader, Realm parent)
+    {
+        // 攻下的城立为城邦(战果)：不许自立的闸放行(见 SecessionGate)；城主按人立国不落成(见 KingdomFounding.Found)
+        Realm state = SecessionGate.Sanctioned(() => KingdomFounding.Found(city, leader));
+
+
         if (state == null) return null;
         // 同文化的殖民城邦先继承母邦现行制度，之后再由各国逐步完成封建化。
         if (parent != null && IsCityState(parent) &&
@@ -183,29 +206,32 @@ public static class CityStateService
         return state;
     }
 
-    // 本地领袖：优先贵族阶层，其次城中其他成年人，按威望取最高者
+    // 本地领袖：优先贵族阶层，其次城中其他成年人，按威望取最高者(只看城里的实体；城主按人认另见 CityLeaderSummon)
     internal static Person FindLocalLeader(City city, Person exclude)
     {
-        List<Person> locals = (city.People ?? new List<Person>()).ToList()
-            .Where(actor => actor != null && actor != exclude && !actor.IsGone() && actor.Alive &&
-                            actor.IsAdult() && !actor.IsRuler() && actor.IsFitToRule())
-            .ToList();
+        List<Person> locals = (city.People ?? new List<Person>()).ToList().Where(LocalFit(exclude)).ToList();
         return locals.Where(actor => actor.GetOrCreate().socialClass == SocialClass.Noble)
                    .OrderByDescending(actor => actor.Renown).FirstOrDefault()
                ?? locals.OrderByDescending(actor => actor.Renown).FirstOrDefault();
     }
 
+    // 能当本地领袖：在世、成年、不是君主、能执政
+    private static global::System.Func<Person, bool> LocalFit(Person exclude) => actor =>
+        actor != null && actor != exclude && !actor.IsGone() && actor.Alive && actor.IsAdult() && !actor.IsRulerPerson() &&
+        actor.IsFitToRule();
+
+    // 都城城主立为本国之君：纯净地图下城主多是纯数据人(见 CityLeaders)，即位那一刻才落成，没立成并回人口
     public static bool TryCrownLocalRuler(Realm realm)
     {
         City city = realm?.Capital;
         if (city == null || city.IsGone()) return false;
-        Person leader = city.Leader;
-        if (leader == null || leader.IsGone() || !leader.Alive || !leader.IsAdult() ||
-            leader.IsRuler())
-            leader = FindLocalLeader(city, realm.Ruler);
+        Person leader = CityLeaderSummon.Take(city, actor => actor.IsAdult() && !actor.IsRulerPerson(), out bool fresh) ??
+                       FindLocalLeader(city, realm.RulerBody());
         if (leader == null) return false;
         GraceEdictService.Crown(realm, leader);
-        return realm.Ruler == leader;
+        if (KingdomRulers.IsRulerOf(PersonView.Of(leader), realm)) return true;
+        CityLeaderSummon.Release(leader, fresh);
+        return false;
     }
 
     private static void EndWarsBetween(Realm victor, Realm loser)
@@ -243,10 +269,12 @@ public static class CityStateService
     {
         if (leader == null || member == null || member.IsGone()) return;
         member.UpdateColor(leader.GetColor());
-        Person sovereign = leader.Ruler;
+        // 盟主之君本人兼领(纯数据君主这时落成，挂上名并回，见 KingdomRulerSummon)
+        Person sovereign = KingdomRulerSummon.Take(leader, null, out bool fresh);
         if (sovereign == null || sovereign.IsGone() || !sovereign.Alive) return;
         PersonalUnionService.CrownInUnion(member, sovereign);
         PersonalUnionService.NameAllianceAfterLeader(leader);
+        KingdomRulerSummon.Release(sovereign, fresh);
     }
 
     private static void Record(Realm kingdom, string key, params object[] args)

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/DiplomacyActions.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Diplomacy/DiplomacyActions.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -110,7 +110,7 @@ public static class DiplomacyActions
                 {
                     if (RoyalMarriageSystem.Allied(a, b)) return "diplomacy_reason_already";
                     return a.IsAtWarWith(b) ? "diplomacy_reason_at_war" : null;
-                }, (a, b, _) => RoyalMarriageSystem.ArrangeHeqin(a, b) != null ? null : "diplomacy_reason_no_match"),
+                }, (a, b, _) => RoyalMarriageSystem.ArrangeHeqin(a, b).Exists ? null : "diplomacy_reason_no_match"),
                 Make("diplomacy_act_pact", (a, b) =>
                 {
                     if (GreatPowerDiplomacy.Bound(a, b)) return "diplomacy_reason_already";
@@ -364,10 +364,12 @@ public static class DiplomacyActions
         if (RoyalMarriageSystem.Allied(a, b)) return "diplomacy_reason_married";
         if (FeudalVassalService.IsInChain(a, b) || FeudalVassalService.IsInChain(b, a)) return "diplomacy_reason_chain";
         if (ColonySystem.Bound(a, b)) return "diplomacy_reason_colony";
+        if (ModernDiplomacySystem.Bound(a, b)) return "diplomacy_reason_treaty";
         if (TransmigrantSystem.DisguiseForbids(a, b)) return "diplomacy_reason_disguise";
         if (HolyRomanSystem.ProtectedBy(a, b) || HolyRomanSystem.ProtectedBy(b, a)) return "diplomacy_reason_protected";
         if (MembershipCooldown.TruceForbids(a, b)) return "diplomacy_reason_god_truce";
-        if (a.Ruler != null && a.Ruler == b.Ruler) return "diplomacy_reason_same_ruler";
+        PersonView lord = a.RulerPerson();
+        if (lord.Exists && KingdomRulers.IsRulerOf(lord, b)) return "diplomacy_reason_same_ruler";
         return WarGate.Forbidden(a, b) ? "diplomacy_reason_forbidden" : null;
     }
 
@@ -390,6 +392,8 @@ public static class DiplomacyActions
         if (ColonySystem.IsColony(b)) return "diplomacy_reason_already_colony";
         if (ColonySystem.IsColony(a)) return "diplomacy_reason_colony_cannot";
         if (b.IsEmpire() || b.IsInEmpire()) return "diplomacy_reason_in_empire";
+        if (!ColonySystem.CanColonize(a)) return "diplomacy_reason_colonial_navigation";
+        if (!ColonySystem.DistantOverseas(a, b)) return "peace_reason_colonial_overseas";
         return FeudalVassalService.IsInChain(a, b) ? "diplomacy_reason_chain" : null;
     }
 

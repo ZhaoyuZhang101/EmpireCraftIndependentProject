@@ -7,27 +7,16 @@ using UnityEngine.UIElements;
 
 namespace EmpireCraft.UI
 {
-    // Lacquer ("漆器朱") Multi-Civilization Schools & Lineage Tree Window ("百家学派馆"):
-    //   - Strictly follows docs/design/ui-style.md:
-    //       * Hard pixel edges (zero border-radius), Lacquer nine-slice frames/buttons/badges/wells,
-    //       * Fusion Pixel 12/16/24 bitmap hierarchy (zero bold, zero italic), 4/8/12 spacing,
-    //       * 220px left rail (Arc.IdCard + scope selector + 4-page menu + summary),
-    //       * Equal KpiRow, equal 2-col Arc.Grid(2), right-aligned numbers, orange Arc.Verdict.
-    //   - Features:
-    //       * 7 Civilization Circles × 37 native historical schools (Huaxia + World civilizations),
-    //       * Religion as a subsystem of Schools (strongest school automatically becomes State Religion),
-    //       * Cross-school / cross-civilization mutual influence edges (思想会通 / 启迪借鉴 / 论争激荡),
-    //       * Cross-civilization foreign school adoption (natural diffusion + player Royal Decree button),
-    //       * True interactive pixel-Lacquer Visual Lineage Tree (传承谱系树) with orthogonal 2px connectors,
-    //         preserved deceased ancestors, sitting master, and branching disciples!
+    // 百家学派馆：外框、左栏、页首与数字格照外壳的样式，卡片与名录用 Arc 部件排版后由 ShellSkin 换装。
+    //   0 学派与国教(七个文明圈的学派、思想倾向、跨文明影响)  1 传承谱系树  2 游学客卿  3 学派辩论
     public sealed class AW3SchoolsWindow : IHudWindow
     {
         const string TraditionalPref = "EmpireCraft.WikiTraditional";
 
-        public VisualElement Root { get; }
-        public bool CurrentIsLive => true;
-        public bool IsCollapsed => floating != null && floating.IsCollapsed;
-        public HudFloatingPanel Floating => floating;
+        public VisualElement Root => frame.Root;
+        public bool CurrentIsLive => !frame.Busy;
+        public bool IsCollapsed => frame.IsCollapsed;
+        public HudFloatingPanel Floating => frame.Floating;
         public bool IsTraditional => traditional;
         public int CurrentPage => currentPage;
         public int FocusedRealmId => focusedRealmId;
@@ -42,11 +31,10 @@ namespace EmpireCraft.UI
         readonly Action<int> onOpenPerson;
         readonly Action<AW3SchoolDebateRecord> onOpenInterior;
 
-        readonly VisualElement titleBar, scriptBtn;
-        readonly Label titleLabel;
-        readonly ScrollView railScroll, mainScroll;
-        readonly VisualElement railHost, contentHost;
-        HudFloatingPanel floating;
+        readonly ShellFrame frame;
+        readonly Label scriptBtn;
+        readonly ScrollView mainScroll;
+        readonly VisualElement contentHost;
 
         bool traditional;
         int currentPage; // 0=Overview, 1=Lineage Tree, 2=Guests, 3=Debates
@@ -61,32 +49,13 @@ namespace EmpireCraft.UI
         long selectedDebateId = -1;
         string lastStatusNote = "";
 
-        static readonly Color32 AxisLivelihood = new Color32(101, 214, 110, 255);
-        static readonly Color32 AxisWar = new Color32(226, 103, 90, 255);
-        static readonly Color32 AxisAggression = new Color32(240, 160, 80, 255);
-        static readonly Color32 AxisPeace = new Color32(127, 216, 234, 255);
-        static readonly Color32 AxisOrder = new Color32(214, 172, 78, 255);
-        static readonly Color32 AxisCommerce = new Color32(198, 152, 74, 255);
-        static readonly Color32 AxisTech = new Color32(142, 184, 224, 255);
-        static readonly Color32 ShareRestColor = new Color32(78, 64, 58, 255);
+        static readonly Color32 AxisLivelihood = ShellColors.Green, AxisWar = ShellColors.Red, AxisAggression = ShellColors.Orange, AxisPeace = ShellColors.Cyan,
+            AxisOrder = ShellColors.Gold, AxisCommerce = ShellColors.Brass, AxisTech = ShellColors.Purple, ShareRestColor = ShellColors.Neutral;
 
-        // Lacquer Pixel Lineage Tree palette (zero blur, hard 2px edges)
-        static readonly Color32 TreeWellBg = new Color32(22, 17, 15, 255);
-        static readonly Color32 TreeWellBorder = new Color32(79, 64, 55, 255);
-        static readonly Color32 SpineLineColor = new Color32(214, 172, 78, 255);
-        static readonly Color32 BranchLineColor = new Color32(122, 104, 92, 255);
-        static readonly Color32 NodeCurBg = new Color32(48, 35, 26, 255);
-        static readonly Color32 NodeCurBorder = new Color32(224, 180, 82, 255);
-        static readonly Color32 NodeCanonBg = new Color32(41, 31, 25, 255);
-        static readonly Color32 NodeCanonBorder = new Color32(176, 134, 62, 255);
-        static readonly Color32 NodeDeadBg = new Color32(29, 25, 23, 255);
-        static readonly Color32 NodeDeadBorder = new Color32(107, 95, 88, 255);
-        static readonly Color32 NodeDiscBg = new Color32(34, 27, 23, 255);
-        static readonly Color32 NodeDiscBorder = new Color32(92, 76, 66, 255);
-        static readonly Color32 NodeSelectedBorder = new Color32(246, 218, 128, 255);
-        static readonly Color32 TextIvory = new Color32(244, 234, 213, 255);
-        static readonly Color32 TextMuted = new Color32(166, 151, 138, 255);
-        static readonly Color32 TextGold = new Color32(224, 184, 96, 255);
+        // 谱系树的节点：现任掌门、先贤、已故、门人各一种底与边
+        static readonly Color32 SpineLineColor = ArcOrgTree.SpineLine, BranchLineColor = ArcOrgTree.BranchLine,
+            NodeCurBg = ShellColors.CellOn, NodeCurBorder = ShellColors.Gold, NodeCanonBg = ShellColors.Card, NodeCanonBorder = ShellColors.Trim,
+            NodeDeadBg = ShellColors.Chip, NodeDeadBorder = ShellColors.Rule, NodeDiscBg = ShellColors.Card, NodeDiscBorder = ShellColors.CardRing;
 
         public AW3SchoolsWindow(
             Func<EmpireWorld> getWorld,
@@ -104,42 +73,13 @@ namespace EmpireCraft.UI
             this.onOpenInterior = onOpenInterior;
             traditional = PlayerPrefs.GetInt(TraditionalPref, 0) == 1;
 
-            Root = new VisualElement();
-            Root.AddToClassList("ec-frame");
-            Root.AddToClassList("ec-win");
-            Root.AddToClassList("ec-arc");
-
-            titleBar = new VisualElement { tooltip = T("按住标题栏可拖动窗口") };
-            titleBar.AddToClassList("ec-win-tb");
-            titleBar.Add(Hud.Icon("iconHistory"));
-            titleLabel = Hud.Text(T("百家学派馆"), "ec-win-title");
-            titleBar.Add(titleLabel);
-
-            scriptBtn = Hud.Button("ec-win-script", null, traditional ? "繁體" : "简体", ToggleScript);
-            scriptBtn.tooltip = "切换简体中文 / 繁體中文";
-            titleBar.Add(scriptBtn);
-            titleBar.Add(Hud.Button("ec-win-min", null, "−", () => SetCollapsed(true)));
-            titleBar.Add(Hud.Button("ec-win-close", null, "×", close));
-            Root.Add(titleBar);
-
-            var body = new VisualElement();
-            body.AddToClassList("ec-win-body");
-
-            railScroll = new ScrollView(ScrollViewMode.Vertical);
-            railScroll.AddToClassList("ec-arc-rail");
-            railScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
-            railHost = new VisualElement();
-            railScroll.Add(railHost);
-
-            mainScroll = new ScrollView(ScrollViewMode.Vertical);
-            mainScroll.AddToClassList("ec-win-main");
-            mainScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            frame = new ShellFrame("aw3_schools", T("百家学派馆"), "temple", close, null);
+            Root.AddToClassList("ec-shell-flow");
+            scriptBtn = frame.AddButton(traditional ? "繁體" : "简体", 52f, ToggleScript, "切换简体中文 / 繁體中文");
+            mainScroll = frame.Main;
             contentHost = new VisualElement();
+            contentHost.style.width = ShellFrame.FlowWidth;
             mainScroll.Add(contentHost);
-
-            body.Add(railScroll);
-            body.Add(mainScroll);
-            Root.Add(body);
         }
 
         string T(string s) => ChineseScript.Format(s ?? "", traditional);
@@ -149,8 +89,8 @@ namespace EmpireCraft.UI
             if (traditional == value) return;
             traditional = value;
             PlayerPrefs.SetInt(TraditionalPref, traditional ? 1 : 0);
-            Hud.SetText(scriptBtn, traditional ? "繁體" : "简体");
-            titleLabel.text = T("百家学派馆");
+            scriptBtn.text = traditional ? "繁體" : "简体";
+            frame.SetTitle(T("百家学派馆"));
             Refresh();
         }
 
@@ -194,27 +134,8 @@ namespace EmpireCraft.UI
             Refresh();
         }
 
-        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null)
-        {
-            if (floating != null) return;
-            floating = new HudFloatingPanel(
-                "aw3_schools",
-                Root,
-                container,
-                titleBar,
-                "iconHistory",
-                T("百家学派馆"),
-                rightAligned: false,
-                bottomAligned: false,
-                dragOnPanelSurface: false,
-                persist: false,
-                onCollapsedChanged: onCollapsedChanged);
-        }
-
-        public void SetCollapsed(bool collapsed)
-        {
-            floating?.SetCollapsed(collapsed, save: false);
-        }
+        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null) => frame.AttachFloating(container, onCollapsedChanged);
+        public void SetCollapsed(bool collapsed) => frame.SetCollapsed(collapsed);
 
         public void Show(int page)
         {
@@ -227,8 +148,6 @@ namespace EmpireCraft.UI
         {
             var w = getWorld?.Invoke();
             Vector2 oldMain = mainScroll.scrollOffset;
-            Vector2 oldRail = railScroll.scrollOffset;
-            railHost.Clear();
             contentHost.Clear();
 
             if (w == null)
@@ -255,85 +174,57 @@ namespace EmpireCraft.UI
                 case 3: BuildDebatesPage(w, focusRealm, activeRealmId); break;
             }
 
+            ShellSkin.Apply(contentHost);
             mainScroll.scrollOffset = oldMain;
-            railScroll.scrollOffset = oldRail;
         }
 
-        // ---------- Left Rail (220px) ----------
+        // ---------- 左栏 ----------
 
         void BuildRail(EmpireWorld w, Realm focusRealm, int activeRealmId, List<AW3SchoolRecord> ranked)
         {
-            var st = w.AW3.Schools;
-            AW3RealmSchoolSnapshot snap = activeRealmId >= 0 ? AW3SchoolAdapter.GetRealmSnapshot(w, activeRealmId) : null;
-            var activeCivs = ranked.Select(r => AW3SchoolCatalog.SchoolCivCircle(r.SchoolId)).Distinct().Count();
-            var allEdges = AW3SchoolAdapter.GetInfluenceEdges(w);
-            var allAdopted = AW3SchoolAdapter.GetAllAdoptedSchools(w, activeOnly: true);
-
-            string cardTitle = activeRealmId >= 0 && focusRealm != null ? focusRealm.Name : T("万邦诸子");
-            string domName = snap != null && !string.IsNullOrEmpty(snap.DominantSchoolId)
-                ? AW3SchoolCatalog.SchoolName(snap.DominantSchoolId)
-                : (ranked.Count > 0 ? AW3SchoolCatalog.SchoolName(ranked[0].SchoolId) : T("尚待兴起"));
-            string relName = snap != null && !string.IsNullOrEmpty(snap.StateReligionName)
-                ? snap.StateReligionName
-                : (ranked.Count > 0 ? AW3SchoolCatalog.SchoolReligionTitle(ranked[0].SchoolId) : T("未立国教"));
-
-            bool hasAdopted = snap != null && !string.IsNullOrEmpty(snap.AdoptedSchoolId);
-            bool contending = snap != null ? snap.Contending : ranked.Count >= 3;
-            string orthoId = snap != null ? snap.OrthodoxSchoolId : "";
-            Label stateBadge = hasAdopted
-                ? Arc.Badge(T("采纳" + snap.AdoptedFromCivName), "y")
-                : !string.IsNullOrEmpty(orthoId)
-                    ? Arc.Badge(T("定于一尊"), "y")
-                    : contending
-                        ? Arc.Badge(T("百家争鸣"), "c")
-                        : Arc.Badge(T("学派初兴"), "m");
-
-            uint? flagColor = activeRealmId >= 0 && focusRealm != null ? (uint?)focusRealm.Color : null;
-            string flagText = activeRealmId >= 0 && focusRealm != null && !string.IsNullOrEmpty(focusRealm.Name)
-                ? focusRealm.Name.Substring(0, 1) : null;
-            string line1 = activeRealmId >= 0
-                ? T($"国教：{relName}（{domName}）")
-                : T($"主派：{domName} · {activeCivs} 文明圈");
-            string line2 = T($"第 {w.Year} 年 · 已兴 {ranked.Count} / {AW3SchoolCatalog.Schools.Count} 派");
-            railHost.Add(Arc.IdCard(cardTitle, line1, line2, flagColor, flagText, stateBadge));
-
-            if (focusRealm != null)
+            var snap = activeRealmId >= 0 ? AW3SchoolAdapter.GetRealmSnapshot(w, activeRealmId) : null;
+            var shown = activeRealmId >= 0 ? focusRealm : null;
+            ShellRail rail;
+            if (shown != null)
             {
-                var scopeRow = Arc.Row(
-                    Arc.Grow(Arc.Chip(T("天下"), !realmScope, () => { realmScope = false; Refresh(); }), 1),
-                    Arc.Grow(Arc.Chip(T(focusRealm.Name), realmScope, () => { realmScope = true; Refresh(); }), 1));
-                scopeRow.style.marginTop = 4;
-                scopeRow.style.marginBottom = 4;
-                railHost.Add(scopeRow);
+                string state = snap == null ? "学派初兴"
+                    : !string.IsNullOrEmpty(snap.AdoptedSchoolId) ? "采纳" + snap.AdoptedFromCivName
+                    : !string.IsNullOrEmpty(snap.OrthodoxSchoolId) ? "定于一尊"
+                    : snap.Contending ? "百家争鸣" : "学派初兴";
+                string religion = snap != null && !string.IsNullOrEmpty(snap.StateReligionName) ? snap.StateReligionName : "未立国教";
+                string main = snap != null && !string.IsNullOrEmpty(snap.DominantSchoolId) ? AW3SchoolCatalog.SchoolName(snap.DominantSchoolId) : "尚待兴起";
+                var ruler = shown.Ruler != null && shown.Ruler.Alive ? shown.Ruler : null;
+                rail = ShellRail.Of(w, shown, T(state), T($"国教：{religion}\n主派：{main}"), ruler != null && onOpenPerson != null ? () => onOpenPerson(ruler.Id) : (Action)null);
+                frame.SetTitle(T(shown.Name + " · 百家学派馆"));
             }
-
-            railHost.Add(Arc.MenuHead(T("学派卷册")));
-            int activeGuests = AW3SchoolAdapter.GetGuestMinisters(w, activeRealmId, activeOnly: true).Count;
-            int debateCount = AW3SchoolAdapter.GetRecentDebates(w, activeRealmId, limit: 200).Count;
-            var menu = new VisualElement();
-            menu.Add(Arc.MenuItem("TabInstitutions", T("学派与国教"), ranked.Count.ToString(), currentPage == 0, () => Show(0)));
-            menu.Add(Arc.MenuItem("TabDynasty", T("传承谱系树"), st.SpawnedCanonicalMasters.Count.ToString(), currentPage == 1, () => Show(1)));
-            menu.Add(Arc.MenuItem("diplomacy", T("游学客卿"), activeGuests.ToString(), currentPage == 2, () => Show(2)));
-            menu.Add(Arc.MenuItem("iconHistory", T("学派辩论"), debateCount.ToString(), currentPage == 3, () => Show(3)));
-            railHost.Add(menu);
-
-            var summary = Arc.Card(T("万邦文教要览"), "famous_talents");
-            summary.Add(Arc.Kv(T("先贤降世"), $"{st.SpawnedCanonicalMasters.Count} / {AW3SchoolCatalog.Masters.Count}", 0, "y"));
-            summary.Add(Arc.Kv(T("兴起文明"), $"{activeCivs} / {AW3SchoolCatalog.AllCivCircles.Length}", 1, "c"));
-            summary.Add(Arc.Kv(T("跨派交融"), allEdges.Count.ToString(), 2, allEdges.Count > 0 ? "g" : "m"));
-            summary.Add(Arc.Kv(T("采纳外邦"), allAdopted.Count.ToString(), 3, allAdopted.Count > 0 ? "y" : "m"));
-            railHost.Add(summary);
+            else
+            {
+                rail = ShellRail.Of("temple", T("万邦诸子"), T($"已兴 {ranked.Count} / {AW3SchoolCatalog.Schools.Count} 派"));
+                frame.SetTitle(T("百家学派馆"));
+            }
+            frame.SetNation(w, shown);
+            rail.Nav("0", "temple", T("学派国教"), ranked.Count.ToString());
+            rail.Nav("1", "hud_clan", T("传承谱系"), w.AW3.Schools.SpawnedCanonicalMasters.Count.ToString(), tip: T($"先贤降世 {w.AW3.Schools.SpawnedCanonicalMasters.Count} / {AW3SchoolCatalog.Masters.Count}"));
+            rail.Nav("2", "envoy", T("游学客卿"), AW3SchoolAdapter.GetGuestMinisters(w, activeRealmId, activeOnly: true).Count.ToString());
+            rail.Nav("3", "hud_politics", T("学派辩论"), AW3SchoolAdapter.GetRecentDebates(w, activeRealmId, limit: 200).Count.ToString());
+            if (focusRealm != null)
+                rail.Foot.Add(realmScope ? ("globe", T("放眼天下"), () => SetScope(false), null) : ("flag", T("只看" + focusRealm.Name), (Action)(() => SetScope(true)), (string)null));
+            frame.DrawRail(rail, currentPage.ToString(), id => Show(int.Parse(id)));
         }
+
+        void SetScope(bool realm) { realmScope = realm; Refresh(); }
+
+        static Label Say(string text, string tone = "m") => Arc.Verdict(text, tone);
+
+        // 页首一行小签
+        void Chips(params (string text, bool on, Action action)[] chips) => ShellFrame.Strip(contentHost, 30f).Chips(0f, 0f, chips);
 
         // ---------- Page 0: 学派与国教总览 ----------
 
         void BuildOverviewPage(EmpireWorld w, Realm focusRealm, int activeRealmId, List<AW3SchoolRecord> ranked)
         {
-            string scopeTitle = activeRealmId >= 0 && focusRealm != null ? focusRealm.Name : T("天下万邦");
-            contentHost.Add(Arc.PageHead(T("学派与国教总览"), T($"{scopeTitle}：诸文明学派争鸣，最强学派衍生国教并跨邦交融")));
-
             // Civilization circle filter bar
-            contentHost.Add(BuildCivFilterRow(w, ranked, includeAll: true));
+            BuildCivFilterRow(w, ranked);
 
             var filteredRanked = civFilter.HasValue
                 ? ranked.Where(r => AW3SchoolCatalog.SchoolCivCircle(r.SchoolId) == civFilter.Value).ToList()
@@ -351,20 +242,20 @@ namespace EmpireCraft.UI
                 string adoptKpi = !string.IsNullOrEmpty(snap.AdoptedSchoolId)
                     ? $"{snap.AdoptedFromCivName}·{AW3SchoolCatalog.SchoolShortName(snap.AdoptedSchoolId)}"
                     : T("本邦正统");
-                contentHost.Add(Arc.KpiRow(
-                    (T("本国国教"), T(stateRel), "y", true),
-                    (T("外邦采纳"), T(adoptKpi), !string.IsNullOrEmpty(snap.AdoptedSchoolId) ? "g" : "m", false),
-                    (T("书院学舍"), academies.Count + T(" 处"), "c", false),
-                    (T("历届辩论"), debates.Count + T(" 场"), "o", false)));
+                ShellFrame.Stats(contentHost,
+                    ("temple", T("本国国教"), T(stateRel), ShellColors.Tone("y")),
+                    ("flag", T("外邦采纳"), T(adoptKpi), ShellColors.Tone(!string.IsNullOrEmpty(snap.AdoptedSchoolId) ? "g" : "m")),
+                    ("edification", T("书院学舍"), academies.Count + T(" 处"), ShellColors.Tone("c")),
+                    ("hud_politics", T("历届辩论"), debates.Count + T(" 场"), ShellColors.Tone("o")));
             }
             else
             {
                 int activeCivs = ranked.Select(r => AW3SchoolCatalog.SchoolCivCircle(r.SchoolId)).Distinct().Count();
-                contentHost.Add(Arc.KpiRow(
-                    (T("已兴学派"), filteredRanked.Count + T(" 派"), "y", true),
-                    (T("兴起文明"), activeCivs + T(" 圈"), "c", false),
-                    (T("学派交融"), allEdges.Count + T(" 脉"), allEdges.Count > 0 ? "g" : "m", false),
-                    (T("外邦采纳"), allAdopted.Count + T(" 国"), allAdopted.Count > 0 ? "o" : "m", false)));
+                ShellFrame.Stats(contentHost,
+                    ("book", T("已兴学派"), filteredRanked.Count + T(" 派"), ShellColors.Tone("y")),
+                    ("globe", T("兴起文明"), activeCivs + T(" 圈"), ShellColors.Tone("c")),
+                    ("hands", T("学派交融"), allEdges.Count + T(" 脉"), ShellColors.Tone(allEdges.Count > 0 ? "g" : "m")),
+                    ("flag", T("外邦采纳"), allAdopted.Count + T(" 国"), ShellColors.Tone(allAdopted.Count > 0 ? "o" : "m")));
             }
 
             var grid = Arc.Grid(2);
@@ -373,11 +264,11 @@ namespace EmpireCraft.UI
             string badgeStr = snap != null && !string.IsNullOrEmpty(snap.StateReligionName)
                 ? T("国教·" + snap.StateReligionName)
                 : (filteredRanked.Count >= 3 ? T("百家争鸣") : T("初开宗派"));
-            var shareCard = Arc.InfoCard(T("学派格局与衍生国教"), "TabInstitutions",
+            var shareCard = ShellFrame.Card(T("学派格局与衍生国教"), "temple",
                 Arc.Badge(badgeStr, snap != null && !string.IsNullOrEmpty(snap.StateReligionName) ? "y" : "c"));
             if (filteredRanked.Count == 0)
             {
-                shareCard.Add(Arc.Verdict(T("该文明圈尚在蓄势，数载后将有先贤开宗立派、衍生国教。"), "m"));
+                shareCard.Add(Say(T("该文明圈尚在蓄势，数载后将有先贤开宗立派、衍生国教。"), "m"));
             }
             else
             {
@@ -428,7 +319,7 @@ namespace EmpireCraft.UI
                 string verdictTxt = snap != null && !string.IsNullOrEmpty(snap.StateReligionName)
                     ? T($"{focusRealm.Name}以「{AW3SchoolCatalog.SchoolName(snap.StateReligionSchoolId)}」势冠全国，自然奉「{snap.StateReligionName}」为国教；点学派阅谱系树。")
                     : T($"各文明皆有本土学派，一国最强之学派即为其国教；点任一学派可查阅其传承谱系树。");
-                shareCard.Add(Arc.Verdict(verdictTxt));
+                shareCard.Add(Say(verdictTxt));
             }
             Arc.GridAdd(grid, shareCard);
 
@@ -437,7 +328,7 @@ namespace EmpireCraft.UI
             string trendLabel = snap != null && !string.IsNullOrEmpty(snap.OrthodoxSchoolId)
                 ? T("独尊" + AW3SchoolCatalog.SchoolName(snap.OrthodoxSchoolId))
                 : (snap != null && snap.Contending || filteredRanked.Count >= 3) ? T("诸子并立") : T("均衡");
-            var policyCard = Arc.InfoCard(T("朝政思想倾向"), "TabConstitution", Arc.Badge(trendLabel, "y"));
+            var policyCard = ShellFrame.Card(T("朝政思想倾向"), "compass", Arc.Badge(trendLabel, "y"));
             policyCard.Add(PolicyMeter(T("民生"), weights.Livelihood, AxisLivelihood));
             policyCard.Add(PolicyMeter(T("军武"), weights.War, AxisWar));
             policyCard.Add(PolicyMeter(T("开拓"), weights.Aggression, AxisAggression));
@@ -445,12 +336,12 @@ namespace EmpireCraft.UI
             policyCard.Add(PolicyMeter(T("礼法"), weights.Order, AxisOrder));
             policyCard.Add(PolicyMeter(T("食货"), weights.Commerce, AxisCommerce));
             policyCard.Add(PolicyMeter(T("百工"), weights.Technology, AxisTech));
-            policyCard.Add(Arc.Verdict(T(DescribePolicyLeaning(weights))));
+            policyCard.Add(Say(T(DescribePolicyLeaning(weights))));
             Arc.GridAdd(grid, policyCard);
 
             // Card 3: Cross-Civilization Influence & Foreign Adoption
             int crossCount = allEdges.Count(e => e.CrossCiv);
-            var crossCard = Arc.InfoCard(T("跨文明影响与外邦采纳"), "diplomacy",
+            var crossCard = ShellFrame.Card(T("跨文明影响与外邦采纳"), "envoy",
                 Arc.Badge(T($"跨文明 {crossCount} 脉 · 采纳 {allAdopted.Count}"), crossCount > 0 || allAdopted.Count > 0 ? "g" : "m"));
             var cl = Arc.ListBlock();
             foreach (var ad in allAdopted.Take(3))
@@ -484,13 +375,13 @@ namespace EmpireCraft.UI
             if (cl.childCount == 0)
                 Arc.ListRow(cl, T("列国学派尚在各自扎根，接壤交游后将生跨文明会通"), null, "—");
             crossCard.Add(cl);
-            crossCard.Add(Arc.Verdict(allAdopted.Count > 0 || crossCount > 0
+            crossCard.Add(Say(allAdopted.Count > 0 || crossCount > 0
                 ? T("不同文明学派经由边邑、客卿与辩论相互会通；前往「传承谱系树」可诏令本国采纳任意外邦学派。")
                 : T("前往「传承谱系树」浏览他国文明学派，并可主动诏令本国采纳外邦学派。")));
             Arc.GridAdd(grid, crossCard);
 
             // Card 4: Academies & Latest Pulse (Tiered Multi-Civ Academies + Real-Presence Debates/Exchanges)
-            var acadCard = Arc.InfoCard(T("各文明等级学院与传道动态"), "place_city", Arc.Badge(academies.Count + T(" 院"), "c"));
+            var acadCard = ShellFrame.Card(T("各文明等级学院与传道动态"), "edification", Arc.Badge(academies.Count + T(" 院"), "c"));
             var al = Arc.ListBlock();
             foreach (var a in academies.Take(4))
             {
@@ -516,7 +407,7 @@ namespace EmpireCraft.UI
             acadCard.Add(al);
             int totalStudents = academies.Sum(a => a.StudentTally);
             int activeTravelCnt = AW3SchoolAdapter.GetActiveJourneys(w, activeRealmId).Count;
-            acadCard.Add(Arc.Verdict(academies.Count == 0
+            acadCard.Add(Say(academies.Count == 0
                 ? T("待先贤开坛设馆后，各文明城邑将兴办一至三阶学院。")
                 : T($"共 {academies.Count} 座学院（诸生约 {totalStudents} 人，在途游学 {activeTravelCnt} 队）；所有大辩论与大交流均在学院内双方亲临进行。")));
             Arc.GridAdd(grid, acadCard);
@@ -529,16 +420,15 @@ namespace EmpireCraft.UI
 
         void BuildLineagePage(EmpireWorld w, Realm focusRealm, List<AW3SchoolRecord> ranked)
         {
-            contentHost.Add(Arc.PageHead(T("传承谱系树"), T("历代祖师、故掌门、现任掌门与门人师承脉络（树状图）")));
-
             // Row 1: Civilization Circle Filter Chips
-            contentHost.Add(BuildCivFilterRow(w, ranked, includeAll: true));
+            BuildCivFilterRow(w, ranked);
 
             // Row 2: School Selector Chips matching the active civ filter (or all founded + active civ)
             var chipBox = new VisualElement();
             chipBox.style.flexDirection = FlexDirection.Row;
             chipBox.style.flexWrap = Wrap.Wrap;
-            chipBox.style.marginBottom = 8;
+            chipBox.style.marginBottom = 4;
+            chipBox.style.marginLeft = -4;
             var schoolDefs = civFilter.HasValue
                 ? AW3SchoolCatalog.GetSchoolsForCiv(civFilter.Value)
                 : (IReadOnlyList<AW3SchoolDefinition>)AW3SchoolCatalog.Schools;
@@ -575,9 +465,9 @@ namespace EmpireCraft.UI
 
             if (rec == null)
             {
-                var emptyCard = Arc.InfoCard(
+                var emptyCard = ShellFrame.Card(
                     T($"{AW3SchoolCatalog.CivCircleShortName(defSel.OriginCivCircle)} · {defSel.Name}"),
-                    "TabDynasty", Arc.Badge(T("尚未开宗"), "m"));
+                    "hud_clan", Arc.Badge(T("尚未开宗"), "m"));
                 var previewList = Arc.ListBlock();
                 Arc.ListRow(previewList, T("所属文明圈"), Arc.Badge(T(AW3SchoolCatalog.CivCircleName(defSel.OriginCivCircle)), "c"), T("衍生国教：" + defSel.ReligionTitle));
                 Arc.ListRow(previewList, T("宗派宗旨"), null, T(defSel.Doctrine));
@@ -586,7 +476,7 @@ namespace EmpireCraft.UI
                 string names = string.Join("、", canonicals.Select(m => m.CanonicalName));
                 Arc.ListRow(previewList, T("待出先贤"), Arc.Badge(canonicals.Count + T(" 位"), "y"), T(names));
                 emptyCard.Add(previewList);
-                emptyCard.Add(Arc.Verdict(T($"{defSel.Name}尚待该文明历史波次先贤降世开宗立派。"), "m"));
+                emptyCard.Add(Say(T($"{defSel.Name}尚待该文明历史波次先贤降世开宗立派。"), "m"));
                 contentHost.Add(emptyCard);
                 return;
             }
@@ -594,8 +484,8 @@ namespace EmpireCraft.UI
             var tree = AW3SchoolAdapter.BuildLineageTree(
                 w, defSel.Id,
                 maxExtraDisciples: compactTreeMode ? 10 : 12,
-                nodeWidth: compactTreeMode ? 114f : 126f,
-                nodeHeight: compactTreeMode ? 56f : 64f,
+                nodeWidth: compactTreeMode ? 128f : 146f,
+                nodeHeight: compactTreeMode ? 66f : 72f,
                 gapX: compactTreeMode ? 8f : 10f,
                 gapY: compactTreeMode ? 24f : 30f);
 
@@ -612,16 +502,16 @@ namespace EmpireCraft.UI
                 ? AW3SchoolAdapter.ScholarDisplayName(w, curMaster.Id) : T("虚席");
             var relRealms = AW3SchoolAdapter.GetRealmsFollowingSchoolReligion(w, defSel.Id);
 
-            contentHost.Add(Arc.KpiRow(
-                (T($"声望 · {AW3SchoolCatalog.CivCircleShortName(defSel.OriginCivCircle)}"), rec.Prestige.ToString("0"), "y", true),
-                (T(relRealms.Count > 0 ? $"衍生国教 · {relRealms.Count}国" : "衍生国教"), T(defSel.ReligionTitle), relRealms.Count > 0 ? "g" : "c", false),
-                (T("现任掌门"), T(curMasterName), curMaster != null && curMaster.Alive ? "g" : "m", false),
-                (T(tree.DeceasedMasterCount > 0 ? $"传承树 · 故{tree.DeceasedMasterCount}" : "传承树"), T($"{tree.MaxDepth + 1}代 · {tree.Nodes.Count}人"), "c", false)));
+            ShellFrame.Stats(contentHost,
+                ("phoenix", T($"声望 · {AW3SchoolCatalog.CivCircleShortName(defSel.OriginCivCircle)}"), rec.Prestige.ToString("0"), ShellColors.Tone("y")),
+                ("temple", T(relRealms.Count > 0 ? $"衍生国教 · {relRealms.Count}国" : "衍生国教"), T(defSel.ReligionTitle), ShellColors.Tone(relRealms.Count > 0 ? "g" : "c")),
+                ("calligraphy", T("现任掌门"), T(curMasterName), ShellColors.Tone(curMaster != null && curMaster.Alive ? "g" : "m")),
+                ("hud_clan", T(tree.DeceasedMasterCount > 0 ? $"传承树 · 故{tree.DeceasedMasterCount}" : "传承树"), T($"{tree.MaxDepth + 1}代 · {tree.Nodes.Count}人"), ShellColors.Tone("c")));
 
             // Full-Width Visual Pixel-Lacquer Lineage Tree Card!
-            var treeCard = Arc.InfoCard(
+            var treeCard = ShellFrame.Card(
                 T($"{AW3SchoolCatalog.CivCircleShortName(defSel.OriginCivCircle)}·{defSel.Name} — 传承谱系树"),
-                "TabDynasty",
+                "hud_clan",
                 Arc.Badge(T($"共 {tree.MaxDepth + 1} 代 · {tree.Nodes.Count} 节点"), "y"));
 
             var treeToolbar = new VisualElement();
@@ -642,7 +532,7 @@ namespace EmpireCraft.UI
             treeCard.Add(treeToolbar);
 
             treeCard.Add(BuildVisualLineageTreeView(w, defSel, tree));
-            treeCard.Add(Arc.Verdict(tree.DeceasedMasterCount > 0
+            treeCard.Add(Say(tree.DeceasedMasterCount > 0
                 ? T($"金色主脉串联历代开派祖师与 {tree.DeceasedMasterCount} 位已故掌门至现任掌门{curMasterName}；点击任意树节点可查看生平与师承。")
                 : T($"自第 {YearOf(w, rec.FoundedMonth)} 年{rec.FounderName}于{rec.OriginCityName}开宗立派以来，门下枝叶渐繁；点击任意树节点查阅详情。")));
             contentHost.Add(treeCard);
@@ -652,9 +542,9 @@ namespace EmpireCraft.UI
 
             // Card A: Selected Tree Node Inspector
             tree.ByPersonId.TryGetValue(selectedTreePersonId, out var selNode);
-            var inspCard = Arc.InfoCard(
+            var inspCard = ShellFrame.Card(
                 T(selNode != null ? $"节点详情 · {selNode.DisplayName}" : "谱系节点详情"),
-                "famous_talents",
+                "hud_famous",
                 selNode != null ? Arc.Badge(T(selNode.RoleBadge), selNode.RoleTone) : Arc.Badge(T("未选"), "m"));
             var il = Arc.ListBlock();
             if (selNode == null)
@@ -699,7 +589,7 @@ namespace EmpireCraft.UI
                 inspCard.Add(Arc.Button(T($"查阅 {selNode.DisplayName} 宗族与生平"), "TabDynasty", Arc.ButtonKind.Plain,
                     () => onOpenPerson(openPid), big: true));
             }
-            inspCard.Add(Arc.Verdict(selNode != null
+            inspCard.Add(Say(selNode != null
                 ? T(selNode.Alive
                     ? $"{selNode.DisplayName}现仍活跃于学林；点击上方师父条目可在树中回溯上代。"
                     : $"{selNode.DisplayName}虽已辞世，其节点与师承脉络永久镌刻于本派传承树中。")
@@ -707,7 +597,7 @@ namespace EmpireCraft.UI
             Arc.GridAdd(grid, inspCard);
 
             // Card B: State Religion, Cross-School Influences & Foreign Adoption
-            var relCard = Arc.InfoCard(T("衍生国教、跨派影响与采纳"), "diplomacy",
+            var relCard = ShellFrame.Card(T("衍生国教、跨派影响与采纳"), "envoy",
                 Arc.Badge(T(defSel.ReligionTitle), relRealms.Count > 0 ? "g" : "c"));
             var rl = Arc.ListBlock();
             Arc.ListRow(rl, T("所属文明圈"), Arc.Badge(T(AW3SchoolCatalog.CivCircleShortName(defSel.OriginCivCircle)), "y"), T(AW3SchoolCatalog.CivCircleName(defSel.OriginCivCircle)));
@@ -752,7 +642,7 @@ namespace EmpireCraft.UI
                     bool alreadyAdopted = activeAd != null && string.Equals(activeAd.SchoolId, defSel.Id, StringComparison.Ordinal);
                     if (alreadyAdopted)
                     {
-                        relCard.Add(Arc.Verdict(T($"{focusRealm.Name}已正式采纳【{AW3SchoolCatalog.CivCircleShortName(defSel.OriginCivCircle)}·{defSel.Name}】，该派及其衍生国教「{defSel.ReligionTitle}」正在本国大行！"), "g"));
+                        relCard.Add(Say(T($"{focusRealm.Name}已正式采纳【{AW3SchoolCatalog.CivCircleShortName(defSel.OriginCivCircle)}·{defSel.Name}】，该派及其衍生国教「{defSel.ReligionTitle}」正在本国大行！"), "g"));
                     }
                     else
                     {
@@ -772,9 +662,9 @@ namespace EmpireCraft.UI
                 }
             }
             if (!string.IsNullOrEmpty(lastStatusNote))
-                relCard.Add(Arc.Verdict(T(lastStatusNote), "g"));
+                relCard.Add(Say(T(lastStatusNote), "g"));
             else
-                relCard.Add(Arc.Verdict(T($"点击「影响/受学」学派可直接切换至其传承谱系树；一国最强学派即奉「{defSel.ReligionTitle}」为国教。")));
+                relCard.Add(Say(T($"点击「影响/受学」学派可直接切换至其传承谱系树；一国最强学派即奉「{defSel.ReligionTitle}」为国教。")));
             Arc.GridAdd(grid, relCard);
 
             contentHost.Add(grid);
@@ -785,17 +675,18 @@ namespace EmpireCraft.UI
         VisualElement BuildVisualLineageTreeView(EmpireWorld w, AW3SchoolDefinition def, AW3LineageTreeModel tree)
         {
             var scroll = new ScrollView(ScrollViewMode.VerticalAndHorizontal);
-            scroll.style.backgroundColor = (Color)TreeWellBg;
+            scroll.AddToClassList("ec-raw");
+            scroll.style.backgroundColor = (Color)ArcOrgTree.WellBg;
             scroll.style.borderTopWidth = 2;
             scroll.style.borderBottomWidth = 2;
             scroll.style.borderLeftWidth = 2;
             scroll.style.borderRightWidth = 2;
-            scroll.style.borderTopColor = (Color)TreeWellBorder;
-            scroll.style.borderBottomColor = (Color)TreeWellBorder;
-            scroll.style.borderLeftColor = (Color)TreeWellBorder;
-            scroll.style.borderRightColor = (Color)TreeWellBorder;
+            scroll.style.borderTopColor = (Color)ArcOrgTree.WellBorder;
+            scroll.style.borderBottomColor = (Color)ArcOrgTree.WellBorder;
+            scroll.style.borderLeftColor = (Color)ArcOrgTree.WellBorder;
+            scroll.style.borderRightColor = (Color)ArcOrgTree.WellBorder;
             scroll.style.marginBottom = 8;
-            scroll.style.height = Mathf.Clamp(tree.CanvasHeight + 18f, 210f, 340f);
+            scroll.style.height = Mathf.Clamp(tree.CanvasHeight + 18f, 210f, 380f);
             scroll.style.minHeight = 210f;
 
             var canvas = new VisualElement();
@@ -847,7 +738,7 @@ namespace EmpireCraft.UI
                 bool anySpine = list.Any(x => x.IsSuccessionSpine);
 
                 // 1a. Parent bottom stem down to MidY
-                canvas.Add(PixelLine(first.FromX - 1f, first.FromY, 2f, Mathf.Max(2f, first.MidY - first.FromY),
+                canvas.Add(ArcOrgTree.PixelLine(first.FromX - 1f, first.FromY, 2f, Mathf.Max(2f, first.MidY - first.FromY),
                     anySpine ? (Color)SpineLineColor : (Color)BranchLineColor));
 
                 // 1b. Horizontal bus bar connecting all children of this parent
@@ -859,7 +750,7 @@ namespace EmpireCraft.UI
                 }
                 if (maxX - minX >= 1f)
                 {
-                    canvas.Add(PixelLine(minX - 1f, first.MidY - 1f, (maxX - minX) + 2f, 2f, (Color)BranchLineColor));
+                    canvas.Add(ArcOrgTree.PixelLine(minX - 1f, first.MidY - 1f, (maxX - minX) + 2f, 2f, (Color)BranchLineColor));
                     // Overlay gold highlight strictly along the succession-spine segment if present!
                     for (int i = 0; i < list.Count; i++)
                     {
@@ -867,7 +758,7 @@ namespace EmpireCraft.UI
                         float sx0 = Math.Min(first.FromX, list[i].ToX);
                         float sx1 = Math.Max(first.FromX, list[i].ToX);
                         if (sx1 - sx0 >= 1f)
-                            canvas.Add(PixelLine(sx0 - 1f, first.MidY - 1f, (sx1 - sx0) + 2f, 2f, (Color)SpineLineColor));
+                            canvas.Add(ArcOrgTree.PixelLine(sx0 - 1f, first.MidY - 1f, (sx1 - sx0) + 2f, 2f, (Color)SpineLineColor));
                     }
                 }
 
@@ -876,8 +767,8 @@ namespace EmpireCraft.UI
                 {
                     var e = list[i];
                     Color col = e.IsSuccessionSpine ? (Color)SpineLineColor : (Color)BranchLineColor;
-                    canvas.Add(PixelLine(e.ToX - 1f, e.MidY, 2f, Mathf.Max(2f, e.ToY - e.MidY), col));
-                    canvas.Add(PixelLine(e.ToX - 2f, e.ToY - 3f, 4f, 3f, col));
+                    canvas.Add(ArcOrgTree.PixelLine(e.ToX - 1f, e.MidY, 2f, Mathf.Max(2f, e.ToY - e.MidY), col));
+                    canvas.Add(ArcOrgTree.PixelLine(e.ToX - 2f, e.ToY - 3f, 4f, 3f, col));
                 }
             }
 
@@ -907,12 +798,12 @@ namespace EmpireCraft.UI
                     : !node.Alive ? (Color)NodeDeadBg
                     : node.IsCanonical ? (Color)NodeCanonBg
                     : (Color)NodeDiscBg;
-                Color border = isSel ? (Color)NodeSelectedBorder
+                Color border = isSel ? (Color)ArcOrgTree.NodeSelBorder
                     : node.IsCurrentMaster ? (Color)NodeCurBorder
                     : !node.Alive ? (Color)NodeDeadBorder
                     : node.IsCanonical ? (Color)NodeCanonBorder
                     : (Color)NodeDiscBorder;
-                int bw = (isSel || node.IsCurrentMaster || node.IsSuccessionSpine) ? 2 : 1;
+                const int bw = 2;
 
                 card.style.backgroundColor = bg;
                 card.style.borderTopWidth = bw;
@@ -931,14 +822,14 @@ namespace EmpireCraft.UI
                 topRow.style.alignItems = Align.Center;
 
                 var genLbl = new Label(T($"第{node.Generation}代"));
-                genLbl.style.fontSize = 10;
-                genLbl.style.color = (Color)TextMuted;
+                genLbl.style.fontSize = 12;
+                genLbl.style.color = (Color)ShellColors.Muted;
                 genLbl.style.marginLeft = 0; genLbl.style.marginRight = 2;
                 genLbl.style.paddingLeft = 0; genLbl.style.paddingRight = 0;
                 topRow.Add(genLbl);
 
-                var badge = Arc.Badge(T(node.RoleBadge), node.RoleTone);
-                badge.style.fontSize = 10;
+                var badge = ArcOrgTree.Tag(T(node.RoleBadge), node.RoleTone);
+                badge.style.fontSize = 12;
                 badge.style.paddingLeft = 3;
                 badge.style.paddingRight = 3;
                 badge.style.paddingTop = 0;
@@ -948,8 +839,8 @@ namespace EmpireCraft.UI
 
                 // Row 2: Scholar Name
                 var nameLbl = new Label(T(node.DisplayName));
-                nameLbl.style.fontSize = compactTreeMode ? 12 : 13;
-                nameLbl.style.color = node.Alive ? (Color)TextIvory : (Color)TextMuted;
+                nameLbl.style.fontSize = compactTreeMode ? 14 : 15;
+                nameLbl.style.color = node.Alive ? (Color)ShellColors.Text : (Color)ShellColors.Muted;
                 nameLbl.style.overflow = Overflow.Hidden;
                 nameLbl.style.whiteSpace = WhiteSpace.NoWrap;
                 nameLbl.style.unityTextOverflowPosition = TextOverflowPosition.End;
@@ -965,15 +856,15 @@ namespace EmpireCraft.UI
                 botRow.style.alignItems = Align.Center;
 
                 var spanLbl = new Label(T(node.YearSpan));
-                spanLbl.style.fontSize = 10;
-                spanLbl.style.color = (Color)TextMuted;
+                spanLbl.style.fontSize = 12;
+                spanLbl.style.color = (Color)ShellColors.Muted;
                 spanLbl.style.overflow = Overflow.Hidden;
                 spanLbl.style.whiteSpace = WhiteSpace.NoWrap;
                 botRow.Add(spanLbl);
 
                 var repLbl = new Label(T($"声{node.Reputation:0}"));
-                repLbl.style.fontSize = 10;
-                repLbl.style.color = node.Alive ? (Color)TextGold : (Color)TextMuted;
+                repLbl.style.fontSize = 12;
+                repLbl.style.color = node.Alive ? (Color)ShellColors.Gold : (Color)ShellColors.Muted;
                 repLbl.style.unityTextAlign = TextAnchor.MiddleRight;
                 botRow.Add(repLbl);
                 card.Add(botRow);
@@ -993,31 +884,13 @@ namespace EmpireCraft.UI
             return scroll;
         }
 
-        static VisualElement PixelLine(float x, float y, float w, float h, Color color)
-        {
-            var el = new VisualElement { pickingMode = PickingMode.Ignore };
-            el.style.position = Position.Absolute;
-            el.style.left = Mathf.Round(x);
-            el.style.top = Mathf.Round(y);
-            el.style.width = Mathf.Max(1f, Mathf.Round(w));
-            el.style.height = Mathf.Max(1f, Mathf.Round(h));
-            el.style.backgroundColor = color;
-            return el;
-        }
-
         // ---------- Page 2: 游学客卿 ----------
 
         void BuildGuestsPage(EmpireWorld w, Realm focusRealm, int activeRealmId)
         {
-            string scopeTitle = activeRealmId >= 0 && focusRealm != null ? focusRealm.Name : T("天下万邦");
-            contentHost.Add(Arc.PageHead(T("游学客卿"), T($"{scopeTitle}：诸子跨国跨文明游说入仕，任期几载、政绩几何")));
-
-            var filterRow = Arc.Row(
-                Arc.Chip(T("全部"), guestFilter == 0, () => { guestFilter = 0; Refresh(); }),
-                Arc.Chip(T("在任"), guestFilter == 1, () => { guestFilter = 1; Refresh(); }),
-                Arc.Chip(T("历任致仕"), guestFilter == 2, () => { guestFilter = 2; Refresh(); }));
-            filterRow.AddToClassList("ec-mapmodes");
-            contentHost.Add(filterRow);
+            Chips((T("全部"), guestFilter == 0, () => { guestFilter = 0; Refresh(); }),
+                (T("在任"), guestFilter == 1, () => { guestFilter = 1; Refresh(); }),
+                (T("历任致仕"), guestFilter == 2, () => { guestFilter = 2; Refresh(); }));
 
             var allGuests = AW3SchoolAdapter.GetGuestMinisters(w, activeRealmId, activeOnly: false);
             var activeGuests = allGuests.Where(g => g.Active).ToList();
@@ -1026,14 +899,14 @@ namespace EmpireCraft.UI
             int activeJourneyCount = recentJourneys.Count(j => j.Active);
             int totalRenewals = allGuests.Sum(g => g.Renewals);
 
-            contentHost.Add(Arc.KpiRow(
-                (T("在途游学"), activeJourneyCount + T(" 队"), activeJourneyCount > 0 ? "c" : "m", true),
-                (T("在任客卿"), activeGuests.Count + T(" 人"), "g", false),
-                (T("历聘总计"), allGuests.Count + T(" 人次"), "y", false),
-                (T("获准续任"), totalRenewals + T(" 次"), null, false)));
+            ShellFrame.Stats(contentHost,
+                ("sailboat", T("在途游学"), activeJourneyCount + T(" 队"), ShellColors.Tone(activeJourneyCount > 0 ? "c" : "m")),
+                ("envoy", T("在任客卿"), activeGuests.Count + T(" 人"), ShellColors.Tone("g")),
+                ("list", T("历聘总计"), allGuests.Count + T(" 人次"), ShellColors.Tone("y")),
+                ("token", T("获准续任"), totalRenewals + T(" 次"), ShellColors.Tone(null)));
 
             // Full-width Card: Active Scholar Travel & Dedicated Transport (游学交通与在途队伍)
-            var journeyCard = Arc.InfoCard(T("游学交通与在途队伍"), "place_city",
+            var journeyCard = ShellFrame.Card(T("游学交通与在途队伍"), "edification",
                 Arc.Badge(T($"在途 {activeJourneyCount} · 近期 {recentJourneys.Count}"), activeJourneyCount > 0 ? "c" : "m"));
             var jl = Arc.ListBlock();
             if (recentJourneys.Count == 0)
@@ -1059,14 +932,14 @@ namespace EmpireCraft.UI
                 }
             }
             journeyCard.Add(jl);
-            journeyCard.Add(Arc.Verdict(T("学者须经实际车马、驼队或航船交通抵院入驻后，方能与驻院诸儒展开面对面的大辩论与大交流。")));
+            journeyCard.Add(Say(T("学者须经实际车马、驼队或航船交通抵院入驻后，方能与驻院诸儒展开面对面的大辩论与大交流。")));
             contentHost.Add(journeyCard);
 
             var grid = Arc.Grid(2);
 
             var shownPrimary = guestFilter == 2 ? pastGuests : activeGuests;
             string card1Title = guestFilter == 2 ? T("已致仕客卿名录") : T("在任游学客卿");
-            var gCard1 = Arc.InfoCard(card1Title, "diplomacy",
+            var gCard1 = ShellFrame.Card(card1Title, "envoy",
                 Arc.Badge(shownPrimary.Count + T(" 人"), guestFilter == 2 ? "m" : "g"));
             var gl1 = Arc.ListBlock();
             if (shownPrimary.Count == 0)
@@ -1089,12 +962,12 @@ namespace EmpireCraft.UI
                 }
             }
             gCard1.Add(gl1);
-            gCard1.Add(Arc.Verdict(activeGuests.Count > 0
+            gCard1.Add(Say(activeGuests.Count > 0
                 ? T($"现有 {activeGuests.Count} 位名士跨国出任客卿，推动不同文明学派交融并可促成外邦采纳。")
                 : T("当多国并立且诸子游学兴盛时，贤士将受诸侯礼聘入仕为客卿。")));
             Arc.GridAdd(grid, gCard1);
 
-            var gCard2 = Arc.InfoCard(T("客卿学派分布与往绩"), "famous_talents",
+            var gCard2 = ShellFrame.Card(T("客卿学派分布与往绩"), "hud_famous",
                 Arc.Badge(T($"往绩 {pastGuests.Count}"), "c"));
             if (allGuests.Count > 0)
             {
@@ -1124,7 +997,7 @@ namespace EmpireCraft.UI
             }
             gCard2.Add(gl2);
             var topSup = allGuests.GroupBy(g => g.SchoolId).OrderByDescending(x => x.Count()).FirstOrDefault();
-            gCard2.Add(Arc.Verdict(topSup != null
+            gCard2.Add(Say(topSup != null
                 ? T($"{AW3SchoolCatalog.SchoolName(topSup.Key)}最善游说列国，共出客卿 {topSup.Count()} 人次。")
                 : T("各国延揽他国学派客卿将播撒思想火种，并可能促使本国采纳外邦学派。")));
             Arc.GridAdd(grid, gCard2);
@@ -1137,29 +1010,18 @@ namespace EmpireCraft.UI
 
         void BuildDebatesPage(EmpireWorld w, Realm focusRealm, int activeRealmId)
         {
-            string scopeTitle = activeRealmId >= 0 && focusRealm != null ? focusRealm.Name : T("天下万邦");
-            contentHost.Add(Arc.PageHead(T("学派辩论"), T($"{scopeTitle}：诸子论道争鸣，胜负改写声望与跨文明影响")));
-
             var allDebates = AW3SchoolAdapter.GetRecentDebates(w, activeRealmId, limit: 160);
 
             var topTopics = allDebates.GroupBy(d => d.TopicId)
                 .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
                 .Take(6).Select(g => g.Key).ToList();
-            var filterRow = new VisualElement();
-            filterRow.style.flexDirection = FlexDirection.Row;
-            filterRow.style.flexWrap = Wrap.Wrap;
-            filterRow.style.marginBottom = 8;
-            var allChip = Arc.Chip(T("全部议题"), string.IsNullOrEmpty(debateTopicFilter), () => { debateTopicFilter = ""; Refresh(); });
-            allChip.style.marginRight = 4;
-            filterRow.Add(allChip);
+            var topics = new List<(string, bool, Action)> { (T("全部议题"), string.IsNullOrEmpty(debateTopicFilter), () => { debateTopicFilter = ""; Refresh(); }) };
             foreach (var tid in topTopics)
             {
                 string topicId = tid;
-                var c = Arc.Chip(T(AW3DebateTopicId.DisplayName(topicId)), debateTopicFilter == topicId, () => { debateTopicFilter = topicId; Refresh(); });
-                c.style.marginRight = 4;
-                filterRow.Add(c);
+                topics.Add((T(AW3DebateTopicId.DisplayName(topicId)), debateTopicFilter == topicId, () => { debateTopicFilter = topicId; Refresh(); }));
             }
-            contentHost.Add(filterRow);
+            Chips(topics.ToArray());
 
             var filtered = string.IsNullOrEmpty(debateTopicFilter)
                 ? allDebates
@@ -1170,21 +1032,21 @@ namespace EmpireCraft.UI
             string hotTopic = topTopics.Count > 0 ? AW3DebateTopicId.DisplayName(topTopics[0]) : "—";
             string topWinSchool = FindTopDebateSchool(filtered);
 
-            contentHost.Add(Arc.KpiRow(
-                (T("学院场次"), filtered.Count + T(" 场"), "y", true),
-                (T("学院大交流"), exchangeCount + T(" 场"), exchangeCount > 0 ? "g" : "m", false),
-                (T("跨文明交锋"), crossCivDebates + T(" 场"), crossCivDebates > 0 ? "c" : "m", false),
-                (T("常胜学派"), T(topWinSchool), "o", false)));
+            ShellFrame.Stats(contentHost,
+                ("edification", T("学院场次"), filtered.Count + T(" 场"), ShellColors.Tone("y")),
+                ("hands", T("学院大交流"), exchangeCount + T(" 场"), ShellColors.Tone(exchangeCount > 0 ? "g" : "m")),
+                ("swords", T("跨文明交锋"), crossCivDebates + T(" 场"), ShellColors.Tone(crossCivDebates > 0 ? "c" : "m")),
+                ("crown", T("常胜学派"), T(topWinSchool), ShellColors.Tone("o")));
 
             var grid = Arc.Grid(2);
 
             var featured = filtered.FirstOrDefault(d => d.DebateId == selectedDebateId) ?? filtered.FirstOrDefault();
             string featKind = featured != null ? (featured.IsGrandExchange ? "学院大交流" : "学院大辩论") : "暂无";
-            var featCard = Arc.InfoCard(T("焦点辩论与会讲复盘"), "TabWarfare",
+            var featCard = ShellFrame.Card(T("焦点辩论与会讲复盘"), "hud_politics",
                 featured != null ? Arc.Badge(T($"{featKind} · {featured.TopicName}"), featured.IsGrandExchange ? "g" : "c") : Arc.Badge(T("暂无"), "m"));
             if (featured == null)
             {
-                featCard.Add(Arc.Verdict(T("尚无学院辩论或会讲记录；须有两家以上学派学者真实齐聚同一座学院后方能召开。"), "m"));
+                featCard.Add(Say(T("尚无学院辩论或会讲记录；须有两家以上学派学者真实齐聚同一座学院后方能召开。"), "m"));
             }
             else
             {
@@ -1210,7 +1072,7 @@ namespace EmpireCraft.UI
                 Arc.ListRow(fl, T("反方主辩"), Arc.Badge(s2, "c"), featured.SecondSpeakerName, null, c2, null,
                     featured.SecondSpeakerId >= 0 && onOpenPerson != null ? (Action)(() => onOpenPerson(featured.SecondSpeakerId)) : null);
                 featCard.Add(fl);
-                featCard.Add(Arc.Verdict(T(featured.Summary)));
+                featCard.Add(Say(T(featured.Summary)));
                 if (onOpenInterior != null)
                 {
                     var captured = featured;
@@ -1221,7 +1083,7 @@ namespace EmpireCraft.UI
             }
             Arc.GridAdd(grid, featCard);
 
-            var logCard = Arc.InfoCard(T("学院辩论与大交流编年录"), "iconHistory", Arc.Badge(filtered.Count + T(" 录"), "o"));
+            var logCard = ShellFrame.Card(T("学院辩论与大交流编年录"), "book", Arc.Badge(filtered.Count + T(" 录"), "o"));
             var dl = Arc.ListBlock();
             if (filtered.Count == 0)
             {
@@ -1245,7 +1107,7 @@ namespace EmpireCraft.UI
                 }
             }
             logCard.Add(dl);
-            logCard.Add(Arc.Verdict(T("每场辩论均会加深两派之间的思想影响（会通/启迪/论争），并改写城邑声望与国教格局。")));
+            logCard.Add(Say(T("每场辩论均会加深两派之间的思想影响（会通/启迪/论争），并改写城邑声望与国教格局。")));
             Arc.GridAdd(grid, logCard);
 
             contentHost.Add(grid);
@@ -1254,49 +1116,29 @@ namespace EmpireCraft.UI
 
         // ---------- Visual & Formatting Helpers ----------
 
-        VisualElement BuildCivFilterRow(EmpireWorld w, List<AW3SchoolRecord> ranked, bool includeAll)
+        // 按文明圈筛：一圈一签，签上写着已兴几派
+        void BuildCivFilterRow(EmpireWorld w, List<AW3SchoolRecord> ranked)
         {
-            var row = new VisualElement();
-            row.style.flexDirection = FlexDirection.Row;
-            row.style.flexWrap = Wrap.Wrap;
-            row.style.marginBottom = 6;
-            if (includeAll)
+            var chips = new List<(string, bool, Action)> { (T($"全部文明 {ranked.Count}"), !civFilter.HasValue, () => { civFilter = null; Refresh(); }) };
+            foreach (var each in AW3SchoolCatalog.AllCivCircles)
             {
-                var allC = Arc.Chip(T($"全部文明（{ranked.Count}）"), !civFilter.HasValue, () => { civFilter = null; Refresh(); });
-                allC.style.marginRight = 4;
-                allC.style.marginBottom = 4;
-                row.Add(allC);
-            }
-            for (int i = 0; i < AW3SchoolCatalog.AllCivCircles.Length; i++)
-            {
-                var civ = AW3SchoolCatalog.AllCivCircles[i];
-                int cnt = ranked.Count(r => AW3SchoolCatalog.SchoolCivCircle(r.SchoolId) == civ);
-                bool active = civFilter.HasValue && civFilter.Value == civ;
-                string lbl = cnt > 0
-                    ? T($"{AW3SchoolCatalog.CivCircleShortName(civ)}·{cnt}")
-                    : T(AW3SchoolCatalog.CivCircleShortName(civ));
-                var chip = Arc.Chip(lbl, active, () =>
+                var civ = each;
+                int count = ranked.Count(r => AW3SchoolCatalog.SchoolCivCircle(r.SchoolId) == civ);
+                string name = AW3SchoolCatalog.CivCircleShortName(civ);
+                chips.Add((T(count > 0 ? name + " " + count : name), civFilter.HasValue && civFilter.Value == civ, () =>
                 {
                     civFilter = civ;
-                    var firstInCiv = ranked.FirstOrDefault(r => AW3SchoolCatalog.SchoolCivCircle(r.SchoolId) == civ);
-                    if (firstInCiv != null && currentPage == 1)
+                    if (currentPage == 1)
                     {
-                        selectedSchoolId = firstInCiv.SchoolId;
-                        selectedTreePersonId = -1;
-                    }
-                    else if (currentPage == 1)
-                    {
+                        var first = ranked.FirstOrDefault(r => AW3SchoolCatalog.SchoolCivCircle(r.SchoolId) == civ);
                         var defs = AW3SchoolCatalog.GetSchoolsForCiv(civ);
-                        if (defs.Count > 0) { selectedSchoolId = defs[0].Id; selectedTreePersonId = -1; }
+                        if (first != null) { selectedSchoolId = first.SchoolId; selectedTreePersonId = -1; }
+                        else if (defs.Count > 0) { selectedSchoolId = defs[0].Id; selectedTreePersonId = -1; }
                     }
                     Refresh();
-                });
-                chip.style.marginRight = 4;
-                chip.style.marginBottom = 4;
-                if (cnt == 0 && !active) chip.style.opacity = 0.55f;
-                row.Add(chip);
+                }));
             }
-            return row;
+            Chips(chips.ToArray());
         }
 
         VisualElement PolicyMeter(string label, float fraction, Color colour)

@@ -28,6 +28,8 @@ public class TemporaryPushProgress
     public TemporaryFactionType TfType = TemporaryFactionType.供养宗室;
     public int Progress = 0;
     public long pusher = -1L;
+    // 推动者的族谱身份(2026-12-02 君主改纯数据：推动的国君多半没有实体，落成、并回会换人物编号，照族谱身份跟上；旧档 -1)
+    public long pusher_identity = -1L;
     public List<(double date, long actor, int duration)> Supporters = new  List<(double, long, int)>();
     public double StartTimestamp = -1L;
     public TemporaryFaction PendingClaim;
@@ -54,8 +56,25 @@ public class TemporaryPushProgress
     /// <returns></returns>
     public Person GetPusher()
     {
-        return EmpireWorld.Current.PersonByKey(pusher);
+        return GetPusherPerson().Body;
     }
+
+    // 推动者这个人(成员国的国君，多半没有实体，见 KingdomRulers)：名望、政绩、派系都按人读
+    public PersonView GetPusherPerson()
+    {
+        if (pusher <= 0 && pusher_identity <= 0) return default;
+        PersonView person = PersonView.Of(pusher, pusher_identity);
+        if (!person.Alive) return default;
+        if (person.Identity != null && person.Identity.id > 0) pusher_identity = person.Identity.id;
+        if (person.Id > 0) pusher = person.Id;
+        return person;
+    }
+
+    // 推动者的国：他君临的那个成员国
+    private static Realm RealmOf(PersonView person) => KingdomRulers.RealmOf(person);
+
+    private static FixedFaction FactionOf(PersonView person) =>
+        person.Body != null ? person.Body.GetFaction() : FactionPeople.FactionOf(person, RealmOf(person)?.GetEmpire());
     /// <summary>
     /// 为当前诉求添加支持者
     /// </summary>
@@ -77,6 +96,7 @@ public class TemporaryPushProgress
         StartedToPushTf = false;
         Progress = 0;
         pusher = -1L;
+        pusher_identity = -1L;
         StartTimestamp = -1L;
         Supporters?.Clear();
         PendingClaim = null;
@@ -85,21 +105,25 @@ public class TemporaryPushProgress
     /// 开始推动
     /// </summary>
     /// <param name="pActor"></param>
-    public void StartToPush(Person pActor, TemporaryFactionType tfType)
+    public void StartToPush(Person pActor, TemporaryFactionType tfType) => StartToPush(PersonView.Of(pActor), tfType);
+
+    public void StartToPush(PersonView person, TemporaryFactionType tfType)
     {
-        if (StartedToPushTf || !IsLocalPusher(pActor)) return;
-        var faction = pActor.GetFaction();
+        if (StartedToPushTf || !IsLocalPusher(person)) return;
+        Realm realm = RealmOf(person);
+        var faction = FactionOf(person);
         var template = faction?.TemporaryFactions?.Find(tf => tf != null && tf.type == tfType);
         if (faction == null || faction.Ban || template == null || !template.Active || !template.canBePushByLocal ||
             template.CountDown > 0 || template.IsStarted()) return;
         var request = template.Clone(faction);
-        request.SetEmpire(pActor.Realm.GetEmpire());
-        request.SetKingdom(pActor.Realm);
+        request.SetEmpire(realm.GetEmpire());
+        request.SetKingdom(realm);
         request.pusherType = EntityKind.Realm;
-        if (!request.CheckLocalCondition(pActor.Realm) || !request.CheckTarget()) return;
+        if (!request.CheckLocalCondition(realm) || !request.CheckTarget()) return;
         PendingClaim = request;
         Supporters = new List<(double date, long actor, int duration)>();
-        pusher = pActor.Key;
+        pusher = person.Id;
+        pusher_identity = person.Identity?.id ?? -1L;
         TfType = tfType;
         StartTimestamp = GameClock.Now;
         StartedToPushTf = true;
@@ -109,21 +133,20 @@ public class TemporaryPushProgress
     /// 推动诉求
     /// </summary>
     /// <param name="pActor"></param>
-#if EC_PENDING
     public void Push(Person pActor)
     {
         if (pActor?.Key == pusher) PushOneMonths();
     }
-#endif
-    public int ConsumeInfluenceAndCalcAdd(Person actor)
+    public int ConsumeInfluenceAndCalcAdd(Person actor) => ConsumeInfluenceAndCalcAdd(PersonView.Of(actor));
+
+    // 按人扣名望(没有实体的国君扣族谱里记的名望，见 PersonView.AddRenown)
+    public int ConsumeInfluenceAndCalcAdd(PersonView person)
     {
-        if (actor == null || actor.IsGone()) return 0;
-        if (actor.Record == null || actor.Renown < InfluenceCostPerMonth) return 0;
-        actor.Renown -= InfluenceCostPerMonth;
-        return CalcPolicyProgressAdd(actor.GetIdentity()?.TotalPerformance ?? 0, Progress);
+        if (!person.Alive || person.Renown < InfluenceCostPerMonth) return 0;
+        person.AddRenown(-InfluenceCostPerMonth);
+        return CalcPolicyProgressAdd(person.GetIdentity()?.TotalPerformance ?? 0, Progress);
     }
 
-#if EC_PENDING
     public int PushOneMonths()
     {
         if (!StartedToPushTf) return 0;
@@ -131,17 +154,20 @@ public class TemporaryPushProgress
         if (Progress >= 100) { Execute(); return 0; }
         if (StartTimestamp >= 0 && GameClock.MonthsSince(StartTimestamp) < 1) return 0;
         int totalAdd = 0;
-        var pusherActor = GetPusher();
-        totalAdd += ConsumeInfluenceAndCalcAdd(pusherActor);
+        PersonView pusherPerson = GetPusherPerson();
+        totalAdd += ConsumeInfluenceAndCalcAdd(pusherPerson);
+        Empire pusherEmpire = RealmOf(pusherPerson)?.GetEmpire();
+        FixedFaction pusherFaction = FactionOf(pusherPerson);
 
         Supporters ??= new List<(double date, long actor, int duration)>();
         for (int i = Supporters.Count - 1; i >= 0; i--)
         {
             var record = Supporters[i];
-            var supporter = EmpireWorld.Current.PersonByKey(record.actor);
-            if (supporter == null || supporter.IsGone() || record.duration <= 0 ||
-                supporter.Realm?.GetEmpire() != pusherActor.Realm.GetEmpire() ||
-                supporter.GetFaction() != pusherActor.GetFaction() || supporter.Key == pusher)
+            // 支持者按人认(纯净地图下落成办事的人租约过了就并回人口，并回后照旧算数，见 CourtBodies)
+            PersonView supporter = PersonView.Of(record.actor, -1L);
+            if (!supporter.Exists || !supporter.Alive || record.duration <= 0 ||
+                supporter.Realm?.GetEmpire() != pusherEmpire ||
+                FactionOf(supporter) != pusherFaction || supporter.Id == pusher)
             {
                 Supporters.RemoveAt(i);
                 continue;
@@ -170,15 +196,15 @@ public class TemporaryPushProgress
     {
         if (!StartedToPushTf || Progress < 100) return;
         if (!ValidateRequest()) { Stop(); return; }
-        var pPusher = GetPusher();
-        Realm kingdom = pPusher.Realm;
-        var faction = pPusher.GetFaction();
+        PersonView pPusher = GetPusherPerson();
+        Realm kingdom = RealmOf(pPusher);
+        var faction = FactionOf(pPusher);
         var claim = faction.TemporaryFactions.Find(tf => tf != null && tf.type == TfType);
         var empire = kingdom.GetEmpire();
         if (empire.RunningTemporaryFaction?.IsStarted() == true || claim.IsStarted() || claim.CountDown > 0) return;
         var factions = empire.CoreKingdom?.GetRegime()?.GetPlayerFactions();
         if (factions == null || factions.Any(f => f?.TemporaryFactions?.Any(tf => tf?.IsStarted() == true) == true)) return;
-        if (claim.ShowAsPlot && empire.Emperor?.Plot?.IsActive() == true) return;
+        if (claim.ShowAsPlot && EmpireCraft.Core.Schemes.Busy(empire.EmperorPerson)) return;
         claim.SetEmpire(empire);
         claim.SetKingdom(kingdom);
         claim.pusherType = EntityKind.Realm;
@@ -187,17 +213,17 @@ public class TemporaryPushProgress
         claim.Start();
         if (claim.IsStarted()) Stop();
     }
-#endif
 
     // 诉求天平页(用户 2026-11-10 "推动诉求也要加天平页面")：推动者这个月能加几点(按政绩分档，近满减速)、
     // 名望够不够付这个月、照眼下的名望还要几个月推满(不计以后的年入；推不满时 months = -1)
     public (int add, int performance, bool affordable, int months) Outlook()
     {
-        Person actor = GetPusher();
-        if (!StartedToPushTf || actor?.Record == null || actor.IsGone()) return (0, 0, false, -1);
+        PersonView actor = GetPusherPerson();
+        if (!StartedToPushTf || !actor.Alive) return (0, 0, false, -1);
         double performance = actor.GetIdentity()?.TotalPerformance ?? 0;
         int add = CalcPolicyProgressAdd(performance, Progress);
-        int renown = actor.Renown, progress = Progress, months = 0;
+        int had = actor.Renown;
+        int renown = had, progress = Progress, months = 0;
         while (progress < 100 && months < 1200)
         {
             if (renown < InfluenceCostPerMonth) { months = -1; break; }
@@ -205,31 +231,34 @@ public class TemporaryPushProgress
             progress += CalcPolicyProgressAdd(performance, progress);
             months++;
         }
-        return (add, (int)performance, actor.Renown >= InfluenceCostPerMonth, months);
+        return (add, (int)performance, had >= InfluenceCostPerMonth, months);
     }
 
-    public static bool IsLocalPusher(Person actor)
+    public static bool IsLocalPusher(Person actor) => actor != null && !actor.IsGone() && IsLocalPusher(PersonView.Of(actor));
+
+    public static bool IsLocalPusher(PersonView person)
     {
-        if (actor == null || actor.IsGone() || !actor.IsRuler()) return false;
-        var kingdom = actor.Realm;
+        if (!person.Alive) return false;
+        // 成员国的国君按人认(君主改纯数据的国里君主多半没有实体，见 KingdomRulers)
+        var kingdom = KingdomRulers.RealmOf(person);
         var empire = kingdom?.GetEmpire();
         return empire != null && !empire.IsGone() && kingdom != empire.CoreKingdom &&
-            kingdom.Ruler == actor && !kingdom.IsAtWarWith(empire.CoreKingdom);
+            !kingdom.IsAtWarWith(empire.CoreKingdom);
     }
 
     private bool ValidateRequest()
     {
-        var actor = GetPusher();
+        PersonView actor = GetPusherPerson();
         if (!IsLocalPusher(actor) || PendingClaim == null || PendingClaim.type != TfType) return false;
-        var faction = actor.GetFaction();
+        Realm realm = RealmOf(actor);
+        var faction = FactionOf(actor);
         var template = faction?.TemporaryFactions?.Find(tf => tf != null && tf.type == TfType);
         if (faction == null || faction.Ban || template == null || !template.Active || !template.canBePushByLocal ||
-            PendingClaim.factionID != faction.GetID() || PendingClaim.EmpireID != actor.Realm.GetEmpire().Key ||
-            PendingClaim.KingdomID != actor.Realm.Key) return false;
-        return PendingClaim.CheckLocalContinue(actor.Realm) && PendingClaim.CheckContinue() && PendingClaim.CheckTarget();
+            PendingClaim.factionID != faction.GetID() || PendingClaim.EmpireID != realm.GetEmpire().Key ||
+            PendingClaim.KingdomID != realm.Key) return false;
+        return PendingClaim.CheckLocalContinue(realm) && PendingClaim.CheckContinue() && PendingClaim.CheckTarget();
     }
 
-#if EC_PENDING
     public static void TrySubmitReadyRequests(Empire empire)
     {
         foreach (var request in empire.kingdoms_list.Where(k => k != null && !k.IsGone() && k != empire.CoreKingdom)
@@ -240,7 +269,6 @@ public class TemporaryPushProgress
             if (empire.RunningTemporaryFaction?.IsStarted() == true) return;
         }
     }
-#endif
 
     public override string ToString ()
     {
@@ -272,6 +300,12 @@ public static partial class KingdomExtension
         // 穿越政体(见 TransmigrantSystem)：元老院席位、执委会主席任期、阶段与出版指导小组；别的国家为空
         public EmpireCraft.Core.TransmigrantState transmigrant;
         public bool ShouldSerializetransmigrant() => transmigrant != null;
+        // 国旗的王朝、五德与错开号(见 KingdomFlagSystem)；没挂过生成旗的国家为空
+        public EmpireCraft.Core.FlagState flag_state;
+        public bool ShouldSerializeflag_state() => flag_state != null;
+        // 历年城数，变了才记(国史页画曲线用，见 NationAnnals.YearlyMarks)
+        public List<EmpireCraft.Core.CityMark> city_marks;
+        public bool ShouldSerializecity_marks() => city_marks is { Count: > 0 };
         // 殖民地(见 ColonySystem)：宗主国、总督府还是特许公司、总督、离心；不是殖民地的为空
         public EmpireCraft.Core.ColonyState colony;
         public bool ShouldSerializecolony() => colony != null;
@@ -350,6 +384,14 @@ public static partial class KingdomExtension
         public bool scenario_autonomy;
         // 剧本写明的属地、宗主国不在图上(东亚半幅里的葡属澳门、英属香港……)：不算本天下的地方武装(见 WarlordEraSystem.Dependent)
         public bool scenario_dependent;
+        // 剧本写明的主权国家(1950 的朝鲜半岛两国、东欧诸国)：都城虽在别国的天下里，也不算那个天下的地方武装，
+        // 不随"统一""易帜"并进去(见 WarlordEraSystem.IsLocalHolder)
+        public bool scenario_sovereign;
+        // 这样的属地在剧本里的地名("简体|英文|繁体")：独立后用它起名(见 ColonySystem.ReleaseAbsent)
+        public string scenario_place = "";
+        // 帝国核心：行政区称"路"(宋、金。用户 2026-12-11 "宋朝是路，唐朝是道")。三省六部阶段的地方称谓照宋制改：路、京畿路、转运使、知县、知府
+        // (见 DynastyNaming.NamingStage)；剧本开局按本国行政区名设(见 WorldMapScenario.QueueAfterLoad)
+        public bool circuit_lu;
         // 剧本给的简称("简体|英文|繁体")：属地国号"某属某地"的那个"某"(见 ColonySystem.Abbrev)
         public string country_abbrev;
         // 立国出身(见 StateModernization)：1 从共和国分出、共和派起事或剧本按文化立(本文化已废君就能一立国即现代政体)；
@@ -370,6 +412,9 @@ public static partial class KingdomExtension
         public double religion_converted_at = -1d;
         public double persecution_at = -1d;
         public long HeirID = -1L;
+        // 储君的族谱身份编号(2026-12-01 立储不落成)：储君按人认，可以是地图上没有实体的族谱人(虚拟族人)，即位时才落成。
+        // 有实体的储君两样都记；旧档只有 HeirID，读储君时补上(见 GetHeirPerson)
+        public long heir_identity = -1L;
         // 上次记入日志的接班人(族谱身份编号)：同一人反复复查不再重复记"已选定接班人"
         public long logged_heir_identity = -1L;
         // 军团(见 CorpsSystem)与番号计数
@@ -382,13 +427,21 @@ public static partial class KingdomExtension
         public int fleet_serial;
         // 钦定储君(见册立储君)：仍在世、可继位、还是先君子嗣时越过继承法次序
         public long designated_heir_id = -1L;
-        // 剧本点名的继承名单(见 ScenarioEventSystem 的 heir)：优先于继承法，头一位还能继位的就是储君
+        // 钦定储君的族谱身份编号：没有实体的族谱人也能钦定(秘密立储按才具暗定，见 LateImperialSystem)；读写走 DesignateHeir 等
+        public long designated_heir_identity = -1L;
+        // 剧本点名的继承名单(见 ScenarioEventSystem 的 heir)：优先于继承法，头一位还能继位的就是储君。
+        // 2026-12-01 第 6 期起按族谱身份记(scripted_heir_identities，名单上的人可以是没有实体的族谱人，即位时才落成)；
+        // scripted_heirs 留作单位编号表：名单上眼下在地图上的人(见 SyncScriptedHeirs)，旧档只有它(读名单时按单位编号认回族谱身份)，
+        // Layer/Empire.cs、PartialEnfeoffment 照旧按它认
         public List<long> scripted_heirs;
+        public List<long> scripted_heir_identities;
         // 天下朝贡(见 TianxiaSystem.Tribute)：仰慕哪个天下的共主而来朝(主核心编号)；-1 = 不是
         public long tianxia_tributary_lead = -1L;
         // 下一位君主怎么继的位(废立、兵变、争位，见 PrinceStruggleSystem.Note)：新君即位时写进纪年
         public string succession_note = "";
         public long succession_note_actor = -1L;
+        // 同上，按族谱身份记(没有实体的储君即位落成后单位编号换了，按身份认)
+        public long succession_note_identity = -1L;
         // 正在闹大饥荒(三成以上的城连荒两年，见 FamineUnrestSystem)
         public bool great_famine;
         // 灾年轮次(见 DisasterSystem；按政权，帝国记在核心王国)：上次判定、上次中灾以上、上次大灾、上次作为政权被看到的时间；
@@ -414,6 +467,10 @@ public static partial class KingdomExtension
         // 以前不存，读一次档全部回到模板默认：律令制默认有外交权、科举选任，州郡、封国全被判成军府
         public Dictionary<string, int> saved_regime_options;
         public RegimeType saved_regime_options_type;
+        // 存的税级是哪一种编号：0 旧四级，Regime.TaxScaleVersion 七级(见 TaxLevel)
+        public int saved_tax_scale;
+        // 本国自定的基础税率(0.01~1，见 KingdomTax)；-1 = 没定过，照帝国的或默认
+        public float own_tax_rate = -1f;
         // 野战军饷按月开票的尾数(见 CorpsSystem.PayUpkeep)
         public double corps_upkeep_carry;
         // 战时多出来的军饷的月结尾数(见 CorpsSystem.PayUpkeep，记"战争开支")
@@ -435,10 +492,19 @@ public static partial class KingdomExtension
         public bool muster_goal_locked;
         public bool muster_announce;
         public bool muster_wide;
+        // 开战后的善后由发起的那一处自己做(见 WarMuster.Declare 的 after)；集结期间每月按哪道闸看还打不打(WarMuster.Gate)；不许不战而降
+        public bool muster_custom;
+        public int muster_gate;
+        public bool muster_no_deter;
+        // 战后结算(见 WarSettlement)：这一国打输了、还没了结的仗
+        public List<EmpireCraft.Core.WarSettlementData> settlements;
         // 察觉邻国大军集结、预先设防的时间(见 CityPopulationSystem.Alert、FrontSystem.Forewarned)
         public double forewarned_at = -1d;
         // 质子(见 HostageSystem)：送去为质的人、在哪一国为质、哪年送的、质子回国即位的时间
         public long hostage_actor_id = -1L;
+        // 质子的族谱身份编号(2026-12-01 质子按人认)：送质不落成，没有实体的储君、子女也能入质；人并回人口照样在质。
+        // 旧档只记了单位编号(hostage_actor_id)，读质子时按编号认回补上(见 HostageSystem.Hostage)
+        public long hostage_identity = -1L;
         public long hostage_holder_id = -1L;
         public double hostage_since = -1d;
         public double hostage_crowned_at = -1d;
@@ -494,6 +560,7 @@ public static partial class KingdomExtension
         public string core_name_source = "";
         // Player-facing overrides are kept separate so clearing them restores automatic naming.
         public string custom_country_name = "";
+        public string custom_country_prefix = "";
         public string custom_country_suffix = "";
         // 简称：地图铭牌和平时提到的国名，全称仍是国号加后缀(澳宋：全称大宋澳洲行在，简称澳宋帝国)；改国号时清掉
         public string custom_country_short_name = "";
@@ -577,6 +644,11 @@ public static partial class KingdomExtension
         // 天下大势(见 UnificationSystem)：开始统一战争的时间、统一完成的时间(-1 没有)
         public double unify_since = -1d;
         public double unified_at = -1d;
+        // 争的是哪个天下、统一的是哪个天下(空：旧档，见 UnificationSystem.AdoptRealms)；占比上回有进展时是多少、哪一年
+        public string unify_realm = "";
+        public string unified_realm = "";
+        public float unify_mark;
+        public double unify_mark_at = -1d;
         // 剧本定下的入主(世界地图后金入关称大清，见 CompositeEmpireService.ScriptedConquestName)：入主华夏时的国号、据有即算入关的城
         public string scripted_conquest_name = "";
         // 汉化的行政区名(剧本的都护府：安西、北庭……，"简体|英文|繁体"；用户 10-30 "把他作为一个汉化的行政区，独立后可以恢复
@@ -592,7 +664,10 @@ public static partial class KingdomExtension
         public long petty_rebel_origin = -1L;
         public double petty_rebel_since = -1d;
         public int empire_formation_stronger_rivals = 0;
-        // 最近一次称帝失败的时间(十年冷却)与最近一次战败的时间(筹备期间战败即失败)。
+        // 筹备开始时的城数与都城(兵败失威只算丢了都城或三成以上的城，见 EmpireFormationService.OnWarLost)
+        public int empire_formation_start_cities = 0;
+        public long empire_formation_start_capital = -1L;
+        // 最近一次称帝失败的时间(五年冷却)与最近一次大败的时间(筹备期间大败即失败)。
         public double empire_formation_failed_timestamp = -1d;
         public double empire_formation_lost_war_timestamp = -1d;
         // 对某个新帝国称帝不服而记仇：好感下降量随时间在二十年内线性恢复。
@@ -620,12 +695,44 @@ public static partial class KingdomExtension
         // 封建共主去世后，按长幼分给这个王国的继承人(分割继承)。
         public long union_leader_kingdom_id = -1L;
         public long union_partition_heir_id = -1L;
+        // 共主继承人按族谱身份记(2026-12-01 第 5 期)：君主去世时只记人、不落成，即位那一刻才落成复核(见 PersonalUnionService)；
+        // 旧档与即位检查只记了单位编号的照单位编号认
+        public long union_partition_heir_identity = -1L;
+        // 记下继承人的那位先君(族谱身份)：记下的继承人即位时落成复核不过，按他的子女长幼顺延
+        public long union_heir_parent_identity = -1L;
+        // 西方恶名(攻占别国的城累加、每年衰减)与反霸同盟(本国加入的、针对哪国，何时)，见 WesternRealm
+        public float west_infamy;
+        // 上回年度结算见到的君主(族谱身份；见 WesternRealm.YearlySuccessions，看换没换君)
+        public long west_ruler_key = -1L;
+        // 西方雄主一席(见 WesternRealm.YearlyConquerorSeat)：点中的君主(族谱身份；-1 = 不是)、本国上一位雄主何时身后
+        public long west_conqueror_ruler = -1L;
+        public double west_conqueror_ended = -1d;
+        // 西方一代只取一块王国法理(见 WesternRealm.MayTake)：哪位君主(族谱身份)、取的哪一块；-1 = 还没取
+        public long west_take_ruler = -1L;
+        public long west_take_title = -1L;
+        // 分封制之国上回年度结算见到的君主(族谱身份；见 ZhouSuccession.Yearly，看换没换君)
+        public long zhou_ruler_key = -1L;
+        // 华夏之国握过的王国法理(法理 id → 最后一回握着的时间；见 HuaxiaClaims，故土之名)
+        public Dictionary<long, double> held_titles;
+        public long west_coalition_against = -1L;
+        public double west_coalition_since = -1d;
+        // 共主日久(见 WesternRealm)：本国与别国同奉一君从何时起、经历了几位共主、上一位共主
+        public double union_shared_since = -1d;
+        public int union_shared_reigns;
+        public long union_shared_ruler = -1L;
+        // 西方帝号等级(见 WesternTitles)：0 王国、1 诸王之王、2 帝国；算过没有；不足现等级从何时起(满宽限才降)
+        public int west_rank;
+        public bool west_rank_known;
+        // 剧本开局即持普世之名的(神圣罗马，见 WorldMapScenario.Hallow)：建国就定为帝国，得名后清掉
+        public bool west_destined_emperor;
+        public double west_rank_short_since = -1d;
         // 姻亲之国(见 RoyalMarriageSystem)：对方国家 id → 联姻时间，二十年内互不开战
         public Dictionary<long, double> marriage_pacts = new();
         // 移民的积怨(见 MigrationRelations)：哪国(帝国按核心)抽走本国人口、往本国驱逐人口，何时
         public Dictionary<long, double> migration_drained = new();
         public Dictionary<long, double> migration_expelled = new();
         public long union_city_state_heir_id = -1L;
+        public long union_city_state_heir_identity = -1L;
         public bool union_city_state_local_succession;
         public long union_alliance_leader_kingdom_id = -1L;
         public long feudal_overlord_kingdom_id = -1L;
@@ -639,6 +746,24 @@ public static partial class KingdomExtension
         public double feudal_vassal_since = -1d;
         public double feudal_annex_failed_at = -1d;
         public double feudal_last_control_timestamp = -1d;
+        // 附庸离心(见 VassalLoyalty)：离心 0–100；宗主立特许约的时间；上回行礼时的宗主之君、本国之君(族谱身份)；
+        // 最近脱离的宗主与时间；改投而来的原是谁家的附庸
+        public float vassal_grudge;
+        public double vassal_charter_at = -1d;
+        public long vassal_homage_lord = -1L, vassal_homage_self = -1L;
+        public long vassal_left_lord = -1L;
+        public double vassal_left_at = -1d;
+        public long vassal_switched_from = -1L;
+        // 封建王国的王权 0–100(见 RoyalPower；-1 = 没算过)、上回有大领主自成一国的时间
+        public float royal_power = -1f;
+        public double royal_split_at = -1d;
+        // 弃权之约(对方国 id → 到期时间，见 ClaimRenunciation)
+        public Dictionary<long, double> renounced_claims;
+        // 君主被俘(见 RoyalCaptivity)：在哪国手里、是哪位君主(族谱身份)、何时被俘、赎金应付与已付
+        public long captive_holder = -1L;
+        public long captive_ruler = -1L;
+        public double captive_since = -1d;
+        public long ransom_due, ransom_paid;
         // 土地制度属于政权本身，不依赖其是否加入或建立帝国。
         public bool private_land_market_open = false;
         public bool fugitive_household_law_enacted = false;
@@ -651,6 +776,8 @@ public static partial class KingdomExtension
         public double banner_city_at = -1d;
         public bool banner_fugitive_law;
         public int banner_stipend;
+        // 上回八旗年结(发旗饷、典卖旗地、怨气、联姻、闯关东)的时间
+        public double banner_year_at = -1d;
         public int banner_unpaid_years;
         // 入关三政(见 BannerSystem.Conquest)：入关(都城移进属地之城)的时间、圈了几次、永停圈地、剃发易服的时间、放宽逃人法
         public double banner_entered_at = -1d;
@@ -839,10 +966,18 @@ public static partial class KingdomExtension
         Empire owner = kingdom.GetEmpire();
         if (owner != null) FactionClassSystem.UpdateEmpire(owner, configuredFactions);
         else FactionClassSystem.UpdateRealm(InstitutionRealm.Of(kingdom), configuredFactions);
+        // 朝堂(不开议会、没有政党)：占比向实力应得靠拢，不再人人都涨(见 FactionStrengthSystem)
+        if (owner != null && FactionStrengthSystem.Applies(owner))
+        {
+            kingdom.ReconcileFactionRatios(configuredFactions);
+            data.faction_ratio_growth_progress?.Clear();
+            return FactionStrengthSystem.Pull(kingdom, owner, configuredFactions);
+        }
         List<(FixedFaction faction, Person leader, int influence)> activeFactions = configuredFactions
             .Where(faction => !faction.Ban)
             .Select(faction => (faction, leader: faction.GetLeader(),
-                influence: Mathf.Max(0, faction.GetLeader()?.Renown ?? 0)))
+                // 首领名望按人物视图读(纯净地图下首领可以没有实体)
+                influence: Mathf.Max(0, faction.GetLeaderPerson().Renown)))
             .OrderBy(entry => entry.influence)
             .ThenBy(entry => entry.faction.GetID())
             .ToList();
@@ -1184,7 +1319,7 @@ public static partial class KingdomExtension
     {
         kingdom.GetOrCreate().main_crime = type;
         kingdom.GetOrCreate().main_crime_recorded = true;
-        kingdom.GetOrCreate().main_crime_actor_id = kingdom.Ruler?.Key ?? -1L;
+        kingdom.GetOrCreate().main_crime_actor_id = kingdom.RulerPerson().Id;
     }
 
     public static void StartMaintainGoodOpinion(this Realm kingdom)
@@ -1213,8 +1348,10 @@ public static partial class KingdomExtension
     public static bool HasMainCrime(this Realm kingdom)
     {
         var data = kingdom.GetOrCreate();
-        return kingdom.Ruler != null &&
-               (data.main_crime_actor_id < 0 || data.main_crime_actor_id == kingdom.Ruler.Key) &&
+        // 罪魁按人认(没有实体的国君也背得起罪名，见 KingdomRulers)
+        PersonView ruler = kingdom.RulerPerson();
+        return ruler.Exists &&
+               (data.main_crime_actor_id < 0 || data.main_crime_actor_id == ruler.Id) &&
                (data.main_crime_recorded || data.main_crime != default);
     }
     public static void RemoveMainCrime(this Realm kingdom)
@@ -1225,29 +1362,31 @@ public static partial class KingdomExtension
     }
     public static void EndProgress(this Realm k)
     {
-        if (k?.Ruler == null) return;
+        if (k == null || !k.HasRulerPerson()) return;
         var progressObject = k.GetOrCreate().PushProgress;
-        progressObject.Stop();
+        progressObject?.Stop();
     }
-#if EC_PENDING
     public static void PushProgress(this Realm k, TemporaryFactionType? type = null)
     {
-        if (k?.Ruler == null) return;
+        // 推动者按人认(成员国的国君多半没有实体)：名望扣在这个人身上(见 TemporaryPushProgress.GetPusherPerson)
+        PersonView ruler = k.RulerPerson();
+        if (!ruler.Alive) return;
         var progressObject = k.GetOrCreate().PushProgress ??= new TemporaryPushProgress();
-        if (!TemporaryPushProgress.IsLocalPusher(k.Ruler)) { progressObject.Stop(); return; }
-        if (!progressObject.StartedToPushTf && k.Ruler.Renown >= TemporaryPushProgress.InfluenceCostPerYear)
+        if (!TemporaryPushProgress.IsLocalPusher(ruler)) { progressObject.Stop(); return; }
+        if (!progressObject.StartedToPushTf && ruler.Renown >= TemporaryPushProgress.InfluenceCostPerYear)
         {
-            if (type.HasValue) progressObject.StartToPush(k.Ruler, type.Value);
+            if (type.HasValue) progressObject.StartToPush(ruler, type.Value);
             else
             {
-                var claims = k.Ruler.GetFaction()?.TemporaryFactions?.Where(tf => tf != null && tf.Active &&
+                var claims = (ruler.Body != null ? ruler.Body.GetFaction() : FactionPeople.FactionOf(ruler, k.GetEmpire()))
+                    ?.TemporaryFactions?.Where(tf => tf != null && tf.Active &&
                     tf.canBePushByLocal && tf.CountDown <= 0 && !tf.IsStarted()).ToList();
                 if (claims != null)
                 {
                     claims.Shuffle();
                     foreach (var claim in claims)
                     {
-                        progressObject.StartToPush(k.Ruler, claim.type);
+                        progressObject.StartToPush(ruler, claim.type);
                         if (progressObject.StartedToPushTf) break;
                     }
                 }
@@ -1255,7 +1394,6 @@ public static partial class KingdomExtension
         }
         progressObject.PushOneMonths();
     }
-#endif
     public static void SystemChange(this Realm kingdom)
     {
         kingdom.GetOrCreate().last_system_change_timestamp = GameClock.Now;
@@ -1503,7 +1641,7 @@ public static partial class KingdomExtension
         {
             if (population / 3 > (abstracted ? CityPopulationSystem.Households(empire) : empire.GetUnits().Count()))
             {
-                k.GetOrCreate().leave_taken_alliance_preference += 0.05f;
+                k.GetOrCreate().leave_taken_alliance_preference += 0.05f * CoTitleSystem.LeaveFactor(k, empire);
             }
         }
 
@@ -1519,7 +1657,7 @@ public static partial class KingdomExtension
             return;
         }
         if (overlordPower > 0d && tributaryPower > overlordPower * 0.5d)
-            k.GetOrCreate().leave_taken_alliance_preference += 0.1f;
+            k.GetOrCreate().leave_taken_alliance_preference += 0.1f * CoTitleSystem.LeaveFactor(k, empire);
 
         if (!(k.GetOrCreate().leave_taken_alliance_preference >= 1.0)) return;
         k.RemoveTakenAlliance();
@@ -1528,8 +1666,9 @@ public static partial class KingdomExtension
         if (core.GetMoney() <= 0) return;
         if (!empire.CanStartPunitiveWar(k)) return;
         if (!(possibility < 0.2f)) return;
-        var war = EmpireWorld.Current.StartWar(core, k, WarKinds.Normal);
-        war?.SetEmpireWarType(EmpireWarType.伐不臣);
+        // 先集结再开战(见 WarMuster)
+        EmpireCraft.Core.WarMuster.Declare(core, k, EmpireWarType.伐不臣, announce: false,
+            gate: EmpireCraft.Core.WarMuster.Gate.Law);
     }
 
     public static bool CanStartPunitiveWar(this Empire empire, Realm target, float minimumAdvantage = 1.2f)
@@ -1693,6 +1832,9 @@ public static partial class KingdomExtension
         {
             return;
         }
+        // 世界法则「禁止AI朝贡」：新称臣纳贡一律在这里兜底(以前只拦 TributaryRelations.Submit，谋划投靠、游牧称臣、
+        // 攻下都城迫使朝贡、称帝时盟友称臣、埃米尔分离等都绕过去；用户 2026-12-08"世界法则不生效")。神力、外交面板、剧本放行
+        if (DiplomacyLaws.TributeBlocked && !DiplomacyLaws.Scenario) return;
         // Force may bypass diplomatic/de-jure eligibility after a tribute war, but a rebel
         // polity can never return to its original empire even as a tributary.
         if (k.HasRebelledAgainst(empire) || !RealmDiplomacySystem.CanChooseOverlord(k)) return;
@@ -1893,22 +2035,25 @@ public static partial class KingdomExtension
                 Empire empire = kingdom.GetEmpire();
                 if (empire == null) return false;
                 if (kingdom.IsEmpire()) return false;
-                if (!kingdom.HasRuler()) return false;
-                if (!SpecificClanManager.SameLineage(kingdom.Ruler.GetSpecificClan(), empire.EmpireSpecificClan))
+                if (!kingdom.HasRulerPerson()) return false;
+                if (!SpecificClanManager.SameLineage(kingdom.RulerPerson().Identity?._specificClan, empire.EmpireSpecificClan))
                 {
                     var preKing = kingdom.People.Find(a=>SpecificClanManager.SameLineage(a.GetSpecificClan(), empire.EmpireSpecificClan));
-                    // 纯净地图下宗室多是虚拟族人：本国地图上没有就从皇族世系里落成一位在本国的成年人(以前直接作罢)
+                    // 纯净地图下宗室多是虚拟族人：本国地图上没有就从皇族世系里落成一位在本国的成年人(以前直接作罢)。
+                    // 真起兵才落成：没有法理可号召(下面起不了兵)的先作罢，免得落成了又用不上
+                    if (preKing == null && !kingdom.HasMainTitle() && kingdom.Capital?.hasTitle() != true) return false;
                     preKing ??= EmpireCraft.Core.KinRoster.RealizeAdultKin(empire.EmpireSpecificClan,
-                        realm => realm == kingdom, a => a.Alive && !a.IsRuler() && a.IsAdult() && a.Realm == kingdom);
+                        realm => realm == kingdom, a => a.Alive && !a.IsRulerPerson() && a.IsAdult() && a.Realm == kingdom);
                     if (preKing==null) return false;
-                    kingdom.SetRuler(preKing);
+                    KingdomRulers.Appoint(kingdom, preKing);
                 }
                 if (!kingdom.HasMainTitle())
                 {
                     if (kingdom.Capital.hasTitle())
                     {
-                        kingdom.Ruler.AddOwnedTitle(kingdom.Capital.GetTitle());
-                        kingdom.Ruler.SetMainTitle(kingdom.Capital.GetTitle());
+                        // 头衔按人(见 TitleHolders)：国君没有实体也记到他名下
+                        TitleHolders.Grant(kingdom.RulerPerson(), kingdom.Capital.GetTitle());
+                        kingdom.RulerBody()?.SetMainTitle(kingdom.Capital.GetTitle());
                         kingdom.SetMainTitle(kingdom.Capital.GetTitle());
                         empire.SynchronizeLandedLegalTitles(kingdom);
                     }
@@ -1924,7 +2069,7 @@ public static partial class KingdomExtension
                 var language = LM.Language;
                 if (language == "en")
                 {
-                    kingdom.Name = $"The Regime of {kingdom.GetMainTitle().Name}'s {LM.Get("default_" + kingdom.Ruler.GetPeeragesLevel())}";
+                    kingdom.Name = $"The Regime of {kingdom.GetMainTitle().Name}'s {LM.Get("default_" + kingdom.RulerPerson().GetPeeragesLevel())}";
                 }
                 else
                 {
@@ -2267,15 +2412,7 @@ public static partial class KingdomExtension
 
     public static double GetTaxRate(this Realm k)
     {
-        var baseTax = 0.1f;
-        if (k != null && k.IsInEmpire())
-        {
-            Empire empire = k.GetEmpire();
-            if (empire != null && !empire.IsGone() && !empire.IsArchived())
-            {
-                baseTax = empire.data.TaxRate;
-            }
-        }
+        float baseTax = KingdomTax.BaseRate(k);
 
         var regime = k?.GetRegime();
         if (regime != null)
@@ -2286,11 +2423,20 @@ public static partial class KingdomExtension
                 case TaxLevel.None:
                     rate = 0.0f;
                     break;
+                case TaxLevel.VeryLow:
+                    rate = baseTax * 0.5f;
+                    break;
                 case TaxLevel.Low:
                     rate = baseTax;
                     break;
+                case TaxLevel.LowMedium:
+                    rate = baseTax + 0.1f;
+                    break;
                 case TaxLevel.Medium:
                     rate = baseTax + 0.2f;
+                    break;
+                case TaxLevel.MediumHigh:
+                    rate = baseTax + 0.3f;
                     break;
                 case TaxLevel.High:
                     rate = baseTax + 0.4f;
@@ -2299,6 +2445,8 @@ public static partial class KingdomExtension
                     rate = baseTax;
                     break;
             }
+            // 基础税率能调到十成，加上税级不能超过全部收入
+            rate = Math.Min(1f, rate);
             return IsTrueNomad(k, regime.type) ? rate * NomadTaxFactorOf(k) : rate;
         }
         return baseTax;
@@ -2475,7 +2623,9 @@ public static partial class KingdomExtension
                 foreach (var pair in ed.saved_regime_options)
                     if (pair.Key != "option_succession_law" && regime.options.TryGetValue(pair.Key, out int[] option) &&
                         option != null && option.Length > 0)
-                        option[0] = pair.Value;
+                        option[0] = pair.Key == "option_tax_level" && ed.saved_tax_scale < Regime.TaxScaleVersion
+                            ? Regime.UpgradeTaxLevelIndex(pair.Value)
+                            : pair.Value;
             ed.saved_regime_options = null;
         }
         // 旧档里游牧政体的税级可能是中、高(那时游牧也给四档)，读档压回可选的最高档：真游牧"低"，
@@ -2699,23 +2849,149 @@ public static partial class KingdomExtension
     private static bool IsRepublicCore(Realm k) =>
         k != null && k.IsEmpire() && RepublicSystem.IsRepublic(k.GetEmpire());
 
+    // 储君(2026-12-01 立储不落成)：按族谱身份认人，可以是地图上没有实体的族谱人(虚拟族人)，即位时才落成。
+    //   · GetHeir：储君的实体，没有实体(虚拟族人)、没有储君都为空——要实体才能干的事用它；
+    //   · GetHeirPerson：储君的人物视图，虚拟储君也读得到名字、年岁、身份——读名字、判身份、算砝码、界面显示用它；
+    //   · HasHeir：有储君(虚拟储君也算)。
+    // 族谱身份记着的人落成、换了单位编号，人还是那个人；没有族谱身份的(官员入继)、旧档只记了单位编号的照单位编号
+    private static Person LiveHeirBody(Realm k, Person actor) =>
+        actor != null && actor != k.Ruler && (!KingdomRulers.DataMode(k) || actor != k.RulerBody()) && !actor.IsGone() && actor.Alive && actor.IsFitToRule() ? actor : null;
+
     public static Person GetHeir(this Realm k)
     {
         if (k?.Record == null || EmpireWorld.Current?.Living == null) return null;
         var ed = k.GetOrCreate();
         if (IsRepublicCore(k)) return null;
-        Person heir = EmpireWorld.Current.PersonByKey(ed.HeirID);
-        return heir != null && heir != k.Ruler && !heir.IsGone() && heir.Alive && heir.IsFitToRule() ? heir : null;
+        if (ed.heir_identity > 0)
+        {
+            PersonalClanIdentity person = SpecificClanManager.getPerson(ed.heir_identity);
+            if (person != null) return person.is_alive && !person.is_virtual ? LiveHeirBody(k, person._actor) : null;
+        }
+        return LiveHeirBody(k, EmpireWorld.Current.PersonByKey(ed.HeirID));
     }
+
+    public static PersonView GetHeirPerson(this Realm k)
+    {
+        if (k?.Record == null || EmpireWorld.Current?.Living == null || IsRepublicCore(k)) return default;
+        var ed = k.GetOrCreate();
+        if (ed.heir_identity > 0)
+        {
+            PersonalClanIdentity person = SpecificClanManager.getPerson(ed.heir_identity);
+            if (person != null)
+            {
+                // 族谱在世：有实体的照实体判(同以前)；虚拟族人在世即算(即位落成时照实体复核，见 EmpireCraftKingdomBehCheckHeir)
+                if (KinRoster.Virtual(person)) return PersonView.Of(person);
+                Person body = person.is_alive && !person.is_virtual ? LiveHeirBody(k, person._actor) : null;
+                return body != null ? PersonView.Of(body) : default;
+            }
+        }
+        Person heir = LiveHeirBody(k, EmpireWorld.Current.PersonByKey(ed.HeirID));
+        if (heir == null)
+        {
+            // 旧档只记了单位编号、人后来并回了人口：按旧编号认回族谱身份(虚拟族人照族谱算储君)，记下族谱身份
+            // heir_identity 为 0：这个旧编号认过、认不回(以前每次读储君都重查一遍)
+            if (ed.heir_identity >= 0 || ed.HeirID < 0) return default;
+            PersonView old = PersonView.Of(ed.HeirID, -1L);
+            if (!KinRoster.Virtual(old.Identity))
+            {
+                ed.heir_identity = 0;
+                return default;
+            }
+            ed.heir_identity = old.Identity.id;
+            return PersonView.Of(old.Identity);
+        }
+        // 旧档只记了单位编号：补上族谱身份
+        if (ed.heir_identity <= 0) ed.heir_identity = heir.GetPersonalIdentity()?.id ?? -1L;
+        return PersonView.Of(heir);
+    }
+
     public static void RemoveHeir(this Realm k)
     {
         var ed = k.GetOrCreate();
         ed.HeirID = -1L;
+        ed.heir_identity = -1L;
+        // 储位变了：老死判定的储君索引作废(见 RealisticAgeSystem.HeirKingdomOf)
+        RealisticAgeSystem.OnHeirChanged();
     }
     public static bool HasHeir(this Realm k)
     {
-        return k.GetHeir() != null;
+        return k.GetHeirPerson().Alive;
     }
+
+    // 这个人是不是本国储君(有实体的比实体，族谱人比族谱身份)
+    public static bool IsHeir(this Realm k, Person actor) => actor != null && k?.GetHeir() == actor;
+
+    public static bool IsHeir(this Realm k, PersonalClanIdentity person) =>
+        person != null && k != null && k.GetHeirPerson().Identity?.id == person.id;
+
+    #region 钦定储君(册立储君、秘密立储、后宫干储、废太子)：按人记，没有实体的族谱人也能钦定
+
+    public static bool HasDesignatedHeir(this Realm k)
+    {
+        var ed = k?.GetOrCreate();
+        return ed != null && (ed.designated_heir_id >= 0 || ed.designated_heir_identity > 0);
+    }
+
+    // 钦定的那个人(人物视图)；人没了为 default(记号留着，由继承检查作废，见 EmpireCraftKingdomBehCheckHeir.DesignatedHeir)
+    public static PersonView DesignatedHeirPerson(this Realm k)
+    {
+        var ed = k?.GetOrCreate();
+        if (ed == null) return default;
+        if (ed.designated_heir_identity > 0)
+        {
+            PersonalClanIdentity person = SpecificClanManager.getPerson(ed.designated_heir_identity);
+            if (person != null) return PersonView.Of(person);
+        }
+        if (ed.designated_heir_id < 0 || EmpireWorld.Current?.Living == null) return default;
+        // 旧档只记了单位编号：按编号认人(人后来并回了人口的认回族谱身份)，记下族谱身份
+        PersonView view = PersonView.Of(ed.designated_heir_id, -1L);
+        if (view.Identity != null && view.Alive) ed.designated_heir_identity = view.Identity.id;
+        return view;
+    }
+
+    public static void DesignateHeir(this Realm k, Person actor)
+    {
+        var ed = k.GetOrCreate();
+        ed.designated_heir_id = actor?.Record != null ? actor.Key : -1L;
+        ed.designated_heir_identity = actor?.GetPersonalIdentity()?.id ?? -1L;
+    }
+
+    public static void DesignateHeir(this Realm k, PersonView person)
+    {
+        if (person.Body != null)
+        {
+            k.DesignateHeir(person.Body);
+            return;
+        }
+        var ed = k.GetOrCreate();
+        ed.designated_heir_id = -1L;
+        ed.designated_heir_identity = person.Identity?.id ?? -1L;
+    }
+
+    public static void ClearDesignatedHeir(this Realm k)
+    {
+        var ed = k.GetOrCreate();
+        ed.designated_heir_id = -1L;
+        ed.designated_heir_identity = -1L;
+    }
+
+    public static bool IsDesignatedHeir(this Realm k, Person actor)
+    {
+        if (actor?.Record == null || k == null) return false;
+        var ed = k.GetOrCreate();
+        if (ed.designated_heir_id >= 0 && ed.designated_heir_id == actor.Key) return true;
+        return ed.designated_heir_identity > 0 && actor.GetPersonalIdentity()?.id == ed.designated_heir_identity;
+    }
+
+    public static bool IsDesignatedHeir(this Realm k, PersonalClanIdentity person)
+    {
+        if (person == null || k == null) return false;
+        var ed = k.GetOrCreate();
+        if (ed.designated_heir_identity > 0) return ed.designated_heir_identity == person.id;
+        return ed.designated_heir_id >= 0 && person.is_alive && !person.is_virtual && person.actor_id == ed.designated_heir_id;
+    }
+
+    #endregion
 
 #if EC_PENDING
     public static OfficeObject[] GetAllOffices(this Realm k)
@@ -2737,13 +3013,114 @@ public static partial class KingdomExtension
     public static void SetHeir(this Realm k, Person pActor)
     {
         var ed = k.GetOrCreate();
-        if (IsRepublicCore(k))
+        // 储位变了：老死判定的储君索引作废(见 RealisticAgeSystem.HeirKingdomOf)
+        RealisticAgeSystem.OnHeirChanged();
+        if (IsRepublicCore(k) || pActor?.Record == null)
         {
             ed.HeirID = -1L;
+            ed.heir_identity = -1L;
             return;
         }
         ed.HeirID = pActor.Key;
-    }    
+        ed.heir_identity = pActor.GetPersonalIdentity()?.id ?? -1L;
+    }
+
+    // 立族谱人为储君：在地图上的照实体记；虚拟族人只记族谱身份，不落成(即位时才落成)
+    public static void SetHeir(this Realm k, PersonalClanIdentity person)
+    {
+        if (person == null || !person.is_alive)
+        {
+            k.RemoveHeir();
+            return;
+        }
+        if (KinRoster.OnMap(person))
+        {
+            k.SetHeir(person._actor);
+            return;
+        }
+        var ed = k.GetOrCreate();
+        ed.HeirID = -1L;
+        ed.heir_identity = IsRepublicCore(k) ? -1L : person.id;
+        RealisticAgeSystem.OnHeirChanged();
+    }
+
+    public static void SetHeir(this Realm k, PersonView person)
+    {
+        if (person.Body != null) k.SetHeir(person.Body);
+        else k.SetHeir(person.Identity);
+    }
+
+    #region 剧本继承名单(见 ScenarioEventSystem 的 heir、EmpireCraftKingdomBehCheckHeir.ScriptedHeir)：按族谱身份记
+
+    // 名单(族谱身份，按次序)。旧档只记了单位编号(scripted_heirs)：按单位编号认回族谱身份补上(人后来并回了人口的也认得)
+    public static List<long> ScriptedHeirIdentities(this Realm k)
+    {
+        var ed = k?.Record == null ? null : k.GetOrCreate();
+        if (ed == null) return null;
+        // 认过一回就不再认(一个都没认回也记下空名单；以前空名单当没迁过，每次都重认)
+        if (ed.scripted_heir_identities != null || ed.scripted_heirs == null || ed.scripted_heirs.Count == 0)
+            return ed.scripted_heir_identities;
+        var people = new List<long>();
+        foreach (long actorId in ed.scripted_heirs)
+        {
+            Person actor = EmpireWorld.Current?.PersonByKey(actorId);
+            if (actor?.Record != null && !actor.IsGone() && actor.Alive) actor.CheckSpecificClan(false);
+            PersonalClanIdentity person = actor?.Record != null && !actor.IsGone() ? actor.GetPersonalIdentity() : null;
+            person ??= PersonRef.Person(actorId, -1L);
+            if (person != null && !people.Contains(person.id)) people.Add(person.id);
+        }
+        ed.scripted_heir_identities = people;
+        return people;
+    }
+
+    // 上名单：没写城的立为储君，排最前；写了城的是候补，排最后(见 ScenarioPlotRules.AddHeir)；没有实体的族谱人照样记
+    public static void AddScriptedHeir(this Realm k, PersonView person, bool reserve)
+    {
+        if (k?.Record == null || !person.Alive) return;
+        person.Body?.CheckSpecificClan(false);
+        PersonalClanIdentity identity = person.Body?.GetPersonalIdentity() ?? person.Identity;
+        if (identity == null) return;
+        List<long> people = k.ScriptedHeirIdentities() ?? (k.GetOrCreate().scripted_heir_identities = new List<long>());
+        EmpireCraft.Core.ScenarioPlotRules.AddHeir(people, identity.id, reserve);
+        k.SyncScriptedHeirs();
+    }
+
+    // 单位编号表跟着名单走：名单上眼下在地图上的人(没有实体的族谱人不在里面，落成后下一回核对时补上)
+    public static void SyncScriptedHeirs(this Realm k)
+    {
+        var ed = k?.Record == null ? null : k.GetOrCreate();
+        List<long> people = ed?.scripted_heir_identities;
+        if (people == null) return;
+        ed.scripted_heirs ??= new List<long>();
+        ed.scripted_heirs.Clear();
+        foreach (long id in people)
+        {
+            PersonalClanIdentity person = SpecificClanManager.getPerson(id);
+            if (KinRoster.OnMap(person) && !ed.scripted_heirs.Contains(person.actor_id)) ed.scripted_heirs.Add(person.actor_id);
+        }
+    }
+
+    // 这个人在不在剧本继承名单上(按族谱身份；没有族谱身份的照单位编号)。给按单位编号认人的地方换用(Layer/Empire.cs 封国人选等)
+    public static bool IsScriptedHeir(this Realm k, PersonalClanIdentity person)
+    {
+        var ed = person == null || k?.Record == null ? null : k.GetOrCreate();
+        if (ed == null || ed.scripted_heir_identities is not { Count: > 0 } && ed.scripted_heirs is not { Count: > 0 }) return false;
+        return k.ScriptedHeirIdentities()?.Contains(person.id) == true;
+    }
+
+    // 按实体问(封国人选对城里的人逐个问)：名单空着直接答不是；身份按族谱的单位编号表取，不给普通人建扩展数据
+    public static bool IsScriptedHeir(this Realm k, Person actor)
+    {
+        if (actor?.Record == null || k?.Record == null) return false;
+        var ed = k.GetOrCreate();
+        if (ed.scripted_heir_identities is not { Count: > 0 } && ed.scripted_heirs is not { Count: > 0 }) return false;
+        if (ed.scripted_heirs?.Contains(actor.Key) == true) return true;
+        if (!SpecificClanManager._actorToPersonLookup.TryGetValue(actor.Key, out PersonalClanIdentity person) || person == null ||
+            person.actor_id != actor.Key) return false;
+        return k.ScriptedHeirIdentities()?.Contains(person.id) == true;
+    }
+
+    #endregion
 
     public static bool IsIndependent(this Realm kingdom)
     {
@@ -2812,7 +3189,31 @@ public static partial class KingdomExtension
     /// </summary>
     public static int CountDeJureCapacityExemptCities(this Realm kingdom)
     {
-        if (kingdom?.Cities == null || kingdom.IsGone() || !kingdom.HasRuler()) return 0;
+        if (kingdom?.Cities == null || kingdom.IsGone()) return 0;
+        // 君主纯数据的国(见 KingdomRulers)：头衔按人认(TitleHolders)，国君没有实体照样免额
+        if (KingdomRulers.DataMode(kingdom) && kingdom.Ruler == null)
+        {
+            PersonView person = kingdom.RulerPerson();
+            if (!person.Exists) return 0;
+            List<long> listed = kingdom.GetRealmTitleIds();
+            if (listed.Count == 0) return 0;
+            HashSet<long> held = new HashSet<long>();
+            foreach (long titleId in listed)
+            {
+                KingdomTitle title = ModClass.KINGDOM_TITLE_MANAGER.Get(titleId);
+                if (title?.data != null && !title.IsGone() && TitleHolders.Owns(person, title)) held.Add(titleId);
+            }
+            if (held.Count == 0) return 0;
+            int exempt = 0;
+            foreach (City city in kingdom.Cities)
+            {
+                if (city?.Record == null || city.IsGone() || city.Realm != kingdom || !city.hasTitle()) continue;
+                KingdomTitle title = city.GetTitle();
+                if (title?.data != null && !title.IsGone() && held.Contains(title.Key)) exempt++;
+            }
+            return exempt;
+        }
+        if (!kingdom.HasRuler()) return 0;
 
         HashSet<long> realmTitleIds = new HashSet<long>(kingdom.GetRealmTitleIds());
         List<long> rulerTitleIds = kingdom.Ruler.GetOwnedTitle();
@@ -2839,18 +3240,33 @@ public static partial class KingdomExtension
         List<long> titles = kingdom.GetRealmTitleIds();
         if (titles.Contains(title.Key)) return false;
         titles.Add(title.Key);
+        TitleHolders.Touch();
         return true;
     }
 
     public static bool UnregisterRealmTitle(this Realm kingdom, KingdomTitle title)
     {
-        return kingdom != null && title != null && kingdom.GetRealmTitleIds().Remove(title.Key);
+        if (kingdom == null || title == null || !kingdom.GetRealmTitleIds().Remove(title.Key)) return false;
+        TitleHolders.Touch();
+        return true;
     }
 
     public static void SyncRealmTitlesFromRuler(this Realm kingdom, Person ruler = null)
     {
         if (kingdom == null || kingdom.IsGone()) return;
         ruler ??= kingdom.HasRuler() ? kingdom.Ruler : null;
+        // 君主纯数据的国：按人取名下的头衔(国君没有实体也对得上，见 TitleHolders)
+        if (ruler == null && KingdomRulers.DataMode(kingdom))
+        {
+            PersonView person = kingdom.RulerPerson();
+            if (!person.Exists) return;
+            foreach (long titleId in TitleHolders.Titles(person).ToList())
+            {
+                KingdomTitle title = ModClass.KINGDOM_TITLE_MANAGER.Get(titleId);
+                if (kingdom.IsTitleWithinRealm(title)) kingdom.RegisterRealmTitle(title);
+            }
+            return;
+        }
         if (ruler == null || ruler.Realm != kingdom) return;
         foreach (long titleId in (ruler.GetOwnedTitle() ?? new List<long>()).ToList())
         {
@@ -2923,7 +3339,9 @@ public static partial class KingdomExtension
         }
         if (title.main_kingdom != null && title.main_kingdom != k)
         {
-            if (k.HasRuler() && title.main_kingdom.HasRuler() && title.main_kingdom.Ruler == k.Ruler)
+            // 共主兼领(同一位君主)：按人比
+            PersonView ownRuler = k.RulerPerson(), holderRuler = title.main_kingdom.RulerPerson();
+            if (ownRuler.Exists && holderRuler.Exists && ownRuler.Id > 0 && ownRuler.Id == holderRuler.Id)
             {
                 return;
             }
@@ -3021,6 +3439,16 @@ public static partial class KingdomExtension
                kingdomType == KingdomType.Transmigrant_region;
     }
 
+    // 朝廷派官治理的行政区(省、道、州……)：长官是流官，只领官职，不随所辖法理得爵。
+    // 世袭的行政区(传子的军府)不算，口径同 ActorExtension.HereditaryRealmRank
+    public static bool IsOfficialSeat(this Realm kingdom)
+    {
+        if (kingdom?.Record == null || kingdom.IsGone() || kingdom.IsEmpire() || !kingdom.IsInEmpire() ||
+            !kingdom.IsAdministrativeKingdomType()) return false;
+        LeaderSelectMethod? method = kingdom.GetRegime()?.GetLeaderSelectMethod();
+        return method.HasValue && method != LeaderSelectMethod.Succession && method != LeaderSelectMethod.Default;
+    }
+
     public static string GetAdministrativeProvinceName(this Realm kingdom)
     {
         KingdomTitle title = kingdom.GetAdministrativeTitle();
@@ -3029,11 +3457,19 @@ public static partial class KingdomExtension
             // 行政区自己握有一块法理(例如由王国转成的军府)时不算"受托管理"，拿不到托管法理——
             // 但它仍然是行政区，名字要用这块法理的省份名，而不是法理名本身(否则"江"法理的军府就叫"江军")。
             KingdomTitle ownTitle = kingdom.IsAdministrativeKingdomType() ? kingdom.GetMainTitle() : null;
-            return ownTitle == null || ownTitle.IsGone() ? null : GetProvinceName(ownTitle);
+            return ownTitle == null || ownTitle.IsGone() ? null : ProvinceFront(kingdom, ownTitle);
         }
         if (!kingdom.CanUseAdministrativeProvinceName(title)) return null;
-        return GetProvinceName(title);
+        return ProvinceFront(kingdom, title);
     }
+
+    // 郡县制的"州"直接用王国法理的名(魏州、齐州)，不套省份名(用户 2026-12-13)；道、路、省照省份名
+    private static string ProvinceFront(Realm kingdom, KingdomTitle title) =>
+        kingdom.NamedByTitle() && !string.IsNullOrWhiteSpace(title.data?.name) ? title.data.name : GetProvinceName(title);
+
+    public static bool NamedByTitle(this Realm kingdom) =>
+        kingdom.GetOrCreate().kingdomType == KingdomType.LvLing_province &&
+        EmpireCraft.Core.RegimeVariants.KingdomTypeKey(kingdom, KingdomType.LvLing_province) == "dynasty_province_han";
 
     // 法理对应的省份名(法理上记录的省份名，没有则用法理首府城名)
     public static string GetTitleProvinceName(this KingdomTitle title) => GetProvinceName(title);
@@ -3173,10 +3609,10 @@ public static partial class KingdomExtension
     public static bool ReconcileMainTitle(this Realm kingdom,
         IEnumerable<KingdomTitle> newlyAcquiredTitles = null)
     {
-        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRuler() || !kingdom.HasCapital()) return false;
-        Person king = kingdom.Ruler;
+        // 头衔按人(见 TitleHolders)：国君没有实体也核
+        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRulerPerson() || !kingdom.HasCapital()) return false;
         KingdomExtraData kingdomData = kingdom.GetOrCreate();
-        List<long> ownedTitleIds = king.GetOwnedTitle() ?? new List<long>();
+        List<long> ownedTitleIds = TitleHolders.Titles(kingdom.RulerPerson());
         KingdomTitle storedTitle = ModClass.KINGDOM_TITLE_MANAGER.Get(kingdomData.MainTitle);
 
         bool IsStoredTitleUsable(KingdomTitle title)
@@ -3192,7 +3628,7 @@ public static partial class KingdomExtension
                    !title.title_capital.IsGone() && title.title_capital.Realm == kingdom &&
                    kingdom.Cities.Contains(title.title_capital) &&
                    (title.main_kingdom == null || title.main_kingdom == kingdom) &&
-                   (title.owner == king || title.owner == null && ownedTitleIds.Contains(title.Key));
+                   TitleHolders.RulerHoldsOrListed(kingdom, title, ownedTitleIds);
         }
 
         // An established realm title has priority over later capital changes.
@@ -3279,12 +3715,11 @@ public static partial class KingdomExtension
 
     public static KingdomTitle GetCapitalMainTitleCandidate(this Realm kingdom)
     {
-        if (kingdom == null || !kingdom.HasRuler() || !kingdom.HasCapital()) return null;
+        if (kingdom == null || !kingdom.HasRulerPerson() || !kingdom.HasCapital()) return null;
         if (!kingdom.Capital.hasTitle()) return null;
         var title = kingdom.Capital.GetTitle();
         if (title == null || title.IsGone()) return null;
-        bool listedAsOwned = kingdom.Ruler.GetOwnedTitle()?.Contains(title.Key) ?? false;
-        if (title.owner != kingdom.Ruler && !(title.owner == null && listedAsOwned)) return null;
+        if (!TitleHolders.RulerHoldsOrListed(kingdom, title, null)) return null;
         return title;
     }
 
@@ -3292,7 +3727,7 @@ public static partial class KingdomExtension
         KingdomTitle title)
     {
         if (claimant == null || holder == null || title == null || claimant == holder ||
-            claimant.IsGone() || holder.IsGone() || !claimant.HasRuler() || !holder.HasRuler() ||
+            claimant.IsGone() || holder.IsGone() || !claimant.HasRulerPerson() || !holder.HasRulerPerson() ||
             title.IsGone() || title.data == null || title.title_capital == null ||
             title.title_capital.IsGone() || title.title_capital.Realm != claimant ||
             title.FindMainTitleKingdom() != holder ||
@@ -3312,9 +3747,9 @@ public static partial class KingdomExtension
             return title.main_kingdom;
         }
 
-        Realm ownerKingdom = title.owner?.Realm;
-        if (ownerKingdom != null && !ownerKingdom.IsGone() && ownerKingdom.HasRuler() &&
-            ownerKingdom.Ruler == title.owner && ownerKingdom.GetRealmTitleIds().Contains(title.Key))
+        // 主人是哪国之君(按人认，见 TitleHolders)
+        Realm ownerKingdom = KingdomRulers.RealmOf(TitleHolders.Owner(title));
+        if (ownerKingdom != null && !ownerKingdom.IsGone() && ownerKingdom.GetRealmTitleIds().Contains(title.Key))
         {
             return ownerKingdom;
         }
@@ -3336,12 +3771,20 @@ public static partial class KingdomExtension
             !kingdom.IsGone() && kingdom.GetOrCreate().MainTitle == title.Key);
     }
 
+    private static bool HoldsAnyCity(Realm kingdom, KingdomTitle title)
+    {
+        foreach (City city in title.GetCities())
+            if (city != null && city.Realm == kingdom) return true;
+        return false;
+    }
+
     public static bool CanAcquireDeJureTitleWithoutWar(this Realm kingdom,
         KingdomTitle title)
     {
-        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRuler() ||
-            title?.data == null || title.IsGone() || title.FindMainTitleKingdom() != null)
-            return false;
+        if (kingdom == null || kingdom.IsGone() || title?.data == null || title.IsGone()) return false;
+        // 首府不在手里、一座城也不占的肯定取不了，先排除(君主取头衔时全图法理逐块问，别每块都数一遍地块)
+        if (title.title_capital?.Realm != kingdom && !HoldsAnyCity(kingdom, title)) return false;
+        if (!kingdom.HasRulerPerson() || title.FindMainTitleKingdom() != null) return false;
 
         // An imperial title with no local main realm is still owned, not vacant.
         if (kingdom.IsDeJureTitleHeldBySovereign(title)) return false;
@@ -3357,9 +3800,11 @@ public static partial class KingdomExtension
     public static bool IsDeJureTitleHeldBySovereign(this Realm kingdom, KingdomTitle title)
     {
         Empire empire = kingdom?.GetEmpire();
-        return empire?.Emperor != null && kingdom != empire.CoreKingdom &&
-               kingdom.Ruler != empire.Emperor && !empire.Emperor.IsGone() && empire.Emperor.Alive &&
-               title?.owner == empire.Emperor;
+        if (empire == null || title == null || kingdom == empire.CoreKingdom) return false;
+        // 皇帝按人认(没有实体也算，见 KingdomRulers / TitleHolders)
+        PersonView emperor = empire.EmperorPerson;
+        return emperor.Exists && emperor.Alive && !KingdomRulers.IsRulerOf(emperor, kingdom) &&
+               TitleHolders.Owns(emperor, title);
     }
 
     public static (int controlled, int total) CountOwnedDeJureTitleZones(this Realm kingdom,
@@ -3386,8 +3831,9 @@ public static partial class KingdomExtension
         Realm defeated, IEnumerable<long> titleIds)
     {
         List<KingdomTitle> inherited = new List<KingdomTitle>();
-        if (successor == null || successor.IsGone() || !successor.HasRuler() || titleIds == null)
+        if (successor == null || successor.IsGone() || !successor.HasRulerPerson() || titleIds == null)
             return inherited;
+        PersonView heir = successor.RulerPerson();
 
         List<long> successorTitles = successor.GetRealmTitleIds();
         List<long> defeatedTitles = defeated != null && !defeated.IsGone()
@@ -3415,9 +3861,10 @@ public static partial class KingdomExtension
                 title.EndJurisdiction(staleMainKingdom, KingdomTitle.JurisdictionHolder);
                 title.main_kingdom = null;
             }
-            successor.Ruler.AddOwnedTitle(title);
-            title.owner = successor.Ruler;
+            // 记到胜者国君名下(没有实体的按人记，见 TitleHolders)
+            TitleHolders.Grant(heir, title);
             if (!successorTitles.Contains(title.Key)) successorTitles.Add(title.Key);
+            TitleHolders.Touch();
             inherited.Add(title);
         }
 
@@ -3428,21 +3875,21 @@ public static partial class KingdomExtension
 
     public static KingdomTitle GetAncestralMainTitleCandidate(this Realm kingdom)
     {
-        if (kingdom == null || !kingdom.HasRuler()) return null;
-        var clan = kingdom.Ruler.GetSpecificClan();
+        if (kingdom == null || !kingdom.HasRulerPerson()) return null;
+        PersonView ruler = kingdom.RulerPerson();
+        var clan = ruler.Body != null ? ruler.Body.GetSpecificClan() : ruler.Identity?._specificClan;
         var city = clan?.GetAncestralCity();
         if (city == null || city.IsGone() || !city.hasTitle()) return null;
         var title = city.GetTitle();
         if (title == null || title.IsGone()) return null;
-        bool listedAsOwned = kingdom.Ruler.GetOwnedTitle()?.Contains(title.Key) ?? false;
-        if (title.owner != kingdom.Ruler && !(title.owner == null && listedAsOwned)) return null;
+        if (!TitleHolders.RulerHoldsOrListed(kingdom, title, null)) return null;
         return title;
     }
 
     public static bool CanBecomeEmpire(this Realm k)
     {
         if (EmpireCraft.Core.AncientWarfareCompatibility.BlocksEmpireFormation(k)) return false;
-        if (!k.HasRuler()) return false;
+        if (!k.HasRulerPerson()) return false;
         if (k.IsInEmpire()) return false;
         if (k.IsGone() || k.IsEmpire()) return false;
         string culture = CultureService.GetRealmCulture(k);
@@ -3497,9 +3944,16 @@ public static partial class KingdomExtension
             IsStrongerEmpireCandidate(other, k));
     }
 
+    // 有君主、君主是本国的人(有实体的看实体所在的国；没有实体的君主就是本国国官职的任上者)
+    private static bool RulerAtHome(Realm kingdom)
+    {
+        PersonView ruler = kingdom.RulerPerson();
+        return ruler.Exists && (ruler.Body == null || ruler.Body.Realm == kingdom);
+    }
+
     private static bool IsEligibleEmpireCultureCandidate(Realm kingdom)
     {
-        return kingdom != null && kingdom.Ruler?.Realm == kingdom &&
+        return kingdom != null && RulerAtHome(kingdom) &&
                EmpireFormationService.MeetsBaseRequirements(kingdom) &&
                !EmpireFormationService.IsInFailureCooldown(kingdom);
     }
@@ -3599,6 +4053,7 @@ public static partial class KingdomExtension
             EmpireCraft.Core.AncientWarfareCompatibility.Owns(kingdom)) return false;
         KingdomExtraData data = kingdom.GetOrCreate();
         return !string.IsNullOrWhiteSpace(data.custom_country_name) ||
+               !string.IsNullOrWhiteSpace(data.custom_country_prefix) ||
                !string.IsNullOrWhiteSpace(data.custom_country_suffix);
     }
 
@@ -3614,30 +4069,36 @@ public static partial class KingdomExtension
         return kingdom.GetOrCreate().custom_country_suffix?.Trim() ?? "";
     }
 
-    // 没设简称的，简称就是国号本身
+    // 没设简称的，取前缀和国号。
     public static string GetCustomCountryShortName(this Realm kingdom)
     {
         if (kingdom?.Record == null) return "";
-        string shortName = kingdom.GetOrCreate().custom_country_short_name?.Trim();
-        return !string.IsNullOrWhiteSpace(shortName) ? shortName : kingdom.GetCustomCountryName();
+        KingdomExtraData data = kingdom.GetOrCreate();
+        string shortName = data.custom_country_short_name?.Trim();
+        return !string.IsNullOrWhiteSpace(shortName) ? shortName : data.custom_country_prefix + kingdom.GetCustomCountryName();
     }
 
-    // 全称是国号加后缀，不走简称；没有国号的用 front 打头
+    // 全称用前缀、国号和后缀；没有自定义国号时沿用 front。
     public static string GetCustomCountryFullName(this Realm kingdom, string front)
     {
         string name = kingdom.GetCustomCountryName();
-        string body = !string.IsNullOrWhiteSpace(name) ? name : front, suffix = kingdom.GetCustomCountrySuffix();
+        string prefix = kingdom?.Record != null ? kingdom.GetOrCreate().custom_country_prefix : "";
+        string body = prefix + (!string.IsNullOrWhiteSpace(name) ? name : front);
+        string suffix = kingdom.GetCustomCountrySuffix();
         // 国名已带国体字样的不叠(见 OverallHelperFunc.MergeStateSuffix)
         OverallHelperFunc.MergeStateSuffix(ref body, ref suffix);
         return OverallHelperFunc.JoinNameParts(body, suffix);
     }
 
-    public static void SetCustomCountryName(this Realm kingdom, string value)
+    public static void SetCustomCountryName(this Realm kingdom, string value) => SetCustomCountryName(kingdom, value, "");
+
+    public static void SetCustomCountryName(this Realm kingdom, string value, string prefix)
     {
         if (kingdom?.Record == null ||
             EmpireCraft.Core.AncientWarfareCompatibility.Owns(kingdom)) return;
         KingdomExtraData data = kingdom.GetOrCreate();
         data.custom_country_name = value ?? "";
+        data.custom_country_prefix = prefix ?? "";
         data.custom_country_short_name = "";
     }
 
@@ -3959,10 +4420,16 @@ public static partial class KingdomExtension
     public static List<KingdomTitle> GetControlledTitle(this Realm kingdom)
     {
         List<KingdomTitle> controlledTitles = new List<KingdomTitle>();
+        // 本国的城收一份集合，逐块法理数(以前每块法理各拿全国的城建一张表求交集)
+        var own = new HashSet<City>(kingdom.Cities);
+        var common = new HashSet<City>();
         foreach (KingdomTitle title in ModClass.KINGDOM_TITLE_MANAGER)
         {
             var titleCities = title.city_list;
-            int commonCount = titleCities.Intersect(kingdom.Cities).Count();
+            common.Clear();
+            foreach (City city in titleCities)
+                if (own.Contains(city)) common.Add(city);
+            int commonCount = common.Count;
             if (commonCount >= Math.Ceiling(titleCities.Count * title.data.title_controlled_rate))
             {
                 controlledTitles.Add(title);
@@ -4036,6 +4503,30 @@ public static partial class KingdomExtension
         }
 
         return closestKingdom;
+    }
+
+    // IsNeighbourWith 为真的全部国家(口径同它：帝国核心看全帝国的城)：要逐国问的先收一遍，别每国扫一遍城
+    public static HashSet<Realm> NeighbourRealms(this Realm kingdom)
+    {
+        var result = new HashSet<Realm>();
+        void Collect(Realm realm)
+        {
+            if (realm?.Cities == null) return;
+            foreach (City city in realm.Cities)
+                if (city?.NeighbourRealms != null)
+                    foreach (Realm next in city.NeighbourRealms)
+                        if (next != null) result.Add(next);
+        }
+        if (kingdom == null) return result;
+        if (!kingdom.IsEmpire())
+        {
+            Collect(kingdom);
+            return result;
+        }
+        Empire empire = kingdom.GetEmpire();
+        if (empire == null || empire.IsGone() || empire.IsArchived()) return result;
+        foreach (Realm member in empire.kingdoms_list) Collect(member);
+        return result;
     }
 
     public static bool IsNeighbourWith(this Realm kingdom, Realm target)

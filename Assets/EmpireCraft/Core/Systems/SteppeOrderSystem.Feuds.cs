@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SteppeOrderSystem.Feuds.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Nomads/SteppeOrderSystem.Feuds.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -53,7 +53,7 @@ public static partial class SteppeOrderSystem
 
     // 能为草场兴兵：游牧、走出部落阶段、有君、不在打仗、不在起事
     private static bool FeudCapable(Realm kingdom) =>
-        Alive(kingdom) && NomadRaidSystem.IsNomad(kingdom) && !TribalFissionService.IsTribal(kingdom) && kingdom.HasRuler() &&
+        Alive(kingdom) && NomadRaidSystem.IsNomad(kingdom) && !TribalFissionService.IsTribal(kingdom) && kingdom.HasRulerPerson() &&
         !kingdom.HasEnemies() && !kingdom.IsFactionRebelling() && !kingdom.IsLocalRebelling();
 
     // 两家能不能争草场(不看机会)：同为一方之主而不在同一帝国(过开战闸门)，或同一汗国的两个兀鲁思(只看停战年限)
@@ -65,7 +65,7 @@ public static partial class SteppeOrderSystem
         if (!IsUlus(attacker) || !IsUlus(defender) || attacker.GetEmpire() != defender.GetEmpire()) return false;
         double lastWarEnded = EmpireWorld.Current.Diplomacy?.GetRelation(attacker, defender)?.Record?.LastWarEnded ?? -1d;
         return (lastWarEnded < 0d || GameClock.YearsSince(lastWarEnded) >= WorldRules.m.minimum_years_between_wars) &&
-               attacker.Ruler != defender.Ruler && !RoyalMarriageSystem.Allied(attacker, defender);
+               !RulerPersonText.SameRuler(attacker, defender) && !RoyalMarriageSystem.Allied(attacker, defender);
     }
 
     private static bool FeudCooling(Realm a, Realm b)
@@ -80,28 +80,28 @@ public static partial class SteppeOrderSystem
                                       city.NeighbourCities?.Any(other => other?.Realm == attacker) == true)
             .OrderBy(city => city.Zones?.Count ?? 0).ThenBy(city => city.Key).Take(FeudMaxCities).ToList();
 
-    // 每年(NomadRaidSystem 算完草原压力后调用)
-    private static void FeudsYearly(List<Realm> nomads)
+    // 每年(NomadRaidSystem 算完草原压力后调用)：能兴兵的打乱次序，一个个看
+    private static List<Realm> FeudOrder(List<Realm> nomads) =>
+        nomads.Where(FeudCapable).OrderBy(_ => EcRandom.value).ToList();
+
+    // 这一家今年挑不挑得起一场；打起来了返回 true
+    private static bool FeudYearly(Realm attacker)
     {
-        int started = 0;
-        foreach (Realm attacker in nomads.Where(FeudCapable).OrderBy(_ => EcRandom.value).ToList())
+        if (_feudsStarted >= MaxFeudsPerYear || !FeudCapable(attacker)) return false;
+        double ours = attacker.GetNationalPower();
+        float herd = NomadRaidSystem.State(attacker).herd;
+        foreach (Realm defender in Neighbours(attacker).OrderBy(_ => EcRandom.value))
         {
-            if (started >= MaxFeudsPerYear) return;
-            if (!FeudCapable(attacker)) continue;
-            double ours = attacker.GetNationalPower();
-            float herd = NomadRaidSystem.State(attacker).herd;
-            foreach (Realm defender in Neighbours(attacker).OrderBy(_ => EcRandom.value))
-            {
-                if (!FeudPair(attacker, defender) || FeudCooling(attacker, defender)) continue;
-                double theirs = Math.Max(1d, defender.GetNationalPower());
-                if (ours < theirs * FeudMinStrength) continue;
-                float chance = SteppeRules.FeudChance(herd, NomadRaidSystem.State(defender).herd, ours / theirs);
-                if (EcRandom.value >= chance) continue;
-                if (!DeclareFeud(attacker, defender, "steppe_feud_history")) continue;
-                started++;
-                break;
-            }
+            if (!FeudPair(attacker, defender) || FeudCooling(attacker, defender)) continue;
+            double theirs = Math.Max(1d, defender.GetNationalPower());
+            if (ours < theirs * FeudMinStrength) continue;
+            float chance = SteppeRules.FeudChance(herd, NomadRaidSystem.State(defender).herd, ours / theirs);
+            if (EcRandom.value >= chance) continue;
+            if (!DeclareFeud(attacker, defender, "steppe_feud_history")) continue;
+            _feudsStarted++;
+            return true;
         }
+        return false;
     }
 
     private static List<Realm> Neighbours(Realm kingdom)
@@ -109,7 +109,7 @@ public static partial class SteppeOrderSystem
         var result = new List<Realm>();
         foreach (City city in kingdom.Cities)
             foreach (Realm next in city?.NeighbourRealms ?? new HashSet<Realm>())
-                if (next != null && next != kingdom && !result.Contains(next)) result.Add(next);
+                if (Alive(next) && next != kingdom && !result.Contains(next)) result.Add(next);
         return result;
     }
 

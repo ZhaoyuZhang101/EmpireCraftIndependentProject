@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityLedgerSupply.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Cities/CityLedgerSupply.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -54,7 +54,8 @@ public static class CityLedgerSupply
                 {
                     if (other.GetResourcesAmount(resource.id) >= resource.supply_bound_take) continue;
                     CityResourceTransferSystem.Move(city, other, resource.id, resource.supply_give);
-                    city.Record.timer_supply = Cooldown(city.HasLeader() ? city.Leader.Stats["multiplier_supply_timer"] : 1f);
+                    // 城主的转运倍率(纯净地图下城主是纯数据人，按特质算，见 CityLeaderBonus.SupplyMultiplier)
+                    city.Record.timer_supply = Cooldown(CityLeaderBonus.SupplyMultiplier(city));
                     return BehResult.Continue;
                 }
             }

@@ -54,10 +54,10 @@ public static class Program
                 Operations(); Skeleton(); RulesChecks.Rules(); RulesChecks.MoreRules(); RulesChecks.Generated();
                 RulesChecks.Wars(); RulesChecks.People(); RulesChecks.PersonalVitals(); RulesChecks.Grid(); RulesChecks.Beliefs();
                 RulesChecks.HostSwitches(); RulesChecks.FirstEntry(); RulesChecks.NewsChecks(); RulesChecks.MakingPeople();
-                RulesChecks.Alliances(); RulesChecks.Running(); RulesChecks.Empires(); RulesChecks.CultureMap();
+                RulesChecks.Alliances(); RulesChecks.RulerSchemes(); RulesChecks.Running(); RulesChecks.Empires(); RulesChecks.CultureMap();
                 RulesChecks.EmpiresArise(); RulesChecks.FullSave(); RulesChecks.RegimeVariantsCheck(); RulesChecks.NationWikiCheck();
                 RulesChecks.WealthAcrossWorlds(); RulesChecks.FeudalPowerAcrossWorlds(); RulesChecks.Scheduling(); RulesChecks.Data(); RulesChecks.Accounts(); RulesChecks.Runner(); RulesChecks.Chronicle();
-                RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.OpeningSettlements(); RulesChecks.NaturalProvincePolitics(); RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery();
+                RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.OpeningSettlements(); RulesChecks.NaturalProvincePolitics(); RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery(); RulesChecks.SiegeHungerEnds(); RulesChecks.NomadSeasons(); RulesChecks.NomadRaid();
                 RulesChecks.AW3Phase0(); RulesChecks.ParchmentPolitics(); RulesChecks.AW3Phase1ASchools(); RulesChecks.AW3Phase1BCourt();
                 RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.EeWarfare(); RulesChecks.EmpireRoads();
                 RulesChecks.HistoricalSilkRoads();

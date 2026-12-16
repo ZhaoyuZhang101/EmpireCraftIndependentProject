@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/HaremSuccessionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Succession/HaremSuccessionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -16,11 +16,14 @@ public static class HaremSuccessionSystem
 
     public static void Yearly(Empire empire)
     {
+        // 世界法则关了后宫：宠妃争储也不起(2026-12-08 用户：世界法则不生效)
+        if (!OfficeSelector.HaremAllowed) return;
         try
         {
             Realm core = empire?.CoreKingdom;
-            Person emperor = empire?.Emperor;
-            if (core?.Record == null || emperor?.Record == null || !emperor.Alive ||
+            // 皇帝按人认(纯数据皇帝没有实体，见 KingdomRulers)
+            PersonView emperor = empire == null ? default : empire.EmperorPerson;
+            if (core?.Record == null || !emperor.Alive ||
                 core.GetRegime()?.type is not (RegimeType.LvLing or RegimeType.ZhouFeudalism)) return;
             // 秘密立储：后宫也不知道储君是谁(见 LateImperialSystem)
             if (LateImperialSystem.SecretSuccession(core)) return;
@@ -32,42 +35,66 @@ public static class HaremSuccessionSystem
             };
             if (chance <= 0f || EcRandom.value >= chance) return;
             bool Fit(Person child) => child?.Record != null && !child.IsGone() && child.Alive && child.IsMale() &&
-                                     !child.IsRuler() && child.Realm?.GetEmpire() == empire;
-            // 皇子、生母连族谱里的虚拟族人一起算(纯净地图下多不在地图上；以前只数地图上的儿子，几乎永远凑不够两个)；
-            // 上面掷中了才把皇子落成实体
-            List<PersonalClanIdentity> sonPeople = KinRoster.Children(emperor).Where(person => KinRoster.Counts(person,
+                                     !child.IsRulerPerson() && child.Realm?.GetEmpire() == empire;
+            // 皇子、生母连族谱里的虚拟族人一起算(纯净地图下多不在地图上；以前只数地图上的儿子，几乎永远凑不够两个)。
+            // 掷中了也不落成(2026-12-01)：皇子、生母都按人物视图认——改立的储君没有实体也立得上(立储不落成，即位才落成)，
+            // 生平记进族谱，被废的"暴毙"按族谱处死(以前掷中就把皇子全部、连同得势的妃嫔落成，之后都留在地图上)
+            List<PersonView> sons = KinRoster.Children(emperor.Identity, emperor.Body).Where(person => KinRoster.Counts(person,
                     virtualSon => virtualSon.sex == Sex.Male && KinRoster.KingdomOf(virtualSon)?.GetEmpire() == empire, Fit))
-                .ToList();
-            if (sonPeople.Count < 2) return;
-            List<Person> sons = KinRoster.Realize(sonPeople, Fit);
+                .Select(person => PersonView.Of(person)).Where(son => son.Alive).ToList();
             if (sons.Count < 2) return;
-            Person heir = core.HasHeir() ? core.GetHeir() : null;
-            Person passedOver = heir != null && sons.Contains(heir) ? heir : sons.OrderByDescending(son => son.Age()).First();
-            long rivalMother = MotherOf(passedOver.GetPersonalIdentity())?.id ?? -1L;
-            Person favourite = sons.Where(son => son != passedOver && MotherOf(son.GetPersonalIdentity()) is PersonalClanIdentity mother &&
-                                                mother.id != rivalMother)
-                .OrderBy(son => son.Age()).FirstOrDefault();
-            // 得势的妃嫔是虚拟族人的，这时才落成(要写进她的生平)
-            Person consort = Mother(favourite) ?? MotherOf(favourite?.GetPersonalIdentity())?.Realize();
-            if (favourite == null || consort?.Record == null || consort.IsGone() || !consort.Alive) return;
-            core.GetOrCreate().designated_heir_id = favourite.Key;
+            PersonView heir = core.GetHeirPerson();
+            PersonView passedOver = heir.Alive && sons.Any(son => Same(son, heir)) ? sons.First(son => Same(son, heir))
+                : sons.OrderByDescending(son => son.Age).First();
+            long rivalMother = MotherOf(passedOver.Identity)?.id ?? -1L;
+            PersonView favourite = sons.Where(son => !Same(son, passedOver) && MotherOf(son.Identity) is PersonalClanIdentity mother &&
+                                                     mother.id != rivalMother)
+                .OrderBy(son => son.Age).FirstOrDefault();
+            if (!favourite.Alive) return;
+            // 得势的妃嫔：地图上的照原版父母取，转成虚拟族人的按族谱认(不落成)
+            Person mapMother = favourite.Body != null ? Mother(favourite.Body) : null;
+            PersonalClanIdentity motherPerson = mapMother == null ? MotherOf(favourite.Identity) : null;
+            PersonView consort = mapMother != null ? PersonView.Of(mapMother)
+                : KinRoster.OnMap(motherPerson) || KinRoster.Virtual(motherPerson) ? PersonView.Of(motherPerson) : default;
+            if (!consort.Alive) return;
+            core.DesignateHeir(favourite);
             core.SetHeir(favourite);
             PrinceStruggleSystem.Note(core, favourite, PrinceStruggleSystem.NoteDeposed);
-            string text = string.Format(LM.Get("harem_heir_history"), consort.FullName(), emperor.FullName(),
-                favourite.FullName(), passedOver.FullName());
+            string text = string.Format(LM.Get("harem_heir_history"), consort.Name, emperor.Name,
+                favourite.Name, passedOver.Name);
             Record(empire, emperor, text);
-            BiographySystem.Note(passedOver, BiographySystem.Format("bio_heir_passed_over", consort.FullName(), favourite.FullName()), favourite);
-            BiographySystem.Note(consort, BiographySystem.Format("bio_consort_won_heir", favourite.FullName(), passedOver.FullName()), favourite);
-            BiographySystem.Note(favourite, BiographySystem.Format("bio_became_heir", passedOver.FullName()), passedOver);
+            Note(passedOver, BiographySystem.Format("bio_heir_passed_over", consort.Name, favourite.Name), favourite);
+            Note(consort, BiographySystem.Format("bio_consort_won_heir", favourite.Name, passedOver.Name), favourite);
+            Note(favourite, BiographySystem.Format("bio_became_heir", passedOver.Name), passedOver);
             if (EcRandom.value >= MurderChance) return;
-            string name = passedOver.FullName();
-            BiographySystem.Kill(passedOver, LM.Get("death_cause_suspicious"));
+            string name = passedOver.Name;
+            if (passedOver.Body != null) BiographySystem.Kill(passedOver.Body, LM.Get("death_cause_suspicious"));
+            else if (KinRoster.Virtual(passedOver.Identity)) VirtualGenealogySystem.Kill(passedOver.Identity, LM.Get("death_cause_suspicious"));
             Record(empire, emperor, string.Format(LM.Get("harem_heir_death_history"), name));
         }
         catch (Exception exception)
         {
             LogService.LogWarning($"[EmpireCraft][后宫] 争储失败: {exception.Message}");
         }
+    }
+
+    // 同一个人：都有族谱身份的比身份(实体落成会换编号)，否则比实体
+    private static bool Same(PersonView a, PersonView b) =>
+        a.Identity != null && b.Identity != null ? a.Identity.id == b.Identity.id : a.Body != null && a.Body == b.Body;
+
+    // 一句生平(大事)：地图上的照 BiographySystem.Note；没有实体的记进族谱(相关的人记族谱身份)
+    private static void Note(PersonView who, string text, PersonView related)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        if (who.Body != null)
+        {
+            if (related.Body != null || related.Identity == null) BiographySystem.Note(who.Body, text, related.Body);
+            else if (who.Identity != null)
+                who.Note(text, relatedActorId: -1L, relatedIdentityId: related.Identity.id, major: true);
+            return;
+        }
+        if (who.Identity != null)
+            who.Note(text, relatedActorId: related.Body?.Key ?? -1L, relatedIdentityId: related.Identity?.id ?? -1L, major: true);
     }
 
     private static Person Mother(Person child) =>
@@ -80,9 +107,9 @@ public static class HaremSuccessionSystem
         return mother != null && mother.is_alive ? mother : null;
     }
 
-    private static void Record(Empire empire, Person emperor, string text)
+    private static void Record(Empire empire, PersonView emperor, string text)
     {
-        empire.RecordHistory(directContent: text, actorId: emperor.Key, kingdomId: empire.CoreKingdom.Key);
+        empire.RecordHistory(directContent: text, actorId: emperor.Id, kingdomId: empire.CoreKingdom.Key);
         TranslateHelper.LogEventMessage(text, empire.CoreKingdom);
     }
 }

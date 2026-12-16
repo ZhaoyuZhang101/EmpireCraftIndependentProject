@@ -342,7 +342,8 @@ public class CityPatch : GamePatch
         var sameCultureFactor = (__instance.Realm?.GetEmpireCraftCulture()==pKingdom.GetEmpireCraftCulture())?2:0;
         mandateAddition *= sameCultureFactor;
         var kingDeathAddition = 0;
-        if (__instance.Realm == null || !__instance.Realm.HasRuler() || __instance.Realm.Ruler == null || __instance.Realm.Ruler.IsGone() || !__instance.Realm.Ruler.Alive)
+        // 无君之国的城好占：君主按人认(君主改纯数据的国原版 king 留空，不认的话各城常年多这 20，见 KingdomRulers)
+        if (__instance.Realm == null || !EmpireCraft.Core.KingdomRulers.HasRulerPerson(__instance.Realm))
         {
             kingDeathAddition = 20;
         }
@@ -367,11 +368,34 @@ public class CityPatch : GamePatch
         if (EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(__instance)) return true;
         return false;
     }
-    public static bool FinishedCapture(City __instance, Realm pNewKingdom)
+    public static bool FinishedCapture(City __instance, ref Realm pNewKingdom)
     {
         if (EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(__instance)) return true;
         if (__instance == null || __instance.Realm == null || pNewKingdom == null || pNewKingdom.IsGone())
             return false;
+        pNewKingdom = CaptureHolder(__instance, pNewKingdom);
+        return FinishedCaptureCore(__instance, pNewKingdom);
+    }
+
+    private static Realm CaptureHolder(City __instance, Realm pNewKingdom)
+    {
+        // 附庸、傀儡随宗主打仗攻下的城归宗主(用户 2026-12-08 选"附庸占地归宗主"，见 SubjectRules.OccupierFor)
+        Realm captor = pNewKingdom, holder = __instance.Realm;
+        foreach (War war in captor.GetWars())
+        {
+            if (war == null || war.HasEnded() || !war.HasRealm(holder)) continue;
+            bool opposing = war.Attackers.Contains(captor) && war.Defenders.Contains(holder) ||
+                            war.Defenders.Contains(captor) && war.Attackers.Contains(holder);
+            if (!opposing) continue;
+            Realm lord = EmpireCraft.Core.SubjectRules.OccupierFor(captor, war);
+            if (lord != captor && lord != holder && lord?.Record != null && !lord.IsGone()) return lord;
+            break;
+        }
+        return pNewKingdom;
+    }
+
+    private static bool FinishedCaptureCore(City __instance, Realm pNewKingdom)
+    {
 
         Realm oldKingdom = __instance.Realm;
         bool isEmpireCapital = oldKingdom.IsEmpire() && oldKingdom.Capital == __instance;
@@ -570,12 +594,23 @@ public class CityPatch : GamePatch
                 if (__instance.IsCapital())
                 {
                     var empire = joinAfterCapture.GetEmpire();
-                    var newEmperor = joinAfterCapture.Ruler;
-                    if (newEmperor != null&&SpecificClanManager.SameLineage(newEmperor.GetSpecificClan(), empire.EmpireSpecificClan))
+                    // 同宗藩王入继大统：藩王按人认(君主改纯数据的国原版 king 恒为空，见 KingdomRulers——以前读 king，
+                    // 打下京城的藩王永远落到下面削藩那一支)。宗族看实体的，没有实体看族谱；要他登基时才落成，
+                    // 落成不了的按人把主位挪到中央(Relocate：不是兼领，藩国的城随后并入中央、藩国就没了)
+                    PersonView claimant = EmpireCraft.Core.KingdomRulers.RulerPerson(joinAfterCapture);
+                    SpecificClan claimantClan = claimant.Body != null ? claimant.Body.GetSpecificClan() : claimant.Identity?._specificClan;
+                    if (claimant.Exists && claimant.Alive && SpecificClanManager.SameLineage(claimantClan, empire.EmpireSpecificClan))
                     {
-                        TranslateHelper.LogRoyalKingBecomeEmperor(empire, joinAfterCapture.GetMainTitle()??joinAfterCapture.Capital.GetTitle(), newEmperor);
-                        empire.CoreKingdom.GetOffice().meta_object = empire.CoreKingdom;
-                        empire.CoreKingdom.GetOffice().SetActor(newEmperor);
+                        Person newEmperor = KingdomRulerSummon.Take(joinAfterCapture, null, out bool freshEmperor);
+                        if (newEmperor != null)
+                        {
+                            TranslateHelper.LogRoyalKingBecomeEmperor(empire, joinAfterCapture.GetMainTitle()??joinAfterCapture.Capital.GetTitle(), newEmperor);
+                            EmpireCraft.Core.KingdomRulers.Seat(empire.CoreKingdom)?.SetActor(newEmperor);
+                            // 没坐上的(过不了任官门槛)并回；坐上了的留给王位检查见他闲着再并(KingdomRulers.FoldIdle)
+                            if (!EmpireCraft.Core.KingdomRulers.IsRulerOf(PersonView.Of(newEmperor), empire.CoreKingdom))
+                                KingdomRulerSummon.Release(newEmperor, freshEmperor);
+                        }
+                        else EmpireCraft.Core.KingdomRulers.Relocate(empire.CoreKingdom, claimant);
                         // 选帝制下当选者带着自家领国成为中央(见 HolyRomanSystem)，此时不用再并城
                         if (joinAfterCapture != empire.CoreKingdom)
                             joinAfterCapture.Cities.ToList().ForEach(c=>c.JoinRealm(empire.CoreKingdom));
@@ -612,6 +647,7 @@ public class CityPatch : GamePatch
             {
                 return false;
             }
+            if (isEmpireCapital) CapitalRetreat.Move(targetEmpire, __instance, joinAfterCapture);
             if (!__instance.CheckRebelWar(joinAfterCapture, pWars))
                 joinAfterCapture.Record.NewConquestAt = GameClock.Now;
             if (custodian != null && joinAfterCapture == custodian)
@@ -765,6 +801,11 @@ public class CityPatch : GamePatch
 
         bool reachedThird = occupiedCities * 3 >= totalCities;
         if (!hitEmpireCapital && !reachedThird) return false;
+        // 迫降要攻城一方在两国的仗里真占上风。以前不看战况：国库一时见底(+35)、都城一失(+25)就近乎必降，
+        // 打着胜仗的帝国也会把核心国连同各行省整个交出去
+        if (!CapturerAhead(attackerKingdom, defenderEmpire.CoreKingdom, defenderKingdom)) return false;
+        // 开战时的城还握着过半就不降，丢了都城也只是迁都再战(见 CapitalRetreat)
+        if (HoldsMajority(attackerKingdom, defenderEmpire.CoreKingdom, defenderKingdom, totalCities, totalCities - occupiedCities)) return false;
 
         int surrenderChance = CalculateEmpirePressureSurrenderChance(defenderEmpire, hitEmpireCapital, reachedThird);
         if (surrenderChance <= 0) return false;
@@ -789,10 +830,52 @@ public class CityPatch : GamePatch
             cityOnly = true;
         }
 
-        defenderEmpire.CoreKingdom.EndWarWith(attackerEmpire.CoreKingdom);
-        defenderKingdom.EndWarWith(attackerEmpire.CoreKingdom);
+        // 投降的一方认输。以前写成 defender.EndWarWith(attacker)：EndWarWith 判的是后一国输，
+        // 迫降以后整场仗反倒记成攻城一方战败、由它向投降的一方求和赔款
+        SurrenderWars(defenderEmpire.CoreKingdom, attackerEmpire.CoreKingdom);
+        SurrenderWars(defenderKingdom, attackerEmpire.CoreKingdom);
         TranslateHelper.LogEmpirePressureSurrender(attackerEmpire, defenderEmpire, targetName, cityOnly);
         return true;
+    }
+
+    // 攻城一方在与守方(帝国核心或丢城那国)交战的各场仗里合计所得多于所失。所得、所失同战争窗口(见 WarGoalSystem.Gains)：
+    // 对方少了的城加己方占了大半的对方城。这座城刚清掉占领进度、还没易主，另算一座
+    internal static bool CapturerAhead(Realm capturer, Realm core, Realm owner)
+    {
+        if (capturer == null) return false;
+        int gained = 1, lost = 0;
+        bool any = false;
+        foreach (War war in capturer.GetWars().ToList())
+        {
+            if (!IsWarRelevantToCapture(war, capturer, capturer, core) && !IsWarRelevantToCapture(war, capturer, capturer, owner))
+                continue;
+            (int attackerGain, int defenderGain) = WarGoalSystem.Gains(war);
+            bool attacking = IsKingdomRepresentedOnWarSide(war, capturer, true);
+            gained += attacking ? attackerGain : defenderGain;
+            lost += attacking ? defenderGain : attackerGain;
+            any = true;
+        }
+        return any && gained > lost;
+    }
+
+    // 守方(帝国连同各成员)除开落入敌手的，还剩的城过没过开战时的一半。几场仗一起打，照开战时城最多的那场算；
+    // 没记开战城数的(旧存档)照眼下的城数算
+    internal static bool HoldsMajority(Realm capturer, Realm core, Realm owner, int cities, int held)
+    {
+        int before = cities;
+        foreach (War war in capturer.GetWars().ToList())
+            if (IsWarRelevantToCapture(war, capturer, capturer, core) || IsWarRelevantToCapture(war, capturer, capturer, owner))
+                before = Mathf.Max(before, cities + WarSituation.CitiesLost(war, core));
+        return held * 2 > before;
+    }
+
+    // loser 在与 victor(连同各自帝国)交战的各场仗里认输：主攻、主守认输即整场以对方胜收场，盟国认输只退出
+    internal static void SurrenderWars(Realm loser, Realm victor)
+    {
+        if (loser?.Record == null || victor == null || loser == victor) return;
+        foreach (War war in loser.GetWars().ToList())
+            if (war != null && war.Alive && !war.HasEnded() && AreKingdomsOpposingInWar(war, loser, victor))
+                war.Lost(loser);
     }
 
     private static int CalculateEmpirePressureSurrenderChance(Empire defenderEmpire, bool hitEmpireCapital, bool reachedThird)
@@ -858,7 +941,7 @@ public class CityPatch : GamePatch
         foreach (var kingdom in surrenderedKingdoms)
         {
             ForceSurrenderKingdomTo(kingdom, occupier, capturedCity);
-            kingdom.EndWarWith(occupier);
+            SurrenderWars(kingdom, occupier);
         }
     }
     public static bool countWarriors(City __instance, ref int __result)
@@ -934,8 +1017,8 @@ public class CityPatch : GamePatch
         // 游牧营地只算四成(见 CityStyleSystem.CapacityFactor)；原版按住房位数读的不打折，免得原版以为住满了一直盖房
         if (CityPopulationSystem.VanillaScale) __result = cap;
         else if (!CityPopulationSystem.AbstractPopulationEnabled) __result = cap * CityPopulationSystem.PeoplePerSlot(__instance);
-        else __result = Mathf.CeilToInt(cap * CityPopulationSystem.PeoplePerSlot(__instance) * CityStyleSystem.CapacityFactor(__instance) +
-                                        CityPopulationSystem.BrushCapacity(__instance));
+        else __result = Mathf.CeilToInt(cap * CityPopulationSystem.PeoplePerSlot(__instance) * CityStyleSystem.CapacityFactor(__instance) *
+                                        (1f + UrbanizationSystem.Of(__instance).Housing) + CityPopulationSystem.BrushCapacity(__instance));
         return false;
     }
     public static bool HasReachedWorldLawLimit(City __instance, ref bool __result)
@@ -960,9 +1043,16 @@ public class CityPatch : GamePatch
         return false;
     }
 #endif
-    public static void removeLeader(City __instance)
+    public static bool removeLeader(City __instance)
     {
-        if (EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(__instance)) return;
+        if (EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(__instance)) return true;
+        // 纯净地图：城主是城官职上的纯数据人(见 CityLeaders)，卸任就是官职出缺；原版字段本来就空着，原版本体(清字段、记历任城主离任)不用跑
+        // (读档还没转换的旧档照下面卸)
+        if (CityLeaders.DataMode(__instance) && __instance.Leader == null)
+        {
+            CityLeaders.Vacate(__instance);
+            return false;
+        }
         if (__instance.Leader!=null)
         {
             if (__instance.Leader.HasOfficeIdentity())
@@ -971,12 +1061,20 @@ public class CityPatch : GamePatch
                 office.RemoveOffice();
             }
         }
+        return true;
     }
 
 #if EC_PENDING
     public static bool setLeader(City __instance, Person pActor, bool pNew)
     {
         if (EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(__instance)) return true;
+        // 纯净地图：不设原版 City.leader，改成城官职任上这个人(见 CityLeaders.Appoint)。读档时原版照存档接回城主实体，
+        // 读完再一并转成纯数据(见 CityLeaders.TickConversion)
+        if (CityLeaders.DataMode(__instance) && GameClock.Running && !GameClock.Loading)
+        {
+            if (pActor != null && __instance.Realm?.Ruler != pActor) CityLeaders.Appoint(__instance, pActor);
+            return false;
+        }
         if (pActor != null && __instance.Realm.Ruler != pActor)
         {
             __instance.Leader = pActor;
@@ -1079,8 +1177,16 @@ public class CityPatch : GamePatch
         if (EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(__instance)) return true;
         if (!CityTerritoryProtection.CanRemoveZone(__instance, pZone)) return false;
         OccupationReadIndex.Invalidate(__instance, pZone);
+        TouchPausedBorder();
         return true;
     }
+
+    // 暂停时城界只会是手动改的，法理交界跟着重算；世界走着时城自己天天扩，照旧一年算一次
+    private static void TouchPausedBorder()
+    {
+        if (GameClock.Paused) TitleAffinitySystem.Touch();
+    }
+
 #if EC_PENDING
     public static bool addZone(City __instance, Cell pZone)
     {
@@ -1098,6 +1204,7 @@ public class CityPatch : GamePatch
             }
             __instance.Zones.Add(pZone);
             pZone.setCity(__instance);
+            TouchPausedBorder();
             __instance.updateCityCenter();
             if (EmpireWorld.Current.city_zone_helper.city_place_finder.hasPossibleZones())
             {
@@ -1140,7 +1247,8 @@ public class CityPatch : GamePatch
     public static bool makeOwnKingdom(City __instance, Person pActor, bool pRebellion, bool pFellApart, ref Realm __result)
     {
         if (EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(__instance)) return true;
-        if (__instance == null || pActor == null)
+        // 不传立国者：只有君主改纯数据的世界里成立(不要实体的建国，见 KingdomFounding)，别的照旧不建
+        if (__instance == null || pActor == null && !EmpireCraft.Core.KingdomFounding.Available(__instance))
         {
             return false;
         }
@@ -1152,10 +1260,16 @@ public class CityPatch : GamePatch
             return false;
         }
         // 非文明单位不能当建国者：换城里一个文明居民，找不到就不建
-        if (!pActor.CanFoundCivKingdom())
+        if (pActor == null || !pActor.CanFoundCivKingdom())
         {
-            pActor = __instance.People?.FirstOrDefault(actor => actor.CanFoundCivKingdom() && actor.IsAdult());
-            if (pActor == null) return false;
+            pActor = pActor == null ? null : __instance.People?.FirstOrDefault(actor => actor.CanFoundCivKingdom() && actor.IsAdult());
+            if (pActor == null)
+            {
+                // 城里没有合用的实体(纯净地图下的常态)：君主改纯数据的世界里由城主这个人出面立国，不落成(见 KingdomFounding)；
+                // 没启用的照旧不建
+                __result = EmpireCraft.Core.KingdomFounding.Raise(__instance, default, pRebellion, pFellApart);
+                return false;
+            }
         }
 
         string pHappinessEvent = null;
@@ -1177,11 +1291,29 @@ public class CityPatch : GamePatch
         __instance.RemoveFromCurrentKingdom();
         __instance.RemoveLeader();
         pActor.ClearDisposedKingdom();
-        Realm kingdom = EmpireWorld.Current.LiveRealms.makeNewCivKingdom(pActor);
-        kingdom.copyMetasFromOtherKingdom(pKingdom);
-        kingdom.generateColor();
-        __instance.NewForceKingdomEvent(__instance.People, __instance.Boats, kingdom, pHappinessEvent);
-        __instance.SetKingdom(kingdom);
+        // 立国者的就任推迟到城挂上、立国出身记好之后(见 KingdomRulers.NewCivRealm；没翻开关的照旧在原版里当场 setKing)。
+        // 从这里到城挂上新国之间城已离了旧国：半路抛错的把城还回去，不留没挂上新国的城(见 KingdomFounding.Restore)
+        Realm kingdom = null;
+        try
+        {
+            kingdom = EmpireCraft.Core.KingdomRulers.NewCivRealm(pActor);
+            kingdom.copyMetasFromOtherKingdom(pKingdom);
+            kingdom.generateColor();
+            __instance.NewForceKingdomEvent(__instance.People, __instance.Boats, kingdom, pHappinessEvent);
+            __instance.SetKingdom(kingdom);
+        }
+        catch (Exception exception)
+        {
+            LogService.LogWarning($"[EmpireCraft] 立国：{__instance.Name} 自立半路出错，城还给 {pKingdom?.Name}：{exception}");
+            EmpireCraft.Core.KingdomFounding.Restore(__instance, pKingdom, kingdom, pActor);
+            if (pRebellion)
+            {
+                EmpireWorld.Current.game_stats.data.citiesRebelled--;
+                EmpireWorld.Current.map_stats.citiesRebelled--;
+            }
+            __result = null;
+            return false;
+        }
         __instance.SwitchedKingdom();
         kingdom.setCityMetas(__instance);
         // 叛乱自立的取当地之俗(见 CultureService.ApplyLocalCulture)
@@ -1189,6 +1321,8 @@ public class CityPatch : GamePatch
         kingdom.RememberRebellionOrigin(rebellionOrigin);
         // 立国出身：从共和国分出、共和派起事的一立国就是现代政体，从君主国割据的照旧君主(见 StateModernization)
         EmpireCraft.Core.StateModernization.MarkFounding(kingdom, pKingdom, pActor, pRebellion);
+        // 城挂上了、出身记好了：这时才定都、就任(国官职与政体这一刻才建，读得到立国出身；新君搬到立国之城)
+        EmpireCraft.Core.KingdomRulers.CompleteFounding(kingdom, __instance);
         if (pRebellion) kingdom.SetRebellionOriginCityValue(rebellionOriginValue);
         // 分封制的诸侯国里起事：一城一邑的小乱(见 PettyRebellion)
         if (pRebellion) EmpireCraft.Core.PettyRebellion.Mark(kingdom, pKingdom);
@@ -1221,6 +1355,7 @@ public class CityPatch : GamePatch
         ("年度扫描·战后分配", WartimeCustodySystem.TryMonthlyScan),
         ("年度扫描·羁縻边防", JimiSystem.TryMonthlyScan),
         ("年度扫描·行政区划界", InternalBoundarySystem.TryYearlyScan),
+        ("年度扫描·法理亲疏", TitleAffinitySystem.TryYearlyScan),
         ("年度扫描·国债", StateDebtSystem.TryMonthlyScan),
         ("年度扫描·还于旧都", CoreCapitalRestorationSystem.TryMonthlyScan),
         ("年度扫描·战争赔款", WarReparationsSystem.TryMonthlyScan),
@@ -1229,35 +1364,72 @@ public class CityPatch : GamePatch
         ("年度扫描·封建贡赋", FeudalVassalService.TryYearlyTribute),
         ("年度扫描·名将名臣", FamousTalentSystem.TryYearlyScan),
         ("年度扫描·和亲互市", FrontierRelations.TryYearlyScan),
+        ("年度扫描·兼领称号", CoTitleSystem.TryYearlyScan),
         ("年度扫描·宗教", ReligiousTension.TryYearlyScan),
+        // 原版写书、新文化、文化分裂、宗教分裂、新语言、新宗教、宗教仪式这几项谋划改按国家年结触发(见 KingdomIdentityEvents)
+        ("年度扫描·国家文教", KingdomIdentityEvents.TryYearlyScan),
         ("年度扫描·大国通好", GreatPowerDiplomacy.TryYearlyScan),
         ("年度扫描·世界格局", WorldOrderSystem.TryYearlyScan),
+        ("年度扫描·近代外交", ModernDiplomacySystem.TryMonthlyScan),
         ("年度扫描·制度接触", InstitutionSystem.TryYearlyWorldPass),
         ("年度扫描·制度·王国", InstitutionSystem.TryYearlyKingdomScan),
         ("年度扫描·教廷诊断", PapacySystem.TryYearlyDiagnose),
         ("年度扫描·旧制", LegacyInstitutionSystem.TryYearlyScan),
         ("年度扫描·游牧劫掠", NomadRaidSystem.TryMonthlyScan),
         ("年度扫描·远战清理", WarReach.TryMonthlyScan),
-        ("年度扫描·国号文化", NameCultureRepair.TryYearlyScan)
+        ("年度扫描·国号文化", NameCultureRepair.TryYearlyScan),
+        ("年度扫描·历年城数", NationAnnals.YearlyMarks),
+        ("年度扫描·人生事件", LifeEvents.TryYearlyScan)
     };
 #endif
     private static int _worldScanFrame = -1;
     private const int SurrenderCheckEvery = 10;
     private const int SlowHookCitiesPerFrame = 3;
 
+    // 一帧轮一项(按虚拟帧号，见 SimTicks)：原版模拟几帧并一遍时，这几帧轮到的几项依次都做，一项一个世界年里查的次数不变
 #if EC_PENDING
     private static void RunWorldYearlyScans()
     {
-        int frame = Time.frameCount;
+        int frame = EmpireCraft.Core.SimTicks.Frame;
         if (frame == _worldScanFrame) return;
+#if EC_SERVER
+        // 独立核心隔几十帧才更新一遍城，只做当帧那一项的话，间隔与项数有公约数时一半的项永远轮不到：隔过去的帧都补上
+        int span = Math.Min(_worldScanFrame < 0 ? 1 : Math.Max(1, frame - _worldScanFrame), WorldYearlyScans.Length);
+#else
+        int span = Math.Min(EmpireCraft.Core.SimTicks.Span, WorldYearlyScans.Length);
+#endif
+        int from = _worldScanFrame < 0 || frame < _worldScanFrame ? frame - span + 1 : Math.Max(_worldScanFrame + 1, frame - span + 1);
         _worldScanFrame = frame;
-        int index = frame % WorldYearlyScans.Length;
-        using (FrameProfiler.Measure(WorldYearlyScans[index].label)) WorldYearlyScans[index].scan();
+        for (int at = from; at <= frame; at++)
+        {
+            int index = ((at % WorldYearlyScans.Length) + WorldYearlyScans.Length) % WorldYearlyScans.Length;
+            using (FrameProfiler.Measure(WorldYearlyScans[index].label)) WorldYearlyScans[index].scan();
+        }
+        // 名册上没有实体的人的名望年入：开轮后每帧推进(同族谱年度身故队列)，不跟上面轮流——轮一圈三十多帧，一轮常跨年少记(见 RenownSystem)
+        using (FrameProfiler.Measure("年度扫描·名册名望")) RenownSystem.TryYearlyScan();
+        // 到期后分帧推进的年度扫描(宗教、科技、制度漂移)：每帧在共用预算内接着做(见 YearlySlices)
+        EmpireCraft.Core.YearlySlices.PumpAll();
+    }
+#endif
+
+    // 按帧号轮转的钩子这一遍轮不轮到这座城：原版模拟几帧并一遍(span 帧)时，这几帧里只要有一帧轮到就做
+    // (span 为 1 时就是 (key + frame) % every == 0)
+    private static bool Due(long key, int frame, int span, int every)
+    {
+        if (every <= 1 || span >= every) return true;
+        long slot = (key + frame) % every;
+        if (slot < 0) slot += every;
+        return slot < span;
     }
 
+#if EC_PENDING
     public static void city_update(City __instance, float pElapsed)
     {
         if (EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(__instance)) return;
+#if !EC_SERVER
+        // 暂停(含开着窗口)时世界停着：原版照样逐城更新，这几个钩子跑了也白跑(用户 2026-11-29 嫌暂停时帧率低)
+        if (EmpireWorld.Current != null && EmpireWorld.Current.isPaused()) return;
+#endif
 
         // 守城军已经被打到 3 人及以下时：
         // 只要敌对帝国的 Warrior 实际进入本城市任意 Zone，
@@ -1266,20 +1438,24 @@ public class CityPatch : GamePatch
         // 这几项按年、按月更新就够，不用每座城每帧都查：
         //   入城归降每座城每 10 帧查一次；土地经济、占领扩散、城市就业每帧只轮到约 3 座城
         //   (100 多座城大约两秒轮一遍；游戏开得再快，这几项的总开销也不会跟着翻倍)
-        int frame = Time.frameCount;
+        // 帧号按虚拟帧号算(见 SimTicks)：原版模拟几帧并一遍时把这几帧轮到的城一并查掉
+        int frame = EmpireCraft.Core.SimTicks.Frame, span = EmpireCraft.Core.SimTicks.Span;
         long cityKey = __instance.Key;
-        if ((cityKey + frame) % SurrenderCheckEvery == 0)
+        if (Due(cityKey, frame, span, SurrenderCheckEvery))
             using (FrameProfiler.Measure("城市钩子·入城归降")) TryImmediateSurrenderOnImperialArmyArrival(__instance);
         int cycle = Math.Max(1, (EmpireWorld.Current?.Cities?.Count ?? 1) / SlowHookCitiesPerFrame);
-        if ((cityKey + frame) % cycle == 0)
+        if (Due(cityKey, frame, span, cycle))
         {
             using (FrameProfiler.Measure("城市钩子·土地经济")) LandEconomySystem.UpdateCity(__instance);
             using (FrameProfiler.Measure("城市钩子·占领扩散")) __instance.TryYearlyOccupationSpread();
             using (FrameProfiler.Measure("城市钩子·城市就业")) UrbanEmploymentSystem.UpdateCity(__instance);
         }
         // 无小人模式：城主一空缺立即从人口里补位
-        using (FrameProfiler.Measure("城市钩子·城主补位")) CityPopulationSystem.EnsureLeader(__instance);
-        using (FrameProfiler.Measure("城市钩子·年度扫描")) RunWorldYearlyScans();
+        // 这两项几乎每遍都是空跑：真轮到才开计时段(诊断日志开着时，几百座城逐遍空记比活本身还贵)
+        if (CityPopulationSystem.LeaderCheckDue(__instance))
+            using (FrameProfiler.Measure("城市钩子·城主补位")) CityPopulationSystem.EnsureLeader(__instance, spread: true);
+        if (_worldScanFrame != frame)
+            using (FrameProfiler.Measure("城市钩子·年度扫描")) RunWorldYearlyScans();
 
         /*
         if (__instance.hasTitle())
@@ -1334,11 +1510,8 @@ public class CityPatch : GamePatch
 
         // 独立国按全国兵力；帝国成员按全帝国兵力，避免弱小诸侯在两支帝国军之间反复归附。
         Empire defendingEmpire = defenderKingdom.GetEmpire();
-        int kingdomWarriors = defendingEmpire != null && !defendingEmpire.IsArchived() && !defendingEmpire.IsGone()
-            ? GetEmpireLivingWarriorCount(defendingEmpire)
-            : GetKingdomLivingWarriorCount(defenderKingdom);
         // 无小人模式：太平时只留少数将领，还能按战时兵额动员的不算"兵败"
-        kingdomWarriors += CityPopulationSystem.MobilizableReserve(defenderKingdom);
+        int kingdomWarriors = SurrenderStrength(defenderKingdom, defendingEmpire);
         KingdomExtension.KingdomExtraData defenderData = defenderKingdom.GetOrCreate();
         if (kingdomWarriors > defenderData.peak_warriors) defenderData.peak_warriors = kingdomWarriors;
 
@@ -1412,6 +1585,23 @@ public class CityPatch : GamePatch
     /// </summary>
     // 全帝国兵力：同一帧内各城共用(随王国兵力缓存一起按帧清空)
     private static readonly Dictionary<long, int> _empireLivingWarriorCounts = new();
+
+    // 守方兵力(活着的兵连同还能动员的余量)：同一国一个世界秒内各城共用。以前按帧缓存，交战各国的城错开着查，
+    // 几乎每帧都把全国各城的兵额重算一遍(12-15 日志入城归降每帧 1.6 毫秒)；真要归降前另按当场的核对(见调用处)
+    private const double SurrenderStrengthSeconds = 1d;
+    private static readonly Dictionary<Realm, (double at, int strength)> _surrenderStrength = new();
+
+    private static int SurrenderStrength(Realm kingdom, Empire empire)
+    {
+        double now = EmpireWorld.Current?.Now() ?? 0d;
+        if (_surrenderStrength.TryGetValue(kingdom, out var cached) && now >= cached.at && now - cached.at < SurrenderStrengthSeconds)
+            return cached.strength;
+        int strength = (empire != null && !empire.IsArchived() && !empire.IsGone()
+            ? GetEmpireLivingWarriorCount(empire) : GetKingdomLivingWarriorCount(kingdom)) + CityPopulationSystem.MobilizableReserve(kingdom);
+        if (_surrenderStrength.Count > 1024) _surrenderStrength.Clear();
+        _surrenderStrength[kingdom] = (now, strength);
+        return strength;
+    }
 
     private static int GetEmpireLivingWarriorCount(Empire empire)
     {
@@ -1863,6 +2053,8 @@ public class CityPatch : GamePatch
     {
         // 预划县址：哪条路建的城落在没设县的县址里，就是这一县的县城(见 WildernessPlotSystem.OnCityBuilt)，所以放在各条路的提前返回之前
         WildernessPlotSystem.OnCityBuilt(__result);
+        // 独立核心里建城不起名(只留"City N")：照本城文化起一个(见 TemplateNameRepair.NameCity)；县址定好的名字不动
+        TemplateNameRepair.NameCity(__result, pActor);
         if (StateSettlementSystem.CreatingCity) return; // 国家移民安置完毕后再处理城邦独立。
         if (CityPlacementSystem.Placing) return; // 营建页「建城」：新城归所点地方的国家，不独立、不分部落
         if (TransmigrantSystem.Landing) return; // 穿越降临：落脚的城就是新国家的都城(见 TransmigrantSystem.Land)

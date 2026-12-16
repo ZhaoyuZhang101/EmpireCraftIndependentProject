@@ -423,7 +423,8 @@ namespace Orbis.Flat
             }
             string subRole = founded ? (isCapital ? "国都 · " : "")+settlement.Name : site.Village ? ProvinceSettlementSystem.StageName(site.Rural) : (isCapital ? "国都·首府" : "首府");
             string parentSuffix = site.Village && site.City != null ? $" · 属{site.City.Name}首府" : "";
-            wbTitleSub.text = $"{site.Realm} · {subRole}{parentSuffix}";
+            string siege = site.Village || site.City == null ? null : FrontSystem.SiegeText(CityPopulationSystem.Get(site.City));
+            wbTitleSub.text = $"{site.Realm} · {subRole}{parentSuffix}{(siege == null ? "" : " · " + siege)}";
 
             // Cultural crest emblem banner color & glyph
             var realmCol = site.City?.Realm?.Color;

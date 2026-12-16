@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ConstitutionalSuccessionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Succession/ConstitutionalSuccessionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System.Collections.Generic;
@@ -29,13 +29,14 @@ public static class ConstitutionalSuccessionSystem
     // 打下天下的大名在天皇之下当将军(见 MilitaryRegency)
     public static bool BlocksRivalThrone(Realm kingdom)
     {
-        if (kingdom?.Record == null || kingdom.Ruler?.Record == null || ModClass.EMPIRE_MANAGER == null) return false;
+        if (kingdom?.Record == null || !kingdom.HasRulerPerson() || ModClass.EMPIRE_MANAGER == null) return false;
+        SpecificClan house = FactionPeople.ClanOf(kingdom.RulerPerson());
         if (InstitutionSystem.GetCultureLine(CultureService.GetRealmCulture(kingdom)) != "Japan") return false;
         EmpireCore mine = TianxiaSystem.MandateOf(kingdom) ?? TianxiaSystem.LeadOf(kingdom.Capital);
         foreach (Empire empire in ModClass.EMPIRE_MANAGER.ToList())
         {
             if (empire?.data == null || empire.IsGone() || empire.IsArchived() || empire.CoreKingdom == kingdom || !Unbroken(empire)) continue;
-            if (SpecificClanManager.SameLineage(kingdom.Ruler.GetSpecificClan(), empire.EmpireSpecificClan)) continue;
+            if (SpecificClanManager.SameLineage(house, empire.EmpireSpecificClan)) continue;
             EmpireCore theirs = TianxiaSystem.Lead(EmpireCoreManager.Get(empire)) ?? TianxiaSystem.LeadOf(empire.CoreKingdom?.Capital);
             if (mine == null || theirs == null || theirs == mine) return true;
         }
@@ -73,6 +74,11 @@ public static class ConstitutionalSuccessionSystem
         empire?.EmpireSpecificClan != null &&
         SpecificClanManager.SameLineage(actor.GetSpecificClan(), empire.EmpireSpecificClan);
 
+    // 没有实体的族谱人(虚拟储君)按族谱判：在世、不是妾、与皇室同一世系；即位落成时再照实体复核
+    public static bool CanInherit(Empire empire, PersonalClanIdentity person) =>
+        person is { is_alive: true, is_concubine: false } && empire?.EmpireSpecificClan != null &&
+        SpecificClanManager.SameLineage(person._specificClan, empire.EmpireSpecificClan);
+
     private static List<Person> LivingDynasty(Empire empire)
     {
         SpecificClan royal = empire?.EmpireSpecificClan;
@@ -102,18 +108,19 @@ public static class ConstitutionalSuccessionSystem
     // 有实体的宗室优先(按政绩、治理、声望)；都没有就从虚拟宗室里挑最年长的成年人落成实体
     public static Person SelectRoyalHeir(Empire empire)
     {
+        Person reigning = empire.EmperorBody;
         Person real = LivingDynasty(empire)
-            .Where(actor => actor != empire.Emperor && CanInherit(empire, actor))
+            .Where(actor => actor != reigning && CanInherit(empire, actor))
             .OrderByDescending(actor => actor.GetIdentity()?.TotalPerformance ?? 0d)
             .ThenByDescending(actor => actor.Stewardship)
             .ThenByDescending(actor => actor.Renown)
             .ThenBy(actor => actor.Key).FirstOrDefault();
         if (real != null) return real;
-        PersonalClanIdentity virtualHeir = VirtualDynasty(empire)
-            .Where(person => person.age >= 16)
-            .OrderBy(person => person.rank).ThenByDescending(person => person.age).FirstOrDefault();
-        Person realized = virtualHeir?.Realize();
-        return CanInherit(empire, realized) ? realized : null;
+        // 按族谱先筛(在世、不是妾、同一世系、成年)，排在前头的落成，落成后照实体复核，不合格的当场并回人口、换下一位
+        // (以前只落成头一位，不合格的留在地图上)
+        return KinRoster.RealizeFirst(VirtualDynasty(empire)
+            .Where(person => person.age >= 16 && KinRoster.Virtual(person) && CanInherit(empire, person))
+            .OrderBy(person => person.rank).ThenByDescending(person => person.age), actor => CanInherit(empire, actor), 2);
     }
 
     public static string SelectionRelation(Empire empire) => LM.Get(!IsProtected(empire) && Unbroken(empire)
@@ -121,17 +128,18 @@ public static class ConstitutionalSuccessionSystem
         : ParliamentSystem.HasParliament(empire) ? "constitutional_succession_parliament" : "constitutional_succession_cabinet");
 
     // 返回 true 表示该空位由宪制处理，禁止再回退到官员、选帝侯或普通王国选举。
-#if EC_PENDING
     public static bool TryHandleVacancy(Realm kingdom)
     {
         if (kingdom == null || !kingdom.IsEmpire()) return false;
         Empire empire = kingdom.GetEmpire();
         if (!ThroneBound(empire)) return false;
-        Person emperor = empire.Emperor;
-        if (emperor != null && !emperor.IsGone() && emperor.Alive) return true;
+        // 有没有皇帝按人认(纯数据皇帝原版 king 是空的，见 KingdomRulers)，不然每轮都当空位另立
+        if (empire.HasEmperorPerson()) return true;
 
-        Person hereditary = EmpireCraft.Core.EmpireCraftKingdomBehCheckHeir.ResolveHeir(kingdom, false).actor;
-        Person heir = CanInherit(empire, hereditary) ? hereditary : kingdom.GetHeir();
+        // 皇位空着、这就要即位：挑中的虚拟族人当场落成复核(立储不落成，即位才落成)；原储君没有实体的同样这时落成
+        Person hereditary = EmpireCraft.Core.EmpireCraftKingdomBehCheckHeir.ResolveHeir(kingdom, false, realize: true).heir.Body;
+        Person heir = CanInherit(empire, hereditary) ? hereditary
+            : EmpireCraft.Core.EmpireCraftKingdomBehCheckHeir.HeirBody(kingdom);
         bool elected = !CanInherit(empire, heir);
         if (elected)
         {
@@ -147,7 +155,11 @@ public static class ConstitutionalSuccessionSystem
                     body, heir.FullName(), empire.GetEmpireFullName()), heir);
         }
         else if (!HasLivingDynasty(empire))
+        {
+            // 世界法则「停在近代以前」：不改共和，交回普通继承另立新君、君主制照旧(用户 2026-12-08 "世界法则不生效")
+            if (TechnologySystem.PremodernLocked) return false;
             RepublicSystem.ForceRepublicAfterDynastyExtinction(empire);
+        }
         else
         {
             // 宗室在世却没有能即位的成年人(都还年幼)：立年纪最长的宗室幼主，国政由议会/内阁代行(相当于摄政)，
@@ -165,6 +177,5 @@ public static class ConstitutionalSuccessionSystem
         }
         return true;
     }
-#endif
 }
 }

@@ -926,6 +926,7 @@ namespace Orbis.Flat
                 for (int j = i + 1; j < activeCorps.Count; j++)
                 {
                     var (rB, cB, tB) = activeCorps[j];
+                    if (FarApart(tA, tB)) continue;
                     if (rA == rB || paired.Contains(cB.id) || !rA.IsAtWarWith(rB)) continue;
                     var cellB = empire.CellAt(tB);
                     if (cellB == null) continue;

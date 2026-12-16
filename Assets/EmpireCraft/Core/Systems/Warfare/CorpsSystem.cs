@@ -88,10 +88,10 @@ public static partial class CorpsSystem
     public static int GeneralsAt(City city) =>
         city != null && GeneralsByCity.TryGetValue(city.Key, out int count) ? count : 0;
 
-    public static bool IsGeneral(Person actor) => actor?.Record != null && GeneralIndex.ContainsKey(actor.Key);
+    // 统领：统领实体，或挂名的统领本人在地图上(见 CorpsSystem.Generals)
+    public static bool IsGeneral(Person actor) => actor?.Record != null && (GeneralIndex.ContainsKey(actor.Key) || NamedOf(actor) > 0);
 
-    public static CorpsData CommandOf(Person general) =>
-        general?.Record != null && GeneralIndex.TryGetValue(general.Key, out var key) ? Find(EmpireWorld.Current?.RealmByKey(key.kingdom), key.corps) : null;
+    public static CorpsData CommandOf(Person general) => CorpsOf(general);
 
     public static float LeviedAt(City city)
     {
@@ -107,10 +107,14 @@ public static partial class CorpsSystem
         EquivalentsByCity.Clear();
         GeneralsByCity.Clear();
         GeneralIndex.Clear();
+        NamedIndex.Clear();
+        _namedIndexReady = true;
         foreach ((Realm kingdom, CorpsData corps) in All())
         {
             EquivalentsByCity.TryGetValue(corps.home_city_id, out int count);
             EquivalentsByCity[corps.home_city_id] = count + Equivalent(corps);
+            // 挂名的统领没有实体，不算进城里的计兵数
+            if (corps.general_identity_id > 0) NamedIndex[corps.general_identity_id] = (kingdom.Key, corps.id);
             if (corps.general_id < 0) continue;
             GeneralIndex[corps.general_id] = (kingdom.Key, corps.id);
             GeneralsByCity.TryGetValue(corps.home_city_id, out int generals);
@@ -124,17 +128,22 @@ public static partial class CorpsSystem
         EquivalentsByCity.Clear();
         GeneralsByCity.Clear();
         GeneralIndex.Clear();
+        ResetNamed();
         _lastSecond = _lastMonth = -1d;
         _monthStartFrame = -1;
         _framesPerMonth = 30f;
         _stepMs = 0.5d;
         ResetMonthCycle();
         LastMonthTick.Clear();
+        Rested.Clear();
+        _calmStretch = 1;
         GeneralMoves.Clear();
         Paths.Clear();
         MarchRates.Clear();
         MarchBlocked.Clear();
         PathFailures.Clear();
+        Pockets.Clear();
+        SharedPaths.Clear();
         EmbarkRetry.Clear();
         GrantRatio.Clear();
         MemberGaps.Clear();
@@ -183,6 +192,9 @@ public static partial class CorpsSystem
             if (_monthStartFrame >= 0 && frame > _monthStartFrame)
                 _framesPerMonth = Mathf.Lerp(_framesPerMonth, (frame - _monthStartFrame) / (float)months, 0.3f);
             _monthStartFrame = frame;
+            // 上一轮拖过了月界：太平的国隔 CalmStretchMonths 个月结一回；赶得上了逐轮放回每月
+            _calmStretch = SimulationFrameBudget.ServerMilliseconds.HasValue || first ? 1
+                : months > 1 ? CalmStretchMonths : Math.Max(1, _calmStretch - 1);
             BeginMonthCycle(now, first);
         }
         // 战线段多核算用的地形层(打仗时每帧滚动重建一点，见 FrontSystem.Parallel)
@@ -192,6 +204,9 @@ public static partial class CorpsSystem
         using (FrameProfiler.Measure("战线·逐格推进")) FrontSystem.SmoothTick();
         // 路网与航线(行军、航行据此寻路；自己按真实时间限频，见 RoadNetwork)
         using (FrameProfiler.Measure("路网")) RoadNetwork.Tick();
+        // 上一拍改道的舰队排队寻路(限时，见 NavySystem.RouteTick)
+        try { NavySystem.RouteTick(); }
+        catch (Exception exception) { LogService.LogWarning($"[EmpireCraft][海军] 舰队寻路失败: {exception.Message}"); }
         // 节拍按整秒往前推，不按本帧时刻重置：以前每拍都拖长一帧的时间(开快速时一拍拖到 1.2 秒)，
         // 兵牌按一拍一秒插值，到位后干等，走起来一顿一顿。一步跨了几个世界秒就补几拍，落后太多(暂停、卡顿)才重新对齐(见 SecondBeats)
         int beats = SecondBeats.Due(ref _lastSecond, now * 5d);
@@ -226,11 +241,12 @@ public static partial class CorpsSystem
     // 时间片随剩余工作适度放宽。
     // 下个月到了这一轮还没结完：游戏里世界照走，不停下来等(用户 2026-11-24：卡的时候世界一顿一顿地停，像被暂停了)，
     // 也不当场一口气结完(那是单帧卡两秒)。按欠账加码——拖过月界越久时间片越大，拖满一个月到 LateMonthSliceLimit；
+    // (用户 2026-12-15 "掉帧最多的就是这个军团"：以前加码到 20 毫秒，开快速时月月拖欠，每帧就都卡在 20 毫秒；后来压到 10，仍是帧帧顶格。现在至多 7，太平的国另隔几个月结一回，见 _calmStretch)。
     // 这一轮结完紧接着开下一轮，各国按欠的月数补(见 DueMonths)，战线、海军一轮结一回。
     // 独立核心没有画面要顾，仍让世界在月界等这一轮结完(见 LimitMonthElapsed)。
-    private enum MonthPhase { Idle, Kingdoms, Navy, FrontBegin, FrontAssign, FrontEnd }
+    private enum MonthPhase { Idle, Kingdoms, Navy, NavyEnd, FrontBegin, FrontAssign, FrontEnd }
 
-    private const double MonthSliceMilliseconds = 3d, GameMonthSliceLimit = 8d, LateMonthSliceLimit = 20d, ServerMonthSliceLimit = 64d;
+    private const double MonthSliceMilliseconds = 3d, GameMonthSliceLimit = 6d, LateMonthSliceLimit = 7d, ServerMonthSliceLimit = 64d;
     // 每步(一国征召或分派)平均耗时、一个月有几帧：滑动平均
     private static double _stepMs = 0.5d;
     private static float _framesPerMonth = 30f;
@@ -246,7 +262,8 @@ public static partial class CorpsSystem
         int remaining = _monthPhase switch
         {
             MonthPhase.Kingdoms => MonthQueue.Count + (EmpireWorld.Current?.LiveRealms?.Count ?? 0) + 3,
-            MonthPhase.Navy or MonthPhase.FrontBegin => (EmpireWorld.Current?.LiveRealms?.Count ?? 0) + 2,
+            MonthPhase.Navy => MonthQueue.Count + (EmpireWorld.Current?.LiveRealms?.Count ?? 0) + 3,
+            MonthPhase.NavyEnd or MonthPhase.FrontBegin => (EmpireWorld.Current?.LiveRealms?.Count ?? 0) + 2,
             MonthPhase.FrontAssign => MonthQueue.Count + 1,
             _ => 1
         };
@@ -285,6 +302,7 @@ public static partial class CorpsSystem
         try { MilitaryAccessSystem.Monthly(); }
         catch (Exception exception) { LogService.LogWarning($"[EmpireCraft][借道] 年结失败: {exception}"); }
         MonthQueue.Clear();
+        Rested.Clear();
         // 帝国与天下的主要国家(连同所在帝国的成员、藩属)先征召(见 RealmPriority)
         RealmPriority.EnqueueByPriority(MonthQueue, EmpireWorld.Current.LiveRealms.ToList());
         _monthPhase = MonthPhase.Kingdoms;
@@ -310,7 +328,12 @@ public static partial class CorpsSystem
                     {
                         // 读档后第一个月只征召，不结海军、战线
                         if (_monthFirst) FinishMonth();
-                        else _monthPhase = MonthPhase.Navy;
+                        else
+                        {
+                            // 海军逐国一步(次序同以前 NavySystem.MonthTick 里的)
+                            foreach (Realm navy in EmpireWorld.Current.LiveRealms.ToList()) MonthQueue.Enqueue(navy);
+                            _monthPhase = MonthPhase.Navy;
+                        }
                         break;
                     }
                     Realm kingdom = MonthQueue.Dequeue();
@@ -320,8 +343,23 @@ public static partial class CorpsSystem
                     catch (Exception exception) { LogService.LogWarning($"[EmpireCraft][军团] 月度结算失败: {exception}"); }
                     break;
                 case MonthPhase.Navy:
-                    // 海军先结算：制海权决定这个月的跨海登陆能不能成行(见 FrontSystem)
-                    if (!MonthStep("军团·海军月度", () => NavySystem.MonthTick(_monthAt))) break;
+                    // 海军先结算：制海权决定这个月的跨海登陆能不能成行(见 FrontSystem)。逐国一步分帧结，各国结完再结海战与制海权
+                    // (用户 2026-11-28 选"海军月度分帧"：以前一帧结完全图，大图单帧一百来毫秒)；出错同以前一样跳过这个月余下的结算
+                    if (MonthQueue.Count == 0)
+                    {
+                        _monthPhase = MonthPhase.NavyEnd;
+                        break;
+                    }
+                    Realm fleetOwner = MonthQueue.Dequeue();
+                    try { using (FrameProfiler.Measure("军团·海军月度")) NavySystem.MonthKingdom(fleetOwner, _monthAt); }
+                    catch (Exception exception)
+                    {
+                        LogService.LogWarning($"[EmpireCraft][军团] 月度结算失败: {exception}");
+                        FinishMonth();
+                    }
+                    break;
+                case MonthPhase.NavyEnd:
+                    if (!MonthStep("军团·海军月度", () => NavySystem.MonthEnd(_monthAt))) break;
                     _monthPhase = MonthPhase.FrontBegin;
                     break;
                 case MonthPhase.FrontBegin:
@@ -337,7 +375,17 @@ public static partial class CorpsSystem
                         _monthPhase = MonthPhase.FrontEnd;
                         break;
                     }
+                    // 这国的战线段后台还没算好：不等，这一帧先到这里(见 FrontSystem.SectorsReady)
+                    // 备战线段出错就不等了，照常往下分派：以前异常直接抛出去，这国一直排在队头，每帧撞一次，
+                    // 战线、征召连同排在后面的人口、年结全停住(日志 12-16 徐州月中亡国后连报六百多次)
+                    try
+                    {
+                        if (!FrontSystem.SectorsReady(MonthQueue.Peek(), MonthQueue)) return;
+                    }
+                    catch (Exception exception) { LogService.LogWarning($"[EmpireCraft][军团] 备战线段失败: {exception}"); }
                     Realm assigned = MonthQueue.Dequeue();
+                    // 这一轮没结的太平国：军都在驻地待命，驻地照上回的，不重排
+                    if (assigned?.Record != null && Rested.Contains(assigned.Key) && !FrontSystem.AtWar(assigned) && Calm(assigned)) break;
                     int prefetch = Math.Max(1, (int)((slice - watch.Elapsed.TotalMilliseconds) / Math.Max(0.1d, _stepMs)));
                     using (FrameProfiler.Measure("军团·战线月度"))
                     using (FrameProfiler.Measure("战线·分派"))
@@ -366,10 +414,17 @@ public static partial class CorpsSystem
         }
     }
 
+    private static int _mergeLogMonths;
+
     private static void FinishMonth()
     {
         ResetMonthCycle();
         RebuildIndex();
+        // 一年记一回小股并了多少、现有几支军(核对军团数用)
+        if (++_mergeLogMonths < 12) return;
+        _mergeLogMonths = 0;
+        LogService.LogInfo($"[EmpireCraft][军团合并] 一年并掉 {MergeStats.merged} 支、解散 {MergeStats.dropped} 支小股，现有军团 {All().Count()} 支");
+        MergeStats = default;
     }
 
     #endregion
@@ -383,12 +438,29 @@ public static partial class CorpsSystem
     private static readonly Dictionary<long, (double at, bool war)> LastMonthTick = new();
     private const int MaxCatchUpMonths = 6;
 
+    // 太平的国(没在打仗、没在备战集结，军都在驻地待命、没有手令)：月结赶不上时(见 Update)隔几个月结一回，量照欠的月数补。
+    // 日志 12-15：两百来国一轮要四十多帧，一个月只有二十来帧，所以帧帧顶着限额跑；其中一半是太平国
+    private const int CalmStretchMonths = 3;
+    private static int _calmStretch = 1;
+    private static readonly HashSet<long> Rested = new();
+
+    private static bool Calm(Realm kingdom)
+    {
+        if (IsAtWar(kingdom) || CityPopulationSystem.IsMobilizing(kingdom) || WarMuster.Mustering(kingdom) || WarMuster.Following(kingdom) ||
+            kingdom.GetOrCreate().muster_target_id >= 0) return false;
+        foreach (CorpsData corps in Of(kingdom))
+            if (corps.task != "reserve" || corps.embarked || corps.pocket_months > 0 || CorpsDirectOrders.Has(corps)) return false;
+        return true;
+    }
+
     // 这个月该不该结、结几个月的量(0 = 这个月轮不到)
     private static int DueMonths(Realm kingdom, double now)
     {
         if (kingdom?.Record == null) return 1;
         bool war = IsAtWar(kingdom);
         int stretch = Math.Max(1, SimulationStretch.Months);
+        bool calm = _calmStretch > stretch && !war && Calm(kingdom);
+        if (calm) stretch = _calmStretch;
         int span = 1;
         double at = now;
         if (LastMonthTick.TryGetValue(kingdom.Key, out var last) && now >= last.at)
@@ -397,7 +469,11 @@ public static partial class CorpsSystem
             if (stretch > 1 && last.war == war && since < stretch)
             {
                 long month = GameClock.Year * 12L + GameClock.Month;
-                if (since <= 0 || (month - Math.Abs(kingdom.Key)) % stretch != 0) return 0;
+                if (since <= 0 || (month - Math.Abs(kingdom.Key)) % stretch != 0)
+                {
+                    if (calm) Rested.Add(kingdom.Key);
+                    return 0;
+                }
             }
             span = Mathf.Clamp(since, 1, MaxCatchUpMonths);
             // 记到结清的那个月为止，不足一个月的零头留给下回：月结拖过月界时(见 MonthSlice)两回隔一个多月，
@@ -588,6 +664,7 @@ public static partial class CorpsSystem
             paidWar += Draw(core, warBill - paidWar, TreasuryCategory.War);
         }
         int paid = paidBase + paidWar;
+        using (FrameProfiler.Measure("军饷·入城"))
         foreach (CorpsData corps in list)
         {
             int share = (int)(paid * (double)(Mathf.Max(0f, corps.strength) * CorpsArmSystem.Upkeep(CorpsArmSystem.Of(corps))) /
@@ -749,14 +826,28 @@ public static partial class CorpsSystem
                EmpirePeacePatch.Obeys(empire, kingdom) ? core : null;
     }
 
-    // report：把缺口报给中央、中央结算一次余额(每国每月只报一次，试算时不报)
-    private static float BudgetFactor(Realm kingdom, bool war, float wanted, bool report = true)
+    // 军费的底数(与要养多少兵无关)：Fixed 不为负时军费系数就是它(起义军、自备鞍马、没有国库、新国家)，
+    // 否则是可拨的军费与每人花销。同一国同一回征兵里试算、实算两次问的都一样(之间不动国库与各军)，算一次两回用——
+    // 以前每回各算一遍，收支报表(逐月逐项汇总)一回要汇总四遍
+    private readonly struct BudgetBase
     {
-        if (wanted < 1f) return 1f;
-        if (Insurgent(kingdom)) return InsurgentLevy;
-        if (BannerSystem.SelfSupplied(kingdom)) return 1f;
-        if (!TreasurySystem.Enabled(kingdom)) return 1f;
-        if (TreasurySystem.Report(kingdom).months < 3) return 1f;
+        public readonly float Fixed, PerSoldier;
+        public readonly double Budget;
+
+        public BudgetBase(float @fixed, double budget, float perSoldier)
+        {
+            Fixed = @fixed;
+            Budget = budget;
+            PerSoldier = perSoldier;
+        }
+    }
+
+    private static BudgetBase BudgetInputs(Realm kingdom, bool war)
+    {
+        if (Insurgent(kingdom)) return new BudgetBase(InsurgentLevy, 0d, 0f);
+        if (BannerSystem.SelfSupplied(kingdom)) return new BudgetBase(1f, 0d, 0f);
+        if (!TreasurySystem.Enabled(kingdom)) return new BudgetBase(1f, 0d, 0f);
+        if (TreasurySystem.Report(kingdom).months < 3) return new BudgetBase(1f, 0d, 0f);
         // 世界大战倾国而战，照生死存亡之战拨军费；军备竞赛中平时多拨(见 WorldOrderSystem)
         float share = !war ? PeaceBudgetShare + WorldOrderSystem.ArmsBudget(kingdom)
             : WarGoalSystem.FightingForSurvival(kingdom) || WorldOrderSystem.InWorldWar(kingdom) ? SurvivalBudgetShare
@@ -767,6 +858,18 @@ public static partial class CorpsSystem
                         // 战时公债：工业国打仗时还能借的钱摊进军费(见 StateDebtSystem.WarBondBudget)
                         (war ? StateDebtSystem.WarBondBudget(kingdom) : 0d);
         float perSoldier = Math.Max(0.01f, (war ? WarCostPerSoldier : PeaceCostPerSoldier) * AverageUpkeep(kingdom));
+        return new BudgetBase(-1f, budget, perSoldier);
+    }
+
+    // report：把缺口报给中央、中央结算一次余额(每国每月只报一次，试算时不报)
+    // inputs：同一回里先算好的底数(见 BudgetInputs)，没给就现算
+    private static float BudgetFactor(Realm kingdom, bool war, float wanted, bool report = true, BudgetBase? inputs = null)
+    {
+        if (wanted < 1f) return 1f;
+        BudgetBase basis = inputs ?? BudgetInputs(kingdom, war);
+        if (basis.Fixed >= 0f) return basis.Fixed;
+        double budget = basis.Budget;
+        float perSoldier = basis.PerSoldier;
         double need = wanted * (double)perSoldier;
         Realm core = ObeyedCore(kingdom);
         if (core != null)
@@ -842,6 +945,14 @@ public static partial class CorpsSystem
     // 各军镇应有几支军、每支多少人；缺的当场征召，多的和平时退伍
     private static void Mobilize(Realm kingdom, double now)
     {
+        // 分段计时(诊断：征召·补员里归驻、定兵额、编补各占多少)
+        long mark = SimWatch.GetTimestamp();
+        void Lap(string label)
+        {
+            long stamp = SimWatch.GetTimestamp();
+            FrameProfiler.Record(label, stamp - mark);
+            mark = stamp;
+        }
         List<CorpsData> list = Of(kingdom);
         // 家乡城市已失：驻地划给了同一帝国的行政区、封国(划省、设行政区)的，这支军随驻地归那一国；
         // 别的(丢给了敌国)改驻本国首都或别的军镇。以前一律收回京师：明开局先按全国编了军，划省以后五六万人都挤在北直隶，
@@ -860,6 +971,7 @@ public static partial class CorpsSystem
                 corps.org = Mathf.Min(corps.org, 50f);
                 corps.entrench = 0f;
                 corps.general_id = -1L;
+                ReleaseNamed(corps);
                 Transfer(corps, kingdom, captor, home);
                 LogService.LogInfo($"[EmpireCraft][绿营] {kingdom.Name} 驻 {home.Name} 的 {before:0} 人降 {captor.Name}，" +
                                    $"{corps.strength:0} 人编为绿营");
@@ -896,6 +1008,7 @@ public static partial class CorpsSystem
             if (back || !war && part.task is not ("attack" or "defend")) Rejoin(kingdom, parent, part);
         }
         FormationSystem.EnsureAll(kingdom, list);
+        Lap("补员·归驻");
         CityPopulationSystem.ArmyDoctrine doctrine = CityPopulationSystem.DoctrineOf(kingdom);
         var cities = kingdom.Cities.Where(city => city != null && !city.IsGone()).ToList();
         // 各军镇的兵额(旧制军团数)。平时首都、军区首都(帝国里的各藩属王国)至少留一个军团("平时只留一名将领"，
@@ -932,9 +1045,11 @@ public static partial class CorpsSystem
         float pool = background * doctrine.LevyShare * levyShare * malady;
         // 军团数跟着兵额走(见 MaxSeatLegions)：按养得起的兵源试算，军团不够装的在都城添
         City seat = kingdom.Capital;
+        BudgetBase? budgetInputs = null;
         if (seat != null && posts.TryGetValue(seat, out int seatSlots) && pool > totalSlots * CityPopulationSystem.PeoplePerLegion)
         {
-            float affordable = pool * BudgetFactor(kingdom, war, pool, report: false);
+            budgetInputs ??= BudgetInputs(kingdom, war);
+            float affordable = pool * BudgetFactor(kingdom, war, pool, report: false, budgetInputs);
             int extra = Mathf.Min(Mathf.CeilToInt(affordable / CityPopulationSystem.PeoplePerLegion) - totalSlots, MaxSeatLegions - seatSlots);
             if (extra > 0)
             {
@@ -944,7 +1059,8 @@ public static partial class CorpsSystem
         }
         float legionSize = Mathf.Clamp(pool / Mathf.Max(1, totalSlots), 1f, CityPopulationSystem.PeoplePerLegion);
         // 量入为出：按人口该有的兵额超出养得起的，每个军团按比例缩编
-        float budget = BudgetFactor(kingdom, war, totalSlots * legionSize);
+        if (totalSlots * legionSize >= 1f) budgetInputs ??= BudgetInputs(kingdom, war);
+        float budget = BudgetFactor(kingdom, war, totalSlots * legionSize, inputs: budgetInputs);
         // 校验平衡用：打仗的游牧、阿拉伯国家或与之交战的国家，兵源、军费系数、征兵比例、积弊(限频，见 WarBalanceDiagnostics)
         if (war) WarBalanceDiagnostics.ModRealm(kingdom, background, pool, budget, doctrine.LevyShare * levyShare);
         bool limited = budget < 0.999f;
@@ -997,18 +1113,24 @@ public static partial class CorpsSystem
         float overScale = war && heldFull > ceiling * OverCeilingSlack && !Insurgent(kingdom) && !BannerSystem.SelfSupplied(kingdom)
             ? ceiling / heldFull : 1f;
         bool over = overScale < 1f;
-        // 不成军的小军府并进都城(见 MinCorpsMen)；战时已经成了军的照旧，仗打完再并
+        // 不成军的小军府并进都城(见 MinCorpsMen)；战时正在攻守的照旧，仗打完再并。
+        // 以前战时只要有军就不并，闲着的几十人小军一直各占一支(见 AutoMerge)
         float seatExtra = 0f;
         if (seat != null && posts.TryGetValue(seat, out int seatLegions) && seatLegions > 0)
             foreach (City city in posts.Keys.ToList())
             {
                 int legions = posts[city];
-                if (city == seat || legions <= 0 || war && byHome.ContainsKey(city.Key)) continue;
+                if (city == seat || legions <= 0 ||
+                    war && byHome.TryGetValue(city.Key, out List<CorpsData> engaged) && engaged.Any(corps => corps.task is "attack" or "defend"))
+                    continue;
                 float men = legions * Mathf.Max(1f, fullSize * (limited ? kept.Contains(city) ? keepFactor : inlandFactor : 1f));
                 if (men >= MinCorpsMen) continue;
                 seatExtra += men;
                 posts[city] = 0;
             }
+        Lap("补员·兵额");
+        // 军数压下来以后多出来的军(不再分兵额)：闲着的就近并掉(见 AutoMerge)
+        var surplus = new HashSet<long>();
         foreach (City city in cities)
         {
             if (!posts.TryGetValue(city, out int legions)) continue;
@@ -1016,30 +1138,64 @@ public static partial class CorpsSystem
             var here = byHome.TryGetValue(city.Key, out List<CorpsData> stationed) ? stationed : new List<CorpsData>();
             // 这座军镇每个军团编多少人：留着的军镇、内地各按各的成数(养得起时都是足额)
             float factor = limited ? kept.Contains(city) ? keepFactor : inlandFactor : 1f;
-            legionSize = Mathf.Max(1f, fullSize * factor) + (city == seat && legions > 0 ? seatExtra / legions : 0f);
+            legionSize = Mathf.Max(1f, fullSize * factor);
+            // 并进都城的小军府兵额(见 LegionQuotaRules)
+            float merged = city == seat && legions > 0 ? seatExtra : 0f;
+            // 军数按人数定：一支军至少 MinCorpsMen 人(整座军镇不够的只编一支)。以前军数只看兵额(每 LegionsPerCorps 个军团一支)，
+            // 兵源少的国每个军团摊到几人到几十人，一座城编出五支各八人、十几支各几百人的军，挤在同一片地方
+            bool fewer = false;
+            if (wanted > 1)
+            {
+                int byMen = Mathf.Clamp(Mathf.FloorToInt((legions * legionSize + merged) / MinCorpsMen), 1, wanted);
+                fewer = byMen < wanted;
+                wanted = byMen;
+            }
+            // 正在攻守的、兵多的排前面分兵额，多出来的落到闲着、兵少的那几支上
+            if (fewer && here.Count > 1)
+                here.Sort((a, b) =>
+                {
+                    int busy = (b.task is "attack" or "defend").CompareTo(a.task is "attack" or "defend");
+                    return busy != 0 ? busy : b.strength.CompareTo(a.strength);
+                });
+            float surplusMen = 0f;
+            if (fewer)
+                for (int i = wanted; i < here.Count; i++) surplusMen += Mathf.Max(0f, here[i].strength);
             // 这座军镇的兵额缩了没有(配足了的军镇战时照旧只增不减)
             bool cut = factor < 0.999f;
             // 每支军分到的旧制军团数
             for (int i = 0; i < Mathf.Max(wanted, here.Count); i++)
             {
-                int share = i < wanted ? Mathf.Min(LegionsPerCorps, legions - i * LegionsPerCorps) : 0;
+                int share = i >= wanted ? 0
+                    : fewer ? legions / wanted + (i < legions % wanted ? 1 : 0)
+                    : Mathf.Min(LegionsPerCorps, legions - i * LegionsPerCorps);
+                if (i >= wanted && i < here.Count) surplus.Add(here[i].id);
                 if (i >= here.Count)
                 {
                     if (share <= 0 || unpaid) break;
-                    CorpsData raised = Raise(kingdom, city, share, share * legionSize, now);
+                    CorpsData raised = Raise(kingdom, city, share, LegionQuotaRules.Planned(share, legionSize, merged, legions), now);
                     if (raised == null) break;
                     here.Add(raised);
                     continue;
                 }
                 CorpsData corps = here[i];
+                // 战时军数压下来多出的军、小军府并进都城后留下的军：兵额已分给别的军，它不再补员也不裁，等闲下来就近并掉(见 AutoMerge)
+                if (war && i >= wanted && (fewer || wanted == 0))
+                {
+                    corps.legions = 0;
+                    corps.full = Mathf.Min(corps.full, corps.strength);
+                    continue;
+                }
                 corps.legions = Mathf.Max(share, war ? corps.legions : 0);
-                float full = corps.legions * legionSize;
+                // 多出来的军还没并进来时，它们的兵先从分到兵额的几支里扣，免得两边各按全额补员。
                 // 战时满编只增不减，除非养不起了；兵额超出人口养得出的，旧满编按比例收回来
-                if (war && !cut) corps.full = Mathf.Max(corps.full * overScale, full);
-                else corps.full = full;
+                corps.full = LegionQuotaRules.Full(war, cut, corps.full, share, corps.legions, legionSize, merged, legions,
+                    fewer && surplusMen > 0f ? surplusMen / wanted : 0f, overScale);
                 if (corps.full <= 0f)
                 {
-                    if (!war && corps.task != "attack" && corps.task != "defend") Disband(kingdom, corps);
+                    // 平时军数压下来多出的军先并进同军镇的军，并不了才解散(人回人口)
+                    if (!war && corps.task != "attack" && corps.task != "defend" &&
+                        !(fewer && MergeIntoSibling(kingdom, corps, here, wanted, awayByParent)))
+                        Disband(kingdom, corps);
                     continue;
                 }
                 // 补给不到五成(海外断了航线、孤军深入、被围)补不上兵；在船上的也补不了。
@@ -1056,21 +1212,46 @@ public static partial class CorpsSystem
                         Mathf.Max(corps.full, corps.strength) * Mathf.Min(1f, (war && !cut ? OverCeilingShare : DemobilizeShare) * _span) + 1f));
             }
         }
-        if (war)
-        {
-            foreach (List<CorpsData> group in byHome.Values) MergeRemnants(kingdom, group, awayByParent);
-            EnsureVanguard(kingdom);
-        }
-        // 手动组建的军：只补员，不随兵额增减
+        Lap("补员·编补");
+        AutoMerge(kingdom, awayByParent, surplus);
+        if (war) EnsureVanguard(kingdom);
+        // 手动组建的军：只补员，不随兵额增减，但不超出人口养得出的数
+        float manualScale = ManualScale(kingdom, background + levied, doctrine.LevyShare);
         if (!unpaid)
             foreach (CorpsData corps in list.Where(corps => corps.manual && !corps.embarked && corps.supply >= 0.5f &&
                                                             Deficit(kingdom, corps) >= 1f).ToList())
-                Reinforce(kingdom, corps, corps.full * ReinforceShare * _span * FormationSystem.RaiseFactor(corps) * corps.supply *
-                                          CompanySystem.MunitionsReinforce(kingdom));
+                Reinforce(kingdom, corps, Mathf.Min(ManualRoom(kingdom, corps, manualScale), corps.full * ReinforceShare * _span *
+                                          FormationSystem.RaiseFactor(corps) * corps.supply * CompanySystem.MunitionsReinforce(kingdom)));
+        // 人口养不起的，逐月放归(见 ManualCorpsRules)
+        if (manualScale < 1f)
+            foreach (CorpsData corps in list.Where(corps => CapsManual(corps) && !corps.embarked).ToList())
+            {
+                awayByParent.TryGetValue(corps.id, out float away);
+                Demobilize(kingdom, corps, ManualCorpsRules.Release(corps.strength + away, corps.full * manualScale,
+                    (war ? OverCeilingShare : DemobilizeShare) * _span));
+            }
         // 义军：仗打完就地解散
         if (!war)
             foreach (CorpsData corps in list.Where(corps => corps.militia).ToList()) Disband(kingdom, corps);
+        Lap("补员·收尾");
     }
+
+    // 澳宋伏波军另有定额，不按本地人口限
+    private static bool CapsManual(CorpsData corps) => corps.manual && corps.formation != FormationSystem.Fubo;
+
+    // 手动组建的各军照满编的几成养(见 ManualCorpsRules)；extra：打算再编多少人
+    private static float ManualScale(Realm kingdom, float people, float levyShare, float extra = 0f) =>
+        Insurgent(kingdom) || BannerSystem.SelfSupplied(kingdom) ? 1f
+            : ManualCorpsRules.Scale(Of(kingdom).Where(CapsManual).Sum(corps => Mathf.Max(0f, corps.full)) + extra, people, levyShare);
+
+    // 人口连在军中的(义军、骑士团不算)
+    private static float PeopleUnderArms(Realm kingdom) =>
+        CityPopulationSystem.KingdomLevyBackground(kingdom) +
+        Of(kingdom).Where(corps => !corps.militia && corps.order_id < 0).Sum(corps => Mathf.Max(0f, corps.strength));
+
+    // 这支手动组建的军还能补多少人
+    private static float ManualRoom(Realm kingdom, CorpsData corps, float scale) =>
+        Mathf.Max(0f, Deficit(kingdom, corps) - corps.full * (1f - (CapsManual(corps) ? scale : 1f)));
 
     #region 手动组建(军事页"组建新军"，玩家反馈"在这两个界面里，弄一个添加……"，选"手动组建军团")
 
@@ -1187,8 +1368,11 @@ public static partial class CorpsSystem
 
     // 招募新军(见 TempFac_招募新军)(用户 2026-11-11 转群友"目前诉求没有招募新军吗？或加强军备"，"可以加")：兵源最多、够得上成军的几座城各成一军，
     // 兵额照本国一军的平均，按手动组建的军算(不按军制裁撤)，经费走诉求经费不另扣。返回成了的军
+    // 已有的新军把人口养得出的数占满了的，不再招
     public static int RecruitSeats(Realm kingdom, int count) =>
-        ManualSeats(kingdom, count).Count(city => CityPopulationSystem.LevyBackground(city) >= ManualMin);
+        kingdom?.Capital == null || ManualScale(kingdom, PeopleUnderArms(kingdom), CityPopulationSystem.DoctrineOf(kingdom).LevyShare,
+            ManualSize(kingdom, kingdom.Capital)) < 1f ? 0
+        : ManualSeats(kingdom, count).Count(city => CityPopulationSystem.LevyBackground(city) >= ManualMin);
 
     public static List<CorpsData> RecruitNew(Realm kingdom, int count)
     {
@@ -1209,9 +1393,11 @@ public static partial class CorpsSystem
     {
         if (!Enabled || kingdom?.Record == null || kingdom.IsGone()) return 0;
         int count = 0;
+        float scale = ManualScale(kingdom, PeopleUnderArms(kingdom), CityPopulationSystem.DoctrineOf(kingdom).LevyShare);
         foreach (CorpsData corps in Of(kingdom).Where(corps => !corps.militia && corps.order_id < 0).ToList())
         {
-            if (corps.strength < corps.full) Reinforce(kingdom, corps, corps.full - corps.strength);
+            if (corps.strength < corps.full)
+                Reinforce(kingdom, corps, corps.manual ? ManualRoom(kingdom, corps, scale) : corps.full - corps.strength);
             corps.org = 100f;
             corps.rations = 1f;
             corps.supply = Mathf.Max(corps.supply, 1f);
@@ -1245,7 +1431,7 @@ public static partial class CorpsSystem
 #if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static CorpsData MergeTarget(Realm kingdom, CorpsData corps)
     {
-        if (!Enabled || kingdom?.Record == null || kingdom.IsGone() || !Mergeable(kingdom, corps)) return null;
+        if (!Enabled || kingdom?.data == null || kingdom.IsGone() || !Mergeable(kingdom, corps)) return null;
         Cell at = Zone(corps);
         if (at == null) return null;
         CorpsData best = null;
@@ -1296,7 +1482,18 @@ public static partial class CorpsSystem
         if (!Enabled || kingdom?.Record == null || kingdom.IsGone() || kingdom.IsNeutral() ||
             AncientWarfareCompatibility.OwnsObject(kingdom)) return 0f;
         if (reset)
+        {
             foreach (CorpsData corps in Of(kingdom).Where(corps => corps.order_id < 0).ToList()) Disband(kingdom, corps);
+            // 搭局那几个月记下的欠饷不算(纯净地图)：开局国库是编完军才按军饷发的(见 WorldMapScenario.SeedTreasuries)，
+            // 搭局期间成员国有兵没钱，欠饷标记一直挂着，Mobilize 见欠饷一个军也不编(share <= 0 || unpaid)，
+            // 编不出军 → 军饷为 0 → 开局国库也不给 → 头一年军费系数个位数、各省兵全裁光(明清鼎革湖广 1/1、奥斯曼诸藩 0/0)
+            if (PureMapMode.Enabled)
+            {
+                var pay = kingdom.GetOrCreate();
+                pay.corps_pay_shortfall = 0f;
+                pay.corps_unpaid_months = 0;
+            }
+        }
         Mobilize(kingdom, GameClock.Now);
         foreach (CorpsData corps in Of(kingdom).Where(corps => !corps.militia && corps.order_id < 0 && corps.strength < corps.full).ToList())
             Reinforce(kingdom, corps, corps.full - corps.strength);
@@ -1317,9 +1514,9 @@ public static partial class CorpsSystem
         var corps = new CorpsData
         {
             id = RecordIds.Next(), serial = militia ? 0 : NextSerial(kingdom),
-            kingdom_id = kingdom.Key, home_city_id = home.Key, legions = Mathf.Max(1, legions), full = people,
+            kingdom_id = kingdom.id, home_city_id = home.id, legions = Mathf.Max(1, legions), full = people,
             post = (int)CityPopulationSystem.PostOf(home, CityPopulationSystem.DoctrineOf(kingdom)),
-            zone_id = home.SeatCell()?.Zone?.Index ?? -1, raised_at = now, militia = militia, manual = manual, order_id = orderId
+            zone_id = home.getTile()?.zone?.id ?? -1, raised_at = now, militia = militia, manual = manual, order_id = orderId
         };
         // 建制先定，兵源资格要看它；番号等成了军再编，成不了军不占号
         corps.formation = formation ?? FormationSystem.Resolve(kingdom, corps);
@@ -1396,22 +1593,26 @@ public static partial class CorpsSystem
         return Mathf.Max(0f, corps.full - held);
     }
 
+    // 只读的空表(补员不就近时)
+    private static readonly List<City> NoCities = new();
+
 #if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static void Reinforce(Realm kingdom, CorpsData corps, float amount, City only = null)
     {
+        using var measure = FrameProfiler.Measure("补员·抽兵");
         // 缺额够一个人就至少补一个：以前按满编的成数算不到一人就不补，满编十几二十人的小军永远补不上(8/22 一挂好多年)
         float deficit = Deficit(kingdom, corps);
         if (deficit < 1f || amount <= 0f) return;
         float need = Mathf.Min(Mathf.Max(1f, amount), deficit);
         float taken = 0f;
         Cell at = Zone(corps);
-        List<City> nearby = only != null || at == null ? new List<City>() : NearestCities(kingdom, at, NearbySources);
+        List<City> nearby = only != null || at == null ? NoCities : NearestCities(kingdom, at, NearbySources);
         if (nearby.Count > 0)
         {
-            float distance = ZoneDistance(nearby[0].SeatCell().Zone, at);
+            float distance = ZoneDistance(nearby[0].getTile().zone, at);
             need = Mathf.Max(1f, need * ReinforceDistanceHalf / (ReinforceDistanceHalf + distance));
         }
-        bool near = only == null && WarScopeSystem.InScope(Home(corps) ?? EmpireWorld.Current.CityByKey(corps.home_city_id));
+        bool near = only == null && WarScopeSystem.InScope(Home(corps) ?? EmpireWorld.Current.cities.get(corps.home_city_id));
         // 只收受过训的合格军人(见 FormationSystem、NaturalizationSystem)；花钱募来的登记后入伍，不走这道
         bool trained = only == null && FormationSystem.TrainedSource(corps);
         bool bannerCorps = FormationSystem.BannerSource(corps);
@@ -1439,7 +1640,7 @@ public static partial class CorpsSystem
             float contribution = CityPopulationSystem.RemoveBackground(group, want);
             if (contribution <= 0f) break;
             NaturalizationSystem.Drafted(source, contribution, trained);
-            LegionPopulationRules.Add(corps.population, source.Key, group, contribution, trained ? 1f : 0f);
+            LegionPopulationRules.Add(corps.population, source.id, group, contribution, trained ? 1f : 0f);
             taken += contribution;
         }
         // 新兵冲淡老兵(见 CorpsVeterancy)
@@ -1465,8 +1666,8 @@ public static partial class CorpsSystem
                 float back = origin.size * ratio;
                 origin.size -= back;
                 // 来源城还在本国就还回那座城(按编号直接取，不再逐个兵源把全国的城扫一遍)，否则还回驻地
-                City destination = EmpireWorld.Current.CityByKey(origin.city_id) is City source && source.Record != null &&
-                                   !source.IsGone() && source.Realm == kingdom
+                City destination = EmpireWorld.Current.cities.get(origin.city_id) is City source && source.data != null &&
+                                   !source.IsGone() && source.kingdom == kingdom
                     ? source
                     : Home(corps);
                 if (destination == null) continue;
@@ -1536,6 +1737,7 @@ public static partial class CorpsSystem
         part.population.Clear();
         part.strength = 0f;
         RemoveGeneral(part);
+        ReleaseNamed(part);
         Paths.Remove(part.id);
         PathFailures.Remove(part.id);
         EmbarkRetry.Remove(part.id);
@@ -1562,38 +1764,132 @@ public static partial class CorpsSystem
         FrontSystem.Log(kingdom, string.Format(LM.Get("corps_log_vanguard"), Name(parent), Mathf.RoundToInt(part.strength)));
     }
 
-    // 残军合并(群友 2026-11-22 "要是能合并军团就好了")：同一军镇的两支军都在待命、站在同一块地上，合起来还装得进
-    // 其中一支的满编，就并成一支(留兵多的那支的番号)。战时才并——平时多出来的军本来就解散。
-    // 分着渡海先遣军的不并(先遣军要并回原军)
+    // 小股自动合并(群友 2026-11-22 "要是能合并军团就好了"；用户 2026-12-07 截图同一国一片地方挤着 1、6、18 人的军，问"为什么不合并")。
+    // 每月征召之后跑，平时战时都并(并后的军留兵多的那支的番号)。以前只并同一军镇、都在待命、站在同一块地上的，
+    // 被围收编或投敌过来的、军数压下来多出的军大多在攻守或不在同一块地上，一支都并不掉。
+    //   · 小股：军数压下来多出的正规军(见 Mobilize 军数按人数定)；不足 SmallCorpsMen 人的手动组建的军、义军。
+    //     分到兵额的正规军打残了不并：并掉以后它的军镇下个月照兵额另征一支满编的，等于白送兵，月月并月月征；
+    //   · 并进同一国、同一片陆地、MergeReach 块以内最近的一支(同军镇的优先)，它的兵不比小股少；不足 TinyCorpsMen 人的闲军不限远近；
+    //   · 不打乱行军与交战：被并的只能是待命、休整的，正在攻守的只并进同一段战线、同一任务的友军；接收的那支照走照打；
+    //   · 正规军并正规军，手动组建的(含被围收编、投敌过来的)并手动或正规军，义军只并义军；
+    //   · 渡海先遣军、先锋营、骑士团的军，在船上的、被围的、分着先遣军的不并；
+    //   · 不足 TinyCorpsMen 人、附近也没得并的闲军：手动组建的和多出来的就地解散，人回人口
+    private const float SmallCorpsMen = 500f, TinyCorpsMen = 50f;
+
+    private static bool MergeFree(CorpsData corps, Dictionary<long, float> awayByParent) =>
+        corps != null && corps.order_id < 0 && corps.parent_id < 0 && !corps.vanguard && !corps.embarked &&
+        corps.pocket_months <= 0 && corps.strength >= 1f && !awayByParent.ContainsKey(corps.id);
+
+    private static bool Idle(CorpsData corps) => corps.task is not ("attack" or "defend");
+
+    // 小股 small 能不能并进 into
 #if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
-    private static void MergeRemnants(Realm kingdom, List<CorpsData> group, Dictionary<long, float> awayByParent)
+    private static bool MergeFits(CorpsData small, CorpsData into)
     {
-        if (group == null || group.Count < 2) return;
-        List<CorpsData> idle = group.Where(corps => corps.task == "reserve" && !corps.embarked && corps.strength >= 1f &&
-                                                    !awayByParent.ContainsKey(corps.id))
-            .OrderByDescending(corps => corps.strength).ToList();
-        for (int i = 0; i < idle.Count; i++)
-        {
-            CorpsData keep = idle[i];
-            for (int j = idle.Count - 1; j > i; j--)
-            {
-                CorpsData small = idle[j];
-                if (small.zone_id != keep.zone_id || keep.strength + small.strength > Mathf.Max(keep.full, small.full)) continue;
-                keep.full = Mathf.Max(keep.full, small.full);
-                keep.legions = Mathf.Max(keep.legions, small.legions);
-                Rejoin(kingdom, keep, small);
-                idle.RemoveAt(j);
-                group.Remove(small);
-            }
-        }
+        if (into.militia != small.militia) return false;
+        if (!small.manual && into.manual) return false;
+        if (Idle(small)) return true;
+        return into.task == small.task && into.sector_city_id == small.sector_city_id;
     }
 #endif
+
+    private static void MergeInto(Realm kingdom, CorpsData into, CorpsData small)
+    {
+        float total = into.strength + small.strength;
+        if (into.manual && small.manual) into.full += small.full;
+        else into.full = Mathf.Max(into.full, total);
+        if (!into.manual && !small.manual) into.legions += small.legions;
+        Rejoin(kingdom, into, small);
+    }
+
+    // 平时军数压下来多出的军：并进同军镇分到兵额的那几支(同一片陆地上就行，在驻地待命的本来就在一处)
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
+    private static bool MergeIntoSibling(Realm kingdom, CorpsData corps, List<CorpsData> here, int wanted,
+        Dictionary<long, float> awayByParent)
+    {
+        if (!MergeFree(corps, awayByParent) || corps.militia || corps.manual) return false;
+        Cell at = Zone(corps);
+        if (at == null) return false;
+        CorpsData best = null;
+        float nearest = float.MaxValue;
+        for (int i = 0; i < Mathf.Min(wanted, here.Count); i++)
+        {
+            CorpsData other = here[i];
+            if (other == corps || !MergeFree(other, awayByParent) || other.manual || other.militia) continue;
+            Cell there = Zone(other);
+            if (there == null || !SameLand(at, there)) continue;
+            float distance = ZoneDistance(there, at);
+            if (distance >= nearest) continue;
+            best = other;
+            nearest = distance;
+        }
+        if (best == null) return false;
+        MergeInto(kingdom, best, corps);
+        return true;
+    }
+#endif
+
+    // 累计并掉、解散的小股(诊断用，见 FinishMonth 的 [军团合并] 日志)
+    public static (int merged, int dropped) MergeStats;
+
+    private static readonly List<CorpsData> MergeSmall = new();
+
+    private static void AutoMerge(Realm kingdom, Dictionary<long, float> awayByParent, HashSet<long> surplus)
+    {
+        List<CorpsData> list = Of(kingdom);
+        if (list.Count < 1) return;
+        MergeSmall.Clear();
+        foreach (CorpsData corps in list)
+            if (MergeFree(corps, awayByParent) &&
+                (surplus.Contains(corps.id) || (corps.manual || corps.militia) && corps.strength < SmallCorpsMen))
+                MergeSmall.Add(corps);
+        if (MergeSmall.Count == 0) return;
+        // 从小的并起：小的先并进大的，并大了的不再算小股也照样能收人
+        MergeSmall.Sort((a, b) => a.strength.CompareTo(b.strength));
+        int merged = 0, dropped = 0;
+        foreach (CorpsData small in MergeSmall)
+        {
+            if (small.strength < 1f || !list.Contains(small)) continue;
+            Cell at = Zone(small);
+            if (at == null) continue;
+            bool tiny = small.strength < TinyCorpsMen && Idle(small);
+            CorpsData best = null;
+            float nearest = float.MaxValue;
+            foreach (CorpsData other in list)
+            {
+                if (other == small || other.strength < small.strength || !MergeFree(other, awayByParent) || !MergeFits(small, other)) continue;
+                Cell there = Zone(other);
+                if (there == null) continue;
+                float distance = ZoneDistance(there, at);
+                if (distance > MergeReach && !tiny) continue;
+                // 同军镇的优先(并到别的军镇，空出来的兵额那座军镇会再征一支)
+                float rank = distance + (other.home_city_id == small.home_city_id ? 0f : 2f);
+                if (rank >= nearest || !SameLand(at, there)) continue;
+                best = other;
+                nearest = rank;
+            }
+            if (best != null)
+            {
+                MergeInto(kingdom, best, small);
+                merged++;
+                continue;
+            }
+            if (tiny && !small.militia && (small.manual || surplus.Contains(small.id)))
+            {
+                Disband(kingdom, small);
+                dropped++;
+            }
+        }
+        MergeSmall.Clear();
+        if (merged + dropped > 0) MergeStats = (MergeStats.merged + merged, MergeStats.dropped + dropped);
+    }
 
     public static void Disband(Realm kingdom, CorpsData corps)
     {
         if (corps == null) return;
         if (kingdom?.Record != null && !kingdom.IsGone()) Demobilize(kingdom, corps, corps.strength);
         RemoveGeneral(corps);
+        ReleaseNamed(corps);
         Of(kingdom).Remove(corps);
     }
 
@@ -1637,18 +1933,18 @@ public static partial class CorpsSystem
     private static void AbsorbLegacyLegions(Realm kingdom)
     {
         int absorbed = 0;
-        foreach (City city in kingdom.Cities.ToList())
+        foreach (City city in kingdom.cities.ToList())
         {
-            if (city?.People == null || city.IsGone()) continue;
+            if (city?.units == null || city.IsGone()) continue;
             int guards = NoMilitaryUnits ? 0 : CityStabilitySystem.FundedSlots(city);
-            var soldiers = city.People.Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive &&
-                                                     actor.City == city && CityPopulationSystem.IsSoldier(actor) &&
+            var soldiers = city.units.Where(actor => actor?.data != null && !actor.IsGone() && actor.Alive &&
+                                                     actor.city == city && CityPopulationSystem.IsSoldier(actor) &&
                                                      !CityPopulationSystem.IsVehicle(actor) && !IsGeneral(actor) &&
-                                                     !actor.IsRuler() && !actor.IsCityLeader() && !actor.IsFavorite() &&
+                                                     !actor.IsRulerPerson() && !actor.isCityLeader() && !actor.isFavorite() &&
                                                      actor.GetOrCreate().legion_size > 1f).ToList();
             if (soldiers.Count <= guards) continue;
             CorpsData target = Of(kingdom).Where(corps => !corps.militia)
-                .OrderBy(corps => corps.home_city_id == city.Key ? 0 : 1).FirstOrDefault();
+                .OrderBy(corps => corps.home_city_id == city.id ? 0 : 1).FirstOrDefault();
             foreach (Person soldier in soldiers.Skip(guards))
             {
                 if (absorbed >= MaxAbsorbPerKingdom) return;
@@ -1762,7 +2058,8 @@ public static partial class CorpsSystem
     #region 义军
 
     // 起义、革命：在本城武装一支义军(取代原来的 count 个实体义军兵)，返回动员的人数
-    public static int RaiseMilitia(City city, int count, float share)
+    // additive：本城已有义军时这次的人另外加上去(世家各聚部曲，见 GentrySystem.Monthly)；不给照旧补足到这次的规模
+    public static int RaiseMilitia(City city, int count, float share, bool additive = false)
     {
         if (city?.Realm == null || city.IsGone() || count <= 0) return 0;
         float people = Mathf.Min(CityPopulationSystem.GetBackgroundTotal(city) * Mathf.Clamp01(share) * CityPopulationSystem.MilitiaTurnout,
@@ -1773,8 +2070,8 @@ public static partial class CorpsSystem
         CorpsData existing = Of(city.Realm).FirstOrDefault(corps => corps.militia && corps.home_city_id == city.Key);
         if (existing != null)
         {
-            existing.legions = Mathf.Max(existing.legions, count);
-            existing.full = Mathf.Max(existing.full, people);
+            existing.legions = additive ? existing.legions + count : Mathf.Max(existing.legions, count);
+            existing.full = additive ? existing.full + people : Mathf.Max(existing.full, people);
             Reinforce(city.Realm, existing, people, city);
             RebuildIndex();
             return count;
@@ -1814,13 +2111,52 @@ public static partial class CorpsSystem
 #else
         _pathScale = 1;
 #endif
-        foreach ((Realm kingdom, CorpsData corps) in All().ToList())
+        // 关了统领实体：统领改由族谱里的人挂名(见 CorpsSystem.Generals)；读档后先把挂名的人登记好，免得一人统两军
+        if (!generals && !_namedIndexReady) RebuildIndex();
+        _namedPicks = 0;
+        // 全图军团先抄一份(结算中途会有军解散、转让)：抄进复用的表，不再每帧新建
+        MarchBuffer.Clear();
+        foreach ((Realm, CorpsData) entry in All()) MarchBuffer.Add(entry);
+        // 分项计时(诊断：统领、行军寻路各占多少)：只在开着性能诊断时取时间戳
+        bool timing = FrameProfiler.Enabled;
+        long tend = 0L;
+        try
         {
-            if (generals) EnsureGeneral(kingdom, corps);
-            else RemoveGeneral(corps);
-            MarchBeat(corps, beats);
-            MoveGeneral(corps);
+            for (int i = 0; i < MarchBuffer.Count; i++)
+            {
+                (Realm kingdom, CorpsData corps) = MarchBuffer[i];
+                long started = timing ? SimWatch.GetTimestamp() : 0L;
+                if (generals)
+                {
+                    ReleaseNamed(corps);
+                    EnsureGeneral(kingdom, corps);
+                }
+                else TendNamed(kingdom, corps);
+                if (timing) tend += SimWatch.GetTimestamp() - started;
+                MarchBeat(corps, beats);
+                MoveGeneral(corps);
+            }
         }
+        finally
+        {
+            MarchBuffer.Clear();
+        }
+        if (timing)
+        {
+            FrameProfiler.Record("行军·统领", tend);
+            FrameProfiler.Record("行军·寻路", _pathTicksThisTick);
+        }
+    }
+
+    private static readonly List<(Realm, CorpsData)> MarchBuffer = new();
+
+    // 一支军在这块地上的行军速度(块/秒)：兵种定行军速度；山地、沼泽、丛林按兵种减速，离开道路再按兵种减速，飞机不受地形影响
+    private static float MarchSpeed(CorpsArmSystem.Arm arm, Cell zone)
+    {
+        float value = MarchZonesPerSecond * CorpsArmSystem.Speed(arm);
+        if (TerrainSystem.SlowsMarch(zone) || WarWeather.SlowsMarch(zone)) value *= CorpsArmSystem.Rough(arm);
+        if (!CorpsArmSystem.Flies(arm) && !RoadNetwork.IsRoad(zone)) value *= CorpsArmSystem.OffRoad(arm);
+        return value;
     }
 
     // 一个军团走 beats 拍(一拍一个世界秒)。几拍的路程并成一次算(2026-11-24 群友"11/5 那版更流畅，之后越来越卡")：
@@ -1839,14 +2175,7 @@ public static partial class CorpsSystem
         {
             // 兵种定行军速度；山地、沼泽、丛林按兵种减速，离开道路再按兵种减速，飞机不受地形影响(见 CorpsArmSystem、RoadNetwork)
             CorpsArmSystem.Arm arm = CorpsArmSystem.Of(corps);
-            float SpeedIn(Cell zone)
-            {
-                float value = MarchZonesPerSecond * CorpsArmSystem.Speed(arm);
-                if (TerrainSystem.SlowsMarch(zone) || WarWeather.SlowsMarch(zone)) value *= CorpsArmSystem.Rough(arm);
-                if (!CorpsArmSystem.Flies(arm) && !RoadNetwork.IsRoad(zone)) value *= CorpsArmSystem.OffRoad(arm);
-                return value;
-            }
-            float speed = SpeedIn(Zone(corps));
+            float speed = MarchSpeed(arm, Zone(corps));
             corps.march_progress += speed * beats;
             int target = FrontSystem.TargetZone(corps)?.Index ?? -1;
             bool blocked = MarchBlocked.TryGetValue(corps.id, out int blockedAt) && blockedAt == target;
@@ -1880,7 +2209,7 @@ public static partial class CorpsSystem
                 // 迈进了新的一块：下一拍按新地块的速度走，兵牌也按它往前插值(以前照旧地块的速度，
                 // 从大路走进山地、荒野时兵牌先冲过头、结算后再往回拉)
                 MarchBlocked.Remove(corps.id);
-                MarchRates[corps.id] = SpeedIn(Zone(corps));
+                MarchRates[corps.id] = MarchSpeed(arm, Zone(corps));
             }
         }
     }
@@ -1914,6 +2243,8 @@ public static partial class CorpsSystem
         if (EmpireCraft.Core.ScenarioEventSystem.IsReserved(general)) return false;
         if (kingdom == null || corps == null || general?.Record == null || general.IsGone() || !general.Alive ||
             general.Realm != kingdom || IsGeneral(general)) return false;
+        // 关了统领实体：按族谱身份挂名(以前照样记成统领实体，下一秒就被卸下、并回人口)
+        if (!GeneralUnits) return AssignNamed(kingdom, corps, general);
         RemoveGeneral(corps);
         corps.general_id = general.Key;
         GeneralIndex[general.Key] = (kingdom.Key, corps.id);
@@ -1934,15 +2265,16 @@ public static partial class CorpsSystem
         GeneralIndex.Remove(corps.general_id);
         corps.general_id = -1L;
         if (general?.Record == null || general.IsGone() || !general.Alive) return;
-        if (general.IsRuler() || general.IsCityLeader() || general.IsFavorite()) return;
+        if (general.IsRulerPerson() || general.IsCityLeader() || general.IsFavorite()) return;
         City home = Home(corps) ?? general.City;
         if (home != null) CityPopulationSystem.DisbandIntoPopulation(general, home);
     }
 
-    // 这人统领的军(不是统领返回空)
+    // 这人统领的军(不是统领返回空)：统领实体，或挂名的统领本人在地图上
     public static CorpsData CorpsOf(Person actor)
     {
-        if (actor?.Record == null || !GeneralIndex.TryGetValue(actor.Key, out var key)) return null;
+        if (actor?.Record == null) return null;
+        if (!GeneralIndex.TryGetValue(actor.Key, out var key)) return NamedCorps(NamedOf(actor));
         Realm kingdom = EmpireWorld.Current.RealmByKey(key.kingdom);
         return kingdom == null ? null : Find(kingdom, key.corps);
     }
@@ -1953,6 +2285,7 @@ public static partial class CorpsSystem
     {
         if (corps == null || from == null || captor?.Record == null) return;
         RemoveGeneral(corps);
+        ReleaseNamed(corps);
         corps.full = corps.strength;
         corps.org = 30f;
         corps.veterancy *= 0.5f;
@@ -1981,7 +2314,13 @@ public static partial class CorpsSystem
     // 统领被俘归降(见 BattleDrama)：不再统领这支军，组织度大挫，下个月补任
     public static void LoseGeneral(Person actor)
     {
-        if (actor?.Record == null || !GeneralIndex.TryGetValue(actor.Key, out var key)) return;
+        if (actor?.Record == null) return;
+        if (!GeneralIndex.TryGetValue(actor.Key, out var key))
+        {
+            // 挂名的统领本人在地图上(名将实体等)
+            if (NamedOf(actor) > 0) LoseGeneral(PersonView.Of(actor));
+            return;
+        }
         GeneralIndex.Remove(actor.Key);
         Realm kingdom = EmpireWorld.Current.RealmByKey(key.kingdom);
         CorpsData corps = kingdom == null ? null : Find(kingdom, key.corps);
@@ -1993,7 +2332,14 @@ public static partial class CorpsSystem
     // 统领阵亡：组织度大挫，下个月补任
     public static void OnGeneralDied(Person actor)
     {
-        if (actor?.Record == null || !GeneralIndex.TryGetValue(actor.Key, out var key)) return;
+        if (actor?.Record == null) return;
+        if (!GeneralIndex.TryGetValue(actor.Key, out var key))
+        {
+            // 挂名的统领本人在地图上、死了(并回人口转虚拟时族谱先改成虚拟族人，不算死，见 NamedOf)
+            long named = NamedOf(actor);
+            if (named > 0) NamedDied(named, actor.FullName());
+            return;
+        }
         GeneralIndex.Remove(actor.Key);
         Realm kingdom = EmpireWorld.Current.RealmByKey(key.kingdom);
         CorpsData corps = kingdom == null ? null : Find(kingdom, key.corps);
@@ -2259,7 +2605,7 @@ public static partial class CorpsSystem
     // 游牧过沙漠冻土、阿拉伯过沙漠照旧不受限")：对本方过不去的无人区不进(终点除外)，就近挪也不进；隔着过不去、绕不过去的
     // 无人区的目标不寻路(不必搜满 MaxPathSearch)；缓存的路线下一步进了过不去的无人区(新划的区、路荒了)就重寻。
     // 已经站在过不去的无人区里的(区域刚划出来时)可以在无人区里走、每步加重八倍，就近走出去，出去了就不再进。飞机、海运不受限
-    private const int MaxPathSearch = 6000;
+    internal const int MaxPathSearch = 6000;
     private static readonly Dictionary<long, (int target, List<int> path)> Paths = new();
     // 各军这一拍的行军速度(块/秒)：兵牌按节拍里过了几成往前插值(见 DrawPosition)；停下的不记
     private static readonly Dictionary<long, float> MarchRates = new();
@@ -2309,15 +2655,26 @@ public static partial class CorpsSystem
             Paths.Remove(corps.id);
             return Nearer(current, target, side);
         }
-        if (!PathBudget())
+        CorpsArmSystem.Arm arm = CorpsArmSystem.Of(corps);
+        List<int> path = SharedPath(current, target, arm, side);
+        if (path == null)
         {
-            _pathDeferred = true;
-            return null;
+            // 交给后台寻(见 FrontSystem.March)：没寻好，这一步留到下一拍，进度不丢
+            FrontSystem.MarchReply reply = FrontSystem.AskMarch(corps.id, side, current, target, arm, out path, out _wallBlocked);
+            if (reply == FrontSystem.MarchReply.Waiting || reply == FrontSystem.MarchReply.Unavailable && !PathBudget())
+            {
+                _pathDeferred = true;
+                return null;
+            }
+            if (reply == FrontSystem.MarchReply.Ready) SharePath(path, target, arm, side);
+            else
+            {
+                long started = SimWatch.GetTimestamp();
+                path = FindPath(current, target, arm, side);
+                _pathsThisTick++;
+                _pathTicksThisTick += SimWatch.GetTimestamp() - started;
+            }
         }
-        long started = SimWatch.GetTimestamp();
-        List<int> path = FindPath(current, target, CorpsArmSystem.Of(corps), side);
-        _pathsThisTick++;
-        _pathTicksThisTick += SimWatch.GetTimestamp() - started;
         if (_wallBlocked > 0) LogWallPath(corps, side, path, _wallBlocked);
         if (path == null || path.Count < 2)
         {
@@ -2357,7 +2714,7 @@ public static partial class CorpsSystem
     // 隔着城墙的两块地不走(关门对 side 开着的除外，进终点也一样，见 WallPassage)；不给 side(皇帝出行等借用)不看城墙。
     // 无人区同城墙只看给了 side 的：对 side 过不去的不进(终点除外)，困在里面的在无人区里每步加重 ForeignStep 倍走出去(见 WildBlocks)
     // 隔得太远绕不动时(搜满 MaxPathSearch 还没到)不加重再找一次，直接穿过去(见 FindPath)
-    private const float ForeignStep = 8f, EnemyStep = 3f;
+    internal const float ForeignStep = 8f, EnemyStep = 3f;
     // 上一次寻路被城墙挡掉的走法数(诊断日志用)
     private static int _wallBlocked;
     private static float _wallLoggedAt = -100f;
@@ -2365,7 +2722,7 @@ public static partial class CorpsSystem
     private static bool _pathExhausted;
     // 先从终点往回走几百块：城墙(连同高山、海面)把终点围在一小片里、走遍了也到不了出发地，就不必把外面几千块搜一遍
     // (围城：城被一圈城墙围着、关门在敌方手里，攻城的军每次寻路都要搜满 MaxPathSearch)
-    private const int EnclosureSearch = 512;
+    internal const int EnclosureSearch = 512;
     private static readonly HashSet<int> EnclosureSeen = new();
     private static readonly Queue<Cell> EnclosureQueue = new();
 
@@ -2408,7 +2765,91 @@ public static partial class CorpsSystem
         return enclosed;
     }
 
+    // 终点围在一小片从地形上走不出来的地里(城心四面都是山脊、城区伸进海里的那一块、山间的小盆地)，出发地在外面：到不了。
+    // 原版把这种地方也算同一片陆地(见 SameLand)，以前每回都要把外面搜满 MaxPathSearch、再不加重搜一遍才知道，
+    // 一次十几到几十毫秒，一趟里几支军赶上就是一下卡顿(2026-12-07 核心实测：行军寻路的耗时三成到七成花在这上面，
+    // 到不了的终点几乎全围在六十块以内)。
+    // 只看地形、海面、交界(不分哪一家；城墙、无人区另有 Enclosed、WildernessPassage.Reachable)：找了 PocketCheckAfter 块还没到时，
+    // 从终点往回走至多 PocketSearch 块；走遍了的记下这一小片，PathRetrySeconds 内同一终点不再重走
+    // (同失败重寻的间隔：其间修了路线、筑了城的，到时候就知道)
+    internal const int PocketCheckAfter = 256, PocketSearch = 128;
+    private static readonly Dictionary<int, (double at, HashSet<int> zones)> Pockets = new();
+    private static readonly HashSet<int> PocketSeen = new();
+    private static readonly Queue<Cell> PocketQueue = new();
+
+    private static bool Pocketed(Cell from, Cell to)
+    {
+        double now = GameClock.Now;
+        if (!Pockets.TryGetValue(to.Index, out var pocket) || now < pocket.at || now - pocket.at >= PathRetrySeconds)
+        {
+            if (Pockets.Count > 2048) Pockets.Clear();
+            Pockets[to.Index] = pocket = (now, PocketAround(to));
+        }
+        if (pocket.zones == null || pocket.zones.Contains(from.Index)) return false;
+        // 出发地自己在海面、不可通行的地块上(往回走时不算进这一片)而紧挨着这一片的：走得进去
+        foreach (Cell next in from.NeighboursAll ?? Array.Empty<Cell>())
+            if (next != null && pocket.zones.Contains(next.Index) && TerrainSystem.Crossable(from, next)) return false;
+        return true;
+    }
+
+    // 从终点往回能走到的地块(连终点自己)；超过 PocketSearch 块(不是一小片)返回 null
+    private static HashSet<int> PocketAround(Cell to)
+    {
+        PocketSeen.Clear();
+        PocketQueue.Clear();
+        PocketSeen.Add(to.Index);
+        PocketQueue.Enqueue(to);
+        while (PocketQueue.Count > 0)
+        {
+            Cell zone = PocketQueue.Dequeue();
+            foreach (Cell next in zone.NeighboursAll ?? Array.Empty<Cell>())
+            {
+                if (next == null || PocketSeen.Contains(next.Index)) continue;
+                if (TerrainSystem.Impassable(next) || SeaRegionSystem.IsSea(next) || !TerrainSystem.Crossable(zone, next)) continue;
+                if (PocketSeen.Count >= PocketSearch)
+                {
+                    PocketQueue.Clear();
+                    return null;
+                }
+                PocketSeen.Add(next.Index);
+                PocketQueue.Enqueue(next);
+            }
+        }
+        return new HashSet<int>(PocketSeen);
+    }
+
+    // 多军共用路线：同一国、同一兵种去同一块地的路记 SharePathSeconds(世界时间)；后来的军站在这条路上的，直接取它后半截，
+    // 不再从头寻一遍(月初一国几支军同去一处)。路上下一步走不通(城墙、无人区)照旧由各军自己重寻(见 NextStep)
+    private const double SharePathSeconds = 15d;
+    private static readonly Dictionary<(int to, int arm, long side), (double at, List<int> path)> SharedPaths = new();
+
     private static List<int> FindPath(Cell from, Cell to, CorpsArmSystem.Arm arm, Realm side = null)
+    {
+        List<int> path = SharedPath(from, to, arm, side);
+        if (path != null) return path;
+        path = SearchBoth(from, to, arm, side);
+        SharePath(path, to, arm, side);
+        return path;
+    }
+
+    private static List<int> SharedPath(Cell from, Cell to, CorpsArmSystem.Arm arm, Realm side)
+    {
+        double now = GameClock.Now;
+        if (!SharedPaths.TryGetValue((to.Index, (int)arm, side?.Key ?? -1L), out var shared) || now < shared.at || now - shared.at >= SharePathSeconds)
+            return null;
+        int at = shared.path.IndexOf(from.Index);
+        return at >= 0 ? shared.path.GetRange(at, shared.path.Count - at) : null;
+    }
+
+    private static void SharePath(List<int> path, Cell to, CorpsArmSystem.Arm arm, Realm side)
+    {
+        if (path == null || path.Count < 2) return;
+        if (SharedPaths.Count > 1024) SharedPaths.Clear();
+        SharedPaths[(to.Index, (int)arm, side?.Key ?? -1L)] = (GameClock.Now, new List<int>(path));
+    }
+
+    // 不看共用的路线，从头寻(后台那份照这个写，核对也拿它比，见 FrontSystem.March)
+    internal static List<int> SearchBoth(Cell from, Cell to, CorpsArmSystem.Arm arm, Realm side)
     {
         List<int> path = SearchPath(from, to, arm, side, ForeignStep, EnemyStep, 1f);
         // 第三国、敌占区每步加重好几倍，估价跟不上，隔着四五十块就搜不到头。以前到这里就只剩朝目标方向贴着走，
@@ -2418,9 +2859,13 @@ public static partial class CorpsSystem
         return path;
     }
 
+    // 远路的估价加权(加权 A*)：估价按一块 1 算(全走官道)，路外、第三国、敌占区都比这贵，远路往四周摊得很开，
+    // 常搜满 MaxPathSearch。隔 LongPathZones 块以上的估价乘 LongPathWeight，少搜许多块，路线可能稍绕、不一定最短
+    internal const float LongPathZones = 16f, LongPathWeight = 1.4f;
+
     // 还要走多远的估价：一块至少 1，斜走 1.41(以前只算直走，斜着的路估低了，要多搜很多块)。
     // 略放大一点，一样远的路先走离目标近的，不把一大片等价的路线都搜一遍
-    private static float PathEstimate(Cell a, Cell b)
+    internal static float PathEstimate(Cell a, Cell b)
     {
         int dx = Mathf.Abs(a.X - b.X), dy = Mathf.Abs(a.Y - b.Y);
         return (Mathf.Max(dx, dy) + 0.41f * Mathf.Min(dx, dy)) * 1.001f;
@@ -2429,7 +2874,8 @@ public static partial class CorpsSystem
     private static List<int> SearchPath(Cell from, Cell to, CorpsArmSystem.Arm arm, Realm side, float foreignStep, float enemyStep, float estimate)
     {
         _pathExhausted = false;
-        var passable = new Dictionary<long, bool>();
+        var passable = PathPassable;
+        passable.Clear();
         // 无人区：给了 side 才看；困在过不去的无人区里(stranded)的可以在无人区里走，好走出去
         bool wild = side != null && WildernessPassage.Active;
         int way = wild ? WildernessPassage.Way(side) : 0;
@@ -2445,7 +2891,8 @@ public static partial class CorpsSystem
             return !ok;
         }
         // 敌占区能走但要绕：一头扎进去容易被围(见 EncirclementSystem)
-        var hostile = new Dictionary<long, bool>();
+        var hostile = PathHostile;
+        hostile.Clear();
         bool Enemy(Cell zone)
         {
             if (side == null) return false;
@@ -2461,9 +2908,11 @@ public static partial class CorpsSystem
         // 隔着过不去、绕不过去的无人区：到不了，不必搜满 MaxPathSearch
         if (wild && !stranded && from != to && !WildernessPassage.Reachable(from, to, side)) return null;
         if (walls && from != to && Enclosed(from, to, side, stranded ? 0 : way)) return null;
+        if (PathEstimate(from, to) >= LongPathZones) estimate *= LongPathWeight;
         BeginPathPass();
         PathReach(from, 0f, -1);
         PathOpen.Add((0f, from));
+        bool pocketChecked = false;
         while (PathOpen.Count > 0 && _pathClosedCount < MaxPathSearch)
         {
             Cell zone = PopMin(PathOpen);
@@ -2471,6 +2920,16 @@ public static partial class CorpsSystem
             if (PathClosed(zone)) continue;
             _pathClosed[zone.Index] = _pathPass;
             _pathClosedCount++;
+            // 找了一阵还没到：终点围在一小片走不出来的地里就不必再找(见 Pocketed)
+            if (!pocketChecked && _pathClosedCount >= PocketCheckAfter)
+            {
+                pocketChecked = true;
+                if (Pocketed(from, to))
+                {
+                    PathOpen.Clear();
+                    return null;
+                }
+            }
             float here = _pathCost[zone.Index];
             foreach (Cell neighbour in zone.NeighboursAll ?? Array.Empty<Cell>())
             {
@@ -2517,6 +2976,8 @@ public static partial class CorpsSystem
     private static int[] _pathSeen = new int[0], _pathClosed = new int[0], _pathPrevious = new int[0];
     private static float[] _pathCost = new float[0];
     private static readonly List<(float key, Cell zone)> PathOpen = new();
+    // 这一趟寻路里各国让不让过、是不是敌国(按国记，以前每次寻路新建两个字典)
+    private static readonly Dictionary<long, bool> PathPassable = new(), PathHostile = new();
 
     private static void BeginPathPass()
     {

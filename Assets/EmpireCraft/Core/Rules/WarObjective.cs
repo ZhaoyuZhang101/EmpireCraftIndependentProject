@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WarObjective.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WarGoals/WarObjective.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -92,7 +92,7 @@ public static class WarObjective
                 break;
             case WarGoal.继承:
                 SetMain(data, defender.Capital, add: true);
-                data.goal_claimant_id = attacker.Ruler?.Key ?? -1L;
+                data.goal_claimant_id = attacker.RulerPerson().Id;
                 break;
             case WarGoal.保护国:
                 SetMain(data, defender.Capital, add: true);
@@ -100,7 +100,7 @@ public static class WarObjective
             case WarGoal.租借:
             {
                 // 要租的那座港口城就是主城池；没有港口可租的改求赔款
-                City port = ColonySystem.LeaseTarget(defender);
+                City port = ColonySystem.ColonialPower(attacker) ? ColonySystem.LeaseTarget(attacker, defender) : null;
                 if (port == null)
                 {
                     data.war_goal = WarGoal.赔款;
@@ -145,8 +145,8 @@ public static class WarObjective
     }
 
     private static bool CanInherit(Realm attacker, Realm defender, float strength) =>
-        strength >= SuccessionStrength && !defender.IsEmpire() && attacker.Ruler != null &&
-        PersonalUnionService.IsUnionRegime(attacker) && !PersonalUnionService.IsAtFeudalRealmLimit(attacker.Ruler) &&
+        strength >= SuccessionStrength && !defender.IsEmpire() && attacker.HasRulerPerson() &&
+        PersonalUnionService.IsUnionRegime(attacker) && !PersonalUnionService.IsAtFeudalRealmLimit(attacker.RulerPerson()) &&
         RoyalMarriageSystem.HasClaim(attacker, defender);
 
     private static bool CanJimi(Realm attacker, Realm defender, float strength)
@@ -168,8 +168,15 @@ public static class WarObjective
     // 收复：对方一边手里本方法理的城；主城池是其中的法理都城，否则最大的一座
     private static bool SetReclaim(War war, Realm attacker, WarExtension.WarExtraData data)
     {
-        List<City> claimed = WarGoalSystem.Claimed(attacker, DefenderCities(war));
+        // 西方之国的君主一代只取一块王国法理，已取过的只认那一块(见 WesternRealm.MayTake)
+        List<City> claimed = WesternRealm.Takeable(attacker, DefenderCities(war));
         if (claimed.Count == 0) return false;
+        // 西方之国一仗只收一块法理(宣称的城最多的那块，含法理都城的在先；见 WesternRealm)
+        if (WesternRealm.Applies(attacker))
+            claimed = claimed.GroupBy(city => city.GetTitle()?.Key ?? -city.Key)
+                .OrderByDescending(group => group.Count())
+                .ThenByDescending(group => group.Any(city => city.GetTitle()?.title_capital == city))
+                .First().ToList();
         foreach (City city in claimed) data.goal_city_ids.Add(city.Key);
         City main = claimed.FirstOrDefault(city => city.GetTitle()?.title_capital == city) ??
                     claimed.OrderByDescending(Size).First();
@@ -191,14 +198,18 @@ public static class WarObjective
         bool sameRealm = FrontSystem.ModRealm(defender) == realm;
         KingdomTitle bestTitle = null;
         List<City> bestCities = null;
+        float bestScore = 0f;
         foreach (KingdomTitle title in border.Select(city => city.GetTitle()).Where(title => !sameRealm && title != null && !title.IsGone())
                      .Distinct())
         {
             if (!WarGoalSystem.ClaimsTitle(realm, title)) continue;
             List<City> theirs = title.GetCities().Where(city => city?.Record != null && !city.IsGone() && city.Realm != null &&
                                                                  defenders.Contains(city.Realm)).ToList();
-            if (theirs.Count > (bestCities?.Count ?? 0))
+            // 城多的在前，重要的法理抵得上多几座城(见 TitleImportanceSystem)
+            float score = theirs.Count * (1f + TitleImportanceSystem.Of(title) / 50f);
+            if (score > bestScore)
             {
+                bestScore = score;
                 bestTitle = title;
                 bestCities = theirs;
             }
@@ -348,6 +359,15 @@ public static class WarObjective
         try
         {
             if (TakesCapital(war)) return;
+            // 失点过半即判负(主攻或主守丢的城加被占的地到全境一半，见 WarMerit)：进战后结算
+            if (WarSettlement.Applies(war) && WarMerit.Defeated(war) is Realm beaten)
+            {
+                bool attackersWon = beaten == war.MainDefender;
+                WarChronicle.Record(war, WarChronicle.Goal, string.Format(LM.Get("war_log_capitulated"), beaten.GetKingdomName(),
+                    (attackersWon ? war.MainAttacker : war.MainDefender).GetKingdomName()));
+                EmpireWorld.Current.EndWar(war, attackersWon ? WarOutcome.Attackers : WarOutcome.Defenders);
+                if (war.HasEnded()) return;
+            }
             WarExtension.WarExtraData data = war.GetOrCreate();
             WarGoal goal = WarGoalSystem.Get(war);
             if (!Achievable(goal) || data.goal_achieved || data.goal_main_city_id < 0) return;
@@ -458,6 +478,25 @@ public static class WarObjective
         return false;
     }
 
+    // 战后结算只跟主守国算账(见 WarSettlement.Begin)：开战目标里落在守方别国手里的城，照以前的规矩当场割给攻方——
+    // 主城池到手了就全给，没到手的只给占着过半的
+    internal static List<City> CedeAlliedTargets(War war, Realm attacker, Realm defender)
+    {
+        var ceded = new List<City>();
+        if (WarGoalSystem.Get(war) is not (WarGoal.夺城 or WarGoal.侵略 or WarGoal.争夺资源 or WarGoal.争法理)) return ceded;
+        WarExtension.WarExtraData data = war.GetOrCreate();
+        bool got = data.goal_achieved || Main(data) is City main && Held(war, main);
+        foreach (City city in Targets(war, data))
+        {
+            if (city.Realm == defender || city.Realm == attacker || !got && !Held(war, city)) continue;
+            TranslateHelper.LogEventMessage(string.Format(LM.Get("war_peace_ceded_named"), city.Realm.GetKingdomName(),
+                attacker.GetKingdomName(), city.GetCityName()), attacker);
+            WarGoalSystem.QueueCession(city, attacker);
+            ceded.Add(city);
+        }
+        return ceded;
+    }
+
     public static City Main(WarExtension.WarExtraData data) =>
         data == null || data.goal_main_city_id < 0 ? null : EmpireWorld.Current?.CityByKey(data.goal_main_city_id);
 
@@ -486,15 +525,17 @@ public static class WarObjective
     // 兼领王位：宣称者(开战时的攻方君主)还在、还能兼领
     private static bool Inherit(War war, WarExtension.WarExtraData data, Realm attacker, Realm defender)
     {
-        Person claimant = EmpireWorld.Current.PersonByKey(data.goal_claimant_id) ?? attacker?.Ruler;
-        if (claimant?.Record == null || claimant.IsGone() || !claimant.Alive || defender?.Record == null || defender.IsGone() ||
+        // 宣称者按人认(攻方之君多是没有实体的纯数据君主：兼领只在败方君位上挂名，不用落成，见 KingdomRulers.Appoint)
+        Person claimantBody = EmpireWorld.Current.PersonByKey(data.goal_claimant_id);
+        PersonView claimant = claimantBody != null ? PersonView.Of(claimantBody) : attacker.RulerPerson();
+        if (!claimant.Alive || defender?.Record == null || defender.IsGone() ||
             defender.IsEmpire() || !PersonalUnionService.IsUnionRegime(attacker) || PersonalUnionService.IsAtFeudalRealmLimit(claimant))
             return false;
-        Person former = defender.Ruler;
+        string formerName = defender.RulerPerson().Name;
         PersonalUnionService.CrownInUnion(defender, claimant);
-        if (defender.Ruler != claimant) return false;
-        TranslateHelper.LogEventMessage(string.Format(LM.Get("war_peace_inherited"), claimant.FullName(), defender.GetKingdomName(),
-            former?.FullName() ?? ""), attacker);
+        if (!KingdomRulers.IsRulerOf(claimant, defender)) return false;
+        TranslateHelper.LogEventMessage(string.Format(LM.Get("war_peace_inherited"), claimant.Name, defender.GetKingdomName(),
+            formerName), attacker);
         return true;
     }
 

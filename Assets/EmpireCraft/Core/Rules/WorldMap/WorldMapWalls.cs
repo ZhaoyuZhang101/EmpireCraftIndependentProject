@@ -47,7 +47,6 @@ internal static class WorldMapWalls
 
     // 剧本开局(各城已立、铺辖地以前)：定下各道墙的走向，返回化简后的格坐标折线(铺辖地、分行政区按它分两边)；
     // 两点之间隔水铺不出路的照剧本折线连
-#if EC_PENDING
     public static List<List<Vector2>> Plan(WorldMapEra era, WorldMapFrame frame, Vector2Int size)
     {
         _planned = null;
@@ -68,7 +67,6 @@ internal static class WorldMapWalls
             }
         return lines;
     }
-#endif
 
     // 这块地压着开局定下的墙
     public static bool OnPlanned(Cell zone) => zone != null && PlannedZones.Contains(zone.Index);
@@ -109,7 +107,6 @@ internal static class WorldMapWalls
 #endif
 
     // 各道墙的路线：加密、侧向起伏后一小段一小段找路接起来；有点在图外就从那里断开
-#if EC_PENDING
     private static List<(string name, List<List<int>> paths)> Routes(WorldMapEra era, WorldMapFrame frame, Vector2Int size, List<Vector2> seats)
     {
         var result = new List<(string name, List<List<int>> paths)>();
@@ -146,7 +143,6 @@ internal static class WorldMapWalls
         }
         return result;
     }
-#endif
 
     // 剧本一段(两点连线)的走廊：带宽、带里的城；墙的点与路都要它放行
     private sealed class Corridor
@@ -187,7 +183,6 @@ internal static class WorldMapWalls
     }
 
     // 加密成 Step 格一个点，各点按沿线的平滑起伏往两侧偏(两头、关隘附近收成零；偏过去落水、越过城的减半再试，不行就不偏)
-#if EC_PENDING
     private static List<(Vector2Int at, Corridor corridor)> Waypoints(List<Vector2Int> points, List<Vector2> seats, List<Vector2> passes,
         float perDegree, int wall)
     {
@@ -230,10 +225,8 @@ internal static class WorldMapWalls
         if (result[result.Count - 1].at != end) result.Add((end, last));
         return result;
     }
-#endif
 
     // 相邻两点之间的最短路(八邻，限在走廊里)；走不通(隔着水)时照直线连，水面上的格子铺不上自然断开
-#if EC_PENDING
     private static List<Cell> Leg(Vector2Int a, Vector2Int b, Corridor corridor)
     {
         var path = new List<Cell>();
@@ -290,7 +283,6 @@ internal static class WorldMapWalls
         path.Reverse();
         return path;
     }
-#endif
 
     private static List<Vector2> Seats()
     {

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PapacySystem.Seat.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/Papacy/PapacySystem.Seat.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -24,28 +24,30 @@ public static partial class PapacySystem
     public static Religion PopeOf(Realm realm)
     {
         Religion religion = realm?.Religion;
-        if (religion?.data == null || realm.Ruler == null) return null;
-        return Papacy(religion) == realm && Pope(religion) == realm.Ruler && HolyCity(religion) != null ? religion : null;
+        if (religion?.data == null || !realm.HasRulerPerson()) return null;
+        return Papacy(religion) == realm && PopePerson(religion).Exists && HolyCity(religion) != null ? religion : null;
     }
 
     // 皇帝请冕
-#if EC_PENDING
     public static string SeatCoronation(Empire empire)
     {
         if (empire?.data == null || !Applies(empire)) return "regime";
-        Person emperor = empire.Emperor;
-        if (emperor == null || !emperor.Alive) return "regime";
-        if (IsCrowned(empire)) return "crowned";
-        if (IsExcommunicated(empire)) return "banned";
+        PersonView emperor = empire.EmperorPerson;
+        if (!emperor.Alive) return "regime";
         Religion religion = ReligionOf(empire);
+        if (IsCrowned(empire) && !SeeksRomanCrown(empire, religion)) return "crowned";
+        if (IsExcommunicated(empire)) return "banned";
         PapalRelationState state = State(empire);
         Realm core = empire.CoreKingdom, papacy = Papacy(religion);
         bool antipope = FollowsAntipope(empire);
-        if (BrokeWithRome(empire) || papacy == null && !antipope)
+        if (SelfCrownOnly(empire, religion))
         {
+            if (IsCrowned(empire)) return "crowned";
             Crown(empire, state, emperor, self: true, null);
             return SeatSelf;
         }
+        // 奉罗马的不自行加冕，等教廷复立(同 Coronation)
+        if (papacy == null && !antipope) return "no_see";
         if (antipope)
         {
             AntipopeCoronation(empire, state, religion, emperor);
@@ -72,7 +74,6 @@ public static partial class PapacySystem
         RealmNamingSystem.OnPapalCoronation(empire, RealmNamingSystem.CoronationVia(empire, papacy, romzug == HolyRomanSystem.RomzugArrived));
         return SeatOk;
     }
-#endif
 
     // 皇帝悔罪
     public static string SeatPenance(Empire empire)
@@ -94,7 +95,7 @@ public static partial class PapacySystem
         {
             if (empire?.data == null || empire.IsGone() || !Applies(empire) || IsHolySee(empire) || BrokeWithRome(empire)) continue;
             if (ReligionOf(empire) != religion || empire.CoreKingdom == papacy || papacy?.GetEmpire() == empire) continue;
-            if (empire.Emperor == null || !empire.Emperor.Alive) continue;
+            if (!empire.EmperorPerson.Alive) continue;
             list.Add(empire);
         }
         return list;
@@ -108,8 +109,8 @@ public static partial class PapacySystem
         PapalRelationState state = State(empire);
         if (IsExcommunicated(empire))
         {
-            Lift(empire, state, string.Format(LM.Get("papal_ban_pardoned_history"), Pope(religion)?.FullName() ?? "",
-                empire.Emperor?.FullName() ?? "", empire.GetEmpireFullName()));
+            Lift(empire, state, string.Format(LM.Get("papal_ban_pardoned_history"), PopePerson(religion).Name,
+                empire.EmperorPerson.Name, empire.GetEmpireFullName()));
             return SeatOk;
         }
         if (Authority(religion) < AuthorityLapse) return "authority";
@@ -127,7 +128,6 @@ public static partial class PapacySystem
         return null;
     }
 
-#if EC_PENDING
     public static string SeatCrusade(Religion religion)
     {
         if (SeatCrusadeBlocker(religion) is { } blocked) return blocked;
@@ -135,11 +135,10 @@ public static partial class PapacySystem
         (Realm target, int kind) = FindTarget(religion, papacy, Authority(religion));
         if (target == null || target == papacy) return "no_target";
         // 远距离不开战(同 Declare)；战端开不了(停战、法则)的也不成
-        if (!StraitReach.Within(papacy, target)) return "far";
+        if (CrusadeLeader(religion, papacy, target, out _) == null) return "far";
         Declare(religion, papacy, target, kind);
         return ActiveCrusade(religion) != null ? SeatOk : "no_war";
     }
-#endif
 
     public static string SeatOrderBlocker(Religion religion) =>
         religion?.data == null || !ReligionFaith.FoundsOrders(religion) ? "no_orders"

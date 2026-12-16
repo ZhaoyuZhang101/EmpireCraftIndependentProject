@@ -72,6 +72,19 @@ public class SaveData
     public List<EmpireCraft.Core.PrivyPurseData> privy_purse = new List<EmpireCraft.Core.PrivyPurseData>();
     // 交给服务器核心接手过的局的编号(见 CoreGameId)
     public string core_game_id;
+    // 手机终端扮演的皇子(见 TerminalHost.Prince)
+    public List<EmpireCraft.Core.GeneralRecord> terminal_generals = new List<EmpireCraft.Core.GeneralRecord>();
+    public List<EmpireCraft.Core.AmbitionRecord> terminal_ambitions = new List<EmpireCraft.Core.AmbitionRecord>();
+    public List<EmpireCraft.Core.PalaceRecord> terminal_palace = new List<EmpireCraft.Core.PalaceRecord>();
+    public List<EmpireCraft.Core.RitesRecord> terminal_rites = new List<EmpireCraft.Core.RitesRecord>();
+    public List<EmpireCraft.Core.GentryRecord> terminal_gentry = new List<EmpireCraft.Core.GentryRecord>();
+    // 手机终端扮演官员的进度(见 TerminalHost.Official)；旧存档没有这一项，读出来是空表
+    public List<EmpireCraft.Core.OfficialRecord> terminal_official = new List<EmpireCraft.Core.OfficialRecord>();
+    // 手机终端的身份玩法：故事、人情、家底(见 TerminalHost.Life)；旧存档没有这一项，读出来是空表
+    public List<EmpireCraft.Core.LifeRecord> terminal_lives = new List<EmpireCraft.Core.LifeRecord>();
+    public List<EmpireCraft.Core.PrinceRecord> terminal_princes = new List<EmpireCraft.Core.PrinceRecord>();
+    // 史官写成的史书、列传(见 ScribeArchive)；旧存档没有这一项，读出来是空表
+    public List<EmpireCraft.Core.ScribeDraft> scribe_drafts = new List<EmpireCraft.Core.ScribeDraft>();
     // 编年：世界上发过的消息(见 WorldChronicle)
     public List<EmpireCraft.Core.ChronicleEntry> world_chronicle = new List<EmpireCraft.Core.ChronicleEntry>();
     public List<EmpireCraft.Core.DecisionCase> decisions = new List<EmpireCraft.Core.DecisionCase>();
@@ -80,8 +93,11 @@ public class SaveData
     public Dictionary<string, bool> empirecraft_world_laws = new Dictionary<string, bool>();
     public bool switch_real_num = false;
     public bool switch_simple_nameplate = false;
+    // 2026-12-15 起不用：帝国图层的「显示同盟」开关撤了(同盟在邦交图层看)，留着只为读旧档
     public bool switch_empire_show_alliance = false;
     public List<SpecificClan> specificClans = new List<SpecificClan>();
+    // 人物表(见 People)：朝堂人物、虚拟族人、有身份的故人。旧档没有，读档后从实体与族谱补建
+    public List<PersonRecord> people = new List<PersonRecord>();
     public Dictionary<long, OfficeObject>  officeObjects = new Dictionary<long, OfficeObject>();
     public int mod_version = 0;
     // 世界地图一块区块合多少公里(见 WorldMapScale；不是世界地图为 0)
@@ -98,5 +114,9 @@ public class SaveData
     public EmpireCraft.Core.TechCalendarSave world_map_tech_calendar;
     // 时代锁定：科技至多到这一档时代，0 不锁(终端管理员定，见 TechnologySystem.EraLock)
     public int era_lock_tier;
+    // 纯净地图下旧版留下的朝堂实体已按 7.6 口径并回(见 CourtBodies)：有这个标记的档读档时不再转换、不再备份；旧档为假
+    public bool court_bodies_converted;
+    // 纯净地图下为办事落成的人的租约(单位编号 → 落成时刻，见 CourtBodies.Lease)；没有为 null
+    public Dictionary<long, double> court_leases;
 }
 }

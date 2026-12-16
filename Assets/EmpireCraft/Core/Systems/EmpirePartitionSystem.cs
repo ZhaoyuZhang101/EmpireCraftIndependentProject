@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/EmpirePartitionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/EmpirePartitionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Color = EmpireCraft.Core.EcColor;
@@ -34,7 +34,7 @@ namespace EmpireCraft.Core
 //   · 皇帝年满二十才谋出奔；出奔三种结局(见 FleeOutcome)：成功出奔两朝并立、反杀权臣亲政、事泄被废(宗室无人可立就天下散伙)；
 //   · 出奔成功，强藩起初只是辅政(控制三成)，庸弱昏聩之君才一来就被挟制；
 //   · 权臣立的傀儡先挑京城里现成的宗室，再挑年幼的(五到十五岁)，不再随手从族谱里拉出一位成年皇叔。
-public static class EmpirePartitionSystem
+public static partial class EmpirePartitionSystem
 {
     public const string KindWill = "will", KindMinister = "minister", KindRestoration = "restoration";
     private const int AmityYears = 40, CooldownYears = 30, WillMinCities = 14, WillMinAge = 50, PendingMonths = 1;
@@ -45,6 +45,9 @@ public static class EmpirePartitionSystem
     private static readonly Dictionary<long, (long clan, string name, double at, DynasticCycleSystem.Legacy legacy)> Restorations = new();
 
     #region 查询
+
+    // 世界法则「禁止帝国」开着：分治、分立、另立都会另起一个帝国，一概不走(用户 2026-12-08 "世界法则不生效")
+    private static bool BanEmpire => EmpireCraft.Core.WorldLaws.BanEmpire.IsEnabled();
 
     public static Empire Twin(Empire empire)
     {
@@ -74,6 +77,7 @@ public static class EmpirePartitionSystem
 
     private static bool Eligible(Empire empire)
     {
+        if (BanEmpire) return false;
         Realm core = empire?.CoreKingdom;
         // 元首制(古典共和施行元首制，元首家传)同君主制可分治(用户 2026-10-20 定"罗马元首制也会分裂")，倍数读古典共和配置(×1)
         if (core == null || core.IsGone() || core.Capital == null ||
@@ -194,13 +198,14 @@ public static class EmpirePartitionSystem
     #region 分立
 
     // 在 seat 立 ruler 为另一朝皇帝；ownKingdom 不为空时(受封皇子、宗室诸王)以他自己的王国为新朝核心
-#if EC_PENDING
     private static Empire Split(Empire source, Person ruler, City seat, Plan plan, string kind, string note,
         string dynastyName, bool renameSource, Realm ownKingdom = null)
     {
         Realm sourceCore = source.CoreKingdom;
         City capital = sourceCore?.Capital;
         if (ruler?.Record == null || ruler.IsGone() || !ruler.Alive || seat?.Record == null || capital == null) return null;
+        // 禁止帝国：兜底，各处发起前已先问过(见 BanEmpire)
+        if (BanEmpire) return null;
         // 不许自立(见 SecessionGate)：分立先动了君主、城主，在这里先问
         if (SecessionGate.Forbids("东西分立", source.GetEmpireFullName())) return null;
         string side = Side(seat.Center, capital.Center);
@@ -214,8 +219,10 @@ public static class EmpirePartitionSystem
         else
         {
             // 原来是别国君主、城主的先卸下
-            if (ruler.IsRuler() && ruler.Realm != null) ruler.Realm.RemoveRuler();
-            if (ruler.IsCityLeader() && ruler.City != null) ruler.City.RemoveLeader();
+            // (君主按人认：纯数据君主落成的实体 isKing 是假，见 KingdomRulers)
+            Realm formerRealm = KingdomRulers.RealmOf(ruler);
+            if (formerRealm != null) KingdomRulers.Vacate(formerRealm);
+            CityLeaderSummon.StepDown(ruler);
             ruler.RemoveFromArmy();
             // 新都所在的成员国：新都那座城自立为新朝核心，其余的城仍按划分随成员国走
             plan.CoreCities.Remove(seat);
@@ -268,30 +275,29 @@ public static class EmpirePartitionSystem
         EmpireWorld.Current.Zones?.MarkDirty();
         return twin;
     }
-#endif
 
     // 另一朝换一个和原朝相差最大的颜色(以前新朝多半沿用受封王国的颜色，跟原朝同一色系，地图上分不清)
-#if EC_PENDING
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static void DistinctColor(Empire source, Empire twin)
     {
         try
         {
             List<Tint> colors = AssetManager.kingdom_colors_library?.list;
-            Tint own = source.GetColor();
+            Tint own = source.getColor();
             Realm core = twin.CoreKingdom;
             if (colors == null || colors.Count == 0 || own == null || core == null) return;
-            Color main = own.GetColorMain();
+            Color main = own.getColorMain();
             var taken = new HashSet<Tint>(ModClass.EMPIRE_MANAGER.Where(empire => empire?.data != null && empire != twin &&
-                !empire.IsGone()).Select(empire => empire.GetColor()).Where(color => color != null));
+                !empire.IsGone()).Select(empire => empire.getColor()).Where(color => color != null));
             float Distance(Tint color)
             {
-                Color other = color.GetColorMain();
+                Color other = color.getColorMain();
                 return Mathf.Abs(other.r - main.r) + Mathf.Abs(other.g - main.g) + Mathf.Abs(other.b - main.b);
             }
             Tint best = colors.Where(color => color != null && !taken.Contains(color)).OrderByDescending(Distance)
                 .FirstOrDefault() ?? colors.Where(color => color != null).OrderByDescending(Distance).First();
-            core.UpdateColor(best);
-            twin.UpdateColor(best);
+            core.updateColor(best);
+            twin.updateColor(best);
         }
         catch (Exception exception)
         {
@@ -324,7 +330,9 @@ public static class EmpirePartitionSystem
         {
             if (person == null || !person.is_alive || person.id == self.id) continue;
             Person actor = person.is_virtual ? null : person._actor;
-            if (actor != null && (actor.IsRuler() || actor.IsEmperor() || actor.IsCityLeader() || actor.IsOnOffice())) continue;
+            // 君主、城主、在任官不随迁；纯净地图下城主、官员多是没有实体的数据人，按扩展数据记的在任认(城主之位就是城官职，见 CityLeaders)
+            if (actor != null ? actor.IsRulerPerson() || actor.IsEmperorPerson() || CityLeaders.CityOf(actor) != null || actor.IsOnOffice()
+                    : PersonView.Of(person).InOffice) continue;
             bool sibling = self.father > 0 && person.father == self.father || self.mother > 0 && person.mother == self.mother;
             long cityId = actor?.City?.Key ?? person.virtual_city_id;
             bool atCourt = court?.Record != null && cityId == court.Key;
@@ -354,13 +362,16 @@ public static class EmpirePartitionSystem
         twin.data.history.InsertRange(0, source.data.history ?? new List<EmpireCraftHistory>());
         twin.data.regnal_records.InsertRange(0, source.data.regnal_records ?? new List<RegnalRecord>());
         RegnalNameService.OnEmperorCrowned(twin, ruler, recompute: true);
-        twin.data.dynasty_founder_actor_id = source.data.dynasty_founder_actor_id;
-        twin.data.founder_actor_id = source.data.founder_actor_id;
+        // 开国之君编号与族谱身份一起承袭(分立新君即位时记成了本朝开国之君，这里改回原朝的)
+        twin.SetDynastyFounder(source.data.dynasty_founder_actor_id, source.data.dynasty_founder_identity_id);
+        twin.SetFounder(source.data.founder_actor_id, source.data.founder_identity_id);
+        twin.RepairFoundingEmperorMarker();
         twin.data.founder_actor_name = source.data.founder_actor_name;
         twin.data.western_ordinal = source.data.western_ordinal;
         twin.data.TaxRate = source.data.TaxRate;
         twin.data.Religion = source.data.Religion;
         twin.data.pre_caliphate_faith = source.data.pre_caliphate_faith;
+        twin.data.title_style = source.data.title_style;
         twin.data.heir_type = source.data.heir_type;
         twin.data.long_posthumous = source.data.long_posthumous;
         twin.data.show_long_posthumous = source.data.show_long_posthumous;
@@ -395,10 +406,17 @@ public static class EmpirePartitionSystem
     private static T Clone<T>(T value) where T : class =>
         value == null ? null : JsonConvert.DeserializeObject<T>(JsonConvert.SerializeObject(value));
 
-    private static void Publish(Empire first, Empire second, string text, Person actor)
+    private static void Publish(Empire first, Empire second, string text, Person actor) =>
+        PublishAs(first, second, text, actor?.Key ?? -1L);
+
+    // 按人记(纯数据皇帝没有实体，见 KingdomRulers)
+    private static void Publish(Empire first, Empire second, string text, PersonView person) =>
+        PublishAs(first, second, text, person.Exists ? person.Id : -1L);
+
+    private static void PublishAs(Empire first, Empire second, string text, long actorId)
     {
-        first?.RecordHistory(directContent: text, actorId: actor?.Key ?? -1L);
-        second?.RecordHistory(directContent: text, actorId: actor?.Key ?? -1L);
+        first?.RecordHistory(directContent: text, actorId: actorId);
+        second?.RecordHistory(directContent: text, actorId: actorId);
         TranslateHelper.LogEventMessage(text, (first ?? second)?.CoreKingdom);
     }
 
@@ -428,8 +446,8 @@ public static class EmpirePartitionSystem
         if (empire?.data == null || empire.IsGone() || empire.IsArchived() || EmpireWorld.Current == null) return false;
         Realm core = empire.CoreKingdom;
         City capital = core?.Capital;
-        Person khan = empire.Emperor;
-        if (capital == null || khan?.Record == null) return false;
+        PersonView khan = empire.EmperorPerson;
+        if (capital == null || !khan.Exists) return false;
         double since = empire.data.partition_time;
         if (since >= 0d && GameClock.YearsSince(since) < CooldownYears || UpheavalGuard.Blocked(empire, out _)) return false;
         int total = 0, far = 0;
@@ -506,24 +524,23 @@ public static class EmpirePartitionSystem
         string realm = empire.GetEmpireName();
         string names = string.Join(LM.Get("schism_name_separator"), gone.Take(4).Select(kingdom => kingdom.GetKingdomName()));
         if (gone.Count > 4) names = string.Format(LM.Get("khanate_collapse_more"), names, gone.Count);
-        string content = string.Format(LM.Get("khanate_collapse_history"), realm, khan.FullName(), names, remaining);
+        string content = string.Format(LM.Get("khanate_collapse_history"), realm, khan.Name, names, remaining);
         empire.RecordHistory(directContent: content);
         EmpireCraft.Core.TranslateHelper.LogMajor(content, core);
-        LogService.LogInfo($"[EmpireCraft][汗国四分五裂] {realm} 新汗{khan.FullName()}即位，{far}/{total} 城在汗庭控制范围之外，" +
+        LogService.LogInfo($"[EmpireCraft][汗国四分五裂] {realm} 新汗{khan.Name}即位，{far}/{total} 城在汗庭控制范围之外，" +
                            $"{string.Join("、", gone.Select(kingdom => $"{kingdom.GetKingdomName()}({kingdom.Cities?.Count ?? 0}城)"))}各自为汗，汗庭剩 {remaining} 城");
         return true;
     }
 
-#if EC_PENDING
     public static bool CaliphateSplit(Empire empire) => EmirateSystem.Applies(empire) && CourtSplit(empire, rival: true);
 
     private static bool CourtSplit(Empire empire, bool rival)
     {
-        if (empire?.data == null || empire.IsGone() || empire.IsArchived() || Twin(empire) != null) return false;
+        if (BanEmpire || empire?.data == null || empire.IsGone() || empire.IsArchived() || Twin(empire) != null) return false;
         Realm core = empire.CoreKingdom;
         City capital = core?.Capital;
-        Person khan = empire.Emperor;
-        if (capital == null || khan?.Record == null) return false;
+        PersonView khan = empire.EmperorPerson;
+        if (capital == null || !khan.Exists) return false;
         double since = empire.data.partition_time;
         if (since >= 0d && GameClock.YearsSince(since) < CooldownYears || UpheavalGuard.Blocked(empire, out _)) return false;
         int total = 0, far = 0;
@@ -550,32 +567,40 @@ public static class EmpirePartitionSystem
         City seat = null;
         Plan plan = null;
         Realm ownKingdom = null;
+        bool fresh = false;
         // 远方最大的兀鲁思之主(埃米尔、苏丹)就地称汗(另立哈里发)；架空哈里发的苏丹本人不在此列
         Realm regentSeat = rival ? MilitaryRegency.Regent(empire)?.Realm : null;
         foreach (Realm member in remote.OrderByDescending(member => member.Cities.Count).ThenByDescending(Might))
         {
-            Person lord = member.Ruler;
-            if (lord?.Record == null || !lord.Alive || !lord.IsAdult() || member == regentSeat || member.IsFactionRebelling() ||
+            PersonView lordPerson = member.RulerPerson();
+            if (!lordPerson.Alive || !lordPerson.Adult || member == regentSeat || member.IsFactionRebelling() ||
                 member.IsLocalRebelling()) continue;
             Plan candidate = Divide(empire, capital, member.Capital);
             if (candidate.Share < KhanSplitMin || candidate.Share > KhanSplitMax) continue;
+            // 就地称汗要他本人出面：纯数据君主这时才落成(见 KingdomRulerSummon)，分立不成照 fresh 并回
+            Person lord = KingdomRulerSummon.Take(member, null, out fresh);
+            if (lord == null) continue;
             (ruler, seat, plan, ownKingdom) = (lord, member.Capital, candidate, member);
             break;
         }
         if (ruler == null)
         {
             seat = FarSeat(empire, capital.Center, KhanSplitMin, KhanSplitMax, out plan);
-            ruler = seat == null ? null : PickRoyal(empire, khan, preferYoung: false);
+            ruler = seat == null ? null : PickRoyal(empire, khan, preferYoung: false, out fresh);
         }
         if (ruler == null || seat == null || plan == null) return false;
-        string khanName = khan.FullName(), seatName = seat.GetCityName();
+        string khanName = khan.Name, seatName = seat.GetCityName();
         // 另立的哈里发以自己的国号立国，原朝不改名
         string ownName = rival ? ownKingdom?.EnsureKingdomCoreName() : null;
         bool renamed = !string.IsNullOrWhiteSpace(ownName);
         int before = UpheavalGuard.Cities(empire);
         Empire twin = Split(empire, ruler, seat, plan, rival ? KindMinister : KindWill, PrinceStruggleSystem.NotePartition,
             renamed ? ownName : empire.data.core_name, renameSource: !rival, ownKingdom);
-        if (twin == null) return false;
+        if (twin == null)
+        {
+            PersonRef.Release(ruler, fresh);
+            return false;
+        }
         // 另立哈里发记在自立的埃米尔身上(量刑天平的叛逆砝码)；汗国东西分立是兄弟之国，不记
         if (rival && ownKingdom != null) EmpireCraft.Core.EmpireLawSystem.NoteDefiance(ruler, true);
         if (renamed)
@@ -601,13 +626,11 @@ public static class EmpirePartitionSystem
                            $"{far}/{total} 城在都城控制范围之外，{ruler.FullName()} 据 {seatName} 另立为 {twin.GetEmpireFullName()}(分走 {moved} 城)");
         return true;
     }
-#endif
 
     #endregion
 
     #region 每年、每月(RoyalHouseSystem.Tick)
 
-#if EC_PENDING
     public static void Yearly(Empire empire)
     {
         if (empire?.data == null || empire.IsGone() || empire.IsArchived()) return;
@@ -642,19 +665,18 @@ public static class EmpirePartitionSystem
             }
         }
     }
-#endif
 
     #endregion
 
     #region ① 遗诏分治
 
-#if EC_PENDING
     private static void TryWill(Empire empire)
     {
         if (!Eligible(empire)) return;
-        Person emperor = empire.Emperor;
+        // 皇帝按人认(纯数据皇帝没有实体，见 KingdomRulers)
+        PersonView emperor = empire.EmperorPerson;
         Realm core = empire.CoreKingdom;
-        if (emperor?.Record == null || !emperor.Alive || !emperor.IsAdult() || emperor.Age() < WillMinAge ||
+        if (!emperor.Alive || !emperor.Adult || emperor.Age < WillMinAge ||
             empire.data.is_been_controlled) return;
         List<City> cities = Cities(empire);
         if (cities.Count < WillMinCities) return;
@@ -663,17 +685,23 @@ public static class EmpirePartitionSystem
         if (mapSize <= 0f || span < mapSize * WillSpanShare) return;
         bool allowFemale = PersonalUnionService.AllowsFemaleSuccession(core);
         bool Fit(Person child) => child?.Record != null && !child.IsGone() && child.Alive && child.IsAdult() &&
-                                 (allowFemale || child.IsMale()) && !child.IsEmperor() && RealmOf(child.Realm) == empire;
+                                 (allowFemale || child.IsMale()) && !child.IsEmperorPerson() && RealmOf(child.Realm) == empire;
         // 皇子连族谱里的虚拟族人一起数(纯净地图下皇子多不在地图上；以前只数地图上的儿子，几乎永远凑不够两个，
-        // 罗马这样的大帝国从没遗诏分治过)；掷中了才把要用的落成实体
-        PersonalClanIdentity emperorIdentity = emperor.GetPersonalIdentity();
+        // 罗马这样的大帝国从没遗诏分治过)。虚拟皇子按族谱判(成年、所在的城属本帝国)、不落成，
+        // 掷中了只落成真去另立的那一位(2026-12-01 第 5 期：以前掷中就全部落成，不到两人直接返回，用不上的都留在地图上)
+        PersonalClanIdentity emperorIdentity = emperor.Identity;
         List<PersonalClanIdentity> virtualSons = emperorIdentity == null ? new List<PersonalClanIdentity>()
             : SpecificClanManager.getChildren(emperorIdentity).Select(pair => pair.Item2)
                 .Where(person => person != null && person.is_alive && person.is_virtual &&
                                  (person._actor == null || person._actor.IsGone()) && person.age >= 18 &&
-                                 (allowFemale || person.sex == Sex.Male))
+                                 (allowFemale || person.sex == Sex.Male) && RealmOf(KinRoster.KingdomOf(person)) == empire)
                 .Distinct().ToList();
-        List<Person> sons = (emperor.GetChildren(false) ?? Enumerable.Empty<Person>()).Where(Fit).ToList();
+        // 地图上的皇子：皇帝有实体的照原版亲子；没有实体的看族谱上有实体的子女
+        IEnumerable<Person> onMap = emperor.Body != null ? emperor.Body.GetChildren(false) ?? Enumerable.Empty<Person>()
+            : emperorIdentity == null ? Enumerable.Empty<Person>()
+            : SpecificClanManager.getChildren(emperorIdentity).Select(pair => pair.Item2)
+                .Where(person => person != null && person.is_alive && !person.is_virtual).Select(person => person._actor).Distinct();
+        List<Person> sons = onMap.Where(Fit).ToList();
         if (sons.Count + virtualSons.Count < 2) return;
         // 游牧不遗诏分治(用户 2026-11-18 "理论上游牧是碎一地而不是东西南北分裂")：汗国碎裂见 KhanateSplit
         if (NomadCycleSystem.IsKhanate(empire)) return;
@@ -696,42 +724,65 @@ public static class EmpirePartitionSystem
             _ => 1f
         };
         if (EcRandom.value >= chance) return;
-        foreach (Person realized in VirtualGenealogySystem.RealizeAll(virtualSons, Fit))
-            if (!sons.Contains(realized)) sons.Add(realized);
-        if (sons.Count < 2) return;
-        Person heir = core.HasHeir() ? core.GetHeir() : null;
-        heir ??= sons.OrderByDescending(son => son.Age()).First();
+        // 储君按人认(立储不落成，没有实体的也算)：不分出去，遗诏里写他的名字；没有储君的以年长的皇子为嗣(连虚拟皇子一起比)
+        PersonView heir = core.GetHeirPerson();
+        if (!heir.Alive)
+            heir = sons.Select(PersonView.Of).Concat(virtualSons.Select(PersonView.Of)).OrderByDescending(son => son.Age).First();
+        bool IsHeir(PersonView son) => heir.Identity != null && son.Identity != null ? son.Identity.id == heir.Identity.id
+            : heir.Body != null && son.Body == heir.Body;
 
         City capital = core.Capital;
         Person ruler = null;
         City seat = null;
         Plan plan = null;
         Realm ownKingdom = null;
-        // 受封在远方的皇子以自己的封国称帝
-        foreach (Person son in sons.Where(son => son != heir).OrderByDescending(son => son.Renown))
+        bool fresh = false;
+        // 受封在远方的皇子以自己的封国称帝(封国之君按人认：纯数据君主这时才落成，见 KingdomRulerSummon)
+        foreach (PersonView son in sons.Select(PersonView.Of).Concat(virtualSons.Select(PersonView.Of)).Where(son => !IsHeir(son))
+                     .OrderByDescending(son => son.Renown))
         {
-            Realm fief = son.IsRuler() ? son.Realm : null;
+            Realm fief = KingdomRulers.RealmOf(son);
             if (fief?.Capital == null || fief.GetEmpire() != empire || fief == core) continue;
             Plan candidate = Divide(empire, capital, fief.Capital);
             if (candidate.Share < 0.25f || candidate.Share > 0.6f) continue;
-            (ruler, seat, plan, ownKingdom) = (son, fief.Capital, candidate, fief);
+            Person lord = son.Body ?? KingdomRulerSummon.Take(fief, Fit, out fresh);
+            if (lord == null) continue;
+            (ruler, seat, plan, ownKingdom) = (lord, fief.Capital, candidate, fief);
             break;
         }
         if (ruler == null)
         {
-            ruler = sons.Where(son => son != heir && !son.IsRuler()).OrderByDescending(son => son.Renown).FirstOrDefault();
-            seat = ruler == null ? null : FarSeat(empire, capital.Center, 0.25f, 0.6f, out plan);
+            // 出镇远方：先定落脚的城，再按名望挑皇子；挑中的是虚拟族人这才落成复核，不合格的当场并回人口、换下一位
+            seat = FarSeat(empire, capital.Center, 0.25f, 0.6f, out plan);
+            if (seat == null || plan == null) return;
+            int tries = 0;
+            foreach (PersonView son in sons.Where(son => !son.IsRulerPerson()).Select(PersonView.Of)
+                         .Concat(virtualSons.Select(PersonView.Of)).Where(son => !IsHeir(son) && !son.IsKing)
+                         .OrderByDescending(son => son.Renown))
+            {
+                if (son.Body != null)
+                {
+                    ruler = son.Body;
+                    break;
+                }
+                if (tries++ >= 3) continue;
+                ruler = PersonRef.Take(son.Identity, Fit, out fresh);
+                if (ruler != null) break;
+            }
         }
         if (ruler == null || seat == null || plan == null) return;
-        string emperorName = emperor.FullName(), heirName = heir.FullName(), seatName = seat.GetCityName();
+        string emperorName = emperor.Name, heirName = heir.Name, seatName = seat.GetCityName();
         Empire twin = Split(empire, ruler, seat, plan, KindWill, PrinceStruggleSystem.NotePartition, empire.data.core_name,
             renameSource: true, ownKingdom);
-        if (twin == null) return;
+        if (twin == null)
+        {
+            PersonRef.Release(ruler, fresh);
+            return;
+        }
         empire.data.partition_amity = twin.data.partition_amity = true;
         Publish(empire, twin, string.Format(LM.Get("partition_will_history"), emperorName, heirName, ruler.FullName(), seatName,
             empire.GetEmpireFullName(), twin.GetEmpireFullName()), emperor);
     }
-#endif
 
     // 兄弟之国到期(四十年)，或一方已被外姓篡夺：情谊渐疏，互争正统
     private static void CheckAmity(Empire empire, Empire twin)
@@ -767,38 +818,43 @@ public static class EmpirePartitionSystem
 
     #region ② 权臣分立
 
-#if EC_PENDING
     private static void TryMinister(Empire empire)
     {
         if (!Eligible(empire)) return;
-        Person emperor = empire.Emperor;
-        Person minister = empire.GetPowerfulMinister();
+        // 皇帝按人认(纯数据皇帝没有实体，真要出奔另立时才落成，见 KingdomRulers、KingdomRulerSummon)
+        PersonView emperor = empire.EmperorPerson;
+        // 权臣按人认(纯净地图下多半没有实体；反杀、废立不落成，宗室无人可立要他据京称帝时才落成，见 Depose)
+        PersonView minister = CourtSystem.MinisterPerson(empire);
         Realm core = empire.CoreKingdom;
-        if (emperor?.Record == null || !emperor.Alive || minister?.Record == null || !minister.Alive ||
+        if (!emperor.Alive || !minister.Alive ||
             !empire.data.is_been_controlled && empire.data.powerful_minister_progress < 50) return;
         List<City> cities = Cities(empire);
         if (cities.Count < 8) return;
         float span = Span(cities, out _);
         float total = empire.kingdoms_list.Sum(Might);
         City capital = core.Capital;
-        FixedFaction ministerFaction = minister.GetFaction();
+        FixedFaction ministerFaction = FactionPeople.FactionOf(minister);
         // 强藩：远方、兵多(或带兵的统帅、节度使、都护、世袭的埃米尔)、不与权臣同派的成员国君主；
         // 苏丹挟制哈里发时，远方世袭的埃米尔也会拥立宗室另立一朝(见 EmirateSystem)
-        Realm bastion = empire.kingdoms_list
-            .Where(kingdom => kingdom != null && !kingdom.IsGone() && kingdom != core && kingdom.Capital != null &&
-                              kingdom.Ruler?.Record != null && kingdom.Ruler.Alive && kingdom.Ruler.IsAdult() &&
-                              kingdom.Ruler != minister && (ministerFaction == null || kingdom.Ruler.GetFaction() != ministerFaction) &&
-                              Vector2.Distance(kingdom.Capital.Center, capital.Center) >= span * StrongmanDistanceShare &&
-                              (Might(kingdom) >= total * StrongmanMightShare || CorpsSystem.IsGeneral(kingdom.Ruler) ||
-                               kingdom.GetKingdomType() is KingdomType.LvLing_jiedushi or KingdomType.LvLing_duhufu ||
-                               EmirateSystem.IsHereditaryEmir(empire, kingdom)))
-            .OrderByDescending(Might).FirstOrDefault();
+        // (成员国君主按人认，纯数据君主没有实体也算)
+        bool Strong(Realm kingdom)
+        {
+            if (kingdom == null || kingdom.IsGone() || kingdom == core || kingdom.Capital == null) return false;
+            PersonView lord = kingdom.RulerPerson();
+            if (!lord.Alive || !lord.Adult || lord.Id == minister.Id ||
+                ministerFaction != null && FactionPeople.FactionOf(lord, empire) == ministerFaction) return false;
+            return Vector2.Distance(kingdom.Capital.Center, capital.Center) >= span * StrongmanDistanceShare &&
+                   (Might(kingdom) >= total * StrongmanMightShare || CorpsSystem.IsGeneral(lord) ||
+                    kingdom.GetKingdomType() is KingdomType.LvLing_jiedushi or KingdomType.LvLing_duhufu ||
+                    EmirateSystem.IsHereditaryEmir(empire, kingdom));
+        }
+        Realm bastion = empire.kingdoms_list.Where(Strong).OrderByDescending(Might).FirstOrDefault();
         if (bastion == null || EcRandom.value >= MinisterChance * PhaseFactor(core)) return;
         Plan plan = Divide(empire, capital, bastion.Capital);
         if (plan.Share < 0.15f || plan.Share > 0.7f) return;
-        Person strongman = bastion.Ruler;
+        PersonView strongman = bastion.RulerPerson();
         City seat = bastion.Capital;
-        bool flee = emperor.Age() >= FleeMinAge && EcRandom.value < 0.5f;
+        bool flee = emperor.Age >= FleeMinAge && EcRandom.value < 0.5f;
         if (flee)
         {
             switch (FleeOutcome(empire, emperor))
@@ -811,39 +867,46 @@ public static class EmpirePartitionSystem
                     return;
             }
             // 皇帝出奔：权臣先在京城另立宗室幼主，皇帝在强藩处另立朝廷
-            Person puppet = PickRoyal(empire, emperor, preferYoung: true);
+            Person puppet = PickRoyal(empire, emperor, preferYoung: true, out _);
             if (puppet != null)
             {
-                string emperorName = emperor.FullName();
-                core.RemoveRuler();
+                string emperorName = emperor.Name;
+                bool pliable = RulerQualitySystem.Of(emperor) is RulerQualitySystem.Grade.Weak or RulerQualitySystem.Grade.Fatuous;
+                // 皇帝本人出奔另立：纯数据皇帝趁还在位这时落成(离了位就认不出了)，另立不成并回人口
+                Person fled = KingdomRulerSummon.Take(empire, null, out bool fledFresh);
+                if (fled == null) return;
+                KingdomRulers.Vacate(core);
                 Install(empire, puppet, PrinceStruggleSystem.NoteEnthroned);
-                Empire twin = Split(empire, emperor, seat, plan, KindMinister, PrinceStruggleSystem.NoteFled,
+                Empire twin = Split(empire, fled, seat, plan, KindMinister, PrinceStruggleSystem.NoteFled,
                     empire.data.core_name, renameSource: true);
+                if (twin == null) PersonRef.Release(fled, fledFresh);
                 if (twin != null)
                 {
-                    AfterMinisterSplit(empire, twin, strongman, emperor,
-                        RulerQualitySystem.Of(emperor) is RulerQualitySystem.Grade.Weak or RulerQualitySystem.Grade.Fatuous
-                            ? ControlledProgress : HostProgress);
-                    Publish(empire, twin, string.Format(LM.Get("partition_flee_history"), emperorName, minister.FullName(),
-                        seat.GetCityName(), strongman.FullName(), puppet.FullName(), empire.GetEmpireFullName(),
-                        twin.GetEmpireFullName()), emperor);
+                    AfterMinisterSplit(empire, twin, strongman, fled, pliable ? ControlledProgress : HostProgress);
+                    Publish(empire, twin, string.Format(LM.Get("partition_flee_history"), emperorName, minister.Name,
+                        seat.GetCityName(), strongman.Name, puppet.FullName(), empire.GetEmpireFullName(),
+                        twin.GetEmpireFullName()), fled);
                 }
                 return;
             }
         }
         // 强藩拥立：在自己的地盘立一位宗室为帝
-        Person royal = PickRoyal(empire, emperor, preferYoung: true);
+        Person royal = PickRoyal(empire, emperor, preferYoung: true, out bool royalFresh);
         if (royal == null) return;
         Empire rival = Split(empire, royal, seat, plan, KindMinister, PrinceStruggleSystem.NoteRaised,
             empire.data.core_name, renameSource: true);
-        if (rival == null) return;
+        if (rival == null)
+        {
+            PersonRef.Release(royal, royalFresh);
+            return;
+        }
         // 强藩拥立另立朝廷记在强藩之主身上(量刑天平的叛逆砝码)；迎皇帝出奔的不记
+        // (纯数据君主没有实体，直接记在族谱身份上，同 NoteDefiance)
         EmpireCraft.Core.EmpireLawSystem.NoteDefiance(strongman, true);
         AfterMinisterSplit(empire, rival, strongman, royal, ControlledProgress);
-        Publish(empire, rival, string.Format(LM.Get("partition_raise_history"), strongman.FullName(), seat.GetCityName(),
-            royal.FullName(), minister.FullName(), empire.GetEmpireFullName(), rival.GetEmpireFullName()), royal);
+        Publish(empire, rival, string.Format(LM.Get("partition_raise_history"), strongman.Name, seat.GetCityName(),
+            royal.FullName(), minister.Name, empire.GetEmpireFullName(), rival.GetEmpireFullName()), royal);
     }
-#endif
 
     // 强藩把持新朝(权臣)；两朝互争正统、开战
     private const int FleeMinAge = 20, ControlledProgress = 75, HostProgress = 30;
@@ -851,7 +914,7 @@ public static class EmpirePartitionSystem
     private enum Flee { Escaped, Counter, Deposed }
 
     // 出奔的结局：成功出奔四成、反杀权臣三成、事泄被废三成；明君更能反杀，庸弱昏聩更易被废，权臣挟制已深的更易被废
-    private static Flee FleeOutcome(Empire empire, Person emperor)
+    private static Flee FleeOutcome(Empire empire, PersonView emperor)
     {
         float escaped = 0.4f, counter = 0.3f, deposed = 0.3f;
         switch (RulerQualitySystem.Of(emperor))
@@ -871,58 +934,61 @@ public static class EmpirePartitionSystem
     }
 
     // 反杀：皇帝与近臣谋诛权臣，抄没家产，亲政
-    private static void Counter(Empire empire, Person emperor, Person minister)
+    private static void Counter(Empire empire, PersonView emperor, PersonView minister)
     {
         Realm core = empire.CoreKingdom;
-        string ministerName = minister.FullName();
-        int fortune = Mathf.Max(0, minister.Money);
-        if (fortune > 0)
-        {
-            minister.Money = 0;
-            core.AddMoney(fortune, TreasuryCategory.RecoveredFunds);
-        }
+        string ministerName = minister.Name;
+        int fortune = FactionPeople.Confiscate(minister);
+        if (fortune > 0) core.AddMoney(fortune, TreasuryCategory.RecoveredFunds);
         empire.ResetPowerfulMinister();
         empire.AddMandate(5);
-        string text = string.Format(LM.Get("partition_counter_history"), emperor.FullName(), ministerName);
-        emperor.RecordPersonalHistory(text, relatedActorId: minister.Key);
-        minister.RecordPersonalHistory(text, relatedActorId: emperor.Key);
-        BiographySystem.Kill(minister, BiographySystem.Format("death_cause_executed_by", emperor.FullName()), emperor,
-            executed: true, destroy: true, countDeath: false);
-        empire.RecordHistory(directContent: text, actorId: emperor.Key);
+        string text = string.Format(LM.Get("partition_counter_history"), emperor.Name, ministerName);
+        emperor.Note(text, relatedActorId: minister.Id);
+        minister.Note(text, relatedActorId: emperor.Id);
+        FactionPeople.Execute(minister, BiographySystem.Format("death_cause_executed_by", emperor.Name), emperor,
+            destroy: true, countDeath: false);
+        empire.RecordHistory(directContent: text, actorId: emperor.Id);
         TranslateHelper.LogEventMessage(text, core);
     }
 
     // 事泄被废：权臣废帝，另立宗室幼主；宗室无人可立就天下散伙(见 InterregnumSystem)
-#if EC_PENDING
-    private static void Depose(Empire empire, Person emperor, Person minister)
+    private static void Depose(Empire empire, PersonView emperor, PersonView minister)
     {
         Realm core = empire.CoreKingdom;
-        string emperorName = emperor.FullName(), ministerName = minister.FullName();
-        Person puppet = PickRoyal(empire, emperor, preferYoung: true);
+        string emperorName = emperor.Name, ministerName = minister.Name;
+        Person puppet = PickRoyal(empire, emperor, preferYoung: true, out _);
+        // 宗室一个可立的都没有：先从远支记一位宗亲入谱再挑(同继承，见 EmpireCraftKingdomBehCheckHeir.EnsureKinsman)
+        if (puppet == null && emperor.Identity != null)
+        {
+            EmpireCraftKingdomBehCheckHeir.EnsureKinsman(core, emperor.Identity, force: true);
+            puppet = PickRoyal(empire, emperor, preferYoung: true, out _);
+        }
         if (puppet == null)
         {
-            InterregnumSystem.TryFracture(empire, emperor.GetPersonalIdentity(), minister,
-                string.Format(LM.Get("interregnum_deposed_opening"), emperorName, ministerName));
+            // 宗室无人可立：权臣据京称帝，这时才落成(见 Empire.TakePowerfulMinister)
+            Person seizer = minister.Body ?? empire.TakePowerfulMinister();
+            if (seizer != null)
+                InterregnumSystem.TryFracture(empire, emperor.Identity, seizer,
+                    string.Format(LM.Get("interregnum_deposed_opening"), emperorName, ministerName));
             return;
         }
-        core.RemoveRuler();
+        KingdomRulers.Vacate(core);
         Install(empire, puppet, PrinceStruggleSystem.NoteEnthroned);
         empire.data.powerful_minister_progress = Mathf.Max(empire.data.powerful_minister_progress, ControlledProgress);
         empire.data.powerful_minister_emperor_id = puppet.Key;
         empire.data.is_been_controlled = true;
         string text = string.Format(LM.Get("partition_deposed_history"), emperorName, ministerName, puppet.FullName());
-        emperor.RecordPersonalHistory(text, relatedActorId: minister.Key);
-        puppet.RecordPersonalHistory(text, relatedActorId: minister.Key);
+        emperor.Note(text, relatedActorId: minister.Id);
+        puppet.RecordPersonalHistory(text, relatedActorId: minister.Id);
         empire.RecordHistory(directContent: text, actorId: puppet.Key);
         TranslateHelper.LogEventMessage(text, core);
     }
-#endif
 
-    private static void AfterMinisterSplit(Empire source, Empire twin, Person strongman, Person ruler, int control)
+    private static void AfterMinisterSplit(Empire source, Empire twin, PersonView strongman, Person ruler, int control)
     {
-        if (strongman?.Record != null && strongman.Alive)
+        if (strongman.Alive)
         {
-            twin.data.powerful_minister_id = strongman.Key;
+            twin.data.powerful_minister_id = strongman.Id;
             twin.data.powerful_minister_progress = control;
             twin.data.powerful_minister_emperor_id = ruler?.Key ?? -1L;
             twin.data.last_powerful_minister_timestamp = GameClock.Now;
@@ -931,10 +997,12 @@ public static class EmpirePartitionSystem
         ImperialLegitimacyChallengeService.DeclareDynasticRivals(twin, source, war: true);
     }
 
-    // 宗室里挑一位(权臣、强藩要立的多是年少的)，从族谱落成实体
-    private static Person PickRoyal(Empire empire, Person emperor, bool preferYoung)
+    // 宗室里挑一位(权臣、强藩要立的多是年少的)，从族谱落成实体。fresh 为真是为这件事刚落成的虚拟族人——
+    // 另立没成(Split 失败)要当场并回人口(见 PersonRef.Release)
+    private static Person PickRoyal(Empire empire, PersonView emperor, bool preferYoung, out bool fresh)
     {
-        PersonalClanIdentity parent = emperor?.GetPersonalIdentity();
+        fresh = false;
+        PersonalClanIdentity parent = emperor.Identity;
         if (parent == null) return null;
         var pool = EmpireCraftKingdomBehCheckHeir.CollateralPool(empire.CoreKingdom, parent);
         // 先挑京城里现成的宗室(实体)，再挑年幼的；不随手从族谱里拉出一位成年皇叔
@@ -945,15 +1013,26 @@ public static class EmpirePartitionSystem
                     .ThenBy(item => item.kinship).ThenBy(item => Mathf.Abs(item.person.age - 10))
                 : pool.OrderBy(item => item.kinship).ThenByDescending(item => item.person.age >= 18).ThenByDescending(item => item.person.age))
             .Select(item => item.person);
-        return VirtualGenealogySystem.RealizeFirst(ordered,
-            actor => actor?.Record != null && actor.Alive && actor != emperor && !actor.IsRuler());
+        Person reigning = emperor.Body;
+        return RealizeTracked(ordered, actor => actor?.Record != null && actor.Alive && actor != reigning &&
+                                               actor.GetPersonalIdentity() != parent && !actor.IsRulerPerson(), out fresh);
+    }
+
+    // 按顺序落成第一个合格的(VirtualGenealogySystem.RealizeFirst，不合格的当场并回人口)；fresh 为真表示挑中的原是虚拟族人
+    private static Person RealizeTracked(IEnumerable<PersonalClanIdentity> people, Func<Person, bool> accept, out bool fresh)
+    {
+        List<PersonalClanIdentity> list = people.ToList();
+        var virtualIds = new HashSet<long>(list.Where(person => person != null && person.is_virtual).Select(person => person.id));
+        Person actor = VirtualGenealogySystem.RealizeFirst(list, accept);
+        fresh = actor != null && virtualIds.Contains(actor.GetPersonalIdentity()?.id ?? -1L);
+        return actor;
     }
 
     private static void Install(Empire empire, Person successor, string note)
     {
         Realm core = empire.CoreKingdom;
         PrinceStruggleSystem.Note(core, successor, note);
-        if (successor.IsCityLeader() && successor.City != null) successor.City.RemoveLeader();
+        CityLeaderSummon.StepDown(successor);
         successor.RemoveFromArmy();
         OfficeObject office = core.GetOffice();
         if (office != null)
@@ -961,7 +1040,7 @@ public static class EmpirePartitionSystem
             office.meta_object = core;
             office.SetActor(successor);
         }
-        if (core.Ruler != successor) core.SetRuler(successor);
+        if (!KingdomRulers.IsRulerOf(PersonView.Of(successor), core)) KingdomRulers.Appoint(core, successor);
     }
 
     #endregion
@@ -983,10 +1062,9 @@ public static class EmpirePartitionSystem
             DynasticCycleSystem.Capture(empire));
     }
 
-#if EC_PENDING
     private static void Restore(Empire usurper, long clanId, string oldName, DynasticCycleSystem.Legacy legacy)
     {
-        if (usurper?.data == null || usurper.IsGone() || usurper.IsArchived() || Twin(usurper) != null) return;
+        if (BanEmpire || usurper?.data == null || usurper.IsGone() || usurper.IsArchived() || Twin(usurper) != null) return;
         Realm core = usurper.CoreKingdom;
         if (UnificationSystem.InGrace(core)) return;
         // 大分裂冷却里、土崩瓦解收束期内不另立(见 UpheavalGuard，用户 2026-10-21 选)：这一回作罢，不再顺延
@@ -998,20 +1076,22 @@ public static class EmpirePartitionSystem
         City capital = core?.Capital;
         SpecificClan clan = SpecificClanManager.Get(clanId);
         if (capital == null || clan == null || SpecificClanManager.SameLineage(usurper.EmpireSpecificClan, clan)) return;
-        bool Royal(Person actor) => actor?.Record != null && actor.Alive &&
-                                   SpecificClanManager.SameLineage(actor.GetSpecificClan(), clan);
+        // 宗室诸王按人认(纯数据君主没有实体，看族谱上的宗族，见 KingdomRulers)
+        bool Royal(PersonView person) => person.Alive && SpecificClanManager.SameLineage(FactionPeople.ClanOf(person), clan);
         // 已经叛离篡位者的宗室诸王：最强的一位以自己的王国称帝，其余归附
         List<Realm> princes = EmpireWorld.Current.LiveRealms
             .Where(kingdom => kingdom?.Record != null && !kingdom.IsGone() && kingdom.Capital != null && !kingdom.IsEmpire() &&
-                              !kingdom.IsInEmpire() && Royal(kingdom.Ruler))
+                              !kingdom.IsInEmpire() && Royal(kingdom.RulerPerson()))
             .ToList();
         Realm leader = princes.OrderByDescending(Might).FirstOrDefault();
         Person claimant;
         City seat;
         Plan plan;
+        bool fresh = false;
         if (leader != null)
         {
-            claimant = leader.Ruler;
+            // 要他本人出面称帝：纯数据君主这时才落成(见 KingdomRulerSummon)
+            claimant = KingdomRulerSummon.Take(leader, null, out fresh);
             seat = leader.Capital;
             plan = Divide(usurper, capital, seat);
             if (plan.Share > 0.5f) plan = new Plan();
@@ -1029,10 +1109,14 @@ public static class EmpirePartitionSystem
                     .Select(item => item.person)
                 : clan.SnapshotPeople().Where(person => person != null && person.is_alive)
                     .OrderByDescending(person => person.age >= 18).ThenByDescending(person => person.age);
-            claimant = seat == null ? null : VirtualGenealogySystem.RealizeFirst(pool,
-                actor => actor?.Record != null && actor.Alive && !actor.IsRuler() && actor.IsAdult());
+            claimant = seat == null ? null : RealizeTracked(pool,
+                actor => actor?.Record != null && actor.Alive && !actor.IsRulerPerson() && actor.IsAdult(), out fresh);
         }
-        if (claimant == null || seat == null || plan == null) return;
+        if (claimant == null || seat == null || plan == null)
+        {
+            PersonRef.Release(claimant, fresh);
+            return;
+        }
         // 一次至多带走篡位帝国总城数的三分之一(见 Trim)
         int before = UpheavalGuard.Cities(usurper);
         var budget = new UpheavalGuard.Budget(usurper, UpheavalGuard.CapShare);
@@ -1040,12 +1124,17 @@ public static class EmpirePartitionSystem
         {
             LogService.LogInfo($"[EmpireCraft][分裂] {usurper.GetEmpireFullName()} 先朝宗室另立：新都{seat.GetCityName()}已超出一次带走的上限" +
                                $"({budget.Cap}/{budget.Total} 城)，作罢");
+            PersonRef.Release(claimant, fresh);
             return;
         }
         string name = string.IsNullOrWhiteSpace(oldName) ? clan.name : oldName;
         Empire loyal = Split(usurper, claimant, seat, plan, KindRestoration, PrinceStruggleSystem.NoteRestoration, name,
             renameSource: false, ownKingdom: leader);
-        if (loyal == null) return;
+        if (loyal == null)
+        {
+            PersonRef.Release(claimant, fresh);
+            return;
+        }
         // 宗室另立(东晋、南宋式)：先朝的王朝积弊、六弊减半，王朝年岁从头算(改朝换代三档之"减半"，用户 2026-10-26)。
         // 以前整份抄走篡位者的(外姓篡位时已清过、权臣篡位时原样)，六弊不带
         if (legacy != null) DynasticCycleSystem.Inherit(loyal, legacy, DynasticCycleSystem.Transition.Halve);
@@ -1055,10 +1144,9 @@ public static class EmpirePartitionSystem
             if (prince != leader && !prince.IsGone() && !prince.IsInEmpire())
                 loyal.join(prince, pForce: true, pLegitimacyTransfer: true);
         ImperialLegitimacyChallengeService.DeclareDynasticRivals(loyal, usurper, war: true);
-        Publish(usurper, loyal, string.Format(LM.Get("partition_restoration_history"), usurper.Emperor?.FullName() ?? "",
+        Publish(usurper, loyal, string.Format(LM.Get("partition_restoration_history"), usurper.EmperorPerson.Name,
             claimant.FullName(), seat.GetCityName(), name, loyal.GetEmpireFullName()), claimant);
     }
-#endif
 
     // 宗室另立一次带走的城不超过篡位帝国总城数(含成员)的三分之一(见 UpheavalGuard，用户 2026-10-21 选)：
     // 照划分的远近，离新都近的先走(成员国整国、京畿逐城)，下一处放进来就超过上限时就停。
@@ -1104,23 +1192,26 @@ public static class EmpirePartitionSystem
 
     // 武士拥立皇族另一位、在离京城远的一头另立一朝(见 ShogunateDramaSystem)：万世一系的帝国不走遗诏分治、权臣分立
     // 那几条(见 Eligible)，这里单开一个口。两朝按都城的相对方位各加方位，立即交战。成了返回新的一朝
-#if EC_PENDING
     public static Empire SplitRivalCourt(Empire source)
     {
-        if (source?.data == null || source.IsGone() || source.IsArchived() || Twin(source) != null) return null;
+        if (BanEmpire || source?.data == null || source.IsGone() || source.IsArchived() || Twin(source) != null) return null;
         City capital = source.CoreKingdom?.Capital;
-        Person emperor = source.Emperor;
-        if (capital == null || emperor?.Record == null) return null;
+        PersonView emperor = source.EmperorPerson;
+        if (capital == null || !emperor.Exists) return null;
         City seat = FarSeat(source, capital.Center, 0.25f, 0.6f, out Plan plan);
-        Person royal = seat == null ? null : PickRoyal(source, emperor, preferYoung: true);
+        bool fresh = false;
+        Person royal = seat == null ? null : PickRoyal(source, emperor, preferYoung: true, out fresh);
         if (royal == null) return null;
         Empire twin = Split(source, royal, seat, plan, KindShogunate, PrinceStruggleSystem.NoteRaised, source.data.core_name,
             renameSource: true);
-        if (twin == null) return null;
+        if (twin == null)
+        {
+            PersonRef.Release(royal, fresh);
+            return null;
+        }
         ImperialLegitimacyChallengeService.DeclareDynasticRivals(twin, source, war: true);
         return twin;
     }
-#endif
 
     #endregion
 
@@ -1130,8 +1221,7 @@ public static class EmpirePartitionSystem
     public static bool CanUnite(Empire vacant, out Empire heir)
     {
         heir = Twin(vacant);
-        Person emperor = heir?.Emperor;
-        return heir != null && emperor?.Record != null && emperor.Alive &&
+        return heir != null && heir.HasEmperorPerson() &&
                SpecificClanManager.SameLineage(heir.EmpireSpecificClan, vacant.EmpireSpecificClan);
     }
 
@@ -1154,9 +1244,9 @@ public static class EmpirePartitionSystem
         heir.data.directPre = "";
         heir.SetEmpireName(heir.data.core_name);
         heir.recalculate();
-        string text = string.Format(LM.Get(historyKey), heir.Emperor?.FullName() ?? "", vacantName,
+        string text = string.Format(LM.Get(historyKey), heir.EmperorPerson.Name, vacantName,
             heir.GetEmpireFullName());
-        heir.RecordHistory(directContent: text, actorId: heir.Emperor?.Key ?? -1L);
+        heir.RecordHistory(directContent: text, actorId: heir.EmperorPerson.Id);
         if (major) TranslateHelper.LogMajor(text, heir.CoreKingdom);
         else TranslateHelper.LogEventOnly(text, heir.CoreKingdom);
         EmpireWorld.Current.Zones?.MarkDirty();

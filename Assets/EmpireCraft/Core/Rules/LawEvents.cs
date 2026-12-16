@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/LawEvents.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/EmpireLaw/LawEvents.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -68,10 +68,54 @@ public static class LawEvents
         }
     }
 
+    // 按人论处：地图上的照实体当场拿获；没有实体的人(并回了人口的叛首、挂名的统领)照族谱当场按律论处
+    // (EmpireLawSystem.Prosecute(PersonView)，同一套量刑)，立不了案的记一笔未发之罪(EmpireLawSystem.RecordCrime(PersonView))
+    private static bool Prosecute(PersonView person, LawType law, Realm court, string reasonKey)
+    {
+        if (person.Body != null) return Prosecute(person.Body, law, court, reasonKey);
+        if (!person.Alive || person.Identity == null || court?.Record == null || court.IsGone()) return false;
+        string name = person.Name;
+        try
+        {
+            // 立不了案(律法关了、本政体无此律、不归这国管)的只记一笔未发之罪，不算论处(调用方据此记"两年内不再追究败将")
+            if (EmpireLawSystem.PrepareEnforcement(person, law, court) == null)
+            {
+                EmpireLawSystem.RecordCrime(person, law);
+                return false;
+            }
+            // 当场拿获走人物版 Prosecute(同实体那一路：案由进卷宗、要人上公屏、终端拦军中案，见 TerminalPatch.BeforeProsecutePerson)；
+            // 终端接了案子待批的返回空，不另记罪
+            if (EmpireLawSystem.Prosecute(person, law, court, reasonKey) == null) return false;
+            LogService.LogInfo($"[律法][实事] {court.GetKingdomName()} 以{law}论处 {name}({reasonKey}，族谱)");
+            return true;
+        }
+        catch (Exception exception)
+        {
+            LogService.LogWarning($"[律法][实事] 以{law}论处 {name} 失败: {exception.Message}");
+            return false;
+        }
+    }
+
+    // 按人记罪：地图上的照实体；没有实体的记在族谱上(管辖按所在城现在的国)
+    private static bool Record(PersonView person, LawType law)
+    {
+        if (person.Body != null) return Record(person.Body, law);
+        if (!person.Alive) return false;
+        try
+        {
+            return EmpireLawSystem.RecordCrime(person, law);
+        }
+        catch (Exception exception)
+        {
+            LogService.LogWarning($"[律法][实事] 给 {person.Name} 记{law}失败: {exception.Message}");
+            return false;
+        }
+    }
+
     // 暗中犯罪：君主不记(律法给君主记罪只加暴虐，这里都是臣下的事)
     private static bool Record(Person actor, LawType law)
     {
-        if (!Living(actor) || actor.IsRuler()) return false;
+        if (!Living(actor) || actor.IsRulerPerson()) return false;
         try
         {
             return actor.RecordCrime(law);
@@ -126,12 +170,15 @@ public static class LawEvents
     {
         try
         {
-            Person leader = war?.Record == null || war.HasEnded() ? null : war.GetMainAttacker()?.Ruler;
-            if (!Living(leader)) return;
+            // 首领按人认(叛军之主可能是没有实体的纯数据君主，见 KingdomRulers)
+            PersonView leader = war?.Record == null || war.HasEnded() ? default : war.GetMainAttacker().RulerPerson();
+            if (!leader.Alive) return;
             WarExtension.WarExtraData data = war.GetOrCreate();
             LawType? law = data == null ? null : RebelLaw(war, data.empireWarType);
             if (law == null) return;
-            data.rebel_leader_id = leader.Key;
+            data.rebel_leader_id = leader.Id;
+            // 按人认：人并回人口(没了实体)以后战败照样论处
+            data.rebel_leader_identity = leader.Identity?.id ?? -1L;
             NoteRebels(war, data, law == LawType.叛国);
         }
         catch (Exception)
@@ -148,14 +195,15 @@ public static class LawEvents
         Empire home = war.GetMainDefender()?.GetEmpire();
         foreach (Realm kingdom in war.GetAttackers())
         {
-            Person ruler = kingdom?.Record == null || kingdom.IsGone() ? null : kingdom.Ruler;
-            if (!Living(ruler)) continue;
+            PersonView ruler = kingdom.RulerPerson();
+            if (!ruler.Alive) continue;
             bool own = kingdom == main || home != null && !home.IsGone() &&
                        (kingdom.GetEmpire() == home || kingdom.GetOrCreate().left_empire_id == home.Key);
             if (!own) continue;
             data.defiance_noted ??= new List<long>();
-            if (data.defiance_noted.Contains(ruler.Key)) continue;
-            data.defiance_noted.Add(ruler.Key);
+            if (data.defiance_noted.Contains(ruler.Id)) continue;
+            data.defiance_noted.Add(ruler.Id);
+            // 按人记(没有实体的君主记在族谱身份上)
             EmpireLawSystem.NoteDefiance(ruler, secession);
         }
     }
@@ -175,8 +223,9 @@ public static class LawEvents
             }
             LawType? law = RebelLaw(war, data.empireWarType);
             if (law == null || !RebelsLost(war, winner)) return;
-            long id = data.rebel_leader_id >= 0 ? data.rebel_leader_id : data.republic_revolution_leader_id;
-            Person leader = id >= 0 ? EmpireWorld.Current.PersonByKey(id) : null;
+            // 叛首按人认(人物视图)：并回人口成了虚拟族人的照族谱判，以前按单位编号找，人一并回人口就漏判
+            PersonView leader = data.rebel_leader_id >= 0 ? PersonView.Of(data.rebel_leader_id, data.rebel_leader_identity)
+                : data.republic_revolution_leader_id >= 0 ? PersonView.Of(data.republic_revolution_leader_id, -1L) : default;
             Realm loyalist = war.GetMainDefender();
             if (Captive(leader, loyalist)) Prosecute(leader, law.Value, loyalist, RebelReason(law.Value));
         }
@@ -195,19 +244,21 @@ public static class LawEvents
         return rebel?.Record == null || rebel.IsGone() || !rebel.Alive || rebel.CountCities() == 0;
     }
 
-    // 落到朝廷手里：还活着，人在胜方(或胜方所在帝国)境内，不再是一国之君(还据着一国的不算被擒)
-    private static bool Captive(Person actor, Realm victor)
+    // 落到朝廷手里：还活着，人在胜方(或胜方所在帝国)境内，不再是一国之君(还据着一国的不算被擒)。
+    // 没有实体的人看所在城现在的主人
+    private static bool Captive(PersonView person, Realm victor)
     {
-        if (!Living(actor) || victor?.Record == null || victor.IsGone()) return false;
-        Realm held = actor.Realm;
-        return held?.Record != null && held.Ruler != actor && Within(held, victor);
+        if (!person.Alive || victor?.Record == null || victor.IsGone()) return false;
+        if (person.Body != null && !Living(person.Body)) return false;
+        Realm held = person.Realm;
+        return held?.Record != null && !person.IsKing && Within(held, victor);
     }
 
     // 不奉诏：朝廷(攻方)获胜、改立了新君，被废的抗命嗣君以谋反论处
     private static void Defiance(War war, WarExtension.WarExtraData data, WarOutcome winner)
     {
         if (winner != WarOutcome.Attackers || data.investiture_heir_id < 0) return;
-        Person heir = EmpireWorld.Current.PersonByKey(data.investiture_heir_id);
+        PersonView heir = PersonView.Of(data.investiture_heir_id, -1L);
         Realm core = war.GetMainAttacker();
         if (Captive(heir, core)) Prosecute(heir, LawType.谋反, core, "law_reason_defiance_crushed");
     }
@@ -236,14 +287,18 @@ public static class LawEvents
         if (EmpireWorld.Current != null) LastMilitaryCase[kingdom.Key] = GameClock.Now;
     }
 
-    // 可以追究的败将：本国大军(不是义军、骑士团)的统领，不是君主、储君，本国不是正在起事的叛军，近两年没论处过败将
-    private static bool Accountable(Realm kingdom, Person general, CorpsData corps) =>
-        kingdom?.Record != null && !kingdom.IsGone() && Living(general) && general.Realm == kingdom && corps != null &&
-        !corps.militia && corps.order_id < 0 && corps.full >= BigCorps && !general.IsRuler() &&
-        !(kingdom.HasHeir() && kingdom.GetHeir() == general) && !CorpsSystem.Insurgent(kingdom) && MilitaryCaseDue(kingdom);
+    // 可以追究的败将：本国大军(不是义军、骑士团)的统领，不是君主、储君，本国不是正在起事的叛军，近两年没论处过败将。
+    // 统领按人认(统领实体，或挂名的人，见 CorpsSystem.Generals)
+    private static bool Accountable(Realm kingdom, PersonView general, CorpsData corps) =>
+        kingdom?.Record != null && !kingdom.IsGone() && general.Alive && general.Realm == kingdom && corps != null &&
+        !corps.militia && corps.order_id < 0 && corps.full >= BigCorps && !general.IsKing && !IsHeir(kingdom, general) &&
+        !CorpsSystem.Insurgent(kingdom) && MilitaryCaseDue(kingdom);
+
+    private static bool IsHeir(Realm kingdom, PersonView person) =>
+        person.Body != null ? kingdom.HasHeir() && kingdom.GetHeir() == person.Body : kingdom.IsHeir(person.Identity);
 
     // 战场结算(BattleDrama.Settle)：大败又溃散，统领没阵亡、没被俘、没有突围之功
-    public static void Routed(Realm kingdom, Person general, CorpsData corps, bool attacking)
+    public static void Routed(Realm kingdom, PersonView general, CorpsData corps, bool attacking)
     {
         if (EcRandom.value >= RoutChance || !EmpireLawSystem.Enabled || !Accountable(kingdom, general, corps)) return;
         bool lost = corps.strength < 1f;
@@ -253,7 +308,7 @@ public static class LawEvents
     }
 
     // 城破(BattleDrama.CityFell)：守城统领没殉国、没被俘，趁乱出走
-    public static void CityFled(Realm kingdom, Person general, CorpsData corps)
+    public static void CityFled(Realm kingdom, PersonView general, CorpsData corps)
     {
         if (EcRandom.value >= CityFledChance || !EmpireLawSystem.Enabled || !Accountable(kingdom, general, corps)) return;
         if (Prosecute(general, LawType.临阵脱逃, kingdom, "law_reason_city_abandoned")) MarkMilitaryCase(kingdom);
@@ -269,8 +324,8 @@ public static class LawEvents
         if (city?.Record == null || victim?.Record == null || conqueror?.Record == null || !EmpireLawSystem.Enabled) return;
         try
         {
-            Person general = SackCommander(city, conqueror);
-            if (!Living(general) || general.IsRuler() || general.Realm != conqueror) return;
+            PersonView general = SackCommander(city, conqueror);
+            if (!general.Alive || general.IsKing || general.Realm != conqueror) return;
             Empire empire = conqueror.GetEmpire();
             // 烧杀的是本帝国的城(或正从本帝国叛出的城)：朝廷当场追究；外国的城只暗中记一笔
             bool own = empire != null && !empire.IsGone() &&
@@ -289,16 +344,16 @@ public static class LawEvents
         }
     }
 
-    // 攻下这座城的统领：本国打这座城的各军里兵力最多、有统领实体的那支
-    private static Person SackCommander(City city, Realm conqueror)
+    // 攻下这座城的统领：本国打这座城的各军里兵力最多、有统领(统领实体或挂名的人)的那支
+    private static PersonView SackCommander(City city, Realm conqueror)
     {
-        Person best = null;
+        PersonView best = default;
         float most = 0f;
         foreach (CorpsData corps in CorpsSystem.Of(conqueror))
         {
-            if (corps == null || corps.sector_city_id != city.Key || corps.general_id < 0 || corps.strength <= most) continue;
-            Person general = EmpireWorld.Current.PersonByKey(corps.general_id);
-            if (!Living(general)) continue;
+            if (corps == null || corps.sector_city_id != city.Key || !CorpsSystem.HasGeneral(corps) || corps.strength <= most) continue;
+            PersonView general = CorpsSystem.GeneralView(corps);
+            if (!general.Alive) continue;
             best = general;
             most = corps.strength;
         }
@@ -309,13 +364,14 @@ public static class LawEvents
 
     #region 赈灾克扣
 
-    // 灾城的主官：城的官职(州郡长官)在任者，没有就是城主
-    private static Person Steward(City city)
+    // 灾城的主官：城的官职(州郡长官)在任者，没有就是城主。按人认：纯净地图下城官职上是没有实体的纯数据城主(见 CityLeaders)
+    private static PersonView Steward(City city)
     {
-        Person officer = city?.GetOffice()?.GetActor();
-        if (Living(officer) && !officer.IsRuler()) return officer;
-        Person leader = city?.Leader;
-        return Living(leader) && !leader.IsRuler() ? leader : null;
+        OfficeObject office = city?.GetOffice();
+        PersonView officer = office != null ? office.GetHolder() : default;
+        if (officer.Alive && !officer.IsKing) return officer;
+        PersonView leader = city != null ? city.LeaderPerson() : default;
+        return leader.Alive && !leader.IsKing ? leader : default;
     }
 
     // 朝议"赈济灾荒"发粮(TempFac_赈济灾荒)：到手不足 SkimLine 时，灾城主官按克扣的比例暗中记贪污
@@ -344,8 +400,10 @@ public static class LawEvents
         foreach (City city in cities.ToList())
         {
             if (charged >= PersecutionMax) break;
-            Person leader = city?.Record == null || city.IsGone() ? null : city.Leader;
-            if (!Living(leader) || leader.IsRuler() || leader.Religion != faith || !Within(leader.Realm, realm)) continue;
+            // 城主按人认(纯净地图下是城官职上的纯数据人，奉的教见 CityLeaderBonus.ReligionOf)
+            PersonView leader = city?.Record == null || city.IsGone() ? default : city.LeaderPerson();
+            if (!leader.Alive || leader.IsKing || CityLeaderBonus.ReligionOf(leader, city) != faith ||
+                !Within(FactionPeople.KingdomOf(leader), realm)) continue;
             if (EcRandom.value >= PersecutionChance) continue;
             if (Prosecute(leader, LawType.宣扬异端, realm, "law_reason_persecution")) charged++;
         }
@@ -369,16 +427,37 @@ public static class LawEvents
         Record(actor, regicide ? LawType.谋反 : LawType.杀人);
     }
 
-    // 世家兼并郡望之田(GentrySystem.Annex 实际占到了地)：在任官员、城主的族人仗势占田，暗中记非法侵占土地
+    // 同上，按人物(虚拟族人遣刺客，见 PersonalTieSystem)：记在族谱上
+    public static void Assassinated(PersonView actor, Realm victimKingdom, bool regicide)
+    {
+        if (actor.Body != null)
+        {
+            Assassinated(actor.Body, victimKingdom, regicide);
+            return;
+        }
+        if (!EmpireLawSystem.Enabled || !actor.Alive || !Within(victimKingdom, actor.Realm)) return;
+        try
+        {
+            EmpireLawSystem.RecordCrime(actor, regicide ? LawType.谋反 : LawType.杀人);
+        }
+        catch (Exception exception)
+        {
+            LogService.LogWarning($"[律法][实事] 给 {actor.Name} 记罪失败: {exception.Message}");
+        }
+    }
+
+    // 世家兼并郡望之田(GentrySystem.Annex 实际占到了地)：在任官员、城主的族人仗势占田，暗中记非法侵占土地。
+    // 按人认：纯净地图下官员、城主多是没有实体的纯数据人(7.1、7.4)，记在族谱上
     public static void ClanAnnexed(SpecificClan clan, City seat)
     {
         if (clan == null || seat?.Realm == null || EcRandom.value >= AnnexChance || !EmpireLawSystem.Enabled) return;
-        Person culprit = clan.LivingPeople?
-            .Where(person => person != null && !person.is_virtual)
-            .Select(person => person._actor)
-            .Where(actor => Living(actor) && actor.IsAdult() && !actor.IsRuler() && (actor.IsOnOffice() || actor.IsCityLeader()) &&
-                            Within(actor.Realm, seat.Realm))
-            .OrderByDescending(actor => actor.City == seat)
+        if (clan.LivingPeople == null) return;
+        PersonView culprit = clan.LivingPeople
+            .Where(person => person != null)
+            .Select(person => PersonView.Of(person))
+            .Where(person => person.Alive && person.Adult && !person.IsKing && (person.InOffice || person.IsCityLeader) &&
+                             Within(FactionPeople.KingdomOf(person), seat.Realm))
+            .OrderByDescending(person => person.City == seat)
             .FirstOrDefault();
         Record(culprit, LawType.非法侵占土地);
     }

@@ -179,21 +179,74 @@ namespace EmpireCraft.Core
     // The whole simulation step, in the order the parts depend on each other.
     public static class EmpireSimulation
     {
-        public static void Month(EmpireWorld w)
+        // The month being settled, when it is spread over frames: one at a time, for the world it belongs to.
+        sealed class Underway { public EmpireWorld World; public IEnumerator<bool> Steps; public ulong Random; }
+        static Underway _underway;
+        static bool _stepping;
+
+        // True while this world's month is settled only in part: its calendar already shows the new month, some of its
+        // systems have not had their turn. Maps and lists that redraw on every change wait for the end of it.
+        public static bool InMonth(EmpireWorld w) => _underway != null && ReferenceEquals(_underway.World, w);
+
+        // One whole month.
+        public static void Month(EmpireWorld w) { Begin(w); Finish(); }
+
+        // Opens the next month of a world; Advance settles it piece by piece, Finish all that is left of it.
+        public static void Begin(EmpireWorld w)
         {
+            Finish();
             w.Activate();
             EcRandom.Seed(w.Seed, w.Month + 1);
+            _underway = new Underway { World = w, Steps = Steps(w).GetEnumerator(), Random = EcRandom.State };
+        }
+
+        // Settles the open month for about this long (always at least one piece); true when none is open any more. The pieces
+        // come in one fixed order and draw from the month's own random stream, so a month gives the same world however it is cut.
+        public static bool Advance(double milliseconds)
+        {
+            if (_underway == null) return true;
+            if (_stepping) return false;
+            var month = _underway;
+            month.World.Activate();
+            long until = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(Math.Min(milliseconds, 1e9) * System.Diagnostics.Stopwatch.Frequency / 1000d);
+            ulong outside = EcRandom.State;
+            EcRandom.State = month.Random;
+            bool open = false;
+            _stepping = true;
+            try
+            {
+                do { open = month.Steps.MoveNext(); } while (open && System.Diagnostics.Stopwatch.GetTimestamp() < until);
+                return !open;
+            }
+            finally
+            {
+                _stepping = false;
+                month.Random = EcRandom.State;
+                // Between two pieces the stream is the caller's again; a finished month leaves it where it stands.
+                if (open) EcRandom.State = outside;
+                else _underway = null;
+            }
+        }
+
+        public static void Finish() { if (!_stepping) while (!Advance(1e9)) { } }
+
+        static IEnumerable<bool> Steps(EmpireWorld w)
+        {
             SkeletonRules.PopulationElsewhere = PortedSystems.Enabled && CityPopulationSystem.AbstractPopulationEnabled;
             SkeletonRules.TerritoryElsewhere = SkeletonRules.PopulationElsewhere;
             SkeletonRules.SettlementElsewhere = SkeletonRules.PopulationElsewhere;
             using (FrameProfiler.Measure("empire.skeleton")) SkeletonRules.Month(w);
+            yield return true;
             using (FrameProfiler.Measure("empire.gathering")) CityGatheringSites.AdvanceWorld(w,w.Month * EmpireRunner.DaysPerMonth);
+            yield return true;
             using (FrameProfiler.Measure("empire.accounts.month")) RealmAccounts.Month(w);
             if (w.Month % 12 == 0)
                 using (FrameProfiler.Measure("empire.accounts.year")) RealmAccounts.Year(w);
+            yield return true;
             // The systems brought over from the mod, in their fixed order (see PortedSystems).
-            PortedSystems.Month(w);
+            foreach (bool step in PortedSystems.Month(w)) yield return step;
             PersonalVitals.Month(w);
+            yield return true;
             ChronicleTracker.TickMonth(w);
         }
     }
@@ -208,8 +261,14 @@ namespace EmpireCraft.Core
         readonly double _originDay;
         readonly Action _step;
         int _target;
+        double _lastDay = double.NaN;
         public int MaxMonthsPerFrame = 12;
         public int LastFrameMonths { get; private set; }
+        // Spread a month over frames, this many milliseconds of it in each, so that the first of a month is no slower to draw
+        // than any other day. Set by the host that draws; left off, a month is settled in the frame that reaches it.
+        public double SliceMilliseconds;
+        // A calendar that runs on by more than this in one frame was moved by hand: such a month is settled at once.
+        const double SmoothDays = 1d;
 
         // `day` is the ORBIS day that corresponds to the world's current month.
         public EmpireRunner(EmpireWorld world, double day)
@@ -230,7 +289,22 @@ namespace EmpireCraft.Core
         {
             LastFrameMonths = 0;
             _target = (int)Math.Floor((day - _originDay) / DaysPerMonth);
+            bool smooth = SliceMilliseconds > 0d && day >= _lastDay && day - _lastDay <= SmoothDays;
+            _lastDay = day;
+            if (EmpireSimulation.InMonth(World))
+            {
+                // A month is never left open into the next one.
+                if (!smooth || World.Month < _target) EmpireSimulation.Finish();
+                else
+                {
+                    using (SimulationFrameBudget.Measure())
+                    using (FrameProfiler.Measure("empire.month")) EmpireSimulation.Advance(SliceMilliseconds);
+                    if (EmpireSimulation.InMonth(World)) return LastFrameMonths;
+                }
+            }
+            _smooth = smooth && World.Month + 1 == _target;
             if (World.Month < _target) FrameJobs.Run("empire.month", FrameJobs.Priority.Normal, _step);
+            if (EmpireSimulation.InMonth(World)) return LastFrameMonths;
             // Road geometry is derived work and keeps filling in while the calendar is paused.
             if (PortedSystems.Enabled && ReferenceEquals(World, EmpireWorld.Current))
                 FrameJobs.Run("empire.roadNetwork", FrameJobs.Priority.Low, RoadNetwork.Tick, measure: false);
@@ -238,8 +312,10 @@ namespace EmpireCraft.Core
             return LastFrameMonths;
         }
 
+        bool _smooth;
         void Step()
         {
+            if (_smooth) { EmpireSimulation.Begin(World); LastFrameMonths++; EmpireSimulation.Advance(SliceMilliseconds); return; }
             do { EmpireSimulation.Month(World); LastFrameMonths++; }
             while (World.Month < _target && LastFrameMonths < MaxMonthsPerFrame && SimulationFrameBudget.HasTime);
         }

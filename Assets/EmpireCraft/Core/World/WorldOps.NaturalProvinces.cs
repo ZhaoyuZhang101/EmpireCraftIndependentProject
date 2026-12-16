@@ -4,9 +4,14 @@ namespace EmpireCraft.Core
 {
     public static partial class WorldOps
     {
-        internal static bool CanFoundAt(EmpireWorld world, int tile, City releasing = null) =>
+        public static bool CanFoundAt(EmpireWorld world, int tile, City releasing = null) =>
             (uint)tile < (uint)world.Map.Count && world.Settleable(tile) && world.TileCity[tile] == (releasing?.Id ?? -1) &&
             (releasing == null || CanReleaseLand(world, releasing, tile)) && ProvinceObstacle(world, tile, null, releasing) == null;
+
+        // Whether ClaimTile would take this cell for the city.
+        public static bool CanClaim(EmpireWorld world, City city, int tile) =>
+            (uint)tile < (uint)world.Map.Count && world.Claimable(tile) && world.TileCity[tile] < 0 &&
+            ClaimEntryObstacle(world, city, tile) == null && ProvinceObstacle(world, tile, city) == null;
 
         // A click anywhere in a province is valid if one of its free cells has an open
         // land crossing with the city. Ordinary surveys usually supply that very cell.

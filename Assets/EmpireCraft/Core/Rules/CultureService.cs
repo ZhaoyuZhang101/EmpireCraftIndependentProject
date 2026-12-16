@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CultureService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Culture/CultureService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -52,6 +52,15 @@ public static partial class CultureService
         return actor == null ? "" : Cultures.FamilyOf(actor.GetCulture());
     }
 
+    // 人的文化(按人)：有实体的同上；没有实体的(纯净地图下君主、城主多是纯数据人，见 KingdomRulers、CityLeaders)看人物表记的原版文化
+    public static string GetPersonCulture(PersonView person)
+    {
+        if (person.Body != null) return GetActorCulture(person.Body);
+        long id = person.Record?.culture ?? -1L;
+        Culture culture = id > 0 ? EmpireWorld.Current?.Cultures?.Get(id) : null;
+        return culture?.data != null && !culture.IsGone() ? Cultures.FamilyOf(culture) : "";
+    }
+
     public static string GetFounderCulture(Person founder, bool allowSpeciesBootstrap = true)
     {
         if (founder?.Record == null || founder.IsGone()) return "";
@@ -88,7 +97,7 @@ public static partial class CultureService
 
         // 旧档缺少 realm_culture 时先恢复国家已有的绑定，不能让外文化的新君主改写国家身份。
         string culture = Cultures.FamilyOf(kingdom.Culture);
-        if (!IsValidCulture(culture)) culture = GetActorCulture(kingdom.Ruler);
+        if (!IsValidCulture(culture)) culture = GetPersonCulture(kingdom.RulerPerson());
         if (!IsValidCulture(culture) && kingdom.Capital != null)
         {
             culture = GetMainCulture(kingdom.Capital, initialize: false);
@@ -178,8 +187,11 @@ public static partial class CultureService
         // 主动易俗时国家文化可能已随法理先改过了(见 CultureReformSystem.Apply)，照样定夺
         else if (changed || activeReform)
             keepLegacy = LegacyInstitutionSystem.OnRealmCultureChanged(kingdom, previousInstitutionCulture, culture, activeReform);
-        bool canCreateNativeCulture = kingdom.Ruler?.City?.Record != null;
-        Culture nativeCulture = ResolveNativeCulture(culture, kingdom.Ruler, canCreateNativeCulture);
+        // 新建原版文化对象要一个实体当模板：君主有实体用君主；没有的(纯数据君主)只在这个模组文化还没有原版对象时另找模板，见 NativeCultureFor
+        Person lord = kingdom.RulerBody();
+        bool canCreateNativeCulture = lord?.City?.Record != null;
+        Culture nativeCulture = ResolveNativeCulture(culture, lord, canCreateNativeCulture) ??
+                                (canCreateNativeCulture ? null : NativeCultureFor(kingdom, culture));
         if (nativeCulture != null)
         {
             Cultures.SyncName(nativeCulture, culture);
@@ -396,7 +408,7 @@ public static partial class CultureService
         List<City> cities = (kingdom.Cities ?? new List<City>()).Where(city => city != null && !city.IsGone()).ToList();
         if (cities.Count == 0) return false;
 
-        City capital = kingdom.Ruler?.City;
+        City capital = kingdom.RulerPerson().City;
         if (capital == null || capital.IsGone() || !cities.Contains(capital)) return false;
         if (!string.Equals(GetMainCulture(capital), culture, StringComparison.Ordinal)) return false;
 
@@ -538,7 +550,9 @@ public static partial class CultureService
 
         if (IsValidCulture(title.data.culture)) return title.data.culture;
         string culture = GetRealmCulture(title.main_kingdom ?? title.title_capital?.Realm);
-        if (!IsValidCulture(culture)) culture = GetActorCulture(title.owner);
+        // 主人没有实体的(纯数据君主，见 TitleHolders)照族谱记的文化
+        if (!IsValidCulture(culture))
+            culture = title.owner != null ? GetActorCulture(title.owner) : title.OwnerPerson().Identity?.culture;
         if (IsValidCulture(culture)) title.data.culture = culture;
         return culture;
     }
@@ -1135,7 +1149,8 @@ public static partial class CultureService
         if (city?.Record == null || city.IsGone() || !IsValidCulture(culture)) return false;
         CityExtension.CityExtraData data = city.GetOrCreate();
         string previousCulture = GetMainCulture(city);
-        Person template = city.Leader ?? city.Realm?.Ruler ?? city.People?.FirstOrDefault(actor =>
+        // 模板实体：城主有实体才用(纯净地图下城主多是纯数据人，见 CityLeaders；只为当模板不落成)，否则君主
+        Person template = city.LeaderBody() ?? city.Realm.RulerBody() ?? city.People?.FirstOrDefault(actor =>
             actor != null && !actor.IsGone() && actor.Alive);
         Culture nativeCulture = ResolveNativeCulture(culture, template, createIfMissing: true);
         if (nativeCulture != null)
@@ -1143,6 +1158,8 @@ public static partial class CultureService
                                        new List<Person>())
                 if (!string.Equals(GetActorCulture(resident), culture, StringComparison.Ordinal))
                     resident.SetCulture(nativeCulture);
+        // 没有实体的城主不在 units 里：人物表记的原版文化一并改，免得年结把城拉回旧文化(见 CityLeaderBonus.SetCulture)
+        CityLeaderBonus.SetCulture(city.LeaderPerson(), nativeCulture);
         CityPopulationSystem.ConvertBackgroundCulture(city, culture);
         data.culture_shares ??= new Dictionary<string, float>();
         data.culture_shares.Clear();
@@ -1167,7 +1184,8 @@ public static partial class CultureService
         if (!FindCultureRestorationCandidate(city, controller, out string culture)) return false;
         CityExtension.CityExtraData data = city.GetOrCreate();
         string previousCulture = GetMainCulture(city);
-        Person template = city.Leader ?? controller.Ruler ?? city.People?.FirstOrDefault(actor =>
+        // 模板实体：城主有实体才用(纯数据城主只为当模板不落成)，否则君主
+        Person template = city.LeaderBody() ?? controller.RulerBody() ?? city.People?.FirstOrDefault(actor =>
             actor != null && !actor.IsGone() && actor.Alive);
         Culture nativeCulture = ResolveNativeCulture(culture, template, createIfMissing: true);
         if (nativeCulture == null) return false;
@@ -1180,6 +1198,8 @@ public static partial class CultureService
             if (!string.Equals(GetActorCulture(resident), culture, StringComparison.Ordinal))
                 resident.SetCulture(nativeCulture);
         }
+        // 没有实体的城主一并改(同 ForceCityCulture)
+        CityLeaderBonus.SetCulture(city.LeaderPerson(), nativeCulture);
         CityPopulationSystem.ConvertBackgroundCulture(city, culture);
 
         data.culture_shares ??= new Dictionary<string, float>();
@@ -1222,15 +1242,35 @@ public static partial class CultureService
 
     /// <summary>
     /// 现场按目标文化生成一个新地名（纯生成，不落地保存也不修改任何对象状态），
-    /// 找不到该文化的任何存活单位可供借用时返回 null。人名要传性别(不传原版随手定男女，男丁会取成女名)。
+    /// 找不到该文化的任何存活单位可供借用时直接按这个文化的原版文化对象起(见 GenerateNativeName)，连文化对象也没有才返回 null。
+    /// 人名要传性别(不传原版随手定男女，男丁会取成女名)。
     /// </summary>
     public static string GenerateCulturalName(EntityKind metaType, long id, string culture, Sex sex = Sex.None)
     {
         Person templateActor = FindCultureTemplateActor(culture);
-        if (templateActor == null) return null;
+        // 地图上没有这个文化的实体(纯净地图下城里没有小人，君主、城主、官员多是纯数据人)：以前起不出名，
+        // 记新人入谱(PersonRecruit、挂名统领)就一直落空——这些文化的城永远补不上城主，还每秒重选一遍官(2026-12-07 核心对照查出)
+        if (templateActor == null) return IsValidCulture(culture) ? GenerateNativeName(CachedNativeCulture(culture), metaType, id, sex) : null;
         string generated;
         try { generated = templateActor.GenerateName(metaType, id, sex); }
         catch { return null; }
+        return string.IsNullOrWhiteSpace(generated) ? null : generated;
+    }
+
+    // 不借实体，直接按原版文化对象的字表起名：实体起名(Person.generateName)用的也是他那个文化的这份字表，种子照它的算法给
+    public static string GenerateNativeName(Culture native, EntityKind metaType, long id, Sex sex = Sex.None)
+    {
+        if (native?.data == null || native.IsGone() || EmpireWorld.Current?.map_stats == null) return null;
+        string generated;
+        try
+        {
+            generated = native.GetOnomasticData(metaType)?.GenerateName(sex, 0,
+                id + EmpireWorld.Current.map_stats.life_dna + metaType.GetHashCode());
+        }
+        catch
+        {
+            return null;
+        }
         return string.IsNullOrWhiteSpace(generated) ? null : generated;
     }
 
@@ -1873,7 +1913,8 @@ public static partial class CultureService
         if (actor?.Record == null || city?.Record == null || actor.IsGone()) return;
         // 都护府（中央委派的异文化军府长官）不会因为治下城市的主流文化而被同化——
         // 无论城市文化如何，统治者本人的文化都跟其他道/军府长官一样由中央决定，保持不变。
-        if ((actor == city.Leader || actor == city.Realm?.Ruler) && IsProtectorateGeneralTitle(city.GetTitle()))
+        // 城主按人认(纯净地图下落成的城主原版 City.leader 是空的，按城官职认，见 CityLeaders)
+        if ((actor.IsRulerPerson() && KingdomRulers.IsRulerOf(PersonView.Of(actor), city.Realm) || CityLeaders.CityOf(actor) == city) && IsProtectorateGeneralTitle(city.GetTitle()))
             return;
         string target = GetMainCulture(city);
         if (!IsValidCulture(target) || GetActorCulture(actor) == target) return;
@@ -1895,6 +1936,41 @@ public static partial class CultureService
         return ResolveNativeCulture(culture, null, createIfMissing: false);
     }
 
+    // 国的这个模组文化还没有原版文化对象、君主又没有实体(纯数据君主，2026-12-03 第 7 期收尾；以前就一直建不出来，国的原版文化空着)：
+    // 先拿都城里随便一位在世的实体当模板；都城一个实体都没有的，请君主本人出面落成一下当模板(原版建文化要实体)，建完并回。
+    // 原版文化对象没人用了会被原版回收，回收了又来要：请君主出面一国一年至多一回
+    private static bool _creatingNative;
+    private static readonly Dictionary<long, double> _nativeSummoned = new();
+
+    private static Culture NativeCultureFor(Realm kingdom, string culture)
+    {
+        if (_creatingNative || !IsValidCulture(culture)) return null;
+        // 只管纯数据君主的国：有小人模式、古战的国照原样(君主不在城里、空位期都不建原版文化)
+        if (!KingdomRulers.DataMode(kingdom)) return null;
+        City capital = kingdom.Capital;
+        Person template = capital?.People?.FirstOrDefault(actor => actor?.Record != null && !actor.IsGone() && actor.Alive &&
+                                                                 actor.City != null && actor.Asset?.Civ == true);
+        if (template != null) return ResolveNativeCulture(culture, template, createIfMissing: true);
+        if (capital?.Record == null || capital.IsGone() || !KingdomRulers.DataMode(kingdom)) return null;
+        double now = GameClock.Now;
+        if (_nativeSummoned.TryGetValue(kingdom.Key, out double at) && at <= now && GameClock.YearsSince(at) < 1) return null;
+        if (_nativeSummoned.Count >= 512) _nativeSummoned.Clear();
+        _nativeSummoned[kingdom.Key] = now;
+        _creatingNative = true;
+        try
+        {
+            Person body = KingdomRulerSummon.Take(kingdom, actor => actor.City?.Record != null, out bool fresh);
+            if (body == null) return null;
+            Culture created = ResolveNativeCulture(culture, body, createIfMissing: true);
+            KingdomRulerSummon.Release(body, fresh);
+            return created;
+        }
+        finally
+        {
+            _creatingNative = false;
+        }
+    }
+
     private static Culture ResolveNativeCulture(string target, Person founder, bool createIfMissing = true)
     {
         if (!IsValidCulture(target) || EmpireWorld.Current?.Cultures == null) return null;
@@ -1911,6 +1987,7 @@ public static partial class CultureService
     public static void RefreshCultureDependents(KingdomTitle title)
     {
         if (title == null) return;
+        TitleAffinitySystem.Touch();
         title.recalculate();
         string culture = GetEffectiveTitleCulture(title);
         foreach (Realm kingdom in EmpireWorld.Current.LiveRealms)

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SecessionSpread.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rebellion/SecessionSpread.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -18,7 +18,6 @@ public static class SecessionSpread
     private const int MaxCities = 4;
 
     // rebellion：起事(跟着走的城按原版起事那样易主)；欠饷撤守自立为 false
-#if EC_PENDING
     public static int Spread(Realm rebel, City seed, Realm former, bool rebellion = true)
     {
         if (rebel?.Record == null || rebel.IsGone() || seed?.Record == null || former?.Record == null || former.IsGone() ||
@@ -53,14 +52,12 @@ public static class SecessionSpread
             LogService.LogInfo($"[EmpireCraft][自立成片] {rebel.GetKingdomName()} 起于 {seed.Name}，同一法理里 {joined} 座城跟着脱离 {former.GetKingdomName()}");
         return joined;
     }
-#endif
 
     private static Realm ModRealm(Realm kingdom) => kingdom?.GetEmpire()?.CoreKingdom ?? kingdom;
 
     private static IEnumerable<City> Neighbours(City city) => (IEnumerable<City>)city.NeighbourCities ?? Array.Empty<City>();
 
     // 被起事隔断的城：从原主都城沿本国(帝国按整个帝国)相邻的城走不到、与都城同在一块陆地、所在那一片挨着起事一方的，转入起事一方
-#if EC_PENDING
     private static int CutOff(Realm rebel, Realm former, bool rebellion)
     {
         City capital = former.Capital;
@@ -117,6 +114,5 @@ public static class SecessionSpread
             LogService.LogInfo($"[EmpireCraft][叛乱隔断] {rebel.GetKingdomName()} 起事隔断了 {former.GetKingdomName()} 的 {string.Join("、", names)}，一并转入");
         return names.Count;
     }
-#endif
 }
 }

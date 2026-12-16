@@ -148,6 +148,7 @@ namespace EmpireCraft.Core
         public TerrainKind MainType => Type;
         public TerrainKind TopType => null;      // nothing is laid over the ground here
         public Building Building => null;        // and nothing is built on it as an object
+        public bool hasBuilding() => false;
         public int Height => World.Map.Elevation[Index];
         public bool IsWater => Type.Liquid;
         public bool IsLand => World.Claimable(Index);

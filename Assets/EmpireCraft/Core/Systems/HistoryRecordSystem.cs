@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/HistoryRecordSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/History/HistoryRecordSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using System.Linq;
@@ -15,9 +15,11 @@ public static class HistoryRecordSystem
         if (recordInfo == null || !recordInfo.TryGetValue("actor", out string actorName) ||
             string.IsNullOrWhiteSpace(actorName)) return -1L;
 
-        if (empire?.Emperor != null && (empire.Emperor.FullName() == actorName || empire.Emperor.Name == actorName))
+        // 皇帝按人认(纯数据皇帝没有实体，见 KingdomRulers)
+        PersonView emperor = empire == null ? default : empire.EmperorPerson;
+        if (emperor.Exists && (emperor.Name == actorName || emperor.Body?.Name == actorName))
         {
-            return empire.Emperor.Key;
+            return emperor.Id;
         }
         Person actor = EmpireWorld.Current?.Living?.FirstOrDefault(unit => unit != null &&
             (unit.FullName() == actorName || unit.Name == actorName));
@@ -70,6 +72,7 @@ public static class HistoryRecordSystem
                 for (int i = recent.Count - 1; i >= 0 && i >= recent.Count - 8; i--)
                     if (recent[i]?.description == directContent) return;
             LogService.LogInfo(directContent);
+            string kind = WorldChronicle.KindOfCaller();
             if (vacancyPage != null)
             {
                 vacancyPage.descriptions.Add(new HistoryDescription
@@ -79,7 +82,8 @@ public static class HistoryRecordSystem
                     description = directContent,
                     timestamp = GameClock.Now,
                     actor_id = actorId,
-                    kingdom_id = kingdomId
+                    kingdom_id = kingdomId,
+                    kind = kind
                 });
                 return;
             }
@@ -87,13 +91,13 @@ public static class HistoryRecordSystem
             {
                 empire.data.currentHistory = new EmpireCraftHistory
                 {
-                    id = empire.Emperor?.Key ?? -1L,
+                    id = empire.EmperorPerson.Id,
                     empire_name = empire.GetEmpireName(),
                     empire_full_name = empire.GetEmpireFullName(),
                     dynasty_name = empire.GetEmpireName(),
-                    royal_surname = empire.Emperor?.GetSpecificClan()?.name ?? "",
+                    royal_surname = EmpireCraft.Core.FactionPeople.ClanOf(empire.EmperorPerson)?.name ?? "",
                     year_name = empire.data.year_name,
-                    emperor = empire.Emperor?.FullName() ?? "",
+                    emperor = empire.EmperorPerson.Name,
                     descriptions = new List<HistoryDescription>(),
                     is_first = false,
                     is_republic = RepublicSystem.IsRepublic(empire),
@@ -107,7 +111,8 @@ public static class HistoryRecordSystem
                 description = directContent,
                 timestamp = GameClock.Now,
                 actor_id = actorId,
-                kingdom_id = kingdomId
+                kingdom_id = kingdomId,
+                kind = kind
             };
             if (prepend) empire.data.currentHistory.descriptions.Insert(0, description);
             else empire.data.currentHistory.descriptions.Add(description);
@@ -124,6 +129,12 @@ public static class HistoryRecordSystem
                 break;
             case EmpireHistoryType.new_emperor_history_west:
                 id = "history_new_emperor_west";
+                break;
+            case EmpireHistoryType.new_kingdom_history_west:
+                id = "history_new_kingdom_west";
+                break;
+            case EmpireHistoryType.new_king_history_west:
+                id = "history_new_king_west";
                 break;
             case EmpireHistoryType.new_emperor_history:
                 id = "history_new_emperor";
@@ -191,7 +202,8 @@ public static class HistoryRecordSystem
                     description = replacedText,
                     timestamp = GameClock.Now,
                     actor_id = actorId > 0 ? actorId : FindRecordActorId(empire, recordInfo),
-                    kingdom_id = kingdomId
+                    kingdom_id = kingdomId,
+                    kind = KindOf(type)
                 });
                 return;
             }
@@ -199,13 +211,13 @@ public static class HistoryRecordSystem
             {
                 empire.data.currentHistory = new EmpireCraftHistory
                 {
-                    id = empire.Emperor?.Key ?? -1L,
+                    id = empire.EmperorPerson.Id,
                     empire_name = empire.GetEmpireName(),
                     empire_full_name = empire.GetEmpireFullName(),
                     dynasty_name = empire.GetEmpireName(),
-                    royal_surname = empire.Emperor?.GetSpecificClan()?.name ?? "",
+                    royal_surname = EmpireCraft.Core.FactionPeople.ClanOf(empire.EmperorPerson)?.name ?? "",
                     year_name = empire.data.year_name,
-                    emperor = empire.Emperor?.FullName() ?? "",
+                    emperor = empire.EmperorPerson.Name,
                     descriptions = new List<HistoryDescription>(),
                     is_first = false,
                     is_republic = RepublicSystem.IsRepublic(empire),
@@ -219,19 +231,30 @@ public static class HistoryRecordSystem
                 description = replacedText,
                 timestamp = GameClock.Now,
                 actor_id = actorId > 0 ? actorId : FindRecordActorId(empire, recordInfo),
-                kingdom_id = kingdomId
+                kingdom_id = kingdomId,
+                kind = KindOf(type)
             };
             if (prepend) empire.data.currentHistory.descriptions.Insert(0, description);
             else empire.data.currentHistory.descriptions.Add(description);
         }
     }
     
+    private static string KindOf(EmpireHistoryType type) => type switch
+    {
+        EmpireHistoryType.war_declared_history or EmpireHistoryType.war_ended_attacker_victory_history or
+            EmpireHistoryType.war_ended_defender_victory_history or EmpireHistoryType.war_ended_peace_history => WorldChronicle.War,
+        EmpireHistoryType.join_empire_history or EmpireHistoryType.join_taken_alliance_history or
+            EmpireHistoryType.leave_taken_alliance_history => WorldChronicle.Diplomacy,
+        EmpireHistoryType.change_capital_history or EmpireHistoryType.back_to_original_capital_history => WorldChronicle.ModRealm,
+        EmpireHistoryType.powerful_minister_history => WorldChronicle.Court,
+        _ => WorldChronicle.Throne
+    };
+
     // 皇位空缺时的史书页：先帝那一朝(已收进 history)；有在位皇帝或本朝页已开时为空
     private static EmpireCraftHistory VacancyPage(Empire empire)
     {
         if (empire.data.currentHistory != null || empire.data.history == null || empire.data.history.Count == 0) return null;
-        Person emperor = empire.Emperor;
-        if (emperor?.Record != null && !emperor.IsGone() && emperor.Alive) return null;
+        if (empire.HasEmperorPerson()) return null;
         EmpireCraftHistory last = empire.data.history[empire.data.history.Count - 1];
         if (last == null) return null;
         last.descriptions ??= new List<HistoryDescription>();
@@ -247,21 +270,23 @@ public static class HistoryRecordSystem
 
     public static void RecordNewEmperorHistory(this Empire empire, bool isNew)
     {
+        // 新君按人认：君主改纯数据的国即位后原版 king 是空的(Empire.Emperor 为空)，读国官职上的人(见 KingdomRulers)
+        PersonView emperor = empire.EmperorPerson;
         // 即位过程中(篡位后果、分裂等)已经为新君写下的记事：并进新开的一页，不随旧页丢掉
         EmpireCraftHistory early = empire.data.currentHistory;
         List<HistoryDescription> carried = early?.descriptions != null &&
-                                           (early.id <= 0 || early.id == empire.Emperor.Key)
+                                           (early.id <= 0 || early.id == emperor.Id)
             ? early.descriptions : null;
         //记录历史
         empire.data.currentHistory = new EmpireCraftHistory
         {
-            id = empire.Emperor.Key,
+            id = emperor.Id,
             empire_name = empire.GetEmpireName(),
             empire_full_name = empire.GetEmpireFullName(),
             dynasty_name = empire.GetEmpireName(),
-            royal_surname = empire.Emperor.GetSpecificClan()?.name??"",
+            royal_surname = EmpireCraft.Core.FactionPeople.ClanOf(emperor)?.name ?? "",
             year_name = empire.data.year_name,
-            emperor = empire.Emperor.FullName(),
+            emperor = emperor.Name,
             miaohao_name = "",
             shihao_name = "",
             initial_cities = empire.GetPreviousFinalCities(),
@@ -275,19 +300,22 @@ public static class HistoryRecordSystem
         string accession = "";
         if (coreData != null)
         {
-            if (coreData.succession_note_actor == empire.Emperor.Key)
+            if (coreData.succession_note_actor == emperor.Id ||
+                coreData.succession_note_identity > 0 && coreData.succession_note_identity == emperor.Identity?.id)
                 accession = empire.data.currentHistory.succession_note = coreData.succession_note ?? "";
             coreData.succession_note = "";
             coreData.succession_note_actor = -1L;
+            coreData.succession_note_identity = -1L;
         }
         if (!string.IsNullOrEmpty(accession) && LM.Has("accession_history_" + accession))
             empire.data.currentHistory.descriptions.Add(new HistoryDescription
             {
                 time = empire.GetYearNameWithTime(),
                 cities = empire.cities_list.Select(c => c.Name).ToList(),
-                description = string.Format(LM.Get("accession_history_" + accession), empire.Emperor.FullName()),
+                description = string.Format(LM.Get("accession_history_" + accession), emperor.Name),
                 timestamp = GameClock.Now,
-                actor_id = empire.Emperor.Key
+                actor_id = emperor.Id,
+                kind = WorldChronicle.Throne
             });
         if (carried != null) empire.data.currentHistory.descriptions.AddRange(carried);
         ReignRecordSystem.OnReignStart(empire);
@@ -296,16 +324,17 @@ public static class HistoryRecordSystem
         {
             empire.RecordHistory(EmpireHistoryType.new_emperor_history, new Dictionary<string, string>()
             {
-                ["actor"] = empire.Emperor.FullName(),
+                ["actor"] = emperor.Name,
                 ["place"] = empire.CoreKingdom.Capital.GetCityName(),
                 ["year_name"] = empire.data.year_name,
             });
         }
         else
         {
-            empire.RecordHistory(EmpireHistoryType.new_emperor_history_west, new Dictionary<string, string>()
+            empire.RecordHistory(WesternTitles.FoundsAsKingdom(empire, empire.CoreKingdom ?? emperor.Realm)
+                ? EmpireHistoryType.new_king_history_west : EmpireHistoryType.new_emperor_history_west, new Dictionary<string, string>()
             {
-                ["actor"] = empire.Emperor.FullName(),
+                ["actor"] = emperor.Name,
                 ["place"] = empire.CoreKingdom.Capital.GetCityName()
             });
         }

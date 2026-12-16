@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FactionClassSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Factions/FactionClassSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -177,7 +177,6 @@ public static class FactionClassSystem
         return effects.TryGetValue(socialClass, out float value) ? value : 0f;
     }
 
-#if EC_PENDING
     public static string GetFavorSourceText(FixedFaction faction, SocialClass socialClass)
     {
         EnsureProfile(faction);
@@ -196,7 +195,6 @@ public static class FactionClassSystem
                 EmpireCraft.Core.TranslateHelper.GetTemporaryFactionClaimText(claim, faction.Empire));
         return LM.Get("faction_class_source_inherited");
     }
-#endif
 
     public static string GetStratumKey(SocialClass socialClass) => socialClass switch
     {

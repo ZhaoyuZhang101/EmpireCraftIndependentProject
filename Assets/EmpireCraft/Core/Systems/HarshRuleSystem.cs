@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/HarshRuleSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rulers/HarshRuleSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -61,7 +61,6 @@ public static class HarshRuleSystem
     }
 
     // 苛政各项构成：(本地化 key, 数值)，从大到小
-#if EC_PENDING
     public static List<(string key, int value)> Breakdown(Empire empire)
     {
         Realm core = empire?.CoreKingdom;
@@ -78,7 +77,6 @@ public static class HarshRuleSystem
         if (classPressure > 0) items.Add(("harsh_class", classPressure));
         return items.OrderByDescending(item => item.value).ToList();
     }
-#endif
 
     private static void AddDynasticBurden(Empire empire, List<(string key, int value)> items)
     {
@@ -88,7 +86,6 @@ public static class HarshRuleSystem
     }
 
     // 独立王国的苛政构成(国库为负算欠饷)
-#if EC_PENDING
     public static List<(string key, int value)> Breakdown(Realm kingdom) =>
         kingdom == null || kingdom.IsGone()
             ? new List<(string key, int value)>()
@@ -119,17 +116,16 @@ public static class HarshRuleSystem
             Add("harsh_famine", 15f);
         if (censorship) Add("harsh_speech", 8f);
         // 暴虐之君(见 RulerQualitySystem)；苛捐杂税的积弊(见 MaladySystem)
-        Add("harsh_tyranny", RulerQualitySystem.TyrannyBurden(core.Ruler));
+        Add("harsh_tyranny", RulerQualitySystem.TyrannyBurden(core.RulerPerson()));
         Add("harsh_levies", MaladySystem.LeviesHarsh(core));
         // 重徭役(最多 +20)、大兴土木(工程扎堆，最多 +15)、好大喜功之君(+5)，见 CorveeSystem
         // (用户 2026-10-26"好大喜功类君主、大兴土木、重赋税、重徭役")；战时征兵仍算上面的兵役
         int cities = realms.Sum(kingdom => kingdom.Cities?.Count ?? 0);
         Add("harsh_corvee", CorveeSystem.CorveeBurden(core, cities));
         Add("harsh_construction", CorveeSystem.ConstructionBurden(core, cities));
-        Add("harsh_ambition", CorveeSystem.AmbitionBurden(core.Ruler));
+        Add("harsh_ambition", CorveeSystem.AmbitionBurden(core.RulerPerson()));
         return items.OrderByDescending(item => item.value).ToList();
     }
-#endif
 
     // 一座城所在政权的苛政：帝国成员按帝国，独立王国按本国
     public static float GetRealmBurden(Realm kingdom)
@@ -156,7 +152,6 @@ public static class HarshRuleSystem
 
     #region 年度结算(由 ConstitutionalEconomySystem 年度结算调用)
 
-#if EC_PENDING
     public static void Update(Empire empire)
     {
         ConstitutionalEconomyState state = State(empire);
@@ -183,7 +178,6 @@ public static class HarshRuleSystem
             TryUprising(empire.kingdoms_list, state.harsh_burden, state.harsh_main_cause, empire, false);
         }
     }
-#endif
 
     // 独立王国：每年随城市年度更新扫一次(见 CityPatch)
     private static object _scanWorld;
@@ -193,7 +187,6 @@ public static class HarshRuleSystem
     private const long ScanBudgetMs = 3;
     private static readonly Queue<Realm> ScanQueue = new();
 
-#if EC_PENDING
     public static void TryYearlyKingdomScan()
     {
         if (EmpireWorld.Current?.LiveRealms == null || ModClass.IS_CLEAR) return;
@@ -238,7 +231,6 @@ public static class HarshRuleSystem
         TryUprising(new List<Realm> { kingdom }, data.harsh_burden, data.harsh_main_cause, null,
             ModernStability.IsModern(kingdom));
     }
-#endif
 
     private static void ResetStreet(ConstitutionalEconomyState state)
     {
@@ -272,7 +264,6 @@ public static class HarshRuleSystem
         return burden <= 20f ? 0 : -Mathf.RoundToInt(Mathf.Min(30f, (burden - 20f) * 0.5f));
     }
 
-#if EC_PENDING
     private static void TryUprising(IEnumerable<Realm> realms, float burden, string causeKey, Empire empire,
         bool modern)
     {
@@ -333,7 +324,6 @@ public static class HarshRuleSystem
         // 满额后的第一场民变：记下时间与本帝国原有的城数(律令制群雄割据的入口，见 ProvincialCollapseSystem)
         if (saturated && risen > 0) DynasticCycleSystem.OnSaturatedUprising(empire);
     }
-#endif
 
     private static bool CanRiseAgain(City city)
     {
@@ -342,20 +332,19 @@ public static class HarshRuleSystem
     }
 
     // 起事成了返回真(满额民变要据此记下第一场的时间)
-#if EC_PENDING
     private static bool StartUprising(Empire empire, City city, float burden, string causeKey)
     {
         Realm origin = city.Realm;
-        Person leader = city.People?.Where(actor => actor != null && !actor.IsGone() && actor.Alive &&
-                                                  actor.IsAdult() && !actor.IsRuler() && actor.CanFoundCivKingdom())
-            .OrderByDescending(actor => actor.Renown).FirstOrDefault();
-        // 无小人模式：民变由百姓带头，不由城里的官员、城主带头
-        if (CityPopulationSystem.AbstractPopulationEnabled)
-            leader = CityPopulationSystem.SpawnRebelLeader(city) ?? leader;
-        if (leader == null) return false;
+        PersonView leader = PersonView.Of(city.People?.Where(actor => actor != null && !actor.IsGone() && actor.Alive &&
+                                                  actor.IsAdult() && !actor.IsRulerPerson() && actor.CanFoundCivKingdom())
+            .OrderByDescending(actor => actor.Renown).FirstOrDefault());
+        // 无小人模式：民变由百姓带头，不由城里的官员、城主带头(纯净地图下记一位新人入谱，不生成实体，按人立国，见 RoleRecruit)
+        if (CityPopulationSystem.AbstractPopulationEnabled && RoleRecruit.Rebel(city) is { Exists: true } commoner)
+            leader = commoner;
+        if (!leader.Exists) return false;
         RebellionCauseData cause = RebellionSystem.Capture(origin, city, "rebellion_reason_harsh_rule",
             string.Format(LM.Get("rebellion_harsh_detail"), Cause(causeKey), Mathf.RoundToInt(burden)));
-        Realm rebel = city.MakeOwnRealm(leader, rebellion: true);
+        Realm rebel = KingdomFounding.Found(city, leader, rebellion: true);
         if (rebel == null) return false;
         if (!rebel.StartLocalRebelling(EmpireWarType.地方叛乱))
         {
@@ -381,7 +370,6 @@ public static class HarshRuleSystem
         else EventRecorder.Record(origin, history, leader);
         return true;
     }
-#endif
 
     #endregion
 
@@ -412,16 +400,33 @@ public static class HarshRuleSystem
         else if (target < previous) state.street_unrest_stage = previous - 1;
         string country = empire.GetEmpireFullName();
         if (state.street_unrest_stage > previous)
-            EventRecorder.Record(empire, string.Format(LM.Get($"street_unrest_log_{state.street_unrest_stage}"),
+            Note(empire, state, "stage_" + state.street_unrest_stage, string.Format(LM.Get($"street_unrest_log_{state.street_unrest_stage}"),
                 country, Cause(state)));
         else if (state.street_unrest_stage == Calm && previous > Calm)
-            EventRecorder.Record(empire, string.Format(LM.Get("street_unrest_calm_log"), country));
+            Note(empire, state, "calm", string.Format(LM.Get("street_unrest_calm_log"), country));
 
         // 玩家一年内亲自回应过的不再由 AI 重复回应
         bool responded = state.last_street_response >= 0d && GameClock.YearsSince(state.last_street_response) < 1;
         if (state.street_unrest_stage >= Clashes && !responded) Respond(empire, state, AiChoosesRepression(empire, state), false);
         state.street_unrest_years = state.street_unrest_stage == Riots ? state.street_unrest_years + 1 : 0;
         if (state.street_unrest_years >= RiotYearsToCrisis) Crisis(empire, state);
+    }
+
+    // 抗争起落、镇压让步年年都有，十年能记上百条：同一类 NoteYears 年内只记一条；亲自下的令每次都记
+    private const int NoteYears = 8;
+
+    internal static bool Noted(ConstitutionalEconomyState state, string kind)
+    {
+        state.street_noted ??= new Dictionary<string, double>();
+        double now = GameClock.Now;
+        if (state.street_noted.TryGetValue(kind, out double at) && now >= at && GameClock.YearsSince(at) < NoteYears) return true;
+        state.street_noted[kind] = now;
+        return false;
+    }
+
+    private static void Note(Empire empire, ConstitutionalEconomyState state, string kind, string text, bool always = false)
+    {
+        if (!Noted(state, kind) || always) EventRecorder.Record(empire, text);
     }
 
     // AI 的回应：言论严格倾向镇压，威权/法西斯政府在合法性尚可时也镇压；连续镇压两年无效改为让步
@@ -465,13 +470,13 @@ public static class HarshRuleSystem
             state.last_repression = GameClock.Now;
             bool quelled = EcRandom.value < RepressionSuccess;
             if (quelled) state.street_unrest_stage--;
-            EventRecorder.Record(empire, string.Format(LM.Get(quelled ? "street_repression_quelled_log"
-                : "street_repression_failed_log"), country));
+            Note(empire, state, quelled ? "quelled" : "failed", string.Format(LM.Get(quelled ? "street_repression_quelled_log"
+                : "street_repression_failed_log"), country), byPlayer);
             return;
         }
         state.repression_years = 0;
         Concede(empire, 0.1f, 0.05);
-        EventRecorder.Record(empire, string.Format(LM.Get("street_concession_log"), country, Cause(state)));
+        Note(empire, state, "concede", string.Format(LM.Get("street_concession_log"), country, Cause(state)), byPlayer);
         // 民怨主要来自土地兼并：让步包括在兼并最严重的两座城市重分土地
         if (state.harsh_main_cause == "harsh_land") RedistributeWorstCities(empire, 2);
     }
@@ -492,7 +497,7 @@ public static class HarshRuleSystem
     // 让步：减税、整顿腐败(街头压力下绕过议会的征税同意权)
     private static void Concede(Empire empire, float taxCut, double corruptionCut)
     {
-        empire.data.TaxRate = Mathf.Max(Mathf.Min(empire.data.TaxRate, Empire.MinimumTaxRate),
+        empire.data.TaxRate = Mathf.Max(Mathf.Min(empire.data.TaxRate, Empire.AutoMinimumTaxRate),
             empire.data.TaxRate - taxCut);
         empire.CoreKingdom.AddCorruptionRate(-corruptionCut);
     }
@@ -524,24 +529,24 @@ public static class HarshRuleSystem
         }
         if (!resolved && governing != null)
         {
-            Person old = governing.GetLeader();
-            Person successor = governing.AllMembers
-                .Where(actor => actor != null && !actor.IsGone() && actor.Alive && actor.IsAdult() &&
-                                actor != old && actor.Realm?.GetEmpire() == empire)
-                .OrderByDescending(actor => actor.Renown).FirstOrDefault();
-            // 无小人模式：党内实体很少，推举一位本党理念的读书人接任
-            if (successor == null && CityPopulationSystem.AbstractPopulationEnabled)
+            // 党魁、党员按人认(纯净地图下多半没有实体)：党代会选出的数据党魁也认得，不再被新生成的实体顶掉
+            PersonView old = governing.GetLeaderPerson();
+            PersonView successor = PartyPeople.LivingMembers(governing)
+                .Where(person => person.Adult && (!old.Exists || person.Id != old.Id) && FactionPeople.EmpireOf(person) == empire)
+                .OrderByDescending(person => person.Renown).FirstOrDefault();
+            // 无小人模式：党内没人可接，推举一位本党理念的读书人接任(纯净地图下记一位新人入谱，不生成实体)
+            if (!successor.Exists && CityPopulationSystem.AbstractPopulationEnabled)
             {
-                successor = PartySystem.SpawnFounder(empire, governing.Ideology);
-                if (successor != null) governing.AddMember(successor);
+                successor = PartySystem.FounderPerson(empire, governing.Ideology);
+                if (successor.Exists) governing.AddMember(successor);
             }
-            if (successor != null)
+            if (successor.Exists)
             {
                 governing.SetLeader(successor);
                 RepublicSystem.UpdateHeadOfState(empire);
                 ParliamentSystem.ReelectGovernment(empire);
-                EventRecorder.Record(empire, string.Format(LM.Get("street_leader_resigned_log"), country,
-                    old?.FullName() ?? LM.Get("label_none"), successor.FullName()), successor);
+                PartyPeople.Record(empire, string.Format(LM.Get("street_leader_resigned_log"), country,
+                    old.Exists ? old.Name : LM.Get("label_none"), successor.Name), successor);
                 resolved = true;
             }
         }

@@ -51,9 +51,10 @@ public static class NationMap
         return _colors[bucket];
     }
 
+    // 城里有人才上色(纯净地图下多数城一个实体都没有，按人口认，见 CityLeaderChecks.Peopled；有实体的城先判实体，不去数人口)
     private static bool Shown(City city) =>
         city != null && !city.IsGone() && !AncientWarfareCompatibility.OwnsObject(city) &&
-        city.People != null && city.People.Count > 0;
+        CityLeaderChecks.Peopled(city);
 
 #if EC_PENDING
     public static void Configure(MetaTypeAsset asset)

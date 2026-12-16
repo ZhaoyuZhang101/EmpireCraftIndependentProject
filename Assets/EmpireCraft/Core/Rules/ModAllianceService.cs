@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ModAllianceService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Diplomacy/ModAllianceService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using System.Linq;
@@ -25,9 +25,10 @@ public static class ModAllianceService
     // 旧存档里模组同盟还没有标记：成员中有两国同属一位君主的(共主联盟、城邦同盟)视为模组同盟并补上标记
     private static bool LooksLikeUnionAlliance(Alliance alliance)
     {
-        List<Person> kings = alliance.MemberSet
-            .Where(kingdom => kingdom != null && kingdom.Alive && kingdom.HasRuler())
-            .Select(kingdom => kingdom.Ruler).ToList();
+        // 按人认(共主兼领的各国君位上是同一个人)
+        List<long> kings = alliance.MemberSet
+            .Where(kingdom => kingdom != null && kingdom.Alive && kingdom.HasRulerPerson())
+            .Select(kingdom => kingdom.RulerPerson().Id).ToList();
         return kings.Count != kings.Distinct().Count();
     }
 

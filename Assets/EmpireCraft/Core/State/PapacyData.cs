@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/Data/PapacyData.cs @ e770dbbe. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/Data/PapacyData.cs @ 7b02fbe1. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 
@@ -13,6 +13,8 @@ public sealed class KnightOrderData
     // 驻在国(军驻其国都)、大团长、团库
     public long host_kingdom_id = -1L;
     public long grand_master_id = -1L;
+    // 大团长的族谱身份(2026-12-01 第 6 期)：按人认，并回人口不算出缺(要他在圣地立国为君时才落成)；旧档为 -1，按单位编号认回补上
+    public long grand_master_identity = -1L;
     public long treasury;
     public double founded_at = -1d;
     // 在圣地立的骑士团国(-1 = 没有)
@@ -63,6 +65,9 @@ public sealed class PapalRelationState
     public double papal_clash_at = -1d;
     // 神圣之名(见 PapacySystem.GrantHoly)：授名前国号原有的前缀(方位、"大"等)，去掉神圣之名时还原
     public string holy_previous_prefix = "";
+    // 绝罚暂废普世之名时神圣之名跟着去了：绝罚解除、复称本天下之名时一并复称神圣(用户 2026-11-30"神圣罗马帝国呢"：
+    // 以前解了绝罚只复称"罗马帝国"，神圣再不回来)
+    public bool holy_suspended;
     // 西方大分裂(见 PapacySystem.Antipope)：这次加冕出自对立教宗；这次绝罚出自对立教宗(换了服从、公会议弥合时作废)
     public bool crowned_by_rival;
     public bool banned_by_rival;
@@ -87,6 +92,8 @@ public sealed class PapalSchismData
     public long patron_id = -1L;
     // 现任对立教宗(-1 = 出缺)与对立一线历任(旧的在前)
     public long pope_id = -1L;
+    // 对立教宗的族谱身份(2026-12-01 第 6 期)：按人认，并回人口不算出缺(要他本人立教时才落成)；旧档为 -1，按单位编号认回补上
+    public long pope_identity = -1L;
     public List<RivalPopeRecord> line = new();
     // 奉对立教宗的国(独立王国与帝国中央，成员随中央)
     public List<long> obedience = new();
@@ -98,6 +105,8 @@ public sealed class PapalSchismData
 public sealed class RivalPopeRecord
 {
     public long actor_id = -1L;
+    // 族谱身份(2026-12-01 第 6 期)：并回人口、落成换了编号的照样认得；旧档为 -1
+    public long identity_id = -1L;
     public string name = "";
     public double from = -1d;
     public double to = -1d;

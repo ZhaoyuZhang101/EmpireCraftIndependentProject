@@ -29,7 +29,9 @@ public enum ConditionType
     holy_city,
     papal_rule,
     None,
-    zhili // 内阁阶段归储君的第二直隶(见 MultiCapitalSystem.Zhili)
+    zhili, // 内阁阶段归储君的第二直隶(见 MultiCapitalSystem.Zhili)
+    march_border, // 替主君守着异文化、异教之国的边(见 WesternMarch)
+    knight_order // 骑士团立的国(见 PapacySystem.OrderStates)
 }
 public class EmpireCraftKingdomBehCheckKingdomType: GameAIKingdomBase
 {
@@ -178,6 +180,12 @@ public class EmpireCraftKingdomBehCheckKingdomType: GameAIKingdomBase
                     if (actual != expect) return false;
                     break;
                 }
+                case ConditionType.march_border:
+                {
+                    var expect = val.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    if (WesternMarch.Is(kingdom) != expect) return false;
+                    break;
+                }
                 case ConditionType.culture_mismatch:
                 {
                     // 都护府/羁縻州判定用：这个 administration 实际统治的文化（主流文化）
@@ -238,6 +246,11 @@ public class EmpireCraftKingdomBehCheckKingdomType: GameAIKingdomBase
                     if (PapacySystem.HoldsHolyCity(kingdom) != expect) return false;
                     break;
                 }
+                case ConditionType.knight_order:
+                {
+                    if (PapacySystem.IsOrderState(kingdom) != val.Equals("true", StringComparison.OrdinalIgnoreCase)) return false;
+                    break;
+                }
                 case ConditionType.papal_rule:
                 {
                     // 教宗国的制度前提：帝国之内要帝国施行了教权至上或神权国家；独立的圣城之国不限(见 PapacySystem.PapalRule)
@@ -292,15 +305,10 @@ public class EmpireCraftKingdomBehCheckKingdomType: GameAIKingdomBase
 
     private static void SyncOffice(Realm pKingdom)
     {
-        OfficeObject office = pKingdom.GetOffice();
-        if (office == null)
-        {
-            pKingdom.InitialRegime();
-            return;
-        }
-        office.meta_object = pKingdom;
-        office.is_local = true;
-        office.actor_id = pKingdom.Ruler?.Key??-1L;
+        // 君位(国官职)挂回、与原版 king 对账(见 KingdomRulers.Sync)：以前每轮照 king 重写官职上的人，官职只是 king 的影子，
+        // king 一留空君位就被清掉；现在即位、离位入口当场记，君主改纯数据的国以官职为准、这里不改
+        OfficeObject office = KingdomRulers.Sync(pKingdom);
+        if (office == null) return;
         if (pKingdom.IsEmpire())
         {
             Empire empire = pKingdom.GetEmpire();
@@ -334,10 +342,13 @@ public class EmpireCraftKingdomBehCheckKingdomType: GameAIKingdomBase
         //获取国家政体后同步国家官位
         var regime = pKingdom.GetRegime();
         if (regime == null) return;
-        if (regime.type == RegimeType.Feudalism && pKingdom.HasRuler() &&
+        // 国君的爵位跟着国家类别走，按人记(君主改纯数据后没有实体，记进他的扩展数据)
+        PersonView titled = pKingdom.RulerPerson();
+        if (regime.type == RegimeType.Feudalism && titled.Exists &&
             WesternPeerageRules.TryGetRulerLevel(newkingdomType, out PeeragesLevel rulerLevel))
         {
-            pKingdom.Ruler.SetPeeragesLevel(rulerLevel);
+            if (titled.Body != null) titled.Body.SetPeeragesLevel(rulerLevel);
+            else if (titled.Id > 0) PersonExtras.GetOrCreate(titled.Id).peeragesLevel = rulerLevel;
         }
         var needSyncOffice = pKingdom.GetOffice() == null || pKingdom.GetOffice()?.regimeType != regime.type || originalKingdomType != newkingdomType;
         if (needSyncOffice)
@@ -360,11 +371,15 @@ public class EmpireCraftKingdomBehCheckKingdomType: GameAIKingdomBase
             {
                 regime.SetLeaderSelectMethod(officeObject.leader_select_method);
             }
-            if (pKingdom.HasRuler())
+            // 改制换官职：在位的君主挂到新官职上。君主改纯数据的国(见 KingdomRulers)先换上新官职，再把在位的人原样挪过去
+            // (按人：没有实体的也挪；不算换君，不走即位入口)
+            PersonView seated = KingdomRulers.DataMode(pKingdom) ? pKingdom.RulerPerson() : default;
+            if (!seated.Exists && pKingdom.HasRuler())
             {
                 officeObject.SetActor(pKingdom.Ruler);
             }
             pKingdom.SetOffice(officeObject);
+            if (seated.Exists) KingdomRulers.Reseat(pKingdom, seated);
             foreach (var city in pKingdom.Cities)
             {
                 city.InitialRegime();
@@ -517,7 +532,8 @@ public class EmpireCraftKingdomBehCheckKingdomType: GameAIKingdomBase
                     if (setting == null) continue;
                     if (MatchConditions(kingdom, regime, setting.condition))
                     {
-                        return target;
+                        // 西方称王不称帝(见 WesternTitles)
+                        return regime.type == RegimeType.Feudalism ? WesternTitles.AdjustKingdomType(kingdom, target) : target;
                     } 
                 }
             }

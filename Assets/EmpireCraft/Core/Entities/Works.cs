@@ -9,7 +9,8 @@ namespace EmpireCraft.Core
 
     public sealed class BookRecord : RecordData
     {
-        public long author_id = -1L;
+        public long author_id = -1L, author_clan_id = -1L;
+        public string author_name, author_clan_name;
         public long city_id = -1L;
     }
 
@@ -37,7 +38,7 @@ namespace EmpireCraft.Core
         {
             if (author == null || !author.Alive || author.City == null || !author.City.HasBookSlots()) return null;
             var made = NewObject();
-            made.data.author_id = author.Key; made.data.city_id = author.City.Key;
+            made.data.author_id = author.Key; made.data.author_name = author.Name; made.data.city_id = author.City.Key;
             return made;
         }
     }

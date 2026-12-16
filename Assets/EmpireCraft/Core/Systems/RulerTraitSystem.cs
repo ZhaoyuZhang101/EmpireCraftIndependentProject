@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RulerTraitSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rulers/RulerTraitSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 
 namespace EmpireCraft.Core
@@ -52,28 +52,61 @@ public static class RulerTraitSystem
         CheckRestorer(empire, actor);
     }
 
+    // 新君按人(君主改纯数据后即位的多没有实体，见 KingdomRulers.Enthroned)：资质、开国之号记在人身上
+    public static void OnCrowned(Empire empire, PersonView person)
+    {
+        if (person.Body != null)
+        {
+            OnCrowned(empire, person.Body);
+            return;
+        }
+        if (!IsMonarchy(empire) || !person.Alive) return;
+        RulerQualitySystem.Assess(empire, person);
+        if (person.Id == empire.data.dynasty_founder_actor_id)
+        {
+            person.AddTrait(Founder);
+            return;
+        }
+        CheckRestorer(empire, person);
+    }
+
     // 每年：中兴之主的判定；旧档在位、还没定资质的君主补定
     public static void CheckRestorer(Empire empire)
     {
-        if (!IsMonarchy(empire) || empire.Emperor == null) return;
-        RulerQualitySystem.Assess(empire, empire.Emperor);
-        CheckRestorer(empire, empire.Emperor);
+        if (!IsMonarchy(empire) || !empire.HasEmperorPerson()) return;
+        RulerQualitySystem.Assess(empire, empire.EmperorPerson);
+        // 本朝开国之君在位却没有开国之号的补上：纯数据君主建国时以前授不上(见 Empire.addFounder)，旧档里这样的开国之君照此补授
+        PersonView emperor = empire.EmperorPerson;
+        if (emperor.Alive && IsDynastyFounder(empire, emperor) && !emperor.HasTrait(Founder)) emperor.AddTrait(Founder);
+        CheckRestorer(empire, empire.EmperorPerson);
     }
 
-    private static void CheckRestorer(Empire empire, Person actor)
+    // 是不是本朝开国之君：按人物编号，或按族谱身份(没有实体的人落成、并回会换编号)
+    private static bool IsDynastyFounder(Empire empire, PersonView person)
     {
-        if (!IsMonarchy(empire) || actor?.Record == null || !actor.Alive) return;
+        if (empire?.data == null || person.Id <= 0) return false;
+        if (person.Id == empire.data.dynasty_founder_actor_id) return true;
+        long identity = person.Identity?.id ?? -1L;
+        return identity > 0 && identity == empire.data.dynasty_founder_identity_id;
+    }
+
+    private static void CheckRestorer(Empire empire, Person actor) => CheckRestorer(empire, PersonView.Of(actor));
+
+    // 按人判(有没有实体一样：特质、才干走 PersonView，扩展数据按人物编号放，与实体的 GetOrCreate 同一处)
+    private static void CheckRestorer(Empire empire, PersonView actor)
+    {
+        if (!IsMonarchy(empire) || !actor.Alive || actor.Id <= 0) return;
         // 旧版用两个特质叠加表示高阶中兴；改为高阶包含低阶效果。
         if (actor.HasTrait(GreatRestorer)) actor.RemoveTrait(Restorer);
-        var recovery = actor.GetOrCreate();
-        if (RealisticAgeSystem.IsMinor(actor))
+        var recovery = PersonExtras.GetOrCreate(actor.Id);
+        if (RulerQualitySystem.IsMinor(actor))
         {
             actor.RemoveTrait(Restorer);
             actor.RemoveTrait(GreatRestorer);
             recovery.restorer_realm = -1L;
             return;
         }
-        if (actor.Key == empire.data.dynasty_founder_actor_id ||
+        if (actor.Id == empire.data.dynasty_founder_actor_id ||
             actor.HasTrait(Founder) || actor.HasTrait(Restorer) || actor.HasTrait(GreatRestorer)) return;
         if (RulerQualitySystem.IsBad(actor) || empire.data.is_been_controlled ||
             DynasticCycleSystem.GetPressure(empire) < RestorerStrain || EmpireWorld.Current == null)
@@ -95,7 +128,7 @@ public static class RulerTraitSystem
             recovery.restorer_legitimacy = legitimacy;
             return;
         }
-        if (GameClock.YearsSince(recovery.restorer_since) < RecoveryYears || actor.Stats["stewardship"] < RestorerStewardship ||
+        if (GameClock.YearsSince(recovery.restorer_since) < RecoveryYears || actor.Stat("stewardship") < RestorerStewardship ||
             legitimacy < 50 || empire.CurrentMoney < 0 || malady > recovery.restorer_malady ||
             corruption > recovery.restorer_corruption) return;
         bool improved = recovery.restorer_malady - malady >= 10f || recovery.restorer_corruption - corruption >= 0.1d - 1e-6d ||
@@ -109,11 +142,17 @@ public static class RulerTraitSystem
         actor?.Record != null && actor.Alive && !RealisticAgeSystem.IsMinor(actor) && !RulerQualitySystem.IsBad(actor) &&
         (trait == Restorer ? actor.HasTrait(Restorer) || actor.HasTrait(GreatRestorer) : actor.HasTrait(trait));
 
+    // 按人(没有实体的君主看人物表的特质)
+    public static bool HasActiveTrait(PersonView person, string trait) =>
+        person.Body != null ? HasActiveTrait(person.Body, trait)
+        : person.Alive && !RulerQualitySystem.IsMinor(person) && !RulerQualitySystem.IsBad(person) &&
+          (trait == Restorer ? person.HasTrait(Restorer) || person.HasTrait(GreatRestorer) : person.HasTrait(trait));
+
     public static bool ReignedBy(Realm kingdom, string trait)
     {
         Empire empire = kingdom?.GetEmpire();
-        Person emperor = empire?.Emperor;
-        return HasActiveTrait(emperor, trait) && IsMonarchy(empire);
+        if (empire == null) return false;
+        return HasActiveTrait(empire.EmperorPerson, trait) && IsMonarchy(empire);
     }
 
     // 开国之初人心未散：开国雄主登基后头 15 年帝国境内不起叛乱；此后雄主的忠诚、正统加成照旧，叛乱照常检定
@@ -134,6 +173,10 @@ public static class RulerTraitSystem
     public static bool HeroicReign(Realm kingdom) => FounderReigns(kingdom) || ReignedBy(kingdom, Restorer);
 
     // 在位雄主的称号(开国雄主 / 中兴雄主)，史书措辞用
+    public static string FounderTitle(PersonView ruler) =>
+        LM.Get(ruler.Exists && ruler.HasTrait(GreatRestorer) && !ruler.HasTrait(Founder)
+            ? "trait_" + GreatRestorer : "trait_" + Founder);
+
     public static string FounderTitle(Person ruler) =>
         LM.Get(ruler != null && ruler.HasTrait(GreatRestorer) && !ruler.HasTrait(Founder)
             ? "trait_" + GreatRestorer : "trait_" + Founder);

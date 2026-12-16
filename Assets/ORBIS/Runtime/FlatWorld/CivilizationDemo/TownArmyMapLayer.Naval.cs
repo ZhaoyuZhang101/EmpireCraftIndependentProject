@@ -66,6 +66,14 @@ namespace Orbis.Flat
             }
         }
 
+        // Every battle here joins forces at most two cells apart, and nearly every pair on the map is further than that:
+        // this settles those before their realms and shores are looked up.
+        bool FarApart(int tileA, int tileB)
+        {
+            int dx = Math.Abs(tileA % map.Width - tileB % map.Width);
+            return Math.Abs(tileA / map.Width - tileB / map.Width) > 2 || Math.Min(dx, map.Width - dx) > 2;
+        }
+
         float TileSeparation(int tileA, int tileB)
         {
             int w = map.Width;
@@ -101,6 +109,7 @@ namespace Orbis.Flat
                 for (int j = i + 1; j < activeFleets.Count; j++)
                 {
                     var (rB, fB, tB) = activeFleets[j];
+                    if (FarApart(tA, tB)) continue;
                     if (rA == rB || engagedFleets.Contains(fB.id) || fB.task == "retreat" || !rA.IsAtWarWith(rB)) continue;
                     if (!EeCityMilitarySystem.SharesApproach(map, tA, tB)) continue;
 
@@ -143,6 +152,7 @@ namespace Orbis.Flat
                 for (int j = 0; j < activeCorps.Count; j++)
                 {
                     var (rLand, cLand, tLand) = activeCorps[j];
+                    if (FarApart(tSea, tLand)) continue;
                     if (rSea == rLand || engagedCorps.Contains(cLand.id) || cLand.task == "retreat" || !rSea.IsAtWarWith(rLand))
                         continue;
                     if (TileSeparation(tSea, tLand) > 2.35f || !EeCityMilitarySystem.CanEngageShore(map, tSea, tLand)) continue;

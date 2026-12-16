@@ -161,35 +161,11 @@ namespace Orbis.Flat
             var w = CoreHere();
             if (w == null || focus == null) return;
             diploFocus = focus; diploOther = other; diploToast = null; diploMapAim = null;
-            var win = new ArchiveWindow("外交", "diplomacy", CloseHudWindow, "overview", "pair", "war", "alliance", "subjects", "access", "opinion");
-            win.Rail = (x, rail) => BuildDiploRail(x, rail);
+            var win = new ArchiveWindow("外交", "envoy", CloseHudWindow, "overview", "pair", "actions");
+            win.Rail = DiploRail;
+            win.Draw = DrawDiplo;
             win.Main = (x, page) => BuildDiploPage(x, page);
             OpenHudWindow("diplomacy", win, other == null ? 0 : 2);
-        }
-
-        void BuildDiploRail(ArchiveWindow x, VisualElement rail)
-        {
-            var w = CoreHere();
-            if (w == null || diploFocus == null) return;
-            var pair = Arc.Card();
-            pair.Add(Arc.Row(Arc.Flag(diploFocus.Color, First(diploFocus.Name), true), Arc.Text(diploFocus.Name, "ec-li-name", "y"), Arc.Fill(), Arc.Badge("本国", "m")));
-            if (diploOther != null)
-                pair.Add(Arc.Row(Arc.Flag(diploOther.Color, First(diploOther.Name), true), Arc.Text(diploOther.Name, "ec-li-name"), Arc.Fill(), Arc.Badge("对方", "m")));
-            rail.Add(pair);
-            var menu = Arc.Card();
-            menu.Add(Arc.MenuItem("iconKingdom", "总览", SafeValue(() => w.LiveRealms.Count - 1, 0).ToString(), x.Page == "overview", () => x.Go("overview")));
-            menu.Add(Arc.MenuItem("TabDependencies", "两国", null, x.Page == "pair", diploOther == null ? null : (Action)(() => x.Go("pair"))));
-            menu.Add(Arc.MenuItem("TabWarfare", "战与和", null, x.Page == "war", diploOther == null ? null : (Action)(() => x.Go("war"))));
-            foreach (var p in DiploActionPages)
-            {
-                var key = p.key;
-                menu.Add(Arc.MenuItem(p.icon, p.title, null, x.Page == key, diploOther == null ? null : (Action)(() => x.Go(key))));
-            }
-            rail.Add(menu);
-            rail.Add(Arc.Steps("怎么用", "iconQuestionMark", "在图上点别的国即换作对方",
-                (Arc.StepState.Done, "点本国"),
-                (diploOther != null ? Arc.StepState.Done : Arc.StepState.Now, "点对方（图上也能点）"),
-                (diploOther != null ? Arc.StepState.Now : Arc.StepState.Todo, x.Page == "war" ? "挑目标，按「宣战」" : "在左栏挑一页，按「执行」")));
         }
 
         void BuildDiploPage(ArchiveWindow x, VisualElement page)
@@ -236,7 +212,7 @@ namespace Orbis.Flat
             if (diploMap == null || !ReferenceEquals(diploMapWorld, w))
             {
                 diploMapWorld = w;
-                diploMap = new MapPicker(w.Map);
+                diploMap = new MapPicker(w.Map, 520, 304);
                 diploMapAim = null;
             }
             diploMap.KeyAt = t => { var r = EffectiveRealmAt(w, t); return r != null ? r.Id : -1; };
@@ -274,7 +250,7 @@ namespace Orbis.Flat
                 var r = id >= 0 && id < w.Realms.Count ? w.Realms[id] : null;
                 if (r == null || !r.Alive || r == diploFocus) return;
                 diploOther = r; diploToast = null;
-                if (hudWindow is ArchiveWindow aw) { if (aw.Page == "overview") aw.Go("war"); else aw.Refresh(); }
+                if (hudWindow is ArchiveWindow aw) aw.Refresh();
             };
             diploMap.Hover = id =>
             {
@@ -505,21 +481,11 @@ namespace Orbis.Flat
         {
             if (CoreHere() == null || realm == null) return;
             crownRealm = realm; crownToast = null;
-            var win = new ArchiveWindow("立君", "ChineseCrown", CloseHudWindow, "crown");
-            win.Rail = (x, rail) => BuildCrownRail(x, rail);
+            var win = new ArchiveWindow("立君", "crown", CloseHudWindow, "crown");
+            win.Rail = CrownRail;
+            win.Draw = DrawCrown;
             win.Main = (x, page) => BuildCrownPage(x, page);
             OpenHudWindow("crown", win);
-        }
-
-        void BuildCrownRail(ArchiveWindow x, VisualElement rail)
-        {
-            var r = crownRealm;
-            if (r == null) return;
-            var id = Arc.Card();
-            id.Add(Arc.Row(Arc.Flag(r.Color, First(r.Name), true), Arc.Text(r.Name, "ec-li-name", "y")));
-            id.Add(Arc.Note(RegimeOf(r) + " · " + CultureOf(r) + " · 立国 " + SafeValue(() => r.GetAge(), 0) + " 年"));
-            rail.Add(id);
-            rail.Add(Arc.Steps("怎么用", "iconQuestionMark", null, (Arc.StepState.Done, "点一国"), (Arc.StepState.Now, "在名单里按「立为君主」")));
         }
 
         // How a person stands to the ruler, in the house's words.

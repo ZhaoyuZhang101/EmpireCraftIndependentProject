@@ -19,13 +19,16 @@ public static class WarReadinessSystem
     private const int MassedZones = 2;
     private const int MaxWaitMonths = 12;
 
-    // 谋划 id → 开始等集结的时间
+    // 谋划 id → 开始等集结的时间(原版牌子按牌子编号；模组谋划按谋划编号取负，见 DecisionSystem.HoldKey)
     private static readonly Dictionary<long, double> Waiting = new();
 
     public static void ResetWorldState()
     {
         Waiting.Clear();
         WarMuster.ResetWorldState();
+        WarPointRules.ResetWorldState();
+        WarMerit.ResetWorldState();
+        WarSettlement.ResetWorldState();
     }
 
     // 朝议定策的集结(见 WarMuster)：定策的国与随同动员的成员合起来算——范围里的军补到 filled、七成五开到了边境。
@@ -70,16 +73,20 @@ public static class WarReadinessSystem
         return strength <= 0f || massed >= strength * blind;
     }
 
-    // 进度已满、大军还没陈兵边境：暂缓宣战
+    // 进度已满、大军还没陈兵边境：暂缓宣战(原版自己的开战谋划，见 WarReadinessPatch)
     public static bool Hold(Plot plot)
     {
-        if (!CorpsSystem.Enabled || plot?.data == null || plot.GetKind() == null ||
-            global::System.Array.IndexOf(CityPopulationSystem.WarPlots, plot.GetKind().Id) < 0 ||
-            plot.data.progress_current < plot.ProgressNeeded()) return false;
-        Realm kingdom = plot.GetAuthor()?.Realm, target = plot.TargetRealm;
+        if (plot?.data == null || plot.GetKind() == null || plot.data.progress_current < plot.ProgressNeeded()) return false;
+        return Hold(plot.GetKind().Id, plot.GetAuthor()?.Realm, plot.TargetRealm, plot.data.id);
+    }
+
+    // 办满了的开战谋划(模组谋划按发起人的国与谋划记的目标国，见 DecisionSystem.Step)：大军还没陈兵边境就暂缓宣战。
+    // key：同一件谋划每回传同一个(原版牌子编号；模组谋划的取负，两边不撞)
+    public static bool Hold(string def, Realm kingdom, Realm target, long key)
+    {
+        if (!CorpsSystem.Enabled || def == null || global::System.Array.IndexOf(CityPopulationSystem.WarPlots, def) < 0) return false;
         if (kingdom?.Record == null || target?.Record == null || kingdom.IsGone() || target.IsGone()) return false;
         if (CityPopulationSystem.FrontZones(kingdom).Count == 0) return false;
-        long key = plot.data.id;
         if (Ready(kingdom))
         {
             if (Waiting.Remove(key))

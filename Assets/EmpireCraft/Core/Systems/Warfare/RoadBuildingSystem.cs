@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/RoadBuildingSystem.cs at eccc31be0ed5.
+// Ported from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/RoadBuildingSystem.cs at 2965dd880396.
 // Host adaptations are tracked for three-way sync in Port/manifest.json.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -61,6 +61,7 @@ public static class RoadBuildingSystem
         _lastMonth = -1d;
         _seed = null;
         _world = null;
+        ClearWork();
     }
 
     // 本国科技能修的最高等级
@@ -119,23 +120,124 @@ public static class RoadBuildingSystem
         return link;
     }
 
-    // 每帧由 RoadNetwork.Tick 调；按游戏时间过一个月结算一次
-    public static void Tick()
+    // 月结、年结分段做(见 Step)：先毁路、建当月的几张表，再一国一国推进，再画的路；逢年再加通路之约、养路、画的路的养护
+    private enum Stage { Idle, Month, Kingdoms, Painted, Treaties, Upkeep, PaintedUpkeep }
+    private static Stage _stage;
+    private static int _cursor;
+    private static bool _changed;
+    private static readonly List<Realm> WorkKingdoms = new();
+    private static readonly List<KeyValuePair<(long, long), RoadLink>> WorkLinks = new();
+    private static readonly Dictionary<long, List<(long, long)>> ProjectsBy = new();
+    private static readonly Dictionary<long, HashSet<long>> ReachedBy = new();
+    private static Dictionary<Realm, List<(long, long)>> _candidates;
+    private static Dictionary<long, List<long>> _graph;
+
+    // 这个月的账还没结完
+    public static bool Working => _stage != Stage.Idle;
+
+    private static void ClearWork()
     {
-        double now = GameClock.Now;
-        if (_lastMonth >= 0d && now >= _lastMonth && GameClock.MonthsSince(_lastMonth) < 1) return;
-        bool first = _lastMonth < 0d;
-        _lastMonth = now;
-        if (first) return;
+        _stage = Stage.Idle;
+        _cursor = 0;
+        _changed = false;
+        WorkKingdoms.Clear();
+        WorkLinks.Clear();
+        ProjectsBy.Clear();
+        ReachedBy.Clear();
+        _candidates = null;
+        _graph = null;
+    }
+
+    // 到了月份就开账，每调一次做一段，返回 true 是做了活。本作的月账在月结里一口气结完(见 PortedSystems.Month，
+    // 一段一段做到 Working 为假)，时钟停着，每段都做到底；RoadNetwork.Tick 里那一处只在没有月结的时候轮得到
+    public static bool Tick()
+    {
+        if (!Working)
+        {
+            double now = GameClock.Now;
+            if (_lastMonth >= 0d && now >= _lastMonth && GameClock.MonthsSince(_lastMonth) < 1) return false;
+            bool first = _lastMonth < 0d;
+            _lastMonth = now;
+            if (first) return false;
+            ClearWork();
+            _stage = Stage.Month;
+        }
         try
         {
-            MonthTick();
-            if (EmpireWorld.Current.Month % 12 == 0) YearTick();
+            Step();
         }
         catch (Exception exception)
         {
+            ClearWork();
             LogService.LogWarning($"[EmpireCraft][修路] 结算失败: {exception.Message}");
         }
+        return true;
+    }
+
+    private static void Go(Stage stage)
+    {
+        _stage = stage;
+        _cursor = 0;
+    }
+
+    private static void Step()
+    {
+        var watch = SimWatch.StartNew();
+        bool Spent() => watch.Elapsed.TotalMilliseconds >= RoadNetwork.StepMs;
+        switch (_stage)
+        {
+            case Stage.Month:
+                using (FrameProfiler.Measure("路网·修路月结")) BeginMonth();
+                Go(Stage.Kingdoms);
+                return;
+            case Stage.Kingdoms:
+                using (FrameProfiler.Measure("路网·修路月结"))
+                    while (_cursor < WorkKingdoms.Count)
+                    {
+                        StepKingdom(WorkKingdoms[_cursor++]);
+                        if (Spent()) return;
+                    }
+                Go(Stage.Painted);
+                return;
+            case Stage.Painted:
+                _changed |= RoadPaintSystem.MonthlyWarDamage(WarDamagePerMonth);
+                if (EmpireWorld.Current.Month % 12 != 0)
+                {
+                    Finish();
+                    return;
+                }
+                RoadTreatySystem.BeginYear();
+                Go(Stage.Treaties);
+                return;
+            case Stage.Treaties:
+                using (FrameProfiler.Measure("路网·通路之约"))
+                    while (RoadTreatySystem.StepYear(_cursor++))
+                        if (Spent()) return;
+                WorkLinks.AddRange(Links);
+                Go(Stage.Upkeep);
+                return;
+            case Stage.Upkeep:
+                using (FrameProfiler.Measure("路网·养路年结"))
+                    while (_cursor < WorkLinks.Count)
+                    {
+                        Upkeep(WorkLinks[_cursor].Key, WorkLinks[_cursor].Value);
+                        _cursor++;
+                        if ((_cursor & 7) == 0 && Spent()) return;
+                    }
+                Go(Stage.PaintedUpkeep);
+                return;
+            case Stage.PaintedUpkeep:
+                using (FrameProfiler.Measure("路网·养路年结")) _changed |= RoadPaintSystem.YearlyUpkeep(DecayPerYear);
+                Finish();
+                return;
+        }
+    }
+
+    private static void Finish()
+    {
+        bool changed = _changed;
+        ClearWork();
+        if (changed) RoadNetwork.MarkDirty();
     }
 
     // 旧存档：路网规划算完后一次按各国科技铺好
@@ -168,47 +270,44 @@ public static class RoadBuildingSystem
         RoadNetwork.MarkDirty();
     }
 
-    private static void MonthTick()
+    private static void BeginMonth()
     {
-        using var timing = FrameProfiler.Measure("路网·修路月结");
-        bool changed = false;
         // 战事毁路
         foreach (var pair in Links)
             if (pair.Value.grade > 0 && (FrontSystem.Battles.ContainsKey(pair.Key.Item1) || FrontSystem.Battles.ContainsKey(pair.Key.Item2)))
-                changed |= Damage(pair.Value, WarDamagePerMonth);
+                _changed |= Damage(pair.Value, WarDamagePerMonth);
         // 在修的工程按出资国分好、能修的路线按国家分好、修通的路连成的图，每月各建一次
         // (以前每国各扫一遍全部工程与全部路线、各建一遍图，二百多国的大图每月上百毫秒，性能日志"路网·结算"峰值四百多毫秒)
-        var projectsBy = new Dictionary<long, List<(long, long)>>();
         foreach (var pair in Links)
         {
             if (pair.Value.building <= 0) continue;
-            if (!projectsBy.TryGetValue(pair.Value.payer, out List<(long, long)> list)) projectsBy[pair.Value.payer] = list = new List<(long, long)>();
+            if (!ProjectsBy.TryGetValue(pair.Value.payer, out List<(long, long)> list)) ProjectsBy[pair.Value.payer] = list = new List<(long, long)>();
             list.Add(pair.Key);
         }
-        Dictionary<Realm, List<(long, long)>> candidates = Candidates();
-        Dictionary<long, List<long>> graph = Graph();
-        var reachedBy = new Dictionary<long, HashSet<long>>();
-        foreach (Realm kingdom in EmpireWorld.Current.LiveRealms.ToList())
-        {
-            if (kingdom?.Record == null || kingdom.IsGone() || kingdom.IsWild || kingdom.Cities == null || kingdom.Cities.Count == 0) continue;
-            int active = 0;
-            if (projectsBy.TryGetValue(kingdom.Key, out List<(long, long)> projects))
-                foreach ((long, long) key in projects)
-                {
-                    RoadLink link = Links[key];
-                    changed |= Advance(kingdom, key, link);
-                    if (link.building > 0) active++;
-                }
-            // 统一了的帝国：中央的工程数按全帝国的城数算
-            int cities = CenterOf(kingdom) is Empire center
-                ? center.kingdoms_list.Sum(member => member?.Cities?.Count ?? 0) : kingdom.Cities.Count;
-            // 好大喜功之君多开一项工程(见 CorveeSystem)
-            int slots = 1 + cities / CitiesPerProject + CorveeSystem.ExtraRoadProjects(kingdom);
-            if (active < slots && candidates.TryGetValue(kingdom, out List<(long, long)> plans))
-                changed |= StartProject(kingdom, plans, graph, reachedBy);
-        }
-        changed |= RoadPaintSystem.MonthlyWarDamage(WarDamagePerMonth);
-        if (changed) RoadNetwork.MarkDirty();
+        _candidates = Candidates();
+        _graph = Graph();
+        WorkKingdoms.AddRange(EmpireWorld.Current.LiveRealms);
+    }
+
+    private static void StepKingdom(Realm kingdom)
+    {
+        if (kingdom?.Record == null || kingdom.IsGone() || kingdom.IsWild || kingdom.Cities == null || kingdom.Cities.Count == 0) return;
+        int active = 0;
+        if (ProjectsBy.TryGetValue(kingdom.Key, out List<(long, long)> projects))
+            foreach ((long, long) key in projects)
+            {
+                // 分段的中途城没了、路停了的跳过
+                if (!Links.TryGetValue(key, out RoadLink link) || link.building <= 0) continue;
+                _changed |= Advance(kingdom, key, link);
+                if (link.building > 0) active++;
+            }
+        // 统一了的帝国：中央的工程数按全帝国的城数算
+        int cities = CenterOf(kingdom) is Empire center
+            ? center.kingdoms_list.Sum(member => member?.Cities?.Count ?? 0) : kingdom.Cities.Count;
+        // 好大喜功之君多开一项工程(见 CorveeSystem)
+        int slots = 1 + cities / CitiesPerProject + CorveeSystem.ExtraRoadProjects(kingdom);
+        if (active < slots && _candidates.TryGetValue(kingdom, out List<(long, long)> plans))
+            _changed |= StartProject(kingdom, plans, _graph, ReachedBy);
     }
 
     // 各国可能修的路线：一头的城归它的(本国、同帝国、通路之约的都在其中)，统一了的帝国的中央另收境内全部路线；是否真能修仍看 Owns
@@ -369,35 +468,27 @@ public static class RoadBuildingSystem
     }
 
     // 养路：造价的 5% 由路一头所在的国家出，付不起路况变差
-    private static void YearTick()
+    private static void Upkeep((long, long) key, RoadLink link)
     {
-        RoadTreatySystem.Yearly();
-        bool changed = false;
-        foreach (var pair in Links.ToList())
+        if (link.grade <= 0) return;
+        RoadNetwork.RoadPlan plan = RoadNetwork.PlanOf(key);
+        Realm payer = EmpireWorld.Current.CityByKey(key.Item1)?.Realm ?? EmpireWorld.Current.CityByKey(key.Item2)?.Realm;
+        int upkeep = Mathf.CeilToInt((plan?.terrain ?? 5f) * Cost[link.grade] * UpkeepShare);
+        if (payer?.Record != null && !payer.IsGone() && !payer.IsWild && payer.GetMoney() >= upkeep)
         {
-            RoadLink link = pair.Value;
-            if (link.grade <= 0) continue;
-            RoadNetwork.RoadPlan plan = RoadNetwork.PlanOf(pair.Key);
-            Realm payer = EmpireWorld.Current.CityByKey(pair.Key.Item1)?.Realm ?? EmpireWorld.Current.CityByKey(pair.Key.Item2)?.Realm;
-            int upkeep = Mathf.CeilToInt((plan?.terrain ?? 5f) * Cost[link.grade] * UpkeepShare);
-            if (payer?.Record != null && !payer.IsGone() && !payer.IsWild && payer.GetMoney() >= upkeep)
-            {
-                if (upkeep > 0) payer.SubMoney(upkeep, TreasuryCategory.Maintenance);
-                link.condition = Mathf.Min(1f, link.condition + 0.25f);
-                continue;
-            }
-            // 统一了的帝国：地方出不起，中央国库代付
-            Realm core = payer?.GetEmpire()?.CoreKingdom;
-            if (core != null && core != payer && CenterOf(core) != null && core.GetMoney() >= upkeep)
-            {
-                if (upkeep > 0) core.SubMoney(upkeep, TreasuryCategory.Maintenance);
-                link.condition = Mathf.Min(1f, link.condition + 0.25f);
-                continue;
-            }
-            changed |= Damage(link, DecayPerYear);
+            if (upkeep > 0) payer.SubMoney(upkeep, TreasuryCategory.Maintenance);
+            link.condition = Mathf.Min(1f, link.condition + 0.25f);
+            return;
         }
-        changed |= RoadPaintSystem.YearlyUpkeep(DecayPerYear);
-        if (changed) RoadNetwork.MarkDirty();
+        // 统一了的帝国：地方出不起，中央国库代付
+        Realm core = payer?.GetEmpire()?.CoreKingdom;
+        if (core != null && core != payer && CenterOf(core) != null && core.GetMoney() >= upkeep)
+        {
+            if (upkeep > 0) core.SubMoney(upkeep, TreasuryCategory.Maintenance);
+            link.condition = Mathf.Min(1f, link.condition + 0.25f);
+            return;
+        }
+        _changed |= Damage(link, DecayPerYear);
     }
 
     // 神力连路(用户 2026-10-22，选"当场修通一串干道""照常养护")：从 from 沿规划好的相邻城干道找代价最小的一串到 to，

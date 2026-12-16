@@ -114,6 +114,10 @@ namespace EmpireCraft.UI
         // Map chips live in groups behind tabs; a hidden group has no layout, so open its tab first.
         static async Task ClickMapChip(VisualElement chip)
         {
+            // The layer menu is closed until it is asked for.
+            var app = UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>();
+            typeof(FlatWorldApp).GetMethod("OpenMapViews", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(app, new object[] { true });
+            await Settle(3);
             var group = chip.parent;
             if (group != null && group.ClassListContains("ec-hidden") && group.parent != null)
             {

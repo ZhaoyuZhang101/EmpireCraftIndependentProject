@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/EmperorTourSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rulers/EmperorTourSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Vector3 = EmpireCraft.Core.EcVector3;
@@ -82,21 +82,22 @@ public static class EmperorTourSystem
 
     public static City Home(Empire empire)
     {
-        Person emperor = empire?.Emperor;
-        return emperor?.City?.Record != null && !emperor.City.IsGone() ? emperor.City : empire?.CoreKingdom?.Capital;
+        City seat = empire == null ? null : empire.EmperorPerson.City;
+        return seat?.Record != null && !seat.IsGone() ? seat : empire?.CoreKingdom?.Capital;
     }
 
     private static void Update(Empire empire, bool month, bool second, double now)
     {
         var data = empire?.data;
         if (data == null) return;
-        Person emperor = empire.Emperor;
-        if (emperor?.Record == null || emperor.IsGone() || !emperor.Alive || RepublicSystem.IsRepublic(empire))
+        // 皇帝按人认(纯数据皇帝没有实体也照常出巡：走的本来就只是地图上的标记，见 KingdomRulers)
+        PersonView emperor = empire.EmperorPerson;
+        if (!emperor.Alive || RepublicSystem.IsRepublic(empire))
         {
             Clear(empire, false);
             return;
         }
-        if (!string.IsNullOrEmpty(data.tour_kind) && data.tour_emperor != emperor.Key) Clear(empire, false);
+        if (!string.IsNullOrEmpty(data.tour_kind) && !RulerKeys.Is(empire.CoreKingdom, emperor, data.tour_emperor)) Clear(empire, false);
         Cell home = Home(empire)?.SeatCell()?.Zone;
         if (home == null) return;
         if (string.IsNullOrEmpty(data.tour_kind))
@@ -108,10 +109,10 @@ public static class EmperorTourSystem
         if (second) Move(empire, home, now);
     }
 
-    private static void TryDepart(Empire empire, Person emperor, Cell home)
+    private static void TryDepart(Empire empire, PersonView emperor, Cell home)
     {
         var data = empire.data;
-        if (RealisticAgeSystem.IsMinor(emperor) || data.tour_last >= 0d && GameClock.YearsSince(data.tour_last) < CooldownYears) return;
+        if (RulerQualitySystem.IsMinor(emperor) || data.tour_last >= 0d && GameClock.YearsSince(data.tour_last) < CooldownYears) return;
         Realm core = empire.CoreKingdom;
         if (core?.Record == null) return;
         float mood = RulerQualitySystem.Of(emperor) switch
@@ -158,7 +159,7 @@ public static class EmperorTourSystem
         }
     }
 
-    private static void Start(Empire empire, Person emperor, Cell home, string kind, long city, long corps)
+    private static void Start(Empire empire, PersonView emperor, Cell home, string kind, long city, long corps)
     {
         var data = empire.data;
         data.tour_kind = kind;
@@ -168,15 +169,15 @@ public static class EmperorTourSystem
         data.tour_since = GameClock.Now;
         data.tour_arrived = -1d;
         data.tour_returning = false;
-        data.tour_emperor = emperor.Key;
+        data.tour_emperor = RulerKeys.Of(empire.CoreKingdom, emperor);
         Paths.Remove(empire.data.id);
         Progress.Remove(empire.data.id);
     }
 
-    private static void Record(Empire empire, Person emperor, string key, string where)
+    private static void Record(Empire empire, PersonView emperor, string key, string where)
     {
-        string text = string.Format(LM.Get(key), emperor.FullName(), where);
-        empire.RecordHistory(directContent: text, actorId: emperor.Key);
+        string text = string.Format(LM.Get(key), emperor.Name, where);
+        empire.RecordHistory(directContent: text, actorId: emperor.Id);
     }
 
     // 住满了、仗打完了、随驾的军没了：回銮
