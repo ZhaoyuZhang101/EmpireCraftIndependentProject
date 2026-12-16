@@ -47,6 +47,56 @@ namespace Orbis.Flat
         internal int VisibleCoaches(IntercityRailRun run) => trainHits.Count(t=>t.Stop<0 &&
             t.Run.From==run.From && t.Run.To==run.To && t.Run.DepartureDay==run.DepartureDay);
 
+        // The print mask alone does not say which carriages are visible.
+        // Compare the independent vehicle mask to the actual occupied lots,
+        // including unprinted platform leads and shared switch approaches.
+        internal (int covered,int underTown,int visible,int occupied) SurveyTrainRoofs(int from,int to)
+        {
+            var route=railDrawing[(Math.Min(from,to),Math.Max(from,to))].Track;
+            var owner=railSites[from];var peer=railSites[to];
+            var home=StreetMaps.Access(from).Parcels;
+            var away=StreetMaps.Access(to).Parcels;
+            int covered=0,underTown=0,visible=0,occupied=0;
+            int samples=(int)Math.Ceiling(route.TotalLength/(angle*.012));
+            for(int i=0;i<samples;i++)
+            {
+                float t=(i+.5f)/samples;
+                var at=route.At(t);
+                var a=owner.LocalMetres(at);var b=peer.LocalMetres(at);
+                var p=new CityPoint(a.x,a.y);var q=new CityPoint(b.x,b.y);
+                bool roof=home.Blocked(p,p,.18) || away.Blocked(q,q,.18);
+                if(route.PassengerAboveGround(t,0))
+                {
+                    visible++;
+                    if(roof)occupied++;
+                }
+                else
+                {
+                    covered++;
+                    if(home.Blocked(p,p,.18))underTown++;
+                }
+            }
+            return (covered,underTown,visible,occupied);
+        }
+
+        internal int VisibleRoofHits(IntercityRailRun run)
+        {
+            int hits=0;
+            foreach(var hit in trainHits)
+            {
+                if(hit.Stop>=0 || hit.Run.From!=run.From || hit.Run.To!=run.To ||
+                    hit.Run.DepartureDay!=run.DepartureDay)continue;
+                if(Blocked(run.From) || Blocked(run.To))hits++;
+                bool Blocked(int key)
+                {
+                    var local=railSites[key].LocalMetres(hit.Location);
+                    var p=new CityPoint(local.x,local.y);
+                    return StreetMaps.Access(key).Parcels.Blocked(p,p,.18);
+                }
+            }
+            return hits;
+        }
+
         internal int StationInk(Color32[] pixels,int width,int height)
         {
             // A pickable but effectively invisible pin is still a failed
@@ -72,6 +122,41 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        static async Task VerifyLiveUnderpass(TownRoadNetwork roads)
+        {
+            const int a=5,b=28;
+            var mask=roads.SurveyTrainRoofs(a,b);
+            Report($"LIVE UNDERPASS {a}-{b} covered={mask.covered} under-north={mask.underTown} surface={mask.visible} exposed={mask.occupied}");
+            Check(mask.covered>0 && mask.visible>0 && mask.occupied==0,"live passenger path exposed inside a building");
+            var board=new List<IntercityRailRun>();
+            double start=app.CalendarDay;
+            int cars=0,hidden=0,reappeared=0,roofs=0;
+            roads.PassengerNetwork.Departures(a,start,board,24);
+            var run=board.First(r=>r.To==b);
+            try
+            {
+                for(int i=0;i<=44;i++)
+                {
+                    double now=run.DepartureDay+(.004+.992*i/44)*(run.ArrivalDay-run.DepartureDay);
+                    app.World.Day+=now-app.CalendarDay;
+                    await Frames(3);
+                    Check(roads.RegionalRailways==3 && Math.Abs(nav.PassengerDay-now)<.00001,"live service disappeared");
+                    int n=roads.VisibleCoaches(run);
+                    roofs+=roads.VisibleRoofHits(run);
+                    if(n>0)
+                    {
+                        if(cars==0)Shot("rail-north-outbound");
+                        if(hidden>0 && reappeared++==0)Shot("rail-north-emerged");
+                        cars+=n;
+                    }
+                    else if(cars>0 && hidden++==0)Shot("rail-north-inside");
+                }
+            }
+            finally {app.World.Day+=start-app.CalendarDay;await Frames(4);}
+            Report($"LIVE SERVICE {a}-{b} coach-observations={cars} hidden={hidden} emerged={reappeared} rooftop-hits={roofs}");
+            Check(cars>0 && hidden>0 && reappeared>0 && roofs==0,"train lost the northern portal or appeared on a rooftop");
+        }
+
         static void VerifyTunnelInk(TownRoadNetwork roads)
         {
             // Same frozen camera and frame, toggle just the buried ribbons.

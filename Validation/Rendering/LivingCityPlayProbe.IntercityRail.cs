@@ -363,7 +363,8 @@ namespace Orbis.Flat
             }
         }
 
-        internal string PassengerClearance(int[] keys,out int faults,double maximumTurn=180)
+        internal string PassengerClearance(int[] keys,out int faults,double maximumTurn=180,
+            Dictionary<int,CityViewResult> observed=null)
         {
             int pins=0,local=0,roofs=0,doubles=0,sea=0,fields=0,segments=0,inactive=0,tunnels=0,flips=0;
             var traces=new List<string>();
@@ -376,7 +377,7 @@ namespace Orbis.Flat
                 foreach(var pin in passengerPins)
                     if(pin.key==key && InspectStation(pin.screen,out var text) &&
                         text.StartsWith(railSites[key].Name))pins++;
-                var plan=StreetMaps.StreetPlan(key);
+                var plan=StreetMaps.StreetPlan(key)??observed?[key];
                 if(plan==null)continue;
                 var g=plan.City.Graph;
                 foreach(var edge in g.Edges)
@@ -1054,8 +1055,17 @@ namespace Orbis.Flat
                 await CentreOn(site.Location,84);
                 await Wait(()=>RegionalPassengerService.Query(demo.Empire,out _),"live timetable",120);
                 await Wait(()=>keys.All(k=>demo.CityMaps?.Access(k)?.Railway!=null),"live island platforms",140);
-                await Wait(()=>keys.All(k=>demo.CityMaps.HasNear(k) && demo.CityMaps.StreetPlan(k)?.Era==5),
-                    "three live island maps",140);
+                // Six towns share four high-detail slots. Record each real
+                // survey on its first complete frame. A farm can evict it
+                // before the thirty-frame camera settle has finished.
+                var observed=new Dictionary<int,CityViewResult>();
+                await Wait(()=>
+                {
+                    foreach(int k in keys)
+                        if(demo.CityMaps.HasNear(k) && demo.CityMaps.StreetPlan(k) is {Era:5} view)
+                            observed[k]=view;
+                    return observed.Count==keys.Length;
+                },"three live island maps",140);
                 await Frames(30);
                 var roads=demo.Roads;
                 var live=Directory.CreateDirectory(Path.Combine(Folder,"live")).FullName;
@@ -1064,14 +1074,15 @@ namespace Orbis.Flat
                     var stop=demo.CityMaps.Access(k).Railway;
                     Report($"LIVE #{k} at={stop.Stop.X:R},{stop.Stop.Y:R} axis={stop.Axis.X:R},{stop.Axis.Y:R} "+
                         $"reach={stop.NegativeReach:F2}/{stop.PositiveReach:F2} ends={stop.NegativeTerminus}/{stop.PositiveTerminus}");
-                    var actual=demo.CityMaps.StreetPlan(k);
-                    Check(actual!=null,"missing live island plan "+k);
+                    var actual=demo.CityMaps.StreetPlan(k)??observed[k];
+                    Check(actual.Era==5 && actual.City.PassengerTerminal!=null &&
+                        (actual.City.PassengerTerminal.Stop-stop.Stop).Length<.01,"stale live island plan "+k);
                     WriteCase(demo.FindSiteForCity(k),actual,live);
                     Report($"LIVE #{k} era={actual.Era} pop={actual.Population} graph={actual.City.Graph.Encode().Length} stop={actual.City.Station}");
                 }
                 Shot("rail-delta-live");
                 Report("LIVE "+roads.PassengerDigest(keys,out int active,out int absent,out int missing));
-                Report("LIVE PRINT "+roads.PassengerClearance(keys,out int faults,35));
+                Report("LIVE PRINT "+roads.PassengerClearance(keys,out int faults,35,observed));
                 CheckRailDrape(roads);
                 float a=roads.SharedRailCells(28,53,5,out var offsetA);
                 float b=roads.SharedRailCells(5,53,28,out var offsetB);
@@ -1081,6 +1092,7 @@ namespace Orbis.Flat
                 // At the terminal both trains must first round the same
                 // bend; splitting on the platform crosses the sibling again.
                 Check(a>=.24 && a<1.25 && b>=1.4 && b<2.5,"live junction failed to share and diverge beyond the platform");
+                await VerifyLiveUnderpass(roads);
             }
             finally {CityMapLayer.PreviewEra=-1;}
         }
