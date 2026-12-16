@@ -11,6 +11,92 @@ namespace Orbis.Flat
 {
     public static partial class LivingCityPlayProbe
     {
+        // These three districts were cut off in the campaign-wide station
+        // survey. Check both the printed plan and its walkable street sheet.
+        static async Task CheckWardLinks()
+        {
+            app.SetFieldSaveTestPause(true);
+            CityMapLayer.PreviewEra=5;
+            int errors=0;
+            foreach(int key in new[]{9,4,24})
+            {
+                site=demo.FindSiteForCity(key);
+                float unit=Mathf.PI*2/app.World.Width/site.Scale;
+                double local=.5-site.Location.Longitude/(Math.PI*2)-app.CalendarDay;
+                app.World.Day+=local-Math.Floor(local);
+                await CentreOn(site.Location,unit);
+                await Wait(()=>demo.CityMaps?.StreetPlan(key)?.Era==5,"ward print "+key,80);
+                var plan=demo.CityMaps.StreetPlan(key);
+                RecordWardAccess(plan,key);
+                var g=plan.City.Graph;
+                // In the campaign survey #24 can have the original 430-lot
+                // frontage or the larger 901-lot one. Identify the old block
+                // by an existing corner, before checking the actual links.
+                var expected=key switch
+                {
+                    9=>new[]{(-840.8696,-495.4596,-787.1682,-435.4471)},
+                    4=>new[]{(-695.7538,-244.9046,-610.5215,-145.7087),
+                             (-445.7538,-674.9046,-488.0046,-684.9046)},
+                    24 when g.FindNode(new CityPoint(-181.0828,676.0958),.15)>=0=>
+                        new[]{(-181.0828,676.0958,-132.0421,604.1344),
+                              (20.1694,781.7977,-63.6269,759.3446)},
+                    _=>new[]{(-193.3058,558.3362,-191.2338,527.7477),
+                             (-16.5291,864.5224,-22.7018,829.6035),
+                             (57.5321,530.1665,-22.0712,454.1183)}
+                };
+                var plots=demo.CityMaps.Access(key)?.Parcels;
+                var ground=((ICityRoadSurvey)plan.City.Site.Terrain).StreetGround;
+                var roads=g.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToArray();
+                var connected=new HashSet<int>();
+                var pending=new Queue<int>();
+                int firstNode=roads.OrderBy(e=>(g.PA(e)-plan.City.Site.Centre).Length).First().A;
+                pending.Enqueue(firstNode);connected.Add(firstNode);
+                while(pending.Count!=0)
+                {
+                    int n=pending.Dequeue();
+                    foreach(int id in g.Nodes[n].Edges)
+                    {
+                        var e=g.Edges[id];
+                        if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                        int next=e.A==n?e.B:e.A;
+                        if(connected.Add(next))pending.Enqueue(next);
+                    }
+                }
+                foreach(var (atX,atY,endX,endY) in expected)
+                {
+                    var a=new CityPoint(atX,atY);var b=new CityPoint(endX,endY);
+                    int first=g.FindNode(a,.15),last=g.FindNode(b,.15);
+                    bool ok=connected.Contains(first) && connected.Contains(last) &&
+                        g.Degree(first)>=2 && g.Degree(last)>=2 &&
+                        roads.Any(e=>e.Class==StreetClass.Lane && !e.Bridge &&
+                            (e.A==first && e.B==last || e.A==last && e.B==first));
+                    int wet=0;
+                    var verge=(b-a).Normalized.Perp*g.PavedHalfWidth(StreetClass.Lane);
+                    for(int i=0;i<=320;i++)
+                    for(int j=-1;j<=1;j++)
+                    {
+                        var p=CityPoint.Lerp(a,b,i/320.0)+verge*j;
+                        if(ground.IsWater(p.X,p.Y) || ground.StopRoad(p.X,p.Y))wet++;
+                    }
+                    bool clear=plots!=null && !plots.Blocked(a,b,verge.Length);
+                    if(!ok || wet!=0 || !clear)errors++;
+                    Report($"ACCESS {key} {site.Name} ends={first}/{last} joined={ok} clear={clear} wet={wet} length={(b-a).Length:F2}");
+                }
+                var (x0,y0,x1,y1)=expected[0];
+                var aim=site.Offset(new Vector2((float)((x0+x1)*.5),(float)((y0+y1)*.5)));
+                await CentreOn(aim,unit*1.19f);
+                await Frames(36);
+                Shot($"district-{key}-map");
+                await CentreOn(aim,unit*3.4f);
+                await Frames(70);
+                Shot($"district-{key}-detail");
+                var streets=demo.Streets;
+                Report($"CLOSE key={streets.Site?.Key} houses={streets.HousesDrawn} opacity={streets.StreetOpacity}");
+                if(streets.Site?.Key!=key || streets.HousesDrawn==0 || streets.StreetOpacity<.99)errors++;
+            }
+            Check(errors==0,"disconnected or unsafe occupied district "+errors);
+        }
+
         // Run against the actual sheet captured in roofs-near. A painted
         // junction or a road on the opposite side of a bay is not access.
         static async Task CheckCoastalCaps(Func<PlanetLocation,float,Task> focus)

@@ -1,0 +1,231 @@
+using System;
+using System.Collections.Generic;
+
+namespace Orbis.Flat
+{
+    public sealed partial class CityLayout
+    {
+        const double WardReach=152;
+
+        // A row of houses can survive on a single clipped cross street.
+        // Give it one public access, preserving its yards, the old street
+        // centre lines and all municipal limits. Joining components cannot
+        // enclose a new block or require an existing lot to be subdivided.
+        int ConnectOccupiedWards(CityGrowth city,CityParcelIndex property,int[] district,int main)
+        {
+            if(city.Site.Terrain==null || city.Walls.Count==0)return 0;
+            foreach(var wall in city.Walls)if(!wall.Demolished)return 0;
+            var g=city.Graph;
+            var addresses=new CityParcelIndex();
+            var lots=new CityParcelIndex();
+            foreach(var lot in Lots)
+            {
+                if(lot.Outline?.Count>=3)lots.Add(lot.Outline.ToArray());
+                foreach(var b in lot.Buildings)
+                    if(b.Kind!=CityBuildingKind.FishingBoat)addresses.Add(b.Footprint);
+            }
+            foreach(var b in Facilities)
+                if(b.Kind!=CityBuildingKind.FishingBoat)addresses.Add(b.Footprint);
+            var pending=new List<List<int>>();
+            var streets=new Dictionary<int,List<int>>();
+            for(int n=0;n<district.Length;n++)
+            {
+                int id=district[n];
+                if(id==main || id==0)continue;
+                if(!streets.TryGetValue(id,out var group))
+                {
+                    streets[id]=group=new List<int>();
+                    pending.Add(group);
+                }
+                group.Add(n);
+            }
+
+            // Try the next block again if we just opened its closest street.
+            // Node IDs added by a new T always belong to the main network.
+            int joins=0;
+            bool linked;
+            do
+            {
+                linked=false;
+                foreach(var group in pending)
+                {
+                    if(group.Count==0)continue;
+                    double reach=AccessReach(group);
+                    if(reach==0 || !Join(group,reach))continue;
+                    foreach(int n in group)district[n]=main;
+                    group.Clear();
+                    linked=true;joins++;
+                }
+            }while(linked && joins<pending.Count);
+            return joins;
+
+            double AccessReach(List<int> group)
+            {
+                bool oldApproach=city.Station.HasValue;
+                bool nearStation=false;
+                foreach(int n in group)
+                foreach(int id in g.Nodes[n].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e.A!=n || e.Class==StreetClass.Rail)continue;
+                    if(e.Era>1 || e.Class!=StreetClass.Lane || e.Bridge)oldApproach=false;
+                    if(e.Bridge || e.Class>=StreetClass.Expressway)continue;
+                    var a=g.PA(e);var b=g.PB(e);
+                    if(addresses.Blocked(a,b,g.PavedHalfWidth(e.Class)+11))return WardReach;
+                    if(oldApproach && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<57)nearStation=true;
+                }
+                // For an old service lane beside the station, only bridge
+                // the verge. A station radius cannot justify a new street.
+                return oldApproach && nearStation ? 2*g.PavedHalfWidth(StreetClass.Arterial) : 0;
+            }
+
+            bool Join(List<int> group,double reach)
+            {
+                // Stay within a city block. Prefer to continue an existing
+                // alignment or meet the side of a road at a right angle.
+                double best=double.PositiveInfinity;
+                var from=default(CityPoint);var to=default(CityPoint);
+                foreach(int n in group)
+                    if(g.Degree(n)<=2)Explore(g.P(n),n,null);
+                // Parallel streets with occupied corners have no free end.
+                // Prefer established junctions, then try a tee between them.
+                if(best>24)
+                foreach(int n in group)
+                foreach(int id in g.Nodes[n].Edges)
+                {
+                    var road=g.Edges[id];
+                    if(!road.Alive || road.A!=n || road.Bridge || road.Class>=StreetClass.Expressway)continue;
+                    var x=g.PA(road);var y=g.PB(road);
+                    double len=(y-x).Length;
+                    if(len<32)continue;
+                    Explore((x+y)*.5,-1,road);
+                    if(len>=72)
+                    {
+                        Explore(CityPoint.Lerp(x,y,.25),-1,road);
+                        Explore(CityPoint.Lerp(x,y,.75),-1,road);
+                    }
+                }
+                return best<double.PositiveInfinity && g.Insert(from,to,StreetClass.Lane,(byte)city.Era).Count>0;
+
+                void Explore(CityPoint a,int n,StreetEdge stem)
+                {
+                    foreach(int id in g.EdgesNear(a,a,Math.Min(reach,best)))
+                    {
+                        var e=g.Edges[id];
+                        if(e.Bridge || e.Class>=StreetClass.Expressway ||
+                           e.A<district.Length && district[e.A]!=main)continue;
+                        var x=g.PA(e);var y=g.PB(e);
+                        double gap=CityGeometry.SegmentDistance(a,x,y,out double t);
+                        if(gap>reach || gap>=best)continue;
+                        Offer(x,e.A);Offer(y,e.B);
+                        var foot=CityPoint.Lerp(x,y,t);
+                        // When the two paved widths already touch, the
+                        // new edge is entirely inside a junction. Short
+                        // facets along a curve need their own T node too.
+                        double berth=gap<=g.PavedHalfWidth(e.Class)+g.PavedHalfWidth(StreetClass.Lane)
+                            ? CityStreetGraph.NodeEps*8 : Math.Min(8,g.PavedHalfWidth(e.Class));
+                        if((foot-x).Length>=berth && (foot-y).Length>=berth)Offer(foot,-1);
+
+                        void Offer(CityPoint b,int node)
+                        {
+                            var v=b-a;double len=v.Length;
+                            if(len<CityStreetGraph.NodeEps*4 || len>reach || len>=best)return;
+                            var u=v.Normalized;
+                            double turn;
+                            if(stem==null)turn=AngleCost(n,u);
+                            else
+                            {
+                                double tangent=Math.Abs(CityPoint.Dot((g.PB(stem)-g.PA(stem)).Normalized,u));
+                                if(tangent>.52)return;
+                                turn=24+24*tangent;
+                            }
+                            if(node>=0)turn+=AngleCost(node,u*(-1));
+                            double score=len+turn;
+                            if(score>=best || !Clear(a,b,n,node,stem,e))return;
+                            best=score;from=a;to=b;
+                        }
+                    }
+                }
+            }
+
+            double AngleCost(int node,CityPoint toward)
+            {
+                if(g.Degree(node)>3)return double.PositiveInfinity;
+                double cost=double.PositiveInfinity;
+                foreach(int id in g.Nodes[node].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive)continue;
+                    if(e.Bridge || e.Class>=StreetClass.Expressway)return double.PositiveInfinity;
+                    var axis=(g.P(e.A==node?e.B:e.A)-g.P(node)).Normalized;
+                    double dot=CityPoint.Dot(toward,axis);
+                    if(dot>.48)return double.PositiveInfinity;
+                    cost=Math.Min(cost,Math.Min(16+24*Math.Abs(dot),58*(1+dot)));
+                }
+                return cost;
+            }
+
+            bool Clear(CityPoint a,CityPoint b,int start,int finish,StreetEdge stem,StreetEdge street)
+            {
+                double half=g.PavedHalfWidth(StreetClass.Lane)+.36;
+                if(property.Blocked(a,b,half) || lots.Blocked(a,b,half) ||
+                   g.Reserves?.Blocked(a,b,half)==true || heritageIndex?.Blocked(a,b,half)==true ||
+                   city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<30)return false;
+                foreach(int id in g.EdgesNear(a,b,half+18))
+                {
+                    var e=g.Edges[id];
+                    if(e==street || e==stem || e.A==start || e.B==start || e.A==finish || e.B==finish)continue;
+                    var x=g.PA(e);var y=g.PB(e);
+                    double clearance=half+g.PavedHalfWidth(e.Class);
+                    if(CityGeometry.Intersect(a,b,x,y,out _,out _))return false;
+                    if(CityGeometry.SegmentDistance(a,x,y,out _)>=clearance &&
+                       CityGeometry.SegmentDistance(b,x,y,out _)>=clearance &&
+                       CityGeometry.SegmentDistance(x,a,b,out _)>=clearance &&
+                       CityGeometry.SegmentDistance(y,a,b,out _)>=clearance)continue;
+                    // A narrow lane can end completely under the
+                    // widened ring. Its final metres retrace existing
+                    // pavement, including the mouth of the next street.
+                    if(!e.Bridge && e.Class<=StreetClass.Arterial && street.Class<=StreetClass.Arterial &&
+                       (b-a).Length+half<=g.PavedHalfWidth(street.Class) &&
+                       (e.A>=district.Length || district[e.A]==main))continue;
+                    // Both widths are already paved. Adjacent pieces
+                    // of this same kerb may overlap the junction apron.
+                    // A rail, bridge, crossing or independent street cannot.
+                    if(!e.Bridge && e.Class==street.Class && e.Era==street.Era &&
+                       (street.A==e.A || street.A==e.B || street.B==e.A || street.B==e.B) &&
+                       (b-a).Length<=clearance && CityGeometry.SegmentDistance(b,x,y,out _)<=clearance)continue;
+                    // The kerb around a bend can be several short segments
+                    // wide. Only allow a neighbouring segment on this same
+                    // frontage, and only in the throat of the junction.
+                    if(e.Bridge || e.Class!=street.Class || e.Era!=street.Era ||
+                       !(finish>=0 ? g.Connected(finish,e.A) || g.Connected(finish,e.B) :
+                           street.A==e.A || street.A==e.B || street.B==e.A || street.B==e.B) ||
+                       Math.Abs(CityPoint.Dot((y-x).Normalized,(b-a).Normalized))>.52 ||
+                       CityGeometry.SegmentDistance(b,x,y,out _)>=clearance ||
+                       CityGeometry.SegmentDistance(a,x,y,out _)<clearance)return false;
+                    var limit=b+(a-b).Normalized*Math.Min(clearance*1.6,(b-a).Length);
+                    if(CityGeometry.SegmentDistance(limit,x,y,out _)<clearance ||
+                       CityGeometry.SegmentDistance(x,a,limit,out _)<clearance ||
+                       CityGeometry.SegmentDistance(y,a,limit,out _)<clearance)return false;
+                }
+                if(!CityAvenueConnections.DryShoulders(g,a,b,StreetClass.Lane))return false;
+                var side=(b-a).Normalized.Perp*(half*.5);
+                int steps=(int)Math.Ceiling((b-a).Length);
+                var survey=(g.Survey as ICityRoadSurvey)?.StreetGround;
+                var region=city.Site.Terrain as ICityGroundLimits;
+                for(int i=0;i<=steps;i++)
+                for(int j=-2;j<=2;j++)
+                {
+                    var p=CityPoint.Lerp(a,b,(double)i/steps)+side*j;
+                    if(!city.Field.Inside(p) || !Dry(g.Survey,p) ||
+                       region!=null && region!=g.Survey && !Dry(region,p) ||
+                       survey!=null && survey!=g.Survey && !Dry(survey,p))return false;
+                }
+                return true;
+            }
+
+            bool Dry(ICityGroundLimits ground,CityPoint p)=>!ground.StopRoad(p.X,p.Y) &&
+                !ground.IsWater(p.X,p.Y) && !ground.IsSteep(p.X,p.Y);
+        }
+    }
+}

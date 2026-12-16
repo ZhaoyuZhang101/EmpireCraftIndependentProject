@@ -737,6 +737,7 @@ namespace Orbis.Flat
                 }
                 if(roads.NamedStationPin(key))pins++;
                 else findings.Add("pin not selectable "+key);
+                RecordWardAccess(plan,key);
                 int previousIssues=findings.Count;
                 int lines=roads.ActiveBranches(key,seen,findings);
                 if(lines!=station.Degree)findings.Add($"incomplete arms #{key} {lines}/{station.Degree}");
@@ -783,6 +784,51 @@ namespace Orbis.Flat
                 $"isolated={isolated} through-lots={obstructed}");
             Check(served==expected && served==pins && served==active && active==aligned && isolated==0 &&
                 obstructed==0 && findings.Count==0,"incomplete or unsafe campaign rail projection");
+        }
+
+        // Archive public road components independently of the active
+        // railway. A crossing, shared terrain cell or nearby railway station
+        // does not make a loading yard reachable from the town centre.
+        static void RecordWardAccess(CityViewResult view,int key)
+        {
+            var g=view.City.Graph;
+            var roots=Enumerable.Range(0,g.Nodes.Count).ToArray();
+            int Find(int n)
+            {
+                while(n!=roots[n])n=roots[n]=roots[roots[n]];
+                return n;
+            }
+            var roads=g.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToArray();
+            foreach(var e in roads)roots[Find(e.A)]=Find(e.B);
+            var groups=roads.GroupBy(e=>Find(e.A))
+                .OrderByDescending(z=>z.Sum(e=>(g.PA(e)-g.PB(e)).Length)).ToList();
+            var index=new CityParcelIndex();
+            int count=0;
+            foreach(var b in view.Layout.Lots.SelectMany(l=>l.Buildings).Concat(view.Layout.Facilities))
+            {
+                if(b.Kind==CityBuildingKind.FishingBoat)continue;
+                index.Add(b.Footprint);count++;
+            }
+            int secondary=0,empty=0;
+            foreach(var cluster in groups.Skip(1))
+            {
+                bool occupied=cluster.Any(e=>index.Blocked(g.PA(e),g.PB(e),g.PavedHalfWidth(e.Class)+11));
+                if(occupied)secondary++;else empty++;
+            }
+            var profile=view.City.Site;
+            Report($"SITE #{key} {view.Name} pop={view.Population} seed={profile.Seed} " +
+                $"scale={profile.FoundingScale:F4} form={profile.Form} capital={profile.IsCapital} twins={profile.Twins.Length} "+
+                $"trunks={string.Join(",",profile.Trunks.Select(a=>a.Length>1?a[1].ToString():"-"))} "+
+                $"rail={string.Join(",",profile.PassengerCorridors??Array.Empty<CityPoint>())}");
+            Report($"WARDS #{key} roads={roads.Length} plots={count} spans={view.Layout.Bridges.Count} separate={groups.Count-1} with-eaves={secondary} no-eaves={empty}");
+            using var file=new StreamWriter(Path.Combine(Folder,$"streets-{key}.tsv"));
+            file.WriteLine("group\tid\tclass\tera\tbridge\ta\tb\tx0\ty0\tx1\ty1");
+            for(int j=0;j<groups.Count;j++)
+                foreach(var edge in groups[j])
+                {
+                    var p=g.PA(edge);var q=g.PB(edge);
+                    file.WriteLine(FormattableString.Invariant($"{j}\t{edge.Id}\t{edge.Class}\t{edge.Era}\t{edge.Bridge}\t{edge.A}\t{edge.B}\t{p.X:R}\t{p.Y:R}\t{q.X:R}\t{q.Y:R}"));
+                }
         }
 
         static void VerifyCoveredFlow()

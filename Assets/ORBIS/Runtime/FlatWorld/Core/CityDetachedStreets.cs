@@ -12,16 +12,18 @@ namespace Orbis.Flat
         {
             if(city.Site.Twins.Length!=0)return 0;
             var g=city.Graph;
-            var seen=new bool[g.Nodes.Count];
+            var district=new int[g.Nodes.Count];
+            int main=0,largest=0,retained=0;
             var nodes=new List<int>();
             var parts=new List<int>(8);
             int retired=0;
             foreach(var first in g.Edges)
             {
-                if(!first.Alive || first.Class==StreetClass.Rail || seen[first.A])continue;
+                if(!first.Alive || first.Class==StreetClass.Rail || district[first.A]!=0)continue;
                 nodes.Clear();parts.Clear();
-                seen[first.A]=true;nodes.Add(first.A);
-                bool keep=false;
+                int label=first.A+1;
+                district[first.A]=label;nodes.Add(first.A);
+                bool keep=false,newGrid=true;
                 double length=0;
                 for(int i=0;i<nodes.Count;i++)
                 {
@@ -31,26 +33,71 @@ namespace Orbis.Flat
                         var e=g.Edges[id];
                         if(!e.Alive || e.Class==StreetClass.Rail)continue;
                         int next=e.A==n?e.B:e.A;
-                        if(!seen[next]){seen[next]=true;nodes.Add(next);}
+                        if(district[next]==0){district[next]=label;nodes.Add(next);}
                         if(keep || e.A!=n)continue;
                         // Leave founded axes, historical wards, through
                         // roads, spans and large separate districts intact.
                         if(e.Bridge || e.Class>=StreetClass.Trunk || parts.Count==8 ||
-                           !(e.Era>=4 || e.Era==1 && e.Class==StreetClass.Lane))
+                           !(e.Era>=4 || e.Era==1 && e.Class<=StreetClass.Street))
                         {keep=true;continue;}
                         length+=CityPoint.Distance(g.PA(e),g.PB(e));
-                        if(length>240){keep=true;continue;}
+                        // A new suburban loop may include four sides
+                        // and two approaches. Never retire an older block.
+                        newGrid&=e.Era==5;
+                        if(length>(newGrid?6:2)*WardReach){keep=true;continue;}
                         parts.Add(id);
                     }
                 }
-                // A closed circuit bounds a block even before it is built.
-                if(keep || parts.Count>=nodes.Count)continue;
-                foreach(int id in parts)
-                    if(Serves(g.Edges[id])){keep=true;break;}
-                if(keep)continue;
-                foreach(int id in parts)g.Edges[id].Alive=false;
-                retired+=parts.Count;
+                // A modern loop with no address, public space or
+                // transport link is a proposal, not a completed boulevard.
+                bool loop=parts.Count==nodes.Count;
+                if(!keep && (parts.Count<nodes.Count || loop && newGrid && !HasInterior()))
+                {
+                    foreach(int id in parts)
+                        if(Serves(g.Edges[id])){keep=true;break;}
+                    if(!keep)
+                    {
+                        if(loop)Ground.RemoveAll(PartOfLoop);
+                        foreach(int id in parts)g.Edges[id].Alive=false;
+                        foreach(int n in nodes)district[n]=0;
+                        retired+=parts.Count;
+                        continue;
+                    }
+                }
+                retained++;
+                if(nodes.Count>largest){largest=nodes.Count;main=label;}
+
+                bool PartOfLoop(List<CityPoint> face)
+                {
+                    if(face.Count==0)return false;
+                    int n=g.FindNode(face[0],CityStreetGraph.NodeEps);
+                    return n>=0 && district[n]==label;
+                }
+
+                bool HasInterior()
+                {
+                    // Even a deep courtyard or a central park set back from
+                    // the street has to keep its complete enclosing block.
+                    double x0=double.MaxValue,y0=x0,x1=double.MinValue,y1=x1;
+                    foreach(int n in nodes)
+                    {
+                        var p=g.P(n);
+                        x0=System.Math.Min(x0,p.X);x1=System.Math.Max(x1,p.X);
+                        y0=System.Math.Min(y0,p.Y);y1=System.Math.Max(y1,p.Y);
+                    }
+                    bool Inside(CityPoint p)=>p.X>=x0 && p.X<=x1 && p.Y>=y0 && p.Y<=y1;
+                    foreach(var lot in Lots)
+                    {
+                        if(lot.Outline!=null && lot.Zone is CityZone.Park or CityZone.Palace or CityZone.Field)
+                            foreach(var p in lot.Outline)if(Inside(p))return true;
+                        foreach(var b in lot.Buildings)if(Inside(b.Centre))return true;
+                    }
+                    foreach(var b in Facilities)if(Inside(b.Centre))return true;
+                    return false;
+                }
             }
+            if(retained>1 && largest>=3)
+                return retired+ConnectOccupiedWards(city,property,district,main);
             return retired;
 
             bool Serves(StreetEdge e)
@@ -71,12 +118,22 @@ namespace Orbis.Flat
                     if(Near(gate.Origin,22) || Near(gate.Position,22))return true;
                 foreach(var wall in city.Walls)
                 {
-                    // A detached industrial stem can be aimed at the old
-                    // ring but awaiting a legal crossing or a clear plot.
-                    // Preserve its entire district within ordinary approach
-                    // range, including when the current survey was refused.
-                    if(e.Class==StreetClass.Arterial && wall.RingStreet!=null)
-                        foreach(var p in wall.RingStreet)if(Near(p,142))return true;
+                    // Preserve a pending industrial entrance even when a
+                    // crossing is refused. Its free end must actually face
+                    // the ring and fit the approach surveyed for this class.
+                    if(e.Class==StreetClass.Arterial && e.Era==4 && wall.RingStreet!=null &&
+                       (b-a).Length>=g.PavedHalfWidth(e.Class)*3)
+                    {
+                        bool AimedAt(CityPoint p,CityPoint tip,CityPoint hub)
+                        {
+                            var span=p-tip;
+                            return span.Length<=142 &&
+                                CityPoint.Dot((tip-hub).Normalized,span.Normalized)>=.76;
+                        }
+                        foreach(var p in wall.RingStreet)
+                            if(g.Degree(e.A)==1 && AimedAt(p,a,b) ||
+                               g.Degree(e.B)==1 && AimedAt(p,b,a))return true;
+                    }
                     if(!wall.Demolished)
                         foreach(var gate in wall.Gates)if(Near(gate,22))return true;
                     foreach(var path in wall.VillageRoads)

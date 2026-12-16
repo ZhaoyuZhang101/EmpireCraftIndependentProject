@@ -46,9 +46,14 @@ internal static class CityBoulevardRegression
     {
         CheckClippedBypass();
         CheckUnservedFragments();
+        CheckOccupiedWard();
+        CheckWardFronts();
+        CheckVacantCorners();
+        CheckStationFronts();
+        CheckForeshoreService();
         int count=args.Length>1?int.Parse(args[1]):160;
         if(count<=0)throw new ArgumentOutOfRangeException(nameof(count));
-        int streets=0,addresses=0,bridges=0,express=0,secondary=0,blind=0,empty=0;
+        int streets=0,addresses=0,bridges=0,express=0,secondary=0,blind=0,empty=0,walks=0,drift=0;
         for(int i=0;i<count;i++)
         {
             int shape=i%4,seed=i/4;
@@ -63,6 +68,19 @@ internal static class CityBoulevardRegression
             var layout=CityLayout.Build(city);
             var houses=layout.Lots.SelectMany(l=>l.Buildings).Concat(layout.Facilities).ToArray();
             layout.FinishApproaches(city);
+            var snapshot=g.Encode();
+            int countWalks=layout.Greenways.Count;
+            walks+=countWalks;
+            bool changed=layout.FinishApproaches(city)!=0 || !snapshot.SequenceEqual(g.Encode()) ||
+                countWalks!=layout.Greenways.Count;
+            if(changed || layout.Greenways.Any(line=>{
+                int start=g.FindNode(line[0],.05);
+                return start<0 || !g.Nodes[start].Edges.Any(id=>g.Edges[id].Alive && g.Edges[id].Class!=StreetClass.Rail);
+            }))
+            {
+                drift++;
+                Console.WriteLine($"Street reprint changed or promenade out of reach at coast {i}");
+            }
             var nodes=Enumerable.Range(0,g.Nodes.Count).ToArray();
             var degree=new int[nodes.Length];
             int Root(int id)
@@ -95,9 +113,254 @@ internal static class CityBoulevardRegression
             }
         }
         Console.WriteLine($"Coastal districts towns={count} roads={streets} buildings={addresses} bridges={bridges} "+
-            $"additional districts={secondary} without addresses={empty} beltways={express} blind={blind}");
-        if(empty!=0 || blind!=0 || count>=160 && (express==0 || bridges==0 || secondary==0))
-            throw new Exception("detached streets without addresses or blind new expressways");
+            $"additional districts={secondary} without addresses={empty} beltways={express} blind={blind} "+
+            $"walks={walks} reprint or access failures={drift}");
+        if(empty!=0 || blind!=0 || drift!=0 || count>=160 && (express==0 || bridges==0 || secondary==0))
+            throw new Exception("coastal street survey failed: check addresses, ring ends, promenade access and reprints");
+    }
+
+    sealed class WardTerrain : ICityCoastalGround,ICityRoadSurvey
+    {
+        public string Limit;
+        public ICityGroundLimits StreetGround {get;set;}
+        public bool IsWater(double x,double y)=>Limit=="water" && x>34 && x<42;
+        public bool IsSea(double x,double y)=>IsWater(x,y);
+        public bool StopRoad(double x,double y)=>Limit=="border" && x>34 && x<42;
+        public bool IsSteep(double x,double y)=>Limit=="cliff" && x>34 && x<42;
+    }
+
+    // A single street with an inhabited block needs a way in. Keep the
+    // existing plots and find a modest, two-ended public street if possible.
+    static void CheckOccupiedWard()
+    {
+        foreach(string limit in new[]{"clear","face","short","water","border","cliff","inner","reserve","yard",
+            "field","gate","station","rail","bridge","park","remote","no-address","joined","motorway","twin"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var land=new WardTerrain{Limit=limit};
+            land.StreetGround=limit=="inner"?new WardTerrain{Limit="water"}:land;
+            var city=new CityGrowth(new CitySite{Terrain=land,HalfExtent=840,Seed=19}){Era=5};
+            var g=city.Graph;
+            g.PlanEra=5;g.Generation=6;
+            void Road(CityPoint a,CityPoint b,StreetClass kind,byte era)=>
+                g.Insert(reverse?b:a,reverse?a:b,kind,era);
+            var a=new CityPoint(0,-160);var b=new CityPoint(0,160);
+            var side=limit=="motorway"?StreetClass.Expressway:StreetClass.Arterial;
+            if(limit=="face")Road(a,b,side,2);
+            else {Road(a,default,side,2);Road(default,b,side,2);}
+            if(limit=="bridge")foreach(var e in g.Edges)e.Bridge=true;
+            Road(a,new CityPoint(-125,-160),StreetClass.Street,3);
+            Road(b,new CityPoint(-125,160),StreetClass.Street,3);
+            Road(new CityPoint(-125,-160),new CityPoint(-125,160),StreetClass.Trunk,2);
+            city.Walls.Add(new CityWall{Demolished=limit!="gate",RingStreet=new(){a,default,b}});
+            double x=limit=="remote"?188:limit=="short"?13:82;
+            var tip=new CityPoint(x,0);var far=new CityPoint(x+100,0);
+            Road(tip,far,StreetClass.Street,4);
+            int first=g.NodeAt(tip),last=g.NodeAt(far);
+            if(limit=="joined")Road(a,tip,StreetClass.Street,4);
+            if(limit=="rail")Road(new CityPoint(36,-180),new CityPoint(36,180),StreetClass.Rail,4);
+            if(limit=="station")city.Station=new CityPoint(36,1);
+            if(limit=="twin")city.Site.Twins=new[]{new CityTwinJoin{Centre=far}};
+            var layout=new CityLayout();
+            if(limit!="no-address")
+            {
+                var home=new CityLot{Zone=CityZone.Industry};
+                var p=new CityPoint(x+45,14);
+                home.Buildings.Add(new CityBuilding{Centre=p,Width=12,Depth=8,Axis=new CityPoint(1,0),
+                    Kind=CityBuildingKind.Workshop,Footprint=CityGeometry.Quad(p,new CityPoint(1,0),6,4)});
+                layout.Lots.Add(home);
+            }
+            var wall=CityGeometry.Quad(new CityPoint(36,0),new CityPoint(1,0),3,152);
+            if(limit=="reserve")(g.Reserves=new CityParcelIndex()).Add(wall);
+            if(limit=="yard" || limit=="park" || limit=="field")
+                layout.Lots.Add(new CityLot{Zone=limit=="park"?CityZone.Park:limit=="yard"?CityZone.Industry:CityZone.Field,
+                    Outline=wall.ToList()});
+            int before=g.Edges.Count;
+            layout.FinishApproaches(city);
+            var made=g.Edges.Skip(before).Where(e=>e.Alive && e.Class<=StreetClass.Street).ToArray();
+            bool allowed=limit=="clear" || limit=="short" || limit=="face";
+            if(allowed && (made.Length!=1 || made[0].Bridge || !g.Connected(first,g.FindNode(default,.1)) ||
+                g.Degree(first)!=2 || g.Degree(g.FindNode(default,.1))!=3) || !allowed && g.Edges.Count!=before ||
+                limit!="no-address" && !g.Connected(first,last))
+                throw new Exception($"occupied ward approach {limit} reverse={reverse} created={made.Length}");
+            var bytes=g.Encode();
+            if(layout.FinishApproaches(city)!=0 || !g.Encode().SequenceEqual(bytes) ||
+                !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
+                throw new Exception("occupied ward shifted on reprint "+limit);
+        }
+    }
+
+    static void CheckWardFronts()
+    {
+        // A factory street parallel to a river promenade. Both of its ends
+        // have been built up. A new lane may split either frontage but
+        // cannot use the fast road, cross a reserve or go through the quay.
+        foreach(string situation in new[]{"plain","curve","promenade","coarse","reserve","bridge"})
+        {
+            var site=new WardTerrain{Limit=situation=="coarse"?"border":""};
+            var city=new CityGrowth(new CitySite{Terrain=site,HalfExtent=410,Seed=5}){Era=5};
+            var g=city.Graph;g.PlanEra=5;g.Generation=5;
+            g.Survey=new WardTerrain(); // Channel detail must still respect the region survey.
+            var x=new CityPoint(0,-160);var y=new CityPoint(0,160);
+            var tip=new CityPoint(82,-57);var end=new CityPoint(82,57);
+            bool curve=situation=="curve";
+            var row=curve?new[]{x,new CityPoint(-.41,-6),default,new CityPoint(-.41,6),y}:new[]{x,y};
+            city.Walls.Add(new CityWall{Demolished=true,RingStreet=row.ToList()});
+            g.InsertPolyline(row,StreetClass.Arterial,2);
+            g.InsertPolyline(new[]{x,new CityPoint(-125,-160),new CityPoint(-125,160),y},StreetClass.Trunk,0);
+            g.Insert(tip,end,StreetClass.Street,4);
+            if(situation=="bridge")g.Edges.Last().Bridge=true;
+            var layout=new CityLayout();
+            var frontage=new CityLot{Zone=CityZone.Industry};
+            foreach(int side in new[]{-1,1})
+            {
+                var p=new CityPoint(96,side*37);
+                frontage.Buildings.Add(new CityBuilding{Centre=p,Width=20,Depth=9,
+                    Kind=CityBuildingKind.Factory,Footprint=CityGeometry.Quad(p,new CityPoint(0,1),10,4.5)});
+                layout.Lots.Add(new CityLot{Zone=CityZone.Field,
+                    Outline=CityGeometry.Quad(new CityPoint(36,side*82),new CityPoint(1,0),19,76).ToList()});
+            }
+            layout.Lots.Add(frontage);
+            if(situation=="promenade")g.Insert(new CityPoint(46,-159),new CityPoint(46,159),StreetClass.Rail,4);
+            if(situation=="reserve")(g.Reserves=new CityParcelIndex()).Add(
+                CityGeometry.Quad(new CityPoint(52,0),new CityPoint(0,1),8,7));
+            int before=g.Edges.Count;
+            layout.FinishApproaches(city);
+            var lanes=g.Edges.Skip(before).Where(e=>e.Alive && e.Class==StreetClass.Lane).ToArray();
+            bool allow=situation=="plain" || curve;
+            if(allow && (lanes.Length!=1 || lanes[0].Bridge ||
+                !g.Connected(g.FindNode(new CityPoint(82,0),.05),g.FindNode(default,.05))) ||
+                !allow && before!=g.Edges.Count)
+                throw new Exception("occupied ward parallel street "+situation+" lanes="+lanes.Length);
+            if(layout.FinishApproaches(city)!=0)throw new Exception("extra ward link on second print");
+        }
+    }
+
+    static void CheckVacantCorners()
+    {
+        var city=new CityGrowth(new CitySite{Terrain=new WardTerrain(),HalfExtent=1400,Seed=43}){Era=5};
+        var g=city.Graph;g.PlanEra=5;
+        void Road(double x,double y,double x1,double y1,StreetClass kind,byte era)=>
+            g.Insert(new CityPoint(x,y),new CityPoint(x1,y1),kind,era);
+        var ring=new System.Collections.Generic.List<CityPoint>{new(0,-240),new(0,-80),new(0,80),new(0,240)};
+        g.InsertPolyline(ring,StreetClass.Arterial,2);
+        city.Walls.Add(new CityWall{Demolished=true,RingStreet=ring});
+        var layout=new CityLayout();
+        int upper=g.Edges.Count;
+        // A clipped outer crossing, too short even to continue towards
+        // the boulevard. Its other arm extends away from that boulevard.
+        Road(-114,-205,-114,-60,StreetClass.Street,4);
+        Road(-85,-100,-150,-100,StreetClass.Arterial,4);
+        Road(85,70,145,70,StreetClass.Arterial,4);
+        Road(115,70,115,165,StreetClass.Street,4);
+        Road(90,-412,179,-412,StreetClass.Arterial,5);
+        Road(90,-412,90,-307,StreetClass.Arterial,5);
+        Road(90,-412,60,-412,StreetClass.Arterial,5);
+        Road(90,-412,90,-432,StreetClass.Arterial,5);
+        Road(310,-133,335,-135,StreetClass.Street,1);
+        Road(335,-135,340,-103,StreetClass.Lane,1);
+        int protectedStart=g.Edges.Count;
+        Road(-75,81,-141,81,StreetClass.Arterial,4);
+        Road(-141,81,-141,126,StreetClass.Street,4);
+        Road(-141,81,-141,38,StreetClass.Street,4);
+        // This stand-alone axis survives because it belongs to the founding settlement.
+        Road(315,-251,332,-253,StreetClass.Street,0);
+        var keep=g.Edges.Where(e=>e.Alive && (e.Id<upper || e.Id>=protectedStart)).ToArray();
+        layout.FinishApproaches(city);
+        if(keep.Any(e=>!e.Alive) || g.Edges.Skip(upper).Take(protectedStart-upper).Any(e=>e.Alive))
+            throw new Exception("a clipped industrial or village corner remained or a live reservation disappeared");
+    }
+
+    // Old approach lanes that touch a widened pavement must also have
+    // a graph junction. Proximity to a station never permits crossing rail.
+    static void CheckStationFronts()
+    {
+        foreach(string mode in new[]{"under","bend","rim","station","reserve","rail","cliff","remote"})
+        {
+            var terrain=new WardTerrain{Limit=mode};
+            var city=new CityGrowth(new CitySite{Terrain=terrain,HalfExtent=600}){Era=5};
+            var g=city.Graph;
+            g.PlanEra=5;g.LimitedFrontage=true;
+            double gap=mode is "under" or "bend"?1.3:mode=="rim"?5.6:mode=="remote"?48:9.8;
+            var ring=new System.Collections.Generic.List<CityPoint>{new(30,-120),new(30,-12),
+                new(30,mode is "under" or "bend"?.8:6),new(30,100)};
+            if(mode=="bend")ring.Insert(3,new CityPoint(30,1.25));
+            city.Walls.Add(new CityWall{Demolished=true,RingStreet=ring});
+            g.InsertPolyline(ring,StreetClass.Arterial,2);
+            g.Insert(new CityPoint(0,-120),ring[0],StreetClass.Street,2);
+            if(mode=="bend")g.Insert(new CityPoint(8,1.25),ring[3],StreetClass.Street,4);
+            var start=new CityPoint(30+gap,0);var end=start+new CityPoint(16,42);
+            city.Station=end+new CityPoint(42,0);
+            g.Insert(start,end,StreetClass.Lane,1);
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(
+                CityGeometry.Quad(new CityPoint(35,0),new CityPoint(1,0),1.5,60));
+            if(mode=="rail")g.Insert(new CityPoint(35,-60),new CityPoint(35,65),StreetClass.Rail,4);
+            var layout=new CityLayout();
+            int begin=g.Edges.Count;
+            layout.FinishApproaches(city);
+            int tip=g.FindNode(start,.01);
+            var joints=g.Edges.Skip(begin).Where(e=>e.Alive && e.Class==StreetClass.Lane).ToArray();
+            bool expected=mode is "rim" or "under" or "bend" or "station";
+            if(!g.Connected(tip,g.FindNode(end,.01)) || (joints.Length>0)!=expected || expected &&
+                (joints.Length!=1 || g.Degree(tip)!=2 || (g.PA(joints[0])-g.PB(joints[0])).Length>11))
+                throw new Exception("old station street "+mode+" links="+joints.Length);
+            if(layout.FinishApproaches(city)!=0)throw new Exception("station link changed on reprint");
+        }
+    }
+
+    // A path to a lookout can spring from an accessible avenue. It
+    // cannot justify the rest of an isolated grid that has no addresses.
+    sealed class InletEdge : ICityCoastalGround
+    {
+        public bool IsWater(double x,double y)=>y>70;
+        public bool IsSea(double x,double y)=>IsWater(x,y);
+        public bool StopRoad(double x,double y)=>IsWater(x,y);
+        public bool IsSteep(double x,double y)=>false;
+    }
+
+    static void CheckForeshoreService()
+    {
+        foreach(bool occupied in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new InletEdge(),HalfExtent=1320}){Era=5};
+            var g=city.Graph;
+            g.PlanEra=5;
+            var l=new CityLayout();
+            void Road(int x,int y,int endX,int endY,StreetClass kind=StreetClass.Arterial)=>
+                g.Insert(new CityPoint(x,y),new CityPoint(endX,endY),kind,5);
+            Road(-180,-130,50,-130);
+            Road(-180,-130,-180,0);
+            Road(-180,0,50,0);
+            Road(50,0,50,-130);
+            Road(-60,0,-60,60,StreetClass.Street);
+            int lastActive=g.Edges.Count;
+            Road(295,-30,354,-30);
+            Road(324,-30,324,60,StreetClass.Street);
+            Road(480,-386,480,-177);
+            Road(480,-237,234,-237,StreetClass.Street);
+            Road(480,-302,343,-302,StreetClass.Street);
+            Road(343,-302,343,-237,StreetClass.Lane);
+            if(occupied)
+            {
+                foreach(var house in new[]{new CityPoint(318,-52),new CityPoint(364,-251)})
+                {
+                    var plot=new CityLot{Zone=CityZone.Slab};
+                    plot.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.House,Centre=house,
+                        Width=18,Depth=8,Axis=new CityPoint(1,0),
+                        Footprint=CityGeometry.Quad(house,new CityPoint(1,0),9,4)});
+                    l.Lots.Add(plot);
+                }
+            }
+            l.FinishApproaches(city);
+            if(l.Greenways.Count!=(occupied?2:1) ||
+               g.Edges.Skip(lastActive).Any(e=>e.Alive)!=occupied ||
+               g.Edges.Skip(lastActive).Any(e=>e.Alive && g.PA(e).Y<-200)!=occupied ||
+               l.Greenways.Any(w=>g.FindNode(w[0],.05)<0 || g.Degree(g.FindNode(w[0],.05))==0))
+                throw new Exception($"isolated suburban loop or self-supporting waterfront path occupied={occupied} paths={l.Greenways.Count}");
+            var copy=g.Encode();
+            if(l.FinishApproaches(city)!=0 || !g.Encode().SequenceEqual(copy))
+                throw new Exception("waterfront path changed on second print");
+        }
     }
 
     sealed class HiddenBrook : ICityCoastalGround

@@ -203,6 +203,7 @@ namespace Orbis.Flat
             if(name=="DeltaMarkets")test=CheckDeltaMarkets();
             if(name=="TwinLight")test=CheckTwinLight();
             if(name=="RailAtlas")test=CheckRailAtlas();
+            if(name=="WardLinks")test=CheckWardLinks();
             if(name=="Valley")test=CheckValleys();
             if(name=="PaidBridges")test=CheckPaidBridges();
             if(name=="VillageMarkets")test=CheckVillageMarkets();

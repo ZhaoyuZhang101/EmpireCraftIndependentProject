@@ -652,6 +652,15 @@ namespace Orbis.Flat
                 }
             }
 
+            // First discard the cut-off grid, before a walk and its
+            // landscaping can count as the street's own destination.
+            removed+=JoinDetachedGrids(city,property);
+
+            // A promenade laid out on the previous print still needs
+            // its entrance. Recreate its reservation in this local survey.
+            foreach(var path in greenways)
+                for(int i=1;i<path.Length;i++)
+                    property.Strip(path[i-1],path[i],1.51,city.Site.HalfExtent);
             // Trace a whole blind spur back to the first junction. Inspect
             // the eaves, not just its endpoint: a frontage midway along a
             // block, a station forecourt or an older lane keeps its access.
@@ -759,7 +768,7 @@ namespace Orbis.Flat
                     }
                 }
             }
-            return removed+JoinDetachedGrids(city,property);
+            return removed;
         }
     }
 }
