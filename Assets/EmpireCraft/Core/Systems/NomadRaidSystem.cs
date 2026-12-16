@@ -39,10 +39,10 @@ public static partial class NomadRaidSystem
     public static SteppeState State(Realm kingdom) => kingdom.GetOrCreate().steppe ??= new SteppeState();
 
     // 全世界扫描(CityPatch 每帧轮一个)：每月一次劫掠战的进展，每年一次草原压力与结盟
-#if EC_PENDING
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static void TryMonthlyScan()
     {
-        if (EmpireWorld.Current?.LiveRealms == null || ModClass.IS_CLEAR) return;
+        if (EmpireWorld.Current?.kingdoms == null || ModClass.IS_CLEAR) return;
         if (!ReferenceEquals(_world, EmpireWorld.Current))
         {
             _world = EmpireWorld.Current;
@@ -71,7 +71,7 @@ public static partial class NomadRaidSystem
         {
             ClearYear();
             _yearNow = now;
-            YearCandidates.AddRange(EmpireWorld.Current.LiveRealms);
+            YearCandidates.AddRange(EmpireWorld.Current.kingdoms.list);
         }, StepYear);
     }
 #endif
@@ -97,7 +97,6 @@ public static partial class NomadRaidSystem
     }
 
     // 做一段，还有剩下的返回 true
-#if EC_PENDING
     private static bool StepYear()
     {
         using var timing = FrameProfiler.Measure("游牧劫掠·年度");
@@ -181,14 +180,13 @@ public static partial class NomadRaidSystem
             }
         }
     }
-#endif
 
     // 纪元转入、转出苦寒(寒冬、五谷不生)时提示一句(用户 2026-10-27："冰封纪元……要给提醒……不然玩家不知道什么原因")：
     // 世上有游牧政权才提示；读档后第一次只记下当前纪元
     private static string _lastAge;
     private static bool _lastHard;
 
-#if EC_PENDING
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static void NoticeEra()
     {
         WorldAgeAsset age = World.world_era;
@@ -199,7 +197,7 @@ public static partial class NomadRaidSystem
         _lastAge = age.id;
         _lastHard = hard;
         if (previous == null || previous == age.id || hard == wasHard && !hard) return;
-        if (!EmpireWorld.Current.LiveRealms.Any(kingdom => Alive(kingdom) && IsNomad(kingdom))) return;
+        if (!EmpireWorld.Current.kingdoms.list.Any(kingdom => Alive(kingdom) && IsNomad(kingdom))) return;
         string name = LM.Get(age.getLocaleID());
         string key = hard ? age.flag_winter ? "steppe_era_notice_winter" : "steppe_era_notice_dark" : "steppe_era_notice_relief";
         string text = string.Format(LM.Get(key), name);
@@ -266,7 +264,7 @@ public static partial class NomadRaidSystem
     #region 草原压力
 
     // 一国的草原压力(四项见 SteppeRules)，写进 SteppeState
-#if EC_PENDING
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static void Assess(Realm kingdom, double now)
     {
         SteppeState state = State(kingdom);
@@ -277,9 +275,9 @@ public static partial class NomadRaidSystem
             EmpireWorld.Current.map_stats?.current_age_progress ?? 0f);
         int cities = 0, famine = 0;
         float herd = 0f, capacity = 0f;
-        foreach (City city in kingdom.Cities)
+        foreach (City city in kingdom.cities)
         {
-            if (city?.Record == null || city.IsGone()) continue;
+            if (city?.data == null || city.IsGone()) continue;
             cities++;
             if (FamineUnrestSystem.InFamine(city)) famine++;
             if (!nomad) continue;

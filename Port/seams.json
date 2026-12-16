@@ -63,6 +63,11 @@
     "DescribeDisplay",
     "CanvasActive"
   ],
+  "NomadRaidSystem": [
+    "TryMonthlyScan",
+    "NoticeEra",
+    "Assess"
+  ],
   "WarWeather": [
     "IceAge",
     "RainAge"

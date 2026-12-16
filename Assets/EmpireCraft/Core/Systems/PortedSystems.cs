@@ -257,7 +257,6 @@ namespace EmpireCraft.Core
             Run("tribes", TribalFissionService.EnforceOneCity); yield return true;
             Run("tribal assembly", TribalAssemblySystem.Monthly); yield return true;
             Run("royal marriage", RoyalMarriageSystem.Monthly); yield return true;
-            Run("steppe order", SteppeOrderSystem.Monthly); yield return true;
             Run("palace army", () => { foreach (var realm in w.LiveRealms.ToArray()) PalaceArmySystem.Monthly(realm); }); yield return true;
 
             // The world's yearly scans, in the mod's order (it ran one of them a frame; each keeps its own calendar and
@@ -291,6 +290,8 @@ namespace EmpireCraft.Core
             Run("scan: institution realms", InstitutionSystem.TryYearlyKingdomScan); yield return true;
             Run("scan: papacy", PapacySystem.TryYearlyDiagnose); yield return true;
             Run("scan: legacy institutions", LegacyInstitutionSystem.TryYearlyScan); yield return true;
+            // Raids under way, the steppe's own order (SteppeOrderSystem.Monthly), and in midwinter its yearly round.
+            Run("scan: nomad raids", NomadRaidSystem.TryMonthlyScan); yield return true;
             Run("scan: far wars", WarReach.TryMonthlyScan); yield return true;
             Run("scan: cities over the years", NationAnnals.YearlyMarks); yield return true;
             Run("scan: life events", LifeEvents.TryYearlyScan); yield return true;
