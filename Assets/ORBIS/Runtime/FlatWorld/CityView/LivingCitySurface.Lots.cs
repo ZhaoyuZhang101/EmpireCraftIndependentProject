@@ -136,7 +136,12 @@ namespace Orbis.Flat
                         DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,scale);
                     if (primeDetail && house) HouseMesh(b,variant,true);
                     if (frame.PixelsPerMetre >= 1.5f)
-                        lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));
+                    {
+                        if(plan.Era>=5 && b.Kind==CityBuildingKind.Granary && b.Construction==0 &&
+                            b.Facility==null && b.VillageWork==CountryTrade.None)
+                            DepotHits(b,anchor,rotation,scale);
+                        else lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));
+                    }
                     HousesDrawn++;
                 }
             }

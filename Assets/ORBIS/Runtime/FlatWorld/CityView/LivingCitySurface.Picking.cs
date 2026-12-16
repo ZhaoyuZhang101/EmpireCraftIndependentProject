@@ -12,18 +12,78 @@ namespace Orbis.Flat
             readonly Quaternion inverse;
             readonly Bounds box;
             readonly Vector3 anchor;
+            readonly byte roofFacets;
             internal readonly CityBuilding Building;
-            internal LotHit(CityBuilding building,Vector3 at,Quaternion rotation,Vector3 size)
+            internal LotHit(CityBuilding building,Vector3 at,Quaternion rotation,Vector3 size,byte roofFacets=0)
             {
                 Building = building;
                 inverse = Quaternion.Inverse(rotation);
                 box = new Bounds(size.y*.5f*Vector3.up,size);
                 anchor = at;
+                this.roofFacets=roofFacets;
             }
-            internal bool Hit(Ray ray,out float depth) =>
-                box.IntersectRay(new Ray(inverse*(ray.origin-anchor),inverse*ray.direction),out depth);
+            internal bool Hit(Ray ray,out float depth)
+            {
+                var local=new Ray(inverse*(ray.origin-anchor),inverse*ray.direction);
+                if(!box.IntersectRay(local,out depth))return false;
+                if(roofFacets==0)return true;
+                // Clip the broad hit against the same convex half-ellipse
+                // facets as the barrel roof, including non-uniform lot scale.
+                var p=local.GetPoint(depth);
+                var v=local.direction;
+                var e=box.extents;
+                var u=new Vector2(p.x/e.x,p.y/(2*e.y));
+                var du=new Vector2(v.x/e.x,v.y/(2*e.y));
+                float start=0,end=float.PositiveInfinity;
+                foreach(var n in roofFacets==4 ? coarseVault : fineVault)
+                {
+                    float gap=1-Vector2.Dot(n,u),rate=Vector2.Dot(n,du);
+                    if(Mathf.Abs(rate)<1e-7f)
+                    {
+                        if(gap<-.0001f)return false;
+                        continue;
+                    }
+                    if(rate<0)start=Mathf.Max(start,gap/rate);
+                    else end=Mathf.Min(end,gap/rate);
+                    if(start>end+.0001f)return false;
+                }
+                p+=v*start;
+                if(Mathf.Abs(p.z)>e.z+.0001f || p.y<-.0001f)return false;
+                depth+=start;
+                return true;
+            }
+
+            static readonly Vector2[] coarseVault=Vault(4),fineVault=Vault(8);
+            static Vector2[] Vault(int facets)
+            {
+                var normals=new Vector2[facets];
+                float step=Mathf.PI/facets;
+                float apothem=Mathf.Cos(.5f*step);
+                for(int i=0;i<facets;i++)
+                {
+                    float a=(i+.5f)*step;
+                    normals[i]=new Vector2(Mathf.Cos(a),Mathf.Sin(a))/apothem;
+                }
+                return normals;
+            }
         }
         readonly List<LotHit> lotsInFront = new List<LotHit>();
+
+        // LogisticsDepot has a shallow parked van and an open loading apron
+        // in front of the hall. A single mesh AABB made that air a solid wall.
+        void DepotHits(CityBuilding building,Vector3 anchor,Quaternion rotation,Vector3 scale)
+        {
+            void Add(float x,float y,float z,float w,float h,float d,byte facets=0)
+            {
+                var at=anchor+rotation*Vector3.Scale(new Vector3(x,y,z),scale);
+                lotsInFront.Add(new LotHit(building,at,rotation,Vector3.Scale(new Vector3(w,h,d),scale),facets));
+            }
+            Add(0,0,.14f,3.36f,2.05f,2.086f);
+            Add(0,2.05f,.14f,3.4f,finest?.542f:.55f,2.12f,finest?(byte)8:(byte)4);
+            if(finest)Add(0,1.487f,-1.013f,3.252f,.068f,.277f);
+            Add(.68f,0,-1.43f,.9f,.52f,.42f);
+            Add(.16f,0,-1.43f,.26f,.4f,.42f);
+        }
         internal CityBuilding HouseAt(Vector2 pixel,out float nearest)
         {
             var ray = new Ray(frame.Ground(pixel,1024),frame.Forward);

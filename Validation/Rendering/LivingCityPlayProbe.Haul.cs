@@ -35,6 +35,51 @@ namespace Orbis.Flat
                 $"depth={depth:F3} roofGap={(blocker==null?0:depth-roof):F3} trip={picked?.Id}/{d.Id} "+
                 $"assistant={helper} pedestrian={passer?.Name}";
         }
+
+        // Sample the rendered mesh, not the collision formula. Check both
+        // LODs on a rotated, stretched lot at the roof, canopy and van.
+        internal string ValidationDepot()
+        {
+            var test=new LivingCitySurface(this);
+            var origin=new Vector3(121,.1f,-71);
+            var turn=Quaternion.Euler(0,37,0);
+            var scale=new Vector3(3.41f,2.72f,4.16f);
+            int rays=0;
+            float max=0;
+            foreach(bool fine in new[]{false,true})
+            {
+                test.finest=fine;
+                test.lotsInFront.Clear();
+                test.DepotHits(null,origin,turn,scale);
+                var mesh=TownArchitecture.ModernMesh(TownBuildingKind.Granary,!fine,2);
+                var points=mesh.vertices;var indices=mesh.triangles;
+                foreach(float z in new[]{-1.43f,-1.04f,.14f})
+                for(int k=0;k<47;k++)
+                {
+                    float x=-1.678f+k*.073f;
+                    float top=-1;
+                    for(int i=0;i<indices.Length;i+=3)
+                    {
+                        var p=points[indices[i]];var a=points[indices[i+1]]-p;var b=points[indices[i+2]]-p;
+                        float det=a.x*b.z-a.z*b.x;
+                        if(Mathf.Abs(det)<1e-7f)continue;
+                        float u=((x-p.x)*b.z-(z-p.z)*b.x)/det;
+                        float v=((z-p.z)*a.x-(x-p.x)*a.z)/det;
+                        if(u<-.0001f || v<-.0001f || u+v>1.0001f)continue;
+                        top=Mathf.Max(top,p.y+u*a.y+v*b.y);
+                    }
+                    var ray=new Ray(origin+turn*Vector3.Scale(scale,new Vector3(x,4,z)),Vector3.down);
+                    float measured=-1;
+                    foreach(var hull in test.lotsInFront)
+                        if(hull.Hit(ray,out float dist))measured=Mathf.Max(measured,4-dist/scale.y);
+                    rays++;
+                    max=Mathf.Max(max,Mathf.Abs(top-measured));
+                    if(max>.012f)throw new InvalidOperationException(
+                        $"inaccurate depot picking {fine} ({x}/{z}) mesh={top} collider={measured}");
+                }
+            }
+            return $"DEPOT LODs=2 meshRays={rays} maxGap={max:F4} local";
+        }
         internal float ValidationCarrierError(EC.OverlandDispatch trip,Orbis.Planet.PlanetLocation marker)
         {
             if(!Visible)return -1;
@@ -559,6 +604,7 @@ namespace Orbis.Flat
                         "assistant borrowed the captain's identity");
                 }
                 var officer=demo.Streets.ValidationCrewPoint(trip,false);
+                Report(demo.Streets.ValidationDepot());
                 bool showsName=demo.Streets.FreightAt(officer,out var tip) && tip.Contains(trip.LeaderName);
                 Report("RELIEF street "+demo.Streets.ValidationCrewTrace(trip,officer)+
                     $" guide={demo.Roads.HitHousehold(cam,officer)} name={showsName} track={nav.MovingShipment}");
