@@ -121,12 +121,12 @@ namespace Orbis.Flat
 
         internal CityStreetJoin(TownSite a,TownSite b,CityStreetAccess left,CityStreetAccess right,
             StreetClass kind,double halfAngle,CityPoint[] path,CityPoint firstB,CityPoint lastB,
-            CityPoint? tipA=null,CityPoint? tipB=null,bool passable=true)
+            CityPoint? tipA=null,CityPoint? tipB=null,bool passable=true,bool neighbourhood=false)
         {
             A=a.Key; B=b.Key;
             TipA=tipA;TipB=tipB;Passable=passable;
             Left=left; Right=right;
-            Era=a.Village!=b.Village && a.City!=null && a.City==b.City
+            Era=a.Village!=b.Village && a.City!=null && (a.City==b.City || neighbourhood)
                 ? Math.Min(left.RoadEra,right.RoadEra) : Math.Min(left.Era,right.Era);
             Kind=kind;
             PathA=path;

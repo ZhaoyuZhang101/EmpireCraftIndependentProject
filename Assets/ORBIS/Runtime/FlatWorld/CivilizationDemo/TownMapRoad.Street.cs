@@ -12,6 +12,9 @@ namespace Orbis.Flat
         // longer than the free aprons between adjoining city blocks.
         internal const double ApronLimit=94, CollectorLimit=175;
         internal bool PaidVillageStreet;
+        // A short neighbourhood walk borrows the adjacent public kerbs.
+        // Never promote it to a wider arterial when both ends face ring roads.
+        internal double NeighbourRadius;
         Row[] approachRows;
         Vector4 approachShape;
         int checkedStreets=-1, checkedTerrain, checkedTiles;
@@ -69,7 +72,8 @@ namespace Orbis.Flat
             CityStreetAccess left, CityStreetAccess right, bool open,
             List<(TownSite site,CityStreetAccess access)> nearby,LivingCitySurface view=null)
         {
-            bool branch=a.Village!=b.Village && a.City!=null && a.City==b.City && mapClass==StreetClass.Street;
+            bool branch=a.Village!=b.Village && a.City!=null && mapClass==StreetClass.Street &&
+                (a.City==b.City || NeighbourRadius>0 && a.City.Realm!=null && a.City.Realm==b.City?.Realm);
             if(branch && rowCentres!=null)SurveyMarketInk(a,b,left,right);
             if(FarmMouth!=null)
             {
@@ -128,10 +132,11 @@ namespace Orbis.Flat
             nearby.Add((a,left));nearby.Add((b,right));
             maps.Surroundings(At(.5f),length*.5+tileAngle,nearby);
             double wanted=Math.Min(x*a.Scale,y*b.Scale);
+            if(NeighbourRadius>0)wanted=Math.Min(wanted,NeighbourRadius);
             // Recheck each side and the *rounded* strip. No water shortcut
             // through a paid bridge cell and no new third-town facade cuts.
             double minimum=Math.Min(wanted,1.7*unit);
-            var kind=(StreetClass)Math.Min((int)l,(int)r);
+            var kind=NeighbourRadius>0?StreetClass.Lane:(StreetClass)Math.Min((int)l,(int)r);
             for(double width=wanted;;width=Math.Max(minimum,width*.84))
             {
                 double halfTiles=width/tileAngle;
@@ -149,7 +154,7 @@ namespace Orbis.Flat
                         approachShape=material.GetVector(ShapeId);
                     }
                     float radius=(float)halfTiles;
-                    StreetJoin=new CityStreetJoin(a,b,left,right,kind,width,survey,firstB,lastB);
+                    StreetJoin=new CityStreetJoin(a,b,left,right,kind,width,survey,firstB,lastB,neighbourhood:NeighbourRadius>0);
                     SetSection(candidate,new Vector4(approachShape.x,radius,radius,radius));
                     return;
                 }
