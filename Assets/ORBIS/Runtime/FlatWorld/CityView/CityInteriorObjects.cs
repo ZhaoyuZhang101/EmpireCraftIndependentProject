@@ -14,7 +14,7 @@ namespace Orbis.Flat
         Timber,Panel,WoodCurl,CarvedDoor,Ingot,Spindle,MeatBasket,ProduceBasket,
         QuarryBlock,Ashlar,StoneChip,GrainSieve,SiftedGrain,
         MillPulley,MillCog,BeltStitch,RaceFoam,FlourStream,StretcherLegs,
-        MedicineDrawer, Count
+        MedicineDrawer, LightWarp, IndigoWarp, Heddle, Reed, Batten, ReedArm, WovenPanel, Count
     }
 
     internal sealed partial class CityInteriorArt

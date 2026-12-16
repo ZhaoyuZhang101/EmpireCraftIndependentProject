@@ -2,6 +2,7 @@ using UnityEngine;
 using Drive=Orbis.Flat.CityInteriorMotion.MillDrive;
 using Emergency=Orbis.Flat.CityInteriorMotion.Emergency;
 using Clinic=Orbis.Flat.CityInteriorMotion.Clinic;
+using Loom=Orbis.Flat.CityInteriorMotion.Loom;
 
 namespace Orbis.Flat
 {
@@ -168,8 +169,12 @@ namespace Orbis.Flat
                     return new(Mathf.Min(-.31f,tray.X),front,0,LabourCycle.Sort,
                         tray.Pull>.5f?"送筐到案板":"校秤称鱼");
                 case CityInteriorUse.Weave:
-                    if(i>0)return new(3.04f,1.419f,0,LabourCycle.Sort,"量裁卷布");
-                    return new(-.08f,.233f,0,LabourCycle.Sort,"推梭过纬");
+                    if(i>0)return new(3.04f,1.91f-.436f/RoomScale.z,0,LabourCycle.Sort,
+                        interiorShift.Awaiting>0?"量裁卷布":"整理纱锭");
+                    float at=Loom.Handle-Loom.Reach/RoomScale.z;
+                    if(BatchProgress<.26f)return new(0,at,0,LabourCycle.Sort,"理线整经");
+                    if(BatchProgress>=.76f)return new(0,at,0,LabourCycle.Inspect,"量裁卷布");
+                    return new(0,at,0,LabourCycle.BeatWeft,"投梭打纬");
                 case CityInteriorUse.Forge:
                     if(i>0)return new(-3.78f,1.373f,0,LabourCycle.Push,"鼓动风箱");
                     if(opening)return new(-2.136f,1.387f,0,LabourCycle.Cook,"翻动炉料");

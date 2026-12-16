@@ -245,13 +245,26 @@ namespace Orbis.Flat
                     }
                     Box(0,1.904f,2.394f,2.649f,.157f,.161f,Oak);
                     Box(0,.839f,.825f,2.659f,.176f,.148f,Pine);
-                    for(int i=0;i<26;i++)
+                    for(int side=-1;side<=1;side+=2)
                     {
-                        float x=(i-12.5f)*.084f;
-                        Bar(x,.947f,.838f,x,1.857f,2.325f,.027f,(i%6)<2?textile:Canvas);
+                        Post(side*1.115f,1.592f,2.036f,Walnut,.093f);
+                        Box(side*1.114f,1.151f,1.269f,.189f,.041f,.302f,Oak);
+                        Box(side*1.115f,1.194f,1.269f,.185f,.382f,.113f,0x553b22);
+                        Box(side*1.114f,1.937f,1.592f,.139f,.159f,.122f,Bronze);
                     }
-                    for(int i=0;i<7;i++)Box((i-3)*.287f,.202f,.742f,.291f,.667f,.057f,(i&1)==0?textile:Canvas);
+                    Box(0,1.962f,1.592f,2.317f,.104f,.103f,Oak);
+                    // Folded patterns and a measuring stick hang next to the
+                    // loom. The cloth on the breast beam is the live batch.
+                    Box(-3.12f,1.951f,3.511f,2.317f,.081f,.08f,Oak);
+                    for(int i=0;i<3;i++)
+                    {
+                        float x=-3.81f+i*.682f;
+                        Box(x,.788f,3.501f,.524f,1.213f,.047f,i==0?textile:i==1?Teal:Terra);
+                        for(int j=0;j<3;j++)Box(x,.844f+.063f*j,3.468f,.522f,.028f,.024f,Canvas);
+                    }
                     Table(3.257f,2.258f,1.93f,1.041f);
+                    Box(4.052f,.772f,2.188f,.112f,.019f,.786f,Oak);
+                    for(int n=0;n<7;n++)Box(4.036f,.792f,1.859f+n*.112f,.074f,.007f,.021f,Canvas);
                     for(int i=0;i<4;i++)m.Drum(2.666f+i*.39f,.778f,2.485f,.028f,.57f,.026f,Oak);
                     break;
 

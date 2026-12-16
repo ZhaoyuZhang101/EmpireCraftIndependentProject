@@ -2,6 +2,7 @@ using UnityEngine;
 using Piece=Orbis.Flat.CityInteriorPart;
 using Drive=Orbis.Flat.CityInteriorMotion.MillDrive;
 using Clinic=Orbis.Flat.CityInteriorMotion.Clinic;
+using Loom=Orbis.Flat.CityInteriorMotion.Loom;
 
 namespace Orbis.Flat
 {
@@ -107,8 +108,7 @@ namespace Orbis.Flat
                     if(OnTask(0,LabourCycle.Sort) && RoomBeat>.763f)Steam(2.046f,.763f,1.461f);
                     break;
                 case CityInteriorUse.Weave:
-                    Put(Piece.Shuttle,new Vector3(.919f*Mathf.Sin(2*Mathf.PI*t/1.026f),1.108f,1.069f),
-                        Quaternion.Euler(0,0,3.1f*Mathf.Sin(t*6.1f)),Vector3.one);
+                    DrawLoom(t);
                     break;
                 case CityInteriorUse.Factory:
                     AnimateAssemblyLine(active,t);break;
@@ -137,6 +137,41 @@ namespace Orbis.Flat
                     if(plan.Era>=4 && active)Spark(-.522f,.937f,1.019f,Mathf.Repeat(t*2.83f,1));
                     break;
             }
+        }
+
+        internal bool LoomTurning=>interiorUse==CityInteriorUse.Weave && InteriorWorking &&
+            interiorShift.Used>interiorShift.Made && OnTask(0,LabourCycle.BeatWeft);
+        internal float LoomCloth=>interiorUse==CityInteriorUse.Weave && interiorShift.Used>interiorShift.Made?
+            (.048f+.736f*Ease(.26f,.76f,BatchProgress))*(1-Ease(.875f,.991f,BatchProgress)):0;
+
+        void DrawLoom(float seconds)
+        {
+            // A paired stroke and a single pick use the same clock as the
+            // existing civilian rig. No supply, no shuttle travelling alone.
+            float t=LoomTurning?seconds:0;
+            var cycle=new Loom(Mathf.Repeat(t/Loom.Period,1));
+            var front=new Vector3(0,Loom.Fell,Loom.Front);
+            var rear=new Vector3(0,Loom.Rear,Loom.Back);
+            for(int side=-1;side<=1;side+=2)
+            {
+                var piece=side>0?Piece.LightWarp:Piece.IndigoWarp;
+                var eye=new Vector3(0,Loom.Height(Loom.Harness)+side*cycle.Shed,Loom.Harness);
+                Link(piece,front,eye);
+                Link(piece,eye,rear);
+                Put(Piece.Heddle,eye+new Vector3(-.5f*side*Loom.Pitch,.177f,side*.042f),Quaternion.identity,Vector3.one);
+            }
+            Put(Piece.Shuttle,cycle.Shuttle,Loom.Height(Loom.Race),Loom.Race);
+            var reed=new Vector3(0,Loom.Height(cycle.Reed),cycle.Reed);
+            Put(Piece.Reed,reed,Quaternion.identity,Vector3.one);
+            const LabourCycle action=LabourCycle.BeatWeft;
+            LabourPose.Grip(action,LabourPose.Playback(action,t),out var hand,out _);
+            var handle=new Vector3(0,.012f+hand.y,Loom.Handle+(hand.z-Loom.Reach)/RoomScale.z);
+            Put(Piece.Batten,handle,Quaternion.identity,Vector3.one);
+            for(int side=-1;side<=1;side+=2)
+                Link(Piece.ReedArm,handle+Vector3.right*(side*.905f),
+                    reed+new Vector3(side*.914f,.282f,0));
+            float cloth=LoomCloth;
+            if(cloth>.001f)Put(Piece.WovenPanel,new Vector3(0,.922f,.742f),Quaternion.identity,new Vector3(1,cloth,1));
         }
 
         void DressStone(bool active,float seconds)

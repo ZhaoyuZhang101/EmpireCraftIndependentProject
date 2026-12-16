@@ -33,6 +33,25 @@ namespace Orbis.Flat
             internal static float TangentY(float at,int side)=>Height+side*(NormalY*Large-at*NormalX);
         }
 
+        // Two picks form a complete weave. The shuttle parks outside the
+        // selvedge before the heddles swap and the reed packs the new weft.
+        internal readonly struct Loom
+        {
+            internal const float Period=2.112f,Front=.855f,Back=2.335f,Fell=1.003f,Rear=1.888f,
+                Harness=1.592f,Race=1.266f,Stop=1.078f,Throw=.257f,Pitch=.078f,Handle=.763f,Reach=.468f;
+            internal readonly float Shuttle,Shed,Beat,Reed;
+            internal static float Height(float z)=>Fell+(z-Front)*(Rear-Fell)/(Back-Front);
+            internal Loom(float phase)
+            {
+                float k=phase<.5f?1:-1;
+                float p=phase*2-(k<0?1:0);
+                Shuttle=k*Stop*(2*Ease(.181f,.607f,p)-1);
+                Shed=k*Throw*Ease(.012f,.167f,p)*(1-Ease(.624f,.752f,p));
+                Beat=Ease(.686f,.826f,p)*(1-Ease(.851f,.995f,p));
+                Reed=1.432f-.487f*Beat;
+            }
+        }
+
         internal readonly struct Weld
         {
             internal const float Link=.356f;

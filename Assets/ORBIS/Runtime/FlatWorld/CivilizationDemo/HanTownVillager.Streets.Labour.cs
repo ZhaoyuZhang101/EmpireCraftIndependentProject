@@ -10,7 +10,7 @@ namespace Orbis.Flat
         None,Till,Sow,Reap,Pick,Fell,Quarry,Pan,Net,Row,Hoist,Build,Sort,Inspect,Read,Track,Converse,Fodder,Water,
         // Append only. Saved field and construction cycles retain their indices.
         SitMeal,SitWrite,SitKeys,SitRest,SitRead,Wash,Cook,Knead,Serve,Teach,Press,Carry,Push,Pour,Rest,
-        Conduct, SetShot, Rebound, Survey, ServeStep, PushStep, CarryStep, Plane, TakePulse, SitPulse, OpenDrawer
+        Conduct, SetShot, Rebound, Survey, ServeStep, PushStep, CarryStep, Plane, TakePulse, SitPulse, OpenDrawer, BeatWeft
     }
 
     internal readonly partial struct LabourPose
@@ -28,7 +28,7 @@ namespace Orbis.Flat
         internal readonly float Stroke;
         readonly Matrix4x4 trunk,neck,lower,upperL,foreL,handL,upperR,foreR,handR;
 
-        internal static int Count => (int)LabourCycle.OpenDrawer*Frames;
+        internal static int Count => (int)LabourCycle.BeatWeft*Frames;
         internal static bool Seated(LabourCycle job) => job>=LabourCycle.SitMeal && job<=LabourCycle.SitRead ||
             job==LabourCycle.SitPulse;
         internal static readonly Vector3 SeatOffset=new(0,-.373f,-.386f);
@@ -48,6 +48,7 @@ namespace Orbis.Flat
             LabourCycle.Pour=>3.23f, LabourCycle.Rest=>5.56f, LabourCycle.Plane=>1.612f, LabourCycle.Conduct=>2.18f,
             LabourCycle.ServeStep or LabourCycle.PushStep or LabourCycle.CarryStep=>1,
             LabourCycle.TakePulse=>3.29f,LabourCycle.SitPulse=>4.42f,LabourCycle.OpenDrawer=>2.88f,
+            LabourCycle.BeatWeft=>CityInteriorMotion.Loom.Period,
             LabourCycle.SetShot or LabourCycle.Rebound=>4.26f, LabourCycle.Survey=>6.8f, _=>3.2f
         };
 
@@ -276,6 +277,12 @@ namespace Orbis.Flat
                     r=new(.116f,1.109f,.557f-.176f*hit);
                     l=new(-.114f,.958f+.044f*hit,.329f+.071f*u);
                     grip=Quaternion.Euler(-12,0,-9);break;
+                case LabourCycle.BeatWeft:
+                    var loom=new CityInteriorMotion.Loom(t);
+                    bend=12-11*loom.Beat;head=7;twist=4*loom.Shuttle;
+                    l=new(-.193f,1.235f-.103f*loom.Beat,CityInteriorMotion.Loom.Reach-.183f*loom.Beat);
+                    r=l+new Vector3(.386f,0,0);
+                    grip=Quaternion.Euler(-21+14*loom.Beat,0,0);break;
                 case LabourCycle.SitRead:
                     bend=5;head=15+3*rock;
                     l=new(-.137f,1.161f+.017f*swing,.394f);
@@ -395,7 +402,8 @@ namespace Orbis.Flat
         {
             LabourCycle.Water or LabourCycle.Pan or LabourCycle.Hoist or LabourCycle.Read or
             LabourCycle.SitRead or LabourCycle.Serve or LabourCycle.Carry or LabourCycle.Pour or
-            LabourCycle.Push or LabourCycle.Plane or LabourCycle.SetShot or LabourCycle.Rebound => (Left+Right)*.5f,
+            LabourCycle.Push or LabourCycle.Plane or LabourCycle.SetShot or LabourCycle.Rebound or
+            LabourCycle.BeatWeft => (Left+Right)*.5f,
             LabourCycle.Sow or LabourCycle.Pick => Left, _=>Right
         };
 

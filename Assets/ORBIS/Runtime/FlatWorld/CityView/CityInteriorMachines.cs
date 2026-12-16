@@ -1,5 +1,6 @@
 using UnityEngine;
 using Drive=Orbis.Flat.CityInteriorMotion.MillDrive;
+using Loom=Orbis.Flat.CityInteriorMotion.Loom;
 
 namespace Orbis.Flat
 {
@@ -89,8 +90,39 @@ namespace Orbis.Flat
                     B(0,.477f,0,.669f,.093f,.669f,Pine);
                     Line(0,.514f,-.161f,0,.527f,-.71f,.078f,Oak);break;
                 case CityInteriorPart.Shuttle:
-                    m.Box(0,0,0,.547f,.143f,.134f,Oak,.434f,.137f);
-                    B(0,.053f,-.072f,.285f,.083f,.033f,Terra);break;
+                    m.Box(0,-.053f,0,.244f,.081f,.098f,Oak,.224f,.107f);
+                    B(0,.019f,0,.159f,.034f,.078f,Terra);
+                    B(0,.024f,0,.052f,.034f,.08f,Canvas);break;
+                case CityInteriorPart.LightWarp:case CityInteriorPart.IndigoWarp:
+                    // Each draw stretches a whole bank, never an object per thread.
+                    bool light=part==CityInteriorPart.LightWarp;
+                    for(int i=0;i<11;i++)
+                        B((2*i+(light?0:1)-10.5f)*Loom.Pitch,0,0,.034f,1,.027f,light?Canvas:InkBlue);
+                    break;
+                case CityInteriorPart.Heddle:
+                    B(0,-.024f,0,2.182f,.048f,.052f,Oak);
+                    for(int i=0;i<11;i++)
+                        B((2*i-10)*Loom.Pitch,-.178f,0,.018f,.179f,.023f,Straw);
+                    break;
+                case CityInteriorPart.Reed:
+                    for(int side=-1;side<=1;side+=2)
+                        B(0,side*.283f-.029f,0,1.893f,.058f,.063f,Walnut);
+                    for(int i=-11;i<=11;i++)
+                        B(i*Loom.Pitch,-.265f,0,.015f,.533f,.021f,0xb18952);
+                    for(int side=-1;side<=1;side+=2)
+                        B(side*.914f,-.289f,0,.058f,.598f,.061f,Pine);
+                    break;
+                case CityInteriorPart.Batten:
+                    B(0,-.031f,0,1.858f,.062f,.075f,Pine);
+                    for(int side=-1;side<=1;side+=2)B(side*.905f,-.039f,0,.049f,.083f,.092f,Bronze);
+                    break;
+                case CityInteriorPart.ReedArm:
+                    B(0,0,0,.058f,1,.059f,Oak);break;
+                case CityInteriorPart.WovenPanel:
+                    B(0,-1,0,1.681f,1,.033f,InkBlue);
+                    for(int i=-4;i<=4;i++)B(.176f*i,-1,-.022f,.068f,1,.022f,(i&1)==0?Teal:Canvas);
+                    for(int i=0;i<3;i++)B(0,-.937f+i*.067f,-.043f,1.687f,.038f,.025f,i==1?Terra:Straw);
+                    break;
                 case CityInteriorPart.Pot:
                     m.Drum(0,0,0,.215f,.207f,.319f,Terra,12,0xb76848);
                     m.Drum(0,.202f,0,.319f,.148f,.221f,Terra,12,0xb76848);

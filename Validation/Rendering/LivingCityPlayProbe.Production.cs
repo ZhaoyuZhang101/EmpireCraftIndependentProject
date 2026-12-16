@@ -11,6 +11,7 @@ using EC=EmpireCraft.Core;
 using Counter=Orbis.Flat.CityProvisions.Station;
 using Emergency=Orbis.Flat.CityInteriorMotion.Emergency;
 using Clinic=Orbis.Flat.CityInteriorMotion.Clinic;
+using Loom=Orbis.Flat.CityInteriorMotion.Loom;
 
 namespace Orbis.Flat
 {
@@ -155,6 +156,33 @@ namespace Orbis.Flat
             }
             Report($"CLINIC wrist gap={gap:F3}m handle error={stroke:F3}m travel={pull-rest:F3}m frames={LabourPose.Frames}");
             Check(gap<.115f && stroke<.02f && pull-rest>.164f,"floating wrist or stuck medicine drawer");
+        }
+
+        static void CheckLoom()
+        {
+            float clearance=1,front=0,back=0,reedGap=1;
+            int runs=0;
+            for(int i=0;i<480;i++)
+            {
+                var pick=new Loom(i/480f);
+                float x=Math.Abs(pick.Shuttle);
+                if(x<.86f+.122f)
+                {
+                    float room=Math.Abs(pick.Shed)*(Loom.Race-.054f-Loom.Front)/(Loom.Harness-Loom.Front);
+                    clearance=Math.Min(clearance,room-.059f-.014f-.054f*(Loom.Rear-Loom.Fell)/(Loom.Back-Loom.Front));
+                    if(i<240)front=Math.Max(front,pick.Shed);else back=Math.Min(back,pick.Shed);
+                }
+                if(Math.Abs(Loom.Race-pick.Reed)<.087f)
+                {
+                    runs++;
+                    reedGap=Math.Min(reedGap,x-.122f-.947f);
+                }
+            }
+            var last=new Loom(1);var start=new Loom(0);
+            Report($"LOOM shed={front:F3}/{back:F3}m min-thread={clearance:F3}m reed={reedGap:F3}m passes={runs}");
+            Check(front>.24f && back<-.24f && clearance>.005f && runs>0 && reedGap>.005f &&
+                last.Shuttle==start.Shuttle && last.Beat==start.Beat && last.Shed==start.Shed,
+                "loom hit a warp thread, reed or cycle seam");
         }
 
         static void CheckFlourTransfers()
@@ -570,6 +598,7 @@ namespace Orbis.Flat
             CheckRainTickets();
             CheckFlourTransfers();
             CheckClinicReach();
+            CheckLoom();
             CheckIndustrialMotion();
             CheckEmergencyMotion();
             CheckRetailMotion();
@@ -681,7 +710,7 @@ namespace Orbis.Flat
                         v.SetInteriorMode(1);
                         Restore();
                         int minute=use==CityInteriorUse.Factory?401:use==CityInteriorUse.Bakery?822:
-                            use==CityInteriorUse.Apothecary?935:958;
+                            use==CityInteriorUse.Apothecary?935:use==CityInteriorUse.Weave?979:958;
                         v.InteriorMinuteOverride=minute;
                         await CentreOn(site.Offset(new Vector2((float)b.Centre.X,(float)b.Centre.Y)),ppt*64);
                         await Wait(()=>v.StreetsOpaque && v.ResidentCount>0 && v.InteriorReveal<.005f,"production census",35);
@@ -697,6 +726,7 @@ namespace Orbis.Flat
                         {
                             CityInteriorUse.Factory=>6.903f,CityInteriorUse.Hospital=>7.216f,
                             CityInteriorUse.Mill=>1.551f,CityInteriorUse.Bakery=>3.991f,
+                            CityInteriorUse.Weave=>.411f,
                             CityInteriorUse.School=>24.342f,CityInteriorUse.TeaHouse=>5.15f,
                             CityInteriorUse.Coffee=>11.31f,CityInteriorUse.Forge=>6.061f,_=>6.18f
                         };
@@ -759,6 +789,24 @@ namespace Orbis.Flat
                                 Report($"CLINIC minute={beat.Item1} ticks={ticks} packs={v.InteriorFinishedPacks} {v.TradeCrew()}");
                                 Shot(shot+"-"+beat.Item2);
                             }
+                        }
+                        if(use==CityInteriorUse.Weave)
+                        {
+                            Check(v.LoomTurning && v.LoomCloth>.1f && v.InteriorShift.Used>loads,
+                                "weaver never took the loom or no thread was charged");
+                            float mid=v.LoomCloth;
+                            var people=v.ServingGuests();
+                            v.SeekProduction(1.468f);Step(0);Shot(shot+"-return");
+                            v.SeekProduction(.879f);Step(0);Shot(shot+"-pack");
+                            v.InteriorMinuteOverride=996;Step(0);Shot(shot+"-measure");
+                            float final=v.LoomCloth;
+                            Check(!v.LoomTurning && final>mid && v.InteriorShift.Made==loads,
+                                "woven panel disappeared before measuring or grew another order");
+                            v.InteriorMinuteOverride=1003;Step(0);Shot(shot+"-rethread");
+                            Check(!v.LoomTurning && v.LoomCloth==0 && v.InteriorShift.Made==loads+1 &&
+                                v.InteriorShift.Used==v.InteriorShift.Made && people.SequenceEqual(v.ServingGuests()),
+                                "a second panel started without a spindle or changed workers");
+                            Report($"LOOM panel={mid:F3}/{final:F3}/{v.LoomCloth:F3}m cloth={loads}->{v.InteriorShift.Made} {v.TradeCrew()}");
                         }
                         if(use==CityInteriorUse.Hospital)
                         {

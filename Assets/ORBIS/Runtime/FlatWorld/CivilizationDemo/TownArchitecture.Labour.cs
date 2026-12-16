@@ -13,7 +13,7 @@ namespace Orbis.Flat
             work=LabourPose.Stationary(work);
             if(work is LabourCycle.None or LabourCycle.Hoist or LabourCycle.Sort or LabourCycle.Converse
                 or LabourCycle.SitRest or LabourCycle.SitKeys or LabourCycle.Wash or LabourCycle.Knead
-                or LabourCycle.TakePulse or LabourCycle.SitPulse or LabourCycle.OpenDrawer
+                or LabourCycle.TakePulse or LabourCycle.SitPulse or LabourCycle.OpenDrawer or LabourCycle.BeatWeft
                 or LabourCycle.Push or LabourCycle.Rest or LabourCycle.SetShot or LabourCycle.Rebound or LabourCycle.Survey)return null;
             int id=(int)work;
             if(implements[id])return implements[id];
