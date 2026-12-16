@@ -64,6 +64,7 @@ public static class Program {
     case "--local-brush": LocalBrushRegression.Run(); break;
     case "--pioneer-stages": PioneerStageRegression.Run(); break;
     case "--city-boulevards": CityBoulevardRegression.Run(args); break;
+    case "--city-coast-fragments": CityBoulevardRegression.SurveyCoasts(args); break;
     case "--city-bridges": CityBridgeRegression.Run(); break;
     case "--city-chronicle": CityChronicleRegression.Run(); break;
     case "--city-growth": CityGrowthRegression.Run(args.Length>1 ? args[1] : null); break;

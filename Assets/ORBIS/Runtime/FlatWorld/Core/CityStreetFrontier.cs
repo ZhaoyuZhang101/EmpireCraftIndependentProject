@@ -109,11 +109,19 @@ namespace Orbis.Flat
             return count+rural;
         }
 
+        // Connect occupied grids first. Only then can an empty surveyed
+        // fragment be identified without removing a future ring approach.
+        int JoinDetachedGrids(CityGrowth city,CityParcelIndex property)
+        {
+            int joined=JoinIndustrialGrids(city,property);
+            return joined+RetireDetachedStreets(city,property);
+        }
+
         // GridDistrict leaves a green belt outside the wall. On a narrow
         // peninsula an entire industrial quarter can sit across that belt.
         // Keep the ordinary short infill rule. Once the lots are known, allow
         // one longer approach from a detached grid to an existing ring node.
-        int JoinDetachedGrids(CityGrowth city,CityParcelIndex property)
+        int JoinIndustrialGrids(CityGrowth city,CityParcelIndex property)
         {
             var g=city.Graph;
             if(city.Site.Terrain==null || city.Site.Twins.Length!=0 || city.Walls.Count==0)return 0;

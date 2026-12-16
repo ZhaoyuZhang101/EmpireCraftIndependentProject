@@ -20,6 +20,86 @@ internal static class CityBoulevardRegression
         public bool IsSteep(double x,double y)=>x< -305 || (x<-114 && y>67+.12*x);
     }
 
+    sealed class Coast : ICityCoastalGround,ICityRoadSurvey
+    {
+        public ICityGroundLimits StreetGround=>this;
+        readonly double phase;
+        readonly int shape;
+        public Coast(double theta,int form){phase=theta;shape=form;}
+        public bool IsWater(double x,double y){
+            double a=y-48*Math.Sin(x/96+phase);
+            if(shape==0)return Math.Abs(a)>205+96*Math.Cos(x/121+phase)-.08*x || x>740 ||
+                 (Math.Abs(a+.06*x)<28+6*Math.Cos(x/80) && x>145+18*Math.Sin(y/60));
+            if(shape==1)return x>300+112*Math.Sin(y/112+phase)+59*Math.Cos(y/71+phase) ||
+                 Math.Abs(a-220)<26+12*Math.Cos(x/74) && x> -260+28*Math.Sin(y/60);
+            return x*x+1.45*a*a>355*355+70500*Math.Sin(phase+Math.Atan2(y,x)*4) ||
+                (Math.Abs(a+.13*x)<12 && x>160+81*Math.Sin(y/130));
+        }
+        public bool StopRoad(double x,double y)=>IsSteep(x,y) || IsWater(x,y);
+        public bool IsSea(double x,double y)=>IsWater(x,y);
+        public bool IsSteep(double x,double y)=>x< -732 || (x<-375 && y>322+.12*x);
+    }
+
+    // --city-coast-fragments [count]. Evaluate the final, published plan,
+    // including the addresses. A rail crossing isn't a public road junction.
+    public static void SurveyCoasts(string[] args)
+    {
+        CheckClippedBypass();
+        CheckUnservedFragments();
+        int count=args.Length>1?int.Parse(args[1]):160;
+        if(count<=0)throw new ArgumentOutOfRangeException(nameof(count));
+        int streets=0,addresses=0,bridges=0,express=0,secondary=0,blind=0,empty=0;
+        for(int i=0;i<count;i++)
+        {
+            int shape=i%4,seed=i/4;
+            double phase=seed*.47;
+            var site=new CitySite{Terrain=shape==3?new Peninsula(phase):new Coast(phase,shape),
+                Seed=(ulong)(27+seed*4243),Form=(CityForm)(seed%3),HalfExtent=1200};
+            site.AddTrunks(.34,.13+Math.PI,-1.28,1.7);
+            var city=new CityGrowth(site);
+            city.Grow(0,600);city.Grow(1,1800);city.Grow(2,6400);
+            city.Grow(3,9800);city.Grow(4,19600);city.Grow(5,27700);
+            var g=city.Graph;
+            var layout=CityLayout.Build(city);
+            var houses=layout.Lots.SelectMany(l=>l.Buildings).Concat(layout.Facilities).ToArray();
+            layout.FinishApproaches(city);
+            var nodes=Enumerable.Range(0,g.Nodes.Count).ToArray();
+            var degree=new int[nodes.Length];
+            int Root(int id)
+            {
+                while(id!=nodes[id])id=nodes[id]=nodes[nodes[id]];
+                return id;
+            }
+            var roads=g.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToList();
+            foreach(var e in roads){nodes[Root(e.A)]=Root(e.B);degree[e.A]++;degree[e.B]++;}
+            var parts=roads.GroupBy(e=>Root(e.A)).OrderByDescending(z=>z.Sum(e=>(g.PB(e)-g.PA(e)).Length)).ToArray();
+            streets+=roads.Count;
+            addresses+=houses.Length;
+            bridges+=layout.Bridges.Count;
+            if(parts.Length==0 || houses.Length==0 || layout.Bridges.Any(d=>!g.Edges[d.Edge].Alive))
+                throw new Exception($"empty city or bridge without its road at coast {i}");
+            foreach(var group in parts.Skip(1))
+            {
+                secondary++;
+                bool served=group.Any(e=>houses.Any(b=>CityGeometry.SegmentDistance(b.Centre,g.PA(e),g.PB(e),out _)<
+                    Math.Max(b.Depth,b.Width)*.55+g.PavedHalfWidth(e.Class)+11));
+                if(served)continue;
+                empty++;
+                Console.WriteLine($"No frontage at coast {i}, roads {string.Join(",",group.Select(e=>e.Id))}");
+            }
+            foreach(var e in roads)
+            {
+                if(e.Era!=5 || e.Class!=StreetClass.Expressway)continue;
+                express++;
+                if(degree[e.A]==1 || degree[e.B]==1)blind++;
+            }
+        }
+        Console.WriteLine($"Coastal districts towns={count} roads={streets} buildings={addresses} bridges={bridges} "+
+            $"additional districts={secondary} without addresses={empty} beltways={express} blind={blind}");
+        if(empty!=0 || blind!=0 || count>=160 && (express==0 || bridges==0 || secondary==0))
+            throw new Exception("detached streets without addresses or blind new expressways");
+    }
+
     sealed class HiddenBrook : ICityCoastalGround
     {
         public bool IsWater(double x,double y)=>y>68 && Math.Abs(x-y+50)<2;
@@ -60,9 +140,59 @@ internal static class CityBoulevardRegression
             throw new Exception("repeated junction survey or graph reload moved a driveway");
     }
 
+    // A bend can have two, three or more edges even though neither end
+    // goes anywhere. A rail crossing splits it again without adding access.
+    static void CheckUnservedFragments()
+    {
+        var city=new CityGrowth(new CitySite{Terrain=new HiddenBrook(),HalfExtent=850,Seed=137}){Era=5};
+        var g=city.Graph;
+        g.PlanEra=5;g.Generation=6;
+        void Road(double x,double y,double a,double b,StreetClass kind,byte era=4)=>
+            g.Insert(new CityPoint(x,y),new CityPoint(a,b),kind,era);
+        Road(-110,0,110,0,StreetClass.Arterial,2);
+        Road(0,0,0,-40,StreetClass.Street);
+        // The west detached group folds round a bay, the east one is a
+        // small grid junction. Neither touches a street, gate or building.
+        Road(-215,-90,-215,-114,StreetClass.Lane,1);
+        Road(-215,-114,-203,-126,StreetClass.Lane,1);
+        Road(-203,-126,-184,-126,StreetClass.Lane,1);
+        Road(-195,-150,-195,-90,StreetClass.Rail);
+        Road(130,-90,199,-90,StreetClass.Arterial);
+        Road(166,-90,166,-133,StreetClass.Street);
+        // Do not sacrifice a bridge, a farm entry, an
+        // inhabited lane or a historical alignment for being short.
+        Road(-250,-218,-190,-218,StreetClass.Street);
+        Road(-190,-218,-157,-242,StreetClass.Lane,1);
+        Road(105,-243,161,-243,StreetClass.Street);
+        Road(-82,-311,-35,-311,StreetClass.Lane,2);
+        Road(168,-310,203,-311,StreetClass.Street);
+        g.Edges[g.Edges.Count-1].Bridge=true;
+        var l=new CityLayout();
+        var home=new CityLot{Zone=CityZone.Old};
+        home.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.House,Centre=new CityPoint(-228,-230),
+            Width=8,Depth=10,Footprint=CityGeometry.Quad(new CityPoint(-228,-230),new CityPoint(1,0),4,5)});
+        l.Lots.Add(home);
+        l.Lots.Add(new CityLot{Zone=CityZone.Field,
+            Outline=CityGeometry.Quad(new CityPoint(127,-264),new CityPoint(1,0),18,11).ToList()});
+        Road(-100,-416,-50,-416,StreetClass.Street);
+        city.Station=new CityPoint(-75,-435);
+        var keep=g.Edges.Where(e=>e.Alive && (e.Class==StreetClass.Rail ||
+            g.PA(e).Y> -60 || g.PA(e).Y< -160)).ToArray();
+        int ghosts=g.Edges.Count(e=>e.Alive)-keep.Length;
+        if(ghosts<6 || keep.Length<8)throw new Exception("invalid clipped street fixture");
+        l.FinishApproaches(city);
+        if(keep.Any(e=>!e.Alive) || g.Edges.Count(e=>e.Alive)!=keep.Length)
+            throw new Exception($"unserved coastal roads {g.Edges.Count(e=>e.Alive)-keep.Length}/{ghosts} remain or access was lost");
+        var bytes=g.Encode();
+        if(l.FinishApproaches(city)!=0 || !g.Encode().SequenceEqual(bytes) ||
+           !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
+            throw new Exception("repeated frontage pass changed the retained road sheet");
+    }
+
     public static void Run(string[] args)
     {
         CheckClippedBypass();
+        CheckUnservedFragments();
         int count=args.Length>1?int.Parse(args[1]):12;
         // A concave channel can cut a rectangle even though every corner
         // passes the inside test and the annex more than doubles its area.
