@@ -65,7 +65,7 @@ namespace Orbis.Editor
     m.SetTexture("_GeoTex",geo);m.SetFloat("_ProbeMode",1);Graphics.Blit(Texture2D.whiteTexture,rt,m);RenderTexture.active=rt;image.ReadPixels(new Rect(0,0,128,4),0,0);image.Apply();
     a=image.GetPixel(31,2);b=image.GetPixel(95,2);
     report+="\n"+(a.r>.99f&&b.r>.99f?"PASS":"FAIL")+" snow artwork extends into reconstructed dry part of coastal water cell; coverage="+a.r+","+b.r;
-    report+="\n"+SedimentChecks(m,geo);
+    report+="\n"+SedimentChecks(m,geo,info);
     File.WriteAllText("Documentation/LocalPlanetUpgrade/water-coast-regression.txt",report);
     if(report.Contains("FAIL"))throw new InvalidOperationException(report);
    }
@@ -74,7 +74,7 @@ namespace Orbis.Editor
 
   const int PatchSize=96;
 
-  static string SedimentChecks(Material material,Texture2D geo)
+  static string SedimentChecks(Material material,Texture2D geo,Texture2D info)
   {
    var report=new System.Collections.Generic.List<string>();
    var visual=new Texture2D(512,256,TextureFormat.RGBAFloat,false,true)
@@ -174,6 +174,77 @@ namespace Orbis.Editor
     float shelter=0;for(int i=0;i<bay.Length;i++)shelter+=bay[i].g-openStyle[i].g;
     shelter/=bay.Length;
     Check(shelter>.13f,"sheltered wet inlet accumulates more silt than exposed coast",shelter);
+
+    // A shallow reef beside a near-vertical ocean drop exposed the sampler
+    // cell boundaries in the three-city estuary. Probe the actual GPU path.
+    for(int y=0;y<256;y++)for(int x=0;x<512;x++)
+    {
+     float depth=x<211?5961:4;
+     samples[y*512+x]=new Color(-depth,.1f,depth,0);
+    }
+    visual.SetPixels(samples);visual.Apply();
+    material.SetVector("_CoastOrigin",new Vector4(210.3f,119,0,0));
+    var escarpment=Draw(8,openSea);
+    float maxError=0;
+    for(int x=0;x<PatchSize;x++)
+    {
+     float offset=(x+.5f)*1.4f/PatchSize-.7f;
+     float a=1-Mathf.Abs(offset);
+     float expected=4+(5961-4)*(offset<0?1-.5f*a*a:.5f*a*a);
+     maxError=Mathf.Max(maxError,Mathf.Abs(escarpment[x].g-expected));
+    }
+    // D3D11 allows eight fractional bits in bilinear weights.
+    Check(maxError<16,"continuous reef depth across the shelf break, maximum metre error",maxError);
+    material.SetVector("_CoastOrigin",new Vector4(210.81f,119,0,0));
+    float largestStep=0;
+    foreach(float sx in new[]{-.72f,.72f})
+    {
+     material.SetVector("_BedSun",new Vector4(sx,0,.65f,0));
+     var shelf=Draw(8,openSea);
+     for(int x=1;x<PatchSize;x++)
+      largestStep=Mathf.Max(largestStep,Mathf.Abs(shelf[x].r-shelf[x-1].r));
+    }
+    Check(largestStep<.025f,"no square light edge where the trench meets the reef",largestStep);
+
+    // The same step in the *colour* path must not survive the bed-normal fix.
+    // Retain the real metre samples for the bathymetry contours and SWE.
+    material.SetVector("_CoastOrigin",new Vector4(210.3f,119,0,0));
+    for(int y=0;y<256;y++)for(int x=0;x<512;x++)
+     samples[y*512+x]=new Color(x<211?5961:4,0,0,0);
+    geo.SetPixels(samples);geo.Apply();
+    material.SetTexture("_HydroA",geo);material.SetTexture("_HydroB",Texture2D.blackTexture);
+    var tags=new Color32[samples.Length];
+    foreach(byte kind in new byte[]{3,4})
+    {
+     for(int i=0;i<tags.Length;i++)tags[i]=new Color32(0,kind,0,0);
+     info.SetPixels32(tags);info.Apply();
+     var profile=Draw(13,openSea);
+     float change=0,wrong=0;
+     for(int x=0;x<PatchSize;x++)
+     {
+      float t=Mathf.Clamp01((x+.5f)*1.4f/PatchSize-.2f);
+      float expected=Mathf.Lerp(5961,4,t*t*(3-2*t));
+      wrong=Mathf.Max(wrong,Mathf.Abs(profile[x].g-expected));
+      if(x>0)change=Mathf.Max(change,Mathf.Abs(profile[x].r-profile[x-1].r));
+     }
+     Check(wrong<.3f,"metric depth preserved for water kind "+kind,wrong);
+     if(kind==3)
+     {
+      Check(change<.24f&&profile[0].r>12.5f&&profile[PatchSize-1].r<2.34f,
+          "continuous shallow-to-deep marine optical depth in stops",change);
+      material.SetFloat("_EarthPolarReady",1);
+      float earthError=MaxOffset(Draw(13,openSea));
+      Check(earthError<.001f,"measured Earth marine optics preserved",earthError);
+      material.SetFloat("_EarthPolarReady",0);
+     }
+     else Check(MaxOffset(profile)<.001f,"lake optics preserved",MaxOffset(profile));
+    }
+    float MaxOffset(Color[] row)
+    {
+     float top=0;
+     for(int x=0;x<PatchSize;x++)top=Mathf.Max(top,Mathf.Abs(row[x].b));
+     return top;
+    }
    }
    finally
    {

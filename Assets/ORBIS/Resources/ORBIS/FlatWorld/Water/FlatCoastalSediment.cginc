@@ -6,6 +6,7 @@ struct FlatCoastalSediment
     float shore;       // Positive offshore, in local beach artwork units.
     float beachScale;  // Artwork units per equatorial cell.
     float surveyDepthWeight; // Fraction of the optical bed supplied by the coastal survey.
+    float opticalOffset; // Applied only to generated marine colour, in metres.
     float coverage;
     float mud;
     float bar;
@@ -85,12 +86,17 @@ FlatCoastalSediment FlatCoastArtwork(float3 p,float3 seaward,float shore,float g
 }
 
 FlatCoastalSediment FlatCoastAt(float2 cell,float4 field,float4 basin,float wetSupport,
-                                float edge,float frozen,float clock,float beachScale)
+                                float edge,float frozen,float clock,float beachScale,float2 groundGrade)
 {
     float2 seaward;
     float groundShore=FlatMetricShore(cell,field.g,seaward);
     float shore=groundShore*beachScale;
-    float grade=length(FlatTerrainMetricGradient(cell,FlatHeightGradient(field.r,cell)))*(_MapSize.x/512);
+    // A grid cliff flattens to zero derivative at each Hermite knot. Testing
+    // ddx there painted a pixel-wide beach across even a deep escarpment.
+    // Use the same east/north survey as terrain lighting on generated maps.
+    // Keep surveyed Earth beaches tied to their sub-cell bed.
+    float2 localGrade=FlatTerrainMetricGradient(cell,FlatHeightGradient(field.r,cell));
+    float grade=length(lerp(groundGrade,localGrade,saturate(_EarthPolarReady)))*(_MapSize.x/512);
     float3 p=FlatDetailPosition(cell);
     float footprint=max(length(ddx(p)),length(ddy(p)));
     FlatCoastalSediment coast=(FlatCoastalSediment)0;
@@ -116,12 +122,6 @@ FlatCoastalSediment FlatCoastAt(float2 cell,float4 field,float4 basin,float wetS
     return coast;
 }
 
-FlatCoastalSediment FlatCoastAt(float2 cell,float4 field,float4 basin,float wetSupport,
-                                float edge,float frozen,float clock)
-{
-    return FlatCoastAt(cell,field,basin,wetSupport,edge,frozen,clock,1);
-}
-
 // Use the neighbouring measured depths for the bed normal and relative crest
 // height. A small sky fill preserves orientation at noon and in deep chart water.
 float FlatSeabedLight(float depth,float2 slope,float crest,float3 sun)
@@ -135,6 +135,45 @@ float FlatSeabedLight(float depth,float2 slope,float crest,float3 sun)
     return 1+saturate(_Relief)*clamp(light+form*.10,-.34,.27);
 }
 
+// A quadratic B-spline over the nine physical bed samples. Adjacent patches
+// share both height and normal. Bound each edge slope BEFORE interpolating:
+// a 4 m reef next to a 6 km drop must not turn the light on in one pixel as
+// the contribution from the trench approaches zero.
+float3 FlatShelfEdges(float3 a,float3 b)
+{
+    float3 span=40+.07*(a+b),stepMetres=b-a;
+    return stepMetres*rsqrt(span*span+.35*stepMetres*stepMetres);
+}
+float3 FlatShelfRow(float2 uv)
+{
+    float2 dx=float2(_MapSize.z,0);
+    return max(0,float3(FlatVisualSample(float4(uv-dx,0,0)).b,
+                        FlatVisualSample(float4(uv,0,0)).b,
+                        FlatVisualSample(float4(uv+dx,0,0)).b));
+}
+float3 FlatShelfWeights(float t)
+{
+    return float3(.5*(1-t)*(1-t),.5+t*(1-t),.5*t*t);
+}
+float FlatShelfProfile(float2 cell,out float2 grade,out float crest)
+{
+    float2 t=frac(cell),uv=(floor(cell)+.5)*_MapSize.zw,dy=float2(0,_MapSize.w);
+    float3 south=FlatShelfRow(uv-dy),centre=FlatShelfRow(uv),north=FlatShelfRow(uv+dy);
+    float3 x=FlatShelfWeights(t.x),y=FlatShelfWeights(t.y);
+    float depth=dot(y,float3(dot(x,south),dot(x,centre),dot(x,north)));
+    float3 w=float3(south.x,centre.x,north.x);
+    float3 c=float3(south.y,centre.y,north.y);
+    float3 e=float3(south.z,centre.z,north.z);
+    float2 low=float2(dot(y,FlatShelfEdges(w,c)),dot(x,FlatShelfEdges(south,centre)));
+    float2 high=float2(dot(y,FlatShelfEdges(c,e)),dot(x,FlatShelfEdges(centre,north)));
+    grade=FlatTerrainMetricGradient(cell,lerp(low,high,t))*(40+depth*.14);
+    // Difference between the spline and the linear chord, evaluated in
+    // the same bounded slope units. Both axes vanish at their own seam.
+    float2 f=min(t,1-t);
+    crest=dot(.5*f*f,high-low)*(70+depth*.23);
+    return depth;
+}
+
 float FlatSampleSeabed(float2 cell,float3 sun,out float bedDepth)
 {
     float2 uv=cell*_MapSize.zw;
@@ -142,12 +181,26 @@ float FlatSampleSeabed(float2 cell,float3 sun,out float bedDepth)
     float bed=grid.r;
     float2 surveySlope=0;
     float surveyWeight=FlatEarthRelief(uv,bed,surveySlope);
+    // Keep the spherical polar stencil and measured Earth bathymetry.
+    float geodesic=max(saturate(_EarthPolarReady),smoothstep(.28,.36,abs(uv.y-.5)));
+    float2 gridSlope=0;
+    float crest=0;
     bedDepth=max(0,grid.b+(grid.r-bed));
+    [branch] if(geodesic<1)
+    {
+        float shelf=FlatShelfProfile(cell,gridSlope,crest);
+        bedDepth=lerp(shelf,bedDepth,geodesic);
+    }
     if(_Relief<.01)return 1;
-    float4 west,east,south,north;FlatGroundSamples(uv,1,west,east,south,north);
-    float4 neighbours=max(0,float4(west.b,east.b,south.b,north.b));
-    float2 gridSlope=.5*float2(neighbours.y-neighbours.x,neighbours.w-neighbours.z);
-    float crest=dot(neighbours,float4(.25,.25,.25,.25))-max(0,grid.b);
+    [branch] if(geodesic>0)
+    {
+        float4 west,east,south,north;FlatGroundSamples(uv,1,west,east,south,north);
+        float4 neighbours=max(0,float4(west.b,east.b,south.b,north.b));
+        float2 polarSlope=.5*float2(neighbours.y-neighbours.x,neighbours.w-neighbours.z);
+        float polarCrest=dot(neighbours,float4(.25,.25,.25,.25))-max(0,grid.b);
+        gridSlope=lerp(gridSlope,polarSlope,geodesic);
+        crest=lerp(crest,polarCrest,geodesic);
+    }
     // Water depth increases in the opposite direction to bed elevation.
     return FlatSeabedLight(bedDepth,gridSlope*(1-surveyWeight)-surveySlope,crest*(1-surveyWeight),sun);
 }

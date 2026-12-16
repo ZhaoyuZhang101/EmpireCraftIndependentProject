@@ -13,6 +13,13 @@ Shader "Hidden/ORBIS/WaterCoastProbe"
  float4 _CoastBasin,_CoastCondition,_CoastOrigin,_BedSun;
  float4 frag(v2f_img i):SV_Target
  {
+  if(_ProbeMode>12.5)
+  {
+   float2 cell=_CoastOrigin.xy+float2(i.uv.x*1.4,0);
+   float support,offset;
+   float4 basin=FlatAreaWaterOptics(cell,_InfoTex,float4(.15,0,0,3),support,offset);
+   return float4(log2(1+max(0,basin.r+offset)),basin.r,offset,support);
+  }
   if(_ProbeMode>11.5)
   {
    float2 uv=_CoastOrigin.xy*_MapSize.zw;
@@ -47,7 +54,7 @@ Shader "Hidden/ORBIS/WaterCoastProbe"
    float shore=cell.y-128;
    float4 field=float4(-shore*_CoastCondition.x,shore,_CoastBasin.r,0);
    FlatCoastalSediment coast=FlatCoastAt(cell,field,_CoastBasin,_CoastCondition.w,-shore+_CoastCondition.z,
-                                        _CoastCondition.y,_WaterClock);
+                                        _CoastCondition.y,_WaterClock,1,float2(0,-_CoastCondition.x));
    if(_ProbeMode>8.5)
    {
     FlatWaterSurfaceData surface;

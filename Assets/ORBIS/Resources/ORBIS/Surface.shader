@@ -182,6 +182,7 @@ Shader "ORBIS/Surface"
      own=tex2D(_FlatOwners,tileUV);info=tex2D(_FlatInfo,tileUV)*255;
      float gridBed=field.r;
      terrainGradient=FlatFieldGradient(cell,0);
+     float2 coastGrade=terrainGradient;
      float2 surveyCoast;
      float surveyWeight=FlatEarthRelief(uv,field.r,terrainGradient,surveyCoast);
      float surveyStrait=FlatSurveyBasinShore(uv,cell,_FlatInfo,info.g,field.g,surveyCoast);
@@ -205,7 +206,8 @@ Shader "ORBIS/Surface"
      col=FlatEcotoneColor(col,cell,field.a,substrate.a);
      col=lerp(col,FlatSeasonGround(col,field.a,season),1-water);
      float wetSupport;
-     float4 basin=FlatAreaWaterOptics(cell,_FlatInfo,float4(field.b,mixing.g,mixing.b,floor(info.g+.5)),wetSupport);
+     float opticalOffset;
+     float4 basin=FlatAreaWaterOptics(cell,_FlatInfo,float4(field.b,mixing.g,mixing.b,floor(info.g+.5)),wetSupport,opticalOffset);
      if(surveyWeight>0&&wetSupport>0)basin.r=max(.15,basin.r+(gridBed-field.r));
      float surveyDepth=FlatEarthMarineOptics(uv,surveyCoast,field.r,surveyStrait,basin,wetSupport);
      lakeReceiver=step(.5,_Natural)*FlatLakeIceReceiver(basin.a,wetSupport,surveyLake,field.g,aa);
@@ -215,8 +217,9 @@ Shader "ORBIS/Surface"
      float marineSupport=wetSupport*saturate(4-basin.a);
      riverOverviewInk=riverInk*(1-closeRiver)*max(1-smoothstep(-.04,.08,field.g),channel.influence*marineSupport);
      float beachScale=FlatEarthBeachScale(surveyStrait*(1-surveyLake));
-     coast=FlatCoastAt(cell,field,basin,wetSupport,edgeDistance,0,_WaterClock,beachScale);
+     coast=FlatCoastAt(cell,field,basin,wetSupport,edgeDistance,0,_WaterClock,beachScale,coastGrade);
      coast.surveyDepthWeight=surveyDepth*(1-surveyLake);
+     coast.opticalOffset=opticalOffset;
      float sediment=FlatReachSediment(cell,channel,field.g,mixing.g);
      waterKind=basin.a;field.b=basin.r;mixing.gb=basin.gb;
      mixing.g=lerp(mixing.g,sediment,channel.influence);

@@ -210,10 +210,12 @@
     {
      rectifyMask=_EarthPolarReady>.5?(1-FlatPresentationSample(_EarthSurveyMask,i.uv,0).r):1;
      if(terrainView>.5)terrainGradient=FlatFieldGradientAndRectify(i.uv,rectifyMask,field);
+     else if(_WaterView>.5 && _EarthPolarReady<.5)terrainGradient=FlatFieldGradient(cell,0);
      surveyWeight=FlatEarthRelief(i.uv,field.r,terrainGradient,surveyCoast);
      surveyStrait=FlatSurveyBasinShore(i.uv,cell,_InfoTex,info.g,field.g,surveyCoast);
      surveyLake=FlatEarthLake(i.uv,info.g,surveyStrait,field.g);
     }
+    float2 coastGrade=terrainGradient;
     float edgeDistance;
     float aa=FlatEarthShoreAA(i.uv,clamp(.65/max(1,_PixelsPerTile),.008,.28),surveyStrait);
     float2 riverBank;
@@ -328,7 +330,8 @@
     if(_WaterView>.5)
     {
      float wetSupport;
-     float4 areaOptics=FlatAreaWaterOptics(cell,_InfoTex,float4(field.b,mixing.g,mixing.b,floor(info.g+.5)),wetSupport);
+     float opticalOffset;
+     float4 areaOptics=FlatAreaWaterOptics(cell,_InfoTex,float4(field.b,mixing.g,mixing.b,floor(info.g+.5)),wetSupport,opticalOffset);
      // Keep coastal optics, beaches and surf synchronized when high-latitude geodesic
      // rectification smooths the shoreline across narrow longitude cell boundaries.
      float polarRectify=smoothstep(.5235988,1.0471976,abs(i.uv.y-.5)*3.141592654)*rectifyMask*(1-saturate(surveyWeight));
@@ -362,8 +365,9 @@
      }
      float marineSupport=wetSupport*saturate(4-areaOptics.a);
      float beachScale=FlatEarthBeachScale(surveyStrait*(1-surveyLake));
-     FlatCoastalSediment coast=FlatCoastAt(cell,field,areaOptics,wetSupport,edgeDistance,frozen,_WaterClock,beachScale);
+     FlatCoastalSediment coast=FlatCoastAt(cell,field,areaOptics,wetSupport,edgeDistance,frozen,_WaterClock,beachScale,coastGrade);
      coast.surveyDepthWeight=surveyDepth*(1-surveyLake);
+     coast.opticalOffset=opticalOffset;
      FlatRiverSection channel=FlatRiverSectionAt(cell,river,field,riverBank);
      float sediment=FlatReachSediment(cell,channel,field.g,mixing.g);
      field.b=areaOptics.r;mixing.gb=areaOptics.gb;

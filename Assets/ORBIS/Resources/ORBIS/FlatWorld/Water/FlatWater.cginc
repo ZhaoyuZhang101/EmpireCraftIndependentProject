@@ -91,8 +91,9 @@ float3 FlatRiverMapColor(float2 cell,sampler2D semantic,float kind,float4 field,
     float channelInk=ink*(1-sea*lerp(1,lake,_RiverSurvey));
     return lerp(lerp(land,basin,sea),FlatColor(float3(.055,.31,.49)),channelInk);
 }
-float4 FlatAreaWaterOptics(float2 cell,sampler2D semantic,float4 fallback,out float wetSupport)
+float4 FlatAreaWaterOptics(float2 cell,sampler2D semantic,float4 fallback,out float wetSupport,out float opticalOffset)
 {
+    opticalOffset=0;
     float2 p=cell-.5,b=floor(p),t=frac(p);t=t*t*(3-2*t);
     float4 weights=float4((1-t.x)*(1-t.y),t.x*(1-t.y),(1-t.x)*t.y,t.x*t.y);
     float4 kinds;
@@ -108,17 +109,31 @@ float4 FlatAreaWaterOptics(float2 cell,sampler2D semantic,float4 fallback,out fl
     wetSupport=wet;
     [branch] if(wet<=1e-6)return fallback;
     float4 optics=0;
+    float opticalStops=0;
     [unroll] for(int k=0;k<4;k++)
     {
         float2 uv=(b+float2(k==1||k==3?1.5:.5,k>=2?1.5:.5))*_MapSize.zw;
         float depth=tex2Dlod(_HydroA,float4(uv,0,0)).r;
         float4 mixing=tex2Dlod(_HydroB,float4(uv,0,0));
         optics+=float4(max(.15,depth),saturate(mixing.g),saturate(mixing.b),step(3.5,kinds[k]))*weights[k];
+        opticalStops+=log2(1+max(.15,depth))*weights[k];
     }
     // A reconstructed shoreline extends wet metadata across its dry semantic
     // cells. Normalization keeps land zeros and river depths out of basin optics.
     optics/=wet;optics.a+=3;
+    // The marine palette is logarithmic. A tiny fraction of a 6 km drop
+    // otherwise turns a shallow reef opaque at the last texel. Interpolate
+    // the optical path in the same space, using the existing wet taps.
+    // Never change the actual depth used by probes, contours or reflections.
+    float polar=smoothstep(.28,.36,abs(cell.y*_MapSize.w-.5));
+    float weight=(1-max(saturate(_EarthPolarReady),polar))*saturate(4-optics.a);
+    opticalOffset=(exp2(opticalStops/wet)-1-optics.r)*weight*smoothstep(0,.08,wet);
     return optics;
+}
+float4 FlatAreaWaterOptics(float2 cell,sampler2D semantic,float4 fallback,out float wetSupport)
+{
+    float unused;
+    return FlatAreaWaterOptics(cell,semantic,fallback,wetSupport,unused);
 }
 float4 FlatAreaWaterOptics(float2 cell,sampler2D semantic,float4 fallback)
 {
@@ -891,7 +906,8 @@ float3 FlatWaterShadeCore(float2 cell,float4 mixing,float4 field,float3 bottom,f
     // 1.5-cell shore fade. Keep its littoral band tied to ground distance.
     float lakeShore=field.g*lerp(1,kilometresPerCell,saturate(_EarthLakeReady));
     float bankProfile=lerp(smoothstep(0,1.5,opticalShore),smoothstep(0,.65,lakeShore),basinLake);
-    float basinDepth=lerp(entranceDepth,max(.15,field.b),bankProfile);
+    float shelfWeight=(1-saturate(swe.weight))*(1-coast.surveyDepthWeight)*ocean;
+    float basinDepth=lerp(entranceDepth,max(.15,field.b+coast.opticalOffset*shelfWeight),bankProfile);
     float depth=lerp(basinDepth,channelDepth,river);
     // A small depositional bar modulates only the optical path through the
     // very shallow sandy apron. Inlet depths and the shoreline mask stay exact.
