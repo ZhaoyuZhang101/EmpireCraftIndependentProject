@@ -35,8 +35,8 @@ namespace Orbis.Flat
         internal Mesh PoseMesh => bodyMesh.sharedMesh;
         internal MaterialPropertyBlock PoseProperties => properties;
         internal static Texture PoseAtlas => assets?.PoseAtlas;
-        // A live map keeps the shared atlas warm between visits, without constructing
-        // any resident or loading any art before the first street-level visit.
+        // The shared kit can be prepared once per live map. No resident
+        // exists until there is a real assignment or a visible street.
         internal static void RetainCache() => owners++;
         internal static void ReleaseCache()
         {
@@ -272,16 +272,14 @@ namespace Orbis.Flat
                 public Mesh Mesh;
             }
 
-            public SharedAssets()
+            public SharedAssets(TextAsset source=null,Shader shader=null,TextAsset costumes=null)
             {
                 using var timing=prepareAtlas.Auto();
-                TextAsset source,costumes;
-                Shader shader;
                 using(loadResources.Auto())
                 {
-                    source = Resources.Load<TextAsset>(ResourcePath + "Pingmin");
-                    shader = Resources.Load<Shader>(ResourcePath + "HanPixel");
-                    costumes = Resources.Load<TextAsset>(ResourcePath + "ResidentWardrobe");
+                    if(!source)source = Resources.Load<TextAsset>(ResourcePath + "Pingmin");
+                    if(!shader)shader = Resources.Load<Shader>(ResourcePath + "HanPixel");
+                    if(!costumes)costumes = Resources.Load<TextAsset>(ResourcePath + "ResidentWardrobe");
                 }
                 if (!source || !shader || !costumes) throw new InvalidOperationException("Missing town resident resources.");
                 wardrobe = costumes.bytes;

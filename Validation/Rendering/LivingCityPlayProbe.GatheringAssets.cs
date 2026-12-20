@@ -5,11 +5,26 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using UnityEngine;
+using UnityEngine.Rendering;
+using System.Threading.Tasks;
 
 namespace Orbis.Flat
 {
     internal readonly partial struct LabourPose
     {
+        internal static int CompareWorkTexture(Texture tex)
+        {
+            var request=AsyncGPUReadback.Request(tex,0);
+            request.WaitForCompletion();
+            if(request.hasError)throw new InvalidDataException("labour atlas readback failed");
+            var gpu=request.GetData<ushort>().AsReadOnlySpan();
+            var expected=new Rows[Count*Channels];
+            Pack(expected,null);
+            var words=MemoryMarshal.Cast<Rows,ushort>(expected.AsSpan());
+            if(!gpu.SequenceEqual(words))throw new InvalidDataException("worker texture differs from the authored movement");
+            return words.Length;
+        }
+
         internal static string CheckAtlasRows()
         {
             var staged=preparation?.Ready;
@@ -70,6 +85,17 @@ namespace Orbis.Flat
                 return $"base={n}/{indices} sockets={sockets.Length}";
             }
 
+            internal int VerifyStagedArt()
+            {
+                if(!Material || !poses || !ramps || !labourAtlas || identityCache==null || identityOutfits.Count==0)
+                    throw new InvalidDataException("incomplete resident preparation");
+                if(original || identityCache.Count!=0)
+                    throw new InvalidDataException("kit prepared a resident mesh");
+                foreach(var outfit in outfits.Values)
+                    if(outfit.Mesh)throw new InvalidDataException("kit prepared family outfits");
+                return LabourPose.CompareWorkTexture(labourAtlas);
+            }
+
             internal string CheckWardrobeRanges()
             {
                 if(identityCache==null)LoadIdentities();
@@ -94,6 +120,8 @@ namespace Orbis.Flat
             }
         }
 
+        internal static int CheckIdleKit()=>assets?.VerifyStagedArt()??-1;
+
         internal static string CheckFieldWardrobe()
         {
             RetainCache();
@@ -102,8 +130,26 @@ namespace Orbis.Flat
         }
     }
 
+    public sealed partial class TownCivilizationDemo
+    {
+        internal bool PreparingResidents=>residentPreparation!=null;
+    }
+
     public static partial class LivingCityPlayProbe
     {
+        static async Task CheckWorkKit()
+        {
+#if UNITY_EDITOR_WIN
+            if(SystemInfo.processorCount<6 || SystemInfo.systemMemorySize<8192 ||
+                SystemInfo.graphicsMemorySize<2048 || !SystemInfo.supportsAsyncGPUReadback)return;
+            await Wait(()=>!demo.PreparingResidents,"staging of shared resident assets",12);
+            int halves=HanTownVillager.CheckIdleKit();
+            Check(halves>0 && demo.FieldCrews.VisibleCount==0 && !demo.InStreets,
+                "worker or unprepared wardrobe at globe scale");
+            Report($"WORK KIT ready, {halves} GPU halves exact, no resident meshes or trips at globe scale");
+#endif
+        }
+
         static string ValidateGatheringAssets()=>
             $"GATHERING {LabourPose.CheckAtlasRows()} {HanTownVillager.CheckFieldWardrobe()}";
     }

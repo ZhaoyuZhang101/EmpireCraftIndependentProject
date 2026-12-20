@@ -46,6 +46,7 @@ namespace Orbis.Flat
         readonly TownGroundPaving paving = new TownGroundPaving();
         TownDemoHud hud;
         TownGatheringMapLayer gathering;
+        HanTownVillager.Preparation residentPreparation;
         float outdoorZoomUntil, crewZoomUntil;
         TownArmyMapLayer armies;
         TownBattlefieldView activeBattle;
@@ -153,6 +154,7 @@ namespace Orbis.Flat
         {
             host = app; empire = core; map = renderer; nav = app.Navigation; cameraView = camera;
             HanTownVillager.RetainCache(); residentCacheHeld = true;
+            residentPreparation=HanTownVillager.Preparation.Begin();
             gameObject.layer = ObjectLayer;
             tileAngle = Mathf.PI * 2 / core.Width;
             paths = new TownAstarNavigation(transform);
@@ -673,6 +675,7 @@ namespace Orbis.Flat
             if (nav.MovingResident>=0) UpdateTrackedResident();
             else UpdateTrackedShipment();
             ProfileTownPhase("surveys");
+            if(residentPreparation?.Advance()==true)residentPreparation=null;
             AdvanceSurveys();
             AdvanceHousing();
             ProfileTownPhase("background");
@@ -1383,6 +1386,7 @@ namespace Orbis.Flat
             CloseCityWindow();
             SetDetail(null); StopWork(); paths?.Dispose(); gathering?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose(); streetView?.Dispose(); cityMaps?.Dispose();
             foreach (var view in views.Values) view.Dispose();
+            residentPreparation=null;
             if (residentCacheHeld) { HanTownVillager.ReleaseCache(); residentCacheHeld = false; }
             hud?.DisposeBattleHud();
             views.Clear(); hud?.Root.RemoveFromHierarchy();

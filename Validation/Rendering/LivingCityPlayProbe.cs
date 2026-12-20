@@ -1928,6 +1928,7 @@ namespace Orbis.Flat
 
         static async Task CheckLabour()
         {
+            await CheckWorkKit();
             Report(ValidateGatheringAssets());
             // Bind-pose lengths, planted soles and end effectors, independent of
             // the photographic checks. These are the actual frames sent to the GPU.

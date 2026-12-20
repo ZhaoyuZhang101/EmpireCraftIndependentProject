@@ -468,6 +468,7 @@ namespace Orbis.Flat
             }
         }
         static Preparation preparation;
+        internal static bool Prepared=>preparation?.Ready!=null;
 
         internal static void Stage()
         {
