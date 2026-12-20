@@ -60,7 +60,7 @@ public static class Program
                 RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.CapitalDistricts(); RulesChecks.CapitalCalendar(); RulesChecks.DistrictJourneys();
                 RulesChecks.CitySpacingAndEnvelopeChecks(); RulesChecks.DistrictMigrations(); RulesChecks.MultiProvinceSharedCityNameChecks();
                 RulesChecks.VillageIndependenceAndSuffixChecks(); RulesChecks.OpeningSettlements(); RulesChecks.NaturalProvincePolitics();
-                RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery(); RulesChecks.SiegeHungerEnds();
+                RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownGarrisonDuty(); RulesChecks.TownWallArtillery(); RulesChecks.SiegeHungerEnds();
                 RulesChecks.NomadSeasons(); RulesChecks.NomadRaid();
                 RulesChecks.AW3Phase0(); RulesChecks.ParchmentPolitics(); RulesChecks.AW3Phase1ASchools(); RulesChecks.AW3Phase1BCourt();
                 RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.DistrictWorkCrews(); RulesChecks.EeWarfare(); RulesChecks.EmpireRoads();
