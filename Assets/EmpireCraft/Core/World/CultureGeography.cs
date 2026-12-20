@@ -251,6 +251,36 @@ namespace EmpireCraft.Core
                 var into = regions.Where(r => r != lone).OrderBy(r => r.Min(o => w.Distance(o.Capital.Tile, realm.Capital.Tile))).First();
                 into.Add(realm); regions.Remove(lone);
             }
+            // A sparse one-seat-per-province start can leave a broad mainland
+            // clump after the singleton pass. Keep at least four cultural
+            // centres possible globally without breaking up isolated pairs.
+            if (w.Map.Preset != TerrainPreset.Earth && w.Map.NaturalProvinces != null)
+            {
+                int limit = Math.Max(4, w.LiveRealms.Count / 4);
+                for (int i = 0; i < regions.Count; i++)
+                {
+                    var group = regions[i];
+                    if (group.Count <= limit) continue;
+                    // Split between the most distant seats, using wrapped map
+                    // distance. Both halves retain at least a pair of neighbours.
+                    var a = group[0]; var b = group[1];
+                    float longest = -1;
+                    for (int j = 0; j < group.Count; j++)
+                    for (int k = j + 1; k < group.Count; k++)
+                    {
+                        float d = w.Distance(group[j].Capital.Tile, group[k].Capital.Tile);
+                        if (d <= longest) continue;
+                        a = group[j]; b = group[k]; longest = d;
+                    }
+                    float Side(Realm r) => w.Distance(r.Capital.Tile, a.Capital.Tile) - w.Distance(r.Capital.Tile, b.Capital.Tile);
+                    var ordered = group.OrderBy(Side).ThenBy(r => r.Id).ToList();
+                    int low = Math.Max(2, Math.Min(group.Count / 2, group.Count - limit));
+                    int split = Math.Clamp(ordered.Count(r => Side(r) < 0), low, group.Count - low);
+                    regions[i] = ordered.GetRange(0, split);
+                    regions.Insert(i + 1, ordered.GetRange(split, group.Count - split));
+                    i--; // Long irregular landmasses may need another division.
+                }
+            }
             return regions;
         }
 
