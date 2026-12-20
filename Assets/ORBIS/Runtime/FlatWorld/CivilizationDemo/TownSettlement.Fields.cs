@@ -110,6 +110,8 @@ namespace Orbis.Flat
         readonly Queue<FieldSurvey> fieldQueue=new(),villageQueue=new();
         readonly Dictionary<string,CitySizes> farmSizes=new();
         FieldSurvey measuring;
+        bool fieldSurveyUsed;
+        int consecutiveFields;
         int nextFarmReview;
         double reviewDay=double.NaN;
 
@@ -164,13 +166,18 @@ namespace Orbis.Flat
 
         void AdvanceSurveys()
         {
+            fieldSurveyUsed=false;
             SurveyFields();
+            // The two offices share a single layout worker. A stale result
+            // still occupies that slot until the detached calculation ends.
+            if(checkingHomes?.Job?.IsCompleted==false)return;
             if(measuring==null)
             {
                 if(villageQueue.Count==0 && fieldQueue.Count==0)return;
                 measuring=villageQueue.Count>0?villageQueue.Dequeue():fieldQueue.Dequeue();
             }
             var item=measuring;var s=item.Site;var town=item.Town;
+            fieldSurveyUsed=item.Layout!=null;
             if(item.Layout!=null && !item.Layout.IsCompleted)return;
             if(item.Key!=town.FieldSurveyKey || !states.TryGetValue(s.Key,out var live) || live!=town)
             {measuring=null;return;}
@@ -183,6 +190,11 @@ namespace Orbis.Flat
             if(item.Layout!=null)
             {
                 measuring=null;town.FieldPending=false;
+                if(item.Layout.IsCanceled)
+                {
+                    town.FieldSurveyKey=0;ReviewFields(town);
+                    return;
+                }
                 if(item.Layout.IsFaulted)
                 {
                     town.FieldSurveyKey=0;
@@ -193,6 +205,15 @@ namespace Orbis.Flat
                 town.RegisterFarm(farm,true);
                 return;
             }
+            // During a continuous backlog leave every third terrain slice
+            // for a selected register. Keep both deadlines independent and
+            // spend only one of them per frame, even on a paused calendar.
+            if(checkingHomes!=null && !EmpireSimulation.InMonth(empire))
+            {
+                if(consecutiveFields==2)return;
+                consecutiveFields++;
+            }
+            fieldSurveyUsed=true;
             long deadline=Timer.GetTimestamp()+Math.Max(1L,Timer.Frequency/1200);
             item.Terrain??=new CityViewTerrain.Survey(town,CityViewTerrain.MapHalfExtent,catalog.Sites);
             if(!item.Terrain.Advance(deadline))return;

@@ -229,12 +229,31 @@ namespace Orbis.Flat
                 ToPhase(CityUpgradeSchedule.Steps);
                 int housingWood=local.Wood,stone=local.Stone;
                 var steps=(int[])EC.CityExtension.GetGrowthSteps(ledger).Clone();
-                await Wait(()=>EC.CityExtension.InfillResidents(ledger)>0,"receipt without a visible city",90);
+                var watch=new TownCivilizationDemo.HousingWatch(town);
+                try
+                {
+                    await Wait(()=>
+                    {
+                        watch.Observe(demo);
+                        return EC.CityExtension.InfillResidents(ledger)>0;
+                    },"receipt without a visible city",90);
+                }
+                finally{Report(watch.Timing);}
                 int places=EC.CityExtension.InfillResidents(ledger),buildings=EC.CityExtension.InfillAddresses(ledger);
                 Check(!demo.InStreets && places>=3*buildings && buildings>0 && ledger.GetPopulationMaximum()==opening+places &&
                     local.Wood==housingWood && local.Stone==stone && ledger.Population==population &&
                     steps.SequenceEqual(EC.CityExtension.GetGrowthSteps(ledger)),"housing was double-billed or the census changed");
                 Report($"HOUSING delivered buildings={buildings} residents={places} limit={ledger.GetPopulationMaximum()} outside city");
+                var original=EC.CityExtension.GetOrCreate(ledger,true).infill_housing;
+                long due=town.HousingNextCheck;
+                await Wait(()=>
+                {
+                    Check(!watch.Resampling(demo) && !demo.InStreets &&
+                        EC.CityExtension.GetOrCreate(ledger,true).infill_housing==original,
+                        "same plots queued another terrain survey or replaced a paid receipt");
+                    return town.HousingNextCheck>due;
+                },"offscreen housing recheck with the game clock stopped",20);
+                Report("HOUSING repeat review preserved the original receipt without resampling");
                 CityMapLayer.PreviewEra=-1;
                 await CentreOn(site.Location,unit*.72f);
                 var housingChart=await Print("housing");
@@ -249,6 +268,7 @@ namespace Orbis.Flat
                 Check(shown==census && window.Facts.Contains("补建住宅") &&
                     ledger.GetPopulationMaximum()==opening+places && local.Wood==housingWood && ledger.Population==population,
                     "visiting a home changed the municipal register");
+                Check(watch.Timely(demo.ChartSites.Count),"housing starved behind fields or ran two layout workers");
                 return;
             }
             await CentreOn(site.Location,unit*.72f);
