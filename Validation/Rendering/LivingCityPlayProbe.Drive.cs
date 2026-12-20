@@ -594,6 +594,9 @@ namespace Orbis.Flat
             var round=new StreetRound();
             int vsync=QualitySettings.vSyncCount, limit=Application.targetFrameRate;
             QualitySettings.vSyncCount=0;Application.targetFrameRate=-1;
+#if UNITY_EDITOR
+            bool measureMaps=CityMapLayer.MeasurePublications;
+#endif
             Report("STREET tick source=live");
             Report($"BENCH {cam.pixelWidth}x{cam.pixelHeight} {SystemInfo.processorType} RAM={SystemInfo.systemMemorySize} MB, {(Application.isEditor?"Editor Play":"Windows player")}, original vSync={vsync} cap={limit}");
             try
@@ -609,7 +612,20 @@ namespace Orbis.Flat
                         app.SetFieldSaveTestPause(true);
                         double midday=.5-s.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                         app.World.Day+=midday-Math.Floor(midday);
+#if UNITY_EDITOR
+                        // Include the worker and the queued survey in the diagnostic
+                        // run only. Restoring before the wheel avoids rail profiling
+                        // in the moving trace and leaves formal Drive runs untouched.
+                        if(Mode=="TraceDrive")CityMapLayer.MeasurePublications=true;
+#endif
                         double cold=await MeasureStep(s,ppt,2.35f,"cold-entry");
+#if UNITY_EDITOR
+                        if(Mode=="TraceDrive")
+                        {
+                            CityMapLayer.MeasurePublications=measureMaps;
+                            Report($"COLD-MAP {s.Key} {demo.CityMaps?.MapTiming(s.Key)}");
+                        }
+#endif
                         round.MaxCold=Math.Max(round.MaxCold,cold);
                         Report($"START {s.Key} {s.Name} E{demo.Streets.Plan.Era} day={app.CalendarDay:F3} ready={cold:F3}s");
                         app.SetFieldSaveTestPause(false);
@@ -729,6 +745,9 @@ namespace Orbis.Flat
             }
             finally
             {
+#if UNITY_EDITOR
+                CityMapLayer.MeasurePublications=measureMaps;
+#endif
                 QualitySettings.vSyncCount=vsync;Application.targetFrameRate=limit;
                 site=original;
             }
