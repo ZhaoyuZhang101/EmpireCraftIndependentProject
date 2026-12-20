@@ -217,9 +217,12 @@ internal static class CityUpgradeLayoutRegression
             var a=new CityPoint(23.47,-9.72)*sign;var b=new CityPoint(24.92,-4.96)*sign;
             radial.city.Graph.Insert(a,b,StreetClass.Lane,1);
         }
+        var graph=radial.city.Graph;
+        var first=graph.Edges.First(e=>e.Alive);
+        graph.Edges.Add(new StreetEdge{Id=graph.Edges.Count,A=first.B,B=first.A,Class=first.Class});
         var roads=CityLayout.StageUpgrade(old.city,old.layout,radial.city,radial.layout,9,Steps).layout.UpgradeRoads;
         Check(roads.Count==2 && roads.Select(r=>r.UpgradeJob).Distinct().Count()==2 &&
-            roads.All(r=>(r.GradedEnd-r.B).Length<1e-6),"opposite radial streets shared one crew address");
+            roads.All(r=>(r.GradedEnd-r.B).Length<1e-6),"opposite radial streets shared one crew address or duplicate chords were billed twice");
         Console.WriteLine("Upgrade single cottage 23/95/119 paid shifts, mirrored road orders distinct");
     }
 
@@ -303,6 +306,56 @@ internal static class CityUpgradeLayoutRegression
         }
     }
 
+    static void CheckStation((CityGrowth city,CityLayout layout) old,(CityGrowth city,CityLayout layout) target)
+    {
+        var prior=new UrbanSurvey(37,3,12,-1,4500,-1,0,CountryTrade.None,CityForm.Grid,false);
+        var next=new UrbanSurvey(37,4,16,-1,8600,-1,0,CountryTrade.None,CityForm.Grid,false);
+        var order=new CityUpgradeSchedule(prior);
+        order.Request(next);
+        long job=0;
+        var stages=new List<int>();var images=new HashSet<int>();
+        var rails=new Dictionary<long,int>();
+        var stop=target.city.PassengerTerminal;
+        Check(stop!=null,"station test requires a planned stop");
+        for(int phase=0;phase<=CityLayout.OpenUpgradeRoads;phase++)
+        {
+            var frame=CityLayout.StageUpgrade(old.city,old.layout,target.city,target.layout,phase,Steps,prior,next);
+            var layout=frame.layout;
+            if(phase>0)Check(layout.MatchesUpgrade(order),"lost the active survey identity");
+            var track=layout.UpgradeRoads.Where(r=>r.Kind==StreetClass.Rail);
+            foreach(var r in track)
+            {
+                rails.TryGetValue(r.UpgradeJob,out int seen);
+                int course=r.Progress<34?1:r.Progress<67?2:4;
+                Check((r.SteelFraction>0)==(course==4) && r.SteelFraction<=1,"floating or incomplete rails");
+                rails[r.UpgradeJob]=seen|course;
+            }
+            var b=layout.UpgradeStation;
+            if(phase<6 || phase>=CityLayout.OpenUpgradeRoads)
+            {
+                Check(b==null && layout.UpgradeTerminal==null,"stale building order after station handover");
+                continue;
+            }
+            Check(b!=null && layout.UpgradeTerminal==stop && b.UpgradeJob>0,"missing station works");
+            if(job==0)job=b.UpgradeJob;
+            Check(job==b.UpgradeJob && b.UpgradeActive(phase) && !b.UpgradeActive(10) &&
+                frame.city.PassengerTerminal==null && !Houses(layout).Contains(b),"premature station service or lost crew");
+            Check(!CityLayout.OnRoad(frame.city.Graph,b.Footprint) &&
+                Houses(layout).All(other=>!CityGeometry.ConvexOverlap(other.Footprint,b.Footprint)) &&
+                b.Footprint.All(q=>CityGeometry.Contains(stop.Plot,q)),"station project outside plot or over road");
+            stages.Add(b.Construction);
+            var layer=CityMapRaster.Render(frame.city,layout,160,23,true,windowCentre:b.Centre);
+            int hash=0;foreach(byte colour in layer)hash=unchecked(hash*31+colour);
+            images.Add(hash);
+        }
+        Check(stages.SequenceEqual(new[]{1,1,2,3}) && images.Count>=3,"missing station course or unchanging map");
+        Check(rails.Count>0 && rails.Values.All(n=>n==7),"track skipped ballast, sleepers or steel");
+        var replay=CityLayout.StageUpgrade(old.city,old.layout,target.city,target.layout,7,Steps,prior,next);
+        order.Advance(order.TotalWork,(w,s)=>true);
+        Check(!replay.layout.MatchesUpgrade(order),"completed order received a crew");
+        Console.WriteLine($"Upgrade station {rails.Count} track panels with all three lifts, {stages.Count} active shifts");
+    }
+
     internal static void Run()
     {
         CheckBlock();
@@ -320,6 +373,7 @@ internal static class CityUpgradeLayoutRegression
         CheckSeries("expansion",town,expanded);
         CheckSeries("capital",expanded,capital);
         CheckSeries("railway",walled,railway,true);
+        CheckStation(walled,railway);
         Console.WriteLine("PASS staged city layouts");
     }
 }

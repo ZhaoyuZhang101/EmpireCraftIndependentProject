@@ -16,6 +16,7 @@ namespace Orbis.Flat
         public readonly bool Bridge;
         // Formation reaches a junction before the last compaction pass.
         public readonly CityPoint GradedEnd;
+        public float SteelFraction=>Kind!=StreetClass.Rail || Progress<67?0:(Progress-66)/33f;
 
         internal CityUpgradeRoad(CityPoint a,CityPoint b,StreetClass kind,double width,long job,int progress,bool bridge,double fraction)
         {
@@ -28,6 +29,13 @@ namespace Orbis.Flat
     {
         public IReadOnlyList<CityUpgradeRoad> UpgradeRoads {get;private set;}=Array.Empty<CityUpgradeRoad>();
         public const int OpenUpgradeRoads=10;
+        public CityBuilding UpgradeStation {get;private set;}
+        public CityRailTerminal UpgradeTerminal {get;private set;}
+        public bool UpgradePlatform {get;private set;}
+        UrbanSurvey? tenderFrom,tenderTo;
+        public bool MatchesUpgrade(CityUpgradeSchedule order)=>
+            order?.Pending==true && tenderFrom.HasValue && tenderTo.HasValue &&
+            tenderFrom.Value.SamePlan(order.Built) && tenderTo.Value.SamePlan(order.Target);
         internal double UpgradeExtent {get;private set;}
         internal IReadOnlyList<GradedBlock> UpgradeBlocks {get;private set;}=Array.Empty<GradedBlock>();
         internal int UpgradeGrading {get;private set;}
@@ -72,7 +80,8 @@ namespace Orbis.Flat
             (int)(((long)steps*OpenUpgradeRoads+CityUpgradeSchedule.Steps-1)/CityUpgradeSchedule.Steps);
 
         public static (CityGrowth city,CityLayout layout) StageUpgrade(CityGrowth previous,CityLayout oldLayout,
-            CityGrowth target,CityLayout newLayout,int step,int steps)
+            CityGrowth target,CityLayout newLayout,int step,int steps,
+            UrbanSurvey? from=null,UrbanSurvey? to=null)
         {
             if(steps<1)throw new ArgumentOutOfRangeException(nameof(steps));
             if(step>=steps || previous==null || oldLayout==null)return (target,newLayout);
@@ -84,10 +93,13 @@ namespace Orbis.Flat
             var survey=editions.Get(previous,oldLayout,target,newLayout,ticks);
             int phase=Math.Clamp((int)((long)step*ticks/steps),1,ticks-1);
             bool open=phase>=survey.Open;
-            return (open?target:previous,survey.Print(oldLayout,newLayout,phase,open,target));
+            var print=survey.Print(oldLayout,newLayout,phase,open,target);
+            print.tenderFrom=from;
+            print.tenderTo=to;
+            return (open?target:previous,print);
         }
 
-        sealed class UpgradeSurvey
+        sealed partial class UpgradeSurvey
         {
             internal readonly int Duration,Open;
             const int Courses=3,FirstClear=Courses+1;
@@ -260,6 +272,15 @@ namespace Orbis.Flat
                     foreach(var b in lot.Buildings)
                         if(Managed(b))standing.Add(b.Footprint);
                 SurveyRoads(previous.Graph,target.Graph,seed,standing,clearance,target.Site.Centre,after);
+                var present=previous.PassengerTerminal;
+                if(target.PassengerTerminal is CityRailTerminal stop &&
+                    (present==null || !present.Stop.Equals(stop.Stop) || !present.Axis.Equals(stop.Axis) ||
+                    present.Hall!=stop.Hall || present.Covered!=stop.Covered))
+                {
+                    station=stop;
+                    headhouse=StationBay(previous,target,oldGround,standing,stop,out platform);
+                    if(headhouse!=null)stationJob=Job(seed,Shape(headhouse),5);
+                }
             }
 
             // Survey continuous coverage. Splitting an existing avenue in
@@ -339,6 +360,7 @@ namespace Orbis.Flat
                 CityParcelIndex standing,CityParcelIndex[] clearance,CityPoint centre,CityLayout after)
             {
                 var pieces=new List<(double,double)>();
+                var quoted=new HashSet<long>();
                 var access=Access(old,next,centre);
                 var queue=new List<(double reach,long job,int edge,int clear,bool reverse)>();
                 foreach(var edge in next.Edges)
@@ -358,6 +380,9 @@ namespace Orbis.Flat
                     if(reverse)(a,b)=(b,a);
                     ulong key=Position(Position((ulong)edge.Class,a),b);
                     long job=Job(seed,key,edge.Bridge?4:3);
+                    // A rounded junction can leave two coincident survey
+                    // chords. There is only one strip of earth to grade.
+                    if(!quoted.Add(job))continue;
                     int clear=1;
                     for(int i=LastClear;i>=FirstClear;i--)
                         if(clearance[i]?.BlocksApproach(a,b,width+.12)==true){clear=i;break;}
@@ -372,6 +397,9 @@ namespace Orbis.Flat
                     var a=next.PA(edge);var b=next.PB(edge);
                     if(q.reverse)(a,b)=(b,a);
                     int begin=Math.Max(q.clear,1+(int)((long)i*(Open-2)/queue.Count));
+                    // All track leads need time for ballast, sleepers and
+                    // both rails after clearing the last condemned address.
+                    if(edge.Class==StreetClass.Rail)begin=Math.Min(begin,LastClear);
                     roads.Add(new RoadOrder(a,b,edge,next.PavedHalfWidth(edge.Class),new Order(q.job,begin)));
                     int day=Math.Max(1,begin*OpenUpgradeRoads/Open);
                     if(!starts.TryGetValue(a,out int at) || at>day)starts[a]=day;
@@ -425,6 +453,7 @@ namespace Orbis.Flat
                 result.Facilities.AddRange(source.Facilities);
                 Copy(source,open,true);
                 Copy(open?before:after,!open,false);
+                PrintStation(result,phase);
 
                 if(!open && roads.Count>0)
                 {

@@ -799,6 +799,30 @@ namespace Orbis.Flat
                 var b=work.GradedEnd;
                 var across=(work.B-a).Normalized.Perp;
                 double r=Math.Min(work.HalfWidth,CityStreetInk.Radius(work.Kind,work.HalfWidth)*1.36);
+                if(work.Kind==StreetClass.Rail)
+                {
+                    Line(a,b,r,(125,102,81),.83,236);
+                    Line(a,b,r*.79,work.Progress<34?((byte)199,(byte)162,(byte)128):
+                        ((byte)164,(byte)159,(byte)149),.56,246);
+                    if(work.Progress<34)continue;
+                    int ties=Math.Clamp((int)((b-a).Length/Math.Max(1.5,2.9*mpp)),1,256);
+                    var shoulder=across*1.32;
+                    for(int j=0;j<ties;j++)
+                    {
+                        var tie=CityPoint.Lerp(a,b,(j+.5)/ties);
+                        Line(tie-shoulder,tie+shoulder,.13,(111,83,62),.40);
+                    }
+                    if(work.SteelFraction>0)
+                    {
+                        var tip=CityPoint.Lerp(a,b,work.SteelFraction);
+                        for(int sign=-1;sign<=1;sign+=2)
+                        {
+                            var offset=across*(sign*.72);
+                            Line(a+offset,tip+offset,.13,(72,87,106),.43);
+                        }
+                    }
+                    continue;
+                }
                 Line(a,b,r,(140,111,81),.76,226);
                 Line(a,b,r*.76,work.Progress<55?((byte)213,(byte)167,(byte)107):
                     ((byte)212,(byte)193,(byte)163),.48,248);
@@ -1321,6 +1345,17 @@ namespace Orbis.Flat
                         Rebuild(start-normal,end-normal,start+normal,end+normal,fence);
                     }
                 }
+            }
+            if(layout.UpgradeStation is CityBuilding station && layout.UpgradeTerminal is CityRailTerminal planned)
+            {
+                if(layout.UpgradePlatform)
+                {
+                    double half=station.Construction==1?5:station.Construction==2?11.5:17.5;
+                    var pad=CityGeometry.Quad(planned.Stop-planned.Outward*3.09,planned.Axis,half,1.31);
+                    Fill(pad,(192,173,148));
+                    Outline(pad,.15,(123,98,73),.38);
+                }
+                BuildingWork(station);
             }
             if (city.PassengerTerminal is CityRailTerminal terminal)
             {
