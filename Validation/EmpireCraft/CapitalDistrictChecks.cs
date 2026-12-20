@@ -6,9 +6,9 @@ using Orbis.Flat;
 
 public static partial class RulesChecks
 {
-    static EmpireWorld DistrictPlain(int count = 6)
+    static EmpireWorld DistrictPlain(int count = 6,int timber = 18)
     {
-        var world = PioneerFixture(population:12000, timber:18, prepareMap:PartitionPlain);
+        var world = PioneerFixture(population:12000, timber:timber, prepareMap:PartitionPlain);
         for (int i=1; i<=count; i++)
             Check(GodOps.ClaimTileByGod(world,world.Cities[0],world.Map.Index(18+i*2,16),out var reason),
                 "District survey requires a connected belt of empty provinces: " + reason);
@@ -23,7 +23,9 @@ public static partial class RulesChecks
         GameData.Folder=DataFolder();
         RuleData.Load();
         WorldLaws.Reset();
-        var world=DistrictPlain(0);
+        // Fund just this migration. A second autonomous expedition has its
+        // own slot and travel tests below.
+        var world=DistrictPlain(0,PioneerSettlementSystem.FoundingTimber);
         var city=world.Cities[0];
         world.Month=3;
         int tile=world.Map.Index(21,16);
@@ -102,6 +104,7 @@ public static partial class RulesChecks
         owner.SetCulture(han); c.SetCulture(han);
         var ids=ProvinceSettlementSystem.OwnedNaturalProvinces(w,c);
         var initial=c.Name;
+        string streetName=c.StreetSurveyName;
         string Title(int id)=>ParchmentProvinceLabels.ProvinceName(w,id);
         Check(ids.Count==5 && ids.All(id=>Title(id)==initial),
             "All five provinces must use the name of their own capital by default.");
@@ -145,9 +148,11 @@ public static partial class RulesChecks
         WorldOps.TransferCity(w,c,owner);
         Check(c.Name=="临安" && Title(ids[4])=="临安" && ParchmentProvinceLabels.ProvinceNameForRealm(w,ids[4],foreign)=="Nova",
             "Each sovereign culture recovers its own name.");
+        Check(c.StreetSurveyName==streetName && c.Name!=streetName,"Renaming districts must not reroll the street network.");
         var stored=EmpireSave.Encode(w);
         var loaded=EmpireSave.Decode(stored,w.Map);
         loaded.Activate();
+        Check(loaded.Cities[c.Id].StreetSurveyName==streetName,"The first street survey must survive changing sovereigns and saving.");
         Check(ProvinceSettlementSystem.OwnedNaturalProvinces(loaded,loaded.Cities[c.Id]).All(id=>
             ParchmentProvinceLabels.ProvinceName(loaded,id)==loaded.Cities[c.Id].Name) &&
             loaded.Cities[c.Id].GetCityName()=="临安","Display suffixes must not disturb synchronized names across a save.");
@@ -226,7 +231,7 @@ public static partial class RulesChecks
         GameData.Folder=DataFolder();
         RuleData.Load();
         WorldLaws.Reset();
-        var near=DistrictPlain(1);
+        var near=DistrictPlain(1,timber:0);
         var seat=near.Cities[0];
         var village=ProvinceSettlementSystem.FoundSubordinateInCapital(near,seat,near.Map.Index(21,16),out _,
             SubordinateSettlementStage.Town,manual:true);
@@ -341,6 +346,39 @@ public static partial class RulesChecks
         PopulationBridge.After(reloaded);
         Check(Math.Abs(mother.Population-total)<.02 && CityPopulationSystem.GetTotal(child)==0 &&
             reloaded.People.All(person=>person.City!=child),"A merger moves the census exactly once, including named residents.");
+        CheckProvinceOwners(reloaded);
+        reloaded=EmpireSave.Decode(bytes,world.Map);
+        reloaded.Activate();
+        child=reloaded.CityAt(tile);
+        // The new seat must also open a real route on the calendar while
+        // still under reunification protection. No camera or manual order.
+        var cargo=FlatHarvestResources.Of(reloaded.Map);
+        FlatHarvestResources.StoreCargo(reloaded.Map,child.Realm.Id,child.Id,
+            new TownCargo{Wood=6,Grain=120});
+        int stockBefore=cargo.CityStock(child.Id).Wood;
+        double headBefore=child.Population;
+        reloaded.Month++;
+        ProvinceSettlementSystem.MonthTick(reloaded);
+        var firstParty=reloaded.Pioneers.SingleOrDefault(p=>p.SourceCityId==child.Id);
+        Console.WriteLine($"Daughter capital pop={headBefore}, holdings={CityExpansionPatch.ProvinceCount(child)}, parties={reloaded.Pioneers.Count}");
+        Check(firstParty!=null && ProvinceSettlementSystem.SlotsUsed(child)==1 &&
+            reloaded.CityAt(firstParty.DestinationTile)==child && reloaded.Map.NaturalProvinces.ProvinceAt(firstParty.DestinationTile)!=pid &&
+            RuralSettlementSystem.At(firstParty.DestinationTile%reloaded.Map.Width,firstParty.DestinationTile/reloaded.Map.Width)==null,
+            "A new capital can reserve a neighboring county before its first autonomous expedition settles.");
+        Check(cargo.CityStock(child.Id).Wood==stockBefore-PioneerSettlementSystem.FoundingTimber &&
+            Math.Abs(child.Population+firstParty.Population-headBefore)<.02,"Independent expeditions pay their own bills once.");
+        int plots=CityExpansionPatch.ProvinceCount(child);
+        ProvinceSettlementSystem.MonthTick(reloaded);
+        Check(CityExpansionPatch.ProvinceCount(child)==plots && ProvinceSettlementSystem.SlotsUsed(child)==1,
+            "The monthly growth fold and settlement pass never claim twice.");
+        for(int month=0;month<12 && reloaded.Pioneers.Any(p=>p.SourceCityId==child.Id);month++)
+        {reloaded.Month++;PioneerSettlementSystem.Month(reloaded);}
+        int arrival=firstParty.DestinationTile;
+        var landing=RuralSettlementSystem.At(arrival%reloaded.Map.Width,arrival/reloaded.Map.Width);
+        Check(landing!=null && ProvinceSettlementSystem.StageOf(landing)==SubordinateSettlementStage.Hamlet &&
+            RuralSettlementSystem.CityOf(landing)==child && child.Realm==reloaded.Cities[0].Realm &&
+            ProvinceSettlementSystem.SlotsUsed(child)==1 && Math.Abs(child.Population+landing.settled_migrants-headBefore)<.02,
+            "The first expedition of the new capital takes root in its own province, still in its original realm.");
         CheckProvinceOwners(reloaded);
         reloaded=EmpireSave.Decode(bytes,world.Map);
         reloaded.Activate();

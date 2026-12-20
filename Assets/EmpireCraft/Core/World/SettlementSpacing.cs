@@ -104,6 +104,11 @@ namespace EmpireCraft.Core
             // Include the sub-tile displacement chosen by TryFooting on each
             // shore. At a pole this band may cover every longitude in a row.
             bool opening = survey is OpeningSurvey;
+            // Founders still need the large strategic reserve. Later expeditions
+            // enter a surveyed district. Use the very same metre as their real
+            // buildings and crops, in addition to a two-tile strategic gap.
+            bool district=village && !opening && map.NaturalProvinces!=null;
+            if(district)foot=DistrictFootprint.Project(map,foot);
             double widestGap = !village ? TownBelt : opening ? FarmBelt : Headland * 2;
             room = widestGap;
             // In a live campaign, founding the next settlement also draws a
@@ -113,7 +118,9 @@ namespace EmpireCraft.Core
             // survey has no existing farm rights yet.
             double farmRange=!opening && rural?.Count>0 ?
                 (CityLayout.FarmLaneReach+Yard)/(village?.5:.38):0;
-            int reach = (int)Math.Ceiling(Math.Max(radius + Stockade + widestGap,farmRange) * SettlementGround.MetreInTiles + 1);
+            double metresToTiles=district ? DistrictFootprint.TilesPerMetre : SettlementGround.MetreInTiles;
+            int reach = (int)Math.Ceiling(Math.Max(radius + Stockade + widestGap,farmRange) * metresToTiles + 1);
+            if(district)reach=Math.Max(reach,3);
             double lat = Math.Min(Math.PI * .5, Math.Abs(foot.Latitude) + (reach + 1) * unit);
             int east = Math.Min(map.Width / 2, (int)Math.Ceiling(reach / Math.Max(.0001, Math.Cos(lat))) + 1);
             for (int dy = -reach; dy <= reach; dy++)
@@ -126,10 +133,11 @@ namespace EmpireCraft.Core
                     bool city = owner >= 0 && world.Cities[owner].Tile == near && world.Cities[owner].Alive;
                     bool farm = rural?.Contains(near) == true;
                     if (!city && !farm && reserved?.Contains(near) != true) continue;
-                    if (near == tile) return false;
+                    if (near == tile || district && world.Distance(tile,near)<2f) return false;
                     bool found = survey != null ? survey.Footing(near,farm,out var other) :
                         SettlementGround.TryFooting(map,near,farm,out other);
                     if (!found) continue;
+                    if(district)other=DistrictFootprint.Project(map,other);
                     double theirRadius = Stockade;
                     bool planted=false;
                     if (farm)
