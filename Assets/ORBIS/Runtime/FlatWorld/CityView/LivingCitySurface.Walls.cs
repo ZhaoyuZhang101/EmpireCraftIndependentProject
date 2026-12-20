@@ -14,6 +14,9 @@ namespace Orbis.Flat
         static readonly Unity.Profiling.ProfilerMarker timeHeritage=new("ORBIS.Walls.Heritage");
         Dictionary<int,Mesh> wallArt => activeArt.Walls;
         List<CityStreetWallPlan> rings,entranceWalls;
+        CityGateStandard gateStandard;
+        internal Vector3 StandardWind => (districtOwner??this).squareWind;
+        internal float StandardClock => WatchTime;
         CitySiegeMarks marks;
         int taken;
         int closedSides;
@@ -88,6 +91,7 @@ namespace Orbis.Flat
             if(changed) { ReleaseRoutes();ClearTransit(); }
             AlignAssault();
             PrepareGarrison();
+            bool checkedFlag=false,flyFlag=false;
             foreach (var ring in rings)
             {
                 UpdateTwinVisibility(ring);
@@ -163,7 +167,20 @@ namespace Orbis.Flat
                     }
                     PortalsDrawn++;
                     if (finest && gateTier>1 && !course.FramedGate)
-                        Enqueue(Part(WallPart.Standard,gateTier),Matrix4x4.TRS(at+Vector3.up*(gateHeight+5.6f),rot,Vector3.one));
+                    {
+                        if(!checkedFlag)
+                        {
+                            checkedFlag=true;
+                            gateStandard??=new CityGateStandard(false);
+                            flyFlag=gateStandard.Fly(site?.City,Time.unscaledTime,WatchTime,StandardWind,WatchRain);
+                        }
+                        if(flyFlag)
+                        {
+                            var mast=at+Vector3.up*CityGateStandard.Foot(gateTier,region);
+                            Enqueue(Part(WallPart.Standard,gateTier),Matrix4x4.TRS(mast,rot,Vector3.one));
+                            Enqueue(gateStandard.Cloth,Matrix4x4.Translate(mast));
+                        }
+                    }
                     DrawGateGear(gate,at,rot,gateTier,k);
                     DrawWatch(gate,at,rot,gateTier,first);
                     if(ring.Rank==0)DrawGateVisits(gate,gateTier);
@@ -204,6 +221,8 @@ namespace Orbis.Flat
         }
         void ReleaseWalls()
         {
+            if(gateStandard!=null)ReleaseModel(gateStandard.Cloth);
+            gateStandard=null;
             ReleaseWallJoins();
             ReleaseCountryPost();
             ResetGateWorks();

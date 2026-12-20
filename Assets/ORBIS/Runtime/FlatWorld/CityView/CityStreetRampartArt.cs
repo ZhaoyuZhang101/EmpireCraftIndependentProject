@@ -367,9 +367,6 @@ namespace Orbis.Flat
                     break;
                 case WallPart.Standard:
                     b.Box(0,0,0,.12f,3.32f,.12f,timber);
-                    b.Box(.83f,2,0,1.68f,1.14f,.055f,east?0xa1261e:sand?0x196571:0x273c62);
-                    b.Box(.51f,2,0,.14f,1.14f,.067f,0xe6ac47);
-                    b.Box(.83f,2.5f,0,1.68f,.14f,.069f,0xe6ac47);
                     b.Drum(0,3.31f,0,.18f,.3f,0,0xdcb76a);
                     break;
             }

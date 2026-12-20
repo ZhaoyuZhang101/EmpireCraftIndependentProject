@@ -126,6 +126,11 @@ namespace Orbis.Flat
                 System.Math.Abs(windAtDay-world.Day)<.002)return plumeWind;
             windAtDay=world.Day;
             windAtSecond=time;
+            return plumeWind=RegionalWind(site,world);
+        }
+
+        internal static Vector3 RegionalWind(TownSite site,WorldData world)
+        {
             float u=(float)PlanetCoordinateSystem.MapU(site.Location);
             float v=(float)PlanetCoordinateSystem.MapV(site.Location);
             var air=world.Moisture;
@@ -141,7 +146,7 @@ namespace Orbis.Flat
                 var storm=world.Cyclones.SampleSurfaceWind(u,v,world.Day);
                 if(storm.Active)wind+=new Vector3(storm.EastMs,0,storm.NorthMs)*.072f;
             }
-            return plumeWind=Vector3.ClampMagnitude(wind*1.42f,1.85f);
+            return Vector3.ClampMagnitude(wind*1.42f,1.85f);
         }
 
         // Draw rags of smoke above the fire, so the camera's ordinary street

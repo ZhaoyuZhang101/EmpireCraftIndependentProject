@@ -1,0 +1,199 @@
+// -cityMode GateFlags in a disposable, paused play session.
+#if UNITY_EDITOR
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using EmpireCraft.Core;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        internal CityGateStandard ProbeStandard => gateStandard;
+        internal Vector3 ProbeMast(CityPoint centre)
+        {
+            if(gateStandard!=null && groups.TryGetValue(gateStandard.Cloth,out var draws))
+            foreach(var matrix in draws)
+            {
+                var point=matrix.MultiplyPoint3x4(Vector3.zero);
+                if(Math.Abs(point.x-centre.X)<.03 && Math.Abs(point.z-centre.Y)<.03)return point;
+            }
+            throw new InvalidOperationException("No national standard submitted for gate "+centre);
+        }
+    }
+
+    public sealed partial class CityViewStage
+    {
+        internal CityGateStandard ProbeStandard => gateStandard;
+    }
+
+    public static partial class LivingCityPlayProbe
+    {
+        static PolityFlags.Picture FlagSource(City city) =>
+            PolityFlags.FlagOf(city.World,city.World.Chronicle.ActiveForRealm(city.Realm.Id).PolityId);
+
+        static void CheckFlagPixels(CityGateStandard standard,City city,string label)
+        {
+            var face=FlagSource(city);
+            var pattern=standard?.Pattern;
+            Check(face!=null && pattern?.Source==face,label+" has a different flag from the nation panel");
+            var colours=standard.Cloth.colors32;
+            var pixels=new int[face.Width*face.Height];
+            Check(colours.Length==pattern.Patches.Count*4 && colours.Length>0,label+" wrong cloth vertex count");
+            for(int i=0;i<pattern.Patches.Count;i++)
+            {
+                var p=pattern.Patches[i];
+                var c=colours[4*i];
+                Check(c.a==255 && colours[4*i+1].Equals(c) && colours[4*i+2].Equals(c) &&
+                    colours[4*i+3].Equals(c) && p.Left/CityGateFlagPattern.Fold==(p.Right-1)/CityGateFlagPattern.Fold,
+                    label+" blended a colour or crossed a fold");
+                for(int y=p.Top;y<p.Bottom;y++)
+                for(int x=p.Left;x<p.Right;x++)
+                {
+                    int at=y*face.Width+x;
+                    Check(pixels[at]==0,label+" overlapping flag colours");
+                    pixels[at]=1+(c.r<<16 | c.g<<8 | c.b);
+                }
+            }
+            var rgba=face.Rgba;
+            for(int i=0;i<pixels.Length;i++)
+            {
+                int j=i*4;
+                int wanted=rgba[j+3]<128 ? 0 : 1+(rgba[j]<<16 | rgba[j+1]<<8 | rgba[j+2]);
+                Check(pixels[i]==wanted,label+" wrong texel "+i);
+            }
+            Report($"FLAG {label} realm={city.Realm.Id} pixels={pixels.Length} patches={pattern.Patches.Count} colours={pixels.Distinct().Count()}");
+        }
+
+        static void CheckFlagSuccession(City city)
+        {
+            var world=city.World;
+            var other=world.Cities.First(c=>c.Alive && c.Realm?.Alive==true && c.Realm!=city.Realm &&
+                world.Chronicle.ActiveForRealm(c.Realm.Id) is { } p &&
+                PolityFlags.SpecOf(world,p.PolityId)?.Realm==c.Realm.Id && FlagSource(c)!=null);
+            var record=world.Chronicle.ActiveForRealm(other.Realm.Id);
+            var original=record.RulingClanId;
+            // A detached city tests transfer without changing a single owner
+            // in the world. Restore the paused test chronicle before yielding.
+            var test=new City {World=world,Realm=city.Realm};
+            var flag=new CityGateStandard(false);
+            try
+            {
+                flag.Fly(test,0,0,Vector3.right,0);
+                var old=flag.Pattern.Source;
+                test.Realm=other.Realm;
+                flag.Fly(test,.01f,0,Vector3.right,0);
+                CheckFlagPixels(flag,test,"transfer");
+                Check(old!=flag.Pattern.Source,"unchanged flag after transfer");
+                old=flag.Pattern.Source;
+                record.RulingClanId=Math.Max(0,original)+8192;
+                flag.Fly(test,.5f,0,Vector3.right,0);
+                CheckFlagPixels(flag,test,"succession");
+                Check(old!=flag.Pattern.Source,"unchanged flag after succession");
+                var first=flag.Cloth.vertices;
+                flag.Fly(test,.6f,.12f,Vector3.right,0);
+                Check(!flag.Cloth.vertices.SequenceEqual(first),"flag did not ripple");
+                test.Realm=null;
+                Check(!flag.Fly(test,.7f,.12f,Vector3.right,0) && flag.Cloth.vertexCount==0,
+                    "unowned city retained a flag");
+            }
+            finally
+            {
+                record.RulingClanId=original;
+                UnityEngine.Object.Destroy(flag.Cloth);
+            }
+        }
+
+        static async Task CheckGateFlags()
+        {
+            app.SetFieldSaveTestPause(true);
+            var era=CityMapLayer.PreviewEra;
+            var day=app.World.Day;
+            LivingCitySurface view=null;
+            try
+            {
+                CityMapLayer.PreviewEra=2;
+                double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=noon-Math.Floor(noon);
+                float ppt=Mathf.PI*2/app.World.Width/site.Scale;
+                await CentreOn(site.Location,ppt*4.5f);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.Plan.Era==2 &&
+                    demo.Streets.Paved && demo.Streets.Rings?.Count>0,"historic walls",65);
+                view=demo.Streets;
+                var forward=view.Frame.Forward;
+                var gate=view.Rings.Where(r=>!r.Timber).SelectMany(r=>r.Portals.Where(g=>view.DutyGate(r,g) &&
+                    !view.Plan.Layout.WallAt(g.Centre).FramedGate)).OrderBy(g=>forward.x*g.Outside.X+forward.z*g.Outside.Y).First();
+                var centre=new Vector2((float)gate.Centre.X,(float)gate.Centre.Y);
+                await CentreOn(site.Offset(centre*CityViewTerrain.TownMetresPerCityMetre),ppt*25);
+                await Frames(10);
+                var mast=view.ProbeMast(gate.Centre);
+                CheckFlagPixels(view.ProbeStandard,site.City,"street");
+                Report($"FLAG gate={gate.Centre} mast={mast} wind={view.StandardWind} rain={view.StreetRainAmount}");
+                Shot("gate-nation-day");
+                // Use a crosswind for the close image, then reverse that same
+                // measured wind under a saturated precipitation column.
+                view.SurveySquare=true;
+                view.ProbeWind=view.Frame.Right;
+                view.Column(Color.clear);
+                var ground=view.Frame.Ground(view.Frame.Screen(mast+Vector3.up*2.35f));
+                await CentreOn(site.Offset(new Vector2(ground.x,ground.z)*CityViewTerrain.TownMetresPerCityMetre),ppt*68);
+                await Wait(()=>view.StreetRainAmount<.01f,"dry flag",12);
+                await Frames(8);
+                view.ProbeMast(gate.Centre);
+                Shot("gate-nation-detail");
+                var tip=view.ProbeStandard.Cloth.vertices.OrderByDescending(p=>Vector3.Dot(p,view.ProbeWind)).First();
+                Check(Vector3.Dot(tip,view.ProbeWind)>1.75f,"cloth failed to follow crosswind");
+                using(var stage=new CityViewStage(1600,900))
+                {
+                    stage.SetGateNation(site,demo);
+                    stage.Load(view.Plan.City,view.Plan.Layout,site.ArchitectureFamily);
+                    stage.FromPlan(gate.Centre,17);
+                    stage.Orbit((float)Math.Atan2(-view.ProbeWind.z,view.ProbeWind.x)*Mathf.Rad2Deg,-29);
+                    stage.Tick();
+                    Check(stage.DetailedBuckets>0,"panorama missing detailed gate");
+                    CheckFlagPixels(stage.ProbeStandard,site.City,"panorama");
+                    ChronicleShot(stage,"gate-nation-panorama");
+                }
+                var face=FlagSource(site.City);
+                var texture=new Texture2D(face.Width,face.Height,TextureFormat.RGBA32,false,false);
+                try
+                {
+                    texture.LoadRawTextureData(face.Rgba);
+                    var source=texture.GetPixels32();
+                    for(int y=0;y<face.Height;y++)
+                        texture.SetPixels32(0,face.Height-y-1,face.Width,1,source.Skip(y*face.Width).Take(face.Width).ToArray());
+                    texture.Apply();
+                    File.WriteAllBytes(Path.Combine(Folder,"gate-nation-source.png"),texture.EncodeToPNG());
+                }
+                finally { UnityEngine.Object.Destroy(texture); }
+                app.World.Day+=.5;
+                view.ProbeWind=-view.ProbeWind;
+                view.Column(new Color(1,.4f,0,.94f));
+                await Wait(()=>view.StreetRainAmount>.9f,"gate rain",14);
+                view.ProbeAdvanceFilm(5);
+                await Frames(12);
+                view.ProbeMast(gate.Centre);
+                CheckFlagPixels(view.ProbeStandard,site.City,"rain-night");
+                var wet=view.ProbeStandard.Cloth.vertices.OrderByDescending(p=>Vector3.Dot(p,view.ProbeWind)).First();
+                Check(Vector3.Dot(wet,view.ProbeWind)>1.7f && Vector3.Dot(wet,view.ProbeWind)<tip.magnitude &&
+                    Vector3.Dot(wet,view.ProbeWind)<Vector3.Dot(tip,-view.ProbeWind)-.05f,"rain or wind reversed incorrectly");
+                Shot("gate-nation-rain-night");
+                CheckFlagSuccession(site.City);
+            }
+            finally
+            {
+                app.World.Day=day;
+                CityMapLayer.PreviewEra=era;
+                if(view!=null)
+                {
+                    view.SurveySquare=false;
+                    if(view.WeatherFixture)UnityEngine.Object.Destroy(view.WeatherFixture);
+                    view.WeatherFixture=null;
+                }
+            }
+        }
+    }
+}
+#endif

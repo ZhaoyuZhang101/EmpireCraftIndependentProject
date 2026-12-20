@@ -556,6 +556,8 @@ namespace Orbis.Flat
                     float width=(float)gate.Width,stretch=width/(wood?5.5f:8.4f);
                     var gateway=GatePart(frame?WallPart.GateFrame:WallPart.Gate,tier);
                     AddModel(bucket,gateway,at,rot,new Vector3(stretch,1,1));
+                    if(!wood && !frame && gateNation?.City!=null)
+                        AddGateStandard(bucket,GatePart(WallPart.Standard,tier),at,rot,tier,region);
                     var timber=CityStreetCraft.Ink(0x795236);
                     var board=CityStreetCraft.Ink(0xb88853);
                     var wallCol=wood?timber:CityStreetCraft.Ink(frame?baseStone:stone);
@@ -732,6 +734,7 @@ namespace Orbis.Flat
         void Clear(bool keepHistory=false)
         {
             ForgetPreview(keepHistory);
+            gateStandard=null;
             foreach (var go in parts) { go.SetActive(false); Free(go); }
             foreach (var mesh in meshes) Free(mesh);
             pioneer = null; pioneerLane = null; paidSites = 0;
@@ -785,6 +788,7 @@ namespace Orbis.Flat
             Vector3 eye = stageCam.transform.position; int detailed = 0;
             GeometryUtility.CalculateFrustumPlanes(stageCam,planes);
             AdvancePreview();
+            UpdateGateStandards();
             foreach(var bucket in buckets.Values)LandscapePass(bucket,eye,ref detailed);
             FlushCranes();
             PanoramaTrain();

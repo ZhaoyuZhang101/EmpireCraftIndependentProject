@@ -1,0 +1,164 @@
+using System;
+using System.IO;
+using EmpireCraft.Core;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Region = Orbis.Flat.CityStreetHouses.Region;
+
+namespace Orbis.Flat
+{
+    // One cloth per displayed settlement, shared by the intact gates. Vertex
+    // colours go through the usual street light, rain and shadow passes. Both
+    // faces in the panorama use the same fabric, seen reversed from behind.
+    internal sealed class CityGateStandard
+    {
+        internal readonly Mesh Cloth;
+        internal CityGateFlagPattern Pattern { get; private set; }
+        readonly bool panorama;
+        Realm owner;
+        uint nation;
+        float nextSurvey, lastMotion = float.NegativeInfinity;
+        bool warned;
+        Vector3[] points, normals, folds;
+        Vector3 heading = Vector3.right;
+        Vector3 lastWind;
+        float lastRain;
+
+        internal CityGateStandard(bool panorama)
+        {
+            this.panorama=panorama;
+            Cloth=new Mesh { name="City · national standard", hideFlags=HideFlags.DontSave };
+            Cloth.MarkDynamic();
+        }
+
+        internal static float Foot(int tier, Region region)
+        {
+            // The flat parapet, hipped gatehouse and western pitched roof
+            // have different ridge heights. Seat the mast just below each.
+            float ridge=region is Region.Terrace or Region.Earth ? 3.30f :
+                region is Region.East or Region.Japan ? 6.82f : 6.02f;
+            return CityStreetRampartArt.Height(tier)+ridge;
+        }
+
+        internal bool Fly(City city, float now, float clock, Vector3 wind, float rain)
+        {
+            var realm=city?.Alive==true ? city.Realm : null;
+            if(realm?.Alive!=true)
+            {
+                if(Pattern!=null)
+                {
+                    Cloth.Clear();
+                    if(panorama)Cloth.subMeshCount=1;
+                }
+                Pattern=null; owner=null;
+                return false;
+            }
+            // An annexation changes the live realm immediately. Also revisit
+            // the flag of a sitting government while the calendar is paused.
+            if(realm!=owner || now>=nextSurvey || nation!=realm.Color)
+            {
+                nextSurvey=now+.35f;
+                PolityFlags.Picture face=null;
+                try
+                {
+                    var world=city.World;
+                    var polity=world.Chronicle?.ActiveForRealm(realm.Id);
+                    if(polity!=null)
+                    {
+                        if(string.IsNullOrEmpty(PolityFlags.KitPath))
+                            PolityFlags.KitPath=Path.Combine(Application.streamingAssetsPath,"flagkit","FlagKit.bin");
+                        face=PolityFlags.FlagOf(world,polity.PolityId);
+                    }
+                }
+                catch(Exception error)
+                {
+                    if(!warned)Debug.LogWarning("[ORBIS] Gate flag: "+error.Message);
+                    warned=true;
+                }
+                if(Pattern==null || face!=Pattern.Source || face==null && nation!=realm.Color)
+                    Weave(new CityGateFlagPattern(face,realm.Color));
+                owner=realm; nation=realm.Color;
+            }
+            if(clock<lastMotion || clock-lastMotion>=1f/30 || (clock==lastMotion &&
+                (wind!=lastWind || !Mathf.Approximately(rain,lastRain))))
+            {
+                lastMotion=clock; lastWind=wind; lastRain=rain;
+                Wave(clock,wind,rain);
+            }
+            return Pattern.Patches.Count>0;
+        }
+
+        void Weave(CityGateFlagPattern pattern)
+        {
+            Pattern=pattern;
+            int count=pattern.Patches.Count;
+            points=new Vector3[count*4];
+            normals=new Vector3[count*4];
+            folds=new Vector3[pattern.Width+1];
+            var colours=new Color32[points.Length];
+            var indices=new int[count*(panorama?12:6)];
+            int k=0;
+            for(int i=0;i<count;i++)
+            {
+                int a=i*4;
+                var colour=CityStreetCraft.Ink(pattern.Patches[i].Rgb);
+                colours[a]=colours[a+1]=colours[a+2]=colours[a+3]=colour;
+                indices[k++]=a; indices[k++]=a+1; indices[k++]=a+2;
+                indices[k++]=a; indices[k++]=a+2; indices[k++]=a+3;
+                if(!panorama)continue;
+                indices[k++]=a; indices[k++]=a+2; indices[k++]=a+1;
+                indices[k++]=a; indices[k++]=a+3; indices[k++]=a+2;
+            }
+            Cloth.Clear();
+            Cloth.indexFormat=points.Length>65534 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            Cloth.SetVertices(points);
+            Cloth.SetColors(colours);
+            Cloth.SetTriangles(indices,0,false);
+            lastMotion=float.NegativeInfinity;
+        }
+
+        void Wave(float time, Vector3 wind, float rain)
+        {
+            float speed=wind.magnitude;
+            if(speed>.055f)heading=wind/speed;
+            var across=new Vector3(-heading.z,0,heading.x);
+            float breeze=Mathf.Clamp01(speed*.9f);
+            float damp=Mathf.Clamp01(rain);
+            float length=2.22f*(.84f+.16f*breeze-.055f*damp);
+            float swing=(.037f+.124f*breeze)*(1-.42f*damp);
+            float phase=time*(2.1f+3.5f*breeze);
+            float drop=.38f-.32f*breeze+.14f*damp;
+            float pitch=2.22f/Pattern.Width;
+            int first=Pattern.Hoist;
+            if(first>=Pattern.Width)return;
+            // All coloured patches use one piecewise-linear strip. A long
+            // horizontal edge must meet every shorter colour run exactly.
+            int last=first;
+            for(int x=first;x<=Pattern.Width;x++)
+            {
+                if(x!=first && x!=Pattern.Width && x%CityGateFlagPattern.Fold!=0)continue;
+                float t=(x-first)/(float)(Pattern.Width-first);
+                float wave=Mathf.Sin(phase-9*t)+.32f*Mathf.Sin(phase*1.74f-14*t);
+                folds[x]=heading*(.045f+t*length)+across*(wave*t*swing)+
+                    Vector3.up*(3.17f-t*drop+wave*t*swing*.32f);
+                for(int j=last+1;j<x;j++)
+                    folds[j]=Vector3.LerpUnclamped(folds[last],folds[x],(float)(j-last)/(x-last));
+                last=x;
+            }
+            for(int i=0;i<Pattern.Patches.Count;i++)
+            {
+                var p=Pattern.Patches[i];
+                var a=folds[p.Left]; var b=folds[p.Right];
+                int k=i*4;
+                points[k]=a-Vector3.up*(pitch*p.Top);
+                points[k+1]=b-Vector3.up*(pitch*p.Top);
+                points[k+2]=b-Vector3.up*(pitch*p.Bottom);
+                points[k+3]=a-Vector3.up*(pitch*p.Bottom);
+                normals[k]=normals[k+1]=normals[k+2]=normals[k+3]=Vector3.Cross(Vector3.up,b-a).normalized;
+            }
+            Cloth.SetVertices(points,0,points.Length,MeshUpdateFlags.DontRecalculateBounds);
+            Cloth.SetNormals(normals);
+            Cloth.bounds=new Bounds(new Vector3(0,2,0),new Vector3(5,3,5));
+        }
+    }
+}

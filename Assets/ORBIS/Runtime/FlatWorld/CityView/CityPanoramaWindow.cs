@@ -78,6 +78,7 @@ namespace EmpireCraft.UI
             this.site = site; this.cityName = cityName; this.onClose = onClose; this.history = history;
             liveEra = wantedEra = era; livePopulation = population;
             stage = new CityViewStage(1280, 720);
+            stage.SetGateNation(this.focusSite,demo);
 
             Root = new VisualElement();
             Root.AddToClassList("ec-frame"); Root.AddToClassList("ec-win"); Root.AddToClassList("ec-arc");
