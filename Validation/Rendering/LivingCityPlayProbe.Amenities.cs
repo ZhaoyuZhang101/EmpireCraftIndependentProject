@@ -45,6 +45,10 @@ namespace Orbis.Flat
             }
             Dry($"day-{key}");
             if(!details)return;
+            Report(CityLeisureRegression.Run());
+            var census=CityAmenities.Housing(plan.City,layout);
+            Report($"RESIDENTIAL #{key} buildings={census.addresses} residents={census.residents}");
+            Check(census.addresses>0 && census.residents>=3*census.addresses,"no residential space");
             async Task Focus(CityPoint at,float ppm,string caption)
             {
                 await CentreOn(site.Offset(new Vector2((float)at.X,(float)at.Y)*CityViewTerrain.TownMetresPerCityMetre),unit*ppm);

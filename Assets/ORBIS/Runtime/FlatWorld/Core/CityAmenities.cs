@@ -361,6 +361,45 @@ namespace Orbis.Flat
             }
         }
 
+        // The ground-floor programme is shared by the interior and the
+        // census. Designated shops never contribute beds to the floors above.
+        public static bool GroundShop(CityBuilding b) => b.Infill && b.Storeys>1 &&
+            b.Kind is CityBuildingKind.Rowhouse or CityBuildingKind.Midrise && Facade(b.Centre)%3==0;
+
+        public static int Residents(CityBuilding b)
+        {
+            if(b==null || !b.Infill || b.Facility!=null || b.ContractIndex>=0 || b.UpgradeJob!=0 ||
+                b.Construction!=0 || b.Demolishing || b.Renovation!=null || b.Landmark!=CityLandmarkKind.None ||
+                b.VillageWork!=CountryTrade.None || b.Storeys<1 || b.Width<=0 || b.Depth<=0)return 0;
+            // A courtyard hosts one extended household. In flats, allow for
+            // stairs, amenities and external walls in the gross floor area.
+            int floors=b.Storeys-(GroundShop(b)?1:0);
+            return b.Kind switch
+            {
+                CityBuildingKind.House or CityBuildingKind.Villa=>4,
+                CityBuildingKind.Rowhouse=>3*floors,
+                CityBuildingKind.Midrise or CityBuildingKind.Slab=>
+                    3*floors*Math.Clamp((int)(b.Width*b.Depth/80),1,12),
+                _=>0
+            };
+        }
+
+        public static (int addresses,int residents) Housing(CityGrowth city,CityLayout sheet,CityDamageSurvey damage=null)
+        {
+            if(city.Contracts!=null || city.Site.UnwalledVillage)return default;
+            var lost=damage?.Losses(city,sheet,CityStreetWallPlan.Build(city,false),out _);
+            int addresses=0,residents=0;
+            foreach(var lot in sheet.Lots)
+            foreach(var b in lot.Buildings)
+            {
+                int beds=Residents(b);
+                if(beds<=0 || lost?.ContainsKey(b)==true)continue;
+                addresses++;
+                residents+=beds;
+            }
+            return (addresses,residents);
+        }
+
         public static int HousingPlots(int era,int people) =>
             era<2 || people<600 ? 0 : Math.Min(2400,(int)(Math.Sqrt(people)*Math.Min(2.8,people/9000.0)));
     }

@@ -27,6 +27,19 @@ namespace Orbis.Flat
         CityInteriorUse ProgramOf(CityBuilding b,int floor,bool includeContract=true)
         {
             if (IsSiteWork(b)) return CityInteriorUse.Construction;
+            if(b.Infill && b.Kind==CityBuildingKind.Eatery)
+                return CityAmenities.Variant(b)==0 ? CityInteriorUse.Restaurant :
+                    plan.Era>=4 ? CityInteriorUse.Coffee : CityInteriorUse.TeaHouse;
+            if(CityAmenities.Residents(b)>0)
+            {
+                if(floor!=1 || !CityAmenities.GroundShop(b))return CityInteriorUse.Residence;
+                return (RoomKey(b)%4) switch
+                {
+                    0=>CityInteriorUse.Bakery,1=>CityInteriorUse.Restaurant,
+                    2=>plan.Era>=4?CityInteriorUse.Supermarket:CityInteriorUse.Bazaar,
+                    _=>plan.Era>=4?CityInteriorUse.Coffee:CityInteriorUse.TeaHouse
+                };
+            }
             if(floor==1 && MetroAnnex(b))return CityInteriorUse.Metro;
             if(floor==1 && includeContract && b==joinery && b==RepairJoinery)return CityInteriorUse.Carpentry;
             // Existing shops keep their business and families upstairs after

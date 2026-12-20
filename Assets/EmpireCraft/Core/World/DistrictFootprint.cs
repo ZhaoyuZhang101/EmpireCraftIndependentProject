@@ -16,6 +16,9 @@ namespace EmpireCraft.Core
         readonly int geographyRevision;
         int checkedRevision;
         public readonly int ProvinceCount;
+        // Independent of the order of the saved tile list. A remote conquest
+        // cannot invalidate every city's completed housing register.
+        public readonly ulong DeedSignature;
         public const double TilesPerMetre=.00152;
 
         // A founding/harvest survey needs a generous dry buffer. Keep that
@@ -51,7 +54,8 @@ namespace EmpireCraft.Core
             foreach(int tile in city.Tiles)
                 if((uint)tile<(uint)world.TileCity.Length && world.TileCity[tile]==owner)
                 {
-                    deeds.Add(tile);
+                    if(!deeds.Add(tile))continue;
+                    DeedSignature^=CityRng.Hash((ulong)width,tile,height);
                     int province=geography.ProvinceAt(tile);
                     if(province>0)districts.Add(province);
                 }

@@ -62,12 +62,19 @@ namespace Orbis.Flat
             return cache.Ready;
         }
 
-        internal static bool BindCorridors(CitySite city,TownSite site)
+        internal static bool BindCorridors(CitySite city,TownSite site,bool actual=false)
         {
             if(site.Village || site.City?.World is not EmpireWorld world || world!=EmpireWorld.Current)return true;
             // The detached layout task must not mistake a pending network for
             // a standalone scenario and build a speculative island station.
-            if(!Query(world,out var network))return false;
+            // The housing office and live map consult the same railway. A
+            // preview must not award a station or displace a delivered home.
+            IntercityRailNetwork network;
+            if(actual && CityMapLayer.PreviewEra>=4)
+            {
+                if(!IntercityRail.Poll(world,-1,out network))return false;
+            }
+            else if(!Query(world,out network))return false;
             if(!network.TryStation(site.Key,out var station))
             {
                 city.PassengerCorridors=Array.Empty<CityPoint>();

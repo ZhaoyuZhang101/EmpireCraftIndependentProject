@@ -202,6 +202,55 @@ namespace Orbis.Flat
                 Check(phase==CityUpgradeSchedule.Steps ? !order.Pending : order.Phase==phase,
                     $"stalled at {order.Phase} on the way to {phase} work={order.Work:F3}/{order.TotalWork:F3} stock={local.Wood}/{local.Stone}");
             }
+            if(Mode=="Housing")
+            {
+                int opening=ledger.GetPopulationMaximum();
+                var population=ledger.Population;
+                // No printing, hovering or visiting is required for a new
+                // register. Before acceptance the old title must remain valid.
+                EC.TechnologySystem.ForceResearchAll(EC.TechnologySystem.GetCultureOf(ledger));
+                town.RegisterSurvey();
+                Check(start.Era<2 && order.Pending && order.Target.Era==5,"housing needs a live upgrade");
+                local.Wood=0;
+                Advance(2);
+                await Frames(15);
+                Check(order.Work==0 && EC.CityExtension.InfillResidents(ledger)==0,
+                    "unfunded drawings earned homes");
+                local.Wood=priorWood;
+                SupplyRemainingLots(town);
+                FlatHarvestResources.StoreCargo(app.World,ledger.Realm.Id,ledger.Id,new TownCargo{Wood=225,Stone=170,Grain=200});
+                ToPhase(12);
+                await Frames(25);
+                Check(order.Built.SamePlan(start) && ledger.GetPopulationMaximum()==opening,"half a tender minted capacity");
+                Report($"HOUSING pending phase={order.Phase} limit={opening} people={population} inStreets={demo.InStreets}");
+                // Even a different epoch open on a different chart cannot
+                // condition the authorisation or create an extra rail line.
+                CityMapLayer.PreviewEra=4;
+                ToPhase(CityUpgradeSchedule.Steps);
+                int housingWood=local.Wood,stone=local.Stone;
+                var steps=(int[])EC.CityExtension.GetGrowthSteps(ledger).Clone();
+                await Wait(()=>EC.CityExtension.InfillResidents(ledger)>0,"receipt without a visible city",90);
+                int places=EC.CityExtension.InfillResidents(ledger),buildings=EC.CityExtension.InfillAddresses(ledger);
+                Check(!demo.InStreets && places>=3*buildings && buildings>0 && ledger.GetPopulationMaximum()==opening+places &&
+                    local.Wood==housingWood && local.Stone==stone && ledger.Population==population &&
+                    steps.SequenceEqual(EC.CityExtension.GetGrowthSteps(ledger)),"housing was double-billed or the census changed");
+                Report($"HOUSING delivered buildings={buildings} residents={places} limit={ledger.GetPopulationMaximum()} outside city");
+                CityMapLayer.PreviewEra=-1;
+                await CentreOn(site.Location,unit*.72f);
+                var housingChart=await Print("housing");
+                var census=CityAmenities.Housing(housingChart.City,housingChart.Layout);
+                Report($"HOUSING public drawing buildings={census.addresses} residents={census.residents}");
+                Check(census==(buildings,places),"housingChart homes do not correspond to the public survey");
+                app.OpenCityPanorama(site,town,demo.ChartSites);
+                var window=app.CityPanorama;
+                await Wait(()=>window.Showing(5),"housing in panorama",80);
+                var shown=CityAmenities.Housing(window.Shown.City,window.Shown.Layout);
+                Report("HOUSING panorama "+window.Facts);
+                Check(shown==census && window.Facts.Contains("补建住宅") &&
+                    ledger.GetPopulationMaximum()==opening+places && local.Wood==housingWood && ledger.Population==population,
+                    "visiting a home changed the municipal register");
+                return;
+            }
             await CentreOn(site.Location,unit*.72f);
             var baseline=await Print("start");
             var streets=baseline.City.Graph.Encode();

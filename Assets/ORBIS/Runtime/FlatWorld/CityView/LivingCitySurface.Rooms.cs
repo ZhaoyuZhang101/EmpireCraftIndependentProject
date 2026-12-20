@@ -79,6 +79,41 @@ namespace Orbis.Flat
 
         string Title(CityBuilding b) => !HasInterior(b) ? "" :
             CityInteriorProgram.Describe(ProgramOf(b,b==OpenRoom ? roomLevel : 1)).Name;
+        internal bool TryAmenityTip(Vector2 pixel,out string text)
+        {
+            text=null;
+            if(!Visible || frame.PixelsPerMetre<3.2f || !frame.Viewport.Contains(pixel))return false;
+            var b=HouseAt(pixel,out _);
+            if(b==null || !b.Infill || IsSiteWork(b) || ruins.ContainsKey(b))return false;
+            int capacity=CityAmenities.Residents(b);
+            if(capacity>0)
+            {
+                string building=b.Kind switch
+                {
+                    CityBuildingKind.House=>"庭院民宅",CityBuildingKind.Rowhouse=>"联排住宅",
+                    CityBuildingKind.Villa=>"花园住宅",_=>"居民楼"
+                };
+                text=$"{building} · {b.Storeys} 层 · 可住 {capacity} 人";
+                if(CityAmenities.GroundShop(b))text+=" · 一层"+Title(b);
+            }
+            else
+            {
+                int variant=CityAmenities.Variant(b);
+                text=b.Kind switch
+                {
+                    CityBuildingKind.PocketPark=>variant==0?"街心花园 · 喷泉":"街心花园 · 凉亭",
+                    CityBuildingKind.PublicToilet=>"公共厕所",
+                    CityBuildingKind.Recreation=>variant==0?(plan.Era>=4?"社区球场":"街坊球场"):
+                        variant==1?"儿童游乐场":"露天剧场",
+                    CityBuildingKind.Eatery=>Title(b),
+                    _=>null
+                };
+            }
+            if(string.IsNullOrEmpty(text))return false;
+            if(plan.Era!=Town.AcceptedEra || CityMapLayer.PreviewEra>=0)text+=" · 阶段推演";
+            return true;
+        }
+
         internal bool RoomAt(Vector2 pixel,out CityBuilding building)
         {
             building=null;

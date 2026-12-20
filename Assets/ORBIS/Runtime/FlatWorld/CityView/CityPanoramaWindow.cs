@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Orbis.Flat;
+using EmpireCraft.Core;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -327,7 +328,11 @@ namespace EmpireCraft.UI
                 pioneerTown != null ? $"{CityViewBuilder.EraNames[result.Era]} · 阶段推演 · 约 {result.Population:N0} 人" :
                 result.Era == liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 人口 {livePopulation:N0}"
                 : result.Era < liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 当年约 {result.Population:N0} 人" : $"{CityViewBuilder.EraNames[result.Era]} · 长到约 {result.Population:N0} 人时";
+            bool live=story==MetropolitanStyle.Auto && shownKey==liveEra && settlement?.Site?.City!=null;
+            var homes=live ? (addresses:settlement.Site.City.InfillAddresses(),residents:settlement.Site.City.InfillResidents()) :
+                CityAmenities.Housing(result.City,result.Layout);
             factsLabel.text = $"建成区 {result.City.UrbanArea / 10000:0.#} 公顷 · 街道 {m.StreetLength / 1000:0.0} 公里 · 路口 {m.Junctions} 个 · 房屋 {stage.BuildingCount:N0} 栋"
+                + (homes.addresses>0 ? $" · 补建住宅 {homes.addresses:N0} 栋 · {(live?"核准增容":"预计增容")} {homes.residents:N0} 人" : "")
                 + (stage.PioneerConstructionCount > 0 ? $" · 在建 {stage.PioneerConstructionCount} 处" : "")
                 + (walls > 0 ? (result.City.Stockade != null ? " · 寨栅一圈" : $" · 城墙 {walls} 道") : "") + (result.City.Station.HasValue ? " · 已通铁路" : "")
                 + "　　左键拖动平移，右键拖动旋转，滚轮缩放";

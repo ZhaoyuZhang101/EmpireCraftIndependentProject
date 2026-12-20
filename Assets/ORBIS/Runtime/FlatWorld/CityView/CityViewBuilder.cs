@@ -434,7 +434,7 @@ namespace Orbis.Flat
         // The city's recorded history: [1..5] the step at which it entered each stage, [6] the highest step
         // reached. Stages it has reached are written down the first time they are seen (and saved with the
         // city); stages still ahead of it are filled in with the usual sizes, for looking ahead only.
-        public static int[] History(TownSite site, int era)
+        public static int[] History(TownSite site, int era, bool record=true)
         {
             int peak = StepOf(PopulationOf(site));
             // Reading or previewing a village must never read/write the
@@ -458,7 +458,7 @@ namespace Orbis.Flat
                     steps[e] = Math.Max(steps[e - 1], Math.Min(steps[6], StepOf(StagePopulation[e - 1])));
                     changed = true;
                 }
-            if (changed && site.City != null) site.City.SetGrowthSteps((int[])steps.Clone());
+            if (record && changed && site.City != null) site.City.SetGrowthSteps((int[])steps.Clone());
             for (int e = era + 1; e <= 5; e++) steps[e] = Math.Max(Math.Max(steps[e - 1], steps[6]), StepOf(StagePopulation[e - 1]));
             return steps;
         }
