@@ -163,26 +163,70 @@ namespace Orbis.Flat
             }
         }
 
+        // Save the unfiltered intervals as well as their percentiles. Never
+        // read a screenshot, write a report or advance the simulation twice
+        // inside the timed window. A cold city may not have a street yet.
+        static double Transition(int key,string phase,double[] ms,LivingCitySurface.StreetTiming[] ticks)
+        {
+            var ordered=ms.OrderBy(x=>x).ToArray();
+            int n=ordered.Length;
+            int peak=Array.IndexOf(ms,ordered[n-1]);
+            var worst=ticks[peak];
+            double seconds=ms.Sum()/1000;
+            var csv=new System.Text.StringBuilder("frame,ms,"+LivingCitySurface.StreetTiming.Columns+"\n");
+            for(int i=0;i<n;i++)csv.AppendLine(FormattableString.Invariant($"{i},{ms[i]:F4},{ticks[i].Csv}"));
+            File.WriteAllText(Path.Combine(Folder,$"transition-{key}-{phase}.csv"),csv.ToString());
+            Report($"TRANSITION site={key} {phase} frames={n} seconds={seconds:F4} "+
+                $"P95Ms={ordered[n*95/100]:F3} P99Ms={ordered[n*99/100]:F3} MaxFrameMs={ms[peak]:F3} frame={peak} "+
+                $"CityTickMs={worst.TickMs:F3} TreeRebuildMs={worst.TreeMs:F3} GrassRebuildMs={worst.GrassMs:F3} "+
+                $"WildlifeMs={worst.WildlifeMs:F3} ReleasedMeshes={worst.releases} PendingMeshes={worst.pending}");
+            return seconds;
+        }
+
+        static async Task<double> MeasureStep(TownSite target,float ppt,float ppm,string phase)
+        {
+            await Frames(2);
+            bool entry=ppm>1;
+            var durations=new List<double>(512);
+            var ticks=new List<LivingCitySurface.StreetTiming>(512);
+            LivingCitySurface.StreetMeter meter=null;
+            try
+            {
+                if(demo.Streets!=null)meter=new LivingCitySurface.StreetMeter(demo.Streets,nav);
+                double previous=Time.realtimeSinceStartupAsDouble,end=previous+60;
+                nav.BeginTownView(target.Location,ppt*ppm,app.CalendarDay);
+                for(;;)
+                {
+                    await Awaitable.NextFrameAsync();
+                    double now=Time.realtimeSinceStartupAsDouble;
+                    durations.Add((now-previous)*1000);
+                    previous=now;
+                    var sample=meter?.Take()??default;
+                    ticks.Add(sample);
+                    if(meter==null && demo.Streets!=null)meter=new LivingCitySurface.StreetMeter(demo.Streets,nav);
+                    Check(now<end,phase);
+                    if(entry)
+                    {
+                        if(demo.InStreets && demo.Streets.Site.Key==target.Key && demo.Streets.Paved &&
+                           demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(target)))break;
+                    }
+                    else if(durations.Count>=8 && !demo.InStreets && demo.Streets.Plan==null && sample.pending==0)break;
+                }
+            }
+            finally { meter?.Dispose(); }
+            return Transition(target.Key,phase,durations.ToArray(),ticks.ToArray());
+        }
+
         static async Task<double> MeasureReentry(TownSite target,float ppt)
         {
-            double previous=Time.realtimeSinceStartupAsDouble;
-            nav.BeginTownView(target.Location,ppt*.92f,app.CalendarDay);
-            double slowest=0;
-            for(int i=0;i<8;i++)
-            {
-                await Awaitable.NextFrameAsync();
-                double now=Time.realtimeSinceStartupAsDouble;
-                slowest=Math.Max(slowest,(now-previous)*1000);
-                previous=now;
-            }
-            Check(!demo.InStreets && demo.Streets.Plan==null,"street not released before re-entry");
-            double start=Time.realtimeSinceStartupAsDouble;
-            nav.BeginTownView(target.Location,ppt*2.35f,app.CalendarDay);
-            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==target.Key && demo.Streets.Paved &&
-                demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(target)),
-                "same-city re-entry "+target.Name,60);
-            double seconds=Time.realtimeSinceStartupAsDouble-start;
-            Report($"REENTRY site={target.Key} ready={seconds:F3}s exitMax={slowest:F3}ms");
+            // A wheel usually ended on the map. Its street exit was captured
+            // in the gesture. Keep the original map reset as a separate event.
+            bool exiting=demo.InStreets || demo.Streets.Plan!=null;
+            await MeasureStep(target,ppt,.92f,exiting?"cold-exit":"map-reset");
+            double seconds=await MeasureStep(target,ppt,2.35f,"warm-entry");
+            Report($"REENTRY site={target.Key} ready={seconds:F3}s");
+            await Frames(48);
+            await MeasureStep(target,ppt,.92f,"warm-exit");
             return seconds;
         }
 
@@ -274,6 +318,18 @@ namespace Orbis.Flat
                 Report($"DRIVE {target.Key} {target.Population} {tag} frames={count} ppm={scales[at]:F1}..{scales[at+count-1]:F1} fps={1000/dt.Average():F1} p50={dt[count/2]:F2} p95={dt[count*95/100]:F2} p99={dt[count*99/100]:F2} max={dt.Last():F2}@{worst} >16.67={dt.Count(x=>x>1000.0/60)} >33.33={dt.Count(x=>x>1000.0/30)} >47={dt.Count(x=>x>47)}");
             }
             Leg("wheel-in",0,leg); Leg("pan",leg,pan); Leg("wheel-out",leg+pan,leg);
+            int hidden=Array.FindIndex(ids,leg+pan,key=>key<0);
+            if(hidden>0)
+            {
+                int end=hidden;
+                while(end+1<n && (end<hidden+7 || streets[end].pending>0))end++;
+                // Include the final visible frame and all retirement work.
+                // Keep the full wheel-out result above, including the map.
+                int at=hidden-1,count=end-hidden+2;
+                Leg("street-exit",at,count);
+                Transition(target.Key,"cold-exit",frames.Skip(at).Take(count).ToArray(),
+                    streets.Skip(at).Take(count).ToArray());
+            }
             bool newAtlas=Orbis.Planet.MarkleyProjection.Directions;
             Report($"PROJECTION before={oldAtlas} after={newAtlas} visited={atlasVisited}");
             Check(oldAtlas || atlasVisited || !newAtlas,"city wheel loaded the global atlas lookup");
@@ -307,18 +363,15 @@ namespace Orbis.Flat
                         app.SetFieldSaveTestPause(true);
                         double midday=.5-s.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                         app.World.Day+=midday-Math.Floor(midday);
-                        double start=Time.realtimeSinceStartupAsDouble;
-                        nav.BeginTownView(s.Location,ppt*2.35f,app.CalendarDay);
-                        await Wait(()=>demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved &&
-                            demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(s)),"drive ready "+s.Name,60);
-                        round.MaxCold=Math.Max(round.MaxCold,Time.realtimeSinceStartupAsDouble-start);
-                        Report($"START {s.Key} {s.Name} E{demo.Streets.Plan.Era} day={app.CalendarDay:F3} ready={(Time.realtimeSinceStartupAsDouble-start):F3}s");
+                        double cold=await MeasureStep(s,ppt,2.35f,"cold-entry");
+                        round.MaxCold=Math.Max(round.MaxCold,cold);
+                        Report($"START {s.Key} {s.Name} E{demo.Streets.Plan.Era} day={app.CalendarDay:F3} ready={cold:F3}s");
                         app.SetFieldSaveTestPause(false);
                         await Frames(48);
                         var curved=demo.Streets.InspectCurtainDetail();
                         Report($"CURTAIN {s.Key} prepared={curved.ready}/{curved.visible} detail-vertices={curved.fine}");
                         await DriveStreet(s,ppt,round);
-                        if(Mode=="Drive")round.MaxReentry=Math.Max(round.MaxReentry,await MeasureReentry(s,ppt));
+                        round.MaxReentry=Math.Max(round.MaxReentry,await MeasureReentry(s,ppt));
                         if(curved.visible>0)
                             Check(curved.ready>0 && curved.fine>0,"no detailed wall bends warmed before the wheel gesture");
                         continue;
@@ -332,13 +385,22 @@ namespace Orbis.Flat
                     }
                     foreach(float ppm in new[]{2.35f,5f,13f,38f})
                     {
-                        double enter=Time.realtimeSinceStartupAsDouble;
-                        nav.BeginTownView(s.Location,ppt*ppm,app.CalendarDay);
-                        await Wait(()=>demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved &&
-                            demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(s)) &&
-                            (ppm<=3 || demo.Streets.ResidentCount>0),"benchmark ready "+s.Name,60);
-                        await Frames(2);
-                        double first=Time.realtimeSinceStartupAsDouble-enter;
+                        double first;
+                        if(ppm<=3 && (Mode=="Bench" || Mode=="DayBench"))
+                        {
+                            first=await MeasureStep(s,ppt,ppm,"cold-entry");
+                            await Frames(2);
+                        }
+                        else
+                        {
+                            double enter=Time.realtimeSinceStartupAsDouble;
+                            nav.BeginTownView(s.Location,ppt*ppm,app.CalendarDay);
+                            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved &&
+                                demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(s)) &&
+                                (ppm<=3 || demo.Streets.ResidentCount>0),"benchmark ready "+s.Name,60);
+                            await Frames(2);
+                            first=Time.realtimeSinceStartupAsDouble-enter;
+                        }
                         var city=demo.Streets;
                         await Frames(38);
 #if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
