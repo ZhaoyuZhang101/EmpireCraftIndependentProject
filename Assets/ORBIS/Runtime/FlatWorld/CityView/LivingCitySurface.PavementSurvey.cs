@@ -59,6 +59,17 @@ namespace Orbis.Flat
 
             internal void ReserveShells()=>draft?.ReserveShells();
 
+            // An idle regional camera can approach the full street scale
+            // in one tick. Only reserve empty, unregistered objects here.
+            // Local weld order, closures and all A* work wait for activation.
+            internal void ReserveRegionalWalks()
+            {
+                if(draft==null || water.Length<8192 || ready<512)return;
+                draft.ReserveShells(regional:true);
+                if(ready==water.Length && striped==draft.CrossingShore.Length)
+                    draft.ReserveTripTable();
+            }
+
             internal bool Matches(LivingCitySurface view) =>
                 city==view.plan && segments==view.ownWalks && stripes==view.ownStripes &&
                 view.Town!=null && ground.Matches(view.Town);

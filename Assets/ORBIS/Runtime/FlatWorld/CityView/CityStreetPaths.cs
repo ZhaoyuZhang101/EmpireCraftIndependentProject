@@ -223,11 +223,16 @@ namespace Orbis.Flat
             // indices refer to future admission order, not survey vertex IDs.
             PointNode[] shells;
             int readyShells;
-            internal void ReserveShells()
+            internal void ReserveShells(bool regional=false)
             {
-                if(readyShells>=readyPairs)return;
-                shells??=new PointNode[pairBudget];
-                int end=Math.Min(readyPairs,readyShells+640);
+                // A vertex with one or three neighbours still needs a
+                // node, even when it cannot reuse a two-connection row.
+                // Keep the smaller street budget on ordinary approaches.
+                int capacity=regional?Math.Min(16384,localIds.Length):pairBudget;
+                int target=regional?Math.Min(capacity,keys.Count):readyPairs;
+                if(readyShells>=target)return;
+                shells??=new PointNode[capacity];
+                int end=Math.Min(Math.Min(target,shells.Length),readyShells+640);
                 for(;readyShells<end;readyShells++)shells[readyShells]=new PavementNode(readyShells);
             }
 

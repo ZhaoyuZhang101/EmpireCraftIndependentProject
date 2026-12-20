@@ -51,6 +51,7 @@ namespace Orbis.Flat
             var old=districtAhead;
             if(old==null)return;
             districtAhead=null;
+            old.Footpaths=null;
             ReleaseModel(old.CoarseMesh.Model);
             ReleaseModel(old.DetailMesh.Model);
             old.Art?.ReleaseSkyline(this);
@@ -198,6 +199,8 @@ namespace Orbis.Flat
                     {
                         job.Footpaths??=new PavementSurvey(this,job.Detail.Result,next,town,job.Centre);
                         job.Footpaths.Advance(this,false,town);
+                        if(job.ExtraBytes>0 && !nav.IsPointerDragging && !nav.IsZoomMoving)
+                            job.Footpaths.ReserveRegionalWalks();
                     }
                 }
             }
