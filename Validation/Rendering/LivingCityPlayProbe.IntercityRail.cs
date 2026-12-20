@@ -786,9 +786,9 @@ namespace Orbis.Flat
                 }
                 if(roads.NamedStationPin(key))pins++;
                 else findings.Add("pin not selectable "+key);
-                RecordWardAccess(plan,key);
-                StationAccess(key,plan,access,findings);
                 int previousIssues=findings.Count;
+                if(RecordWardAccess(plan,key)>0)findings.Add($"occupied street loop outside the network #{key}");
+                StationAccess(key,plan,access,findings);
                 int lines=roads.ActiveBranches(key,seen,findings);
                 if(lines!=station.Degree)findings.Add($"incomplete arms #{key} {lines}/{station.Degree}");
                 if(lines==0)isolated++;
@@ -840,7 +840,7 @@ namespace Orbis.Flat
         // Archive public road components independently of the active
         // railway. A crossing, shared terrain cell or nearby railway station
         // does not make a loading yard reachable from the town centre.
-        static void RecordWardAccess(CityViewResult view,int key)
+        static int RecordWardAccess(CityViewResult view,int key)
         {
             var g=view.City.Graph;
             var roots=Enumerable.Range(0,g.Nodes.Count).ToArray();
@@ -880,6 +880,34 @@ namespace Orbis.Flat
                     var p=g.PA(edge);var q=g.PB(edge);
                     file.WriteLine(FormattableString.Invariant($"{j}\t{edge.Id}\t{edge.Class}\t{edge.Era}\t{edge.Bridge}\t{edge.A}\t{edge.B}\t{p.X:R}\t{p.Y:R}\t{q.X:R}\t{q.Y:R}"));
                 }
+            // Preserve the exact Unity footprints around a stranded block.
+            // The model dimensions and wall history are not recoverable
+            // from the road graph and differ from the headless defaults.
+            if(secondary>0)
+            {
+                Report($"WARD LIMITS #{key} walls={string.Join(",",view.City.Walls.Select(w=>w.Demolished))} "+
+                    $"station={view.City.Station} era={view.City.Era} style={profile.Style}");
+                var fringe=new CityParcelIndex();
+                foreach(var row in groups.Skip(1))
+                foreach(var edge in row)
+                    fringe.Strip(g.PA(edge),g.PB(edge),190,profile.HalfExtent+190);
+                using var plots=new StreamWriter(Path.Combine(Folder,$"ward-plots-{key}.tsv"));
+                plots.WriteLine("plot\tzone\tkind\txy");
+                void Save(int lot,CityZone zone,string kind,IReadOnlyList<CityPoint> contour)
+                {
+                    if(contour==null || contour.Count<3 || !contour.Any(p=>fringe.Blocked(p,p,.1)))return;
+                    plots.WriteLine($"{lot}\t{zone}\t{kind}\t"+string.Join("\t",
+                        contour.Select(p=>FormattableString.Invariant($"{p.X:R}\t{p.Y:R}"))));
+                }
+                for(int i=0;i<view.Layout.Lots.Count;i++)
+                {
+                    var lot=view.Layout.Lots[i];
+                    Save(i,lot.Zone,"outline",lot.Outline);
+                    foreach(var b in lot.Buildings)Save(i,lot.Zone,b.Kind.ToString(),b.Footprint);
+                }
+                foreach(var b in view.Layout.Facilities)Save(-1,default,b.Kind.ToString(),b.Footprint);
+            }
+            return secondary;
         }
 
         static void VerifyCoveredFlow()

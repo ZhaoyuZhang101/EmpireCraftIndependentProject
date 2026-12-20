@@ -91,7 +91,18 @@ namespace Orbis.Flat
                 if(lost.Length>0)
                     findings.Add($"unreachable ends #{key} {lost.Length}/{access.Ends.Count}: "+
                         string.Join(" ",lost.Take(6).Select(t=>t.Point)));
+                // A detached residential ring can have no street ends.
+                // Include both banks and every published cul-de-sac, tee,
+                // ordinary cross street and motorway join in the area test.
+                int remote=0;
+                foreach(var e in access.PublicRoads.Concat(access.Crossings))
+                {
+                    if(Node(e.A)?.Area==origin.Area && Node(e.B)?.Area==origin.Area)continue;
+                    if(++remote<=3)findings.Add($"unserved public road #{key} {e.Kind} {e.A} to {e.B}");
+                }
                 int samples=0,segments=0,crossings=0;
+                CityBridge? expectedDeck=null;
+                int deckHits=0;
                 string fault=null;
                 double Inspect(CityPoint a,CityPoint b)
                 {
@@ -114,6 +125,7 @@ namespace Orbis.Flat
                         }
                         if(!onRoad)fault??=$"vehicle off street at {p}";
                         if(!ground.IsWater(p.X,p.Y))continue;
+                        if(expectedDeck.HasValue && expectedDeck.Value.Height(p)>0)deckHits++;
                         crossings++;
                         if(plan.Layout.BridgeHeight(p)<=0)fault??=$"vehicle in water at {p}";
                     }
@@ -151,9 +163,38 @@ namespace Orbis.Flat
                 // The graph rounds each bidirectional edge up to millimetres.
                 // Different paths can therefore tie for the same total cost.
                 if(Math.Abs(inbound-outbound)>.01+.002*segments)fault??="asymmetric trip";
+                // A route to the farthest street can entirely miss a river.
+                // Drive the published bridge edge itself, then take the
+                // regular shortest path from the far bank to the station.
+                if(!mouth.HasValue)
+                foreach(var deck in plan.Layout.Bridges)
+                {
+                    if(deck.Flyover || deck.Class==StreetClass.Rail)continue;
+                    var edge=g.Edges[deck.Edge];
+                    var a=g.PA(edge);var b=g.PB(edge);
+                    var left=Node(a);var right=Node(b);
+                    if(!edge.Alive || !edge.Bridge || left==null || right==null || left==right)
+                    {findings.Add($"unpublished station bridge #{key} edge={deck.Edge}");continue;}
+                    expectedDeck=deck;
+                    deckHits=0;
+                    double across=Route(left,right);
+                    int there=deckHits;
+                    double back=Route(right,left);
+                    int here=deckHits-there;
+                    if(there==0 || here==0 || Math.Abs(across-(b-a).Length)>.01 ||
+                       Math.Abs(back-(b-a).Length)>.01)fault??=$"missing two-way deck {deck.Edge}";
+                    var far=(a-start).Length>(b-start).Length?left:right;
+                    deckHits=0;
+                    double arrive=Route(far,origin),leave=Route(origin,far);
+                    Report($"STATION BRIDGE #{key} edge={deck.Edge} wet={deck.WaterLength:F2}m "+
+                        $"A*={across:F2}/{back:F2}m on-deck={there}/{here} "+
+                        $"bank-station={arrive:F2}/{leave:F2}m on-deck={deckHits}");
+                    expectedDeck=null;
+                }
                 if(fault!=null)findings.Add($"A* station #{key} {fault}");
                 Report($"STATION ACCESS #{key} paid={mouth.HasValue} rails={rails} walk={walk:F2}m "+
                     $"kerb={inset:F3}m lost={lost.Length}/{access.Ends.Count} A*={inbound:F2}/{outbound:F2}m "+
+                    $"remote={remote}/{access.PublicRoads.Count+access.Crossings.Count} "+
                     $"edges={segments} checks={samples} on-deck={crossings} mouth={mouth??destination}");
             }
             finally{FlatPlanetPathfinder.ReleasePointGraph(engine,graph);}
@@ -180,6 +221,7 @@ namespace Orbis.Flat
             Check(access?.Railway!=null && link.Open,"funded link lost station frontage");
             Report($"STATION ROAD {satellite.Key} to #{hub.Key} paid={link.WorkFraction:F2}");
             StationAccess(hub.Key,plans[hub.Key],access,findings,new CityPoint(mouth.x,mouth.y));
+            site=hub;
             await CentreOn(link.Road.At(first?0:1),154);
             Shot("rail-atlas-road");
             var p=access.Railway.Entrance;
