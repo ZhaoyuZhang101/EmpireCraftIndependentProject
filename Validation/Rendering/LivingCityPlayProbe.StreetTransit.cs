@@ -102,6 +102,43 @@ namespace Orbis.Flat
             return Obstructed(car,next,axis,false)?"traffic":"moving";
         }
 
+        internal string ValidationQueue(Commuter lead)
+        {
+            var line=new System.Text.StringBuilder();
+            var seen=new HashSet<Commuter>();
+            void Trace(Commuter car)
+            {
+                if(!seen.Add(car))return;
+                int id=Riders.IndexOf(car);
+                float signal=car.Line.SignalRoom(StreetSignals,streetTime,car.S+car.Half,car.Speed);
+                line.Append($" #{id} route={car.Route} bus={car.Bus} s={car.S:F3} at={car.At:F3} dir={car.Dir:F3} " +
+                    $"speed={car.Speed:F2} wait={car.Wait:F2} signal={signal:F2} status={ValidationHold(car)}");
+                var next=new List<Commuter>();
+                foreach(float d in new[]{.03f,.40f,1.60f})
+                {
+                    car.Line.Sample(car.S+d,out var pos,out var axis);
+                    line.Append($" +{d:F2}={pos:F3}/{axis:F3}");
+                    if(GateEntry(car.At,pos,car.Half+.18f))line.Append(" gate");
+                    if(ServingRail && rail.Crossing(pos,car.Half+car.Width+.72f))line.Append(" rail");
+                    foreach(var other in Riders)
+                    {
+                        if(other==car || !Overlaps(car,pos,axis,other))continue;
+                        line.Append($" ->{Riders.IndexOf(other)}");
+                        if(!next.Contains(other))next.Add(other);
+                    }
+                    foreach(var truck in vehicles)
+                    {
+                        var delta=new Vector2(truck.centre.x-pos.x,truck.centre.z-pos.y);
+                        if(Mathf.Abs(Vector2.Dot(delta,axis))<car.Half+3.1f &&
+                            Mathf.Abs(delta.x*axis.y-delta.y*axis.x)<2.22f)line.Append($" freight={truck.centre:F3}");
+                    }
+                }
+                foreach(var other in next)Trace(other);
+            }
+            Trace(lead);
+            return line.ToString();
+        }
+
         static int VerifyLine(CityMetroService.Line line,int station)
         {
             var prev=line.At(station,0,true);
@@ -245,6 +282,8 @@ namespace Orbis.Flat
                     int samples=0,overlap=0,offRoad=0,roof=0,halt=0,longest=0,firstLap=-1;
                     float jump=0;
                     var before=new Vector2[fleet.Length];
+                    var stopped=new int[fleet.Length];
+                    int longestStop=0;
                     var waiting=new Dictionary<string,int>();
                     bool captured=false;
                     int deadline=LivingCitySurface.TransitDeadline(bus,.1f);
@@ -264,6 +303,10 @@ namespace Orbis.Flat
                         for(int j=0;j<fleet.Length;j++)
                         {
                             var car=fleet[j];
+                            stopped[j]=car.Speed<.4f ? stopped[j]+1 : 0;
+                            longestStop=Math.Max(longestStop,stopped[j]);
+                            if(stopped[j]==150 || stopped[j]==600)
+                                Report($"QUEUE town={key} hold={stopped[j]*.1f:F1}s"+view.ValidationQueue(car));
                             var p=new CityPoint(car.At.x,car.At.y);
                             var q=new CityPoint(car.Dir.x,car.Dir.y)*car.Half;
                             if(!graph.InPaving(p,0))offRoad++;
@@ -303,6 +346,7 @@ namespace Orbis.Flat
                         }
                         if(i%55==0)await Frames(1);
                     }
+                    Report($"FLEET {key} longest stop={longestStop*.1f:F1}s, minimum travel={fleet.Min(c=>c.Odometer):F2}m");
                     Report($"SHUTTLE {key} samples={samples} outside={offRoad} roofs={roof} close={overlap} max={jump:F3}m limit={deadline*.1f:F1}s "+
                         $"lap={(firstLap<0?-1:firstLap*.1f):F1}s driven={bus.Odometer:F1}m length={bus.Line.Length:F1}m "+
                         $"changes={bus.Changes} idle={string.Join(",",waiting.Select(q=>q.Key+"="+q.Value))}");
