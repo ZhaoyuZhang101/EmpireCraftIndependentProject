@@ -1027,6 +1027,9 @@ namespace Orbis.Flat
             // Project territory names with the camera pose used to draw this frame.
             SyncEarthAutoZoomDivision();
             if (Aw3VisibleCountryLabels > 0 || (aw3MapLabelsEnabled && map.ShowsPoliticalTerrain)) UpdateAW3MapLabels();
+            // These pins are selection feedback. Keep them independent of the country title toggle.
+            if (districtSelection != null || districtMarks?.Count > 0)
+                UpdateDistrictMarks(!Busy && !screenshotMode && parchmentVisible ? CoreHere() : null);
             using (measureBorders.Auto())
             {
                 SyncMapGrade();

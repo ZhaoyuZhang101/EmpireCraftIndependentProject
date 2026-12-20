@@ -97,7 +97,8 @@ namespace Orbis.Flat
         {
             var seat=districtSelection;
             if(world==null || !parchmentVisible || parchmentTheme!=ParchmentTheme.NaturalProvinces ||
-                !map.ShowsCk3Atlas || !navigation.IsFlat || townDemo==null || parchmentTile<0 ||
+                !map.ShowsCk3Atlas || map.InSettlementDetail || !navigation || !viewCamera ||
+                aw3LabelLayer==null || townDemo==null || parchmentTile<0 ||
                 seat?.Alive!=true || seat.World!=world || navigation.PixelsPerTile<9 ||
                 navigation.PixelsPerTile*navigation.GroundMetre>.72f ||
                 Screen.width==0 || Screen.height==0)

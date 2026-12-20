@@ -21,7 +21,9 @@ namespace Orbis.Flat
             themeLegend?.Q<VisualElement>("ecSyncProvinceNames")?.worldBound.width>0;
         internal string DistrictControlState =>
             $"visible={parchmentVisible} layer={map.Layer} theme={parchmentTheme} texture={provinceSurface?.Colors!=null} " +
-            $"button={themeLegend?.Q<VisualElement>("ecSyncProvinceNames")?.worldBound}";
+            $"button={themeLegend?.Q<VisualElement>("ecSyncProvinceNames")?.worldBound} selected={districtSelection?.Id} " +
+            $"tile={parchmentTile} id={districtPickedId} ppt={navigation.PixelsPerTile:f2} flat={navigation.IsFlat} " +
+            $"detail={map.InSettlementDetail} labels={aw3MapLabelsEnabled} screenshot={screenshotMode}";
         internal bool DistrictCardVisible => parchmentNote.worldBound.height>0 &&
             parchmentNote.resolvedStyle.display!=DisplayStyle.None && parchmentNote.worldBound.yMax<=parchmentCard.worldBound.yMax+1 &&
             parchmentNote.text.Contains("直属");
