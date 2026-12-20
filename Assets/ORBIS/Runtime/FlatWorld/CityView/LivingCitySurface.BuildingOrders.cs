@@ -73,7 +73,7 @@ namespace Orbis.Flat
             }
         }
 
-        static CityPoint GradedEnd(CityUpgradeRoad road)=>CityPoint.Lerp(road.A,road.B,road.Progress*.01);
+        static CityPoint GradedEnd(CityUpgradeRoad road)=>road.GradedEnd;
         static CityPoint GradeFront(CityUpgradeRoad road)
         {
             var laid=GradedEnd(road)-road.A;
@@ -131,7 +131,8 @@ namespace Orbis.Flat
         Mesh WorkModel(CityBuilding b,bool detail)
         {
             var order=ReadOrder(b);
-            return CityModernModels.WorkShell(order.Target,order.Levels,order.Section,plan.Era>=4,detail);
+            int era=b.UpgradeEra>=0 ? b.UpgradeEra : plan.Era;
+            return CityModernModels.WorkShell(order.Target,order.Levels,order.Section,era>=4,detail);
         }
 
         // A job quote is a ceiling, not an extra crew. Keep people
