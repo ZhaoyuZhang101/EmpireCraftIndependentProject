@@ -60,7 +60,10 @@ namespace Orbis.Flat
                 if((uint)tile<(uint)world.Count && curves.TileSegmentCount(tile)>0)
                 {river=true;break;}
             if(!river)return stops;
-            double unit=tileAngle*EmpireCraft.Core.SettlementGround.MetreInTiles;
+            // CityRiverRoute works in street metres (search radius, bridge
+            // deck, setbacks and dry bank probes). The river atlas itself
+            // retains its own geographic width in ChannelSurvey.Probe.
+            double unit=tileAngle*TilesPerRoadMetre(world);
             double half=tileAngle*Math.Max(width,Math.Max(firstWidth,lastWidth))/unit;
             var ground=new ChannelSurvey(this,stops.Length>2?stops[stops.Length/2]:new Leg(stops[0],stops[1],0).At(.5),unit);
             var raw=new CityPoint[stops.Length];

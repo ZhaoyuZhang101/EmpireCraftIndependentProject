@@ -29,7 +29,32 @@ namespace Orbis.Flat
         Vector4 previousStreetEnds;
         CityStreetAccess inkLeft,inkRight;
         float collectorRadius;
-        internal float CollectorTrafficRadius=>collectorRadius>0?collectorRadius:(float)(tileAngle*.022);
+        internal static double TilesPerRoadMetre(WorldData map)=>map.NaturalProvinces!=null
+            ? EmpireCraft.Core.DistrictFootprint.TilesPerMetre : EmpireCraft.Core.SettlementGround.MetreInTiles;
+
+        // The surveyed end widths can be narrower than the middle, even
+        // before both street sheets arrive. A mitred row or an enlarged map
+        // symbol would overstate the room available to an actual vehicle.
+        float sectionRadius;
+        internal float TrafficRadius
+        {
+            get
+            {
+                if(sectionRadius>0)return sectionRadius;
+                if(!material)return 0;
+                var shape=material.GetVector(ShapeId);
+                return sectionRadius=(float)(tileAngle*Math.Min(shape.w,Math.Min(shape.y,shape.z)));
+            }
+        }
+        internal float CollectorTrafficRadius
+        {
+            get
+            {
+                if(world.NaturalProvinces==null)return collectorRadius>0?collectorRadius:(float)(tileAngle*.022);
+                float middle=collectorRadius>0?collectorRadius:(float)(tileAngle*TilesPerRoadMetre(world)*1.92);
+                return Math.Min(middle,TrafficRadius);
+            }
+        }
 
         // The camera can see more settlements than the street cache holds.
         // Fade each dry approach into the sheet actually drawn at that end.
@@ -255,6 +280,7 @@ namespace Orbis.Flat
             SetRoadSymbolCoverage(false);
             Array.Copy(section,rows,rows.Length);
             material.SetVector(ShapeId,shape);
+            sectionRadius=0;
             sampledLand=false;
             projectedChart=null;
         }

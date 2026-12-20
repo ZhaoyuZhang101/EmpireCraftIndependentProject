@@ -53,7 +53,11 @@ namespace Orbis.Flat
         readonly Dictionary<Link, ModernLink> modernLinks = new Dictionary<Link, ModernLink>();
 
         const float RailHalfWidthTiles = .074f;
-        const float HighwayHalfWidthTiles = .072f;
+        // The standalone map defined a 4.24 m highway half width at its
+        // original metre scale. Convert all parts of the same cross section
+        // together, including the tapered ends and local frontage streets.
+        float ModernRoadScale => (float)(TownMapRoad.TilesPerRoadMetre(map)/EmpireCraft.Core.SettlementGround.MetreInTiles);
+        float HighwayHalfWidthTiles => .072f * ModernRoadScale;
         internal int RailwayCount { get; private set; }
         internal int HighwayCount { get; private set; }
         internal int ActiveTrainCount { get; private set; }
@@ -80,7 +84,8 @@ namespace Orbis.Flat
             return .48f * TrafficWidth(m);
         }
 
-        float TrafficWidth(ModernLink m) => m.Collector!=null ? m.Collector.CollectorTrafficRadius : HighwayHalfWidthTiles * angle;
+        float TrafficWidth(ModernLink m) => m.Collector!=null ? m.Collector.CollectorTrafficRadius :
+            map.NaturalProvinces!=null ? m.Highway.TrafficRadius : HighwayHalfWidthTiles * angle;
 
         float StationRadians(TownSite site, PlanetLocation toward)
         {
@@ -299,7 +304,10 @@ namespace Orbis.Flat
             {
                 double len = Math.Max(1e-6, m.TrafficRoad.TotalLength);
                 float width=TrafficWidth(m);
-                float hwCarScale = Mathf.Min(scale * .82f, width * (m.Collector!=null?.44f:.30f) / .56f);
+                // Leave room between the two lanes on either side of the
+                // median, using the bus and scaled sedan prototype widths.
+                float fraction=m.Collector!=null ? .44f : map.NaturalProvinces!=null ? .245f : .30f;
+                float hwCarScale = Mathf.Min(scale * .82f, width * fraction / .56f);
                 for (int i = 0; i < m.HighwayTraffic.Count; i++)
                 {
                     var (car, progress, dir, spd, laneBias) = m.HighwayTraffic[i];
@@ -479,8 +487,8 @@ namespace Orbis.Flat
                 if (path == null) return;
                 bool cityA = !link.A.Village, cityB = !link.B.Village;
                 var hw = new TownMapRoad(root, map, path, angle, HighwayHalfWidthTiles,
-                    startHalfWidthInTiles: cityA ? .070f : .042f,
-                    endHalfWidthInTiles: cityB ? .070f : .038f);
+                    startHalfWidthInTiles: (cityA ? .070f : .042f)*ModernRoadScale,
+                    endHalfWidthInTiles: (cityB ? .070f : .038f)*ModernRoadScale);
                 hw.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Expressway);
                 hw.SetRenderQueueOffset(2);
                 m.Highway = hw;
@@ -493,7 +501,8 @@ namespace Orbis.Flat
                 var holder = TownDemoView.Child(trafficRoot, $"{kind}_{i}");
                 var model = TownArchitecture.ModernVehicleObject(holder, kind);
                 model.transform.localScale = Vector3.one * (kind == TownArchitecture.ModernVehicle.Bus ? 1.0f : 1.15f);
-                float laneBias = ((i >> 1) & 1) == 0 ? .42f : .68f;
+                bool inside=((i >> 1) & 1)==0;
+                float laneBias=map.NaturalProvinces!=null ? (inside?.45f:.73f) : (inside?.42f:.68f);
                 m.HighwayTraffic.Add((holder, (i + .5f) / count, (i & 1) == 0 ? 1f : -1f, 2.2f + (i % 3) * .45f, laneBias));
             }
         }
@@ -783,7 +792,7 @@ namespace Orbis.Flat
                     if (IsConurbationLand(wPt, .04f * angle) && IsConurbationLand(ePt, .04f * angle)
                         && !HitsBranchRoad(wPt) && !HitsBranchRoad(ePt))
                     {
-                        var cross = new TownMapRoad(beltRoot, map, new[] { wPt, c, ePt }, angle, .030f);
+                        var cross = new TownMapRoad(beltRoot, map, new[] { wPt, c, ePt }, angle, .030f*ModernRoadScale);
                         cross.SetSurfaceStyle(TownMapRoad.SurfaceStyle.UrbanCollector);
                         m.ConurbationRoads.Add(cross);
                     }
@@ -792,13 +801,13 @@ namespace Orbis.Flat
 
             if (leftFrontage.Count >= 3)
             {
-                var rL = new TownMapRoad(beltRoot, map, leftFrontage.ToArray(), angle, .034f);
+                var rL = new TownMapRoad(beltRoot, map, leftFrontage.ToArray(), angle, .034f*ModernRoadScale);
                 rL.SetSurfaceStyle(TownMapRoad.SurfaceStyle.CityAsphalt);
                 m.ConurbationRoads.Add(rL);
             }
             if (rightFrontage.Count >= 3)
             {
-                var rR = new TownMapRoad(beltRoot, map, rightFrontage.ToArray(), angle, .034f);
+                var rR = new TownMapRoad(beltRoot, map, rightFrontage.ToArray(), angle, .034f*ModernRoadScale);
                 rR.SetSurfaceStyle(TownMapRoad.SurfaceStyle.CityAsphalt);
                 m.ConurbationRoads.Add(rR);
             }
