@@ -125,6 +125,7 @@ namespace EmpireCraft.Core
             Realm from=c.Realm;ChronicleTracker.OnBeforeCityLoss(w,from,c,to);TransferWarehouse(w,c,from,to);Detach(c);
             c.Realm=to;to.Cities.Add(c);if(to.Capital==null)to.Capital=c;w.TerritoryRevision++;
             w.Map.MarkProvinceOwnershipEdited();
+            DistrictTitles.SovereignChanged(c);
             w.Annals.Add(w,AnnalKind.CityTransferred,c.Id,from.IdOf(),to.Id);
             AfterLoss(w,from);
         }

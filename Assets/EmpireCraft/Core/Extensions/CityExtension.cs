@@ -2961,7 +2961,7 @@ public static partial class CityExtension
         if (city?.Record == null) return;
         string coreName = city.EnsureCityCoreName();
         if (string.IsNullOrWhiteSpace(coreName)) return;
-        city.Name = OverallHelperFunc.FormatCityFullName(coreName, LM.Get(city.GetCitySuffixKey()));
+        city.AssignDisplayTitle(OverallHelperFunc.FormatCityFullName(coreName, LM.Get(city.GetCitySuffixKey())));
         // Generated display names must not be mistaken for a new player-supplied core name.
         city.GetOrCreate().core_name_source = city.Name;
     }

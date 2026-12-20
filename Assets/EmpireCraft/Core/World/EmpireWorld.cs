@@ -167,6 +167,20 @@ namespace EmpireCraft.Core
         public long NextRecordId=1;
         public long TakeRecordId()=>NextRecordId++;
         public int TerritoryRevision;   // counts every change of who holds which tile or city; caches key on it
+        bool? synchronizeTitles;
+        // A map display preference. The Earth atlas keeps historical names
+        // unless the player explicitly chooses administrative titles.
+        public bool SyncProvinceNames
+        {
+            get => synchronizeTitles ?? (Map.Preset!=TerrainPreset.Earth);
+            set
+            {
+                if (SyncProvinceNames==value) return;
+                synchronizeTitles=value;
+                ProvinceNameRevision++;
+                TerritoryRevision++;
+            }
+        }
         public int ProvinceNameRevision; // counts every change of player-customized per-culture province names
         internal readonly Dictionary<int, Dictionary<string, string>> CustomProvinceNames =
             new Dictionary<int, Dictionary<string, string>>();

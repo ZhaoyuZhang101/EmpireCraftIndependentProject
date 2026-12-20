@@ -47,6 +47,42 @@ namespace EmpireCraft.Core
             return true;
         }
 
+        public static bool Incorporated(City city,int pid) => IsIncorporated(city,pid);
+
+        public static string DistrictSummary(City city)
+        {
+            if (city==null || !city.Alive || city.World?.Map?.NaturalProvinces==null) return "";
+            int pending=ReservedSlots(city), used=SlotsUsed(city), grace=ProtectionMonths(city);
+            return $"首府 {city.Name} · {CityExpansionPatch.ProvinceCount(city)} 个自然省 · 直属 {used}/{DependencyLimit}"+
+                (pending>0 ? $"（含 {pending} 队在途）" : "")+
+                (grace>0 ? $" · 新设保护 {grace} 个月" : "");
+        }
+
+        public static string DistrictProgress(City city,RuralSettlement seat)
+        {
+            if (!CivilSeat(seat) || city?.World?.Map?.NaturalProvinces==null) return "";
+            if (seat.ruined_at>=0) return "战后待重建";
+            var world=city.World;
+            int tile=world.Map.Index(seat.x,seat.y);
+            float distance=IndependentDistance(world);
+            if (world.Distance(city.Tile,tile)<distance)
+                return RuralPeriod(city)>=4 ? "近郊并区候选" : "近郊村镇";
+            int people=RequiredPopulation(city)-OverlandEconomyDirector.GetSuburbanPopulation(world,seat,city);
+            if (people>0) return $"升首府还需 {people:N0} 人";
+            int age=seat.founded<0 ? 0 : GameClock.MonthsSince(seat.founded);
+            int months=(StageOf(seat)==SubordinateSettlementStage.LargeCity ? 96 : (int)SmallToLargeCityYears*12)-age;
+            if (months>0) return $"升首府还需 {months} 个月";
+            if (StageOf(seat)!=SubordinateSettlementStage.LargeCity) return "待升为地级市";
+            foreach(var other in world.Cities)
+                if(other.Alive && world.Distance(tile,other.Tile)<distance)return "距其他首府过近";
+            if (!ParentStaysConnected(world,city,ProvinceIdOf(world,seat))) return "保留母城通道";
+            if (city.HasOccupiedZones() || city.Realm.HasEnemies()) return "战时暂缓";
+            if (ReservedSlots(city)>0) return "待开拓队抵达";
+            if (RuralSettlementSystem.Fixed || CityTerritoryProtection.BordersLocked || !WorldLaws.KingdomExpansion.IsEnabled())
+                return "疆域已锁定";
+            return "待月结升为首府";
+        }
+
         public static float IndependentDistance(EmpireWorld world) => Math.Clamp(world.Width/64f,7f,10f);
         public static int ProtectionMonths(City city) => city==null ? 0 :
             Math.Max(0,(city.GetOrCreate(true)?.elevation_until ?? 0)-city.World.Month);

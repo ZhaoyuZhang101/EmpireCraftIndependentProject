@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using EmpireCraft.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -43,6 +44,10 @@ namespace Orbis.Flat
         long observedRevision;
         bool rebuild;
         int publishedColors;
+        EmpireWorld adminWorld;
+        int adminRevision=-1;
+        readonly Dictionary<int,int> districtInk=new();
+        Color[] naturalColors=Array.Empty<Color>();
 
         const int EarthLocLutWidth = 256;
 
@@ -122,10 +127,16 @@ namespace Orbis.Flat
             observedRevision = provinces.Revision;
         }
 
-        internal bool Publish()
+        internal bool Publish(EmpireWorld core=null)
         {
             RecordEdit();
-            if (!rebuild && dirtyChunks.Count == 0) return false;
+            if (core?.Map!=world || !core.SyncProvinceNames) core=null;
+            int revision=core?.TerritoryRevision ?? -1;
+            if (!rebuild && dirtyChunks.Count==0)
+            {
+                if (core==adminWorld && revision==adminRevision) return false;
+                return PublishDistrictInk(core,revision,false);
+            }
             if (rebuild)
             {
                 slots.Clear();
@@ -175,7 +186,39 @@ namespace Orbis.Flat
             }
             dirtyChunks.Clear();
             UpdatePalette();
-            return true;
+            return PublishDistrictInk(core,revision,true);
+        }
+
+        // Keep the fine-grained picking raster unchanged. The palette alpha
+        // already supplies the border category, so there is no new sampler
+        // and a territorial edit never uploads the whole geographic texture.
+        bool PublishDistrictInk(EmpireWorld core,int revision,bool geometry)
+        {
+            adminWorld=core;
+            adminRevision=revision;
+            var ink=colors.GetPixelData<Color>(0);
+            bool changed=geometry || districtInk.Count>0;
+            foreach(var kv in districtInk)
+                if ((uint)kv.Key<(uint)ids.Count) ink[kv.Key]=naturalColors[kv.Key];
+            districtInk.Clear();
+            if (core!=null)
+            {
+                foreach(var city in core.Cities)
+                {
+                    if (!city.Alive || city.Realm?.Alive!=true ||
+                        !slots.TryGetValue(provinces.ProvinceAt(city.Tile),out int root)) continue;
+                    foreach(int tile in city.Tiles)
+                    {
+                        if (!slots.TryGetValue(provinces.ProvinceAt(tile),out int child) || child==root ||
+                            districtInk.ContainsKey(child)) continue;
+                        districtInk[child]=root;
+                        ink[child]=naturalColors[root];
+                        changed=true;
+                    }
+                }
+            }
+            if (changed) colors.Apply(false,false);
+            return changed;
         }
 
         void PublishEarthCk3Crop()
@@ -811,7 +854,11 @@ namespace Orbis.Flat
             return pid;
         }
 
-        internal int Ink(int province) => slots.TryGetValue(province, out int slot) ? slot : 0;
+        internal int Ink(int province)
+        {
+            if (!slots.TryGetValue(province,out int slot)) return 0;
+            return districtInk.TryGetValue(slot,out int root) ? root : slot;
+        }
 
         int SlotForProvince(int id)
         {
@@ -877,9 +924,11 @@ namespace Orbis.Flat
             while (paletteIndex.Count < ids.Count) paletteIndex.Add(-1);
             var pixels = colors.GetPixelData<Color>(0);
             pixels[0] = default;
-            for (int i = Math.Max(1, publishedColors); i < ids.Count; i++) Paint(i);
-            foreach (int i in recolored) Paint(i);
-            colors.Apply(false, false);
+            if (naturalColors.Length<ids.Count) Array.Resize(ref naturalColors,pixels.Length);
+            for (int i = Math.Max(1, publishedColors); i < ids.Count; i++)
+            { Paint(i); naturalColors[i]=pixels[i]; }
+            foreach (int i in recolored)
+            { Paint(i); naturalColors[i]=pixels[i]; }
             publishedColors = ids.Count;
             recolored.Clear();
 

@@ -522,6 +522,7 @@ namespace Orbis.Flat
 
             // Rebuild trait ribbon, categorized trait grid & suburb list only when city telemetry hash changes
             int hash = site.Key ^ (totalBuildings * 17) ^ ((int)town.ModernStage * 131) ^ (town.UrbanExpansionTier * 521)
+                ^ ((site.City?.World?.Month??0)*7919) ^ ((site.City?.World?.TerritoryRevision??0)*23)
                 ^ (town.ModernCbdBlocks * 1013) ^ (town.ModernIndustrialBlocks * 2027) ^ (town.ModernSuburbanFringeBlocks * 4099)
                 ^ (town.HistoricWardCount * 5381) ^ ((int)town.HistoricArchetype * 199)
                 ^ (town.AnnexedVillageNames.Count * 8191) ^ (subCount * 16381) ^ (outMig * 31) ^ (town.IsNight ? 104729 : 0)
@@ -637,7 +638,7 @@ namespace Orbis.Flat
                     Code = "并村", ShortSub = $"卫星 {subCount}", Title = "撤村并区与郊区人口外迁", CategoryTag = "都市圈演进",
                     Metrics = $"已并入原村: {town.AnnexedVillageNames.Count}  |  卫星村镇: {subCount}  |  外迁: {outMig}人",
                     Desc = "现代都市扩张吞并近郊村落并保留其人口与物资，同时随城市成熟在外围涌现新卫星村镇承接城区外溢人口。",
-                    Foot = "卫星村落迁入满 72 人后自动晋升为卫星小镇。",
+                    Foot = "一省一处聚落。远郊地级市达标可升为新首府，近郊逐步并入市区。",
                     BgColor = new Color(0.68f, 0.42f, 0.24f), Active = town.AnnexedVillageNames.Count > 0 || subCount > 0
                 }
             };
@@ -744,6 +745,15 @@ namespace Orbis.Flat
                 if (st.TotalSettlements > 0)
                     warCaptureText = $"  |  战时聚落沦陷 {st.OccupiedByHostiles}/{st.TotalSettlements}" +
                         (st.CapitalOnly ? "（仅首府，克首府即全控）" : "（须全占全部聚落含村庄方控全境）");
+            }
+            string administration=ProvinceSettlementSystem.DistrictSummary(site.City);
+            if (administration.Length>0)
+            {
+                string details=town.Village
+                    ? $"{ProvinceSettlementSystem.StageName(site.Rural)} · 常住 {site.Population:N0} 人 · {ProvinceSettlementSystem.DistrictProgress(site.City,site.Rural)}"
+                    : $"本城 {site.Population:N0} 人 · 迁至郊区 {outMig:N0} 人";
+                wbSuburbsSummary.text=administration+"\n"+details+warCaptureText;
+                return;
             }
             wbSuburbsSummary.text = town.Village
                 ? $"当前等级：{ProvinceSettlementSystem.StageName(site.Rural)} · 常住人口 {site.Population:N0} 人 · 归属首府：{site.City?.Name ?? "无"}{warCaptureText}"

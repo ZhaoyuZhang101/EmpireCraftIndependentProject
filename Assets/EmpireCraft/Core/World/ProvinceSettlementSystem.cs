@@ -676,6 +676,7 @@ namespace EmpireCraft.Core
             targetAdmin.Tiles.Sort(insertAt, targetAdmin.Tiles.Count - insertAt, Comparer<int>.Default);
 
             TransferPopulation(sourceAdmin,targetAdmin,(int)Math.Round(movePop));
+            DistrictTitles.ProvinceJoined(targetAdmin,provinceId);
 
             world.TerritoryRevision++;
             world.Map.MarkProvinceOwnershipEdited();

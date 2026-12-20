@@ -2811,6 +2811,7 @@ namespace Orbis.Flat
                 {
                     await RecordReel(); Report("PASS"); code=0; return;
                 }
+                if (Mode=="DistrictAtlas") { await CheckDistrictAtlas(); Report("PASS"); code=0; return; }
                 if (Mode=="NearSurface")
                 {
                     await NearSurfaceLodAndDepthChecks(); Report("PASS"); code=0; return;

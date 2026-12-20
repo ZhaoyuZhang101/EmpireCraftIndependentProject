@@ -47,6 +47,53 @@ namespace Orbis.Flat
         static readonly int EarthCk3SizeId = Shader.PropertyToID("_EarthCk3Size");
         static readonly int EarthLocMetaId = Shader.PropertyToID("_EarthLocMeta");
 
+        EmpireWorld titlePreferencesWorld;
+        static string TitlePreferenceKey(EmpireWorld world) => world.Map.Preset==TerrainPreset.Earth
+            ? "orbis.atlas.syncEarthTitles" : "orbis.atlas.syncWorldTitles";
+
+        void ReadTitlePreferences(EmpireWorld core)
+        {
+            if (core==null || titlePreferencesWorld==core) return;
+            titlePreferencesWorld=core;
+            core.SyncProvinceNames=PlayerPrefs.GetInt(TitlePreferenceKey(core),
+                core.Map.Preset==TerrainPreset.Earth ? 0 : 1)!=0;
+        }
+
+        static string ProvinceRenameHint(EmpireWorld core,int id,string culture)
+        {
+            var owner=DistrictTitles.Owner(core,id);
+            return owner==null ? $"仅修改「{culture}」文化下的叫法" :
+                $"同时更名首府「{owner.Name}」及所辖 {CityExpansionPatch.ProvinceCount(owner)} 个自然省";
+        }
+
+        void ChangeTitleMode()
+        {
+            var core=CoreHere();
+            if (core==null) return;
+            ReadTitlePreferences(core);
+            core.SyncProvinceNames=!core.SyncProvinceNames;
+            PlayerPrefs.SetInt(TitlePreferenceKey(core),core.SyncProvinceNames ? 1 : 0);
+            PlayerPrefs.Save();
+            CloseParchmentProvinceRename();
+            CloseHudInfoProvinceRename();
+            if (core.Map.Preset==TerrainPreset.Earth)
+            {
+                ClearEarthDrill();
+                earthDivisionAutoZoom=false;
+                earthDivisionLevel=EarthDivisionLevel.Province;
+            }
+            hoverProvinceNameRev=-1;
+            hoverProvince=0;
+            provinceTip=null;
+            hudInfoSource=null;
+            SyncCoreTerritory();
+            RefreshThemeLegend();
+            RefreshParchmentCard();
+            PublishParchmentFocus();
+            UpdateAW3MapLabels();
+            UpdateHudInfo();
+        }
+
         void SetParchmentTheme(ParchmentTheme topic)
         {
             if (topic == parchmentTheme) return;
@@ -377,6 +424,17 @@ namespace Orbis.Flat
             if (political) return;
             if (parchmentTheme == ParchmentTheme.NaturalProvinces)
             {
+                var core=CoreHere();
+                ReadTitlePreferences(core);
+                bool synced=core?.SyncProvinceNames==true;
+                if (core!=null)
+                {
+                    var names=Hud.MiniButton(synced ? "省名随城" : "独立省名",
+                        "切换首府辖区与自然省界。省名随城时，改名同时修改首府与辖下各省。",ChangeTitleMode);
+                    names.name="ecSyncProvinceNames";
+                    names.EnableInClassList("ec-sel",synced);
+                    themeLegend.Add(names);
+                }
                 string desc = earthDivisions
                     ? (earthDrillStack.Count > 0
                         ? "点击区块继续逐层剥开，点「上一级」收起"
@@ -390,7 +448,7 @@ namespace Orbis.Flat
                                 EarthDivisionLevel.Subcontinent => "按次大陆着色 · 点击任意板块逐层剥开",
                                 _ => "外层为省，拉近显地段名，再点可剥开"
                             })
-                    : "各色为独立自然省块，点选可查面积与地名";
+                    : synced ? "同色为同一首府辖区，点选查看自然省" : "各色为独立自然省，点选可查面积与地名";
                 var note = Hud.Text(desc, "ec-parchment-note");
                 note.style.flexShrink = 1;
                 themeLegend.Add(note);
@@ -430,7 +488,9 @@ namespace Orbis.Flat
                 provinceSurface?.Dispose();
                 provinceSurface = new ParchmentProvinceSurface(mapData);
             }
-            published = provinceSurface.Publish();
+            var core=CoreHere();
+            ReadTitlePreferences(core);
+            published = provinceSurface.Publish(core);
             return true;
         }
 
@@ -829,7 +889,7 @@ namespace Orbis.Flat
                 {
                     parchmentRenameBtn.EnableInClassList("ec-hidden", !canRename);
                     if (canRename)
-                        parchmentRenameBtn.tooltip = $"修改「{ownerCultureLabel}」文化下的地块名（不影响其他文化）";
+                        parchmentRenameBtn.tooltip = ProvinceRenameHint(core,id,ownerCultureLabel);
                 }
                 bool showPeelBtn = earthDivisionLevel == EarthDivisionLevel.Province && earthDrillStack.Count == 0 && CanDrillEarthDivision;
                 if (parchmentDrill != null)
@@ -878,18 +938,19 @@ namespace Orbis.Flat
                             if (!string.IsNullOrWhiteSpace(exonym) && exonym != provinceTitle)
                                 seatInfo += $" · {activeRealm.Name}称「{exonym}」";
                         }
-                        var ownerCity = core.CityAt(parchmentTile);
+                        var ownerCity = ProvinceSettlementSystem.OwningAdminProvince(core,id) ?? core.CityAt(parchmentTile);
                         if (ownerCity != null && ownerCity.Alive)
                         {
                             int capPid = World.NaturalProvinces.ProvinceAt(ownerCity.Tile);
+                            seatInfo += " · " + ProvinceSettlementSystem.DistrictSummary(ownerCity);
                             if (capPid == id)
-                                seatInfo += $" · 属{ownerCity.Name}（大省首府）";
+                                seatInfo += " · 首府驻地";
                             else
                             {
                                 var county = ProvinceSettlementSystem.SettlementInProvince(core, ownerCity, id);
                                 seatInfo += county != null
-                                    ? $" · 属{ownerCity.Name}首府 · 治所 {RuralSettlementSystem.Label(county)}({ProvinceSettlementSystem.StageName(county)})"
-                                    : $" · 属{ownerCity.Name}首府（未设县治）";
+                                    ? $" · {RuralSettlementSystem.Label(county)}（{ProvinceSettlementSystem.StageName(county)}）"
+                                    : ProvinceSettlementSystem.Incorporated(ownerCity,id) ? " · 已并入市区" : " · 暂无聚落";
                             }
                         }
                     }
@@ -989,7 +1050,7 @@ namespace Orbis.Flat
             }
             CloseHudInfoProvinceRename();
             parchmentRenameProvinceId = id;
-            parchmentRenameHint.text = $"仅修改「{cultureDisplay}」文化下的叫法";
+            parchmentRenameHint.text = ProvinceRenameHint(core,id,cultureDisplay);
             string current = ParchmentProvinceLabels.ProvinceName(core, id);
             parchmentRenameField.SetValueWithoutNotify(current ?? "");
             parchmentRenameResetBtn?.EnableInClassList("ec-hidden",
@@ -1055,6 +1116,11 @@ namespace Orbis.Flat
             RefreshParchmentCard();
             UpdateAW3MapLabels();
             bool cleared = reset || string.IsNullOrWhiteSpace(newName);
+            if (DistrictTitles.Owner(core,provinceId)!=null)
+            {
+                SetStatus($"已同步首府与辖区名称「{appliedName}」。");
+                return;
+            }
             SetStatus(cleared
                 ? $"已恢复「{cultureDisplay}」文化下的默认地块名「{appliedName}」。"
                 : $"已将「{cultureDisplay}」文化下的地块名改为「{appliedName}」（仅限该文化）。");

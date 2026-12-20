@@ -483,6 +483,12 @@ namespace EmpireCraft.Core
             }
 
             string cleaned = SanitizeCustomName(newName);
+            var seat=DistrictTitles.Owner(world,provinceId);
+            if (seat!=null && seat.Realm==ownerRealm && ReferenceEquals(world,EmpireWorld.Current))
+            {
+                appliedName=DistrictTitles.Rename(seat,cleaned);
+                return true;
+            }
             if (cleaned.Length == 0)
             {
                 world.ClearCustomProvinceName(provinceId, cultureScope);
@@ -921,6 +927,8 @@ namespace EmpireCraft.Core
         {
             if (world?.Map?.NaturalProvinces == null || provinceId <= 0) return "";
             if (realm == null || !realm.Alive) return ProvinceName(world, provinceId);
+            var capital=DistrictTitles.Owner(world,provinceId);
+            if (capital?.Realm==realm && !string.IsNullOrWhiteSpace(capital.Name)) return capital.Name;
 
             string cultureScope = CultureScopeForRealm(world, realm, provinceId);
             if (world.TryGetCustomProvinceName(provinceId, cultureScope, out string customName))
@@ -984,6 +992,7 @@ namespace EmpireCraft.Core
             }
 
             readonly Dictionary<int, ProvinceArea> areas = new();
+            readonly List<int> earthParts = new();
             readonly EmpireWorld world;
             readonly int width;
             readonly int provinceRevision;
@@ -1019,11 +1028,13 @@ namespace EmpireCraft.Core
                 ReusedLabels = new AW3MapLabelPlan();
                 if (provinces == null || width <= 0) return;
 
+                var components=DistrictTitles.Components(world,viewerRealm);
                 var byId = new Dictionary<int, List<AW3TileCoord>>();
                 for (int tile = 0; tile < world.Map.Count; tile++)
                 {
                     int id = provinces.ProvinceAt(tile);
                     if (id <= 0) continue;
+                    if (components.TryGetValue(id,out int parent)) id=parent;
                     if (!byId.TryGetValue(id, out var list)) byId.Add(id, list = new List<AW3TileCoord>());
                     list.Add(new AW3TileCoord(tile % width, tile / width));
                 }
@@ -1072,7 +1083,12 @@ namespace EmpireCraft.Core
                     }
                 }
                 if (world.Map.Preset == TerrainPreset.Earth)
+                {
+                    earthParts.AddRange(areas.Keys);
+                    foreach(var link in components)
+                        if (areas.ContainsKey(link.Value)) earthParts.Add(link.Key);
                     PopulateEarthSubLocations(ReusedLabels);
+                }
                 Sort(ReusedLabels);
             }
 
@@ -1083,9 +1099,9 @@ namespace EmpireCraft.Core
                 if (tpl == null || !tpl.HasLocations || world?.Map == null) return;
                 bool useDuchies = tpl.UseDuchiesForWidth(world.Width);
                 var seen = new HashSet<ushort>();
-                foreach (var area in areas.Values)
+                foreach (int part in earthParts)
                 {
-                    if (!TryGetEarthProvinceTemplateId(world, area.Id, out ushort tplId, out bool impass) || impass)
+                    if (!TryGetEarthProvinceTemplateId(world, part, out ushort tplId, out bool impass) || impass)
                         continue;
                     if (!useDuchies)
                     {

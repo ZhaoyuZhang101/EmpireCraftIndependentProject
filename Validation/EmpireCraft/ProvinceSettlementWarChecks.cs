@@ -518,6 +518,7 @@ public static partial class RulesChecks
     static void CheckCultureSpecificProvinceNaming()
     {
         var world = BuildFourProvinceWorld("PROV-CULTURE-NAMES", out var capital, out var realmB, out var realmA, out var anchors);
+        world.SyncProvinceNames=false; // Independent cultural atlas mode.
         var provinces = world.Map.NaturalProvinces;
         int pidSeat = provinces.ProvinceAt(anchors[0]);
         int pidSub = provinces.ProvinceAt(anchors[1]);
@@ -605,6 +606,7 @@ public static partial class RulesChecks
     static void CheckPerCulturePlayerProvinceRename()
     {
         var world = BuildFourProvinceWorld("PROV-PLAYER-RENAME", out var capital, out var realmB, out var realmA, out var anchors);
+        world.SyncProvinceNames=false; // Independent cultural atlas mode.
         var provinces = world.Map.NaturalProvinces;
         int pidSeat = provinces.ProvinceAt(anchors[0]);
         int pidSub = provinces.ProvinceAt(anchors[1]);
@@ -697,6 +699,7 @@ public static partial class RulesChecks
         // 5) Save & load round-trip preserves ALL per-culture custom names + byte-identical re-encode + v15 compat!
         byte[] saved = EmpireSave.Encode(world);
         var loaded = EmpireSave.Decode(saved, world.Map);
+        loaded.SyncProvinceNames=false;
         Check(EmpireSave.Encode(loaded).SequenceEqual(saved),
             "Save with custom per-culture province names round-trips byte-identically.");
         Check(ParchmentProvinceLabels.ProvinceName(loaded, pidSub) == "高卢行省",

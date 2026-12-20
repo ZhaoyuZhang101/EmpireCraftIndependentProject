@@ -124,6 +124,7 @@ namespace EmpireCraft.Core
                 // Generation grows out from terrain seeds; the save rebuilds membership in row order.
                 city.Tiles.Sort(first, city.Tiles.Count - first, Comparer<int>.Default);
                 world.Map.MarkProvinceOwnershipEdited();
+                DistrictTitles.ProvinceJoined(city,provinces.ProvinceAt(tile));
             }
             world.TerritoryRevision++;
         }

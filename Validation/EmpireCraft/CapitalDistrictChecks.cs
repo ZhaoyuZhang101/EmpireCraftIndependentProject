@@ -89,6 +89,84 @@ public static partial class RulesChecks
         Console.WriteLine($"District migration {checks} passed. {moved} settlers. {oldStatus}. Sponsored {s.settled_migrants} people.");
     }
 
+    public static void MultiProvinceSharedCityNameChecks()
+    {
+        checks=0;
+        GameData.Folder=DataFolder();
+        RuleData.Load();
+        WorldLaws.Reset();
+        var w=DistrictPlain(4);
+        City c=w.Cities[0];
+        var owner=c.Realm;
+        var han=w.Cultures.NewObject(); han.Name="华夏"; han.Family="Huaxia";
+        owner.SetCulture(han); c.SetCulture(han);
+        var ids=ProvinceSettlementSystem.OwnedNaturalProvinces(w,c);
+        var initial=c.Name;
+        string Title(int id)=>ParchmentProvinceLabels.ProvinceName(w,id);
+        Check(ids.Count==5 && ids.All(id=>Title(id)==initial),
+            "All five provinces must use the name of their own capital by default.");
+        var first=ParchmentProvinceLabels.Capture(w);
+        var label=first.Fit(default).CountryLabels.Single(l=>l.DisplayName==initial);
+        Check(label.AreaTiles==c.Tiles.Count,"Only one connected main label should cover the whole district.");
+        int revision=w.TerritoryRevision, names=w.ProvinceNameRevision;
+        Check(ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(w,ids[2],"  新安  ",out _,out var name,out _) &&
+            name=="新安" && c.Name==name && ids.All(id=>Title(id)==name && ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(w,id)) &&
+            revision<w.TerritoryRevision && names<w.ProvinceNameRevision && !first.Matches(w),
+            "Editing a subordinate province must rename its capital and siblings together.");
+        var renamed=ParchmentProvinceLabels.Capture(w,first);
+        Check(renamed.FullyReused && renamed.Fit(default).CountryLabels.Single(l=>l.DisplayName==name).Baseline==label.Baseline,
+            "Names change without throwing away fitted geometry or blinking the map.");
+        int fresh=w.Map.Index(28,16);
+        WorldOps.ClaimTile(w,c,fresh);
+        var pid=w.Map.NaturalProvinces.ProvinceAt(fresh);
+        Check(Title(pid)==name && ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(w,pid),
+            "Annexed land must inherit a custom administrative title.");
+        Check(ParchmentProvinceLabels.TryResetProvinceNameForCurrentOwner(w,pid,out _,out var restored,out _) &&
+            restored==initial && c.Name==initial && w.CustomProvinceNameCount==0,
+            "Reset on any district restores the pre-edit name across all holdings.");
+        ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(w,ids[4],"临河",out _,out _,out _);
+        revision=w.TerritoryRevision;
+        c.Name="河阳";
+        Check(ids.All(id=>Title(id)=="河阳") && w.TerritoryRevision>revision,
+            "A direct name change cannot leave a stale province override.");
+        var neighbor=WorldOps.FoundCity(w,w.Map.Index(30,16),owner,c.Name);
+        var separate=ParchmentProvinceLabels.Capture(w).Fit(default).CountryLabels;
+        Check(separate.Count(l=>l.DisplayName==c.Name)==2,"Adjacent cities with equal names remain separate.");
+        Check(ProvinceSettlementSystem.ReassignProvince(w,ids[2],neighbor,out _),"Create a detached holding.");
+        var islands=ParchmentProvinceLabels.Capture(w).Fit(default).CountryLabels;
+        Check(islands.Count(l=>l.DisplayName==c.Name)==4,"Each disconnected area gets a label without a line through a different city.");
+        ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(w,ids[4],"临安",out _,out _,out _);
+        var foreign=EmpireBootstrap.FoundHouse(w,w.Map.Index(46,16));
+        var rome=w.Cultures.NewObject();rome.Name="罗马";rome.Family="Roma"; foreign.SetCulture(rome);
+        WorldOps.TransferCity(w,c,foreign);
+        Check(c.Name!="临安" && Title(ids[0])==c.Name &&
+            ParchmentProvinceLabels.ProvinceNameForRealm(w,ids[0],owner)=="临安","A conqueror may not erase the previous culture's name.");
+        ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(w,ids[0],"Nova",out _,out _,out _);
+        WorldOps.TransferCity(w,c,owner);
+        Check(c.Name=="临安" && Title(ids[4])=="临安" && ParchmentProvinceLabels.ProvinceNameForRealm(w,ids[4],foreign)=="Nova",
+            "Each sovereign culture recovers its own name.");
+        var stored=EmpireSave.Encode(w);
+        var loaded=EmpireSave.Decode(stored,w.Map);
+        loaded.Activate();
+        Check(ProvinceSettlementSystem.OwnedNaturalProvinces(loaded,loaded.Cities[c.Id]).All(id=>
+            ParchmentProvinceLabels.ProvinceName(loaded,id)==loaded.Cities[c.Id].Name) &&
+            loaded.Cities[c.Id].GetCityName()=="临安","Display suffixes must not disturb synchronized names across a save.");
+        var north=DistrictPlain(0);
+        var lord=north.Cities[0];
+        WorldOps.ClaimTile(north,lord,north.Map.Index(18,14));
+        Check(ParchmentProvinceLabels.Capture(north).Fit(default).CountryLabels.Single().AreaTiles==8,
+            "North and south neighbours share one label as well as east and west.");
+        var historical=PioneerFixture(prepareMap:map=>{PartitionPlain(map);map.Preset=TerrainPreset.Earth;});
+        Check(!historical.SyncProvinceNames,"Earth must preserve its regional atlas by default.");
+        historical.SyncProvinceNames=true;
+        var seat=historical.Cities[0];
+        WorldOps.ClaimTile(historical,seat,historical.Map.Index(20,16));
+        Check(ProvinceSettlementSystem.OwnedNaturalProvinces(historical,seat).All(id=>
+            ParchmentProvinceLabels.ProvinceName(historical,id)==seat.Name),
+            "Selecting synchronized titles is possible on Earth without changing its physical province map.");
+        Console.WriteLine($"Shared titles {checks} passed. {ids.Count} provinces, {islands.Count} connected labels after reassignment.");
+    }
+
     public static void CapitalDistricts()
     {
         checks=0;

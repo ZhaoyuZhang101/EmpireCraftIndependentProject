@@ -850,6 +850,7 @@ namespace Orbis.Flat
             }
 
             var coreWorld = CoreHere();
+            ReadTitlePreferences(coreWorld);
             string coreNote = coreWorld != null ? CoreTileNote(selected) : null;
             var coreCity = coreWorld?.CityAt(selected);
             var coreRealm = coreCity != null && coreCity.Alive ? coreCity.Realm : null;
@@ -858,6 +859,8 @@ namespace Orbis.Flat
             var nation = coreWorld != null ? EffectiveRealmAt(coreWorld, selected) : null;
             DrawNation(coreWorld, nation, coreCity != null && coreCity.Alive ? coreCity.Name : "郊野");
             string source = nation?.Id + "|" + nation?.Name + "|" + info.text + "|" + coreNote + "|" + corePop + "|" + provinceNameRev;
+            if (coreCity?.Alive==true)
+                source += "|" + coreWorld.TerritoryRevision + "|" + coreWorld.Month + "|" + EmpireCraft.Core.RuralSettlementSystem.Revision;
             if (source == hudInfoSource && selected == hudInfoLastSelected) return;
             hudInfoSource = source;
             hudInfoLastSelected = selected;
@@ -884,12 +887,12 @@ namespace Orbis.Flat
             {
                 hudInfoRenameBtn.EnableInClassList("ec-hidden", !canRenameProvince);
                 if (canRenameProvince)
-                    hudInfoRenameBtn.tooltip = $"修改「{ownerCultureDisplay}」文化下的地块名（不影响其他文化）";
+                    hudInfoRenameBtn.tooltip = ProvinceRenameHint(coreWorld,selectedPid,ownerCultureDisplay);
             }
             if (canRenameProvince && hudInfoRenameProvinceId == selectedPid)
             {
                 if (hudInfoRenameHint != null)
-                    hudInfoRenameHint.text = $"仅修改「{ownerCultureDisplay}」文化下的叫法";
+                    hudInfoRenameHint.text = ProvinceRenameHint(coreWorld,selectedPid,ownerCultureDisplay);
                 hudInfoRenameResetBtn?.EnableInClassList("ec-hidden",
                     !EmpireCraft.Core.ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(coreWorld, selectedPid));
             }
@@ -915,6 +918,19 @@ namespace Orbis.Flat
                 if (key == "归属" && value == hudInfoTitle.text || key == "城中人口" && corePop < 0) continue;
                 hudInfoLines.Add((HudInfoRank(key), hudInfoLines.Count, key ?? "", value));
             }
+            if (coreCity?.Alive==true && coreWorld.Map.NaturalProvinces!=null)
+            {
+                string summary=EmpireCraft.Core.ProvinceSettlementSystem.DistrictSummary(coreCity);
+                hudInfoLines.Add((1,hudInfoLines.Count,"辖区",summary));
+                var seats=EmpireCraft.Core.ProvinceSettlementSystem.StandingSubordinates(coreCity);
+                foreach(var seat in seats)
+                {
+                    string name=EmpireCraft.Core.RuralSettlementSystem.Label(seat);
+                    string stage=EmpireCraft.Core.ProvinceSettlementSystem.StageName(seat);
+                    string status=EmpireCraft.Core.ProvinceSettlementSystem.DistrictProgress(coreCity,seat);
+                    hudInfoLines.Add((7,hudInfoLines.Count,stage,name+" · "+status));
+                }
+            }
             // What a player asks first (who holds it, what ground it is) before survey data.
             hudInfoLines.Sort((a, b) => a.rank != b.rank ? a.rank.CompareTo(b.rank) : a.order.CompareTo(b.order));
             int totalRows = hudInfoLines.Count;
@@ -925,7 +941,7 @@ namespace Orbis.Flat
                 SetHudInfoRow(shown++, line.key, line.value);
             }
 
-            hudExpand.EnableInClassList("ec-hidden", nation != null || totalRows <= HudCompactRows);
+            hudExpand.EnableInClassList("ec-hidden", totalRows <= HudCompactRows);
             Hud.SetText(hudExpand, hudInfoExpanded ? "收起" : "详情 (" + totalRows + ")");
             for (int i = 0; i < hudInfoPool.Count; i++) hudInfoPool[i].row.EnableInClassList("ec-hidden", i >= shown);
         }
@@ -953,7 +969,7 @@ namespace Orbis.Flat
             }
             var r = hudInfoPool[index];
             if (r.key.text != key) r.key.text = key;
-            if (r.val.text != value) r.val.text = value;
+            if (r.val.text != value) { r.val.text = value; r.val.tooltip=value; }
         }
 
         // ---------- compact chronicle ----------

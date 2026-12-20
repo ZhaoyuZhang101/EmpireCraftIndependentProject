@@ -55,7 +55,9 @@ namespace Orbis.Flat
                     }
                     wbStatSuburbKey.text="下辖村镇";
                     wbStatMigrationKey.text="郊区外迁";
-                    wbStatSuburbs.text=statsCount.ToString("N0");
+                    wbStatSuburbs.text=world?.Map?.NaturalProvinces!=null
+                        ? $"{ProvinceSettlementSystem.SlotsUsed(site.City)}/{ProvinceSettlementSystem.DependencyLimit}"
+                        : statsCount.ToString("N0");
                     wbStatOutMig.text=statsDepartures.ToString("N0");
                 }
             }
@@ -97,7 +99,7 @@ namespace Orbis.Flat
             RuralSettlement current;
             (int Province,int Territory,int Renamed,int Chart,string Name,string Owner,string Stage) identity;
             (CountryTrade Role,bool Market,bool Transit) trade;
-            (int Residents,int Arrivals,string Occupant) people;
+            (int Residents,int Arrivals,string Occupant,int Month,int Notices) people;
             (int Teams,long In,long Out,long Moving) traffic;
 
             public bool Read(TownDemoHud hud, City owner, RuralSettlement rural)
@@ -139,12 +141,13 @@ namespace Orbis.Flat
                     if (zone != null) occupant = owner.GetTileZoneOccupier(zone)?.Name;
                 }
                 var residents = (OverlandEconomyDirector.GetSuburbanPopulation(world,rural,owner),
-                    OverlandEconomyDirector.GetSuburbanMigrantsOf(world,rural.id),occupant);
+                    OverlandEconomyDirector.GetSuburbanMigrantsOf(world,rural.id),occupant,world.Month,RuralSettlementSystem.Revision);
                 if (changed || !people.Equals(residents))
                 {
                     people = residents;
                     People = $"常住 {people.Residents:N0} 人　迁入落户 {people.Arrivals:N0} 人";
                     if (!string.IsNullOrEmpty(occupant)) People += "　占领方 " + occupant;
+                    else if (world.Map.NaturalProvinces!=null) People += "　· " + ProvinceSettlementSystem.DistrictProgress(owner,rural);
                     refresh = true;
                 }
                 hud.villageTrips.TryGetValue(rural.id,out var volume);

@@ -117,7 +117,27 @@ namespace EmpireCraft.Core
     public sealed class City : Entity
     {
         public int Id;
-        public string Name;
+        string cityName;
+        public string Name
+        {
+            get => cityName;
+            set
+            {
+                if (cityName==value) return;
+                string before=cityName;
+                cityName=value;
+                if (before!=null && World!=null && (uint)Id<(uint)World.Cities.Count &&
+                    World.Cities[Id]==this && Alive) DistrictTitles.CityRenamed(this);
+            }
+        }
+        // Government suffixes and map renames already know whether the
+        // underlying core name changed. Do not re-enter the public setter.
+        internal void AssignDisplayTitle(string title)
+        {
+            if (cityName==title) return;
+            cityName=title;
+            if (World!=null) World.ProvinceNameRevision++;
+        }
         public int Tile;                // seat tile on the ORBIS grid
         public Realm Realm;
         // When it last changed hands (a world month); 0, long ago, after a load. Not saved.
