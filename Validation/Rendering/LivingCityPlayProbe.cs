@@ -824,7 +824,7 @@ namespace Orbis.Flat
                 foreach(var section in spans.Where(d=>!d.Marine && d.WaterLength>6 && d.WaterLength<90)
                     .OrderBy(d=>(d.Start+d.End).Length))
                 {
-                    int surveyed=0,water=0,coarse=0;
+                    int surveyed=0,water=0,coarse=0,mean=0,staged=0;
                     var centre=(section.Start+section.End)*.5;
                     if(centre.Length>=demo.CityMaps.StreetRadius(id))continue;
                     for(int j=-52;j<=53;j++)
@@ -833,12 +833,36 @@ namespace Orbis.Flat
                         var l=site.Offset(new Vector2((float)at.X,(float)at.Y));
                         var map=app.World;
                         double gx=PlanetCoordinateSystem.MapU(l)*map.Width,gy=PlanetCoordinateSystem.MapV(l)*map.Height;
-                        if(terrain.IsWater(at.X,at.Y))surveyed++;
-                        if(FlatWaterGeometry.Coverage(map,(float)gx,(float)gy,out _ )>.08)water++;
+                        // Ground plans retain their mean-stage banks so a
+                        // changing season never relocates the same road.
+                        // Measure the stage shift on the same map curve.
+                        bool plot=terrain.IsWater(at.X,at.Y);
+                        if(plot)surveyed++;
+                        float x=(float)gx,y=(float)gy;
+                        var curves=map.Facts.RiverCurves;
+                        bool live=FlatWaterGeometry.Coverage(map,x,y,out _)>.08;
+                        if(live)water++;
+                        bool average=live,now=plot;
+                        if(curves!=null && curves.SegmentCount>0)
+                        {
+                            float fixedBank=curves.SampleMap(x,y).Distance;
+                            float currentBank=curves.SampleMapAtDay(x,y,map.Day).Distance;
+                            float shore=FlatSurfaceSampling.SampleShore(map,x,y);
+                            // Reconstruct mean-stage water with the same 8%
+                            // coverage cutoff as the rendered survey.
+                            float signed=Math.Max(shore,-fixedBank);
+                            average=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.025f,.025f,signed))>.08f;
+                            if(shore<=-.015f && (fixedBank<=.012f)!=(currentBank<=.012f))
+                                now=currentBank<=.012f;
+                        }
+                        if(average)mean++;
+                        if(now)staged++;
                         if(FlatGeographicSurface.WaterAt(map,new FlatSeaPoint(l.Longitude*180/Math.PI,l.Latitude*180/Math.PI))==WaterKind.River)coarse++;
                     }
-                    Report($"Channel cross-section #{id} edge={section.Edge} survey={surveyed} surface={water} coarse grid={coarse}");
-                    Check(water>5 && Math.Abs(surveyed-water)<=3,"mouth bridge uses an entire river tile");
+                    Report($"Channel cross-section #{id} edge={section.Edge} survey={surveyed} mean={mean} " +
+                        $"staged={staged} surface={water} coarse grid={coarse} deck={section.Length:F2}m");
+                    Check(mean>5 && water>5 && Math.Abs(surveyed-mean)<=3 && Math.Abs(staged-water)<=3,
+                        "mouth bridge differs from the surveyed banks or seasonal surface");
                     channel=true;channelTown=id;break;
                 }
                 foreach(var bridge in spans)

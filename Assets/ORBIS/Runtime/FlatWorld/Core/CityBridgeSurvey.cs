@@ -171,6 +171,13 @@ namespace Orbis.Flat
                         // by a small dry bar. Never join the banks over that bar.
                         for(double offset=.25;offset<seat*2 && at+offset<length;offset+=.25)
                             if(Wet(graph,a+u*(at+offset))) { to=at+offset*.42; break; }
+                        // A short old culvert can end at a junction just
+                        // past one bank. Trim only the longer dry extension,
+                        // keeping the deck crown in the middle half of the
+                        // measured water. New 6 m seats remain unchanged.
+                        double apron=Math.Min(start-from,to-at);
+                        from=Math.Max(from,start-apron-water*.5);
+                        to=Math.Min(to,at+apron+water*.5);
                         if(from>=0 && to>from && !Wet(graph,a+u*from) && !Wet(graph,a+u*to))
                             result.Add(new CityBridge(e,a+u*from,a+u*to,water,half,era,marine));
                     }

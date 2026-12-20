@@ -1180,6 +1180,20 @@ static class CityBridgeRegression
         Check(CityBridgeSurvey.Build(g,2)[0].Start.Equals(first.Start) &&
             raw.SequenceEqual(g.Encode()),"presentation changes saved graph");
 
+        // On an inherited road a junction can sit very close to just
+        // one bank. Unequal modern aprons must not push the crown onto land.
+        foreach(bool reverse in new[]{false,true})
+        {
+            var creek=new Coast{Right=2.4};
+            var lane=new CityStreetGraph{Water=creek.IsWater,Survey=creek};
+            var head=new CityPoint(-.42,0);var far=new CityPoint(15,0);
+            lane.Insert(reverse?far:head,reverse?head:far,StreetClass.Lane,2);
+            var rebuilt=CityBridgeSurvey.Build(lane,5).Single();
+            var crown=(rebuilt.Start+rebuilt.End)*.5;
+            Check(creek.IsWater(crown.X,crown.Y) && !creek.IsWater(rebuilt.Start.X,0) &&
+                !creek.IsWater(rebuilt.End.X,0),"asymmetric dry approaches displaced the channel");
+        }
+
         var split=new CityStreetGraph { Water=coast.IsWater, Survey=coast };
         split.Insert(a,new CityPoint(16,0),StreetClass.Arterial,2);
         split.Insert(b,new CityPoint(16,0),StreetClass.Arterial,2);
