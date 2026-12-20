@@ -77,6 +77,15 @@ void FlatModelDiffuseParts(FlatModelLight light, half upCosine, half lightCosine
     direct = exposure * beam * saturate(lightCosine);
 }
 
+// Thin woven cloth transmits light from its back face. Folds scatter
+// overhead light even when the mean panel stands vertically at noon.
+// Retain the model's sky exposure, weather, shadow split and moon phase.
+void FlatClothAngles(half beamUp, half normalDotKey, out half up, out half beam)
+{
+    up = .60h;
+    beam = saturate(.72h * max(0.h, beamUp) + .53h * abs(normalDotKey));
+}
+
 float4x4 _TownWorldToPlanet;
 float4 _TownChartCenter;
 

@@ -96,7 +96,11 @@ Shader "ORBIS/CityStreet"
                 float4 ray;
                 FlatModelLight light = FlatModelLighting(_CityRadial, OrbisFastWeatherUV(_CityRadial), ray);
                 o.cast = CityShadowProjection(o.city,ray);
-                FlatModelDiffuseParts(light, n.y, dot(n,light.key), o.indirect, o.direct);
+                half up = n.y, beam = dot(n,light.key);
+                #ifndef CITY_PAVING
+                if (v.uv.y == -74) FlatClothAngles(light.key.y, dot(n,light.key), up, beam);
+                #endif
+                FlatModelDiffuseParts(light, up, beam, o.indirect, o.direct);
                 o.night = 1 - FlatDayWeight(_CityRadial);
                 o.pigment = v.color;
                 #ifdef CITY_PAVING

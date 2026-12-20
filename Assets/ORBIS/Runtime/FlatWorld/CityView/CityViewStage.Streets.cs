@@ -182,6 +182,7 @@ namespace Orbis.Flat
                 if(type is Art.Court or Art.Arch or Art.Pier or Art.Font)prominent.Add(mesh);
                 return mesh;
             }
+            Mesh pole=null;
             foreach(var gate in layout.PreservedGates)
             {
                 var bucket=BucketAt(gate.Position);
@@ -191,6 +192,15 @@ namespace Orbis.Flat
                 AddModel(bucket,Get(Art.Court),p,q,scale);
                 shade.Plot(p,q,Vector3.Scale(scale,new Vector3(18.5f,12.8f,6.2f)),default);
                 AddModel(bucket,Get(Art.Arch),p,q,scale);
+                if(gateNation?.City!=null)
+                {
+                    if(!pole)
+                    {
+                        pole=CityStreetRampartArt.Make(WallPart.Standard,2,region,true);
+                        meshes.Add(pole);
+                    }
+                    AddGateStandard(bucket,pole,p,q,2,region,scale.y);
+                }
                 for(int sign=-1;sign<=1;sign+=2)
                     AddModel(bucket,Get(Art.Pier),p+q*Vector3.right*(sign*6.64f*scale.x),q,scale);
                 HeritageCount++;

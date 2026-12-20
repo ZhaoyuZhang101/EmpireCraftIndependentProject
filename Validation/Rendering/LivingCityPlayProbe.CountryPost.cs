@@ -3,9 +3,44 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
+using EmpireCraft.Core;
+using EC=EmpireCraft.Core;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class LivingCitySurface
+    {
+        internal int VerifyOutpost(long unit,int guards,int present)
+        {
+            var check=CheckDuty(unit);
+            var crew=militaryFigures.Where(m=>m.post=="郊外哨所").ToArray();
+            if(check.active!=present || crew.Length!=guards ||
+                crew.Any(m=>m.soldier.Register!=EC.TownSoldier.Source.FieldArmy ||
+                    m.soldier.Station!=site.Tile || m.soldier.RealmId!=site.City.Realm.Id ||
+                    m.soldier.Present!=present || m.soldier.Attacking))
+                throw new InvalidOperationException($"outpost roll {check.active}/{present} present {crew.Length}/{guards} posted");
+            if(crew.Length==2 && (crew[0].feet-crew[1].feet).sqrMagnitude<.25f)
+                throw new InvalidOperationException("outpost relief occupies the same step");
+            if(check.picked!=guards)
+                throw new InvalidOperationException($"unselectable post {check.picked}/{guards}");
+            // A flag can swing right over the ridge. Even the wet, loose
+            // lower seam must clear the roof through a complete turn.
+            var post=plan.Layout.CountryPost;
+            var centre=P(post.Centre);
+            float roof=CountryLookout.Style(post.Era) switch {0=>3.74f,1=>3.56f,_=>2.69f};
+            float deck=centre.y+(float)CountryLookout.Deck(post.Era);
+            var flag=gateStandard.Cloth;
+            var mast=centre+Alignment(post.Axis)*new Vector3(-2.28f,0,1.73f);
+            if(!groups.TryGetValue(flag,out var draws) || !draws.Any(m=>
+            {
+                var offset=m.MultiplyPoint3x4(Vector3.zero)-mast;
+                if(Math.Abs(offset.x)>.01f || Math.Abs(offset.z)>.01f)return false;
+                return flag.vertices.All(v=>m.MultiplyPoint3x4(v).y>deck+roof);
+            }))throw new InvalidOperationException("missing outpost flag or low cloth over the roof");
+            return check.picked;
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         static async Task CheckCountryPost()
@@ -60,8 +95,20 @@ namespace Orbis.Flat
                         var town=layer.Town;
                         double day=town.GameDay;
                         double offset=site.Location.Longitude/(2*Math.PI);
+                        // This paused fixture loans a real formation to this site only.
+                        // A nearby seat's virtual watch cannot man a village tower.
+                        var city=site.City;
+                        var units=EC.CorpsSystem.Of(city.Realm);
+                        var old=units.ToArray();
+                        var state=city.GetOrCreate().stability;
+                        float guard=state?.virtual_garrison??0;
+                        var unitData=new EC.CorpsData{id=city.World.NextRecordId,serial=57,kingdom_id=city.Realm.Id,
+                            home_city_id=city.Id,zone_id=site.Tile,arm=(int)EC.CorpsArmSystem.Arm.Infantry,
+                            task="reserve",strength=128,full=128,phantom=.25f};
                         try
                         {
+                            units.Clear();
+                            if(state!=null)state.virtual_garrison=0;
                             void Frame(double hour,bool night,string name,int guards)
                             {
                                 var light=layer.Frame.Radial*(night?-1:1);
@@ -74,13 +121,23 @@ namespace Orbis.Flat
                                 Check(layer.PostUniforms==(post.Era>=4?guards:0),"outpost uniform belongs to a different age");
                                 Check(layer.PostVisible && layer.PostAttendants==guards && layer.PostLampOn==night &&
                                     layer.PostShift==CountryLookout.Shift(hour),"duty relief, shift or lamp mismatch");
+                                int picked=layer.VerifyOutpost(unitData.id,guards,guards==0?0:96);
+                                Report($"    post roll #{unitData.id} guards={guards} picked={picked}");
+                                CheckFlagPixels(layer.ProbeStandard,city,$"outpost-{era}-{name}");
                             }
+                            Frame(12.50,false,"empty",0);
+                            units.Add(unitData);
                             Frame(12.50,false,"day",1);
                             Frame(17.91,false,"relief",2);
                             Frame(22.50,true,"night",1);
+                            unitData.task="march";
+                            Frame(12.50,false,"away",0);
                         }
                         finally
                         {
+                            units.Clear();
+                            units.AddRange(old);
+                            if(state!=null)state.virtual_garrison=guard;
                             mat.SetVector("_FlatSun",sun);
                             town.SampleNightWatch(day,sun);
                         }

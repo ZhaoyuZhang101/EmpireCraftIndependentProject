@@ -15,6 +15,26 @@ namespace Orbis.Flat
         Dictionary<int,Mesh> wallArt => activeArt.Walls;
         List<CityStreetWallPlan> rings,entranceWalls;
         CityGateStandard gateStandard;
+        bool checkedFlag,flyFlag;
+        bool NationalColours()
+        {
+            if(!checkedFlag)
+            {
+                checkedFlag=true;
+                gateStandard??=new CityGateStandard(false);
+                flyFlag=gateStandard.Fly(site?.City,Time.unscaledTime,WatchTime,StandardWind,WatchRain);
+            }
+            return flyFlag;
+        }
+
+        void RaiseStandard(Vector3 at,Quaternion rot,int tier,CityStreetHouses.Region style,float size=1)
+        {
+            if(!finest || !NationalColours())return;
+            var mast=at+Vector3.up*(CityGateStandard.Foot(tier,style)*size);
+            Enqueue(Part(WallPart.Standard,tier),Matrix4x4.TRS(mast,rot,Vector3.one*size));
+            Enqueue(gateStandard.Cloth,Matrix4x4.TRS(mast,Quaternion.identity,Vector3.one*size));
+        }
+
         internal Vector3 StandardWind => (districtOwner??this).squareWind;
         internal float StandardClock => WatchTime;
         CitySiegeMarks marks;
@@ -91,7 +111,7 @@ namespace Orbis.Flat
             if(changed) { ReleaseRoutes();ClearTransit(); }
             AlignAssault();
             PrepareGarrison();
-            bool checkedFlag=false,flyFlag=false;
+            checkedFlag=false;
             foreach (var ring in rings)
             {
                 UpdateTwinVisibility(ring);
@@ -166,21 +186,7 @@ namespace Orbis.Flat
                             PlaceStructure(pier,at+rot*(Vector3.right*(sign*offset)),rot,size);
                     }
                     PortalsDrawn++;
-                    if (finest && gateTier>1 && !course.FramedGate)
-                    {
-                        if(!checkedFlag)
-                        {
-                            checkedFlag=true;
-                            gateStandard??=new CityGateStandard(false);
-                            flyFlag=gateStandard.Fly(site?.City,Time.unscaledTime,WatchTime,StandardWind,WatchRain);
-                        }
-                        if(flyFlag)
-                        {
-                            var mast=at+Vector3.up*CityGateStandard.Foot(gateTier,region);
-                            Enqueue(Part(WallPart.Standard,gateTier),Matrix4x4.TRS(mast,rot,Vector3.one));
-                            Enqueue(gateStandard.Cloth,Matrix4x4.Translate(mast));
-                        }
-                    }
+                    if(!course.FramedGate)RaiseStandard(at,rot,gateTier,region);
                     DrawGateGear(gate,at,rot,gateTier,k);
                     DrawWatch(gate,at,rot,gateTier,first);
                     if(ring.Rank==0)DrawGateVisits(gate,gateTier);

@@ -38,6 +38,7 @@ namespace Orbis.Flat
                 var matrix=Matrix4x4.TRS(at,rotation,scale);
                 Enqueue(HeritageMesh(HeritageModel.Court,close),matrix);
                 Enqueue(HeritageMesh(HeritageModel.Arch,close),matrix);
+                RaiseStandard(at,rotation,2,HeritageRegion(plan.City.Site.Style,region),scale.y);
                 for(int sign=-1;sign<=1;sign+=2)
                 {
                     var pier=matrix*Matrix4x4.Translate(Vector3.right*(sign*6.64f));

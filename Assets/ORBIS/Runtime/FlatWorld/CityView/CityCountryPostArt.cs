@@ -8,6 +8,11 @@ namespace Orbis.Flat
     // contains its path to the road and both flights up to the watch deck.
     internal static class CityCountryPostArt
     {
+        // Reserve the full drop of a slack, rain-soaked flag over the
+        // ridge. Wind can carry the loose edge back over the shelter.
+        internal const float PennantScale=.63f;
+        internal static float PoleHeight(int era)=>CountryLookout.Style(era)==2 ? 4.20f : 5.26f;
+
         internal static Mesh Build(CountryLookout post,Region region,bool detail)
         {
             var b=new CityStreetCraft();
@@ -172,31 +177,10 @@ namespace Orbis.Flat
                         b.Box(k*.84f,h+.41f,1.2f,.63f,.14f,.41f,oak);
                     }
             }
-            b.Drum(-2.28f,h,1.73f,.074f,3.98f,.049f,frame);
-            b.Drum(-2.28f,h+3.98f,1.73f,.09f,.15f,.042f,0xc99d54);
+            float pole=PoleHeight(post.Era);
+            b.Drum(-2.28f,h,1.73f,.074f,pole,.049f,frame);
+            b.Drum(-2.28f,h+pole,1.73f,.09f,.15f,.042f,0xc99d54);
             return b.Finish("Country survey · "+style+(detail?" / detail":" / distant"));
-        }
-
-        internal static Mesh Flag(uint colour)
-        {
-            int ink=(int)(colour&0xffffff);
-            var b=new CityStreetCraft();
-            // Double-sided cloth with shared edges, gently curling round
-            // the fly. The inlaid mark follows the same surface exactly.
-            Vector3 At(float x,float y)=>new(x,-y-.057f*x,.076f*Mathf.Sin(x*5.90f));
-            void Panel(float x,float next,float top,float bottom,int colour)
-            {
-                var a=At(x,top);var c=At(next,top);
-                var u=At(x,bottom);var v=At(next,bottom);
-                b.Face(a,c,v,u,colour);b.Face(u,v,c,a,colour);
-            }
-            Panel(.02f,.14f,0,.82f,0xdbc896);
-            Panel(.14f,.34f,0,.82f,ink);
-            Panel(.34f,.56f,0,.28f,ink);
-            Panel(.34f,.56f,.28f,.5f,0xe2d7aa);
-            Panel(.34f,.56f,.5f,.82f,ink);
-            for(int i=0;i<6;i++)Panel(.56f+i*.14f,.56f+(i+1)*.14f,0,.82f,ink);
-            return b.Finish("Country survey · colours");
         }
 
         internal static Mesh Lantern(bool modern)

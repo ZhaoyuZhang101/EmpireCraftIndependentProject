@@ -40,6 +40,9 @@ namespace Orbis.Flat
             var pattern=standard?.Pattern;
             Check(face!=null && pattern?.Source==face,label+" has a different flag from the nation panel");
             var colours=standard.Cloth.colors32;
+            var material=standard.Cloth.uv;
+            Check(material.Length==colours.Length && material.All(p=>p.x==0 && p.y==-74),
+                label+" has no light-transmitting fabric");
             var pixels=new int[face.Width*face.Height];
             Check(colours.Length==pattern.Patches.Count*4 && colours.Length>0,label+" wrong cloth vertex count");
             for(int i=0;i<pattern.Patches.Count;i++)
@@ -114,6 +117,14 @@ namespace Orbis.Flat
             LivingCitySurface view=null;
             try
             {
+                foreach(CityStreetHouses.Region region in Enum.GetValues(typeof(CityStreetHouses.Region)))
+                for(int tier=1;tier<=3;tier++)
+                {
+                    var gateway=CityStreetRampartArt.Make(WallPart.Gate,tier,region,true);
+                    float difference=gateway.bounds.max.y-CityGateStandard.Foot(tier,region);
+                    UnityEngine.Object.Destroy(gateway);
+                    Check(difference>=-.015f && difference<=.9f,$"detached mast in {region} T{tier}: {difference}");
+                }
                 CityMapLayer.PreviewEra=2;
                 double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);

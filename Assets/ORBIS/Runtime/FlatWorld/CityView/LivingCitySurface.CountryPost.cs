@@ -8,7 +8,7 @@ namespace Orbis.Flat
         readonly Mesh[] postModels=new Mesh[2];
         readonly TownCrowdResident[] postOfficers=new TownCrowdResident[4];
         internal int PostUniforms {get;private set;}
-        Mesh postFlag,postLantern;
+        Mesh postLantern;
         internal int PostAttendants {get;private set;}
         internal bool PostLampOn {get;private set;}
         internal int PostShift {get;private set;}
@@ -18,7 +18,7 @@ namespace Orbis.Flat
         {
             for(int i=0;i<postModels.Length;i++){ReleaseModel(postModels[i]);postModels[i]=null;}
             Array.Clear(postOfficers,0,postOfficers.Length);
-            ReleaseModel(postFlag);ReleaseModel(postLantern);postFlag=postLantern=null;
+            ReleaseModel(postLantern);postLantern=null;
             PostAttendants=0;
             PostVisible=PostLampOn=false;
         }
@@ -48,10 +48,13 @@ namespace Orbis.Flat
             Enqueue(postModels[level],transform);
             float h=(float)CountryLookout.Deck(post.Era);
             float t=(districtOwner??this).streetTime;
-            if(!postFlag)postFlag=CityCountryPostArt.Flag(post.Colour);
-            var flag=transform.MultiplyPoint3x4(new Vector3(-2.28f,h+3.94f,1.73f));
-            var yaw=Quaternion.Euler(0,26+Mathf.Sin(t*2.5f)*9,Mathf.Sin(t*4.4f)*4);
-            Enqueue(postFlag,Matrix4x4.TRS(flag,yaw,Vector3.one));
+            if(NationalColours())
+            {
+                const float size=CityCountryPostArt.PennantScale;
+                float baseY=h+CityCountryPostArt.PoleHeight(post.Era)-.04f-size*3.17f;
+                var mast=transform.MultiplyPoint3x4(new Vector3(-2.28f,baseY,1.73f));
+                Enqueue(gateStandard.Cloth,Matrix4x4.TRS(mast,Quaternion.identity,Vector3.one*size));
+            }
 
             var local=Town??districtOwner?.Town;
             if(local==null)return;

@@ -30,6 +30,7 @@ Shader "ORBIS/CityViewEvolution"
                 float4 vertex : POSITION;
                 float3 normal : NORMAL;
                 fixed4 color : COLOR;
+                float2 uv : TEXCOORD0;
                 float4 schedule : TEXCOORD1;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -70,7 +71,9 @@ Shader "ORBIS/CityViewEvolution"
                 FlatModelLight light = TownModelLight(float3(0,0,0),worldKey,worldUp);
                 half3 n = UnityObjectToWorldNormal(v.normal);
                 half3 indirect,direct;
-                FlatModelDiffuseParts(light,dot(n,worldUp),dot(n,worldKey),indirect,direct);
+                half up=dot(n,worldUp), beam=dot(n,worldKey);
+                if(v.uv.y==-74)FlatClothAngles(dot(worldKey,worldUp),dot(n,worldKey),up,beam);
+                FlatModelDiffuseParts(light,up,beam,indirect,direct);
                 half3 colour = GammaToLinearSpace(GongbiPigment(v.color.rgb));
                 // Soft footing darkening also ties the model to an unlit street.
                 float ambient = lerp(.74,1,saturate((world.y+30000.0)*.35));

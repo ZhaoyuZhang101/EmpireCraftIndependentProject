@@ -83,6 +83,7 @@ namespace Orbis.Flat
             var sizes=CityViewStage.MeasureModels(family);
             var growth=new CityGrowth(CityChronicle.Preview(source,MetropolitanStyle.Imperial));
             using var stage=new CityViewStage(1600,900){ConstructionDuration=1.25f};
+            stage.SetGateNation(site,demo);
             CityPoint? original=null;
             int used=0,maxCranes=0,maxScaffolds=0;
             bool craneShot=false;
@@ -146,6 +147,11 @@ namespace Orbis.Flat
                     stage.Focus(gate.Position,56);
                     stage.Orbit(-17-(float)gate.Along.Angle*Mathf.Rad2Deg,-12);
                     stage.Tick();ChronicleShot(stage,"preserved-gate");
+                    CheckFlagPixels(stage.ProbeStandard,site.City,"protected-gate");
+                    // FromPlan keeps the yaw of the gate visit above.
+                    stage.FromPlan(gate.Position+gate.Along.Perp*6,19);
+                    stage.Orbit(9,8);
+                    stage.Tick();ChronicleShot(stage,"preserved-standard");
                 }
                 if(chapter==8)
                 {

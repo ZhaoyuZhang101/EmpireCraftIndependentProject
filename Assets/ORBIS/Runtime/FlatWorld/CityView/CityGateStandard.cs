@@ -19,7 +19,7 @@ namespace Orbis.Flat
         uint nation;
         float nextSurvey, lastMotion = float.NegativeInfinity;
         bool warned;
-        Vector3[] points, normals, folds;
+        Vector3[] points, normals, folds, faceNormals;
         Vector3 heading = Vector3.right;
         Vector3 lastWind;
         float lastRain;
@@ -35,6 +35,7 @@ namespace Orbis.Flat
         {
             // The flat parapet, hipped gatehouse and western pitched roof
             // have different ridge heights. Seat the mast just below each.
+            if(tier==1)return 5.98f;
             float ridge=region is Region.Terrace or Region.Earth ? 3.30f :
                 region is Region.East or Region.Japan ? 6.82f : 6.02f;
             return CityStreetRampartArt.Height(tier)+ridge;
@@ -95,6 +96,7 @@ namespace Orbis.Flat
             points=new Vector3[count*4];
             normals=new Vector3[count*4];
             folds=new Vector3[pattern.Width+1];
+            faceNormals=new Vector3[pattern.Width+1];
             var colours=new Color32[points.Length];
             var indices=new int[count*(panorama?12:6)];
             int k=0;
@@ -113,6 +115,9 @@ namespace Orbis.Flat
             Cloth.indexFormat=points.Length>65534 ? IndexFormat.UInt32 : IndexFormat.UInt16;
             Cloth.SetVertices(points);
             Cloth.SetColors(colours);
+            var fabric=new Vector2[points.Length];
+            Array.Fill(fabric,new Vector2(0,-74)); // woven cloth, no emission
+            Cloth.SetUVs(0,fabric);
             Cloth.SetTriangles(indices,0,false);
             lastMotion=float.NegativeInfinity;
         }
@@ -143,6 +148,13 @@ namespace Orbis.Flat
                     Vector3.up*(3.17f-t*drop+wave*t*swing*.32f);
                 for(int j=last+1;j<x;j++)
                     folds[j]=Vector3.LerpUnclamped(folds[last],folds[x],(float)(j-last)/(x-last));
+                if(last<x)
+                {
+                    // An embroidered ensign has many colours but only one
+                    // direction per fold, shared by all of its patches.
+                    var normal=Vector3.Cross(Vector3.up,folds[x]-folds[last]).normalized;
+                    for(int j=last;j<x;j++)faceNormals[j]=normal;
+                }
                 last=x;
             }
             for(int i=0;i<Pattern.Patches.Count;i++)
@@ -154,7 +166,7 @@ namespace Orbis.Flat
                 points[k+1]=b-Vector3.up*(pitch*p.Top);
                 points[k+2]=b-Vector3.up*(pitch*p.Bottom);
                 points[k+3]=a-Vector3.up*(pitch*p.Bottom);
-                normals[k]=normals[k+1]=normals[k+2]=normals[k+3]=Vector3.Cross(Vector3.up,b-a).normalized;
+                normals[k]=normals[k+1]=normals[k+2]=normals[k+3]=faceNormals[p.Left];
             }
             Cloth.SetVertices(points,0,points.Length,MeshUpdateFlags.DontRecalculateBounds);
             Cloth.SetNormals(normals);

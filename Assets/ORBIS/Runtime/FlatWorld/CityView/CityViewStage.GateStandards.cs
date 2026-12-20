@@ -20,7 +20,7 @@ namespace Orbis.Flat
             standardSky=demo ? demo.GetComponent<FlatSkyRenderer>() : null;
         }
 
-        void AddGateStandard(Bucket bucket,Mesh pole,Vector3 at,Quaternion rot,int tier,CityStreetHouses.Region region)
+        void AddGateStandard(Bucket bucket,Mesh pole,Vector3 at,Quaternion rot,int tier,CityStreetHouses.Region region,float size=1)
         {
             if(gateStandard==null)
             {
@@ -28,14 +28,14 @@ namespace Orbis.Flat
                 meshes.Add(gateStandard.Cloth);
                 UpdateGateStandards();
             }
-            var mast=at+Vector3.up*CityGateStandard.Foot(tier,region);
-            AddModel(bucket,pole,mast,rot,1f);
-            AddModel(bucket,gateStandard.Cloth,mast,Quaternion.identity,1f);
+            var mast=at+Vector3.up*(CityGateStandard.Foot(tier,region)*size);
+            AddModel(bucket,pole,mast,rot,size);
+            AddModel(bucket,gateStandard.Cloth,mast,Quaternion.identity,size);
         }
 
         void UpdateGateStandards()
         {
-            if(gateStandard==null)return;
+            if(gateStandard==null || gateNation==null)return;
             float now=Time.unscaledTime;
             var live=gateDemo ? gateDemo.Streets : null;
             if(live?.Visible==true && live.Site?.City==gateNation.City)

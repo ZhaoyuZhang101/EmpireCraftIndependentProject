@@ -556,7 +556,7 @@ namespace Orbis.Flat
                     float width=(float)gate.Width,stretch=width/(wood?5.5f:8.4f);
                     var gateway=GatePart(frame?WallPart.GateFrame:WallPart.Gate,tier);
                     AddModel(bucket,gateway,at,rot,new Vector3(stretch,1,1));
-                    if(!wood && !frame && gateNation?.City!=null)
+                    if(!frame && gateNation?.City!=null)
                         AddGateStandard(bucket,GatePart(WallPart.Standard,tier),at,rot,tier,region);
                     var timber=CityStreetCraft.Ink(0x795236);
                     var board=CityStreetCraft.Ink(0xb88853);
