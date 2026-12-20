@@ -135,6 +135,7 @@ namespace Orbis.Flat
                 {
                     ProfileStreetPhase("detail");
                     PrepareEntrance(maps);
+                    PrepareSkylineEntrance();
                     ProfileStreetPhase("entrance");
                 }
             }
@@ -480,6 +481,7 @@ namespace Orbis.Flat
             retainedSheet=null;
             walkScratch=null;
             streetBuffers=null;
+            ClearSkylineCache();
             DisposeModels();
             commands.Release();
             present.Release();

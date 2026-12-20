@@ -8,6 +8,7 @@ namespace Orbis.Flat
     {
         readonly Dictionary<CityBuilding,byte> skylineCorners=new();
         int skylineDetailFrame=-1;
+        const float SkylineNearEnter=7.64f;
         bool skylineNear;
         static readonly int dialId=Shader.PropertyToID("_CityDialHands");
         static readonly int skylineEyeId=Shader.PropertyToID("_CityLandmarkEye");
@@ -147,10 +148,10 @@ namespace Orbis.Flat
             if(skylineDetailFrame!=Time.frameCount)
             {
                 skylineDetailFrame=Time.frameCount;
-                skylineNear=frame.PixelsPerMetre>(skylineNear?6.35f:7.64f);
+                skylineNear=frame.PixelsPerMetre>(skylineNear?6.35f:SkylineNearEnter);
             }
             int level=casterOnly ? 0:skylineNear?2:finest?1:0;
-            return (districtOwner??this).RequestModel(SkylineSpec(b,variant,level));
+            return (districtOwner??this).RequestModel(SkylineSpec(b,variant,level),districtOwner==null);
         }
 
         CityLandmarkSpec SkylineSpec(CityBuilding b,int variant,int level)
@@ -166,7 +167,7 @@ namespace Orbis.Flat
 
         void ReleaseSkyline()
         {
-            ClearSkylineCache();
+            ParkSkylineCache();
             stationAnnex=null;
             metro=null;
             purposeBuiltMetro=false;

@@ -10,6 +10,16 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class LivingCitySurface
+    {
+        internal Mesh[] ValidationSkylineMeshes()=>skylineResidents.Select(item=>item.Shape).ToArray();
+        internal bool ValidationSkylineDormant=>skylineCorners.Count==0 && stationAnnex==null && metro==null &&
+            skylineEntrance==null && skylineJobs.All(job=>job==null) &&
+            groups.Count==0 && skylineRise==0 && skylineFooting==0;
+        internal bool ValidationSkylineMatches(TownSite focus,CityViewResult sheet,string culture)=>
+            skylineSheet!=null && skylineSheet.Matches(focus,sheet,culture);
+    }
+
     public static partial class LivingCityPlayProbe
     {
         static async Task ShowLandmarkDistrict(LivingCitySurface live,CityViewResult result,CityBuilding[] buildings,float ppt)
@@ -31,6 +41,7 @@ namespace Orbis.Flat
             var image=new Texture2D(width,height,TextureFormat.RGB24,false);
             c.targetTexture=target;
             float tile=Mathf.PI*2/app.World.Width;
+            Mesh[] release=null;
             try
             {
                 using var maps=new CityMapLayer(root.transform);
@@ -38,6 +49,7 @@ namespace Orbis.Flat
                 using var v=new LivingCitySurface(c,live.ValidationAstarForLandmarks,null);
                 v.InteriorMinuteOverride=720;
                 double lastTick=0;
+                int arrivalPeak=0;
                 async Task Tick(float seconds=.04f)
                 {
                     await Frames(1);
@@ -65,10 +77,21 @@ namespace Orbis.Flat
                     double enter=Time.realtimeSinceStartupAsDouble,deadline=enter+70;
                     double first=-1,opaque=-1,peak=0;
                     int before=v.ValidationSkylineModels, countAtEntry=0, entryUploads=0,maxUploads=0;
+                    int waiting=0,previews=0;
+                    double waitingPeak=0,firstTick=0;
                     do
                     {
+                        int prior=v.ValidationSkylineModels;
                         await Tick();
                         peak=Math.Max(peak,lastTick);
+                        if(!v.Visible)
+                        {
+                            int added=v.ValidationSkylineModels-prior;
+                            Check(added<=1,"more than one skyline preview in a paving frame");
+                            previews+=Math.Max(0,added);
+                            waitingPeak=Math.Max(waitingPeak,lastTick);
+                            waiting++;
+                        }
                         if(v.Paved && v.Visible && v.HousesDrawn>0)
                         {
                             if(first<0)
@@ -76,6 +99,7 @@ namespace Orbis.Flat
                                 first=(Time.realtimeSinceStartupAsDouble-enter)*1000;
                                 countAtEntry=v.HousesDrawn;
                                 entryUploads=v.SkylineUploads;
+                                firstTick=lastTick;
                             }
                             maxUploads=Math.Max(v.SkylineUploads,maxUploads);
                             if(opaque<0 && v.StreetsOpaque)opaque=(Time.realtimeSinceStartupAsDouble-enter)*1000;
@@ -83,10 +107,17 @@ namespace Orbis.Flat
                         Check(Time.realtimeSinceStartupAsDouble<deadline,"fixture not ready "+b.Landmark);
                     }while(!v.Paved || !v.StreetsOpaque || v.InteriorReveal>.001f || ppm>=12 && v.ResidentCount<8);
                     int warm=0;
-                    do{await Tick();warm++;}while(warm<5 || v.SkylineWaits!=0 && warm<60);
+                    do
+                    {
+                        await Tick();
+                        maxUploads=Math.Max(v.SkylineUploads,maxUploads);
+                        warm++;
+                    }while(warm<5 || v.SkylineWaits!=0 && warm<60);
+                    arrivalPeak=maxUploads;
                     var count=v.ValidationSkylineCull();
                     Report($"ARRIVE {b.Landmark} ppm={ppm} first={first:F1} opaque={opaque:F1} tickPeak={peak:F1} "+
-                        $"roofs={countAtEntry} cached={before} firstUploads={entryUploads} peakUploads={maxUploads} final={v.ValidationSkylineModels}");
+                        $"roofs={countAtEntry} cached={before} firstUploads={entryUploads} peakUploads={maxUploads} final={v.ValidationSkylineModels} "+
+                        $"previews={previews}/{waiting} waitingPeak={waitingPeak:F1} firstTick={firstTick:F1}");
                     Check(first>=0 && opaque>=first,"no complete district on approach");
                     Report($"STREAM {b.Landmark} ppm={ppm} candidates={count.broad} visible={count.exact} "+
                         $"missed={count.missed} warm={warm} waiting={v.SkylineWaits} MB={v.SkylineMemory/1048576f:F1}");
@@ -127,11 +158,29 @@ namespace Orbis.Flat
                 Check(v.HousesDrawn>0 && v.ValidationSkylineModels>0,"no model submitted in financial district");
                 Capture("fixture-district");
                 int roofs=v.HousesDrawn,models=v.ValidationSkylineModels;
+                var originals=v.ValidationSkylineMeshes();
+                int bytes=v.SkylineMemory;
                 v.Hide();
                 Check(!v.Visible && !v.ValidationFootpaths && v.Plan==null,"left active actors on the regional map");
+                Check(v.ValidationSkylineDormant,"skyline retained a live lot, station, worker or draw batch");
+                Check(v.ValidationSkylineModels==models && v.SkylineMemory==bytes && bytes>0,
+                    "financial district lost its bounded mesh cache on hide");
+                string culture=site.ArchitectureFamily??site.Family??"";
+                var changed=new CityViewResult{City=result.City,Layout=result.Layout,Era=result.Era};
+                var other=new TownSite(site.Key^1,site.Tile,site.Name,site.Realm,site.Village,site.Strength,
+                    ground,site.City,site.Family,site.ArchitectureFamily,site.Location,site.Rural);
+                Check(v.ValidationSkylineMatches(site,result,culture) &&
+                    !v.ValidationSkylineMatches(site,changed,culture) &&
+                    !v.ValidationSkylineMatches(other,result,culture) &&
+                    !v.ValidationSkylineMatches(site,result,culture+"!"),"skyline survey or town identity leak");
                 await AimAt(buildings.First(b=>b.Landmark==CityLandmarkKind.DecoTower),5.4f);
-                Report($"RETURN roofs={roofs}->{v.HousesDrawn} models={models}->{v.ValidationSkylineModels}");
+                var returned=v.ValidationSkylineMeshes();
+                int reused=originals.Count(mesh=>mesh && returned.Any(item=>ReferenceEquals(mesh,item)));
+                Report($"RETURN roofs={roofs}->{v.HousesDrawn} models={models}->{v.ValidationSkylineModels} "+
+                    $"reused={reused} bytes={bytes}->{v.SkylineMemory} peakUploads={arrivalPeak}");
                 Check(v.HousesDrawn==roofs,"district shrank on second visit");
+                Check(reused==models && returned.Length==models && v.SkylineMemory==bytes && arrivalPeak==0,
+                    "second visit replaced or re-uploaded an unchanged skyline");
                 Capture("fixture-return");
                 var milliseconds=new double[36];
                 for(int i=0;i<milliseconds.Length;i++)
@@ -168,6 +217,11 @@ namespace Orbis.Flat
                     Report($"VENUE {use} centre movement={moving}");
                     Check(moving>18,"frozen venue "+use);
                 }
+                release=v.ValidationSkylineMeshes();
+                v.Hide();
+                Check(v.ValidationSkylineModels is >0 and <=256 && v.SkylineMemory is >0 and <=16*1024*1024 &&
+                    v.ValidationSkylineDormant,"hidden district exceeded its skyline retention budget");
+                Report($"SKYLINE HIDE active={release.Length} retained={v.ValidationSkylineModels} bytes={v.SkylineMemory}");
             }
             finally
             {
@@ -176,6 +230,9 @@ namespace Orbis.Flat
                 UnityEngine.Object.Destroy(image);
                 RenderTexture.ReleaseTemporary(target);
             }
+            await Frames(2);
+            Check(release.All(mesh=>!mesh),"disposed skyline retained native meshes");
+            Report($"SKYLINE DISPOSE destroyed={release.Length}");
         }
     }
 }

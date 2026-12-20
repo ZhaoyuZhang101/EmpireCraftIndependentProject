@@ -41,6 +41,7 @@ namespace Orbis.Flat
 
         void IndexLots()
         {
+            BindSkylineCache();
             SelectArt();
             region = CityStreetHouses.RegionOf(family);
             foreach (var lot in plan.Layout.Lots)
