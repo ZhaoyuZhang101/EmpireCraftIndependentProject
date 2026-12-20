@@ -12,6 +12,20 @@ using EC=EmpireCraft.Core;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class TownSettlement
+    {
+        // Seed the late-era atlas fixture with delivered works. Unlocking
+        // research alone must no longer grant any roads, houses or stations.
+        // This controlled calendar advances only the public works ledger,
+        // leaving the player's first district order for the UI test below.
+        internal double ConstructAtlasBaseline()
+        {
+            RegisterSurvey();
+            double daylight=-1;
+            return UpgradeShift(0,720,1,ref daylight,0);
+        }
+    }
+
     internal sealed partial class CityMapLayer
     {
         internal string DescribeAtlas(TownSite focus,CityViewResult window)
@@ -320,6 +334,14 @@ namespace Orbis.Flat
             EC.TechnologySystem.ForceResearchAll(EC.TechnologySystem.GetCultureOf(site.City));
             int era=CityViewBuilder.StreetEra(site,town);
             Check(era==5,"technology did not advance");
+            var depot=FlatHarvestResources.Of(app.World).CityStock(site.City.Id);
+            FlatHarvestResources.StoreCargo(app.World,site.City.Realm.Id,site.City.Id,
+                new TownCargo{Wood=256,Stone=128});
+            int supplied=depot.Wood;
+            double paid=town.ConstructAtlasBaseline();
+            Report($"BASELINE age={town.UpgradeSchedule?.Built.Era} ledgerSeconds={paid:F2} timber={supplied}->{depot.Wood}");
+            Check(paid>0 && town.UpgradeSchedule?.Built.Era==5 && !town.UpgradeSchedule.Pending && depot.Wood<supplied,
+                "modern street survey not paid for");
             if(island)CityMapLayer.PreviewEra=5;
             var ui=app.GetComponentInChildren<UIDocument>();
             var panel=ui.panelSettings;
@@ -348,7 +370,8 @@ namespace Orbis.Flat
                 Save("atlas-opening");
                 var handle=root.Q("city-canvas");
                 var centre=handle.contentRect.center;
-                Check(win.Shown.Assessment!=null,"unassessed chart");
+                Check(win.Shown.Assessment!=null && win.Shown.Era==5 && win.Shown.City.Era==5,
+                    "unassessed or premature modern chart");
                 var real=win.Shown.City;
                 Report(demo.CityMaps?.DescribeAtlas(site,win.Shown)??"NO ATLAS");
                 byte[] original=real.Graph.Encode();
