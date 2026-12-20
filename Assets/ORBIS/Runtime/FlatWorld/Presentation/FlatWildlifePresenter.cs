@@ -184,9 +184,15 @@ namespace Orbis.Flat
             var veg=world.Facts.Vegetation[tile];
             return (veg>=VegetationCover.SeasonalForest&&veg<=VegetationCover.TropicalRainforest)||veg==VegetationCover.Shrubland;
         }
+        static readonly Unity.Profiling.ProfilerMarker wildlifeCull=new("ORBIS.Wildlife.PreCull");
+        static readonly Unity.Profiling.ProfilerMarker wildlifeSetup=new("ORBIS.Wildlife.Prepare");
+        static readonly Unity.Profiling.ProfilerMarker wildlifeModels=new("ORBIS.Wildlife.ProjectModel");
+        static readonly Unity.Profiling.ProfilerMarker wildlifeSprites=new("ORBIS.Wildlife.Sprites");
+
         void BeforeCameraRender(Camera camera)
         {
             if(camera!=viewCamera||!isActiveAndEnabled)return;
+            using var measure=wildlifeCull.Auto();
             ProfileWildlife(true);
             RefreshArtwork();
             ProfileWildlife(false);
@@ -204,6 +210,7 @@ namespace Orbis.Flat
             models.Begin(navigation);
             bool visible=renderNatural&&navigation.IsFlat&&navigation.DetailWeight>.001f;
             if(!visible){models.End();display.enabled=false;return;}
+            wildlifeSetup.Begin();
             material.CopyPropertiesFromMaterial(navigation.SurfaceMaterial);
             material.renderQueue=(int)RenderQueue.Transparent-10;
             material.SetFloat("_WildlifeOcclusionReady",1);
@@ -228,6 +235,7 @@ namespace Orbis.Flat
             var nearby=navigation.IsAtlas || reach>=Math.PI*.5 ? null :
                 visibility.Query(PlanetCoordinateSystem.MapU(chart),PlanetCoordinateSystem.MapV(chart),reach);
             int length=nearby?.Count ?? world.Wildlife.Count;
+            wildlifeSetup.End();
             for(int cursor=0;cursor<length;cursor++)
             {
                 int i=nearby==null ? cursor : nearby[cursor];
@@ -309,6 +317,7 @@ namespace Orbis.Flat
             display.enabled=VisibleActors>0;
             if(display.enabled)
             {
+                using var measure=wildlifeSprites.Auto();
                 mesh.Clear();mesh.SetVertices(vertices);mesh.SetUVs(0,pixels);mesh.SetUVs(1,actors);mesh.SetUVs(2,states);
                 mesh.SetUVs(3,geography);mesh.SetUVs(4,motion);mesh.SetUVs(5,cellMappings);mesh.SetTriangles(indices,0);mesh.RecalculateBounds();
             }
@@ -325,6 +334,7 @@ namespace Orbis.Flat
         bool TryShowModel(int i,WildlifeActor actor,PlanetLocation location,
             FlatWildlifeModel.SpeciesSize size,float pixelsPerMetre,float radiansPerMetre,float variant,int tile)
         {
+            using var measure=wildlifeModels.Auto();
             if(!navigation.TryTownSurface(location,out var ground,out var terrainRotation))return false;
             var p=viewCamera.WorldToViewportPoint(ground);
             if(p.z<=0||p.x<-.1f||p.x>1.1f||p.y<-.1f||p.y>1.1f)return false;

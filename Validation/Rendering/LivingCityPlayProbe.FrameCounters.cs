@@ -31,6 +31,8 @@ namespace Orbis.Flat
                 // Register its markers before enumerating counters for the first city.
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(CityStreetPaths).TypeHandle);
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(TownGatheringMapLayer).TypeHandle);
+                System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(FlatWildlifePresenter).TypeHandle);
+                System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(FlatWildlifeModel).TypeHandle);
                 city=key;
                 var wanted=new HashSet<string>{
                     "PlayerLoop","Main Thread","Render Thread","EditorLoop","Camera.Render","Camera.RenderSkybox",
@@ -45,7 +47,7 @@ namespace Orbis.Flat
                     "GfxDeviceD3D11.WaitForQueuedPresentsToComplete","GfxDeviceD3D11.PopEventQuery",
                     "DXGI.WaitOnSwapChain","IDXGISwapChain::Present","GfxTask_Present","Camera.ImageEffects",
                     "Shader.ParseMainThread","Shader.ParseThreaded","Render.Prepare","Shadows.RenderShadowMap",
-                    "GC.Alloc","GC.Collect","GC.Incremental","GarbageCollector.CollectIncremental",
+                    "Mono.JIT","GC.Alloc","GC.Collect","GC.Incremental","GarbageCollector.CollectIncremental",
                     "GC Allocated In Frame","GC Used Memory","GC Reserved Memory",
                     "Draw Calls Count","SetPass Calls Count","Batches Count","Vertices Count","Triangles Count",
                     "Total Used Memory","System Used Memory","GPU Frame Time","CPU Total Frame Time",

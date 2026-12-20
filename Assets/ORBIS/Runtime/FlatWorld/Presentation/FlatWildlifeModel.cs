@@ -11,6 +11,10 @@ namespace Orbis.Flat
     {
         static readonly int PoseId=Shader.PropertyToID("_FaunaPose"), GeoId=Shader.PropertyToID("_FaunaGeo"),
             HeadingId=Shader.PropertyToID("_FaunaHeading"), TrailId=Shader.PropertyToID("_FaunaTrail"), AtlasId=Shader.PropertyToID("_FaunaBones");
+        static readonly Unity.Profiling.ProfilerMarker bakeShape=new("ORBIS.Wildlife.Bake");
+        static readonly Unity.Profiling.ProfilerMarker uploadShape=new("ORBIS.Wildlife.Upload");
+        static readonly Unity.Profiling.ProfilerMarker showModel=new("ORBIS.Wildlife.Show");
+        static readonly Unity.Profiling.ProfilerMarker addInstance=new("ORBIS.Wildlife.Instance");
         readonly Shape[] shapes=new Shape[5];
         readonly Task<PreparedShape>[] preparing=new Task<PreparedShape>[5];
         readonly Transform root;
@@ -76,6 +80,7 @@ namespace Orbis.Flat
 
             internal Shape(PreparedShape source, Shader shader)
             {
+                using var measure=uploadShape.Auto();
                 Art=source.Art; Rest=source.Rest; Bones=source.Bones; Triangles=source.Triangles; Poses=source.Poses;
                 Scratch=new Vector3[Rest.Length];
                 var species=Art.Species;
@@ -138,7 +143,9 @@ namespace Orbis.Flat
             var job=preparing[id];
             preparing[id]=null;
             // A direct jump still shows the complete articulated animal on its first frame.
-            return job!=null && job.IsCompletedSuccessfully ? job.Result : new PreparedShape(species);
+            if(job!=null && job.IsCompletedSuccessfully)return job.Result;
+            using var measure=bakeShape.Auto();
+            return new PreparedShape(species);
         }
 
         static Motion ChooseMotion(WildlifeActor a,byte storm)
@@ -154,6 +161,7 @@ namespace Orbis.Flat
         internal void Show(WildlifeActor actor,Vector3 ground,Quaternion rotation,float scale,
             Vector2 uv,Vector2 heading,byte storm,float variant,float wetness)
         {
+            using var measure=showModel.Auto();
             int id=(int)actor.Species;
             if(id<=0 || id>=shapes.Length) return;
             Shape shape=shapes[id] ?? (shapes[id]=new Shape(Take(actor.Species),shader));
@@ -166,6 +174,7 @@ namespace Orbis.Flat
             }
             if(index==shape.Pool.Count)
             {
+                using var create=addInstance.Auto();
                 var go=new GameObject(actor.Species+" · 地表个体");
                 go.transform.SetParent(root,false);
                 go.AddComponent<MeshFilter>().sharedMesh=shape.Mesh;
