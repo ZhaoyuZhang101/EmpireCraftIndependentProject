@@ -17,7 +17,7 @@ namespace Orbis.Flat
             var g=city.Graph;
             CityBuilding best=null;
             double score=double.PositiveInfinity;
-            bool historic=city.Site.Style!=MetropolitanStyle.Auto;
+            bool historic=city.Site.Style!=MetropolitanStyle.Auto || city.Origins!=null;
             if(historic && city.Chronicle.Seat is CityPoint seat)
             {
                 var archive=city.Chronicle;
@@ -33,7 +33,7 @@ namespace Orbis.Flat
                 double cost=CityPoint.Distance(p,target)+penalty;
                 if(cost>=score || axis.Length<.99) return;
                 var fp=CityGeometry.Quad(p,axis,w*.5+1,d*.5+1);
-                if (!CityGeometry.ContainsQuad(city.Core,fp) || !OnLand(city,p,fp) || OnRoad(g,fp) || OnWall(city,fp)) return;
+                if (city.Origins?.Plots.Occupies(fp)==true || !CityGeometry.ContainsQuad(city.Core,fp) || !OnLand(city,p,fp) || OnRoad(g,fp) || OnWall(city,fp)) return;
                 // An inlet can lie wholly inside a deep courtyard.
                 if (city.Site.Terrain!=null)
                     for(double x=-w*.5+2;x<w*.5;x+=3)

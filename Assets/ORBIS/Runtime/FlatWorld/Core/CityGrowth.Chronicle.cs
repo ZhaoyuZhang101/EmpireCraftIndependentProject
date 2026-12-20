@@ -57,6 +57,7 @@ namespace Orbis.Flat
             var site=new CitySite
             {
                 Centre=source.Centre, Seed=source.Seed, Terrain=source.Terrain, Soil=source.Soil,
+                FoundingSizes=preview?null:source.FoundingSizes,
                 HalfExtent=source.HalfExtent, FoundingScale=source.FoundingScale, IsCapital=source.IsCapital,
                 RuralStage=preview?-1:source.RuralStage, Trade=preview?CountryTrade.None:source.Trade,
                 Twins=preview ? Array.Empty<CityTwinJoin>() : source.Twins,

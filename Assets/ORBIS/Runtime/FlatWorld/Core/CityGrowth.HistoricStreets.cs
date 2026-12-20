@@ -81,7 +81,7 @@ namespace Orbis.Flat
                                 if(!CityGeometry.TouchesParcel(Graph.PA(e),Graph.PB(e),ReserveWidth(e),test))continue;
                                 clear=false;break;
                             }
-                            if(!clear)continue;
+                            if(!clear || Origins?.Plots.Occupies(test)==true)continue;
                             for(double x=-width*.5;x<=width*.5 && clear;x+=3)
                             for(double y=-depth*.5;y<=depth*.5;y+=3)
                                 if(!Dry(q+along*x+along.Perp*y)){clear=false;break;}

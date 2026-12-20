@@ -37,6 +37,16 @@ namespace Orbis.Flat
             var turns = new[] { 0, .26, -.26, .52, -.52, .8, -.8 };
             foreach (double bearing in bearings)
             {
+                // Advancing the urban boundary used to consume more random
+                // turns on the first artery and rotate every later one.
+                // Each road starts at its original draw in the 720 m survey.
+                // Rural market lanes keep their separately saved stride.
+                if(!UnwalledVillage && Trunks.Count>0 && (District!=null || FoundingSizes!=null))
+                {
+                    const int slots=(int)((720-160+step-1)/step);
+                    rng=new CityRng(Seed ^ 0x7A11);
+                    rng.SkipGaussians(Trunks.Count*slots*turns.Length);
+                }
                 if(UnwalledVillage && Trunks.Count==1)
                 {
                     // The two halves of a market road have independent bends.
@@ -444,12 +454,14 @@ namespace Orbis.Flat
                 case 0:
                     if(Themed)SurveyAxis();
                     FoundTribe();
+                    CityLayout.SurveyOrigins(this);
                     break;
                 case 1:
                     if(Themed)Market();
                     break;
                 case 2:
                     FoundWalledTown();
+                    if(!Themed && Origins!=null)CharterSeat();
                     if(Themed)
                     {
                         if(Site.Style==MetropolitanStyle.CastleRail)CastleSpiral();
@@ -626,6 +638,14 @@ namespace Orbis.Flat
         {
             // the town is laid out over the old stockade; the daughter hamlets lose their fences and become ordinary quarters
             foreach (var old in Walls) if (old.Era == 0) old.Demolished = true;
+            if(Origins!=null)
+            {
+                // Keep the public buildings and the approach roads. The
+                // narrow paths around the old hearth are not title deeds.
+                double r=StockadeRadius*.8;
+                Graph.Kill(e=>e.Era==0 && e.Class==StreetClass.Lane &&
+                    (Graph.PA(e)-C).Length<r && (Graph.PB(e)-C).Length<r);
+            }
             Stockade = null; Hamlets.Clear();
             // a walled town is planned for the city it means to become, not for the village it is
             double area = TargetArea(2, Math.Max((int)(8000 * Site.FoundingScale), (int)(Population * 1.5 + 4000 * Site.FoundingScale))) * .8;
@@ -656,7 +676,7 @@ namespace Orbis.Flat
                     }
                 double x0 = best.X - w / 2, x1 = best.X + w / 2, y0 = best.Y - h / 2, y1 = best.Y + h / 2;
                 Core = new List<CityPoint> { new CityPoint(x0, y0), new CityPoint(x1, y0), new CityPoint(x1, y1), new CityPoint(x0, y1) };
-                if(!Themed)
+                if(!Themed && Origins==null)
                 {
                     Graph.Kill(e => e.Class != StreetClass.Trunk && CityGeometry.Contains(Core, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)));
                     CutTrunksAt(Core, wall);
@@ -709,7 +729,7 @@ namespace Orbis.Flat
                     }
                 }
                 Core = CityGeometry.Chaikin(CityGeometry.Simplify(Core, 8), 1);
-                if (!Themed && Site.Form == CityForm.Radial)
+                if (!Themed && Origins==null && Site.Form == CityForm.Radial)
                 {
                     Graph.Kill(e => e.Class != StreetClass.Trunk && e.Era <= 1 && CityGeometry.Contains(Core, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)));
                     CutTrunksAt(Core,wall);

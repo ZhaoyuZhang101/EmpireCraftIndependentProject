@@ -206,6 +206,7 @@ namespace Orbis.Flat
             foreach (var lot in layout.Lots) lot.Buildings.RemoveAll(b => OnRoad(g, b.Footprint));
             Resolve(city, layout);
             FitStreetFronts(city,layout);
+            layout.RetainCivicSites(city);
             if(city.Site.Style!=MetropolitanStyle.Auto && city.Era>=4)
                 foreach(var lot in layout.Lots)
                     lot.Buildings.RemoveAll(b=>ObstructsMonument(city,b.Footprint));

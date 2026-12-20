@@ -47,10 +47,11 @@ namespace Orbis.Flat
         public static bool Waterfront(CityBuildingKind kind) => kind == CityBuildingKind.NavalDockyard ||
             kind == CityBuildingKind.FishingDock || kind == CityBuildingKind.FishingBoat;
 
-        public static void Place(CityGrowth city, CityLayout layout, CityFacility[] facilities)
+        public static void Place(CityGrowth city, CityLayout layout, CityFacility[] facilities,bool founding=false)
         {
             if (facilities == null || facilities.Length == 0) return;
             var reserved = new List<CityBuilding>();
+            city.Origins?.Reserve(reserved);
             // A school, mine or armed-services building may not evict a paid home.
             if (city.Frontages != null) reserved.AddRange(city.Frontages);
             if (city.Site.Style!=MetropolitanStyle.Auto)
@@ -62,7 +63,7 @@ namespace Orbis.Flat
             // Starting a different project cannot evict an earlier establishment.
             for (var kind = CityBuildingKind.Barracks; kind <= CityBuildingKind.Academy; kind++)
             {
-                if (Waterfront(kind)) continue;
+                if (Waterfront(kind) || city.Origins?.Has(kind)==true) continue;
                 if (city.Contracts != null && !Array.Exists(facilities, p => p.Kind == kind && !p.Survey.HasValue)) continue;
                 int index = (int)kind - (int)CityBuildingKind.Barracks;
                 double angle = index * 2.399963 + (city.Site.Seed % 29) * .04;
@@ -98,7 +99,14 @@ namespace Orbis.Flat
             foreach (var facility in facilities)
             {
                 CityBuilding plot;
-                if(facility.LocalLot>=0 && facility.Kind is CityBuildingKind.House or CityBuildingKind.Watchtower)
+                if(city.Origins!=null && city.Origins.Lookup(facility,out plot))
+                {
+                    // Do not find a second address for the same paid deed.
+                    // Terrain edits can invalidate the plot until restored.
+                    if(CityLayout.OnRoad(city.Graph,plot.Footprint) || CityLayout.OnWall(city,plot.Footprint) ||
+                        !CityLayout.OnLand(city,plot.Centre,plot.Footprint) || !city.Site.HoldsParcel(plot.Footprint))continue;
+                }
+                else if(facility.LocalLot>=0 && facility.Kind is CityBuildingKind.House or CityBuildingKind.Watchtower)
                 {
                     // Auxiliary homes and towers insert into vacant ground.
                     // A later permit cannot clear the neighbouring household.
@@ -169,6 +177,7 @@ namespace Orbis.Flat
                             foreach (var corner in quad) if (city.Field.IsBlocked(corner)) { blocked = true; break; }
                             if (blocked) continue;
                         }
+                        if(founding && !CityFoundations.Clear(city.Graph,point,quad))continue;
                         if(vacant && occupied.Occupies(quad))continue;
                         bool used = false;
                         foreach (var other in reserved)

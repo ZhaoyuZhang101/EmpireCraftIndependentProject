@@ -71,6 +71,77 @@ internal static class CityUpgradeLayoutRegression
         return stage;
     }
 
+    static void CheckOldAddresses()
+    {
+        var grant=new[]{new CityFacility(CityBuildingKind.TownCentre),new CityFacility(CityBuildingKind.FarmGranary),
+            new CityFacility(CityBuildingKind.TimberYard),new CityFacility(CityBuildingKind.TradeMarket,localLot:4),
+            new CityFacility(CityBuildingKind.Watchtower,localLot:5),new CityFacility(CityBuildingKind.House,localLot:6),
+            new CityFacility(CityBuildingKind.House,localLot:7),new CityFacility(CityBuildingKind.Academy)};
+        int measured=0,preserved=0,renewed=0;
+        foreach(var form in new[]{CityForm.Grid,CityForm.Radial,CityForm.Organic})
+        {
+            (CityGrowth city,CityLayout layout) Build(int era,int count)
+            {
+                var site=new CitySite{Seed=274,Form=form,HalfExtent=era==0?720:1200,Terrain=new Land(),IsCapital=true,FoundingSizes=CitySizes.Default};
+                site.AddTrunks(.02,1.64,3.20,4.77);
+                var city=new CityGrowth(site);
+                for(int e=0;e<=era;e++)city.Grow(e,new[]{600,1800,6000,9000,12500,23000}[e]);
+                var layout=CityLayout.Build(city,null,grant.Take(count).Reverse().ToArray());
+                layout.FinishApproaches(city);
+                return (city,layout);
+            }
+            var founded=Build(0,grant.Length);
+            Check(founded.layout.Facilities.Count==grant.Length,"incomplete civic address fixture");
+            var prior=Houses(founded.layout).Where(b=>b.Kind==CityBuildingKind.Longhouse).ToArray();
+            var homesites=Houses(founded.layout).Where(b=>b.Kind==CityBuildingKind.Hut || b.Kind==CityBuildingKind.House).ToArray();
+            Check(homesites.Length>3,"no original homes");
+            CityBuilding seat=null;
+            bool Circle(CityGrowth town)=>town.Graph.Edges.Any(e=>e.Alive && e.Era==0 && e.Class==StreetClass.Lane &&
+                (town.Graph.PA(e)-town.Site.Centre).Length<founded.city.StockadeRadius*.8 &&
+                (town.Graph.PB(e)-town.Site.Centre).Length<founded.city.StockadeRadius*.8);
+            Check(Circle(founded.city),"missing stockade lanes");
+            for(int era=1;era<=5;era++)
+            {
+                var (city,chart)=Build(era,grant.Length);
+                Check(Circle(city)==(era<2),$"{form} E{era} obsolete stockade rings outlived the street survey");
+                foreach(var b in founded.layout.Facilities)
+                {
+                    if(b.Kind==CityBuildingKind.House)continue;
+                    var current=chart.Facilities.SingleOrDefault(n=>n.Kind==b.Kind && n.Facility.LocalLot==b.Facility.LocalLot);
+                    Check(current!=null && current.Centre.Equals(b.Centre) && current.Axis.Equals(b.Axis) &&
+                        current.Footprint.SequenceEqual(b.Footprint),$"{form} E{era} {b.Kind} relocated {b.Centre} to {current?.Centre}");
+                    Check(!CityLayout.OnRoad(city.Graph,b.Footprint) && !CityLayout.OnWall(city,b.Footprint),"paving at the old door");
+                    measured++;
+                }
+                var homes=Houses(chart).ToArray();
+                if(era>=2)
+                {
+                    var palace=homes.SingleOrDefault(b=>b.Kind==CityBuildingKind.Palace);
+                    seat??=palace;
+                    Check(palace!=null && palace.Centre.Equals(seat.Centre) && palace.Axis.Equals(seat.Axis) &&
+                        seat.Footprint.SequenceEqual(palace.Footprint),$"{form} E{era} charter seat moved {seat?.Centre} -> {palace?.Centre}");
+                    int replaced=homesites.Count(b=>!homes.Any(n=>n.Kind==b.Kind && n.Centre.Equals(b.Centre)));
+                    Check(replaced>homesites.Length/2,"private cottages were chartered as civic sites");
+                    renewed+=replaced;
+                }
+                int remaining=prior.Count(b=>homes.Any(n=>n.Kind==b.Kind && n.Centre.Equals(b.Centre) &&
+                    n.Axis.Equals(b.Axis) && n.Footprint.SequenceEqual(b.Footprint)));
+                Check(remaining==prior.Length,$"{form} E{era}: council houses {remaining}/{prior.Length}");
+                preserved+=remaining;
+                foreach(var p in prior)
+                    Check(!CityLayout.OnRoad(city.Graph,p.Footprint) && !CityLayout.OnWall(city,p.Footprint),"street under a founding roof");
+                if(era==5)
+                {
+                    var fewer=Build(era,3);
+                    Check(fewer.city.Graph.Encode().SequenceEqual(city.Graph.Encode()),"a later permit moved existing streets");
+                    foreach(var b in fewer.layout.Facilities)
+                        Check(chart.Facilities.Any(n=>n.Kind==b.Kind && n.Centre.Equals(b.Centre)),"later permit moved another institution");
+                }
+            }
+        }
+        Console.WriteLine($"Fixed civic addresses {measured}, councils {preserved}, private conversions {renewed}, 3 forms x 5 periods");
+    }
+
     static void CheckWallOrders()
     {
         (CityGrowth city,CityLayout layout) Ward(int span,byte tier)
@@ -154,6 +225,83 @@ internal static class CityUpgradeLayoutRegression
             Check(next.Spans.Where(s=>s.Gate<0).All(s=>historic.WallAt(s.Centre).Height>=.70f),
                 "stone city downgraded to a log fence during a repair");
         }
+    }
+
+    static void CheckCottageRenewal()
+    {
+        (CityGrowth city,CityLayout layout) Permit(int x)
+        {
+            var plan=Vacant();
+            var p=new CityPoint(x,20);var u=new CityPoint(1,0);
+            var home=new CityBuilding{Centre=p,Axis=u,Width=14,Depth=11,
+                Footprint=CityGeometry.Quad(p,u,7,5.5),Storeys=1,Kind=CityBuildingKind.House,
+                Facility=new CityFacility(CityBuildingKind.House,localLot:6)};
+            var lot=new CityLot{Outline=home.Footprint.ToList(),Zone=CityZone.Old};
+            lot.Buildings.Add(home);
+            plan.layout.Lots.Add(lot);
+            plan.layout.Facilities.Add(home);
+            return plan;
+        }
+        var old=Permit(-36);var next=Permit(46);
+        foreach(int ticks in new[]{Steps,Steps*4})
+        {
+            var demolition=new HashSet<int>();var construction=new HashSet<int>();
+            bool cleared=false;
+            for(int i=0;i<=ticks;i++)
+            {
+                var sheet=CityLayout.StageUpgrade(old.city,old.layout,next.city,next.layout,i,ticks).layout;
+                var homes=Houses(sheet).ToArray();
+                Check(homes.Length<=1,"both addresses occupied by one paid cottage");
+                Check(sheet.Facilities.SequenceEqual(homes.Where(b=>b.Facility!=null)),"retired cottage still painted");
+                if(homes.Length==0){cleared=true;continue;}
+                var b=homes[0];
+                if(b.Centre.X<0)
+                {
+                    Check(!cleared && construction.Count==0,"old cottage reappeared during redevelopment");
+                    if(b.Demolishing)demolition.Add(b.Construction);
+                }
+                else
+                {
+                    Check(demolition.Count==3,"a local cottage jumped without demolition");
+                    if(b.UpgradeJob!=0)construction.Add(b.Construction);
+                    else Check(construction.Count==3,"replacement cottage appeared finished");
+                }
+            }
+            Check(construction.Count==3 && old.layout.Facilities[0].UpgradeJob==0 &&
+                next.layout.Facilities[0].UpgradeJob==0,"new cottage never built or early ledger modified");
+        }
+    }
+
+    static void CheckFieldClearance()
+    {
+        var old=Block(false);var next=Block(true);
+        CityLot Crop(int x,int y)
+        {
+            var lot=new CityLot{Zone=CityZone.Field,Outline=CityGeometry.Quad(
+                new CityPoint(x,y),new CityPoint(1,0),10,10).ToList()};
+            old.layout.Lots.Add(lot);
+            return lot;
+        }
+        var affected=Crop(0,-76);var neighbour=Crop(35,-76);
+        var outline=affected.Outline.ToArray();
+        int cleared=0;
+        foreach(int ticks in new[]{Steps,Steps*4,Steps*5})
+        {
+            bool started=false;
+            int active=0;
+            for(int i=1;i<CityLayout.OpenUpgradeRoadsAt(ticks);i++)
+            {
+                var view=CityLayout.StageUpgrade(old.city,old.layout,next.city,next.layout,i,ticks);
+                bool grading=view.layout.UpgradeRoads.Any(r=>CityGeometry.TouchesParcel(r.A,r.B,r.HalfWidth,outline));
+                Check(!started || grading,"road formation disappeared after the first shift");
+                if(grading){started=true;cleared++;}else active++;
+                Check(view.layout.Lots.Contains(affected)!=grading,$"field not retired on the grading shift {i}/{ticks}");
+                Check(view.layout.Lots.Contains(neighbour),"road gang cleared an adjacent farm");
+            }
+            Check(started && active>0 && old.layout.Lots.Contains(affected) && affected.Outline.SequenceEqual(outline),
+                "road clearance mutated the prior ledger or retired the whole district on day one");
+        }
+        Console.WriteLine($"Road clearance {cleared} graded shifts with adjacent crops intact");
     }
 
     static void CheckBlock()
@@ -443,8 +591,11 @@ internal static class CityUpgradeLayoutRegression
 
     internal static void Run()
     {
+        CheckFieldClearance();
         CheckBlock();
         CheckWallOrders();
+        CheckOldAddresses();
+        CheckCottageRenewal();
         CheckExtension();
         CheckFacilities();
         CheckSmallTenders();

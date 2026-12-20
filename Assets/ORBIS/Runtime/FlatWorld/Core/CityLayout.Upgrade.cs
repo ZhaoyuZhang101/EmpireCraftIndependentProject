@@ -114,6 +114,7 @@ namespace Orbis.Flat
             readonly Dictionary<CityBuilding,Order> removals=new();
             readonly Dictionary<CityBuilding,Order> additions=new();
             readonly List<RoadOrder> roads=new();
+            readonly Dictionary<CityLot,int> fieldClosure=new();
 
             readonly struct Order
             {
@@ -164,7 +165,10 @@ namespace Orbis.Flat
 
             // Paid facilities, district works and pioneer contracts already
             // have owners, work crews and a phase in their own ledgers.
-            static bool Managed(CityBuilding b)=>b.Facility!=null || b.DistrictWorks ||
+            // A paid cottage keeps its original permit. Once delivered it
+            // is private housing, not a permanent municipal reservation.
+            static bool Cottage(CityBuilding b)=>b.Facility is {Kind:CityBuildingKind.House,LocalLot:>=0,Construction:0};
+            static bool Managed(CityBuilding b)=>b.Facility!=null && !Cottage(b) || b.DistrictWorks ||
                 b.ContractIndex>=0 || b.Construction!=0 || b.Footprint==null || b.Footprint.Length<3;
 
             static CityParcelIndex Survey(CityGrowth city,CityLayout layout,Dictionary<ulong,CityBuilding> stock)
@@ -242,7 +246,7 @@ namespace Orbis.Flat
                     long job=Job(seed,shape,1);
                     int start=sparse?1+i*(Duration-1)/queue.Count:
                         1+(int)Math.Round(i*(Duration-Courses-1d)/(queue.Count-1));
-                    if(start<Open && Conflicts(previous,oldGround,b))
+                    if(start<Open && (Cottage(b) || Conflicts(previous,oldGround,b)))
                         start=Open+(sparse?0:(int)(job%(Duration-Courses-Open+1)));
                     if(start<FirstClear && outgoing.Occupies(b.Footprint))start=FirstClear;
                     // A lone cottage still needs its final consignment. Give
@@ -263,7 +267,7 @@ namespace Orbis.Flat
                     var b=item.Value;
                     if(next.ContainsKey(item.Key)){standing.Add(b.Footprint);continue;}
                     long job=Job(seed,item.Key,2);
-                    bool priority=Conflicts(target,newGround,b);
+                    bool priority=Cottage(b) || Conflicts(target,newGround,b);
                     int clear=priority?FirstClear+(int)(job%(LastClear-FirstClear+1)):
                         Open+(int)(job%(Duration-Open+1));
                     for(int i=FirstClear;i<clear;i++)
@@ -275,7 +279,7 @@ namespace Orbis.Flat
                 foreach(var lot in before.Lots)
                     foreach(var b in lot.Buildings)
                         if(Managed(b))standing.Add(b.Footprint);
-                SurveyRoads(previous.Graph,target.Graph,seed,standing,clearance,target.Site.Centre,after);
+                SurveyRoads(previous.Graph,target.Graph,seed,standing,clearance,target.Site.Centre,before,after);
                 var present=previous.PassengerTerminal;
                 if(target.PassengerTerminal is CityRailTerminal stop &&
                     (present==null || !present.Stop.Equals(stop.Stop) || !present.Axis.Equals(stop.Axis) ||
@@ -361,7 +365,7 @@ namespace Orbis.Flat
             }
 
             void SurveyRoads(CityStreetGraph old,CityStreetGraph next,ulong seed,
-                CityParcelIndex standing,CityParcelIndex[] clearance,CityPoint centre,CityLayout after)
+                CityParcelIndex standing,CityParcelIndex[] clearance,CityPoint centre,CityLayout before,CityLayout after)
             {
                 var pieces=new List<(double,double)>();
                 var quoted=new HashSet<long>();
@@ -409,7 +413,38 @@ namespace Orbis.Flat
                     if(!starts.TryGetValue(a,out int at) || at>day)starts[a]=day;
                     if(!starts.TryGetValue(b,out at) || at>day)starts[b]=day;
                 }
-                if(roads.Count==0 || afterVillage)return;
+                if(roads.Count==0)return;
+                // Over the working life of the old graph a field remains
+                // productive until the first crew arrives on its actual
+                // right of way. Adjacent crops and the saved plan survive.
+                int[] startByEdge=null;
+                foreach(var lot in before.Lots)
+                {
+                    if(lot.Zone!=CityZone.Field || lot.Outline==null || lot.Outline.Count<3)continue;
+                    if(startByEdge==null)
+                    {
+                        startByEdge=new int[next.Edges.Count];
+                        for(int i=0;i<queue.Count;i++)startByEdge[queue[i].edge]=roads[i].Work.Start;
+                    }
+                    var corners=lot.Outline.ToArray();
+                    double l=corners[0].X,r=l,b=corners[0].Y,t=b;
+                    foreach(var p in corners)
+                    {
+                        l=Math.Min(l,p.X);r=Math.Max(r,p.X);
+                        b=Math.Min(b,p.Y);t=Math.Max(t,p.Y);
+                    }
+                    int first=Open;
+                    foreach(int id in next.EdgesNear(new CityPoint(l,b),new CityPoint(r,t),32))
+                    {
+                        int begin=startByEdge[id];
+                        if(begin==0 || begin>=first)continue;
+                        var edge=next.Edges[id];
+                        if(CityGeometry.TouchesParcel(next.PA(edge),next.PB(edge),
+                            next.PavedHalfWidth(edge.Class)+FieldVerge,corners))first=begin;
+                    }
+                    if(first<Open)fieldClosure[lot]=first;
+                }
+                if(afterVillage)return;
                 // Clear the ground along the same working edge as the road.
                 // The structure of a block remains the active plan's until
                 // the day the new road is accepted for traffic.
@@ -454,7 +489,8 @@ namespace Orbis.Flat
                 result.Ground.AddRange(source.Ground);
                 result.Bridges.AddRange(source.Bridges);
                 result.greenways.AddRange(source.greenways);
-                result.Facilities.AddRange(source.Facilities);
+                // Publish only facilities that actually stand this shift.
+                // A private house being replaced is painted as a work site.
                 Copy(source,open,true);
                 Copy(open?before:after,!open,false);
                 PrintStation(result,phase);
@@ -485,6 +521,8 @@ namespace Orbis.Flat
                     var jobs=incoming?additions:removals;
                     foreach(var lot in plan.Lots)
                     {
+                        if(!incoming && lot.Zone==CityZone.Field && fieldClosure.TryGetValue(lot,out int clear) &&
+                            phase>=clear)continue;
                         CityLot output=null;
                         foreach(var b in lot.Buildings)
                         {
@@ -494,10 +532,14 @@ namespace Orbis.Flat
                                 int elapsed=phase-order.Start;
                                 if(incoming?elapsed<0:elapsed>=order.Span)continue;
                                 if(elapsed>=0 && elapsed<order.Span)
+                                {
                                     shown=b.WithUpgrade(order.Job,1+elapsed*Courses/order.Span,!incoming,
                                         order.Start,order.Span,Duration,incoming?afterEra:beforeEra);
+                                    if(Cottage(b))shown.Facility=null;
+                                }
                             }
                             else if(!current)continue;
+                            if(shown.Facility!=null)result.Facilities.Add(shown);
 
                             if(current)
                             {

@@ -338,7 +338,7 @@ namespace Orbis.Flat
             Core=ShoreWall(ring,wall,false);
             // The historical replay keeps the paths to the old ford, including
             // on narrow promontories where the wall changes its orientation.
-            if(Themed)wall.Gates.AddRange(Crossings(Core,StreetClass.Trunk));
+            if(Themed || Origins!=null)wall.Gates.AddRange(Crossings(Core,StreetClass.Trunk));
             else
             {
                 Graph.Kill(e=>e.Class!=StreetClass.Trunk && e.Era<2 &&

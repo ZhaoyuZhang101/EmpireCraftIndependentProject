@@ -92,10 +92,16 @@ namespace Orbis.Flat
         // Population loss may leave empty houses, but cannot unbuild them.
         internal UrbanSurvey Retain(in UrbanSurvey peak)
         {
-            if(peak.Vacant || RuralStage!=peak.RuralStage || peak.Seed!=Seed ||
-                Step>=peak.Step && Population>=peak.Population) return this;
-            return new UrbanSurvey(Seed,Era,Math.Max(Step,peak.Step),RuralStage,Math.Max(Population,peak.Population),
-                Period,Periods,Trade,Form,Capital,Vacant,Roads);
+            if(peak.Vacant || peak.Seed!=Seed || peak.Rural!=Rural)return this;
+            // Regional traffic can gain destinations after another village
+            // opens. Its approach is joined outside the occupied centre.
+            // The original street bearings remain part of its title deed.
+            var bearings=Rural?Roads:peak.Roads??Roads;
+            int step=RuralStage!=peak.RuralStage?Step:Math.Max(Step,peak.Step);
+            int people=RuralStage!=peak.RuralStage?Population:Math.Max(Population,peak.Population);
+            if(step==Step && people==Population && bearings==Roads)return this;
+            return new UrbanSurvey(Seed,Era,step,RuralStage,people,
+                Period,Periods,Trade,Form,Capital,Vacant,bearings);
         }
 
         internal void Write(BinaryWriter w)
