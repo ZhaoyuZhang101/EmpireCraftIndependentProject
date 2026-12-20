@@ -56,8 +56,17 @@ public static partial class RulesChecks
         }
         Check(PortedSystems.TotalFaults==0 && full>0 && withParty>0 && stages==31 && promotions.Count>0,
             $"Inactive campaign fixture or simulation fault: full={full}, booked={withParty}, stages={stages}, promoted={promotions.Count}");
+        var developed=promotions.Keys.Select(id=>w.Cities[id])
+            .Where(c=>c.Alive && Seats.StandingSubordinates(c).Count>0)
+            .OrderByDescending(Seats.SlotsUsed).ThenBy(c=>c.Id).FirstOrDefault();
+        Check(developed!=null && CityExpansionPatch.ProvinceCount(developed)>1,
+            "No elevated seat settled another province in the live campaign");
+        int branch=developed.Id, children=Seats.SlotsUsed(developed);
+        Console.WriteLine($"Daughter jurisdiction #{branch}, provinces={CityExpansionPatch.ProvinceCount(developed)}, slots={children}/5");
         var active=EmpireSave.Decode(EmpireSave.Encode(w),map);
         active.Activate();
+        Check(Seats.SlotsUsed(active.Cities[branch])==children,
+            "Active reload lost a daughter seat's own subordinate or its survey reservation");
         foreach(var pair in promotions)
         {
             var c=active.Cities[pair.Key];
