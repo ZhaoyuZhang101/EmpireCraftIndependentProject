@@ -14,6 +14,7 @@ namespace Orbis.Flat
             public readonly int Hands,Section,Levels;
             public readonly CityBuildingKind Target;
             public readonly bool Road;
+            public bool PublicWorks=>Lot.UpgradeJob!=0 || Lot.DistrictWorks;
             public int Seats;
             public float Distance;
             public SiteOrder(CityBuilding b,long job,int hands,CityBuildingKind target,int levels,int section,bool road=false)
@@ -32,6 +33,8 @@ namespace Orbis.Flat
         readonly HashSet<long> countedJobs=new();
         readonly Dictionary<long,int> activeShifts=new();
         readonly Dictionary<(long job,int hand),int> appointments=new();
+        readonly Dictionary<int,(long job,int hand)> residentJobs=new();
+        readonly HashSet<int> returningBuilders=new();
         readonly Dictionary<CityBuilding,CityUpgradeRoad> roadWork=new();
         int crewTown=int.MinValue;
 
@@ -40,13 +43,14 @@ namespace Orbis.Flat
             roadWork.Clear();
             staffedSites.Clear();
             countedJobs.Clear();
-            if(crewTown!=site.Key)
+            var roads=plan.Layout.UpgradeRoads;
+            if(crewTown!=site.Key || workOrders.Count==0 && (roads==null || roads.Count==0))
             {
                 appointments.Clear();
+                residentJobs.Clear();
                 activeShifts.Clear();
                 crewTown=site.Key;
             }
-            var roads=plan.Layout.UpgradeRoads;
             if(roads==null || roads.Count==0)return;
             // A single contract may span many survey chords. Retain one
             // active face for the crew. The proxy never enters Lots, the
@@ -140,49 +144,81 @@ namespace Orbis.Flat
         // foreman before filling any carrying and finishing positions.
         void PlanCrews(CityStreetAccess access)
         {
-            int ceiling=0;
+            int ordinary=0;
+            bool publicWorks=false;
+            returningBuilders.Clear();
             foreach(var lot in workOrders)
             {
                 var at=P(lot.Centre);
                 bool visible=frame.Visible(at,roadWork.ContainsKey(lot)?3f:
                     Mathf.Max((float)lot.Width,(float)lot.Depth)*.5f+2.2f);
-                if(!visible && (!construction.TryGetValue(lot,out var cached) ||
-                    cached?.Trip==null || !CarrierInView(cached)))continue;
+                construction.TryGetValue(lot,out var cached);
+                if(!visible && (cached?.Trip==null || !CarrierInView(cached)))continue;
                 var order=ReadOrder(lot);
+                // A corner of a large lot may remain in frame long after
+                // its working face has passed out of view.
+                if(visible && cached!=null && cached.Section==order.Section &&
+                    !frame.Visible(new Vector3(cached.Carpenter.x,cached.Deck,cached.Carpenter.y),4.2f) &&
+                    (cached.Trip==null || !CarrierInView(cached)))continue;
                 if(order.Hands<=0 || !countedJobs.Add(order.Job))continue;
                 order.Distance=(frame.Centre-at).sqrMagnitude;
                 if(activeShifts.TryGetValue(order.Job,out int occupied))
                     order.Seats=Mathf.Min(occupied,order.Hands);
                 staffedSites.Add(order);
-                ceiling=Mathf.Max(ceiling,order.Hands);
+                if(order.PublicWorks)publicWorks=true;
+                else ordinary=Mathf.Max(ordinary,order.Hands);
             }
             activeShifts.Clear();
             if(staffedSites.Count==0)return;
             if(staffedSites.Count>1)staffedSites.Sort(compareSites);
-            int remaining=Mathf.Min(ceiling,Town.ConstructionShift(site.Population));
+            if(ordinary>0)ordinary=Mathf.Min(ordinary,Town.ConstructionShift(site.Population));
+            // An ordinary workshop, school or military slot may borrow
+            // from the same shift, never the larger municipal allowance.
+            int remaining=publicWorks?Town.PublicWorksHands:ordinary;
+            remaining=Mathf.Min(remaining,Mathf.Max(0,actors.Limit-WalkersDrawn-
+                LabourersDrawn-PortersDrawn-DriversDrawn-TravellersDrawn));
             for(int i=0;i<staffedSites.Count;i++)
             {
                 var order=staffedSites[i];
-                order.Seats=Mathf.Min(order.Seats,remaining);
+                int available=order.PublicWorks?remaining:Mathf.Min(ordinary,remaining);
+                order.Seats=Mathf.Min(order.Seats,available);
+                if(order.Seats>0)order.Seats=Mathf.Min(order.Seats,Room(order));
                 remaining-=order.Seats;
+                if(!order.PublicWorks)ordinary-=order.Seats;
                 staffedSites[i]=order;
             }
             for(int post=1;post<=3 && remaining>0;post++)
             for(int i=0;i<staffedSites.Count && remaining>0;i++)
             {
                 var order=staffedSites[i];
-                if(order.Seats!=post-1 || order.Hands<post)continue;
+                if(order.Seats!=post-1 || order.Hands<post || !order.PublicWorks && ordinary==0 ||
+                    Room(order)<post)continue;
+                order.Seats++;
+                remaining--;
+                if(!order.PublicWorks)ordinary--;
+                staffedSites[i]=order;
+            }
+            // Protect the entire returning roster before the first foreman
+            // can hire a porter from a second lot on the same street.
+            foreach(var order in staffedSites)
+            for(int hand=0;hand<order.Seats;hand++)
+                if(appointments.TryGetValue((order.Job,hand),out int id))returningBuilders.Add(id);
+
+            int Room(in SiteOrder order)
+            {
                 // A short chord may be entirely inside a live junction.
-                // Never charge a seat to it or starve the next safe site.
                 if(order.Road)
                 {
                     if(!construction.TryGetValue(order.Lot,out var stance))
                         construction[order.Lot]=stance=RoadShift(order,access);
-                    if(stance==null || stance.Hands<post)continue;
+                    return stance?.Hands??0;
                 }
-                order.Seats++;
-                remaining--;
-                staffedSites[i]=order;
+                if(construction.TryGetValue(order.Lot,out var shift))
+                {
+                    if(shift==null)return 0;
+                    if(shift.Deck>0)return shift.Hands;
+                }
+                return 3;
             }
 
             bool CarrierInView(BuildingShift shift)
@@ -206,25 +242,43 @@ namespace Orbis.Flat
         {
             int previous=-1;
             bool returning=!repair && appointments.TryGetValue((job,hand),out previous);
+            if(returning)
+            {
+                int slot=previous-TownSettlement.MaxCrew;
+                if((uint)slot<residents.Count && residents[slot].Person.Id==previous &&
+                    Available(residents[slot]))return slot;
+            }
             int best=-1,score=-1;
             uint tie=0;
             uint salt=unchecked((uint)job^(uint)(job>>32)^(uint)hand*0x9e3779b9u);
             for(int k=0;k<residents.Count;k++)
             {
                 var r=residents[k];
-                if(r.AtWork!=null || r.AtCourt || r==RoomResident || r.Companion!=null ||
-                   r.Record!=null || r.AgeClass!=0 || r.Age<18 || r.Age>64 || !r.RainGearPref.HandsFree)continue;
-                if(returning && r.Person.Id==previous)return k;
+                if(!Available(r) || !repair && returningBuilders.Contains(r.Person.Id))continue;
                 int rank=hand==1 && r.Profession==TownProfession.Porter?3:
                     r.Profession is TownProfession.Mason or TownProfession.Carpenter?2:
                     r.Profession is TownProfession.Smith or TownProfession.Commoner?1:0;
+                // Keep offscreen appointments intact while another adult
+                // is free. The reverse index is bounded by the local census.
+                if(!repair && !residentJobs.ContainsKey(r.Person.Id))rank+=4;
                 if(rank<score)continue;
                 uint value=repair?0:TownCrowdResident.Hash(salt^(uint)r.Person.Id);
                 if(rank==score && value<=tie)continue;
                 score=rank;tie=value;best=k;
             }
-            if(!repair && best>=0)appointments[(job,hand)]=residents[best].Person.Id;
+            if(!repair && best>=0)
+            {
+                int current=residents[best].Person.Id;
+                if(returning)residentJobs.Remove(previous);
+                if(residentJobs.TryGetValue(current,out var old))appointments.Remove(old);
+                residentJobs[current]=(job,hand);
+                appointments[(job,hand)]=current;
+            }
             return best;
+
+            bool Available(TownCrowdResident r)=>r.AtWork==null && !r.AtCourt && r!=RoomResident &&
+                r.Companion==null && r.Record==null && r.AgeClass==0 && r.Age>=18 && r.Age<=64 &&
+                r.RainGearPref.HandsFree;
         }
 
         // Bring the bench onto the scaffold in a landlocked courtyard.

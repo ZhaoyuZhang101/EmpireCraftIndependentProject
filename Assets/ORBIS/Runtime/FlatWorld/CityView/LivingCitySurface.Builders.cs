@@ -122,7 +122,7 @@ namespace Orbis.Flat
                 {
                     if(!construction.TryGetValue(lot,out shift) ||
                        shift!=null && (shift.AwaitRoute && routes?.Ready==true ||
-                           shift.Section!=order.Section || shift.Required!=capacity))
+                           shift.Deck>0 && shift.Section!=order.Section || shift.Required!=capacity))
                     {
                         if(order.Road)
                         {
@@ -143,6 +143,8 @@ namespace Orbis.Flat
                         if(shift!=null)shift.Required=capacity;
                     }
                     if(shift==null || repair!=null && shift.Deck>0 && !masonryPlatform.HasValue)continue;
+                    shift.Section=order.Section;
+                    if(repair==null)capacity=Mathf.Min(capacity,shift.Hands);
                     bench=shift.Bench;
                     if(repair!=null)bench*=Matrix4x4.Scale(new Vector3(1,.634f,1));
                     if(visible && (shift.Deck<=0 || repair==null))Enqueue(TownArchitecture.Plot(WorkPlot.Hurdle),bench);

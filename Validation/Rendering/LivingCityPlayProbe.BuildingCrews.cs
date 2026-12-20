@@ -2,6 +2,7 @@
 // camera, queue and actor batches used to display the living city.
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -96,6 +97,89 @@ namespace Orbis.Flat
                 FlatHarvestResources.Of(app.World).CityStock(site.City.Id).Wood,state.Current.Done);
             Report($"CREW CLOSE day={app.CalendarDay:F4} lot={eveningCrew.lot} work={eveningCrew.work:F3} "+
                 $"job={job} workers={string.Join(",",ids)} wood={eveningCrew.wood}");
+        }
+
+        // Observe two non-overlapping construction districts, forcing the
+        // 210 m pedestrian graph to be rebuilt in both directions. Compare
+        // local register numbers and job positions, never object references.
+        static async Task CheckPublicCrews(TownSettlement town,CityBuilding focus,float unit)
+        {
+            var posted=new Dictionary<(long job,int hand),int>();
+            var people=new Dictionary<int,(long job,int hand)>();
+            var present=new HashSet<int>();
+            var fronts=new Dictionary<long,int>();
+            var initial=new HashSet<int>();
+            var seenAgain=new HashSet<int>();
+            int high=0,drawn=0,observations=0,sites=0;
+            double work=town.UpgradeSchedule.Work;
+            var local=FlatHarvestResources.Of(app.World).CityStock(site.City.Id);
+            int timber=local.Wood,stone=local.Stone;
+            int quota=town.PublicWorksHands;
+            Check(quota>3,"no parallel workers on the municipal shift");
+            var layer=demo.Streets;
+
+            void Observe(bool first=false,bool back=false)
+            {
+                present.Clear();
+                fronts.Clear();
+                int visible=0;
+                foreach(var r in layer.Residents)
+                {
+                    var b=r.AtWork;
+                    if(b==null)continue;
+                    Check(present.Add(r.Person.Id) && r.Age>=18 && r.Age<=64 && r.Record==null &&
+                        !r.IsRoyal && !r.AtCourt && r.Household==town.StreetRecord(r.Person.Id),
+                        "unregistered or duplicated worker "+r.Person.Id);
+                    if(b.UpgradeJob==0)continue;
+                    int hand=0;
+                    while(hand<3 && layer.CrewAt(b,hand)!=r)hand++;
+                    Check(hand<3,"unassigned labourer "+r.Person.Id);
+                    var place=(b.UpgradeJob,hand);
+                    Check(!posted.TryGetValue(place,out int previous) || previous==r.Person.Id,
+                        $"changed worker on {place} from {previous} to {r.Person.Id}");
+                    Check(!people.TryGetValue(r.Person.Id,out var old) || old==place,
+                        $"worker {r.Person.Id} jumped from {old} to {place}");
+                    posted[place]=r.Person.Id;
+                    people[r.Person.Id]=place;
+                    fronts.TryGetValue(b.UpgradeJob,out int n);
+                    Check(n<3,"overstaffed scaffold "+b.UpgradeJob);
+                    fronts[b.UpgradeJob]=n+1;
+                    if(!r.Drawn)continue;
+                    if(first)initial.Add(r.Person.Id);
+                    if(back && initial.Contains(r.Person.Id))seenAgain.Add(r.Person.Id);
+                    visible++;
+                }
+                Check(present.Count<=quota && layer.BuildersDrawn<=quota,"overdrawn public works shift");
+                high=Math.Max(high,present.Count);drawn=Math.Max(drawn,visible);
+                sites=Math.Max(sites,fronts.Count);
+                observations++;
+            }
+            Observe(first:true);
+            var centre=new Vector2((float)focus.Centre.X,(float)focus.Centre.Y);
+            var target=focus.Centre+new CityPoint(275,0);
+            var next=layer.Plan.Layout.Lots.SelectMany(l=>l.Buildings)
+                .Where(b=>b.UpgradeJob!=0 && (b.Centre-focus.Centre).Length>235)
+                .OrderBy(b=>(b.Centre-target).Length).First();
+            var away=new Vector2((float)next.Centre.X,(float)next.Centre.Y);
+            await CentreOn(site.Offset(centre),unit*5.5f);
+            await Wait(()=>demo.InStreets && layer.Town==town && layer.BuildersDrawn>3,
+                "separate work parties",50);
+            for(int i=0;i<28;i++){await Frames(1);Observe();}
+            Check(drawn>3 && sites>1,"parallel orders not staffed");
+            Shot("urban-work-parties");
+            int firstRoster=people.Count;
+            await CentreOn(site.Offset(away),unit*5.5f);
+            await Wait(()=>demo.InStreets && layer.Town==town && layer.BuildersDrawn>0,"second work district",55);
+            for(int i=0;i<30;i++){await Frames(1);Observe();}
+            Check(people.Count>firstRoster,"distant sites borrowed the entire first crew");
+            await CentreOn(site.Offset(centre),unit*17f);
+            await Wait(()=>demo.InStreets && layer.Town==town && layer.BuildersDrawn>0,"original work district",55);
+            for(int i=0;i<30;i++){await Frames(1);Observe(back:true);}
+            Report($"CREW SWEEP distance={(away-centre).magnitude:F1}m frames={observations} jobs={sites} "+
+                $"shift={high}/{quota} drawn={drawn} people={people.Count} retained={seenAgain.Count}/{initial.Count}");
+            Check(initial.Count>0 && seenAgain.SetEquals(initial),"original crew failed to return");
+            Check(work==town.UpgradeSchedule.Work && timber==local.Wood && stone==local.Stone,
+                "inspection consumed labour or materials");
         }
 
         static async Task CheckBuildingCrews()
