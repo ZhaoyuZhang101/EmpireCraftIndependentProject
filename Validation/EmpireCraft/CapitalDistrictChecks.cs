@@ -410,6 +410,16 @@ public static partial class RulesChecks
         Check(world.Cities.Count==2 && child!=capital && child.Realm==realm && realm.Capital==capital &&
             child.Name=="柳河" && RuralSettlementSystem.ById(oldId)==null && ProvinceSettlementSystem.SlotsUsed(capital)==4,
             "A distant prefecture becomes its own capital under the same country, freeing exactly one place.");
+        // City-state and tribe passes run *after* the county tick. A seat
+        // created inside the realm must not be expelled on the same month.
+        Check(child.IsMotherCountrySettlement && child.PioneerMotherRealmId<0 && !child.HasPioneerFrontier,
+            "An elevated seat is domestic even for one-city regimes and never goes back to first-house construction.");
+        CityStateService.EnforceOneCity();
+        TribalFissionService.EnforceOneCity();
+        Check(child.Realm==realm && realm.Cities.Contains(child),"The royal house expelled a new administrative seat.");
+        child.Realm=new Realm{Id=realm.Id+100,World=world};
+        Check(!child.IsMotherCountrySettlement,"A conqueror must not inherit the founding country's exemption.");
+        child.Realm=realm;
         Check(ProvinceSettlementSystem.OwningAdminProvince(world,pid)==child &&
             world.CityAt(world.Map.Index(26,16))==capital && ProvinceSettlementSystem.SlotsUsed(child)==0,
             "A promotion transfers the whole province, leaves its mother connected, and starts a fresh jurisdiction.");
@@ -434,6 +444,8 @@ public static partial class RulesChecks
         var activated=EmpireSave.Encode(reloaded);
         Console.WriteLine($"Elevation round trip {bytes.Length}B inactive=True active={activated.SequenceEqual(bytes)} bytes={activated.Length}");
         child=reloaded.CityAt(tile);
+        Check(child.IsMotherCountrySettlement && child.Realm==reloaded.Cities[0].Realm && child.PioneerMotherRealmId<0,
+            "An active reload lost the founding realm or reclassified the district capital as a camp.");
         Console.WriteLine($"Reload child #{child.Id} {child.Name} protection={ProvinceSettlementSystem.ProtectionMonths(child)} mother={ProvinceSettlementSystem.SlotsUsed(reloaded.Cities[0])} extra={child.GetOrCreate(true)?.map_style} province={pid} game={world.Month} liveLists={RuralSettlementSystem.Save().Count}");
         Check(child.GetCityName()=="柳河" && ProvinceSettlementSystem.ProtectionMonths(child)==120 && !ProvinceSettlementSystem.MergeAdministrativeProvinces(reloaded,child,reloaded.Cities[0],out _),
             "Capital identity and protection survive a save and reload.");

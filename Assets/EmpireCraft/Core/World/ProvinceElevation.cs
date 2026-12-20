@@ -10,6 +10,11 @@ namespace EmpireCraft.Core
         {
             [JsonProperty(DefaultValueHandling=DefaultValueHandling.Ignore)]
             public int elevation_until;
+            // Stay in the founding realm when the monthly city-state and
+            // tribe rules run. Realm zero is valid. This is not a frontier
+            // camp and has no first-house timber or seasonal survey queue.
+            [JsonProperty(NullValueHandling=NullValueHandling.Ignore)]
+            public int? elevated_realm;
             [JsonProperty(DefaultValueHandling=DefaultValueHandling.Ignore)]
             public int settle_again_month;
             [JsonProperty(NullValueHandling=NullValueHandling.Ignore)]
@@ -216,6 +221,7 @@ namespace EmpireCraft.Core
         static void InheritSeat(City parent,City child,RuralSettlement s)
         {
             var data=child.GetOrCreate();
+            if(child!=parent)data.elevated_realm=parent.Realm.Id;
             data.map_style=string.IsNullOrWhiteSpace(s.style) ? CityStyleSystem.Established(parent) : s.style;
             data.map_style_by_hand=s.style_by_hand;
             data.plan_walls=s.walled ? 1 : 0;

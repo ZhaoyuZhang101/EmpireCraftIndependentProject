@@ -158,7 +158,8 @@ namespace EmpireCraft.Core
         internal int PioneerTimberBalance;
         public int PioneerSiteTimber => System.Math.Max(0, PioneerTimberBalance);
         public int PioneerTimberReserve { get; set; }
-        public bool IsMotherCountrySettlement => Realm != null && Realm.Id == PioneerMotherRealmId;
+        public bool IsMotherCountrySettlement => Realm != null &&
+            (Realm.Id == PioneerMotherRealmId || this.GetOrCreate(true)?.elevated_realm == Realm.Id);
         public int FoundedMonth;
         public int EndedMonth=-1;
         public readonly List<int> Tiles=new List<int>();
