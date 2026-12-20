@@ -872,12 +872,13 @@ namespace Orbis.Flat
                 ProfileTownPhase("focus");
                 // with the camera on a town, a button under its name opens the real-scale view
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
-                if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > LivingCitySurface.StartPpm)
+                var focusPpm=enter && focus.Scale>0 ? CityMapLayer.PixelsPerMetre(nav,focus,tileAngle) : 0;
+                if (focusPpm >= LivingCitySurface.ApproachPpm)
                     streetView ??= new LivingCitySurface(cameraView,paths,host.TerrainTrees) { Roads=roads, Gathering=gathering };
                 roads.StreetView=streetView;
                 if(streetView!=null)streetView.FreightDelta=advancing ? Mathf.Clamp(dt*rate,0,.25f) : 0;
                 if (!ReadingRegister && InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
-                if (enter && streetView != null)
+                if (focusPpm >= LivingCitySurface.StartPpm && streetView != null)
                 {
                     var district=states[focus.Key];
                     // Other sites advance in bounded batches. Publish the

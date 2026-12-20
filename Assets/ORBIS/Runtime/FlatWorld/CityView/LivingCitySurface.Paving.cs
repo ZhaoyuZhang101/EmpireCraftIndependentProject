@@ -73,16 +73,17 @@ namespace Orbis.Flat
                 for(int i=0;i<links.Length;i++)links[i]=new(view.inFlight[i]);
             }
 
-            internal string Miss(LivingCitySurface view,float reach)
+            internal string Miss(int site,CityViewResult snapshot,IReadOnlyList<CityStreetJoin> joins,
+                CityParcelIndex index,Vector3 centre,float reach)
             {
-                if(key!=view.site.Key)return "site";
-                if(!layout.TryGetTarget(out var old) || old!=view.plan)return "layout";
-                if(links.Length!=view.inFlight.Length)return "join-count";
-                if(parcels==null ? view.bakingParcels!=null :
-                    !parcels.TryGetTarget(out var original) || original!=view.bakingParcels)return "parcels";
+                if(key!=site)return "site";
+                if(!layout.TryGetTarget(out var old) || old!=snapshot)return "layout";
+                if(links.Length!=joins.Count)return "join-count";
+                if(parcels==null ? index!=null :
+                    !parcels.TryGetTarget(out var original) || original!=index)return "parcels";
                 for(int i=0;i<links.Length;i++)
-                    if(!links[i].TryGetTarget(out var link) || link!=view.inFlight[i])return "join";
-                var offset=view.frame.Centre-At;
+                    if(!links[i].TryGetTarget(out var link) || link!=joins[i])return "join";
+                var offset=centre-At;
                 return Mathf.Max(Mathf.Abs(offset.x),Mathf.Abs(offset.z))+reach<=Radius-64f ? null : "bounds";
             }
         }
@@ -376,7 +377,7 @@ namespace Orbis.Flat
             if(!streetBed && !bakingLodOnly && retainedSheet!=null)
             {
                 storage.Unhold();
-                var miss=low ? retainedSheet.Miss(this,reach) : "detail";
+                var miss=low ? retainedSheet.Miss(key,snapshot,inFlight,parcels,frame.Centre,reach) : "detail";
 #if UNITY_EDITOR
                 SheetLookup=miss??"hit";
 #endif
@@ -394,6 +395,15 @@ namespace Orbis.Flat
                 }
                 else retainedSheet.Data.ReturnStaging();
                 retainedSheet=null;
+            }
+            if(!streetBed && districtOwner==null && districtAhead!=null)
+            {
+                if(restored==null && bakingPublication==null)
+                {
+                    baking=TakeApproach(snapshot,low,reach);
+                    if(baking!=null)return;
+                }
+                else DropApproach();
             }
             var centre = new CityPoint(bakingAt.x,bakingAt.z);
             float extent = bakingCoverage;

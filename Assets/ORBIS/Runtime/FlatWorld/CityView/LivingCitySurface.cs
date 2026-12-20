@@ -96,10 +96,15 @@ namespace Orbis.Flat
             using var zone=measureStreet.Auto();
             double wallStart=rings?.Count>0 ? Time.realtimeSinceStartupAsDouble : 0;
             var next = focus != null ? maps.StreetPlan(focus.Key) : null;
-            float ppm = next != null ? CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) : 0;
+            float ppm = focus?.Scale>0 ? CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) : 0;
             if (next == null || ppm < StartPpm || !surface || !composite || !nav.IsFlat || nav.IsAtlas)
             {
-                Hide();
+                if(plan!=null)
+                {
+                    nextApproach=Time.unscaledTime+.4f;
+                    LeaveStreet();
+                }
+                ApproachCity(nav,maps,focus,next,ppm);
                 ProfileStreetPhase("end");
                 return;
             }
@@ -415,6 +420,12 @@ namespace Orbis.Flat
         }
 
         internal void Hide()
+        {
+            DropApproach();
+            LeaveStreet();
+        }
+
+        void LeaveStreet()
         {
             SuspendStreet();
             ReleaseCoverage();

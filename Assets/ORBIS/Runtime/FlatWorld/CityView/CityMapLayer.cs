@@ -27,10 +27,10 @@ namespace Orbis.Flat
 
         sealed class Painted { public CitySite SurveyedSite; public bool NearOnly; public int Built = -1, Building = -1; public CityStreetAccess Access; public CityParcelIndex Paving; public byte[] Far, Near; public int FarPixels = FarSize; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
 
-        // A worker owns this slot, never a live map entry. Once signalled,
-        // Far, FarPixels, Access, Paving, Half and the version keys are immutable.
-        // The near picture and the result stay private until task completion.
-        sealed class FirstSheet { public volatile Painted Ready; }
+        // One writer. Survey publishes the immutable road graph, parcels and
+        // version keys to a speculative CPU bake. Ready additionally publishes
+        // the first raster. Only Finish may read the large near raster.
+        sealed class FirstSheet { public volatile Painted Survey,Ready; }
 
         // A finished upload relinquishes its CPU image. One spare per common
         // resolution bounds idle storage to 27.25 MiB, shared with the moving window.
@@ -115,6 +115,7 @@ namespace Orbis.Flat
             public CityMapTextureUpload Upload;
             public FirstSheet Initial;
             public bool PublishedFirstFar;
+            public float RetryAfter;
             public float Half, BoundHalf;
             public GameObject Go; public MeshFilter Filter; public FlatScrollNavigator.CityDrape Terrain; public Mesh Mesh; public Material Mat;
             public MeshRenderer Renderer;
@@ -248,6 +249,18 @@ namespace Orbis.Flat
             entries.TryGetValue(key,out var e) ? e.Access : null;
         internal float StreetRadius(int key) =>
             entries.TryGetValue(key,out var e) && !e.PioneerMode && e.Half>0 ? 1.25f*e.Half : 0;
+
+        // This is deliberately separate from StreetPlan. A worker may start
+        // on buffers, but must not put anything on screen or change the town
+        // until the paper map publishes this same layout and access index.
+        internal CityViewResult PendingStreets(int key,out CityParcelIndex parcels)
+        {
+            parcels=null;
+            if(!entries.TryGetValue(key,out var e) || e.PioneerMode || e.Far ||
+               e.Initial?.Survey is not Painted p || !MatchesDrawing(e,p))return null;
+            if(p.Era>=5)parcels=p.Access.Parcels;
+            return p.Result;
+        }
 
         // The drawing and the 3D renderer share this exact completed survey. Never expose a
         // worker's partly grown streets, nor the next preview behind an older map picture.
@@ -507,12 +520,14 @@ namespace Orbis.Flat
                         ClearEdge();
                     }
                 }
-                bool stale = !e.Far || (e.TaskFields!=e.Fields || e.OpenOutlets!=e.TaskOutlets) && e.SceneryWeight>.05f || e.Capital!=e.TaskCapital || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && (!e.Near && !e.WantNear || nearSize > e.TaskNearSize || e.Kept == null);
+                bool revised=e.Capital!=e.TaskCapital || e.TaskEra!=e.Era || e.TaskStep!=e.Step ||
+                    e.TaskSiege!=e.Siege || e.TaskWorks!=(e.Facilities?.Signature ?? 0);
+                bool stale=NeedsPrint(e,wantNear,nearSize,revised,now);
 #if UNITY_EDITOR
-                if (MeasurePublications && e.Task==null && stale && !e.Failed && e.History!=null)
+                if (MeasurePublications && e.Task==null && stale && e.History!=null)
                     e.Pending??=new Publication();
 #endif
-                if (e.Task == null && stale && !e.Failed && e.History != null && workers.Count < MaxTasks && !usedSurveyBudget)
+                if (e.Task == null && stale && e.History != null && workers.Count < MaxTasks && !usedSurveyBudget)
                 {
                     usedSurveyBudget = true;
 #if UNITY_EDITOR
@@ -627,6 +642,7 @@ namespace Orbis.Flat
                     : CityViewBuilder.Plan(e.History,e.LiveEra,era);
                 ReadStationSurvey(site,town,citySite,e.Era==e.LiveEra);
             }
+            e.Failed=false;
             e.TaskCapital = citySite.IsCapital;
             e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear; e.TaskSiege = e.Siege;
             var marks = e.Marks; long signature = e.Siege;
@@ -679,6 +695,7 @@ namespace Orbis.Flat
                         painted.Access = access??new CityStreetAccess(result.City,result.Layout,half);
                         painted.Paving = paving??CityParcelIndex.Paving(result.City,half);
                         if(paving==null)CityRoadCover.AddBridgeBases(painted.Paving,result.Layout);
+                        if(initial!=null)initial.Survey=painted;
 #if UNITY_EDITOR
                         if(timing!=null)timing.Index=timing.Age;
 #endif
@@ -738,6 +755,20 @@ namespace Orbis.Flat
             e.Far = Upload(null, p.Far, p.FarPixels, e.Site.Name + " far");
             e.Half = p.Half;
             e.Access = p.Access; e.Paving = p.Paving;
+            // The first sheet is already drawn from the completed layout.
+            // Only its higher resolution pixels are outstanding. Hand over
+            // that exact layout now so street paving overlaps rasterisation.
+            if(p.Result!=null)
+            {
+                e.SurveyedSite=p.SurveyedSite;
+                e.ShownFields=e.TaskFields;
+                e.ShownOutlets=e.TaskOutlets;
+                e.ShownEra=e.KeptEra=p.Era;
+                e.ShownWorks=e.KeptWorks=p.Works;
+                e.ShownSiege=p.Siege;
+                e.KeptStep=p.Step;
+                e.Kept=p.Result;
+            }
             StreetRevision++;
             e.PublishedFirstFar = true;
 #if UNITY_EDITOR
@@ -745,20 +776,36 @@ namespace Orbis.Flat
 #endif
         }
 
+        static bool NeedsPrint(Entry e,bool wantNear,int nearSize,bool revised,float now)
+        {
+            // A lost detail upload must never freeze a city on its first
+            // sheet. Retry the same drawing slowly, a new invoice immediately.
+            if(e.Failed)return revised || now>=e.RetryAfter;
+            return !e.Far || revised || (e.TaskFields!=e.Fields || e.OpenOutlets!=e.TaskOutlets) && e.SceneryWeight>.05f ||
+                wantNear && (!e.Near && !e.WantNear || nearSize>e.TaskNearSize || e.Kept==null);
+        }
+
+        void PrintFailed(Entry e)
+        {
+            if(e==edgeTown)ClearEdge();
+            e.Task=null;
+            DiscardUpload(e);
+            e.Failed=true;
+            e.RetryAfter=Time.unscaledTime+5;
+        }
+
         void Finish(Entry e, ref bool usedUploadBudget)
         {
             var task = e.Task;
             var painted = task.Status == TaskStatus.RanToCompletion ? task.Result : new Painted { Error = task.Exception };
-            if (painted.Error != null || (painted.NearOnly ? painted.Near == null : painted.Far == null))
-            {
-                e.Task = null;
-                DiscardUpload(e);
-                e.Failed = true;
-                Debug.LogWarning($"City map of {e.Site.Name} could not be drawn: {painted.Error?.GetBaseException().Message}");
-                return;
-            }
             try
             {
+                if (painted.Error != null || (painted.NearOnly ? painted.Near == null : painted.Far == null))
+                {
+                    PrintFailed(e);
+                    Debug.LogWarning($"City map of {e.Site.Name} could not be drawn: {painted.Error?.GetBaseException().Message}");
+                    return;
+                }
                 if (painted.NearOnly && !e.Far || !MatchesDrawing(e, painted))
                 {
                     if (e == edgeTown) ClearEdge();
@@ -824,9 +871,7 @@ namespace Orbis.Flat
             }
             catch (Exception ex)
             {
-                e.Task = null;
-                DiscardUpload(e);
-                e.Failed = true;
+                PrintFailed(e);
                 Debug.LogWarning($"City map of {e.Site.Name} could not be shown: {ex.Message}");
             }
             finally

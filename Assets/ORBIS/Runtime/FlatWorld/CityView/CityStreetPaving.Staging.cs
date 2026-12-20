@@ -44,12 +44,14 @@ namespace Orbis.Flat
 
             // At most one read-only district can be retained by the camera.
             // Charge its streams against this pool, including its paint.
-            internal bool Hold(long cost)
+            internal bool Hold(long cost,int extraBytes=0)
             {
                 lock(idle)
                 {
-                    if(held!=0 || cost<=0 || cost>MaxBytes)return false;
-                    while(idle.Count>=MaxEntries || bytes+cost>MaxBytes)
+                    if(held!=0 || cost<=0 || cost>MaxBytes+extraBytes)return false;
+                    // A high-memory preview may use an additional bounded
+                    // working set, never an additional idle buffer pool.
+                    while(idle.Count>=MaxEntries || idle.Count>0 && bytes+cost>MaxBytes)
                     {
                         bytes-=idle[0].Bytes;
                         idle.RemoveAt(0);
@@ -102,9 +104,7 @@ namespace Orbis.Flat
         StagingPool owner;
         readonly Staging buffers;
 
-#if UNITY_EDITOR
-        internal long StagingBytes=>buffers.Bytes;
-#endif
+        internal long StagingBytes=>buffers.Bytes+16L*Math.Max(0,(markings?.Capacity??0)-(buffers.Paint?.Capacity??0));
         internal bool HoldStaging()
         {
             buffers.Paint=markings??buffers.Paint;

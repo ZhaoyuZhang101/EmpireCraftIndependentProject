@@ -2943,7 +2943,8 @@ namespace Orbis.Flat
             try
             {
                 Report($"{Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}");
-                if(Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive" || Mode=="TraceDrive" || Mode=="Junctions" || Mode=="Crowd" || Mode=="Planting" || Mode=="CrossTown" || Mode=="Verge" || Mode=="Stream" || Mode=="Rain" || Mode=="StreetRain")
+                if(Mode=="StreetEntry" || Mode=="AddressChronicle" || Mode=="UrbanWorks" || Mode=="WallHands" ||
+                    Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive" || Mode=="TraceDrive" || Mode=="Junctions" || Mode=="Crowd" || Mode=="Planting" || Mode=="CrossTown" || Mode=="Verge" || Mode=="Stream" || Mode=="Rain" || Mode=="StreetRain")
                 {
                     var ui=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()?.GetComponentInChildren<UIDocument>();
                     ui?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
@@ -3052,6 +3053,7 @@ namespace Orbis.Flat
                     await CheckGateDuty(); Report("PASS"); code=0;return;
                 }
                 if (Mode=="FacilityWorks") { await CheckFacilityWorks(); Report("PASS"); code=0; return; }
+                if (Mode=="StreetEntry") { await CheckStreetEntry(); Report("PASS"); code=0; return; }
                 if (Mode=="CivicSurvey") { await CheckCivicSurvey(); Report("PASS"); code=0; return; }
                 if (Mode=="UrbanWorks" || Mode=="AddressChronicle" || Mode=="WallHands")
                 { await CheckUrbanWorks(); Report("PASS"); code=0; return; }

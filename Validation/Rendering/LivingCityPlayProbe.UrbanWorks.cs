@@ -161,6 +161,15 @@ namespace Orbis.Flat
                 await Wait(()=>demo.CityMaps?.SurveyCurrent(town)==true && demo.CityMaps.StreetPlan(site.Key)!=null,
                     "published "+name,110);
                 await Frames(8);
+                // The editor can forward a physical wheel event to an unattended
+                // game view. Restore the calibrated regional camera before
+                // recording. Still require the live off-street map below.
+                if(Mathf.Abs(nav.PixelsPerTile-unit*.72f)>.25f)
+                {
+                    Report($"Restore regional camera {name} from {nav.PixelsPerTile:F1} to {unit*.72f:F1} px/tile");
+                    await CentreOn(site.Location,unit*.72f);
+                    await Wait(()=>demo.CityMaps.SurveyCurrent(town) && !demo.InStreets,"regional camera "+name,30);
+                }
                 var view=demo.CityMaps.StreetPlan(site.Key);
                 var homes=view.Layout.Lots.SelectMany(l=>l.Buildings).ToArray();
                 var graph=view.City.Graph;

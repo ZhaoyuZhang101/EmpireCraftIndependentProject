@@ -1,0 +1,173 @@
+using System;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        // Only the district under the cursor may prepare detached buffers.
+        // There are no actors, GPU uploads, navigation or simulation updates
+        // until both the map and the camera have entered the street.
+        internal const float ApproachPpm=.50f;
+        sealed class Approach
+        {
+            internal CityViewResult Plan;
+            internal int Key;
+            internal Vector3 Centre;
+            internal float Radius,DetailRadius;
+            internal CityStreetJoin[] Joins;
+            internal CityParcelIndex Parcels;
+            internal Task<CityStreetPaving> Bed,Detail;
+            internal bool Reserved,Rejected;
+            internal int ExtraBytes;
+            internal bool Complete=>(Bed?.IsCompleted??true) && (Detail?.IsCompleted??true);
+            internal static long Size(Task<CityStreetPaving> job)=>job?.IsCompletedSuccessfully==true ? job.Result.StagingBytes : 0;
+        }
+        Approach districtAhead;
+        Task retiringApproach;
+        float nextApproach;
+#if UNITY_EDITOR
+        internal int ApproachHits {get;private set;}
+        internal int ApproachRequests {get;private set;}
+#endif
+
+        void DropApproach()
+        {
+            var old=districtAhead;
+            if(old==null)return;
+            districtAhead=null;
+            if(old.Reserved)streetBuffers.Unhold();
+            // A fast pan can abandon a running job. Drain the buffers on
+            // completion and do not fill the worker queue with more previews.
+            if(!old.Complete)
+                retiringApproach=Task.WhenAll((Task)old.Bed??Task.CompletedTask,(Task)old.Detail??Task.CompletedTask);
+            RecycleBake(old.Bed);
+            RecycleBake(old.Detail);
+        }
+
+        void ReserveApproach(Approach job)
+        {
+            if(job.Reserved || job.Rejected || !job.Complete)return;
+            long bed=Approach.Size(job.Bed),detail=Approach.Size(job.Detail);
+            if(!streetBuffers.Hold(bed+detail,job.ExtraBytes))
+            {
+                // On a very large map keep just the first wheel step.
+                RecycleBake(job.Detail);
+                job.Detail=null;
+                if(!streetBuffers.Hold(bed,job.ExtraBytes))
+                {
+                    // Retain the identity, not the oversized streams. A
+                    // stationary camera must not repeat a rejected job.
+                    RecycleBake(job.Bed);
+                    job.Bed=null;
+                    job.Rejected=true;
+                    return;
+                }
+            }
+            job.Reserved=true;
+        }
+
+        void ApproachCity(FlatScrollNavigator nav,CityMapLayer maps,TownSite focus,CityViewResult next,float ppm)
+        {
+            if(ppm<ApproachPpm || !nav.IsFlat || nav.IsAtlas || !surface || !composite ||
+               districtOwner!=null || nav.ParchmentSceneryWeight<=0)
+            {
+                DropApproach();
+                return;
+            }
+            int key=focus.Key;
+            CityParcelIndex parcels=null;
+            if(next==null)next=maps.PendingStreets(key,out parcels);
+            else if(next.Era>=5)parcels=maps.Access(key)?.Parcels;
+            if(next==null || next.City.Contracts!=null || next.City.Graph.Edges.Count<180)
+            {
+                DropApproach();
+                return;
+            }
+            if(districtAhead is Approach job)
+            {
+                if(job.Key!=key || job.Plan!=next || job.Parcels!=parcels)DropApproach();
+                else ReserveApproach(job);
+            }
+            if(Time.unscaledTime<nextApproach || retiringApproach?.IsCompleted==false)return;
+            if(retiringApproach!=null){_=retiringApproach.Exception;retiringApproach=null;}
+            nextApproach=Time.unscaledTime+.16f;
+            if(SystemInfo.processorCount<6 || SystemInfo.systemMemorySize<8192)return;
+            var view=new CityStreetFrame(nav,camera,focus,ppm);
+            connected.Clear();
+            Roads?.StreetConnections(key,connected);
+            if(districtAhead!=null)
+            {
+                var delta=districtAhead.Centre-view.Centre;
+                if(Matches(districtAhead.Joins) && Mathf.Max(Mathf.Abs(delta.x),Mathf.Abs(delta.z))<144f)return;
+                DropApproach();
+                if(retiringApproach!=null)return;
+            }
+
+            float across=view.Radius*ppm;
+            float limit=next.Era<4?1600f:1120f;
+            bool direct=ppm>=StartPpm;
+            float reach=Mathf.Min(direct?view.Radius:across/2.35f,limit);
+            if(retainedSheet!=null)
+            {
+                // A recently exited city already has an immediately usable
+                // sheet. Never evict it just because the wheel reversed.
+                if(retainedSheet.Miss(key,next,connected,parcels,view.Centre,reach)==null)return;
+                streetBuffers.Unhold();
+                retainedSheet.Data.ReturnStaging();
+                retainedSheet=null;
+            }
+
+            var joins=connected.ToArray();
+            var at=new CityPoint(view.Centre.x,view.Centre.z);
+            var storage=streetBuffers??=new CityStreetPaving.StagingPool();
+            // On a direct jump the target is already known. On a regional
+            // approach cover the first wheel notch and a compact close-up.
+            float radius=direct?Mathf.Max(510,reach+240):Mathf.Min(limit,across/StartPpm)+96;
+            float detail=direct?radius:Mathf.Max(510,Mathf.Min(limit,across/FinePavingPpm)+240);
+            bool roomy=SystemInfo.processorCount>=10 && SystemInfo.systemMemorySize>=16384 &&
+                       SystemInfo.graphicsMemorySize>=4096;
+            var proposal=new Approach { Key=key,Plan=next,Centre=view.Centre,Radius=radius,
+                DetailRadius=detail,Joins=joins,Parcels=parcels,ExtraBytes=roomy?32*1024*1024:0 };
+            if(ppm<FinePavingPpm)
+                proposal.Bed=Task.Run(()=>CityStreetPaving.Bake(next.City,next.Layout,at,radius,joins,key,storage,parcels,true));
+            if(ppm>=FinePavingPpm || !direct && roomy && next.Era>=4)
+                proposal.Detail=Task.Run(()=>CityStreetPaving.Bake(next.City,next.Layout,at,detail,joins,key,storage,parcels,false));
+            districtAhead=proposal;
+#if UNITY_EDITOR
+            ApproachRequests++;
+#endif
+        }
+
+        bool ApproachFits(CityViewResult snapshot,int key,CityParcelIndex index,Vector3 centre,float radius,float reach)
+        {
+            var old=districtAhead;
+            if(old==null || old.Plan!=snapshot || old.Key!=key || old.Parcels!=index || !Matches(old.Joins))return false;
+            var delta=centre-old.Centre;
+            return Mathf.Max(Mathf.Abs(delta.x),Mathf.Abs(delta.z))+reach<=radius-64f;
+        }
+
+        Task<CityStreetPaving> TakeApproach(CityViewResult snapshot,bool low,float reach)
+        {
+            var old=districtAhead;
+            if(old==null)return null;
+            var task=low?old.Bed:old.Detail;
+            float radius=low?old.Radius:old.DetailRadius;
+            if(task==null || task.IsFaulted || task.IsCanceled ||
+                !ApproachFits(snapshot,site.Key,bakingParcels,frame.Centre,radius,reach))
+            {
+                DropApproach();
+                return null;
+            }
+            if(low)old.Bed=null;else old.Detail=null;
+            DropApproach();
+            bakingAt=old.Centre;
+            bakingCoverage=radius;
+#if UNITY_EDITOR
+            ApproachHits++;
+#endif
+            return task;
+        }
+    }
+}
