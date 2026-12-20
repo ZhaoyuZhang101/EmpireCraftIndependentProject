@@ -284,6 +284,18 @@ namespace Orbis.Flat
                 app.SetFieldSaveTestPause(true);
                 var v=demo.Streets;
                 var homes=v.Plan.Layout.Lots.SelectMany(l=>l.Buildings).Where(b=>b.Construction==0).OrderBy(b=>b.Centre.Length).ToArray();
+                int invalidAxes=0;
+                foreach(var lot in v.Plan.Layout.Lots)
+                foreach(var building in lot.Buildings)
+                {
+                    if(Math.Abs(building.Axis.Length-1)<.00001)continue;
+                    if(++invalidAxes>8)continue;
+                    Report($"INVALID AXIS city={v.Site.Key} era={era} kind={building.Kind} zone={lot.Zone} "+
+                        $"centre={building.Centre} axis=({building.Axis.X:R},{building.Axis.Y:R}) "+
+                        $"size={building.Width:F3}/{building.Depth:F3} storeys={building.Storeys} "+
+                        $"facility={building.Facility!=null} infill={building.Infill} construction={building.Construction}");
+                }
+                Check(invalidAxes==0,$"{invalidAxes} buildings lack a unit frontage at era {era}");
                 var homesOnly=homes.Where(b=>b.Kind is CityBuildingKind.House or CityBuildingKind.Hut or CityBuildingKind.Villa or CityBuildingKind.Rowhouse).ToArray();
                 var guide=v.ValidationRoadSigns.FirstOrDefault(x=>x.Link!=null);
                 int arms=v.StreetSignals?.Arms.Count??0;
