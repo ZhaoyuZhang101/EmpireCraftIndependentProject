@@ -445,23 +445,35 @@ namespace Orbis.Flat
                 double reach=sign>0?station.PositiveReach:station.NegativeReach;
                 double lead=Math.Min(CityRailTerminal.StraightLead,reach);
                 if(lead<=0)return false;
-                arm=new List<PlanetLocation>(16){RailGeo(town,station.Stop)};
+                // Both services must make the same decision at an inlet.
+                // If the bisector cuts water, sweep the common straight
+                // around the end of the platform bend. Independent detours
+                // can cross each other again well beyond the turnout.
                 var origin=station.Stop+axis*lead;
-                arm.Add(RailGeo(town,origin));
-                double bend=Math.Atan2(CityPoint.Cross(axis,direction),CityPoint.Dot(axis,direction));
                 double radius=.30*cell;
-                var centre=origin+axis.Perp*(Math.Sign(bend)*radius);
-                int steps=(int)Math.Ceiling(Math.Abs(bend)/.10);
-                for(int i=1;i<=steps;i++)
-                    arm.Add(RailGeo(town,centre+(origin-centre).Rotate(bend*i/steps)));
-                var next=centre+(origin-centre).Rotate(bend);
-                // Leave room for the other station's throat and the pair
-                // of arcs between them. Branches on opposite sides of the
-                // platform axis can stay together farther from the bend.
                 double straight=leftSide && rightSide?
                     Math.Min(2.2*cell,shortest*.57):Math.Min(1.5*cell,shortest*.45);
-                arm.Add(RailGeo(town,next+direction.Normalized*straight));
-                return true;
+                var start=RailGeo(town,station.Stop);
+                var leadEnd=RailGeo(town,origin);
+                for(int trial=0;trial<=20;trial++)
+                {
+                    var forward=trial==0?direction:direction.Rotate((trial%2==1?-1:1)*((trial+1)/2)*.06);
+                    if(CityPoint.Dot(axis,forward)<=0)continue;
+                    double bend=Math.Atan2(CityPoint.Cross(axis,forward),CityPoint.Dot(axis,forward));
+                    var centre=origin+axis.Perp*(Math.Sign(bend)*radius);
+                    int steps=(int)Math.Ceiling(Math.Abs(bend)/.10);
+                    var route=new PlanetLocation[steps+3];
+                    route[0]=start;route[1]=leadEnd;
+                    for(int i=1;i<=steps;i++)
+                        route[i+1]=RailGeo(town,centre+(origin-centre).Rotate(bend*i/steps));
+                    var next=centre+(origin-centre).Rotate(bend);
+                    route[steps+2]=RailGeo(town,next+forward.Normalized*straight);
+                    if(!ContinuousDryRail(info.Services[0],route) ||
+                       !ContinuousDryRail(info.Services[1],route))continue;
+                    arm=new List<PlanetLocation>(route);
+                    return true;
+                }
+                return false;
             }
         }
 
