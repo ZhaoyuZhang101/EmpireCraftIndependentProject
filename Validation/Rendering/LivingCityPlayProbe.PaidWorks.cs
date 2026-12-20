@@ -130,7 +130,21 @@ namespace Orbis.Flat
             Check(FarmProgress()==1,"farm not finished");
             Quote(ring,0,false);
             Check(town.InnerWallDemolished || town.TryDemolishInnerWall(1),"inner wall not released");
+            Check(!town.TryUpgradeFortifications(),"dismantled inner wall accepted an upgrade");
+            if(!town.InnerWallCleared)
+            {
+                var stripping=CityGrowth.FromContracts(parcel,town.CapturePaidStreets(),2);
+                var layer=CityLayout.Build(stripping);
+                var work=layer.Fortification;
+                Check(work.Removing && work.Active && layer.WallWorks.Values.Any(w=>w.Circuit==0 &&
+                    w.Order?.Demolishing==true) && town.TryFortificationOrder(0,work.Section,out long removal,
+                    out int hands,out _,out _) && hands==1 && removal==work.Job,"missing demolition crew");
+                Report($"WALL dismantle section={work.Section} tier={work.TargetTier} workers=1 upgrade refused");
+            }
             for(int i=0;i<200 && !town.InnerWallCleared;i++)town.AdvanceUrbanGrowth(.25f,home.Population);
+            var cleared=CityGrowth.FromContracts(parcel,town.CapturePaidStreets(),2);
+            Check(cleared.Walls.All(w=>w.PioneerRing!=0) && cleared.Walls.Any(w=>w.PioneerRing==1) &&
+                !town.TryUpgradeFortifications(),"clearing the inner wall removed the middle circuit");
             town.AdvanceUrbanGrowth(.25f,home.Population);
             var infill=Sheet(CityContractLedger.Reclaimed);
             var rebuild=town.ReclaimedLots[infill.ContractSource.Slot];
@@ -147,7 +161,7 @@ namespace Orbis.Flat
             // The same founder takes the other path. Allow the historic belt
             // to finish before the era change. No renderer or manual plan.
             town=Create();town.RestoreWork(coreState);
-            town.AdvanceDevelopment(5600,home.Population);
+            CheckExpansionCircuits(town,parcel);
             Check(town.ActiveFarmsteadCount>0 && town.ModernPlannedBlockCount==0 && town.People.Length==0,
                 "historic farm belt or premature tower");
             CityBuilding BuiltFarm()=>CityGrowth.FromContracts(parcel,town.CapturePaidStreets(),5).Frontages.First(b=>

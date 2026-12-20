@@ -114,6 +114,65 @@ namespace Orbis.Flat
             Report($"WALL pioneer timber=12 sections=0,10,20 low={unfinished} street stable workers=1 visitors=0");
         }
 
+        static void CheckExpansionCircuits(TownSettlement town,CitySite parcel)
+        {
+            var home=town.Site;
+            var stock=FlatHarvestResources.Of(town.WorkWorld).CityStock(home.City.Id);
+            int elapsed=0;
+            CityGrowth Chart()=>CityGrowth.FromContracts(parcel,town.CapturePaidStreets(),2);
+            var founding=Chart();
+            var core=founding.Walls.Single(w=>w.PioneerRing==0);
+            var original=founding.Frontages.ToArray();
+            Check(founding.Walls.Count==1,"unpaid expansion walls appeared");
+            for(int i=1;i<=2;i++)
+            {
+                var ring=town.ExpansionRings[i-1];
+                while((!ring.Started || ring.BuildingSection<8) && elapsed<4400)
+                {
+                    town.AdvanceDevelopment(.5,home.Population);
+                    elapsed++;
+                }
+                var city=Chart();
+                var bill=city.Contracts.WallOrder(i);
+                var layout=CityLayout.Build(city);
+                var moving=layout.WallWorks.Values.Where(w=>w.Order!=null && w.Circuit==i).ToArray();
+                Check(bill.Active && bill.Section==ring.BuildingSection && moving.Length==1 &&
+                    Math.Abs(bill.Progress-ring.SectionProgress(bill.Section))<1e-5f &&
+                    town.TryFortificationOrder(i,bill.Section,out long job,out int hands,out _,out int tier) &&
+                    job==bill.Job && hands==1 && tier==i+1,"missing paid ring or labour "+i);
+                Check(city.Walls.Count==i+1 && city.Walls.Single(w=>w.PioneerRing==0).Outline.SequenceEqual(core.Outline) &&
+                    original.All(b=>city.Frontages.Any(n=>b.ContractSource.Job==n.ContractSource.Job &&
+                        b.Footprint.SequenceEqual(n.Footprint))),"expansion displaced the founder");
+                Check(city.Frontages.Count==city.Contracts.Count && city.Frontages.All(b=>!CityLayout.OnWall(city,b.Footprint) &&
+                    !CityLayout.OnRoad(city.Graph,b.Footprint)),"ring through a paid roof");
+                foreach(var line in CityStreetWallPlan.Build(city))
+                {
+                    Check(line.Portals.Count>0,"sealed ring");
+                    foreach(var e in city.Graph.Edges.Where(e=>e.Alive))
+                    {
+                        var a=city.Graph.PA(e);var b=city.Graph.PB(e);
+                        var verge=(b-a).Normalized.Perp*(city.Graph.PavedHalfWidth(e.Class)*.98);
+                        Check(!line.Blocks(a,b,0,null) && !line.Blocks(a+verge,b+verge,0,null) &&
+                            !line.Blocks(a-verge,b-verge,0,null),"ring obstructs an accepted street");
+                    }
+                }
+                int before=stock.Wood;
+                var save=town.CaptureWork();
+                town.RestoreWork(save);
+                Check(stock.Wood==before && town.CapturePaidStreets().Signature==city.Contracts.Signature &&
+                    town.TryFortificationOrder(i,bill.Section,out long restored,out _,out float progress,out _) &&
+                    restored==bill.Job && progress==bill.Progress,"expansion receipt lost after town reload");
+                WallPanorama(city,layout,home.ArchitectureFamily,"wall-expansion-"+i);
+                Report($"WALL expansion={i} tier={bill.TargetTier} section={bill.Section} progress={bill.Progress:F3} job={bill.Job} "+
+                    $"workers=1 roofs={city.Frontages.Count} address=stable open=clear reload={save.Length} debit=0");
+            }
+            town.AdvanceDevelopment(5600-elapsed*.5,home.Population);
+            var full=Chart();
+            Check(full.Walls.Count==3 && full.Contracts.WallOrder(2).PreviousTier==3 &&
+                CityLayout.Build(full).WallWorks.Values.All(w=>!w.Unfinished && w.Order==null),"unfinished expansion lines");
+            WallPanorama(full,CityLayout.Build(full),home.ArchitectureFamily,"wall-expansion-complete");
+        }
+
         static void StoreWallSlot(TownSettlement town,string dir,string label,string image)
         {
             var site=town.Site;

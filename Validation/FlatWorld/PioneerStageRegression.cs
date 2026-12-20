@@ -16,6 +16,109 @@ internal static class PioneerStageRegression
         public bool IsSteep(double x,double y)=>x< -137 && y>80;
     }
 
+    sealed class Promontory:ICityTerrain
+    {
+        public bool IsWater(double x,double y)=>y< -45 || x>65 && y>85 || x< -95 && y>80 || x< -135 || x>160;
+        public bool IsSteep(double x,double y)=>false;
+    }
+
+    // Use the same signed works as a live pioneer town. Dry lots in an
+    // earlier ring can be paid much later than the farm or the first tower.
+    static void CheckCircuits(Action<bool,string> check)
+    {
+        int plans=0,homes=0,streets=0;
+        foreach(var form in new[]{CityForm.Grid,CityForm.Radial,CityForm.Organic})
+        foreach(var terrain in new ICityTerrain[]{new Plain(),new Headland(),new Promontory()})
+        {
+            var site=new CitySite{Form=form,Seed=(ulong)(terrain is Promontory?11532+(int)form:2274+(int)form),
+                Terrain=terrain,HalfExtent=760};
+            var first=new[]{CityBuildingKind.House,CityBuildingKind.Granary,CityBuildingKind.House,
+                CityBuildingKind.Workshop,CityBuildingKind.Hall,CityBuildingKind.Market,CityBuildingKind.House,
+                CityBuildingKind.Watchtower};
+            var original=new CityWall[3];
+            var previous=Array.Empty<CityBuilding>();
+            var middle=new CityFortificationOrder(2,0,4,.35f,901,true);
+            var outer=new CityFortificationOrder(3,0,12,.15f,902,true);
+            var remove=new CityFortificationOrder(1,1,11,.5f,903,true,true);
+            var done=new[]{new CityFortificationOrder(1,1,-1,1,0,true),new CityFortificationOrder(2,2,-1,1,0,true),
+                new CityFortificationOrder(3,3,-1,1,0,true)};
+            CityContract Order(int i,int count)
+            {
+                var ledger=i<8?CityContractLedger.Core:i<72?CityContractLedger.Expansion:
+                    i<100?CityContractLedger.Reclaimed:i<120?CityContractLedger.Farmstead:CityContractLedger.Modern;
+                var kind=i<8?first[i]:i>=120?CityBuildingKind.Highrise:i%7==0 && i<100?
+                    CityBuildingKind.Market:CityBuildingKind.House;
+                bool reserve=i>=8 && i%4==1 && count<145;
+                return new CityContract(kind,i==count-1?1:0,reserve,new CityContractSource(ledger,492,i));
+            }
+            foreach(int length in new[]{1,5,8,9,21,32,52,72,81,100,120,121,145})
+            {
+                var core=length<8 || length>81 ? default : length==81 ? remove : done[0];
+                var walls=new CityExpansionWalls(length<21?default:length==21?middle:done[1],
+                    length<52?default:length==52?outer:done[2]);
+                var book=new CityConstructionBook(Enumerable.Range(0,length).Select(i=>Order(i,length)).ToArray(),
+                    6300,core.PreviousTier,core,walls);
+                var view=CityGrowth.FromContracts(site,book,length<8?1:length<32?2:length<=81?3:5);
+                var rings=CityStreetWallPlan.Build(view);
+                var layout=CityLayout.Build(view);
+                string id=$"pioneer {form}/{terrain.GetType().Name} parcels={length}";
+                int count=(core.TargetTier>0?1:0)+(walls.Middle.TargetTier>0?1:0)+(walls.Outer.TargetTier>0?1:0);
+                check(rings.Count==count && view.Frontages.Count==book.Count,id+" wall or paid roof count");
+                var measured=new CityParcelIndex();
+                foreach(var ring in rings)
+                {
+                    var wall=ring.Wall;
+                    int index=wall.PioneerRing;
+                    var receipt=book.WallOrder(index);
+                    var before=original[index]??=wall;
+                    check(wall.Outline.SequenceEqual(before.Outline) && wall.Gates.SequenceEqual(before.Gates),
+                        id+" moved an earlier wall");
+                    check(ring.Portals.Count>0,id+" no opening");
+                    check(layout.WallWorks.Values.Count(w=>w.Circuit==index && w.Order!=null)==(receipt.Active?1:0),
+                        id+" duplicate or missing foreman");
+                    foreach(var larger in rings.Where(r=>r.Wall.PioneerRing>index))
+                        check(wall.Outline.All(p=>CityGeometry.Contains(larger.Wall.Outline,p)),id+" overlapping circuits");
+                    foreach(var span in ring.Spans.Where(s=>s.Gate<0))
+                    {
+                        check(!terrain.IsWater(span.Centre.X,span.Centre.Y) && !terrain.IsSteep(span.Centre.X,span.Centre.Y),
+                            id+" wet curtain");
+                        double half=index==2?2.28:1.88;
+                        for(int t=0;t<3;t++)measured.Add(new[]{span.Trace(t/3d,-half),span.Trace(t/3d,half),
+                            span.Trace((t+1)/3d,half),span.Trace((t+1)/3d,-half)});
+                    }
+                    foreach(var gate in ring.Portals)
+                    {
+                        double half=gate.Compact?.63:2.46;
+                        for(int sign=-1;sign<=1;sign+=2)
+                            measured.Add(CityGeometry.Quad(gate.Centre+gate.Along*(sign*(gate.Width*.5+half)),
+                                gate.Along,half,gate.Compact?1.75:index==2?3.575:3.175));
+                    }
+                    foreach(var e in view.Graph.Edges.Where(e=>e.Alive))
+                    {
+                        var a=view.Graph.PA(e);var b=view.Graph.PB(e);
+                        var verge=(b-a).Normalized.Perp*(view.Graph.PavedHalfWidth(e.Class)*.98);
+                        check(!ring.Blocks(a,b,0,null) && !ring.Blocks(a+verge,b+verge,0,null) &&
+                            !ring.Blocks(a-verge,b-verge,0,null),id+" obstructed street "+e.Id);
+                        streets++;
+                    }
+                }
+                foreach(var b in view.Frontages)
+                    check(!measured.Occupies(b.Footprint) && !CityLayout.OnWall(view,b.Footprint) &&
+                        !CityLayout.OnRoad(view.Graph,b.Footprint),id+" roof on pier, wall or road "+b.FrontageSlot);
+                foreach(var b in previous)
+                {
+                    check(view.Frontages.Any(n=>n.ContractSource.Job==b.ContractSource.Job &&
+                        n.FrontageSlot==b.FrontageSlot && n.Axis.Equals(b.Axis) &&
+                        n.Footprint.SequenceEqual(b.Footprint)),id+" displaced prior contract "+b.FrontageSlot);
+                    homes++;
+                }
+                previous=view.Frontages.ToArray();
+                plans++;
+            }
+        }
+        Console.WriteLine($"Pioneer circuits: {plans} plans, {homes} retained addresses, {streets} open streets and shoulders");
+    }
+
     internal static void Run()
     {
         int n=0;
@@ -25,6 +128,7 @@ internal static class PioneerStageRegression
             if (!ok) throw new InvalidOperationException(message);
         }
 
+        CheckCircuits(Check);
         var expected=new[]{"新营地","聚落","聚落","小村","村庄","村庄","集镇","集镇","集镇"};
         for(int buildings=0;buildings<=8;buildings++)
         {
