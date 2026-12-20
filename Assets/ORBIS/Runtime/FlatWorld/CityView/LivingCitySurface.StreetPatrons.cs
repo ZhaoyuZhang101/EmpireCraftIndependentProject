@@ -127,7 +127,7 @@ namespace Orbis.Flat
             if(r!=null && r.AtCourt)for(int i=0;i<requests;i++)
                 if(patrons[i].Person==r)return patrons[i].Side==0?"摊位 · 整理果蔬":
                     plan.Era>=4?"街边咖啡座 · 小憩":"街边茶棚 · 喝茶";
-            return r?.Activity;
+            return LeisureActivity(r);
         }
     }
 }

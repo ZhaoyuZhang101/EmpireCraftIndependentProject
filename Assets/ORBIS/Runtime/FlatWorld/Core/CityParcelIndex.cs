@@ -259,7 +259,7 @@ namespace Orbis.Flat
 
         // When checking an existing doorway, ignore that one roof in every
         // bin. A second address or a field still vetoes the change.
-        internal CityPoint[] FirstHitExcept(CityPoint a,CityPoint b,double halfWidth,CityPoint[] except)
+        public CityPoint[] FirstHitExcept(CityPoint a,CityPoint b,double halfWidth,CityPoint[] except)
         {
             double minX=Math.Min(a.X,b.X)-halfWidth, maxX=Math.Max(a.X,b.X)+halfWidth;
             double minY=Math.Min(a.Y,b.Y)-halfWidth, maxY=Math.Max(a.Y,b.Y)+halfWidth;

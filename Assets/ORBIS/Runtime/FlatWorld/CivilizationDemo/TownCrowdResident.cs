@@ -43,6 +43,10 @@ namespace Orbis.Flat
         float transitionFrom, transitionAt;
         internal readonly TownCrowdRoute Route;
         readonly TownStreetDuty duty;
+        internal bool FreeForLeisure=>duty is TownStreetDuty.Errand or TownStreetDuty.Neighbour &&
+            AgeClass==0 && Age>=18 && Companion==null && !Carrying && !AtCourt && AtWork==null &&
+            !IsOfficial && !IsRoyal && !IsScholar && !Roaming &&
+            (Household!=null || Record!=null && !Record.IsProfessionCitizen);
         readonly float start, end, stride, stop, phase, lane, pairedSide;
         const float DoorTurn=1.65f;
         const float DoorArc=1.18f;

@@ -383,6 +383,7 @@ namespace Orbis.Flat
             {
                 if(continuingWalks.Count==0)
                 {
+                    ClearLeisure();
                     if(residents.Count==0 && routes.Searches>=6)
                         using(footNames.Auto())PrepareNames();
                     foreach(var r in residents)r.Drawn=false;
@@ -392,11 +393,11 @@ namespace Orbis.Flat
             }
             else
             {
-                if(routes.Routes.Count==0 && residents.Count==0){ForgetNames();return;}
+                if(routes.Routes.Count==0 && residents.Count==0){ForgetNames();ClearLeisure();return;}
                 using(footCensus.Auto())Census();
                 if(namingTown!=null)ForgetNames();
                 continuingWalks.Clear();
-                if(residents.Count==0)return;
+                if(residents.Count==0){ClearLeisure();return;}
             }
             ReserveIndoorRoles();
             bool night = Town.IsNight;
@@ -408,6 +409,7 @@ namespace Orbis.Flat
             int cap = !night ? residents.Count : nightMarket ? (residents.Count+1)/2 : (residents.Count+7)/8;
             using(footQueue.Auto())QueueOnStreet();
             using var movement=footResidents.Auto();
+            PrepareLeisure(pending,cap);
             ClearWalkers();
             for (int i=0;i<residents.Count;i++)
             {
@@ -421,6 +423,7 @@ namespace Orbis.Flat
                     (r.Record != null && !Eligible(r.Record,site.City))) continue;
                 r.AtNight = night;
                 r.InNightMarket = nightMarket;
+                if(DrawLeisure(i,r))continue;
                 r.ComputeScheduledState(streetTime-r.TrafficWait,out float travel,out float lane,out bool returning,out bool stationary);
                 bool rest=stationary;
                 if (held && !rest) { stationary=true; r.Motion=TownStreetMotion.Idle; }
@@ -492,6 +495,7 @@ namespace Orbis.Flat
 
         void ReleaseRoutes()
         {
+            ClearLeisure();
             ClearWalkers();
             ReleaseSurvey();
             continuingWalks.Clear();

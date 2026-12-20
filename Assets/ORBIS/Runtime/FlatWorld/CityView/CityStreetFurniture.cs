@@ -56,6 +56,29 @@ namespace Orbis.Flat
         internal static double Radius(Kind item)=>item==Kind.Bench?1.21:item==Kind.Bin?.71:.33;
         static double Spacing(Kind item)=>item==Kind.Bench?24:item==Kind.Bin?16:11;
 
+        // Trace the whole approach with the same garden, pole, stripe,
+        // platform and chair reservations used for the street survey.
+        internal bool BlocksWalk(CityPoint a,CityPoint b,CityPoint? seat)
+        {
+            const double pad=4;
+            int left=Cell(Math.Min(a.X,b.X)-pad),right=Cell(Math.Max(a.X,b.X)+pad);
+            int south=Cell(Math.Min(a.Y,b.Y)-pad),north=Cell(Math.Max(a.Y,b.Y)+pad);
+            for(int y=south;y<=north;y++)
+            for(int x=left;x<=right;x++)
+            {
+                if(!cells.TryGetValue((x,y),out int next))continue;
+                while(next!=0)
+                {
+                    var mark=markers[next-1];
+                    next=mark.Next;
+                    if(seat.HasValue && mark.Item==Kind.Bench &&
+                        CityPoint.Distance(seat.Value,mark.Point)<.005)continue;
+                    if(CityGeometry.SegmentDistance(mark.Point,a,b,out _)<mark.Radius+.26)return true;
+                }
+            }
+            return false;
+        }
+
         internal bool ClearAt(CityPoint at,Kind item)
         {
             if(markers.Count==0)return true;
