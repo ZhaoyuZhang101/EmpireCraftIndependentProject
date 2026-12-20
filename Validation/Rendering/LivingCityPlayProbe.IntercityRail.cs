@@ -787,6 +787,7 @@ namespace Orbis.Flat
                 if(roads.NamedStationPin(key))pins++;
                 else findings.Add("pin not selectable "+key);
                 RecordWardAccess(plan,key);
+                StationAccess(key,plan,access,findings);
                 int previousIssues=findings.Count;
                 int lines=roads.ActiveBranches(key,seen,findings);
                 if(lines!=station.Degree)findings.Add($"incomplete arms #{key} {lines}/{station.Degree}");
@@ -827,6 +828,7 @@ namespace Orbis.Flat
             }
             foreach(var line in network.Links)
                 if((Include(line.A)||Include(line.B)) && !seen.Contains((line.A,line.B)))findings.Add($"not observed {line.A}-{line.B}");
+            if(subset.Count==0)await PaidStationAccess(network,findings);
             foreach(var issue in findings)Report("REVIEW "+issue);
             Report($"CAMPAIGN sites={served}/{expected} pins={pins} operable={active} aligned={aligned} " +
                 $"halls={halls} squares={squares} gates={gates} covered={covered} routes={seen.Count}/{routes} " +

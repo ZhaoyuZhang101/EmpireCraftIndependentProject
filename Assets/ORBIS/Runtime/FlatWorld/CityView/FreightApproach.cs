@@ -85,25 +85,18 @@ namespace Orbis.Flat
         internal bool Accepted {get;private set;}
         static Int3 Position(CityPoint p) => (Int3)new Vector3((float)p.X,0,(float)p.Y);
 
-        internal FreightApproach(AstarPath engine,TownRoadNetwork.Link link,bool first)
+        // Build the public street graph independently of the depot choice.
+        // An interior point connects to both ends of its street. Only
+        // published bridge decks and streets clear of buildings can carry it.
+        internal static PointGraph BuildRoadGraph(AstarPath engine,CityStreetAccess access,
+            CityPoint start,PointNode[] targets,out PointNode origin)
         {
-            this.engine=engine;
-            this.link=link;
-            this.first=first;
-            city=first?link.A:link.B;
-            mouth=link.Road.At(first?0:1);
-            access=first?link.AccessA:link.AccessB;
-            Finished=true;
-            if(!engine || engine!=AstarPath.active || access==null || access.Bays.Count==0 || city.Scale<=0f) return;
-            var offset=city.LocalMetres(mouth);
-            var start=new CityPoint(offset.x,offset.y);
             PointNode source=null;
-            var targets=new PointNode[access.Bays.Count];
             // Two ends per surveyed segment, both sets of crossings included,
             // one loading point per bay and the road mouth. Populate the same
             // ordered graph inside the work item and build its sparse index once.
             int capacity=Math.Max(128,2*(access.PublicRoads.Count+access.Crossings.Count)+targets.Length+1);
-            graph=CityStreetPaths.BuildGraph(engine,capacity,g=>
+            var graph=CityStreetPaths.BuildGraph(engine,capacity,g=>
             {
                 g.name="ORBIS · market approaches";
                 var byPoint=new Dictionary<Int3,PointNode>(capacity);
@@ -140,6 +133,24 @@ namespace Orbis.Flat
                 foreach(var edge in access.PublicRoads) Street(edge);
                 foreach(var edge in access.Crossings) Street(edge);
             });
+            origin=source;
+            return graph;
+        }
+
+        internal FreightApproach(AstarPath engine,TownRoadNetwork.Link link,bool first)
+        {
+            this.engine=engine;
+            this.link=link;
+            this.first=first;
+            city=first?link.A:link.B;
+            mouth=link.Road.At(first?0:1);
+            access=first?link.AccessA:link.AccessB;
+            Finished=true;
+            if(!engine || engine!=AstarPath.active || access==null || access.Bays.Count==0 || city.Scale<=0f) return;
+            var offset=city.LocalMetres(mouth);
+            var start=new CityPoint(offset.x,offset.y);
+            var targets=new PointNode[access.Bays.Count];
+            graph=BuildRoadGraph(engine,access,start,targets,out var source);
             if(source==null)return;
             double best=double.PositiveInfinity;
             int winner=-1;
