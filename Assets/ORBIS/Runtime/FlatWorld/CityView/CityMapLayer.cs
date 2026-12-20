@@ -95,7 +95,9 @@ namespace Orbis.Flat
         {
             readonly System.Diagnostics.Stopwatch watch=System.Diagnostics.Stopwatch.StartNew();
             internal double Age=>watch.Elapsed.TotalMilliseconds;
-            internal double Survey,Launch,Worker,Layout,Index,First,Paint,Publish;
+            internal double Survey,Ground,Launch,Worker,Layout,Index,First,Paint,Publish;
+            internal double RailStart,RailEnd,RailCpu,RailPeak;
+            internal int RailChecks,SiteBuilds;
         }
 #endif
 
@@ -534,8 +536,17 @@ namespace Orbis.Flat
                     if(e.Pending!=null && e.Pending.Survey==0)e.Pending.Survey=e.Pending.Age;
 #endif
                     e.Survey ??= new CityViewTerrain.Survey(town, CityViewTerrain.MapHalfExtent, all);
-                    if (e.Survey.Advance(System.Diagnostics.Stopwatch.GetTimestamp() + SurveyBudgetTicks))
-                        Start(e, town, all, wantNear, nearSize, atEdge);
+                    long deadline=System.Diagnostics.Stopwatch.GetTimestamp()+SurveyBudgetTicks;
+                    if (e.Survey.Advance(deadline))
+                    {
+#if UNITY_EDITOR
+                        if(e.Pending!=null && e.Pending.Ground==0)e.Pending.Ground=e.Pending.Age;
+#endif
+                        bool direct=rank==0 && !e.Far && wantNear && ppm>=LivingCitySurface.StartPpm &&
+                            nav.IsFlat && !nav.IsAtlas && !nav.IsPointerDragging && !nav.IsZoomMoving &&
+                            Time.unscaledDeltaTime<=.018f;
+                        Start(e, town, all, wantNear, nearSize, atEdge, direct?deadline:0);
+                    }
                 }
                 if (!e.Far || hidden != null && hidden(site)) { if (e.Go && e.Go.activeSelf) e.Go.SetActive(false); continue; }
                 // StreetPlan needs an active sheet, including on a first publication.
@@ -609,7 +620,8 @@ namespace Orbis.Flat
 
         static partial void ReadStationSurvey(TownSite site,TownSettlement town,CitySite plan,bool live);
 
-        void Start(Entry e, TownSettlement town, IReadOnlyList<TownSite> all, bool wantNear, int nearSize, bool atEdge)
+        void Start(Entry e, TownSettlement town, IReadOnlyList<TownSite> all, bool wantNear, int nearSize, bool atEdge,
+            long surveyDeadline)
         {
             e.TaskNearSize = wantNear ? nearSize : 0;
             var site = e.Site;
@@ -635,6 +647,29 @@ namespace Orbis.Flat
             }
             else
             {
+                // The railway can still be surveying for many frames after
+                // the ground is ready. Capture the live site only once the
+                // shared timetable is available. Never keep a partial plan.
+                if(era>=4 && !site.Village)
+                {
+#if UNITY_EDITOR
+                    double before=e.Pending?.Age??0;
+#endif
+                    bool ready=RegionalPassengerService.CorridorsReady(site,surveyDeadline);
+#if UNITY_EDITOR
+                    if(e.Pending is { } p)
+                    {
+                        if(p.RailChecks++==0)p.RailStart=before;
+                        p.RailEnd=p.Age;
+                        p.RailCpu+=p.RailEnd-before;
+                        p.RailPeak=Math.Max(p.RailPeak,p.RailEnd-before);
+                    }
+#endif
+                    if(!ready)return;
+                }
+#if UNITY_EDITOR
+                if(e.Pending!=null)e.Pending.SiteBuilds++;
+#endif
                 citySite=CityViewBuilder.MakeSite(site,town,all,e.Survey.Terrain,era,e.PublicSurvey);
                 if(era>=4 && !RegionalPassengerService.BindCorridors(citySite,site))return;
                 plan=e.PublicSurvey.HasValue?CityUpgradeDrawing.Plan(e.History,e.PublicSurvey.Value):citySite.UnwalledVillage

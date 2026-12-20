@@ -255,13 +255,21 @@ namespace Orbis.Flat
 
         internal string MapTiming(int key)
         {
-            if(!entries.TryGetValue(key,out var item) || item.Last==null)return "no new print";
-            var p=item.Last;
+            if(!entries.TryGetValue(key,out var item))return "no new print";
+            // A direct entry can draw the first sheet before the near image
+            // is complete. Do not inspect worker-owned near timings then.
+            var p=item.Pending?.First>0?item.Pending:item.Last;
+            if(p==null)return "no new print";
+            if(p.SiteBuilds>1)throw new InvalidOperationException($"Repeated site capture for city {key} while waiting for rail");
             double index=p.Index==0?p.Layout:p.Index;
+            string survey=$"ground={p.Ground-p.Survey:F1} corridorWait={p.RailEnd-p.RailStart:F1} "+
+                $"corridorChecks={p.RailChecks} corridorCpu={p.RailCpu:F2} corridorPeak={p.RailPeak:F3} siteBuilds={p.SiteBuilds}";
+            if(p==item.Pending)return $"first-sheet={p.First:F1}ms survey={p.Launch-p.Survey:F1} "+
+                $"growth={p.Layout-p.Worker:F1} parcel={index-p.Layout:F1} near=pending "+survey;
             return $"publication={p.Publish:F1}ms queued={p.Survey:F1} survey={p.Launch-p.Survey:F1} "+
                 $"pool={p.Worker-p.Launch:F1} growth={p.Layout-p.Worker:F1} parcel={index-p.Layout:F1} "+
                 $"paint={p.Paint-index:F1} upload={p.Publish-p.Paint:F1} first-sheet={p.First:F1}ms " +
-                $"early={(p.First>0?Math.Max(0,p.Paint-p.First):0):F1}ms";
+                $"early={(p.First>0?Math.Max(0,p.Paint-p.First):0):F1}ms "+survey;
         }
 
         internal string RailPublication(int key)

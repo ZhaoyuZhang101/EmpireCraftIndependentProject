@@ -47,7 +47,11 @@ namespace Orbis.Flat
 
         // One bounded survey slice shared by the atlas, the station building
         // and its open departure board. All live in the main thread.
-        internal static bool Query(EmpireWorld world,out IntercityRailNetwork book)
+        const double BoardSliceMs=.78;
+        internal static bool Query(EmpireWorld world,out IntercityRailNetwork book) =>
+            QueryBoard(world,out book,BoardSliceMs);
+
+        static bool QueryBoard(EmpireWorld world,out IntercityRailNetwork book,double sliceMs)
         {
             book=null;
             if(world==null || world!=EmpireWorld.Current)return false;
@@ -56,15 +60,39 @@ namespace Orbis.Flat
             if(cache.Frame!=frame || cache.Era!=era)
             {
                 cache.Frame=frame;cache.Era=era;
-                cache.Ready=IntercityRail.Poll(world,era,out cache.Book,.78);
+                cache.Ready=IntercityRail.Poll(world,era,out cache.Book,sliceMs);
             }
             book=cache.Book;
             return cache.Ready;
         }
 
+        static EmpireWorld RailwayWorld(TownSite site) =>
+            !site.Village && site.City?.World is EmpireWorld world && world==EmpireWorld.Current ? world : null;
+
+        // Wait before creating a CitySite. The same frame's binding and
+        // atlas must see the exact same complete board, including no station.
+        // Only a stationary direct entry may spend spare terrain survey time.
+        internal static bool CorridorsReady(TownSite site,long surveyDeadline)
+        {
+            var world=RailwayWorld(site);
+            if(world==null)return true;
+            double slice=BoardSliceMs;
+            if(surveyDeadline!=0)
+            {
+                double left=(surveyDeadline-System.Diagnostics.Stopwatch.GetTimestamp())*
+                    (1000.0/System.Diagnostics.Stopwatch.Frequency);
+                // Keep room for the last indivisible rail step. If sampling
+                // spent the budget, leave the normal poll to the atlas.
+                if(left<BoardSliceMs)return false;
+                slice=Math.Max(BoardSliceMs,Math.Min(1.5,left-.35));
+            }
+            return QueryBoard(world,out _,slice);
+        }
+
         internal static bool BindCorridors(CitySite city,TownSite site,bool actual=false)
         {
-            if(site.Village || site.City?.World is not EmpireWorld world || world!=EmpireWorld.Current)return true;
+            var world=RailwayWorld(site);
+            if(world==null)return true;
             // The detached layout task must not mistake a pending network for
             // a standalone scenario and build a speculative island station.
             // The housing office and live map consult the same railway. A
