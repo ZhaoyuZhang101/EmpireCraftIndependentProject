@@ -503,20 +503,30 @@ namespace Orbis.Flat
             finally { path.Release(this); }
         }
 
+        static readonly Unity.Profiling.ProfilerMarker chooseRoute=new("ORBIS.Visibility.Route");
+        static readonly Unity.Profiling.ProfilerMarker roadLattice=new("ORBIS.Visibility.RoadGraph");
+        static readonly Unity.Profiling.ProfilerMarker populateTiles=new("ORBIS.Visibility.RoadNodes");
+        static readonly Unity.Profiling.ProfilerMarker roadSearch=new("ORBIS.Visibility.Search");
+        static readonly Unity.Profiling.ProfilerMarker surveyRoad=new("ORBIS.Visibility.Straighten");
+        static readonly Unity.Profiling.ProfilerMarker dropRoute=new("ORBIS.Visibility.ReleaseGraph");
+
         public bool TryFindRoad(WorldData world, int start, int goal, out int[] tiles)
         {
+            using var route=chooseRoute.Auto();
             tiles = Array.Empty<int>();
             if (disposed || world == null || !world.Walkable(start) || !world.Walkable(goal)) return false;
             if (roadWorld != world || roadStart != start || roadTerrainRevision != world.EffectiveTerrainRevision
                 || roadTileRevision != world.TileRevision || roadFacts != world.Facts || roadShore != world.GeographicSurface)
                 BuildRoadGraph(world, start);
-            if (!roadNodes.TryGetValue(start, out var a) || !roadNodes.TryGetValue(goal, out var b)
-                || !TryPath(roadGraph, a, b, out var path, roadTraversal)) return false;
+            if (!roadNodes.TryGetValue(start, out var a) || !roadNodes.TryGetValue(goal, out var b)) return false;
+            ABPath path;
+            using(roadSearch.Auto())
+                if (!TryPath(roadGraph, a, b, out path, roadTraversal)) return false;
             try
             {
                 tiles = new int[path.path.Count];
                 for (int i = 0; i < tiles.Length; i++) tiles[i] = ((RoadNode)path.path[i]).Tile;
-                tiles = SettlementGround.StraightenRoad(world, tiles);
+                using(surveyRoad.Auto())tiles = SettlementGround.StraightenRoad(world, tiles);
                 RoadPathsFound++;
                 return true;
             }
@@ -525,6 +535,7 @@ namespace Orbis.Flat
 
         void BuildRoadGraph(WorldData world, int start)
         {
+            using var measure=roadLattice.Auto();
             var nextNodes = new Dictionary<int, RoadNode>();
             // Only the nearby pair of settlements needs a road. SphereNeighbor preserves the
             // antimeridian and polar edges while bounding work on a 4096-wide world.
@@ -544,6 +555,7 @@ namespace Orbis.Flat
             }
             var next = FlatPlanetPathfinder.ReplacePointGraph(engine, roadGraph, graph =>
             {
+                using var populate=populateTiles.Auto();
                 graph.name = "ORBIS overland town road";
                 graph.optimizeForSparseGraph = true;
                 graph.nodes = new PointNode[cells.Count];
@@ -581,6 +593,7 @@ namespace Orbis.Flat
         // Call after copying the route when only the observed street graphs should remain resident.
         public void ReleaseRoad()
         {
+            using var measure=dropRoute.Auto();
             FlatPlanetPathfinder.ReleasePointGraph(engine, roadGraph);
             roadGraph = null;
             roadTraversal = null;

@@ -393,8 +393,14 @@ namespace Orbis.Flat
             }
         }
 
+        static readonly ProfilerMarker visibleSites=new("ORBIS.Visibility.Sites");
+        static readonly ProfilerMarker roadRevision=new("ORBIS.Visibility.CheckTerrain");
+        static readonly ProfilerMarker empireRoad=new("ORBIS.Visibility.EmpireRoad");
+        static readonly ProfilerMarker ruralRoad=new("ORBIS.Visibility.RuralRoad");
+
         void FindVisible(PlanetLocation center)
         {
+            using var survey=visibleSites.Auto();
             visible.Clear();
             float reach = ViewRadius();
             var rect = cameraView.pixelRect;
@@ -451,15 +457,16 @@ namespace Orbis.Flat
                 double score = FlatCityMaps ? Score(s) : sep - s.Scale * outerM;
                 if (score < bestNearScore) { bestNearScore = score; near = s; }
             }
-            roads.CheckTerrain();
+            using(roadRevision.Auto())roads.CheckTerrain();
             // Finding and sampling a new A* corridor can block navigation. Existing roads
             // keep drawing while the camera moves; survey the next one after it comes to rest.
             if (nav.IsPointerDragging || nav.IsZoomMoving) return;
-            if (roads.DiscoverEmpireRoad(catalog.Records, center, reach)) return;
+            using(empireRoad.Auto())
+                if (roads.DiscoverEmpireRoad(catalog.Records, center, reach)) return;
             foreach (var site in visible)
             {
                 if (!roads.NeedsDiscovery(site)) continue;
-                roads.Discover(site, catalog.Sites);
+                using(ruralRoad.Auto())roads.Discover(site, catalog.Sites);
                 break;
             }
         }
