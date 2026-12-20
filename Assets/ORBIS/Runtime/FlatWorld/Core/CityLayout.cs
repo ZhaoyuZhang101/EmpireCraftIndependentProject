@@ -32,6 +32,19 @@ namespace Orbis.Flat
         public bool DistrictWorks;
         // Paid parcel in the settlement ledger. Ordinary generated buildings have no contract.
         public int ContractIndex = -1, FrontageSlot = -1, Construction;
+        // A non-zero job belongs to the current change of city plan. Its
+        // phase advances 1..3 for both erection and demolition.
+        public long UpgradeJob;
+        public bool Demolishing;
+
+        internal CityBuilding WithUpgrade(long job,int phase,bool removal)
+        {
+            var site=(CityBuilding)MemberwiseClone();
+            site.UpgradeJob=job;
+            site.Construction=phase;
+            site.Demolishing=removal;
+            return site;
+        }
     }
 
     // The ground each kind of building really covers, eaves and all (metres). The city view measures the

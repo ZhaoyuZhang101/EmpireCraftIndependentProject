@@ -1,0 +1,203 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Orbis.Flat;
+
+// Exercise both sides of the background city-map handover. No camera,
+// Unity clock or retained stage output participates in the reconstruction.
+internal static class CityUpgradeLayoutRegression
+{
+    const int Steps=CityUpgradeSchedule.Steps;
+    sealed class Land : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>false;
+        public bool IsSteep(double x,double y)=>false;
+        public bool StopRoad(double x,double y)=>false;
+    }
+
+    static void Check(bool ok,string message)
+    {
+        if(!ok)throw new InvalidOperationException("Upgrade geometry: "+message);
+    }
+
+    static IEnumerable<CityBuilding> Houses(CityLayout layout)=>layout.Lots.SelectMany(l=>l.Buildings);
+
+    static (CityGrowth city,CityLayout layout) Plan(int era,int population,bool capital=false,bool village=false)
+    {
+        var site=new CitySite{Seed=37,Form=CityForm.Grid,HalfExtent=920,Terrain=new Land(),
+            FoundingScale=capital?1.5:1,IsCapital=capital,RuralStage=village?1:-1,
+            Trade=village?CountryTrade.Forest:CountryTrade.None,RuralYears=village?96:0};
+        site.AddTrunks(.04,Math.PI*.5,Math.PI,Math.PI*1.5);
+        if(era>=4)site.PassengerCorridors=new[]{new CityPoint(0,2100)};
+        var city=new CityGrowth(site);
+        if(!village)
+        {
+            int[] populations={170,670,1800,4500,8600};
+            for(int n=0;n<era;n++)city.Grow(n,populations[n]);
+        }
+        city.Grow(era,population);
+        var layout=CityLayout.Build(city);
+        layout.FinishApproaches(city);
+        return (city,layout);
+    }
+
+    static (CityGrowth city,CityLayout layout) Vacant()=>
+        (new CityGrowth(new CitySite {Terrain=new Land(),HalfExtent=920,Seed=37}){Era=0},new CityLayout());
+
+    static (CityGrowth city,CityLayout layout) Block(bool next,bool reverse=false)
+    {
+        var stage=Vacant();var graph=stage.city.Graph;
+        stage.city.Era=5;
+        graph.Insert(new CityPoint(-115,0),new CityPoint(115,0),StreetClass.Street,5);
+        int x=next?0:-48;
+        graph.Insert(new CityPoint(x,-100),new CityPoint(x,100),StreetClass.Arterial,5);
+        CityBuilding House(int x,int y,int floors=1)
+        {
+            var p=new CityPoint(x,y);var u=new CityPoint(1,0);
+            var b=new CityBuilding{Kind=CityBuildingKind.House,Centre=p,Width=12,Depth=10,Axis=u,
+                Footprint=CityGeometry.Quad(p,u,6,5),Storeys=floors};
+            var lot=new CityLot{Outline=new List<CityPoint>(b.Footprint),Zone=CityZone.Old};
+            lot.Buildings.Add(b);stage.layout.Lots.Add(lot);return b;
+        }
+        House(30,30);
+        House(72,24,next?5:1);
+        House(next?-48:0,-40);
+        var paid=House(25,-28);paid.ContractIndex=4;paid.Construction=2;
+        var grant=House(54,-28);grant.DistrictWorks=true;grant.Construction=3;
+        var facility=House(83,-28);facility.Kind=CityBuildingKind.Academy;
+        facility.Facility=new CityFacility(facility.Kind,1,1);
+        stage.layout.Facilities.Add(facility);
+        if(reverse)stage.layout.Lots.Reverse();
+        return stage;
+    }
+
+    static void CheckBlock()
+    {
+        var old=Block(false);var next=Block(true);
+        var back=Block(false,true);var front=Block(true,true);
+        var courses=new List<int>();
+        var removal=new List<int>();
+        var prints=new HashSet<int>();
+        int works=0;
+        for(int step=0;step<=Steps;step++)
+        {
+            var phase=CityLayout.StageUpgrade(old.city,old.layout,next.city,next.layout,step,Steps);
+            var replay=CityLayout.StageUpgrade(back.city,back.layout,front.city,front.layout,step,Steps);
+            var visible=Houses(phase.layout).ToArray();
+            var jobs=visible.Select(b=>b.UpgradeJob).OrderBy(k=>k);
+            Check(jobs.SequenceEqual(Houses(replay.layout).Select(b=>b.UpgradeJob).OrderBy(k=>k)),
+                "reordered lots changed job numbers");
+            Check(visible.Single(b=>b.Centre.Equals(new CityPoint(30,30))).UpgradeJob==0,"untouched house under construction");
+            var sale=visible.Single(b=>b.ContractIndex==4);
+            var grant=visible.Single(b=>b.DistrictWorks);
+            var school=visible.Single(b=>b.Facility!=null);
+            Check(sale.UpgradeJob==0 && sale.Construction==2 && grant.UpgradeJob==0 && grant.Construction==3 &&
+                school.UpgradeJob==0 && school.Facility.Construction==1 && phase.layout.Facilities.Single()==school,
+                "a paid contract, district order or public facility was duplicated");
+            foreach(var b in visible)
+                Check(!CityLayout.OnRoad(phase.city.Graph,b.Footprint),"street under a house or site");
+            Check(!visible.Any(b=>b.Centre.X==-48 && step<10 || b.Centre.X==0 && step>=10),
+                "road swap cut through an occupied address");
+            var lot=visible.Where(b=>b.Centre.Equals(new CityPoint(72,24))).ToList();
+            Check(lot.Count<=1,"an extra storey appeared inside the old roof");
+            foreach(var b in lot)
+                if(b.UpgradeJob!=0)(b.Demolishing?removal:courses).Add(b.Construction);
+            foreach(var road in phase.layout.UpgradeRoads)
+            {
+                Check(road.Kind==StreetClass.Arterial && road.UpgradeJob>0,"resurfaced an unchanged split street");
+                works++;
+            }
+            var img=CityMapRaster.Render(phase.city,phase.layout,192,125,true);
+            int hash=17;
+            foreach(byte value in img)hash=unchecked(hash*31+value);
+            prints.Add(hash);
+        }
+        Check(courses.SequenceEqual(new[]{1,2,3}) && removal.SequenceEqual(courses),"in-place demolition and rebuild");
+        Check(prints.Count>=9 && works>0,"stagnant map or missing civil works");
+        Console.WriteLine($"Upgrade block {prints.Count} distinct maps, {works} road observations, in-place 3+3 courses");
+    }
+
+    static void CheckSeries(string name,(CityGrowth city,CityLayout layout) old,
+        (CityGrowth city,CityLayout layout) next,bool rail=false)
+    {
+        var start=old.city.Graph.Encode();var end=next.city.Graph.Encode();
+        var from=Houses(old.layout).ToArray();var to=Houses(next.layout).ToArray();
+        var prior=new HashSet<CityPoint[]>(from.Select(b=>b.Footprint));
+        var destination=new HashSet<CityPoint[]>(to.Select(b=>b.Footprint));
+        var original=from.Concat(to).Select(b=>(b,b.Construction,b.Demolishing,b.UpgradeJob)).ToList();
+        var progress=new Dictionary<long,(int step,int stage,bool removing)>();
+        var grading=new Dictionary<long,int>();
+        int distinct=0,build=0,remove=0,ready=0;
+        var idle=new HashSet<int>();
+        for(int step=0;step<=Steps;step++)
+        {
+            var phase=CityLayout.StageUpgrade(old.city,old.layout,next.city,next.layout,step,Steps);
+            var source=step<10?old:next;
+            Check(ReferenceEquals(phase.city,source.city) &&
+                  phase.layout.Bridges.SequenceEqual(source.layout.Bridges),name+" detached access or wrong deck IDs");
+            if(step==0 || step==Steps)
+                Check(ReferenceEquals(phase.layout,source.layout),name+" endpoint differs from the surveyed plan");
+            if(rail)Check((phase.city.PassengerTerminal!=null)==(step>=10),name+" station entered service before its track");
+            var visible=Houses(phase.layout).ToArray();
+            var local=new CityParcelIndex();var occupied=new CityParcelIndex();
+            var where=step<10?prior:destination;
+            var positions=new HashSet<long>();
+            foreach(var b in visible)
+            {
+                if(where.Contains(b.Footprint))local.Add(b.Footprint);
+                occupied.Add(b.Footprint);
+                if(b.UpgradeJob==0)continue;
+                Check(b.UpgradeJob>0 && positions.Add(b.UpgradeJob) && b.Construction is >=1 and <=3,
+                    name+" duplicate or invalid active building order");
+                Check((b.Demolishing?prior:destination).Contains(b.Footprint),name+" construction without an address");
+                bool active=progress.TryGetValue(b.UpgradeJob,out var previous);
+                Check(!active?b.Construction==1:previous.step==step-1 && previous.stage==b.Construction-1 &&
+                    previous.removing==b.Demolishing,name+" repeated or skipped construction course");
+                progress[b.UpgradeJob]=(step,b.Construction,b.Demolishing);
+                if(!active){if(b.Demolishing)remove++;else build++;}
+            }
+            foreach(var b in visible)
+                if(!where.Contains(b.Footprint))
+                {
+                    Check(!local.Occupies(b.Footprint),name+" old and new roofs overlap");
+                    Check(!CityLayout.OnRoad(phase.city.Graph,b.Footprint),name+" imported roof on current road");
+                }
+            if(step>=10)Check(phase.layout.UpgradeRoads.Count==0,name+" road works after opening");
+            foreach(var road in phase.layout.UpgradeRoads)
+            {
+                Check(positions.Add(road.UpgradeJob) && road.Progress is >0 and <100 &&
+                    (!grading.TryGetValue(road.UpgradeJob,out int was) || road.Progress>was),name+" stalled or duplicate road order");
+                Check(!occupied.BlocksApproach(road.A,road.B,road.HalfWidth),name+" road under a standing roof");
+                grading[road.UpgradeJob]=road.Progress;
+            }
+            int delivered=visible.Count(b=>destination.Contains(b.Footprint) && b.Construction==0);
+            Check(step<10 || delivered>=ready,name+" delivered dwelling disappeared");
+            if(step>=10)ready=delivered;
+            if(positions.Count>0)distinct++;else idle.Add(step);
+        }
+        Check(progress.Values.All(p=>p.stage==3) && build>0 && distinct==Steps-1,name+" no progressive building handover");
+        Check(start.SequenceEqual(old.city.Graph.Encode()) && end.SequenceEqual(next.city.Graph.Encode()) &&
+            Houses(old.layout).SequenceEqual(from) && Houses(next.layout).SequenceEqual(to) &&
+            original.All(o=>o.b.Construction==o.Construction && o.b.UpgradeJob==o.UpgradeJob &&
+                o.b.Demolishing==o.Demolishing),name+" altered a cached survey");
+        Console.WriteLine($"Upgrade {name}: {from.Length}->{to.Length} homes, start={build} removal={remove} streets={grading.Count} "+
+            $"working={distinct} idle={string.Join(",",idle)}");
+    }
+
+    internal static void Run()
+    {
+        CheckBlock();
+        var village=Plan(1,500,village:true);
+        var town=Plan(2,1800);
+        var expanded=Plan(2,3600);
+        var capital=Plan(2,3600,true);
+        var walled=Plan(3,4500);
+        var railway=Plan(4,8600);
+        CheckSeries("settlement",Vacant(),village);
+        CheckSeries("village",village,town);
+        CheckSeries("expansion",town,expanded);
+        CheckSeries("capital",expanded,capital);
+        CheckSeries("railway",walled,railway,true);
+        Console.WriteLine("PASS staged city layouts");
+    }
+}

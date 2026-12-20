@@ -188,6 +188,7 @@ namespace Orbis.Flat
         // The square of ground worth painting: the built-up area with a margin, not the whole growth domain.
         public static double Extent(CityGrowth city,CityLayout layout=null)
         {
+            if (layout?.UpgradeExtent>0) return layout.UpgradeExtent;
             if (city.Contracts != null) return Math.Min(city.Site.HalfExtent, city.FrontageRadius + 14);
             double reach = 120; var c = city.Site.Centre;
             foreach (var e in city.Graph.Edges)
@@ -555,7 +556,7 @@ namespace Orbis.Flat
             // Keeping them out of the city-wide soil distance field avoids
             // a large pale square around a lone building in a meadow.
             bool ShopCourt(CityLot lot)=>city.Era==5 && lot.Frontage && lot.Outline?.Count==4 &&
-                lot.Buildings.Count==1 && (lot.Buildings[0].Kind==CityBuildingKind.Market ||
+                lot.Buildings.Count==1 && lot.Buildings[0].UpgradeJob==0 && (lot.Buildings[0].Kind==CityBuildingKind.Market ||
                     CityLandmarkPlanner.AdaptedShop(lot.Buildings[0]));
 
             int blockAlpha = 246;
@@ -686,6 +687,61 @@ namespace Orbis.Flat
             CityBuilding restoring=null;
             var losses=repair?.Losses(city,layout,enclosures,out restoring);
 
+            // Grading follows the actual future centreline. It ends at
+            // the working face, underneath the current roads and roofs.
+            // No road casing, lane stripes or bridge symbol until opening.
+            foreach(var work in layout.UpgradeRoads)
+            {
+                var a=work.A;
+                var b=CityPoint.Lerp(a,work.B,work.Progress*.01);
+                var across=(work.B-a).Normalized.Perp;
+                double r=Math.Min(work.HalfWidth,CityStreetInk.Radius(work.Kind,work.HalfWidth)*1.36);
+                Line(a,b,r,(140,111,81),.76,226);
+                Line(a,b,r*.76,work.Progress<55?((byte)213,(byte)167,(byte)107):
+                    ((byte)212,(byte)193,(byte)163),.48,248);
+                if(!detail || mpp>r*.67)continue;
+                for(int sign=-1;sign<=1;sign+=2)
+                {
+                    var shoulder=across*(r*.51*sign);
+                    Line(a+shoulder,b+shoulder,.10,(159,132,97),.35,180);
+                    Line(b+across*(sign*r*.24),b+across*(sign*r*.78),.24,(255,223,149),.72);
+                }
+            }
+
+            void BuildingWork(CityBuilding b)
+            {
+                var corners=b.Footprint;
+                int level=b.Demolishing?4-b.Construction:b.Construction;
+                var timber=b.Demolishing?((byte)130,(byte)83,(byte)60):((byte)133,(byte)103,(byte)58);
+                var soil=level==1?((byte)192,(byte)147,(byte)103):level==2?
+                    ((byte)222,(byte)177,(byte)112):((byte)224,(byte)205,(byte)164);
+                if(b.Demolishing)soil=Mix(soil,(142,109,96),.35);
+                Fill(corners,soil);
+                if(corners.Length!=4 || Math.Min(b.Width,b.Depth)<2.7*mpp)return;
+                Outline(corners,.25,timber,.50);
+                CityPoint At(double x,double z)=>corners[0]+(corners[1]-corners[0])*x+(corners[3]-corners[0])*z;
+                if(level==1)
+                {
+                    Line(At(.14,.25),At(.86,.25),.32,(238,208,158),.46);
+                    Line(At(.14,.75),At(.86,.75),.32,(238,208,158),.46);
+                }
+                else
+                {
+                    var pale=level==2?((byte)255,(byte)220,(byte)156):((byte)250,(byte)237,(byte)206);
+                    for(int i=1;i<=3;i++)
+                    {
+                        double x=i*.25;
+                        Line(At(x,.09),At(x,.91),.26,pale,.43);
+                    }
+                    Line(At(.07,.50),At(.93,.50),.26,timber,.43);
+                    if(level==3)
+                    {
+                        var panel=new[]{At(.08,.08),At(.92,.08),At(.92,.48),At(.08,.48)};
+                        Fill(panel,Mix(BuildingColour(b.Kind),soil,.31));
+                    }
+                }
+            }
+
             // Paint isolated commercial forecourts after the terrain feather.
             // A path follows the surveyed perpendicular to the nearest street.
             void Court(CityLot lot)
@@ -781,13 +837,15 @@ namespace Orbis.Flat
                 }
 
             // Preserve isolated farmsteads even on the regional atlas.
-            if (detail || rural)
+            if (detail || rural || layout.UpgradeExtent>0)
                 foreach (var lot in layout.Lots)
                     foreach (var b in lot.Buildings)
                     {
                         // Keep the survey's original keyline and cast shadow.
                         // Damage is an overprint strictly inside the footprint.
                         if (b.Facility != null) continue;
+                        if(b.UpgradeJob!=0){BuildingWork(b);continue;}
+                        if(!detail && !rural)continue;
                         if(rural && b.Construction==0){CountryRoof(b);continue;}
                         if (b.Kind == CityBuildingKind.Pen || b.Kind == CityBuildingKind.Hearth) { Outline(b.Footprint, .3, BuildingColour(b.Kind), .5); continue; }
                         if (b.Construction > 0)
