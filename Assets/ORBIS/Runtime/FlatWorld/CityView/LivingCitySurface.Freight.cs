@@ -215,7 +215,10 @@ namespace Orbis.Flat
                         foreach(var car in Riders)
                         {
                             float half=car.Half+.36f;
-                            if(!AcrossVehicle(a,b,car.At,car.Dir,half,half,car.Width+.36f))continue;
+                            float front=half;
+                            if(car.ReservedFront>half && StreetSignals?.FindWalk(a,b)==null)
+                                front=car.ReservedFront;
+                            if(!AcrossVehicle(a,b,car.At,car.Dir,half,front,car.Width+.36f))continue;
                             wait=true;
                             break;
                         }

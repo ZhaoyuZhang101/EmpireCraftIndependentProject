@@ -93,9 +93,92 @@ namespace Orbis.Flat
             }
             return "";
         }
+        // A full-service route can change with the street survey. Replay
+        // the two failure modes independently of the generated stop order.
+        internal string ValidationRightOfWay()
+        {
+            float closest=float.PositiveInfinity,slowest=0;
+            int crossings=0,merges=0;
+            foreach(bool bus in new[]{false,true})
+            foreach(bool reverse in new[]{false,true})
+            foreach(float dt in new[]{.05f,.16f})
+            {
+                var test=new LivingCitySurface(this){site=site,streetDelta=dt,plan=new CityViewResult{Layout=new CityLayout()}};
+                var line=new CityStreetTransit.Line();
+                line.Add(new Vector2(-120,0));line.Add(new Vector2(120,0));line.Add(new Vector2(-120,0));
+                var car=new Commuter{Bus=bus,Line=line,S=bus?113:114,ToStop=300};
+                line.Sample(car.S,out car.At,out car.Dir);
+                test.Riders.Add(car);
+                var route=new TownCrowdRoute(new[]{new Vector2(0,-128),new Vector2(0,-8),new Vector2(0,8),new Vector2(0,128)},
+                    TownDistrict.Housing,0,0,null,true,new[]{false,false,true,false},
+                    new[]{(0f,0f),(.275f,.275f),(.275f,.275f),(.275f,.275f)});
+                for(int i=0;i<24;i++)test.residents.Add(new TownCrowdResident(site,i,null,route,81,false));
+                float lane=reverse?-1:1;
+                int arrived=0;
+                for(float t=0;t<36;t+=dt)
+                {
+                    test.streetTime=t;
+                    test.QueueOnStreet();
+                    test.ClearWalkers();
+                    arrived=0;
+                    for(int i=0;i<test.residents.Count;i++)
+                    {
+                        var r=test.residents[i];
+                        float travel=123-i*1.91f+(t-r.TrafficWait)*r.Stride;
+                        if(reverse)travel=route.Length-travel;
+                        bool held=test.walkers[i].Held;
+                        r.Motion=held?TownStreetMotion.Idle:TownStreetMotion.Walk;
+                        route.SampleLocal(travel,lane,out r.Position,out var dir,out var side);
+                        test.YieldToTraffic(r,test.walkers[i].Travel,ref travel,lane,reverse,ref dir,ref side,ref held);
+                        bool stripe=route.SurfaceHeight(travel)<.103f;
+                        if(stripe && held)throw new InvalidOperationException("stopped a walker on the stripe");
+                        test.RememberWalker(i,r,dir*lane,travel,stripe,false,reverse,lane);
+                        test.walkers[i].InView=true;
+                        if((reverse?route.Length-travel:travel)>136)arrived++;
+                    }
+                    test.TickCommute(dt);
+                    foreach(var r in test.residents)closest=Mathf.Min(closest,test.ValidationVehicleGap(r.Position));
+                    if(car.At.x<=car.Half+2 || arrived<5)continue;
+                    slowest=Mathf.Max(slowest,t);
+                    crossings++;
+                    break;
+                }
+                if(car.At.x<=car.Half+2 || arrived<5 || closest<.2f || test.TrafficYields==0)
+                    throw new InvalidOperationException($"continuous foot traffic bus={bus} reverse={reverse} passed={arrived} gap={closest:F2}");
+
+                // A shallow crossing between the two straight legs of one
+                // circuit. Reversing the agent update order must be safe too.
+                test.residents.Clear();
+                test.ClearWalkers();
+                test.Riders.Clear();
+                line=new CityStreetTransit.Line();
+                var a=new Vector2(-.20146f,.97950f).normalized*74;
+                var b=new Vector2(-.2340f,-.97224f).normalized*74;
+                line.Add(-a);line.Add(a);line.Add(-b);line.Add(b);line.Add(-a);
+                float back=3*74+(a+b).magnitude;
+                var lead=new Commuter{Bus=bus,Line=line,S=74-17,ToStop=300};
+                var other=new Commuter{Line=line,S=back-15};
+                line.Sample(lead.S,out lead.At,out lead.Dir);
+                line.Sample(other.S,out other.At,out other.Dir);
+                test.Riders.Add(lead);test.Riders.Add(other);
+                if(reverse)test.Riders.Reverse();
+                for(float t=0;t<15;t+=dt)
+                {
+                    test.TickCommute(dt);
+                    if(Overlaps(lead,lead.At,lead.Dir,other))throw new InvalidOperationException("overlapping return leg");
+                    if(lead.S<=74+13 || other.S<=back+13)continue;
+                    merges++;
+                    break;
+                }
+                if(merges!=crossings)throw new InvalidOperationException("locked opposing approaches");
+            }
+            return $"GIVE WAY pedestrian flows={crossings} gap={closest:F2}m cleared={slowest:F2}s conflicting returns={merges}";
+        }
+
         internal string ValidationHold(Commuter car)
         {
             if(car.Wait>0)return "boarding";
+            if(CrossingRoom(car)<.4f)return "return leg";
             if(car.Line.SignalRoom(StreetSignals,streetTime,car.S+car.Half,car.Speed)<.4f)return "signal";
             car.Line.Sample(car.S+1.6f,out var next,out var axis);
             if(PedestrianAhead(next,axis,car.Half,car.Width))return "walkers";
@@ -119,6 +202,26 @@ namespace Orbis.Flat
                     car.Line.Sample(car.S+d,out var pos,out var axis);
                     line.Append($" +{d:F2}={pos:F3}/{axis:F3}");
                     if(GateEntry(car.At,pos,car.Half+.18f))line.Append(" gate");
+                    if(PedestrianAhead(pos,axis,car.Half,car.Width))
+                    {
+                        for(int z=0;z<zebraCount;z++)
+                        {
+                            var (a,b,k)=zebraSteps[z];
+                            if(!walkers[k].InView || !AcrossVehicle(a,b,pos,axis,0,
+                                car.Half+2.30f+TownCrowdRoute.LaneWidth,car.Width+.38f))continue;
+                            var w=walkers[k];
+                            line.Append($" zebra={k} {w.Point:F2} {a:F2}>{b:F2} in={w.Crossing} signal={StreetSignals?.FindWalk(a,b)!=null}");
+                        }
+                        for(int k=0;k<residents.Count;k++)
+                        {
+                            var w=walkers[k];
+                            if(!w.InView || !w.Walking)continue;
+                            var offset=w.Point-pos;
+                            float f=Vector2.Dot(offset,axis);
+                            if(f>0 && f<car.Half+1.15f && Mathf.Abs(offset.x*axis.y-offset.y*axis.x)<car.Width+.38f)
+                                line.Append($" foot={k} {w.Point:F2}");
+                        }
+                    }
                     if(ServingRail && rail.Crossing(pos,car.Half+car.Width+.72f))line.Append(" rail");
                     foreach(var other in Riders)
                     {
@@ -270,6 +373,7 @@ namespace Orbis.Flat
                     tested++;
                     await Frames(130);
                     var view=demo.Streets;
+                    if(tested==1)Report(view.ValidationRightOfWay());
                     var ink=view.ValidationStreetPaintCounts();
                     var staff=view.ValidationServices();
                     Report($"MOBILITY town={key} paint (guide,pad,bridge,cycle)={ink} stops (served,canopy,bench,pole,bay)={staff} {view.ReportBuses()}");
@@ -305,7 +409,7 @@ namespace Orbis.Flat
                             var car=fleet[j];
                             stopped[j]=car.Speed<.4f ? stopped[j]+1 : 0;
                             longestStop=Math.Max(longestStop,stopped[j]);
-                            if(stopped[j]==150 || stopped[j]==600)
+                            if(stopped[j]==600)
                                 Report($"QUEUE town={key} hold={stopped[j]*.1f:F1}s"+view.ValidationQueue(car));
                             var p=new CityPoint(car.At.x,car.At.y);
                             var q=new CityPoint(car.Dir.x,car.Dir.y)*car.Half;
@@ -350,6 +454,7 @@ namespace Orbis.Flat
                     Report($"SHUTTLE {key} samples={samples} outside={offRoad} roofs={roof} close={overlap} max={jump:F3}m limit={deadline*.1f:F1}s "+
                         $"lap={(firstLap<0?-1:firstLap*.1f):F1}s driven={bus.Odometer:F1}m length={bus.Line.Length:F1}m "+
                         $"changes={bus.Changes} idle={string.Join(",",waiting.Select(q=>q.Key+"="+q.Value))}");
+                    Check(longestStop<600 && fleet.All(c=>c.Odometer>0),"immobile vehicle on active service "+key);
                     Check(offRoad==0 && roof==0 && overlap==0 && jump<1.21f && bus.Changes>0 && firstLap>0,
                         "unsafe or stalled route "+key);
                     await CentreOn(site.Location,unit*1.78f);

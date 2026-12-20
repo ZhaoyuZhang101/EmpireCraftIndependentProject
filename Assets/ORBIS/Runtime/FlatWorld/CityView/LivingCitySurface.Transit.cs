@@ -12,13 +12,14 @@ namespace Orbis.Flat
             internal CityStreetTransit.Line Line;
             internal int Route,Next,Occupants,Changes,Paint;
             internal float Wait,Odometer,S,Speed,ToStop;
+            internal float PedestrianWait,ReservedFront;
             internal Vector2 At,Dir;
             internal bool Bus,Board;
             internal bool WillBoard=>Occupants==0 || Occupants<28 && Changes%3!=2;
             internal bool Patrol,Responding,AtScene,BridgeDuty;
             internal float ToIncident;
-            internal float Half=>Bus?3.14f:1.98f;
-            internal float Width=>Bus?1.04f:.87f;
+            internal float Half=>Bus?CityStreetTransit.BusHalfLength:1.98f;
+            internal float Width=>Bus?CityStreetTransit.BusHalfWidth:.87f;
             internal CityStreetTransit.Stop Stop=>Line.Stops[Next];
             internal TownCrowdResident Passenger;
             internal string Describe()
@@ -109,7 +110,7 @@ namespace Orbis.Flat
                 car.S=Mathf.Repeat(origin-back,car.Line.Length);
                 car.Line.Sample(car.S,out car.At,out car.Dir);
                 if(car.Dir.sqrMagnitude<.9f || GateEntry(car.At,car.At,car.Half+.18f,true) || CoversZebra(car))continue;
-                if(Obstructed(car,car.At,car.Dir,false))continue;
+                if(Obstructed(car,car.At,car.Dir,false) || CrossingRoom(car,true)<=0)continue;
                 if(car.Bus)car.ToStop=19f+back;
                 return true;
             }
@@ -153,13 +154,17 @@ namespace Orbis.Flat
             float c=Mathf.Abs(Vector2.Dot(dir,b.Dir));
             float s=Mathf.Abs(dir.x*b.Dir.y-dir.y*b.Dir.x);
             return Mathf.Abs(Vector2.Dot(dir,offset))<a.Half+b.Half*c+b.Width*s+.39f &&
-                Mathf.Abs(dir.x*offset.y-dir.y*offset.x)<a.Width+b.Half*s+b.Width*c+.13f &&
+                Mathf.Abs(dir.x*offset.y-dir.y*offset.x)<a.Width+b.Half*s+b.Width*c+CityStreetTransit.SideGap &&
                 Mathf.Abs(Vector2.Dot(b.Dir,offset))<b.Half+a.Half*c+a.Width*s+.39f &&
-                Mathf.Abs(b.Dir.x*offset.y-b.Dir.y*offset.x)<b.Width+a.Half*s+a.Width*c+.13f;
+                Mathf.Abs(b.Dir.x*offset.y-b.Dir.y*offset.x)<b.Width+a.Half*s+a.Width*c+CityStreetTransit.SideGap;
         }
 
-        bool Obstructed(Commuter car,Vector2 at,Vector2 dir,bool crossings,float distance=0)
+        bool Obstructed(Commuter car,Vector2 at,Vector2 dir,bool crossings,float distance=0) =>
+            Obstructed(car,at,dir,crossings,distance,out _);
+
+        bool Obstructed(Commuter car,Vector2 at,Vector2 dir,bool crossings,float distance,out bool yielding)
         {
+            yielding=false;
             if(GateEntry(car.At,at,car.Half+.18f))return true;
             // Two footprints can overlap in plan while a car passes below
             // a flyover. Compare the actual A* legs before stopping either.
@@ -180,8 +185,44 @@ namespace Orbis.Flat
                 if(Mathf.Abs(Vector2.Dot(delta,dir))<car.Half+3.1f &&
                     Mathf.Abs(delta.x*dir.y-delta.y*dir.x)<2.22f)return true;
             }
-            return crossings && PedestrianAhead(at,dir,car.Half,car.Width) && Level()<3.5f;
+            yielding=crossings && PedestrianAhead(at,dir,car.Half,car.Width) && Level()<3.5f;
+            return yielding;
         }
+        // A head-on approach can lock both noses before the ordinary
+        // footprint test sees a conflict. Once a vehicle is committed, keep
+        // the opposite queue before the crossing until its tail is clear.
+        float CrossingRoom(Commuter car,bool placing=false)
+        {
+            var line=car.Line;
+            float room=float.PositiveInfinity;
+            float half=line.Length*.5f;
+            float Ahead(float at,float s)=>Mathf.Repeat(at-s+half,line.Length)-half;
+            foreach(var crossing in line.Crossings)
+            {
+                float a=Ahead(crossing.First,car.S), b=Ahead(crossing.Second,car.S);
+                bool first=Mathf.Abs(a)<Mathf.Abs(b);
+                float distance=first?a:b;
+                float ownReach=crossing.Setback+car.Half;
+                float gap=distance-ownReach;
+                if(gap>24 || (placing ? distance<=-ownReach : gap<-.01f))continue;
+                if(Mathf.Abs(RoadBed(crossing.Point,line.EdgeAt(crossing.First))-
+                    RoadBed(crossing.Point,line.EdgeAt(crossing.Second)))>=3.5f)continue;
+                foreach(var other in Riders)
+                {
+                    if(other==car || other.Line!=line)continue;
+                    float otherGap=Ahead(first?crossing.Second:crossing.First,other.S);
+                    float reach=crossing.Setback+other.Half;
+                    if(otherGap<=-reach)continue;
+                    otherGap-=reach;
+                    // Nearest nose goes first. Break a tie by approach,
+                    // independently of roster order or update frequency.
+                    if(placing ? otherGap<0 : otherGap<gap || otherGap==gap && !first)
+                        room=Mathf.Min(room,Mathf.Max(0,gap));
+                }
+            }
+            return room;
+        }
+
         const float Dwell=4.8f;
         const float BusCruise=7.22f,TurnCruise=3.7f,TrafficAcceleration=2.78f,StopDeceleration=3.1f;
         internal void TickCommute(float dt)
@@ -213,10 +254,24 @@ namespace Orbis.Flat
                 if(Vector2.Dot(ahead,car.Dir)<4.6f) cruise=TurnCruise;
                 float target=Mathf.Min(cruise,Mathf.Sqrt(2*StopDeceleration*remain));
                 float limit=car.Line.SignalRoom(StreetSignals,streetTime,car.S+car.Half,car.Speed);
+                limit=Mathf.Min(limit,CrossingRoom(car));
                 target=Mathf.Min(target,Mathf.Sqrt(7.2f*limit));
                 float look=Mathf.Min(limit,Mathf.Min(remain,1.6f+car.Speed*.58f));
                 car.Line.Sample(car.S+look,out var future,out var axis);
-                if(Obstructed(car,future,axis,true,look))target=0;
+                bool blocked=Obstructed(car,future,axis,true,look,out bool yielding);
+                if(blocked)target=0;
+                // A continuous stream can keep an unlit stripe occupied
+                // forever. After a stopped car has yielded, ask new arrivals
+                // at the kerb for one gap. The people already crossing keep
+                // the full right of way, including the far lane.
+                if(yielding && car.Speed<.4f && limit>1.6f)
+                {
+                    car.PedestrianWait+=dt;
+                    if(car.PedestrianWait>=5f)
+                        car.ReservedFront=car.Half+2.30f+TownCrowdRoute.LaneWidth+look+.36f;
+                }
+                else car.PedestrianWait=0;
+                if(limit<=1.6f || blocked && !yielding)car.ReservedFront=0;
                 car.Speed=Mathf.MoveTowards(car.Speed,target,(car.Speed>target?6f:TrafficAcceleration)*dt);
                 float d=Mathf.Min(limit,Mathf.Min(remain,car.Speed*dt));
                 if(d>=limit)car.Speed=0;
@@ -226,9 +281,11 @@ namespace Orbis.Flat
                 if(Obstructed(car,pos,dir,true,d)) { car.Speed=0;continue; }
                 if(car.Bus)car.ToStop-=d;
                 if(car.Responding)car.ToIncident-=d;
+                car.ReservedFront=Mathf.Max(0,car.ReservedFront-d);
                 car.S=s; car.Odometer+=d; car.At=pos; car.Dir=dir;
                 if(remain-d<=.01f)
                 {
+                    car.PedestrianWait=car.ReservedFront=0;
                     if(car.Responding)
                     {
                         car.AtScene=true;
