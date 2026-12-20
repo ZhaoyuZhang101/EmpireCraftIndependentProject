@@ -16,7 +16,7 @@ namespace Orbis.Flat
         public bool Available => Outer>0;
         public CityPoint Point(double station) => Origin+Out*station;
 
-        CityWatchApproach(CityPoint origin,CityPoint along,double inner,double outer,double stop)
+        internal CityWatchApproach(CityPoint origin,CityPoint along,double inner,double outer,double stop)
         {
             Origin=origin; Out=along; Inner=inner; Outer=outer;
             Park=stop+3.41;
@@ -94,12 +94,40 @@ namespace Orbis.Flat
         // deck keeps moving until the far end is clear.
         internal struct VisitClock
         {
-            double lastHour,phase;
+            double lastHour,phase,turnStart,turnFrom;
+            internal double WheelStation=>turnStart>0 ? 2*turnFrom-Last.Distance : Last.Distance;
             bool known;
             internal VisitStep Last {get;private set;}
             internal VisitStep Advance(CityWatchApproach lane,double hour,int slot,bool pass)
             {
                 bool fresh=!known || hour<lastHour || hour-lastHour>.75 || (lastHour<14)!=(hour<14);
+                bool evening=hour>=14;
+                double bell=evening ? 19 : 10;
+                if(fresh)turnStart=0;
+                // A stopped queue may outlast the opening. Reserve enough
+                // time to clear the sill before the bell. If the gate opens
+                // too late, turn on the apron and retrace the measured road.
+                double speed=evening ? 3.31 : 3.91;
+                if(!fresh && turnStart==0 && Last.Visible && Last.Distance>=lane.Park-.001 &&
+                    (bell-lastHour)*SecondsPerHour*speed<Last.Distance+(evening?1.72:3.19))
+                {
+                    turnStart=lastHour;
+                    turnFrom=Last.Distance;
+                }
+                if(turnStart>0)
+                {
+                    lastHour=hour;
+                    double seconds=(hour-turnStart)*SecondsPerHour;
+                    double pivot=evening ? .48 : 1.26;
+                    double at=turnFrom+Math.Max(0,seconds-pivot)*speed;
+                    return Last=at>lane.Outer-(evening?.48:2) ? default :
+                        new VisitStep(at,evening,seconds<pivot,Math.Min(1,seconds/pivot));
+                }
+                if(hour>=bell && (fresh || !Last.Visible))
+                {
+                    known=false;
+                    return Last=default;
+                }
                 double next=fresh ? hour : phase+hour-lastHour;
                 // Carts keep rolling to their own inspection bay before
                 // dawn. The last family member is at the front of the line,
@@ -134,9 +162,9 @@ namespace Orbis.Flat
         internal readonly struct VisitStep
         {
             public readonly bool Visible,Returning,Waiting;
-            public readonly double Distance;
-            public VisitStep(double distance,bool returning,bool waiting)
-            { Visible=true; Distance=distance; Returning=returning; Waiting=waiting; }
+            public readonly double Distance,Turn;
+            public VisitStep(double distance,bool returning,bool waiting,double turn=0)
+            { Visible=true; Distance=distance; Returning=returning; Waiting=waiting; Turn=turn; }
         }
 
         internal VisitStep Visit(double hour,int slot,bool pass,double opened)

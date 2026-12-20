@@ -16,6 +16,7 @@ namespace Orbis.Flat
             internal readonly CityPoint Booth;
             readonly int side;
             internal readonly CityWatchApproach.VisitClock[] Visits=new CityWatchApproach.VisitClock[3];
+            internal bool HasVisitors=>Visits[0].Last.Visible || Visits[1].Last.Visible || Visits[2].Last.Visible;
             internal bool Occupies(int bit,double hour)
             {
                 if(bit!=side || !Lane.Available)return false;
@@ -97,7 +98,11 @@ namespace Orbis.Flat
                 MarketCartsDrawn+ReturningDrawn>=6 ||
                 !surveyedGates.TryGetValue(gate.Centre,out var works) || works.Water)return;
             double hour=FortificationGateController.Hour(Town.GameDay,site.Location.Longitude);
-            if(hour<4.4 || hour>10 && hour<14 || hour>=19)return;
+            if(hour<4.4)return;
+            // Don't start a visit after the bell. Finish the road segment
+            // of any traveller already present, including a refused cart.
+            if((hour>10 && hour<14 || hour>=19) &&
+                (!marketGates.TryGetValue(gate.Centre,out var previous) || !previous.HasVisitors))return;
             var entry=MarketAt(gate,tier,works);
             if(entry==null || !entry.Lane.Available)return;
             bool pass=(closedSides&(1<<gate.Face))==0;
@@ -118,7 +123,9 @@ namespace Orbis.Flat
                     if((item.centre-at).sqrMagnitude<34) { conflict=true; break; }
                 if(conflict)continue;
                 var member=entry.Trades[slot+(step.Returning?3:0)];
-                var pose=Matrix4x4.TRS(at,rotation,Vector3.one);
+                var facingRoad=step.Turn==0 ? rotation :
+                    rotation*Quaternion.Euler(0,Mathf.SmoothStep(0,180,(float)step.Turn),0);
+                var pose=Matrix4x4.TRS(at,facingRoad,Vector3.one);
                 if(step.Returning)
                 {
                     if(ReturningDrawn==0)FirstHomebound=at;
@@ -129,16 +136,16 @@ namespace Orbis.Flat
                     continue;
                 }
                 if(MarketCartsDrawn==0)FirstMarketCart=at;
-                DrawMarketCart(pose,member,(float)(lane.Park+slot*6.39-step.Distance),step.Waiting,slot);
+                DrawMarketCart(pose,member,(float)(lane.Park+slot*6.39-entry.Visits[slot].WheelStation),step.Waiting,slot);
                 ++MarketCartsDrawn;
-                if(step.Waiting)++WaitingCarts;
+                if(step.Waiting && step.Turn==0)++WaitingCarts;
             }
             // The inspector stays at the booth during the morning shift.
             // Opening a gate ends the inspection pose, not the shift.
-            if(hour>=14 || entry.Inspector==null || WatchReserved(entry.Booth,.4f))return;
+            if(hour>10 || entry.Inspector==null || WatchReserved(entry.Booth,.4f))return;
             var position=P(entry.Booth,.061f);
             if(!frame.Visible(position,2.4f))return;
-            bool checking=entry.Visits[0].Last.Waiting;
+            bool checking=entry.Visits[0].Last.Waiting && entry.Visits[0].Last.Turn==0;
             var facing=Quaternion.LookRotation((P(lane.Point(lane.Park),.061f)-position).normalized);
             var inspector=entry.Inspector;
             inspector.Motion=checking ? TownStreetMotion.Work : TownStreetMotion.Idle;
