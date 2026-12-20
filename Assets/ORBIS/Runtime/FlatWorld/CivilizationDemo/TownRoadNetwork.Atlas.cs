@@ -160,7 +160,12 @@ namespace Orbis.Flat
             {
                 chart.Streets.Add(new CityAtlasRegion.Street(Convert(e.A),Convert(e.B),e.Kind,bridge));
             }
-            foreach(var edge in roads)Add(edge,false);
+            for(int i=0;i<roads.Count;i++)
+            {
+                if(reservedOutlets!=null && reservedOutlets.TryGetValue(i,out var tip))
+                    chart.OutletTips[chart.Streets.Count]=Convert(tip);
+                Add(roads[i],false);
+            }
             foreach(var edge in Crossings)Add(edge,true);
             Parcels.VisitFootprints(poly=>
             {
@@ -208,7 +213,11 @@ namespace Orbis.Flat
                 bool bridge=span<crossings.Count && along>=crossings[span].from;
                 if((dryJoin[i] || bridge) && sharedSpansHidden?[i]!=true &&
                    (b-a).Length>.001 && (Math.Min(a.Length,b.Length)*site.Scale<limit+rows[i].Distance-rows[i-1].Distance))
+                {
+                    if(i==1)chart.OpenEnds.Add(a);
+                    if(i==rows.Length-1)chart.OpenEnds.Add(b);
                     chart.Streets.Add(new CityAtlasRegion.Street(a,b,kind,bridge,true));
+                }
                 a=b;
             }
         }

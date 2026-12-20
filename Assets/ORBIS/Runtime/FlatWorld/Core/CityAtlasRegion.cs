@@ -35,6 +35,10 @@ namespace Orbis.Flat
 
         public readonly List<Town> Towns=new();
         public readonly List<Street> Streets=new();
+        // Projected street indices are local to this immutable chart.
+        // Only endpoints of open and fully built links can lift a reservation.
+        public readonly Dictionary<int,CityPoint> OutletTips=new();
+        public readonly List<CityPoint> OpenEnds=new();
         public readonly List<CityPoint[]> Roofs=new();
         public readonly List<CityAtlasRail> Rails=new();
     }
@@ -56,6 +60,40 @@ namespace Orbis.Flat
 
         sealed partial class Paper
         {
+            HashSet<CityPoint> connectedOutlets;
+            void SurveyConnections()
+            {
+                var region=map.region;
+                if(region==null || region.OpenEnds.Count==0)return;
+                void Inspect(CityPoint a,CityPoint b,CityPoint tip)
+                {
+                    foreach(var end in region.OpenEnds)
+                        if(CityGeometry.SegmentDistance(end,a,b,out _)<=2 || (end-tip).Length<=2)
+                        {
+                            (connectedOutlets??=new HashSet<CityPoint>()).Add(tip);
+                            return;
+                        }
+                }
+                // The paid alignment can end at the printed sheet boundary
+                // partway down a long, split founding trunk.
+                foreach(var road in map.streets)
+                    if(map.layout.SurveyedOutlet(road.Edge,out var tip))Inspect(road.A,road.B,tip);
+                foreach(var pair in region.OutletTips)
+                {
+                    var e=region.Streets[pair.Key];
+                    Inspect(e.A,e.B,pair.Value);
+                }
+            }
+
+            bool Pending(CityPoint tip)=>connectedOutlets?.Contains(tip)!=true;
+            void PlotSurvey(CityPoint a,CityPoint b,bool rim)
+            {
+                if(!rim || LogicalScale<.16)return;
+                double period=design*9;
+                double phase=CityPoint.Dot(a,(b-a).Normalized)*scale;
+                Line(a,b,design*.72,0x917656,.82,period,(phase%period+period)%period);
+            }
+
             // Adjacent towns use a quieter neutral palette on every layer.
             // They give each route a true destination without implying that
             // our current tax assessment or development policy applies there.
@@ -77,8 +115,11 @@ namespace Orbis.Flat
             void NeighbourStreets(bool rim)
             {
                 if(map.region==null)return;
-                foreach(var road in map.region.Streets)
+                for(int index=0;index<map.region.Streets.Count;index++)
                 {
+                    var road=map.region.Streets[index];
+                    if(map.region.OutletTips.TryGetValue(index,out var tip) && Pending(tip))
+                    {PlotSurvey(road.A,road.B,rim);continue;}
                     var type=road.Kind;
                     if(type==StreetClass.Lane && LogicalScale<.16)continue;
                     double r=RoadRadius(type);

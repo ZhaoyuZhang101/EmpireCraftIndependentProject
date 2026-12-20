@@ -693,6 +693,7 @@ namespace Orbis.Flat
                 narrowed=removed==0?0:city.PruneConnectedStubs(property,extend:false);
                 removed+=narrowed;
             }while(narrowed!=0 || retired!=0);
+            removed+=FinishOutlets(city,property);
             return removed;
         }
 

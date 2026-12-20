@@ -28,8 +28,68 @@ internal static class CityAtlasRegression
         tests++;
     }
 
+    static void SurveyedExits()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(bool resident in new[]{false,true})
+        {
+            var site=new CitySite{Terrain=new Bend(),HalfExtent=470};
+            var city=new CityGrowth(site){Era=5};
+            var graph=city.Graph;
+            var axis=new CityPoint(1,0);
+            graph.Insert(axis.Perp*(-140),axis.Perp*140,StreetClass.Street,3);
+            foreach(int k in new[]{0,1})
+            {
+                int start=reverse?k+1:k,end=reverse?k:k+1;
+                graph.Insert(axis*(115*start),axis*(115*end),StreetClass.Expressway,0);
+            }
+            var layout=new CityLayout();
+            var plots=new CityParcelIndex();
+            if(resident)plots.Add(CityGeometry.Quad(new CityPoint(170,18),axis,5,5));
+            Expect(layout.FinishOutlets(city,plots)==2,"trunk lost a piece at the ring");
+            var tip=axis*230;
+            foreach(var e in graph.Edges.Where(e=>e.Alive && e.Era==0))
+            {
+                Expect(e.Class==StreetClass.Trunk,"founding road kept a blind expressway");
+                Expect(layout.SurveyedOutlet(e.Id,out var end)==!resident &&
+                    (resident || end.Equals(tip)),"reserved parcel or occupied frontage");
+            }
+            var bytes=graph.Encode();
+            Expect(layout.FinishOutlets(city,plots)==0 && bytes.SequenceEqual(graph.Encode()) &&
+                CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes),"unstable approach");
+            var paper=new GoogleMaps2DRenderer(city,layout,null);
+            var region=new CityAtlasRegion();
+            var offset=new CityPoint(0,-84);
+            region.Streets.Add(new CityAtlasRegion.Street(offset,offset+tip,StreetClass.Trunk));
+            region.OutletTips.Add(0,tip+offset);
+            var view=new CityMapViewport(axis*120+offset*.5,410,200,1.4);
+            var closed=paper.WithRegion(region).Draw(view,CityTheme.Streets);
+            var open=new CityAtlasRegion();
+            open.Streets.AddRange(region.Streets);open.OutletTips.Add(0,tip+offset);
+            open.OpenEnds.Add(axis*184);open.OpenEnds.Add(tip+offset);
+            var inUse=paper.WithRegion(open).Draw(view,CityTheme.Streets);
+            var retired=paper.WithRegion(region).Draw(view,CityTheme.Streets);
+            Expect(closed.Pixels.SequenceEqual(retired.Pixels),"closed road retained its previous traffic");
+            int Difference(CityPoint centre)
+            {
+                var p=view.Pixel(centre);
+                int count=0;
+                for(int y=(int)p.Y-4;y<=(int)p.Y+4;y++)
+                for(int x=(int)p.X-42;x<=(int)p.X+42;x++)
+                {
+                    int i=4*((view.Height-1-y)*view.Width+x);
+                    if(closed.Pixels[i]!=inUse.Pixels[i] || closed.Pixels[i+1]!=inUse.Pixels[i+1])count++;
+                }
+                return count;
+            }
+            Expect(Difference(axis*55+offset)>100,"neighbour route did not follow paid connection");
+            Expect(resident?Difference(axis*55)==0:Difference(axis*55)>100,"occupied or split outlet changed visibility");
+        }
+    }
+
     public static void Run(string[] args)
     {
+        SurveyedExits();
         var outDir=args.Length>1?args[1]:null;
         if(outDir!=null)Directory.CreateDirectory(outDir);
         var ground=new Bend();

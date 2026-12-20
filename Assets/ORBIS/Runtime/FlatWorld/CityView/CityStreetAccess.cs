@@ -63,6 +63,7 @@ namespace Orbis.Flat
         internal readonly CityParcelIndex Curtains;
         internal double ObstacleRadius=>Math.Max(Math.Max(Parcels.Radius,Curtains?.Radius??0),Crops?.Radius+CityLayout.FieldVerge??0);
         readonly List<Edge> roads = new();
+        readonly Dictionary<int,CityPoint> reservedOutlets;
         readonly List<Entry> gates = new();
         internal readonly bool StoneGates;
         internal readonly bool MeasuredGates;
@@ -156,6 +157,8 @@ namespace Orbis.Flat
                 double width=shaped?widths[(int)e.Class]:0;
                 var start=shaped && t0==0 ? CityStreetPaving.InspectBend(g,e,false,width):default;
                 var end=shaped && t1==1 ? CityStreetPaving.InspectBend(g,e,true,width):default;
+                if(layout.SurveyedOutlet(e.Id,out var outlet))
+                    (reservedOutlets??=new Dictionary<int,CityPoint>())[roads.Count]=outlet;
                 roads.Add(new Edge(from,to,e.Class,t0>0 || g.Degree(e.A)==1,t1<1 || g.Degree(e.B)==1,t0>0,t1<1,start,end));
                 Reach=Math.Max(Reach,Math.Max(from.Length,to.Length));
             }

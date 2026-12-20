@@ -287,6 +287,7 @@ namespace Orbis.Flat
                     foreach(var edge in g.Edges)
                     {
                         if(!edge.Alive || edge.Class!=type)continue;
+                        if(map.layout.SurveyedOutlet(edge.Id,out var tip) && Pending(tip))continue;
                         var a=g.PA(edge);var b=g.PB(edge);
                         var d=b-a;var p=(a+b)*.5;
                         if(d.Length*LogicalScale<26 || !Visible(p,0))continue;
