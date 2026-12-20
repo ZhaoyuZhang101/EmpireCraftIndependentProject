@@ -190,9 +190,9 @@ namespace Orbis.Flat
             return false;
         }
 
-        bool MissingDeck(ICityTerrain ground,CityPoint p) =>
-            ground.IsWater(p.X,p.Y) && plan.Layout.BridgeHeight(p)<=0 &&
-            Town.SurveyTerrain(new Vector2((float)p.X,(float)p.Y),true) is UrbanTerrainKind.River or UrbanTerrainKind.SeaWater;
+        static bool MissingDeck(ICityTerrain ground,CityPoint p,CityViewResult map,TownSettlement town) =>
+            ground.IsWater(p.X,p.Y) && map.Layout.BridgeHeight(p)<=0 &&
+            town.SurveyTerrain(new Vector2((float)p.X,(float)p.Y),true) is UrbanTerrainKind.River or UrbanTerrainKind.SeaWater;
 
         // Test the actual pavement, which can follow a bank several metres
         // from the road surveyed for the bridge. Consult the full shoreline
@@ -224,21 +224,24 @@ namespace Orbis.Flat
             return lo<outer && hi>-outer && (hi>inner || lo< -inner);
         }
 
-        bool FootpathWater(CityPoint a,CityPoint b)
+        bool FootpathWater(CityPoint a,CityPoint b)=>FootpathWater(a,b,plan,Town);
+
+        bool FootpathWater(CityPoint a,CityPoint b,CityViewResult map,TownSettlement town)
         {
 #if UNITY_EDITOR
             PavementTests++;
 #endif
-            foreach(var span in plan.Layout.Bridges)
+            foreach(var span in map.Layout.Bridges)
                 if(!span.Flyover && EntersDeckSide(in span,a,b))return true;
-            var ground=plan.City.Site.Terrain;
+            var ground=map.City.Site.Terrain;
             if(ground==null || ground is CityViewTerrain grid && grid.DryPavement(a,b,TownCrowdRoute.LaneWidth))return false;
             var side=(b-a).Normalized.Perp*TownCrowdRoute.LaneWidth;
             int steps=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/.95));
             for(int i=0;i<=steps;i++)
             {
                 var p=CityPoint.Lerp(a,b,(double)i/steps);
-                if(MissingDeck(ground,p) || MissingDeck(ground,p-side) || MissingDeck(ground,p+side))return true;
+                if(MissingDeck(ground,p,map,town) || MissingDeck(ground,p-side,map,town) ||
+                    MissingDeck(ground,p+side,map,town))return true;
             }
             return false;
         }

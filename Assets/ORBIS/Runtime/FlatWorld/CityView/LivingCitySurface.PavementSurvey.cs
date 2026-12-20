@@ -21,12 +21,16 @@ namespace Orbis.Flat
             readonly CityStreetPaths.PavementDraft draft;
             int ready,striped;
 
-            internal PavementSurvey(LivingCitySurface view,CityStreetPaving restored=null)
+            internal PavementSurvey(LivingCitySurface view,CityStreetPaving restored=null) :
+                this(view,restored,view.plan,view.Town,view.frame.Centre) { }
+
+            internal PavementSurvey(LivingCitySurface view,CityStreetPaving restored,
+                CityViewResult map,TownSettlement town,Vector3 centre)
             {
-                city=view.plan;
+                city=map;
                 segments=restored?.Footways??view.ownWalks;
                 stripes=restored?.Crossings??view.ownStripes;
-                ground=new CityViewTerrain.GroundRevision(view.Town);
+                ground=new CityViewTerrain.GroundRevision(town);
                 water=new uint[Math.Min(segments.Count,32768)];
                 // A dense district can now exceed 10,000 clipped walks. Match
                 // the shore prefix rather than discarding all precomputed welds
@@ -49,7 +53,7 @@ namespace Orbis.Flat
                         storage=view.walkScratch;
                     }
                     draft=new CityStreetPaths.PavementDraft(water.Length,
-                        new CityPoint(view.frame.Centre.x,view.frame.Centre.z),stripes?.Count??0,storage);
+                        new CityPoint(centre.x,centre.z),stripes?.Count??0,storage);
                 }
             }
 
@@ -57,8 +61,9 @@ namespace Orbis.Flat
                 city==view.plan && segments==view.ownWalks && stripes==view.ownStripes &&
                 view.Town!=null && ground.Matches(view.Town);
 
-            internal void Advance(LivingCitySurface view,bool stationary)
+            internal void Advance(LivingCitySurface view,bool stationary,TownSettlement approach=null)
             {
+                var town=approach??view.Town;
                 int crossings=draft?.CrossingShore.Length??0;
                 if(ready==water.Length && striped==crossings)
                 {
@@ -85,7 +90,7 @@ namespace Orbis.Flat
                         for(int j=1;j<=n;j++)
                         {
                             var p=CityPoint.Lerp(a,b,j/(double)n);
-                            bool wet=view.FootpathWater(last,p);
+                            bool wet=view.FootpathWater(last,p,city,town);
                             if(wet)bits|=1u<<(j-1);
                             if(keep)draft.Append(last,p,!wet);
                             last=p;
@@ -97,7 +102,7 @@ namespace Orbis.Flat
                 while(ready==water.Length && striped<crossings)
                 {
                     var (a,b)=stripes[striped];
-                    draft.CrossingShore[striped]=view.FootpathWater(a,b)?(byte)2:(byte)1;
+                    draft.CrossingShore[striped]=view.FootpathWater(a,b,city,town)?(byte)2:(byte)1;
                     if((++striped&15)==0 && Clock.GetTimestamp()>=deadline)return;
                 }
             }

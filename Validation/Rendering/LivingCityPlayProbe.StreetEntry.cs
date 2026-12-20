@@ -92,7 +92,9 @@ namespace Orbis.Flat
                         double hold=Time.realtimeSinceStartupAsDouble;
                         while(Time.realtimeSinceStartupAsDouble-hold<.85)
                         {
-                            Check(!demo.InStreets,"3D took over the regional view");
+                            Check(!demo.InStreets && demo.Streets?.ValidationFootpaths!=true &&
+                                demo.Streets?.ValidationTransit==null && !(demo.Streets?.ResidentCount>0),
+                                "3D actors or routes took over the regional view");
                             await Awaitable.NextFrameAsync();
                         }
                     }
@@ -137,6 +139,13 @@ namespace Orbis.Flat
                     Report($"ENTRY #{key} {site.Name} E{era} pop={site.Population} from={(local?"region":"direct")} ppm={desired:F2} "+
                         $"map={map:F1} plan={plan:F1} paved={paved:F1} houses={houses:F1} opaque={full:F1} ms roofs={count} "+
                         $"frames={frames.Count} p95={frames[(int)((frames.Count-1)*.95)]:F2} worst={frames.Last():F2}");
+                    if(desired>=4.5f)
+                    {
+                        int rows=timings.Sum(t=>t.walkRows);
+                        Report($"WALKS #{key} rows={rows} slices={timings.Sum(t=>t.walkSlices)} nodes={timings.Sum(t=>t.walkNodes)}");
+                        if(local && large)Check(rows>0 && timings.Sum(t=>t.walkSlices)>0,
+                            "close-up discarded the prepared pedestrian survey");
+                    }
                     if(local && large)Check(demo.Streets.ApproachHits==hits+1,
                         "completed approach was baked again on street entry "+key);
                     Check(!demo.Streets.HasApproach,"entry retained an unused speculative sheet "+key);

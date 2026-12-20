@@ -104,7 +104,7 @@ namespace Orbis.Flat
                     nextApproach=Time.unscaledTime+.4f;
                     LeaveStreet();
                 }
-                ApproachCity(nav,maps,focus,next,ppm);
+                ApproachCity(nav,maps,focus,town,next,ppm);
                 ProfileStreetPhase("end");
                 return;
             }

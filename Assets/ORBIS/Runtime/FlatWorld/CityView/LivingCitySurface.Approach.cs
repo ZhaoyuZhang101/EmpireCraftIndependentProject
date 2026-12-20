@@ -20,6 +20,7 @@ namespace Orbis.Flat
             internal CityParcelIndex Parcels;
             internal Task<CityStreetPaving> Bed,Detail;
             internal bool Reserved,Rejected;
+            internal PavementSurvey Footpaths;
             internal int ExtraBytes;
             internal bool Complete=>(Bed?.IsCompleted??true) && (Detail?.IsCompleted??true);
             internal static long Size(Task<CityStreetPaving> job)=>job?.IsCompletedSuccessfully==true ? job.Result.StagingBytes : 0;
@@ -68,7 +69,8 @@ namespace Orbis.Flat
             job.Reserved=true;
         }
 
-        void ApproachCity(FlatScrollNavigator nav,CityMapLayer maps,TownSite focus,CityViewResult next,float ppm)
+        void ApproachCity(FlatScrollNavigator nav,CityMapLayer maps,TownSite focus,TownSettlement town,
+            CityViewResult next,float ppm)
         {
             if(ppm<ApproachPpm || !nav.IsFlat || nav.IsAtlas || !surface || !composite ||
                districtOwner!=null || nav.ParchmentSceneryWeight<=0)
@@ -88,7 +90,19 @@ namespace Orbis.Flat
             if(districtAhead is Approach job)
             {
                 if(job.Key!=key || job.Plan!=next || job.Parcels!=parcels)DropApproach();
-                else ReserveApproach(job);
+                else
+                {
+                    ReserveApproach(job);
+                    // Sample only the close-up's detached value data. The
+                    // current shore, actual bridges and both lists must still
+                    // match on activation. A* nodes belong to the live view.
+                    if(job.Reserved && job.Detail?.IsCompletedSuccessfully==true && town!=null &&
+                       next.Era>=4 && town.TerrainProbeOverride==null && job.Detail.Result.Footways.Count>=512)
+                    {
+                        job.Footpaths??=new PavementSurvey(this,job.Detail.Result,next,town,job.Centre);
+                        job.Footpaths.Advance(this,false,town);
+                    }
+                }
             }
             if(Time.unscaledTime<nextApproach || retiringApproach?.IsCompleted==false)return;
             if(retiringApproach!=null){_=retiringApproach.Exception;retiringApproach=null;}
@@ -160,7 +174,12 @@ namespace Orbis.Flat
                 DropApproach();
                 return null;
             }
-            if(low)old.Bed=null;else old.Detail=null;
+            if(low)old.Bed=null;
+            else
+            {
+                upcomingPavement=old.Footpaths;
+                old.Detail=null;
+            }
             DropApproach();
             bakingAt=old.Centre;
             bakingCoverage=radius;
