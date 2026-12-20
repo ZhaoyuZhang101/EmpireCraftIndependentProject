@@ -62,15 +62,32 @@ namespace Orbis.Flat
                         anchor=new TownSite(site.Key,site.Tile,site.Name,site.Realm,site.Village,site.Strength,
                             ground,site.City,site.Family,site.ArchitectureFamily,anchor.Offset(error),site.Rural);
                     }
-                    double deadline=Time.realtimeSinceStartupAsDouble+70;
+                    double enter=Time.realtimeSinceStartupAsDouble,deadline=enter+70;
+                    double first=-1,opaque=-1,peak=0;
+                    int before=v.ValidationSkylineModels, countAtEntry=0, entryUploads=0,maxUploads=0;
                     do
                     {
                         await Tick();
+                        peak=Math.Max(peak,lastTick);
+                        if(v.Paved && v.Visible && v.HousesDrawn>0)
+                        {
+                            if(first<0)
+                            {
+                                first=(Time.realtimeSinceStartupAsDouble-enter)*1000;
+                                countAtEntry=v.HousesDrawn;
+                                entryUploads=v.SkylineUploads;
+                            }
+                            maxUploads=Math.Max(v.SkylineUploads,maxUploads);
+                            if(opaque<0 && v.StreetsOpaque)opaque=(Time.realtimeSinceStartupAsDouble-enter)*1000;
+                        }
                         Check(Time.realtimeSinceStartupAsDouble<deadline,"fixture not ready "+b.Landmark);
                     }while(!v.Paved || !v.StreetsOpaque || v.InteriorReveal>.001f || ppm>=12 && v.ResidentCount<8);
                     int warm=0;
                     do{await Tick();warm++;}while(warm<5 || v.SkylineWaits!=0 && warm<60);
                     var count=v.ValidationSkylineCull();
+                    Report($"ARRIVE {b.Landmark} ppm={ppm} first={first:F1} opaque={opaque:F1} tickPeak={peak:F1} "+
+                        $"roofs={countAtEntry} cached={before} firstUploads={entryUploads} peakUploads={maxUploads} final={v.ValidationSkylineModels}");
+                    Check(first>=0 && opaque>=first,"no complete district on approach");
                     Report($"STREAM {b.Landmark} ppm={ppm} candidates={count.broad} visible={count.exact} "+
                         $"missed={count.missed} warm={warm} waiting={v.SkylineWaits} MB={v.SkylineMemory/1048576f:F1}");
                     Check(count.missed==0 && v.SkylineWaits==0,"skyline clipping or stalled worker");
@@ -109,6 +126,13 @@ namespace Orbis.Flat
                 await AimAt(buildings.First(b=>b.Landmark==CityLandmarkKind.DecoTower),5.4f);
                 Check(v.HousesDrawn>0 && v.ValidationSkylineModels>0,"no model submitted in financial district");
                 Capture("fixture-district");
+                int roofs=v.HousesDrawn,models=v.ValidationSkylineModels;
+                v.Hide();
+                Check(!v.Visible && !v.ValidationFootpaths && v.Plan==null,"left active actors on the regional map");
+                await AimAt(buildings.First(b=>b.Landmark==CityLandmarkKind.DecoTower),5.4f);
+                Report($"RETURN roofs={roofs}->{v.HousesDrawn} models={models}->{v.ValidationSkylineModels}");
+                Check(v.HousesDrawn==roofs,"district shrank on second visit");
+                Capture("fixture-return");
                 var milliseconds=new double[36];
                 for(int i=0;i<milliseconds.Length;i++)
                 {

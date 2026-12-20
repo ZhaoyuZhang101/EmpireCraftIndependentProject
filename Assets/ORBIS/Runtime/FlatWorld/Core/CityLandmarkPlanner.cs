@@ -202,7 +202,64 @@ namespace Orbis.Flat
                         return;
                     }
                 }
+                // A platform can split the same vacant forecourt into several
+                // tax lots. Try one street-facing hall spanning those empty
+                // fragments, with a clear approach to the public pavement.
+                if(role==CityLandmarkKind.RailHall && city.PassengerTerminal!=null &&
+                    StationForecourt(city,layout,target) is CityLot court)
+                {
+                    layout.Lots.Add(court);
+                    used.Add(court.Buildings[0]);
+                }
             }
+        }
+
+        static CityLot StationForecourt(CityGrowth city,CityLayout layout,Target target)
+        {
+            var graph=city.Graph;
+            var (w,d,_)=Minimum(target.Role);
+            var occupied=new CityParcelIndex();
+            foreach(var lot in layout.Lots)
+            {
+                if(lot.Zone is CityZone.Field or CityZone.Palace or CityZone.Tribe or CityZone.Park)
+                    occupied.Add(lot.Outline?.ToArray());
+                foreach(var b in lot.Buildings)
+                    if((b.Centre-target.At).Length<230+b.Width+b.Depth)occupied.Add(b.Footprint);
+            }
+            double best=double.MaxValue;
+            CityLot chosen=null;
+            foreach(int id in graph.EdgesNear(target.At,target.At,190))
+            {
+                var edge=graph.Edges[id];
+                if(!edge.Alive || edge.Bridge || edge.Class is StreetClass.Lane or > StreetClass.Trunk)continue;
+                var a=graph.PA(edge);var b=graph.PB(edge);var u=(b-a).Normalized;
+                double length=(b-a).Length;
+                double at=CityPoint.Dot(target.At-a,u);
+                if(length<14 || CityGeometry.SegmentDistance(target.At,a,b,out _)>203)continue;
+                for(double x=Math.Max(6,at-185);x<Math.Min(length-6,at+185);x+=3)
+                for(int side=-1;side<=1;side+=2)
+                {
+                    var axis=u*side;
+                    var front=a+u*x+axis.Perp*graph.PavedHalfWidth(edge.Class);
+                    var centre=front+axis.Perp*(2.35+d*.5);
+                    double distance=(centre-target.At).Length;
+                    if(distance>185 || distance>=best || city.Field.Has(centre,CityField.Core|CityField.Park) ||
+                        !city.Field.Has(centre,CityField.Urban) || city.IsHistoric(centre) ||
+                        occupied.Blocked(centre,centre,d*.5))continue;
+                    var shape=CityGeometry.Quad(centre-axis.Perp*.6,axis,w*.5+1,d*.5+1.12);
+                    if(occupied.Occupies(shape) || city.Site.Interferes(shape) || CityLayout.OnRoad(graph,shape) ||
+                        CityLayout.OnWall(city,shape) || CityLayout.ObstructsMonument(city,shape) ||
+                        !CityLayout.OnLand(city,centre,shape) || !Clear(city,centre,axis,w,d))continue;
+                    var zone=CityLayout.ZoneAt(city,centre,.5);
+                    if(zone is not (CityZone.Cbd or CityZone.Mid or CityZone.Grid or CityZone.Slab or CityZone.Industry))continue;
+                    chosen=new CityLot{Frontage=true,Zone=zone,Outline=new List<CityPoint>(shape)};
+                    chosen.Buildings.Add(new CityBuilding{Landmark=CityLandmarkKind.RailHall,
+                        Kind=CityBuildingKind.Midrise,Centre=centre,Axis=axis,Width=w,Depth=d,
+                        Storeys=target.Levels,Footprint=CityGeometry.Quad(centre,axis,w*.5,d*.5)});
+                    best=distance;
+                }
+            }
+            return chosen;
         }
 
         static bool TryFit(CityGrowth city,CityLayout layout,Target target,Parcel p,List<CityBuilding> used,out CityBuilding result)
