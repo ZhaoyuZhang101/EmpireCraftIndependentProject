@@ -109,6 +109,66 @@ namespace Orbis.Flat
             }
         }
 
+        // Hold the physical gate and camera fixed. Exercise the regular
+        // street renderer for both owners before this paused QA world can
+        // advance, then restore the site in the same call.
+        static void CheckVisibleTransfer(LivingCitySurface view,CityPoint gate,Color32[] before)
+        {
+            var city=site.City;
+            var world=city.World;
+            var owner=city.Realm;
+            var actual=FlagSource(city);
+            var other=world.Cities.First(c=>c.Alive && c.Realm?.Alive==true && c.Realm!=owner &&
+                world.Chronicle.ActiveForRealm(c.Realm.Id) is { } p &&
+                PolityFlags.SpecOf(world,p.PolityId)?.Realm==c.Realm.Id && FlagSource(c) is { } flag && flag!=actual);
+            var mast=view.ProbeMast(gate);
+            var mesh=view.ProbeStandard.Cloth;
+            void Redraw()=>view.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,0,view.Town,0);
+            try
+            {
+                city.Realm=other.Realm;
+                Redraw();
+                Check(view.ProbeMast(gate)==mast && view.ProbeStandard.Cloth==mesh,"transfer moved the mast or replaced the mesh");
+                CheckFlagPixels(view.ProbeStandard,city,"live-owner");
+                var after=Shot("gate-nation-transfer",true);
+                int changed=0;
+                var screen=view.Frame.Screen(mast+Vector3.up*2.35f);
+                int x0=Math.Max(0,(int)screen.x-12),x1=Math.Min(cam.pixelWidth,(int)screen.x+168);
+                int y0=Math.Max(0,(int)screen.y-70),y1=Math.Min(cam.pixelHeight,(int)screen.y+70);
+                for(int y=y0;y<y1;y++)
+                for(int x=x0;x<x1;x++)
+                {
+                    int i=y*cam.pixelWidth+x;
+                    if(Math.Abs(before[i].r-after[i].r)+Math.Abs(before[i].g-after[i].g)+
+                        Math.Abs(before[i].b-after[i].b)>60)changed++;
+                }
+                Report($"FLAG gate transfer {owner.Id} to {city.Realm.Id} changed={changed} same mast and mesh");
+                Check(changed>500,"transfer absent from rendered street");
+                WriteEnsign(FlagSource(city),"gate-nation-transfer-source");
+            }
+            finally
+            {
+                city.Realm=owner;
+                Redraw();
+            }
+            Check(view.ProbeStandard.Pattern.Source==actual && view.ProbeMast(gate)==mast,"failed to restore owner");
+        }
+
+        static void WriteEnsign(PolityFlags.Picture face,string name)
+        {
+            var texture=new Texture2D(face.Width,face.Height,TextureFormat.RGBA32,false,false);
+            try
+            {
+                texture.LoadRawTextureData(face.Rgba);
+                var source=texture.GetPixels32();
+                for(int y=0;y<face.Height;y++)
+                    texture.SetPixels32(0,face.Height-y-1,face.Width,1,source.Skip(y*face.Width).Take(face.Width).ToArray());
+                texture.Apply();
+                File.WriteAllBytes(Path.Combine(Folder,name+".png"),texture.EncodeToPNG());
+            }
+            finally { UnityEngine.Object.Destroy(texture); }
+        }
+
         static async Task CheckGateFlags()
         {
             app.SetFieldSaveTestPause(true);
@@ -153,7 +213,8 @@ namespace Orbis.Flat
                 await Wait(()=>view.StreetRainAmount<.01f,"dry flag",12);
                 await Frames(8);
                 view.ProbeMast(gate.Centre);
-                Shot("gate-nation-detail");
+                var original=Shot("gate-nation-detail",true);
+                CheckVisibleTransfer(view,gate.Centre,original);
                 var tip=view.ProbeStandard.Cloth.vertices.OrderByDescending(p=>Vector3.Dot(p,view.ProbeWind)).First();
                 Check(Vector3.Dot(tip,view.ProbeWind)>1.75f,"cloth failed to follow crosswind");
                 using(var stage=new CityViewStage(1600,900))
@@ -167,18 +228,7 @@ namespace Orbis.Flat
                     CheckFlagPixels(stage.ProbeStandard,site.City,"panorama");
                     ChronicleShot(stage,"gate-nation-panorama");
                 }
-                var face=FlagSource(site.City);
-                var texture=new Texture2D(face.Width,face.Height,TextureFormat.RGBA32,false,false);
-                try
-                {
-                    texture.LoadRawTextureData(face.Rgba);
-                    var source=texture.GetPixels32();
-                    for(int y=0;y<face.Height;y++)
-                        texture.SetPixels32(0,face.Height-y-1,face.Width,1,source.Skip(y*face.Width).Take(face.Width).ToArray());
-                    texture.Apply();
-                    File.WriteAllBytes(Path.Combine(Folder,"gate-nation-source.png"),texture.EncodeToPNG());
-                }
-                finally { UnityEngine.Object.Destroy(texture); }
+                WriteEnsign(FlagSource(site.City),"gate-nation-source");
                 app.World.Day+=.5;
                 view.ProbeWind=-view.ProbeWind;
                 view.Column(new Color(1,.4f,0,.94f));
