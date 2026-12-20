@@ -51,6 +51,9 @@ namespace Orbis.Flat
                 foreach(int id in g.Nodes[parent].Edges)
                     if(g.Edges[id].Alive && (g.Edges[id].Bridge || g.Edges[id].Class>=StreetClass.Trunk))reserve=true;
                 if(reserve)continue;
+                // Shops added after the first print tie their doorsteps to
+                // the existing kerb. A later print must not strand them.
+                if(heritageIndex?.Blocked(a,b,g.PavedHalfWidth(edge.Class)+.12)==true)continue;
                 double last=property.LastAddress(a,b,g.RoadHalfWidth(edge.Class)+11);
                 if(last<13)continue;
                 double kept=last+Math.Max(3.5,.82*half);
