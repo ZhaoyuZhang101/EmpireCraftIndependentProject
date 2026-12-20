@@ -11,6 +11,7 @@ namespace Orbis.Flat
         // survey the width or the cartographic priority of a motorway.
         Dictionary<int,CityPoint> outlets;
         Dictionary<int,(CityPoint cut,CityPoint direction)> frontage;
+        Dictionary<int,(CityPoint tip,CityPoint cut,CityPoint direction)> farmBranches;
         public bool SurveyedOutlet(int edge,out CityPoint tip)
         {
             tip=default;
@@ -41,9 +42,47 @@ namespace Orbis.Flat
                 (frontage??=new Dictionary<int,(CityPoint,CityPoint)>())[id]=(cut,direction);
         }
 
+        // One saved edge may have three uses. Lay them out in order from
+        // the market towards the boundary, even on a clipped or curved map.
+        public readonly struct OutletRun
+        {
+            public readonly CityPoint Tip,Start,Door,Field,End;
+            internal OutletRun(CityPoint tip,CityPoint start,CityPoint door,CityPoint field,CityPoint end)
+            {Tip=tip;Start=start;Door=door;Field=field;End=end;}
+        }
+
+        public bool PrintedOutlet(int id,CityPoint a,CityPoint b,out OutletRun run)
+        {
+            run=default;
+            bool reserved=OutletSegment(id,a,b,out var tip,out var first,out var last);
+            if(farmBranches!=null && farmBranches.TryGetValue(id,out var branch))
+            {
+                bool reverse=CityPoint.Dot(b-a,branch.direction)<0;
+                if(reverse)(a,b)=(b,a);
+                var field=reserved?(reverse?last:first):b;
+                double near=CityPoint.Dot(a-branch.cut,branch.direction);
+                double far=CityPoint.Dot(field-branch.cut,branch.direction);
+                var door=far<=0?field:near>=0?a:CityPoint.Lerp(a,field,near/(near-far));
+                if(!reserved && door.Equals(b))return false;
+                run=new OutletRun(branch.tip,a,door,field,b);
+                return true;
+            }
+            if(!reserved)return false;
+            bool fromTip=!last.Equals(b) || first.Equals(a) && (a-tip).Length<(b-tip).Length;
+            run=fromTip?new OutletRun(tip,b,last,last,a):new OutletRun(tip,a,first,first,b);
+            return true;
+        }
+
+        public bool FarmApproach(int edge,out CityPoint tip)
+        {
+            if(farmBranches!=null && farmBranches.TryGetValue(edge,out var branch))
+            {tip=branch.tip;return true;}
+            tip=default;return false;
+        }
+
         // A long unsplit approach may serve only the first few doors.
         // Preserve enough pavement for the final doorway and turning room.
-        void ReserveFarmOutlets(CityGrowth city,(double fromA,double fromB,bool used)[] access)
+        void ReserveFarmOutlets(CityGrowth city,FarmUse[] access)
         {
             var g=city.Graph;
             foreach(var n in g.Nodes)
@@ -54,6 +93,7 @@ namespace Orbis.Flat
                     if((join.Centre-n.P).Length<24){protectedEnd=true;break;}
                 if(protectedEnd)continue;
                 int at=n.Id,previous=-1;
+                bool reachedField=false;
                 while(true)
                 {
                     StreetEdge edge=null;
@@ -71,19 +111,27 @@ namespace Orbis.Flat
                     double length=(b-a).Length;
                     if((b-city.Site.Centre).Length>(a-city.Site.Centre).Length+.1)break;
                     var use=access[edge.Id];
-                    double cut=use.used?(at==edge.A?use.fromA:use.fromB):length;
+                    double cut=reachedField?0:use.used?(at==edge.A?use.fromA:use.fromB):length;
+                    double door=use.occupied?(at==edge.A?use.doorA:use.doorB):length;
                     // Leave the market square, crossing shoulders and the
                     // stop at the last occupied cross street fully served.
                     bool end=g.StreetDegree(next)!=2 || (b-city.Site.Centre).Length<.1;
-                    if(end)cut=Math.Min(cut,length-10);
-                    if(cut<6)break;
-                    if(cut<length)
+                    if(end)
                     {
-                        ReserveOutlet(edge.Id,n.P,CityPoint.Lerp(a,b,cut/length),(a-b).Normalized);
-                        break;
+                        cut=Math.Min(cut,length-10);
+                        door=Math.Min(door,length-10);
                     }
-                    ReserveOutlet(edge.Id,n.P,default,default);
-                    if(end)break;
+                    if(cut<6 && cut<length)cut=0;
+                    if(cut>0)
+                    {
+                        if(cut<length)ReserveOutlet(edge.Id,n.P,CityPoint.Lerp(a,b,cut/length),(a-b).Normalized);
+                        else ReserveOutlet(edge.Id,n.P,default,default);
+                    }
+                    if(door>=6 && door>cut+.01)
+                        (farmBranches??=new Dictionary<int,(CityPoint,CityPoint,CityPoint)>())[edge.Id]=
+                            (n.P,CityPoint.Lerp(a,b,door/length),(a-b).Normalized);
+                    if(end || door<length)break;
+                    if(cut<length)reachedField=true;
                     previous=edge.Id;at=next;
                 }
             }

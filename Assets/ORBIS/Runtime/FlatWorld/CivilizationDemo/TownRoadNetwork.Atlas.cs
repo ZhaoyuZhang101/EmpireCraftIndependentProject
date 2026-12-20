@@ -197,9 +197,9 @@ namespace Orbis.Flat
             {
                 var e=pair.Value;
                 foreach(var end in ends)
-                    if((end-e.tip).Length<=2 || CityGeometry.SegmentDistance(end,e.start,e.end,out _)<=2)
+                    if((end-e.Tip).Length<=2 || CityGeometry.SegmentDistance(end,e.Door,e.End,out _)<=2)
                     {
-                        (active??=new HashSet<CityPoint>()).Add(e.tip);
+                        (active??=new HashSet<CityPoint>()).Add(e.Tip);
                         break;
                     }
             }
@@ -226,12 +226,20 @@ namespace Orbis.Flat
                 var e=roads[i];
                 if(reservedOutlets==null || !reservedOutlets.TryGetValue(i,out var part))
                 {Add(e,false,connectingLanes?.Contains(i)==true);continue;}
-                if(!e.A.Equals(part.start))
-                    chart.Streets.Add(new CityAtlasRegion.Street(Convert(e.A),Convert(part.start),e.Kind));
-                chart.OutletTips[chart.Streets.Count]=Convert(part.tip);
-                chart.Streets.Add(new CityAtlasRegion.Street(Convert(part.start),Convert(part.end),e.Kind));
-                if(!e.B.Equals(part.end))
-                    chart.Streets.Add(new CityAtlasRegion.Street(Convert(part.end),Convert(e.B),e.Kind));
+                if(!part.Start.Equals(part.Door))
+                    chart.Streets.Add(new CityAtlasRegion.Street(Convert(part.Start),Convert(part.Door),e.Kind));
+                if(!part.Door.Equals(part.Field))
+                {
+                    chart.OutletTips[chart.Streets.Count]=Convert(part.Tip);
+                    chart.Streets.Add(new CityAtlasRegion.Street(Convert(part.Door),Convert(part.Field),e.Kind,
+                        farm:CityAtlasRegion.FarmRoad.Service));
+                }
+                if(!part.Field.Equals(part.End))
+                {
+                    chart.OutletTips[chart.Streets.Count]=Convert(part.Tip);
+                    chart.Streets.Add(new CityAtlasRegion.Street(Convert(part.Field),Convert(part.End),e.Kind,
+                        farm:OpenVillage?CityAtlasRegion.FarmRoad.Reserved:CityAtlasRegion.FarmRoad.None));
+                }
             }
             foreach(var edge in Crossings)Add(edge,true);
             Parcels.VisitFootprints(poly=>

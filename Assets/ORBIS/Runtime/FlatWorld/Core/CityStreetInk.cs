@@ -103,9 +103,9 @@ namespace Orbis.Flat
             public readonly CityPoint A, B;
             public readonly StreetClass Class;
             public readonly int Edge;
-            public readonly bool Reserved;
-            public Segment(CityPoint a, CityPoint b, StreetClass kind,int edge,bool reserved=false)
-            { A=a; B=b; Class=kind; Edge=edge; Reserved=reserved; }
+            public readonly bool Reserved,Field;
+            public Segment(CityPoint a, CityPoint b, StreetClass kind,int edge,bool reserved=false,bool field=false)
+            { A=a; B=b; Class=kind; Edge=edge; Reserved=reserved; Field=field; }
         }
 
         // Trim degree-two bends only. Quadratic fillets fit inside the reserved
@@ -115,11 +115,11 @@ namespace Orbis.Flat
             var result = new List<Segment>(g.Edges.Count);
             void Add(CityPoint a,CityPoint b,StreetClass kind,int id)
             {
-                if(layout==null || !layout.OutletSegment(id,a,b,out _,out var start,out var end))
+                if(layout==null || !layout.PrintedOutlet(id,a,b,out var run))
                 {result.Add(new Segment(a,b,kind,id));return;}
-                if(!a.Equals(start))result.Add(new Segment(a,start,kind,id));
-                result.Add(new Segment(start,end,kind,id,true));
-                if(!b.Equals(end))result.Add(new Segment(end,b,kind,id));
+                if(!run.Start.Equals(run.Door))result.Add(new Segment(run.Start,run.Door,kind,id));
+                if(!run.Door.Equals(run.Field))result.Add(new Segment(run.Door,run.Field,kind,id,field:true));
+                if(!run.Field.Equals(run.End))result.Add(new Segment(run.Field,run.End,kind,id,true));
             }
             var trim = new double[g.Nodes.Count];
             foreach (var n in g.Nodes)
@@ -173,9 +173,11 @@ namespace Orbis.Flat
             var survey = city.Site.Terrain as ICityGroundLimits;
             var g = city.Graph;
             var lines = Trace(g,detail,layout);
-            bool Pending(int id)
+            bool Pending(int id,bool field)
             {
-                if(layout==null || !layout.SurveyedOutlet(id,out var tip))return false;
+                if(layout==null)return false;
+                CityPoint tip;
+                if(!(field?layout.FarmApproach(id,out tip):layout.SurveyedOutlet(id,out tip)))return false;
                 if(openOutlets!=null)
                     foreach(var paid in openOutlets)
                         if(tip.Equals(paid))return false;
@@ -193,12 +195,17 @@ namespace Orbis.Flat
                 foreach (var s in lines)
                 {
                     if (s.Class != cls) continue;
-                    bool pending=s.Reserved && Pending(s.Edge);
+                    bool pending=s.Reserved && Pending(s.Edge,false);
+                    bool field=s.Field && Pending(s.Edge,true);
+                    if(pending && city.Site.UnwalledVillage || field && rim)continue;
                     // Regional textures are mipmapped far below their first
                     // resolution. A broad amber line survives that reduction
                     // as a false motorway. Print survey marks on details only.
                     if(pending && (!rim || !detail || mpp>1.35))continue;
-                    double r=pending?.67:radius;
+                    // Beyond the final house keep one light, narrow farm
+                    // road as far as the working headland. An open market
+                    // route retains the full trunk and its casing throughout.
+                    double r=field?Math.Max(.58,1.48/mpp):pending?.67:radius;
                     var axis=pending?(s.B-s.A).Normalized:default;
                     var a = new CityPoint((s.A.X-ox)/mpp,(s.A.Y-oy)/mpp);
                     var b = new CityPoint((s.B.X-ox)/mpp,(s.B.Y-oy)/mpp);
@@ -224,7 +231,7 @@ namespace Orbis.Flat
                                 if(survey.StopRoad(p.X,p.Y) && !(cls==StreetClass.Trunk &&
                                     city.TwinApproach(p,Math.Max(3.65,(outer+.5)*mpp))))continue;
                             }
-                            var ink=colour;
+                            var ink=field?((byte)238,(byte)229,(byte)201):colour;
                             if(pending)
                             {
                                 double course=((ox+(x+.5)*mpp)*axis.X+(oy+(y+.5)*mpp)*axis.Y)/Math.Max(9,10*mpp);

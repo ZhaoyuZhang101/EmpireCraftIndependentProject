@@ -81,6 +81,8 @@ internal static class CityAtlasRegression
             grant.Buildings.Add(new CityBuilding{Centre=centre,Axis=east,Width=10,Depth=9,
                 Footprint=CityGeometry.Quad(centre,east,5,4.5)});
             fields.Lots.Add(grant);
+            fields.Lots.Add(new CityLot{Zone=CityZone.Field,
+                Outline=CityGeometry.Quad(new CityPoint(124,24),east,13,8).ToList()});
             fields.FinishApproaches(city);
             var before=g.Encode();
             foreach(int id in new[]{west,eastId})
@@ -93,6 +95,12 @@ internal static class CityAtlasRegression
             Expect(trace.Any(s=>s.Edge==eastId && !s.Reserved && CityGeometry.SegmentDistance(centre,s.A,s.B,out _)<14.1) &&
                 trace.Any(s=>s.Edge==west && s.Reserved && (s.B-s.A).Length>200),"field road lost its last doorstep");
             var paid=new[]{east*230};
+            var farm=trace.Single(s=>s.Edge==eastId && s.Field);
+            Expect(!farm.Reserved && Math.Abs(farm.A.X-71.5)<.001 && farm.B.X>110 && farm.B.X<150 &&
+                !trace.Any(s=>s.Edge==west && s.Field),"field access does not start at the final home");
+            Expect(fields.PrintedOutlet(eastId,east*105,east*75,out var section) &&
+                section.Door.Equals(east*75) && section.Field.Equals(east*105) &&
+                !fields.PrintedOutlet(eastId,east*5,east*46,out _),"cropped sheet moved the farm entrance");
             byte[] Map(CityPoint[] opened)=>CityMapRaster.Render(city,fields,256,256,true,openOutlets:opened);
             var closedMap=Map(null);var paidMap=Map(paid);
             bool Diff(int x)
@@ -100,7 +108,7 @@ internal static class CityAtlasRegression
                 int i=4*(128*256+128+x/2);
                 return closedMap[i]!=paidMap[i] || closedMap[i+1]!=paidMap[i+1];
             }
-            Expect(!Diff(-182) && !Diff(60) && Diff(182) && Map(null).SequenceEqual(closedMap),
+            Expect(!Diff(-182) && !Diff(60) && Diff(96) && Diff(182) && Map(null).SequenceEqual(closedMap),
                 "paid approach switched the opposite door or left a stray branch");
             Expect(g.Connected(g.FindNode(default,.01),g.FindNode(east*230,.01)) &&
                 g.Connected(g.FindNode(default,.01),g.FindNode(east*(-230),.01)) &&

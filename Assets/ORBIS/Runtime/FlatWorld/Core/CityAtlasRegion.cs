@@ -12,13 +12,17 @@ namespace Orbis.Flat
         public readonly int Origin;
         public CityAtlasRegion(int origin=-1){Origin=origin;}
 
+        public enum FarmRoad : byte { None, Service, Reserved }
+
         public readonly struct Street
         {
             public readonly CityPoint A,B;
             public readonly StreetClass Kind;
             public readonly bool Bridge,Intercity,Connector;
-            public Street(CityPoint a,CityPoint b,StreetClass kind,bool bridge=false,bool intercity=false,bool connector=false)
-            {A=a;B=b;Kind=kind;Bridge=bridge;Intercity=intercity;Connector=connector;}
+            public readonly FarmRoad Farm;
+            public Street(CityPoint a,CityPoint b,StreetClass kind,bool bridge=false,bool intercity=false,
+                bool connector=false,FarmRoad farm=FarmRoad.None)
+            {A=a;B=b;Kind=kind;Bridge=bridge;Intercity=intercity;Connector=connector;Farm=farm;}
         }
 
         public readonly struct Town
@@ -77,7 +81,8 @@ namespace Orbis.Flat
                 // The paid alignment can end at the printed sheet boundary
                 // partway down a long, split founding trunk.
                 foreach(var road in map.streets)
-                    if(road.Reserved && map.layout.SurveyedOutlet(road.Edge,out var tip))Inspect(road.A,road.B,tip);
+                    if(road.Reserved && map.layout.SurveyedOutlet(road.Edge,out var tip) ||
+                       road.Field && map.layout.FarmApproach(road.Edge,out tip))Inspect(road.A,road.B,tip);
                 foreach(var pair in region.OutletTips)
                 {
                     var e=region.Streets[pair.Key];
@@ -86,6 +91,11 @@ namespace Orbis.Flat
             }
 
             bool Pending(CityPoint tip)=>connectedOutlets?.Contains(tip)!=true;
+            void FieldRoad(CityPoint a,CityPoint b,bool rim)
+            {
+                if(!rim)Line(a,b,Math.Max(design*.58,1.48*scale),0xEEE5C9,1);
+            }
+
             void PlotSurvey(CityPoint a,CityPoint b,bool rim)
             {
                 if(!rim || LogicalScale<.16)return;
@@ -119,7 +129,11 @@ namespace Orbis.Flat
                 {
                     var road=map.region.Streets[index];
                     if(map.region.OutletTips.TryGetValue(index,out var tip) && Pending(tip))
-                    {PlotSurvey(road.A,road.B,rim);continue;}
+                    {
+                        if(road.Farm==CityAtlasRegion.FarmRoad.Service)FieldRoad(road.A,road.B,rim);
+                        else if(road.Farm==CityAtlasRegion.FarmRoad.None)PlotSurvey(road.A,road.B,rim);
+                        continue;
+                    }
                     var type=road.Kind;
                     if(type==StreetClass.Lane && LogicalScale<.16 && !road.Connector)continue;
                     double r=RoadRadius(type);

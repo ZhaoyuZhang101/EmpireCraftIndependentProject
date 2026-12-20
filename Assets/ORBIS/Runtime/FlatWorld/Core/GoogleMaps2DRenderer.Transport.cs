@@ -38,7 +38,12 @@ namespace Orbis.Flat
                         {
                             if(seg.Class!=kind || smallLanes && !map.connectingLanes.Contains(seg.Edge))continue;
                             if(seg.Reserved && map.layout.SurveyedOutlet(seg.Edge,out var tip) && Pending(tip))
-                            {PlotSurvey(seg.A,seg.B,rim);continue;}
+                            {
+                                if(!map.city.Site.UnwalledVillage)PlotSurvey(seg.A,seg.B,rim);
+                                continue;
+                            }
+                            if(seg.Field && map.layout.FarmApproach(seg.Edge,out tip) && Pending(tip))
+                            {FieldRoad(seg.A,seg.B,rim);continue;}
                             bool main=map.rings[seg.Edge] || kind==StreetClass.Expressway;
                             int rgb=main?(rim?0xDDA367:0xFCD6A4):rim?0xBDC4CA:0xFFFFFF;
                             Line(seg.A,seg.B,rim?radius:radius-stroke,rgb,kind==StreetClass.Lane?.84:1);
@@ -51,6 +56,7 @@ namespace Orbis.Flat
                     {
                         if(seg.Class==StreetClass.Rail || seg.Class==StreetClass.Lane && LogicalScale<.65)continue;
                         if(seg.Reserved && map.layout.SurveyedOutlet(seg.Edge,out var tip) && Pending(tip))continue;
+                        if(seg.Field && map.layout.FarmApproach(seg.Edge,out tip) && Pending(tip))continue;
                         double radius=radii[(int)seg.Class];
                         float live=observed!=null && seg.Edge<observed.Length?observed[seg.Edge]:0;
                         Line(seg.A,seg.B,Math.Max(.63*design,radius*.67),

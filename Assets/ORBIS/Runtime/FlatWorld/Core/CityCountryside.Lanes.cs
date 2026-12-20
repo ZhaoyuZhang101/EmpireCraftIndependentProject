@@ -5,6 +5,22 @@ namespace Orbis.Flat
 {
     public sealed partial class CityLayout
     {
+        struct FarmUse
+        {
+            internal double fromA,fromB,doorA,doorB;
+            internal bool used,occupied;
+            internal void Serve(double a,double b,bool door)
+            {
+                fromA=used?Math.Min(fromA,a):a;
+                fromB=used?Math.Min(fromB,b):b;
+                used=true;
+                if(!door)return;
+                doorA=occupied?Math.Min(doorA,a):a;
+                doorB=occupied?Math.Min(doorB,b):b;
+                occupied=true;
+            }
+        }
+
         // GrowVillage surveys room for future grants. Publish the lanes only
         // after assigning the farms and doors. Replaying an earlier survey
         // still uses the full, untrimmed reservation and the original seed.
@@ -15,7 +31,7 @@ namespace Orbis.Flat
             int original=graph.Nodes.Count,changed=0;
             // Distances that can safely be removed at either end. Keep
             // these on the detached survey, outside the saved street graph.
-            var access=new (double fromA,double fromB,bool used)[graph.Edges.Count];
+            var access=new FarmUse[graph.Edges.Count];
             (StreetEdge street,double at,double distance) Nearest(CityPoint point,CityBuilding door=null)
             {
                 StreetEdge street=null;
@@ -39,20 +55,18 @@ namespace Orbis.Flat
                 }
                 return (street,at,best);
             }
-            void Serve(StreetEdge street,double at,double run)
+            void Serve(StreetEdge street,double at,double run,bool door)
             {
                 if(street==null || street.Class is not (StreetClass.Lane or StreetClass.Trunk))return;
                 double span=(graph.PB(street)-graph.PA(street)).Length;
-                var old=access[street.Id];
-                access[street.Id]=(Math.Min(old.used?old.fromA:span,at*span-run),
-                    Math.Min(old.used?old.fromB:span,(1-at)*span-run),true);
+                access[street.Id].Serve(at*span-run,(1-at)*span-run,door);
             }
             foreach(var lot in Lots)
             {
                 foreach(var home in lot.Buildings)
                 {
                     var door=Nearest(home.Centre,home);
-                    Serve(door.street,door.at,home.Width*.5+(home.VillageWork!=CountryTrade.None?6:3.5));
+                    Serve(door.street,door.at,home.Width*.5+(home.VillageWork!=CountryTrade.None?6:3.5),true);
                 }
                 if(lot.Zone==CityZone.Field || lot.Zone==CityZone.Park)
                 {
@@ -65,7 +79,7 @@ namespace Orbis.Flat
                         var route=Nearest(p);
                         if(route.distance<best.distance)best=route;
                     }
-                    Serve(best.street,best.at,2.5);
+                    Serve(best.street,best.at,2.5,false);
                 }
             }
             // Remove consecutive unserved leaves up to the first occupied

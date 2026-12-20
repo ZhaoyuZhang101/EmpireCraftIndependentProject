@@ -167,7 +167,8 @@ internal static class CountryRegression
         }
         int served=0,ruralAddresses=0,doors=0,backwards=0;
         int paths=0,courts=0,surveyedTails=0,partialTails=0;
-        double unbuilt=0;
+        double unbuilt=0,fieldMetres=0;
+        int fieldArms=0;
         void CheckFrontages(CityGrowth city,CityLayout layout)
         {
             var g=city.Graph;
@@ -182,11 +183,12 @@ internal static class CountryRegression
                 {
                     if(!e.Alive || e.Bridge || e.Class==StreetClass.Rail)continue;
                     var a=g.PA(e);var b=g.PB(e);
-                    if(layout.OutletSegment(e.Id,a,b,out _,out var start,out var end))
+                    if(layout.PrintedOutlet(e.Id,a,b,out var run))
                     {
-                        if(!a.Equals(start))b=start;
-                        else if(!b.Equals(end))a=end;
-                        else continue;
+                        // A farm branch, like a survey, cannot substitute
+                        // for the full-width street serving the last home.
+                        a=run.Start;b=run.Door;
+                        if(a.Equals(b))continue;
                     }
                     if(Math.Abs(CityPoint.Dot(home.Axis,(b-a).Normalized))<.9999)continue;
                     double d=CityGeometry.SegmentDistance(home.Centre,a,b,out double t);
@@ -330,6 +332,22 @@ internal static class CountryRegression
             int changed=map.FinishApproaches(city);
             foreach(var e in g.Edges)
             {
+                if(e.Alive && map.PrintedOutlet(e.Id,g.PA(e),g.PB(e),out var run))
+                {
+                    double market=(run.Door-run.Start).Length;
+                    double farm=(run.Field-run.Door).Length;
+                    double survey=(run.End-run.Field).Length;
+                    Check(Math.Abs(market+farm+survey-(g.PA(e)-g.PB(e)).Length)<1e-6 &&
+                        map.PrintedOutlet(e.Id,g.PB(e),g.PA(e),out var mirrored) &&
+                        (mirrored.Door-run.Door).Length<1e-6 && (mirrored.Field-run.Field).Length<1e-6,
+                        "reversed approach created a gap or duplicate section");
+                    if(farm>.001)
+                    {
+                        fieldArms++;fieldMetres+=farm;
+                        Check(e.Era==0 && e.Class==StreetClass.Trunk && !e.Bridge &&
+                            map.FarmApproach(e.Id,out var tip) && tip.Equals(run.Tip),"lost field arm identity");
+                    }
+                }
                 if(!e.Alive || !map.OutletSegment(e.Id,g.PA(e),g.PB(e),out _,out var startPoint,out var endPoint))continue;
                 Check(e.Class==StreetClass.Trunk && !e.Bridge && e.Era==0,"survey swallowed a lane or bridge");
                 surveyedTails++;unbuilt+=(endPoint-startPoint).Length;
@@ -381,6 +399,8 @@ internal static class CountryRegression
         Console.WriteLine($"Village lanes in {villages} surveys revised={edits}, metres={beforeMetres:F0}->{afterMetres:F0} shortened={saved} unsupported={unsupported} new loops={loops}");
         Console.WriteLine($"Published field and pasture grants checked={fieldsChecked} road intrusions={intrusions}");
         Console.WriteLine($"Reserved market approaches={surveyedTails} partial={partialTails} metres={unbuilt:F1}");
+        Console.WriteLine($"Field access arms={fieldArms} metres={fieldMetres:F1}");
+        Check(fieldArms>0 && fieldMetres>100,"field-only approaches still look like through roads");
         Check(surveyedTails>villages && partialTails>0 && unbuilt>villages*100,"unserved market trunk shown as a through road");
         Check(fieldsChecked>villages && intrusions==0,"published road runs through a cultivated strip");
         Check(loops>0,"no court ever closed behind a mature row of houses");
