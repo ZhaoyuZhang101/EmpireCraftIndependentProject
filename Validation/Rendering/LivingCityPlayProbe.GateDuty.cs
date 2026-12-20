@@ -332,6 +332,8 @@ namespace Orbis.Flat
             var roads=view.Rings.Where(r=>r.Rank==0)
                 .SelectMany(r=>r.Portals.Where(g=>view.DutyGate(r,g)).Select(g=>view.MarketApproach(r,g)))
                 .Where(l=>l.Available).OrderByDescending(l=>l.Carts).ToArray();
+            var trader=await FindMarketTraffic(true);
+            Check(trader.Carts>0,"no same-camera view of an arriving driver, horse and load beyond both sides of a gate");
             var actual=await FindMarketTraffic();
             Check(actual.Carts>0,"no rendered morning cart on a surveyed gate road");
             int ticks=0,admitted=0,declined=0;
@@ -387,9 +389,55 @@ namespace Orbis.Flat
                 $"cartLane={actual.Carts} referenceRoads=3 ticks={ticks} admitted={admitted} turned={declined}");
         }
 
-        // Use a separate, real trading town if the capital is all alleys.
-        // The cart must be drawn on the selected road in all three samples.
-        static async Task<CityWatchApproach> FindMarketTraffic()
+        // Compare with the same paused frame and the market layer hidden.
+        // Only the actual street render is saved. Keep the same driver,
+        // axle position and shutter angle across the two reference draws.
+        static bool CartPortrait(LivingCitySurface view,CityStreetWallPlan.Portal gate,CityWatchApproach lane,
+            TownCrowdResident driver,bool waiting,float angle,string name)
+        {
+            var at=view.FirstMarketCart;
+            var frame=view.Frame;
+            var facing=new Vector3((float)-lane.Out.X,0,(float)-lane.Out.Y);
+            var photo=Shot(name,true);
+            var before=view.Opening(gate.Face);
+            bool visits=CityWatchPresentation.MarketVisits;
+            Color32[] bare;
+            try
+            {
+                CityWatchPresentation.MarketVisits=false;
+                view.Tick(nav,demo.CityMaps,site,angle,0,view.Town,0);
+                bare=Shot(null,true);
+            }
+            finally
+            {
+                CityWatchPresentation.MarketVisits=visits;
+                view.Tick(nav,demo.CityMaps,site,angle,0,view.Town,0);
+            }
+            Check(view.LeadCart(gate.Centre,waiting)==driver && view.FirstMarketCart==at &&
+                view.Opening(gate.Face)==before,"reference draw displaced cart or gate");
+            int Ink(float forward,float height,float width,float half)
+            {
+                var p=frame.Screen(at+facing*forward+Vector3.up*height);
+                int w=Mathf.CeilToInt(frame.PixelsPerMetre*width),h=Mathf.CeilToInt(frame.PixelsPerMetre*half);
+                int x=(int)p.x,y=(int)p.y,count=0;
+                if(x<w || y<h || x+w>cam.pixelWidth || y+h>cam.pixelHeight)return 0;
+                for(int j=y-h;j<y+h;j++)
+                for(int i=x-w;i<x+w;i++)
+                {
+                    int n=cam.pixelWidth*j+i;
+                    var a=photo[n];var b=bare[n];
+                    if(Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)>32)count++;
+                }
+                return count;
+            }
+            int torso=Ink(.41f,1.96f,.22f,.29f),load=Ink(-.83f,1.05f,.48f,.34f),horse=Ink(1.6f,1.2f,.25f,.30f);
+            Report($"CART PHOTO {name} centre={frame.Screen(at)} pixels(driver/load/horse)={torso}/{load}/{horse}");
+            return torso>=45 && load>=100 && horse>=50;
+        }
+
+        // Find an exterior-facing approach in the same campaign. Retain
+        // the compact one-cart market as a separate stop and restart test.
+        static async Task<CityWatchApproach> FindMarketTraffic(bool portrait=false)
         {
             var original=site;
             int originalEra=CityMapLayer.PreviewEra;
@@ -399,7 +447,9 @@ namespace Orbis.Flat
             catalogue.Refresh();
             try
             {
-                foreach(var (key,era) in new[]{(53,2),(4,2),(5,1),(53,3),(4,3)})
+                var stops=portrait?new[]{(original.Key,2),(15,2),(1,2),(6,2),(5,1),(4,1),(4,3),(original.Key,1)}:
+                    new[]{(53,2),(4,2),(5,1),(53,3),(4,3)};
+                foreach(var (key,era) in stops)
                 {
                     site=catalogue.Sites.FirstOrDefault(s=>s.Key==key);
                     if(site==null)continue;
@@ -434,11 +484,29 @@ namespace Orbis.Flat
                         pairs++;
                     }
                     Report($"MARKET search site={key} era={era} roads={roads.Length} separatePairs={pairs}");
-                    foreach(var (gate,lane) in roads)
+                    var forward=view.Frame.Forward;
+                    double Facing(CityPoint normal)=>-(forward.x*normal.X+forward.z*normal.Y)/
+                        Math.Max(.001,Math.Sqrt(forward.x*forward.x+forward.z*forward.z));
+                    var candidates=portrait?roads.Where(r=>Facing(r.gate.Outside)>.08 && Facing(r.lane.Out)>0)
+                        .OrderByDescending(r=>r.lane.Inner>=13)
+                        .ThenBy(r=>Math.Abs(Facing(r.lane.Out)-.53)).ToArray():roads;
+                    if(portrait)Report("CART APPROACH "+string.Join(" ",roads.Select(r=>
+                        $"s{r.gate.Section} face={Facing(r.gate.Outside):F2} lane={Facing(r.lane.Out):F2} inner={r.lane.Inner:F1}m")));
+                    foreach(var (gate,lane) in candidates)
                     {
-                        var target=lane.Point(lane.Park-.6);
+                        double inside=Math.Min(portrait?13:8,lane.Inner-3.4);
+                        var target=lane.Point(portrait?(lane.Park-inside)*.5:lane.Park-.6);
+                        float ppm=16;
+                        if(portrait)
+                        {
+                            var span=new Vector3((float)lane.Out.X,0,(float)lane.Out.Y)*(float)(lane.Park+inside);
+                            float w=Mathf.Abs(Vector3.Dot(view.Frame.Right,span))+11;
+                            float h=Mathf.Abs(Vector3.Dot(view.Frame.Up,span))+9;
+                            ppm=Mathf.Min(52,Mathf.Min(cam.pixelWidth/w,cam.pixelHeight/h));
+                        }
+                        string prefix=portrait?"gate-duty-trader-":"gate-duty-market-";
                         await CentreOn(site.Offset(new Vector2((float)target.X,(float)target.Y)*
-                            CityViewTerrain.TownMetresPerCityMetre),ppt*16);
+                            CityViewTerrain.TownMetresPerCityMetre),ppt*ppm);
                         if(!Focused())break;
                         int stage=town.NightStageOverride,bit=1<<gate.Face;
                         double time=town.GameDay;
@@ -463,36 +531,56 @@ namespace Orbis.Flat
                             int waiting=view.WaitingCarts;
                             var station=view.FirstMarketCart;
                             Check((view.BlockMask&bit)!=0 && view.Opening(gate.Face)<.005f,"unsecured gate before dawn");
-                            Shot("gate-duty-market-line");
-                            Clock(6.01);Clock(6.12);
+                            var camera=view.Frame;
+                            if(portrait)
+                            {
+                                if(!CartPortrait(view,gate,lane,driver,true,angle,prefix+"line"))continue;
+                            }
+                            else Shot(prefix+"line");
+                            int samples=0;
+                            float step=0;
+                            var last=station;
+                            void Follow(double hour)
+                            {
+                                Clock(hour);
+                                Check(view.LeadCart(gate.Centre,false)==driver,"lost the cart beneath the gatehouse");
+                                Check(view.Frame.Centre==camera.Centre && view.Frame.Forward==camera.Forward &&
+                                    view.Frame.PixelsPerMetre==camera.PixelsPerMetre,"camera moved while cart was entering");
+                                step=Mathf.Max(step,Vector3.Distance(last,view.FirstMarketCart));
+                                last=view.FirstMarketCart;
+                                samples++;
+                            }
+                            Clock(6.01);Follow(6.12);
                             Check((view.BlockMask&bit)==0 && view.LeadCart(gate.Centre,false)==driver,
                                 "market gate did not release the waiting driver");
                             float first=Vector3.Distance(station,view.FirstMarketCart);
                             Check(first>.4f && view.GateOccupied(gate.Face),"cart did not start its approach");
+                            if(portrait)Shot(prefix+"release");
                             ordered=view.ToggleGate(gate.Face);
                             Check(ordered,"gate order while a market cart was crossing");
-                            Clock(6.32);
+                            for(int k=1;k<=4;k++)Follow(6.12+k*.05);
                             Check((view.BlockMask&bit)!=0 && view.GateMotion(gate.Face).CanCross &&
                                 view.LeadCart(gate.Centre,false)==driver,"cart vanished or gate closed on the cart");
                             float distance=Vector3.Distance(station,view.FirstMarketCart);
                             Check(Mathf.Abs(distance-4.8875f)<.1f,"gate order displaced the leading cart");
-                            Shot("gate-duty-market-admission");
+                            Shot(prefix+"admission");
                             // The lintel can hide the whole cart. Follow
                             // this driver until he emerges on the inside.
-                            double inside=Math.Min(8,lane.Inner-3.4);
                             double until=6.07+(lane.Park+inside)/(3.91*FlatSolarClock.SecondsPerDayAtNormalSpeed/24);
-                            for(double at=6.37;at<until;at+=.05)
-                            {
-                                Clock(at);
-                                Check(view.LeadCart(gate.Centre,false)==driver,"lost the cart beneath the gatehouse");
-                            }
-                            Clock(until);
+                            for(double at=6.37;at<until;at+=.05)Follow(at);
+                            Follow(until);
                             Check(view.LeadCart(gate.Centre,false)==driver &&
                                 Mathf.Abs(Vector3.Distance(station,view.FirstMarketCart)-(float)(lane.Park+inside))<.1f,
                                 "same cart did not emerge on the inside road");
-                            Shot("gate-duty-market-inside");
+                            Check(step<=1.01f,"market cart skipped over a part of the road");
+                            if(portrait)
+                            {
+                                if(!CartPortrait(view,gate,lane,driver,false,angle,prefix+"inside"))continue;
+                            }
+                            else Shot(prefix+"inside");
                             Report($"MARKET rendered site={key} era={era} section={gate.Section} capacity={lane.Carts} " +
-                                $"waiting={waiting} first={first:F2} closing={distance:F2} inside={inside:F2} sameDriver=True");
+                                $"waiting={waiting} first={first:F2} closing={distance:F2} inside={inside:F2} sameDriver=True " +
+                                $"exterior={portrait} samples={samples} maxStep={step:F3}m");
                             return lane;
                         }
                         finally
