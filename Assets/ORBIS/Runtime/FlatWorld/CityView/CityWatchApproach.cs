@@ -100,27 +100,34 @@ namespace Orbis.Flat
             internal VisitStep Advance(CityWatchApproach lane,double hour,int slot,bool pass)
             {
                 bool fresh=!known || hour<lastHour || hour-lastHour>.75 || (lastHour<14)!=(hour<14);
-                bool wait=!pass && !fresh && Last.Visible && Last.Distance>=lane.Park-.001 &&
-                    (Last.Returning || phase>=5.41);
-                if(fresh)
-                    phase=!pass && hour<14 ? Math.Min(hour,6) : hour;
-                else if(!wait)phase+=hour-lastHour;
+                double next=fresh ? hour : phase+hour-lastHour;
+                // Carts keep rolling to their own inspection bay before
+                // dawn. The last family member is at the front of the line,
+                // so all three pause together with their original spacing.
+                double hold=hour<14 ? 6.07+slot*.143 :
+                    18.96-(lane.Inner-.62+lane.Park+4.8)/(SecondsPerHour*3.31);
+                bool waiting=false;
+                if(!pass && next>=hold)
+                {
+                    if(fresh || phase<=hold) {next=hold;waiting=true;}
+                    else if(Last.Visible && Last.Distance>=lane.Park-.001)
+                    {
+                        // Never pull back a traveller already past the gate.
+                        next=phase;
+                        waiting=true;
+                    }
+                }
                 known=true;
                 lastHour=hour;
-                var next=lane.Visit(phase,slot,true,6);
-                if(!pass && !fresh && !Last.Visible && next.Visible && next.Distance<lane.Park)
-                {
-                    // A still unseen arrival cannot start inside a closed
-                    // door on the first frame of its service.
-                    phase-=hour>=14 ? (lane.Park-next.Distance)/(SecondsPerHour*3.31) : 0;
-                    next=lane.Visit(phase,slot,true,6);
-                }
-                Last=wait ? new VisitStep(Last.Distance,Last.Returning,true) : next;
+                phase=next;
+                var step=lane.Visit(phase,slot,true,6);
+                Last=waiting && step.Visible ? new VisitStep(step.Distance,step.Returning,true) : step;
                 return Last;
             }
 
             internal bool Committed(CityWatchApproach lane,double hour) =>
-                Last.Visible && !Last.Waiting && Math.Abs(hour-lastHour)<.5 &&
+                Last.Visible && !Last.Waiting && hour>=lastHour && hour-lastHour<.5 &&
+                (Last.Returning ? hour<19 : hour<=10) &&
                 Last.Distance<lane.Park-.001 && Last.Distance>(Last.Returning?-1.72:-3.19);
         }
 

@@ -16,6 +16,111 @@ namespace Orbis.Flat
         internal bool SameGateParty(TownCrowdResident[] people,Commuter[] cars)=>
             people.SequenceEqual(residents) && cars.SequenceEqual(Riders);
 
+        // Keep the live town untouched. Exercise its surveyed gate geometry
+        // with the shipped driver and pedestrian clocks on a straight approach.
+        // A car-free era still needs to catch regressions in either direction.
+        internal string CheckGateCrossing(CityStreetWallPlan.Portal door)
+        {
+            int bit=1<<door.Face;
+            var measured=reservationsAtGates.First(g=>g.Bit==bit && g.Inside(door.Centre,.01));
+            int stopped=0,exited=0,samples=0;
+            float maxFoot=0,maxDrive=0;
+            foreach(int sign in new[]{-1,1})
+            for(int mode=0;mode<3;mode++)
+            {
+                var test=new LivingCitySurface(this){site=site,plan=plan,closedSides=bit};
+                test.reservationsAtGates.Add(measured);
+                var centre=Plane(door.Centre);
+                var axis=Plane(door.Outside)*sign;
+                var start=centre-axis*120;
+                var finish=centre+axis*120;
+                Commuter car=null;
+                TownCrowdResident walker=null;
+                if(mode==0)
+                {
+                    var route=new TownCrowdRoute(new[]{start,centre,finish},TownDistrict.Housing,0,0,null,false);
+                    // Pick a registered itinerary whose two stops actually
+                    // straddle this door. Begin on a normal outward step.
+                    for(uint seed=80;seed<140 && walker==null;seed++)
+                    {
+                        var candidate=new TownCrowdResident(site,0,null,route,seed,false);
+                        if(candidate.NextStride(159,false)<=159)continue;
+                        for(int n=0;n<600;n++)
+                        {
+                            candidate.ComputeScheduledState(n,out float at,out _,out bool back,out bool rest);
+                            if(back || rest || at<68 || at>77)continue;
+                            walker=candidate;
+                            test.streetTime=n;
+                            break;
+                        }
+                    }
+                    if(walker==null)throw new InvalidOperationException("no crossing errand");
+                    test.residents.Add(walker);
+                }
+                else
+                {
+                    var line=new CityStreetTransit.Line();
+                    line.Add(start);line.Add(finish);line.Add(start);
+                    car=new Commuter {Line=line,Bus=mode==2,S=70,ToStop=210,Occupants=1};
+                    line.Sample(car.S,out car.At,out car.Dir);
+                    test.Riders.Add(car);
+                }
+                var delay=new[]{.16f,.013f,.12f,.08f};
+                Vector2 previous=default;
+                bool released=false,occupied=false,departed=false;
+                int waiting=0;
+                for(int n=0;n<2100;n++)
+                {
+                    float dt=test.streetDelta=delay[n%delay.Length];
+                    test.streetTime+=dt;
+                    Vector2 point;
+                    if(car!=null)
+                    {
+                        test.TickCommute(dt);
+                        point=car.At;
+                    }
+                    else
+                    {
+                        test.ClearWalkers();
+                        walker.ComputeScheduledState(test.streetTime-walker.TrafficWait,out var travel,out var lane,
+                            out var returning,out var stationary);
+                        walker.Route.SampleLocal(travel,lane,out walker.Position,out var face,out var side);
+                        test.WaitAtDoor(walker,in test.walkers[0],ref travel,ref lane,ref returning,
+                            ref face,ref side,ref stationary);
+                        test.RememberWalker(0,walker,returning?-face:face,travel,false,false,returning,lane);
+                        point=walker.Position;
+                    }
+                    float stride=n==0 ? 0 : Vector2.Distance(previous,point);
+                    samples++;
+                    float limit=car==null ? walker.Stride : car.Bus ? 7.22f : 8.8f;
+                    if(stride>dt*limit+.002f)throw new InvalidOperationException($"gate teleport {stride}m in {dt}s");
+                    if(car==null)maxFoot=Mathf.Max(maxFoot,stride);else maxDrive=Mathf.Max(maxDrive,stride);
+                    bool inDoor=measured.Inside(OnLot(point),car==null ? .39f : car.Half+.18f);
+                    if(!released)
+                    {
+                        if(inDoor)throw new InvalidOperationException("entered reserved door");
+                        if(n>0 && stride<.0001f)waiting++;
+                        else waiting=0;
+                        if(waiting==16){test.closedSides=0;released=true;stopped++;}
+                    }
+                    else if(inDoor)
+                    {
+                        if(!test.ClearingDoor(bit))throw new InvalidOperationException("closing on traffic");
+                        test.closedSides=bit;occupied=true;
+                    }
+                    else if(occupied && Vector2.Dot(point-centre,axis)>0)
+                    {
+                        if(test.ClearingDoor(bit))throw new InvalidOperationException("stale crossing");
+                        departed=true;exited++;break;
+                    }
+                    previous=point;
+                }
+                if(!departed)throw new InvalidOperationException($"gate stuck sign={sign} mode={mode} wait={waiting}");
+            }
+            return $"PASSAGE measured={door.Centre} directions=2 stop={stopped} clear={exited} steps={samples} " +
+                $"maxFoot={maxFoot:F3}m maxDrive={maxDrive:F3}m";
+        }
+
         internal bool DutyGate(CityStreetWallPlan ring,CityStreetWallPlan.Portal gate) =>
             !Fallen(ring) && !ring.GateLost(gate,Damage(ring)) && !gate.WaterGate && !SharedElsewhere(ring,gate.Centre)
             && (!surveyedGates.TryGetValue(gate.Centre,out var works) || !works.Water);
@@ -102,9 +207,17 @@ namespace Orbis.Flat
                         "a shutter order replaced a route, a rider, or a resident");
                 }
                 Report($"GATE continuity orders=4 pedestrians={people.Length} cars={cars.Length} sameObjects=True");
+                Report(view.CheckGateCrossing(gate));
+                await CentreOn(point,ppt*45);
+                var nearby=view.CheckDuty(unit.id);
+                Check(nearby.visible>0 && nearby.picked>0 && view.SentryNumbers().All(n=>numbers.Contains(n)),
+                    "zoom changed the unit on duty");
+                Shot("gate-duty-portrait");
                 unit.task="march";
                 await Frames(2);
                 Check(view.CheckDuty(unit.id)==(0,0,0,0),"marching formation left a copy at the gate");
+                Shot("gate-duty-withdrawn");
+                await CentreOn(point,ppt*12);
                 Shot("gate-duty-deployed");
                 unit.task="defend";unit.sector_city_id=city.Id;unit.target_zone_id=site.Tile;
                 await Frames(2);

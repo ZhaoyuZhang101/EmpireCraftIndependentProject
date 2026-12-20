@@ -28,13 +28,27 @@ namespace Orbis.Flat
 
         internal bool Entering(CityPoint start,CityPoint finish,double radius)
         {
-            if(Inside(start,radius))return false;
-            if(Inside(finish,radius))return true;
-            // Also stop an unusually long step that traverses both edges.
-            if(Math.Abs(finish.X-start.X)+Math.Abs(finish.Y-start.Y)<2.5)return false;
-            var arm=axis.Perp*(half+radius);
-            var edge=centre-axis*(1.25+radius);
-            return CityGeometry.Intersect(start,finish,edge-arm,edge+arm,out _,out _);
+            var a=start-centre;
+            double x=CityPoint.Dot(a,axis),y=CityPoint.Cross(a,axis);
+            double left=-1.25-radius,right=outside+radius,side=half+radius;
+            if(x>left && x<right && Math.Abs(y)<side)return false;
+            var b=finish-centre;
+            double u=CityPoint.Dot(b,axis),v=CityPoint.Cross(b,axis);
+            if(x<=left && u<=left || x>=right && u>=right || y<=-side && v<=-side || y>=side && v>=side)
+                return false;
+            // Clip the whole step, including short oblique cuts through
+            // a corner with both feet outside the doorway.
+            double first=0,last=1;
+            return Clip(x,u,left,right,ref first,ref last) && Clip(y,v,-side,side,ref first,ref last);
+        }
+
+        static bool Clip(double from,double to,double min,double max,ref double first,ref double last)
+        {
+            if(from==to)return from>min && from<max;
+            double a=(min-from)/(to-from),b=(max-from)/(to-from);
+            first=Math.Max(first,Math.Min(a,b));
+            last=Math.Min(last,Math.Max(a,b));
+            return first<last;
         }
     }
 }
