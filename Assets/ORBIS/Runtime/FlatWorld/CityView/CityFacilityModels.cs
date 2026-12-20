@@ -25,8 +25,11 @@ namespace Orbis.Flat
             bool port = kind == CityBuildingKind.FishingDock || kind == CityBuildingKind.NavalDockyard;
             if (!port && kind != CityBuildingKind.FishingBoat)
                 b.Box(0, .13f, 0, width, .28f, depth, Stone, kind == CityBuildingKind.FarmGranary ? Turf : YardClay);
-            if (!finest)
-                BuildFacilityShell(b,kind,tier,period,progress,family,width,depth);
+            if (kind==CityBuildingKind.Academy && progress==0)
+                Fit(TownArchitecture.AcademyPrototype(TownArchitecture.ResolveAcademyStyle(family),tier,!finest),
+                    0,1,width*.88f,depth*.86f,.4f);
+            else if (!finest)
+                BuildFacilityShell(b,kind,period,progress,family,width,depth);
             else if (progress > 0)
             {
                 b.Box(0, .4f, 2, width * .7f, .6f, depth * .53f, Stone, Concrete);
@@ -119,10 +122,6 @@ namespace Orbis.Flat
                         break;
                     case CityBuildingKind.TimberYard:
                         Regional(TownBuildingKind.Workshop, -3, 3, 15, 8); Stack(-5, -6, 8); FrameHoist(7, -3, 5); break;
-                    case CityBuildingKind.Academy:
-                        var college = TownArchitecture.Academy(null, family, tier, false);
-                        Fit(college.GetComponent<MeshFilter>().sharedMesh, 0, 1, width * .88f, depth * .86f, .4f);
-                        CityViewStage.Free(college); break;
                     case CityBuildingKind.Quarry:
                         for (int i = 0; i < 3; i++)
                             b.Box(-2 - i * 1.7f, i * .9f + .4f, 1 + i, 16 - i * 3, 1, 14 - i * 3, i == 1 ? Slate : Stone, Concrete);

@@ -6,7 +6,7 @@ namespace Orbis.Flat
     {
         // Coarse facilities keep their surveyed ground, piers, working bays and
         // roof skyline. Do not build a detailed mesh just to decimate it.
-        static void BuildFacilityShell(Builder b,CityBuildingKind kind,int tier,int period,int progress,
+        static void BuildFacilityShell(Builder b,CityBuildingKind kind,int period,int progress,
             string family,float width,float depth)
         {
             var style=StyleOf(family);
@@ -128,11 +128,6 @@ namespace Orbis.Flat
                     Regional(TownBuildingKind.Workshop,-3,3,15,8);
                     b.Box(-5,.4f,-5,5.7f,1.92f,2.13f,YardTimber,CutWood);
                     Hoist(7,-3,5);
-                    break;
-                case CityBuildingKind.Academy:
-                    Hall(0,1,width*.8f,depth*.52f,6+Mathf.Clamp(tier,1,3)*2);
-                    Hall(-width*.33f,-depth*.31f,width*.19f,depth*.25f,5);
-                    Hall(width*.33f,-depth*.31f,width*.19f,depth*.25f,5);
                     break;
                 case CityBuildingKind.Quarry:
                     b.Box(-2,.4f,1,16,1,14,Stone,Concrete);

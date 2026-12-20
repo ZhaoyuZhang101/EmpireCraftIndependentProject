@@ -144,6 +144,14 @@ namespace Orbis.Flat
         public static GameObject Academy(Transform parent, AcademyStyle style, int level, bool simplified)
         {
             int tier = Mathf.Clamp(level, 1, AcademyTierCount);
+            return Instance(parent, $"{style} Academy Lv{tier}",AcademyPrototype(style,tier,simplified));
+        }
+
+        // Street facilities combine this borrowed mesh with their plinth.
+        // Do not create a temporary GameObject for a bounds or geometry query.
+        internal static Mesh AcademyPrototype(AcademyStyle style,int level,bool simplified)
+        {
+            int tier=Mathf.Clamp(level,1,AcademyTierCount);
             int idx = ((int)style * AcademyTierCount + (tier - 1)) * 2 + (simplified ? 1 : 0);
             if (!academyMeshes[idx])
             {
@@ -151,7 +159,7 @@ namespace Orbis.Flat
                 BuildAcademyGeometry(art, style, tier);
                 academyMeshes[idx] = art.FinishBuilding($"{style} Academy Lv{tier}" + (simplified ? " · atlas" : " · local"));
             }
-            return Instance(parent, $"{style} Academy Lv{tier}", academyMeshes[idx]);
+            return academyMeshes[idx];
         }
 
         public static GameObject ScholarParty(Transform parent, AW3TravelTransportMode mode)
