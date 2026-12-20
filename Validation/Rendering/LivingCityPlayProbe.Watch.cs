@@ -1086,6 +1086,11 @@ namespace Orbis.Flat
                 town.WatchClockPreview=true;
                 int mask=1<<gate.Face;
                 Clock(5.40,true);
+                if(layer.GateMotion(gate.Face).CanCross)
+                {
+                    ClearGateBeforeTravel(layer,gate.Face,angle);
+                    Clock(5.40,true);
+                }
                 Check(layer.Opening(gate.Face)==0 && (layer.BlockMask&mask)!=0,"pre-dawn route open");
                 Clock(5.75,false);
                 var half=layer.GateMotion(gate.Face);
@@ -1114,13 +1119,19 @@ namespace Orbis.Flat
                 Report($"Late returns={layer.ReturningDrawn}");
                 if(layer.ReturningDrawn>0)Shot("watch-02c-return");
                 Clock(19.5,false);
+                if(layer.GateMotion(gate.Face).CanCross)
+                {
+                    ClearGateBeforeTravel(layer,gate.Face,angle);
+                    Clock(19.5,false);
+                }
                 Check(layer.ReturningDrawn==0,"visits continue through closed doors");
                 Check(Mathf.Abs(layer.Opening(gate.Face)-.5f)<.005f && (layer.BlockMask&mask)!=0,
                     "19:30 reversed gate lost its closing reservation");
                 Shot("watch-03-dusk");
                 Clock(20.02,true);
-                Check(layer.Opening(gate.Face)==0 && layer.LitTorches>0 && layer.WatchDrawn>0,"night watch not at gate");
-                Report($"Closed gate side={gate.Face}, guards={layer.WatchDrawn}, lights={layer.LitTorches}, " +
+                int present=layer.VerifyWatchRoll();
+                Check(layer.Opening(gate.Face)==0 && (layer.BlockMask&mask)!=0,"night gate not secured");
+                Report($"Closed gate side={gate.Face}, guards={layer.WatchDrawn}/{present}, lights={layer.LitTorches}, " +
                     $"quads={layer.WatchEffectQuads}, canals ready={layer.CanalReady} banks={layer.CanalBanksDrawn}, drains={layer.WaterGates}");
                 Shot("watch-04-night");
                 Clock(36,false);

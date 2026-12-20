@@ -142,6 +142,31 @@ namespace Orbis.Flat
             && (!surveyedGates.TryGetValue(gate.Centre,out var works) || !works.Water);
         internal (int,long,int,int)[] SentryNumbers()=>militaryFigures.Select(m=>m.soldier.Identity).ToArray();
 
+        internal bool GateOccupied(int face)=>ClearingDoor(1<<face);
+
+        // The ordinary city preview has no scripted garrison. An empty
+        // post is correct when the field army is elsewhere.
+        internal int VerifyWatchRoll()
+        {
+            var roll=new List<TownSoldier>();
+            int available=TownWallDefense.PresentInfantry(site.City,site.Key,site.Tile,roll,96);
+            if(effectiveGuard!=available || assignedGateSlots>available || WatchDrawn>assignedGateSlots)
+                throw new InvalidOperationException("watch exceeds the field roll");
+            var seen=new HashSet<(int,long,int,int)>();
+            int visible=0;
+            foreach(var mark in militaryFigures)
+            {
+                if(mark.soldier.Attacking)continue;
+                var number=mark.soldier.Identity;
+                if(!seen.Add(number) || !roll.Any(s=>s.Identity==number))
+                    throw new InvalidOperationException("duplicate or departed watchman");
+                if(TownFortifications.GateNames.Contains(mark.post))visible++;
+            }
+            if(visible!=WatchDrawn || visible>0 && LitTorches==0)
+                throw new InvalidOperationException("unaccounted night post or missing torch");
+            return available;
+        }
+
         internal (int active,int posted,int visible,int picked) CheckDuty(long unit)
         {
             int picked=0;
@@ -159,6 +184,27 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // The closure reserves the route at once, even if its leaves must
+        // stay open while the last walker, cart or patrol clears the sill.
+        static void ClearGateBeforeTravel(LivingCitySurface view,int face,float angle)
+        {
+            int steps=0;
+            while(view.GateOccupied(face))
+            {
+                Check(++steps<=512,"traffic stalled inside closing gate");
+                var town=view.Town;
+                view.Tick(nav,demo.CityMaps,site,angle,.16f,town,.16f);
+                Check(view.GateMotion(face).CanCross && (view.BlockMask&(1<<face))!=0,
+                    "shutter closed on an occupant or admitted new traffic");
+                // An in-flight cart also needs its market clock. Keep
+                // the scheduled 05:24 and 19:30 bell samples exact.
+                if(!town.WatchClockPreview)
+                    town.SampleNightWatch(town.GameDay+.16/FlatSolarClock.SecondsPerDayAtNormalSpeed,
+                        view.Frame.Radial*(town.IsNight?-1:1));
+            }
+            if(steps>0)Report($"GATE drained side={face} steps={steps}");
+        }
+
         static void DutyInteriorShot(string name,RenderTexture view)
         {
             var previous=RenderTexture.active;

@@ -3263,6 +3263,7 @@ namespace Orbis.Flat
                         var centre=layer.Frame.Screen(new Vector3(p.x,7,p.y));
                         Check(layer.GateAt(centre,out var face) && face==gate.Face,"cannot pick the visible gate");
                         Check(layer.Opening(face)==1 && demo.Pick(centre),"day gate interaction");
+                        ClearGateBeforeTravel(layer,face,tilt);
                         Step(.32f);
                         float mid=layer.Opening(face);
                         Check(mid>.41f && mid<.59f && (layer.BlockMask&(1<<face))!=0, "door closed discontinuously");
@@ -3274,9 +3275,11 @@ namespace Orbis.Flat
                         Check((layer.BlockMask&(1<<face))==0,"walker cannot enter open gate");
                         town.SampleNightWatch(app.CalendarDay,-up);
                         mat.SetVector("_FlatSun",-up);
+                        ClearGateBeforeTravel(layer,face,tilt);
                         Step(1);
-                        Report($"curfew side={face}, mid={mid:F2}, closed={layer.BlockMask}, watch={layer.WatchDrawn}, torches={layer.LitTorches}");
-                        Check(layer.Opening(face)==0 && layer.LitTorches>0 && layer.WatchDrawn>0,"curfew or watch absent");
+                        int present=layer.VerifyWatchRoll();
+                        Report($"curfew side={face}, mid={mid:F2}, closed={layer.BlockMask}, watch={layer.WatchDrawn}/{present}, torches={layer.LitTorches}");
+                        Check(layer.Opening(face)==0 && (layer.BlockMask&(1<<face))!=0,"curfew gate did not close");
                         Shot("night-guard");
                         town.SampleNightWatch(app.CalendarDay,up);
                         mat.SetVector("_FlatSun",sun);
