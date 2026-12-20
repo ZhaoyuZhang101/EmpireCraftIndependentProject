@@ -71,7 +71,17 @@ namespace Orbis.Flat
                     if(e.Era>1 || e.Class!=StreetClass.Lane || e.Bridge)oldApproach=false;
                     if(e.Bridge || e.Class>=StreetClass.Expressway)continue;
                     var a=g.PA(e);var b=g.PB(e);
-                    if(addresses.Blocked(a,b,g.PavedHalfWidth(e.Class)+11))return WardReach;
+                    if(addresses.Blocked(a,b,g.PavedHalfWidth(e.Class)+11))
+                    {
+                        // An industrial frontage can stop a little over a
+                        // block from the occupied ring. Allow a single short
+                        // row its missing approach across both dry setbacks.
+                        // The full land, shoulder and angular checks below
+                        // still apply to every metre of the connection.
+                        bool row=group.Count==2 && e.Era==4 && e.Class==StreetClass.Street &&
+                            (a-b).Length<=65;
+                        return row?WardReach+28:WardReach;
+                    }
                     if(oldApproach && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<57)nearStation=true;
                 }
                 // For an old service lane beside the station, only bridge

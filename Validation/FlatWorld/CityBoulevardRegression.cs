@@ -482,7 +482,8 @@ internal static class CityBoulevardRegression
     static void CheckOccupiedWard()
     {
         foreach(string limit in new[]{"clear","face","short","water","border","cliff","inner","reserve","yard",
-            "field","gate","station","rail","bridge","park","remote","no-address","joined","motorway","twin"})
+            "field","gate","station","rail","bridge","park","remote","no-address","joined","motorway","twin",
+            "industrial","outlying","suburb"})
         foreach(bool reverse in new[]{false,true})
         {
             var land=new WardTerrain{Limit=limit};
@@ -501,9 +502,10 @@ internal static class CityBoulevardRegression
             Road(b,new CityPoint(-125,160),StreetClass.Street,3);
             Road(new CityPoint(-125,-160),new CityPoint(-125,160),StreetClass.Trunk,2);
             city.Walls.Add(new CityWall{Demolished=limit!="gate",RingStreet=new(){a,default,b}});
-            double x=limit=="remote"?188:limit=="short"?13:82;
-            var tip=new CityPoint(x,0);var far=new CityPoint(x+100,0);
-            Road(tip,far,StreetClass.Street,4);
+            bool row=limit is "industrial" or "outlying" or "suburb";
+            double x=limit=="remote"?188:limit=="short"?13:limit=="outlying"?182:row?175:82;
+            var tip=new CityPoint(x,0);var far=new CityPoint(x+(row?55:100),0);
+            Road(tip,far,StreetClass.Street,(byte)(limit=="suburb"?5:4));
             int first=g.NodeAt(tip),last=g.NodeAt(far);
             if(limit=="joined")Road(a,tip,StreetClass.Street,4);
             if(limit=="rail")Road(new CityPoint(36,-180),new CityPoint(36,180),StreetClass.Rail,4);
@@ -526,7 +528,7 @@ internal static class CityBoulevardRegression
             int before=g.Edges.Count;
             layout.FinishApproaches(city);
             var made=g.Edges.Skip(before).Where(e=>e.Alive && e.Class<=StreetClass.Street).ToArray();
-            bool allowed=limit=="clear" || limit=="short" || limit=="face";
+            bool allowed=limit is "clear" or "short" or "face" or "industrial";
             if(allowed && (made.Length!=1 || made[0].Bridge || !g.Connected(first,g.FindNode(default,.1)) ||
                 g.Degree(first)!=2 || g.Degree(g.FindNode(default,.1))!=3) || !allowed && g.Edges.Count!=before ||
                 limit!="no-address" && !g.Connected(first,last))
