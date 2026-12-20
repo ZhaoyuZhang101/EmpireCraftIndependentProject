@@ -9,7 +9,8 @@ public static class Program {
     case "--city-zoning": CityZoningRegression.Run(); break;
     case "--clearing": ClearingRegression.Run(); break;
     case "--enclosures": CountryRegression.Enclosures(args); break;
-    case "--country": CountryRegression.Run(args); break;
+    case "--country": CountryRegression.Run(args); CountryRoofRegression.Run(); break;
+    case "--country-roofs": CountryRoofRegression.Run(); break;
     case "--city-rain": CityRainRegression.Run(); break;
     case "--wall-portals": return WallPortalRegression.Run(args);
     case "--climate-math": ClimateMathRegression.Run(); break;

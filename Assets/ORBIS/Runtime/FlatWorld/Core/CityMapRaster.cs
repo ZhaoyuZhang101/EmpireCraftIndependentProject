@@ -483,15 +483,38 @@ namespace Orbis.Flat
                 };
                 double tint=(FarmPlot.KeyOf(q)&3)*.043;
                 roof=Mix(roof,pale,tint);
+                bool cottage=role==CountryTrade.None &&
+                    b.Kind is CityBuildingKind.Hut or CityBuildingKind.House or CityBuildingKind.Longhouse;
+                // A dry roof on the 512px survey needs a light body after the
+                // eaves and yard are averaged into the same distant mip texel.
+                if(cottage)roof=Mix(roof,(248,227,192),.21);
                 if(role!=CountryTrade.Pasture)
-                    Fill(CityGeometry.Quad(b.Centre+new CityPoint(.57,-.59),b.Axis,b.Width*.5,b.Depth*.5),(73,62,47),93);
+                    Fill(CityGeometry.Quad(b.Centre+new CityPoint(.72,-.77),b.Axis,b.Width*.5,b.Depth*.5),(68,55,44),126);
                 Fill(q,role==CountryTrade.Pasture?((byte)175,(byte)173,(byte)113):roof);
                 var edge=Mix(roof,(57,44,35),.60);
-                Outline(q,.21,edge,.53);
+                Outline(q,.21,edge,cottage?.39:.53);
                 if(Math.Min(b.Width,b.Depth)<mpp*3)return;
                 if(role==CountryTrade.None)
                 {
-                    Rect(0,.21,.91,.43,Mix(roof,pale,.38));
+                    // Door directions flip across a street. The relief tint on
+                    // the paper follows map northwest, like the cast shadow.
+                    double light=b.Axis.Perp.Y-b.Axis.Perp.X;
+                    double side=light>=0 ? 1 : -1;
+                    double sun=Math.Min(1,Math.Abs(light));
+                    var bright=Mix(roof,(255,242,209),.36+.26*sun);
+                    var dark=Mix(roof,timber,.09+.13*sun);
+                    Rect(0,.225*side,.91,.45,bright);
+                    Rect(0,-.225*side,.91,.45,dark);
+                    if(cottage && Math.Min(b.Width,b.Depth)>mpp*7)
+                    {
+                        // Hipped ends and ridge, completely inside the deed.
+                        for(int end=-1;end<=1;end+=2)
+                        {
+                            var hip=end*(b.Axis.Y-b.Axis.X)>0 ? Mix(roof,bright,.56) : Mix(dark,timber,.20);
+                            Fill(new[]{At(.454*end,.45),At(.454*end,-.45),At(.27*end,0)},hip);
+                        }
+                        Line(At(-.26,0),At(.26,0),.10,(254,235,191),.42,214);
+                    }
                     return;
                 }
                 if(role==CountryTrade.Grain)
