@@ -384,6 +384,20 @@ internal static class CityLightRailRegression
         graph.Reserves=new CityParcelIndex();
         graph.Reserves.Add(CityGeometry.Quad(east*64,east,4,4));
         Check(Cost()==2*first,"charged a road beyond an impassable reserve");
+
+        // Even a lane will carry cars if the modern network promotes it.
+        // Use the actual, finite surface lead; its extension may be buried.
+        graph.Reserves=null;
+        Road(116,8,StreetClass.Lane,true);
+        var a=east*92;var b=east*136;
+        Check(city.SharesRailBed(a,b) && city.SharesRailBed(b,a),"unprotected shallow lane under a train");
+        Check(!city.SharesRailBed(a,east*110) && !city.SharesRailBed(east*-130,east*-88),
+            "outside the siding or ordinary 24 degree approach deferred");
+        int shared=graph.Insert(east*160,east*189,StreetClass.Street,4).Single();
+        Check(city.SharesRailBed(east*151,east*169) && !city.SharesRailBed(east*149,east*160),
+            "collinear running lane or a street at the stop block");
+        graph.Edges[shared].Bridge=true;
+        Check(!city.SharesRailBed(east*151,east*169),"elevated road penalised as street running");
     }
 
     public static void Run()

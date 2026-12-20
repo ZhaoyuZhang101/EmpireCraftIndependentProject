@@ -327,6 +327,10 @@ namespace Orbis.Flat
                 if(c==0)c=a.foot.X.CompareTo(b.foot.X);
                 return c!=0?c:a.foot.Y.CompareTo(b.foot.Y);
             });
+            // A near-parallel lane can become a collector in the next era.
+            // Defer only plots whose actual, clipped railway shares that
+            // lane. A projected line beyond the buffer is not a conflict.
+            var deferred=corridors==null?null:new List<CityRailTerminal>();
             // A small coastal town may fit a sheltered halt but no headhouse.
             // Try both platform sides before abandoning a street altogether.
             for(int pass=terrainBound && radius<135?1:0;pass<2;pass++)
@@ -347,10 +351,14 @@ namespace Orbis.Flat
                         var stop=new CityRailTerminal(s.foot,s.outward*side,offset*sign,pass==0);
                         if(CityPoint.Distance(stop.Stop,C)>radius+4 ||
                             corridors!=null && !DryLine(C,stop.Stop) || !PlatformClear(stop))continue;
-                        if(OpenRailway(stop))return;
+                        if(OpenRailway(stop,deferred))return;
                     }
                 }
             }
+            // A sheltered station must still work in a constrained port.
+            // Keep the original ranking if every feasible site is shared.
+            if(deferred!=null)foreach(var stop in deferred)
+                if(OpenRailway(stop))return;
             if(corridors is {Length:>0})OpenTunnelStation(radius);
         }
 
@@ -495,7 +503,28 @@ namespace Orbis.Flat
             return true;
         }
 
-        bool OpenRailway(CityRailTerminal stop)
+        internal bool SharesRailBed(CityPoint a,CityPoint b)
+        {
+            var axis=(b-a).Normalized;
+            const double nearParallel=.965925826289068; // cos(15 degrees)
+            foreach(int id in Graph.EdgesNear(a,b,CityStreetGraph.NodeEps))
+            {
+                var road=Graph.Edges[id];
+                if(road.Bridge || road.Class==StreetClass.Rail)continue;
+                var start=Graph.PA(road);var end=Graph.PB(road);
+                if(Math.Abs(CityPoint.Dot((end-start).Normalized,axis))<=nearParallel)continue;
+                if(CityGeometry.Intersect(a,b,start,end,out _,out _))return true;
+                // Intersect excludes collinear segments. Count only their
+                // shared length; a street ending at a buffer is harmless.
+                if(Math.Abs(CityPoint.Cross(axis,start-a))>CityStreetGraph.NodeEps ||
+                   Math.Abs(CityPoint.Cross(axis,end-a))>CityStreetGraph.NodeEps)continue;
+                double x=CityPoint.Dot(axis,start-a),y=CityPoint.Dot(axis,end-a);
+                if(Math.Min((b-a).Length,Math.Max(x,y))-Math.Max(0,Math.Min(x,y))>CityStreetGraph.NodeEps)return true;
+            }
+            return false;
+        }
+
+        bool OpenRailway(CityRailTerminal stop,List<CityRailTerminal> deferred=null)
         {
             bool Permitted(CityPoint p)=>OpenRailBed(p,stop.Outward);
             // Only the contiguous alignment containing the platform is built.
@@ -561,6 +590,11 @@ namespace Orbis.Flat
             var a=stop.Crossing-stop.Axis*west;
             var b=stop.Crossing+stop.Axis*east;
             if(Palace!=null && Palace.Count>2 && CityGeometry.TouchesParcel(a,b,2.4,Palace.ToArray()))return false;
+            if(deferred!=null && SharesRailBed(a,b))
+            {
+                deferred.Add(stop);
+                return false;
+            }
             if(Graph.Insert(a,b,StreetClass.Rail,4).Count==0)return false;
             railA=a; railB=b;
             stop.PositiveReach=east-stop.Offset;
