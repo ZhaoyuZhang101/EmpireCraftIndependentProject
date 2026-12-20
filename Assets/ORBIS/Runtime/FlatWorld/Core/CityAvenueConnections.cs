@@ -202,6 +202,41 @@ namespace Orbis.Flat
                         n=road.A==n?road.B:road.A;
                     }
                 }
+                // A strip with two local ends and at most one main-road
+                // junction cannot carry through traffic between districts.
+                // Keep all its frontage and cross streets, but size the
+                // entire strip for local use before fitting interchanges.
+                // Count junctions, not arms, at a crossed old radial.
+                int ends=0,primary=0;
+                bool local=true;
+                foreach(int n in nodes)
+                {
+                    int along=0;
+                    bool major=false;
+                    foreach(int i in g.Nodes[n].Edges)
+                    {
+                        var e=g.Edges[i];
+                        if(!e.Alive)continue;
+                        if(Proposal(e))
+                        {
+                            along++;
+                            if(e.A==n && g.PassengerTerminal is CityRailTerminal terminal &&
+                               CityGeometry.SegmentDistance(terminal.Entrance,g.PA(e),g.PB(e),out _)<=g.PavedHalfWidth(e.Class))
+                                local=false;
+                        }
+                        else if(e.Bridge || e.Class==StreetClass.Rail || g.IsSlipArm(e,n))local=false;
+                        else if(e.Class>=StreetClass.Arterial)major=true;
+                    }
+                    if(along==0)continue;
+                    if(along==1)ends++;
+                    if(major)primary++;
+                    if(along>2 || major && along==1 || primary>1)local=false;
+                    if(!local)break;
+                }
+                if(!local || ends!=2)continue;
+                foreach(int n in nodes)
+                    foreach(int i in g.Nodes[n].Edges)
+                        if(Proposal(g.Edges[i]))g.Edges[i].Class=StreetClass.Street;
             }
         }
 

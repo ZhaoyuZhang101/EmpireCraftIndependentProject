@@ -1039,6 +1039,51 @@ internal static class CityBoulevardRegression
         g.TidyDeadEnds(5);
         if(!g.Encode().SequenceEqual(bytes) || !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
             throw new Exception("repeated junction survey or graph reload moved a driveway");
+        CheckLocalBelt();
+    }
+
+    // A long clipped waterfront strip may cross dozens of lanes and
+    // still have only one radial leading to another district. The two
+    // arms of that radial count once, even if its outer half is upgraded.
+    static void CheckLocalBelt()
+    {
+        foreach(var mode in new[]{"lanes","streets","radial","multiple","trunk","bridge","platform","old"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var g=new CityStreetGraph{Generation=7};
+            void Cross(int x,StreetClass kind,byte era)=>
+                g.Insert(new CityPoint(x,-68),new CityPoint(x,68),kind,era);
+            bool lane=mode=="lanes";
+            Cross(-254,mode=="trunk"?StreetClass.Trunk:lane?StreetClass.Lane:StreetClass.Street,1);
+            Cross(254,lane?StreetClass.Lane:StreetClass.Street,1);
+            Cross(-171,StreetClass.Lane,1);
+            Cross(-100,StreetClass.Street,3);
+            Cross(0,mode=="lanes"?StreetClass.Lane:mode=="radial"?StreetClass.Expressway:StreetClass.Arterial,0);
+            Cross(127,mode=="multiple"?StreetClass.Arterial:StreetClass.Lane,2);
+            int first=g.Edges.Count;
+            for(int i=0;i<52;i++)
+            {
+                double x=reverse?260-10*i:-260+10*i;
+                g.Insert(new CityPoint(x,0),new CityPoint(x+(reverse?-10:10),0),StreetClass.Expressway,5);
+            }
+            if(mode=="bridge")g.Edges.First(e=>e.Alive && e.Era==2).Bridge=true;
+            if(mode=="platform")g.PassengerTerminal=new CityRailTerminal(new CityPoint(172,10),new CityPoint(0,1));
+            if(mode=="old")g.Generation++;
+            int before=g.Edges.Count;
+            var former=g.Edges.Where(e=>e.Alive && e.Era!=5).Select(e=>(e.Id,e.Class)).ToArray();
+            CityAvenueConnections.FinishBelt(g);
+            var strip=g.Edges.Skip(first).Where(e=>e.Alive && e.Era==5).ToList();
+            double length=strip.Sum(e=>(g.PA(e)-g.PB(e)).Length);
+            bool local=mode is "lanes" or "streets" or "radial";
+            if(Math.Abs(length-(mode=="old"?520:508))>.01 || before!=g.Edges.Count ||
+               strip.Any(e=>e.Class!=(local?StreetClass.Street:StreetClass.Expressway)) ||
+               former.Any(t=>!g.Edges[t.Id].Alive || g.Edges[t.Id].Class!=t.Class))
+                throw new Exception($"incorrect belt role {mode} reverse={reverse} length={length}");
+            var bytes=g.Encode();
+            CityAvenueConnections.FinishBelt(g);
+            if(!bytes.SequenceEqual(g.Encode()) || !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
+                throw new Exception("clipped belt changed on repeated survey "+mode);
+        }
     }
 
     // A bend can have two, three or more edges even though neither end

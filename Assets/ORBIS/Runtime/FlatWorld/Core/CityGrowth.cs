@@ -1011,6 +1011,7 @@ namespace Orbis.Flat
             }
             CityAvenueConnections.Weave(Graph,Era);
             if(Site.Terrain is ICityRoadSurvey)CityBridgeLandings.TrimForeshore(Graph);
+            CityAvenueConnections.FinishBelt(Graph);
             ResolveDualBankBoulevards();
             LimitBends();
             // Secure the two levels before suburban side streets subdivide
