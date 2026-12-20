@@ -80,11 +80,14 @@ namespace Orbis.Flat
             {
                 var a = new Form(simplified);
                 BuildModernInto(a, kind, v);
-                mesh = a.FinishBuilding($"Modern {kind} {(char)('A' + v)}{(simplified ? " · atlas" : " · local")}");
-                modernBuildings[key] = mesh;
+                mesh = FinishModern(kind,simplified,v,a);
             }
             return mesh;
         }
+
+        static Mesh FinishModern(TownBuildingKind kind,bool simplified,int v,Form form) =>
+            modernBuildings[((int)kind,v,simplified)] =
+                form.FinishBuilding($"Modern {kind} {(char)('A' + v)}{(simplified ? " · atlas" : " · local")}");
 
         static void BuildModernInto(Form a, TownBuildingKind kind, int v)
         {
@@ -122,8 +125,10 @@ namespace Orbis.Flat
 
         // ---------------------------------------------------------------- night window glow
 
-        static Form glowSink;
-        static int glowSeed;
+        // Night-window generation replays the same facade routines. A
+        // simultaneous daytime draft must never write to the night form.
+        [System.ThreadStatic] static Form glowSink;
+        [System.ThreadStatic] static int glowSeed;
         static readonly Dictionary<(int, int), Mesh> modernGlows = new Dictionary<(int, int), Mesh>();
 
         static bool GlowLit(float x, float y, float z, float chance = .62f)

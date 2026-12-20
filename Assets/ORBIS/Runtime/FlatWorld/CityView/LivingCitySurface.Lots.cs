@@ -42,6 +42,7 @@ namespace Orbis.Flat
         void IndexLots()
         {
             BindSkylineCache();
+            AdoptEntranceBlocks();
             SelectArt();
             region = CityStreetHouses.RegionOf(family);
             foreach (var lot in plan.Layout.Lots)
@@ -132,9 +133,14 @@ namespace Orbis.Flat
             nextFacade=default;
         }
 
+        // Implemented by the play probe only. No calls in the player.
+        enum LotPhase { Begin,Ready,Request,Resolved,Placed,Done,End }
+        partial void TraceFirstLot(LotPhase phase,CityBuilding building);
+
         void DrawLots()
         {
             bool entering=!drewLots;
+            if(entering)TraceFirstLot(LotPhase.Begin,null);
             if(entering)FinishEntrance();
             BeginRecoveryLots();
             DrawRoadWorks();
@@ -155,6 +161,7 @@ namespace Orbis.Flat
                 (districtOwner == null || owner.fade >= .999f) && owner.modelFrame != Time.frameCount;
             drewLots = true;
             float r = SkylineRadius();
+            if(entering)TraceFirstLot(LotPhase.Ready,null);
             var at = frame.Centre;
             bool approaching=districtOwner!=null && districtOwner.nextDistrictStretch>1 &&
                 lastWideningFrame==Time.frameCount && skylineRise>0;
@@ -183,6 +190,7 @@ namespace Orbis.Flat
                     }
                     int variant = CityStreetHouses.Variant(b.Centre);
                     Mesh mesh;
+                    if(entering)TraceFirstLot(LotPhase.Request,b);
 #if UNITY_EDITOR
                     if(districtOwner!=null)
                     {
@@ -192,6 +200,7 @@ namespace Orbis.Flat
                     else
 #endif
                         mesh=LotModel(b,pos,h,variant);
+                    if(entering)TraceFirstLot(LotPhase.Resolved,b);
                     if (!mesh) continue;
                     if(entering)TraceEntrance(site.Key,"used",mesh,0);
                     var bounds = mesh.bounds;
@@ -221,6 +230,7 @@ namespace Orbis.Flat
                     if (b.Kind==CityBuildingKind.Palace && !IsSiteWork(b))
                     {
                         var court=TownArchitecture.PalaceCourtMesh(family);
+                        if(entering)TraceEntrance(site.Key,"used",court,0);
                         var box=court.bounds;
                         var garden=new Vector3(width/box.size.x,1,depth/box.size.z);
                         garden.y=Mathf.Clamp(Mathf.Min(garden.x,garden.z)*.82f,1.6f,2.85f);
@@ -235,6 +245,7 @@ namespace Orbis.Flat
                         anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
                     }
                     PlaceStructure(mesh,anchor,rotation,drawScale);
+                    if(entering)TraceFirstLot(LotPhase.Placed,b);
                     if(!CityAmenities.Is(b.Kind) && !IsSiteWork(b) && Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
                     if(!CityAmenities.Is(b.Kind) && !IsSiteWork(b) && (frame.PixelsPerMetre>=6f || house && finest))
                         DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,drawScale);
@@ -253,10 +264,12 @@ namespace Orbis.Flat
                             b.Facility==null && b.VillageWork==CountryTrade.None)
                             DepotHits(b,anchor,rotation,scale);
                         else lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));
+                        if(entering)TraceFirstLot(LotPhase.Done,b);
                     }
                     HousesDrawn++;
                 }
             }
+            if(entering)TraceFirstLot(LotPhase.End,null);
         }
 
         Mesh Shared(TownBuildingKind kind,bool detail,int variant=0)

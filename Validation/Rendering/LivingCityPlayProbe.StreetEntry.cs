@@ -162,6 +162,7 @@ namespace Orbis.Flat
                     Check(demo.Streets.HousesDrawn>0 && demo.Streets.Site?.Key==key &&
                         ReferenceEquals(demo.CityMaps.StreetPlan(key),demo.Streets.Plan),"lost published plan during texture handover");
                     Report(demo.Streets.CheckEntranceArt(key,large && i==0));
+                    Report(demo.Streets.CheckLotArrival());
                     Shot("entry-"+key);
                     if(Mode=="Amenities" && local)await InspectNeighbourhood(unit,angle,i==3);
                     await CentreOn(site.Location,unit*.68f);

@@ -11,7 +11,7 @@ namespace Orbis.Flat
     {
         sealed class EntranceUsage
         {
-            internal int Town,Frame=-1,Queued,Published,Houses,Services,Used,Cancelled,Failed;
+            internal int Town,Frame=-1,Queued,Published,Houses,Services,Used,Cancelled,Failed,Blocks,Courts,Commerce;
             internal double Peak,Total;
             internal readonly HashSet<Mesh> Unused=new();
             internal readonly HashSet<Mesh> Plaza=new();
@@ -31,13 +31,16 @@ namespace Orbis.Flat
                 case "used":
                     if(use.Unused.Remove(model))use.Used++;
                     break;
-                case "house":case "service":case "plaza":
+                case "house":case "service":case "plaza":case "court":case "commerce":case "block":
                     if(use.Frame==Time.frameCount || !model || model.vertexCount==0 || !use.Unused.Add(model) ||
                         plan!=null || activeArt!=null || actors!=null || routes!=null || transit!=null)
                         throw new InvalidOperationException("invalid speculative model publication");
                     use.Frame=Time.frameCount;
                     if(phase=="house")use.Houses++;
                     else if(phase=="plaza")use.Plaza.Add(model);
+                    else if(phase=="court")use.Courts++;
+                    else if(phase=="commerce")use.Commerce++;
+                    else if(phase=="block")use.Blocks++;
                     else use.Services++;
                     use.Published++;
                     double elapsed=(Time.realtimeSinceStartupAsDouble-started)*1000;
@@ -62,14 +65,15 @@ namespace Orbis.Flat
                     throw new InvalidOperationException("stale plaza art after approach");
                 if(groups.TryGetValue(mesh,out var batch) && batch.Count>0)placed++;
             }
-            if(use.Published>use.Queued || use.Used>use.Houses+use.Services || use.Failed!=0 ||
-                use.Published!=use.Houses+use.Services+use.Plaza.Count ||
+            int lots=use.Houses+use.Services+use.Commerce+use.Blocks+use.Courts;
+            if(use.Published>use.Queued || use.Used>lots || use.Failed!=0 ||
+                use.Published!=lots+use.Plaza.Count ||
                 use.Published>EntranceArt.Limit || require && use.Used==0 ||
                 site?.Key!=key || activeArt?.Matches(family,plan.Era)!=true)
                 throw new InvalidOperationException($"stale or missing entrance models #{key} queued={use.Queued} "+
                     $"published={use.Published} used={use.Used} failed={use.Failed}");
             return $"ENTRY ART #{key} queued={use.Queued} published={use.Published} houses={use.Houses} "+
-                $"services={use.Services} used={use.Used} plaza={placed}/{use.Plaza.Count} cancelled={use.Cancelled} failed={use.Failed} "+
+                $"services={use.Services} used={use.Used} blocks={use.Blocks} shops={use.Commerce} courts={use.Courts} plaza={placed}/{use.Plaza.Count} cancelled={use.Cancelled} failed={use.Failed} "+
                 $"uploadPeak={use.Peak:F3}ms total={use.Total:F3}ms";
         }
     }

@@ -31,7 +31,7 @@ namespace Orbis.Flat
 
         // Only value data and a culture name reach the worker. Its draft
         // contains no GameObject, Mesh, camera, world, or navigation state.
-        sealed class EntranceModel : IDisposable
+        sealed partial class EntranceModel : IDisposable
         {
             readonly string family;
             readonly int era,variant,slot;
@@ -57,13 +57,23 @@ namespace Orbis.Flat
 
             internal void Prepare()
             {
-                if(House)home=new CityStreetHouses.Draft(family,era,kind,variant,detail);
+                if(Block!=null)Block.Generate();
+                else if(Borrowed!=null)Borrowed.Prepare();
+                else if(House)home=new CityStreetHouses.Draft(family,era,kind,variant,detail);
                 else if(plaza is { } p)service=CityPlazaArt.Prepare(p.part,p.period,p.dye,p.close);
                 else service=CityAmenityArt.Prepare(kind,variant,era,detail);
             }
 
-            internal Mesh Publish(ModelBank bank)
+            internal Mesh Publish(EntranceArt art)
             {
+                var bank=art.Bank;
+                if(Block!=null)return art.PublishBlock(Block);
+                if(Borrowed!=null)
+                {
+                    var mesh=Borrowed.Upload();
+                    if(!Borrowed.IsCourt)bank.Shared[(Borrowed.Kind,bank.Family,Borrowed.Variant,true,false)]=mesh;
+                    return mesh;
+                }
                 if(House)return bank.Houses[slot]=home.Upload();
                 if(plaza is { } p)return bank.Plaza[p]=CityPlazaArt.Upload(service,p.part);
                 return bank.Amenities[(kind,era,variant,detail)]=CityAmenityArt.Upload(service,kind,variant,era,detail);
@@ -97,12 +107,14 @@ namespace Orbis.Flat
             internal EntranceModel Draft;
             internal Task Work;
 
-            internal EntranceArt(CityStreetFrame view,ModelBank bank)
+            internal EntranceArt(CityStreetFrame view,ModelBank bank,TownSite town,CityViewResult next)
             {
                 View=view;
                 Bank=bank;
                 Regional=view.PixelsPerMetre<StartPpm;
                 Detail=view.PixelsPerMetre>2.65f;
+                if(!Regional && !Detail && next.Era>=4 && town?.City?.World!=null)
+                    Sheet=new SkylineSheet(town,next,bank.Family);
             }
 
             internal Task Release()
@@ -141,7 +153,11 @@ namespace Orbis.Flat
                     var b=buildings[Building++];
                     if(IsSiteWork(b) || b.VillageWork!=CountryTrade.None)continue;
                     bool civic=CityAmenities.Is(b.Kind);
-                    if(!civic && (!StreetHouse(b,next.Era) || b.RuralEra>0 && b.RuralEra!=next.Era))continue;
+                    if(!civic && (!StreetHouse(b,next.Era) || b.RuralEra>0 && b.RuralEra!=next.Era))
+                    {
+                        if(!Regional && !Detail && Overview(next,b) is { } model)return model;
+                        continue;
+                    }
                     float ppm=Regional ? Detail ? 5f : 2.35f : View.PixelsPerMetre;
                     float h=Mathf.Max(10,b.Storeys*3.5f);
                     var d=P(b.Centre,.10f+h*.5f)-View.Centre;
@@ -182,7 +198,7 @@ namespace Orbis.Flat
                 Mesh mesh=null;
                 try
                 {
-                    if(art.Work.IsCompletedSuccessfully)mesh=part.Publish(art.Bank);
+                    if(art.Work.IsCompletedSuccessfully)mesh=part.Publish(art);
                     else _=art.Work.Exception;
                 }
                 catch(Exception ex)
@@ -203,7 +219,7 @@ namespace Orbis.Flat
                     return;
                 }
                 BuiltModel();
-                TraceEntrance(job.Key,part.House?"house":part.Plaza?"plaza":"service",mesh,started);
+                TraceEntrance(job.Key,part.Phase,mesh,started);
                 if(Time.realtimeSinceStartupAsDouble-started>.00035)return;
             }
             var draft=art.Next(job);

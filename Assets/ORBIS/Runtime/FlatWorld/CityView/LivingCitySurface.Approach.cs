@@ -40,6 +40,7 @@ namespace Orbis.Flat
             var old=districtAhead;
             if(old==null)return;
             districtAhead=null;
+            old.Art?.ReleaseSkyline(this);
             if(old.Art?.Work!=null)
             {
                 retiringModel=old.Art.Release();
@@ -180,7 +181,8 @@ namespace Orbis.Flat
             if(next.Era>=1 && next.Era<=5 && pendingDestroy.Count<=ReleasesPerFrame)
             {
                 var culture=focus.ArchitectureFamily??focus.Family??"";
-                proposal.Art=new EntranceArt(view,PreviewBank(culture,next.Era));
+                proposal.Art=new EntranceArt(view,PreviewBank(culture,next.Era),
+                    skylineSheet?.Matches(focus,next,culture)==true?null:focus,next);
                 if(direct && ppm>=2.15f && ppm<5.3f)
                 {
                     proposal.Plaza=new PlazaSurvey(view,next.Era);

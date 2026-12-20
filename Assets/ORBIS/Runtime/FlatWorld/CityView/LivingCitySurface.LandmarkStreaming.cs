@@ -85,7 +85,7 @@ namespace Orbis.Flat
             mesh=null;return false;
         }
 
-        Mesh StoreModel(ulong key,Mesh mesh,bool focused=false)
+        void RecordSkyline(ulong key,Mesh mesh,bool focused)
         {
             int indexBytes=mesh.indexFormat==UnityEngine.Rendering.IndexFormat.UInt32?4:2;
             var item=new SkylineModel{Key=key,Shape=mesh,Seen=Time.frameCount,Focused=focused,
@@ -93,6 +93,11 @@ namespace Orbis.Flat
             skylineBytes+=item.Bytes;
             skylineModels.Add(key,item);
             skylineResidents.Add(item);
+        }
+
+        Mesh StoreModel(ulong key,Mesh mesh,bool focused=false)
+        {
+            RecordSkyline(key,mesh,focused);
             skylineUploads++;
             BuiltModel();
             return mesh;

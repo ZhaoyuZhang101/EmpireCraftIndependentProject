@@ -157,12 +157,18 @@ namespace Orbis.Flat
         CityLandmarkSpec SkylineSpec(CityBuilding b,int variant,int level)
         {
             skylineStyle??=CityModernModels.StyleOf(family);
-            uint seed=RoomKey(b);
-            int look=(variant+6*(int)((seed>>13)&1))%12;
             int corner=CityLandmarkSpec.NeedsCorner(b)?FrontCorner(b):0;
             bool entry=MetroEntrance(b);
             int line=entry?metro?.For(b)?.Route.Number??0:0;
-            return new CityLandmarkSpec(b,look,corner,level,skylineStyle.Value,plan.Era==4,entry,line);
+            return BlockSpec(plan,b,variant,corner,level,skylineStyle.Value,entry,line);
+        }
+
+        static CityLandmarkSpec BlockSpec(CityViewResult sheet,CityBuilding b,int variant,int corner,int level,
+            CityModernModels.ModernStyle style,bool entry,int line)
+        {
+            uint seed=CityLandmarkPlanner.DoorKey(sheet.City.Site.Seed,b.Centre);
+            int look=(variant+6*(int)((seed>>13)&1))%12;
+            return new CityLandmarkSpec(b,look,corner,level,style,sheet.Era==4,entry,line);
         }
 
         void ReleaseSkyline()
