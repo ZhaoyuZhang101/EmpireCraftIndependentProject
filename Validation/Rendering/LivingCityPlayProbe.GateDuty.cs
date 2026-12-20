@@ -143,6 +143,22 @@ namespace Orbis.Flat
         internal Vector2[] SentryPixels()=>militaryFigures.Where(m=>TownFortifications.GateNames.Contains(m.post))
             .Select(m=>frame.Screen(m.feet+Vector3.up*.95f)).ToArray();
         internal (int,long,int,int)[] SentryNumbers()=>militaryFigures.Select(m=>m.soldier.Identity).ToArray();
+        internal float PostSpacing()
+        {
+            float nearest=float.PositiveInfinity;
+            for(int i=0;i<militaryFigures.Count;i++)
+            {
+                var a=militaryFigures[i];
+                if(!TownFortifications.GateNames.Contains(a.post))continue;
+                for(int j=0;j<i;j++)
+                {
+                    var b=militaryFigures[j];
+                    if(TownFortifications.GateNames.Contains(b.post))
+                        nearest=Mathf.Min(nearest,Vector3.Distance(a.feet,b.feet));
+                }
+            }
+            return nearest;
+        }
 
         internal bool GateOccupied(int face)=>ClearingDoor(1<<face);
         internal string GateQueue(int face)
@@ -708,14 +724,18 @@ namespace Orbis.Flat
         static async Task CheckSentryImages(LivingCitySurface view,CityStreetWallPlan.Portal[] gates,EC.CorpsData unit,float ppt)
         {
             var forward=view.Frame.Forward;
+            float spacing=float.PositiveInfinity;
+            bool confirmed=false;
             foreach(var door in gates.OrderBy(g=>forward.x*g.Outside.X+forward.z*g.Outside.Y))
             {
                 unit.task="reserve";
                 var centre=new Vector2((float)door.Centre.X,(float)door.Centre.Y);
                 await CentreOn(site.Offset(centre*CityViewTerrain.TownMetresPerCityMetre),ppt*50);
                 await Frames(5);
+                spacing=Mathf.Min(spacing,view.PostSpacing());
                 var positions=view.SentryPixels();
-                if(positions.Length!=2 || view.CheckDuty(unit.id).picked<2)continue;
+                var status=view.CheckDuty(unit.id);
+                if(confirmed || positions.Length!=2 || status.picked<2)continue;
                 var armed=Shot("gate-duty-sentries",true);
                 var still=Shot(null,true);
                 unit.task="march";
@@ -736,9 +756,14 @@ namespace Orbis.Flat
                 }
                 var changed=positions.Select(mid=>Ink(mid,empty)-Ink(mid,still)).ToArray();
                 Report($"SENTRY #{unit.id} face={door.Face} section={door.Section} mid={string.Join("/",positions)} bodyPixels={string.Join("/",changed)}");
-                if(changed.Min()>=100)return;
+                confirmed=changed.Min()>=100;
             }
-            throw new InvalidOperationException("no unobstructed view of both real sentries");
+            Report($"POSTS gates={gates.Length} minSpacing={spacing:F3}m");
+            Check(confirmed,"no unobstructed view of both real sentries");
+            Check(spacing>=.85f,"neighbouring portals put two soldiers on the same ground");
+            unit.task="march";
+            await Frames(2);
+            Check(view.CheckDuty(unit.id)==(0,0,0,0),"a secondary gate kept the departing formation");
         }
 
         static async Task CheckGateDuty()

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -46,23 +47,54 @@ namespace Orbis.Flat
             WatchDrawn=0;
         }
 
-        void DrawWatch(CityStreetWallPlan.Portal gate,Vector3 at,Quaternion rot,int tier,int first)
+        // Survey both shifts against the same physical positions before
+        // culling. At a hairpin, two neighbouring gates can share a pier.
+        readonly Dictionary<CityPoint,(Vector3 left,Vector3 right)> gatePosts=new();
+
+        void ReserveGatePosts(CityStreetWallPlan.Portal gate,GateWorks works,int tier)
         {
-            if(first<0)return;
-            surveyedGates.TryGetValue(gate.Centre,out var works);
             if(works.Water)return;
-            // Prefer the fixed abutments at broad drawbridges. A narrow
-            // crossing needs both posts in the reveals behind the hinge.
             float half=(float)gate.Width*.5f;
             bool sheltered=works.Court || works.Bridge || works.Compact;
             float offset=half+(sheltered?-.68f:tier==1?1.1f:2.24f);
-            float reach=CityStreetRampartArt.Width(tier)*.5f+
-                (sheltered?.84f:tier==1?.59f:2.34f);
+            float reach=CityStreetRampartArt.Width(tier)*.5f+(sheltered?.84f:tier==1?.59f:2.34f);
+            var at=P(gate.Centre,(float)plan.Layout.BridgeHeight(gate.Centre));
+            var rot=Quaternion.LookRotation(-P(gate.Outside),Vector3.up);
+            bool Vacant(Vector3 point)
+            {
+                foreach(var pair in gatePosts.Values)
+                    if((pair.left-point).sqrMagnitude<1 || (pair.right-point).sqrMagnitude<1)return false;
+                return true;
+            }
+            Vector3 Post(int sign,Vector3 other)
+            {
+                if(works.Landings(half))return at+rot*(works.Landing(sign,half)+Vector3.up*.47f);
+                var position=at+rot*new Vector3(sign*offset,.082f,-reach);
+                if(Vacant(position) && (other-position).sqrMagnitude>=1)return position;
+                // Stagger the second watch along the reveal. Leave the
+                // centre lane, hinge and the moving drawbridge unoccupied.
+                var terrain=plan.City.Site.Terrain;
+                for(int k=1;k<=6;k++)
+                {
+                    var x=offset-k*.34f;
+                    if(x<Mathf.Max(.56f,half*.52f))break;
+                    var next=position-rot*Vector3.right*(sign*k*.34f);
+                    if((other-next).sqrMagnitude<1 || !Vacant(next) ||
+                        terrain!=null && (terrain.IsSteep(next.x,next.z) || terrain.IsWater(next.x,next.z)))continue;
+                    return next;
+                }
+                return position;
+            }
+            var left=Post(-1,Vector3.positiveInfinity);
+            gatePosts[gate.Centre]=(left,Post(1,left));
+        }
+
+        void DrawWatch(CityStreetWallPlan.Portal gate,Quaternion rot,int first)
+        {
+            if(first<0 || !gatePosts.TryGetValue(gate.Centre,out var posts))return;
             for (int side=-1;side<=1 && first<duty.Count;side+=2)
             {
-                var local=works.Landings(half) ? works.Landing(side,half)+Vector3.up*.47f :
-                    new Vector3(side*offset,.082f,-reach);
-                var pos=at+rot*local;
+                var pos=side<0?posts.left:posts.right;
                 var member=duty[first++];
                 if (!frame.Visible(pos,4)) continue;
                 WatchDrawn++;

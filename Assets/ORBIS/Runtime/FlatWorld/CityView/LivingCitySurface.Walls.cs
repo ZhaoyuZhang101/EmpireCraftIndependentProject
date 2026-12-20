@@ -196,7 +196,7 @@ namespace Orbis.Flat
                     PortalsDrawn++;
                     if(!course.FramedGate)RaiseStandard(at,rot,gateTier,region);
                     DrawGateGear(gate,at,rot,gateTier,k);
-                    DrawWatch(gate,at,rot,gateTier,first);
+                    DrawWatch(gate,rot,first);
                     if(ring.Rank==0)DrawGateVisits(gate,gateTier);
                 }
                 ProfileStreetPhase("portals");

@@ -219,7 +219,9 @@ namespace Orbis.Flat
                     var side=outwards.Perp*Math.Max(margin,court?half+2.6f:0);
                     (gateFootprints??=new CityParcelIndex()).Add(new[]{near-side,near+side,far+side,far-side});
                 }
-                surveyedGates[p]=new GateWorks(courtLength,movable,water,compact,start,pool);
+                var works=new GateWorks(courtLength,movable,water,compact,start,pool);
+                surveyedGates[p]=works;
+                ReserveGatePosts(gate,works,plan.Layout.WallAt(p).TierOf(tier));
             }
             if (gateFootprints!=null)RootRevision++;
         }
@@ -231,6 +233,7 @@ namespace Orbis.Flat
             if(gateFootprints!=null)RootRevision++;
             gateFootprints=null;
             decks.Clear();
+            gatePosts.Clear();
             surveyedGates.Clear(); courts.Clear(); towerStyles.Clear(); clearStairs.Clear(); marketGates.Clear();
         }
 
