@@ -71,6 +71,25 @@ namespace Orbis.Flat
             return CityStreetRampartArt.Height(tier)+ridge;
         }
 
+        // Only the main thread may inspect the current realm. Send its
+        // immutable heraldry key with the other inputs to the map worker.
+        // A later change of government is always resolved by Fly itself.
+        internal static string Survey(City city)
+        {
+            if(city?.Alive!=true || city.Realm?.Alive!=true)return null;
+            var world=city.World;
+            var polity=world?.Chronicle?.ActiveForRealm(city.Realm.Id);
+            if(polity==null)return null;
+            BindKit();
+            return PolityFlags.KeyOf(world,polity.PolityId);
+        }
+
+        static void BindKit()
+        {
+            if(string.IsNullOrEmpty(PolityFlags.KitPath))
+                PolityFlags.KitPath=Path.Combine(Application.streamingAssetsPath,"flagkit","FlagKit.bin");
+        }
+
         internal bool Fly(City city, float now, float clock, Vector3 wind, float rain)
         {
             var realm=city?.Alive==true ? city.Realm : null;
@@ -96,8 +115,7 @@ namespace Orbis.Flat
                     var polity=world.Chronicle?.ActiveForRealm(realm.Id);
                     if(polity!=null)
                     {
-                        if(string.IsNullOrEmpty(PolityFlags.KitPath))
-                            PolityFlags.KitPath=Path.Combine(Application.streamingAssetsPath,"flagkit","FlagKit.bin");
+                        BindKit();
                         face=PolityFlags.FlagOf(world,polity.PolityId);
                     }
                 }

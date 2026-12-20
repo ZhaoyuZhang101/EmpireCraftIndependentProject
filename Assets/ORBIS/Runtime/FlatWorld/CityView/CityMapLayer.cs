@@ -100,6 +100,8 @@ namespace Orbis.Flat
             internal int RailChecks,SiteBuilds,ModelBatches;
             internal double ModelCpu,ModelPeak;
             internal bool ModelStart;
+            internal EmpireCraft.Core.PolityFlags.Picture Flag;
+            internal double FlagMs;
         }
 #endif
 
@@ -740,6 +742,7 @@ namespace Orbis.Flat
             bool retain=town.Cropland?.Plots.Count>0;
             var pixels = buffers;
             var initial = e.Initial = !e.Far && wantNear && CityMapTextureUpload.Supported ? new FirstSheet() : null;
+            var standardKey=wantNear && !e.Near ? CityGateStandard.Survey(site.City) : null;
 #if UNITY_EDITOR
             var timing=e.Pending;
             if(timing!=null)timing.Launch=timing.Age;
@@ -752,6 +755,19 @@ namespace Orbis.Flat
                 var painted = new Painted { NearOnly = nearOnly, Era = era, Step = step, NearSize = nearSize, Siege = signature, Works = works };
                 try
                 {
+                    if(standardKey!=null)
+                    {
+                        // Index the kit and rasterize once, before the first
+                        // street sheet can expose a gate or a country post.
+                        var flag=EmpireCraft.Core.PolityFlags.FlagOfKey(standardKey);
+#if UNITY_EDITOR
+                        if(timing!=null)
+                        {
+                            timing.Flag=flag;
+                            timing.FlagMs=timing.Age-timing.Worker;
+                        }
+#endif
+                    }
                     var result = kept ?? drawings?.Paint(phase) ?? CityFacilitySnapshot.Publish(
                         CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts,
                             planning: facilities?.Districts?.HasOrders==true ? facilities.Districts : null, market: facilities?.Market ?? default),facilities);

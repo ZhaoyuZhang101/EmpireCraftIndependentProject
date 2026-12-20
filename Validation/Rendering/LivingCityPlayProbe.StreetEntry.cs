@@ -11,7 +11,7 @@ namespace Orbis.Flat
 {
     internal sealed partial class CityMapLayer
     {
-        internal string CheckStreetModels(int key)
+        internal string CheckStreetModels(int key,bool requireFlag)
         {
             var entry=entries[key];
             string family=entry.Site.ArchitectureFamily??entry.Site.Family??"";
@@ -23,6 +23,14 @@ namespace Orbis.Flat
             string label=$"ENTRY MODELS #{key} {family} batches={p?.ModelBatches} cpu={p?.ModelCpu:F3}ms peak={p?.ModelPeak:F3}ms";
             if(p is { ModelStart:true, ModelBatches:<9 })
                 throw new InvalidOperationException("A single model survey blocked publication "+label);
+            if(p?.Flag!=null)
+            {
+                var keyAtDraw=CityGateStandard.Survey(entry.Site.City);
+                if(!ReferenceEquals(p.Flag,EmpireCraft.Core.PolityFlags.FlagOfKey(keyAtDraw)))
+                    throw new InvalidOperationException("The map prepared a different standard for "+key);
+                label+=$" flagWorker={p.FlagMs:F3}ms";
+            }
+            else if(requireFlag)throw new InvalidOperationException("A first gate would load the flag kit on the rendering thread");
             return label;
         }
 
@@ -176,7 +184,7 @@ namespace Orbis.Flat
                     Report($"TIMING #{key} {demo.CityMaps.MapTiming(key)} approach={demo.Streets.ApproachHits}/{demo.Streets.ApproachRequests} retained={demo.Streets.SheetBytes}");
                     Check(demo.Streets.HousesDrawn>0 && demo.Streets.Site?.Key==key &&
                         ReferenceEquals(demo.CityMaps.StreetPlan(key),demo.Streets.Plan),"lost published plan during texture handover");
-                    Report(demo.CityMaps.CheckStreetModels(key));
+                    Report(demo.CityMaps.CheckStreetModels(key,i==0 && large));
                     Report(demo.Streets.CheckEntranceArt(key,large && i==0));
                     Report(demo.Streets.CheckLotArrival());
                     Shot("entry-"+key);

@@ -53,7 +53,8 @@ namespace Orbis.Flat
                 const float size=CityCountryPostArt.PennantScale;
                 float baseY=h+CityCountryPostArt.PoleHeight(post.Era)-.04f-size*3.17f;
                 var mast=transform.MultiplyPoint3x4(new Vector3(-2.28f,baseY,1.73f));
-                Enqueue(gateStandard.Cloth,Matrix4x4.TRS(mast,Quaternion.identity,Vector3.one*size));
+                Enqueue(finest ? gateStandard.Cloth : gateStandard.Overview,
+                    Matrix4x4.TRS(mast,Quaternion.identity,Vector3.one*size));
             }
 
             var local=Town??districtOwner?.Town;
