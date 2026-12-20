@@ -15,7 +15,9 @@ namespace Orbis.Flat
         {
             internal readonly int Node,Edge;
             internal readonly bool HasCrossing;
-            internal readonly Vector2 Centre,Inbound,Right,StopBar,KerbA,KerbB,Pole,OppositePole;
+            internal readonly Vector2 Centre,Inbound,Right,StopBar,KerbA,KerbB;
+            internal Vector2 Pole { get; private set; }
+            internal Vector2 OppositePole { get; private set; }
             internal readonly float Drive,Width;
             internal int Group { get; private set; }
             internal float Cycle { get; private set; }
@@ -36,6 +38,26 @@ namespace Orbis.Flat
                 var shoulder=Centre-Inbound*(float)setback;
                 Pole=shoulder+Right*(float)(half+.23);
                 OppositePole=shoulder-Right*(float)(half+.23);
+            }
+            internal bool PlacePosts(Func<Vector2,bool> occupied)
+            {
+                // Keep the painted line and stop bar fixed. A thin pavement
+                // or a merging walk may need a little extra refuge behind it.
+                bool Place(Vector2 at,float side,out Vector2 point)
+                {
+                    for(int step=0;step<=5;step++)
+                    {
+                        point=at+Right*(side*step*.12f);
+                        if(!occupied(point))return true;
+                    }
+                    point=at;return false;
+                }
+                if(!Place(Pole,1,out var pole))return false;
+                Pole=pole;
+                if(!HasCrossing)return true;
+                if(!Place(OppositePole,-1,out var other))return false;
+                OppositePole=other;
+                return true;
             }
             internal void Program(int group,float first,float second,float stagger)
             {
@@ -78,7 +100,8 @@ namespace Orbis.Flat
 
         // Reject incomplete mouths, near-parallel forks and unsurveyed arms.
         // Assign the most nearly opposed approaches to the same phase.
-        internal static CityStreetSignals Build(List<Arm> survey,CityStreetGraph streets,CityLayout layout,CityParcelIndex parcels)
+        internal static CityStreetSignals Build(List<Arm> survey,CityStreetGraph streets,CityLayout layout,
+            CityParcelIndex parcels,Func<CityPoint,bool> nearWalk=null)
         {
             if(survey==null || survey.Count<3)return null;
             if(parcels==null)
@@ -122,10 +145,11 @@ namespace Orbis.Flat
                     bool Occupied(Vector2 at)
                     {
                         var point=new CityPoint(at.x,at.y);
-                        return streets.InPaving(point,.18) || parcels.Blocked(point,point,.25);
+                        return streets.InPaving(point,.18) || parcels.Blocked(point,point,.25) ||
+                            nearWalk?.Invoke(point)==true;
                     }
                     if(a.HasCrossing)crossings++;
-                    if(Occupied(a.Pole) || a.HasCrossing && Occupied(a.OppositePole))unsuitable=true;
+                    if(!a.PlacePosts(Occupied))unsuitable=true;
                     for(int k=i;k<j;k++)
                     {
                         float dot=Vector2.Dot(a.Inbound,survey[k].Inbound);
@@ -225,9 +249,45 @@ namespace Orbis.Flat
             }
         }
 
-        void FinishSignals(CityStreetGraph streets,CityLayout layout,CityParcelIndex parcels)
+        void FinishSignals(CityGrowth city,CityLayout layout,CityParcelIndex parcels)
         {
-            Signals=CityStreetSignals.Build(signalArms,streets,layout,parcels);
+            if(signalArms==null || signalArms.Count<3)return;
+            // Only populate bins containing a candidate post. Crossings,
+            // greenways and bridge walks have all been clipped by this point.
+            var bins=new Dictionary<(int,int),List<(CityPoint a,CityPoint b,double gap)>>();
+            int Bin(double x)=>(int)Math.Floor(x/24);
+            void Register(Vector2 p)
+            {
+                for(int i=Bin(p.x-.7);i<=Bin(p.x+.7);i++)
+                for(int j=Bin(p.y-.7);j<=Bin(p.y+.7);j++)
+                    if(!bins.ContainsKey((i,j)))bins.Add((i,j),new());
+            }
+            foreach(var arm in signalArms){Register(arm.Pole);if(arm.HasCrossing)Register(arm.OppositePole);}
+            void Reserve(CityPoint a,CityPoint b,double gap)
+            {
+                for(int i=Bin(Math.Min(a.X,b.X)-gap);i<=Bin(Math.Max(a.X,b.X)+gap);i++)
+                for(int j=Bin(Math.Min(a.Y,b.Y)-gap);j<=Bin(Math.Max(a.Y,b.Y)+gap);j++)
+                    if(bins.TryGetValue((i,j),out var parts))parts.Add((a,b,gap));
+            }
+            foreach(var w in Footways)Reserve(w.a,w.b,.63);
+            foreach(var w in Crossings)Reserve(w.a,w.b,.63);
+            foreach(var wall in city.Walls)
+            {
+                if(wall.Demolished)continue;
+                foreach(var ring in CityStreetWallPlan.Build(city))
+                    foreach(var s in ring.Spans)Reserve(s.A,s.B,1.28);
+                break;
+            }
+            bool NearWalk(CityPoint p)
+            {
+                var land=city.Site.Terrain;
+                if(land!=null && (land.IsWater(p.X,p.Y) || land.IsSteep(p.X,p.Y)))return true;
+                if(bins.TryGetValue((Bin(p.X),Bin(p.Y)),out var parts))
+                    foreach(var part in parts)
+                        if(CityGeometry.SegmentDistance(p,part.a,part.b,out _)<part.gap)return true;
+                return false;
+            }
+            Signals=CityStreetSignals.Build(signalArms,city.Graph,layout,parcels,NearWalk);
             if(Signals==null || bars==null)return;
             foreach(var (arm,fromB,distance,first,end) in bars)
             {
