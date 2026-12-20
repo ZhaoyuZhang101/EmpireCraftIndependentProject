@@ -403,6 +403,9 @@ namespace Orbis.Flat
                         link.Open && !link.Building && link.RejectedA==null && link.RejectedB==null,corridor,StreetView);
                     if(link.Road.StreetJoin!=null)completedStreets.Add(link.Road.StreetJoin);
                 }
+                link.Road.ShowSurvey=link.Building && !linkBlockaded && link.Construction!=null &&
+                    (link.A.District!=null || link.B.District!=null) && (link.AccessA!=null || link.AccessB!=null) &&
+                    link.RejectedA==null && link.RejectedB==null;
                 link.Road.Refresh(nearby ? nav : null);
                 // Industrial railways & modern expressways paralleling the old post road
                 DrawModernTransport(link, nav, nearby, simDt, showParties);

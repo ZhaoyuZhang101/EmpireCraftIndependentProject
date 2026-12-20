@@ -23,6 +23,14 @@ namespace Orbis.Flat
         static readonly int MapBodyId = Shader.PropertyToID("_CityRoadBody");
         static readonly int MapEdgeId = Shader.PropertyToID("_CityRoadRim");
         internal float WorksiteScale;
+        static readonly int SurveyInkId=Shader.PropertyToID("_SurveyInk");
+        // Surveyed strokes never supersede a map tile, grant surface access
+        // or participate in construction accounting. Reuse the draped ribbon
+        // and draw-call, retaining the paid mask separately.
+        internal bool ShowSurvey;
+        byte[] surveyMask;
+        bool surveyInMesh;
+        Vector4 surveyUniform;
         bool localPaving;
         StreetClass? mapClass;
         internal bool IsPrinted => mapClass.HasValue;
@@ -895,9 +903,26 @@ namespace Orbis.Flat
             RefreshGroundMask();
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,material);
             var worldToLocal = root.transform.worldToLocalMatrix;
+            float ppm=nav.CityMetresPerTile>0 ? nav.PixelsPerTile/nav.CityMetresPerTile : 0;
+            // Away from a focused street (or when 3D is switched off) the
+            // navigator deliberately clears CityMetresPerTile. Zero is then
+            // the paper map, where the survey must remain readable.
+            bool guide=ShowSurvey && IsPrinted && builtProgress>0 && builtProgress<.9995f &&
+                nav.IsDetailed && ppm<2.15f;
+            if(guide || surveyInMesh)
+            {
+                var ink=guide ? new Vector4((float)(length*builtProgress/tileAngle),1-Mathf.SmoothStep(0,1,
+                    Mathf.InverseLerp(1.25f,2.15f,ppm)),nav.PixelsPerTile,1) : Vector4.zero;
+                if(!surveyUniform.Equals(ink))
+                {
+                    material.SetVector(SurveyInkId,ink);
+                    surveyUniform=ink;
+                }
+                if(guide)surveyMask??=new byte[rows.Length];
+                if(guide!=surveyInMesh){projectedChart=null;surveyInMesh=guide;}
+            }
             if(IsPrinted)
             {
-                float ppm=nav.CityMetresPerTile>0 ? nav.PixelsPerTile/nav.CityMetresPerTile : 0;
                 float blend=Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.28f,2.15f,ppm));
                 if (WorksiteScale>0)
                     blend=Mathf.Max(blend,Mathf.SmoothStep(0,1,Mathf.InverseLerp(4f,10f,WorksiteScale*nav.PixelsPerTile)));
@@ -966,7 +991,7 @@ namespace Orbis.Flat
                 // A row without either adjacent span cannot contribute a
                 // triangle (e.g. underground or jointly printed alignment).
                 // Still process its zero mask to release any old coverage.
-                if (ready && builtRow && (groundMask[i] & Centre) != 0 &&
+                if (ready && (builtRow || guide) && (groundMask[i] & Centre) != 0 &&
                     (dryJoin[i] || i+1<rows.Length && dryJoin[i+1]) &&
                     PlanetVector.Dot(d,d)<=radiusSquared &&
                     TryVertex(nav, centre, worldToLocal, lift, k + 1, ref positionsChanged))
@@ -993,6 +1018,12 @@ namespace Orbis.Flat
                     if ((vertices[k + 1] - vertices[k - 2]).sqrMagnitude > maxJump * maxJump) join = 0;
                 }
                 join = (join & Centre) == 0 ? 0 : join & (Left | Right);
+                if(surveyMask!=null)
+                {
+                    byte pending=guide && !builtRow ? (byte)join : (byte)0;
+                    if(surveyMask[i]!=pending){surveyMask[i]=pending;topologyChanged=true;}
+                    if(!builtRow)join=0;
+                }
                 if (stripMask[i] != join)
                 {
                     if (replacesRoadSymbols && (stripMask[i] == 0 || join == 0)) ChangeSpanCoverage(i,join != 0);
@@ -1024,8 +1055,9 @@ namespace Orbis.Flat
                 for (int i = 1; i < rows.Length; i++)
                 {
                     int start = (i - 1) * 3;
-                    if ((stripMask[i] & Left) != 0) AddHalf(start);
-                    if ((stripMask[i] & Right) != 0) AddHalf(start + 1);
+                    int drawn=stripMask[i] | (surveyInMesh ? surveyMask[i] : 0);
+                    if ((drawn & Left) != 0) AddHalf(start);
+                    if ((drawn & Right) != 0) AddHalf(start + 1);
                 }
                 mesh.SetTriangles(indices, 0, false);
             }

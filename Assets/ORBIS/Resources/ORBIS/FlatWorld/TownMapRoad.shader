@@ -17,6 +17,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _SkyTex("Geographic cloud column", 2D) = "black" {}
         [HideInInspector] _RoadHasCrossings("Surveyed bridge spans", Float) = 0
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
+        [HideInInspector] _SurveyInk("Roadworks front, map opacity, pixels per cell, enabled", Vector) = (0,0,0,0)
         [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
         [HideInInspector] _CityStreetBlend ("Street surface", Range(0,1)) = 0
         [HideInInspector] _CityStreetEnds ("Street weights at both ends and transition in tiles", Vector) = (0,0,0,0)
@@ -51,7 +52,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "FlatSurfaceField.cginc"
             #include "FlatSkyComposite.cginc"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
-            float4 _RoadShape, _CityStreetEnds;
+            float4 _RoadShape, _CityStreetEnds, _SurveyInk;
             float _RoadHasCrossings;
             float _MapHalfPixel;
             half _CityRoadInk, _CityStreetBlend, _PassengerTunnel;
@@ -161,6 +162,20 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 {
                     float edge = abs(x);
                     float aa = clamp(.52 * pixel, .006, .46);
+                    // Only a funded and surveyed project may show the ink
+                    // beyond the crew. A chart stroke, never a finished deck.
+                    // Keep both pitches anchored to geographic chainage.
+                    UNITY_BRANCH if (_SurveyInk.w>.5 && along>_SurveyInk.x)
+                    {
+                        float pf=max(.00001,fwidth(along));
+                        float2 phase=along*float2(16,48);
+                        float2 fade=clamp(pf*float2(9,26),.01,.23);
+                        float2 marks=1-smoothstep(.26-fade,.26+fade,abs(frac(phase)-.5));
+                        float mark=lerp(marks.x,marks.y,smoothstep(240,520,_SurveyInk.z));
+                        mark=lerp(mark,.55,smoothstep(.016,.038,pf));
+                        float opacity=(1-smoothstep(.66-aa,.71+aa,edge))*mark*.71*_SurveyInk.y;
+                        return fixed4(GammaToLinearSpace(half3(.99,.846,.598))*i.illumination,opacity);
+                    }
                     float rim = smoothstep(.81 - aa, .81 + aa, edge);
                     half3 colour = lerp(_CityRoadBody.rgb, _CityRoadRim.rgb, rim);
                     colour=lerp(colour,lerp(_MarketFill.rgb,_MarketRim.rgb,rim),i.road.z);

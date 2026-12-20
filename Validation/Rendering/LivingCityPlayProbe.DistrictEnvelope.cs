@@ -9,6 +9,62 @@ using Orbis.Planet;
 
 namespace Orbis.Flat
 {
+    public sealed partial class TownMapRoad
+    {
+        internal (int pending,int overlapped) SurveyCounts()
+        {
+            int count=0,overlap=0;
+            if(surveyMask!=null)
+                for(int i=1;i<surveyMask.Length;i++)
+                {
+                    if(surveyMask[i]==0)continue;
+                    count++;
+                    if(stripMask[i]!=0 || rows[i].Distance<=length*builtProgress)overlap++;
+                }
+            return(count,overlap);
+        }
+
+        internal string TraceDoor(TownSite site,CityStreetAccess access)
+        {
+            if(access==null||rows.Length<2)return "-";
+            CityPoint Local(PlanetLocation p)
+            {
+                var q=site.LocalMetres(p);return new CityPoint(q.x,q.y);
+            }
+            var a=Local(rows[0].Center);
+            for(int i=1;i<rows.Length;i++)
+            {
+                var b=Local(rows[i].Center);
+                double r=tileAngle*Math.Max(rows[i-1].HalfTiles,rows[i].HalfTiles)/site.Scale+.12;
+                string block=access.Parcels.Blocked(a,b,r)?"lot":access.Curtains?.Blocked(a,b,r)==true?"wall":
+                    access.Crops?.Blocked(a,b,r+CityLayout.FieldVerge)==true?"field":null;
+                if(block!=null)return $"{block} {a.X:F0},{a.Y:F0}..{b.X:F0},{b.Y:F0} r{r:F2}";
+                a=b;
+            }
+            return "clear";
+        }
+    }
+
+    internal sealed partial class TownRoadNetwork
+    {
+        internal string DoorReport(Link link)
+        {
+            var a=link.RejectedA;var b=link.RejectedB;
+            var tiles=link.Construction?.Tiles??link.Plan?.tiles.ToArray();
+            if(tiles==null)return "no plan";
+            var (line,_,_)=Approach(link,tiles,a,b);
+            float w=RegionalHalfWidth(link.A,link.B,true,a,b);
+            using var road=new TownMapRoad(root,map,line,angle,null,tiles,w,empireCorridor:link.Plan!=null);
+            var others=new List<(TownSite site,CityStreetAccess access)>();
+            StreetMaps?.Surroundings(road.At(.5f),road.TotalLength*.5+angle,others);
+            string intruders=string.Join(" ",others.Where(z=>z.site.Key!=link.A.Key && z.site.Key!=link.B.Key &&
+                road.CrossesParcels(z.site,z.access)).Select(z=>$"#{z.site.Key} {road.TraceDoor(z.site,z.access)}"));
+            return $"obstacles={intruders} tiles={tiles.Length} points={line.Length} gates={a?.MeasuredGates}/{b?.MeasuredGates} " +
+                $"ground={road.HasContinuousGround()} A={road.TraceDoor(link.A,a)} B={road.TraceDoor(link.B,b)} " +
+                $"head={string.Join(" ",line.Take(6).Select(p=>link.A.LocalMetres(p).ToString("F0")))}";
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         // Validate the geometry that was actually published by the map
@@ -34,7 +90,7 @@ namespace Orbis.Flat
             }
             Report($"DISTRICTS cities={capitals.Length} rural={sites.Length-capitals.Length} civil={ledger.Count} min={min:F2} tiles");
             Check(min>=8.5,"founders too close");
-            int plots=0,homes=0,walls=0,roads=0,errors=0,oversize=0,ramps=0;
+            int plots=0,homes=0,walls=0,roads=0,errors=0,oversize=0,ramps=0,obsolete=0,obstructions=0,pending=0;
             var first=capitals[0];
             var sample=new List<(TownSite Town,int Era)>();
             for(int era=0;era<=5;era++)sample.Add((first,era));
@@ -121,6 +177,21 @@ namespace Orbis.Flat
                         peak=Math.Max(peak,metres);
                     }
                     Report($"PORT {site.Key} age={era} to={(firstEnd?l.B:l.A).Key} built={l.Road.BuiltProgress:F3} printed={l.Road.IsPrinted} accepted={active!=null} rejected={rejected!=null} entry={entry} maxWidth={peak:F2}m");
+                    var guide=l.Road.SurveyCounts();
+                    Check(guide.overlapped==0 && (guide.pending==0 || l.Building && !l.Open && active!=null && rejected==null),
+                        "Unfinished corridors share the paid surface mask or have no survey.");
+                    pending+=guide.pending;
+                    var actual=demo.CityMaps.Access(site.Key);
+                    if(rejected!=null)
+                    {
+                        Report("REJECTED "+demo.Roads.DoorReport(l));
+                        obsolete++;
+                    }
+                    if(actual!=null && l.Road.CrossesParcels(site,actual))
+                    {
+                        Report("CONFLICT "+l.Road.TraceDoor(site,actual));
+                        obstructions++;
+                    }
                     ramps++;
                     if(peak>23.2)oversize++;
                 }
@@ -131,8 +202,10 @@ namespace Orbis.Flat
                 Check(buildings>0 && edges>0,"empty settlement "+site.Key+" era "+era);
             }
             Report($"PUBLISHED {sample.Count} districts, {roads} roads, {homes} buildings, {walls} walls, {plots} farms, {errors} outside");
-            Report($"CONNECTIONS samples={ramps} oversize={oversize}");
+            Report($"CONNECTIONS samples={ramps} oversize={oversize} stale={obsolete} collisions={obstructions} workRows={pending}");
             Check(ramps>0 && oversize==0,"regional road is wider than the broadest mitred trunk");
+            Check(obsolete==0 && obstructions==0,"obsolete or blocked approach retained");
+            Check(pending>0,"No visual distinction between active survey and uncommissioned routes.");
             Check(plots>0 && walls>0 && roads>0 && homes>0 && errors==0,"published district envelope");
         }
     }
