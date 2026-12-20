@@ -448,7 +448,7 @@ namespace Orbis.Flat
                                 EarthDivisionLevel.Subcontinent => "按次大陆着色 · 点击任意板块逐层剥开",
                                 _ => "外层为省，拉近显地段名，再点可剥开"
                             })
-                    : synced ? "同色为同一首府辖区，点选查看自然省" : "各色为独立自然省，点选可查面积与地名";
+                : synced ? "同色同府，点选后星标首府、圆点标村镇" : "各色为独立自然省，点选可查面积与地名";
                 var note = Hud.Text(desc, "ec-parchment-note");
                 note.style.flexShrink = 1;
                 themeLegend.Add(note);
@@ -869,6 +869,7 @@ namespace Orbis.Flat
                 ParchmentTheme.Population => "人口 · 各城现有人口",
                 _ => "政体 · 辖区所属国家的政体" };
             bool hasTile = World != null && (uint)parchmentTile < World.Count;
+            districtSelection=null;
             parchmentCard.EnableInClassList("ec-has-region", hasTile);
             if (!hasTile)
             {
@@ -944,6 +945,8 @@ namespace Orbis.Flat
                         var ownerCity = ProvinceSettlementSystem.OwningAdminProvince(core,id) ?? core.CityAt(parchmentTile);
                         if (ownerCity != null && ownerCity.Alive)
                         {
+                            districtSelection=ownerCity;
+                            districtPickedId=id;
                             int capPid = World.NaturalProvinces.ProvinceAt(ownerCity.Tile);
                             holding=ProvinceSettlementSystem.DistrictSummary(ownerCity);
                             if (capPid == id)

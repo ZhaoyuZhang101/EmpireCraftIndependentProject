@@ -27,6 +27,8 @@ namespace Orbis.Flat
             parchmentNote.text.Contains("直属");
         internal string DistrictLegend => parchmentName.text+" / "+parchmentNote.text;
         internal int DistrictInk(int id) => provinceSurface.Ink(id);
+        internal int MarkedSeats => districtMarks?.Count??0;
+        internal int PickedSeat => districtMarks?.Selected??int.MinValue;
         internal void SwitchDistrictNames() => ChangeTitleMode();
         internal void EditDistrict(int id,string title) => ApplyProvinceRename(id,title,string.IsNullOrEmpty(title));
         internal void VerifyDistrictInks(EmpireWorld w,Action<bool,string> check)
@@ -84,6 +86,9 @@ namespace Orbis.Flat
                 app.VerifyDistrictInks(w,Check);
                 Report($"DISTRICT {ProvinceSettlementSystem.DistrictSummary(owner)} visible={app.DistrictLegend} provinces={ids.Count} cities={w.Cities.Count} villages={RuralSettlementSystem.Save().Count} tiles={w.Cities.Sum(c=>c.Tiles.Count)}");
                 Save("districts");
+                Report($"SEATS visible={app.MarkedSeats} selected={app.PickedSeat}");
+                Check(app.PickedSeat==site.Key && app.MarkedSeats==1+ProvinceSettlementSystem.SlotsUsed(owner)-
+                    ProvinceSettlementSystem.ReservedSlots(owner),"selected administrative seats do not match the real market district");
                 Check(app.DistrictCardVisible,"district quota hidden under the tile card");
                 var original=owner.Name;
                 app.SwitchDistrictNames();
@@ -103,6 +108,7 @@ namespace Orbis.Flat
                 app.ShowDistrictPage(village);
                 await Frames(25);
                 Save("county");
+                Check(app.PickedSeat==village.Key && app.MarkedSeats>=2,"selected village lost its capital on the atlas");
                 Report("County card "+app.DistrictLegend);
                 Check(app.DistrictCardVisible && app.DistrictLegend.Contains(RuralSettlementSystem.Label(village.Rural)),
                     "missing settlement, stage or capital");

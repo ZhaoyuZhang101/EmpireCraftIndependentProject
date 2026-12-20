@@ -416,6 +416,7 @@ namespace Orbis.Flat
                            navigation != null && viewCamera != null && map != null &&
                            map.ShowsPoliticalTerrain;
 
+            UpdateDistrictMarks(visible ? w : null);
             if (!visible)
             {
                 if (parchmentInk?.Placements.Count > 0) parchmentInk.Hide();
