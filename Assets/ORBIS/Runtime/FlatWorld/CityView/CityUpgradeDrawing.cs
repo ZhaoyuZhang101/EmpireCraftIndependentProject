@@ -12,6 +12,7 @@ namespace Orbis.Flat
         readonly long works;
         readonly int outlets;
         readonly Lazy<CityViewResult> before,after;
+        readonly CountryMarket market;
         internal readonly CitySite Prior,Next;
 
         internal bool Matches(CityUpgradeSchedule order,CityFacilitySnapshot facilities,int stamp) =>
@@ -50,6 +51,7 @@ namespace Orbis.Flat
             Prior=prior;Next=next;
             from=old;to=target;
             works=facilities?.Signature??0;outlets=stamp;
+            market=facilities?.Market??default;
             var zoning=assess?facilities?.Districts??CityDistrictPlan.Empty:
                 facilities?.Districts?.HasOrders==true?facilities.Districts:null;
             var start=Plan(history,old);
@@ -69,7 +71,12 @@ namespace Orbis.Flat
             if(last.Error!=null || phase>=CityUpgradeSchedule.Steps)return last;
             var current=CityLayout.StageUpgrade(first.City,first.Layout,last.City,last.Layout,phase,CityUpgradeSchedule.Steps);
             var use=current.city==first.City?first:last;
-            return new CityViewResult{City=current.city,Layout=current.layout,Assessment=use.Assessment,
+            // A work sheet can contain parcels from both surveys. Parcel
+            // indices, zoning and map picking must address this exact sheet.
+            // Both originals already received their redevelopment orders.
+            var audit=use.Assessment==null?null:ZoningAndLandValueEngine.Survey(
+                current.city,current.layout,use.Assessment.Districts,false,market);
+            return new CityViewResult{City=current.city,Layout=current.layout,Assessment=audit,
                 Era=use.Era,Population=use.Population,Name=use.Name};
         }
     }

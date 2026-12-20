@@ -338,6 +338,18 @@ namespace Orbis.Flat
             // before the town is founded the roads are trodden tracks
             bool tracks = city.Era <= 1 && city.Contracts==null;
 
+            // Fire lanes and traffic use the accepted graph. The brown
+            // alignments beneath it are uncommissioned rights of way.
+            foreach(var road in layout.UpgradeRoads)
+            {
+                var v=road.GradedEnd-road.A;
+                if(v.Length<.1 || road.HalfWidth<=0)continue;
+                bool compacted=road.Progress>=67;
+                var colour=road.Bridge?new Color32(139,104,73,255):compacted?
+                    new Color32(170,151,128,255):new Color32(199,170,129,255);
+                Strip(flats,road.A,road.GradedEnd,v.Normalized.Perp,
+                    (float)road.HalfWidth*(road.Bridge?.48f:compacted?.93f:.72f),road.Bridge?.55f:.19f,colour);
+            }
             // streets: casing below, body on top, a small disc on every junction of streets and above
             var nodeClass = new Dictionary<int, StreetClass>();
             foreach (var e in g.Edges)
@@ -377,12 +389,31 @@ namespace Orbis.Flat
             {
                 foreach (var b in lot.Buildings)
                 {
-                    if (b.Construction > 0) paidSites++;
+                    int phase=Math.Max(b.Construction,b.Facility?.Construction??0);
+                    if (phase > 0) paidSites++;
                     else if (city.Contracts == null || b.ContractIndex >= 0) count++;
                     var bucket = BucketAt(b.Centre);
                     Vector3 pos = P(b.Centre, 0);
                     var rot = Quaternion.LookRotation(new Vector3((float)-b.Axis.Y, 0, (float)b.Axis.X), Vector3.up);
-                    if (b.Construction > 0 || b.Facility != null)
+                    if(phase>0 && b.Facility==null)
+                    {
+                        // Bucket the temporary storeys too. A whole district
+                        // under renovation must not issue a draw per scaffold.
+                        int levels=CityModernModels.WorkLevels(b.Kind,b.Storeys);
+                        int section=LivingCitySurface.WorkSection(phase,(phase-.5f)/3,b.Demolishing);
+                        int era=b.UpgradeEra<0?city.Era:b.UpgradeEra;
+                        var shell=CityModernModels.WorkShell(b.Kind,levels,section,era>=4,true);
+                        var sizes=new Vector3((float)b.Width/12,1,(float)b.Depth/10);
+                        var basePoint=pos+Vector3.up*.12f;
+                        AddModel(bucket,shell,basePoint,rot,sizes);
+                        var bounds=Vector3.Scale(shell.bounds.size,sizes);
+                        shade.Plot(basePoint,rot,bounds,default);
+                        var tint=b.Demolishing?new Color32(155,119,97,255):new Color32(197,148,89,255);
+                        bucket.ProxyBatch.Block(Matrix4x4.TRS(StageOrigin+basePoint,rot,Vector3.one),Vector3.zero,
+                            bounds,false,tint,new Color32(190,181,168,255));
+                        continue;
+                    }
+                    if (b.Facility != null)
                     {
                         var mesh = CityModernModels.Facility(b.Kind, b.Facility?.Tier ?? 1,
                             b.Facility?.Construction ?? b.Construction, family);

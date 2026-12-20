@@ -32,6 +32,8 @@ namespace EmpireCraft.UI
         readonly Func<CityFacilitySnapshot> refreshFacilities;
         CityFacilitySnapshot facilities;
         long pendingWorks;
+        int observedRevision=-1;
+        CityUpgradeDrawing blueprints;
         float nextSurvey;
         CityBuildingKind? focused;
         readonly DropdownField locator;
@@ -49,7 +51,7 @@ namespace EmpireCraft.UI
         bool showingPioneer;
         int pioneerRevision = -1, pioneerPopulation = -1;
         readonly string cityName, family;
-        readonly int liveEra, livePopulation;
+        int liveEra, livePopulation;
         int[] history;
         CitySizes modelSizes;
         readonly Dictionary<int, CityViewResult> grown = new Dictionary<int, CityViewResult>();
@@ -216,6 +218,38 @@ namespace EmpireCraft.UI
             modelSizes ??= CityViewStage.MeasureModels(family);
             pendingKey=WantedKey;
             bool script=story!=MetropolitanStyle.Auto;
+            var order=pendingKey==liveEra ? settlement?.UpgradeSchedule : null;
+            if(order!=null)
+            {
+                observedRevision=settlement.UpgradeRevision;
+                if(order.Pending)
+                {
+                    int stamp=CountryPostSurvey.Stamp(focusSite);
+                    if(blueprints==null || !blueprints.Matches(order,facilities,stamp))
+                        blueprints=CityUpgradeDrawing.Capture(focusSite,settlement,demo?.ChartSites,
+                            site.Terrain as CityViewTerrain,history,modelSizes,facilities,stamp,true);
+                    if(blueprints==null)
+                    {
+                        waitingForRail=true;
+                        busyLabel.text="正在测绘进站线路……";
+                        busyLabel.style.display=DisplayStyle.Flex;
+                        return;
+                    }
+                    waitingForRail=false;
+                    var draft=blueprints;
+                    int phase=order.Phase;
+                    pendingWorks=facilities?.Signature??0;
+                    pendingEra=era;
+                    if(shown==null)
+                    {
+                        busyLabel.text="正在核对已建街区和在建工地……";
+                        busyLabel.style.display=DisplayStyle.Flex;
+                    }
+                    pending=Task.Run(()=>draft.Paint(phase));
+                    return;
+                }
+                blueprints=null;
+            }
             if(pendingKey==liveEra && era>=4 && focusSite!=null && site.PassengerCorridors==null &&
                 !RegionalPassengerService.BindCorridors(site,focusSite))
             {
@@ -225,7 +259,7 @@ namespace EmpireCraft.UI
                 return;
             }
             waitingForRail=false;
-            var plan=script?CityChronicle.Plan(chapter):site.UnwalledVillage
+            var plan=script?CityChronicle.Plan(chapter):order!=null?CityUpgradeDrawing.Plan(history,order.Built):site.UnwalledVillage
                 ? new List<(int era,int population)>{(era,Math.Max(0,settlement?.Site.Population??livePopulation))}
                 : CityViewBuilder.Plan(history, liveEra, era);
             pendingEra = era;
@@ -235,7 +269,7 @@ namespace EmpireCraft.UI
             string name = cityName;
             var sizes = modelSizes; var current = pendingKey == liveEra ? facilities : null;
             pendingWorks = current?.Signature ?? 0;
-            var existing = !script && pendingKey==shownKey ? shown?.City : null;
+            var existing = order==null && !script && pendingKey==shownKey ? shown?.City : null;
             pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan, sizes, current?.Plots, existing, current?.Contracts, current?.Districts??CityDistrictPlan.Empty, market: current?.Market ?? default));
         }
 
@@ -282,6 +316,8 @@ namespace EmpireCraft.UI
             int walls = 0; foreach (var w in result.City.Walls) if (!w.Demolished) walls++;
             subtitleLabel.text = story!=MetropolitanStyle.Auto ?
                 $"{CityChronicle.StyleName(story)} · {chapter}/8  {CityChronicle.StageName(chapter)} · 约 {result.Population:N0} 人  ·  预演" :
+                shownKey==liveEra && settlement?.UpgradeSchedule?.Pending==true ?
+                    $"{settlement.Site.RoleLabel} · 人口 {settlement.Site.Population:N0} · 改建 {settlement.UpgradeSchedule.Progress:P0}" :
                 result.City.Contracts != null ?
                 $"{pioneerTown.PioneerRank} · {CityViewBuilder.EraNames[result.Era]} · 人口 {pioneerTown.Site.Population:N0}" :
                 pioneerTown != null ? $"{CityViewBuilder.EraNames[result.Era]} · 阶段推演 · 约 {result.Population:N0} 人" :
@@ -344,14 +380,30 @@ namespace EmpireCraft.UI
                 facilities = null;
             }
             else if (showingPioneer && WantedKey == liveEra && pending == null) nextSurvey = 0;
-            if (WantedKey == liveEra && pioneerTown?.UsesPioneerCamp != true && refreshFacilities != null && Time.unscaledTime >= nextSurvey)
+            bool projectChanged=settlement?.UpgradeSchedule!=null && observedRevision!=settlement.UpgradeRevision;
+            if (WantedKey == liveEra && pioneerTown?.UsesPioneerCamp != true && refreshFacilities != null &&
+                (projectChanged && pending==null || Time.unscaledTime >= nextSurvey))
             {
                 nextSurvey = Time.unscaledTime + (pioneerTown != null ? .5f : 2.5f);
                 var current = refreshFacilities();
-                if (current?.Signature != facilities?.Signature)
+                if (current?.Signature != facilities?.Signature || projectChanged && pending==null)
                 {
                     facilities = current; grown.Remove(liveEra);
-                    if (pending == null) StartGrowth();
+                    if (pending==null)
+                    {
+                        if(projectChanged)
+                        {
+                            liveEra=wantedEra=CityViewBuilder.StreetEra(focusSite,settlement);
+                            livePopulation=CityViewBuilder.PopulationOf(focusSite);
+                            history=CityViewBuilder.History(focusSite,liveEra);
+                            var order=settlement.UpgradeSchedule;
+                            if(!order.Pending)
+                                site=CityViewBuilder.MakeSite(focusSite,settlement,demo?.ChartSites,
+                                    site.Terrain as CityViewTerrain,order.Built.Era,order.Built);
+                            grown.Remove(liveEra);
+                        }
+                        StartGrowth();
+                    }
                 }
                 else if(pending==null && shown!=null && shownKey==liveEra && shownFields!=CurrentFields)Present(shown);
             }
