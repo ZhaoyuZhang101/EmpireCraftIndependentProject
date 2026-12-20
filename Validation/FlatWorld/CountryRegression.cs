@@ -289,7 +289,7 @@ internal static class CountryRegression
         Check(detours>=3,"remote terrain did not actually change three routes");
         // A white line beyond the last actual farm or workshop is a future
         // reservation. Inspect the published street graph, not just the raster.
-        int villages=0,edits=0,unsupported=0,saved=0,loops=0;
+        int villages=0,edits=0,unsupported=0,saved=0,loops=0,fieldsChecked=0,intrusions=0;
         double beforeMetres=0,afterMetres=0;
         for(int seed=0;seed<Math.Max(16,count);seed++)
         foreach(var trade in new[]{CountryTrade.Grain,CountryTrade.Pasture,CountryTrade.Fish,CountryTrade.Forest,CountryTrade.Mine})
@@ -327,7 +327,13 @@ internal static class CountryRegression
             Check(protectedRoads.All(e=>e.Alive),tag+" removed a crossing or public road");
             Check(map.Lots.SelectMany(l=>l.Outline).SequenceEqual(lots),tag+" moved a land grant");
             foreach(var (outline,d) in fieldsAt)
+            {
                 Check(outline.Min(Distance)<=d+.06,tag+" severed access to the field");
+                fieldsChecked++;
+                var shape=outline.ToArray();
+                if(g.Edges.Any(e=>e.Alive && CityGeometry.TouchesParcel(g.PA(e),g.PB(e),g.PavedHalfWidth(e.Class),shape)))
+                    intrusions++;
+            }
             CheckFrontages(city,map);
             Check(changed==0 || city.ReshapedFrontage,tag+" reused a retired arm for a new grant");
             loops+=CircuitRank()-rank;
@@ -349,17 +355,18 @@ internal static class CountryRegression
             if(start-end>20)saved++;
             foreach(var lane in Lanes())
             {
-                var a=g.PA(lane);var b=g.PB(lane);
                 foreach(var tip in new[]{lane.A,lane.B})
                 {
-                    if(g.Degree(tip)!=1 || (a-b).Length<21 || (g.P(tip)-site.Centre).Length<24)continue;
+                    if(g.Degree(tip)!=1 || g.ReachLength(lane,tip,out _)<21 || (g.P(tip)-site.Centre).Length<24)continue;
                     if(map.Lots.Any(l=>l.Outline.Any(p=>(g.P(tip)-p).Length<27)))continue;
-                    if(trade!=CountryTrade.Grain && trade!=CountryTrade.Pasture)unsupported++;
+                    unsupported++;
                 }
             }
             Check(map.FinishApproaches(city)==0 && Math.Abs(Metres()-end)<.01,tag+" second finish changed the graph");
         }
         Console.WriteLine($"Village lanes in {villages} surveys revised={edits}, metres={beforeMetres:F0}->{afterMetres:F0} shortened={saved} unsupported={unsupported} new loops={loops}");
+        Console.WriteLine($"Published field and pasture grants checked={fieldsChecked} road intrusions={intrusions}");
+        Check(fieldsChecked>villages && intrusions==0,"published road runs through a cultivated strip");
         Check(loops>0,"no court ever closed behind a mature row of houses");
         Check(unsupported==0 && saved>=villages/2 && afterMetres<beforeMetres*.68,"unsupported lane ends beyond working holdings");
 

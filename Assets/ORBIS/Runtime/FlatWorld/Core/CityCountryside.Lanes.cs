@@ -16,7 +16,7 @@ namespace Orbis.Flat
             // Distances that can safely be removed at either end. Keep
             // these on the detached survey, outside the saved street graph.
             var access=new (double fromA,double fromB,bool used)[graph.Edges.Count];
-            void Serve(CityPoint point,double run,CityBuilding door=null)
+            (StreetEdge street,double at,double distance) Nearest(CityPoint point,CityBuilding door=null)
             {
                 StreetEdge street=null;
                 double best=double.MaxValue,at=0;
@@ -37,6 +37,10 @@ namespace Orbis.Flat
                     best=d;
                     street=edge;at=t;
                 }
+                return (street,at,best);
+            }
+            void Serve(StreetEdge street,double at,double run)
+            {
                 if(street?.Class!=StreetClass.Lane)return;
                 double span=(graph.PB(street)-graph.PA(street)).Length;
                 var old=access[street.Id];
@@ -46,9 +50,23 @@ namespace Orbis.Flat
             foreach(var lot in Lots)
             {
                 foreach(var home in lot.Buildings)
-                    Serve(home.Centre,home.Width*.5+(home.VillageWork!=CountryTrade.None?6:3.5),home);
+                {
+                    var door=Nearest(home.Centre,home);
+                    Serve(door.street,door.at,home.Width*.5+(home.VillageWork!=CountryTrade.None?6:3.5));
+                }
                 if(lot.Zone==CityZone.Field || lot.Zone==CityZone.Park)
-                    foreach(var p in lot.Outline)Serve(p,2.5);
+                {
+                    // Keep the nearest headland on the whole grant. A far
+                    // corner must not preserve another branch beyond the
+                    // final home when the field already has closer access.
+                    (StreetEdge street,double at,double distance) best=(null,0,double.MaxValue);
+                    foreach(var p in lot.Outline)
+                    {
+                        var route=Nearest(p);
+                        if(route.distance<best.distance)best=route;
+                    }
+                    Serve(best.street,best.at,2.5);
+                }
             }
             // Remove consecutive unserved leaves up to the first occupied
             // frontage, retaining through routes, junctions and bridgeheads.
