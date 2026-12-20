@@ -161,7 +161,7 @@ namespace Orbis.Flat
             ClosePerson();
             farmVisit=null;
             nav.EndPartyTracking();
-            nav.BeginTownView(target.Offset(centre*metres),tileAngle/(target.Scale*metres)*scale,host.CalendarDay);
+            nav.BeginTownView(target.Offset(centre*metres),VisitScale(target,scale),host.CalendarDay);
             if(streetView.OpenRoom!=counter)streetView.ToggleRoom(counter);
             streetView.SelectInteriorFloor(1);
             streetView.SetInteriorMode(2);

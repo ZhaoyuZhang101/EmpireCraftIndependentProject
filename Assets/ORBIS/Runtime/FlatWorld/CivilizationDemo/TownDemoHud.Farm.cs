@@ -65,6 +65,15 @@ namespace Orbis.Flat
         internal bool MayVisitCity=>nav && host.StreetViewEnabled && FlatCityMaps && activeBattle==null;
 
         bool visitingFields;
+        // A regional camera may still be using the previous town's chart,
+        // or none at all. Establish the destination's metre before TownZoom
+        // clamps the request. StreetClose remains the physical zoom limit.
+        float VisitScale(TownSite target,float pixelsPerMetre)
+        {
+            nav.SetStreetScale(target.Scale*CityViewTerrain.TownMetresPerCityMetre/tileAngle);
+            return nav.CityMetresPerTile*Mathf.Min(pixelsPerMetre,nav.StreetClose);
+        }
+
         internal void VisitFarm(TownSite target,bool fields=false)
         {
             if(!MayVisitCity || target==null || target.Scale<=0)return;
@@ -75,10 +84,10 @@ namespace Orbis.Flat
             CancelPersonVisit();
             farmVisit=target;
             visitTimeout=Time.unscaledTime+8;
-            visitZoom=tileAngle/target.Scale*6;
             if(!ReadyForFarm(target))
             {
                 if(nav.IsAtlas)nav.GoGlobe(host.CalendarDay);
+                visitZoom=VisitScale(target,6);
                 nav.BeginTownView(target.Location,visitZoom,host.CalendarDay);
             }
             refreshIn=0;
@@ -96,7 +105,7 @@ namespace Orbis.Flat
             }
             else if(!streetView.FarmTarget(CityLivestock.Head(target.City)>0,out metres))return false;
             farmVisit=null;
-            nav.BeginTownView(target.Offset(metres),Mathf.Min(4000,tileAngle/target.Scale*ppm),host.CalendarDay);
+            nav.BeginTownView(target.Offset(metres*CityViewTerrain.TownMetresPerCityMetre),VisitScale(target,ppm),host.CalendarDay);
             return true;
         }
 

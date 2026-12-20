@@ -184,7 +184,7 @@ namespace Orbis.Flat
             }
             // Enter the normal streamed survey. Never build a speculative
             // second city just to locate a work site from the atlas.
-            nav.BeginTownView(target.Location,tileAngle/target.Scale*6,host.CalendarDay);
+            nav.BeginTownView(target.Location,VisitScale(target,6),host.CalendarDay);
             repairVisit=new RepairVisit {Site=target,Ledger=job,Order=job.Order,
                 Zoom=nav.PixelsPerTile,Deadline=Time.unscaledTime+25};
             refreshIn=0;
@@ -223,7 +223,7 @@ namespace Orbis.Flat
             streetView.CloseRoom();
             farmVisit=null;
             nav.EndPartyTracking();
-            nav.BeginTownView(site.Offset(focus*metres),tileAngle/(site.Scale*metres)*scale,host.CalendarDay);
+            nav.BeginTownView(site.Offset(focus*metres),VisitScale(site,scale),host.CalendarDay);
             refreshIn=0;
         }
     }

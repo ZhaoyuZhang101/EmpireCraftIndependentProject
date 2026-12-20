@@ -142,10 +142,10 @@ namespace Orbis.Flat
             visitPerson=p;
             visitCity=FindSiteForCity(p.City.Id);
             visitTimeout=Time.unscaledTime+8;
-            visitZoom=tileAngle/visitCity.Scale*6;
             if (!ReadyForPerson(palace))
             {
                 if (nav.IsAtlas) nav.GoGlobe(host.CalendarDay);
+                visitZoom=VisitScale(visitCity,6);
                 nav.BeginTownView(visitCity.Location,visitZoom,host.CalendarDay);
             }
             hudIn=refreshIn=0;
@@ -173,7 +173,7 @@ namespace Orbis.Flat
             // Opening a new neighbour may finish the A* survey a few frames
             // after this zoom. Reframe only if the very same record receives
             // a replacement body. Do not follow ordinary walking or user input.
-            visitZoom=tileAngle/target.Scale*zoom;
+            visitZoom=VisitScale(target,zoom);
             visitCentre=metres*CityViewTerrain.TownMetresPerCityMetre;
             nav.BeginTownView(target.Offset(visitCentre),visitZoom,host.CalendarDay);
             if(palace || !streetView.FindResident(inspected,out var body) || body.Record!=p)CancelPersonVisit();

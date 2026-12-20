@@ -1453,7 +1453,10 @@ namespace Orbis.Flat
                 Press(b);
                 await Frames(14);
                 Check(!demo.IsCityWindowOpen && demo.InStreets && (site.LocalMetres(nav.ChartCentre)-at).magnitude<1.5,"farm navigation failed");
+                Check(Mathf.Abs(view.Frame.PixelsPerMetre-Mathf.Min(56,nav.StreetClose))<.1f,
+                    "Farm navigation was clamped to a legacy regional symbol scale");
                 CheckScale();
+                Shot("farm-visit");
             }
             finally
             {
@@ -1553,7 +1556,8 @@ namespace Orbis.Flat
             await Wait(()=>demo.InStreets && demo.Streets.HerdDrawn>0 && demo.Streets.Frame.PixelsPerMetre>45,
                 "enter fold from the regional map",35);
             Check((site.LocalMetres(nav.ChartCentre)-demo.Streets.FoldCentre).magnitude<1.5,"wrong distant farm");
-            Report("REGIONAL visit -> paddock passed");
+            Report($"REGIONAL visit -> paddock passed at {demo.Streets.Frame.PixelsPerMetre:F2} px/m");
+            Shot("farm-from-region");
         }
 
         static async Task CheckBuilders()
