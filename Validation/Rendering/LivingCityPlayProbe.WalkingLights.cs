@@ -170,6 +170,13 @@ namespace Orbis.Flat
                 if(!testedEntry)
                 {
                     CheckDoorVisits(street);
+                    foreach(bool mirror in new[]{false,true})
+                    {
+                        var queue=street.ValidationTangledQueue(mirror);
+                        Report($"MERGE mirror={mirror} close={queue.close:F2}s step={queue.step:F3}m clear={queue.clearance:F3}m");
+                        Check(queue.close<3 && queue.step<.40f && queue.clearance>=.38f,
+                            "merging pedestrians pinned each other against a red queue");
+                    }
                     foreach(bool bus in new[]{false,true})
                     foreach(bool reverse in new[]{false,true})
                     {

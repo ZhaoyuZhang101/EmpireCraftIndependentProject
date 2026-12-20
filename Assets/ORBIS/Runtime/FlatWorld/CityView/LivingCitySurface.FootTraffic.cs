@@ -425,7 +425,7 @@ namespace Orbis.Flat
                 float margin=.16f*stride;
                 float headway=1.48f+margin;
                 float gap=headway;
-                bool stopped=false,pressed=false;
+                bool stopped=false,pressed=false,separate=false;
                 for (int v=y-1;v<=y+1;v++)
                 for (int u=x-1;u<=x+1;u++)
                 for (int j=sidewalkBins[HashBin(u,v)]-1;j>=0;j=walkers[j].Next-1)
@@ -434,6 +434,13 @@ namespace Orbis.Flat
                     ref var other=ref walkers[j];
                     var d=other.Point-me.Point;
                     if(d.sqrMagnitude>headway*headway)continue;
+                    // Two streams can come to rest shoulder-to-shoulder
+                    // after a turn. Leave the earlier queue intact, but
+                    // allow a step which increases the actual separation.
+                    // Progress still follows A* and the kerb signal.
+                    if(!me.Crossing && !me.Door && !other.Crossing && other.CanQueue &&
+                       !other.Walking && d.sqrMagnitude<.46f*.46f &&
+                       Vector2.Dot(me.Direction,d)<=0)separate=true;
                     if(TakingDoor(in me,in other))continue;
                     if(TakingDoor(in other,in me))
                     {
@@ -524,8 +531,8 @@ namespace Orbis.Flat
                         // If a doorway opens directly into a queue, the front
                         // occupant can take a short step into their spare room.
                         // Never teleport, push backward or cross a red signal.
-                        float reserve=stopped && !me.Door?.91f:.58f;
-                        if(pressed && gap>reserve+.06f)
+                        float reserve=separate?.43f:stopped && !me.Door?.91f:.58f;
+                        if((pressed || separate) && gap>reserve+.06f)
                         {
                             float pace=Mathf.Min(.70f,(gap-reserve)/streetDelta);
                             delay=Mathf.Min(delay,Mathf.Max(0,1-pace/stride));

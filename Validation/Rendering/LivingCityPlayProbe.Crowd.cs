@@ -210,6 +210,56 @@ namespace Orbis.Flat
             return (entered,-passed,longest);
         }
 
+        // Three routes meet on a narrow corner next to a standing queue.
+        // Replay the measured approach vectors from the harbour and its
+        // mirror. The three pedestrians have already come to rest, so
+        // moving their initial spawn would not resolve this conflict.
+        internal (float close,float step,float clearance) ValidationTangledQueue(bool mirror)
+        {
+            var test=new LivingCitySurface(this){streetDelta=.1f};
+            var points=new[]{new Vector2(.16f,.45f),new Vector2(-.07f,.37f),new Vector2(.43f,.42f)};
+            var dirs=new[]{new Vector2(-.40f,-.92f),new Vector2(-.90f,-.44f),new Vector2(.45f,.89f)};
+            for(int i=0;i<3;i++)
+            {
+                if(mirror){points[i].x*=-1;dirs[i].x*=-1;}
+                dirs[i].Normalize();
+                var a=points[i];var u=dirs[i];
+                var route=new TownCrowdRoute(new[]{a-u*20,a+u*20},TownDistrict.Housing,0,0,
+                    null,true,null,new[]{(0f,0f),(0f,0f)});
+                test.residents.Add(new TownCrowdResident(site,i,null,route,80,false));
+            }
+            // A red queue leaves just under a metre of room at each tip.
+            for(int i=0;i<3;i++)
+                test.residents.Add(new TownCrowdResident(site,i+3,null,test.residents[i].Route,80,false));
+            var ages=new int[3];
+            float clearance=10,jump=0;
+            int longest=0;
+            for(int tick=0;tick<=95;tick++)
+            {
+                test.QueueOnStreet();
+                test.ClearWalkers();
+                for(int i=0;i<6;i++)
+                {
+                    var r=test.residents[i];int k=i%3;
+                    float travel=i<3?(tick*.1f-r.TrafficWait)*r.Stride:.96f;
+                    var prior=r.Position;
+                    r.Position=points[k]+dirs[k]*travel;
+                    r.Motion=tick==0 || i>=3 || test.walkers[i].Held?TownStreetMotion.Idle:TownStreetMotion.Walk;
+                    test.RememberWalker(i,r,dirs[k],20+travel,false,i>=3,false,1);
+                    if(tick>0)jump=Mathf.Max(jump,Vector2.Distance(prior,r.Position));
+                }
+                for(int i=0;i<3;i++)
+                {
+                    float d=Vector2.Distance(test.residents[i].Position,test.residents[(i+1)%3].Position);
+                    ages[i]=d<.38f?ages[i]+1:0;
+                    longest=Math.Max(longest,ages[i]);
+                    if(tick>30)clearance=Mathf.Min(clearance,
+                        Vector2.Distance(test.residents[i].Position,test.residents[i+3].Position));
+                }
+            }
+            return (longest*.1f,jump,clearance);
+        }
+
         // The same pavement can fold around a corner before a shop queue.
         // On an inside bend a whole stride of path can be just one shoulder
         // width apart in the scene.
