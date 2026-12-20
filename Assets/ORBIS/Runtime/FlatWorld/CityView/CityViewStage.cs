@@ -687,31 +687,63 @@ namespace Orbis.Flat
             return TownArchitecture.StreetMesh(family,kind,kind == TownBuildingKind.Cottage ? variant : 0,true);
         }
 
-        // The ground each model of this culture really covers, measured from the meshes (eaves, porches and all),
-        // so the layout can set buildings out without one standing in another. Main thread only.
-        internal static CitySizes MeasureModels(string family)
+        // Layout workers must only see complete tables. One step touches one
+        // Unity prototype on the main thread, including the eaves and porches.
+        internal sealed class ModelSurvey
         {
-            var sizes = new CitySizes();
-            void Measure(CityBuildingKind kind, float scale, params Mesh[] meshes)
+            readonly CitySizes sizes=new CitySizes();
+            readonly IEnumerator<(CityBuildingKind kind, Mesh mesh, float scale)> models;
+            CityBuildingKind? group;
+            float width,depth;
+
+            internal ModelSurvey(string family) => models=Prototypes(family);
+
+            static IEnumerator<(CityBuildingKind,Mesh,float)> Prototypes(string family)
             {
-                float w = 0, d = 0;
-                foreach (var mesh in meshes) if (mesh) { w = Mathf.Max(w, mesh.bounds.size.x * scale); d = Mathf.Max(d, mesh.bounds.size.z * scale); }
-                if (w > 0 && d > 0) sizes.Set(kind, w + .3, d + .3);
+                for(int i=0;i<3;i++)
+                    yield return (CityBuildingKind.House,GameMeshOf(TownBuildingKind.Cottage,family,i),ModelScale);
+                yield return (CityBuildingKind.Hall,GameMeshOf(TownBuildingKind.Hall,family,0),ModelScale);
+                yield return (CityBuildingKind.Market,GameMeshOf(TownBuildingKind.Market,family,0),ModelScale);
+                yield return (CityBuildingKind.Workshop,GameMeshOf(TownBuildingKind.Workshop,family,0),ModelScale);
+                yield return (CityBuildingKind.Granary,GameMeshOf(TownBuildingKind.Granary,family,0),ModelScale);
+                yield return (CityBuildingKind.Watchtower,GameMeshOf(TownBuildingKind.Watchtower,family,0),ModelScale);
+                bool camp=TownArchitecture.CampWallStyle(family);
+                for(int i=0;i<3;i++)
+                    yield return camp ? (CityBuildingKind.Hut,GameMeshOf(TownBuildingKind.Cottage,family,i),ModelScale)
+                                      : (CityBuildingKind.Hut,CityModernModels.Hut(family,i),1f);
+                yield return (CityBuildingKind.Longhouse,CityModernModels.Longhouse(),1f);
+                yield return (CityBuildingKind.Kiln,CityModernModels.Kiln(),1f);
+                yield return (CityBuildingKind.Pen,CityModernModels.Pen(),1f);
+                yield return (CityBuildingKind.Store,CityModernModels.Store(),1f);
+                yield return (CityBuildingKind.Hearth,CityModernModels.Hearth(),1f);
+                yield return (CityBuildingKind.Totem,CityModernModels.Totem(),1f);
             }
-            Mesh[] cottages = { GameMeshOf(TownBuildingKind.Cottage, family, 0), GameMeshOf(TownBuildingKind.Cottage, family, 1), GameMeshOf(TownBuildingKind.Cottage, family, 2) };
-            Measure(CityBuildingKind.House, ModelScale, cottages);
-            Measure(CityBuildingKind.Hall, ModelScale, GameMeshOf(TownBuildingKind.Hall, family, 0));
-            Measure(CityBuildingKind.Market, ModelScale, GameMeshOf(TownBuildingKind.Market, family, 0));
-            Measure(CityBuildingKind.Workshop, ModelScale, GameMeshOf(TownBuildingKind.Workshop, family, 0));
-            Measure(CityBuildingKind.Granary, ModelScale, GameMeshOf(TownBuildingKind.Granary, family, 0));
-            Measure(CityBuildingKind.Watchtower, ModelScale, GameMeshOf(TownBuildingKind.Watchtower, family, 0));
-            if (TownArchitecture.CampWallStyle(family)) Measure(CityBuildingKind.Hut, ModelScale, cottages);
-            else Measure(CityBuildingKind.Hut, 1, CityModernModels.Hut(family, 0), CityModernModels.Hut(family, 1), CityModernModels.Hut(family, 2));
-            Measure(CityBuildingKind.Longhouse, 1, CityModernModels.Longhouse()); Measure(CityBuildingKind.Kiln, 1, CityModernModels.Kiln());
-            Measure(CityBuildingKind.Pen, 1, CityModernModels.Pen()); Measure(CityBuildingKind.Store, 1, CityModernModels.Store());
-            Measure(CityBuildingKind.Hearth, 1, CityModernModels.Hearth()); Measure(CityBuildingKind.Totem, 1, CityModernModels.Totem());
-            return sizes;
+
+            internal CitySizes Advance(long deadline,int limit)
+            {
+                do
+                {
+                    if(!models.MoveNext())
+                    {
+                        models.Dispose();
+                        return sizes;
+                    }
+                    var (kind,mesh,scale)=models.Current;
+                    if(kind!=group){group=kind;width=depth=0;}
+                    if(mesh)
+                    {
+                        var span=mesh.bounds.size;
+                        width=Mathf.Max(width,span.x*scale);
+                        depth=Mathf.Max(depth,span.z*scale);
+                        if(width>0 && depth>0)sizes.Set(kind,width+.3,depth+.3);
+                    }
+                }while(--limit>0 && System.Diagnostics.Stopwatch.GetTimestamp()<deadline);
+                return null;
+            }
         }
+
+        internal static CitySizes MeasureModels(string family)
+            => new ModelSurvey(family).Advance(long.MaxValue,int.MaxValue);
 
         // Park trees on a jittered grid inside the lot.
         void Trees(CityLot lot,CityGrowth city,CityLayout layout)

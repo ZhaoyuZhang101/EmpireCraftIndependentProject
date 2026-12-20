@@ -11,6 +11,21 @@ namespace Orbis.Flat
 {
     internal sealed partial class CityMapLayer
     {
+        internal string CheckStreetModels(int key)
+        {
+            var entry=entries[key];
+            string family=entry.Site.ArchitectureFamily??entry.Site.Family??"";
+            var current=sizes[family];
+            var exact=CityViewStage.MeasureModels(family);
+            if(!current.Width.SequenceEqual(exact.Width) || !current.Depth.SequenceEqual(exact.Depth))
+                throw new InvalidOperationException("Incomplete building footprints for "+family);
+            var p=entry.Last;
+            string label=$"ENTRY MODELS #{key} {family} batches={p?.ModelBatches} cpu={p?.ModelCpu:F3}ms peak={p?.ModelPeak:F3}ms";
+            if(p is { ModelStart:true, ModelBatches:<9 })
+                throw new InvalidOperationException("A single model survey blocked publication "+label);
+            return label;
+        }
+
         internal bool CheckStreetUploadRecovery(int key)
         {
             // A detached entry borrows the real published picture. Failure
@@ -161,6 +176,7 @@ namespace Orbis.Flat
                     Report($"TIMING #{key} {demo.CityMaps.MapTiming(key)} approach={demo.Streets.ApproachHits}/{demo.Streets.ApproachRequests} retained={demo.Streets.SheetBytes}");
                     Check(demo.Streets.HousesDrawn>0 && demo.Streets.Site?.Key==key &&
                         ReferenceEquals(demo.CityMaps.StreetPlan(key),demo.Streets.Plan),"lost published plan during texture handover");
+                    Report(demo.CityMaps.CheckStreetModels(key));
                     Report(demo.Streets.CheckEntranceArt(key,large && i==0));
                     Report(demo.Streets.CheckLotArrival());
                     Shot("entry-"+key);

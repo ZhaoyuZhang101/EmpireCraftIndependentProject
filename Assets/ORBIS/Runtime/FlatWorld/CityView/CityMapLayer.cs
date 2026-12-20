@@ -97,7 +97,9 @@ namespace Orbis.Flat
             internal double Age=>watch.Elapsed.TotalMilliseconds;
             internal double Survey,Ground,Launch,Worker,Layout,Index,First,Paint,Publish;
             internal double RailStart,RailEnd,RailCpu,RailPeak;
-            internal int RailChecks,SiteBuilds;
+            internal int RailChecks,SiteBuilds,ModelBatches;
+            internal double ModelCpu,ModelPeak;
+            internal bool ModelStart;
         }
 #endif
 
@@ -195,6 +197,7 @@ namespace Orbis.Flat
 
         readonly Dictionary<int, Entry> entries = new Dictionary<int, Entry>();
         readonly Dictionary<string, CitySizes> sizes = new Dictionary<string, CitySizes>();
+        readonly Dictionary<string, CityViewStage.ModelSurvey> measurements = new();
         readonly Transform parent;
         readonly Shader shader;
         readonly List<int> evict = new List<int>();
@@ -536,8 +539,10 @@ namespace Orbis.Flat
                     if(e.Pending!=null && e.Pending.Survey==0)e.Pending.Survey=e.Pending.Age;
 #endif
                     e.Survey ??= new CityViewTerrain.Survey(town, CityViewTerrain.MapHalfExtent, all);
-                    long deadline=System.Diagnostics.Stopwatch.GetTimestamp()+SurveyBudgetTicks;
-                    if (e.Survey.Advance(deadline))
+                    long started=System.Diagnostics.Stopwatch.GetTimestamp();
+                    long deadline=started+SurveyBudgetTicks;
+                    var footprints=MeasureFootprints(e,started+SurveyBudgetTicks/2);
+                    if (e.Survey.Advance(deadline) && footprints!=null)
                     {
 #if UNITY_EDITOR
                         if(e.Pending!=null && e.Pending.Ground==0)e.Pending.Ground=e.Pending.Age;
@@ -545,7 +550,7 @@ namespace Orbis.Flat
                         bool direct=rank==0 && !e.Far && wantNear && ppm>=LivingCitySurface.StartPpm &&
                             nav.IsFlat && !nav.IsAtlas && !nav.IsPointerDragging && !nav.IsZoomMoving &&
                             Time.unscaledDeltaTime<=.018f;
-                        Start(e, town, all, wantNear, nearSize, atEdge, direct?deadline:0);
+                        Start(e, town, all, wantNear, nearSize, atEdge, direct?deadline:0, footprints);
                     }
                 }
                 if (!e.Far || hidden != null && hidden(site)) { if (e.Go && e.Go.activeSelf) e.Go.SetActive(false); continue; }
@@ -620,13 +625,46 @@ namespace Orbis.Flat
 
         static partial void ReadStationSurvey(TownSite site,TownSettlement town,CitySite plan,bool live);
 
+        // While the terrain is sampled, reuse part of its two-millisecond
+        // allowance. A cancelled visit can leave useful work for another
+        // settlement of the same culture, never a half-published size table.
+        CitySizes MeasureFootprints(Entry e,long deadline)
+        {
+            string family=e.Site.ArchitectureFamily??e.Site.Family??"";
+            if(sizes.TryGetValue(family,out var ready))return ready;
+#if UNITY_EDITOR
+            double before=e.Pending?.Age??0;
+#endif
+            if(!measurements.TryGetValue(family,out var scan))
+            {
+                measurements[family]=scan=new CityViewStage.ModelSurvey(family);
+#if UNITY_EDITOR
+                if(e.Pending!=null)e.Pending.ModelStart=true;
+#endif
+            }
+            ready=scan.Advance(deadline,2);
+            if(ready!=null)
+            {
+                measurements.Remove(family);
+                sizes[family]=ready;
+            }
+#if UNITY_EDITOR
+            if(e.Pending is { } print)
+            {
+                double cost=print.Age-before;
+                print.ModelBatches++;
+                print.ModelCpu+=cost;
+                print.ModelPeak=Math.Max(print.ModelPeak,cost);
+            }
+#endif
+            return ready;
+        }
+
         void Start(Entry e, TownSettlement town, IReadOnlyList<TownSite> all, bool wantNear, int nearSize, bool atEdge,
-            long surveyDeadline)
+            long surveyDeadline, CitySizes modelSizes)
         {
             e.TaskNearSize = wantNear ? nearSize : 0;
             var site = e.Site;
-            string family = site.ArchitectureFamily ?? site.Family ?? "";
-            if (!sizes.TryGetValue(family, out var modelSizes)) sizes[family] = modelSizes = CityViewStage.MeasureModels(family);
             int era = e.Era, step = e.Step; string name = site.Name;
             var phase=e.WorksPhase;
             CityUpgradeDrawing drawings=null;
