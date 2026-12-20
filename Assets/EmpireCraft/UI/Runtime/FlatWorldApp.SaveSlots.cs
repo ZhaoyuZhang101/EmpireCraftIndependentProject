@@ -29,7 +29,14 @@ namespace Orbis.Flat
         sealed class Slot { public string dir; public SlotMeta meta; public Texture2D thumb; }
 
         const int AutoEveryYears = 10, AutoKeep = 3;
+#if UNITY_EDITOR
+        // Long editor campaigns must never autosave into, or prune, player slots.
+        internal static string ProbeSaveDirectory { get; set; }
+        static string SavesRoot => Application.isBatchMode && !string.IsNullOrEmpty(ProbeSaveDirectory)
+            ? ProbeSaveDirectory : Path.Combine(Application.persistentDataPath, "saves");
+#else
         static string SavesRoot => Path.Combine(Application.persistentDataPath, "saves");
+#endif
         string saveToast; bool saveToastBad; string saveName; string deleteArmed;
         int lastAutoYear = int.MinValue; EmpireWorld lastAutoWorld;
         readonly Dictionary<string, (long stamp, Texture2D tex)> thumbCache = new Dictionary<string, (long, Texture2D)>();

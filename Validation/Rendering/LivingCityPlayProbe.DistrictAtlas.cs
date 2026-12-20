@@ -11,6 +11,7 @@ namespace Orbis.Flat
 {
     public sealed partial class FlatWorldApp
     {
+        internal string WriteDistrictSlot() => WriteSlot("升府",false);
         internal void ShowDistrictPage(TownSite seat)
         {
             ShowParchmentTheme(ParchmentTheme.NaturalProvinces);
@@ -66,12 +67,27 @@ namespace Orbis.Flat
             app.SetFieldSaveTestPause(true);
             var w=site.City.World;
             int opening=w.Cities.Count;
+            string root=Path.Combine(Folder,"district-slots");
+            var originalDirectory=FlatWorldApp.ProbeSaveDirectory;
+            FlatWorldApp.ProbeSaveDirectory=root;
+            EmpireWorld Load(string mask)
+            {
+                string dir=Directory.GetDirectories(root,mask).Single();
+                var restored=FlatSave.Read(Path.Combine(dir,"world.orbis"));
+                var session=EmpireSave.Decode(File.ReadAllBytes(Path.Combine(dir,"core.ecs")),restored);
+                Check(restored.Cyclones!=null && restored.Cyclones.StepIndex==FlatCycloneWeather.StepAt(restored.Day),
+                    "saved cyclone clock disagrees with the map");
+                Report($"READ {mask} month={session.Month} day={restored.Day:F2} cities={session.Cities.Count}");
+                return session;
+            }
             async Task Advance(int month)
             {
                 while(w.Month<month)
                 {
                     int end=Math.Min(w.Month+12,month);
-                    app.World.Day+=(end-w.Month)*EmpireRunner.DaysPerMonth;
+                    // Advance the real world clock and weather before the core catches
+                    // up. The tenth-year autosave validates both on the same tick.
+                    for(int m=w.Month;m<end;m++)app.Simulation.Step((float)EmpireRunner.DaysPerMonth);
                     await Wait(()=>w.Month>=end && !EmpireSimulation.InMonth(w),"capital campaign "+end,360);
                     Check(w.Month==end,"calendar overshot the transfer");
                     Check(w.Cities.Where(c=>c.Alive).All(c=>ProvinceSettlementSystem.SlotsUsed(c)<=5),
@@ -116,11 +132,20 @@ namespace Orbis.Flat
                     "a live promotion left a ghost settlement or moved the city");
                 Check(app.SelectedAdministration==child.Id && app.PickedSeat==child.Id && app.DistrictLegend.Contains(child.Name),
                     "the selected province did not switch to its new capital");
+                var automatic=Load("auto_*");
+                Check(automatic.Month<169 && automatic.CityAt(tile)?.Id==parent.Id,"autosave did not retain the original jurisdiction");
+                var error=app.WriteDistrictSlot();
+                Check(error==null,"district slot write: "+error);
+                var promoted=Load("save_*");
+                Check(promoted.Month==169 && promoted.CityAt(tile)?.Id==child.Id &&
+                    promoted.CityAt(tile).Realm.Id==realm.Id && ReferenceEquals(EmpireWorld.Current,w),
+                    "saved jurisdiction did not follow the promotion");
                 await Advance(180);
                 Check(PortedSystems.TotalFaults==0 && w.Cities.Count>opening,"incomplete campaign");
             }
             finally
             {
+                FlatWorldApp.ProbeSaveDirectory=originalDirectory;
                 panel.targetTexture=previous;panel.clearColor=clear;panel.colorClearValue=colour;
                 target.Release();
                 UnityEngine.Object.Destroy(target);
