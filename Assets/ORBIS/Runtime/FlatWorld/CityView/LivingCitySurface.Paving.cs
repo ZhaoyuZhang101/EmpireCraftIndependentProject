@@ -262,8 +262,14 @@ namespace Orbis.Flat
                     pavingFailed = true;
                     Debug.LogWarning("City street surface unavailable: " + baking.Exception?.GetBaseException().Message);
                 }
-                bool retain=publish && !bakingLodOnly && bakingLow && districtOwner==null && plan.Era>=4 &&
-                    retainedSheet==null && streetBed.vertexCount>=65536 && SystemInfo.systemMemorySize>=12288;
+                // The next visit to a walled town rebuilds its ramparts too.
+                // Avoid another simultaneous bake of that same district.
+                // Keep the single shared 32 MiB limit and the full identity,
+                // extent and access checks on reuse. Paid works stay live.
+                bool retain=publish && !bakingLodOnly && bakingLow && districtOwner==null &&
+                    retainedSheet==null && SystemInfo.systemMemorySize>=12288 &&
+                    (plan.Era>=4 ? streetBed.vertexCount>=65536 :
+                        plan.City.Contracts==null && plan.City.Walls.Count>0 && streetBed.vertexCount>=16384);
                 if(retain && baking.Result.HoldStaging())
                 {
                     retainedSheet=new DistrictSheet(this,baking.Result);

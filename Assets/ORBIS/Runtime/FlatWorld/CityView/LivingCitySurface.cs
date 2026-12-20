@@ -122,7 +122,10 @@ namespace Orbis.Flat
                 StageOutfits();
                 ProfileStreetPhase("stage-outfits");
                 PrepareStreets();
-                if(!streetBed && !pavingFailed && baking?.IsCompleted==false)
+                // On a cache hit the bed is already available for next tick.
+                // Use this request frame to survey the old town's outline.
+                if(!streetBed && !pavingFailed && baking!=null &&
+                    (!baking.IsCompleted || plan.Era<4 && plan.City.Walls.Count>0))
                 {
                     ProfileStreetPhase("detail");
                     PrepareEntrance(maps);
