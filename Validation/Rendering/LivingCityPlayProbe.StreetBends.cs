@@ -458,7 +458,8 @@ namespace Orbis.Flat
                     await CentreOn(site.Location,93);
                     await Wait(()=>demo.CityMaps?.StreetPlan(key)!=null && demo.CityMaps.ShownEra(key)==5,
                         "modern bend planning "+key,90);
-                    var graph=demo.CityMaps.StreetPlan(key).City.Graph;
+                    var district=demo.CityMaps.StreetPlan(key);
+                    var graph=district.City.Graph;
                     CityPoint at=default;
                     double best=0;
                     foreach(var node in graph.Nodes)
@@ -474,6 +475,7 @@ namespace Orbis.Flat
                         if(score>best){best=score;at=node.P;}
                     }
                     if(best==0)continue;
+                    Report(await Task.Run(()=>CityStreetPaving.CheckPublishedCrossings(district.City,district.Layout,key)));
                     float angle=Mathf.PI*2/app.World.Width;
                     var spot=site.Offset(new Vector2((float)at.X,(float)at.Y));
                     await CentreOn(spot,angle/site.Scale*8);
