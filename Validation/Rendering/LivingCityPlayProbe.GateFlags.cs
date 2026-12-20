@@ -326,13 +326,13 @@ namespace Orbis.Flat
             var city=view.Plan.City;
             var coast=(city.Site.Terrain as ICityRoadSurvey)?.StreetGround ?? city.Site.Terrain;
             var posts=view.Rings.Where(r=>!r.Timber).SelectMany(r=>r.Portals.Where(g=>view.StandardGate(r,g))).ToArray();
-            int water=0;
+            int water=0,landings=0,slopes=0;
             foreach(var p in posts)
             {
                 var centre=p.Centre;
                 var location=site.Offset(new Vector2((float)centre.X,(float)centre.Y)*CityViewTerrain.TownMetresPerCityMetre);
                 await CentreOn(location,ppt*25);
-                await Frames(6);
+                await Frames(p.WaterGate?35:6);
                 var mast=view.ProbeMast(centre);
                 Check(view.ProbeStandard.Pattern.Source==FlagSource(site.City),"wrong colours at "+centre);
                 int dry=0;
@@ -345,7 +345,24 @@ namespace Orbis.Flat
                 if(p.WaterGate)
                 {
                     Check(p.Compact && view.ProbeWaterPassage(centre),"coastal wicket has an overland gate mechanism");
-                    if(water++==0)Shot("gate-nation-wicket");
+                    var state=view.ProbeWaterLanding(centre,out var start,out var end);
+                    Report($"BERTH gate={centre} {state} start={start} end={end}");
+                    water++;
+                    if(state=="slope" && slopes++==0)Shot("gate-nation-wicket");
+                    if(state=="drawn")
+                    {
+                        landings++;
+                        Check(coast.IsWater(end.X,end.Y) && !coast.IsSteep(end.X,end.Y) &&
+                            CityPoint.Dot(end-start,p.Outside)>0 && CityPoint.Distance(centre,end)<28,
+                            "mooring does not terminate in water beyond the gate");
+                        foreach(var bridge in view.Plan.Layout.Bridges)
+                            Check(!CityGeometry.Intersect(start,end,bridge.Start,bridge.End,out _,out _),
+                                "mooring pier crossed a bridge");
+                        var focus=(start+end)*.5;
+                        await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)*CityViewTerrain.TownMetresPerCityMetre),ppt*25);
+                        await Frames(35);
+                    }
+                    Shot($"gate-nation-shore-{water}");
                 }
                 // A dead end just outside the curtain may no longer have
                 // the bridge that the early wall drawing was based on.
@@ -368,7 +385,8 @@ namespace Orbis.Flat
                     }
                 }
             }
-            Report($"POST checked={posts.Length} water={water} land={posts.Length-water}");
+            Report($"POST checked={posts.Length} water={water} land={posts.Length-water} berths={landings} slopes={slopes}");
+            Check(landings>=2 && slopes>0,"missing wet exits or dry escarpment control");
             Check(water>0 && water<posts.Length,"need both waterside and road gates");
         }
 
@@ -458,6 +476,17 @@ namespace Orbis.Flat
                 Check(Vector3.Dot(wet,view.ProbeWind)>1.7f && Vector3.Dot(wet,view.ProbeWind)<tip.magnitude &&
                     Vector3.Dot(wet,view.ProbeWind)<Vector3.Dot(tip,-view.ProbeWind)-.05f,"rain or wind reversed incorrectly");
                 Shot("gate-nation-rain-night");
+                if(Mode=="GateAnnex" && view.ProbeWaterLanding(gate.Centre,out var near,out var far)=="drawn")
+                {
+                    var focus=(near+far)*.5;
+                    await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)*CityViewTerrain.TownMetresPerCityMetre),ppt*25);
+                    await Frames(35);
+                    Check(view.StreetRainAmount>.9f && view.ProbeWaterLanding(gate.Centre,out _,out _)=="drawn",
+                        "lost the waterside landing in rain");
+                    Shot("gate-nation-rain-berth");
+                    await CentreOn(site.Offset(new Vector2(ground.x,ground.z)*CityViewTerrain.TownMetresPerCityMetre),ppt*68);
+                    await Frames(12);
+                }
                 CheckFlagSuccession(site.City);
                 var closeMesh=view.ProbeStandard.CloseMesh;
                 var distantMesh=view.ProbeStandard.OverviewMesh;

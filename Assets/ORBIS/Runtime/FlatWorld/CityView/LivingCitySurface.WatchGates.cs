@@ -226,6 +226,7 @@ namespace Orbis.Flat
 
         void ResetGateWorks()
         {
+            ResetWaterLandings();
             surveyedGateWorks=false;
             if(gateFootprints!=null)RootRevision++;
             gateFootprints=null;
@@ -254,6 +255,7 @@ namespace Orbis.Flat
             {
                 Enqueue(WatchModel(WatchPiece.WaterGate),Matrix4x4.TRS(Pos(0,phase.Grille*3.75f,0),rot,
                     new Vector3(k,1,1)));
+                if(gate.WaterGate && !works.Bridge)DrawWaterLanding(gate);
                 ++WaterGates;
                 return;
             }
