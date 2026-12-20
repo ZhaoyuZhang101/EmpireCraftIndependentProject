@@ -3,8 +3,6 @@
 #if UNITY_EDITOR
 using System;
 using System.Threading.Tasks;
-using System.Linq;
-using System.Reflection;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -97,10 +95,12 @@ namespace Orbis.Flat
             return (pixels,large);
         }
 
-        static async Task CheckStreetRain()
+        static Task CheckStreetRain()=>OpenDeltaBank(async (approach,bank,span,road)=>
         {
-            var (middle,_,span)=await OpenDeltaBank();
-            await CentreOn(middle,span*38);
+            int a=road.A.Key,b=road.B.Key;
+            var join=VergeLink(a,b)?.Road;
+            Check(join!=null,"lost the surveyed road before the shower");
+            await CentreOn(join.At(.5f),span*38);
             await Frames(35);
             var view=demo.Streets;
             Check(view.StreetsOpaque && view.Paved,"street overlay not opaque");
@@ -109,15 +109,17 @@ namespace Orbis.Flat
             int rx=(int)(pt.PixelsPerMetre*2.5f),ry=(int)(rx*Math.Abs(pt.Forward.y));
             var m=nav.SurfaceMaterial;
             var column=m.GetTexture("_SkyTex");
-            var source=new Texture2D(2,2,TextureFormat.RGBA32,false,true);
             string[] fields={"_SkyReady","_FlatClouds","_FlatRain","_FlatLightning","_FlatCloudShadows","_SkyClock"};
             var old=Array.ConvertAll(fields,n=>m.GetFloat(n));
             int w=cam.pixelWidth,h=cam.pixelHeight;
             // The regional fallback ribbon under the finished paving also
             // writes colour. Switch off both layers just for the reference.
-            var ribbon=demo.Roads.Links.First(l=>l.A.Key==-11 && l.B.Key==55 || l.A.Key==55 && l.B.Key==-11).Road;
-            var overlay=(MeshRenderer)typeof(TownMapRoad).GetField("renderer",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(ribbon);
+            var ribbon=VergeLink(a,b)?.Road;
+            Check(ribbon?.StreetJoin!=null && view.ValidationJoined(ribbon.StreetJoin) &&
+                nav.StreetCover.Covers(nav.ChartCentre,.015/span),"rain focus missed the published road");
+            var overlay=ribbon.ValidationMapInk;
             Check(overlay,"missing fallback ribbon");
+            var source=new Texture2D(2,2,TextureFormat.RGBA32,false,true);
             int hits=0,matched=0,mirrored=0;
             int Dynamic(string label,Color c,bool enabled)
             {
@@ -200,11 +202,10 @@ namespace Orbis.Flat
                 view.ValidationWeather(m);
                 UnityEngine.Object.Destroy(source);
             }
-        }
+        });
 
-        static async Task CheckStreetWeather()
+        static Task CheckStreetWeather()=>OpenDeltaBank(async (middle,bank,span,ribbon)=>
         {
-            var (middle,bank,span)=await OpenDeltaBank();
             int thick=0,absent=0;
             Shot("live");
             foreach(int zoom in new[]{118,240,600})
@@ -220,7 +221,7 @@ namespace Orbis.Flat
             }
             Report($"WEATHER spikes={thick} absent={absent}");
             Check(absent==0 && thick<24,"giant, static or missing surface precipitation");
-        }
+        });
     }
 }
 #endif

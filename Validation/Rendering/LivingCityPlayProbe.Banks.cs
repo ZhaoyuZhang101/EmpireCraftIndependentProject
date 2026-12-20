@@ -10,9 +10,8 @@ namespace Orbis.Flat
 {
     public static partial class LivingCityPlayProbe
     {
-        static async Task CheckStreetBanks()
+        static Task CheckStreetBanks()=>OpenDeltaBank(async (middle,bank,span,ribbon)=>
         {
-            var (middle,bank,span)=await OpenDeltaBank();
             int missed=0,leaks=0;
             foreach(int zoom in new[]{240,600,118,20})
             {
@@ -71,7 +70,7 @@ namespace Orbis.Flat
                 if(zoom>=240 && total[1]==0)missed++;
             }
             Check(missed==0 && leaks==0,$"unresolved bank detail groups={missed} unstable or leaking groups={leaks}");
-        }
+        });
     }
 }
 #endif

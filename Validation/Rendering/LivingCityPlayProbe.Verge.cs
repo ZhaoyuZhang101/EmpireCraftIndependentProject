@@ -1,4 +1,5 @@
-// Use -cityMode Verge on the live street test world.
+// -cityMode Verge, Banks, Rain and StreetRain share the archived farmday03
+// river campaign (ORBIS_QA_SLOT). RainLock uses its own live pedestrian world.
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
@@ -99,10 +100,12 @@ namespace Orbis.Flat
             }
             Report($"COAST water={wet} free={dry} banks={near} roads={road} nearest={best:F2}m " +
                 string.Join(" ",tiles.OrderBy(i=>i).Take(18).Select(i=>$"{i}:{w.Facts.Vegetation[i]}/{w.Water[i]}/{w.Buildings[i]}")));
+            Check(wet>0 && dry>0 && road>0 && !float.IsPositiveInfinity(best),
+                "no open, dry strip between mapped water and published paving");
             return bank;
         }
 
-        static void InspectVerge(string label)
+        static HashSet<(double lon,double lat)> InspectVerge(string label,bool expectContact)
         {
             var trees=app.TerrainTrees;
             var view=demo.Streets;
@@ -163,7 +166,13 @@ namespace Orbis.Flat
                 Check(road==0 && fringe==0 && water==0,"grass on registered paving or open water");
                 Check(roots.Count==trees.GrassTuftsInView && roots.Count<=2048,"grass duplicated or over budget");
                 Check(reeds>0 && upper>0 && shore>0,"missing wet or dry bank");
-                Check(motionless==0 && leaves>=20 && wind>0 && contact>0,"missing blades, wind or contact shadow");
+                Check(motionless==0 && leaves>=20 && wind>0,"missing blades, wind or calm");
+                // RebuildGrass omits the contact draw for its simple mesh.
+                // Verify both the cutover and real darkening on the full mesh.
+                Check((view.Frame.PixelsPerMetre>=15)==expectContact,"unexpected grass detail level");
+                if(expectContact)Check(contact>0,"missing grass contact shadow");
+                else Check(contact==0,"unexpected distant grass contact pass");
+                return roots;
             }
             finally
             {
@@ -264,41 +273,149 @@ namespace Orbis.Flat
             Check(maxRoot<=.52f && maxReach<=4.4f,"verge exceeds road or culling margin");
         }
 
-        static async Task<(PlanetLocation middle,PlanetLocation bank,float span)> OpenDeltaBank()
+        // Run the four optical checks at the scale at which the river villages
+        // were surveyed. At modern district scale the same tiles are 11x wider
+        // and an upper bank no longer fits beside the water at 60 pixels/metre.
+        static async Task OpenDeltaBank(Func<PlanetLocation,PlanetLocation,float,TownRoadNetwork.Link,Task> inspect)
         {
-            var catalogue=new TownSiteCatalog(site.City.World);
-            catalogue.Refresh();
-            var delta=catalogue.Sites.Where(s=>s.Scale>0 && site.LocalMetres(s.Location).magnitude<500).ToArray();
-            var dam=delta.First(s=>s.Key==55);
-            var centre=site.Offset(new Vector2(98,-126));
-            CityMapLayer.PreviewEra=4;
-            await CentreOn(centre,61);
-            await Wait(()=>delta.Count(s=>demo.CityMaps?.ShownEra(s.Key)==Math.Max(CityViewBuilder.EraOf(s),4))>=4,"delta survey",50);
-            await Frames(142);
-            await CentreOn(centre,61);
-            await CentreOn(dam.Location,72);
-            await Frames(110);
-            var link=demo.Roads.Links.First(l=>(l.A.Key==55 && l.B.Key==-11)||(l.B.Key==55 && l.A.Key==-11));
-            var middle=link.Road.At(.5f);
-            float span=(float)(2*Math.PI/app.World.Width)/dam.Scale;
-            await CentreOn(middle,694.5f);
-            await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.AdjacentSites>0,"joined street",35);
-            await Frames(85);
-            return (middle,SurveyVerge(demo.Streets),span);
+            string path=Environment.GetEnvironmentVariable("ORBIS_QA_SLOT");
+            Check(!string.IsNullOrWhiteSpace(path),"set ORBIS_QA_SLOT to the farmday03 river campaign");
+            bool historical=TownSiteCatalog.HistoricalRailScale;
+            int preview=CityMapLayer.PreviewEra;
+            try
+            {
+                TownSiteCatalog.HistoricalRailScale=true;
+                await RestoreCampaign(path);
+                var catalogue=new TownSiteCatalog(demo.Empire);
+                catalogue.Refresh();
+                // This is the archive's survey origin, independent of which
+                // capital the current game first shows. No fixed road ID.
+                Check(catalogue.Records.TryGetValue(5,out var origin) && origin.Scale>0 &&
+                    origin.District==null,"missing historical river survey");
+                site=origin;
+                float span=(float)(2*Math.PI/app.World.Width)/origin.Scale;
+                var delta=catalogue.Sites.Where(s=>s.Scale>0 && origin.LocalMetres(s.Location).magnitude<500)
+                    .OrderBy(s=>s.Key).ToDictionary(s=>s.Key);
+                Report($"VERGE delta={string.Join(",",delta.Keys)} metres-per-tile={span:F3}");
+                Check(delta.Count>=4,"missing river villages");
+                CityMapLayer.PreviewEra=4;
+                app.SetFieldSaveTestPause(false);
+                var centre=origin.Offset(new Vector2(98,-126));
+                await CentreOn(centre,61);
+                await Wait(()=>delta.Values.Count(s=>demo.CityMaps?.ShownEra(s.Key)==Math.Max(CityViewBuilder.EraOf(s),4))>=4,
+                    "four published delta sheets",60);
+                await Frames(142);
+                await CentreOn(centre,61);
+                var waterside=delta.Values.Where(s=>!s.Village)
+                    .OrderBy(s=>Math.Abs(VergeWater(s.Location,out _))).FirstOrDefault();
+                Check(waterside!=null,"no town in the river campaign");
+                await CentreOn(waterside.Location,72);
+                await Frames(110);
+
+                // Completed connections can be replaced when a new street
+                // survey is published. Resolve the current ribbon every time.
+                TownRoadNetwork.Link Ready()=>demo.Roads.Links
+                    .Where(l=>delta.ContainsKey(l.A.Key) && delta.ContainsKey(l.B.Key) &&
+                        l.Open && !l.Building && l.Road?.HasPath==true && l.Road.IsPrinted && l.Road.StreetJoin!=null &&
+                        l.AccessA!=null && l.AccessB!=null)
+                    .OrderBy(l=>Math.Abs(VergeWater(l.Road.At(.5f),out _)))
+                    .ThenBy(l=>l.A.Key).ThenBy(l=>l.B.Key).FirstOrDefault();
+                await Wait(()=>Ready()!=null,"completed delta road and both published ends",60);
+                var chosen=Ready();
+                int a=chosen.A.Key,b=chosen.B.Key;
+                TownRoadNetwork.Link Current()=>VergeLink(a,b);
+                app.SetFieldSaveTestPause(true);
+                double noon=.5-origin.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=noon-Math.Floor(noon);
+                await CentreOn(chosen.Road.At(.5f),694.5f);
+                bool Both()
+                {
+                    var join=Current()?.Road?.StreetJoin;
+                    var view=demo.Streets;
+                    return join!=null && demo.InStreets && view.Paved && view.StreetsOpaque &&
+                        view.AdjacentSites>0 && view.ValidationSheet(a)?.ValidationJoined(join)==true &&
+                        view.ValidationSheet(b)?.ValidationJoined(join)==true;
+                }
+                await Wait(Both,"both ends of a joined street",70);
+                await Frames(85);
+                Check(Both(),"published road lost during handoff");
+                var ribbon=Current();
+                var middle=ribbon.Road.At(.5f);
+                Report($"VERGE road={a}/{b} open={ribbon.Open} adjacent={demo.Streets.AdjacentSites} " +
+                    $"length={ribbon.Road.TotalLength/origin.Scale:F2}m water={VergeWater(middle,out _)*span:F2}m");
+
+                // A real road may now terminate inland. Keep the shared road
+                // for the rain/ribbon test, and follow one of its two published
+                // plans to a shoreline street for the bank tests.
+                var approach=VergeApproach(ribbon,middle,span);
+                await CentreOn(approach,694.5f);
+                await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.StreetsOpaque &&
+                    (demo.Streets.ValidationSheet(a)!=null || demo.Streets.ValidationSheet(b)!=null),
+                    "shoreline street on a connected plan",55);
+                await Frames(24);
+                site=demo.Streets.Site;
+                var bank=SurveyVerge(demo.Streets);
+                await inspect(approach,bank,span,ribbon);
+            }
+            finally
+            {
+                CityMapLayer.PreviewEra=preview;
+                TownSiteCatalog.HistoricalRailScale=historical;
+            }
         }
 
-        static async Task CheckStreetVerge()
+        static TownRoadNetwork.Link VergeLink(int a,int b)=>demo.Roads.Links.FirstOrDefault(l=>
+            (l.A.Key==a && l.B.Key==b || l.A.Key==b && l.B.Key==a) &&
+            l.Open && !l.Building && l.Road?.StreetJoin!=null);
+
+        static PlanetLocation VergeApproach(TownRoadNetwork.Link link,PlanetLocation middle,float span)
+        {
+            float mid=VergeWater(middle,out _)*span;
+            if(mid>0 && mid<14)return middle;
+            var coast=middle;
+            float best=float.PositiveInfinity;
+            foreach(var town in new[]{link.A,link.B})
+            {
+                var graph=demo.CityMaps.StreetPlan(town.Key)?.City.Graph;
+                if(graph==null)continue;
+                foreach(var edge in graph.Edges)
+                {
+                    if(!edge.Alive || edge.Bridge || edge.Class==StreetClass.Rail)continue;
+                    var p=(graph.PA(edge)+graph.PB(edge))*.5;
+                    var where=town.Offset(new Vector2((float)p.X,(float)p.Y));
+                    float water=VergeWater(where,out int tile)*span;
+                    if(!(water>graph.PavedHalfWidth(edge.Class)+3 && water<25) ||
+                       app.World.Biomes[tile]==Biome.Desert)continue;
+                    float score=Mathf.Abs(water-11)+.015f*town.LocalMetres(where).magnitude;
+                    if(score>=best)continue;
+                    best=score;
+                    coast=where;
+                }
+            }
+            Report($"VERGE shore approach water={VergeWater(coast,out _)*span:F2}m");
+            return coast;
+        }
+
+        static Task CheckStreetVerge()
         {
             CheckVergeModels();
-            var (middle,bank,span)=await OpenDeltaBank();
-            InspectVerge("approach");
-            foreach(int zoom in new[]{85,240,600})
+            return OpenDeltaBank(async (middle,bank,span,road)=>
             {
-                await CentreOn(zoom==85?middle:bank,zoom*.1f*span);
-                await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.StreetsOpaque,"bank zoom");
-                await Frames(16);
-                InspectVerge("bank-"+zoom);
-            }
+                var approach=InspectVerge("approach",false);
+                HashSet<(double lon,double lat)> distant=null;
+                // Keep both wide views and cover the same stretch with the
+                // full mesh/contact pass just inside the near LOD as well.
+                foreach(int zoom in new[]{85,155,180,240,600})
+                {
+                    await CentreOn(zoom<=180?middle:bank,zoom*.1f*span);
+                    await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.StreetsOpaque,"bank zoom");
+                    await Frames(16);
+                    var roots=InspectVerge("bank-"+zoom,zoom>=150);
+                    if(zoom==85)distant=roots;
+                    if(zoom==155)Check(roots.Overlaps(distant),"bank roots shifted at contact transition");
+                    if(zoom==180)Check(roots.Overlaps(approach),"approach roots shifted at contact transition");
+                }
+            });
         }
     }
 }
