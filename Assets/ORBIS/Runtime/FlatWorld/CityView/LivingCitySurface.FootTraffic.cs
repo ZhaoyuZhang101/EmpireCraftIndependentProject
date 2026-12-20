@@ -520,7 +520,10 @@ namespace Orbis.Flat
                     // A fraction of a child's running speed would close the
                     // space just opened by the walker at the front.
                     float delay=Mathf.Clamp01((headway-gap)*1.75f)*Mathf.Max(0,1-.16f/stride);
-                    if (me.Crossing)
+                    // The outside queue is waiting for the door to close
+                    // and reopen. Like a walker on a zebra, anyone already
+                    // in the passage must be able to finish their walk.
+                    if (me.Crossing || GateEntry(me.Point,me.Point,.39f,true))
                     {
                         float pace=Mathf.Lerp(.54f,.72f,Mathf.InverseLerp(.25f,.50f,gap));
                         delay=Mathf.Min(delay,Mathf.Max(0,1-pace/stride));

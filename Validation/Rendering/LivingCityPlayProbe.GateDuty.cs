@@ -143,6 +143,38 @@ namespace Orbis.Flat
         internal (int,long,int,int)[] SentryNumbers()=>militaryFigures.Select(m=>m.soldier.Identity).ToArray();
 
         internal bool GateOccupied(int face)=>ClearingDoor(1<<face);
+        internal string GateQueue(int face)
+        {
+            int bit=1<<face;
+            var line=new System.Text.StringBuilder($"gate {face} frame={walkIteration} clock={streetTime:F2}");
+            double hour=FortificationGateController.Hour(Town.GameDay,site.Location.Longitude);
+            foreach(var market in marketGates.Values)
+                if(market.Occupies(bit,hour))line.Append($" market={market.Lane.Origin}");
+            void Show(LivingCitySurface view,GatePassage gate)
+            {
+                if(gate.Bit!=bit || !view.UsingDoor(gate))return;
+                line.Append($" centre={gate.Centre}");
+                foreach(var head in view.sidewalkBins)
+                for(int i=head-1;i>=0;i=view.walkers[i].Next-1)
+                {
+                    var w=view.walkers[i];
+                    if(!gate.Inside(OnLot(w.Point),.39f))continue;
+                    var r=view.residents[i];
+                    line.Append($" walker={i} p={w.Point} face={w.Direction} walk={w.Walking} rest={!w.CanQueue} " +
+                        $"t={w.Travel:F2}/{r.Route.Length:F2} back={w.Returning} waited={w.Waited:F2}/{r.TrafficWait:F2} " +
+                        $"next={r.NextStride(w.Travel,false):F2}/{r.NextStride(w.Travel,true):F2}");
+                }
+                foreach(var rider in view.Riders)
+                    if(gate.Inside(OnLot(rider.At),rider.Half+.18f))line.Append($" car={rider.At}");
+                for(int i=0;i<view.patrolPositions.Length;i++)
+                    if((view.patrolMask&(1<<i))!=0 && gate.Inside(view.patrolPositions[i],.39f))
+                        line.Append($" patrol={i} p={view.patrolPositions[i]}");
+            }
+            foreach(var gate in reservationsAtGates)Show(this,gate);
+            if(districtOwner!=null)foreach(var (peer,door) in districtOwner.adjacentDoors)
+                if(peer==this)Show(districtOwner,door);
+            return line.ToString();
+        }
 
         // Match the actual leading cart submitted for rendering, not a
         // waiting clock at another entrance that happened to be nearby.
@@ -202,6 +234,8 @@ namespace Orbis.Flat
             int steps=0;
             while(view.GateOccupied(face))
             {
+                if(steps==64 || steps==256 || steps==512)
+                    Report($"GATE draining {steps} "+view.GateQueue(face));
                 Check(++steps<=512,"traffic stalled inside closing gate");
                 var town=view.Town;
                 view.Tick(nav,demo.CityMaps,site,angle,.16f,town,.16f);
