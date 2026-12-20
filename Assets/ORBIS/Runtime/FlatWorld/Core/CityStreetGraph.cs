@@ -68,9 +68,10 @@ namespace Orbis.Flat
         // the current stage, so the version-1 graph payload stays unchanged.
         internal int PlanEra=5;
         internal bool LimitedFrontage;
+        public const double RailHalfWidth=2.2;
         public double RoadHalfWidth(StreetClass c)
         {
-            if (c==StreetClass.Rail) return 2.2;
+            if (c==StreetClass.Rail) return RailHalfWidth;
             if (PlanEra<=1) return c==StreetClass.Trunk ? 3.2 : 1.5;
             if (PlanEra<=3) return c switch
             {
