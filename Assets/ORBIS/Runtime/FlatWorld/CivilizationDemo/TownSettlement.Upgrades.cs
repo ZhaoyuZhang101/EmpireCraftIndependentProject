@@ -120,10 +120,16 @@ namespace Orbis.Flat
             return seconds;
         }
 
-        internal bool TryRoadConstructionOrder(long jobId,out int assigned,out float progress)
+        internal bool TryRoadConstructionOrder(CityLayout sheet,long jobId,out int assigned,out float progress,
+            CityBuilding building=null)
         {
             var work=UpgradeSchedule;
-            bool live=jobId!=0 && work?.Pending==true;
+            // Publication can trail the calendar. An unfinished building
+            // can keep its team through a course change on the same tender.
+            // A delivered street or a superseded plan can no longer hire.
+            bool live=jobId!=0 && sheet?.MatchesUpgrade(work)==true &&
+                (building!=null?building.UpgradeActive(work.Phase):
+                    work.Phase>0 && work.Phase<CityLayout.OpenUpgradeRoads);
             assigned=live && work.Funded && !UnderSiegeBlockade && Site?.Population>0?
                 Math.Min(activeUpgradeHands,MunicipalRoster(Site.Population)):0;
             progress=live?work.Progress:0;
@@ -133,7 +139,7 @@ namespace Orbis.Flat
         // The view borrows residents for these orders. Asking about a site
         // never spends stock, advances its timer or recruits another citizen.
         internal bool TryConstructionOrder(CityBuilding b,out long jobId,out int assigned,out float progress,
-            out CityBuildingKind target,out int storeys)
+            out CityBuildingKind target,out int storeys,CityLayout sheet=null)
         {
             jobId=0; assigned=0; progress=0;
             target=b?.Kind??CityBuildingKind.House;
@@ -146,7 +152,7 @@ namespace Orbis.Flat
             if(b.UpgradeJob!=0)
             {
                 jobId=b.UpgradeJob;
-                if(!TryRoadConstructionOrder(jobId,out assigned,out float fraction))return false;
+                if(!TryRoadConstructionOrder(sheet,jobId,out assigned,out float fraction,b))return false;
                 progress=b.UpgradeProgress(fraction);
                 return true;
             }

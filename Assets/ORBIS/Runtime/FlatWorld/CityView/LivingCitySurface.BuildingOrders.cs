@@ -43,6 +43,7 @@ namespace Orbis.Flat
             roadWork.Clear();
             staffedSites.Clear();
             countedJobs.Clear();
+            if(plan.Layout.UpgradeStation is CityBuilding station)workOrders.Add(station);
             var roads=plan.Layout.UpgradeRoads;
             if(crewTown!=site.Key || workOrders.Count==0 && (roads==null || roads.Count==0))
             {
@@ -118,12 +119,12 @@ namespace Orbis.Flat
             if(roadWork.TryGetValue(b,out var road))
             {
                 int assigned=0;
-                if(Town==null || !Town.TryRoadConstructionOrder(road.UpgradeJob,out assigned,out _))assigned=0;
+                if(Town==null || !Town.TryRoadConstructionOrder(plan.Layout,road.UpgradeJob,out assigned,out _))assigned=0;
                 return new SiteOrder(b,road.UpgradeJob,assigned,b.Kind,1,road.Progress,true);
             }
             int phase=b.Construction>0?b.Construction:b.Facility?.Construction??0;
             if(Town!=null && Town.TryConstructionOrder(b,out long job,out int hands,out float progress,
-                out var target,out int storeys))
+                out var target,out int storeys,plan.Layout))
                 return new SiteOrder(b,job,hands,target,CityModernModels.WorkLevels(target,storeys),
                     WorkSection(phase,progress,b.Demolishing));
             // Adjacent sheets can be published without a live settlement.
