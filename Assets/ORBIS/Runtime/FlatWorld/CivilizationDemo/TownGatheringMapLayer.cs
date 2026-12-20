@@ -5,12 +5,21 @@ using EmpireCraft.Presentation;
 using Orbis.Planet;
 using UnityEngine;
 using UnityEngine.UIElements;
+using Unity.Profiling;
 
 namespace Orbis.Flat
 {
     // View of the campaign's work trips. The collection/deposit clock runs whether or not this layer exists.
     internal sealed class TownGatheringMapLayer : IDisposable
     {
+        static readonly ProfilerMarker gatherSites=new("ORBIS.Gathering.Candidates");
+        static readonly ProfilerMarker gatherWorkers=new("ORBIS.Gathering.Workers");
+        static readonly ProfilerMarker gatherActor=new("ORBIS.Gathering.Create");
+        static readonly ProfilerMarker gatherPerson=new("ORBIS.Gathering.Person");
+        static readonly ProfilerMarker gatherLoad=new("ORBIS.Gathering.Cargo");
+        static readonly ProfilerMarker gatherAppearance=new("ORBIS.Gathering.Appearance");
+        static readonly ProfilerMarker gatherMotion=new("ORBIS.Gathering.Motion");
+
         internal sealed class Actor
         {
             public Transform Root, Hull, Wake;
@@ -145,6 +154,7 @@ namespace Orbis.Flat
                 now >= refreshAt || Math.Abs(day - previousDay) >= .5 || previousRadius == 0 ||
                 radius > previousRadius * 1.25f || TownRoadNetwork.Separation(previousCenter, center) > radius * .25f)
             {
+                using var survey=gatherSites.Auto();
                 candidates.Clear();
                 fishingVillages.Clear();
                 foreach (var site in sites)
@@ -174,7 +184,7 @@ namespace Orbis.Flat
             foreach (var (site,era) in candidates)
             {
                 jobs.Clear();
-                CityGatheringSites.CollectWorkers(site.City, day, jobs);
+                using(gatherWorkers.Auto())CityGatheringSites.CollectWorkers(site.City, day, jobs);
                 foreach (var record in jobs)
                 {
                     var job=record;
@@ -190,7 +200,7 @@ namespace Orbis.Flat
                         actor = Create(source, job);
                         actors[job.Id]=actor;
                     }
-                    actor.Person.SetFieldEra(actor.Representative,era);
+                    using(gatherAppearance.Auto())actor.Person.SetFieldEra(actor.Representative,era);
                     float scale = Mathf.Clamp(tileAngle * 8f / Mathf.Max(1, nav.PixelsPerTile),
                         source.Scale, Mathf.Max(source.Scale * 2.1f, tileAngle * .095f));
                     scale = nav.StreetModelScale(scale,tileAngle);
@@ -230,6 +240,7 @@ namespace Orbis.Flat
                     actor.Root.rotation *= Quaternion.Euler(0, actor.Heading, 0);
                     if (actor.Person)
                     {
+                        using var pose=gatherMotion.Auto();
                         var normal = PlanetCoordinateSystem.SurfaceNormal(location);
                         actor.Person.SetMapFooting(new Vector3((float)normal.X, (float)normal.Y, (float)normal.Z), Vector3.zero);
                         if(actor.Cycle==LabourCycle.None)actor.Person.SetMotion(stride,false);
@@ -334,6 +345,7 @@ namespace Orbis.Flat
 
         Actor Create(TownSite site, GatheringWorkerView job)
         {
+            using var actor=gatherActor.Auto();
             var a = new Actor { Root = TownDemoView.Child(root, $"作业队 {job.Id}"), City = site.Name, Origin=site, Job=job, Clock=job.Id%47*.237f };
             var trade = job.Kind switch
             {
@@ -360,7 +372,8 @@ namespace Orbis.Flat
             Transform parent=a.Hull?a.Hull:a.Root;
             var id=new TownResidentIdentity(site.Key,job.Id);
             a.Representative=new TownCrowdResident(site.Name,unchecked((uint)id.Subject*2654435761u),trade,id.Female,handsFree:true);
-            a.Person=HanTownVillager.CreateFieldMember(parent,site.Family,a.Representative);
+            using(gatherPerson.Auto())a.Person=HanTownVillager.CreateFieldMember(parent,site.Family,a.Representative);
+            using var load=gatherLoad.Auto();
             if(job.Kind==CityWorkKind.Wood)
             {
                 a.LoadAt=Vector3.zero; a.LoadScale=Vector3.one;
