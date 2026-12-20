@@ -21,6 +21,7 @@ public static partial class RulesChecks
             for (int month = 0; month < 12; month++) map.Temperature[i * 12 + month] = 16;
         }
         FlatTerrainAnalysis.Build(map, default, false);
+        map.NaturalProvinces = NaturalProvinceMap.Build(map, default);
         var core = new EmpireWorld(map, 123);
         var realm = new Realm { Id = 0, World = core };
         var port = new City { Id = 0, Tile = map.Index(33, 16), Population = 2700, World = core, Realm = realm };
@@ -54,10 +55,16 @@ public static partial class RulesChecks
         {
             double lon = b.Longitude-a.Longitude;
             double east = (lon-2*Math.PI*Math.Round(lon/(2*Math.PI))) * Math.Cos((a.Latitude+b.Latitude)*.5);
-            return Math.Sqrt(east*east + Math.Pow(b.Latitude-a.Latitude,2))*map.Width/(2*Math.PI*SettlementGround.MetreInTiles);
+            return Math.Sqrt(east*east + Math.Pow(b.Latitude-a.Latitude,2))*map.Width/(2*Math.PI*DistrictFootprint.TilesPerMetre);
         }
+        Check(SettlementGround.TryFooting(map,port.Tile,false,out var footing),"Warehouse footing is on land");
+        double doorEast = (start.HomeLongitude-footing.Longitude)*Math.Cos(footing.Latitude);
+        double doorNorth = start.HomeLatitude-footing.Latitude;
+        double doorDistance = Math.Sqrt(doorEast*doorEast+doorNorth*doorNorth)/DistrictFootprint.Project(map,footing).Scale;
+        Check(Math.Abs(doorDistance-Math.Sqrt(6.725*6.725+1.07*1.07)) < .01,
+              $"First dispatch starts at the warehouse door on the street plan ({doorDistance:F3} m from origin)");
         double firstSecond=Metres(start,moving);
-        Check(firstSecond>=1 && firstSecond<=2.5, $"At normal speed a departing miner advances a walking stride in one second ({firstSecond:F3} m)");
+        Check(Math.Abs(firstSecond-CityGatheringSites.WalkingMetresPerSecond)<.02, $"At normal speed a departing miner advances a walking stride in one second ({firstSecond:F3} m)");
         Check(moving.Longitude!=start.Longitude && moving.Longitude!=start.SourceLongitude && moving.Cargo.IsEmpty,"Miner walks between warehouse and worksite");
         var trip=ledger.GatheringTrips[start.Id];
         int working=(int)Math.Ceiling(trip.WorkDay);
@@ -91,7 +98,8 @@ public static partial class RulesChecks
         var hauling=Miner(restored,arrive-2*second);
         var almostHome=Miner(restored,arrive-second);
         Check(hauling.Phase==WorkPhase.Returning && hauling.Cargo.Stone==loadedMiner.Cargo.Stone &&
-              Metres(hauling,almostHome)> .8 && Metres(almostHome,start)<Metres(hauling,start) && loadedStock.CityStock(restored.Id).Stone==0,
+              Math.Abs(Metres(hauling,almostHome)-CityGatheringSites.HaulingMetresPerSecond)<.02 &&
+              Metres(almostHome,start)<Metres(hauling,start) && loadedStock.CityStock(restored.Id).Stone==0,
               "The saved miner walks its load toward the warehouse before credit");
         runner.Frame(1000.25+arrive-pickup);
         runner.Frame(1000.25+arrive-pickup);

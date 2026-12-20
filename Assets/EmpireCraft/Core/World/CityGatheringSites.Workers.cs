@@ -93,7 +93,10 @@ namespace EmpireCraft.Core
             g.Tile=city.Tile; g.Terrain=map.EffectiveTerrainRevision; g.Facts=map.Facts;
             g.Tried=true; g.Registered=false;
             if (!SettlementGround.TryFooting(map,city.Tile,false,out var foot))return false;
-            g.MetreRadians = DistrictFootprint.Project(map,foot).Scale;
+            // The land survey reserves a wide dry buffer. Warehouse doors,
+            // fields and walking speeds all use the district's street metres.
+            foot = DistrictFootprint.Project(map,foot);
+            g.MetreRadians = foot.Scale;
             double hand=OpeningLayoutPlan(city.Id)==1?1:-1;
             // The procedural plot without a view uses the same granary lane and
             // three farm doors. A rendered city's authored street plan registers its exact positions.
@@ -336,7 +339,7 @@ namespace EmpireCraft.Core
         {
             var map=city.World.Map;
             return SettlementGround.TryFooting(map,city.Tile,false,out var f) &&
-                Distance(map,new Point(f.Longitude,f.Latitude),point)*Tau/map.Width<=42*f.Scale;
+                Distance(map,new Point(f.Longitude,f.Latitude),point)*Tau/map.Width<=42*DistrictFootprint.Project(map,f).Scale;
         }
 
         static void FollowPrey(City city,GatheringTrip trip)
