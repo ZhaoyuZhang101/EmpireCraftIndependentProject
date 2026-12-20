@@ -194,7 +194,9 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                             float u = along * _PassengerTunnel / max(.00001,_RoadShape.x);
                             float pitch = rcp(max(.01,length(float2(ddx(u),ddy(u)))));
                             float phase = abs(frac(u+.5)-.5);
-                            float end = max(0,(phase-.19)*pitch+.9);
+                            // Allow for both antialiased caps, especially
+                            // on a dark background at the tightest spacing.
+                            float end = max(0,(phase-.19)*pitch+1.16);
                             float d = length(float2(x*_MapHalfPixel,end));
                             // A wider half-mark at each portal meets the
                             // open rail. Leave real gaps right through the rim.
