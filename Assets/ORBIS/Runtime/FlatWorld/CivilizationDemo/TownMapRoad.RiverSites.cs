@@ -39,7 +39,7 @@ namespace Orbis.Flat
                 var p=Location(chart.Exp(x*scale,y*scale));
                 float gx=(float)(PlanetCoordinateSystem.MapU(p)*curves.Width);
                 float gy=(float)(PlanetCoordinateSystem.MapV(p)*curves.Height);
-                wet=!curves.CanExcludeBank(gx,gy,.012f) && curves.SampleMap(gx,gy).Distance<=.012f;
+                wet=FlatWaterGeometry.SurveyedRiver(curves,gx,gy);
                 // An adjacent lake, sea or another owner's bridge is never
                 // an alternate site, even if it happens to be closer.
                 forbidden=wet && !road.empireTiles.Contains(road.TileAt(p));

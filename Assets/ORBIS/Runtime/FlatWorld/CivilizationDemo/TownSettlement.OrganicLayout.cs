@@ -127,8 +127,7 @@ namespace Orbis.Flat
             if (precise)
             {
                 float x=(float)wrappedGx, y=(float)gy;
-                float bank=FlatWaterGeometry.SurveyBank;
-                if(!curves.CanExcludeBank(x,y,bank) && curves.SampleMap(x,y).Distance<=bank)
+                if(FlatWaterGeometry.SurveyedRiver(curves,x,y))
                     return UrbanTerrainKind.River;
             }
             else if (!EmpireCraft.Core.SettlementGround.DryWorkPoint(WorkWorld, tile, wrappedGx, gy))

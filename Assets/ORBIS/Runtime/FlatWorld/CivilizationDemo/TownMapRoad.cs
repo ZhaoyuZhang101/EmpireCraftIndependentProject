@@ -695,19 +695,16 @@ namespace Orbis.Flat
             {
                 if (survey)
                 {
-                    const float bank=.012f;
                     deck=curves!=null && curves.SegmentCount>0
-                        ? !curves.CanExcludeBank((float)x,(float)y,bank) &&
-                          curves.SampleMap((float)x,(float)y).Distance<=bank
+                        ? FlatWaterGeometry.SurveyedRiver(curves,(float)x,(float)y)
                         : kind==WaterKind.River;
                 }
                 return true;
             }
-            // Adjacent probes cover overlapping discs. A stream narrower than their spacing
-            // still intersects a probe's signed bank-distance margin.
-            if (curves == null) return kind == WaterKind.Land;
-            const float margin = GroundProbeStep * .51f;
-            return curves.CanExcludeBank((float)x, (float)y, margin) || curves.SampleMap((float)x, (float)y).Distance > margin;
+            // The surveyed margin is wider than half a GroundProbeStep:
+            // even a sub-step channel cannot slip between dry probes.
+            if(curves==null || curves.SegmentCount==0)return kind==WaterKind.Land;
+            return !FlatWaterGeometry.SurveyedRiver(curves,(float)x,(float)y);
         }
 
         bool ClearSpan(Leg span, int requiredTile, double halfWidth)

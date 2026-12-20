@@ -110,8 +110,7 @@ namespace Orbis.Flat
                 if((panel&(NoSea|NoRiver))==(NoSea|NoRiver))return false;
                 Project(x,y,out float sx,out float sy);
                 if((panel&NoSea)==0 && Tidal(x,y,sx,sy))return true;
-                return (panel&NoRiver)==0 && !curves.CanExcludeBank(sx,sy,BankMargin) &&
-                    curves.SampleMap(sx,sy).Distance<=BankMargin;
+                return (panel&NoRiver)==0 && FlatWaterGeometry.SurveyedRiver(curves,sx,sy);
             }
             public bool IsSea(double x,double y)
             {

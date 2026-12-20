@@ -44,6 +44,30 @@ namespace Orbis.Flat
             return false;
         }
 
+        internal int CheckPaidSurvey(double scale)
+        {
+            var curves=world.Facts.RiverCurves;
+            var chart=new ChannelSurvey(this,At(.5f),scale);
+            int count=(int)Math.Ceiling(length/(scale*.20)),tested=0;
+            for(int i=0;i<=count;i++)
+            {
+                var loc=At((float)i/count);
+                if(WaterAt(loc)==WaterKind.Lake)continue;
+                float x=(float)(PlanetCoordinateSystem.MapU(loc)*world.Width);
+                float y=(float)(PlanetCoordinateSystem.MapV(loc)*world.Height);
+                // Recreate visible coverage independently of the runtime's
+                // inverse threshold and the clipped bank-query fast path.
+                float d=curves.SampleMap(x,y).Distance;
+                float amount=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.025f,.025f,-d));
+                bool expected=amount>.08f;
+                var p=chart.Point(loc);
+                if(!GroundAt(loc,-1,true,out bool deck) || deck!=expected || chart.IsWater(p.X,p.Y)!=expected)
+                    throw new InvalidOperationException($"different paid bridge banks at {x},{y} distance={d} coverage={amount}");
+                tested++;
+            }
+            return tested;
+        }
+
         internal double MeasuredWetLength(double scale,out int spans,out bool allowed)
         {
             spans=0;allowed=true;
@@ -120,7 +144,7 @@ namespace Orbis.Flat
             var peer=catalogue.Sites.First(t=>t.Key!=site.Key && !t.Village && t.Scale>0);
             var host=new GameObject("Temporary permit verification");
             host.SetActive(false);
-            int tests=0,changed=0,partial=0;
+            int tests=0,changed=0,partial=0,samples=0,rejected=0;
             double before=0,after=0,worst=0;
             try
             {
@@ -200,6 +224,14 @@ namespace Orbis.Flat
                         continue;
                     }
                     Check(fair.DeckBound(),$"bridge {s.Reach} lost a bank or material binding {fair.DeckDetails}");
+                    samples+=old.CheckPaidSurvey(site.Scale)+fair.CheckPaidSurvey(site.Scale);
+                    if(permits.All(cell=>map.Buildings[cell]!=Structure.Bridge))
+                    {
+                        using var denied=new TownMapRoad(host.transform,map,raw,angle,width);
+                        Check(!denied.HasContinuousGround() && denied.NoDeckBound(),
+                            "the same river could be crossed without bridge permission");
+                        rejected++;
+                    }
                     if(!ReferenceEquals(raw,path))changed++;
                     tests++;before+=original;after+=now;
                     worst=Math.Max(worst,now-original);
@@ -207,6 +239,8 @@ namespace Orbis.Flat
                     if(tests%6==0)await Frames(1);
                 }
                 Report($"SURVEY changed={changed}/{tests} one-bank={partial} water={before:F1}->{after:F1}m max-growth={worst:F2}m");
+                Report($"MEAN-STAGE checked={samples} unpermitted crossings rejected={rejected}");
+                Check(samples>=24000 && rejected>0,"missing surveyed strip or negative control");
                 Check(tests==24 && changed>=4 && after<before*.95 && worst<=.25,"oblique roads still cross long stretches of river");
             }
             finally{UnityEngine.Object.Destroy(host);}

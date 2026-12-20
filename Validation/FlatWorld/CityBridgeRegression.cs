@@ -44,6 +44,39 @@ static class CityBridgeRegression
         public bool IsSea(double x,double y)=>false;
         public bool IsSteep(double x,double y)=>false;
     }
+    static void SurveyVisibleRiver(Action<bool,string> check)
+    {
+        // Probe a real indexed river, including the narrow bank that the
+        // former .012 tile road test treated as dry at district scale.
+        var world=new WorldData(64,32,"bank-margin",TerrainPreset.Continents);
+        Array.Fill(world.Water,WaterKind.Land);
+        Array.Fill(world.Downstream,-1);
+        var facts=world.Facts=new FlatTerrainFacts(world.Count);
+        for(int y=8;y<=24;y++)
+        {
+            int cell=world.Index(32,y);
+            world.Water[cell]=WaterKind.River;
+            facts.HalfWidth[cell]=.042f;
+            if(y<24)world.Downstream[cell]=cell+world.Width;
+        }
+        var curves=FlatRiverCurves.Build(world,facts,default);
+        check(curves.SegmentCount>0 && !FlatWaterGeometry.SurveyedRiver(null,32,16),"empty river survey");
+        int outside=0,inside=0,edges=0;
+        for(int row=0;row<8;row++)
+        for(int column=0;column<=2500;column++)
+        {
+            float x=31.25f+.001f*column,y=12.5f+row;
+            float d=curves.SampleMap(x,y).Distance;
+            double t=Math.Clamp((.025-d)/.05,0,1);
+            bool visible=t*t*(3-2*t)>.08;
+            check(FlatWaterGeometry.SurveyedRiver(curves,x,y)==visible,"road and river disagree at "+x+","+y);
+            if(visible)inside++;else outside++;
+            if(visible && d>.012f)edges++;
+        }
+        check(inside>100 && outside>100 && edges>=48,"missing wet land or visible fringe");
+        Console.WriteLine($"River transects: water={inside}, land={outside}, recovered edge={edges}");
+    }
+
     static void OrthogonalBridgeAndSmoothApproachRadius(Action<bool,string> check)
     {
         var plain=new Coast { Left=-12,Right=12 };
@@ -261,6 +294,7 @@ static class CityBridgeRegression
             if(!ok)throw new InvalidOperationException(why);
             tests++;
         }
+        SurveyVisibleRiver(Check);
         OrthogonalBridgeAndSmoothApproachRadius(Check);
         NoScissorFiveWayBridgeHeads(Check);
         InterchangeRouting(Check);
