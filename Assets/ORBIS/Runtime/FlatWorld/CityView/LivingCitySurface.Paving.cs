@@ -25,6 +25,7 @@ namespace Orbis.Flat
 #endif
         List<(CityPoint a, CityPoint b, float room)> footways;
         List<(CityPoint a, CityPoint b)> crossings;
+        CityStreetPaving.FurnitureClearance furnitureClearance;
         Vector3 bedOrigin, bakingAt;
         float bedCoverage, bakingCoverage;
         Task<CityStreetPaving> baking;
@@ -136,6 +137,7 @@ namespace Orbis.Flat
                         ownWalks=baking.Result.Footways;
                         ownStripes=baking.Result.Crossings;
                         tramSupports=baking.Result.RailFeet;
+                        furnitureClearance=baking.Result.Clearances;
                         StreetSignals=baking.Result.Signals;
                         if(districtOwner!=null || plan.Era<4)
                         {
@@ -290,6 +292,7 @@ namespace Orbis.Flat
             connected.Clear();
             yardGeo=null;
             yards=null;
+            furnitureClearance=null;
             ReleaseSignals();
             ResetWalkSheets();
             footways = null;

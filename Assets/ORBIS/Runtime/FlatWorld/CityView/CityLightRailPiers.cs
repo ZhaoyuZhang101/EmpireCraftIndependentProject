@@ -44,6 +44,12 @@ namespace Orbis.Flat
                 var fit=CityLightRailPiers.Fit(line,city.Graph,Crossings,reserved,lots,stops,transit);
                 RailFeet[line.Number-1]=fit;
                 if(fit.Seats.Length==0)continue;
+                foreach(var seat in fit.Seats)
+                {
+                    if(!seat.Portal)continue;
+                    var p=line.At(seat.Metres);var wing=line.Along(seat.Metres).Perp*seat.Half;
+                    KeepClear(p-wing);KeepClear(p+wing);
+                }
                 foreach(var m in fit.Medians)
                 {
                     var mid=line.At((m.Start+m.End)*.5)-centre;

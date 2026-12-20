@@ -264,7 +264,8 @@ namespace Orbis.Flat
             if(kind==StreetPlate.Destination && NearGateHouse(at,reach))return false;
             var l=at-along*reach;
             var r=at+along*reach;
-            if(access.Parcels.Blocked(l,r,.23) || SealedByWall(l,r) || lightRail?.Occupied(l,r,.23)==true)return false;
+            if(access.Parcels.Blocked(l,r,.23) || SealedByWall(l,r) || lightRail?.Occupied(l,r,.23)==true ||
+                furnitureClearance?.Blocked(l,r,.23)==true)return false;
             foreach(var join in surveyed)
             {
                 var line=join.Path(site.Key);

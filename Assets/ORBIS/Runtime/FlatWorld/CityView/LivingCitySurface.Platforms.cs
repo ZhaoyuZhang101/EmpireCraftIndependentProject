@@ -115,6 +115,7 @@ namespace Orbis.Flat
                         if(graph.InPaving(l,.133) || graph.InPaving(r,.133) ||
                             graph.Blocked(l.X,l.Y) || graph.Blocked(r.X,r.Y) ||
                             access.Parcels.Blocked(l,r,.218) || SealedByWall(l,r) ||
+                            furnitureClearance?.Blocked(l,r,.218)==true ||
                             lightRail?.Occupied(l,r,.33)==true || NearGateHouse((l+r)*.5,run+.35))return false;
                         if(!Town.IsUrbanDrySegment(a,b))return false;
                         if(StreetSignals!=null)foreach(var arm in StreetSignals.Arms)

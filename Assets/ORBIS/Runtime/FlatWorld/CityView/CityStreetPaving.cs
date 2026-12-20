@@ -185,6 +185,7 @@ namespace Orbis.Flat
             mesh.bridgeIndexEnd=mesh.triangles.Count;
             if(city.Era>=5)mesh.FinishSignals(city,layout,parcels);
             mesh.SeatViaduct(city,layout,joins,key,parcels,centre,halfExtent);
+            if(mesh.Clearances!=null)mesh.Yards.RemoveAll(y=>mesh.Clearances.Blocked(y.Centre,y.Centre,y.Radius));
             mesh.FillMarkings();
             return mesh;
         }

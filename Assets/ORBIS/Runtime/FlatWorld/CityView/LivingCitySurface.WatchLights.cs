@@ -157,6 +157,7 @@ namespace Orbis.Flat
             // greater width. Only the outside 42 cm of a walk is admissible.
             if(g.InPaving(p,pavement?-.42:.276) || g.Blocked(p.X,p.Y) ||
                 access.Parcels.Blocked(p,p,.36) || lightRail?.Occupied(p,p,.35)==true ||
+                furnitureClearance?.Blocked(p,p,.18)==true ||
                 plan.City.Site.Terrain?.IsWater(p.X,p.Y)==true || SignalPostNear(p,1.05) ||
                 NearGateHouse(p,.36) || SealedByWall(p,p))return false;
             foreach(var join in surveyed)
