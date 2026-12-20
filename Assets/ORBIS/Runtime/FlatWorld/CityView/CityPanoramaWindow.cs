@@ -40,6 +40,7 @@ namespace EmpireCraft.UI
         CityBuildingKind? focused;
         readonly DropdownField locator;
 
+        const string PanoramaIcon = "iconCity";
         HudFloatingPanel floating;
         readonly VisualElement titleBar, stageHost, controls;
         readonly Label titleLabel, subtitleLabel, busyLabel, factsLabel;
@@ -87,7 +88,7 @@ namespace EmpireCraft.UI
 
             titleBar = new VisualElement { tooltip = "按住标题栏可拖动窗口" };
             titleBar.AddToClassList("ec-win-tb");
-            titleBar.Add(Hud.Icon("TabPopulation"));
+            titleBar.Add(Hud.Icon(PanoramaIcon));
             titleLabel = Hud.Text(cityName + " · 城郭全景", "ec-win-title");
             titleBar.Add(titleLabel);
             subtitleLabel = new Label("");
@@ -181,7 +182,7 @@ namespace EmpireCraft.UI
         public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null)
         {
             if (floating != null) return;
-            floating = new HudFloatingPanel("city_panorama", Root, container, titleBar, "TabPopulation", cityName,
+            floating = new HudFloatingPanel("city_panorama", Root, container, titleBar, PanoramaIcon, cityName,
                 rightAligned: false, bottomAligned: false, dragOnPanelSurface: false, persist: false, onCollapsedChanged: onCollapsedChanged);
         }
 
