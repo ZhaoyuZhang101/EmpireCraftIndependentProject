@@ -30,8 +30,35 @@ namespace Orbis.Flat
             if (era < 1 || era > 5 || variant < 0 || variant > 5 ||
                 (kind != CityBuildingKind.House && kind != CityBuildingKind.Rowhouse && kind != CityBuildingKind.Villa))
                 return null;
-            using var buffers = MeshBuffers.Rent();
-            return new House(RegionOf(family), era, kind, variant, detailed, buffers).Build();
+            using var draft=new Draft(family,era,kind,variant,detailed);
+            return draft.Upload();
+        }
+
+        // A draft owns only the lists and the authored attachment offsets.
+        // The caller creates the Mesh on the main thread and always returns
+        // the lists, including when the camera has abandoned this drawing.
+        internal sealed class Draft : IDisposable
+        {
+            MeshBuffers storage;
+            readonly House house;
+
+            internal Draft(string family,int era,CityBuildingKind kind,int variant,bool detailed)
+            {
+                storage=MeshBuffers.Rent();
+                try
+                {
+                    house=new House(RegionOf(family),era,kind,variant,detailed,storage);
+                    house.Prepare();
+                }
+                catch { Dispose(); throw; }
+            }
+
+            internal Mesh Upload()=>house.Upload();
+            public void Dispose()
+            {
+                storage?.Dispose();
+                storage=null;
+            }
         }
 
         // SetVertices/SetTriangles and the other mesh setters copy their input.
@@ -227,7 +254,7 @@ namespace Orbis.Flat
                 uv = buffers.UV;
             }
 
-            internal Mesh Build()
+            internal void Prepare()
             {
                 Facades();
                 int roofStart = vertices.Count;
@@ -246,6 +273,10 @@ namespace Orbis.Flat
                     for (int i=pane.start;i<pane.start+4;i++)
                         uv[i]=new Vector2(vertices[i].y>bottom ? 1 : 0,-pane.key);
                 }
+            }
+
+            internal Mesh Upload()
+            {
                 var mesh = new Mesh { name = $"Street {region} {kind} E{era} V{v} {(detail ? "near" : "mid")}", hideFlags = HideFlags.DontSave };
                 mesh.SetVertices(vertices);
                 mesh.SetNormals(normals);

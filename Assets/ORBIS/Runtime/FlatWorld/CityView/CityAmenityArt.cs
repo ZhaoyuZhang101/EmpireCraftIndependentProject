@@ -35,10 +35,17 @@ namespace Orbis.Flat
 
         internal static Mesh Build(CityBuilding b,int variant,int era,bool detail)
         {
-            var kind=b.Kind;
-            var (width,depth)=Size(kind);
-            variant=Variant(kind,variant);
+            variant=Variant(b.Kind,variant);
             era=Style(era);
+            var draft=Prepare(b.Kind,variant,era,detail);
+            return Upload(draft,b.Kind,variant,era,detail);
+        }
+
+        // The plan has already resolved the era and variant. Geometry can
+        // be calculated off the main thread, independently of the city.
+        internal static CityStreetCraft Prepare(CityBuildingKind kind,int variant,int era,bool detail)
+        {
+            var (width,depth)=Size(kind);
             var p=new CityStreetCraft();
             p.Box(0,0,0,width,.042f,depth,era==2?Sandstone:era==4?Flagstone:Masonry|0xc4c2b6);
             switch(kind)
@@ -48,8 +55,11 @@ namespace Orbis.Flat
                 case CityBuildingKind.Recreation: Recreation(p,variant,era,detail); break;
                 case CityBuildingKind.Eatery: Eatery(p,variant,era,detail); break;
             }
-            return p.Finish($"City / {kind} {era}.{variant} "+(detail?"near":"far"));
+            return p;
         }
+
+        internal static Mesh Upload(CityStreetCraft p,CityBuildingKind kind,int variant,int era,bool detail)=>
+            p.Finish($"City / {kind} {era}.{variant} "+(detail?"near":"far"));
 
         static Vector3 V(float x,float y,float z)=>new Vector3(x,y,z);
         static Vector3 Radial(float t,float r)=>V(Mathf.Cos(t)*r,0,Mathf.Sin(t)*r);

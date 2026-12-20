@@ -6,9 +6,9 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
-        // Only the district under the cursor may prepare detached buffers.
-        // There are no actors, GPU uploads, navigation or simulation updates
-        // until both the map and the camera have entered the street.
+        // Only the district under the cursor may prepare detached buffers
+        // and one unbound prototype per frame. Actors, draw submissions,
+        // navigation and simulation still require an active street.
         internal const float ApproachPpm=.50f;
         sealed class Approach
         {
@@ -21,6 +21,7 @@ namespace Orbis.Flat
             internal Task<CityStreetPaving> Bed,Detail;
             internal bool Reserved,Rejected;
             internal PavementSurvey Footpaths;
+            internal EntranceArt Art;
             internal int ExtraBytes;
             internal bool Complete=>(Bed?.IsCompleted??true) && (Detail?.IsCompleted??true);
             internal static long Size(Task<CityStreetPaving> job)=>job?.IsCompletedSuccessfully==true ? job.Result.StagingBytes : 0;
@@ -38,6 +39,11 @@ namespace Orbis.Flat
             var old=districtAhead;
             if(old==null)return;
             districtAhead=null;
+            if(old.Art?.Work!=null)
+            {
+                retiringModel=old.Art.Release();
+                TraceEntrance(old.Key,"cancelled",null,0);
+            }
             if(old.Reserved)streetBuffers.Unhold();
             // A fast pan can abandon a running job. Drain the buffers on
             // completion and do not fill the worker queue with more previews.
@@ -93,6 +99,7 @@ namespace Orbis.Flat
                 else
                 {
                     ReserveApproach(job);
+                    if(!nav.IsPointerDragging && !nav.IsZoomMoving)PreviewEntrance(job);
                     // Sample only the close-up's detached value data. The
                     // current shore, actual bridges and both lists must still
                     // match on activation. A* nodes belong to the live view.
@@ -148,6 +155,12 @@ namespace Orbis.Flat
                 proposal.Bed=Task.Run(()=>CityStreetPaving.Bake(next.City,next.Layout,at,radius,joins,key,storage,parcels,true));
             if(ppm>=FinePavingPpm || !direct && roomy && next.Era>=4)
                 proposal.Detail=Task.Run(()=>CityStreetPaving.Bake(next.City,next.Layout,at,detail,joins,key,storage,parcels,false));
+            if(next.Era>=1 && next.Era<=5 && pendingDestroy.Count<=ReleasesPerFrame)
+            {
+                var culture=focus.ArchitectureFamily??focus.Family??"";
+                proposal.Art=new EntranceArt(view,PreviewBank(culture,next.Era));
+                TraceEntrance(key,"begin",null,0);
+            }
             districtAhead=proposal;
 #if UNITY_EDITOR
             ApproachRequests++;

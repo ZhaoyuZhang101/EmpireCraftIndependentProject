@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -26,6 +28,180 @@ namespace Orbis.Flat
         }
 
         ModelBank activeArt,recentArt,previousArt;
+
+        // Only value data and a culture name reach the worker. Its draft
+        // contains no GameObject, Mesh, camera, world, or navigation state.
+        sealed class EntranceModel : IDisposable
+        {
+            readonly string family;
+            readonly int era,variant,slot;
+            readonly CityBuildingKind kind;
+            readonly bool detail;
+            CityStreetHouses.Draft home;
+            CityStreetCraft service;
+            internal bool House=>slot>=0;
+
+            internal EntranceModel(string family,CityBuildingKind kind,int era,int variant,bool detail,int slot)
+            {
+                this.family=family; this.kind=kind; this.era=era;
+                this.variant=variant; this.detail=detail; this.slot=slot;
+            }
+
+            internal void Prepare()
+            {
+                if(House)home=new CityStreetHouses.Draft(family,era,kind,variant,detail);
+                else service=CityAmenityArt.Prepare(kind,variant,era,detail);
+            }
+
+            internal Mesh Publish(ModelBank bank)
+            {
+                if(House)return bank.Houses[slot]=home.Upload();
+                return bank.Amenities[(kind,era,variant,detail)]=CityAmenityArt.Upload(service,kind,variant,era,detail);
+            }
+
+            public void Dispose()=>home?.Dispose();
+        }
+
+        // Use the same two camera-local banks as a live street. Approaching
+        // another town preserves the last actual visit and can replace only
+        // the older bank. The normal release queue owns that retirement.
+        ModelBank PreviewBank(string culture,int era)
+        {
+            if(recentArt?.Matches(culture,era)==true)return recentArt;
+            if(previousArt?.Matches(culture,era)!=true)
+            {
+                RetireArt(previousArt);
+                previousArt=new ModelBank(culture,era);
+            }
+            return previousArt;
+        }
+
+        sealed class EntranceArt
+        {
+            internal const int Limit=72;
+            internal readonly CityStreetFrame View;
+            internal readonly bool Regional;
+            internal readonly ModelBank Bank;
+            internal int Lot,Building,Count;
+            internal bool Detail,Done;
+            internal EntranceModel Draft;
+            internal Task Work;
+
+            internal EntranceArt(CityStreetFrame view,ModelBank bank)
+            {
+                View=view;
+                Bank=bank;
+                Regional=view.PixelsPerMetre<StartPpm;
+                Detail=view.PixelsPerMetre>2.65f;
+            }
+
+            internal Task Release()
+            {
+                if(Work==null)return null;
+                var old=Draft;
+                if(Work.IsCompleted)
+                {
+                    _=Work.Exception;
+                    old.Dispose();
+                    return null;
+                }
+                return Work.ContinueWith(task=>{_=task.Exception;old.Dispose();},TaskScheduler.Default);
+            }
+
+            // A direct zoom has an exact projected size. A regional scroll
+            // may next show either the street overview or the close façades.
+            // Bound both the number of addresses tested and the model count.
+            internal EntranceModel Next(CityViewResult next)
+            {
+                var lots=next.Layout.Lots;
+                for(int n=0;n<256;n++)
+                {
+                    if(Count>=Limit){Done=true;return null;}
+                    if(Lot>=lots.Count)
+                    {
+                        if(!Regional || Detail){Done=true;return null;}
+                        Lot=Building=0;
+                        Detail=true;
+                        continue;
+                    }
+                    var buildings=lots[Lot].Buildings;
+                    if(Building>=buildings.Count){++Lot;Building=0;continue;}
+                    var b=buildings[Building++];
+                    if(IsSiteWork(b) || b.VillageWork!=CountryTrade.None)continue;
+                    bool civic=CityAmenities.Is(b.Kind);
+                    if(!civic && (!StreetHouse(b,next.Era) || b.RuralEra>0 && b.RuralEra!=next.Era))continue;
+                    float ppm=Regional ? Detail ? 5f : 2.35f : View.PixelsPerMetre;
+                    float h=Mathf.Max(10,b.Storeys*3.5f);
+                    var d=P(b.Centre,.10f+h*.5f)-View.Centre;
+                    float r=((float)b.Width+(float)b.Depth+h)*.6f;
+                    if(Mathf.Abs(Vector3.Dot(d,View.Right))>View.Viewport.width*.5f/ppm+r ||
+                        Mathf.Abs(Vector3.Dot(d,View.Up))>View.Viewport.height*.5f/ppm+r)continue;
+                    if(civic)
+                    {
+                        int style=CityAmenityArt.Style(next.Era),version=CityAmenities.Variant(b);
+                        if(Bank.Amenities.TryGetValue((b.Kind,style,version,Detail),out var mesh) && mesh)continue;
+                        return new EntranceModel(Bank.Family,b.Kind,style,version,Detail,-1);
+                    }
+                    int v=CityStreetHouses.Variant(b.Centre);
+                    bool legacy=next.Era>=4 && next.City.IsHistoric(b.Centre);
+                    int slot=HouseSlot(b.Kind,v,Detail,legacy);
+                    if(!Bank.Houses[slot])
+                        return new EntranceModel(Bank.Family,b.Kind,legacy?3:next.Era,v,Detail,slot);
+                }
+                return null;
+            }
+        }
+
+        Task retiringModel;
+        partial void TraceEntrance(int key,string phase,Mesh model,double started);
+
+        void PreviewEntrance(Approach job)
+        {
+            var art=job.Art;
+            if(art==null || art.Done || job.Rejected || modelFrame==Time.frameCount ||
+                art.Work?.IsCompleted==false || retiringModel?.IsCompleted==false ||
+                pendingDestroy.Count>ReleasesPerFrame || art.Regional && Time.unscaledDeltaTime>.021f)return;
+            retiringModel=null;
+            using var cost=prepareEntrance.Auto();
+            double started=Time.realtimeSinceStartupAsDouble;
+            if(art.Work!=null)
+            {
+                var part=art.Draft;
+                Mesh mesh=null;
+                try
+                {
+                    if(art.Work.IsCompletedSuccessfully)mesh=part.Publish(art.Bank);
+                    else _=art.Work.Exception;
+                }
+                catch(Exception ex)
+                {
+                    Debug.LogWarning("Street preview will retry the model on entry. "+ex.Message);
+                }
+                finally
+                {
+                    part.Dispose();
+                    art.Work=null;
+                    art.Draft=null;
+                }
+                if(!mesh)
+                {
+                    // Leave the normal on-demand builder in charge of retries.
+                    art.Done=true;
+                    TraceEntrance(job.Key,"failed",null,started);
+                    return;
+                }
+                BuiltModel();
+                TraceEntrance(job.Key,part.House?"house":"service",mesh,started);
+                if(Time.realtimeSinceStartupAsDouble-started>.00035)return;
+            }
+            var draft=art.Next(job.Plan);
+            if(draft==null)return;
+            art.Draft=draft;
+            art.Work=Task.Run(draft.Prepare);
+            art.Count++;
+            TraceEntrance(job.Key,"queued",null,started);
+        }
+
 
         // The focused city, neighbouring yards, foreground trees and wardrobe
         // share one promotion slot. The base forms are always available.

@@ -133,7 +133,8 @@ namespace Orbis.Flat
 
         void DrawLots()
         {
-            if(!drewLots)FinishEntrance();
+            bool entering=!drewLots;
+            if(entering)FinishEntrance();
             BeginRecoveryLots();
             DrawRoadWorks();
             lotsInFront.Clear();
@@ -191,6 +192,7 @@ namespace Orbis.Flat
 #endif
                         mesh=LotModel(b,pos,h,variant);
                     if (!mesh) continue;
+                    if(entering)TraceEntrance(site.Key,"used",mesh,0);
                     var bounds = mesh.bounds;
                     // The local model origin need not be the lot centre (notably animal pens and kilns).
                     float x = width / Mathf.Max(.001f,bounds.size.x);
@@ -271,8 +273,9 @@ namespace Orbis.Flat
             return mesh;
         }
 
-        bool StreetHouse(CityBuilding b) => (plan.Era >= 1 || b.RuralEra>=1) && b.Facility == null && b.Construction == 0 &&
-            !CityLandmarkPlanner.AdaptedShop(b) && !IsSkyline(b) &&
+        bool StreetHouse(CityBuilding b)=>StreetHouse(b,plan.Era);
+        static bool StreetHouse(CityBuilding b,int era) => (era>=1 || b.RuralEra>=1) && b.Facility==null && b.Construction==0 &&
+            !CityLandmarkPlanner.AdaptedShop(b) && !CityLandmarkSpec.Fits(b,era) &&
             (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Rowhouse || b.Kind == CityBuildingKind.Villa);
 
         Mesh Model(CityBuilding b,int v)=>Model(b,v,finest);
@@ -284,7 +287,7 @@ namespace Orbis.Flat
                 int style=CityAmenityArt.Style(plan.Era);
                 int version=CityAmenities.Variant(b);
                 var code=(b.Kind,style,version,detail);
-                if(!activeArt.Amenities.TryGetValue(code,out var item))
+                if(!activeArt.Amenities.TryGetValue(code,out var item) || !item)
                 {
                     activeArt.Amenities[code]=item=CityAmenityArt.Build(b,version,style,detail);
                     BuiltModel();
@@ -318,6 +321,12 @@ namespace Orbis.Flat
             }
         }
 
+        static int HouseSlot(CityBuildingKind kind,int variant,bool detail,bool historic)
+        {
+            int style=kind==CityBuildingKind.House ? 0 : kind==CityBuildingKind.Rowhouse ? 1 : 2;
+            return style*HouseVariants+variant+(detail?HousesPerLevel:0)+(historic?2*HousesPerLevel:0);
+        }
+
         Mesh HouseMesh(CityBuilding b,int variant,bool detail)
         {
             var kind=b.Kind;
@@ -340,8 +349,7 @@ namespace Orbis.Flat
             // neighbouring plan can outlive a change of the active city.
             var cache = districtOwner != null && districtOwner.region == region && districtOwner.plan.Era == plan.Era
                 ? districtOwner.houses : houses;
-            int style = kind == CityBuildingKind.House ? 0 : kind == CityBuildingKind.Rowhouse ? 1 : 2;
-            int key = style*HouseVariants + variant + (detail ? HousesPerLevel : 0) + (protectedBlock?2*HousesPerLevel:0);
+            int key=HouseSlot(kind,variant,detail,protectedBlock);
             if (!cache[key])
             {
                 cache[key] = CityStreetHouses.Build(family,protectedBlock?3:plan.Era,kind,variant,detail);
