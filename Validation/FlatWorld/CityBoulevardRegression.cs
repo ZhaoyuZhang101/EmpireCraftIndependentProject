@@ -928,8 +928,66 @@ internal static class CityBoulevardRegression
         }
     }
 
+    static void CheckInlandApproaches()
+    {
+        foreach(string mode in new[]{"empty","old","bridge","rail","market","yard","crops","park","crossing",
+            "quarry","lookout","station","reservation","twin","future","turn","overrun"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var terrain=new WardTerrain();
+            var site=new CitySite { Terrain=terrain,HalfExtent=460,
+                Centre=mode=="market"?default:new CityPoint(0,-106) };
+            var city=new CityGrowth(site){Era=5};
+            var g=city.Graph;
+            var map=new CityLayout();
+            var u=new CityPoint(1,0);var v=u.Perp;
+            var tip=mode=="overrun"?u*32:new CityPoint(112,16);
+            g.Insert(v*(-175),default,StreetClass.Street,2);
+            g.Insert(default,mode=="turn"?u*(-155):v*175,StreetClass.Street,2);
+            if(mode=="overrun")
+            {
+                g.Kill(e=>e.Alive);
+                g.Insert(u*(-100),default,StreetClass.Lane,4);
+                g.Insert(v*(-175),default,StreetClass.Street,2);
+                g.Insert(u*(-100),v*(-175),StreetClass.Street,2);
+            }
+            var trace=mode=="overrun"?new[]{default(CityPoint),tip}:new[]{default(CityPoint),u*56,tip};
+            if(reverse)Array.Reverse(trace);
+            g.InsertPolyline(trace,StreetClass.Lane,(byte)(mode=="old"?3:5));
+            var leaf=g.FindNode(tip,.1);
+            if(mode=="bridge")g.Edges[g.Nodes[leaf].Edges.First()].Bridge=true;
+            if(mode=="rail")g.Insert(u*31-v*70,u*31+v*70,StreetClass.Rail,4);
+            var pt=new CityPoint(24,12);
+            var plot=CityGeometry.Quad(pt,u,5,4);
+            if(mode=="crops" || mode=="park")map.Lots.Add(new CityLot{
+                Zone=mode=="crops"?CityZone.Field:CityZone.Park,Outline=plot.ToList()});
+            if(mode=="quarry" || mode=="yard")
+            {
+                var b=new CityBuilding { Kind=mode=="yard"?CityBuildingKind.House:CityBuildingKind.Quarry,
+                    Centre=pt,Axis=u,Width=10,Depth=8,Footprint=plot };
+                if(mode=="quarry")map.Facilities.Add(b);
+                else {var lot=new CityLot();lot.Buildings.Add(b);map.Lots.Add(lot);}
+            }
+            if(mode=="station")city.Station=tip;
+            if(mode=="reservation")(g.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(tip,u,2,2));
+            if(mode=="lookout")map.Facilities.Add(new CityBuilding {Kind=CityBuildingKind.Watchtower,Centre=tip+v*13,
+                Axis=u,Width=7,Depth=7,Footprint=CityGeometry.Quad(tip+v*13,u,3.5,3.5)});
+            if(mode=="twin")site.Twins=new[]{new CityTwinJoin {Centre=tip}};
+            if(mode=="future")site.Trunks.Add(new[]{site.Centre,tip+u*5,tip+u*318});
+            if(mode=="crossing")site.ReserveRightOfWay(tip+u*2,tip+u*100,4);
+            map.FinishApproaches(city);
+            if((g.Degree(leaf)==0)!=(mode=="empty" || mode=="overrun") ||
+               mode=="empty" && g.Edges.Any(e=>e.Alive && e.Class==StreetClass.Lane))
+                throw new Exception($"inland approach {mode}, reverse={reverse}, degree={g.Degree(leaf)}");
+            var bytes=g.Encode();
+            if(map.FinishApproaches(city)!=0 || !g.Encode().SequenceEqual(bytes))
+                throw new Exception("inland approach changed on publication "+mode);
+        }
+    }
+
     static void NoConnectedArterialStubs()
     {
+        CheckInlandApproaches();
         foreach(string mode in new[]{"clear","water","oblique","served","reserved","long"})
         {
             var terrain=new WardTerrain{Limit=mode};

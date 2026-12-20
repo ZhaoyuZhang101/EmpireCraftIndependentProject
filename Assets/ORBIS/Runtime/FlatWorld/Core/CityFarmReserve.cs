@@ -41,6 +41,23 @@ namespace Orbis.Flat
             (restrictions??=new List<(CityPoint,CityPoint,double)>()).Add((a,b,halfWidth));
         }
 
+        // A station on a planned market road can fall inside a long chord,
+        // well before its far endpoint. Honour funded approaches and shared
+        // openings even when a neighbouring sheet has not yet been printed.
+        internal bool PlannedExit(CityPoint tip,double clearance)
+        {
+            if(District?.ContainsDisc(tip.X,tip.Y,clearance)==false)return true;
+            foreach(var twin in Twins)
+                if((twin.Centre-tip).Length<clearance+12)return true;
+            if(restrictions!=null)
+                foreach(var (a,b,radius) in restrictions)
+                    if(CityGeometry.SegmentDistance(tip,a,b,out _)<radius+clearance)return true;
+            foreach(var path in Trunks)
+                for(int i=1;i<path.Length;i++)
+                    if(CityGeometry.SegmentDistance(tip,path[i-1],path[i],out _)<clearance+5)return true;
+            return false;
+        }
+
         public bool Interferes(CityPoint[] outline)
         {
             if(!HoldsParcel(outline))return true;

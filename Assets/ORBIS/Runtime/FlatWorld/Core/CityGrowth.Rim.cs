@@ -198,7 +198,7 @@ namespace Orbis.Flat
             return false;
         }
 
-        bool RimReserved(CityPoint a,CityPoint b,double width,CityParcelIndex property,
+        internal bool RimReserved(CityPoint a,CityPoint b,double width,CityParcelIndex property,
             CityParcelIndex heritage,CityLayout layout)
         {
             bool Near(CityPoint p,double radius)=>CityGeometry.SegmentDistance(p,a,b,out _)<radius;

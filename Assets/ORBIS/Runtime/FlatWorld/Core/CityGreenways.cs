@@ -664,6 +664,13 @@ namespace Orbis.Flat
             foreach(var path in greenways)
                 for(int i=1;i<path.Length;i++)
                     property.Strip(path[i-1],path[i],1.51,city.Site.HalfExtent);
+            foreach(var lot in Lots)
+                if(lot.Zone==CityZone.Park)property.Add(lot.Outline?.ToArray());
+            if(CountryPost is CountryLookout tower)
+            {
+                property.Add(tower.Footprint);
+                property.Strip(tower.Centre,tower.Road,1.2,city.Site.HalfExtent);
+            }
             // Trace a whole blind spur back to the first junction. Inspect
             // the eaves, not just its endpoint: a frontage midway along a
             // block, a station forecourt or an older lane keeps its access.
@@ -674,17 +681,54 @@ namespace Orbis.Flat
             // promenade survey before this plan is handed to pathfinding.
             // With extensions disabled each pass only removes or narrows
             // edges, so even a nested series of short spurs terminates.
-            int narrowed;
+            int narrowed,retired;
             do
             {
-                removed+=InspectSpurs(city,property,spur,chain);
+                retired=InspectSpurs(city,property,spur,chain);
+                // A branch used to be the only third arm on the outer
+                // side of a small ring loop. Revisit its face immediately
+                // so a second print cannot remove another piece of road.
+                if(retired!=0)retired+=city.PruneEmptyRimLoops(g,city.Field,property,heritageIndex,this);
+                removed+=retired;
                 narrowed=removed==0?0:city.PruneConnectedStubs(property,extend:false);
                 removed+=narrowed;
-            }while(narrowed!=0);
+            }while(narrowed!=0 || retired!=0);
             return removed;
         }
 
         static bool MinorFrontage(StreetEdge e)=>e.Alive && e.Era>=4 && !e.Bridge && e.Class<=StreetClass.Street;
+
+        // Retain the through route at a T. Also allow a short overrun
+        // beyond a real corner: both surviving roads must lead somewhere.
+        // Never strip a bridgehead, driveway or turning yard of its arms.
+        static bool KeepsJunction(CityStreetGraph g,int hub,int branch,double length)
+        {
+            int degree=g.Degree(hub);
+            if(degree!=3 && degree!=4)return false;
+            int connected=0;
+            var first=default(CityPoint);
+            double alignment=0;
+            foreach(int id in g.Nodes[hub].Edges)
+            {
+                var e=g.Edges[id];
+                if(!e.Alive || id==branch)continue;
+                if(e.Bridge || e.Class>=StreetClass.Expressway || g.IsSlipArm(e,hub))return false;
+                int next=e.A==hub?e.B:e.A;
+                if(g.StreetDegree(next)>1)connected++;
+                var u=(g.P(next)-g.P(hub)).Normalized;
+                if(first.Length==0)first=u;
+                else alignment=CityPoint.Dot(first,u);
+            }
+            if(degree==3 && alignment<-.82)return true;
+            if(length>45.001 || connected!=degree-1 || degree==3 && Math.Abs(alignment)>.4)return false;
+            var arm=g.Edges[branch];
+            var opposite=g.AlongStreet(arm,hub);
+            if(opposite==null)return false;
+            var a=g.P(arm.A==hub?arm.B:arm.A);
+            var b=g.P(opposite.A==hub?opposite.B:opposite.A);
+            return CityPoint.Dot((a-g.P(hub)).Normalized,(b-g.P(hub)).Normalized)<-.96;
+        }
+
         int InspectSpurs(CityGrowth city,CityParcelIndex property,List<int> spur,List<CityPoint> chain)
         {
             var g=city.Graph;
@@ -711,13 +755,14 @@ namespace Orbis.Flat
                     var testEnd=CityPoint.Lerp(b,a,Math.Min(.45,8/Math.Max(.1,(b-a).Length)));
                     if(length>165 || property.Blocked(a,testEnd,width+10.5) ||
                        city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<57 ||
-                       g.Reserves!=null && g.Reserves.Blocked(a,b,width+2))break;
+                       city.RimReserved(a,b,width+2,null,heritageIndex,this))break;
                     spur.Add(edge.Id); chain.Add(b);
                     node=next;previous=edge.Id;
                     if(g.Degree(node)!=2)break;
                 }
                 if(spur.Count==0 || g.Degree(node)<3)continue;
                 var tip=g.P(leaf);
+                if(city.Site.PlannedExit(tip,12))continue;
                 bool riverside=false;
                 foreach(var p in chain)
                 {
@@ -728,7 +773,9 @@ namespace Orbis.Flat
                     }
                     if(riverside)break;
                 }
-                if(!riverside && length>20)continue;
+                if(!riverside && length>20 &&
+                    ((g.P(node)-city.Site.Centre).Length<30 || (tip-city.Site.Centre).Length<30 ||
+                     !KeepsJunction(g,node,previous,length)))continue;
                 foreach(int id in spur){g.Edges[id].Alive=false;removed++;}
                 if(length<24 || !riverside)continue;
                 chain.Reverse();
