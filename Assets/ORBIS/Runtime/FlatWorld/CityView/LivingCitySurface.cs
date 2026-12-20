@@ -26,7 +26,7 @@ namespace Orbis.Flat
         RenderTexture coveredStreets;
         readonly Camera camera;
         readonly Material surface, composite;
-        readonly Dictionary<Mesh,List<Matrix4x4>> groups = new Dictionary<Mesh,List<Matrix4x4>>();
+        readonly Dictionary<Mesh,StreetBatch> groups=new();
         readonly Matrix4x4[] instances = new Matrix4x4[512];
         CityViewResult plan;
         TownSite site;
@@ -103,6 +103,7 @@ namespace Orbis.Flat
             string culture = focus.ArchitectureFamily ?? focus.Family ?? "";
             if (!ReferenceEquals(plan, next) || family != culture || site?.Key != focus.Key)
             {
+                SuspendStreet();
                 ResetPlan();
                 site = focus;
                 family = culture;
@@ -125,6 +126,21 @@ namespace Orbis.Flat
             bool cover=canCover && opacity>=1 && !camera.stereoEnabled &&
                 !camera.allowDynamicResolution && camera.actualRenderingPath==RenderingPath.Forward &&
                 camera.rect==new Rect(0,0,1,1);
+            commands.Clear();
+            var desc=new RenderTextureDescriptor(camera.pixelWidth,camera.pixelHeight,RenderTextureFormat.ARGBHalf,24)
+                { msaaSamples=NearSurfaceLod.SceneSamples(camera.pixelWidth,camera.pixelHeight,nav.FineStreetQuality),sRGB=false };
+            if(desc.msaaSamples>1)desc.msaaSamples=SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc);
+            if(!PrepareCoverage(desc))
+            {
+                // Leave the paper map visible if this device lost its render target.
+                SuspendStreet();
+                maps.SetPaperOpacity(site.Key,1,nav);
+                return;
+            }
+            BindEvents(cover);
+            coverageNav=nav;
+            nav.SetStreetCoverage(streetBed ? opacity : 0);
+            PrepareSunTarget(nav.FineStreetQuality);
             maps.SetPaperOpacity(site.Key, 1 - fade, nav);
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial, surface);
             surface.SetMatrix(ClipId, frame.Clip);
@@ -132,9 +148,9 @@ namespace Orbis.Flat
             composite.SetFloat(OpacityId,opacity);
             StreetWeather(nav,tileAngle,seconds);
 
-            commands.Clear();
             Batches = HousesDrawn = 0;
-            foreach (var group in groups.Values) group.Clear();
+            layoutChanged=false;
+            foreach(var group in groups.Values)group.Begin();
             lanternCount = 0;
             clearCanopies.Clear();
             using (timeOutfits.Auto())
@@ -163,12 +179,6 @@ namespace Orbis.Flat
                 DrawRoadSigns();
             }
             // Rebuild only after adjacent sites have supplied their street and lot masks.
-            // Tree submission happens before the caster pass. Publish this
-            // frame's actual capability instead of consulting the previous RT.
-            useStreetShadows=SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RHalf);
-#if UNITY_EDITOR
-            useStreetShadows &= !SkipShadows;
-#endif
             ProfileStreetPhase("plants");
             using (timePlants.Auto())
             {
@@ -196,19 +206,8 @@ namespace Orbis.Flat
                 BindLanterns();
                 actors?.PrepareStreets(nav.SurfaceMaterial,frame);
             }
-            bool shadow;
-            using (timeShadow.Auto())shadow=RecordSunShadows();
-            var desc = new RenderTextureDescriptor(camera.pixelWidth,camera.pixelHeight,RenderTextureFormat.ARGBHalf,24)
-                { msaaSamples=2, sRGB=false };
-            desc.msaaSamples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc);
-            BindEvents(cover && PrepareCoverage(desc));
-            if(early) commands.SetRenderTarget(coveredStreets);
-            else
-            {
-                ReleaseCoverage();
-                commands.GetTemporaryRT(SceneId,desc,FilterMode.Bilinear);
-                commands.SetRenderTarget(SceneId);
-            }
+            using (timeShadow.Auto())RecordSunShadows();
+            commands.SetRenderTarget(coveredStreets);
             commands.ClearRenderTarget(true,true,Color.clear);
             using (timeSubmit.Auto())
             {
@@ -220,10 +219,9 @@ namespace Orbis.Flat
                 SubmitWatchEffects();
                 ReceiveOnTerrain();
             }
-            // Keep the normal premultiplied composite at its original
-            // event. Only the independent metre-space image moves earlier.
-            // Unity drops command-local temporary targets between events.
-            // A street image used in two passes must belong to this camera.
+            // Both orderings share the same HDR + alpha target. The shadow
+            // texture is private to this draw, including on cache hits.
+            if(useStreetShadows)commands.SetGlobalTexture(ShadowId,Texture2D.blackTexture);
             if(early)
             {
                 commands.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
@@ -236,10 +234,8 @@ namespace Orbis.Flat
             }
             else
             {
-                commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
-                commands.ReleaseTemporaryRT(SceneId);
+                commands.Blit(coveredStreets,BuiltinRenderTextureType.CameraTarget,composite,0);
             }
-            if (shadow) commands.ReleaseTemporaryRT(ShadowId);
             ProfileStreetPhase("end");
         }
 
@@ -248,9 +244,10 @@ namespace Orbis.Flat
             if(coveredStreets && coveredStreets.IsCreated() && coveredStreets.width==desc.width &&
                coveredStreets.height==desc.height && coveredStreets.antiAliasing==desc.msaaSamples)return true;
             ReleaseCoverage();
+            shadowCurrent=false;
             coveredStreets=new RenderTexture(desc)
             {
-                name="ORBIS / Opaque street layer",hideFlags=HideFlags.HideAndDontSave,
+                name="ORBIS / Street layer",hideFlags=HideFlags.HideAndDontSave,
                 filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp
             };
             return coveredStreets.Create();
@@ -270,6 +267,7 @@ namespace Orbis.Flat
             if(attached && early==cover)return;
             RemoveEvents();
             early=cover;
+            Camera.onPostRender+=ConfirmShadow;
             camera.AddCommandBuffer(early ? CameraEvent.BeforeForwardOpaque : Event,commands);
             if(early)camera.AddCommandBuffer(Event,present);
             attached=true;
@@ -277,7 +275,9 @@ namespace Orbis.Flat
 
         void RemoveEvents()
         {
-            if(!attached || !camera)return;
+            if(!attached)return;
+            Camera.onPostRender-=ConfirmShadow;
+            if(!camera)return;
             camera.RemoveCommandBuffer(early ? CameraEvent.BeforeForwardOpaque : Event,commands);
             if(early)camera.RemoveCommandBuffer(Event,present);
         }
@@ -287,13 +287,10 @@ namespace Orbis.Flat
 #endif
         bool useStreetShadows;
         internal int ShadowResolution { get; private set; }
-        bool RecordSunShadows()
+        void RecordSunShadows()
         {
-            // Quantising the footprint and its centre keeps the shadow grid anchored
-            // in street space during a drag, even when the map camera is oblique.
-            int n = frame.PixelsPerMetre < 1 ? 1024 : Mathf.Clamp(Mathf.NextPowerOfTwo(camera.pixelWidth),1024,2048);
-            bool enabled = useStreetShadows;
-            ShadowResolution = enabled ? n : 0;
+            int n=useStreetShadows ? ShadowResolution : 1024;
+            bool enabled=useStreetShadows;
             float span = Mathf.Ceil((frame.Radius*2 + 16) / 8) * 8;
             float step = span / n;
             var grid = new Vector4(Mathf.Round(frame.Centre.x/step)*step,Mathf.Round(frame.Centre.z/step)*step,enabled ? 1/span : 0,n);
@@ -310,9 +307,13 @@ namespace Orbis.Flat
                 actors.StreetMaterial.SetFloat(UnitId,step);
             }
             trees?.BindStreetShadow(grid,step);
-            if (!enabled) return false;
-            commands.GetTemporaryRT(ShadowId,n,n,0,FilterMode.Point,RenderTextureFormat.RHalf,RenderTextureReadWrite.Linear);
-            commands.SetRenderTarget(ShadowId);
+            ShadowDraws=0;
+            shadowPending=false;
+            if (!enabled) return;
+            commands.SetGlobalTexture(ShadowId,streetShadow);
+            if(!ShadowNeedsDraw(grid))return;
+            int before=Batches;
+            commands.SetRenderTarget(streetShadow);
             commands.ClearRenderTarget(false,true,Color.clear);
             Submit(surface,1);
             if (bridgeCasters)
@@ -328,7 +329,7 @@ namespace Orbis.Flat
             }
             if (trees!=null) Batches+=trees.SubmitStreets(commands,true);
             Batches += actors?.SubmitStreet(commands,true,false) ?? 0;
-            return true;
+            ShadowDraws=Batches-before;
         }
 
         void Enqueue(Mesh mesh, Matrix4x4 matrix)
@@ -339,26 +340,26 @@ namespace Orbis.Flat
                 districtOwner.Enqueue(mesh,placement*matrix);
                 return;
             }
-            if (!groups.TryGetValue(mesh, out var group)) groups.Add(mesh, group = new List<Matrix4x4>());
-            group.Add(matrix);
+            BatchFor(mesh).Add(matrix);
         }
 
         void Submit(Material material, int pass)
         {
             foreach (var group in groups)
             {
-                var transforms = group.Value;
-                if (transforms.Count == 0) continue;
-                if (!material.enableInstancing || transforms.Count == 1)
+                int count=group.Value.Count;
+                if(count==0)continue;
+                var transforms=group.Value.Matrices;
+                if (!material.enableInstancing || count == 1)
                 {
-                    for (int i=0; i<transforms.Count; ++i)
+                    for (int i=0; i<count; ++i)
                         commands.DrawMesh(group.Key,transforms[i],material,0,pass);
-                    Batches += transforms.Count;
+                    Batches += count;
                     continue;
                 }
-                for (int start=0; start<transforms.Count; start+=instances.Length)
+                for (int start=0; start<count; start+=instances.Length)
                 {
-                    int n = Math.Min(transforms.Count-start, instances.Length);
+                    int n = Math.Min(count-start, instances.Length);
                     transforms.CopyTo(start,instances,0,n);
                     commands.DrawMeshInstanced(group.Key,0,material,pass,instances,n);
                     Batches++;
@@ -366,16 +367,26 @@ namespace Orbis.Flat
             }
         }
 
-        internal void Hide()
+        void SuspendStreet()
         {
             RemoveEvents();
             present.Clear();
-            ReleaseCoverage();
+            if(coverageNav)coverageNav.SetStreetCoverage(0);
+            coverageNav=null;
+            shadowCurrent=shadowPending=false;
+            ShadowDraws=0;
             if (attached) trees?.LeaveStreets(this);
             attached = early = false;
             fade = 0;
             HousesDrawn = Batches = 0;
             commands.Clear();
+        }
+
+        internal void Hide()
+        {
+            SuspendStreet();
+            ReleaseCoverage();
+            ReleaseSunTarget();
             if (plan != null) ResetPlan();
             ReleaseDistricts();
         }

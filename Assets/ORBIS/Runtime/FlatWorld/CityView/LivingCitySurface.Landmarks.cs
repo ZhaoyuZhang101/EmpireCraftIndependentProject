@@ -127,7 +127,7 @@ namespace Orbis.Flat
             var scale=new Vector3((float)b.Width/bounds.size.x,1,(float)b.Depth/bounds.size.z);
             var rotation=Alignment(b.Axis);
             var foot=new Vector3(bounds.center.x,bounds.min.y,bounds.center.z);
-            Enqueue(mesh,Matrix4x4.TRS(pos-rotation*Vector3.Scale(foot,scale),rotation,scale));
+            PlaceStructure(mesh,pos-rotation*Vector3.Scale(foot,scale),rotation,scale);
             return true;
         }
 

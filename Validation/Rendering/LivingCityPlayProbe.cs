@@ -695,9 +695,10 @@ namespace Orbis.Flat
             var catalogue=new TownSiteCatalog(site.City.World);
             catalogue.Refresh();
             int peak=0, visible=0, total=0;
-            foreach (var (id,era) in new[]{ (16,2), (25,2), (5,5), (4,5), (70,5), (33,5), (60,5) })
+            foreach(var (target,era,windowCheck) in DrapeSites(catalogue))
             {
-                site=catalogue.Sites.First(s=>s.Key==id);
+                site=target;
+                int id=target.Key;
                 CityMapLayer.PreviewEra=era;
                 await CentreOn(site.Location,145);
                 await Wait(()=>demo.CityMaps?.StreetPlan(site.Key)!=null && demo.CityMaps.ShownEra(site.Key)==era,
@@ -712,7 +713,7 @@ namespace Orbis.Flat
                         for(int k=0;k<360 && (demo.CityMaps.WindowTown!=id || demo.CityMaps.WindowHalf*CityMapLayer.PixelsPerMetre(nav,site,Mathf.PI*2/app.World.Width)>1550);k++)
                             await Frames(1);
                         Report($"window for {id} at {ppt}: {demo.CityMaps.WindowTown} half={demo.CityMaps.WindowHalf:F1} m");
-                        if(id==33 && ppt==610) Check(demo.CityMaps.WindowTown==id,"no high resolution city window");
+                        if(windowCheck && ppt==610) Check(demo.CityMaps.WindowTown==id,"no high resolution city window");
                     }
                     Shot(tag);
                     var ground=(MeshRenderer)typeof(FlatScrollNavigator).GetField("terrain",
@@ -737,7 +738,7 @@ namespace Orbis.Flat
                 }
             }
             Report($"Drape views with visible artwork {visible}/{total}, peak={peak}");
-            Check(visible==total,"missing or completely obscured city plan");
+            Check(total==28 && visible==total,"missing or completely obscured city plan");
             Check(peak==0,$"ground clipped city texture peak={peak}");
         }
 
@@ -2771,6 +2772,10 @@ namespace Orbis.Flat
                 if (Mode=="Reel")
                 {
                     await RecordReel(); Report("PASS"); code=0; return;
+                }
+                if (Mode=="NearSurface")
+                {
+                    await NearSurfaceLodAndDepthChecks(); Report("PASS"); code=0; return;
                 }
                 if (Mode=="Drape")
                 {

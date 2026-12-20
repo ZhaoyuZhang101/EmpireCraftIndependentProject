@@ -4,6 +4,12 @@
 float _DetailWeight;
 // Camera-scoped forestry: 1 uses aggregate ground colour, 2 uses geographic meshes, 3 hides vegetation.
 float _OrbisPhysicalTreeMode;
+#if defined(ORBIS_GEOMETRY_PLANTS) && defined(ORBIS_LOCAL_SURFACE)
+float _FlatStreetCoverage;
+bool PhysicalStreetOpaque() { return _FlatStreetCoverage>=.999; }
+#else
+bool PhysicalStreetOpaque() { return false; }
+#endif
 #include "FlatSettlementSilhouette.cginc"
 #include "FlatTreePlacement.cginc"
 UNITY_DECLARE_TEX2D_NOSAMPLER(_EarthTreeBanks);

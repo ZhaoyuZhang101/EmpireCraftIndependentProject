@@ -110,7 +110,9 @@ namespace Orbis
 
         void OnEnable()
         {
-            cameraComponent=GetComponent<Camera>();cameraComponent.depthTextureMode|=DepthTextureMode.Depth;
+            cameraComponent=GetComponent<Camera>();
+            if(scroll)scroll.SyncDepth();
+            else cameraComponent.depthTextureMode|=DepthTextureMode.Depth;
             Shader shader=Resources.Load<Shader>("ORBIS/AtmosphereComposite");
             if(shader&&shader.isSupported)composite=new Material(shader){hideFlags=HideFlags.HideAndDontSave};
             Shader finalShader=Resources.Load<Shader>("ORBIS/Display");
@@ -312,7 +314,7 @@ namespace Orbis
             bool map=scroll?scroll.IsAtlas:atlas&&atlas.isActiveAndEnabled&&cameraComponent.orthographic;
             bool natural=view.layer==0||view.layer==1;
             bool clear=!settings.atmosphere&&(!settings.clouds||(map&&!scroll&&!settings.mapClouds));
-            if((scroll&&scrollVolumeWeight<=.0001f)||settings.surfaceDebug>0||!natural||(!view.VolumeVisible&&!map)||
+            if((scroll && (scroll.IsFlat && !scroll.IsAtlas || scrollVolumeWeight<=.0001f))||settings.surfaceDebug>0||!natural||(!view.VolumeVisible&&!map)||
                 (clear&&(map||cameraComponent.orthographic||!clearSky)))
             {DisplayOnly(source,destination);return;}
             Material m=view.CloudMaterial;

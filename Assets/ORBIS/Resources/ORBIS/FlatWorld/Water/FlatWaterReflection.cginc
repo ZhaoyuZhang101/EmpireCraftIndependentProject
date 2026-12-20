@@ -131,7 +131,7 @@ float3 FlatReflectWater(float3 color,float2 cell,float4 field,float waterHeight,
     color=lerp(color,riverResult,surface.river);
     weight=lerp(lerp(weight,reflectedLake,surface.lake),riverFresnel,surface.river);
     #ifdef ORBIS_FLAT_PIXEL_DETAIL
-    if(props>.001&&field.g<1.6&&_FieldReady>.5)
+    [branch] if(!PhysicalStreetOpaque() && props>.001&&field.g<1.6&&_FieldReady>.5)
     {
         float4 reflected=FlatWaterPropReflection(cell,waterHeight,ray,light);
         float opacity=max(lerp(.16,.30,surface.river),weight*lerp(2.5,3.4,surface.river))*surface.visible*props;

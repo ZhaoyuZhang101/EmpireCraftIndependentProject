@@ -28,6 +28,7 @@ Shader "ORBIS/FlatWorld/LocalSurface"
   [HideInInspector] _ClimateYearHeat("Regional temperature anomaly",Vector)=(0,0,0,0)
   [HideInInspector] _ClimateYearRain("Regional rainfall anomaly",Vector)=(0,0,0,0)
   [HideInInspector] _ScrollRelief("Terrain relief view",Vector)=(0,0,.72,0)
+  [HideInInspector] _FlatStreetCoverage("Physical street opacity",Range(0,1))=0
   [HideInInspector] _TownBankDetail("Near-surface earth and ripples",Range(0,1))=1
   [HideInInspector] _TownFootprint("Settlement radial and metres per radian",Vector)=(0,0,0,0)
   [HideInInspector] _TownGroundPlot("Surveyed yard and street lengths",Vector)=(0,0,0,0)

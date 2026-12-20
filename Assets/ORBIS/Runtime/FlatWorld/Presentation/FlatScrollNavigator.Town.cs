@@ -494,7 +494,7 @@ namespace Orbis.Flat
 
         Vector4 TownVertex(int index, Vector2 point)
         {
-            if (townVertices == null) townVertices = new TownVertexSample[lattice.Length];
+            if (townVertices == null) townVertices = new TownVertexSample[fullDisc.Coordinates.Length];
             ref var vertex = ref townVertices[index];
             if (vertex.Revision != TownSurfaceRevision)
             {

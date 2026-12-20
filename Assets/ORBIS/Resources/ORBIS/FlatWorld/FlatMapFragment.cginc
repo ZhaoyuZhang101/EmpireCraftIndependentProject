@@ -273,9 +273,17 @@
      landSurvey=FlatEarthLandRelief(i.uv,1-baseWaterMask,landBed,terrainGradient,landformRise);
     }
     // Close views: gullies and ridges in the lighting slope (off unless _ErosionDetail > 0).
-    if(terrainView>.5&&_ErosionDetail>0)
+    // _WaterView is also set for the natural layer. Preserve the dedicated
+    // height, water and river diagnostics and the atlas at all magnifications.
+    float macroWeight=1;
+    #ifdef ORBIS_LOCAL_SURFACE
+    if(naturalView>.5 && _DrawHeight<.5 && _RiverMap<.5)
+     macroWeight=1-smoothstep(240,420,_PixelsPerTile);
+    #endif
+    [branch] if(terrainView>.5&&_ErosionDetail>0&&macroWeight>0)
     {
      float2 eroded=FlatErosionGradient(cell,landBed,terrainGradient,_PixelsPerTile,(1-waterMask)*smoothstep(.1,1.2,-field.g));
+     eroded=lerp(terrainGradient,eroded,macroWeight);
      landformRise+=(eroded-terrainGradient)*lerp(FlatGridRiseScale(),1,landSurvey);
      terrainGradient=eroded;
     }
@@ -463,15 +471,19 @@
     float snowAndCap=max(polarIce,snowSurface);
     if(snowAndCap>.001)col=lerp(col,FlatPolarIceColor(i.uv,waterMask)*illumination*lerp(terrainRelief.rgb,1,waterMask),snowAndCap);
     if(lakeIce>.001)col=lerp(col,FlatLakeIceColor(FlatRadial(i.uv),groundPixelKm)*illumination,lakeIce);
-    float major;float contour=FlatContour(landBed,_ContourInterval,_PixelsPerTile,major);
+    // An explicitly requested contour or bathymetry overlay remains readable.
     float contourStrength=max(_ShowContours,_DrawHeight)*smoothstep(3,5,_PixelsPerTile)*terrainView;
-    float gentleSlope=FlatGentleContourWeight(terrainGradient);
-    float landContour=contour*lerp(1-waterMask,1,_DrawHeight);
-    landContour*=lerp(gentleSlope*lerp(1,.72,_DetailWeight),1,_DrawHeight);
-    col=lerp(col,FlatColor(float3(.31,.30,.24))*illumination,landContour*contourStrength*lerp(.23,.42,major));
-    float depthMajor;float depthContour=FlatContour(-field.b,_ContourInterval,_PixelsPerTile,depthMajor);
-    float depthContourStrength=waterMask*step(.01,field.g)*(1-waterIce)*_Bathymetry*(1-_DrawHeight)*gentleSlope;
-    col=lerp(col,FlatColor(float3(.075,.27,.36))*illumination,depthContour*depthContourStrength*contourStrength*lerp(.12,.23,depthMajor));
+    [branch] if(contourStrength>0)
+    {
+     float major;float contour=FlatContour(landBed,_ContourInterval,_PixelsPerTile,major);
+     float gentleSlope=FlatGentleContourWeight(terrainGradient);
+     float landContour=contour*lerp(1-waterMask,1,_DrawHeight);
+     landContour*=lerp(gentleSlope*lerp(1,.72,_DetailWeight),1,_DrawHeight);
+     col=lerp(col,FlatColor(float3(.31,.30,.24))*illumination,landContour*contourStrength*lerp(.23,.42,major));
+     float depthMajor;float depthContour=FlatContour(-field.b,_ContourInterval,_PixelsPerTile,depthMajor);
+     float depthContourStrength=waterMask*step(.01,field.g)*(1-waterIce)*_Bathymetry*(1-_DrawHeight)*gentleSlope;
+     col=lerp(col,FlatColor(float3(.075,.27,.36))*illumination,depthContour*depthContourStrength*contourStrength*lerp(.12,.23,depthMajor));
+    }
     if(_Political>.5)
     {
      col=FlatPoliticalSurface(col,_OwnerTex,_CityTex,waterMask,illumination,
@@ -525,7 +537,9 @@
       col=PDRoad(col,cell,cellPerPixel,waterMask,structure>3.5,illumination);
      // Each prop quantizes in its latitude-corrected art frame. Quantizing the
      // geographic receiver first discards most crown rows near the poles.
-     if(_DetailWeight>0)
+     // Keep physical weather, ground, roads and water optics on the uncovered
+     // banks. The replacement street already owns props, life and shadows.
+     [branch] if(_DetailWeight>0 && !PhysicalStreetOpaque())
      {
       // Snow lies under branches and buildings. Frozen water hides aquatic life.
       float permanentIce=max(polarIce,landSnow*snowSurface/max(.00001,snowCover));

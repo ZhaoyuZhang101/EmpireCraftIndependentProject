@@ -135,6 +135,7 @@ namespace Orbis.Flat
                     using (uploadStreetMesh.Auto()) replacement.UploadMeshData(true);
                     if (streetBed) UnityEngine.Object.Destroy(streetBed);
                     streetBed = replacement;
+                    (districtOwner??this).shadowCurrent=false;
                     bedOrigin = bakingAt;
                     bedCoverage = bakingCoverage;
                     wholePlan = baking.Result.WholePlan;

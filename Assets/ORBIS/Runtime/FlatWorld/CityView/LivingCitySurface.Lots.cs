@@ -163,7 +163,7 @@ namespace Orbis.Flat
                         var garden=new Vector3(width/box.size.x,1,depth/box.size.z);
                         garden.y=Mathf.Clamp(Mathf.Min(garden.x,garden.z)*.82f,1.6f,2.85f);
                         var basePoint=new Vector3(box.center.x,box.min.y,box.center.z);
-                        Enqueue(court,Matrix4x4.TRS(pos-rotation*Vector3.Scale(basePoint,garden),rotation,garden));
+                        PlaceStructure(court,pos-rotation*Vector3.Scale(basePoint,garden),rotation,garden);
                         // Reserve the gatehouse and two banner courts, keeping the
                         // main building on the raised rear portion of the lot.
                         scale.x*=.815f;
@@ -172,8 +172,7 @@ namespace Orbis.Flat
                         drawScale=scale;
                         anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
                     }
-                    var model=Matrix4x4.TRS(anchor,rotation,drawScale);
-                    Enqueue(mesh,model);
+                    PlaceStructure(mesh,anchor,rotation,drawScale);
                     if(Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
                     if(frame.PixelsPerMetre>=6f || house && finest)
                         DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,drawScale);
@@ -181,7 +180,7 @@ namespace Orbis.Flat
                     if (frame.PixelsPerMetre >= 1.5f)
                     {
                         if(b.Construction>0 || b.Facility?.Construction>0)
-                            scaffoldHits.Add((b,mesh,model.inverse));
+                            scaffoldHits.Add((b,mesh,Matrix4x4.TRS(anchor,rotation,drawScale).inverse));
                         else if(plan.Era>=5 && b.Kind==CityBuildingKind.Granary &&
                             b.Facility==null && b.VillageWork==CountryTrade.None)
                             DepotHits(b,anchor,rotation,scale);

@@ -27,10 +27,17 @@ namespace Orbis.Flat
         PlanetLocation[] route=Array.Empty<PlanetLocation>();bool seaRoute;
         public IReadOnlyList<PlanetLocation> RoutePoints => route;
         public bool GlobeSpinLocked => globeSpinLocked;
-        const int Rings=128,Sectors=256;Vector2[] lattice;int[] triangles;
+        int Rings => disc.Rows;
+        int Sectors => disc.Columns;
+        Vector2[] lattice => disc.Coordinates;
+        int[] triangles => disc.Indices;
+        TerrainDisc fullDisc,lightDisc,disc;
+        MeshFilter terrainFilter;
+        internal bool EditingTerrain { get; set; }
+        internal bool FineStreetQuality { get; set; }
+        internal int TerrainTris => atlasMode || disc==null ? 0 : triangles.Length/3;
         float foldHeightWeight;
         Vector4 parchmentProjection;
-        readonly FlatPlantHeightCache plantHeights=new FlatPlantHeightCache();
 #if UNITY_EDITOR
         readonly FlatShaderPreview editorPreview = new FlatShaderPreview();
 #endif
@@ -166,20 +173,16 @@ namespace Orbis.Flat
         {
             world=data;viewCamera=target;maps=renderer;projection=new PlanetLocalProjection(new PlanetLocation(0,0));
             var shader=LoadSurfaceShader();if(!shader)throw new InvalidOperationException("LocalSurface shader missing");
-            surface=new Material(shader);mesh=new Mesh{name="Geodesic local patch"};
-            lattice=new Vector2[(Rings+1)*(Sectors+1)];var vertices=new Vector3[lattice.Length];
-            for(int r=0;r<=Rings;r++)for(int s=0;s<=Sectors;s++){int i=r*(Sectors+1)+s;float a=Tau*s/Sectors;lattice[i]=new Vector2(Mathf.Cos(a),Mathf.Sin(a))*r/Rings;vertices[i]=lattice[i];}
-            triangles=new int[Rings*Sectors*6];int k=0;
-            for(int r=0;r<Rings;r++)for(int s=0;s<Sectors;s++){int a=r*(Sectors+1)+s,b=a+Sectors+1;triangles[k++]=a;triangles[k++]=b;triangles[k++]=a+1;triangles[k++]=a+1;triangles[k++]=b;triangles[k++]=b+1;}
-            mesh.indexFormat=lattice.Length<=ushort.MaxValue?IndexFormat.UInt16:IndexFormat.UInt32;
-            mesh.vertices=vertices;mesh.uv=lattice;mesh.triangles=triangles;
-            // Neighbouring triangles reuse displaced vertices on the GPU. Picking keeps its row-major index array.
-            mesh.OptimizeIndexBuffers();
-            mesh.OptimizeReorderVertexBuffer();
-            mesh.bounds=new Bounds(Vector3.zero,Vector3.one*20);
-            pickPositions=new Vector4[lattice.Length];pickVertexStamps=new int[lattice.Length];pickCellStamps=new int[Rings*Sectors];
+            surface=new Material(shader);
+            fullDisc=new TerrainDisc(NearSurfaceLod.FullRings,NearSurfaceLod.FullSectors);
+            lightDisc=new TerrainDisc(NearSurfaceLod.LightRings,NearSurfaceLod.LightSectors);
+            pickPositions=new Vector4[fullDisc.Coordinates.Length];
+            pickVertexStamps=new int[pickPositions.Length];
+            pickCellStamps=new int[fullDisc.Rows*fullDisc.Columns];
             var go=new GameObject("Local spherical terrain",typeof(MeshFilter),typeof(MeshRenderer));go.transform.SetParent(transform,false);
-            go.GetComponent<MeshFilter>().sharedMesh=mesh;terrain=go.GetComponent<MeshRenderer>();terrain.sharedMaterial=surface;terrain.shadowCastingMode=ShadowCastingMode.On;
+            terrainFilter=go.GetComponent<MeshFilter>();
+            terrain=go.GetComponent<MeshRenderer>();terrain.sharedMaterial=surface;
+            SetDisc(fullDisc);
             zoom=targetZoom=ZoomFor(HomeAltitude);
             Tick(0,0);SyncMaterials();
         }
@@ -211,6 +214,7 @@ namespace Orbis.Flat
             // Pick against the camera and geometry that were actually displayed last frame.
             if(nextMorph>0&&!locked)Capture(viewCamera.pixelRect.center,day);
             morph=nextMorph;
+            SyncDepth();
             var previousSpin=Spin;
             spin=globeSpinLocked?globeLockedSpin:(float)(FlatSolarClock.Phase(locked?lockDay+(day-lockDay)*(1-morph)*(1-morph):day)*Tau);
             // While unfolding/folding, both camera endpoints belong to the same geographic
@@ -234,6 +238,7 @@ namespace Orbis.Flat
                 bool anchored=zoomAnchor&&wasFlat&&zoom!=previousZoom;
                 if(!IsPointerDragging&&!atlasHeading&&!zoomAnchor&&dt>0&&projection.AlignNorth(dt*Math.PI*.5))Frame();
                 PlaceFlatCamera(altitude);
+                SelectTerrainDisc(); // Wheel inversion must see the disc that will be drawn.
                 if(anchored)AnchorLocalPoint(zoomGroundAnchor,zoomScreen,altitude,atlasHeading);
                 if(TickAtlasDetail(dt,day,altitude))return;
                 // Any later fold starts from the chart's own top-down pose.
@@ -319,6 +324,7 @@ namespace Orbis.Flat
         void Bind()
         {
             if(!surface)return;
+            if (!IsFlat) SetDisc(fullDisc);
             float radius=Radius;
             // Filter when a moving ring spans several source cells. The stationary
             // globe keeps its silhouette and the final plane uses the full relief.
@@ -338,7 +344,7 @@ namespace Orbis.Flat
             var footprint=new Vector4(area.x,area.y,area.width,area.height);
             var focus=ComputeSelectionFocus(area,relief);
             ApplyProjectionProperties(surface,radius,relief,mapSize,riverNarrowing,footprint,focus);
-            plantHeights.Bind(surface,maps.VisualTexture,Sectors,Rings);
+            disc.Heights.Bind(surface,maps.VisualTexture,Sectors,Rings);
 #if UNITY_EDITOR
             if(terrain&&terrain.sharedMaterial&&terrain.sharedMaterial!=surface)
                 ApplyProjectionProperties(terrain.sharedMaterial,radius,relief,mapSize,riverNarrowing,footprint,focus);
@@ -350,6 +356,7 @@ namespace Orbis.Flat
             target.SetFloat("_RiverGlobeNarrowing",riverNarrowing);
             target.SetFloat("_PixelsPerTile",pixels);target.SetFloat("_DetailWeight",DetailWeight);
             target.SetFloat("_LocalPhysicalArtwork",1);
+            target.SetFloat(streetCoverageId,IsFlat && !atlasMode ? streetCoverage : 0);
             target.SetVector("_LocalEditFootprint",footprint);
             target.SetVector("_LocalFocus",focus);
             BindTownGround(target);
@@ -611,7 +618,7 @@ namespace Orbis.Flat
             float nearest=float.PositiveInfinity;Vector2 hit=Vector2.zero;float radius=Radius;
             var relief=ReliefParameters;
             // The next flat pick advances its generation before reusing this storage.
-            for(int i=0;i<pickPositions.Length;i++)pickPositions[i]=ProjectedVertex(lattice[i]*radius,relief);
+            for(int i=0;i<lattice.Length;i++)pickPositions[i]=ProjectedVertex(lattice[i]*radius,relief);
             for(int i=0;i<triangles.Length;i+=3)
             {
                 int a=triangles[i],b=triangles[i+1],c=triangles[i+2];
@@ -821,7 +828,7 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             editorPreview.Dispose();
 #endif
-            plantHeights.Dispose();if(mesh)Destroy(mesh);if(surface)Destroy(surface);if(routeMesh)Destroy(routeMesh);if(routeMaterial)Destroy(routeMaterial);
+            fullDisc?.Dispose();lightDisc?.Dispose();if(surface)Destroy(surface);if(routeMesh)Destroy(routeMesh);if(routeMaterial)Destroy(routeMaterial);
         }
     }
 }

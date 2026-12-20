@@ -28,13 +28,12 @@ namespace Orbis.Flat
         // Mesh.Set* copies the arrays synchronously on the main thread. All towns
         // can share one scratch patch instead of retaining a growing copy per sheet.
         // Cells above the half-disc limit borrow the actual terrain mesh.
-        const int PatchCells = Rings * Sectors / 2;
-        Vector3[] cityLattice;
+        const int PatchCells = NearSurfaceLod.FullRings * NearSurfaceLod.FullSectors / 2;
         CityPatchScratch cityPatch;
 
         sealed class CityPatchScratch
         {
-            const int Capacity = PatchCells + Rings + Sectors + 1;
+            const int Capacity = PatchCells + NearSurfaceLod.FullRings + NearSurfaceLod.FullSectors + 1;
             public readonly Vector3[] Vertices = new Vector3[Capacity];
             public readonly Vector2[] UV = new Vector2[Capacity];
             public readonly int[] Faces = new int[PatchCells * 6];
@@ -43,13 +42,14 @@ namespace Orbis.Flat
         internal sealed class CityDrape
         {
             RectInt window;
-            bool initialized;
+            Mesh projectedDisc;
 
             // Cache a sector of the actual terrain mesh for small towns. A close city
             // covering the screen borrows the original mesh without copying it.
             internal void Project(FlatScrollNavigator nav, TownSite site, CityPoint centre, float half,
                 MeshFilter filter, Mesh patch)
             {
+                int Rings=nav.Rings,Sectors=nav.Sectors;
                 float radius = nav.townSurfaceRadius > 0 ? nav.townSurfaceRadius : nav.Radius;
                 var location = site.Offset(new Vector2((float)centre.X, (float)centre.Y) *
                     CityViewTerrain.TownMetresPerCityMetre);
@@ -71,16 +71,16 @@ namespace Orbis.Flat
                     left = (Mathf.FloorToInt(angle - width) - 1) & ~3;
                     columns = Mathf.Min(Sectors, ((Mathf.CeilToInt(angle + width) + 4) & ~3) - left);
                 }
-                if (columns * (last - first) > PatchCells)
+                if (columns * (last - first) > Rings*Sectors/2)
                 {
                     if (filter.sharedMesh != nav.mesh) filter.sharedMesh = nav.mesh;
                     return;
                 }
                 if (filter.sharedMesh != patch) filter.sharedMesh = patch;
                 var next = new RectInt(left, first, columns, last - first);
-                if (initialized && window == next) return;
+                if (projectedDisc == nav.mesh && window == next) return;
                 window = next;
-                initialized = true;
+                projectedDisc = nav.mesh;
                 int rows = last - first, stride = columns + 1;
                 int n = (rows + 1) * stride, count = 6 * rows * columns;
                 patch.Clear();
@@ -88,12 +88,7 @@ namespace Orbis.Flat
                 {
                     // Complete rings are contiguous in the original lattice. Their
                     // indices start at zero even when the first visible ring is not.
-                    if (nav.cityLattice == null)
-                    {
-                        nav.cityLattice = new Vector3[nav.lattice.Length];
-                        for (int i = 0; i < nav.lattice.Length; ++i) nav.cityLattice[i] = nav.lattice[i];
-                    }
-                    patch.SetVertices(nav.cityLattice, first * stride, n);
+                    patch.SetVertices(nav.disc.Vertices, first * stride, n);
                     patch.SetUVs(0, nav.lattice, first * stride, n);
                     patch.SetTriangles(nav.triangles, 0, count, 0, false);
                 }

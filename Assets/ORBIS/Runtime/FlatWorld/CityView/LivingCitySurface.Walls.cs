@@ -101,7 +101,7 @@ namespace Orbis.Flat
                     float w=(float)span.Length;
                     bool joined=false;
                     if (stage==0) BentCurtain(span,ref joined);
-                    if (!joined) Enqueue(Part(part,tier),Matrix4x4.TRS(at,rot,new Vector3(w*.1f,1,1)));
+                    if (!joined) PlaceStructure(Part(part,tier),at,rot,new Vector3(w*.1f,1,1));
                     CurtainsDrawn++;
                     if(stage>0) DrawWallLoss(ring,span.Section,span.Centre,at,rot,stage,tier);
                     if (!tower || stage>=2 || w<4.5f || (Engaged && ring==front && contact.Centre.Equals(span.Centre))) continue;
@@ -120,7 +120,7 @@ namespace Orbis.Flat
                     var rot=Quaternion.LookRotation(-P(gate.Outside),Vector3.up);
                     bool broken=fallen || ring.GateLost(gate,attacks);
                     float k=(float)gate.Width/(ring.Timber?5.5f:8.4f);
-                    Enqueue(Part(broken?WallPart.Rubble:WallPart.Gate,tier),Matrix4x4.TRS(at,rot,new Vector3(k,1,1)));
+                    PlaceStructure(Part(broken?WallPart.Rubble:WallPart.Gate,tier),at,rot,new Vector3(k,1,1));
                     if (attacks!=null && ring.HitSpan(gate.Section).Length<=0)
                         DrawWallLoss(ring,gate.Section,gate.Centre,at,rot,CityStreetWallPlan.Stage(attacks,gate.Section),tier);
                     if (broken) continue;
@@ -131,7 +131,7 @@ namespace Orbis.Flat
                         var pier=compact ? WatchModel(WatchPiece.Pier,tier) : Part(WallPart.GateTower,tier);
                         float offset=(float)gate.Width*.5f+(compact?.63f:2.46f);
                         for (int sign=-1;sign<=1;sign+=2)
-                            Enqueue(pier,Matrix4x4.TRS(at+rot*(Vector3.right*(sign*offset)),rot,Vector3.one));
+                            PlaceStructure(pier,at+rot*(Vector3.right*(sign*offset)),rot,Vector3.one);
                     }
                     PortalsDrawn++;
                     if (finest && !ring.Timber)

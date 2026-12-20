@@ -96,7 +96,7 @@ namespace Orbis.Flat
                 }
                 // A narrow stall still needs headroom. Keep awnings, counters,
                 // the well winch and seats at their original working height.
-                district.Enqueue(mesh,Matrix4x4.TRS(pos,Alignment(item.Axis),new Vector3(scale,1,scale)));
+                district.PlaceStructure(mesh,pos,Alignment(item.Axis),new Vector3(scale,1,scale));
                 YardsDrawn++;
             }
         }

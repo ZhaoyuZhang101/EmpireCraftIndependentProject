@@ -16,7 +16,8 @@ namespace Orbis.Flat
     internal sealed partial class LivingCitySurface
     {
         internal bool EarlyPassActive=>attached && early && coveredStreets && coveredStreets.IsCreated();
-        internal bool CoverageReleased=>!coveredStreets && !early;
+        internal bool CoverageReleased=>!early && Shader.GetGlobalVector(CoverageId)==Vector4.zero;
+        internal bool SceneReleased=>!coveredStreets && !streetShadow;
 #if UNITY_EDITOR
         // The street RT is persistent. Replay its real resolved pixels
         // without rerasterizing metres of vegetation or changing its MSAA.
@@ -142,12 +143,12 @@ namespace Orbis.Flat
                 nav.BeginTownView(site.Location,ppt*1.72f,app.CalendarDay);
                 await Frames(30);
                 Check(current.Visible && current.StreetOpacity>0 && current.StreetOpacity<1 &&
-                    current.CoverageReleased,"ground suppressed during blend");
+                    current.CoverageReleased && !current.SceneReleased,"ground suppressed during blend");
                 Shot(label+"-blend");
                 Report($"BLEND opacity={current.StreetOpacity:F3} released={current.CoverageReleased}");
                 nav.BeginTownView(site.Location,ppt*.92f,app.CalendarDay);
                 await Frames(12);
-                Check(!current.Visible && current.CoverageReleased &&
+                Check(!current.Visible && current.CoverageReleased && current.SceneReleased &&
                     Shader.GetGlobalVector("_OrbisStreetCoverage")==Vector4.zero,"stale suppression on regional map");
                 Shot(label+"-regional");
             }

@@ -492,8 +492,10 @@ namespace Orbis.Flat
             }
         }
 
+        internal int StreetTreeRevision { get; private set; }
         void Rebuild(float pixels,float stature)
         {
+            unchecked { StreetTreeRevision++; }
             drawn.Clear();fillCount=0;streetRootReach=0;
             foreach(var group in groups.Values)
             {group.Count=0;foreach(var batch in group.Batches)batch.Count=0;}

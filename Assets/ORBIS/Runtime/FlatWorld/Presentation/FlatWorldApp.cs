@@ -127,7 +127,7 @@ namespace Orbis.Flat
             Application.targetFrameRate=60;
             var cameraObject=new GameObject("RTS / globe presentation camera",typeof(Camera),typeof(AudioListener));cameraObject.transform.SetParent(transform,false);
             viewCamera=cameraObject.GetComponent<Camera>();viewCamera.tag="MainCamera";viewCamera.clearFlags=CameraClearFlags.SolidColor;viewCamera.backgroundColor=new Color(.045f,.075f,.09f);
-            viewCamera.allowMSAA=false;viewCamera.allowDynamicResolution=false;viewCamera.depthTextureMode=DepthTextureMode.Depth;
+            viewCamera.allowMSAA=false;viewCamera.allowDynamicResolution=false; // The navigator and volume own depth texture requests.
             QualitySettings.antiAliasing=0;
             var ui=new GameObject("2D World HUD",typeof(UIDocument));ui.transform.SetParent(transform,false);document=ui.GetComponent<UIDocument>();
             panel=Instantiate(Resources.Load<PanelSettings>("ORBIS/OrbisPanel"));panel.scaleMode=PanelScaleMode.ScaleWithScreenSize;panel.referenceResolution=new Vector2Int(1440,900);panel.match=.5f;
@@ -978,6 +978,8 @@ namespace Orbis.Flat
                 map.Flush();if(animate)visualClock+=dt;if(!Busy)circulationClock+=dt;
             }
             UpdateViewportRect();
+            navigation.EditingTerrain=paintingTerrain || toolField!=null && toolField.index==3;
+            navigation.FineStreetQuality=cloudQuality.index==2;
             navigation.IsPointerDragging=dragging&&!paintingTerrain&&!paintingRoad;
             if(pendingDragDelta.sqrMagnitude>0f)
             {

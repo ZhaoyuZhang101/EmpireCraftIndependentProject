@@ -86,6 +86,8 @@ namespace Orbis.Flat
         void SetStrategicSurface(bool strategic)
         {
             atlasMode = strategic;
+            SyncDepth();
+            if(strategic)SetDisc(fullDisc);
             atlas.gameObject.SetActive(strategic);
             terrain.enabled = !strategic;
             if (routeRenderer) routeRenderer.enabled = !strategic && route.Length > 1;
