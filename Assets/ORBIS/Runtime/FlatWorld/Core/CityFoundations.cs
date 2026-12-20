@@ -148,6 +148,12 @@ namespace Orbis.Flat
         {
             if(city.Site.FoundingSizes==null || city.Contracts!=null || city.Site.UnwalledVillage ||
                 city.Stockade==null || city.Origins!=null)return;
+#if UNITY_EDITOR
+            // The archived pre-rail streets predate civic deeds. A fresh
+            // charter would reserve lots on a different set of roads, then
+            // leave them behind when ReadBeforeRail restores the old map.
+            if(city.Site.ArchivedRailPlot.HasValue)return;
+#endif
             var old=sizes;
             try
             {
