@@ -369,7 +369,7 @@ namespace Orbis.Flat
                     walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks,
                     water,clear ? null : FootpathBarrier,prepared,workStarts!=null);
                 ProfileActivation(routes,prepared?.Rows??0);
-                upcomingPavement=null;
+                EndPavementSurvey();
                 occupiedWalks.Clear();
                 continuingWalks.Clear();
                 // Before Step, only walks verified on the new graph are here.
@@ -499,7 +499,7 @@ namespace Orbis.Flat
         void ReleasePeople()
         {
             ReleaseRoutes();
-            upcomingPavement=null;
+            EndPavementSurvey();
             previousWalkScale=0;
             streetWalls=null;
             loadingOutfits=null;

@@ -30,8 +30,26 @@ namespace Orbis.Flat
                 // A dense district can now exceed 10,000 clipped walks. Match
                 // the shore prefix rather than discarding all precomputed welds
                 // at 8193 rows. A* still creates only its live local nodes.
-                if(water.Length>=512)draft=new CityStreetPaths.PavementDraft(water.Length,
-                    new CityPoint(view.frame.Centre.x,view.frame.Centre.z),stripes?.Count??0);
+                if(water.Length>=512)
+                {
+                    // Only one survey can be active on the camera. A new
+                    // survey always rechecks water and starts with no rows.
+                    CityStreetPaths.PavementScratch storage=null;
+                    if(water.Length>=8192 && view.retainedSheet?.Data.Footways==segments)
+                    {
+                        if(view.walkScratch?.Fits(water.Length)==true)
+                        {
+                            view.walkScratch.Clear();
+#if UNITY_EDITOR
+                            view.ReusedWalkBuffers++;
+#endif
+                        }
+                        else view.walkScratch=new CityStreetPaths.PavementScratch(water.Length);
+                        storage=view.walkScratch;
+                    }
+                    draft=new CityStreetPaths.PavementDraft(water.Length,
+                        new CityPoint(view.frame.Centre.x,view.frame.Centre.z),stripes?.Count??0,storage);
+                }
             }
 
             internal bool Matches(LivingCitySurface view) =>
@@ -96,7 +114,18 @@ namespace Orbis.Flat
 
         static readonly Unity.Profiling.ProfilerMarker measureShore=new("ORBIS.Footpaths.Shore");
         PavementSurvey upcomingPavement;
+        CityStreetPaths.PavementScratch walkScratch;
+#if UNITY_EDITOR
+        internal int ReusedWalkBuffers {get;private set;}
+#endif
         float previousWalkScale;
+
+        void EndPavementSurvey()
+        {
+            upcomingPavement=null;
+            if(walkScratch!=null && !walkScratch.Fits(Math.Min(retainedSheet?.Data.Footways.Count??0,32768)))
+                walkScratch=null;
+        }
 
         // A retained sheet is already immutable. Reserve the empty value
         // arrays on the restore request, away from the next frame's mesh
@@ -119,7 +148,7 @@ namespace Orbis.Flat
             if(Town==null || plan.Era<4 || ownWalks==null || ppm<2.25f ||
                 Town.TerrainProbeOverride!=null || routes!=null)
             {
-                upcomingPavement=null;
+                if(upcomingPavement!=null)EndPavementSurvey();
                 return;
             }
             if(ppm>=3.2f || leaving)return;

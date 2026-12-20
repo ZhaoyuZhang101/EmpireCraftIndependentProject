@@ -459,6 +459,7 @@ namespace Orbis.Flat
         {
             Hide();
             retainedSheet=null;
+            walkScratch=null;
             streetBuffers=null;
             DisposeModels();
             commands.Release();

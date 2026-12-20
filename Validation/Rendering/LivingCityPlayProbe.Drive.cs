@@ -512,6 +512,7 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             int restored=demo.Streets.RestoredSheets;
             var retained=demo.Streets.RetainedSurvey;
+            int reusedWalks=demo.Streets.ReusedWalkBuffers;
 #endif
             double seconds=await MeasureStep(target,ppt,2.35f,"warm-entry");
 #if UNITY_EDITOR
@@ -519,7 +520,8 @@ namespace Orbis.Flat
             if(reused)Check(retained.walks!=null && demo.Streets.SurveyObjects.Equals(retained),
                 "changed streets, crossings, yards or signals on a paving cache hit");
             Report($"PAVING-REENTRY site={target.Key} restored={reused} "+
-                $"lookup={demo.Streets.SheetLookup} bytes={demo.Streets.SheetBytes} vertices={demo.Streets.PavingTicket.vertexCount}");
+                $"lookup={demo.Streets.SheetLookup} bytes={demo.Streets.SheetBytes} vertices={demo.Streets.PavingTicket.vertexCount} "+
+                $"walkBuffers={demo.Streets.ReusedWalkBuffers-reusedWalks}");
 #endif
             Report($"REENTRY site={target.Key} ready={seconds:F3}s");
             await Frames(48);

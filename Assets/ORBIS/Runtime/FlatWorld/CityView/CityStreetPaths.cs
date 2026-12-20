@@ -118,6 +118,48 @@ namespace Orbis.Flat
         static uint PavementCost(CityPoint a,CityPoint b) =>
             (uint)Math.Max(1,Math.Ceiling(CityPoint.Distance(a,b)*1000));
 
+        // Camera-local scratch. Only numeric data crosses visits. Every A*
+        // connection array, candidate and trip survey is owned separately.
+        internal sealed class PavementScratch
+        {
+            internal readonly int[] Offset,LocalIds,Degrees;
+            internal readonly byte[] Range;
+            internal readonly (CityPoint end,int x,int y,uint cost)[] Pieces;
+            internal readonly Dictionary<Int3,int> Id;
+            internal readonly List<Int3> Keys;
+            internal readonly List<(Vector2 source,Int3 key)> Local;
+            internal readonly List<(int row,int x,int y,uint cost)> Links;
+
+            internal PavementScratch(int rows)
+            {
+                Offset=new int[rows+1];
+                Range=new byte[rows];
+                Pieces=new (CityPoint,int,int,uint)[rows+rows/2];
+                int reserve=rows+(rows+7)/8;
+                Id=new(reserve);
+                Keys=new(reserve);
+                Local=new(reserve);
+                Links=new(reserve);
+                LocalIds=new int[reserve];
+                Degrees=new int[reserve];
+            }
+
+            // Drop unusually large expansions caused by long or joined
+            // streets. A different size always uses the exact new capacity.
+            internal bool Fits(int rows)=>rows==Range.Length &&
+                Keys.Capacity<=40960 && Local.Capacity<=40960 && Links.Capacity<=40960;
+
+            internal void Clear()
+            {
+                Id.Clear(); Keys.Clear(); Local.Clear(); Links.Clear();
+                Array.Clear(LocalIds,0,LocalIds.Length);
+                Array.Clear(Degrees,0,Degrees.Length);
+                Array.Clear(Range,0,Range.Length);
+                // BeginRow and Append overwrite every admitted piece and
+                // offset in the prefix. The suffix is never inspected.
+            }
+        }
+
         // Value data only. Survey the millimetre welds and the split costs
         // alongside the shoreline. At activation it is still the first
         // *admitted* slice, in street order, that creates each A* vertex.
@@ -148,25 +190,25 @@ namespace Orbis.Flat
             int[] degrees;
             internal int Rows {get;private set;}
             int count;
-            internal PavementDraft(int rows,CityPoint anchor,int stripes)
+            internal PavementDraft(int rows,CityPoint anchor,int stripes,PavementScratch storage=null)
             {
                 this.anchor=anchor;
-                Range=new byte[rows];
+                storage??=new PavementScratch(rows);
+                Range=storage.Range;
                 CrossingShore=new byte[Math.Min(4096,stripes)];
-                Offset=new int[rows+1];
-                Pieces=new (CityPoint,int,int,uint)[rows+rows/2];
-                int reserve=rows+(rows+7)/8;
-                Id=new(reserve);
-                keys=new(reserve);
+                Offset=storage.Offset;
+                Pieces=storage.Pieces;
+                Id=storage.Id;
+                keys=storage.Keys;
+                Local=storage.Local;
+                Links=storage.Links;
+                localIds=storage.LocalIds;
+                degrees=storage.Degrees;
                 if(rows>=8192)
                 {
-                    pairs=new Connection[reserve][];
+                    pairs=new Connection[localIds.Length][];
                     pairBudget=Math.Min(16384,rows*5/8);
                 }
-                Local=new(reserve);
-                Links=new(reserve);
-                localIds=new int[reserve];
-                degrees=new int[reserve];
             }
 
             int Vertex(CityPoint p)
