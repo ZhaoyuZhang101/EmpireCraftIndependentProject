@@ -47,7 +47,7 @@ namespace Orbis.Flat
                 int i=Math.Min(curves.Width-1,(int)sx),j=Math.Min(curves.Height-1,(int)sy);
                 float d=shore[j*curves.Width+i];
                 if(Math.Abs(d)>2)return d>0;
-                return FlatSurfaceSampling.SampleShore(shore,curves.Width,curves.Height,sx,sy)>-.015f;
+                return FlatSurfaceSampling.SampleShore(shore,curves.Width,curves.Height,sx,sy)>-BankMargin;
             }
 
             // Cache only negative tests. Roads, lots and raster pixels ask
@@ -55,7 +55,7 @@ namespace Orbis.Flat
             // either bank still takes the full point sample for that bank.
             const int Side=128,Pitch=8;
             const byte Surveyed=1,NoSea=2,NoRiver=4;
-            const float BankMargin=.012f;
+            static readonly float BankMargin=FlatWaterGeometry.SurveyBank;
             byte[] panels;
 
             byte Panel(double x,double y)
@@ -91,7 +91,7 @@ namespace Orbis.Flat
                 if(curves.CanExcludeBank(x0,y0,x1,y1,BankMargin))result|=NoRiver;
                 if(shore==null)return result;
                 // Minmod Hermite interpolation stays between adjacent centres.
-                // The detail term adds at most .045 before testing -.015.
+                // The detail term adds at most .045 before testing the survey margin.
                 int top=(int)(y1-.5f)+1,right=(int)(x1-.5f)+1;
                 for(int row=(int)(y0-.5f);row<=top;row++)
                     for(int col=(int)(x0-.5f);col<=right;col++)

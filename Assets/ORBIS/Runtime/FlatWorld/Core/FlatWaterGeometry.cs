@@ -5,6 +5,10 @@ namespace Orbis.Flat
     {
         public const int CurveSteps=8;
         internal const float BankBlend = .025f;
+        // Invert smoothstep(-BankBlend, BankBlend, signedDistance) at the
+        // first 8% of visible water. The same positive margin applies to
+        // an inward shore distance and an outward river distance.
+        public static readonly float SurveyBank=(float)(2*BankBlend*Math.Sin(Math.Asin(1-2*.08)/3));
         static float Smooth(float a,float b,float x) { float t=FMath.Clamp((x-a)/(b-a),0,1);return t*t*(3-2*t); }
         static void Edge(int direction,out float x,out float y)
         {x=direction==0?0:direction==1?1:.5f;y=direction==2?0:direction==3?1:.5f;}

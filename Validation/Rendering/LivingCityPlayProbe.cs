@@ -868,8 +868,12 @@ namespace Orbis.Flat
                             // coverage cutoff as the rendered survey.
                             float signed=Math.Max(shore,-fixedBank);
                             average=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.025f,.025f,signed))>.08f;
-                            if(shore<=-.015f && (fixedBank<=.012f)!=(currentBank<=.012f))
-                                now=currentBank<=.012f;
+                            // Independently evaluate the visible water mask at
+                            // today's stage. Apply only the seasonal change to
+                            // the surveyed result, never substitute the map.
+                            float today=Math.Max(shore,-currentBank);
+                            bool wetToday=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.025f,.025f,today))>.08f;
+                            if(average!=wetToday)now=wetToday;
                         }
                         if(average)mean++;
                         if(now)staged++;

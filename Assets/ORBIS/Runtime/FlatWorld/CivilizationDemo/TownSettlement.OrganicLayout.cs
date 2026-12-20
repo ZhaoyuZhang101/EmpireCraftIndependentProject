@@ -121,13 +121,13 @@ namespace Orbis.Flat
             if (WorkWorld.Facts != null)
             {
                 float sd = FlatSurfaceSampling.SampleShore(WorkWorld, (float)wrappedGx, (float)gy);
-                if (sd > -0.015f) return UrbanTerrainKind.SeaWater;
+                if (sd > -FlatWaterGeometry.SurveyBank) return UrbanTerrainKind.SeaWater;
             }
 
             if (precise)
             {
                 float x=(float)wrappedGx, y=(float)gy;
-                const float bank=.012f;
+                float bank=FlatWaterGeometry.SurveyBank;
                 if(!curves.CanExcludeBank(x,y,bank) && curves.SampleMap(x,y).Distance<=bank)
                     return UrbanTerrainKind.River;
             }
