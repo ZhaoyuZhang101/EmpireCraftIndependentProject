@@ -99,14 +99,52 @@ namespace Orbis.Flat
             }
         }
 
+        // One worker and about 1 MiB of immutable arrays per play session.
+        // Sharing across world swaps is safe: there are no scene references.
+        static class StartingTrees
+        {
+            static FlatTreeModels.FirstForms shared;
+
+            internal static FlatTreeModels.FirstForms Open(bool districts)
+            {
+#if UNITY_EDITOR || UNITY_STANDALONE
+                if(!districts || !Application.isPlaying || Application.isMobilePlatform ||
+                    !SystemInfo.supportsInstancing || SystemInfo.processorCount<6 ||
+                    SystemInfo.systemMemorySize<8192)return null;
+                if(shared==null)
+                {
+                    shared=new FlatTreeModels.FirstForms();
+                    Application.quitting+=Reset;
+                }
+                return shared;
+#else
+                return null;
+#endif
+            }
+
+            [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+            static void Reset()
+            {
+                if(shared==null)return;
+                Application.quitting-=Reset;
+                shared.Stop();
+                shared=null;
+            }
+        }
+
+        FlatTreeModels.FirstForms firstForms;
+        internal void PrepareDistrictTrees()=>firstForms=StartingTrees.Open(world.NaturalProvinces!=null);
+
         readonly Dictionary<int,(TreeSpecies species,int variant,bool stump,bool street,bool needed)> futureTrees=new();
         int mapTreeFrame=-1;
 
         Group BuildTreeGroup(int key,TreeSpecies species,int variant,bool detailed,bool stump,bool compact)
         {
             using var measure=buildTreeMesh.Auto();
-            var shape=compact ? FlatTreeModels.BuildRegional(species,stump) :
-                FlatTreeModels.Build(species,variant,detailed,stump,(key&256)!=0);
+            bool physical=(key&256)!=0;
+            var shape=firstForms?.Find(species,variant,detailed,stump,physical,compact) ??
+                (compact ? FlatTreeModels.BuildRegional(species,stump) :
+                FlatTreeModels.Build(species,variant,detailed,stump,physical));
             var mesh=shape.Upload(stump?"Harvested tree stump":species+(compact?" regional tree":" geographic tree"));
             mesh.bounds=new Bounds(new Vector3(0,.5f,0),new Vector3(ShadowReach*2,1.28f,ShadowReach*2));
             var group=new Group{Shape=shape,Mesh=mesh};

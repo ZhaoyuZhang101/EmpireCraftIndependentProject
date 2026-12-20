@@ -820,6 +820,7 @@ namespace Orbis.Flat
         {
             if(disposed)return;
             disposed=true;IsDrawingModels=false;
+            firstForms=null;
             Camera.onPreCull-=BeforeCamera;Camera.onPostRender-=AfterCamera;
             if(camera)camera.RemoveCommandBuffer(ForestPass,forest);
             forest.Release();

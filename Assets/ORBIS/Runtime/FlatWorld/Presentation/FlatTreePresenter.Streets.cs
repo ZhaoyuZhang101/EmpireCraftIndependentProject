@@ -461,7 +461,8 @@ namespace Orbis.Flat
             int key=first+(close?1:0);
             if (!courtyardTrees.TryGetValue(key,out var group))
             {
-                var shape=FlatTreeModels.Build(species,variant,close,false,true);
+                var shape=firstForms?.Find(species,variant,close,false,true,false) ??
+                    FlatTreeModels.Build(species,variant,close,false,true);
                 group=new Group { Shape=shape,Mesh=shape.Upload(species+" courtyard") };
                 courtyardTrees.Add(key,group);
             }

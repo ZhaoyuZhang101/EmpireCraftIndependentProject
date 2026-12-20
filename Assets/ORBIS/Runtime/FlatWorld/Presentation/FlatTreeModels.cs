@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -29,6 +31,47 @@ namespace Orbis.Flat
 
         internal static Shape BuildRegional(TreeSpecies species,bool stump)
         { return new Builder(species,0,false).Build(stump,true); }
+
+        // These base forms are identical in every district, regardless
+        // of terrain, climate or season. Only their numeric streams travel
+        // between threads. Wind, fruit, picking and upload stay per view.
+        internal sealed class FirstForms
+        {
+            const int Species=(int)TreeSpecies.Tropical+1;
+            const int Variants=3;
+            readonly Shape[] shapes=new Shape[Species*(Variants+1)];
+            volatile bool stopped;
+
+            internal FirstForms()
+            {
+                // A failed or interrupted bake leaves the normal synchronous
+                // builder in charge of every unpublished form.
+                Task.Run(Prepare).ContinueWith(t=>{_=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+            }
+
+            void Prepare()
+            {
+                for(int i=0;i<shapes.Length;i++)
+                {
+                    if(stopped)return;
+                    var species=(TreeSpecies)(i/(Variants+1));
+                    int variant=i%(Variants+1);
+                    var form=variant==Variants ? BuildRegional(species,false) :
+                        Build(species,variant,false,false,true);
+                    Volatile.Write(ref shapes[i],form);
+                }
+            }
+
+            internal Shape Find(TreeSpecies species,int variant,bool detailed,bool stump,bool street,bool regional)
+            {
+                if(stopped || detailed || stump || !street && !regional ||
+                    (int)species>=Species || (uint)variant>=Variants)return null;
+                int index=(int)species*(Variants+1)+(regional?Variants:variant);
+                return Volatile.Read(ref shapes[index]);
+            }
+
+            internal void Stop()=>stopped=true;
+        }
 
         sealed class Builder
         {

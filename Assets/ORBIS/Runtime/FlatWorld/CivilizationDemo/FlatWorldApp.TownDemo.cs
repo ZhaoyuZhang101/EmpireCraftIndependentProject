@@ -31,6 +31,7 @@ namespace Orbis.Flat
                 townDemo = holder.AddComponent<TownCivilizationDemo>();
                 townDemo.Initialize(this, core, map, viewCamera, viewport);
                 navigation.EntryMetresPerTile=townDemo.EntryMetresPerTile;
+                trees?.PrepareDistrictTrees();
                 if (startInTownDemo && navigation.IsGlobe && townDemo.DemonstrationSite != null)
                     navigation.Recenter(townDemo.DemonstrationSite.Location, CalendarDay);
             }

@@ -2,15 +2,58 @@
 // Read the first pose synchronously, before the settlement tick can replace it.
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Orbis.Planet;
 using UnityEngine;
 
 namespace Orbis.Flat
 {
+    public sealed partial class FlatTreePresenter
+    {
+        static bool SameStream<T>(T[] a,T[] b) where T:struct =>
+            MemoryMarshal.AsBytes(a.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(b.AsSpan()));
+
+        internal string CheckFirstTrees(int key,bool compare)
+        {
+            if(firstForms==null)
+            {
+                if(world.NaturalProvinces!=null && Application.isPlaying && !Application.isMobilePlatform &&
+                    SystemInfo.supportsInstancing && SystemInfo.processorCount>=6 && SystemInfo.systemMemorySize>=8192)
+                    throw new InvalidOperationException("no district tree drafts");
+                return $"ENTRY TREES #{key} on demand";
+            }
+            var ready=new HashSet<FlatTreeModels.Shape>();
+            int vertices=0,map=0,yard=0;
+            for(int i=0;i<8;i++)
+            for(int j=0;j<4;j++)
+            {
+                var species=(TreeSpecies)i;
+                bool regional=j==3;
+                var form=firstForms.Find(species,regional?0:j,false,false,!regional,regional);
+                if(form==null || !ready.Add(form))throw new InvalidOperationException("missing base tree "+species+" "+j);
+                vertices+=form.Vertices.Length;
+                if(!compare)continue;
+                var expected=regional ? FlatTreeModels.BuildRegional(species,false) :
+                    FlatTreeModels.Build(species,j,false,false,true);
+                if(!SameStream(expected.Vertices,form.Vertices) || !SameStream(expected.Normals,form.Normals) ||
+                    !SameStream(expected.Colors,form.Colors) || !SameStream(expected.Parts,form.Parts) ||
+                    !SameStream(expected.Anchors,form.Anchors) || !SameStream(expected.Triangles,form.Triangles) ||
+                    expected.RootRadius!=form.RootRadius)
+                    throw new InvalidOperationException("tree geometry or wind anchors changed "+species+" "+j);
+            }
+            foreach(var g in groups.Values)if(ready.Contains(g.Shape))map++;
+            foreach(var g in courtyardTrees.Values)if(ready.Contains(g.Shape))yard++;
+            if(compare && map+yard==0)throw new InvalidOperationException("no shared trees used");
+            return $"ENTRY TREES #{key} forms={ready.Count} vertices={vertices} map={map} yard={yard} compared={compare}";
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         static void CheckFirstRuler(int key,float unit,float desired,float first,float pixels,Vector3 forward)
         {
+            Report(app.TerrainTrees.CheckFirstTrees(key,false));
             float error=(cam.transform.forward-forward).magnitude;
             Report($"ENTRY RULER #{key} first={first:F6} expected={unit:F6} settled={nav.CityMetresPerTile:F6} "+
                 $"px/m={pixels/unit:F4} forwardDelta={error:F7}");
@@ -21,6 +64,8 @@ namespace Orbis.Flat
 
         static void CheckFirstRulerCancellation(TownSite target)
         {
+            // Rebuild the reference streams only after every measured jump.
+            Report(app.TerrainTrees.CheckFirstTrees(target.Key,true));
             var world=app.World;
             float unit=(Mathf.PI*2/world.Width)/(target.Scale*CityViewTerrain.TownMetresPerCityMetre);
             int ocean=Array.FindIndex(world.Water,w=>FlatTerrainAnalysis.AreaWater(w));
