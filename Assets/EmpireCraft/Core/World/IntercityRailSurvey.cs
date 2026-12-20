@@ -194,6 +194,7 @@ namespace EmpireCraft.Core
         internal IEnumerable<bool> Build()
         {
             var offers=new List<Candidate>();
+            var remote=new List<Candidate>();
             for(int i=0;i<stations.Count;i++)
             for(int j=i+1;j<stations.Count;j++)
             {
@@ -208,12 +209,20 @@ namespace EmpireCraft.Core
                 double km=Direct(a.Tile,b.Tile);
                 bool electric=Math.Min(a.Era,b.Era)>=5;
                 double reach=Math.Max(12*pitch,electric?2450:1610);
-                if(km>reach && (built==null || km>reach*1.7))continue;
+                // Sparse provincial starts can leave an entire mainland without
+                // a service. Try a longer journey only for an unserved seat,
+                // after all ordinary corridors, within two normal legs. The
+                // same terrain, border, gradient and detour tests still apply.
+                bool distant=km>reach && (built==null || km>reach*1.7);
+                if(distant && (map.NaturalProvinces==null || km>2*reach))continue;
                 bool treaty=international && RoadTreatySystem.Has(world.Realms[a.RealmId],world.Realms[b.RealmId]);
                 var plan=built!=null?RoadNetwork.PlanOf(key):null;
-                offers.Add(new Candidate(a,b,km,plan,built?.grade??0,treaty));
+                (distant?remote:offers).Add(new Candidate(a,b,km,plan,built?.grade??0,treaty));
             }
             offers.Sort(Candidate.Compare);
+            remote.Sort(Candidate.Compare);
+            int localCount=offers.Count;
+            offers.AddRange(remote);
 
             // Kruskal-style trunks first. Fill selected short feeder loops so
             // a single junction is not the only way into a large conurbation.
@@ -225,9 +234,15 @@ namespace EmpireCraft.Core
                 while(group[id]!=id){group[id]=group[group[id]];id=group[id];}
                 return id;
             }
-            foreach(var option in offers)
+            for(int i=0;i<offers.Count;i++)
             {
+                var option=offers[i];
                 var a=option.A;var b=option.B;
+                // Do not turn an isolated coast into an all-pairs continental
+                // search. Each unserved station gets at most three requests,
+                // including the ordinary approaches that already failed.
+                if(i>=localCount && (a.Degree>0 || attempts[a.Index]>=3) &&
+                    (b.Degree>0 || attempts[b.Index]>=3))continue;
                 int x=Root(a.Index),y=Root(b.Index);
                 bool redundant=x==y;
                 int limit=a.Era>=5 && b.Era>=5?3:2;

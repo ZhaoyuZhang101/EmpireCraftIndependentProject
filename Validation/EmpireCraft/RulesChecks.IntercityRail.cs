@@ -431,9 +431,20 @@ public static partial class RulesChecks
             Console.WriteLine($"PassengerRail incremental {width}: slices={costs.Count}, " +
                 $"median={costs[costs.Count/2]:F3} ms p95={costs[(int)(costs.Count*.95)]:F3} ms max={costs.Last():F3} ms.");
             foreach(var link in network.Links)
+            {
+                var left=world.Cities[link.A];var right=world.Cities[link.B];
+                Check(link.Tiles[0]==left.Tile && link.Tiles.Last()==right.Tile,"passenger line skipped its station");
                 for(int i=1;i<link.Tiles.Count;i++)
-                    Check(SettlementGround.RoadTile(map,link.Tiles[i]) &&
-                        SettlementGround.RoadEdge(map,link.Tiles[i-1],link.Tiles[i]),"generated railway is fully surveyed");
+                {
+                    int x=link.Tiles[i-1],y=link.Tiles[i];
+                    var owner=world.RealmAt(y);
+                    Check(owner==null || owner==left.Realm || owner==right.Realm,"third country on a passenger corridor");
+                    Check(SettlementGround.RoadTile(map,y) && SettlementGround.RoadEdge(map,x,y) &&
+                        SettlementGround.RoadGrade(map,x,y)<=.105 &&
+                        (map.SphereNeighbor(x,0)==y || map.SphereNeighbor(x,1)==y ||
+                        map.SphereNeighbor(x,2)==y || map.SphereNeighbor(x,3)==y),"generated railway is fully surveyed");
+                }
+            }
         }
     }
 }
