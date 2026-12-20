@@ -48,56 +48,96 @@ namespace Orbis.Flat
                 }
                 return Vector2.Lerp(pts[left],pts[right],(s-metres[left])/(metres[right]-metres[left]));
             }
-            // A return leg can cross its own outward leg between two
-            // distinct survey nodes. Sweep the finished, rounded centreline
-            // once so both approaches agree on the same give-way point.
+            // Reserved graph nodes alone miss two rounded lanes crossing
+            // between nodes. Sweep each new line against itself and the
+            // already operating lines once, before assigning any drivers.
             internal readonly struct Crossing
             {
+                internal readonly Line A,B;
                 internal readonly Vector2 Point;
                 internal readonly float First,Second,Setback;
-                internal Crossing(Vector2 p,float first,float second,float setback)
-                { Point=p; First=first; Second=second; Setback=setback; }
+                internal Crossing(Line a,Line b,Vector2 p,float first,float second,float setback)
+                { A=a; B=b; Point=p; First=first; Second=second; Setback=setback; }
             }
+            List<(float x,int end)> order;
             List<Crossing> crossings;
-            internal List<Crossing> Crossings=>crossings??=FindCrossings();
-            List<Crossing> FindCrossings()
+            internal List<Crossing> Crossings
             {
-                var order=new List<(float x,int end)>(pts.Count);
-                for(int i=1;i<pts.Count;i++)order.Add((Mathf.Min(pts[i-1].x,pts[i].x),i));
-                order.Sort();
-                var result=new List<Crossing>();
+                get
+                {
+                    if(crossings!=null)return crossings;
+                    order=new List<(float x,int end)>(pts.Count);
+                    for(int i=1;i<pts.Count;i++)order.Add((Mathf.Min(pts[i-1].x,pts[i].x),i));
+                    order.Sort();
+                    crossings=new List<Crossing>();
+                    Sweep(this,true);
+                    return crossings;
+                }
+            }
+            internal void Meet(Line other)
+            {
+                _=Crossings;
+                _=other.Crossings;
+                Sweep(other,true);
+                other.Sweep(this,false);
+            }
+            void Sweep(Line other,bool includeTies)
+            {
+                var target=other.order;
+                bool same=other==this;
+                int start=0;
                 for(int i=0;i<order.Count;i++)
                 {
+                    if(same)start=i+1;
+                    else
+                    {
+                        while(start<target.Count && (target[start].x<order[i].x ||
+                            !includeTies && target[start].x==order[i].x))start++;
+                    }
                     int a=order[i].end;
                     var p=pts[a-1];
                     var u=pts[a]-p;
                     float right=Mathf.Max(p.x,pts[a].x);
-                    for(int j=i+1;j<order.Count && order[j].x<=right;j++)
+                    for(int j=start;j<target.Count && target[j].x<=right;j++)
                     {
-                        int b=order[j].end;
-                        if(Math.Abs(a-b)<=1 || Math.Abs(a-b)==pts.Count-2)continue;
-                        var q=pts[b-1];
-                        if(Mathf.Max(q.y,pts[b].y)<Mathf.Min(p.y,pts[a].y) ||
-                            Mathf.Min(q.y,pts[b].y)>Mathf.Max(p.y,pts[a].y))continue;
-                        var v=pts[b]-q;
-                        float det=u.x*v.y-u.y*v.x;
-                        if(Mathf.Abs(det)<.00001f)continue;
-                        var r=q-p;
-                        float t=(r.x*v.y-r.y*v.x)/det;
-                        float h=(r.x*u.y-r.y*u.x)/det;
+                        int b=target[j].end;
+                        if(same && (Math.Abs(a-b)<=1 || Math.Abs(a-b)==pts.Count-2))continue;
+                        var q=other.pts[b-1];
+                        if(Mathf.Max(q.y,other.pts[b].y)<Mathf.Min(p.y,pts[a].y) ||
+                            Mathf.Min(q.y,other.pts[b].y)>Mathf.Max(p.y,pts[a].y))continue;
+                        var v=other.pts[b]-q;
+                        // Keep segments half-open, including at the loop seam.
+                        // A rounded offset can count a shared vertex twice
+                        // with opposite priorities, or miss both approaches.
+                        double ux=(double)pts[a].x-p.x,uy=(double)pts[a].y-p.y;
+                        double vx=(double)other.pts[b].x-q.x,vy=(double)other.pts[b].y-q.y;
+                        double det=ux*vy-uy*vx;
+                        if(Math.Abs(det)<.00001)continue;
+                        double x=(double)q.x-p.x,y=(double)q.y-p.y;
+                        double t=(x*vy-y*vx)/det,h=(x*uy-y*ux)/det;
                         if(t<0 || t>=1 || h<0 || h>=1)continue;
-                        float first=Mathf.Lerp(metres[a-1],metres[a],t);
-                        float second=Mathf.Lerp(metres[b-1],metres[b],h);
+                        float first=Mathf.Lerp(metres[a-1],metres[a],(float)t);
+                        float second=Mathf.Lerp(other.metres[b-1],other.metres[b],(float)h);
                         // Keep the waiting bus's near corner outside the
                         // full width of a passing bus, even at a shallow angle.
                         float setback=((BusHalfWidth+SideGap)*u.magnitude*v.magnitude+
-                            BusHalfWidth*Mathf.Abs(Vector2.Dot(u,v)))/Mathf.Abs(det)+.55f;
+                            BusHalfWidth*Mathf.Abs(Vector2.Dot(u,v)))/Mathf.Abs((float)det)+.55f;
+                        // The stop line is measured along a curved lane.
+                        // Reserve the corner swing observed one bus half
+                        // either side, beyond the straight tangent clearance.
+                        static float Swing(Line track,float s)
+                        {
+                            var centre=track.Point(s);
+                            return ((track.Point(s+BusHalfLength)-centre)-(centre-track.Point(s-BusHalfLength))).magnitude;
+                        }
+                        setback+=Mathf.Min(BusHalfLength,Mathf.Max(Swing(this,first),Swing(other,second)));
                         float gap=Mathf.Abs(first-second);
-                        if(Mathf.Min(gap,Length-gap)>2*(setback+BusHalfLength))
-                            result.Add(new Crossing(p+u*t,first,second,setback));
+                        if(same && Mathf.Min(gap,Length-gap)<=2*(setback+BusHalfLength))continue;
+                        var crossing=new Crossing(this,other,p+u*(float)t,first,second,setback);
+                        crossings.Add(crossing);
+                        if(!same)other.crossings.Add(crossing);
                     }
                 }
-                return result;
             }
             // The ribbon may already be rounding the corner at the stop bar.
             // Measure the intersection on the final curve, once per pavement.
@@ -570,6 +610,7 @@ namespace Orbis.Flat
                     }
                     patrolLoop=null;
                     foreach(var lane in tour)reservedJunctions.Add(lane.A);
+                    foreach(var active in Lines)line.Meet(active);
                     Lines.Add(line);
                     Partition();
                 });

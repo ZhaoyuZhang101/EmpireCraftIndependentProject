@@ -221,22 +221,27 @@ namespace Orbis.Flat
         {
             var line=car.Line;
             float room=float.PositiveInfinity;
-            float half=line.Length*.5f;
-            float Ahead(float at,float s)=>Mathf.Repeat(at-s+half,line.Length)-half;
+            static float Ahead(float at,Commuter c)
+            {
+                float half=c.Line.Length*.5f;
+                return Mathf.Repeat(at-c.S+half,c.Line.Length)-half;
+            }
             foreach(var crossing in line.Crossings)
             {
-                float a=Ahead(crossing.First,car.S), b=Ahead(crossing.Second,car.S);
-                bool first=Mathf.Abs(a)<Mathf.Abs(b);
-                float distance=first?a:b;
+                bool first=line==crossing.A;
+                if(crossing.A==crossing.B)
+                    first=Mathf.Abs(Ahead(crossing.First,car))<Mathf.Abs(Ahead(crossing.Second,car));
+                var peer=first?crossing.B:crossing.A;
+                float distance=Ahead(first?crossing.First:crossing.Second,car);
                 float ownReach=crossing.Setback+car.Half;
                 float gap=distance-ownReach;
                 if(gap>24 || (placing ? distance<=-ownReach : gap<-.01f))continue;
-                if(Mathf.Abs(RoadBed(crossing.Point,line.EdgeAt(crossing.First))-
-                    RoadBed(crossing.Point,line.EdgeAt(crossing.Second)))>=3.5f)continue;
+                if(Mathf.Abs(RoadBed(crossing.Point,crossing.A.EdgeAt(crossing.First))-
+                    RoadBed(crossing.Point,crossing.B.EdgeAt(crossing.Second)))>=3.5f)continue;
                 foreach(var other in Riders)
                 {
-                    if(other==car || other.Line!=line)continue;
-                    float otherGap=Ahead(first?crossing.Second:crossing.First,other.S);
+                    if(other==car || other.Line!=peer)continue;
+                    float otherGap=Ahead(first?crossing.Second:crossing.First,other);
                     float reach=crossing.Setback+other.Half;
                     if(otherGap<=-reach)continue;
                     otherGap-=reach;
