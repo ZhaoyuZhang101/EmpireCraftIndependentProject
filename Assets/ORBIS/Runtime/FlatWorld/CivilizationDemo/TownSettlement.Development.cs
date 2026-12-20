@@ -75,7 +75,9 @@ namespace Orbis.Flat
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
             if (daylight<0) daylight=DaylightDays(from,day,Site.Location.Longitude,Site.Location.Latitude)
                 * FlatWorldApp.CalendarSecondsPerDay * workRate;
-            AdvanceDevelopment(daylight-diverted, Site.Population);
+            // The civic ledger is measured in calendar days. An accelerated
+            // clock already advances the date faster than a normal frame.
+            AdvanceDevelopment((daylight-diverted)/(HasLocalContracts?workRate:1), Site.Population);
         }
 
         // Off-camera the same shift is represented by one headcount. Entering
@@ -95,7 +97,7 @@ namespace Orbis.Flat
             double seconds = quanta * WorkQuantum;
             // Towns outside the street simulation use census-based labor shifts.
             // Quarter-second quanta make their catch-up independent of frame rate.
-            float productivity = Village ? .5f : hands<=1 ? .625f : hands*.5f;
+            float productivity = HasLocalContracts ? hands*.05f : Village ? .5f : hands<=1 ? .625f : hands*.5f;
             while (seconds > 0)
             {
                 var lot = Current;
@@ -119,10 +121,15 @@ namespace Orbis.Flat
         void CreditBuildingWork(Lot lot, float work)
         {
             if (PioneerFounded && !PioneerLotFunded) return;
+            bool local=HasLocalContracts;
+            if(local && (lot!=Current || !LocalLotPaid || UnderSiegeBlockade))return;
+            int before=local?LocalStage(lot):0;
             lot.Done = Math.Min(lot.Work, lot.Done + work);
+            if(local && LocalStage(lot)!=before)UpgradeRevision++;
             if (lot.Done < lot.Work) return;
             bool packedCamp = HasTentCamp;
             Completed++;
+            paidLocalLot=-1;
             if (packedCamp) navigation?.UpdatePioneerParcels(this);
             PioneerLotFunded = false;
             PublishTimberReserve();
@@ -136,7 +143,7 @@ namespace Orbis.Flat
                     ChangeWork(person, Activity.Return);
         }
 
-        internal int CurrentTimberCost => !PioneerFounded || Current == null ? 0 :
+        internal int CurrentTimberCost => Current==null || !PioneerFounded && !HasLocalContracts ? 0 :
             pioneerLayout && Completed == 0 ? EmpireCraft.Core.PioneerSettlementSystem.FoundingTimber : BuildingTimber(Current.Kind);
 
         static int BuildingTimber(TownBuildingKind kind) => kind switch
@@ -152,6 +159,7 @@ namespace Orbis.Flat
 
         bool IssueBuildingTimber()
         {
+            if(HasLocalContracts)return SupplyLocalLot();
             if (!PioneerFounded || PioneerLotFunded) return true;
             if (Current == null) return false;
             PioneerLotFunded = pioneerLayout && Completed == 0 ?

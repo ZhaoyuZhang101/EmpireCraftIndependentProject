@@ -28,6 +28,7 @@ namespace Orbis.Flat
             {
                 Mix((int)p.Kind); Mix(p.Tier); Mix(p.Construction); Mix(p.Workers);
                 if(p.WorkId!=0)Mix(p.WorkId);
+                if(p.LocalLot>=0)Mix(p.LocalLot+1);
                 if (p.Survey.HasValue)
                 {
                     Mix((long)Math.Round(p.Survey.Value.X)); Mix((long)Math.Round(p.Survey.Value.Y));
@@ -48,17 +49,23 @@ namespace Orbis.Flat
             // The paid ledger already contains the granary, hall, workshop and market.
             if (contracts == null && town?.Lots != null)
             {
-                foreach (var lot in town.Lots)
+                for(int index=0;index<town.Lots.Length;index++)
                 {
-                    if (lot == null || lot.Progress <= 0 || lot.Kind == TownBuildingKind.Cottage) continue;
+                    var lot=town.Lots[index];
+                    bool local=town.HasLocalContracts && index>=town.FirstUnbuiltLot;
+                    if(lot==null || lot.Progress<=0 && !(local && index==town.Completed && town.LocalLotStarted))continue;
+                    if(!local && (lot.Kind==TownBuildingKind.Cottage || lot.Kind==TownBuildingKind.Watchtower))continue;
                     var kind = lot.Kind switch
                     {
                         TownBuildingKind.Hall => CityBuildingKind.TownCentre, TownBuildingKind.Granary => CityBuildingKind.FarmGranary,
                         TownBuildingKind.Market => CityBuildingKind.TradeMarket, TownBuildingKind.Workshop => CityBuildingKind.TimberYard,
+                        TownBuildingKind.Watchtower => CityBuildingKind.Watchtower,
                         _ => CityBuildingKind.House
                     };
-                    if (kind != CityBuildingKind.House && !plots.Exists(p => p.Kind == kind))
-                        plots.Add(new CityFacility(kind, construction: lot.Progress < 1 ? Mathf.Clamp(Mathf.CeilToInt(lot.Progress * 3), 1, 3) : 0));
+                    if(kind!=CityBuildingKind.House && plots.Exists(p=>p.Kind==kind))continue;
+                    int phase=lot.Progress<1?Mathf.Clamp(Mathf.CeilToInt(lot.Progress*3),1,3):0;
+                    plots.Add(new CityFacility(kind,construction:phase,localLot:local?index:-1,
+                        workId:local && phase>0?town.LocalJob(index):0));
                 }
             }
             if(site?.Rural!=null && site.RuralStage<=2 && city?.Alive==true &&

@@ -12,16 +12,18 @@ namespace Orbis.Flat
         public readonly CityPoint? Survey;
         public readonly CityPoint Axis;
         public readonly long WorkId;
+        public readonly int LocalLot;
         public CityFacility(CityBuildingKind kind, int tier = 1, int construction = 0, string name = null,
-            CityPoint? survey = null, CityPoint axis = default, int workers = 0, long workId = 0)
+            CityPoint? survey = null, CityPoint axis = default, int workers = 0, long workId = 0, int localLot = -1)
         {
             Kind = kind; Tier = tier; Construction = construction; Survey = survey;
             Axis = axis.Length < .01 ? new CityPoint(1, 0) : axis.Normalized;
-            Name = name ?? Label(kind, tier); Workers = workers; WorkId=workId;
+            Name = name ?? Label(kind, tier); Workers = workers; WorkId=workId; LocalLot=localLot;
         }
 
         public static string Label(CityBuildingKind kind, int tier) => kind switch
         {
+            CityBuildingKind.House => "民居", CityBuildingKind.Watchtower => "望楼",
             CityBuildingKind.Barracks => "兵营", CityBuildingKind.ArcheryRange => tier >= 7 ? "支援武器营" : "射箭场",
             CityBuildingKind.StableFactory => tier >= 8 ? "装甲工厂" : "马厩", CityBuildingKind.SiegeFoundry => tier >= 6 ? "火炮铸造厂" : "攻城器械坊",
             CityBuildingKind.NavalDockyard => "海军船坞", CityBuildingKind.Airbase => "军用机场", CityBuildingKind.TownCentre => "市镇中心",
@@ -32,6 +34,7 @@ namespace Orbis.Flat
 
         public static (double width, double depth) Size(CityBuildingKind kind) => kind switch
         {
+            CityBuildingKind.House => (14, 11), CityBuildingKind.Watchtower => (9, 9),
             CityBuildingKind.Barracks => (34, 27), CityBuildingKind.ArcheryRange => (30, 23),
             CityBuildingKind.StableFactory => (34, 24), CityBuildingKind.SiegeFoundry => (29, 25),
             CityBuildingKind.NavalDockyard => (42, 30), CityBuildingKind.Airbase => (68, 35),
@@ -54,6 +57,7 @@ namespace Orbis.Flat
                 foreach(var lot in layout.Lots)
                     if(lot.Zone==CityZone.Palace)reserved.AddRange(lot.Buildings);
             var lots = new Dictionary<CityBuildingKind, CityBuilding>();
+            CityParcelIndex occupied=null;
             // Allocate each municipal plot even if its building is still on the drawing board.
             // Starting a different project cannot evict an earlier establishment.
             for (var kind = CityBuildingKind.Barracks; kind <= CityBuildingKind.Academy; kind++)
@@ -94,7 +98,23 @@ namespace Orbis.Flat
             foreach (var facility in facilities)
             {
                 CityBuilding plot;
-                if (facility.Survey.HasValue)
+                if(facility.LocalLot>=0 && facility.Kind is CityBuildingKind.House or CityBuildingKind.Watchtower)
+                {
+                    // Auxiliary homes and towers insert into vacant ground.
+                    // A later permit cannot clear the neighbouring household.
+                    if(occupied==null)
+                    {
+                        occupied=new CityParcelIndex();
+                        foreach(var existing in layout.Lots)
+                            foreach(var roof in existing.Buildings)occupied.Add(roof.Footprint);
+                    }
+                    double angle=facility.LocalLot*2.399963+(city.Site.Seed%29)*.04;
+                    var at=city.Site.Centre+CityPoint.FromAngle(angle,facility.Kind==CityBuildingKind.House?96:131);
+                    plot=Find(facility.Kind,at,CityPoint.FromAngle(angle+Math.PI*.5),false,vacant:true);
+                    if(plot==null)continue;
+                    reserved.Add(plot);
+                }
+                else if (facility.Survey.HasValue)
                 {
                     plot = Find(facility.Kind, facility.Survey.Value, facility.Axis, true);
                     if (plot == null) continue;
@@ -120,7 +140,7 @@ namespace Orbis.Flat
                 lot.Buildings.Add(plot); layout.Lots.Add(lot);
             }
 
-            CityBuilding Find(CityBuildingKind kind, CityPoint at, CityPoint axis, bool surveyed, double scale = 1)
+            CityBuilding Find(CityBuildingKind kind, CityPoint at, CityPoint axis, bool surveyed, double scale = 1,bool vacant=false)
             {
                 var (w, d) = Size(kind);
                 w *= scale; d *= scale;
@@ -149,6 +169,7 @@ namespace Orbis.Flat
                             foreach (var corner in quad) if (city.Field.IsBlocked(corner)) { blocked = true; break; }
                             if (blocked) continue;
                         }
+                        if(vacant && occupied.Occupies(quad))continue;
                         bool used = false;
                         foreach (var other in reserved)
                             if (CityPoint.Distance(point, other.Centre) < w + d + other.Width &&

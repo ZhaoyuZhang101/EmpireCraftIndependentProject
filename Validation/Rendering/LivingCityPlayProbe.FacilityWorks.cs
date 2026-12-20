@@ -62,6 +62,7 @@ namespace Orbis.Flat
             var seat=seats.First(s=>TownSettlement.StreetAcademy(s.City)==null);
             var town=demo.DevelopmentAt(seat.Key);
             var city=seat.City;
+            SupplyRemainingLots(town);
             var world=city.World;
             var local=store.CityStock(city.Id);
             var country=store.RealmStock(city.Realm.Id);
@@ -173,6 +174,7 @@ namespace Orbis.Flat
                 EC.CityGatheringSites.TryFind(s.City,GatheringKind.Fish,out _));
             var port=demo.DevelopmentAt(bank.Key);
             var harbour=bank.City;
+            SupplyRemainingLots(port);
             var stock=store.CityStock(harbour.Id);
             FlatHarvestResources.StoreCargo(app.World,harbour.Realm.Id,harbour.Id,new TownCargo{Wood=60,Grain=90});
             int startWood=stock.Wood;

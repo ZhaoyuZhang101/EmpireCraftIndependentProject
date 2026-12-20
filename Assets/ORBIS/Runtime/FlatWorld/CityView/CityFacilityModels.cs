@@ -115,6 +115,12 @@ namespace Orbis.Flat
                         Wing(-12, 8, 21, 10); Wing(8, 8, 12, 9);
                         b.Box(25, .4f, 7, 3, 7, 3, Concrete, Iron); b.Box(25, 7.4f, 7, 4.7f, 2, 4.7f, GlassBright, Iron);
                         break;
+                    case CityBuildingKind.House:
+                        Regional(TownBuildingKind.Cottage,0,.25f,width*.86f,depth*.88f);
+                        break;
+                    case CityBuildingKind.Watchtower:
+                        Regional(TownBuildingKind.Watchtower,0,0,width*.82f,depth*.82f);
+                        break;
                     case CityBuildingKind.TownCentre:
                         Regional(TownBuildingKind.Hall, 0, 4, 24, 15);
                         Stack(-10, -7, 4); b.Prism(8, .4f, -7, 1.7f, 1.5f, 8, Stone, Slate); Flag(12, 2, 7); break;

@@ -83,7 +83,7 @@ namespace Orbis.Flat
         internal int HallLotIndex { get; private set; }
         internal bool HasCompletedTownHall => HallLotIndex >= 0 && HallLotIndex < Completed;
         internal int MaterializedLotCount => Completed + (Current != null &&
-            (!PioneerFounded || PioneerLotFunded || Current.Done > 0f) ? 1 : 0);
+            (HasLocalContracts ? LocalLotPaid : !PioneerFounded || PioneerLotFunded || Current.Done > 0f) ? 1 : 0);
         int InitialCompleted => pioneerLayout ? 0 : establishedLayout ? (Village ? 3 : 4) : 1;
         public int Completed { get; private set; }
         public Lot Current => Completed < Lots.Length ? Lots[Completed] : null;
@@ -129,6 +129,7 @@ namespace Orbis.Flat
         {
             EndWallContact();
             Completed = completed;
+            paidLocalLot=-1;
             PioneerLotFunded = false;
             PublishTimberReserve();
             if (PioneerFounded)

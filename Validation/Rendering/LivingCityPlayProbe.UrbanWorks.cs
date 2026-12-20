@@ -23,6 +23,33 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        static void SupplyRemainingLots(TownSettlement town)
+        {
+            var current=town.Site;
+            var city=current.City;
+            var stock=FlatHarvestResources.Of(app.World).CityStock(city.Id);
+            int before=stock.Wood;
+            int permits=0,timber=0;
+            while(town.Current!=null && ++permits<=town.Lots.Length)
+            {
+                int slot=town.Completed;
+                int price=town.LocalLotStarted?0:town.CurrentTimberCost;
+                FlatHarvestResources.StoreCargo(app.World,city.Realm.Id,city.Id,new TownCargo{Wood=price});
+                timber+=price;
+                int hands=town.ConstructionShift(current.Population);
+                Check(hands>0,"no local builders available");
+                double seconds=Math.Ceiling((town.Current.Work-town.Current.Done)/(hands*.05f)*4)*.25;
+                int remaining=0;
+                while(town.Completed==slot && ++remaining<=5)
+                {
+                    town.AdvanceDevelopment(remaining==1?Math.Max(.25,seconds):.25,current.Population);
+                }
+                Check(town.Completed==slot+1 && stock.Wood==before,"civic lot was not individually paid");
+            }
+            Check(town.Current==null,"unfinished civic baseline");
+            Report($"CIVIC #{city.Id} municipal contracts={permits} timber={timber} net warehouse={stock.Wood-before}");
+        }
+
         static async Task CheckUrbanWorks()
         {
             app.SetFieldSaveTestPause(true);
@@ -50,8 +77,10 @@ namespace Orbis.Flat
                 var current=CityUpgradeDrawing.PublicStreets(order);
                 Check(!demo.InStreets && view.City.Era==current.Era && view.City.Site.Seed==current.Seed,
                     "public survey disagrees with the paid street phase");
+                Report($"LOTS {name} completed={town.Completed}/{town.Lots.Length} active={town.Current?.Kind}:{town.Current?.Done:F2} " +
+                    string.Join(",",homes.Where(b=>b.Facility!=null).Select(b=>$"{b.Kind}/{b.Facility.Tier}/{b.Facility.Construction}")));
                 Report($"TENDER {name} day={day:F2} step={order.Phase} work={order.Work:F3} era={view.Era} " +
-                    $"built={homes.Count(b=>b.Construction==0)} erect={homes.Count(b=>b.UpgradeJob!=0&&!b.Demolishing)} " +
+                    $"built={homes.Count(b=>b.Construction==0 && (b.Facility?.Construction??0)==0)} erect={homes.Count(b=>b.UpgradeJob!=0&&!b.Demolishing)} " +
                     $"clear={homes.Count(b=>b.Demolishing)} grade={view.Layout.UpgradeRoads.Count} wood={local.Wood} stone={local.Stone}");
                 Shot("urban-"+name);
                 return view;
@@ -75,6 +104,12 @@ namespace Orbis.Flat
             var baseline=await Print("start");
             var streets=baseline.City.Graph.Encode();
             int oldCount=order.Completed;
+            int deliveredLots=town.Completed;
+            string[] Buildings(CityViewResult result)=>result.Layout.Lots.SelectMany(l=>l.Buildings)
+                .Where(b=>b.Kind!=CityBuildingKind.FishingBoat)
+                .Select(b=>$"{b.Kind}:{b.Centre}:{b.Storeys}:{b.Construction}:{b.Facility?.Construction??0}")
+                .OrderBy(key=>key,StringComparer.Ordinal).ToArray();
+            var beforeTender=Buildings(baseline);
             EC.TechnologySystem.ForceResearchAll(EC.TechnologySystem.GetCultureOf(ledger));
             town.RegisterSurvey();
             Check(order.Pending && order.Target.Era==5 && order.Built.SamePlan(start),"research instantly rebuilt the town");
@@ -83,7 +118,45 @@ namespace Orbis.Flat
             Check(order.Work==0 && !order.Funded,"a builder worked on credit");
             var waiting=await Print("waiting");
             Check(waiting.City.Graph.Encode().SequenceEqual(streets),"unfunded street replacement");
+            var afterTender=Buildings(waiting);
+            Report("NO SUPPLY added="+string.Join(", ",afterTender.Except(beforeTender).Take(6))+
+                " removed="+string.Join(", ",beforeTender.Except(afterTender).Take(6)));
+            Check(town.Completed==deliveredLots && beforeTender.SequenceEqual(afterTender),
+                $"unfunded lot advanced {deliveredLots}->{town.Completed}, {beforeTender.Length}->{afterTender.Length}");
             local.Wood=priorWood;
+            Check(town.HasLocalContracts && !town.LocalLotStarted && town.Current!=null,"expected a waiting civic lot");
+            var contract=town.Current;
+            int amount=town.CurrentTimberCost,index=town.Completed;
+            FlatHarvestResources.StoreCargo(app.World,ledger.Realm.Id,ledger.Id,new TownCargo{Wood=amount});
+            int receipt=local.Wood;
+            long identity=0;
+            for(int stage=1;stage<=3;stage++)
+            {
+                int elapsed=0;
+                while((contract.Progress<=(stage-1)/3f || !town.LocalLotStarted) && ++elapsed<=160)
+                    town.AdvanceDevelopment(1,site.Population);
+                var regional=await Print("lot-"+stage);
+                var plot=regional.Layout.Facilities.SingleOrDefault(b=>b.Facility.LocalLot==index);
+                Check(plot!=null && plot.Facility.Construction==stage && town.Completed==index &&
+                    local.Wood==receipt-amount,"missing or rebilled municipal stage "+stage);
+                Check(town.TryConstructionOrder(plot,out var job,out var assigned,out var completion,out _,out _) &&
+                    job!=0 && assigned>0 && (stage==1 || identity==job) && completion==contract.Progress,
+                    "missing civic work party");
+                identity=job;
+                if(stage==1)
+                {
+                    var restore=town.CaptureWork();town.RestoreWork(restore);
+                    contract=town.Current;order=town.UpgradeSchedule;
+                    Check(town.LocalLotStarted && town.Completed==index && restore.SequenceEqual(town.CaptureWork()),
+                        "lost the market receipt");
+                }
+                Report($"CIVIC stage={stage} frames={elapsed} charged={receipt-local.Wood} job={job} hands={assigned} done={completion:F3}");
+            }
+            SupplyRemainingLots(town);
+            var accepted=await Print("lot-open");
+            Check(accepted.Layout.Facilities.Count(b=>b.Facility.LocalLot>=0)==town.Lots.Length-deliveredLots &&
+                accepted.Layout.Facilities.All(b=>b.Facility.LocalLot<0 || b.Facility.Construction==0),
+                "not every accepted civic parcel was shown");
             FlatHarvestResources.StoreCargo(app.World,ledger.Realm.Id,ledger.Id,new TownCargo{Wood=180,Stone=120,Grain=200});
             int delivered=local.Wood;
             // The city is well outside street view for the entire first shift.

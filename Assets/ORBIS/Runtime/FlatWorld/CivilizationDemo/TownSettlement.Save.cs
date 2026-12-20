@@ -95,6 +95,7 @@ namespace Orbis.Flat
             Provision?.Write(w);
             if(districtPlan.HasOrders)Districts.Write(w);
             UpgradeSchedule?.Write(w);
+            if(LocalLotStarted && Current.Done==0){w.Write(LocalReceipt);w.Write((byte)Completed);}
             FacilityWorks?.Write(w);
             w.Flush(); return stream.ToArray();
         }
@@ -251,6 +252,7 @@ namespace Orbis.Flat
                 CityProvisions provision=null;
                 CityDistrictPlan districts=null;
                 CityUpgradeSchedule schedule=null;
+                int receipt=-1;
                 CityFacilityWorks facilityWorks=null;
                 while(stream.Position<stream.Length)
                 {
@@ -259,6 +261,11 @@ namespace Orbis.Flat
                     if(tag==CityProvisions.Magic && provision==null)provision=CityProvisions.Read(r);
                     else if(tag==CityUpgradeSchedule.Magic && schedule==null && !pioneer)
                         schedule=CityUpgradeSchedule.Read(r);
+                    else if(tag==LocalReceipt && schedule!=null && !Village && !pioneer && receipt<0)
+                    {
+                        r.ReadInt32();receipt=r.ReadByte();
+                        if(receipt!=completed || receipt>=progress.Length || progress[receipt]!=0)return;
+                    }
                     else if(tag==CityFacilityWorks.Magic && facilityWorks==null && !Village)
                         facilityWorks=CityFacilityWorks.Read(r);
                     else if(tag==CityDistrictPlan.Header || tag==CityDistrictPlan.RenewalHeader)
@@ -310,6 +317,7 @@ namespace Orbis.Flat
                 Provision=provision;
                 InstallDistricts(districts);
                 UpgradeSchedule=schedule;
+                paidLocalLot=receipt;
                 InstallFacilityWorks(facilityWorks);
                 if(schedule!=null)
                 {
