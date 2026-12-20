@@ -615,7 +615,7 @@ namespace Orbis.Flat
                 {
                     ProfilePublication("frontage",link);
                     if(survey.DistrictFrontage(site,way[toward],
-                        RegionalHalfWidth(A,B,true,a,b)*angle/site.Scale,out var frontage))gate=frontage;
+                        RegionalHalfWidth(A,B,true,a,b)*angle/site.Scale,gate.Point,out var frontage))gate=frontage;
                     ProfilePublication("approach",link);
                 }
                 if(first){left=gate;leftSet=true;}else{right=gate;rightSet=true;}

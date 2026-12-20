@@ -11,7 +11,7 @@ namespace Orbis.Flat
         // Link to the existing outer street on the same side of the wall
         // instead of laying a second ribbon from the historic gate through
         // the new blocks. Test the verge and both gate posts, not just a tip.
-        internal bool DistrictFrontage(TownSite site,PlanetLocation toward,double half,out Entry entry)
+        internal bool DistrictFrontage(TownSite site,PlanetLocation toward,double half,CityPoint nearest,out Entry entry)
         {
             entry=default;
             if(site.District==null || Pioneer || roads.Count==0)return false;
@@ -25,6 +25,9 @@ namespace Orbis.Flat
             {
                 return !BlocksApproach(at,target,radius) && Curtains?.BlocksApproach(at,target,radius)!=true;
             }
+            // Every candidate ends at the same point. A roof, field or
+            // wall covering that point intersects the entire set of routes.
+            if(!Clear(target))return false;
             // A gate remains preferable while it is a true outer portal.
             foreach(var gate in gates)
             {
@@ -40,44 +43,56 @@ namespace Orbis.Flat
             }
             // Only connect to a surveyed road, never to an arbitrary point on
             // a parcel. Prefer a real street end and avoid a mid-block kink.
-            foreach(var e in roads)
+            // Join already found a nearby street. Try scores within its
+            // distance plus the largest non-gate penalty (8 + 2 + 18).
+            // A blocked neighbourhood falls back to every remaining
+            // score. Keep gates first and equal scores in survey order.
+            double band=gates.Count==0 && roads.Count>=256
+                ? CityPoint.Distance(target,nearest)+28 : double.PositiveInfinity;
+            Search(double.NegativeInfinity,band);
+            if(best>band)Search(band,double.PositiveInfinity);
+            void Search(double floor,double ceiling)
             {
-                if(e.Kind>=StreetClass.Expressway)continue;
-                double d=CityGeometry.SegmentDistance(target,e.A,e.B,out var t);
-                if(d>best+12)continue;
-                var axis=(e.B-e.A).Normalized;
-                Try(e.A,axis*(-1),e.TipA);
-                Try(e.B,axis,e.TipB);
-                if(t>.03 && t<.97)
+                foreach(var e in roads)
                 {
-                    var mid=CityPoint.Lerp(e.A,e.B,t);
-                    Try(mid,(target-mid).Normalized,false);
-                }
-                void Try(CityPoint at,CityPoint tangent,bool tip)
-                {
-                    if(at.Length<1 || CityPoint.Dot(at,target)<0)return;
-                    var dir=target-at;
-                    if(dir.Length<2)return;
-                    double face=CityPoint.Dot(dir.Normalized,tangent);
-                    double cost=dir.Length+(e.Kind==StreetClass.Lane?8:e.Kind==StreetClass.Street?2:0)
-                        +(tip && face>.68?-6:2)+(tip && face<.15?18:0)+(gates.Count>0?18:0);
-                    if(cost>=best)return;
-                    if(gates.Count>0)
+                    if(e.Kind>=StreetClass.Expressway)continue;
+                    double d=CityGeometry.SegmentDistance(target,e.A,e.B,out var t);
+                    // The largest possible discount on a tip is 6 m.
+                    if(d>best+12 || d>ceiling+12)continue;
+                    var axis=(e.B-e.A).Normalized;
+                    Try(e.A,axis*(-1),e.TipA);
+                    Try(e.B,axis,e.TipB);
+                    if(t>.03 && t<.97)
                     {
-                        // No shortcut to an unrelated road on the far side of
-                        // the old town. A suburb must be beyond a real portal.
-                        bool outside=false;
-                        foreach(var gate in gates)
-                        {
-                            var delta=at-gate.Point;
-                            if(CityPoint.Dot(delta,gate.Out)>.28*delta.Length &&
-                                CityPoint.Dot(gate.Point,at)>0){outside=true;break;}
-                        }
-                        if(!outside)return;
+                        var mid=CityPoint.Lerp(e.A,e.B,t);
+                        Try(mid,(target-mid).Normalized,false);
                     }
-                    if(!Clear(at))return;
-                    result=new Entry(at,tip && face>.3?tangent:dir.Normalized,e.Kind);
-                    best=cost;
+                    void Try(CityPoint at,CityPoint tangent,bool tip)
+                    {
+                        if(at.Length<1 || CityPoint.Dot(at,target)<0)return;
+                        var dir=target-at;
+                        if(dir.Length<2)return;
+                        double face=CityPoint.Dot(dir.Normalized,tangent);
+                        double cost=dir.Length+(e.Kind==StreetClass.Lane?8:e.Kind==StreetClass.Street?2:0)
+                            +(tip && face>.68?-6:2)+(tip && face<.15?18:0)+(gates.Count>0?18:0);
+                        if(cost>=best || cost>ceiling || cost<=floor)return;
+                        if(gates.Count>0)
+                        {
+                            // No shortcut to an unrelated road on the far side of
+                            // the old town. A suburb must be beyond a real portal.
+                            bool outside=false;
+                            foreach(var gate in gates)
+                            {
+                                var delta=at-gate.Point;
+                                if(CityPoint.Dot(delta,gate.Out)>.28*delta.Length &&
+                                    CityPoint.Dot(gate.Point,at)>0){outside=true;break;}
+                            }
+                            if(!outside)return;
+                        }
+                        if(!Clear(at))return;
+                        result=new Entry(at,tip && face>.3?tangent:dir.Normalized,e.Kind);
+                        best=cost;
+                    }
                 }
             }
             entry=result;
