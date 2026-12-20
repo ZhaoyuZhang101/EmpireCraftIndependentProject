@@ -51,6 +51,26 @@ namespace Orbis.Flat
             return $"ENTRY MEADOW used={forms} vertices={vertices} checked colour, normals, wind, indices and bounds";
         }
 
+        internal string CheckYardEaves(int key)
+        {
+            // Inspect the actual street cache only after the timed jump.
+            // A stale root outside the current view is refreshed on demand.
+            int checkedRoots=0,shorter=0,trimmed=0,stale=0;
+            foreach(var pair in yardSurvey)
+            {
+                var where=new PlanetLocation(pair.Key.Item1,pair.Key.Item2);
+                var survey=pair.Value;
+                if(yardCover?.ChangedNear(where,.08,survey.revision)==true){stale++;continue;}
+                double original=yardCover?.RoofClearance(where,.08) ?? .08;
+                if(survey.limit<=0 || survey.limit>.08 || (float)Math.Min(original,survey.limit)!=survey.eaves)
+                    throw new InvalidOperationException("changed courtyard eave clearance "+key);
+                if(survey.limit<.08)shorter++;
+                if(survey.eaves<(float)survey.limit)trimmed++;
+                checkedRoots++;
+            }
+            return $"ENTRY EAVES #{key} checked={checkedRoots} shorter={shorter} nearby={trimmed} stale={stale}";
+        }
+
         internal string CheckFirstTrees(int key,bool compare)
         {
             if(firstForms==null)
@@ -91,6 +111,7 @@ namespace Orbis.Flat
         static void CheckFirstRuler(int key,float unit,float desired,float first,float pixels,Vector3 forward)
         {
             Report(app.TerrainTrees.CheckFirstTrees(key,false));
+            Report(app.TerrainTrees.CheckYardEaves(key));
             float error=(cam.transform.forward-forward).magnitude;
             Report($"ENTRY RULER #{key} first={first:F6} expected={unit:F6} settled={nav.CityMetresPerTile:F6} "+
                 $"px/m={pixels/unit:F4} forwardDelta={error:F7}");

@@ -287,7 +287,7 @@ namespace Orbis.Flat
         // A planted sapling is scenery. Keep it out of the geographic harvest
         // and picking lists, but use the same wind, seasons, mesh and shadows.
         readonly Dictionary<int,Group> courtyardTrees=new();
-        readonly Dictionary<(double,double),(float eaves,float north,int revision,int sights,Vector4 a,Vector4 b)> yardSurvey=new();
+        readonly Dictionary<(double,double),(float eaves,float north,int revision,int sights,Vector4 a,Vector4 b,double limit)> yardSurvey=new();
         CityRoadCover yardCover;
         int yardRevision,plantingRevision;
         Vector3 courtyardShadow;
@@ -386,6 +386,13 @@ namespace Orbis.Flat
             return metres*(.9f+.22f*((hash&65535)/65536f));
         }
 
+        // Every crown fits inside one tree height. Eight metres covers
+        // all ordinary saplings. A neighbouring district can use a larger
+        // scale, so revisit a cached search if its reach no longer suffices.
+        // Retain the original .08 tile cap at every map resolution.
+        static double YardEaveLimit(float height,float metresPerTile) =>
+            metresPerTile>0 ? System.Math.Min(.08,System.Math.Max(8.0,height)/metresPerTile) : .08;
+
         internal bool CourtyardVisible(int tile,Vector3 position,float scale,uint hash)
         {
             if(street==null || !IsDrawingModels || (uint)tile>=world.Count)return false;
@@ -434,11 +441,12 @@ namespace Orbis.Flat
             // mature size is limited by a nearby eave, never by the pavement.
             _=CourtyardRoadVersion;
             var address=(where.Longitude,where.Latitude);
-            if(!yardSurvey.TryGetValue(address,out var survey) ||
+            double limit=YardEaveLimit(height,streetMetres);
+            if(!yardSurvey.TryGetValue(address,out var survey) || survey.limit<limit ||
                 (survey.revision!=yardRevision && yardCover?.ChangedNear(where,.08,survey.revision)==true))
             {
-                // The largest sapling spans under .08 tile, including gusts.
-                survey=((float)(yardCover?.RoofClearance(where,.08) ?? .08),GeographicNorth(where),yardRevision,0,default,default);
+                survey=((float)(yardCover?.RoofClearance(where,limit) ?? limit),GeographicNorth(where),
+                    yardRevision,0,default,default,limit);
                 if(yardSurvey.Count>=4096)yardSurvey.Clear();
                 yardSurvey[address]=survey;
             }
