@@ -18,6 +18,11 @@ namespace EmpireCraft.Core
         public (int realm,long unit,int post,int number) Identity=>
             (RealmId,CorpsId,Register==Source.FieldArmy ? -1 : Station,Slot);
 
+        public int Uniform=>unchecked((int)(CorpsId*37+Slot*17))&0x7fffffff;
+        public string FormationName=>Register==Source.FieldArmy ? $"第{Serial}军 #{CorpsId}" :
+            Register==Source.CityGuard ? "城防营" : "地方驻军";
+        public string BranchName=>Branch==Arm.Musket ? "火枪兵" : Branch==Arm.Rifle ? "步枪兵" : "步兵";
+
         internal TownSoldier(Source source,int realm,int station,CorpsData corps,int slot,int present,bool attacking)
         {
             Register=source;
@@ -88,6 +93,24 @@ namespace EmpireCraft.Core
                 count+=Math.Min(live,int.MaxValue-count);
             }
             return count;
+        }
+
+        // A tower or court may show a detail from the same roll. It cannot
+        // take anyone already allocated outside or summon a guard from an
+        // occupying enemy to protect the local ruler.
+        internal static void InteriorDuty(City city,int siteKey,int tile,List<TownSoldier> roster,
+            int places,Predicate<TownSoldier> posted,int sovereign=-1)
+        {
+            PresentInfantry(city,siteKey,tile,roster,96);
+            int next=0;
+            for(int i=0;i<roster.Count && next<places;i++)
+            {
+                var person=roster[i];
+                if(sovereign>=0 && person.RealmId!=sovereign || posted?.Invoke(person)==true)continue;
+                if(next!=i)roster[next]=person;
+                next++;
+            }
+            if(next<roster.Count)roster.RemoveRange(next,roster.Count-next);
         }
 
         // A battery can be the leading force in a contact. Its escort must

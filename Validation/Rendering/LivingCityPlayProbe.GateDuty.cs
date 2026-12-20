@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -158,6 +159,73 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        static void DutyInteriorShot(string name,RenderTexture view)
+        {
+            var previous=RenderTexture.active;
+            var target=RenderTexture.GetTemporary(view.width,view.height,0,RenderTextureFormat.ARGB32);
+            var copy=new Texture2D(view.width,view.height,TextureFormat.RGB24,false,false);
+            try
+            {
+                Graphics.Blit(view,target);
+                RenderTexture.active=target;
+                copy.ReadPixels(new Rect(0,0,view.width,view.height),0,0);
+                copy.Apply(false);
+                File.WriteAllBytes(Path.Combine(Folder,name+".png"),copy.EncodeToPNG());
+            }
+            finally
+            {
+                RenderTexture.active=previous;
+                RenderTexture.ReleaseTemporary(target);
+                UnityEngine.Object.Destroy(copy);
+            }
+        }
+
+        static void DutyInside(LivingCitySurface view,EC.CorpsData unit)
+        {
+            var city=site.City;
+            var snapshot=BuildingInteriorBuilder.Build(city.World,city,0,BuildingInteriorKind.Watchtower,"望楼",
+                site.ArchitectureFamily,site.Family,null,null,false,site.Key,site.Tile);
+            using(var room=new BuildingInteriorStage{PostedOutside=view.PostedOutside})
+            {
+                room.Load(snapshot);
+                Check(room.ActorCount==4 && snapshot.Occupants.All(o=>o.Soldier is TownSoldier member &&
+                    member.CorpsId==unit.id && !view.PostedOutside(member)),"watchtower reused a sentry or civilian");
+                DutyInteriorShot("gate-duty-tower",room.Texture);
+                unit.task="march";
+                room.Tick(.04f);
+                Check(room.ActorCount==0 && snapshot.Occupants.Count==0,"tower lost contact with unit");
+                DutyInteriorShot("gate-duty-tower-empty",room.Texture);
+                unit.task="reserve";
+                room.Tick(.04f);
+                Check(room.ActorCount==4,"watchtower failed to restaff");
+            }
+            var session=CK3CourtEventEngine.OpenSession(city.World,city.Realm,site.ArchitectureFamily,site.Family);
+            var capital=city.World.CityByKey(session.CapitalCityId);
+            var state=capital.GetOrCreate().stability;
+            float old=state?.virtual_garrison??0;
+            try
+            {
+                if(state!=null)state.virtual_garrison=0;
+                unit.zone_id=capital.Tile;
+                using var court=new RoyalCourtStage{PostedOutside=view.PostedOutside};
+                court.LoadSession(session);
+                Check(court.GuardCount==2 && session.Guards.All(g=>g.CorpsId==unit.id && !view.PostedOutside(g)),
+                    "invalid throne-room appointment");
+                DutyInteriorShot("gate-duty-escort",court.Texture);
+                unit.task="march";
+                court.Tick(.04f,RoyalCourtPhase.PetitionerSpeaking,false);
+                Check(court.GuardCount==0 && session.Guards.Count==0,"court retained a departed guard");
+                DutyInteriorShot("gate-duty-escort-empty",court.Texture);
+                Report($"INTERIOR actual=#{unit.id} tower=4/0/4 court=2/0 capital={capital.Id} streetDuplicates=0");
+            }
+            finally
+            {
+                if(state!=null)state.virtual_garrison=old;
+                unit.zone_id=site.Tile;
+                unit.task="reserve";
+            }
+        }
+
         static async Task CheckGateDuty()
         {
             app.SetFieldSaveTestPause(true);
@@ -228,6 +296,7 @@ namespace Orbis.Flat
                 Check(nearby.visible>0 && nearby.picked>0 && view.SentryNumbers().All(n=>numbers.Contains(n)),
                     "zoom changed the unit on duty");
                 Shot("gate-duty-portrait");
+                DutyInside(view,unit);
                 unit.task="march";
                 await Frames(2);
                 Check(view.CheckDuty(unit.id)==(0,0,0,0),"marching formation left a copy at the gate");

@@ -13,6 +13,21 @@ namespace Orbis.Flat
         public AW3BuildingInteriorWindow BuildingInteriorWindow => buildingInteriorWindow;
         public AW3RoyalCourtWindow RoyalCourtWindow => royalCourtWindow;
 
+        readonly System.Collections.Generic.List<TownSoldier> exteriorDetail=new(96);
+
+        bool StationedOutside(TownSoldier person)
+        {
+            if(!townDemo)return false;
+            if(townDemo.InStreets)return townDemo.Streets.PostedOutside(person);
+            var view=townDemo.DetailView;
+            if(view==null || !view.InDetail || view.Site.Tile!=person.Station)return false;
+            int slots=view.Town.Represented(TownGuardRole.Infantry);
+            if(slots==0)return false;
+            TownWallDefense.PresentInfantry(view.Site.City,view.Site.Key,view.Site.Tile,exteriorDetail,slots);
+            foreach(var post in exteriorDetail)if(person.Identity==post.Identity)return true;
+            return false;
+        }
+
         public void OpenBuildingInterior(BuildingInteriorSnapshot snapshot)
         {
             if (snapshot == null)
@@ -36,6 +51,7 @@ namespace Orbis.Flat
                     var person = cw.People[personId];
                     if (person != null) OpenCoreClan(person.Clan, person);
                 });
+            buildingInteriorWindow.Stage.PostedOutside=StationedOutside;
             buildingInteriorWindow.LoadSnapshot(snapshot);
             OpenHudWindow("aw3_building_interior", buildingInteriorWindow, 0);
             SetStatus($"已进入 {snapshot.BuildingName} 内构（室内 {snapshot.Occupants.Count} 人）。");
@@ -69,6 +85,7 @@ namespace Orbis.Flat
                     var person = cw.People[personId];
                     if (person != null) OpenCoreClan(person.Clan, person);
                 });
+            royalCourtWindow.Stage.PostedOutside=StationedOutside;
             royalCourtWindow.LoadSession(session);
             OpenHudWindow("aw3_royal_court", royalCourtWindow, 0);
             SetStatus($"已进入 {realm.Name} 宫廷朝会：可亲自裁断御前事件，或开启自动观朝看领主施政。");

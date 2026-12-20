@@ -64,7 +64,17 @@ namespace Orbis.Flat
             return first;
         }
 
-        static int Uniform(TownSoldier member)=>unchecked((int)(member.CorpsId*37+member.Slot*17))&0x7fffffff;
+        static int Uniform(TownSoldier member)=>member.Uniform;
+
+        internal bool PostedOutside(TownSoldier person)
+        {
+            if(!Visible || site.Tile!=person.Station)return false;
+            for(int i=0;i<nextGuard;i++)
+                if(duty[i].Identity==person.Identity)return true;
+            foreach(var entry in militaryFigures)
+                if(entry.soldier.Identity==person.Identity)return true;
+            return false;
+        }
 
         void Soldier(TownSoldier member,Matrix4x4 model,string post,bool lit,string action,float phase)
         {
@@ -94,12 +104,8 @@ namespace Orbis.Flat
             if(match<0 || HouseAt(pixel,out float roof)!=null && roof<nearest-.2f)return false;
             var item=militaryFigures[match];
             var who=item.soldier;
-            string source=who.Register==TownSoldier.Source.FieldArmy ?
-                $"第{who.Serial}军 #{who.CorpsId}" : who.Register==TownSoldier.Source.CityGuard ? "城防营" : "地方驻军";
-            string arm=who.Branch==CorpsArmSystem.Arm.Musket ? "火枪兵" :
-                who.Branch==CorpsArmSystem.Arm.Rifle ? "步枪兵" : "步兵";
             string nation=site.City.World.RealmByKey(who.RealmId)?.Name;
-            text=$"{nation} · {source} · {arm} {who.Slot+1} 号 · 实兵 {who.Present} 人 · {site.Name} {item.post}";
+            text=$"{nation} · {who.FormationName} · {who.BranchName} {who.Slot+1} 号 · 实兵 {who.Present} 人 · {site.Name} {item.post}";
             return true;
         }
     }

@@ -233,9 +233,9 @@ namespace EmpireCraft.UI
         {
             snapshot = snap;
             if (snap == null) return;
+            stage.Load(snap);
             frame.SetTitle(string.IsNullOrEmpty(snap.Subtitle) ? snap.BuildingName : snap.BuildingName + " · " + snap.Subtitle);
             atmosphereLabel.text = snap.AtmosphereNote;
-            stage.Load(snap);
             RebuildControls();
             RebuildRoster();
             UpdateOverlayPositions();
@@ -253,7 +253,15 @@ namespace EmpireCraft.UI
         public void Tick(float dt)
         {
             if (disposed || snapshot == null) return;
+            int revision=stage.RosterRevision;
             stage.Tick(dt);
+            if(revision!=stage.RosterRevision)
+            {
+                frame.SetTitle(snapshot.BuildingName+" · "+snapshot.Subtitle);
+                atmosphereLabel.text=snapshot.AtmosphereNote;
+                RebuildControls();
+                RebuildRoster();
+            }
             UpdateOverlayPositions();
         }
 
@@ -306,7 +314,7 @@ namespace EmpireCraft.UI
                 topRow.style.justifyContent = Justify.SpaceBetween;
                 topRow.style.marginBottom = 3;
 
-                var nameLbl = new Label($"{occ.Name}（{(occ.Female ? "女" : "男")} · {occ.Age}岁）");
+                var nameLbl = new Label(occ.Soldier.HasValue ? occ.Name : $"{occ.Name}（{(occ.Female ? "女" : "男")} · {occ.Age}岁）");
                 nameLbl.style.fontSize = 15;
                 nameLbl.style.color = (Color)(isSel ? TextGold : TextIvory);
                 topRow.Add(nameLbl);
@@ -337,7 +345,8 @@ namespace EmpireCraft.UI
                 detailLbl.style.flexGrow = 1;
                 card.Add(detailLbl);
 
-                var vitalsLbl = new Label($"健康 {occ.Health}  ·  饱食 {occ.Satiety}");
+                var vitalsLbl = new Label(occ.Soldier is TownSoldier soldier ? $"所属部队实兵 {soldier.Present} 人" :
+                    $"健康 {occ.Health}  ·  饱食 {occ.Satiety}");
                 vitalsLbl.style.fontSize = 13;
                 vitalsLbl.style.color = (Color)TextMuted;
                 vitalsLbl.style.marginTop = 4;

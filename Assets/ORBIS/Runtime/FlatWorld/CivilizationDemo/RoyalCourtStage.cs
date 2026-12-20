@@ -125,20 +125,9 @@ namespace Orbis.Flat
                 royalRigs.Add(rig);
             }
 
-            // 3. Two Armored Imperial Halberd/Spear Guards (HanTownVillager Infantry kit!) flanking the Marble Steps
-            for (int side = -1; side <= 1; side += 2)
-            {
-                var g = TownArchitecture.CreateStudioCharacter(
-                    root.transform, side < 0 ? "Guard_Left" : "Guard_Right",
-                    loadedCulture, side < 0 ? 311 : 317,
-                    0x8E2A22u, 0xD8B460u, isFemale: false, isChild: false, isMonarch: false, isGuard: true, isScholar: false,
-                    guardRole: TownGuardRole.Infantry, layer: InteriorLayer);
-                g.BaseLocalPos = new Vector3(side * 2.08f, 0.08f, 1.28f);
-                g.BaseLocalRot = Quaternion.Euler(0f, side * -14f, 0f);
-                g.Root.localPosition = g.BaseLocalPos;
-                g.Root.localRotation = g.BaseLocalRot;
-                guardRigs.Add(g);
-            }
+            // Never borrow the capital's gate watch to fill the dais.
+            sitting=session;
+            RefreshEscort();
 
             // 4. Court Ministers & Nobles lined up along Left (Civil) and Right (Military) Colonnades!
             int leftSlot = 0, rightSlot = 0;
@@ -242,9 +231,53 @@ namespace Orbis.Flat
             mat.SetVector(LanternBId, new Vector4(StageOrigin.x + 3.15f, StageOrigin.y + 4.10f, StageOrigin.z + 0.60f, 9.2f));
         }
 
+        CK3CourtSession sitting;
+        readonly List<(int,long,int,int)> escort=new(2);
+        internal Predicate<TownSoldier> PostedOutside;
+        public int GuardCount=>guardRigs.Count;
+
+        void ClearEscort()
+        {
+            foreach(var rig in guardRigs)
+                if(rig?.Root)
+                {
+                    rig.Root.gameObject.SetActive(false);
+                    UnityEngine.Object.Destroy(rig.Root.gameObject);
+                }
+            guardRigs.Clear();
+            escort.Clear();
+        }
+
+        void RefreshEscort()
+        {
+            if(sitting==null)return;
+            sitting.RefreshGuards(PostedOutside);
+            bool same=escort.Count==sitting.Guards.Count;
+            for(int i=0;same && i<escort.Count;i++)same=escort[i]==sitting.Guards[i].Identity;
+            if(same)return;
+            ClearEscort();
+            for(int i=0;i<sitting.Guards.Count;i++)
+            {
+                var member=sitting.Guards[i];
+                int side=i==0 ? -1 : 1;
+                escort.Add(member.Identity);
+                var g = TownArchitecture.CreateStudioCharacter(
+                    root.transform, "Guard_"+member.CorpsId+"_"+member.Slot,
+                    loadedCulture, member.Uniform,
+                    0x8E2A22u, 0xD8B460u, isFemale: false, isChild: false, isMonarch: false, isGuard: true, isScholar: false,
+                    guardRole: TownGuardRole.Infantry, layer: InteriorLayer);
+                g.BaseLocalPos = new Vector3(side * 2.08f, 0.08f, 1.28f);
+                g.BaseLocalRot = Quaternion.Euler(0f, side * -14f, 0f);
+                g.Root.localPosition = g.BaseLocalPos;
+                g.Root.localRotation = g.BaseLocalRot;
+                guardRigs.Add(g);
+            }
+        }
+
         public void Tick(float dt, RoyalCourtPhase phase, bool harshDecree)
         {
             if (disposed || !stageCam || !renderTexture) return;
+            RefreshEscort();
             float clampedDt = Mathf.Min(0.08f, Mathf.Max(0f, dt));
             animTime += clampedDt;
             BindLighting();
@@ -376,8 +409,8 @@ namespace Orbis.Flat
             royalRigs.Clear();
             for (int i = 0; i < courtierRigs.Count; i++) if (courtierRigs[i]?.Root) UnityEngine.Object.Destroy(courtierRigs[i].Root.gameObject);
             courtierRigs.Clear();
-            for (int i = 0; i < guardRigs.Count; i++) if (guardRigs[i]?.Root) UnityEngine.Object.Destroy(guardRigs[i].Root.gameObject);
-            guardRigs.Clear();
+            sitting=null;
+            ClearEscort();
         }
 
         public void Dispose()

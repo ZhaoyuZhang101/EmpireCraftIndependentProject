@@ -99,6 +99,13 @@ namespace EmpireCraft.Core
         public int CapitalWood;
         public int EventsResolved;
         public int EventCursor;
+        internal City GuardSeat;
+        public readonly List<TownSoldier> Guards=new List<TownSoldier>(96);
+        public void RefreshGuards(Predicate<TownSoldier> posted=null)
+        {
+            if(GuardSeat==null || GuardSeat.Realm?.Id!=RealmId){Guards.Clear();return;}
+            TownWallDefense.InteriorDuty(GuardSeat,GuardSeat.Id,GuardSeat.Tile,Guards,2,posted,RealmId);
+        }
         public readonly List<CK3CourtMember> RoyalAttendants = new List<CK3CourtMember>();
         public readonly List<CK3CourtMember> Courtiers = new List<CK3CourtMember>();
         public CK3CourtEvent ActiveEvent;
@@ -139,6 +146,8 @@ namespace EmpireCraft.Core
                 RulerAge = ruler != null ? Math.Max(16, world.AgeOf(ruler)) : 36
             };
 
+            session.GuardSeat=capital;
+            session.RefreshGuards();
             PopulateCourtRoster(world, realm, capital, ruler, session);
             SyncRealmMetrics(world, realm, capital, session);
             session.ActiveEvent = GenerateNextEvent(world, realm, capital, session);
@@ -372,16 +381,14 @@ namespace EmpireCraft.Core
                 {
                     var p = world.Living[i];
                     if (p == null || !p.Alive || p.Realm != realm || !p.IsAdult() || !used.Add(p.Id)) continue;
-                    bool mil = (cIdx & 1) == 1;
                     session.Courtiers.Add(new CK3CourtMember
                     {
                         PersonId = p.Id,
                         Name = p.Name,
-                        Title = p.IsCityLeader() ? $"{p.City.Name}城守" : (mil ? "卫戍校尉" : "文馆议郎"),
+                        Title = p.IsCityLeader() ? $"{p.City.Name}城守" : "文馆议郎",
                         Female = p.Sex == Sex.Female,
                         Age = Math.Max(18, world.AgeOf(p)),
-                        IsMilitary = mil,
-                        RobeRgb = mil ? MilitaryCourtierRobes[cIdx % MilitaryCourtierRobes.Length] : CivilCourtierRobes[cIdx % CivilCourtierRobes.Length],
+                        RobeRgb = CivilCourtierRobes[cIdx % CivilCourtierRobes.Length],
                         AccentRgb = 0xCBA864u
                     });
                     cIdx++;
@@ -390,19 +397,17 @@ namespace EmpireCraft.Core
 
             // Guarantee a dignified full court lineup (at least 4 courtiers) even on day 1 of a fresh world
             string[] fallbackNames = { "沈清河", "韩镇岳", "杜景文", "萧破虏" };
-            string[] fallbackTitles = { "户部尚书", "御前都尉", "礼部侍郎", "兵部郎中" };
+            string[] fallbackTitles = { "户部尚书", "记事官", "礼部侍郎", "文馆议郎" };
             while (session.Courtiers.Count < 4)
             {
                 int idx = session.Courtiers.Count;
-                bool mil = (idx & 1) == 1;
                 session.Courtiers.Add(new CK3CourtMember
                 {
                     PersonId = -1,
                     Name = fallbackNames[idx],
                     Title = fallbackTitles[idx],
                     Age = 32 + idx * 5,
-                    IsMilitary = mil,
-                    RobeRgb = mil ? MilitaryCourtierRobes[idx % MilitaryCourtierRobes.Length] : CivilCourtierRobes[idx % CivilCourtierRobes.Length],
+                    RobeRgb = CivilCourtierRobes[idx % CivilCourtierRobes.Length],
                     AccentRgb = 0xD2AF64u
                 });
             }

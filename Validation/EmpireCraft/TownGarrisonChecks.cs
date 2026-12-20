@@ -40,11 +40,28 @@ public static partial class RulesChecks
         float Factor()=>RuralSettlementSystem.FortFactor(city,cell);
         Check(campaign!=null && Factor()==1 && CorpsSystem.HomeMuster(city,Arm.Infantry)==0,
             "A payroll estimate and an unfilled watch must not put a single soldier at an empty gate");
+        var tower=BuildingInteriorBuilder.Build(world,city,3,BuildingInteriorKind.Watchtower,
+            "望楼","Huaxia","Huaxia",null,new[]{new BuildingLocalCandidate{LocalId=8,Name="木匠",Trade="木匠"}},false);
+        Check(tower.Occupants.Count==0,"An empty tower must not dress a carpenter or an invented resident as a soldier");
+        var session=CK3CourtEventEngine.OpenSession(world,owner,"Huaxia","Huaxia");
+        Check(session.Guards.Count==0 && session.Courtiers.All(c=>!c.IsMilitary),
+            "No imperial guards or military uniforms from missing appointments");
         var guard=Company(owner,17,8,Arm.Infantry,"reserve",seat);
         guard.phantom=.25f;
         Check(CorpsSystem.HomeMuster(city,Arm.Infantry)==6 && Near(Factor(),1.18,.0001),
             "Only six real infantry of eight payroll entries can staff these walls");
+        bool Busy(TownSoldier soldier)=>soldier.Slot<=1;
+        session.RefreshGuards(Busy);
+        Check(session.Guards.Count==2 && session.Guards.All(g=>g.CorpsId==guard.id && g.Slot>=2),
+            "The royal escort uses real soldiers outside gate duty");
+        bool Claimed(TownSoldier soldier)=>Busy(soldier) || session.Guards.Any(g=>g.Identity==soldier.Identity);
+        Check(BuildingInteriorBuilder.RefreshWatch(tower,Claimed) && tower.Occupants.Count==2 &&
+            tower.Occupants.All(x=>x.Soldier is TownSoldier s && s.Slot>=4 && s.CorpsId==guard.id) &&
+            !BuildingInteriorBuilder.RefreshWatch(tower,Claimed),"Only the two unallocated troops can use the tower");
         guard.zone_id=seat+1;
+        session.RefreshGuards(Busy);
+        Check(session.Guards.Count==0 && BuildingInteriorBuilder.RefreshWatch(tower) && tower.Occupants.Count==0,
+            "An open tower and court lose a redeployed unit");
         Check(CorpsSystem.HomeMuster(city,Arm.Infantry)==0 && Factor()==1,"A departed guard must leave the wall");
         guard.zone_id=seat;
         guard.task="march";

@@ -428,7 +428,7 @@ namespace Orbis.Flat
 
             return BuildingInteriorBuilder.Build(
                 Site.City?.World, Site.City, lotIndex, kind, lot.Name,
-                Site.ArchitectureFamily, Site.Family, notableFamilies, locals, Town.IsNight);
+                Site.ArchitectureFamily, Site.Family, notableFamilies, locals, Town.IsNight, Site.Key, Site.Tile);
         }
 
         static BuildingInteriorKind MapBuildingKind(TownBuildingKind kind) => kind switch

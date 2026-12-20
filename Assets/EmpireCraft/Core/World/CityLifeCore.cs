@@ -100,7 +100,8 @@ namespace EmpireCraft.Core
         public string KinshipNote = "";   // e.g. "配偶 柳氏 · 育有一子"
         public bool Female;
         public int Age = 28;
-        public bool IsChild => Age < Person.AdultAge;
+        public TownSoldier? Soldier;
+        public bool IsChild => !Soldier.HasValue && Age < Person.AdultAge;
         public int Health = 100;
         public int Satiety = 100;
         public uint RobeRgb = 0x566A78u;
@@ -131,6 +132,10 @@ namespace EmpireCraft.Core
         public int PeltsStock;
         public int FishStock, StoneStock, GoldStock, IronStock;
         public readonly List<InteriorOccupant> Occupants = new List<InteriorOccupant>();
+        internal City PostCity;
+        internal int PostSite,PostTile;
+        internal bool PostNight;
+        internal List<TownSoldier> Watch;
     }
 
     /// <summary>
@@ -415,7 +420,7 @@ namespace EmpireCraft.Core
             string cultureFamily,
             IReadOnlyList<NotableFamilyGroup> notableFamilies,
             IReadOnlyList<BuildingLocalCandidate> localCandidates,
-            bool isNight)
+            bool isNight,int? siteKey=null,int? siteTile=null)
         {
             string cityName = city?.Name ?? "城镇";
             string realmName = city?.Realm?.Name ?? "自由领";
@@ -447,6 +452,16 @@ namespace EmpireCraft.Core
                     snap.FishStock = stock.Fish; snap.StoneStock = stock.Stone;
                     snap.GoldStock = stock.Gold; snap.IronStock = stock.Iron;
                 }
+            }
+
+            if(kind==BuildingInteriorKind.Watchtower)
+            {
+                snap.PostCity=city;
+                snap.PostSite=siteKey??city?.Id??-1;
+                snap.PostTile=siteTile??city?.Tile??-1;
+                snap.PostNight=isNight;
+                RefreshWatch(snap);
+                return snap;
             }
 
             // Pick real VIP family assigned to this lot (if Cottage or Hall)
@@ -497,6 +512,44 @@ namespace EmpireCraft.Core
             snap.Subtitle = $"{cityName} · {kindLabel} · 室内 {snap.Occupants.Count} 人";
             snap.AtmosphereNote = BuildAtmosphere(kind, snap, isNight);
             return snap;
+        }
+
+        public static bool RefreshWatch(BuildingInteriorSnapshot room,Predicate<TownSoldier> posted=null)
+        {
+            if(room==null || room.Kind!=BuildingInteriorKind.Watchtower)return false;
+            bool changed=room.Watch==null;
+            var ready=room.Watch??=new List<TownSoldier>(96);
+            TownWallDefense.InteriorDuty(room.PostCity,room.PostSite,room.PostTile,ready,4,posted);
+            changed|=ready.Count!=room.Occupants.Count;
+            for(int i=0;!changed && i<ready.Count;i++)
+            {
+                var current=ready[i];
+                changed=room.Occupants[i].Soldier is not TownSoldier prior || prior.Identity!=current.Identity ||
+                    prior.Register!=current.Register || prior.Branch!=current.Branch ||
+                    prior.Serial!=current.Serial || prior.Present!=current.Present;
+            }
+            if(!changed)return false;
+            room.Occupants.Clear();
+            for(int i=0;i<ready.Count;i++)
+            {
+                var soldier=ready[i];
+                var station=i==0 ? InteriorStationKind.WatchMap : i==2 ? InteriorStationKind.HearthStove :
+                    InteriorStationKind.WeaponRack;
+                string name=$"{soldier.BranchName} {soldier.Slot+1} 号";
+                var (title,detail,speech)=DescribeActivity(room.Kind,station,name,soldier.BranchName,false,
+                    room,soldier.Uniform);
+                room.Occupants.Add(new InteriorOccupant
+                {
+                    SlotIndex=i,Soldier=soldier,Name=name,RoleTitle=soldier.FormationName,
+                    KinshipNote="望楼值勤",Age=0,Health=0,Satiety=0,
+                    Station=station,ActivityTitle=title,ActivityDetail=detail,SpeechLine=speech,
+                    RobeRgb=0x7A322Cu,AccentRgb=0xD4B26Au
+                });
+            }
+            room.Subtitle=$"{room.CityName} · 城防望楼哨所 · 室内 {ready.Count} 人";
+            room.AtmosphereNote=ready.Count==0 ? "当前没有可派到望楼的驻军。" :
+                BuildAtmosphere(room.Kind,room,room.PostNight);
+            return true;
         }
 
         static void PopulateFromNotableFamily(BuildingInteriorSnapshot snap, NotableFamilyGroup family, bool isNight, int seed)
@@ -582,7 +635,6 @@ namespace EmpireCraft.Core
                 BuildingInteriorKind.Workshop => new[] { InteriorStationKind.CarpenterBench, InteriorStationKind.ForgeAnvil, InteriorStationKind.LumberInspect, InteriorStationKind.CarpenterBench },
                 BuildingInteriorKind.Market => new[] { InteriorStationKind.ShopCounter, InteriorStationKind.CustomerBarter, InteriorStationKind.TeaTable, InteriorStationKind.TeaTable },
                 BuildingInteriorKind.Granary => new[] { InteriorStationKind.GrainLedger, InteriorStationKind.GrainSacks, InteriorStationKind.GrainSacks, InteriorStationKind.LumberInspect },
-                BuildingInteriorKind.Watchtower => new[] { InteriorStationKind.WatchMap, InteriorStationKind.WeaponRack, InteriorStationKind.HearthStove, InteriorStationKind.WeaponRack },
                 BuildingInteriorKind.Hall => new[] { InteriorStationKind.MagistrateDesk, InteriorStationKind.ClerkDesk, InteriorStationKind.PetitionerMat, InteriorStationKind.StudyDesk },
                 _ => isNight
                     ? new[] { InteriorStationKind.HearthStove, InteriorStationKind.BedResting, InteriorStationKind.DiningTable, InteriorStationKind.LoomCraft }
@@ -599,7 +651,6 @@ namespace EmpireCraft.Core
                 BuildingInteriorKind.Workshop => new[] { "大木匠师", "铁匠师傅", "木工学徒", "验料伙计" },
                 BuildingInteriorKind.Market => new[] { "商肆掌柜", "采买客商", "茶客乡老", "店中伙计" },
                 BuildingInteriorKind.Granary => new[] { "司仓主吏", "搬运脚夫", "验粮老卒", "记账书办" },
-                BuildingInteriorKind.Watchtower => new[] { "哨楼什长", "弓弩守卒", "值夜斥候", "军械修匠" },
                 BuildingInteriorKind.Hall => new[] { "署理长史", "户曹书吏", "陈情乡老", "文书佐吏" },
                 _ => new[] { "户主", "主妇", "学童", "长辈" }
             };

@@ -2761,7 +2761,11 @@ public static partial class RulesChecks
         foreach (BuildingInteriorKind kind in Enum.GetValues(typeof(BuildingInteriorKind)))
         {
             var snap = BuildingInteriorBuilder.Build(w, cap, lotIndex: (int)kind + 1, kind, kind.ToString(), "Huaxia", "Huaxia", families, locals, isNight: false);
-            Check(snap != null && snap.Occupants.Count >= 3 && snap.Occupants.All(o => !string.IsNullOrEmpty(o.Name) && !string.IsNullOrEmpty(o.ActivityTitle) && !string.IsNullOrEmpty(o.SpeechLine)),
+            bool staffed=kind==BuildingInteriorKind.Watchtower
+                ? snap.Occupants.Count==Math.Min(4,TownWallDefense.PresentInfantry(cap,cap.Id,cap.Tile)) &&
+                  snap.Occupants.All(o=>o.Soldier.HasValue && !o.IsChild)
+                : snap.Occupants.Count>=3;
+            Check(staffed && snap.Occupants.All(o => !string.IsNullOrEmpty(o.Name) && !string.IsNullOrEmpty(o.ActivityTitle) && !string.IsNullOrEmpty(o.SpeechLine)),
                 $"BuildingInterior[{kind}] populated with {snap?.Occupants.Count} active named occupants");
         }
         var cottageSnap = BuildingInteriorBuilder.Build(w, cap, 1, BuildingInteriorKind.Cottage, "民居", "Huaxia", "Huaxia", families, locals, isNight: false);
