@@ -32,6 +32,42 @@ internal static class CityAtlasRegression
     {
         foreach(bool reverse in new[]{false,true})
         {
+            var city=new CityGrowth(new CitySite{HalfExtent=800,Terrain=new Bend()}){Era=5};
+            var g=city.Graph;
+            int Road(CityPoint a,CityPoint b,StreetClass kind)=>
+                g.Insert(reverse?b:a,reverse?a:b,kind,5).Single();
+            var east=new CityPoint(1,0);var north=east.Perp;
+            Road(north*(-110),north*110,StreetClass.Street);
+            Road(east*200-north*75,east*200+north*75,StreetClass.Street);
+            Road(east*200,east*270,StreetClass.Street);
+            int a=Road(default,east*91,StreetClass.Lane);
+            int b=Road(east*91,east*200,StreetClass.Lane);
+            Road(east*91,east*91+north*76,StreetClass.Lane);
+            Road(east*91+north*76,east*111+north*76,StreetClass.Lane);
+            Road(east*310,east*355,StreetClass.Lane);
+            var bytes=g.Encode();
+            Expect(CityStreetInk.ConnectingLanes(g)?.SetEquals(new[]{a,b})==true,
+                "local alleys or a lost low-zoom connection");
+            var map=new GoogleMaps2DRenderer(city,new CityLayout(),null);
+            var view=new CityMapViewport(east*100,240,160,.09);
+            var linked=map.Draw(view,CityTheme.Streets);
+            Road(north*(-75),east*200-north*75,StreetClass.Street);
+            Expect(CityStreetInk.ConnectingLanes(g)==null,"retained alley after a through street opened");
+            var ordinary=new GoogleMaps2DRenderer(city,new CityLayout(),null).Draw(view,CityTheme.Streets);
+            bool Visible()
+            {
+                for(int y=78;y<=81;y++)for(int x=115;x<=125;x++)
+                {
+                    int i=4*(x+view.Width*y);
+                    if(linked.Pixels[i]!=ordinary.Pixels[i])return true;
+                }
+                return false;
+            }
+            Expect(Visible() && CityStreetInk.ConnectingLanes(CityStreetGraph.Decode(bytes))?.Count==2,
+                "the only ward connection is invisible on the overview");
+        }
+        foreach(bool reverse in new[]{false,true})
+        {
             var site=new CitySite{Terrain=new Bend(),HalfExtent=450,RuralStage=1,Trade=CountryTrade.Grain};
             var city=new CityGrowth(site){Era=5};
             var g=city.Graph;

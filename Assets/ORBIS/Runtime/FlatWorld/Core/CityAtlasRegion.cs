@@ -16,9 +16,9 @@ namespace Orbis.Flat
         {
             public readonly CityPoint A,B;
             public readonly StreetClass Kind;
-            public readonly bool Bridge,Intercity;
-            public Street(CityPoint a,CityPoint b,StreetClass kind,bool bridge=false,bool intercity=false)
-            {A=a;B=b;Kind=kind;Bridge=bridge;Intercity=intercity;}
+            public readonly bool Bridge,Intercity,Connector;
+            public Street(CityPoint a,CityPoint b,StreetClass kind,bool bridge=false,bool intercity=false,bool connector=false)
+            {A=a;B=b;Kind=kind;Bridge=bridge;Intercity=intercity;Connector=connector;}
         }
 
         public readonly struct Town
@@ -121,7 +121,7 @@ namespace Orbis.Flat
                     if(map.region.OutletTips.TryGetValue(index,out var tip) && Pending(tip))
                     {PlotSurvey(road.A,road.B,rim);continue;}
                     var type=road.Kind;
-                    if(type==StreetClass.Lane && LogicalScale<.16)continue;
+                    if(type==StreetClass.Lane && LogicalScale<.16 && !road.Connector)continue;
                     double r=RoadRadius(type);
                     bool main=road.Intercity && type>=StreetClass.Arterial || type==StreetClass.Expressway;
                     int colour=main?(rim?0xDDA367:0xFCD6A4):rim?0xC3CAD0:0xFFFFFF;

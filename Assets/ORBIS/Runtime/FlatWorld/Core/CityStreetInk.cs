@@ -7,6 +7,80 @@ namespace Orbis.Flat
     // distances keep their own surveyed widths at street level.
     public static class CityStreetInk
     {
+        // At low zoom omit cul-de-sacs and parallel alleys, but never omit
+        // the sole way from a group of public streets to the parent town.
+        // First contract the always-visible roads, span separate parts via
+        // their actual lanes, then prune unused twigs from the lane forest.
+        public static HashSet<int> ConnectingLanes(CityStreetGraph g)
+        {
+            var parent=new int[g.Nodes.Count];
+            for(int i=0;i<parent.Length;i++)parent[i]=i;
+            int Root(int i)
+            {
+                while(parent[i]!=i)i=parent[i]=parent[parent[i]];
+                return i;
+            }
+            bool Union(StreetEdge e)
+            {
+                int a=Root(e.A),b=Root(e.B);
+                if(a==b)return false;
+                parent[b]=a;return true;
+            }
+            int first=-1;
+            foreach(var e in g.Edges)
+            {
+                if(!e.Alive || e.Class is StreetClass.Lane or StreetClass.Rail)continue;
+                Union(e);first=e.A;
+            }
+            if(first<0)return null;
+            first=Root(first);
+            bool divided=false;
+            foreach(var e in g.Edges)
+                if(e.Alive && e.Class is not (StreetClass.Lane or StreetClass.Rail) && Root(e.A)!=first)
+                {divided=true;break;}
+            if(!divided)return null;
+            var lanes=new List<(double length,int id)>();
+            var branches=new int[parent.Length];
+            foreach(var e in g.Edges)
+            {
+                if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                if(e.Class!=StreetClass.Lane)
+                {
+                    branches[e.A]=branches[e.B]=-1;
+                    continue;
+                }
+                var d=g.PA(e)-g.PB(e);
+                lanes.Add((CityPoint.Dot(d,d),e.Id));
+            }
+            lanes.Sort();
+            var keep=new HashSet<int>();
+            foreach(var lane in lanes)
+            {
+                var e=g.Edges[lane.id];
+                if(!Union(e))continue;
+                keep.Add(e.Id);
+                if(branches[e.A]>=0)branches[e.A]++;
+                if(branches[e.B]>=0)branches[e.B]++;
+            }
+            for(int i=0;i<branches.Length;i++)
+            {
+                int at=i;
+                while(branches[at]==1)
+                {
+                    branches[at]=0;
+                    foreach(int id in g.Nodes[at].Edges)
+                    {
+                        if(!keep.Remove(id))continue;
+                        var e=g.Edges[id];
+                        at=e.A==at?e.B:e.A;
+                        if(branches[at]>0)branches[at]--;
+                        break;
+                    }
+                }
+            }
+            return keep.Count==0?null:keep;
+        }
+
         public static double Radius(StreetClass cls, double pavement) => cls switch
         {
             StreetClass.Expressway => Math.Min(5.05, pavement * .55),

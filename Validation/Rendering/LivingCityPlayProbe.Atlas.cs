@@ -86,6 +86,7 @@ namespace Orbis.Flat
                     return new CityPoint(v.x,v.y);
                 }
                 var pending=new HashSet<int>();
+                var connectors=CityStreetInk.ConnectingLanes(g);
                 var open=new HashSet<CityPoint>();
                 foreach(var e in g.Edges)
                 {
@@ -113,7 +114,8 @@ namespace Orbis.Flat
                                 var e=g.Edges[edge];
                                 if(!e.Alive || e.Class==StreetClass.Rail || visible &&
                                    (pending.Contains(edge) && viewport.Scale<.16 ||
-                                    e.Class==StreetClass.Lane && viewport.Scale<(key==site.Key?.125:.16)))continue;
+                                    e.Class==StreetClass.Lane && viewport.Scale<(key==site.Key?.125:.16) &&
+                                    connectors?.Contains(e.Id)!=true))continue;
                                 if(e.A==id)component.Add(edge);
                                 int other=e.A==id?e.B:e.A;
                                 if(visited.Add(other))queue.Enqueue(other);

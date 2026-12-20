@@ -217,15 +217,15 @@ namespace Orbis.Flat
                 var v=focus.LocalMetres(source.Offset(new Vector2((float)p.X,(float)p.Y)));
                 return new CityPoint(v.x,v.y);
             }
-            void Add(Edge e,bool bridge)
+            void Add(Edge e,bool bridge,bool connector=false)
             {
-                chart.Streets.Add(new CityAtlasRegion.Street(Convert(e.A),Convert(e.B),e.Kind,bridge));
+                chart.Streets.Add(new CityAtlasRegion.Street(Convert(e.A),Convert(e.B),e.Kind,bridge,connector:connector));
             }
             for(int i=0;i<roads.Count;i++)
             {
                 var e=roads[i];
                 if(reservedOutlets==null || !reservedOutlets.TryGetValue(i,out var part))
-                {Add(e,false);continue;}
+                {Add(e,false,connectingLanes?.Contains(i)==true);continue;}
                 if(!e.A.Equals(part.start))
                     chart.Streets.Add(new CityAtlasRegion.Street(Convert(e.A),Convert(part.start),e.Kind));
                 chart.OutletTips[chart.Streets.Count]=Convert(part.tip);

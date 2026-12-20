@@ -30,12 +30,13 @@ namespace Orbis.Flat
                     NeighbourStreets(rim);
                     for(StreetClass kind=StreetClass.Lane;kind<StreetClass.Rail;kind++)
                     {
-                        if(kind==StreetClass.Lane && LogicalScale<.125)continue;
+                        bool smallLanes=kind==StreetClass.Lane && LogicalScale<.125;
+                        if(smallLanes && map.connectingLanes==null)continue;
                         double radius=radii[(int)kind];
                         double stroke=Math.Min(radius*.43,design*(kind>=StreetClass.Arterial?.81:.52));
                         foreach(var seg in map.streets)
                         {
-                            if(seg.Class!=kind)continue;
+                            if(seg.Class!=kind || smallLanes && !map.connectingLanes.Contains(seg.Edge))continue;
                             if(seg.Reserved && map.layout.SurveyedOutlet(seg.Edge,out var tip) && Pending(tip))
                             {PlotSurvey(seg.A,seg.B,rim);continue;}
                             bool main=map.rings[seg.Edge] || kind==StreetClass.Expressway;

@@ -11,6 +11,7 @@ namespace Orbis.Flat
         readonly CityLayout layout;
         readonly ZoningAndLandValueEngine audit;
         readonly List<CityStreetInk.Segment> streets;
+        readonly HashSet<int> connectingLanes;
         readonly List<CityStreetWallPlan> walls;
         readonly CityLightRail trams;
         readonly bool[] rings;
@@ -45,6 +46,7 @@ namespace Orbis.Flat
             SurveyDistricts();
             var graph=city.Graph;
             streets=CityStreetInk.Trace(graph,true,layout);
+            connectingLanes=CityStreetInk.ConnectingLanes(graph);
             walls=CityStreetWallPlan.Build(city,true);
             if(city.Era>=4 && !city.Site.UnwalledVillage)trams=layout.LightRail(city);
             rings=new bool[graph.Edges.Count];
