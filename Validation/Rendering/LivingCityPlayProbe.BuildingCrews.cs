@@ -76,8 +76,11 @@ namespace Orbis.Flat
         {
             double noon=app.CalendarDay;
             nextNoon=noon+1;
-            return TownSettlement.DaylightDays(noon,noon+.5,site.Location.Longitude,
-                site.Location.Latitude)-.042;
+            double evening=TownSettlement.DaylightDays(noon,noon+.5,site.Location.Longitude,
+                site.Location.Latitude);
+            Report($"CREW SUN lat={site.Location.Latitude:F5} lon={site.Location.Longitude:F5} "+
+                $"noon={noon:F5} sunset={noon+evening:F5} midnight={noon+.5:F5}");
+            return evening-.042;
         }
 
         static int[] CrewIds(LivingCitySurface layer,CityBuilding lot) =>
