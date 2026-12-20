@@ -53,7 +53,9 @@ namespace Orbis.Flat
     internal sealed partial class LivingCitySurface
     {
         internal string ApproachInfo=>districtAhead is Approach a ?
-            $"site={a.Key} coarse={Approach.Size(a.Bed)} radius={a.Radius:F0} detail={Approach.Size(a.Detail)} fineRadius={a.DetailRadius:F0} reserved={a.Reserved}":"empty";
+            $"site={a.Key} coarse={Approach.Size(a.Bed)} radius={a.Radius:F0} detail={Approach.Size(a.Detail)} fineRadius={a.DetailRadius:F0} reserved={a.Reserved} "+
+            $"coarseReady={a.CoarseMesh.Done && a.CoarseMesh.Model} coarseMakeMs={a.CoarseMesh.MakeMs:F3} coarseUploadMs={a.CoarseMesh.UploadMs:F3} "+
+            $"detailReady={a.DetailMesh.Done && a.DetailMesh.Model} detailMakeMs={a.DetailMesh.MakeMs:F3} detailUploadMs={a.DetailMesh.UploadMs:F3}":"empty";
         internal bool HasApproach=>districtAhead!=null;
         internal bool StagedFor(CityViewResult expected)=>districtAhead?.Plan==expected && districtAhead!=null;
         internal bool CheckApproachIdentity(CityViewResult snapshot,int key)
@@ -69,6 +71,8 @@ namespace Orbis.Flat
             connected.Add(default);
             try { if(Match(snapshot,key,old.Parcels,at))return false; }
             finally { connected.RemoveAt(connected.Count-1); }
+            foreach(var slot in new[]{old.CoarseMesh,old.DetailMesh})
+                if(slot.Model && (slot.Done==slot.Model.isReadable || slot.Model==streetBed || slot.Model==alternateBed))return false;
             return Approach.Size(old.Bed)+Approach.Size(old.Detail)<=32L*1024*1024+old.ExtraBytes;
         }
     }

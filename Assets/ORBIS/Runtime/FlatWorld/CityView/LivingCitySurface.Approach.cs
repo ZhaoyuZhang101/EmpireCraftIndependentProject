@@ -10,6 +10,14 @@ namespace Orbis.Flat
         // and one unbound prototype per frame. Actors, draw submissions,
         // navigation and simulation still require an active street.
         internal const float ApproachPpm=.50f;
+        sealed class ApproachMesh
+        {
+            internal Mesh Model;
+            internal bool Done;
+#if UNITY_EDITOR
+            internal double MakeMs,UploadMs;
+#endif
+        }
         sealed class Approach
         {
             internal CityViewResult Plan;
@@ -19,6 +27,7 @@ namespace Orbis.Flat
             internal CityStreetJoin[] Joins;
             internal CityParcelIndex Parcels;
             internal Task<CityStreetPaving> Bed,Detail;
+            internal readonly ApproachMesh CoarseMesh=new(),DetailMesh=new();
             internal bool Reserved,Rejected;
             internal PavementSurvey Footpaths;
             internal EntranceArt Art;
@@ -42,6 +51,8 @@ namespace Orbis.Flat
             var old=districtAhead;
             if(old==null)return;
             districtAhead=null;
+            ReleaseModel(old.CoarseMesh.Model);
+            ReleaseModel(old.DetailMesh.Model);
             old.Art?.ReleaseSkyline(this);
             old.Walls?.Release(this);
             if(old.Art?.Work!=null)
@@ -102,6 +113,48 @@ namespace Orbis.Flat
             }
         }
 
+        // The immutable survey is already charged to the camera's 64 MiB
+        // high-memory pool. Bound the additional unbound GPU payload by
+        // the same list capacities (excluding driver overhead).
+        // Keep the original lists for live bridges and for a missed hand-off.
+        // Use different idle frames for native copies and the driver upload.
+        void PreviewPaving(Approach job)
+        {
+            if(!job.Reserved || job.ExtraBytes==0 || job.Plan.Era<4 || plan!=null ||
+               modelFrame==Time.frameCount || pendingDestroy.Count!=0 || Time.unscaledDeltaTime>.010f)return;
+            bool low=!job.CoarseMesh.Done && job.Bed?.IsCompletedSuccessfully==true;
+            if(!low && (job.DetailMesh.Done || job.Detail?.IsCompletedSuccessfully!=true))return;
+            var slot=low?job.CoarseMesh:job.DetailMesh;
+            BuiltModel();
+#if UNITY_EDITOR
+            double started=Time.realtimeSinceStartupAsDouble;
+#endif
+            try
+            {
+                if(!slot.Model)
+                {
+                    slot.Model=new Mesh{hideFlags=HideFlags.DontSave};
+                    var sheet=low?job.Bed:job.Detail;
+                    using(createStreetMesh.Auto()) sheet.Result.CreateMesh(slot.Model);
+#if UNITY_EDITOR
+                    slot.MakeMs=(Time.realtimeSinceStartupAsDouble-started)*1000d;
+#endif
+                    return;
+                }
+                using(uploadStreetMesh.Auto()) slot.Model.UploadMeshData(true);
+#if UNITY_EDITOR
+                slot.UploadMs=(Time.realtimeSinceStartupAsDouble-started)*1000d;
+#endif
+            }
+            catch(Exception ex)
+            {
+                ReleaseModel(slot.Model);
+                slot.Model=null;
+                Debug.LogWarning("Pavement preview will retry on entry. "+ex.Message);
+            }
+            slot.Done=true;
+        }
+
         void ApproachCity(FlatScrollNavigator nav,CityMapLayer maps,TownSite focus,TownSettlement town,
             CityViewResult next,float ppm)
         {
@@ -131,8 +184,11 @@ namespace Orbis.Flat
                         double started=Time.realtimeSinceStartupAsDouble;
                         PreviewEntrance(job);
                         PreviewMeadow(job,ppm);
-                        if(next.Era<4 && Time.realtimeSinceStartupAsDouble-started<.001)
-                            PreviewBends(job,focus,town,maps,ppm);
+                        if(Time.realtimeSinceStartupAsDouble-started<.001)
+                        {
+                            if(next.Era<4)PreviewBends(job,focus,town,maps,ppm);
+                            else PreviewPaving(job);
+                        }
                     }
                     // Sample only the close-up's detached value data. The
                     // current shore, actual bridges and both lists must still
@@ -235,6 +291,12 @@ namespace Orbis.Flat
                 wallEntrance=old.Walls;
                 old.Walls=null;
             }
+            // The selected mesh belongs to this exact task, checked above.
+            // An interrupted preview can still finish uploading on demand.
+            var mesh=low?old.CoarseMesh:old.DetailMesh;
+            arrivingBed=mesh.Model;
+            arrivingUploaded=mesh.Done && arrivingBed;
+            mesh.Model=null;
             if(low)old.Bed=null;
             else
             {

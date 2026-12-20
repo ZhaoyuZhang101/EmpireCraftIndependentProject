@@ -11,6 +11,8 @@ namespace Orbis.Flat
         readonly Material paving;
         Mesh streetBed, bridgeCasters, openGround;
         Mesh alternateBed,alternateCasters;
+        Mesh arrivingBed;
+        bool arrivingUploaded;
         bool bedLow,bakingLow,bakingLodOnly;
         const float FinePavingPpm=4.5f;
         int warmPavingAt;
@@ -180,9 +182,11 @@ namespace Orbis.Flat
                     (bakingPublication==null || pendingPublication!=null);
                 if (publish)
                 {
-                    Mesh replacement;
+                    Mesh replacement=arrivingBed;
+                    bool uploaded=arrivingUploaded && replacement;
                     ProfileStreetPhase("detail");
-                    using (createStreetMesh.Auto()) replacement=baking.Result.CreateMesh();
+                    if(!replacement)
+                        using (createStreetMesh.Auto()) replacement=baking.Result.CreateMesh();
                     ProfileStreetPhase("make-paving");
                     Mesh casters;
                     ProfileStreetPhase("detail");
@@ -219,7 +223,8 @@ namespace Orbis.Flat
                     }
                     replacement.hideFlags = HideFlags.DontSave;
                     ProfileStreetPhase("detail");
-                    using (uploadStreetMesh.Auto()) replacement.UploadMeshData(true);
+                    if(!uploaded)
+                        using (uploadStreetMesh.Auto()) replacement.UploadMeshData(true);
                     ProfileStreetPhase("upload-paving");
                     ReleaseAlternateBed();
                     if(bakingLodOnly && low!=bakingLow)
@@ -265,6 +270,9 @@ namespace Orbis.Flat
                     pavingFailed = true;
                     Debug.LogWarning("City street surface unavailable: " + baking.Exception?.GetBaseException().Message);
                 }
+                if(!publish)ReleaseModel(arrivingBed);
+                arrivingBed=null;
+                arrivingUploaded=false;
                 // The next visit to a walled town rebuilds its ramparts too.
                 // Avoid another simultaneous bake of that same district.
                 // Keep the single shared 32 MiB limit and the full identity,
@@ -485,6 +493,9 @@ namespace Orbis.Flat
 
         void ReleaseStreets()
         {
+            ReleaseModel(arrivingBed);
+            arrivingBed=null;
+            arrivingUploaded=false;
             if (streetBed) ReleaseModel(streetBed);
             if (bridgeCasters) ReleaseModel(bridgeCasters);
             streetBed = bridgeCasters = null;

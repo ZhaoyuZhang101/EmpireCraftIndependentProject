@@ -65,13 +65,13 @@ namespace Orbis.Flat
             triangles=buffers.Triangles;
         }
 
-        internal Mesh CreateMesh()
+        internal Mesh CreateMesh()=>CreateMesh(new Mesh());
+
+        // A speculative caller owns the shell even if a buffer copy fails.
+        internal Mesh CreateMesh(Mesh mesh)
         {
-            var mesh = new Mesh
-            {
-                name = "City streets and courtyards",
-                indexFormat = vertices.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16
-            };
+            mesh.name = "City streets and courtyards";
+            mesh.indexFormat = vertices.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
             int n=vertices.Count;
             if(n==0)return mesh;
             mesh.SetVertexBufferParams(n,markings==null?plainLayout:markedLayout);
