@@ -32,6 +32,7 @@ namespace Orbis.Flat
         readonly List<Vector2> uv, data;
         readonly List<Color32> colours;
         readonly List<int> triangles;
+        bool lowDetail;
 
         CityStreetPaving(int capacity,StagingPool storage=null)
         {
@@ -82,7 +83,7 @@ namespace Orbis.Flat
         internal bool WholePlan { get; private set; }
 
         internal static CityStreetPaving Bake(CityGrowth city, CityLayout layout, CityPoint centre, double halfExtent,
-            CityStreetJoin[] joins=null,int key=0,StagingPool storage=null,CityParcelIndex parcels=null)
+            CityStreetJoin[] joins=null,int key=0,StagingPool storage=null,CityParcelIndex parcels=null,bool lowDetail=false)
         {
             if (city == null || layout == null || halfExtent <= 0) return new CityStreetPaving(0);
             var g = city.Graph;
@@ -127,9 +128,9 @@ namespace Orbis.Flat
             {
                 var mid=(span.Start+span.End)*.5;
                 if(Math.Max(Math.Abs(mid.X-centre.X),Math.Abs(mid.Y-centre.Y))<=halfExtent+span.Length*.5+span.Half)
-                    capacity+=Math.Clamp((int)Math.Ceiling(span.Length/3.6),4,100)*216+560;
+                    capacity+=BridgePanels(span.Length,lowDetail)*(lowDetail?168:216)+560;
             }
-            var mesh = new CityStreetPaving(capacity,storage);
+            var mesh = new CityStreetPaving(capacity,storage) { lowDetail=lowDetail };
             int streetCount=0;
             foreach(var e in g.Edges)if(e.Alive)streetCount++;
             mesh.WholePlan=streetCount==localCount;
@@ -641,8 +642,14 @@ namespace Orbis.Flat
             if (edge.Count < 3) return;
             var riser = Rent(); var walk = Rent();
             Split(edge, plane.Level(-1 + Lip), riser, walk);
-            Panel(riser, plane, road, 1, era, cap);
-            Panel(walk, plane, road, 2, era, cap);
+            // Preserve the exact clipped walk for navigation at either scale.
+            // At distance a single shallow incline meets both carriageway and rim.
+            if (lowDetail) Panel(edge, plane, road, 2, era, cap);
+            else
+            {
+                Panel(riser, plane, road, 1, era, cap);
+                Panel(walk, plane, road, 2, era, cap);
+            }
             if (era >= 4 && !road.Motorway && walk.Count >= 3)
             {
                 // One connected centreline on each pavement. The clipped polygon
@@ -717,7 +724,9 @@ namespace Orbis.Flat
             Color32 colour = band == 0 ? r.Stone : band == 1 ? C(159, 144, 118)
                 : era <= 3 ? C(212, 195, 167) : C(196, 189, 175);
             var surface = band == 0 ? r.Finish : band == 1 ? Surface.Plain : era <= 3 ? Surface.Flags : Surface.Concrete;
-            var normal = band == 1 ? V((cap.Active ? cap.Normal : plane.N) * ((RoadY - WalkY) / Lip), 1).normalized : Vector3.up;
+            bool slope = band == 1 || (band == 2 && lowDetail);
+            double width = band == 1 ? Lip : 1;
+            var normal = slope ? V((cap.Active ? cap.Normal : plane.N) * ((RoadY - WalkY) / width), 1).normalized : Vector3.up;
             // Keep longitudinal coordinates on the kerb bevel too. Its footprint
             // belongs to the crossing but its concrete remains unpainted.
             bool marked = band <= 1 && r.Finish >= Surface.Asphalt;
@@ -728,7 +737,7 @@ namespace Orbis.Flat
             {
                 double d = plane.At(q) + (r.Tracks ? 0 : 1);
                 var p = cap.Active ? cap.Apply(q, d) : q;
-                float y = band == 0 ? RoadY : band == 2 ? WalkY : RoadY + (WalkY - RoadY) * (float)(d / Lip);
+                float y = band == 0 ? RoadY : slope ? RoadY + (WalkY - RoadY) * (float)(d / width) : WalkY;
                 var tex = UV(p - r.Mid, r.U);
                 // Setts continue across collinear splits. Paint is local to the link so it
                 // can stop short of a crossing. Both origins belong to the survey, never the view.

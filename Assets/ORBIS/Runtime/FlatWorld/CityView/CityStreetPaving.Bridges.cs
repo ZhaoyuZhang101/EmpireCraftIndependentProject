@@ -84,6 +84,9 @@ namespace Orbis.Flat
             }
         }
 
+        static int BridgePanels(double length,bool coarse) =>
+            Math.Clamp((int)Math.Ceiling(length/(coarse?8:3.6)),4,coarse?50:100);
+
         void CrossingDeck(CityBridge span,Road road,int era,bool receive=true)
         {
             BuiltBridges++;
@@ -107,7 +110,7 @@ namespace Orbis.Flat
             float slab=wood?.32f:stone?.65f:.58f;
             double walk=road.Rail || road.Tracks?0:road.Walk;
             double car=half-walk;
-            int panels=Math.Max(4,Math.Min(100,(int)Math.Ceiling(length/3.6)));
+            int panels=BridgePanels(length,lowDetail);
             Vector3 At(double along,double lateral,double above)
             {
                 var p=span.Start+dir*along+across*lateral;
@@ -152,8 +155,9 @@ namespace Orbis.Flat
                     double edge=(half-.16)*sign;
                     Member(At(a,edge,-.5*slab+.06),At(b,edge,-.5*slab+.06),.32f,slab,side,cap);
                     Member(At(a,edge,1.08),At(b,edge,1.08),stone?.26f:.13f,.13f,rail,cap);
-                    Member(At(a,edge,stone?.49:.55),At(b,edge,stone?.49:.55),stone?.3f:.085f,
-                        stone?.86f:.085f,side,cap);
+                    if(stone || !lowDetail)
+                        Member(At(a,edge,stone?.49:.55),At(b,edge,stone?.49:.55),stone?.3f:.085f,
+                            stone?.86f:.085f,side,cap);
                     if(road.Rail)Member(At(a,.75*sign,.115),At(b,.75*sign,.115),.105f,.11f,steel,cap);
                     if(!stone || k%2==0)
                         Member(At(a,edge,.015),At(a,edge,1.13),.16f,.16f,rail,cap);
@@ -214,7 +218,7 @@ namespace Orbis.Flat
                         Member(bottom,top,1.42f,1.08f,cap,porcelain);
                         Member(top,top+Vector3.up*.54f,1.46f,1.1f,C(164,62,39),C(237,117,60));
                         for(int cableSide=-1;cableSide<=1;cableSide+=2)
-                        for(int i=1;i<=7;i++)
+                        for(int i=1;i<=7;i+=lowDetail?3:1)
                         {
                             bool inside=tower==1?cableSide>0:cableSide<0;
                             double run=length*(inside?.247:.218)*i/7;
@@ -232,7 +236,7 @@ namespace Orbis.Flat
                 {
                     double a=span.PierFraction(bay)*length;
                     double run=length*(span.PierFraction(bay+1)-span.PierFraction(bay));
-                    int parts=stone?12:Math.Max(4,(int)Math.Ceiling(run/4));
+                    int parts=stone?(lowDetail?6:12):Math.Max(4,(int)Math.Ceiling(run/(lowDetail?8:4)));
                     for(int sign=-1;sign<=1;sign+=2)
                     {
                         double edge=(half-.12)*sign;
