@@ -248,6 +248,14 @@ namespace EmpireCraft.Core
                 return null;
             }
 
+            return RegisterSeat(world,capital,tx,ty,initialStage,manual,supplyFromCapital);
+        }
+
+        // Only called after validating the complete transaction. A swap must not
+        // re-evaluate availability in the middle of changing the two site keys.
+        static RuralSettlement RegisterSeat(EmpireWorld world,City capital,int tx,int ty,
+            SubordinateSettlementStage initialStage,bool manual,bool supplyFromCapital)
+        {
             bool isTown = (int)initialStage >= (int)SubordinateSettlementStage.Town;
             bool isWalled = (int)initialStage >= (int)SubordinateSettlementStage.SmallCity;
             int size = (int)initialStage switch { 0 => 0, 1 => 1, 2 => 3, 3 => 4, _ => 6 };
@@ -630,7 +638,8 @@ namespace EmpireCraft.Core
         {
             reason = null;
             var provinces = world?.Map?.NaturalProvinces;
-            if (provinces == null || targetAdmin == null || !targetAdmin.Alive || targetAdmin.Realm == null || !targetAdmin.Realm.Alive)
+            if (provinces == null || world!=EmpireWorld.Current || targetAdmin?.World!=world ||
+                !targetAdmin.Alive || targetAdmin.Realm?.Alive!=true)
             {
                 reason = "admin_invalid_target";
                 return false;
@@ -662,6 +671,12 @@ namespace EmpireCraft.Core
                 return false;
             }
 
+            if (ReservedSlots(sourceAdmin)>0 || ReservedSlots(targetAdmin)>0 ||
+                PioneerLand.PendingProvince(world,provinceId,-1))
+            {
+                reason="admin_seat_protected";
+                return false;
+            }
             if (CivilSeatInProvince(world, sourceAdmin, provinceId) != null && SlotsUsed(targetAdmin) >= DependencyLimit)
             {
                 reason = "settlement_capital_full";
@@ -703,7 +718,8 @@ namespace EmpireCraft.Core
         public static bool DesignateProvinceCapital(EmpireWorld world, City adminProvince, int newSeatTile, out string reason)
         {
             reason = null;
-            if (world?.Map == null || adminProvince == null || !adminProvince.Alive || adminProvince.Realm == null)
+            if (world?.Map == null || world!=EmpireWorld.Current || adminProvince?.World!=world ||
+                !adminProvince.Alive || adminProvince.Realm?.Alive!=true)
             {
                 reason = "admin_invalid_city";
                 return false;
@@ -711,6 +727,11 @@ namespace EmpireCraft.Core
             if (adminProvince.HasOccupiedZones())
             {
                 reason = "admin_under_occupation";
+                return false;
+            }
+            if(ProtectionMonths(adminProvince)>0 || ReservedSlots(adminProvince)>0)
+            {
+                reason="admin_seat_protected";
                 return false;
             }
             if ((uint)newSeatTile >= (uint)world.Map.Count || world.TileCity[newSeatTile] != adminProvince.Id ||
@@ -733,35 +754,58 @@ namespace EmpireCraft.Core
 
             // If a standing settlement already exists at the chosen site, inherit its name & elevate it.
             var existingAtNew = RuralSettlementSystem.At(newX, newY);
+            bool leaveTown=true;
+            int idx=adminProvince.Tiles.IndexOf(newSeatTile);
+            if(idx<0 || (uint)oldTile>=(uint)map.Count || world.CityAt(oldTile)!=adminProvince ||
+                map.Water[oldTile]!=WaterKind.Land || RuralSettlementSystem.At(oldX,oldY)!=null ||
+                existingAtNew!=null && (!CivilSeat(existingAtNew) || existingAtNew.ruined_at>=0 ||
+                RuralSettlementSystem.CityOf(existingAtNew)!=adminProvince))
+            {
+                reason="admin_invalid_seat_tile";
+                return false;
+            }
             if (map.NaturalProvinces != null)
             {
                 int pid = map.NaturalProvinces.ProvinceAt(newSeatTile);
+                int oldPid=map.NaturalProvinces.ProvinceAt(oldTile);
+                leaveTown=oldPid!=pid;
                 var occupant = CivilSeatInProvince(world, adminProvince, pid);
-                if (pid <= 0 || (occupant != null && occupant != existingAtNew) ||
-                    existingAtNew?.fort == true || existingAtNew?.ruined_at >= 0)
+                if (pid<=0 || oldPid<=0 || occupant!=existingAtNew ||
+                    OwningAdminProvince(world,pid)!=adminProvince || OwningAdminProvince(world,oldPid)!=adminProvince ||
+                    PioneerLand.PendingProvince(world,pid,-1) || PioneerLand.PendingProvince(world,oldPid,-1) ||
+                    CivilSeatInProvince(world,adminProvince,oldPid)!=null || IsIncorporated(adminProvince,pid) ||
+                    IsIncorporated(adminProvince,oldPid))
                 {
                     reason = "admin_invalid_seat_tile";
                     return false;
                 }
-                if (occupant == null && pid != map.NaturalProvinces.ProvinceAt(oldTile) &&
+                if (occupant == null && leaveTown &&
                     SlotsUsed(adminProvince) >= DependencyLimit)
                 {
                     reason = "settlement_capital_full";
                     return false;
                 }
             }
-            string promotedName = existingAtNew != null && !existingAtNew.cleared && !existingAtNew.fort
-                ? (!string.IsNullOrWhiteSpace(existingAtNew.name) ? existingAtNew.name : RuralSettlementSystem.Label(existingAtNew))
-                : null;
-            if (existingAtNew != null && !existingAtNew.fort)
+            string promotedName = existingAtNew!=null
+                ? SettlementNaming.PromoteNameForStage(existingAtNew,adminProvince,SubordinateSettlementStage.LargeCity,true,ExistingNames(world))
+                : leaveTown ? Names.Place(world,newSeatTile+world.Month,Names.PeopleOf(adminProvince.Realm)) : oldName;
+            var priorStage=DemotedStageForPopulation(adminProvince.Population);
+            // Return paid consignments to their original keys before the city
+            // id moves. Keep the old store separate from the incoming depot.
+            for(int i=world.OverlandDispatches.Count-1;i>=0;i--)
             {
-                var newZone = world.CellAt(newX, newY)?.Zone;
-                if (newZone != null) RuralSettlementSystem.Absorb(newZone);
+                var trip=world.OverlandDispatches[i];
+                if(trip.FromSiteKey==adminProvince.Id || trip.ToSiteKey==adminProvince.Id ||
+                    existingAtNew!=null && (trip.FromSiteKey==-existingAtNew.id || trip.ToSiteKey==-existingAtNew.id))
+                    OverlandEconomyDirector.AbortForSiegeBlockade(world,trip);
             }
+            var priorDepot=leaveTown ? new HarvestStockpile() : null;
+            if(leaveTown)
+                OverlandEconomyDirector.TransferWarehouse(FlatHarvestResources.Of(map).CityStock(adminProvince.Id),priorDepot);
+            if(existingAtNew!=null) RuralSettlementSystem.Absorb(world.CellAt(newX,newY).Zone);
 
             // Move the administrative capital seat pointer and place newSeatTile at Tiles[0].
             adminProvince.Tile = newSeatTile;
-            int idx = adminProvince.Tiles.IndexOf(newSeatTile);
             if (idx > 0)
             {
                 adminProvince.Tiles.RemoveAt(idx);
@@ -774,15 +818,19 @@ namespace EmpireCraft.Core
             extra.center_tile_x = newX;
             extra.center_tile_y = newY;
 
-            // Leave the former capital standing physically as a subordinate settlement on its own province!
-            if (RuralSettlementSystem.At(oldX, oldY) == null)
+            if (leaveTown)
             {
-                var demotedStage = DemotedStageForPopulation(adminProvince.Population);
-                var demoted = FoundSubordinateInCapital(world, adminProvince, oldTile, out _, demotedStage, manual: true);
-                if (demoted != null && !string.IsNullOrWhiteSpace(oldName))
-                    RuralSettlementSystem.Rename(demoted, oldName);
+                var demoted=RegisterSeat(world,adminProvince,oldX,oldY,priorStage,manual:true,supplyFromCapital:false);
+                if(!string.IsNullOrWhiteSpace(oldName))RuralSettlementSystem.Rename(demoted,oldName);
+                ReturnSeat(adminProvince,demoted,priorDepot);
+                extra.inherit_village_port=false;
+                extra.former_settlement=null;
+                if(existingAtNew!=null)InheritSeat(adminProvince,adminProvince,existingAtNew);
+                else { extra.plan_walls=0; extra.map_style_by_hand=false; }
             }
 
+            RoadNetwork.ReplanCity(adminProvince);
+            AdministrativeControlSystem.Refresh(adminProvince.Realm);
             world.TerritoryRevision++;
             world.Map.MarkProvinceOwnershipEdited();
             RuralSettlementSystem.Touch();
@@ -800,7 +848,7 @@ namespace EmpireCraft.Core
         {
             reason = null;
             var provinces = world?.Map?.NaturalProvinces;
-            if (provinces == null || provinceIds == null || provinceIds.Count == 0)
+            if (provinces == null || world!=EmpireWorld.Current || provinceIds == null || provinceIds.Count == 0)
             {
                 reason = "admin_empty_selection";
                 return null;
@@ -835,6 +883,11 @@ namespace EmpireCraft.Core
                 if (owner.HasOccupiedZones())
                 {
                     reason = "admin_under_occupation";
+                    return null;
+                }
+                if(ReservedSlots(owner)>0 || PioneerLand.PendingProvince(world,pid,-1))
+                {
+                    reason="admin_seat_protected";
                     return null;
                 }
                 uniquePids.Add(pid);

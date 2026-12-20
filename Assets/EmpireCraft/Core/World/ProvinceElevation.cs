@@ -193,7 +193,7 @@ namespace EmpireCraft.Core
             }
         }
 
-        static void ReturnSeat(City from,RuralSettlement town)
+        static void ReturnSeat(City from,RuralSettlement town,Orbis.Flat.HarvestStockpile priorDepot=null)
         {
             var data=from.GetOrCreate(true);
             if(!string.IsNullOrWhiteSpace(data?.map_style))
@@ -202,9 +202,10 @@ namespace EmpireCraft.Core
                 town.style_by_hand=data.map_style_by_hand;
             }
             if(data?.plan_walls>0)town.walled=true;
+            else if(priorDepot!=null)town.walled=false;
             var stock=Orbis.Flat.FlatHarvestResources.Of(from.World.Map);
             int villageId=OverlandEconomyDirector.StockIdForSite(-town.id,true);
-            OverlandEconomyDirector.TransferWarehouse(stock.CityStock(from.Id),stock.CityStock(villageId));
+            OverlandEconomyDirector.TransferWarehouse(priorDepot??stock.CityStock(from.Id),stock.CityStock(villageId));
             if(stock.FishingFleets.TryGetValue(from.Id,out var boat))
             {
                 town.fishing_boat=boat;

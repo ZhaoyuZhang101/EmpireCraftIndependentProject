@@ -190,6 +190,7 @@ public static partial class RulesChecks
         Check(Found(30)==null && ProvinceSettlementSystem.StandingSubordinates(city).Count==5,
             "A prefecture still takes a slot until actual promotion. Never allow six dependent seats.");
         CheckProvinceOwners(world);
+        CheckCapitalExchange(world,city);
         var small = PioneerFixture(population:699,timber:0,prepareMap:PartitionPlain);
         Check(CityExpansionPatch.PickNeighborProvinceEntry(small.Cities[0])==null,"Early small capitals cannot outgrow their population target.");
         small.Cities[0].Population=700;
@@ -210,6 +211,12 @@ public static partial class RulesChecks
         reserved.Month=1;
         PioneerSettlementSystem.Month(reserved);
         Check(reserved.Pioneers.Count==1,"The last place can be reserved by a real expedition.");
+        var firstColony=reserved.Map.Index(21,16);
+        int activeDistrict=reserved.Map.NaturalProvinces.ProvinceAt(firstColony);
+        Check(!ProvinceSettlementSystem.DesignateProvinceCapital(reserved,origin,firstColony,out _) &&
+            ProvinceSettlementSystem.SplitAdministrativeProvince(reserved,new[]{activeDistrict},firstColony,null,out _)==null &&
+            reserved.Pioneers.Count==1 && ProvinceSettlementSystem.SlotsUsed(origin)==5 && reserved.Cities.Count==1,
+            "A founding party keeps the same departure, jurisdiction and reserved slot during a manual reorganisation.");
         int extra=reserved.Map.Index(26,14);
         if (reserved.Map.NaturalProvinces.ProvinceAt(extra)==reserved.Map.NaturalProvinces.ProvinceAt(reserved.Pioneers[0].DestinationTile))
             extra=reserved.Map.Index(26,18);
@@ -223,6 +230,58 @@ public static partial class RulesChecks
         Check(reserved.Pioneers.Count==0 && origin.Population==12000 && FlatHarvestResources.Of(reserved.Map).CityStock(origin.Id).Wood>=6,
             "Suspended expansion returns families and timber and releases the reservation.");
         Console.WriteLine($"Capital district constraints {checks} passed.");
+    }
+
+    static void CheckCapitalExchange(EmpireWorld world,City capital)
+    {
+        var map=world.Map;
+        int old=capital.Tile, site=map.Index(26,16);
+        var town=RuralSettlementSystem.At(26,16);
+        town.name="白沙村"; town.name_origin=town.name_stem=""; town.named_by_hand=false;
+        town.style="japan"; town.style_by_hand=true; town.walled=false; town.settled_migrants=33;
+        capital.Name="青溪";
+        var data=capital.GetOrCreate();
+        data.map_style="egypt"; data.map_style_by_hand=true; data.plan_walls=1;
+        var stock=FlatHarvestResources.Of(map);
+        var capitalStore=stock.CityStock(capital.Id);
+        HarvestStockpile Warehouse(RuralSettlement village) =>
+            stock.CityStock(OverlandEconomyDirector.StockIdForSite(-village.id,true));
+        var local=Warehouse(town);
+        capitalStore.Gold=19; capitalStore.Grain=42; capitalStore.Wood=32;
+        local.Gold=3; local.Grain=105; local.Wood=14;
+        var oldBoat=stock.FishingFleets[capital.Id]=new FishingFleet { DockTile=old, WaterTile=old+1, HasBoat=true, Cargo=7 };
+        var newBoat=town.fishing_boat=new FishingFleet { DockTile=site, WaterTile=site+1, HasBoat=true, Cargo=5 };
+        double total=capital.Population+town.settled_migrants;
+        Check(!ProvinceSettlementSystem.DesignateProvinceCapital(world,capital,site+1,out _) &&
+            !ProvinceSettlementSystem.DesignateProvinceCapital(world,capital,map.Index(30,16),out _) &&
+            capital.Tile==old && local.Gold==3 && capitalStore.Gold==19 && RuralSettlementSystem.At(26,16)==town,
+            "Cannot bypass a standing seat or fill a sixth slot by moving the capital.");
+        Check(ProvinceSettlementSystem.DesignateProvinceCapital(world,capital,site,out var why),
+            "A full district can exchange its seat with one of the five dependencies. "+why);
+        var former=RuralSettlementSystem.At(old%map.Width,old/map.Width);
+        Check(former!=null && former.name=="青溪" && capital.Tile==site && capital.Tiles[0]==site &&
+            RuralSettlementSystem.ById(town.id)==null && ProvinceSettlementSystem.SlotsUsed(capital)==5,
+            "The previous seat becomes exactly one dependency and the promoted site is unique.");
+        var left=Warehouse(former);
+        Check(left.Gold==19 && left.Grain==42 && left.Wood==32 && capitalStore.Gold==3 &&
+            capitalStore.Grain==105 && capitalStore.Wood==14 && local.Gold==0 && local.Grain==0 && local.Wood==0,
+            "The two warehouses stay at their own locations, without an extra founding grant.");
+        Check(former.fishing_boat==oldBoat && stock.FishingFleets[capital.Id]==newBoat &&
+            former.style=="egypt" && former.style_by_hand && former.walled && data.map_style=="japan" &&
+            data.map_style_by_hand && data.plan_walls==0 && capital.Name=="白沙" && data.former_settlement=="白沙村",
+            "Boats, pending catch, hand-picked styles, walls and the village name follow the actual sites.");
+        Check(total==capital.Population+former.settled_migrants && world.CityAt(old)==capital,
+            "Switching seats does not create or lose migrants.");
+        Check(ProvinceSettlementSystem.DesignateProvinceCapital(world,capital,old,out _) &&
+            stock.FishingFleets[capital.Id]==oldBoat && capitalStore.Gold==19 && capitalStore.Grain==42 &&
+            Warehouse(RuralSettlementSystem.At(26,16)).Gold==3 &&
+            RuralSettlementSystem.At(26,16).fishing_boat==newBoat && ProvinceSettlementSystem.SlotsUsed(capital)==5,
+            "Making the old town capital again does not duplicate any depot, boat or slot.");
+        Check(ProvinceSettlementSystem.DesignateProvinceCapital(world,capital,old+1,out _) &&
+            capital.Tile==old+1 && RuralSettlementSystem.At(old%map.Width,old/map.Width)==null &&
+            ProvinceSettlementSystem.SlotsUsed(capital)==5 && capitalStore.Gold==19,
+            "A move within the same province relocates the single seat and keeps its warehouse.");
+        CheckProvinceOwners(world);
     }
 
     // Follow a real expedition all the way from the fifth booking to an
