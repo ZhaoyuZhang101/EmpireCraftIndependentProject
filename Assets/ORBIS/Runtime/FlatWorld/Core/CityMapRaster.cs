@@ -355,15 +355,95 @@ namespace Orbis.Flat
                     if (detail && mpp < 1.8 && w > .17 && d > .17) Outline(quad, .22, edge, .4);
                 }
                 if (!CityFacility.Waterfront(b.Kind)) { Fill(b.Footprint, pale); Outline(b.Footprint, .42, edge, detail ? .65 : .75); }
-                if (b.Facility.Construction > 0)
+                void School(int tier)
                 {
-                    Part(0, .03, .70, .49, (187, 164, 135));
-                    for (int i = -2; i <= 2; i++) Part(i * .16, .03, .026, .55, edge);
-                    Part(-.24, -.34, .28, .1, colour);
+                    Part(0,.17,.72,.33,colour);
+                    Part(0,.20,.65,.05,pale);
+                    for(int side=-1;side<=1;side+=2)
+                        Part(side*.30,-.15,.16,tier>=2?.35:.18,edge);
+                    if(tier>=3)Part(0,-.34,.29,.13,colour);
+                }
+
+                int stage=b.Facility.Construction;
+                if(stage>0 && b.Kind!=CityBuildingKind.FishingBoat)
+                {
+                    var timber=((byte)126,(byte)86,(byte)54);
+                    var plank=((byte)202,(byte)158,(byte)103);
+                    var concrete=((byte)174,(byte)168,(byte)151);
+                    if(CityFacility.Waterfront(b.Kind))
+                    {
+                        // +side is landward. Sink the first piles at the
+                        // beach, then lay both arms out towards the berth.
+                        // Keep the channel open even on the overview.
+                        Part(0,.34,.84,stage==1?.12:.22,stage==3?colour:plank);
+                        for(int hand=-1;hand<=1;hand+=2)
+                        {
+                            double x=hand*.34;
+                            double reach=stage==1?.22:stage==2?.57:.79;
+                            double width=stage==1?.07:stage==2?.11:.13;
+                            Part(x,.42-reach*.5,width,reach,stage==1?timber:plank);
+                            for(int j=0;j<=stage+1;j++)
+                                Part(x,.32-j*.18,.074,.068,timber);
+                        }
+                        if(stage>=2)Part(-.12,.34,.34,.14,stage==2?timber:edge);
+                        if(stage==3 && b.Kind==CityBuildingKind.NavalDockyard)
+                            for(int j=-2;j<=1;j++)Part(0,j*.135,.41,.046,timber);
+                        return;
+                    }
+                    if(b.Kind is CityBuildingKind.Quarry or CityBuildingKind.GoldMine or CityBuildingKind.IronMine)
+                    {
+                        Part(-.12,.08,.64,.58,stage==1?concrete:colour);
+                        if(stage>=2)
+                        {
+                            Part(-.16,.14,.44,.36,pale);
+                            Part(.26,.06,.08,.43,timber);
+                        }
+                        if(stage>=3)
+                        {
+                            Part(-.18,.18,.24,.16,edge);
+                            Part(.17,-.06,.28,.07,timber);
+                        }
+                        for(int j=0;j<stage;j++)Part(-.29+j*.14,-.30,.11,.09,colour);
+                        return;
+                    }
+                    if(b.Kind==CityBuildingKind.Airbase)
+                    {
+                        double length=.28*stage;
+                        Part(-.45+length*.5,-.19,length,.27,stage==3?edge:concrete);
+                        if(stage>=2)Part(-.18,.23,.32,.28,stage==2?plank:colour);
+                        if(stage==3)Part(.18,.23,.25,.28,plank);
+                        return;
+                    }
+                    bool school=b.Kind==CityBuildingKind.Academy;
+                    bool extension=school && b.Facility.Tier>1;
+                    if(extension)School(b.Facility.Tier-1);
+                    else Part(0,.10,.75,.44,concrete);
+                    // Previously paid classrooms remain visible as the
+                    // new wings go up. Surplus stacks thin out each shift.
+                    for(int i=0;i<4-stage;i++)Part(-.13+i*.13,-.33,.095,.10,plank);
+                    int bays=school?4:3;
+                    for(int i=0;i<=bays;i++)
+                    {
+                        double x=-.34+i*.68/bays;
+                        if(stage==1)
+                        {
+                            Part(x,-.09,.055,.06,timber);
+                            Part(x,.30,.055,.06,timber);
+                        }
+                        else Part(x,.10,.043,.49,timber);
+                    }
+                    if(stage>=2)Part(0,.13,.75,.058,timber);
+                    if(stage==3)
+                    {
+                        Part(-.11,.16,.49,.32,colour);
+                        Part(-.11,.19,.44,.055,pale);
+                        Part(.28,-.18,.16,.19,edge);
+                    }
                     return;
                 }
                 switch (b.Kind)
                 {
+                    case CityBuildingKind.Academy: School(b.Facility.Tier); break;
                     case CityBuildingKind.Barracks:
                         Part(0,.25,.69,.31,colour); Part(-.33,-.13,.17,.4,colour); Part(.33,-.13,.17,.4,colour); break;
                     case CityBuildingKind.ArcheryRange:

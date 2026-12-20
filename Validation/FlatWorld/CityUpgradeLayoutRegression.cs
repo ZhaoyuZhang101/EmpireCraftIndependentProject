@@ -223,9 +223,61 @@ internal static class CityUpgradeLayoutRegression
         Console.WriteLine("Upgrade single cottage 23/95/119 paid shifts, mirrored road orders distinct");
     }
 
+    static void CheckFacilities()
+    {
+        var town=Vacant();var axis=new CityPoint(1,0);
+        int count=0;
+        foreach(var kind in new[]{CityBuildingKind.FishingDock,CityBuildingKind.NavalDockyard,
+            CityBuildingKind.Quarry,CityBuildingKind.IronMine,CityBuildingKind.GoldMine,CityBuildingKind.Academy,
+            CityBuildingKind.Barracks,CityBuildingKind.ArcheryRange,CityBuildingKind.StableFactory,
+            CityBuildingKind.SiegeFoundry,CityBuildingKind.Airbase,CityBuildingKind.FishingBoat})
+        foreach(bool detail in new[]{false,true})
+        {
+            var size=CityFacility.Size(kind);
+            int px=detail?256:80;
+            var b=new CityBuilding{Kind=kind,Axis=axis,Width=size.width,Depth=size.depth,
+                Footprint=CityGeometry.Quad(default,axis,size.width*.5+.5,size.depth*.5+.5)};
+            byte[] Print(int tier,int stage)
+            {
+                b.Facility=new CityFacility(kind,tier,stage);
+                return CityMapRaster.Render(town.city,town.layout,px,40,detail,outpost:b);
+            }
+            var phases=new List<byte[]>();
+            int prior=0;
+            foreach(int stage in new[]{1,2,3,0})
+            {
+                var rgba=Print(1,stage);
+                int covered=0;
+                for(int i=3;i<rgba.Length;i+=4)
+                    if(rgba[i]>0)covered++;
+                Check(covered>0,"empty facility "+kind);
+                if(kind==CityBuildingKind.FishingBoat)
+                    Check(phases.All(p=>p.SequenceEqual(rgba)),"boat borrowed a dock's scaffolding");
+                else
+                    Check(!phases.Any(p=>p.SequenceEqual(rgba)),"indistinct delivery "+kind+" stage "+stage);
+                if(kind==CityBuildingKind.FishingDock)
+                {
+                    Check(covered>prior,$"quay shortened during fitting out at {px}px stage {stage} ({prior} to {covered})");
+                    Check(rgba[((px/2)*px+px/2)*4+3]==0,"quay closed its channel");
+                    prior=covered;
+                }
+                phases.Add(rgba);
+            }
+            if(kind==CityBuildingKind.Academy)
+            {
+                var original=Print(1,0);var second=Print(2,0);var third=Print(3,0);
+                Check(!original.SequenceEqual(second) && !third.SequenceEqual(second) &&
+                    !Print(2,1).SequenceEqual(Print(1,1)),"academy extension erased delivered wings");
+            }
+            count++;
+        }
+        Console.WriteLine($"Upgrade facilities {count} near and distant series, three deliveries, clear berth, vessel unchanged");
+    }
+
     internal static void Run()
     {
         CheckBlock();
+        CheckFacilities();
         CheckSmallTenders();
         var village=Plan(1,500,village:true);
         var town=Plan(2,1800);
