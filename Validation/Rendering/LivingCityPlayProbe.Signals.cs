@@ -297,12 +297,12 @@ namespace Orbis.Flat
         static async Task<bool> FindTownSignals(TownSite town,float scale)
         {
             var view=demo.Streets;
-            if(view.StreetSignals!=null)return true;
+            if(view.StreetSignals?.Arms.Any(s=>s.HasCrossing)==true)return true;
             var arm=view.SurveyOuterSignals(Report);
             if(arm==null)return false;
             await CentreOn(town.Offset(arm.Centre),scale);
             await Wait(()=>demo.InStreets && view.Site.Key==town.Key && view.Plan.Era==5 && view.Paved &&
-                view.StreetSignals?.Incoming(arm.Edge,arm.Node)!=null && view.ResidentCount>0,
+                view.StreetSignals?.Arms.Any(s=>s.HasCrossing)==true && view.ResidentCount>0,
                 "outer pedestrian lights "+town.Key,55);
             await Frames(56);
             return true;
@@ -452,6 +452,11 @@ namespace Orbis.Flat
         static async Task SurveySignals()
         {
             app.SetFieldSaveTestPause(true);
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            var seats=catalogue.Sites.Where(t=>!t.Village && t.Scale>0)
+                .OrderByDescending(t=>t.Population).ThenBy(t=>t.Key).ToArray();
+            site=seats.First(t=>CityViewBuilder.EraOf(t)<=4);
             double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
             app.World.Day+=midday-Math.Floor(midday);
             float angle=Mathf.PI*2/app.World.Width;
@@ -465,7 +470,31 @@ namespace Orbis.Flat
             await Wait(()=>demo.InStreets && view.Plan.Era==5 && view.Paved && view.Site.Key==site.Key,
                 "signal junctions",55);
             await Frames(90);
-            await FindTownSignals(site,ppt*5);
+            async Task<TownSite> SelectSignalSite(int except,int preferred)
+            {
+                foreach(var town in seats.Where(t=>t.Key!=except).OrderByDescending(t=>t.Key==preferred))
+                {
+                    site=town;
+                    float scale=angle/town.Scale;
+                    if(view.Site?.Key!=town.Key)
+                    {
+                        await CentreOn(town.Location,scale*5);
+                        await Wait(()=>demo.InStreets && view.Site?.Key==town.Key && view.Plan?.Era==5 &&
+                            view.Paved,"signal survey "+town.Key,70);
+                        await Frames(60);
+                    }
+                    if(await FindTownSignals(town,scale*5))
+                    {
+                        double noon=.5-town.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                        app.World.Day+=noon-Math.Floor(noon);
+                        Report($"SIGNAL-SELECT city={town.Key} population={town.Population}");
+                        return town;
+                    }
+                }
+                throw new InvalidOperationException("no second town with a controlled zebra in the campaign");
+            }
+            site=await SelectSignalSite(-1,site.Key);
+            ppt=angle/site.Scale;
             var signals=view.StreetSignals;
             view.InspectSignalPaint(Report);
             view.SurveySignalRoutes(Report);
@@ -570,17 +599,9 @@ namespace Orbis.Flat
             }
             await CentreOn(site.Location,ppt*.88f);
             Check(view.StreetSignals==null && view.SignalBatches()==0,"unreleased signal sheet");
-            var catalogue=new TownSiteCatalog(site.City.World);
-            catalogue.Refresh();
-            var busy=catalogue.Sites.Where(s=>!s.Village && s.Key!=site.Key && s.Scale>0)
-                .OrderByDescending(s=>s.Population).First();
+            var busy=await SelectSignalSite(site.Key,-1);
             site=busy;
             float tile=angle/busy.Scale;
-            await CentreOn(busy.Location,tile*5);
-            await Wait(()=>demo.InStreets && view.Site.Key==busy.Key && view.Plan.Era==5 && view.Paved,
-                "metropolitan signals",55);
-            await Frames(60);
-            await FindTownSignals(busy,tile*5);
             var city=view.StreetSignals;
             view.InspectSignalPaint(Report);
             Check(city?.Arms.Count>=3,"missing metropolitan lights");
@@ -644,12 +665,10 @@ namespace Orbis.Flat
             }
             Check(queue && fourWay,"no served circuit or complete four-way in the live survey");
             int compact=0;
-            var order=new[]{25,53,48,12,4,16,33,60};
-            foreach(int key in order.Concat(candidates.Select(t=>t.Key)).Distinct())
+            foreach(var town in candidates)
             {
-                if(!order.Contains(key) && compact>=2)break;
-                var town=catalogue.Sites.FirstOrDefault(s=>s.Key==key);
-                if(town==null || town.Scale<=0)continue;
+                if(compact>=2)break;
+                int key=town.Key;
                 site=town;
                 double noon=.5-town.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);

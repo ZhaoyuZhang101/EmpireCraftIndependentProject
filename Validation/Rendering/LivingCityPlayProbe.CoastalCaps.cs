@@ -191,9 +191,160 @@ namespace Orbis.Flat
             Check(errors==0,"disconnected or unsafe occupied district "+errors);
         }
 
-        // Run against the actual sheet captured in roofs-near. A painted
-        // junction or a road on the opposite side of a bay is not access.
+        // Select actual land-use and shore features, not city IDs. A
+        // province change may put a remote island in its own municipality.
+        // Check both road graphs and the intervening water in that case.
         static async Task CheckCoastalCaps(Func<PlanetLocation,float,Task> focus)
+        {
+            var view=demo.Streets;
+            if(view?.Site?.Key==48 && view.Plan?.Era==5 &&
+                view.Plan.City.Graph.FindNode(new CityPoint(-115.61,-1652.31),.15)>=0 &&
+                view.Plan.City.Graph.FindNode(new CityPoint(-12.59,-815.21),.15)>=0)
+            {await ArchivedCoastalCaps(focus);return;}
+            var catalog=new TownSiteCatalog(demo.Empire);catalog.Refresh();
+            var towns=catalog.Sites.Where(t=>!t.Village && t.Scale>0)
+                .OrderByDescending(t=>t.Population).ThenByDescending(t=>t.RiverScore).ThenBy(t=>t.Key).ToArray();
+            float angle=Mathf.PI*2/app.World.Width;
+            async Task<CityViewResult> Print(TownSite town)
+            {
+                site=town;
+                await CentreOn(site.Location,angle/site.Scale*1.1f);
+                await Wait(()=>demo.CityMaps?.StreetPlan(town.Key)?.Era==5,"coastal print "+town.Key,75);
+                return demo.CityMaps.StreetPlan(town.Key);
+            }
+            int WaterRun(ICityTerrain ground,CityPoint a,CityPoint b)
+            {
+                var axis=(b-a).Normalized;
+                int water=0,longest=0;
+                double distance=(b-a).Length;
+                for(int i=0;i<distance;i++)
+                {
+                    var p=a+axis*i;
+                    water=ground.IsWater(p.X,p.Y)?water+1:0;
+                    longest=Math.Max(longest,water);
+                }
+                return longest;
+            }
+            bool industry=false,island=false;
+            foreach(var owner in towns)
+            {
+                var plan=await Print(owner);
+                var city=plan.City;var g=city.Graph;
+                var ground=(city.Site.Terrain as ICityRoadSurvey)?.StreetGround??city.Site.Terrain;
+                var roads=g.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToArray();
+                if(roads.Length<10)continue;
+                var degree=new int[g.Nodes.Count];
+                var parent=Enumerable.Range(0,g.Nodes.Count).ToArray();
+                int Root(int i){while(parent[i]!=i)i=parent[i]=parent[parent[i]];return i;}
+                foreach(var e in roads)
+                {
+                    degree[e.A]++;degree[e.B]++;
+                    parent[Root(e.B)]=Root(e.A);
+                }
+                var nodes=g.Nodes.Where(n=>degree[n.Id]>0).ToArray();
+                var mainland=Root(nodes.OrderBy(n=>n.P.Length).First().Id);
+                var off=nodes.Where(n=>Root(n.Id)!=mainland).GroupBy(n=>Root(n.Id)).ToArray();
+                var plots=plan.Layout.Lots.SelectMany(l=>l.Buildings).Distinct().ToArray();
+                if(!island && off.Length>0)
+                {
+                    foreach(var piece in off)
+                    {
+                        if(piece.Count()<7)continue;
+                        var at=piece.OrderBy(n=>n.P.Length).First().P;
+                        var shore=nodes.Where(n=>Root(n.Id)==mainland).OrderBy(n=>(n.P-at).Length).First().P;
+                        int water=WaterRun(ground,shore,at);
+                        if(water<=400)continue;
+                        Check(off.Length==1 && roads.All(e=>Root(e.A)==mainland || Root(e.A)==piece.Key),
+                            "isolated mainland roads beside the island");
+                        Check(plots.Any(b=>piece.Any(n=>(n.P-b.Centre).Length<60)),"empty offshore streets");
+                        Report($"OFFSHORE site={owner.Key} islandNodes={piece.Count()} mainland={nodes.Length-piece.Count()} channel={water}m");
+                        island=true;break;
+                    }
+                }
+                if(!industry)
+                {
+                    var works=plan.Layout.Lots.Where(l=>l.Zone==CityZone.Industry)
+                        .SelectMany(l=>l.Buildings).Concat(plots.Where(b=>b.Kind is CityBuildingKind.Factory or CityBuildingKind.Warehouse)).ToArray();
+                    bool Main(StreetNode n)=>Root(n.Id)==mainland;
+                    bool Local(StreetNode n)=>n.Edges.Any(i=>g.Edges[i].Alive && g.Edges[i].Class<=StreetClass.Street);
+                    bool Ring(StreetNode n)=>n.Edges.Count(i=>g.Edges[i].Alive && g.Edges[i].Class==StreetClass.Arterial)==2;
+                    var court=nodes.Where(n=>degree[n.Id]==3 && Local(n) && Main(n)).OrderBy(n=>n.P.Length).FirstOrDefault();
+                    var ring=nodes.Where(n=>degree[n.Id]==2 && Ring(n) && Main(n)).OrderBy(n=>n.P.Length).FirstOrDefault();
+                    var junction=nodes.Where(n=>degree[n.Id]==3 && Local(n) && n.P.Length<demo.CityMaps.StreetRadius(owner.Key)*.85 &&
+                        city.Field.WaterDistanceAt(n.P)<150 && works.Any(b=>(b.Centre-n.P).Length<90))
+                        .OrderBy(n=>city.Field.WaterDistanceAt(n.P)).ThenByDescending(n=>n.P.Length).FirstOrDefault();
+                    if(court!=null && ring!=null && junction!=null)
+                    {
+                        var industrial=works.OrderBy(b=>(b.Centre-junction.P).Length).First();
+                        var grid=roads.Where(e=>e.Class<=StreetClass.Arterial && !e.Bridge)
+                            .OrderBy(e=>CityGeometry.SegmentDistance(industrial.Centre,g.PA(e),g.PB(e),out _)).First();
+                        Check(Main(junction) && Root(grid.A)==mainland && Root(grid.B)==mainland,
+                            "industrial streets cut off from the coast road");
+                        foreach(var n in new[]{court,ring,junction})
+                        foreach(int id in n.Edges)
+                        {
+                            var e=g.Edges[id];
+                            if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                            int next=e.A==n.Id?e.B:e.A;
+                            Check(degree[next]>1 || (n.P-g.P(next)).Length>g.PavedHalfWidth(e.Class)*1.5,
+                                "gate apron or blind end still covers a kerb");
+                        }
+                        Report($"COASTAL site={owner.Key} roads={roads.Length} ring={ring.Id} court={court.Id} industrial={grid.Id} junction={junction.Id}");
+                        WriteCase(owner,plan);
+                        var link=(g.PA(grid)+g.PB(grid))*.5;
+                        await focus(owner.Offset(new Vector2((float)link.X,(float)link.Y)),4.5f);
+                        Shot("coast-industry-link");
+                        await focus(owner.Offset(new Vector2((float)junction.P.X,(float)junction.P.Y)),9.5f);
+                        Shot("coast-industry-end");
+                        Check(view.Site?.Key==owner.Key && view.StreetsOpaque && view.HousesDrawn>0,
+                            "industrial frontage missing from the street view");
+                        industry=true;
+                    }
+                }
+                if(!island)
+                {
+                    // Only test towns inside this chart. A town on the
+                    // far side of the world is not a neighbouring island.
+                    foreach(var other in towns.Where(t=>t.Key!=owner.Key)
+                        .OrderBy(t=>owner.LocalMetres(t.Location).sqrMagnitude))
+                    {
+                        var delta=owner.LocalMetres(other.Location);
+                        if(delta.magnitude>city.Site.HalfExtent)break;
+                        if(delta.magnitude<450)continue;
+                        var far=new CityPoint(delta.x,delta.y);
+                        int channel=WaterRun(ground,default,far);
+                        if(channel<=400)continue;
+                        var remote=await Print(other);
+                        var og=remote.City.Graph;
+                        var connected=new HashSet<int>();var pending=new Queue<int>();
+                        int start=og.Nodes.Where(n=>og.Degree(n.Id)>0).OrderBy(n=>n.P.Length).First().Id;
+                        connected.Add(start);pending.Enqueue(start);
+                        while(pending.Count>0)
+                        {
+                            int at=pending.Dequeue();
+                            foreach(int id in og.Nodes[at].Edges)
+                            {
+                                var e=og.Edges[id];
+                                if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                                int next=e.A==at?e.B:e.A;
+                                if(connected.Add(next))pending.Enqueue(next);
+                            }
+                        }
+                        Check(connected.Count>=7 && remote.Layout.Lots.Any(l=>l.Buildings.Count>0),
+                            "lost inhabited offshore neighbourhood");
+                        Check(!demo.Roads.Links.Any(l=>l.Open && l.Road?.StreetJoin!=null &&
+                            (l.A.Key==owner.Key && l.B.Key==other.Key || l.B.Key==owner.Key && l.A.Key==other.Key)),
+                            "unsurveyed street over an open channel");
+                        Report($"OFFSHORE towns={owner.Key}/{other.Key} islandNodes={connected.Count} channel={channel}m");
+                        island=true;break;
+                    }
+                }
+                if(industry && island)break;
+            }
+            Check(industry && island,"missing industrial coast, historic ring or inhabited offshore streets");
+        }
+
+        static async Task ArchivedCoastalCaps(Func<PlanetLocation,float,Task> focus)
         {
             var view=demo.Streets;
             Check(view.Site.Key==48 && view.Plan.Era==5,"lost the coastal audit town");

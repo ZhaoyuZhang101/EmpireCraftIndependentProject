@@ -140,11 +140,12 @@ namespace Orbis.Flat
             bool testedEntry=false;
             bool streetsClear=true;
             int controlled=0;
-            foreach(int key in new[]{48,5,66,68,16,30,56})
+            foreach(var target in catalogue.Sites.Where(t=>!t.Village && t.Scale>0)
+                .OrderByDescending(t=>t.Population).ThenByDescending(t=>t.RiverScore).ThenBy(t=>t.Key))
             {
-                if((key==16 || key==30 || key==56) && controlled>=2)break;
-                var target=catalogue.Sites.Find(x=>x.Key==key);
-                Check(target!=null && target.Scale>0,"missing pedestrian city "+key);
+                if(controlled>=2)break;
+                int key=target.Key;
+                site=target;
                 double noon=.5-target.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);
                 float span=Mathf.PI*2/app.World.Width/target.Scale;

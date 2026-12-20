@@ -351,10 +351,11 @@ namespace Orbis.Flat
             int shots=0,lights=0;
             try
             {
-                foreach(int key in new[]{66,16,68,5,23,28,53})
+                foreach(var target in catalog.Sites.Where(t=>!t.Village && t.Scale>0)
+                    .OrderByDescending(t=>t.Population).ThenByDescending(t=>t.RiverScore).ThenBy(t=>t.Key))
                 {
-                    site=catalog.Sites.FirstOrDefault(x=>x.Key==key);
-                    if(site==null)continue;
+                    site=target;
+                    int key=site.Key;
                     double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                     app.World.Day+=noon-Math.Floor(noon);
                     await CentreOn(site.Location,93);
