@@ -115,6 +115,31 @@ namespace Orbis.Flat
                         for(int sign=-1;sign<=1;sign+=2)
                             b.Box(sign*.71f,height+.07f,(i-4)*1.38f,.39f,.62f,.83f,stone);
                     break;
+                case WatchPiece.GuardLanding:
+                    // The fixed abutment, raised clear of the tidal water.
+                    // Its rear edge connects to the sill, beside the chains.
+                    b.Box(0,.025f,.05f,1.88f,.31f,2.94f,baseStone,1.73f,2.82f);
+                    b.Box(0,.335f,.05f,1.92f,.135f,2.9f,cap);
+                    b.Box(0,.47f,-1.26f,1.92f,.34f,.32f,stone);
+                    b.Box(0,.81f,-1.26f,1.99f,.09f,.38f,cap);
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        b.Box(s*.78f,.47f,-1.22f,.33f,.72f,.36f,baseStone);
+                        b.Box(s*.78f,1.19f,-1.22f,.39f,.105f,.41f,cap);
+                        if(close)b.Box(s*.78f,.48f,-.22f,.26f,.18f,1.63f,stone);
+                    }
+                    // A narrow postern into the tower gives the lookout a
+                    // route back indoors when the deck is raised.
+                    b.Box(0,.465f,1.56f,1.17f,2.14f,.47f,baseStone);
+                    b.Box(0,.47f,1.308f,.91f,1.99f,.065f,timber);
+                    b.Box(0,2.58f,1.56f,1.37f,.23f,.58f,cap);
+                    if(close)
+                    {
+                        for(int j=-1;j<=1;j++)b.Box(j*.21f,.47f,1.26f,.023f,1.97f,.04f,Charred);
+                        for(int j=0;j<2;j++)b.Box(0,.74f+j*1.42f,1.249f,.86f,.08f,.055f,Iron);
+                        b.Box(.26f,1.38f,1.21f,.095f,.15f,.12f,Bronze);
+                    }
+                    break;
                 case WatchPiece.Moat:
                     // Stone edging, pinched banks at the ends and a darker lip
                     // under the lifting deck. Authored in the same street plane.
@@ -131,6 +156,8 @@ namespace Orbis.Flat
                         if(!close)continue;
                         for(int j=-2;j<=2;j++)
                         {
+                            // The inner shore sits under the fixed bays.
+                            if(tier!=0 && j>=0)continue;
                             float n=j*1.1f+sign*(j%3)*.09f;
                             float x=sign*(7.01f+Mathf.Sin(j*13+sign)*.14f);
                             b.Box(x,.121f,n,.46f,.13f+.07f*Mathf.Cos(j*11),.38f,0x716c56,.27f,.24f);

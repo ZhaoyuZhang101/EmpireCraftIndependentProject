@@ -51,15 +51,18 @@ namespace Orbis.Flat
             if(first<0)return;
             surveyedGates.TryGetValue(gate.Centre,out var works);
             if(works.Water)return;
-            // A court wall or raised deck takes up the tower apron. Move the
-            // sentries to the two dry reveals between the grille and the hinge.
+            // Prefer the fixed abutments at broad drawbridges. A narrow
+            // crossing needs both posts in the reveals behind the hinge.
+            float half=(float)gate.Width*.5f;
             bool sheltered=works.Court || works.Bridge || works.Compact;
-            float offset=(float)gate.Width*.5f+(sheltered?-.68f:tier==1?1.1f:2.24f);
+            float offset=half+(sheltered?-.68f:tier==1?1.1f:2.24f);
             float reach=CityStreetRampartArt.Width(tier)*.5f+
                 (sheltered?.84f:tier==1?.59f:2.34f);
             for (int side=-1;side<=1 && first<duty.Count;side+=2)
             {
-                var pos=at+rot*new Vector3(side*offset,.082f,-reach);
+                var local=works.Landings(half) ? works.Landing(side,half)+Vector3.up*.47f :
+                    new Vector3(side*offset,.082f,-reach);
+                var pos=at+rot*local;
                 var member=duty[first++];
                 if (!frame.Visible(pos,4)) continue;
                 WatchDrawn++;

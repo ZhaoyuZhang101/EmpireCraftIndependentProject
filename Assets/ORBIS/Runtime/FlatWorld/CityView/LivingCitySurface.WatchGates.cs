@@ -18,6 +18,10 @@ namespace Orbis.Flat
             public readonly bool Bridge,Water,Compact;
             public readonly float DeckStart,PoolScale,CourtLength;
             public bool Court => CourtLength>0;
+            // Both fixed bays must fit entirely inside the surveyed apron.
+            // They belong to the gate, even when the garrison has left.
+            public bool Landings(float half)=>Bridge && !Court && !Compact && PoolScale*8.31f>=half+3.1f;
+            public Vector3 Landing(int sign,float half)=>new(sign*(half+1.55f),0,-DeckStart-1.32f);
             public GateWorks(float court,bool bridge,bool water,bool compact,float start,float poolScale)
             { CourtLength=court;Bridge=bridge;Water=water;Compact=compact;DeckStart=start;PoolScale=poolScale; }
         }
@@ -294,12 +298,16 @@ namespace Orbis.Flat
             {
                 var hinge=Pos(0,.069f,-works.DeckStart);
                 var spin=rot*Quaternion.Euler(77*(1-phase.Bridges),0,0);
-                Enqueue(WatchModel(WatchPiece.Moat,0,detail),
+                bool landings=works.Landings(half);
+                Enqueue(WatchModel(WatchPiece.Moat,landings?1:0,detail),
                     Matrix4x4.TRS(Pos(0,0,-works.DeckStart-3.14f),rot,new Vector3(works.PoolScale,1,1)));
                 Ripple(Pos(0,.156f,-works.DeckStart-3.14f),rot*(Vector3.right*(7.44f*works.PoolScale)),rot*(Vector3.forward*2.87f));
                 Enqueue(WatchModel(WatchPiece.Bridge,0,detail),Matrix4x4.TRS(hinge,spin,scale));
                 for(int sign=-1;sign<=1;sign+=2)
                 {
+                    if(landings)
+                        Enqueue(WatchModel(WatchPiece.GuardLanding,0,detail),
+                            Matrix4x4.TRS(at+rot*works.Landing(sign,half),rot,Vector3.one));
                     var link=hinge+spin*new Vector3(sign*3.82f*k,.33f,-5.88f);
                     Chain(Pos(sign*half,h-.16f,-works.DeckStart+.34f),link,detail);
                 }

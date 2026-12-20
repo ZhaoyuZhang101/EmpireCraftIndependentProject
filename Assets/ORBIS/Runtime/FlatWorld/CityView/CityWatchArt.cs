@@ -8,7 +8,7 @@ namespace Orbis.Flat
     internal enum WatchPiece
     {
         Scorched, Shell, Ruin, Scaffold, Materials, Hearth,
-        Grille, Windlass, Bell, Bridge, Chain, Pier, Arcade, Passage, Moat, WaterGate,
+        Grille, Windlass, Bell, Bridge, Chain, Pier, Arcade, Passage, Moat, GuardLanding, WaterGate,
         Cresset, Bastion, Keep, BeaconPlinth, DrainArch, SalvagePlanks, WatchFire,
         Pole, Lamp, Lantern, Clapper, Lighter, PatrolTrim, Headlamps, TailLamps, Beacons, Neon, Foundry, RoofLight,
         Derrick, Sheave, Cable, Sling, Plank, Ashlar, Ration, Course, Hod, Rushes, LooseDebris, FallenFooting
