@@ -837,13 +837,18 @@ namespace Orbis.Flat
                 // puts a different town at the former benchmark location.
                 bool channel=false;
                 if(channelTown<0)
-                foreach(var section in spans.Where(d=>!d.Marine && d.WaterLength>6 && d.WaterLength<90)
-                    .OrderBy(d=>(d.Start+d.End).Length))
+                foreach(var section in spans.Where(d=>!d.Marine && d.WaterLength>6 &&
+                    (d.WaterLength<90 || site.District!=null))
+                    .OrderBy(d=>d.WaterLength>=90).ThenBy(d=>(d.Start+d.End).Length))
                 {
                     int surveyed=0,water=0,coarse=0,mean=0,staged=0;
                     var centre=(section.Start+section.End)*.5;
                     if(centre.Length>=demo.CityMaps.StreetRadius(id))continue;
-                    for(int j=-52;j<=53;j++)
+                    // Retain the 106 one-metre samples on narrow rivers.
+                    // A wider district crossing needs both banks in the
+                    // transect, including at least eight metres of dry margin.
+                    int radius=section.WaterLength<90?52:(int)Math.Ceiling(section.WaterLength*.5)+8;
+                    for(int j=-radius;j<=radius+1;j++)
                     {
                         var at=centre+section.Axis*j;
                         var l=site.Offset(new Vector2((float)at.X,(float)at.Y));
@@ -880,7 +885,10 @@ namespace Orbis.Flat
                         if(FlatGeographicSurface.WaterAt(map,new FlatSeaPoint(l.Longitude*180/Math.PI,l.Latitude*180/Math.PI))==WaterKind.River)coarse++;
                     }
                     Report($"Channel cross-section #{id} edge={section.Edge} survey={surveyed} mean={mean} " +
-                        $"staged={staged} surface={water} coarse grid={coarse} deck={section.Length:F2}m");
+                        $"staged={staged} surface={water} coarse grid={coarse} deck={section.Length:F2}m samples={2*radius+2}");
+                    if(section.WaterLength>=90)
+                        Check(Math.Abs(surveyed-section.WaterLength)<=3 && 2*radius+2-surveyed>=12,
+                            "district transect missed an abutment or a bank");
                     Check(mean>5 && water>5 && Math.Abs(surveyed-mean)<=3 && Math.Abs(staged-water)<=3,
                         "mouth bridge differs from the surveyed banks or seasonal surface");
                     channel=true;channelTown=id;break;

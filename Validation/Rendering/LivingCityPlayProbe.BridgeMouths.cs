@@ -72,13 +72,23 @@ namespace Orbis.Flat
             {
                 app.SetFieldSaveTestPause(true);
                 bool found=false;
+                CityBridge expected=default;
                 foreach(var candidate in catalog.Sites.Where(t=>!t.Village && t.Scale>0)
                     .OrderByDescending(t=>t.RiverScore).ThenByDescending(t=>t.Population).ThenBy(t=>t.Key))
                 {
                     site=candidate;
                     await CentreOn(site.Location,Mathf.PI*2/app.World.Width/site.Scale*1.1f);
                     await Wait(()=>demo.CityMaps?.StreetPlan(site.Key)?.Era==5,"bridge plan "+site.Key,75);
-                    if(!ServedBridge(demo.CityMaps.StreetPlan(site.Key),out _))continue;
+                    var survey=demo.CityMaps.StreetPlan(site.Key);
+                    var graph=survey.City.Graph;
+                    foreach(var span in survey.Layout.Bridges.Where(x=>!x.Flyover))
+                    {
+                        var arm=graph.Edges[span.Edge];
+                        Report($"SURVEY #{site.Key} edge={arm.Id} {arm.Class} wet={span.WaterLength:F1}m " +
+                            $"radius={(span.Start+span.End).Length*.5:F1}m degree={graph.Degree(arm.A)}/{graph.Degree(arm.B)} " +
+                            $"dry={DryDelivery(graph,arm,arm.A):F1}/{DryDelivery(graph,arm,arm.B):F1}m");
+                    }
+                    if(!ServedBridge(survey,out expected))continue;
                     found=true;break;
                 }
                 Check(found,"no served four-lane bridge on the current campaign map");
@@ -86,7 +96,12 @@ namespace Orbis.Flat
                 double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);
                 float ppt=Mathf.PI*2/app.World.Width/site.Scale;
-                nav.BeginTownView(site.Location,ppt*2.35f,app.CalendarDay);
+                // A surveyed crossing may sit well beyond the opening frame.
+                // Keep the archived city-centre pixels unchanged for its gate check.
+                var targetCentre=(expected.Start+expected.End)*.5;
+                var cameraAt=targetCentre.Length<180?site.Location:site.Offset(
+                    new Vector2((float)targetCentre.X,(float)targetCentre.Y)*CityViewTerrain.TownMetresPerCityMetre);
+                nav.BeginTownView(cameraAt,ppt*2.35f,app.CalendarDay);
                 await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==key && demo.Streets.Paved &&
                     demo.Streets.StreetsOpaque && demo.Streets.Plan.Era==5,"daylight bridges "+key,90);
                 app.SetFieldSaveTestPause(false);
@@ -95,6 +110,8 @@ namespace Orbis.Flat
                 var plan=demo.Streets.Plan;
                 var g=plan.City.Graph;
                 Check(ServedBridge(plan,out var deck),"active road sheet lost its bridge");
+                Check((deck.Start-expected.Start).Length<.02 && (deck.End-expected.End).Length<.02,
+                    "the bridge moved between the map and the street");
                 var crossing=g.Edges[deck.Edge];
                 Shot("mouths-"+key);
                 WriteCase(owner,plan);
