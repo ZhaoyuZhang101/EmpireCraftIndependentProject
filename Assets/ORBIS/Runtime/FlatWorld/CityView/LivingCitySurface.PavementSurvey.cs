@@ -24,7 +24,7 @@ namespace Orbis.Flat
                 city=view.plan;
                 segments=view.ownWalks;
                 ground=new CityViewTerrain.GroundRevision(view.Town);
-                water=new uint[Math.Min(segments.Count,16384)];
+                water=new uint[Math.Min(segments.Count,24576)];
                 // A dense district can now exceed 10,000 clipped walks. Match
                 // the shore prefix rather than discarding all precomputed welds
                 // at 8193 rows. A* still creates only its live local nodes.
@@ -34,12 +34,15 @@ namespace Orbis.Flat
             internal bool Matches(LivingCitySurface view) =>
                 city==view.plan && segments==view.ownWalks && view.Town!=null && ground.Matches(view.Town);
 
-            internal void Advance(LivingCitySurface view)
+            internal void Advance(LivingCitySurface view,bool stationary)
             {
                 if(ready==water.Length)return;
                 using var section=measureShore.Auto();
-                long deadline=Clock.GetTimestamp()+Clock.Frequency/1800;
-                int end=Math.Min(ready+384,water.Length);
+                // A stable view has time to survey dense multi-lane kerbs.
+                // On a moving wheel keep the shorter original time slice.
+                bool stable=stationary && water.Length>8192;
+                long deadline=Clock.GetTimestamp()+Clock.Frequency/(stable?1200:1800);
+                int end=Math.Min(ready+(stable?640:384),water.Length);
                 while(ready<end)
                 {
                     var (a,b,_)=segments[ready];
@@ -86,6 +89,7 @@ namespace Orbis.Flat
         {
             var ppm=frame.PixelsPerMetre;
             bool leaving=ppm<previousWalkScale;
+            bool stable=ppm==previousWalkScale;
             previousWalkScale=ppm;
             if(Town==null || plan.Era<4 || ownWalks==null || ppm<2.25f ||
                 Town.TerrainProbeOverride!=null || routes!=null)
@@ -96,7 +100,7 @@ namespace Orbis.Flat
             if(ppm>=3.2f || leaving)return;
             if(upcomingPavement==null || !upcomingPavement.Matches(this))
                 upcomingPavement=new PavementSurvey(this);
-            upcomingPavement.Advance(this);
+            upcomingPavement.Advance(this,stable);
         }
     }
 }

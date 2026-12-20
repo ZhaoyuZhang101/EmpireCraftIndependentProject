@@ -32,6 +32,7 @@ namespace Orbis.Flat
         internal object ArtTicket=>activeArt;
         internal Mesh PavingTicket=>streetBed;
         internal Mesh SparePavingTicket=>alternateBed;
+        internal long StreetPayload=>SpareBytes(streetBed,bridgeCasters);
         internal Mesh ReusableShape=>activeArt?.Houses.FirstOrDefault(m=>m) ??
             activeArt?.Walls.Values.FirstOrDefault(m=>m) ?? activeArt?.Yards.Values.FirstOrDefault(m=>m);
 
@@ -246,12 +247,13 @@ namespace Orbis.Flat
             var original=city.PavingTicket;
             var spare=city.SparePavingTicket;
             bool prewarmed=spare!=null;
+            long coarseBytes=city.StreetPayload;
             uint triangles=city.PavingTris;
             await CentreOn(site.Location,ppt*4.55f);
             await Wait(()=>city.PavingSettled(false),"fine streets");
             Check(city.SurveyObjects.Equals(survey) && city.PavingTris>triangles,"detail replaced a street survey");
             if(prewarmed)Check(city.PavingTicket==spare,"prewarmed paving was not reused");
-            Report($"PAVING triangles={triangles}/{city.PavingTris} walks={fine.Footways.Count} crossings={fine.Crossings.Count} bridges={fine.BuiltBridges} prewarmed={prewarmed}");
+            Report($"PAVING triangles={triangles}/{city.PavingTris} walks={fine.Footways.Count} crossings={fine.Crossings.Count} bridges={fine.BuiltBridges} prewarmed={prewarmed} bytes={coarseBytes}/{city.StreetPayload}");
             await CentreOn(site.Location,ppt*4.45f);
             await Wait(()=>city.PavingSettled(true),"coarse streets on reversal");
             Check(city.SurveyObjects.Equals(survey) && city.PavingTris==triangles,"reversed street detail lost its survey");

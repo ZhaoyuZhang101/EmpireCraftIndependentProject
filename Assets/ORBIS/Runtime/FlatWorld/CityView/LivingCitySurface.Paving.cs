@@ -15,8 +15,13 @@ namespace Orbis.Flat
         const float FinePavingPpm=4.5f;
         int warmPavingAt;
 
-        static bool FitsSpare(Mesh bed,Mesh cast) =>
-            bed && bed.vertexCount+(cast ? cast.vertexCount : 0)<=160000;
+        // Position + normal + colour + metre, pavement and marking UVs.
+        // Bound the actual payload including the worst-case 32-bit indices,
+        // not a vertex proxy that rejects medium districts with full bevels.
+        static long SpareBytes(Mesh bed,Mesh cast) =>
+            60L*bed.vertexCount+4L*bed.GetIndexCount(0)+
+            (cast ? 12L*cast.vertexCount+4L*cast.GetIndexCount(0) : 0);
+        static bool FitsSpare(Mesh bed,Mesh cast) => bed && SpareBytes(bed,cast)<=20L*1024*1024;
 
         void ReleaseAlternateBed()
         {
