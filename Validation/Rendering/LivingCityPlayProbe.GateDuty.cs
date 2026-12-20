@@ -594,9 +594,24 @@ namespace Orbis.Flat
                 await Frames(2);
                 var hurt=view.CheckDuty(unit.id);
                 Check(hurt.active==3 && hurt.posted<=3 && hurt.visible<=3,"stale slots after battle losses");
+                var dry=view.Rings.First(r=>r.Rank==0);
+                var span=Enumerable.Range(0,20).Select(dry.HitSpan).Where(view.CanPractice)
+                    .OrderBy(s=>CityPoint.Distance(s.Centre,gate.Centre)).First();
+                await CentreOn(site.Offset(new Vector2((float)span.Centre.X,(float)span.Centre.Y)*
+                    CityViewTerrain.TownMetresPerCityMetre),ppt*26);
+                Check(view.ToggleExercise(span.Section),"a pair of real soldiers could not train");
+                for(int i=0;i<36;i++)
+                    view.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,.1f,view.Town,.1f);
+                var exercise=view.CheckDuty(unit.id);
+                Check(view.Exercising && exercise.active==3 && exercise.visible<=3 &&
+                    view.WallGuardCount==1 && view.WallOpponents==1,"unfunded training pair");
+                Shot("gate-duty-drill");
                 EC.CorpsSystem.Casualties(unit,4);
                 await Frames(2);
+                Check(!view.Exercising && view.WallGuardCount==0 && view.WallOpponents==0 &&
+                    !view.ToggleExercise(span.Section),"empty roll continued to damage a practice wall");
                 Check(view.CheckDuty(unit.id)==(0,0,0,0),"guard remained after annihilation");
+                Report($"DRILL section={span.Section} roll=3 defenders=1 partners=1 lost=3 resumed=False");
                 Report($"DUTY #{unit.id} empty=0 supplied={supplied} marching=0 afterLoss={hurt} annihilated=0");
             }
             finally

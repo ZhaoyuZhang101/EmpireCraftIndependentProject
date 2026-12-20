@@ -53,10 +53,13 @@ namespace Orbis.Flat
             foreach(var ring in rings)
             {
                 if(ring.Rank!=taken) continue;
-                float height=CityStreetRampartArt.Height(Tier(ring)),w=CityStreetRampartArt.Width(Tier(ring));
+                int rated=Tier(ring);
                 foreach(var part in ring.Spans)
                 {
                     if(part.Gate>=0 || !frame.Visible(P(part.Centre),18)) continue;
+                    var course=ring.SpanStage(part,Damage(ring))==0 ? plan.Layout.WallAt(part.Centre) : default;
+                    int tier=course.TierOf(rated);
+                    float height=CityStreetRampartArt.Height(tier)*course.Height,w=CityStreetRampartArt.Width(tier);
                     var local=Quaternion.Inverse(Quaternion.LookRotation(-P(part.Outside),Vector3.up));
                     var at=new Ray(local*(ray.origin-P(part.Centre)),local*ray.direction);
                     var bounds=new Bounds(Vector3.up*(height*.5f),new Vector3((float)part.Length,height+1.5f,w+.6f));
@@ -106,7 +109,8 @@ namespace Orbis.Flat
                 // Pencil marks for this view only. Do not touch the campaign post,
                 // the shared paper plan, inventories, unit orders or casualty counts.
                 float age=streetTime-onset;
-                if(active!=null || Town.UnderSiegeBlockade || age>=24) ClearAssault();
+                if(active!=null || Town.UnderSiegeBlockade || age>=24 ||
+                    TownWallDefense.PresentInfantry(site.City,site.Key,site.Tile)<2) ClearAssault();
                 else
                 {
                     exerciseStage=age>=13 ? 3 : age>=11 ? 2 : age>=9 ? 1 : 0;
@@ -180,8 +184,12 @@ namespace Orbis.Flat
         {
             if(!Engaged || front==null || contact.Length<=0 || actors==null ||
                 frame.PixelsPerMetre<2.8f || !frame.Visible(P(contact.Centre),23))return;
-            int tier=Tier(front);
-            float height=CityStreetRampartArt.Height(tier),width=CityStreetRampartArt.Width(tier);
+            // A reinforcing crew can leave the parapet at the old height
+            // while the next course goes up. Keep the steps and both files
+            // on the same masonry that DrawWalls presented this frame.
+            var course=lastStage==0 ? plan.Layout.WallAt(contact.Centre) : default;
+            int tier=course.TierOf(Tier(front));
+            float height=CityStreetRampartArt.Height(tier)*course.Height,width=CityStreetRampartArt.Width(tier);
             var outwards=P(contact.Outside);
             var edge=P((contact.B-contact.A).Normalized);
             var at=P(contact.Centre);
@@ -208,7 +216,7 @@ namespace Orbis.Flat
                     {
                         Enqueue(Part(WallPart.Steps,tier),Matrix4x4.TRS(
                             pos-outwards*(width*.5f+3.12f),Quaternion.LookRotation(-outwards,Vector3.up),
-                            new Vector3(.72f,1,.92f)));
+                            new Vector3(.72f,course.Height,.92f)));
                         bool atTop=TownWallEncounter.AtParapet(age,i);
                         Soldier(duty[i],Matrix4x4.TRS(guard,facing,Vector3.one),Exercising?"演练守城":"城墙防守",false,
                             arrive<1?"walk":atTop?"atk1":"guard",
