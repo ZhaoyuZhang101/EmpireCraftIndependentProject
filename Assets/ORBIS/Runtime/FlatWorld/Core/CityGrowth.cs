@@ -193,6 +193,9 @@ namespace Orbis.Flat
                 PruneEmptyRimLoops(Graph,Field);
                 LimitBends();
                 PruneConnectedStubs();
+                // Removing the final short grid arms can expose a right
+                // angle where a four-way intersection used to be.
+                EaseNewAvenues();
                 // A short return road may have been the only access at
                 // this end of a clipped belt. Recheck before fitting ramps.
                 if(Era==5)CityAvenueConnections.FinishBelt(Graph);

@@ -56,11 +56,13 @@ internal static class CityBoulevardRegression
         CheckStationFronts();
         CheckThroughWidths();
         CheckClippedTurn();
+        CheckGridArcs();
         CheckClippedCross();
         CheckForeshoreService();
         int count=args.Length>1?int.Parse(args[1]):160;
         if(count<=0)throw new ArgumentOutOfRangeException(nameof(count));
         int streets=0,addresses=0,bridges=0,express=0,secondary=0,blind=0,empty=0,walks=0,drift=0,stubs=0;
+        var bends=new BendSurvey();
         for(int i=0;i<count;i++)
         {
             int shape=i%4,seed=i/4;
@@ -97,7 +99,7 @@ internal static class CityBoulevardRegression
             }
             var roads=g.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToList();
             foreach(var e in roads){nodes[Root(e.A)]=Root(e.B);degree[e.A]++;degree[e.B]++;}
-            CheckPublishedBends(g,degree,i);
+            CheckPublishedBends(g,degree,i,bends);
             var parts=roads.GroupBy(e=>Root(e.A)).OrderByDescending(z=>z.Sum(e=>(g.PB(e)-g.PA(e)).Length)).ToArray();
             streets+=roads.Count;
             addresses+=houses.Length;
@@ -136,6 +138,8 @@ internal static class CityBoulevardRegression
                 }
             }
         }
+        Console.WriteLine($"Measured two-arm curves: arterial n={bends.Avenues} Rmin={bends.MinAvenue:F3}m "+
+            $"expressway n={bends.Belts} Rmin={bends.MinBelt:F3}m");
         Console.WriteLine($"Coastal districts towns={count} roads={streets} buildings={addresses} bridges={bridges} "+
             $"additional districts={secondary} without addresses={empty} beltways={express} blind={blind} "+
             $"walks={walks} stubs={stubs} reprint or access failures={drift}");
@@ -143,7 +147,13 @@ internal static class CityBoulevardRegression
             throw new Exception("coastal street survey failed: check addresses, ring ends, promenade access and reprints");
     }
 
-    static void CheckPublishedBends(CityStreetGraph g,int[] degree,int key)
+    sealed class BendSurvey
+    {
+        public double MinAvenue=double.PositiveInfinity,MinBelt=double.PositiveInfinity;
+        public int Avenues,Belts;
+    }
+
+    static void CheckPublishedBends(CityStreetGraph g,int[] degree,int key,BendSurvey survey)
     {
         foreach(var n in g.Nodes)
         {
@@ -153,6 +163,12 @@ internal static class CityBoulevardRegression
             if(kind!=arms[1].Class || kind!=StreetClass.Arterial && kind!=StreetClass.Expressway ||
                arms.Any(e=>e.Bridge))continue;
             double radius=g.BendRadius(n.Id,arms[0],arms[1]);
+            if(double.IsNaN(radius))throw new Exception("undefined curve at "+n.P);
+            if(double.IsInfinity(radius))continue;
+            if(kind==StreetClass.Arterial)
+            { survey.Avenues++; survey.MinAvenue=Math.Min(survey.MinAvenue,radius); }
+            else
+            { survey.Belts++; survey.MinBelt=Math.Min(survey.MinBelt,radius); }
             if(radius+.0001<(kind==StreetClass.Expressway?85:40))
                 throw new Exception($"Published {kind} bend at coast {key} {n.P} radius {radius:F2}");
         }
@@ -527,6 +543,59 @@ internal static class CityBoulevardRegression
 
     // A cropped plan can stop two perpendicular avenues just shy
     // of the same corner. Check the whole turn before adding either arm.
+    static void CheckGridArcs()
+    {
+        foreach(var mode in new[]{"grid","flat","short","water","cliff","border","old","past","bridge",
+            "station","protected","third","rail","exit"})
+        foreach(int sign in new[]{-1,1})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var land=new WardTerrain{Limit=mode};
+            var site=new CitySite{Terrain=land,HalfExtent=260};
+            var city=new CityGrowth(site){Era=5};
+            var g=city.Graph;g.Generation=4;
+            var a=new CityPoint(mode=="short"?12:-95,0);
+            var p=new CityPoint(48,0);
+            var b=mode=="flat"?new CityPoint(177,3):new CityPoint(48,sign*125);
+            void Road(CityPoint x,CityPoint y,byte era)=>g.InsertSurveyed(reverse?y:x,reverse?x:y,StreetClass.Arterial,era);
+            Road(a,p,(byte)(mode=="old"?3:5));Road(p,b,5);
+            if(mode=="past")g.Edges[0].Born--;
+            if(mode=="bridge")g.Edges[0].Bridge=true;
+            var centre=new CityPoint(36,12*sign);
+            if(mode=="station")city.Station=centre;
+            if(mode=="protected")(g.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(centre,new CityPoint(1,0),3,3));
+            if(mode=="third")g.InsertSurveyed(p,new CityPoint(159,0),StreetClass.Street,5);
+            if(mode=="rail")g.InsertSurveyed(centre-new CityPoint(5,0),centre+new CityPoint(5,0),StreetClass.Rail,5);
+            if(mode=="exit")site.ReserveRightOfWay(p,p+new CityPoint(100,0),5);
+            var before=g.Encode();
+            int made=city.EaseNewAvenues();
+            if(mode!="grid")
+            {
+                if(made!=0 || !before.SequenceEqual(g.Encode()))throw new Exception("moved protected grid turn "+mode);
+                continue;
+            }
+            if(made!=1 || g.FindNode(p,.1)>=0 || g.FindNode(a,.01)<0 || g.FindNode(b,.01)<0 ||
+               g.Edges.Count(e=>e.Alive)!=13)throw new Exception("right angled grid corner was not rounded");
+            int samples=0;
+            foreach(var n in g.Nodes.Where(z=>g.Degree(z.Id)==2))
+            {
+                var arms=n.Edges.Select(id=>g.Edges[id]).Where(e=>e.Alive).ToArray();
+                double radius=g.BendRadius(n.Id,arms[0],arms[1]);
+                if(radius<40)throw new Exception("short grid arc "+radius);
+                if(Math.Abs(radius-41)<.0001)samples++;
+                foreach(var e in arms)
+                {
+                    double chord=(g.PA(e)-g.PB(e)).Length;
+                    if(e.A==g.FindNode(a,.01) || e.B==g.FindNode(b,.01))continue;
+                    if(chord>6 || 41-Math.Sqrt(41*41-chord*chord*.25)>.12)throw new Exception("coarse grid arc");
+                }
+            }
+            var saved=g.Encode();
+            if(samples!=10 || city.EaseNewAvenues()!=0 || !saved.SequenceEqual(g.Encode()) ||
+               !saved.SequenceEqual(CityStreetGraph.Decode(saved).Encode()))throw new Exception("unstable grid turn");
+        }
+    }
+
     static void CheckClippedTurn()
     {
         foreach(string mode in new[]{"open","reverse","modern","shore","pinch","rail-root","verge","skinny","away","old","gate","bridge",

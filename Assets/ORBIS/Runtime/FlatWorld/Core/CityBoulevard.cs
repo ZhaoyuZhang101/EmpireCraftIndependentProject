@@ -103,6 +103,86 @@ namespace Orbis.Flat
             return line;
         }
 
+        // Two newly surveyed grid lines sometimes meet at the last cell of
+        // a district. A large circumcircle through their distant ends does
+        // not make the right angle between them a driveable curve. Insert a
+        // true tangent arc before the street plan is published to builders.
+        // Never move an inherited alignment or a published junction.
+        internal int EaseNewAvenues()
+        {
+            var g=Graph;
+            if(Era<4 || g.Survey==null)return 0;
+            int count=g.Nodes.Count,made=0;
+            for(int i=0;i<count;i++)
+            {
+                if(g.Degree(i)!=2)continue;
+                StreetEdge first=null,second=null;
+                foreach(int id in g.Nodes[i].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e.Bridge || e.Class!=StreetClass.Arterial || e.Era<4 || e.Era>Era ||
+                       e.Born!=g.Generation)continue;
+                    if(first==null)first=e;else second=e;
+                }
+                if(second==null || first.Era!=second.Era)continue;
+                int before=first.A==i?first.B:first.A,after=second.A==i?second.B:second.A;
+                var a=g.P(before);var p=g.P(i);var b=g.P(after);
+                var u=p-a;var v=b-p;
+                double dot=CityPoint.Dot(u.Normalized,v.Normalized);
+                if(dot>Math.Cos(10*Math.PI/180) || dot<-.5)continue;
+                const double radius=AvenueMinimum+1;
+                double angle=Math.Acos(dot);
+                double reach=radius*Math.Tan(angle*.5);
+                double width=g.PavedHalfWidth(first.Class);
+                if(Math.Min(u.Length,v.Length)<reach+width+.5 ||
+                   Site.PlannedExit(p,width+1) || Protected(before) || Protected(after))continue;
+                bool Protected(int node)
+                {
+                    foreach(int id in g.Nodes[node].Edges)
+                    {
+                        var e=g.Edges[id];
+                        if(e.Alive && (e.Bridge || g.IsSlipArm(e,node)))return true;
+                    }
+                    return false;
+                }
+                double turn=Math.Sign(CityPoint.Cross(u,v));
+                var left=p-u.Normalized*reach;
+                var right=p+v.Normalized*reach;
+                var centre=left+u.Normalized.Perp*(turn*radius);
+                int steps=Math.Max(2,(int)Math.Ceiling(angle*radius/6));
+                var path=new CityPoint[steps+1];
+                path[0]=left;
+                bool clear=true;
+                for(int k=1;k<=steps && clear;k++)
+                {
+                    var x=path[k-1];
+                    var y=path[k]=k==steps?right:centre+(left-centre).Rotate(turn*angle*k/steps);
+                    if(!CityAvenueConnections.DryShoulders(g,x,y,first.Class) ||
+                       RimReserved(x,y,width+.25,null,null,null)){clear=false;break;}
+                    foreach(int id in g.EdgesNear(x,y,width+20))
+                    {
+                        if(id==first.Id || id==second.Id)continue;
+                        var other=g.Edges[id];
+                        var start=g.PA(other);var end=g.PB(other);
+                        double gap=width+g.PavedHalfWidth(other.Class)+.25;
+                        if(CityGeometry.Intersect(x,y,start,end,out _,out _) ||
+                           CityGeometry.SegmentDistance(x,start,end,out _)<gap ||
+                           CityGeometry.SegmentDistance(y,start,end,out _)<gap ||
+                           CityGeometry.SegmentDistance(start,x,y,out _)<gap ||
+                           CityGeometry.SegmentDistance(end,x,y,out _)<gap)
+                        {clear=false;break;}
+                    }
+                }
+                if(!clear)continue;
+                first.Alive=second.Alive=false;
+                g.InsertSurveyed(a,left,first.Class,first.Era);
+                for(int k=1;k<=steps;k++)g.InsertSurveyed(path[k-1],path[k],first.Class,first.Era);
+                g.InsertSurveyed(right,b,second.Class,second.Era);
+                made++;
+            }
+            return made;
+        }
+
         // Older streets, including returns too tight for a 40 m fillet,
         // retain their survey and frontage. Only widen a bend when both
         // of its arms can actually carry the proposed road class. Never
