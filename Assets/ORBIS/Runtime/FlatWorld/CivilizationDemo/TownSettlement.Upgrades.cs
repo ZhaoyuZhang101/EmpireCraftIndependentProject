@@ -21,7 +21,7 @@ namespace Orbis.Flat
             {
                 int population=Site?.Population??0;
                 if(population==0 || UnderSiegeBlockade)return 0;
-                if(UpgradeSchedule?.Funded==true || districtPlan.Pending)
+                if(UpgradeSchedule?.Funded==true)
                     return MunicipalRoster(population);
                 return ConstructionShift(population);
             }
@@ -65,7 +65,8 @@ namespace Orbis.Flat
         bool IssueUpgrade(int wood,int stone)
         {
             City owner=Site.City;
-            if(owner?.Realm==null || !owner.Alive || owner.World.CityAt(Site.Tile)!=owner)return false;
+            if(owner?.Realm==null || !owner.Alive || WorkWorld==null ||
+                owner.World.Map!=WorkWorld || owner.World.CityAt(Site.Tile)!=owner)return false;
             // The expedition's endowment belongs to the local store. Wood,
             // stone and any later consignments are also on the parent books.
             if(Village && FlatHarvestResources.TryGetExisting(WorkWorld,out var state))
@@ -130,7 +131,8 @@ namespace Orbis.Flat
             bool live=jobId!=0 && sheet?.MatchesUpgrade(work)==true &&
                 (building!=null?building.UpgradeActive(work.Phase):
                     work.Phase>0 && work.Phase<CityLayout.OpenUpgradeRoads);
-            assigned=live && work.Funded && !UnderSiegeBlockade && Site?.Population>0?
+            assigned=live && work.Funded && !UnderSiegeBlockade && Site?.Population>0 &&
+                !TownWallDefense.TryGetContact(Site.City,Site.Key,Site.Tile,out _)?
                 Math.Min(activeUpgradeHands,MunicipalRoster(Site.Population)):0;
             progress=live?work.Progress:0;
             return live;
@@ -162,13 +164,10 @@ namespace Orbis.Flat
             if(b.ContractIndex>=0)return PaidOrder(b,out jobId,out assigned,out progress);
             if(facility!=null && facility.Kind>=CityBuildingKind.Barracks && facility.Kind<=CityBuildingKind.Airbase)
                 return MilitaryOrder(facility,out jobId,out assigned,out progress);
-            if(facility==null && !b.DistrictWorks)return false;
-            long key=(long)Math.Round(b.Centre.X*1000);
-            long slot=(long)Math.Round(b.Centre.Y*1000);
-            jobId=unchecked((long)CityRng.Hash((uint)Site.Key,key,slot))|1;
-            if(UnderSiegeBlockade || Site.Population<=0)return true;
-            assigned=ConstructionShift(Site.Population);
-            if(b.DistrictWorks && !districtPlan.Pending)assigned=0;
+            if(b.Renovation==null)return false;
+            var remodel=b.Renovation;
+            jobId=remodel.Job;target=remodel.Target;storeys=remodel.To;
+            RenovationOrder(remodel,out assigned,out progress);
             return true;
         }
     }

@@ -549,14 +549,54 @@ namespace Orbis.Flat
                 await Wait(()=>win.Shown.Assessment.Districts.At(place).Policy==DistrictPolicy.Finance && win.MapReady,"order visible",140);
                 var pending=win.Shown.Assessment;
                 Check(pending.Approved>0 && pending.Enhanced==0,"unfunded tower or empty order");
-                town.DoDistrictShift(0,420,1);
-                await Wait(()=>win.Shown.Assessment.Enhanced>0 && win.MapReady,"funded renewal",125);
+                int delivered=depot.Wood,stone=depot.Stone;
+                depot.Wood=0;
+                Check(town.DoDistrictShift(0,60,1)==0 && town.Districts.At(place).Work==0 &&
+                    town.OwesDistrictSupply,"district worked without its initial timber");
+                depot.Wood=delivered;depot.Stone=0;
+                town.DoDistrictShift(60,128,1);
+                Check(town.Districts.At(place).Work==40 && town.OwesDistrictSupply && depot.Wood==delivered-2,
+                    "no stop at second material delivery");
+                await Wait(()=>win.Shown.Assessment.Districts.At(place).Work==40 && win.MapReady,"district stopped for stone",150);
+                var paused=win.Shown.Layout.Lots.SelectMany(l=>l.Buildings).Where(b=>b.Renovation!=null).ToArray();
+                Check(paused.Length>0 && paused.All(b=>town.TryConstructionOrder(b,out _,out var hands,out _,out _,out _) &&
+                    hands==0),"unpaid district was still employing workers");
+                Save("atlas-stone");
+                depot.Stone=stone;
+                town.DoDistrictShift(128,130,1);
+                Check(depot.Stone==stone-1 && depot.Wood==delivered-3 && !town.OwesDistrictSupply,
+                    "no payment on new delivery");
+                var next=paused[0];
+                Check(town.TryConstructionOrder(next,out long job,out int crew,out float progress,out var product,out int floors) &&
+                    job==next.Renovation.Job && crew>0 && progress>0 && product==next.Renovation.Target &&
+                    floors==next.Renovation.To,"resumed crew detached from the approved address");
+                var invoice=town.CaptureWork();
+                town.RestoreWork(invoice);
+                town.DoDistrictShift(130,131,8);
+                Check(depot.Stone==stone-1 && depot.Wood==delivered-3,"district billed again on reload");
+                Report($"REZONE cash=0 held=40 workers=0->{crew} active={paused.Length} order={job} target={product}/{floors}");
+                town.DoDistrictShift(131,551,1);
+                await Wait(()=>win.Shown.Assessment.Districts.At(place).Work==160 &&
+                    !win.Shown.Assessment.Districts.Pending && win.Shown.Assessment.Enhanced>0 && win.MapReady,"funded renewal",125);
                 await Frames(5);Save("atlas-completed");
                 var ready=win.Shown.Assessment;
                 var copy=town.DistrictFixture();
                 var bytes=town.CaptureWork();copy.RestoreWork(bytes);
                 Check(bytes.SequenceEqual(copy.CaptureWork()) && original.SequenceEqual(win.Shown.City.Graph.Encode()),"renewal changed road alignment or ledger");
                 Report($"RENEW area={covered} approved={pending.Approved} enhanced={ready.Enhanced} industry={ready.Relocated} time={town.Districts.At(place).Work} saved={bytes.Length}");
+                Check(depot.Wood==delivered-10 && depot.Stone==stone-6 && town.Districts.AutomaticWork==160,
+                    "incorrect final district and general programme costs");
+                string[] Heights()=>win.Shown.Layout.Lots.SelectMany(l=>l.Buildings).Select(b=>$"{b.Centre}/{b.Kind}/{b.Storeys}").ToArray();
+                var accepted=Heights();
+                Check(town.AssignDistrict(place,260,DistrictPolicy.Inherit),"unable to withdraw policy after acceptance");
+                await Wait(()=>win.Shown.Assessment.Districts.At(place).Policy==DistrictPolicy.Inherit && win.MapReady,
+                    "map reflects lifted policy",150);
+                Check(accepted.SequenceEqual(Heights()),"removing zoning erased completed homes");
+                var historic=town.CaptureWork();
+                copy.RestoreWork(historic);
+                Check(historic.SequenceEqual(copy.CaptureWork()),"retired district not carried through a town save");
+                Report($"REZONE retired={accepted.Length} timber={delivered}->{depot.Wood} stone={stone}->{depot.Stone} saved={historic.Length}");
+                Save("atlas-retired");
             }
             finally
             {

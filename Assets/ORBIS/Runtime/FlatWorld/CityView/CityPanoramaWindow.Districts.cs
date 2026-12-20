@@ -187,12 +187,24 @@ namespace EmpireCraft.UI
             if(district.Policy!=DistrictPolicy.Inherit)
                 policyNote.text+=$"  ·  {district.Work:0.#} / {CityDistrictPlan.Complete} 人日";
             else if(current.Renewal)policyNote.text+=$"  ·  更新 {current.AutomaticWork:0.#} 人日";
+            if(CanEdit && current.Pending)
+            {
+                if(settlement.UpgradeSchedule?.Pending==true)policyNote.text+="  ·  等候街区交付";
+                else if(settlement.OwesDistrictSupply)
+                {
+                    double at=current.CurrentWork;
+                    policyNote.text+=$"  ·  待领料  木 {CityDistrictPlan.TimberFor(at)}  石 {CityDistrictPlan.StoneFor(at)}";
+                }
+                else if(district.Policy!=DistrictPolicy.Inherit && district.Permit!=current.CurrentPermit)
+                    policyNote.text+="  ·  排队中";
+                else policyNote.text+="  ·  已领料";
+            }
             order.style.display=CanEdit?DisplayStyle.Flex:DisplayStyle.None;
             footprint.Clear();
             if(CanEdit)
             {
                 bool remove=Brush==DistrictPolicy.Inherit;
-                bool future=(Brush==DistrictPolicy.Finance || Brush==DistrictPolicy.Relocate) && liveEra<4;
+                bool future=(Brush==DistrictPolicy.Finance || Brush==DistrictPolicy.Relocate) && settlement.AcceptedEra<4;
                 var centre=remove?district.Centre:lot.Centre;
                 double extent=remove?district.Radius:Radius;
                 radius.SetEnabled(!remove);
@@ -217,7 +229,7 @@ namespace EmpireCraft.UI
                 areaNote.text=future?"金融核心和重工外迁在近代开放。":full?"片区已满，请先撤销一处。":
                     same?"此处已执行相同政策。":footprint.Count==0?"这里没有可撤销的片区。":
                     $"覆盖 {footprint.Count} 块地  ·  可改造 {targets} 块\n已划 {current.Count} / {CityDistrictPlan.Limit} 处  ·  "+
-                    (remove?"撤销所选地块的整片政策":targets==0?"本期无可改造地块":"按实际工日分期施工");
+                    (remove?"保留已建房屋，在建工程收尾":targets==0?"本期无可改造地块":"按实际工日分期施工");
             }
             else policyNote.text+=Scripted || shownKey!=liveEra?"  ·  预演只读":"  ·  聚落只读";
             UpdateSelection();
@@ -230,7 +242,7 @@ namespace EmpireCraft.UI
             try
             {
                 if(!settlement.AssignDistrict(lot.Centre,Radius,Brush))return false;
-                alert.text=Brush==DistrictPolicy.Inherit?"已撤销该片区。":"已登记，施工随城市时间推进。";
+                alert.text=Brush==DistrictPolicy.Inherit?"已撤销政策，已建房屋保留。":"已登记，工人领料后分期施工。";
                 Reassess();nextSurvey=0;
                 return true;
             }

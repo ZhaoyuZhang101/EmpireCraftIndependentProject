@@ -126,8 +126,16 @@ namespace Orbis.Flat
             int phase=b.Construction>0?b.Construction:b.Facility?.Construction??0;
             if(Town!=null && Town.TryConstructionOrder(b,out long job,out int hands,out float progress,
                 out var target,out int storeys,plan.Layout))
+            {
+                if(b.Renovation is CityRenovation active)
+                    return new SiteOrder(b,job,hands,target,CityModernModels.WorkLevels(target,active.Floors(progress)),
+                        active.Section(progress));
                 return new SiteOrder(b,job,hands,target,CityModernModels.WorkLevels(target,storeys),
                     WorkSection(phase,progress,b.Demolishing));
+            }
+            if(b.Renovation is CityRenovation saved)
+                return new SiteOrder(b,saved.Job,0,saved.Target,
+                    CityModernModels.WorkLevels(saved.Target,saved.Floors(saved.Published)),saved.Section(saved.Published));
             // Adjacent sheets can be published without a live settlement.
             // Keep their recorded phase visible, without borrowing a crew.
             return new SiteOrder(b,b.UpgradeJob,0,b.Kind,CityModernModels.WorkLevels(b.Kind,b.Storeys),

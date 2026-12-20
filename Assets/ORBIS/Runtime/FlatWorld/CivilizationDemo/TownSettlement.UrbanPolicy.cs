@@ -6,7 +6,8 @@ namespace Orbis.Flat
     internal sealed partial class TownSettlement
     {
         CityDistrictPlan districtPlan=CityDistrictPlan.Empty;
-        double districtWork, nextDistrictPhase;
+        double districtWork;
+        internal int AcceptedEra=>UpgradeSchedule?.Built.Era??CityViewBuilder.EraOf(Site);
 
         // Fractional shifts are saved even between mesh phases. In steady
         // state no district array is allocated on a simulation tick.
@@ -16,18 +17,16 @@ namespace Orbis.Flat
 
         void InstallDistricts(CityDistrictPlan next)
         {
-            districtPlan=next??CityDistrictPlan.Empty;
+            var updated=next??CityDistrictPlan.Empty;
+            if(districtPlan.Signature!=updated.Signature && UpgradeSchedule!=null)UpgradeRevision++;
+            districtPlan=updated;
             districtWork=0;
-            double cursor=districtPlan.AutomaticWork;
-            for(int i=0;i<districtPlan.Count;i++)
-                if(districtPlan[i].Work<CityDistrictPlan.Complete){cursor=districtPlan[i].Work;break;}
-            nextDistrictPhase=10-cursor%10;
         }
 
         internal bool AssignDistrict(CityPoint point,double radius,DistrictPolicy policy)
         {
             if(!CanPlanDistricts)return false;
-            if((policy==DistrictPolicy.Finance || policy==DistrictPolicy.Relocate) && CityViewBuilder.EraOf(Site)<4)return false;
+            if((policy==DistrictPolicy.Finance || policy==DistrictPolicy.Relocate) && AcceptedEra<4)return false;
             var previous=Districts;
             var next=previous.Assign(point,radius,policy);
             if(ReferenceEquals(previous,next) || previous.Signature==next.Signature)return false;
@@ -42,7 +41,8 @@ namespace Orbis.Flat
         double DistrictShift(double from,double day,int rate,ref double daylight,double recovery)
         {
             if(rate<=0 || !CanPlanDistricts || Site.Population<=0 || day<=from)return 0;
-            if(!districtPlan.Renewal && Site.Population>=6000 && CityViewBuilder.EraOf(Site)>=(Site.District==null?5:2))
+            if(UpgradeSchedule?.Pending==true)return 0;
+            if(!districtPlan.Renewal && Site.Population>=6000 && AcceptedEra>=(Site.District==null?5:2))
                 InstallDistricts(Districts.BeginRenewal());
             if(!districtPlan.Pending || UnderSiegeBlockade ||
                TownWallDefense.TryGetContact(Site.City,Site.Key,Site.Tile,out _))return 0;
@@ -53,16 +53,29 @@ namespace Orbis.Flat
             double available=Math.Max(0,daylight-recovery);
             if(available==0)return 0;
             double unit=shift*.5/hands;
-            double used=Math.Min(districtPlan.Remaining-districtWork,available*.5/unit);
-            districtWork+=used;
-            if(districtWork+1e-9>=nextDistrictPhase)
+            var deliver=supplyUpgrade??=IssueUpgrade;
+            var next=districtPlan.Build(available*.5/unit,ref districtWork,deliver,out double used);
+            if(!ReferenceEquals(districtPlan,next))
             {
-                // Place an exact boundary on the same side of the phase when
-                // several sub-frame operations round a few ulps below it.
-                double boundary=Math.Round((districtWork-nextDistrictPhase)/10)*10+nextDistrictPhase;
-                InstallDistricts(districtPlan.Advance(Math.Abs(boundary-districtWork)<1e-9?boundary:districtWork));
+                districtPlan=next;
+                UpgradeRevision++;
             }
             return used*unit;
+        }
+
+        internal bool OwesDistrictSupply=>districtPlan.Pending &&
+            CityDistrictPlan.NeedsSupply(districtPlan.CurrentWork+districtWork);
+        bool RenovationOrder(CityRenovation job,out int assigned,out float progress)
+        {
+            assigned=0;progress=job.Published;
+            if(districtPlan.CurrentPermit!=job.Permit || UpgradeSchedule?.Pending==true ||
+                Site.Population<1 || UnderSiegeBlockade ||
+                TownWallDefense.TryGetContact(Site.City,Site.Key,Site.Tile,out _))return false;
+            double current=districtPlan.CurrentWork+districtWork;
+            if(current<=job.Start || current>=job.Finish)return false;
+            progress=job.Progress(current);
+            if(!OwesDistrictSupply)assigned=RecoveryHands(Site.Population);
+            return true;
         }
     }
 }

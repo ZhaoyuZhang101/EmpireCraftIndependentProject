@@ -144,6 +144,62 @@ internal static class CityZoningRegression
         Test(cleaner && smokier,"pollution did not move from the old factory to the receiving site");
         Console.WriteLine($"Fixed census {census} half-built={work.Building} renewed={after.Enhanced} relocated={newPlants} receivers={underway.Building}");
     }
+    static void CheckReassignment(CityGrowth city,CityPoint centre,CityDistrictPlan finish,ZoningAndLandValueEngine high)
+    {
+        // Work in the existing neighbourhood must survive a policy change.
+        CityBuilding[] Buildings(CityDistrictPlan plan)=>
+            ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),plan,true).Parcels
+                .SelectMany(p=>p.Lot.Buildings).ToArray();
+        var before=high.Parcels.SelectMany(p=>p.Lot.Buildings).ToArray();
+        string Shape(CityBuilding b)=>$"{b.Kind}/{b.Storeys}/{b.Construction}";
+        var pending=CityDistrictPlan.Empty.Assign(centre,260,DistrictPolicy.Finance);
+        double left=0;
+        int wood=0,stone=0;
+        bool Pay(int w,int s)
+        {
+            if(wood<w || stone<s)return false;
+            wood-=w;stone-=s;return true;
+        }
+        var frozen=pending.Build(240,ref left,Pay,out double idle);
+        Test(ReferenceEquals(frozen,pending) && idle==0 && left==0,"unfunded district");
+        wood=2;
+        var first=frozen.Build(3.875,ref left,Pay,out double firstDays);
+        Test(firstDays==3.875 && left==firstDays && wood==0 && ReferenceEquals(first,pending),"first material receipt");
+        first=Reload(first.Advance(left));
+        left=0;
+        var stopped=first.Build(200,ref left,Pay,out double nextDays);
+        Test(firstDays+nextDays==40 && stopped.CurrentWork==40 && left==0,"insufficient stone did not stop at delivery boundary");
+        wood=4;stone=4;
+        for(int frame=0;frame<997;frame++)stopped=stopped.Build(120.0/997,ref left,Pay,out _);
+        Test(!stopped.Pending && left==0 && wood==1 && stone==1 && stopped.Signature==finish.Signature,
+            "district batching or shift costs changed");
+        var lift=Reload(finish.Assign(centre,260,DistrictPolicy.Inherit));
+        Test(lift.Count==0 && !lift.Pending,"retired policy is still live");
+        Test(Buildings(lift).Select(Shape).SequenceEqual(before.Select(Shape)),"lifting a financial rule demolished paid buildings");
+        var replace=Reload(finish.Assign(centre,260,DistrictPolicy.Historic));
+        Test(Buildings(replace).Select(Shape).SequenceEqual(before.Select(Shape)),"unfunded rezoning changed existing heights");
+        var middle=Buildings(replace.Advance(50));
+        var after=Buildings(replace.Advance(160));
+        int cut=0;
+        for(int i=0;i<middle.Length;i++)
+            if(before[i].Storeys>4 && after[i].Storeys==4)
+            {
+                Test(middle[i].DistrictWorks && middle[i].Construction>0,"a former tower changed without builders");
+                cut++;
+            }
+        Test(cut>0,"historic rule did not commission retrofits");
+        var part=CityDistrictPlan.Empty.Assign(centre,260,DistrictPolicy.Finance).Advance(22.5);
+        var cancel=Reload(part.Assign(centre,260,DistrictPolicy.Inherit));
+        Test(Buildings(part).Select(Shape).SequenceEqual(Buildings(cancel).Select(Shape)),
+            "a partly erected shell vanished on cancellation");
+        var safe=Buildings(cancel.Advance(160));
+        Test(!safe.Any(b=>b.Construction>0),"retired scaffold never made safe");
+        var auto=CityDistrictPlan.Empty.BeginRenewal().Advance(160);
+        Test(Buildings(auto).Select(Shape).SequenceEqual(Buildings(auto.Assign(centre,260,DistrictPolicy.Finance)).Select(Shape)),
+            "assignment undid delivered automatic works");
+        Console.WriteLine($"Reassignment preserves signed work, {cut} tower retrofits");
+    }
+
     public static void Run()
     {
         CheckSmokeSources();
@@ -166,6 +222,7 @@ internal static class CityZoningRegression
         var forest=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),
             CityDistrictPlan.Empty.Assign(home.Centre,320,DistrictPolicy.Eco).Advance(800));
         var high=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),finish,true);
+        CheckReassignment(city,home.Centre,finish,high);
         var conserved=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),seal.Advance(800),true);
         var mid=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),split,true);
         int greener=0,quieter=0,permits=0,highrises=0,protectedCount=0,relocated=0;

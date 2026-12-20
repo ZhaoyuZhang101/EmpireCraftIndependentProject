@@ -15,6 +15,16 @@ namespace Orbis.Flat
         public readonly CityPoint Centre;
         public readonly double Radius, Work;
         public readonly DistrictPolicy Policy;
+        public long Permit
+        {
+            get
+            {
+                if(Policy==DistrictPolicy.Inherit)return -1;
+                long h=unchecked((long)CityRng.Hash((ulong)BitConverter.DoubleToInt64Bits(Radius)+(uint)Policy,
+                    BitConverter.DoubleToInt64Bits(Centre.X),BitConverter.DoubleToInt64Bits(Centre.Y)));
+                return (h&long.MaxValue)|1;
+            }
+        }
         public CityDistrict(CityPoint centre,double radius,DistrictPolicy policy,double work)
         {
             if(!(centre.Length<=8192 && radius>=30 && radius<=1600 && work>=0 && work<=CityDistrictPlan.Complete)
@@ -31,7 +41,7 @@ namespace Orbis.Flat
 
     // Snapshots are read by raster jobs and never modified after publication.
     // Only a change of work phase invalidates the city's retained meshes.
-    public sealed class CityDistrictPlan
+    public sealed partial class CityDistrictPlan
     {
         public const int Complete=160,Limit=32;
         public const int Header=0x31545a44; // DZT1
@@ -44,18 +54,30 @@ namespace Orbis.Flat
         public readonly bool Pending;
         public readonly double AutomaticWork, Remaining;
         public readonly bool Renewal;
-        public bool HasOrders=>Renewal || zones.Length>0;
-        public CityDistrictPlan BeginRenewal()=>Renewal ? this : new CityDistrictPlan(zones,true,0);
+        public bool HasOrders=>Renewal || zones.Length>0 || archive.Length>0;
+        public CityDistrictPlan BeginRenewal()=>Renewal ? this : new CityDistrictPlan(zones,true,0,archive);
 
-        CityDistrictPlan(CityDistrict[] input,bool renewal=false,double automaticWork=0)
+        CityDistrictPlan(CityDistrict[] input,bool renewal=false,double automaticWork=0,
+            PriorOrder[] prior=null,int lastStart=Complete)
         {
             if(!(automaticWork>=0 && automaticWork<=Complete))throw new InvalidDataException("Invalid redevelopment progress");
             Renewal=renewal;
             AutomaticWork=automaticWork;
             Remaining=renewal ? Complete-automaticWork : 0;
             zones=input;
+            archive=prior??Array.Empty<PriorOrder>();
+            LastStart=lastStart;
             long key=0;
             void Add(long v)=>key=unchecked(key*1000033+v);
+            if(archive.Length!=0)
+            {
+                Add(HistoricalHeader);
+                foreach(var order in archive)
+                {
+                    Add(order.Area.Permit);Add(order.LastStart);Add((int)order.Area.Work/10);
+                    Remaining+=Complete-order.Area.Work;
+                }
+            }
             if(renewal){Add(RenewalHeader);Add((int)automaticWork/10);}
             foreach(var z in zones)
             {
@@ -74,13 +96,17 @@ namespace Orbis.Flat
         public CityDistrictPlan Assign(CityPoint centre,double radius,DistrictPolicy policy)
         {
             var next=new List<CityDistrict>(zones);
+            var retained=archive;
             for(int i=next.Count-1;i>=0;i--)
             {
                 var d=next[i];
                 if(!d.Includes(centre))continue;
-                if(policy==DistrictPolicy.Inherit){next.RemoveAt(i);break;}
-                if((centre-d.Centre).Length>2)break;
-                if(d.Radius==radius && d.Policy==policy)return this;
+                if(policy!=DistrictPolicy.Inherit)
+                {
+                    if((centre-d.Centre).Length>2)break;
+                    if(d.Radius==radius && d.Policy==policy)return this;
+                }
+                if(d.Work>=10)retained=Retire(d);
                 next.RemoveAt(i);break;
             }
             if(policy!=DistrictPolicy.Inherit)
@@ -88,11 +114,23 @@ namespace Orbis.Flat
                 if(next.Count>=Limit)throw new InvalidOperationException("片区已满，可先撤销一处政策。");
                 next.Add(new CityDistrict(centre,radius,policy,0));
             }
-            return next.Count==0 && !Renewal ? Empty : new CityDistrictPlan(next.ToArray(),Renewal,AutomaticWork);
+            return next.Count==0 && !Renewal && retained.Length==0 ? Empty :
+                new CityDistrictPlan(next.ToArray(),Renewal,AutomaticWork,retained);
         }
         public CityDistrictPlan Advance(double labourDays)
         {
             if(!Pending || !(labourDays>0) || double.IsInfinity(labourDays))return this;
+            var historic=archive;
+            for(int i=0;i<historic.Length && labourDays>0;i++)
+            {
+                var earlier=historic[i];
+                double delta=Math.Min(Complete-earlier.Area.Work,labourDays);
+                if(delta<=0)continue;
+                if(ReferenceEquals(historic,archive))historic=(PriorOrder[])archive.Clone();
+                var z=earlier.Area;
+                historic[i]=new PriorOrder(new CityDistrict(z.Centre,z.Radius,z.Policy,z.Work+delta),earlier.LastStart);
+                labourDays-=delta;
+            }
             var next=zones.Length==0 ? zones : (CityDistrict[])zones.Clone();
             // Work orders are funded in chronological order. Finishing one
             // batch gives its unused fraction to the next, never to all at once.
@@ -104,22 +142,37 @@ namespace Orbis.Flat
                 next[i]=new CityDistrict(z.Centre,z.Radius,z.Policy,z.Work+delta);labourDays-=delta;
             }
             double resumed=Renewal ? Math.Min(Complete,AutomaticWork+labourDays) : 0;
-            return new CityDistrictPlan(next,Renewal,resumed);
+            return new CityDistrictPlan(next,Renewal,resumed,historic);
         }
         public void Write(BinaryWriter w)
         {
+            if(archive.Length!=0)
+            {
+                w.Write(HistoricalHeader);
+                w.Write((ushort)archive.Length);
+                foreach(var item in archive)
+                {
+                    WriteArea(w,item.Area);
+                    w.Write((byte)item.LastStart);
+                }
+            }
             w.Write(Renewal ? RenewalHeader : Header);
             if(Renewal)w.Write(AutomaticWork);
             w.Write((byte)zones.Length);
-            foreach(var z in zones)
-            {
-                w.Write(z.Centre.X);w.Write(z.Centre.Y);w.Write(z.Radius);
-                w.Write((byte)z.Policy);w.Write(z.Work);
-            }
+            foreach(var z in zones)WriteArea(w,z);
         }
         public static CityDistrictPlan Read(BinaryReader r)
         {
             int tag=r.ReadInt32();
+            PriorOrder[] prior=null;
+            if(tag==HistoricalHeader)
+            {
+                int count=r.ReadUInt16();
+                if(count<1 || count>MaxHistory)throw new InvalidDataException("Invalid zoning archive size");
+                prior=new PriorOrder[count];
+                for(int i=0;i<count;i++)prior[i]=new PriorOrder(ReadArea(r),r.ReadByte());
+                tag=r.ReadInt32();
+            }
             if(tag!=Header && tag!=RenewalHeader)throw new InvalidDataException("Unknown district data");
             bool renewal=tag==RenewalHeader;
             double automaticWork=renewal ? r.ReadDouble() : 0;
@@ -127,8 +180,8 @@ namespace Orbis.Flat
             if(n>Limit)throw new InvalidDataException("Excess municipal districts");
             var zones=new CityDistrict[n];
             for(int i=0;i<n;i++)
-                zones[i]=new CityDistrict(new CityPoint(r.ReadDouble(),r.ReadDouble()),r.ReadDouble(),(DistrictPolicy)r.ReadByte(),r.ReadDouble());
-            return n==0 && !renewal ? Empty : new CityDistrictPlan(zones,renewal,automaticWork);
+                zones[i]=ReadArea(r);
+            return n==0 && !renewal && prior==null ? Empty : new CityDistrictPlan(zones,renewal,automaticWork,prior);
         }
     }
 }

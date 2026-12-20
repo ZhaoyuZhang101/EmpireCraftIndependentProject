@@ -43,15 +43,26 @@ namespace Orbis.Flat
         public static ZoningAndLandValueEngine Survey(CityGrowth city,CityLayout lots,CityDistrictPlan districts=null,bool redevelop=false,CountryMarket market=default)
         {
             if(city==null || lots==null)throw new ArgumentNullException();
-            var survey=new ZoningAndLandValueEngine(city,lots,districts??CityDistrictPlan.Empty,market);
-            if(!redevelop || city.Era<2 || city.Site.UnwalledVillage || city.Contracts!=null || !survey.Districts.HasOrders)
-                return survey;
-            survey.Renew();
+            var plan=districts??CityDistrictPlan.Empty;
+            if(!redevelop || city.Era<2 || city.Site.UnwalledVillage || city.Contracts!=null || !plan.HasOrders)
+                return new ZoningAndLandValueEngine(city,lots,plan,market);
+            int signed=0,working=0,enhanced=0,moved=0;
+            if(plan.HasEarlierWorks)
+                foreach(var prior in plan.EarlierWorks())
+                {
+                    var fabric=new ZoningAndLandValueEngine(city,lots,prior,market);
+                    fabric.Renew();
+                    signed+=fabric.Approved;working+=fabric.Building;
+                    enhanced+=fabric.Enhanced;moved+=fabric.Relocated;
+                }
+            var survey=new ZoningAndLandValueEngine(city,lots,plan,market)
+                {Approved=signed,Building=working,Enhanced=enhanced,Relocated=moved};
+            if(!plan.HasEarlierWorks || plan.Count!=0)survey.Renew();
             if(survey.Relocated==0 && survey.Enhanced==0)return survey;
             // Commuters, services and pollution must follow the completed
             // addresses. Use the original pre-works appraisal to select them
             // and survey the new fabric once; never run renewal recursively.
-            return new ZoningAndLandValueEngine(city,lots,survey.Districts)
+            return new ZoningAndLandValueEngine(city,lots,survey.Districts,market)
             {
                 Approved=survey.Approved, Building=survey.Building,
                 Enhanced=survey.Enhanced, Relocated=survey.Relocated
@@ -260,18 +271,21 @@ namespace Orbis.Flat
         {
             // Only the saved work ledger can advance a building. Repainting
             // a frozen census, zooming or changing a policy never grants time.
-            int Progress(Assessment parcel)=>(int)(parcel.District.Policy==DistrictPolicy.Inherit
-                ? Districts.AutomaticWork : parcel.District.Work)/10*10;
-            bool Ready(CityBuilding b,int worked,int lag,int phase=30)
+            bool Ready(CityBuilding b,CityDistrict order,CityBuildingKind target,int levels,int lag,int phase=30)
             {
+                if(Districts.LastStart<=lag || b.Construction!=0)return false;
+                int worked=(int)(order.Policy==DistrictPolicy.Inherit?Districts.AutomaticWork:order.Work)/10*10;
                 Approved++;
                 if(worked<=lag)return false;
                 if(worked>=lag+phase*3+5)return true;
                 b.Construction=Math.Min(3,(worked-lag-1)/phase+1);
-                b.DistrictWorks=true; Building++;
+                b.DistrictWorks=true;
+                b.Renovation=new CityRenovation(b,order.Permit,worked,lag,phase*3+10,target,levels);
+                b.Demolishing=levels<b.Storeys;
+                Building++;
                 return false;
             }
-            double pressure=HousingPressure();
+            double pressure=Districts.ApplyAutomaticHere?HousingPressure():0;
             if(city.Era<4)
             {
                 if(pressure<=0)return;
@@ -280,7 +294,7 @@ namespace Orbis.Flat
                 {
                     int floors=InfillStoreys(parcel,b,pressure);
                     int lag=(int)(CityRng.Hash(city.Site.Seed,(long)b.Centre.X,(long)b.Centre.Y)%13u)*10;
-                    if(floors<=b.Storeys || !Ready(b,Progress(parcel),lag,10))continue;
+                    if(floors<=b.Storeys || !Ready(b,parcel.District,CityBuildingKind.Rowhouse,floors,lag,10))continue;
                     b.Kind=CityBuildingKind.Rowhouse;
                     b.Storeys=floors;
                     Enhanced++;
@@ -301,7 +315,7 @@ namespace Orbis.Flat
                 for(int slot=0;slot<p.Lot.Buildings.Count;slot++)
                 {
                     var b=p.Lot.Buildings[slot];
-                    if(b.Width>=12 && b.Depth>=9 && b.Kind is CityBuildingKind.Slab or CityBuildingKind.Midrise or CityBuildingKind.Rowhouse)
+                    if(b.Construction==0 && b.Width>=12 && b.Depth>=9 && b.Kind is CityBuildingKind.Slab or CityBuildingKind.Midrise or CityBuildingKind.Rowhouse)
                         receivers.Add((i,slot,b,distance,distance*.056+p.Freight-.63*p.Value));
                 }
             }
@@ -313,11 +327,11 @@ namespace Orbis.Flat
                 if(first>=receivers.Count)break;
                 if(!p.CanRebuild)continue;
                 bool required=p.District.Policy==DistrictPolicy.Relocate;
-                if(!required && (p.District.Policy!=DistrictPolicy.Inherit || !Districts.Renewal || p.Value<69))continue;
+                if(!required && (p.District.Policy!=DistrictPolicy.Inherit || !Districts.ApplyAutomaticHere || p.Value<69))continue;
                 foreach(var b in p.Lot.Buildings)
                 {
                     if(first>=receivers.Count)break;
-                    if(b.Kind!=CityBuildingKind.Factory || reserved.Contains(b))continue;
+                    if(b.Kind!=CityBuildingKind.Factory || b.Construction!=0 || reserved.Contains(b))continue;
                     // A high scoring platform can be too close for this plant
                     // but usable for another. Keep it in the pool and continue
                     // looking for a site beyond the normal 100 m outer buffer.
@@ -341,9 +355,8 @@ namespace Orbis.Flat
                     var target=receivers[destination];
                     reserved.Add(target.shell);reserved.Add(b);
                     while(first<receivers.Count && reserved.Contains(receivers[first].shell))first++;
-                    int worked=Progress(p);
-                    bool built=Ready(target.shell,worked,20);
-                    if(!Ready(b,worked,20) || !built)continue;
+                    bool built=Ready(target.shell,p.District,CityBuildingKind.Factory,2,20);
+                    if(!Ready(b,p.District,CityBuildingKind.Midrise,city.Era>=5?6:3,20) || !built)continue;
                     target.shell.Kind=CityBuildingKind.Factory;target.shell.Storeys=2;
                     b.Kind=CityBuildingKind.Midrise;b.Storeys=city.Era>=5?6:3;
                     Relocated++;
@@ -353,14 +366,13 @@ namespace Orbis.Flat
             {
                 if(!p.CanRebuild)continue;
                 var rule=p.District.Policy;
-                if(rule==DistrictPolicy.Inherit && !Districts.Renewal)continue;
-                int worked=Progress(p);
+                if(rule==DistrictPolicy.Inherit && !Districts.ApplyAutomaticHere)continue;
                 foreach(var b in p.Lot.Buildings)
                 {
                     if(reserved.Contains(b) || b.Construction!=0 || b.ContractIndex>=0 || b.Landmark!=0 || b.Facility!=null)continue;
                     if(rule==DistrictPolicy.Historic)
                     {
-                        if(b.Storeys>4 && Ready(b,worked,0))
+                        if(b.Storeys>4 && Ready(b,p.District,CityBuildingKind.Midrise,4,0))
                         {b.Storeys=4;b.Kind=CityBuildingKind.Midrise;Enhanced++;}
                         continue;
                     }
@@ -381,9 +393,10 @@ namespace Orbis.Flat
                     // starts; small painted orders retain the longer site cycle.
                     bool citywide=rule==DistrictPolicy.Inherit;
                     int lag=(int)(CityRng.Hash(city.Site.Seed,(long)b.Centre.X,(long)b.Centre.Y)%(citywide?13u:5u))*10;
-                    if(!Ready(b,worked,lag,citywide?10:30))continue;
+                    var destination=targetFloors>=8?CityBuildingKind.Highrise:CityBuildingKind.Midrise;
+                    if(!Ready(b,p.District,destination,targetFloors,lag,citywide?10:30))continue;
                     b.Storeys=targetFloors;
-                    b.Kind=targetFloors>=8?CityBuildingKind.Highrise:CityBuildingKind.Midrise;
+                    b.Kind=destination;
                     Enhanced++;
                 }
             }

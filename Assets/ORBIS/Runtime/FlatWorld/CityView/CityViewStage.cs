@@ -399,10 +399,13 @@ namespace Orbis.Flat
                     {
                         // Bucket the temporary storeys too. A whole district
                         // under renovation must not issue a draw per scaffold.
-                        int levels=CityModernModels.WorkLevels(b.Kind,b.Storeys);
-                        int section=LivingCitySurface.WorkSection(phase,(phase-.5f)/3,b.Demolishing);
+                        var job=b.Renovation;
+                        var kind=job?.Target??b.Kind;
+                        int levels=CityModernModels.WorkLevels(kind,job==null?b.Storeys:job.Floors(job.Published));
+                        int section=job==null?LivingCitySurface.WorkSection(phase,(phase-.5f)/3,b.Demolishing):
+                            job.Section(job.Published);
                         int era=b.UpgradeEra<0?city.Era:b.UpgradeEra;
-                        var shell=CityModernModels.WorkShell(b.Kind,levels,section,era>=4,true);
+                        var shell=CityModernModels.WorkShell(kind,levels,section,era>=4,true);
                         var sizes=new Vector3((float)b.Width/12,1,(float)b.Depth/10);
                         var basePoint=pos+Vector3.up*.12f;
                         AddModel(bucket,shell,basePoint,rot,sizes);

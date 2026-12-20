@@ -17,6 +17,7 @@ namespace Orbis.Flat
         {
             var other=new TownSettlement(Name,Origin,true,false,Site.Key);
             other.Site=Site;
+            other.supplyUpgrade=(wood,stone)=>true; // time integration only, no real warehouse
             return other;
         }
         internal double DoDistrictShift(double from,double through,int rate,double booked=0)

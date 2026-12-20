@@ -30,6 +30,7 @@ namespace Orbis.Flat
         public int RuralEra=-1;
         public CityFacility Facility;
         public bool DistrictWorks;
+        public CityRenovation Renovation;
         // Paid parcel in the settlement ledger. Ordinary generated buildings have no contract.
         public int ContractIndex = -1, FrontageSlot = -1, Construction;
         public CityContractSource ContractSource { get; internal set; }
