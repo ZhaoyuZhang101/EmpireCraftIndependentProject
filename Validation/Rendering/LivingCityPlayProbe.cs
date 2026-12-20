@@ -3050,7 +3050,7 @@ namespace Orbis.Flat
                 {
                     await CheckFold(); Report("PASS"); code=0;return;
                 }
-                if (Mode=="GateFlags") { await CheckGateFlags(); Report("PASS"); code=0;return; }
+                if (Mode=="GateFlags" || Mode=="GateFilm" || Mode=="GateAnnex") { await CheckGateFlags(); Report("PASS"); code=0;return; }
                 if (Mode=="GateDuty")
                 {
                     await CheckGateDuty(); Report("PASS"); code=0;return;

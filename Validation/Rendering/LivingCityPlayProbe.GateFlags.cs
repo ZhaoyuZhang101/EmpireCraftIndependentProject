@@ -1,4 +1,4 @@
-// -cityMode GateFlags in a disposable, paused play session.
+// -cityMode GateFlags, GateAnnex or GateFilm in a disposable, paused play session.
 #if UNITY_EDITOR
 using System;
 using System.IO;
@@ -12,6 +12,11 @@ namespace Orbis.Flat
     internal sealed partial class LivingCitySurface
     {
         internal CityGateStandard ProbeStandard => gateStandard;
+        internal bool StandardGate(CityStreetWallPlan ring,CityStreetWallPlan.Portal gate) =>
+            !Fallen(ring) && !ring.GateLost(gate,Damage(ring)) && !SharedElsewhere(ring,gate.Centre) &&
+            !plan.Layout.WallAt(gate.Centre).FramedGate;
+        internal bool ProbeWaterPassage(CityPoint centre) => surveyedGates.TryGetValue(centre,out var gate) &&
+            gate.Water && gate.Compact && !gate.Court && !gate.Bridge;
         internal int ProbeDistantGate(CityPoint centre)
         {
             if(finest || !frame.Visible(P(centre,8),30))return -1;
@@ -152,7 +157,7 @@ namespace Orbis.Flat
         // Hold the physical gate and camera fixed. Exercise the regular
         // street renderer for both owners before this paused QA world can
         // advance, then restore the site in the same call.
-        static void CheckVisibleTransfer(LivingCitySurface view,CityPoint gate,Color32[] before)
+        static City CheckVisibleTransfer(LivingCitySurface view,CityPoint gate,Color32[] before)
         {
             var city=site.City;
             var world=city.World;
@@ -192,6 +197,113 @@ namespace Orbis.Flat
                 Redraw();
             }
             Check(view.ProbeStandard.Pattern.Source==actual && view.ProbeMast(gate)==mast,"failed to restore owner");
+            return other;
+        }
+
+        // Optional six-second, fixed-camera capture in the disposable play
+        // world. Advance the street clock at 24 Hz, independently of the PNG
+        // encoder's wall time. No field save or time-lapse interpolation.
+        static async Task FilmGate(LivingCitySurface view,CityPoint gate,City other,float ppt)
+        {
+            const int rate=24,change=3*rate;
+            var city=site.City;
+            var owner=city.Realm;
+            var mast=view.ProbeMast(gate);
+            var cloth=view.ProbeStandard.Cloth;
+            var ground=view.Frame.Ground(view.Frame.Screen(mast+Vector3.up*2.35f));
+            await CentreOn(site.Offset(new Vector2(ground.x,ground.z)*CityViewTerrain.TownMetresPerCityMetre),ppt*68);
+            var previous=cloth.vertices;
+            int motion=0;
+            var first=view.Plan;
+            var last=first;
+            for(int frame=0;frame<change*2;frame++)
+            {
+                await Frames(1);
+                if(frame==change)WorldOps.TransferCity(city.World,city,other.Realm);
+                if(view.Plan!=last)
+                {
+                    Report($"ANNEX published frame={frame} streets={LivingCitySurface.SameStreets(first,view.Plan)} active={demo.InStreets} paved={view.Paved}");
+                    last=view.Plan;
+                }
+                Check(view.Site?.City==city && view.Paved && demo.InStreets,$"street disappeared at frame {frame}");
+                view.Tick(nav,demo.CityMaps,view.Site,Mathf.PI*2/app.World.Width,0,view.Town,1f/rate);
+                Check(view.ProbeMast(gate)==mast && view.ProbeStandard.Cloth==cloth &&
+                    view.ProbeStandard.Pattern.Source==FlagSource(city),$"lost the national colours or mast at frame {frame}");
+                var vertices=cloth.vertices;
+                if(frame!=change && !previous.SequenceEqual(vertices))motion++;
+                previous=vertices;
+                Shot($"gate-film-{frame:D3}");
+            }
+            Check(motion>=change*2-2,"stationary cloth in the gate film");
+            Report($"FLAG FILM frames={change*2} fps={rate} moving={motion} owner={owner.Id}->{city.Realm.Id} change={change}");
+        }
+
+        // Exercise the game's actual ownership transaction last. This probe
+        // runs only in an isolated play world, which is discarded on exit.
+        static async Task CheckGateAnnex(LivingCitySurface view,CityPoint gate,City other,float ppt)
+        {
+            var city=site.City;
+            var previous=view.Plan;
+            var owner=city.Realm;
+            var old=FlagSource(city);
+            var before=previous.City.Site.IsCapital;
+            var capital=other.Realm.Capital;
+            var originalKey=site.Key;
+            CityPoint[] Gates()=>view.Rings.Where(r=>!r.Timber).SelectMany(r=>r.Portals.Where(g=>
+                view.StandardGate(r,g)).Select(g=>g.Centre))
+                .OrderBy(p=>CityPoint.Distance(p,gate)).ToArray();
+            var was=Gates();
+            var seat=previous.Layout.Lots.SelectMany(l=>l.Buildings).Single(b=>b.Kind==CityBuildingKind.Palace);
+            var walls=previous.City.Walls.SelectMany(w=>w.Outline).ToArray();
+            Report($"ANNEX before site={originalKey} capital={before} gates={string.Join(" ",was)}");
+            app.World.Day-=.5;
+            view.Column(Color.clear);
+            view.ProbeWind=view.Frame.Right;
+            await Wait(()=>view.StreetRainAmount<.01f,"dry annexed gate",12);
+            if(Mode=="GateFilm")await FilmGate(view,gate,other,ppt);
+            else WorldOps.TransferCity(city.World,city,other.Realm);
+            Check(city.Realm==other.Realm && !owner.Cities.Contains(city) && city.Realm.Cities.Contains(city) &&
+                city.Realm.Capital==capital && old!=FlagSource(city),"ownership did not transfer");
+            await Frames(1);
+            Check(demo.InStreets && view.ProbeStandard?.Pattern?.Source==FlagSource(city),"new flag missing after the transfer");
+            Report($"ANNEX street active with new flag after {(Mode=="GateFilm"?"film":"one tick")}");
+            await CentreOn(site.Location,ppt*4.5f);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==originalKey && demo.Streets.Paved &&
+                demo.Streets.Plan!=null && demo.Streets.Plan.City.Site.IsCapital==city.IsCapital() &&
+                demo.Streets.Rings?.Count>0 && demo.CityMaps.HasNear(originalKey),"annexed gates and near map",50);
+            site=demo.ChartSites.First(s=>s.Key==originalKey);
+            view=demo.Streets;
+            Check(site.City==city && view.Site.City==city && view.Plan.Era==2,"annex changed city identity or era");
+            var now=Gates();
+            Report($"ANNEX after realm={owner.Id}->{city.Realm.Id} capital={city.IsCapital()} rebuilt={view.Plan!=previous} gates={string.Join(" ",now)}");
+            Check(now.Length>0,"annex removed all gates");
+            var at=now[0];
+            Report($"ANNEX nearest={CityPoint.Distance(at,gate):F3}m old={gate} new={at}");
+            var halls=view.Plan.Layout.Lots.SelectMany(l=>l.Buildings).Where(b=>b.Kind==CityBuildingKind.Hall).ToList();
+            bool sameSeat=halls.Any(h=>h.Centre.Equals(seat.Centre) && h.Axis.Equals(seat.Axis) &&
+                h.Footprint.SequenceEqual(seat.Footprint));
+            bool sameWalls=walls.SequenceEqual(view.Plan.City.Walls.SelectMany(w=>w.Outline));
+            Report($"ANNEX preserved walls={sameWalls} seat={sameSeat} scale={previous.City.Site.FoundingScale}->{view.Plan.City.Site.FoundingScale} form={previous.City.Site.Form}->{view.Plan.City.Site.Form}");
+            Check(before && !city.IsCapital() && view.Plan!=previous && was.Length==now.Length &&
+                was.All(p=>now.Contains(p)) && sameWalls && sameSeat,
+                "a change of government moved the gates, curtain or civic address");
+            var focus=site.Offset(new Vector2((float)at.X,(float)at.Y)*CityViewTerrain.TownMetresPerCityMetre);
+            await CentreOn(focus,ppt*25);
+            await Frames(15);
+            var mast=view.ProbeMast(at);
+            CheckFlagPixels(view.ProbeStandard,city,"annex-street");
+            Shot("gate-annex-street");
+            await CentreOn(focus,ppt*2.18f);
+            await Frames(12);
+            int vertices=view.ProbeDistantGate(at);
+            Check(vertices is >0 and <=768 && view.ProbeStandard.Pattern.Source==FlagSource(city),
+                "annex lost its distant flag");
+            await CentreOn(focus,ppt*25);
+            await Frames(12);
+            Check(view.ProbeMast(at)==mast,"annexed gate moved on re-entry");
+            CheckFlagPixels(view.ProbeStandard,city,"annex-return");
+            Shot("gate-annex-return");
+            Report($"ANNEX retained realm={city.Realm.Id} vertices={vertices} mast={mast}");
         }
 
         static void WriteEnsign(PolityFlags.Picture face,string name)
@@ -207,6 +319,57 @@ namespace Orbis.Flat
                 File.WriteAllBytes(Path.Combine(Folder,name+".png"),texture.EncodeToPNG());
             }
             finally { UnityEngine.Object.Destroy(texture); }
+        }
+
+        static async Task CheckAllStandards(LivingCitySurface view,float ppt)
+        {
+            var city=view.Plan.City;
+            var coast=(city.Site.Terrain as ICityRoadSurvey)?.StreetGround ?? city.Site.Terrain;
+            var posts=view.Rings.Where(r=>!r.Timber).SelectMany(r=>r.Portals.Where(g=>view.StandardGate(r,g))).ToArray();
+            int water=0;
+            foreach(var p in posts)
+            {
+                var centre=p.Centre;
+                var location=site.Offset(new Vector2((float)centre.X,(float)centre.Y)*CityViewTerrain.TownMetresPerCityMetre);
+                await CentreOn(location,ppt*25);
+                await Frames(6);
+                var mast=view.ProbeMast(centre);
+                Check(view.ProbeStandard.Pattern.Source==FlagSource(site.City),"wrong colours at "+centre);
+                int dry=0;
+                for(;dry<=18;dry++)
+                {
+                    var sample=centre+p.Outside*dry;
+                    if(coast.IsWater(sample.X,sample.Y) || coast.IsSteep(sample.X,sample.Y))break;
+                }
+                Report($"POST {centre} dry={dry}m water={p.WaterGate} compact={p.Compact} mast={mast}");
+                if(p.WaterGate)
+                {
+                    Check(p.Compact && view.ProbeWaterPassage(centre),"coastal wicket has an overland gate mechanism");
+                    if(water++==0)Shot("gate-nation-wicket");
+                }
+                // A dead end just outside the curtain may no longer have
+                // the bridge that the early wall drawing was based on.
+                var g=city.Graph;
+                foreach(int id in g.EdgesNear(centre,centre,2))
+                {
+                    var edge=g.Edges[id];
+                    if(edge.Bridge || edge.Class!=StreetClass.Trunk ||
+                        CityGeometry.SegmentDistance(centre,g.PA(edge),g.PB(edge),out _)>.55)continue;
+                    int tip=g.Degree(edge.A)==1?edge.A:g.Degree(edge.B)==1?edge.B:-1;
+                    if(tip<0 || (g.P(tip)-centre).Length>=8 || CityPoint.Dot(g.P(tip)-centre,p.Outside)<=0)continue;
+                    var u=(g.P(tip)-g.P(edge.A==tip?edge.B:edge.A)).Normalized;
+                    for(int k=2;k<=18;k+=2)
+                    {
+                        var q=centre+u*k;
+                        if(!coast.IsWater(q.X,q.Y) && !coast.IsSteep(q.X,q.Y))continue;
+                        Check(p.WaterGate || view.Plan.Layout.Bridges.Any(b=>!b.Flyover &&
+                            Math.Abs(CityPoint.Dot(b.Axis,u))>.96 && CityGeometry.SegmentDistance(q,b.Start,b.End,out _)<.45),
+                            $"abandoned bridge at land gate {centre}, road {id}");
+                    }
+                }
+            }
+            Report($"POST checked={posts.Length} water={water} land={posts.Length-water}");
+            Check(water>0 && water<posts.Length,"need both waterside and road gates");
         }
 
         static async Task CheckGateFlags()
@@ -234,9 +397,10 @@ namespace Orbis.Flat
                     demo.Streets.Paved && demo.Streets.Rings?.Count>0,"historic walls",65);
                 view=demo.Streets;
                 var forward=view.Frame.Forward;
-                var gate=view.Rings.Where(r=>!r.Timber).SelectMany(r=>r.Portals.Where(g=>view.DutyGate(r,g) &&
-                    !view.Plan.Layout.WallAt(g.Centre).FramedGate)).OrderBy(g=>forward.x*g.Outside.X+forward.z*g.Outside.Y).First();
+                var gate=view.Rings.Where(r=>!r.Timber).SelectMany(r=>r.Portals.Where(g=>view.StandardGate(r,g)))
+                    .OrderBy(g=>forward.x*g.Outside.X+forward.z*g.Outside.Y).First();
                 var centre=new Vector2((float)gate.Centre.X,(float)gate.Centre.Y);
+                if(Mode=="GateAnnex")await CheckAllStandards(view,ppt);
                 await CentreOn(site.Offset(centre*CityViewTerrain.TownMetresPerCityMetre),ppt*2.18f);
                 await Frames(16);
                 int farVertices=view.ProbeDistantGate(gate.Centre);
@@ -259,7 +423,7 @@ namespace Orbis.Flat
                 await Frames(8);
                 view.ProbeMast(gate.Centre);
                 var original=Shot("gate-nation-detail",true);
-                CheckVisibleTransfer(view,gate.Centre,original);
+                var neighbour=CheckVisibleTransfer(view,gate.Centre,original);
                 var tip=view.ProbeStandard.Cloth.vertices.OrderByDescending(p=>Vector3.Dot(p,view.ProbeWind)).First();
                 Check(Vector3.Dot(tip,view.ProbeWind)>1.75f,"cloth failed to follow crosswind");
                 var savedTarget=RenderTexture.active;
@@ -310,6 +474,7 @@ namespace Orbis.Flat
                         closeColours.SequenceEqual(closeMesh.colors32),"zoom moved the mast or changed its flag");
                 }
                 Report("FLAG three detail round trips kept both meshes, national ink and mast");
+                if(Mode=="GateAnnex" || Mode=="GateFilm")await CheckGateAnnex(view,gate.Centre,neighbour,ppt);
             }
             finally
             {
