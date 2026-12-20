@@ -36,6 +36,9 @@ internal static class CityZoningRegression
         using var reader=new BinaryReader(bytes);
         var back=CityDistrictPlan.Read(reader);
         Test(bytes.Position==bytes.Length && back.Signature==plan.Signature,"district save");
+        using var reencoded=new MemoryStream();
+        using(var output=new BinaryWriter(reencoded))back.Write(output);
+        Test(bytes.ToArray().SequenceEqual(reencoded.ToArray()),"district bytes changed on reload");
         return back;
     }
     static void CheckSmokeSources()
@@ -197,7 +200,79 @@ internal static class CityZoningRegression
         var auto=CityDistrictPlan.Empty.BeginRenewal().Advance(160);
         Test(Buildings(auto).Select(Shape).SequenceEqual(Buildings(auto.Assign(centre,260,DistrictPolicy.Finance)).Select(Shape)),
             "assignment undid delivered automatic works");
-        Console.WriteLine($"Reassignment preserves signed work, {cut} tower retrofits");
+        // The jurisdiction display may change immediately. A second,
+        // offset circle has no physical effect until its own deliveries.
+        var offset=centre+new CityPoint(30,0);
+        var overlap=Reload(finish.Assign(offset,260,DistrictPolicy.Historic));
+        Test(overlap.At(centre).Policy==DistrictPolicy.Historic,"new jurisdiction not shown");
+        Test(Buildings(overlap).Select(Shape).SequenceEqual(before.Select(Shape)),
+            "an unpaid overlapping policy erased completed offices");
+        var funded=Reload(overlap.Advance(160));
+        var lower=Buildings(funded);
+        Test(lower.Zip(before,(a,b)=>a.Storeys==4 && b.Storeys>4).Any(v=>v),"overlapping work was never performed");
+        var withdrawn=Reload(funded.Assign(offset,260,DistrictPolicy.Inherit));
+        Test(withdrawn.At(centre).Policy==DistrictPolicy.Finance &&
+            Buildings(withdrawn).Select(Shape).SequenceEqual(lower.Select(Shape)),
+            "ending an overlapping permit reordered the signed works");
+        var retired=Reload(withdrawn.Assign(centre,260,DistrictPolicy.Inherit));
+        Test(retired.Count==0 && Buildings(retired).Select(Shape).SequenceEqual(lower.Select(Shape)),
+            "reverse withdrawal changed the order of retired permits");
+        var issued=finish.BeginRenewal();
+        var reserved=high.Parcels.Where(p=>p.District.Policy==DistrictPolicy.Finance)
+            .SelectMany(p=>p.Lot.Buildings).ToHashSet();
+        for(int days=10;days<=160;days+=10)
+        {
+            var updated=Reload(issued.Advance(days));
+            var houses=Buildings(updated);
+            Test(houses.Length==before.Length && !before.Where((b,i)=>reserved.Contains(b) &&
+                Shape(b)!=Shape(houses[i])).Any(),"automatic renewal displaced an earlier manual address at day "+days);
+            if(days!=60 && days!=160)continue;
+            var released=Reload(updated.Assign(centre,260,DistrictPolicy.Inherit));
+            Test(Buildings(released).Select(Shape).SequenceEqual(houses.Select(Shape)),
+                "active municipal work changed while a prior permit was lifted");
+        }
+        var issuedAfter=Reload(finish.BeginRenewal().Advance(30).Assign(offset,260,DistrictPolicy.Historic));
+        var secondLower=Reload(issuedAfter.Advance(160));
+        Test(Buildings(issuedAfter).Select(Shape).SequenceEqual(Buildings(finish.BeginRenewal().Advance(30)).Select(Shape)),
+            "queued project displaced the suspended public works");
+        Test(Buildings(secondLower).Select(Shape).SequenceEqual(Buildings(Reload(secondLower.Assign(offset,260,DistrictPolicy.Inherit))).Select(Shape)),
+            "retiring a permit after municipal work changed the order of delivery");
+        // An interrupted automatic job may finish its active shells. It
+        // cannot start fresh projects at manually commissioned frontages.
+        var concurrent=CityDistrictPlan.Empty.BeginRenewal().Advance(40)
+            .Assign(centre,260,DistrictPolicy.Finance).Advance(160);
+        var approved=Buildings(concurrent);
+        var late=Buildings(Reload(concurrent.Advance(120)));
+        var started=Buildings(CityDistrictPlan.Empty.BeginRenewal().Advance(40));
+        int stable=0;
+        for(int i=0;i<before.Length;i++)
+        {
+            if(!reserved.Contains(before[i]) || started[i].Construction!=0)continue;
+            stable++;
+            Test(Shape(approved[i])==Shape(late[i]),"municipal catch-up rewrote a delivered manual plot");
+        }
+        Test(stable>0,"missing overlapping municipal frontages");
+        byte[] Bytes(CityDistrictPlan p)
+        {
+            using var stream=new MemoryStream();
+            using(var writer=new BinaryWriter(stream))p.Write(writer);
+            return stream.ToArray();
+        }
+        var mixed=Bytes(withdrawn);
+        var paused=Bytes(concurrent);
+        Test(BitConverter.ToInt32(mixed,0)==CityDistrictPlan.OrderedHeader &&
+            BitConverter.ToInt32(paused,0)==CityDistrictPlan.OrderedHeader &&
+            BitConverter.ToInt32(Bytes(lift),0)==CityDistrictPlan.HistoricalHeader,"order table version");
+        mixed[mixed.Length-4]=200; // archived permit after the last live stamp
+        paused[paused.Length-1]=80; // issued in a future municipal shift
+        foreach(var invalid in new[]{mixed,paused})
+        {
+            using var input=new BinaryReader(new MemoryStream(invalid));
+            bool rejected=false;
+            try{CityDistrictPlan.Read(input);}catch(InvalidDataException){rejected=true;}
+            Test(rejected,"invalid permit chronology accepted");
+        }
+        Console.WriteLine($"Reassignment preserves signed work, {cut} tower retrofits, {stable} interrupted renewal sites");
     }
 
     public static void Run()

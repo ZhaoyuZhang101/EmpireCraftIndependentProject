@@ -47,17 +47,28 @@ namespace Orbis.Flat
             if(!redevelop || city.Era<2 || city.Site.UnwalledVillage || city.Contracts!=null || !plan.HasOrders)
                 return new ZoningAndLandValueEngine(city,lots,plan,market);
             int signed=0,working=0,enhanced=0,moved=0;
-            if(plan.HasEarlierWorks)
-                foreach(var prior in plan.EarlierWorks())
+            if(plan.SeparateWorks)
+            {
+                // A later brush supersedes policy but cannot rewrite the
+                // built form. Evaluate work orders against their predecessors
+                // and publish today's appraisal only after the final order.
+                var municipal=plan.AutomaticWork>0?new Dictionary<CityBuilding,int>():null;
+                foreach(var prior in plan.OrderedWorks())
                 {
                     var fabric=new ZoningAndLandValueEngine(city,lots,prior,market);
-                    fabric.Renew();
+                    fabric.Renew(plan,municipal);
                     signed+=fabric.Approved;working+=fabric.Building;
                     enhanced+=fabric.Enhanced;moved+=fabric.Relocated;
                 }
+            }
             var survey=new ZoningAndLandValueEngine(city,lots,plan,market)
                 {Approved=signed,Building=working,Enhanced=enhanced,Relocated=moved};
-            if(!plan.HasEarlierWorks || plan.Count!=0)survey.Renew();
+            if(plan.SeparateWorks)
+            {
+                if(survey.Building>0)lots.HasRenovations=true;
+                return survey;
+            }
+            survey.Renew();
             if(survey.Building>0)lots.HasRenovations=true;
             if(survey.Relocated==0 && survey.Enhanced==0)return survey;
             // Commuters, services and pollution must follow the completed
@@ -268,16 +279,24 @@ namespace Orbis.Flat
             return Sat(Math.Max(traffic[edge]*intensity,measured));
         }
 
-        void Renew()
+        void Renew(CityDistrictPlan ledger=null,Dictionary<CityBuilding,int> municipal=null)
         {
+            bool citywide=Districts.Renewal && Districts.Count==0;
+            bool MayStart(CityPoint centre,int lag)=>
+                !citywide || ledger==null || ledger.LastMunicipalStart(centre)>lag;
+            bool Reserved(CityBuilding building,CityDistrict order)=>
+                !citywide && municipal!=null && municipal.TryGetValue(building,out int finish) && order.IssuedAt<finish;
             // Only the saved work ledger can advance a building. Repainting
             // a frozen census, zooming or changing a policy never grants time.
             bool Ready(CityBuilding b,CityDistrict order,CityBuildingKind target,int levels,int lag,int phase=30)
             {
-                if(Districts.LastStart<=lag || b.Construction!=0)return false;
+                if(Districts.LastStart<=lag || b.Construction!=0 || Reserved(b,order))return false;
                 int worked=(int)(order.Policy==DistrictPolicy.Inherit?Districts.AutomaticWork:order.Work)/10*10;
                 Approved++;
                 if(worked<=lag)return false;
+                // A subsequent permit cannot take over a structure that
+                // already had a municipal crew on its issue date.
+                if(citywide && municipal!=null)municipal[b]=lag+phase*3+10;
                 if(worked>=lag+phase*3+5)return true;
                 b.Construction=Math.Min(3,(worked-lag-1)/phase+1);
                 b.DistrictWorks=true;
@@ -286,7 +305,7 @@ namespace Orbis.Flat
                 Building++;
                 return false;
             }
-            double pressure=Districts.ApplyAutomaticHere?HousingPressure():0;
+            double pressure=citywide?HousingPressure():0;
             if(city.Era<4)
             {
                 if(pressure<=0)return;
@@ -295,7 +314,8 @@ namespace Orbis.Flat
                 {
                     int floors=InfillStoreys(parcel,b,pressure);
                     int lag=(int)(CityRng.Hash(city.Site.Seed,(long)b.Centre.X,(long)b.Centre.Y)%13u)*10;
-                    if(floors<=b.Storeys || !Ready(b,parcel.District,CityBuildingKind.Rowhouse,floors,lag,10))continue;
+                    if(floors<=b.Storeys || !MayStart(parcel.Centre,lag) ||
+                        !Ready(b,parcel.District,CityBuildingKind.Rowhouse,floors,lag,10))continue;
                     b.Kind=CityBuildingKind.Rowhouse;
                     b.Storeys=floors;
                     Enhanced++;
@@ -310,7 +330,7 @@ namespace Orbis.Flat
             {
                 ref var p=ref Parcels[i];
                 if(!p.CanRebuild || p.Use is CivicUse.Industry or CivicUse.Office or CivicUse.Heritage ||
-                   p.Freight<33 || p.District.Policy!=DistrictPolicy.Inherit)continue;
+                   p.Freight<33 || p.District.Policy!=DistrictPolicy.Inherit || !MayStart(p.Centre,20))continue;
                 double distance=(p.Centre-city.Site.Centre).Length;
                 if(distance<520)continue;
                 for(int slot=0;slot<p.Lot.Buildings.Count;slot++)
@@ -328,11 +348,11 @@ namespace Orbis.Flat
                 if(first>=receivers.Count)break;
                 if(!p.CanRebuild)continue;
                 bool required=p.District.Policy==DistrictPolicy.Relocate;
-                if(!required && (p.District.Policy!=DistrictPolicy.Inherit || !Districts.ApplyAutomaticHere || p.Value<69))continue;
+                if(!MayStart(p.Centre,20) || !required && (p.District.Policy!=DistrictPolicy.Inherit || !citywide || p.Value<69))continue;
                 foreach(var b in p.Lot.Buildings)
                 {
                     if(first>=receivers.Count)break;
-                    if(b.Kind!=CityBuildingKind.Factory || b.Construction!=0 || reserved.Contains(b))continue;
+                    if(b.Kind!=CityBuildingKind.Factory || b.Construction!=0 || reserved.Contains(b) || Reserved(b,p.District))continue;
                     // A high scoring platform can be too close for this plant
                     // but usable for another. Keep it in the pool and continue
                     // looking for a site beyond the normal 100 m outer buffer.
@@ -341,7 +361,7 @@ namespace Orbis.Flat
                     for(int k=first;k<receivers.Count;k++)
                     {
                         var site=receivers[k];
-                        if(site.radius<=radius || reserved.Contains(site.shell))continue;
+                        if(site.radius<=radius || reserved.Contains(site.shell) || Reserved(site.shell,p.District))continue;
                         if(site.radius>radius+100){destination=k;break;}
                         // A port or peninsula can run out of buildable land on
                         // its outer rim. An explicit order can instead follow the
@@ -367,7 +387,7 @@ namespace Orbis.Flat
             {
                 if(!p.CanRebuild)continue;
                 var rule=p.District.Policy;
-                if(rule==DistrictPolicy.Inherit && !Districts.ApplyAutomaticHere)continue;
+                if(rule==DistrictPolicy.Inherit && !citywide)continue;
                 foreach(var b in p.Lot.Buildings)
                 {
                     if(reserved.Contains(b) || b.Construction!=0 || b.ContractIndex>=0 || b.Landmark!=0 || b.Facility!=null)continue;
@@ -392,10 +412,9 @@ namespace Orbis.Flat
                     // Spread large municipal programmes across the whole
                     // construction season. Neighbouring addresses have stable
                     // starts; small painted orders retain the longer site cycle.
-                    bool citywide=rule==DistrictPolicy.Inherit;
                     int lag=(int)(CityRng.Hash(city.Site.Seed,(long)b.Centre.X,(long)b.Centre.Y)%(citywide?13u:5u))*10;
                     var destination=targetFloors>=8?CityBuildingKind.Highrise:CityBuildingKind.Midrise;
-                    if(!Ready(b,p.District,destination,targetFloors,lag,citywide?10:30))continue;
+                    if(!MayStart(p.Centre,lag) || !Ready(b,p.District,destination,targetFloors,lag,citywide?10:30))continue;
                     b.Storeys=targetFloors;
                     b.Kind=destination;
                     Enhanced++;
