@@ -3045,6 +3045,14 @@ namespace Orbis.Flat
                 {
                     await CheckFold(); Report("PASS"); code=0;return;
                 }
+                if (Mode=="GateDuty")
+                {
+                    await CheckGateDuty(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="BuildingCrews")
+                {
+                    await CheckBuildingCrews(); Report("PASS"); code=0;return;
+                }
                 if (Mode=="Building")
                 {
                     await CheckBuilders(); Report("PASS"); code=0;return;
