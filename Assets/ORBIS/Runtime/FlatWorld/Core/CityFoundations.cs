@@ -13,6 +13,44 @@ namespace Orbis.Flat
     public sealed partial class CityGrowth
     {
         internal CityFoundations Origins;
+
+        // The first urban council leases a frontage along one of the
+        // founding approaches. The administrative boundary can subsequently
+        // move hundreds of metres without reselecting this civic centre.
+        void ReserveCouncilFrontage()
+        {
+            if(Origins==null || Chronicle.Seat.HasValue)return;
+            var models=Site.FoundingSizes;
+            int hall=(int)CityBuildingKind.Hall;
+            for(int band=0;band<(Site.IsCapital?3:1);band++)
+            {
+                double w=Site.IsCapital?(band==0?31:band==1?24:16):models.Width[hall];
+                double d=Site.IsCapital?(band==0?25:band==1?18:12):models.Depth[hall];
+                for(double station=24;station<=144;station+=4)
+                foreach(var drive in Site.Trunks)
+                {
+                    if(drive.Length<2)continue;
+                    var u=(drive[1]-drive[0]).Normalized;
+                    if(u.Length<.99)continue;
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        var axis=u*sign;
+                        var p=C+u*station+axis.Perp*(13.8+d*.5);
+                        var court=CityGeometry.Quad(p,axis,w*.5+1.35,d*.5+1.35);
+                        if(Origins.Plots.Occupies(court) || !Site.HoldsParcel(court) ||
+                            !CityFoundations.Clear(Graph,p,court) || CityLayout.OnRoad(Graph,court) ||
+                            !CityLayout.OnLand(this,p,court))continue;
+                        Chronicle.Seat=p;
+                        Chronicle.SeatAxis=axis;
+                        Chronicle.SeatWidth=w;
+                        Chronicle.SeatDepth=d;
+                        (Graph.Reserves??=new CityParcelIndex()).Add(court);
+                        Origins.Plots.Add(court);
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     // A civic address is attached to its original plot, not to a street
@@ -132,7 +170,8 @@ namespace Orbis.Flat
             var origin=city.Origins;
             if(origin==null)return;
             foreach(var lot in Lots)
-                lot.Buildings.RemoveAll(b=>origin.Plots.Occupies(b.Footprint));
+                lot.Buildings.RemoveAll(b=>!(lot.Zone==CityZone.Palace && city.Chronicle.Seat is CityPoint at && at.Equals(b.Centre)) &&
+                    origin.Plots.Occupies(b.Footprint));
             Lots.RemoveAll(l=>l.Zone==CityZone.Field && origin.Plots.Occupies(l.Outline));
             var hall=origin.Council;
             if(hall==null || OnRoad(city.Graph,hall.Footprint) || OnWall(city,hall.Footprint) ||

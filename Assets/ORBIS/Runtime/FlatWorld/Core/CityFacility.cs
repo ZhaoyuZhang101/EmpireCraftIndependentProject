@@ -54,9 +54,14 @@ namespace Orbis.Flat
             city.Origins?.Reserve(reserved);
             // A school, mine or armed-services building may not evict a paid home.
             if (city.Frontages != null) reserved.AddRange(city.Frontages);
-            if (city.Site.Style!=MetropolitanStyle.Auto)
-                foreach(var lot in layout.Lots)
-                    if(lot.Zone==CityZone.Palace)reserved.AddRange(lot.Buildings);
+            if(city.Site.Style!=MetropolitanStyle.Auto || city.Origins!=null && city.Era>=2)
+                foreach(var block in layout.Lots)
+                    if(block.Zone==CityZone.Palace)reserved.AddRange(block.Buildings);
+            int fixedLots=reserved.Count;
+            // The charter uses the first district's limit in every replay.
+            // Keep one survey cell inside its rim for the corner samples.
+            double charterLimit=founding && city.Site.District!=null?
+                Math.Max(0,city.Site.District.RadiusAt(0)-10):double.PositiveInfinity;
             var lots = new Dictionary<CityBuildingKind, CityBuilding>();
             CityParcelIndex occupied=null;
             // Allocate each municipal plot even if its building is still on the drawing board.
@@ -95,6 +100,25 @@ namespace Orbis.Flat
                 }
                 if (plot == null) continue;
                 reserved.Add(plot); lots.Add(kind, plot);
+            }
+            if(founding && (!lots.ContainsKey(CityBuildingKind.TownCentre) ||
+                !lots.ContainsKey(CityBuildingKind.FarmGranary) || !lots.ContainsKey(CityBuildingKind.TimberYard) ||
+                !lots.ContainsKey(CityBuildingKind.TradeMarket) || !lots.ContainsKey(CityBuildingKind.Academy)))
+            {
+                // A constricted shore cannot reserve an airfield and parade
+                // grounds before its first town hall. Repack the *unissued*
+                // survey in civic order, facing the usable edges of the site.
+                reserved.RemoveRange(fixedLots,reserved.Count-fixedLots);
+                lots.Clear();
+                foreach(var grant in facilities)
+                {
+                    var kind=grant.Kind;
+                    if(kind==CityBuildingKind.Watchtower)continue;
+                    var plot=Compact(kind);
+                    if(plot==null)continue;
+                    reserved.Add(plot);
+                    lots.Add(kind,plot);
+                }
             }
             foreach (var facility in facilities)
             {
@@ -148,12 +172,39 @@ namespace Orbis.Flat
                 lot.Buildings.Add(plot); layout.Lots.Add(lot);
             }
 
-            CityBuilding Find(CityBuildingKind kind, CityPoint at, CityPoint axis, bool surveyed, double scale = 1,bool vacant=false)
+            CityBuilding Compact(CityBuildingKind kind)
+            {
+                var size=Size(kind);
+                foreach(double scale in new[]{.8,.65,.54,.48})
+                {
+                    double w=size.width*scale,d=size.depth*scale;
+                    foreach(var edge in city.Graph.Edges)
+                    {
+                        if(!edge.Alive || edge.Bridge)continue;
+                        var a=city.Graph.PA(edge);var b=city.Graph.PB(edge);
+                        double length=(b-a).Length;
+                        if(length<1)continue;
+                        var along=(b-a).Normalized;
+                        double setback=(edge.Class==StreetClass.Trunk?11.5:city.Graph.PavedHalfWidth(edge.Class))+d*.5+1;
+                        int slices=Math.Max(1,(int)Math.Ceiling(length/Math.Max(4,w*.4)));
+                        for(int i=0;i<slices;i++)
+                        for(int hand=-1;hand<=1;hand+=2)
+                        {
+                            var p=CityPoint.Lerp(a,b,(i+.5)/slices)+along.Perp*(hand*setback);
+                            var candidate=Find(kind,p,along*hand,false,scale,exact:true);
+                            if(candidate!=null)return candidate;
+                        }
+                    }
+                }
+                return null;
+            }
+
+            CityBuilding Find(CityBuildingKind kind, CityPoint at, CityPoint axis, bool surveyed, double scale = 1,bool vacant=false,bool exact=false)
             {
                 var (w, d) = Size(kind);
                 w *= scale; d *= scale;
                 bool marine = Waterfront(kind);
-                for (int ring = 0; ring <= (scale < 1 ? 1 : surveyed ? 9 : 30); ring++)
+                for (int ring = 0; ring <= (exact ? 0 : scale < 1 ? 1 : surveyed ? 9 : 30); ring++)
                 {
                     int samples = ring == 0 ? 1 : Math.Min(96, 8 * ring);
                     for (int i = 0; i < samples; i++)
@@ -163,6 +214,13 @@ namespace Orbis.Flat
                         // A dock may span the shoreline. Its survey supplies the real dry berth and water bearing.
                         // Ordinary plots must fit wholly on buildable ground and clear all roads and walls.
                         var quad = CityGeometry.Quad(point, axis, w * .5 + .5, d * .5 + .5);
+                        if(founding && !double.IsInfinity(charterLimit))
+                        {
+                            bool beyond=false;
+                            foreach(var p in quad)
+                                if((p-city.Site.Centre).Length>charterLimit){beyond=true;break;}
+                            if(beyond)continue;
+                        }
                         // Real resource sites can be outside the local street
                         // sheet. The district still owns their whole plot.
                         if(kind!=CityBuildingKind.FishingBoat && !city.Site.HoldsParcel(quad))continue;

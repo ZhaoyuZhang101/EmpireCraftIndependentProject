@@ -41,6 +41,12 @@ namespace Orbis.Flat
         void CharterSeat()
         {
             if(Core==null || Core.Count<3)return;
+            if(Origins!=null && Chronicle.Seat is CityPoint issued)
+            {
+                Palace=new List<CityPoint>(CityGeometry.Quad(issued,Chronicle.SeatAxis,
+                    Chronicle.SeatWidth*.5+1.35,Chronicle.SeatDepth*.5+1.35));
+                return;
+            }
             var target=Palace==null?C:CityGeometry.Centroid(Palace);
             double best=double.PositiveInfinity;
             double reach=Math.Clamp(OldRadius,95,235);

@@ -645,6 +645,7 @@ namespace Orbis.Flat
                 double r=StockadeRadius*.8;
                 Graph.Kill(e=>e.Era==0 && e.Class==StreetClass.Lane &&
                     (Graph.PA(e)-C).Length<r && (Graph.PB(e)-C).Length<r);
+                ReserveCouncilFrontage();
             }
             Stockade = null; Hamlets.Clear();
             // a walled town is planned for the city it means to become, not for the village it is
@@ -856,8 +857,14 @@ namespace Orbis.Flat
                 foreach (var e in Graph.Edges)
                 {
                     if (!e.Alive || e.Class != StreetClass.Street) continue;
-                    if (OnPolyline(wall.RingStreet, Graph.PA(e)) && OnPolyline(wall.RingStreet, Graph.PB(e)) &&
-                        (bypassed==null || !bypassed((Graph.PA(e)+Graph.PB(e))*.5))) e.Class = StreetClass.Arterial;
+                    var a=Graph.PA(e);var b=Graph.PB(e);
+                    if (!OnPolyline(wall.RingStreet,a) || !OnPolyline(wall.RingStreet,b) ||
+                        bypassed?.Invoke((a+b)*.5)==true) continue;
+                    // Removing the rampart releases the wall, not the old
+                    // workshops on its frontage. Keep the street connected
+                    // at its former width where a boulevard would hit one.
+                    double shoulder=Graph.PavedHalfWidth(StreetClass.Arterial)+.18;
+                    if(Graph.Reserves?.Blocked(a,b,shoulder)!=true)e.Class=StreetClass.Arterial;
                 }
             }
             OldRadius = Math.Max(OldRadius, UrbanRadius(.9));

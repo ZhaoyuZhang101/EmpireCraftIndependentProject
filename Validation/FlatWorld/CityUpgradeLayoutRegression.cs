@@ -71,6 +71,70 @@ internal static class CityUpgradeLayoutRegression
         return stage;
     }
 
+    sealed class SmallIsland : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>Math.Abs(x)>93 || Math.Abs(y)>55;
+        public bool IsSteep(double x,double y)=>false;
+        public bool StopRoad(double x,double y)=>IsWater(x,y);
+    }
+
+    static void CheckIslandCharter()
+    {
+        var core=new[]{CityBuildingKind.TownCentre,CityBuildingKind.FarmGranary,CityBuildingKind.TimberYard,
+            CityBuildingKind.TradeMarket,CityBuildingKind.Academy};
+        var grants=core.Select(k=>new CityFacility(k)).ToArray();
+        var deeds=new Dictionary<CityBuildingKind,CityBuilding>();
+        for(int era=0;era<=5;era++)
+        {
+            var site=new CitySite{Seed=274,Form=CityForm.Grid,HalfExtent=era==0?720:1200,
+                Terrain=new SmallIsland(),IsCapital=true,FoundingSizes=CitySizes.Default};
+            site.AddTrunks(.02,1.64,3.20,4.77);
+            var city=new CityGrowth(site);
+            for(int e=0;e<=era;e++)city.Grow(e,new[]{600,1800,6000,9000,12500,23000}[e]);
+            var layout=CityLayout.Build(city,null,grants);
+            layout.FinishApproaches(city);
+            foreach(var kind in core)
+            {
+                var b=layout.Facilities.SingleOrDefault(p=>p.Kind==kind);
+                if(b==null && deeds.TryGetValue(kind,out var lost))
+                    Console.WriteLine($"Lost E{era} {kind} at {lost.Centre} road={CityLayout.OnRoad(city.Graph,lost.Footprint)} wall={CityLayout.OnWall(city,lost.Footprint)}");
+                Check(b!=null,$"island E{era} no {kind}");
+                if(era==0)deeds.Add(kind,b);
+                var original=deeds[kind];
+                Check(b.Centre.Equals(original.Centre) && b.Footprint.SequenceEqual(original.Footprint) &&
+                    !CityLayout.OnRoad(city.Graph,b.Footprint) && !CityLayout.OnWall(city,b.Footprint) &&
+                    b.Footprint.All(p=>!site.Terrain.IsWater(p.X,p.Y)),
+                    $"island E{era} {kind} {original.Centre}->{b.Centre}");
+            }
+        }
+        Console.WriteLine("Island 186x110: 5 civic plots in 6 eras");
+    }
+
+    // A demolished rampart has room for an avenue on three sides. The
+    // fourth side passes an occupied timber yard, 8.7 m from the centreline.
+    static void CheckWalledFrontage()
+    {
+        var (city,_)=Vacant();
+        city.Era=3;
+        var graph=city.Graph;
+        graph.PlanEra=3;
+        var ring=new List<CityPoint>{new(-105,-94),new(-105,94),new(105,94),new(105,-94)};
+        var fp=CityGeometry.Quad(new CityPoint(-125.2,0),new CityPoint(0,1),13.5,11.5);
+        graph.Reserves=new CityParcelIndex();
+        graph.Reserves.Add(fp);
+        for(int i=0;i<ring.Count;i++)
+            graph.Insert(ring[i],ring[(i+1)%ring.Count],StreetClass.Street,2);
+        city.Walls.Add(new CityWall{Era=2,RingStreet=ring,Outline=ring});
+        Check(!CityLayout.OnRoad(graph,fp),"original ring overlaps the workshop");
+        city.Grow(4,9500);
+        Check(!CityLayout.OnRoad(graph,fp),"widened wall road displaced the workshop");
+        Check(graph.Edges.Any(e=>e.Alive && e.Era==2 && e.Class==StreetClass.Street &&
+            CityGeometry.SegmentDistance(new CityPoint(-105,0),graph.PA(e),graph.PB(e),out _) < .01),
+            "narrow ring lost its right of way");
+        Check(graph.Edges.Any(e=>e.Alive && e.Era==2 && e.Class==StreetClass.Arterial),
+            "empty ring frontages did not develop");
+    }
+
     static void CheckOldAddresses()
     {
         var grant=new[]{new CityFacility(CityBuildingKind.TownCentre),new CityFacility(CityBuildingKind.FarmGranary),
@@ -592,10 +656,13 @@ internal static class CityUpgradeLayoutRegression
 
     internal static void Run()
     {
+        CheckWalledFrontage();
         CheckFieldClearance();
         CheckBlock();
         CheckWallOrders();
         CheckOldAddresses();
+        CheckIslandCharter();
+        CivicWallRegression.Run();
         CheckCottageRenewal();
         CheckExtension();
         CheckFacilities();
