@@ -59,6 +59,7 @@ namespace Orbis.Flat
 
             var tiles = nearest.tiles.ToArray();
             var geometry = new TownMapRoad(root, map, GateRoad(start, end, tiles), angle, mapRenderer, tiles,
+                halfWidthInTiles: RegionalHalfWidth(start, end, true),
                 startHalfWidthInTiles: start.Scale > 0 ? .63f * start.Scale / angle : FlatPhysicalTrees.CartRoadHalfWidthInTiles,
                 endHalfWidthInTiles: end.Scale > 0 ? .63f * end.Scale / angle : FlatPhysicalTrees.CartRoadHalfWidthInTiles,
                 empireCorridor: true);

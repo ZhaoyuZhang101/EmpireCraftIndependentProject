@@ -430,7 +430,7 @@ namespace Orbis.Flat
                 if(replacement==null)
                 {
                     var (pts,startCount,endCount)=printed ? Approach(link,tiles,a,b) : (GateRoad(link.A,link.B,tiles),1,1);
-                    float width=printed ? (kind==StreetClass.Trunk?.053f:.034f) : FlatPhysicalTrees.CartRoadHalfWidthInTiles;
+                    float width=RegionalHalfWidth(link.A,link.B,printed,a,b);
                     float End(TownSite site,CityStreetAccess access) =>
                         site.Scale<=0 || printed && access?.Pioneer!=true ? width : Mathf.Min(width,.63f*site.Scale/angle);
                     float firstWidth=End(link.A,a), lastWidth=End(link.B,b);
@@ -544,7 +544,8 @@ namespace Orbis.Flat
                         foreach(var p in seam.PathA)path.Add(A.Offset(new Vector2((float)p.X,(float)p.Y)));
                         if(b.ThresholdBehind(seam.PathB[seam.PathB.Length-1],out var last))path.Add(last.World(B));
                     }
-                    if(link.Road.FitsRoute(path,.034f,.034f,.034f,corridor))
+                    float half=RegionalHalfWidth(A,B,true,a,b);
+                    if(link.Road.FitsRoute(path,half,half,half,corridor))
                     {
                         // The two approaches replace every old tile centre
                         // on this short local survey. Keep the old symbols

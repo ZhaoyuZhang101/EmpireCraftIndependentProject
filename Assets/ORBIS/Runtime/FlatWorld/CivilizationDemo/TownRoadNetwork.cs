@@ -12,6 +12,23 @@ namespace Orbis.Flat
     /// </summary>
     internal sealed partial class TownRoadNetwork : IDisposable
     {
+        // District sites and their doorsteps use metres. A width in map cells
+        // would make an early cart track wider than a six-lane urban avenue.
+        float RegionalHalfWidth(TownSite a,TownSite b,bool printed,
+            CityStreetAccess left=null,CityStreetAccess right=null)
+        {
+            bool local=a.Village || b.Village;
+            float old=printed ? (local?.034f:.053f) : FlatPhysicalTrees.CartRoadHalfWidthInTiles;
+            if(a.District==null && b.District==null)return old;
+            float scale=Mathf.Min(a.Scale,b.Scale)/angle;
+            if(scale<=0)return old;
+            if(!printed)return Mathf.Min(old,1.12f*scale);
+            var kind=local?StreetClass.Street:StreetClass.Trunk;
+            double fallback=local?1.9:3.2;
+            double metres=Math.Min(left?.HalfWidth(kind)??fallback,right?.HalfWidth(kind)??fallback);
+            return Mathf.Min(old,(float)Math.Clamp(metres,1.5,local?3.2:5.2)*scale);
+        }
+
         internal sealed class Link
         {
             public TownSite A, B;
@@ -227,6 +244,7 @@ namespace Orbis.Flat
                     if (!paths.TryFindRoad(map, anchor.Tile, other.Tile, out var tiles) || tiles.Length < 2) continue;
                     var points = GateRoad(anchor, other, tiles);
                     var road = new TownMapRoad(root, map, points, angle,
+                        halfWidthInTiles: RegionalHalfWidth(anchor, other, false),
                         startHalfWidthInTiles: .63f * anchor.Scale / angle, endHalfWidthInTiles: .63f * other.Scale / angle,
                         roadSymbols: mapRenderer, constructionTiles: tiles);
                     if (!road.HasContinuousGround()) { road.Dispose(); continue; }
