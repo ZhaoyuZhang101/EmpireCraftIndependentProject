@@ -41,7 +41,7 @@ namespace Orbis.Flat
         CityStreetPaving.FurnitureClearance furnitureClearance;
         Vector3 bedOrigin, bakingAt;
         float bedCoverage, bakingCoverage;
-        Task<CityStreetPaving> baking;
+        Task<CityStreetPaving> baking,fineAhead;
         CityStreetPaving.StagingPool streetBuffers;
         readonly List<CityStreetJoin> connected=new();
         CityStreetJoin[] surveyed=Array.Empty<CityStreetJoin>(), inFlight;
@@ -131,7 +131,8 @@ namespace Orbis.Flat
                     streetBed && BedContains(reach) && Matches(surveyed);
                 if(bakingLodOnly && (low!=bakingLow && districtOwner!=null || !wholePlan && !BedContains(reach)))
                     cancelled=true;
-                if (baking.IsCompletedSuccessfully && !cancelled && Matches(inFlight))
+                bool publish=baking.IsCompletedSuccessfully && !cancelled && Matches(inFlight);
+                if (publish)
                 {
                     Mesh replacement;
                     using (createStreetMesh.Auto()) replacement=baking.Result.CreateMesh();
@@ -212,6 +213,23 @@ namespace Orbis.Flat
                     Debug.LogWarning("City street surface unavailable: " + baking.Exception?.GetBaseException().Message);
                 }
                 if(baking.IsCompletedSuccessfully)baking.Result.ReturnStaging();
+                if(fineAhead!=null)
+                {
+                    // This companion is valid only for the exact coarse job
+                    // which just published. Keep all subsequent joins, pans
+                    // and reversals on the regular cancellation path.
+                    if(publish && FitsSpare(streetBed,bridgeCasters))
+                    {
+                        baking=fineAhead;
+                        fineAhead=null;
+                        bakingLodOnly=true;
+                        bakingLow=earlyDistrictBed=false;
+                        warmPavingAt=0;
+                        return;
+                    }
+                    RecycleBake(fineAhead);
+                    fineAhead=null;
+                }
                 baking = null;
                 inFlight = null;
                 earlyDistrictBed=bakingLodOnly=false;
@@ -281,6 +299,20 @@ namespace Orbis.Flat
             int reserve=bakingLodOnly && !low && streetBed
                 ? (int)Math.Min(480000L,streetBed.vertexCount*3L/2) : 0;
             baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage,parcels,low,reserve));
+            // A dense city's bevels can take as long as its first sheet.
+            // On roomy machines build both from the same immutable snapshot
+            // on separate workers. Never queue this for neighbours, moving
+            // sheets or low-memory devices. Only one mesh uploads per tick.
+            int streets=snapshot.City.Graph.Edges.Count;
+            if(!streetBed && districtOwner==null && low && snapshot.Era>=4 &&
+                frame.PixelsPerMetre>=2.25f && frame.PixelsPerMetre<3.2f &&
+                streets>=1024 && streets<=8192 && SystemInfo.processorCount>=8 &&
+                SystemInfo.graphicsMemorySize>=4096 && SystemInfo.systemMemorySize>=12288)
+            {
+                int estimate=Math.Min(394000,streets*150);
+                fineAhead=Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,
+                    joins,key,storage,parcels,false,estimate));
+            }
         }
 
         void DrawStreets(FlatScrollNavigator nav)
@@ -348,15 +380,21 @@ namespace Orbis.Flat
             footways = null;
             crossings = null;
             // Never block the camera or recycle a live job's streams.
-            if(baking?.IsCompletedSuccessfully==true)baking.Result.ReturnStaging();
-            else if(baking!=null)
-                _=baking.ContinueWith(job=>
+            RecycleBake(baking);
+            RecycleBake(fineAhead);
+            baking=fineAhead=null;
+            pavingFailed = wholePlan = earlyDistrictBed = false;
+        }
+
+        static void RecycleBake(Task<CityStreetPaving> pending)
+        {
+            if(pending?.IsCompletedSuccessfully==true)pending.Result.ReturnStaging();
+            else if(pending!=null)
+                _=pending.ContinueWith(job=>
                 {
                     if(job.IsCompletedSuccessfully)job.Result.ReturnStaging();
                     else _=job.Exception;
                 },TaskScheduler.Default);
-            baking = null;
-            pavingFailed = wholePlan = earlyDistrictBed = false;
         }
     }
 }
