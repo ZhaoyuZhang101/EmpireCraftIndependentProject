@@ -59,8 +59,103 @@ internal static class CountryRegression
         if(yards!=0 || baseCuts!=0 || fieldErrors!=0 || houses<count*12 || walls<count || farms==0)throw new Exception("enclosure easements");
     }
 
+    sealed class Holding : ICityDistrict
+    {
+        public CityPoint Hole=new CityPoint(260,420);
+        public double Limit=109;
+        public bool Contains(double east,double north)=>ContainsDisc(east,north,0);
+        public bool ContainsDisc(double east,double north,double radius)=>
+            Math.Max(Math.Abs(east),Math.Abs(north))+radius<=Limit &&
+            (new CityPoint(east,north)-Hole).Length>radius+.26;
+        public double RadiusAt(int era)=>Limit;
+    }
+
+    static void CheckDeeds()
+    {
+        var land=new Holding();
+        var x=new CityPoint(1,0);
+        var site=new CitySite {HalfExtent=330,Seed=74,RuralStage=1,Trade=CountryTrade.Grain,
+            Terrain=new Plain(),District=land};
+        site.Trunks.Add(new[]{default(CityPoint),x*150});
+        site.Trunks.Add(new[]{default(CityPoint),x*(-150)});
+        land.Hole=new CityPoint(11.32,19.23);
+        if(!site.Interferes(CityGeometry.Quad(default,x,36,28)) ||
+           site.Interferes(CityGeometry.Quad(x*94,x,14,57)))
+            throw new Exception("missed an enclosed foreign parcel or rejected a legal edge terrace");
+        land.Hole=new CityPoint(42.43,18.64);
+        var city=new CityGrowth(site);city.Grow(1,1240);
+        var map=CityLayout.Build(city);map.FinishApproaches(city);
+        int crops=0,houses=0;
+        void Held(IReadOnlyList<CityPoint> poly,string role)
+        {
+            if(poly==null)return;
+            if(CityGeometry.Contains(poly,land.Hole) || poly.Any(p=>!land.Contains(p.X,p.Y)))
+                throw new Exception(role+" crossed a boundary");
+        }
+        foreach(var lot in map.Lots)
+        {
+            Held(lot.Outline,"village");
+            Held(map.Doorstep(lot)?.Lane,"front walk");
+            Held(map.Doorstep(lot)?.Rim,"court");
+            if(lot.Zone==CityZone.Field)crops++;
+            foreach(var house in lot.Buildings){Held(house.Footprint,"home");houses++;}
+        }
+        var g=city.Graph;
+        foreach(var edge in g.Edges.Where(e=>e.Alive))
+            Held(CityGeometry.Quad((g.PA(edge)+g.PB(edge))*.5,(g.PA(edge)-g.PB(edge)).Normalized,
+                (g.PA(edge)-g.PB(edge)).Length*.5,g.PavedHalfWidth(edge.Class)),"road");
+        var permit=new CountryPostClaim(7,4,0,322,1,_=>7);
+        map.SurveyCountryPost(city,permit);
+        var post=map.CountryPost;
+        if(crops<4 || houses<5 || post==null)throw new Exception($"lost working village {crops} {houses} {post!=null}");
+        Held(post.Footprint,"watch platform");
+        Held(CityGeometry.Quad((post.Centre+post.Road)*.5,(post.Centre-post.Road).Normalized,
+             (post.Centre-post.Road).Length*.5,1),"post walk");
+        land.Hole=post.Centre+post.Axis*2.12+post.Axis.Perp*.63;
+        map.SurveyCountryPost(city,permit);
+        if(map.CountryPost==null || post.Centre.Equals(map.CountryPost.Centre))
+            throw new Exception("tower missed a change of land inside the platform");
+        Held(map.CountryPost.Footprint,"reassigned post");
+        var tower=map.CountryPost;
+        var exclave=(tower.Road+tower.Centre)*.5+tower.Axis*.67;
+        var province=new CountryPostClaim(7,4,0,322,1,_=>7,(p,r)=>(p-exclave).Length>r+.08);
+        map.SurveyCountryPost(city,province);
+        if(map.CountryPost==null || map.CountryPost.Centre.Equals(tower.Centre))
+            throw new Exception("post path crossed a separate province");
+        var farm=new CityFarm(new FarmChart(.5,.25,1e-5),default,map);
+        var departing=farm.Plots[0];var held=farm.Plots[1];
+        held.Cleared=true;held.Plant(4);
+        departing.Worker=0;departing.Task=FarmTask.Harvest;departing.Tilled=departing.Cleared=true;
+        departing.Set(FarmPhase.Returning,18);departing.Elapsed=7;departing.Cargo.Grain=5;
+        land.Hole=departing.Centre;
+        var oldSheet=farm.Map(7);
+        if(farm.ReleaseForeignPlots(land)!=1 || farm.ReleaseForeignPlots(land)!=0 || farm.Map(7)==oldSheet ||
+           farm.Find(held.Key)!=held || !held.Planted || farm.Find(departing.Key)!=null ||
+           !farm.Returning || farm.OrderCount!=crops)throw new Exception("a title change lost crops or freight");
+        using(var bytes=new System.IO.MemoryStream())
+        {
+            farm.Write(new System.IO.BinaryWriter(bytes));
+            bytes.Position=0;
+            var copy=CityFarm.Read(new System.IO.BinaryReader(bytes));
+            var load=copy.OrderAt(copy.OrderCount-1);
+            if(!copy.Returning || copy.Find(held.Key)?.Sown!=4 || load.Cargo.Grain!=5 ||
+               load.Worker!=0 || load.Elapsed!=7 || load.Duration!=18)
+                throw new Exception("field transfer changed on reload");
+        }
+        var plots=new CityLayout();
+        var works=new[]{new CityFacility(CityBuildingKind.GoldMine,survey:x*480),
+            new CityFacility(CityBuildingKind.IronMine,survey:x*(-480)),
+            new CityFacility(CityBuildingKind.FishingBoat,survey:x*681)};
+        land.Hole=x*480;land.Limit=550;
+        CityFacility.Place(city,plots,works);
+        if(plots.Facilities.Count!=3)throw new Exception("lost working mine or moving boat");
+        foreach(var p in plots.Facilities)if(p.Kind!=CityBuildingKind.FishingBoat)Held(p.Footprint,"mine");
+        Console.WriteLine($"District farm lots={crops} homes={houses} towers=1 distant works={plots.Facilities.Count-1}");
+    }
+
     public static void Run(string[] args)
     {
+        CheckDeeds();
         int count=args.Length>1 ? int.Parse(args[1]):64;
         int checks=0,fail=0,fields=0,homes=0,lanes=0;
         double acres=0;

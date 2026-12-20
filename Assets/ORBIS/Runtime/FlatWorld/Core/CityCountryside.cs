@@ -58,6 +58,29 @@ namespace Orbis.Flat
     public sealed partial class CityGrowth
     {
         internal CityPoint RuralAxis;
+        // A village survey can be longer than the owner's land. Stop at
+        // the last held dry cross-section, allowing for both future kerbs.
+        void ClipMarketLane(List<CityPoint> line)
+        {
+            const double shoulder=4.8;
+            for(int i=1;i<line.Count;i++)
+            {
+                var a=line[i-1];var b=line[i];
+                if(Site.HoldsLane(a,b,shoulder))continue;
+                var at=a;
+                int steps=(int)Math.Ceiling((a-b).Length);
+                for(int j=1;j<=steps;j++)
+                {
+                    var p=CityPoint.Lerp(a,b,(double)j/steps);
+                    if(!Site.HoldsLane(a,p,shoulder))break;
+                    if(!Field.IsWater(p) && Dry(p))at=p;
+                }
+                line.RemoveRange(i,line.Count-i);
+                if((at-a).Length>=3)line.Add(at);
+                return;
+            }
+        }
+
         void GrowVillage(int era)
         {
             // The market road is still the same narrow village road in
@@ -106,7 +129,8 @@ namespace Orbis.Flat
                 {
                     double span=rng.Range(32,56);
                     var end=start+CityPoint.FromAngle(theta,span);
-                    while(span>=10 && !DryLine(start,end,2))
+                    while(span>=10 && (!DryLine(start,end,2) ||
+                       !Site.HoldsLane(start,end,Graph.PavedHalfWidth(StreetClass.Lane))))
                     {
                         span-=5;
                         end=start+CityPoint.FromAngle(theta,span);
@@ -159,7 +183,7 @@ namespace Orbis.Flat
                 for(int d=4;d<=112;d+=4)
                 {
                     var p=start+axis*d;
-                    if((p-C).Length>143 || !Clear(p,2.1))break;
+                    if((p-C).Length>143 || !Clear(p,2.1) || !Site.HoldsLane(start,p,2.1))break;
                     if(d>=9 && Graph.InPaving(p,2))break;
                     if(d<16)continue;
                     for(int side=-1;side<=1;side+=2)
@@ -422,7 +446,8 @@ namespace Orbis.Flat
                                     var mid=at+step*(start+path*.5);
                                     var reach=CityGeometry.Quad(mid,step,path*.5,.69);
                                     if(!ClearPlot(mid,reach))break;
-                                    if(!OnLand(city,mid,CityGeometry.Quad((at+mid)*.5,step,(mid-at).Length*.5,.58)))continue;
+                                    if(!site.HoldsLane(at,mid,.58) ||
+                                       !OnLand(city,mid,CityGeometry.Quad((at+mid)*.5,step,(mid-at).Length*.5,.58)))continue;
                                     foreach(double width in new[]{32d,20d,12d,7d})
                                     foreach(double depth in new[]{41d,28d,18d,10d})
                                     {

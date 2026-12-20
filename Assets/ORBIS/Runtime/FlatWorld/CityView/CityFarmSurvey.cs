@@ -6,6 +6,12 @@ namespace Orbis.Flat
 {
     internal static class CityFarmSurvey
     {
+        // A saved chart can predate a change of surveying scale. Its local
+        // metres cannot be used with a grant having a different origin.
+        internal static bool SameChart(CityFarm farm,TownSite site)=>farm!=null && site!=null &&
+            farm.Chart.Longitude==site.Location.Longitude && farm.Chart.Latitude==site.Location.Latitude &&
+            farm.Chart.Unit==site.Scale;
+
         // Both the world simulation and the camera build from this same
         // snapshot. Do not make field ownership depend on the order in which
         // nearby 3D meshes happen to finish loading.

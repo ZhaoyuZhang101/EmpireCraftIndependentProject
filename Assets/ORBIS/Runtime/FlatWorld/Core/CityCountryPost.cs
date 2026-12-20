@@ -15,9 +15,14 @@ namespace Orbis.Flat
         public readonly int Province,Realm,Residents,Era;
         public readonly uint Colour;
         public readonly Func<CityPoint,int> OwnedTile;
+        public readonly Func<CityPoint,double,bool> OwnedDisc;
         public CountryPostClaim(int province,int realm,uint colour,int residents,int era,Func<CityPoint,int> ownedTile)
+            :this(province,realm,colour,residents,era,ownedTile,null){}
+        public CountryPostClaim(int province,int realm,uint colour,int residents,int era,Func<CityPoint,int> ownedTile,
+            Func<CityPoint,double,bool> ownedDisc)
         {
             Province=province; Realm=realm; Colour=colour; Residents=residents; Era=era; OwnedTile=ownedTile;
+            OwnedDisc=ownedDisc;
         }
     }
 
@@ -148,7 +153,10 @@ namespace Orbis.Flat
                             if(i>=2 && graph.InPaving(p,.88))clear=false;
                             if(!Dry(p) || !Dry(p-axis) || !Dry(p+axis) || claim.OwnedTile(p)<0)clear=false;
                         }
-                        if(!clear || site.Interferes(CityGeometry.Quad(at,axis,3.3,3.3)))continue;
+                        if(!clear || !CitySite.HoldsRectangle(null,at,axis*3.45,away*3.45,claim.OwnedDisc) ||
+                           !CitySite.HoldsRectangle(null,(mouth+at)*.5,away*4.9,axis*1.55,claim.OwnedDisc) ||
+                           site.Interferes(CityGeometry.Quad(at,axis,3.45,3.45)) ||
+                           site.Interferes(CityGeometry.Quad((mouth+at)*.5,away,4.9,1.55)))continue;
                         double score=border*5+Math.Min(1,dist/limit)*9+(edge.Class==StreetClass.Trunk?4:0);
                         if(score<=best)continue;
                         best=score;

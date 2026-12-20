@@ -134,6 +134,9 @@ namespace Orbis.Flat
                         // A dock may span the shoreline. Its survey supplies the real dry berth and water bearing.
                         // Ordinary plots must fit wholly on buildable ground and clear all roads and walls.
                         var quad = CityGeometry.Quad(point, axis, w * .5 + .5, d * .5 + .5);
+                        // Real resource sites can be outside the local street
+                        // sheet. The district still owns their whole plot.
+                        if(kind!=CityBuildingKind.FishingBoat && !city.Site.HoldsParcel(quad))continue;
                         bool outside = city.Field.Index(point) < 0;
                         if (outside && !surveyed) continue;
                         if (!outside && (CityLayout.OnRoad(city.Graph, quad) || CityLayout.OnWall(city, quad) ||

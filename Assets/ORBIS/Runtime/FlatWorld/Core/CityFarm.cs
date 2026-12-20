@@ -151,6 +151,29 @@ namespace Orbis.Flat
             return null;
         }
 
+        // A boundary can change between sowing, loading and publication of
+        // the next survey. Stop work on just the lost fields immediately.
+        // Existing loads keep their worker and their remaining walk home.
+        public int ReleaseForeignPlots(ICityDistrict district)
+        {
+            if(district==null)return 0;
+            int retired=0;
+            for(int i=plots.Count-1;i>=0;i--)
+            {
+                var p=plots[i];
+                if(CitySite.HoldsRectangle(district,p.Centre,p.Axis*p.HalfWidth,p.Axis.Perp*p.HalfDepth))continue;
+                if(registered!=null)FlatPhysicalTrees.DropField(registered,p);
+                if(!p.Cargo.IsEmpty)
+                {
+                    if(p.Phase is not (FarmPhase.Returning or FarmPhase.Unloading))Back(p);
+                    carriers.Add(p);
+                }
+                plots.RemoveAt(i);retired++;
+            }
+            if(retired>0){sheet=null;Revision++;}
+            return retired;
+        }
+
         // Fields on an unchanged survey retain both mature crops and shifts.
         // Re-zoning a returning crew does not consume its load a second time.
         public void Inherit(CityFarm old)

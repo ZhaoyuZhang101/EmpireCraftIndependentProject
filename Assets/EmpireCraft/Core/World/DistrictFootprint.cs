@@ -96,7 +96,12 @@ namespace EmpireCraft.Core
         // This is an enclosing box on the sphere, including high-latitude
         // plots and those straddling the date line. Exp cannot expand distance.
         // A mixed box needs exact point tests or a smaller sub-box.
-        public bool ContainsDisc(double east,double north,double radius)
+        public bool ContainsDisc(double east,double north,double radius) =>
+            ContainsDisc(east,north,radius,null);
+
+        // Outposts additionally require one specific province. Its tile set
+        // was copied alongside the survey, before the worker was launched.
+        public bool ContainsDisc(double east,double north,double radius,ISet<int> province)
         {
             Coordinates(east,north,out double lon,out double lat);
             double a=Math.Max(0,radius)*radians;
@@ -106,7 +111,10 @@ namespace EmpireCraft.Core
             int x0=Column(lon-spread),x1=Math.Min(x0+width-1,Column(lon+spread));
             for(int row=y0;row<=y1;row++)
                 for(int x=x0;x<=x1;x++)
-                    if(!Owns(Index(x,row))) return false;
+                {
+                    int tile=Index(x,row);
+                    if(!Owns(tile) || province!=null && !province.Contains(tile))return false;
+                }
             return true;
         }
 

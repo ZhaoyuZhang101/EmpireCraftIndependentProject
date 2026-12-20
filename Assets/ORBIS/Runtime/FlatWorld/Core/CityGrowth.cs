@@ -148,6 +148,7 @@ namespace Orbis.Flat
                 // streets. Never rotate a bridge model off the walking path.
                 if (Graph.Survey!=null)
                     kept=CityRiverRoute.Fit(kept,Graph.Survey,3.2) ?? kept;
+                if(site.UnwalledVillage && Site.District!=null)ClipMarketLane(kept);
                 var t = kept.ToArray();
                 Graph.InsertPolyline(t, StreetClass.Trunk, 0);
                 for (int i = 0; i + 1 < t.Length; i++)

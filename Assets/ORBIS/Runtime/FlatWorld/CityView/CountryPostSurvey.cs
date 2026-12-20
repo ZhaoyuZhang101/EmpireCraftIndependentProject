@@ -42,6 +42,7 @@ namespace Orbis.Flat
                 if(state.CityAt(tile)==city)tiles.Add(tile);
             int w=world.Width,h=world.Height;
             double unit=site.Scale;
+            var district=site.District;
             var projection=new PlanetLocalProjection(site.Location);
             int Owner(CityPoint p)
             {
@@ -53,7 +54,9 @@ namespace Orbis.Flat
                 return tiles.Contains(i)?i:-1;
             }
             int era=Technology(site);
-            target.CountryClaim=new CountryPostClaim(id,city.Realm.Id,city.Realm.Color,site.Population,era,Owner);
+            bool Owned(CityPoint p,double radius)=>district.ContainsDisc(p.X,p.Y,radius,tiles);
+            target.CountryClaim=new CountryPostClaim(id,city.Realm.Id,city.Realm.Color,site.Population,era,Owner,
+                district!=null?Owned:null);
         }
     }
 }

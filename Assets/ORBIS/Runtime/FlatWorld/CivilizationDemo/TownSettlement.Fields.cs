@@ -12,6 +12,8 @@ namespace Orbis.Flat
         internal CityFarm Cropland { get; private set; }
         internal int FarmVersion {get;private set;}
         internal long FieldSurveyKey;
+        internal DistrictFootprint SurveyedFields;
+        DistrictFootprint occupiedFields;
         internal bool FieldPending;
         internal bool ManagedBeds=>Village && (FieldPending || Cropland?.Plots.Count>0);
         int FieldRosterSize => CrewSize(Village,Site?.Population??0);
@@ -46,14 +48,29 @@ namespace Orbis.Flat
             if(preserve && next!=null)next.Inherit(Cropland);
             else Cropland?.Release(WorkWorld);
             Cropland=next;
+            occupiedFields=null;
             if(next!=null && (next.Plots.Count>0 || next.Returning) && Site!=null)PrepareGrowers(FieldRosterSize);
-            Cropland?.Rebind(WorkWorld);
+            if(ConfirmFields())Cropland?.Rebind(WorkWorld);
             FarmVersion++;
+        }
+
+        // The field worker and the visible street map use the same title.
+        // Check a changed deed once, not once per plot and calendar tick.
+        bool ConfirmFields()
+        {
+            var district=Site?.District;
+            if(district==null || Cropland==null || Cropland.Plots.Count==0)return true;
+            if(!district.Matches(Site.City) || !CityFarmSurvey.SameChart(Cropland,Site))return false;
+            if(occupiedFields==district)return true;
+            occupiedFields=district;
+            if(Cropland.ReleaseForeignPlots(district)>0)FarmVersion++;
+            return true;
         }
 
         internal void FieldShift(double from,double until,int rate,ref double daylight)
         {
-            if(Cropland==null || Site==null || (Cropland.Plots.Count==0 && !Cropland.Returning))return;
+            if(Cropland==null || Site==null || !ConfirmFields() ||
+               (Cropland.Plots.Count==0 && !Cropland.Returning))return;
             if(daylight<0)daylight=DaylightDays(from,until,Site.Location.Longitude,Site.Location.Latitude)
                 *FlatWorldApp.CalendarSecondsPerDay*rate;
             if(daylight<=0)return;
@@ -107,7 +124,7 @@ namespace Orbis.Flat
             {
                 if(town.FieldSurveyKey!=0 || town.Cropland?.Plots.Count>0)
                 {
-                    town.FieldSurveyKey=0;town.FieldPending=false;
+                    town.FieldSurveyKey=0;town.FieldPending=false;town.SurveyedFields=null;
                     if(town.Cropland!=null)
                     {
                         var empty=new CityFarm(town.Cropland.Chart,town.Cropland.Depot,new CityLayout());
@@ -123,8 +140,10 @@ namespace Orbis.Flat
             key=unchecked((key*397+(rural?0:CityViewBuilder.StepOf(pop)))*397+
                 (s.ArchitectureFamily??s.Family??"").GetHashCode());
             if(key==0)key=1;
-            if(key==town.FieldSurveyKey)return;
+            if(key==town.FieldSurveyKey &&
+               (town.SurveyedFields==null?s.District==null:town.SurveyedFields.Matches(s.City)))return;
             town.FieldSurveyKey=key;
+            town.SurveyedFields=s.District;
             town.FieldPending=true;
             (rural?villageQueue:fieldQueue).Enqueue(new FieldSurvey{Town=town,Site=s,Era=era,Population=pop,Key=key});
         }
@@ -155,7 +174,8 @@ namespace Orbis.Flat
             if(item.Layout!=null && !item.Layout.IsCompleted)return;
             if(item.Key!=town.FieldSurveyKey || !states.TryGetValue(s.Key,out var live) || live!=town)
             {measuring=null;return;}
-            if(item.Terrain!=null && !item.Terrain.Matches(town) ||
+            if(s.District!=null && !s.District.Matches(town.Site?.City) ||
+               item.Terrain!=null && !item.Terrain.Matches(town) ||
                !ReferenceEquals(s,town.Site) && !TownDemoView.SameGround(s,town.Site))
             {
                 measuring=null;town.FieldSurveyKey=0;ReviewFields(town);return;
@@ -178,7 +198,7 @@ namespace Orbis.Flat
             if(!item.Terrain.Advance(deadline))return;
             string family=s.ArchitectureFamily??s.Family??"";
             if(!farmSizes.TryGetValue(family,out var sizes))farmSizes[family]=sizes=CityViewStage.MeasureModels(family);
-            var entry=CityViewBuilder.MakeSite(s,town,catalog.Sites,item.Terrain.Terrain);
+            var entry=CityViewBuilder.MakeSite(s,town,catalog.Sites,item.Terrain.Terrain,item.Era);
             if(entry.UnwalledVillage && s.Rural?.market_road is RuralSettlement.MarketRoad record &&
                record.steps<0 && record.Matches(s.Rural.seed))record.steps=entry.MarketSteps;
             var plan=entry.UnwalledVillage ? new List<(int era,int population)>{(item.Era,Math.Max(0,item.Population))}

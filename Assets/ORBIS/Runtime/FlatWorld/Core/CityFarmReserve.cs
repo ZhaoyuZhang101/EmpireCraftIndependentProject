@@ -9,6 +9,32 @@ namespace Orbis.Flat
     {
         List<(CityPoint a,CityPoint b,double radius)> restrictions;
 
+        // A rotated field can surround an unowned tile even when all four
+        // corners belong to the farm. Prove coverage with enclosing discs.
+        // Only split boxes near a boundary, along the longer side first.
+        internal static bool HoldsRectangle(ICityDistrict district,CityPoint centre,CityPoint u,CityPoint v,
+            Func<CityPoint,double,bool> province=null)
+        {
+            if(district==null && province==null)return true;
+            double extent=Math.Max((u+v).Length,(u-v).Length);
+            if(double.IsNaN(extent) || double.IsInfinity(extent))return false;
+            if(district?.ContainsDisc(centre.X,centre.Y,extent+.03)!=false &&
+               province?.Invoke(centre,extent+.03)!=false)return true;
+            if(extent<.18 || district?.Contains(centre.X,centre.Y)==false ||
+               province?.Invoke(centre,0)==false)return false;
+            if(CityPoint.Dot(v,v)>CityPoint.Dot(u,u))(u,v)=(v,u);
+            var half=u*.5;
+            return HoldsRectangle(district,centre-half,half,v,province) &&
+                   HoldsRectangle(district,centre+half,half,v,province);
+        }
+
+        internal bool HoldsParcel(CityPoint[] shape)=>District==null ||
+            shape is {Length:4} &&
+            HoldsRectangle(District,(shape[0]+shape[2])*.5,(shape[1]-shape[0])*.5,(shape[3]-shape[0])*.5);
+
+        internal bool HoldsLane(CityPoint a,CityPoint b,double width)=>District==null ||
+            HoldsRectangle(District,(a+b)*.5,(b-a)*.5,(b-a).Normalized.Perp*width);
+
         public void ReserveRightOfWay(CityPoint a,CityPoint b,double halfWidth)
         {
             if(!(halfWidth>0) || double.IsInfinity(a.X+a.Y+b.X+b.Y+halfWidth) || double.IsNaN(a.X+a.Y+b.X+b.Y+halfWidth))return;
@@ -17,6 +43,7 @@ namespace Orbis.Flat
 
         public bool Interferes(CityPoint[] outline)
         {
+            if(!HoldsParcel(outline))return true;
             if(restrictions==null)return false;
             double left=double.MaxValue,right=double.MinValue,bottom=double.MaxValue,top=double.MinValue;
             foreach(var p in outline)
