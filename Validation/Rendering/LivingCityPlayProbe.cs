@@ -1873,6 +1873,31 @@ namespace Orbis.Flat
                 Check(demo.FieldCrews.TryHover(cam,pointer,out var title) && title.Contains(outer.Name),
                     "remote logger cannot be inspected");
                 Report($"FOREST OUTSIDE {outer.Id} tree={remote.SourceTile}/{remote.Target} ppm={outdoorPpm:F2} hover={title}");
+                // An active rig and a successful hover can both be true while
+                // the person is hidden behind a root or under the terrain.
+                var renderers=logger.Person.GetComponentsInChildren<Renderer>().Where(r=>r.enabled).ToArray();
+                var eye=cam.WorldToScreenPoint(logger.Root.TransformPoint(Vector3.up*1.65f));
+                Report($"FOREST BODY feet={cam.WorldToScreenPoint(logger.Root.position)} eyes={eye} mid={pointer} parts={renderers.Length} mask={cam.cullingMask} layer={logger.Person.gameObject.layer}");
+                SurveyRoadInk("forest-work");
+                var lit=Shot(null,true);
+                Color32[] empty;
+                try
+                {
+                    foreach(var part in renderers)part.enabled=false;
+                    empty=Shot(null,true);
+                }
+                finally { foreach(var part in renderers)part.enabled=true; }
+                int changed=0;
+                int sx=(int)pointer.x,sy=(int)pointer.y;
+                for(int y=Math.Max(0,sy-80); y<Math.Min(cam.pixelHeight,sy+80); y++)
+                for(int x=Math.Max(0,sx-56); x<Math.Min(cam.pixelWidth,sx+56); x++)
+                {
+                    int px=y*cam.pixelWidth+x;
+                    var a=lit[px];var b=empty[px];
+                    if(Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)>12)changed++;
+                }
+                Report($"FOREST INK body={changed}");
+                Check(changed>=80,"forest worker is active but absent from the camera image");
                 Report("FIELD PASS working tree, loading, sowing, reaping, outside work and a paid fishing trip with crew, net, oar and fish");
                 return;
             }
