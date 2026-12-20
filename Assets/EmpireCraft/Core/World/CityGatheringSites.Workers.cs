@@ -37,6 +37,7 @@ namespace EmpireCraft.Core
             public float MetreRadians;
             public Point Door, Granary;
             public readonly Point[] Beds = new Point[3];
+            public readonly List<(double Distance,int Tile)> Stands = new List<(double,int)>();
         }
         static readonly ConditionalWeakTable<City,WorkGround> Grounds = new ConditionalWeakTable<City,WorkGround>();
         static int CrewId(City city,CityWorkKind kind) => city.Id * 8 + (int)kind;
@@ -61,8 +62,9 @@ namespace EmpireCraft.Core
                 var home=kind==CityWorkKind.Grain?g.Granary:g.Door;
                 var target=kind==CityWorkKind.Grain && trip.Target==bed?g.Beds[bed]:new Point(trip.SourceLon,trip.SourceLat);
                 if (Math.Abs(home.Lon-trip.HomeLon)+Math.Abs(home.Lat-trip.HomeLat)+Math.Abs(target.Lon-trip.SourceLon)+Math.Abs(target.Lat-trip.SourceLat)<1e-9)continue;
-                if (!Route(city,trip.SourceTile,home,target,out var road,out _))continue;
+                if (!Route(city,trip.SourceTile,home,target,out var road,out var length))continue;
                 trip.HomeLon=home.Lon; trip.HomeLat=home.Lat; trip.SourceLon=target.Lon; trip.SourceLat=target.Lat; trip.Road=road;
+                AllowTravel(city,trip,length);
             }
         }
 
@@ -179,6 +181,30 @@ namespace EmpireCraft.Core
             return length + Distance(map,home,work);
         }
 
+        static double RouteMetres(City city,double length)
+        {
+            var map=city.World.Map;
+            double scale=TryGround(city,out var ground) && ground.MetreRadians>0
+                ? ground.MetreRadians*map.Width/Tau
+                : map.NaturalProvinces!=null ? DistrictFootprint.TilesPerMetre : SettlementGround.MetreInTiles;
+            return length/scale;
+        }
+
+        // The shift includes loading and rest. Its old twelve-day ceiling
+        // cannot limit time spent walking through a large province. The store
+        // hands out a load on whole days only, even for fractional work shifts.
+        static void AllowTravel(City city,GatheringTrip trip,double length)
+        {
+            double metres=RouteMetres(city,length);
+            const double seconds=FlatSolarClock.SecondsPerDayAtNormalSpeed;
+            if(!trip.Fetched)
+            {
+                trip.WorkDay=Math.Max(trip.WorkDay,trip.Started+metres/(WalkingMetresPerSecond*seconds));
+                trip.FetchDay=Math.Max(trip.FetchDay,trip.WorkDay+2);
+            }
+            trip.ReturnDay=Math.Max(trip.ReturnDay,Math.Ceiling(trip.FetchDay)+metres/(HaulingMetresPerSecond*seconds));
+        }
+
         static Point Along(WorldData m,GatheringTrip t,Point home,Point source,double fraction,double length)
         {
             if (fraction <= 0) return home;
@@ -216,10 +242,7 @@ namespace EmpireCraft.Core
                 var home = new Point(t.HomeLon,t.HomeLat);
                 var source = new Point(t.SourceLon,t.SourceLat);
                 double length = RouteLength(map,home,source,t.Road);
-                double tilesPerMetre = TryGround(city,out var ground) && ground.MetreRadians > 0
-                    ? ground.MetreRadians * map.Width / Tau :
-                    map.NaturalProvinces!=null ? DistrictFootprint.TilesPerMetre : SettlementGround.MetreInTiles;
-                double metres = length / tilesPerMetre;
+                double metres = RouteMetres(city,length);
                 // The daily ledger reserves a whole shift, including work and packing.
                 // Walk only the measured route. The loaded leg ends on the tick that credits the warehouse.
                 double arrive = Math.Min(t.WorkDay,t.Started + metres / (WalkingMetresPerSecond * FlatSolarClock.SecondsPerDayAtNormalSpeed));
@@ -330,6 +353,7 @@ namespace EmpireCraft.Core
                 trip.ReturnDay=trip.FetchDay+(trip.WorkDay-trip.Started);
                 trip.HomeLon=home.Lon; trip.HomeLat=home.Lat; trip.SourceLon=p.Lon; trip.SourceLat=p.Lat;
                 trip.SourceTile=tile; trip.Target=target; trip.Road=road; trip.Fetched=false; trip.Cargo=default;
+                AllowTravel(city,trip,length);
                 trip.Count=kind==CityWorkKind.Grain?1:Math.Min(available,Math.Clamp((int)(city.Population/700)+1,1,kind>=CityWorkKind.Stone?6:3));
                 available-=trip.Count;
             }
@@ -352,8 +376,11 @@ namespace EmpireCraft.Core
                     if (tile<0 || city.World.TileCity[tile]!=city.Id) return;
                     var pos=new Point((animal.X/map.Width-.5)*Tau,(animal.Y/map.Height-.5)*Math.PI);
                     if (Distance(map,new Point(trip.SourceLon,trip.SourceLat),pos)<.01) return;
-                    if (Route(city,tile,new Point(trip.HomeLon,trip.HomeLat),pos,out var road,out _))
-                    { trip.SourceTile=tile; trip.SourceLon=pos.Lon; trip.SourceLat=pos.Lat; trip.Road=road; }
+                    if (Route(city,tile,new Point(trip.HomeLon,trip.HomeLat),pos,out var road,out var length))
+                    {
+                        trip.SourceTile=tile; trip.SourceLon=pos.Lon; trip.SourceLat=pos.Lat; trip.Road=road;
+                        AllowTravel(city,trip,length);
+                    }
                     return;
                 }
         }
@@ -394,22 +421,41 @@ namespace EmpireCraft.Core
                 return tile>=0;
             }
             int forestry=ProvincialEconomy.PreferredProvince(city,LivelihoodSystem.Forest);
+            var stock=FlatHarvestResources.Of(map);
+            stock.GatheringTrips.TryGetValue(CrewId(city,CityWorkKind.Fruit),out var berries);
+            var stands=ground.Stands;
             for(int pass=forestry>0 ? 0 : 1;pass<2;pass++)
-            foreach(int t in city.Tiles)
             {
-                if(forestry>0 && (map.NaturalProvinces.ProvinceAt(t)==forestry)!=(pass==0))continue;
-                if(FlatHarvestResources.Of(map).StandingWood[t]<4)continue;
-                for(int slot=0;slot<FlatPhysicalTrees.SlotsPerTile;slot++)
+                // Tile ownership order changes with conquest, and can start on
+                // the opposite side of the district. Search nearer stands first,
+                // keeping the forestry holding's first right to supply the town.
+                stands.Clear();
+                foreach(int t in city.Tiles)
                 {
-                    if(!FlatPhysicalTrees.TryGet(map,t,slot,out var tree) || tree.IsStump ||
-                        kind==CityWorkKind.Fruit && !tree.FruitReady)continue;
-                    // Fell non-fruiting trees first where the forager already has a claim.
-                    if (kind==CityWorkKind.Wood && FlatHarvestResources.Of(map).GatheringTrips.TryGetValue(CrewId(city,CityWorkKind.Fruit),out var berries) &&
-                        berries.SourceTile==t && berries.Target==slot)continue;
-                    var source=new Point(tree.Longitude,tree.Latitude);
-                    if (!Route(city,t,ground.Door,source,out _,out _)) continue;
-                    tile=t; target=slot; point=source; return true;
+                    if(stock.StandingWood[t]<4 || forestry>0 && (map.NaturalProvinces.ProvinceAt(t)==forestry)!=(pass==0))continue;
+                    stands.Add((Distance(map,ground.Door,Center(map,t)),t));
                 }
+                stands.Sort();
+                double best=double.PositiveInfinity;
+                // A trunk is within half a tile in each axis. Include the
+                // change in the longitude scale in the search margin.
+                double margin=.5+(1+Math.PI*.5)*map.Width/(4d*map.Height);
+                foreach(var stand in stands)
+                {
+                    if(stand.Distance>best+margin)break;
+                    int t=stand.Tile;
+                    for(int slot=0;slot<FlatPhysicalTrees.SlotsPerTile;slot++)
+                    {
+                        if(kind==CityWorkKind.Wood && berries!=null && berries.SourceTile==t && berries.Target==slot)continue;
+                        if(!FlatPhysicalTrees.TryGet(map,t,slot,out var tree) || tree.IsStump ||
+                            kind==CityWorkKind.Fruit && !tree.FruitReady)continue;
+                        var source=new Point(tree.Longitude,tree.Latitude);
+                        if(Distance(map,ground.Door,source)>=best ||
+                            !Route(city,t,ground.Door,source,out _,out var length) || length>=best)continue;
+                        tile=t; target=slot; point=source; best=length;
+                    }
+                }
+                if(tile>=0)return true;
             }
             return false;
         }

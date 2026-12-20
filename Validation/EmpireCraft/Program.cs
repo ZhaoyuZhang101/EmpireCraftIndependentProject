@@ -63,7 +63,7 @@ public static class Program
                 RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery(); RulesChecks.SiegeHungerEnds();
                 RulesChecks.NomadSeasons(); RulesChecks.NomadRaid();
                 RulesChecks.AW3Phase0(); RulesChecks.ParchmentPolitics(); RulesChecks.AW3Phase1ASchools(); RulesChecks.AW3Phase1BCourt();
-                RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.EeWarfare(); RulesChecks.EmpireRoads();
+                RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.DistrictWorkCrews(); RulesChecks.EeWarfare(); RulesChecks.EmpireRoads();
                 RulesChecks.HistoricalSilkRoads(); RulesChecks.Freight(); RulesChecks.ProvinceCommerce();
             }
             return 0;
