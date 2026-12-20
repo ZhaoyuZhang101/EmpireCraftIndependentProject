@@ -286,7 +286,12 @@ namespace Orbis.Flat
                 .SelectMany(r=>r.Portals.Where(g=>view.DutyGate(r,g)).Select(g=>view.MarketApproach(r,g)))
                 .Where(l=>l.Available).OrderByDescending(l=>l.Carts).ToArray();
             int ticks=0,admitted=0,declined=0;
-            foreach(var lane in roads.Take(1).Append(new CityWatchApproach(default,new CityPoint(1,0),11.04,24.84,3.4)))
+            // Include one road shorter than the second waiting place
+            // and another too short for a single parked cart.
+            foreach(var lane in roads.Take(1)
+                .Append(new CityWatchApproach(default,new CityPoint(1,0),11.04,24.84,3.4))
+                .Append(new CityWatchApproach(default,new CityPoint(1,0),5.52,9.66,4.1))
+                .Append(new CityWatchApproach(default,new CityPoint(1,0),5.52,5.52,1.44)))
             for(int mode=0;mode<4;mode++)
             {
                 var clocks=new CityWatchApproach.VisitClock[3];
@@ -330,7 +335,7 @@ namespace Orbis.Flat
             }
             Check(admitted>0 && declined>0,"untested market closure");
             Report($"MARKET days=2 measured={roads.Length} capacity={roads.FirstOrDefault().Carts} " +
-                $"reference=3 ticks={ticks} admitted={admitted} turned={declined}");
+                $"referenceRoads=3 ticks={ticks} admitted={admitted} turned={declined}");
             if(roads.Length==0 || roads[0].Carts==0)return;
             var target=roads[0].Point(roads[0].Park);
             await CentreOn(site.Offset(new Vector2((float)target.X,(float)target.Y)*CityViewTerrain.TownMetresPerCityMetre),ppt*15);
@@ -417,6 +422,7 @@ namespace Orbis.Flat
                 for(int action=0;action<4;action++)
                 {
                     Check(view.ToggleGate(gate.Face),"reversible gate order");
+                    if((action&1)==0)ClearGateBeforeTravel(view,gate.Face,Mathf.PI*2/app.World.Width);
                     for(int n=0;n<8;n++)
                     {
                         view.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,.1f,view.Town,.1f);
@@ -426,6 +432,7 @@ namespace Orbis.Flat
                     }
                     await Frames(2);
                     Report($"GATE order={action+1} opening={view.Opening(gate.Face):F3} mask={view.BlockMask}");
+                    Check(view.Opening(gate.Face)==(action&1),"reversed gate missed its stop after draining");
                     if(action<2)Shot(action==0?"gate-duty-closed":"gate-duty-reopened");
                     Check(routes==view.GateRoutes && service==view.GateService && view.SameGateParty(people,cars),
                         "a shutter order replaced a route, a rider, or a resident");

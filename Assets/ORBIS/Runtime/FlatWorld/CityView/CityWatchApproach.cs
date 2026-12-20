@@ -108,8 +108,17 @@ namespace Orbis.Flat
                 // time to clear the sill before the bell. If the gate opens
                 // too late, turn on the apron and retrace the measured road.
                 double speed=evening ? 3.31 : 3.91;
+                double remaining=(bell-lastHour)*SecondsPerHour*speed-(evening?1.72:3.19);
+                // Short alleys may end before the second waiting place.
+                // A companion off the surveyed road cannot enter against
+                // a departing queue after the last safe admission.
+                if(!fresh && !Last.Visible && remaining<lane.Outer-(evening?.48:2))
+                {
+                    lastHour=hour;
+                    return default;
+                }
                 if(!fresh && turnStart==0 && Last.Visible && Last.Distance>=lane.Park-.001 &&
-                    (bell-lastHour)*SecondsPerHour*speed<Last.Distance+(evening?1.72:3.19))
+                    remaining<Last.Distance)
                 {
                     turnStart=lastHour;
                     turnFrom=Last.Distance;
@@ -138,7 +147,7 @@ namespace Orbis.Flat
                 if(!pass && next>=hold)
                 {
                     if(fresh || phase<=hold) {next=hold;waiting=true;}
-                    else if(Last.Visible && Last.Distance>=lane.Park-.001)
+                    else if(!Last.Visible || Last.Distance>=lane.Park-.001)
                     {
                         // Never pull back a traveller already past the gate.
                         next=phase;
