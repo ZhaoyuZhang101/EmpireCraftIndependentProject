@@ -108,7 +108,7 @@ namespace EmpireCraft.Core
         public static int HomeMuster(City city, Arm arm)
         {
             if (!CurrentCity(city)) return 0;
-            if (arm == Arm.Infantry) return city.Warriors();
+            if (arm == Arm.Infantry) return TownWallDefense.PresentInfantry(city,city.Id,city.Tile);
             int zone = city.SeatCell()?.Zone?.Index ?? -1;
             var list = city.Realm.GetOrCreate().corps;
             if (list == null) return 0;

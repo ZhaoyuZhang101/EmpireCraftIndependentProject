@@ -86,6 +86,10 @@ public static partial class RulesChecks
         CorpsSystem.Of(owner).Remove(retaker);
         townData.OccupiedZoneOwners.Clear();
         TownWallDefense.Sync(city,city.Id,seat,1,2);
+        Check(RuralSettlementSystem.FortFactor(city,seatCell)==1,"An unfilled duty list cannot defend a wall");
+        var holder = new CorpsData { id=w.TakeRecordId(), kingdom_id=owner.Id, home_city_id=city.Id, strength=100, full=100,
+            org=100, task="defend", sector_city_id=city.Id, zone_id=seat, target_zone_id=seat, arm=(int)CorpsArmSystem.Arm.Infantry };
+        CorpsSystem.Of(owner).Add(holder);
         float first=RuralSettlementSystem.FortFactor(city,seatCell);
         TownWallDefense.Sync(city,city.Id,seat,3,12);
         float maximum=RuralSettlementSystem.FortFactor(city,seatCell);
@@ -105,12 +109,13 @@ public static partial class RulesChecks
         corps.target_zone_id=village;
         Check(!Contact(out _) && TownWallDefense.TryGetContact(city,-rural.id,village,out _),"A village assault has its own exact site");
         TownWallDefense.Sync(city,-rural.id,village,1,1);
+        Check(RuralSettlementSystem.FortFactor(city,w.CellAt(village))==1,"A village cannot borrow the same city defenders");
+        var ruralWatch = new CorpsData { id=w.TakeRecordId(), kingdom_id=owner.Id, home_city_id=city.Id,
+            strength=1, full=1, task="reserve", zone_id=village, arm=(int)CorpsArmSystem.Arm.Infantry };
+        CorpsSystem.Of(owner).Add(ruralWatch);
         float ruralFactor=RuralSettlementSystem.FortFactor(city,w.CellAt(village));
         Check(ruralFactor>1 && ruralFactor<maximum,"Separate walls in one administrative city keep separate readiness");
         corps.target_zone_id=seat;
-        var holder = new CorpsData { id=w.TakeRecordId(), kingdom_id=owner.Id, home_city_id=city.Id, strength=100, full=100,
-            org=100, task="defend", sector_city_id=city.Id, zone_id=seat, target_zone_id=seat, arm=(int)CorpsArmSystem.Arm.Infantry };
-        CorpsSystem.Of(owner).Add(holder);
         PopulationBridge.Before(w);
         var packed=EmpireSave.Encode(w);
         (float ratio,float attackLeft,float holdLeft,float recordedDefense) Fight(bool wall, bool visible, bool militia, bool siegeGuns=false)

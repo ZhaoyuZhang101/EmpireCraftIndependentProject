@@ -321,8 +321,8 @@ namespace EmpireCraft.Core
         static bool Approach(City city, Cell site, CorpsData corps, out int side, out int distance)
         {
             side = -1; distance = int.MaxValue;
-            if (corps.id < 0 || corps.task != "attack" || corps.sector_city_id != city.Id || corps.target_zone_id != site.Index ||
-                corps.embarked || !(corps.strength >= 1) || !(corps.org > 0) || CorpsArmSystem.RecordedAircraft(corps.arm)) return false;
+            if (corps.task != "attack" || corps.sector_city_id != city.Id || corps.target_zone_id != site.Index ||
+                EffectiveStrength(corps) == 0 || CorpsArmSystem.RecordedAircraft(corps.arm)) return false;
             var at = city.World.CellAt(corps.zone_id);
             if (at == null || at.IsWater || CorpsSystem.ZoneDistance(at,site) > 1) return false;
             distance = at == site ? 0 : 1;
@@ -367,7 +367,9 @@ namespace EmpireCraft.Core
             // Six guards exhaust the bonus; multi-ring concentric walls grant extra layered defense.
             ValidateBesieger(city, post);
             int extraRings = Math.Max(0, CountRingBits(EffectiveStandingMask(post) & ~post.captured_rings_mask) - 1);
-            return 1f + Math.Min(6, post.watch) * (.015f + .005f * Math.Min(3,post.tier)) + extraRings * .06f;
+            int present = Math.Min(post.watch,PresentInfantry(city,post.site_key,target.Index));
+            if (present == 0) return 1f;
+            return 1f + Math.Min(6, present) * (.015f + .005f * Math.Min(3,post.tier)) + extraRings * .06f;
         }
     }
 
