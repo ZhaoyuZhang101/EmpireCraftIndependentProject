@@ -2,6 +2,7 @@
   <ItemGroup>
     <Compile Include="CityUpgradeRegression.cs"/>
     <Compile Include="CityUpgradeLayoutRegression.cs"/>
+    <Compile Include="CivicWallRegression.cs"/>
     <Compile Include="CityFacilityWorksRegression.cs"/>
   </ItemGroup>
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><LangVersion>9.0</LangVersion><EnableDefaultCompileItems>false</EnableDefaultCompileItems><Nullable>disable</Nullable></PropertyGroup>
