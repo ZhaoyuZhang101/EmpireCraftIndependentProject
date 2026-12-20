@@ -20,6 +20,12 @@ namespace Orbis.Flat
 
     internal static class RegionalPassengerService
     {
+        // A province uses one projection from street to regional map.
+        // Preserve the legacy ribbon dimensions on unprojected scenarios.
+        internal const float LegacyRailHalfTiles=.038f;
+        internal static float RailScale(WorldData map)=>map.NaturalProvinces==null?1:
+            (float)(CityStreetGraph.RailHalfWidth*DistrictFootprint.TilesPerMetre/LegacyRailHalfTiles);
+
         sealed class Entry
         {
             internal int Frame=-1,Era;
@@ -135,7 +141,8 @@ namespace Orbis.Flat
     {
         const int PassengerPathBudget=18;
         const int PassengerCarBudget=112;
-        const float PassengerRailWidth=.038f;
+        float PassengerScale=>RegionalPassengerService.RailScale(map);
+        float PassengerRailWidth=>RegionalPassengerService.LegacyRailHalfTiles*PassengerScale;
 
         sealed class PassengerPath : IDisposable
         {
@@ -361,7 +368,7 @@ namespace Orbis.Flat
                     // Register the surveyed strip with the vegetation presenter.
                     // No construction cells: preserve roads, taxes and ferry symbols.
                     var rail=entry.Track=new TownMapRoad(root,map,path,angle,mapRenderer,
-                        Array.Empty<int>(),PassengerRailWidth);
+                        Array.Empty<int>(),PassengerRailWidth,alignment:TownMapRoad.Alignment.Passenger);
                     rail.MarkPassengerKilometres(line);
                     rail.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Railway);
                     rail.SetRenderQueueOffset(2);rail.PrintAs(StreetClass.Rail);
@@ -412,7 +419,7 @@ namespace Orbis.Flat
                 // The lower route key always owns a shared segment. Camera
                 // order changes must never reverse the dashes on a junction.
                 passengerPrint.Sort((l,r)=>l.a!=r.a?l.a.CompareTo(r.a):l.b.CompareTo(r.b));
-                passengerSpans.Clear();
+                passengerSpans.Clear(PassengerScale);
                 // Surface track always wins over a covered guide, including
                 // where a curved throat and a straight route differ in pitch.
                 for(int i=0;i<passengerPrint.Count;i++)
@@ -476,7 +483,7 @@ namespace Orbis.Flat
             if(count+submittedCars>PassengerCarBudget)return;
             float ppm=nav.CityMetresPerTile>0?nav.PixelsPerTile/nav.CityMetresPerTile:0;
             float fade=Mathf.SmoothStep(1,0,Mathf.InverseLerp(LivingCitySurface.StartPpm,2.15f,ppm));
-            float size=angle*Mathf.Clamp(6.95f/Mathf.Max(12,nav.PixelsPerTile),.018f,.080f)*fade;
+            float size=angle*Mathf.Clamp(6.95f/Mathf.Max(12,nav.PixelsPerTile),.018f*PassengerScale,.080f)*fade;
             // size is angular, not measured in map tiles. At 512 columns
             // omitting this conversion would cull even a four-pixel coach.
             if(size*nav.PixelsPerTile<.6f*angle)return;
@@ -496,7 +503,10 @@ namespace Orbis.Flat
                 var fleet=trainModels[model];
                 if(slot==fleet.Count)fleet.Add(TownArchitecture.MapPassengerCar(root,model));
                 var item=fleet[slot].transform;
-                float lane=Mathf.Max(PassengerRailWidth*angle*.45f,size*.4f);
+                // A distant train is a legible map symbol. Keep the wheels
+                // over the surveyed ribbon even when the icon is wider.
+                float lane=map.NaturalProvinces==null?Mathf.Max(PassengerRailWidth*angle*.45f,size*.4f):
+                    Mathf.Min(PassengerRailWidth*angle*.45f,size*.4f);
                 if(!PosePassenger(item,nav,rail,t,dir,size,lane))continue;
                 usedCar[model]++;submittedCars++;
                 if(!drawn)

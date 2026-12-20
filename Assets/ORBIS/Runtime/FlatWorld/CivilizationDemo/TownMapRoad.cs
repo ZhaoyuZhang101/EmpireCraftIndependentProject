@@ -48,6 +48,9 @@ namespace Orbis.Flat
             if(rowCentres!=null)material.SetFloat(MapHalfPixelId,kind.HasValue?1.38f:.9f);
         }
 
+        internal enum Alignment { Road, Passenger, TunnelGuide }
+        readonly Alignment alignment;
+        readonly double approachMetre;
         readonly WorldData world;
         readonly double tileAngle;
         readonly Leg[] legs;
@@ -213,7 +216,7 @@ namespace Orbis.Flat
         internal TownMapRoad(Transform parent, WorldData w, PlanetLocation[] geographicPath, float tileAngle,
             FlatMapRenderer roadSymbols, int[] constructionTiles, float halfWidthInTiles = FlatPhysicalTrees.CartRoadHalfWidthInTiles,
             float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null, bool empireCorridor = false,
-            int startPlanCount = 1, int endPlanCount = 1)
+            int startPlanCount = 1, int endPlanCount = 1, Alignment alignment = Alignment.Road)
         {
             world = w ?? throw new ArgumentNullException(nameof(w));
             if (!FMath.Finite(tileAngle) || tileAngle <= 0f) throw new ArgumentOutOfRangeException(nameof(tileAngle));
@@ -222,6 +225,9 @@ namespace Orbis.Flat
             if (!FMath.Finite(startWidth) || startWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(startHalfWidthInTiles));
             if (!FMath.Finite(endWidth) || endWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(endHalfWidthInTiles));
             this.tileAngle = tileAngle;
+            this.alignment=alignment;
+            if(w.NaturalProvinces!=null && (alignment!=Alignment.Road || constructionTiles!=null))
+                approachMetre=tileAngle*EmpireCraft.Core.DistrictFootprint.TilesPerMetre;
             if (constructionTiles?.Length >= 2)
             {
                 if (empireCorridor) empireTiles = new HashSet<int>(constructionTiles);
@@ -455,6 +461,10 @@ namespace Orbis.Flat
         Leg[] PreparePath(List<PlanetLocation> stops, double halfWidth)
         {
             if (stops.Count < 2) return Array.Empty<Leg>();
+            // A tunnel guide is a slice of the finished strip. A second
+            // corner pass would shift its exits off the measured track.
+            if(approachMetre>0 && alignment==Alignment.TunnelGuide)return JoinLegs(stops);
+            bool passenger=approachMetre>0 && alignment==Alignment.Passenger;
             var points = new List<PlanetLocation> { stops[0] };
             for (int i = 1; i + 1 < stops.Count; i++)
             {
@@ -470,7 +480,7 @@ namespace Orbis.Flat
                 // A settlement road may begin at the town centre, so its gate is the second stop.
                 bool head = i <= 2 && incoming.Angle < Math.Min(.43 * tileAngle, outgoing.Angle * .48);
                 bool tail = i >= stops.Count - 3 && outgoing.Angle < Math.Min(.43 * tileAngle, incoming.Angle * .48);
-                if (cosine < .55 && (head || tail))
+                if (!passenger && cosine < .55 && (head || tail))
                 {
                     var a = head ? incoming.A : incoming.At(1 - Math.Min(.38 * incoming.Angle, .38 * tileAngle) / incoming.Angle);
                     var b = tail ? outgoing.B : outgoing.At(Math.Min(.38 * outgoing.Angle, .38 * tileAngle) / outgoing.Angle);
@@ -486,6 +496,14 @@ namespace Orbis.Flat
                     // Bend from close to one tile edge to the next, so a straightened staircase of
                     // single-tile steps reads as one continuous curve rather than a zig-zag.
                     double trim = Math.Min(CornerTrim * tileAngle, CornerTrim * Math.Min(incoming.Angle, outgoing.Angle));
+                    // Never replace a platform tangent with a chord. Leave
+                    // the full 37.24 m platform clear before a turnout.
+                    if(passenger)
+                    {
+                        if(i==1)trim=Math.Min(trim,incoming.Angle-19.5*approachMetre);
+                        if(i==stops.Count-2)trim=Math.Min(trim,outgoing.Angle-19.5*approachMetre);
+                        if(trim<=1e-10){points.Add(stops[i]);continue;}
+                    }
                     bool rounded = false;
                     for (int attempt = 0; attempt < 2 && !rounded; attempt++, trim *= .5)
                     {
@@ -499,6 +517,11 @@ namespace Orbis.Flat
                 points.Add(stops[i]);
             }
             points.Add(stops[stops.Count - 1]);
+            return JoinLegs(points);
+        }
+
+        static Leg[] JoinLegs(List<PlanetLocation> points)
+        {
             var result = new List<Leg>(points.Count - 1);
             double distance = 0;
             for (int i = 1; i < points.Count; i++)
@@ -559,6 +582,9 @@ namespace Orbis.Flat
         {
             if (path.Length == 0) return Array.Empty<Row>();
             var result = new List<Row> { new Row { Center = path[0].A } };
+            double total=path[path.Length-1].End;
+            double reach=approachMetre*(alignment==Alignment.Passenger?512:150);
+            double step=approachMetre*(alignment==Alignment.Passenger?8:20);
             foreach (var leg in path)
             {
                 int steps = Math.Max(1, (int)Math.Ceiling(leg.Angle / (tile * .16)));
@@ -566,15 +592,17 @@ namespace Orbis.Flat
                 {
                     double t = (double)j / steps;
                     var point = leg.At(t);
-                    // Preserve the exact old endpoints for shared plans. Only
-                    // densify the neighbourhood of a bridge, not the entire road.
-                    if (leg.Angle / steps > tile * .04 && (CrossingTile(result[result.Count-1].Center) || CrossingTile(point)))
+                    // Subdivide after rounding. Preserve existing span ends
+                    // and the bridge quarter points. A 100 m atlas span is too
+                    // long to mask a single building beside a station.
+                    double span=leg.Angle/steps;
+                    int parts=span>tile*.04 && (CrossingTile(result[result.Count-1].Center) || CrossingTile(point))?4:1;
+                    if(step>0 && (result[result.Count-1].Distance<reach || total-leg.Start-leg.Angle*t<reach))
+                        parts*=(int)Math.Ceiling(span/(step*parts));
+                    for(int part=1;part<parts;part++)
                     {
-                        for (int part=1; part<4; part++)
-                        {
-                            double at=(j-1+.25*part)/steps;
-                            result.Add(new Row { Center=leg.At(at), Distance=leg.Start+leg.Angle*at });
-                        }
+                        double at=(j-1+(double)part/parts)/steps;
+                        result.Add(new Row { Center=leg.At(at), Distance=leg.Start+leg.Angle*at });
                     }
                     result.Add(new Row { Center = point, Distance = leg.Start + leg.Angle * t });
                 }

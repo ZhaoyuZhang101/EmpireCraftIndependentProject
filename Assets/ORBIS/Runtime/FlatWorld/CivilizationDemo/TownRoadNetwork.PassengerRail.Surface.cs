@@ -15,7 +15,12 @@ namespace Orbis.Flat
         readonly List<(Vector3 a,Vector3 step,float inverse,int owner,int next)> spans=new();
         readonly List<(int from,int to,TownMapRoad guide)> guides=new();
 
-        internal void Clear(){exact.Clear();first.Clear();spans.Clear();guides.Clear();}
+        float scale=1;
+        internal void Clear(float widthScale=1)
+        {
+            scale=widthScale;
+            exact.Clear();first.Clear();spans.Clear();guides.Clear();
+        }
 
         internal bool ReserveGuide(int from,int to,TownMapRoad track)
         {
@@ -23,7 +28,7 @@ namespace Orbis.Flat
             {
                 bool reverse=prior.from==to || prior.to==from;
                 if(!reverse && prior.from!=from && prior.to!=to)continue;
-                if(track.SamePassengerGuide(prior.guide,reverse))return false;
+                if(track.SamePassengerGuide(prior.guide,reverse,scale))return false;
             }
             guides.Add((from,to,track));
             return true;
@@ -54,9 +59,9 @@ namespace Orbis.Flat
         {
             if(!first.TryGetValue(key,out int i))return false;
             bool start=false,end=false;
-            // The public half-width is .038 cells. Keep a true crossing and
-            // both branches of a switch, suppress only the overlapping run.
-            const float limit=.043f*.043f;
+            // Keep close parallel lines when the projected track is narrow.
+            // A real crossing and both branches of a switch still survive.
+            float limit=.043f*.043f*scale*scale;
             while(i>=0)
             {
                 var line=spans[i];
@@ -84,6 +89,7 @@ namespace Orbis.Flat
 
     public sealed partial class TownMapRoad
     {
+        double RailUnit=>tileAngle*RegionalPassengerService.RailScale(world);
         bool[] railOpenGround;
         // A service owns its timetable even when another express prints the
         // same span of track. Do not use the final ink mask to cull coaches.
@@ -120,7 +126,7 @@ namespace Orbis.Flat
                 if(access.Railway?.Covered==true && (site.Key==origin || site.Key==destination))
                 {
                     bool from=site.Key==origin;
-                    double lead=Math.Max(tileAngle*.88,42*site.Scale);
+                    double lead=Math.Max(RailUnit*.88,42*site.Scale);
                     for(int j=from?1:rows.Length-1;j>0 && j<rows.Length;j+=from?1:-1)
                     {
                         if((from?rows[j-1].Distance:length-rows[j].Distance)>=lead)break;
@@ -140,7 +146,7 @@ namespace Orbis.Flat
                     var to=site.LocalMetres(rows[i].Center);
                     var a=new CityPoint(from.x,from.y);var b=new CityPoint(to.x,to.y);
                     bool end=site.Key==origin || site.Key==destination;
-                    double width=end?.0354:.066;
+                    double width=(end?.0354:.066)*RegionalPassengerService.RailScale(world);
                     double clearance=Math.Max(width,Math.Max(rows[i-1].HalfTiles,rows[i].HalfTiles))*tileAngle/site.Scale+.13;
                     if(access.Parcels.Blocked(a,b,clearance) || access.Curtains?.Blocked(a,b,clearance)==true ||
                         access.Crops?.Blocked(a,b,clearance+CityLayout.FieldVerge)==true)
@@ -183,9 +189,9 @@ namespace Orbis.Flat
         // same entrance one row farther along the track. Compare both mouths
         // and the entire shared centreline before resolving individual dashes.
         // This never alters the ground mask used by the carriages.
-        internal bool SamePassengerGuide(TownMapRoad prior,bool reverse)
+        internal bool SamePassengerGuide(TownMapRoad prior,bool reverse,float scale)
         {
-            double apron=tileAngle*.19;
+            double apron=tileAngle*.19*scale;
             if(Math.Abs(length-prior.length)>2*apron)return false;
             var start=PlanetCoordinateSystem.SurfaceNormal(first);
             var finish=PlanetCoordinateSystem.SurfaceNormal(rows[rows.Length-1].Center);
@@ -199,13 +205,13 @@ namespace Orbis.Flat
             if(PlanetVector.Dot(Unit(PlanetCoordinateSystem.SurfaceNormal(rows[1].Center)-start),lead)<.954 ||
                 PlanetVector.Dot(Unit(finish-PlanetCoordinateSystem.SurfaceNormal(rows[rows.Length-2].Center)),tail)<.954)return false;
             double offset=PlanetVector.Dot(start-anchor,lead);
-            if(Math.Min(offset+length,prior.length)-Math.Max(offset,0)<tileAngle*.05)return false;
+            if(Math.Min(offset+length,prior.length)-Math.Max(offset,0)<tileAngle*.05*scale)return false;
             foreach(var row in rows)
             {
                 double d=row.Distance+offset;
                 var point=d<=0?anchor+lead*d:d>=prior.length?end+tail*(d-prior.length):
                     PlanetCoordinateSystem.SurfaceNormal(prior.At((float)(reverse?1-d/prior.length:d/prior.length)));
-                if(Magnitude(PlanetCoordinateSystem.SurfaceNormal(row.Center)-point)>tileAngle*.043)return false;
+                if(Magnitude(PlanetCoordinateSystem.SurfaceNormal(row.Center)-point)>tileAngle*.043*scale)return false;
             }
             return true;
         }

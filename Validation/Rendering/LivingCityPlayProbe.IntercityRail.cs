@@ -47,6 +47,36 @@ namespace Orbis.Flat
         internal int PrintedRailRows()=>stripMask.Count(mask=>mask!=0);
         internal bool ReusedRailDrape=>spinning;
 
+        internal string MeasurePassengerApproach(TownSite site,CityRailTerminal stop,bool firstEnd,int exit)
+        {
+            int k=firstEnd?0:rows.Length-1;
+            double width=rows[k].HalfTiles*tileAngle*projectedWidth/site.Scale;
+            double spacing=0;
+            for(int i=1;i<rows.Length;i++)
+            {
+                double at=firstEnd?rows[i-1].Distance:length-rows[i].Distance;
+                if(at<512*site.Scale-1e-8)spacing=Math.Max(spacing,(rows[i].Distance-rows[i-1].Distance)/site.Scale);
+            }
+            CityPoint Local(PlanetLocation loc)
+            {
+                var v=site.LocalMetres(loc);
+                return new CityPoint(v.x,v.y);
+            }
+            var start=Local(rows[k].Center);
+            double miss=CityPoint.Distance(start,stop.Stop);
+            double drift=0;
+            if(!stop.Covered)
+            {
+                float t=(float)(18.62*site.Scale/length);
+                drift=(Local(At(firstEnd?t:1-t))-stop.Stop-stop.Axis*(18.62*exit)).Length;
+            }
+            string text=$"half={width:F4}m station={miss:F5}m tangent={drift:F5}m max-sample={spacing:F4}m";
+            if(!PassengerLandConnected || Math.Abs(width-CityStreetGraph.RailHalfWidth)>.002 ||
+                spacing>8.001 || miss>.01 || drift>.025)
+                throw new InvalidOperationException($"station #{site.Key} lost its served approach: {text}");
+            return text;
+        }
+
         // Check every draped half-strip against the full actor-orientation
         // path. Include unprinted rows so a bad early clip cannot pass by
         // simply removing the troublesome vertices from the comparison.
@@ -506,6 +536,23 @@ namespace Orbis.Flat
                     throw new InvalidOperationException($"visible railway ends before a station was published: {pair.Key}");
                 if(track.Track.PassengerPortals.Count>=2 && track.Tunnels.Count==0)
                     throw new InvalidOperationException($"underground section has no map ink: {pair.Key}");
+            }
+        }
+
+        internal IEnumerable<string> MeasurePassengerBranches(TownSite focus,IntercityRailStation station)
+        {
+            var terminal=StreetMaps.Access(focus.Key).Railway;
+            if(!NamedStationPin(focus.Key))throw new InvalidOperationException("no station hit target "+focus.Key);
+            foreach(var service in station.Services)
+            {
+                if(!railDrawing.TryGetValue((service.A,service.B),out var rail) ||
+                    rail.Track==null || rail.Frame!=railFrame)
+                    throw new InvalidOperationException($"no ribbon at {service.A}-{service.B} " +
+                        rail?.Track?.UnbridgedRow(focus));
+                int exit=RegionalPassengerService.Departure(focus,map,terminal,
+                    RegionalPassengerService.Approach(focus,map,service));
+                var data=rail.Track.MeasurePassengerApproach(focus,terminal,service.A==station.CityId,exit);
+                yield return $"ALIGN #{station.CityId} to #{service.Other(focus.Key)} {data}";
             }
         }
 
@@ -1171,6 +1218,13 @@ namespace Orbis.Flat
                 "one-row portal drift duplicated a guide or a different tunnel was erased");
             ink.Clear();
             Check(ink.ReserveGuide(53,28,reverse),"a retired line kept its tunnel guide");
+            if(app.World.NaturalProvinces!=null)
+            {
+                float ratio=RegionalPassengerService.RailScale(app.World);
+                ink.Clear(ratio);
+                Check(ink.Reserve(1,2,5,53,0,a,b) && !ink.Reserve(4,5,28,53,1,b+shift*ratio,a+shift*ratio) &&
+                    ink.Reserve(8,9,28,53,1,a+shift,b+shift),"metric adjacent line or actual shared segment lost");
+            }
             Report("SHARED open track before tunnel; reverse unequal sampling, portal drift, crossing, parallel line, diverging tunnels and release OK");
         }
 
@@ -1243,6 +1297,7 @@ namespace Orbis.Flat
         {
             app.SetFieldSaveTestPause(true);
             VerifyPlatformWalks();
+            CheckSharedRailInk();
             var world=demo.Empire;
             var roads=demo.Roads;
             CityMapLayer.PreviewEra=5;
@@ -1379,6 +1434,8 @@ namespace Orbis.Flat
                     if(shots==0)Shot("rail-island-diagnostic");
                     continue;
                 }
+                if(world.Map.NaturalProvinces!=null)
+                    foreach(string line in roads.MeasurePassengerBranches(site,station))Report(line);
                 double d=CityPoint.Distance(th.Stop,plan.Site.Centre);
                 int local=layout.Layout.Lots.SelectMany(l=>l.Buildings).Count(b=>CityPoint.Distance(th.Stop,b.Centre)<110);
                 Report($"PLOT oldRadius={plan.OldRadius:F1} station radius={d:F1} approach={th.Offset:F1} hall={th.Hall} square={th.Square} neighbours={local}");
@@ -1400,7 +1457,7 @@ namespace Orbis.Flat
             RegionalPassengerService.Query(demo.Empire,out var network);
             var world=demo.Empire;
             IntercityRailJourney itinerary=null;
-            foreach(var a in network.Stations.OrderBy(s=>s.CityId==68?0:1))
+            foreach(var a in network.Stations.OrderBy(s=>s.Degree).ThenBy(s=>s.CityId))
             {
                 foreach(var b in network.Stations)
                 {
@@ -1462,8 +1519,8 @@ namespace Orbis.Flat
             var next=new List<IntercityRailRun>();
             await Wait(()=>RegionalPassengerService.Query(world,out _),"station timetable",95);
             RegionalPassengerService.Query(world,out var book);
-            var order=new[]{68,12,16,53};
-            foreach(var key in order.Concat(book.Stations.OrderByDescending(s=>s.Degree).Select(s=>s.CityId)).Distinct().Take(12))
+            foreach(var key in book.Stations.OrderByDescending(s=>s.Degree).ThenBy(s=>s.CityId)
+                .Select(s=>s.CityId).Take(12))
             {
                 if(!book.TryStation(key,out var station))continue;
                 site=demo.FindSiteForCity(key);

@@ -22,10 +22,11 @@ namespace Orbis.Flat
                 if(dryJoin[i])continue;
                 int first=i-1;
                 while(i+1<rows.Length && !dryJoin[i+1])i++;
-                if(rows[i].Distance-rows[first].Distance<tileAngle*.05)continue;
+                if(rows[i].Distance-rows[first].Distance<RailUnit*.05)continue;
                 var path=new PlanetLocation[i-first+1];
                 for(int j=0;j<path.Length;j++)path[j]=rows[first+j].Center;
-                var ink=new TownMapRoad(root.transform,world,path,(float)tileAngle,.034f);
+                var ink=new TownMapRoad(root.transform,world,path,(float)tileAngle,null,null,
+                    .034f*RegionalPassengerService.RailScale(world),alignment:Alignment.TunnelGuide);
                 if(!ink.HasPath){ink.Dispose();continue;}
                 ink.SetSurfaceStyle(SurfaceStyle.Railway);
                 ink.SetRenderQueueOffset(1);
@@ -46,7 +47,7 @@ namespace Orbis.Flat
             {
                 if(!railOpenGround[i]){start=-1;continue;}
                 if(dryJoin[i])continue;
-                if(start>0 && i>start+1 && rows[i-1].Distance-rows[start].Distance<tileAngle*.97)
+                if(start>0 && i>start+1 && rows[i-1].Distance-rows[start].Distance<RailUnit*.97)
                 {
                     for(int j=start+1;j<i;j++){dryJoin[j]=false;PassengerUnderpasses++;}
                 }
@@ -58,17 +59,17 @@ namespace Orbis.Flat
                 if(!railOpenGround[i] || dryJoin[i])continue;
                 bool enters=i>1 && dryJoin[i-1];
                 bool exits=i+1<rows.Length && dryJoin[i+1];
-                if(enters)Add(rows[i-1].Distance-apron*tileAngle,1);
-                if(exits)Add(rows[i].Distance+apron*tileAngle,-1);
+                if(enters)Add(rows[i-1].Distance-apron*RailUnit,1);
+                if(exits)Add(rows[i].Distance+apron*RailUnit,-1);
             }
             void Add(double d,float face)
             {
                 // No gate on an abutment, over open water, or at a platform.
-                if(d<tileAngle*.38 || length-d<tileAngle*.38)return;
+                if(d<RailUnit*.38 || length-d<RailUnit*.38)return;
                 foreach(var span in crossings)
-                    if(d>tileAngle*(span.from-.12) && d<tileAngle*(span.to+.12))return;
+                    if(d>tileAngle*span.from-RailUnit*.12 && d<tileAngle*span.to+RailUnit*.12)return;
                 float position=(float)(d/length);
-                if(PassengerAboveGround(position,(float)(tileAngle*.091/length)))
+                if(PassengerAboveGround(position,(float)(RailUnit*.091/length)))
                     PassengerPortals.Add((position,face));
             }
         }
@@ -109,14 +110,14 @@ namespace Orbis.Flat
                 if(Separation(centre,at)>radius+angle*.25f)continue;
                 // Two timetable entries can share a single physical portal.
                 // Coincident endpoints alone do not establish the facing.
-                float span=(float)Math.Min(.075,.11*angle/track.TotalLength);
+                float span=(float)Math.Min(.075,.11*angle*PassengerScale/track.TotalLength);
                 var axis=(PlanetCoordinateSystem.SurfaceNormal(track.At(Mathf.Clamp01(mouth.position+span)))-
                     PlanetCoordinateSystem.SurfaceNormal(track.At(Mathf.Clamp01(mouth.position-span))))*mouth.facing;
                 bool occupied=false;
                 for(int i=0;i<RailPortals;i++)
                 {
                     var other=railPortalLocations[i];
-                    if(Separation(other.point,at)>angle*.19)continue;
+                    if(Separation(other.point,at)>angle*.19*PassengerScale)continue;
                     double dot=PlanetVector.Dot(other.axis,axis);
                     if(dot>0 && dot*dot>PlanetVector.Dot(axis,axis)*PlanetVector.Dot(other.axis,other.axis)*.91)
                     {occupied=true;break;}
@@ -124,7 +125,7 @@ namespace Orbis.Flat
                 if(occupied)continue;
                 if(RailPortals==railMouths.Count)railMouths.Add(TownArchitecture.PassengerPortal(root));
                 if(PosePassenger(railMouths[RailPortals].transform,nav,track,mouth.position,
-                    mouth.facing,angle*.046f,0))railPortalLocations[RailPortals++]=(at,axis);
+                    mouth.facing,angle*.046f*PassengerScale,0))railPortalLocations[RailPortals++]=(at,axis);
             }
         }
 

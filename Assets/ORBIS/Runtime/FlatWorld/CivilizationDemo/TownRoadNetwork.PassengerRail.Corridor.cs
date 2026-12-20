@@ -275,8 +275,8 @@ namespace Orbis.Flat
                     var a=RailLocal(town,path[j-1]);
                     var b=RailLocal(town,path[j]);
                     if(CityPoint.Distance(a,b)<.01)continue;
-                    var side=(b-a).Normalized.Perp*(unit*.042);
-                    int steps=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/(unit*.026)));
+                    var side=(b-a).Normalized.Perp*(unit*.042*PassengerScale);
+                    int steps=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/Math.Min(unit*.026,4)));
                     for(int k=0;k<=steps;k++)
                     {
                         var x=CityPoint.Lerp(a,b,k/(double)steps);
@@ -523,7 +523,7 @@ namespace Orbis.Flat
             {
                 var (town,access)=railTowns[k];
                 bool seat=town==from || town==to;
-                railWindows[k]=new RailWindow(town,access,angle*(seat?.04:.068)/town.Scale+.14);
+                railWindows[k]=new RailWindow(town,access,angle*(seat?.04:.068)*PassengerScale/town.Scale+.14);
             }
             int pass=0;
             var chord=(end-start).Normalized;
@@ -718,7 +718,7 @@ namespace Orbis.Flat
             for(int j=1;j<points.Length;j++)
             {
                 var leg=new TownMapRoad.Leg(points[j-1],points[j],0);
-                int n=Math.Max(1,(int)Math.Ceiling(leg.Angle/(angle*.062)));
+                int n=Math.Max(1,(int)Math.Ceiling(leg.Angle/(angle*Math.Min(.062,.132*PassengerScale))));
                 for(int i=j==1?0:1;i<=n;i++)
                 {
                     var p=leg.At((double)i/n);
@@ -768,7 +768,7 @@ namespace Orbis.Flat
                     if(Separation(corresponding,way[i])>angle*1.75)return false;
                 }
                 int previous=-1;
-                int n=Math.Max(2,(int)Math.Ceiling(chord.Angle/(angle*.083)));
+                int n=Math.Max(2,(int)Math.Ceiling(chord.Angle/(angle*Math.Min(.083,.132*PassengerScale))));
                 for(int i=0;i<=n;i++)
                 {
                     var p=chord.At((double)i/n);
@@ -793,7 +793,7 @@ namespace Orbis.Flat
         bool TryPassengerBypass(IntercityRailLink line,List<PlanetLocation> way,TownSite town,CityStreetAccess access)
         {
             double unit=angle/town.Scale;
-            double clear=unit*.083+.39;
+            double clear=unit*.083*PassengerScale+.39;
             double zone=(access.ObstacleRadius+clear)*town.Scale;
             int first=-1,last=-1;
             for(int i=1;i<way.Count;i++)
@@ -844,7 +844,7 @@ namespace Orbis.Flat
                     if(other.site==town || Separation(other.site.Location,town.Location)>
                         zone+span*town.Scale+other.access.ObstacleRadius*other.site.Scale)continue;
                     var p=RailLocal(other.site,geography[0]);
-                    double margin=angle*.083/other.site.Scale+.39;
+                    double margin=angle*.083*PassengerScale/other.site.Scale+.39;
                     for(int j=1;j<9;j++)
                     {
                         var q=RailLocal(other.site,geography[j]);
@@ -871,8 +871,8 @@ namespace Orbis.Flat
                 for(int i=1;i<9;i++)
                 {
                     var u=candidate[i-1];var v=candidate[i];
-                    int count=Math.Max(2,(int)Math.Ceiling((v-u).Length/(unit*.065)));
-                    var side=(v-u).Normalized.Perp*(unit*.045);
+                    int count=Math.Max(2,(int)Math.Ceiling((v-u).Length/Math.Min(unit*.065,7.5)));
+                    var side=(v-u).Normalized.Perp*(unit*.045*PassengerScale);
                     for(int j=i==1?0:1;j<=count;j++)
                     {
                         var p=CityPoint.Lerp(u,v,j/(double)count);
