@@ -119,6 +119,8 @@ namespace Orbis.Flat
             {
                 StageOutfits();
                 PrepareStreets();
+                if(!streetBed && !pavingFailed && baking?.IsCompleted==false)
+                    PrepareEntrance(maps);
             }
             ProfileStreetPhase("scene");
             if (!streetBed && !pavingFailed) { ProfileStreetPhase("end"); return; }
@@ -400,6 +402,7 @@ namespace Orbis.Flat
 
         void ResetPlan()
         {
+            FinishEntrance();
             groups.Clear();
             blocks.Clear();
             occupiedGround.Clear();

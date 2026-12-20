@@ -7,7 +7,7 @@ namespace Orbis.Flat
     internal sealed partial class LivingCitySurface
     {
         Dictionary<int,Mesh> wallArt => activeArt.Walls;
-        List<CityStreetWallPlan> rings;
+        List<CityStreetWallPlan> rings,entranceWalls;
         CitySiegeMarks marks;
         int taken;
         int closedSides;
@@ -54,7 +54,8 @@ namespace Orbis.Flat
         }
         void DrawWalls(CitySiegeMarks active,float dt)
         {
-            rings ??= CityStreetWallPlan.Build(plan.City);
+            rings ??= entranceWalls ?? CityStreetWallPlan.Build(plan.City);
+            entranceWalls=null;
             marks=ReadAssault(active,dt);
             int count=0;
             foreach (var r in rings) if (r.Rank>=0) count++;
@@ -184,7 +185,7 @@ namespace Orbis.Flat
             ClearAssault();
             Array.Clear(wallOpenings,0,wallOpenings.Length);
             wallsLost=0;
-            rings=null;
+            rings=entranceWalls=null;
             marks=null;
             CurtainsDrawn=PortalsDrawn=closedSides=0;
             gateInitialised=false;

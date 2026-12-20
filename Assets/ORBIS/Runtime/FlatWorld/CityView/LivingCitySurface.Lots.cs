@@ -26,8 +26,8 @@ namespace Orbis.Flat
         static readonly Unity.Profiling.ProfilerMarker districtFacilities=new("ORBIS.District.Facilities");
 #endif
 
-        // One extra build per camera frame across all visible districts. A required
-        // build also consumes that allowance, so cold entry does no speculative work.
+        // One extra build per camera frame across all visible districts.
+        // A required build also consumes that allowance.
         void BuiltModel()
         {
             (districtOwner ?? this).modelFrame = Time.frameCount;
@@ -53,6 +53,61 @@ namespace Orbis.Flat
             }
         }
 
+        // While the first paving job runs, prepare one visible base mesh.
+        // Never tick a worker, attach a batch or wait for a mesh here. The
+        // first visible frame still builds any missing model synchronously.
+        IEnumerator<CityBuilding> entranceLots;
+        readonly HashSet<(CityBuildingKind kind,int variant)> entranceTypes=new();
+        bool entranceDone;
+        static readonly Unity.Profiling.ProfilerMarker prepareEntrance=new("ORBIS.Street.EntranceModel");
+
+        IEnumerable<CityBuilding> EntranceBlocks()
+        {
+            var at=frame.Centre;
+            float r=frame.Radius+160;
+            for(int iz=Block(at.z-r);iz<=Block(at.z+r);iz++)
+            for(int ix=Block(at.x-r);ix<=Block(at.x+r);ix++)
+                if(blocks.TryGetValue(new Vector2Int(ix,iz),out var lots))
+                    foreach(var b in lots)yield return b;
+        }
+
+        void PrepareEntrance(CityMapLayer maps)
+        {
+            if(entranceDone || drewLots || districtOwner!=null || modelFrame==Time.frameCount ||
+               frame.PixelsPerMetre<2.15f || frame.PixelsPerMetre>2.65f)return;
+            using var cost=prepareEntrance.Auto();
+            if(plan.City.Walls.Count!=0 && maps.SiegeOf(site.Key)==null && PrepareEntranceWall())return;
+            entranceLots??=EntranceBlocks().GetEnumerator();
+            for(int i=0;i<48;i++)
+            {
+                if(!entranceLots.MoveNext()){FinishEntrance();entranceDone=true;return;}
+                var b=entranceLots.Current;
+                if(IsSkyline(b) || b.Construction>0 || b.Facility?.Construction>0)continue;
+                float h=SkylineHeight(b);
+                if(!frame.Visible(P(b.Centre,.10f+.5f*h),((float)b.Width+(float)b.Depth+h)*.6f))continue;
+                int v=CityStreetHouses.Variant(b.Centre);
+                if(b.VillageWork==CountryTrade.None && StreetHouse(b))
+                {
+                    HouseMesh(b,v,false);
+                    if(modelFrame==Time.frameCount)return;
+                }
+                else if(entranceTypes.Add((b.Kind,v)))
+                {
+                    BuiltModel();
+                    Model(b,v,false);
+                    return;
+                }
+            }
+        }
+
+        void FinishEntrance()
+        {
+            entranceLots?.Dispose();
+            entranceLots=null;
+            entranceTypes.Clear();
+            entranceDone=false;
+        }
+
         Mesh LotModel(CityBuilding b,Vector3 pos,float h,int variant)
         {
             if(plan.Era>=4 && CastOffscreenSkyline(b,pos,h,variant))return null;
@@ -76,6 +131,7 @@ namespace Orbis.Flat
 
         void DrawLots()
         {
+            if(!drewLots)FinishEntrance();
             BeginRecoveryLots();
             lotsInFront.Clear();
             scaffoldHits.Clear();

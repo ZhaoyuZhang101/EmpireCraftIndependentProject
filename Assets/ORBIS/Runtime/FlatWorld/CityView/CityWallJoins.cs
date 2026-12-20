@@ -237,11 +237,32 @@ namespace Orbis.Flat
             batch.Ready=0;
         }
 
+        // Keep the unpublished plan separate from live gates and collision
+        // tests. The draw pass checks damage, wall ownership and tier again.
+        bool PrepareEntranceWall()
+        {
+            if(entranceWalls==null)
+            {
+                entranceWalls=CityStreetWallPlan.Build(plan.City);
+                return true;
+            }
+            foreach(var ring in entranceWalls)
+            {
+                UpdateTwinVisibility(ring);
+                if(PrepareBends(ring,Tier(ring),null,true))return true;
+            }
+            return false;
+        }
+
         partial void DrawWallJoins(CityStreetWallPlan ring,int tier,bool fallen,CitySiegeMarks attacks)
         {
-            if(fallen)return;
+            if(!fallen)PrepareBends(ring,tier,attacks,false);
+        }
+
+        bool PrepareBends(CityStreetWallPlan ring,int tier,CitySiegeMarks attacks,bool warming)
+        {
             if(!wallJoins.TryGetValue(ring,out var batches))wallJoins.Add(ring,batches=IndexBends(ring));
-            int level=finest?1:0;
+            int level=!warming && finest?1:0;
             foreach(var batch in batches)
             {
                 if(!frame.Visible(batch.Centre,batch.Radius))continue;
@@ -256,7 +277,7 @@ namespace Orbis.Flat
                 // Share the houses' single spare build per camera frame. A
                 // missing visible model always wins. Warm the other detail
                 // only after checking damage, tier and shared-wall ownership.
-                int buildLevel=!finest && primeDetail && batch.Ready==1 &&
+                int buildLevel=!warming && !finest && primeDetail && batch.Ready==1 &&
                     (districtOwner??this).modelFrame!=Time.frameCount ? 1 : level;
                 if((batch.Ready&(1<<buildLevel))==0)
                 {
@@ -277,9 +298,11 @@ namespace Orbis.Flat
                     // Bound retained storage per camera to roughly one MiB.
                     if(owner.wallScratch.VertexCapacity>32768)owner.wallScratch=null;
                     batch.Ready|=1<<buildLevel;
+                    if(warming)return true;
                 }
-                Enqueue(batch.Models[level],Matrix4x4.identity);
+                if(!warming)Enqueue(batch.Models[level],Matrix4x4.identity);
             }
+            return false;
         }
 
         partial void ReleaseWallJoins()
