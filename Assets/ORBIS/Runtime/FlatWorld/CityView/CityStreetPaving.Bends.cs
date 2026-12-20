@@ -247,7 +247,7 @@ namespace Orbis.Flat
             // length on a corner's inside and outside. Interpolate the
             // corrections to the two mitres independently for each edge.
             // Keep UV.x untouched: zebra and stop bars are world distances.
-            double x=uv[vertex].x,offset=x+road.Length*.5;
+            double x=ink[vertex].UV.x,offset=x+road.Length*.5;
             var p=vertices[vertex];
             double y=(p.x-road.Mid.X)*road.L.X+(p.z-road.Mid.Y)*road.L.Y;
             double a=y*road.StartSlope,b=y*road.EndSlope;

@@ -2,7 +2,9 @@
 // shared staging pool, including reuse after the camera switches ownership.
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using UnityEngine;
 using System.Threading.Tasks;
 
 namespace Orbis.Flat
@@ -16,9 +18,34 @@ namespace Orbis.Flat
             Footways.SequenceEqual(b.Footways) && Crossings.SequenceEqual(b.Crossings) &&
             Yards.SequenceEqual(b.Yards);
 
+        // Round-trip the native mesh before discarding its CPU copy. Read all
+        // six channels independently to catch a bad stride, stream or format.
+        internal int VerifyUploadedChannels()
+        {
+            var mesh=CreateMesh();
+            try
+            {
+                if(mesh.vertexCount==0 || !mesh.vertices.SequenceEqual(vertices) ||
+                    !mesh.normals.SequenceEqual(normals) || !mesh.triangles.SequenceEqual(triangles))
+                    throw new InvalidOperationException("paving position, normal or index changed on upload");
+                var colour=mesh.colors32;
+                var tex=mesh.uv;
+                var detail=mesh.uv2;
+                for(int i=0;i<ink.Count;i++)
+                    if(!colour[i].Equals(ink[i].Colour) || !tex[i].Equals(ink[i].UV) || !detail[i].Equals(ink[i].Data))
+                        throw new InvalidOperationException("paving colour or UV changed at "+i);
+                var stripe=new List<Vector4>();
+                mesh.GetUVs(2,stripe);
+                if(markings==null?stripe.Count!=0:!markings.SequenceEqual(stripe))
+                    throw new InvalidOperationException("markings changed on upload");
+                return mesh.vertexCount;
+            }
+            finally { UnityEngine.Object.Destroy(mesh); }
+        }
+
         internal bool ValidationSameMesh(CityStreetPaving b)=>
             vertices.SequenceEqual(b.vertices) && normals.SequenceEqual(b.normals) &&
-            uv.SequenceEqual(b.uv) && data.SequenceEqual(b.data) && colours.SequenceEqual(b.colours) &&
+            ink.SequenceEqual(b.ink) &&
             triangles.SequenceEqual(b.triangles) && bridgeStart==b.bridgeStart && bridgeIndex==b.bridgeIndex &&
             (markings==null ? b.markings==null : b.markings!=null && markings.SequenceEqual(b.markings));
     }

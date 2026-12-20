@@ -27,14 +27,14 @@ namespace Orbis.Flat
             for(int i=0;i<bridgeIndex;i+=3)
             {
                 int ia=triangles[i],ib=triangles[i+1],ic=triangles[i+2];
-                if(data[ia].x<11 || data[ia].x>13)continue;
+                if(ink[ia].Data.x<11 || ink[ia].Data.x>13)continue;
                 var a=vertices[ia];var b=vertices[ib];var c=vertices[ic];
                 float area=Area(a,b,c);
                 if(Math.Abs(area)<1e-7f)continue;
                 float x=Area(b,c,v)/area,y=Area(c,a,v)/area,z=1-x-y;
                 if(x<-.00002f || y<-.00002f || z<-.00002f)continue;
                 var m=markings[ia]*x+markings[ib]*y+markings[ic]*z;
-                var tex=uv[ia]*x+uv[ib]*y+uv[ic]*z;
+                var tex=ink[ia].UV*x+ink[ib].UV*y+ink[ic].UV*z;
                 if(m.w<.5f)throw new InvalidOperationException("unpainted seam "+point);
                 float phase=m.w-MathF.Floor(m.w);
                 float dash=tex.x+(phase>.001f && phase<.10f?phase*1024f-32f:0f);
@@ -217,7 +217,7 @@ namespace Orbis.Flat
                     for(int i=0;i<sheet.vertices.Count;i++)
                     {
                         var v=sheet.vertices[i];
-                        if(sheet.colours[i].r!=242 || sheet.normals[i].y<.99f)continue;
+                        if(sheet.ink[i].Colour.r!=242 || sheet.normals[i].y<.99f)continue;
                         var q=new CityPoint(v.x,v.z);
                         if(CityPoint.Dot(q,u)*side<=0)continue;
                         Check(CityPoint.Dot(q,u.Perp)*side>.05,"rail mark is in the outbound lane");

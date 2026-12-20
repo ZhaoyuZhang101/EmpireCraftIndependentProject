@@ -146,9 +146,11 @@ namespace Orbis.Flat
                 float offset=(float)CityPoint.Dot(r.Mid,r.U);
                 for(int i=start;i<vertices.Count;i++)
                 {
-                    if(data[i].x!=(int)r.Finish && data[i].x!=(int)Surface.Plain)continue;
-                    uv[i]=new Vector2(uv[i].x-offset,uv[i].y);
-                    data[i]=new Vector2(data[i].x,(float)(r.Length*.5));
+                    var item=ink[i];
+                    if(item.Data.x!=(int)r.Finish && item.Data.x!=(int)Surface.Plain)continue;
+                    item.UV.x-=offset;
+                    item.Data.y=(float)(r.Length*.5);
+                    ink[i]=item;
                 }
             }
             Paint(r,start,a,b);
@@ -370,10 +372,11 @@ namespace Orbis.Flat
             while (markings.Count < vertexStart) markings.Add(default);
             for(int i=vertexStart;i<vertices.Count;i++)
             {
-                bool marked=data[i].x==(int)r.Finish || data[i].x==(int)Surface.Plain;
-                var ink=marked?paint:data[i].x==(int)Surface.Concrete?guide:default;
-                if(marked && r.Pitch.Scale>0)ink.w+=StripePitch(r,i);
-                markings.Add(ink);
+                float finish=ink[i].Data.x;
+                bool marked=finish==(int)r.Finish || finish==(int)Surface.Plain;
+                var stripe=marked?paint:finish==(int)Surface.Concrete?guide:default;
+                if(marked && r.Pitch.Scale>0)stripe.w+=StripePitch(r,i);
+                markings.Add(stripe);
             }
         }
 

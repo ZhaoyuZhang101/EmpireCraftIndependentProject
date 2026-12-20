@@ -266,6 +266,7 @@ namespace Orbis.Flat
             var low=await city.ComparePaving(true);
             var fine=await city.ComparePaving(false);
             Check(low.ValidationSameSurvey(fine) && low.Footways.Count>0,"LOD changed a walk or crossing");
+            Report($"PAVING-CHANNELS vertices={low.VerifyUploadedChannels()}/{fine.VerifyUploadedChannels()}");
             var survey=city.SurveyObjects;
             var original=city.PavingTicket;
             var spare=city.SparePavingTicket;

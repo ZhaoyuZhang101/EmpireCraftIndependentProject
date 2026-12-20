@@ -11,12 +11,11 @@ namespace Orbis.Flat
         internal sealed class Staging
         {
             internal readonly List<Vector3> Vertices=new(),Normals=new();
-            internal readonly List<Vector2> UV=new(),Data=new();
-            internal readonly List<Color32> Colours=new();
+            internal readonly List<PavingInk> Ink=new();
             internal readonly List<int> Triangles=new();
             internal List<Vector4> Paint;
-            internal long Bytes=>12L*(Vertices.Capacity+Normals.Capacity)+8L*(UV.Capacity+Data.Capacity)
-                +4L*(Colours.Capacity+Triangles.Capacity)+16L*(Paint?.Capacity??0);
+            internal long Bytes=>12L*(Vertices.Capacity+Normals.Capacity)+20L*Ink.Capacity
+                +4L*Triangles.Capacity+16L*(Paint?.Capacity??0);
 
             // Reset on the baking thread. Mono can zero every byte of a
             // large List<T> during Clear, even for a blittable T.
@@ -29,8 +28,8 @@ namespace Orbis.Flat
                     // stream every time the neighbouring city grows.
                     if(list.Capacity<needed)list.Capacity=(needed+1023)&~1023;
                 }
-                Reset(Vertices,count);Reset(Normals,count);Reset(UV,count);Reset(Data,count);
-                Reset(Colours,count);Reset(Triangles,count+count/2);
+                Reset(Vertices,count);Reset(Normals,count);Reset(Ink,count);
+                Reset(Triangles,count+count/2);
                 if(Paint!=null)Reset(Paint,count);
             }
         }

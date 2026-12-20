@@ -29,8 +29,28 @@ namespace Orbis.Flat
         // A centreline offset cannot follow the outside of a bend or a chamfer.
         internal readonly List<(CityPoint a, CityPoint b, float room)> Footways = new();
         readonly List<Vector3> vertices, normals;
-        readonly List<Vector2> uv, data;
-        readonly List<Color32> colours;
+        // Pack the material fields once on the baker. The renderer can then
+        // copy each stream directly, without re-interleaving the entire mesh
+        // after each extra attribute. Positions stay available to bridge casts.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        internal struct PavingInk
+        {
+            internal Color32 Colour;
+            internal Vector2 UV,Data;
+        }
+        readonly List<PavingInk> ink;
+        static VertexAttributeDescriptor[] Layout(bool marked)
+        {
+            var channels=new VertexAttributeDescriptor[marked?6:5];
+            channels[0]=new(VertexAttribute.Position,VertexAttributeFormat.Float32,3,0);
+            channels[1]=new(VertexAttribute.Normal,VertexAttributeFormat.Float32,3,1);
+            channels[2]=new(VertexAttribute.Color,VertexAttributeFormat.UNorm8,4,2);
+            channels[3]=new(VertexAttribute.TexCoord0,VertexAttributeFormat.Float32,2,2);
+            channels[4]=new(VertexAttribute.TexCoord1,VertexAttributeFormat.Float32,2,2);
+            if(marked)channels[5]=new(VertexAttribute.TexCoord2,VertexAttributeFormat.Float32,4,3);
+            return channels;
+        }
+        static readonly VertexAttributeDescriptor[] plainLayout=Layout(false),markedLayout=Layout(true);
         readonly List<int> triangles;
         bool lowDetail;
 
@@ -41,9 +61,7 @@ namespace Orbis.Flat
             buffers.Begin(capacity);
             vertices=buffers.Vertices;
             normals=buffers.Normals;
-            uv=buffers.UV;
-            data=buffers.Data;
-            colours=buffers.Colours;
+            ink=buffers.Ink;
             triangles=buffers.Triangles;
         }
 
@@ -54,17 +72,21 @@ namespace Orbis.Flat
                 name = "City streets and courtyards",
                 indexFormat = vertices.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16
             };
-            mesh.SetVertices(vertices); mesh.SetNormals(normals); mesh.SetColors(colours);
-            mesh.SetUVs(0, uv); mesh.SetUVs(1, data);
-            if (markings != null) mesh.SetUVs(2, markings);
+            int n=vertices.Count;
+            if(n==0)return mesh;
+            mesh.SetVertexBufferParams(n,markings==null?plainLayout:markedLayout);
+            mesh.SetVertexBufferData(vertices,0,0,n,0);
+            mesh.SetVertexBufferData(normals,0,0,n,1);
+            mesh.SetVertexBufferData(ink,0,0,n,2);
+            if(markings!=null)mesh.SetVertexBufferData(markings,0,0,n,3);
             mesh.SetTriangles(triangles, 0, true);
             return mesh;
         }
 
         void Vertex(Vector3 position, Vector3 normal, Color32 colour, Vector2 tex, Surface surface, float detail)
         {
-            vertices.Add(position); normals.Add(normal); colours.Add(colour);
-            uv.Add(tex); data.Add(new Vector2((int)surface, detail));
+            vertices.Add(position); normals.Add(normal);
+            ink.Add(new PavingInk{Colour=colour,UV=tex,Data=new Vector2((int)surface,detail)});
         }
 
         void Triangle(int a, int b, int c)

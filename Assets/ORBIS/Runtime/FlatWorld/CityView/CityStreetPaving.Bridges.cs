@@ -38,7 +38,7 @@ namespace Orbis.Flat
             }
             int offset=points.Count;
             foreach(var p in mesh.vertices)points.Add(p+Vector3.up*1.05f);
-            palette.AddRange(mesh.colours);
+            foreach(var item in mesh.ink)palette.Add(item.Colour);
             foreach(int t in mesh.triangles)faces.Add(offset+t);
         }
 

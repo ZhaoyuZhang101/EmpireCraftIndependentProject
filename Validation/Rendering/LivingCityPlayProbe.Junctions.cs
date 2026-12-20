@@ -145,9 +145,7 @@ namespace Orbis.Flat
                 vertices.Add(q);
             }
             normals.AddRange(peer.normals);
-            colours.AddRange(peer.colours);
-            uv.AddRange(peer.uv);
-            data.AddRange(peer.data);
+            ink.AddRange(peer.ink);
             if(peer.markings!=null)
             {
                 markings??=new List<Vector4>();
