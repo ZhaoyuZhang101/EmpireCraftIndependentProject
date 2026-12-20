@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using Orbis.Flat;
 
 internal static class CityLightRailRegression
@@ -123,6 +124,7 @@ internal static class CityLightRailRegression
                 Check(g.InPaving(p,-4.2) && !city.IsHistoric(p) && !layout.HeritageObstructs(p,4.1) &&
                     !lots.Blocked(p,p,4.1) && !city.Site.Terrain.IsWater(p.X,p.Y),"illegal right of way");
             }
+            if(elevated)ValidateSeats(line,g,lots,network,new List<(CityPoint,CityPoint)>(),null);
             Trip(line);
         }
         Check(!elevated || transfers>0,"metro walk unreachable");
@@ -141,6 +143,9 @@ internal static class CityLightRailRegression
             for(int era=0;era<population.Length;era++)city.Grow(era,population[era]);
             var layout=CityLayout.Build(city);
             var rail=layout.LightRail(city);
+            var occupied=new CityParcelIndex();
+            foreach(var lot in layout.Lots)foreach(var b in lot.Buildings)occupied.Add(b.Footprint);
+            foreach(var line in rail.Lines)SurveyClearances(city,line,occupied,rail);
             var transit=city.Chronicle.Transit;
             var links=rail.Lines.SelectMany(l=>l.Stops).Where(s=>s.Interchange>0).ToArray();
             Check(rail.Lines.Count>0 && (transit.Count>0)==(style!=MetropolitanStyle.Auto),"fixture "+style);
@@ -208,10 +213,123 @@ internal static class CityLightRailRegression
         }
     }
 
+    static CityLightRailPiers ValidateSeats(CityLightRail.Line line,CityStreetGraph graph,CityParcelIndex parcels,
+        CityLightRail rail,List<(CityPoint a,CityPoint b)> stripes,CityParcelIndex joins,
+        List<(CityPoint a,CityPoint b)> bars=null)
+    {
+        var fit=CityLightRailPiers.Fit(line,graph,stripes,joins,parcels,bars,rail);
+        Check(fit.Seats.Length>0 && fit.Seats[0].Metres<=9 && line.Length-fit.Seats[^1].Metres<=9,
+            $"unsupported terminal on {line.Number}, length {line.Length:F2}");
+        double previous=-1;
+        foreach(var seat in fit.Seats)
+        {
+            double d=seat.Metres,span=d-previous;
+            Check(previous<0 || span>=.78*fit.NominalSpan && span<=1.28*fit.NominalSpan && span<=46,
+                $"span {span} out of limits");
+            var p=line.At(d);
+            if(!seat.Portal)
+                Check(fit.Medians.Any(m=>d>=m.Start+CityLightRailPiers.FootRadius && d<=m.End-CityLightRailPiers.FootRadius),
+                    "shaft without a median");
+            else Check(seat.Half>=graph.PavedHalfWidth(StreetClass.Arterial),"portal inside the walk");
+            foreach(int side in seat.Portal?new[]{-1,1}:new[]{0})
+            {
+                var foot=p+line.Along(d).Perp*(side*seat.Half);
+                foreach(var stripe in stripes)
+                    Check(CityGeometry.SegmentDistance(foot,stripe.a,stripe.b,out _)-1.4-CityLightRailPiers.FootRadius>=4.8,
+                        "edge of a foundation blocks the zebra");
+                if(bars!=null)foreach(var bar in bars)
+                    Check(CityGeometry.SegmentDistance(foot,bar.a,bar.b,out _)-.18-CityLightRailPiers.FootRadius>=2.5,
+                        "edge of a foundation blocks the stop line");
+                Check(!parcels.Blocked(foot,foot,CityLightRailPiers.FootRadius) &&
+                    joins?.Blocked(foot,foot,CityLightRailPiers.FootRadius)!=true &&
+                    rail?.Occupied(foot,foot,CityLightRailPiers.FootRadius)!=true,
+                    "a footing blocks a shop, approach or platform");
+                foreach(int id in graph.EdgesNear(foot,foot,21))
+                {
+                    var e=graph.Edges[id];
+                    if(e.Class==StreetClass.Arterial &&
+                        Math.Abs(CityPoint.Dot(line.Along(d),(graph.PA(e)-graph.PB(e)).Normalized))>.925)continue;
+                    Check(CityGeometry.SegmentDistance(foot,graph.PA(e),graph.PB(e),out _)>=
+                        graph.PavedHalfWidth(e.Class)+CityLightRailPiers.FootRadius,"anchor slipped into a junction");
+                }
+            }
+            previous=d;
+        }
+        foreach(var m in fit.Medians)
+        for(double d=m.Start;d<=m.End;d=Math.Min(m.End,d+1))
+        {
+            foreach(var stripe in stripes)
+                Check(CityGeometry.SegmentDistance(line.At(d),stripe.a,stripe.b,out _)>=3+1.4,"median at the zebra");
+            if(d==m.End)break;
+        }
+        Console.WriteLine($"Light rail supports {line.Number}: n={fit.Seats.Length}, portals={fit.Seats.Count(s=>s.Portal)}, " +
+            $"median strips={fit.Medians.Length}, nominal={fit.NominalSpan:F1}");
+        return fit;
+    }
+
+    // Simulate one busy primary corridor on each generated street graph.
+    // The Unity probe repeats the same edge-distance checks with actual
+    // crossings and signal stops selected by the street paving worker.
+    static void SurveyClearances(CityGrowth city,CityLightRail.Line line,CityParcelIndex occupied,CityLightRail network)
+    {
+        var stripes=new List<(CityPoint,CityPoint)>();
+        var stops=new List<(CityPoint,CityPoint)>();
+        var graph=city.Graph;
+        double previous=-64;
+        for(double d=1;d<line.Length;d+=1)
+        {
+            if(d-previous<60)continue;
+            var p=line.At(d);
+            int id=graph.FindNode(p,1);
+            if(id>=0 && graph.Degree(id)>=3)
+            {
+                double width=0;
+                foreach(int eid in graph.Nodes[id].Edges)
+                {
+                    var e=graph.Edges[eid];
+                    if(!e.Alive || Math.Abs(CityPoint.Dot((graph.PA(e)-graph.PB(e)).Normalized,line.Along(d)))>.925)continue;
+                    width=Math.Max(width,graph.PavedHalfWidth(e.Class));
+                }
+                if(width<3 || d+width+3>line.Length)continue;
+                previous=d+width+1.8;
+                var u=line.Along(previous);
+                var at=line.At(previous);
+                stripes.Add((at-u.Perp*10,at+u.Perp*10));
+                stops.Add((at+u*2.3,at+u*2.3+u.Perp*9));
+            }
+        }
+        ValidateSeats(line,graph,occupied,network,stripes,null,stops);
+    }
+
+    static void LightRailPierCrosswalkClearance()
+    {
+        var line=new CityLightRail.Line(1,true);
+        line.Add(new CityPoint(0,0));line.Add(new CityPoint(253,0));
+        for(double d=3;d<=250;d+=25)line.Supports.Add(d);
+        var g=new CityStreetGraph();
+        g.Insert(line.Points[0],line.Points[1],StreetClass.Arterial,5);
+        g.Insert(new CityPoint(78,-76),new CityPoint(78,76),StreetClass.Arterial,5);
+        var stripes=new List<(CityPoint,CityPoint)>{(new CityPoint(103,-10),new CityPoint(103,10))};
+        var bars=new List<(CityPoint,CityPoint)>{(new CityPoint(105.3,0),new CityPoint(105.3,9)),
+            (new CityPoint(151,0),new CityPoint(151,9))};
+        var lots=new CityParcelIndex();
+        lots.Add(CityGeometry.Quad(new CityPoint(183,11.7),new CityPoint(1,0),3,1));
+        var fit=ValidateSeats(line,g,lots,null,stripes,null,bars);
+        Check(fit.Seats.All(s=>s.Metres!=78 && s.Metres!=103),"unsafe original anchor accepted");
+        Check(fit.Seats.Any(s=>!s.Portal),"no central piers on an unobstructed avenue");
+        // A protected service strip occupies the centre for more than one
+        // maximum span. Both legs of the transverse frame must be surveyed.
+        var joins=new CityParcelIndex();
+        joins.Strip(new CityPoint(165,0),new CityPoint(219,0),1.4,300);
+        var portal=ValidateSeats(line,g,lots,null,stripes,joins,bars);
+        Check(portal.Seats.Any(s=>s.Portal && s.Metres>165 && s.Metres<219),"no portal over the obstruction");
+    }
+
     public static void Run()
     {
         checks=0;
         ApproachClearance();
+        LightRailPierCrosswalkClearance();
         var city=new CityGrowth(Site());
         int[] population={400,1500,16000,60000,160000,420000};
         for(int era=0;era<population.Length;era++)

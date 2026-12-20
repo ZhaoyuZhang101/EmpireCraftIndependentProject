@@ -33,26 +33,46 @@ namespace Orbis.Flat
             return occupied && !TramCrossing(clear-kerb,clear+kerb);
         }
 
-        internal (int piers,int stripes,double closest,double longest) ValidationTramFeet()
+        internal (int piers,int portals,int stripes,double closest,double longest,double stop) ValidationTramFeet()
         {
-            int supports=0;
-            double closest=double.PositiveInfinity,longest=0;
+            int supports=0,portals=0;
+            double closest=double.PositiveInfinity,longest=0,bar=double.PositiveInfinity;
             foreach(var train in streetTrams)
             {
                 if(!train.Line.Elevated)continue;
-                var positions=tramSupports[train.Line.Number-1];
+                var fit=tramSupports[train.Line.Number-1];
                 double last=0;
-                foreach(double d in positions)
+                if(fit.Seats.Length==0 || fit.Seats[0].Metres>9 || train.Line.Length-fit.Seats[^1].Metres>9)
+                    throw new InvalidOperationException($"LRT {train.Line.Number} unsupported terminal");
+                foreach(var seat in fit.Seats)
                 {
+                    double d=seat.Metres;
                     var p=train.Line.At(d);
-                    foreach(var stripe in ownStripes)
-                        closest=Math.Min(closest,CityGeometry.SegmentDistance(p,stripe.a,stripe.b,out _));
+                    if(seat.Portal)portals++;
+                    else if(!fit.Medians.Any(m=>d>=m.Start+CityLightRailPiers.FootRadius &&
+                        d<=m.End-CityLightRailPiers.FootRadius))
+                        throw new InvalidOperationException("LRT footing outside a raised median");
+                    for(int side=seat.Portal?-1:0;side<=(seat.Portal?1:0);side+=2)
+                    {
+                        var foot=p+train.Line.Along(d).Perp*(side*seat.Half);
+                        foreach(var stripe in ownStripes)
+                            closest=Math.Min(closest,CityGeometry.SegmentDistance(foot,stripe.a,stripe.b,out _));
+                        if(StreetSignals==null)continue;
+                        foreach(var arm in StreetSignals.Arms)
+                        {
+                            var a=arm.StopBar;var b=a+arm.Right*arm.Drive;
+                            bar=Math.Min(bar,CityGeometry.SegmentDistance(foot,
+                                new CityPoint(a.x,a.y),new CityPoint(b.x,b.y),out _)-.18-CityLightRailPiers.FootRadius);
+                        }
+                    }
+                    if(last>0 && (d-last<.78*fit.NominalSpan || d-last>1.28*fit.NominalSpan))
+                        throw new InvalidOperationException("LRT girder outside span limits");
                     longest=Math.Max(longest,d-last);
                     last=d;
                     supports++;
                 }
             }
-            return (supports,ownStripes.Count,closest,longest);
+            return (supports,portals,ownStripes.Count,closest,longest,bar);
         }
     }
 
@@ -172,9 +192,11 @@ namespace Orbis.Flat
             if(high)
             {
                 var seats=v.ValidationTramFeet();
-                Report($"LRT foundations={seats.piers}, live crossings={seats.stripes}, nearest={seats.closest:F3}m, max span={seats.longest:F2}m");
+                double clear=seats.closest-1.4-CityLightRailPiers.FootRadius;
+                Report($"LRT foundations={seats.piers}, portals={seats.portals}, live crossings={seats.stripes}, " +
+                    $"nearest={seats.closest:F3}m, clear={clear:F3}m, stop clearance={seats.stop:F3}m, max span={seats.longest:F2}m");
                 Check(seats.piers>0 && seats.stripes>0 && seats.closest>=CityLightRailPiers.Setback &&
-                    seats.longest<=46,"a viaduct footing blocks the live crossings");
+                    clear>=4.8 && seats.stop>=2.5 && seats.longest<=46,"a viaduct footing blocks the live crossings");
             }
             capture(tag+"-district");
             CityPoint Focus(CityLightRail.Stop station)

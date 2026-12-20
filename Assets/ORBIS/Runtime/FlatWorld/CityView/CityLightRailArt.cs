@@ -5,7 +5,7 @@ namespace Orbis.Flat
 {
     internal enum LightRailPart
     {
-        Way, Support, Terminal, Platform, Walkway, Lift, Rail,
+        Way, Support, Portal, Column, Lintel, Terminal, Platform, Walkway, Lift, Rail,
         Body, Truck, Door, Collector, Joint, Head, Tail, Cabin, LiftDoor
     }
 
@@ -28,6 +28,13 @@ namespace Orbis.Flat
             {
                 case LightRailPart.Way: Way(g,high,detail);break;
                 case LightRailPart.Support: Support(g,high,detail);break;
+                case LightRailPart.Portal: Support(g,true,detail,true);break;
+                case LightRailPart.Column: Column(g,detail,true);break;
+                case LightRailPart.Lintel:
+                    g.Box(0,-2.06f,0,2.075f,.82f,1.18f,Stone);
+                    g.Box(0,-1.26f,0,2.085f,.17f,1.32f,Marble);
+                    if(detail)g.Box(0,-1.89f,0,2.07f,.13f,1.215f,Steel);
+                    break;
                 case LightRailPart.Terminal: Terminal(g,high,detail);break;
                 case LightRailPart.Platform: Platform(g,high,detail,line,number);break;
                 case LightRailPart.Walkway: Walkway(g,detail);break;
@@ -92,23 +99,26 @@ namespace Orbis.Flat
             }
         }
 
-        static void Support(CityStreetCraft g,bool high,bool detail)
+        static void Column(CityStreetCraft g,bool detail,bool portal)
         {
-            if(high)
+            float bottom=-(float)CityLightRail.Deck+.034f;
+            int sides=detail?12:8;
+            g.Drum(0,bottom,0,(float)CityLightRailPiers.FootRadius,.46f,.518f,Stone,sides);
+            g.Drum(0,bottom+.41f,0,.49f,-bottom-2.31f,.43f,0xb5b9b4|Masonry,sides);
+            if(portal)g.Box(0,-2.59f,0,.82f,.55f,.82f,Marble,1.48f,1.15f);
+            else
             {
-                float bottom=-(float)CityLightRail.Deck+.034f;
-                g.Box(0,bottom,0,1.5f,.44f,2.12f,Stone,1.25f,1.88f);
-                g.Box(0,bottom+.37f,0,1.04f,-bottom-2.29f,1.62f,0xb5b9b4|Masonry,.85f,1.42f);
-                g.Box(0,-2.22f,0,.92f,.96f,1.51f,Marble,2.61f,1.57f);
+                g.Box(0,-2.22f,0,.82f,.96f,.82f,Marble,2.61f,1.57f);
                 g.Box(0,-1.34f,0,1.8f,.24f,1.55f,Steel);
-                if(detail)
-                    for(int s=-1;s<=1;s+=2)
-                    {
-                        g.Box(0,bottom+.61f,s*.807f,.83f,.18f,.037f,Amber);
-                        g.Box(0,bottom+.85f,s*.806f,.83f,.083f,.037f,Iron);
-                        g.Box(s*.349f,bottom+.43f,0,.086f,5.39f,1.635f,0xa1a8a7);
-                    }
             }
+            if(!detail)return;
+            g.Drum(0,bottom+.62f,0,.497f,.18f,.497f,Amber,sides);
+            g.Drum(0,bottom+.85f,0,.496f,.083f,.496f,Iron,sides);
+        }
+
+        static void Support(CityStreetCraft g,bool high,bool detail,bool portal=false)
+        {
+            if(high && !portal)Column(g,detail,false);
             int metal=high?Steel:Green;
             if(!detail)
             {

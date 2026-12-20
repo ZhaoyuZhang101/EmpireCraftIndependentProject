@@ -6,7 +6,7 @@ namespace Orbis.Flat
     internal sealed partial class CityStreetPaving
     {
         internal int BuiltBridges { get; private set; }
-        int bridgeStart, bridgeIndex;
+        int bridgeStart, bridgeEnd, bridgeIndex, bridgeIndexEnd;
 
         // The small casting mesh omits all the terrain/street triangles. Avoid
         // rasterising the entire district a second time just for two towers.
@@ -14,11 +14,11 @@ namespace Orbis.Flat
         {
             if(BuiltBridges==0)return null;
             var cast=new Mesh { name="Street bridge casters",hideFlags=HideFlags.DontSave,
-                indexFormat=vertices.Count-bridgeStart>65535 ? UnityEngine.Rendering.IndexFormat.UInt32 :
+                indexFormat=bridgeEnd-bridgeStart>65535 ? UnityEngine.Rendering.IndexFormat.UInt32 :
                     UnityEngine.Rendering.IndexFormat.UInt16 };
-            var indices=new int[triangles.Count-bridgeIndex];
+            var indices=new int[bridgeIndexEnd-bridgeIndex];
             for(int i=0;i<indices.Length;i++)indices[i]=triangles[i+bridgeIndex]-bridgeStart;
-            cast.SetVertices(vertices,bridgeStart,vertices.Count-bridgeStart);
+            cast.SetVertices(vertices,bridgeStart,bridgeEnd-bridgeStart);
             cast.SetTriangles(indices,0,true);
             cast.UploadMeshData(true);
             return cast;

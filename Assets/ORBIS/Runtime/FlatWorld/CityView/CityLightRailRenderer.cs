@@ -57,7 +57,7 @@ namespace Orbis.Flat
         readonly List<StreetTram> streetTrams=new(3);
         readonly Dictionary<(LightRailPart,bool,bool,int),Mesh> tramModels=new();
         Task<CityLightRail> railSurvey;
-        double[][] tramSupports;
+        CityLightRailPiers[] tramSupports;
         CityLightRail lightRail;
         bool railUnavailable;
         internal IReadOnlyList<StreetTram> StreetTrams=>streetTrams;
@@ -193,6 +193,9 @@ namespace Orbis.Flat
                 }
                 trip.Advance(dt);
                 if(!service.Near(frame.Centre,frame.Radius+32))continue;
+                // A new approach can close an entire viaduct reservation.
+                // Wait for a continuous safe sheet before showing its deck.
+                if(high && (tramSupports==null || tramSupports[service.Line.Number-1].Seats.Length==0))continue;
                 DrawGuideway(service,close);
                 for(int i=0;i<service.Line.Stops.Count;i++)
                 {
@@ -229,19 +232,30 @@ namespace Orbis.Flat
                     TramPiece(LightRailPart.Way,Matrix4x4.TRS(mid,turn,scale),high,close);
                 }
             }
-            var piers=high && tramSupports!=null?tramSupports[line.Number-1]:null;
-            int countFeet=piers?.Length??line.Supports.Count;
+            // Industrial tram masts still use their original stations. An
+            // elevated line never reverts to unchecked planning anchors.
+            var piers=high?tramSupports?[line.Number-1]?.Seats:null;
+            int countFeet=high?(piers?.Length??0):line.Supports.Count;
             for(int i=0;i<countFeet;i++)
             {
-                double metres=piers==null?line.Supports[i]:piers[i];
+                double metres=high?piers[i].Metres:line.Supports[i];
                 var centre=P(line.At(metres),deck);
-                if(!frame.Visible(centre,8.9f))continue;
+                float half=high?(float)piers[i].Half:0;
+                if(!frame.Visible(centre,8.9f+half))continue;
                 int side=1;
                 if(high)
                     foreach(var stop in line.Stops)
                         if(Math.Abs(stop.Distance-metres)<CityLightRail.PlatformHalf+1){side=stop.Side;break;}
                 var facing=Quaternion.LookRotation(P(line.Along(metres))*side);
-                TramPiece(LightRailPart.Support,Matrix4x4.TRS(centre,facing,Vector3.one),high,close);
+                var pose=Matrix4x4.TRS(centre,facing,Vector3.one);
+                if(half<=0)TramPiece(LightRailPart.Support,pose,high,close);
+                else
+                {
+                    TramPiece(LightRailPart.Portal,pose,true,close);
+                    TramPiece(LightRailPart.Lintel,pose*Matrix4x4.Scale(new Vector3(half,1,1)),true,close);
+                    TramPiece(LightRailPart.Column,pose*Matrix4x4.Translate(Vector3.left*half),true,close);
+                    TramPiece(LightRailPart.Column,pose*Matrix4x4.Translate(Vector3.right*half),true,close);
+                }
                 TramSupports++;
             }
             for(int sign=-1;sign<=1;sign+=2)

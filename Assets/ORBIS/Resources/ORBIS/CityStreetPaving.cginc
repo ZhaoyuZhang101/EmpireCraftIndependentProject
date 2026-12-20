@@ -197,6 +197,16 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
         float3 base = srgb * (tone + .055 * flecks);
         if (surface < 10.5 || marks.w < .5) return saturate(base);
         float lateral = abs(uv.y);
+        // A narrow resurfaced strip follows the surveyed light rail bed.
+        // Ease each yellow stripe outside the 675 mm semicircular kerb.
+        // W = 2.44 is distinct from bridge (.25) and pitch (.001-.1).
+        if (marks.w > 2.40)
+        {
+            float inside = data.y - abs(uv.x);
+            float offset = .154 + .675 * smoothstep(-1.28, .02, inside);
+            float yellow = CityPavingStripe(lateral - offset, .072, pixel.y);
+            return saturate(lerp(base, float3(.95,.77,.37), yellow*.90));
+        }
         float2 along = data.y + float2(uv.x,-uv.x);
         // Positive distances are zebras. A short signal-controlled
         // approach can carry a stop bar alone (negative station, seam = -1).

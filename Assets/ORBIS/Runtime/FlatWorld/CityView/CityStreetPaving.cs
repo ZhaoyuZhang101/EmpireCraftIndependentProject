@@ -181,8 +181,10 @@ namespace Orbis.Flat
                 }
                 mesh.CrossingDeck(span,GetRoad(g.Edges[span.Edge]),city.Era);
             }
+            mesh.bridgeEnd=mesh.vertices.Count;
+            mesh.bridgeIndexEnd=mesh.triangles.Count;
             if(city.Era>=5)mesh.FinishSignals(city,layout,parcels);
-            mesh.SeatViaduct(city,layout,joins,key);
+            mesh.SeatViaduct(city,layout,joins,key,parcels,centre,halfExtent);
             mesh.FillMarkings();
             return mesh;
         }
