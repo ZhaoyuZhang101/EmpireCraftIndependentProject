@@ -92,12 +92,41 @@ namespace EmpireCraft.Core
                 reason = "重算结果与当前地图不匹配，已保留原地图。";
                 return false;
             }
+            // Validate the new survey before switching the map or clearing any
+            // caches. A hamlet (including one due for repair) has a real site
+            // and must not disappear into a lake or a neighbouring capital.
+            var occupied = new HashSet<int>();
+            bool UnsafeSeat(int tile) =>
+                FlatTerrainAnalysis.AreaWater(rebuilt.Water[tile]) ||
+                Map.Water[tile] == WaterKind.Land && rebuilt.Water[tile] == WaterKind.River ||
+                Map.Habitable(tile) && !rebuilt.Habitable(tile);
+            bool SharesSite(int tile)
+            {
+                if (rebuilt.NaturalProvinces == null) return false;
+                int id = rebuilt.NaturalProvinces.ProvinceAt(tile);
+                return id <= 0 || !occupied.Add(id);
+            }
             foreach (var city in Cities)
-                if (city.Alive && (FlatTerrainAnalysis.AreaWater(rebuilt.Water[city.Tile]) ||
-                    Map.Water[city.Tile] == WaterKind.Land && rebuilt.Water[city.Tile] == WaterKind.River ||
-                    Map.Habitable(city.Tile) && !rebuilt.Habitable(city.Tile)))
+            {
+                if (!city.Alive) continue;
+                if (UnsafeSeat(city.Tile))
                 {
                     reason = "重算会让「" + city.Name + "」的城址失去可居住陆地，已保留原地图。";
+                    return false;
+                }
+                if (SharesSite(city.Tile))
+                {
+                    reason = "重算会使「" + city.Name + "」失去独立的自然省，已保留原地图。";
+                    return false;
+                }
+            }
+            if (ReferenceEquals(this, Current) && Map.NaturalProvinces != null)
+                foreach (int tile in RuralSettlementSystem.SettledZones())
+                {
+                    if (!ProvinceSettlementSystem.OccupiedSite(this,tile) || CityAt(tile).Tile == tile) continue;
+                    if (!UnsafeSeat(tile) && !SharesSite(tile)) continue;
+                    var seat = RuralSettlementSystem.At(tile % Width,tile / Width);
+                    reason = $"重算会使「{seat?.name}」失去可居住的独立省址，已保留原地图。";
                     return false;
                 }
 

@@ -358,7 +358,7 @@ namespace Orbis.Flat
 
             // 4. Local geomorphology (Relief, Gradient, Hand), soil moisture bucket, Biome, Canopy, Trees & Seasons.
             UpdateLocalTerrainFacts(world, f, editMinX, editSpanX, editMinY, editMaxY);
-            world.NaturalProvinces?.UpdateLocal(world, changedTerrain);
+            world.NaturalProvinces?.UpdateLocal(world, changedTerrain, preserveSettlement);
 
             // 5. Mark dirty chunks across the shore halo & bump LocalTerrainRevision.
             int touchMinX = editMinX - ShoreHalo;

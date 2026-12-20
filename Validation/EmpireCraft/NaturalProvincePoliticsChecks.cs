@@ -53,6 +53,7 @@ public static partial class RulesChecks
         CheckProvinceBrushOwnership();
         CheckLandmassAfterProvinceEdit();
         CheckPoliticalTerrainRebuild();
+        CheckOccupiedProvinceEdits();
         CheckRiverProvinceCityGrowth();
         CheckProvinceExpansionLimits();
         CheckLargeProvinceGrowth();
@@ -371,6 +372,49 @@ public static partial class RulesChecks
         int count = world.Cities.Count;
         CityPlacementSystem.Found(held, city.Realm, city, city, out _);
         Check(held.City == city && world.Cities.Count == count, "Manual town placement cannot cut land out of a city-seat province.");
+    }
+
+    static void CheckOccupiedProvinceEdits()
+    {
+        // Opening the northern pass joins two small basins in the natural
+        // survey. The southern road remains usable throughout the work.
+        var world=PioneerFixture(prepareMap:map=>
+        {
+            map.Elevation[map.Index(19,16)]=500;
+            PartitionPlain(map);
+        });
+        var map=world.Map;
+        var city=world.Cities[0];
+        int pass=map.Index(19,16), plot=map.Index(21,16);
+        Check(GodOps.ClaimTileByGod(world,city,plot,out _),"The southern road connects the granted holding.");
+        var village=ProvinceSettlementSystem.FoundSubordinateInCapital(world,city,plot,out _,manual:true);
+        Check(village!=null,"The other basin can house one village.");
+        var flooded=map.Clone();
+        flooded.Water[plot]=WaterKind.Lake;
+        flooded.NaturalProvinces.UpdateLocal(flooded,new[]{plot});
+        Check(!world.TryRebindTerrain(flooded,out var reason) && !string.IsNullOrWhiteSpace(reason) &&
+            world.Map==map && world.CityAt(plot)==city && RuralSettlementSystem.At(21,16)==village,
+            "A full terrain rebuild must not erase a civil dependency's seat.");
+        var control=map.Clone();
+        FlatLocalTerrainBrush.Apply(control,pass,0,FlatBrushMode.SetHeight,100);
+        bool Separate(WorldData m)=>m.NaturalProvinces.ProvinceAt(city.Tile)!=m.NaturalProvinces.ProvinceAt(plot);
+        Check(!Separate(control),"Without the seats, lowering a pass joins the two small basins.");
+        var relief=map.NaturalProvinces;
+        int far=map.Index(38,23), remote=relief.ProvinceAt(far);
+        bool Occupied(int t)=>ProvinceSettlementSystem.OccupiedSite(world,t);
+        var protectedTile=FlatLocalTerrainBrush.Apply(map,plot,0,FlatBrushMode.SetHeight,-80,preserveSettlement:Occupied);
+        Check(!protectedTile.AnyChanged && map.Water[plot]==WaterKind.Land && map.Elevation[plot]==100,
+            "A single-cell sea brush protects the village in the same way as the capital.");
+        var edit=FlatLocalTerrainBrush.Apply(map,pass,0,FlatBrushMode.SetHeight,100,preserveSettlement:Occupied);
+        WorldOps.ReconcileNaturalProvinceChanges(world,relief.LastChangedTiles,relief.LastLandMaskChanged);
+        Check(edit.AnyChanged && map.Elevation[pass]==100 && Separate(map),
+            "Opening a pass cannot put the village and its capital in a single natural province.");
+        Check(relief.LastVisitedTiles<map.Count/4 && remote==relief.ProvinceAt(far) &&
+            RuralSettlementSystem.CityOf(village)==city && ProvinceSettlementSystem.SlotsUsed(city)==1,
+            "A local survey leaves unrelated holdings, residents and capacity untouched.");
+        CheckProvinceOwners(world);
+        Check(!world.TryRebindTerrain(control,out reason) && world.Map==map,
+            "A rebuilt political map cannot combine the two seats either.");
     }
 
     static void CheckPoliticalTerrainRebuild()

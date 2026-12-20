@@ -37,7 +37,10 @@ namespace Orbis.Flat
             LastVisitedTiles = world.Count;
         }
 
-        public void UpdateLocal(WorldData world, IEnumerable<int> dirtyTiles)
+        public void UpdateLocal(WorldData world, IEnumerable<int> dirtyTiles) =>
+            UpdateLocal(world, dirtyTiles, null);
+
+        internal void UpdateLocal(WorldData world, IEnumerable<int> dirtyTiles, Func<int,bool> preserveSettlement)
         {
             RequireDimensions(world);
             if (dirtyTiles == null) throw new ArgumentNullException(nameof(dirtyTiles));
@@ -123,6 +126,9 @@ namespace Orbis.Flat
             foreach (int id in crossed)
                 Split(world, id, Components(world, id, null, edit, cutBanks: true), edit, geological: true);
 
+            if (preserveSettlement != null && edit.Original.Count != 0)
+                PreserveOccupiedBasins(world, edit, preserveSettlement);
+
             var result = new List<int>();
             foreach (var pair in edit.Original)
                 if (pair.Value != labels[pair.Key]) result.Add(pair.Key);
@@ -131,6 +137,66 @@ namespace Orbis.Flat
             LastLandMaskChanged = cuts.Count != 0 || newLand.Count != 0;
             LastVisitedTiles = edit.Visited.Count;
             if (result.Count != 0) Revision++;
+        }
+
+        // Removing a pass or regrading a terrace may join two settled
+        // catchments. Only in those merged units, retain the previous seam.
+        // Intersecting with the newly surveyed land keeps every new channel,
+        // coast and ridge. Detached pieces cannot share a disjoint ID.
+        void PreserveOccupiedBasins(WorldData world, Edit edit, Func<int,bool> occupied)
+        {
+            int Old(int tile) => edit.Original.TryGetValue(tile, out int id) ? id : labels[tile];
+            var touched = new SortedSet<int>();
+            foreach (var pair in edit.Original)
+                if (labels[pair.Key] > 0 && pair.Value != labels[pair.Key]) touched.Add(labels[pair.Key]);
+            foreach (int id in touched)
+            {
+                var members = provinces[id].Tiles;
+                int first = 0;
+                bool merged = false;
+                foreach (int tile in members)
+                {
+                    edit.Visited.Add(tile);
+                    if (!occupied(tile)) continue;
+                    if (first > 0 && first != Old(tile)) { merged = true; break; }
+                    first = Old(tile);
+                }
+                if (!merged) continue;
+                var remaining = new HashSet<int>(members);
+                var pieces = new List<Component>();
+                foreach (int start in members)
+                {
+                    if (!remaining.Remove(start)) continue;
+                    int origin = Old(start);
+                    var part = new Component();
+                    part.Tiles.Add(start);
+                    for (int i = 0; i < part.Tiles.Count; i++)
+                    {
+                        int tile = part.Tiles[i];
+                        edit.Visited.Add(tile);
+                        part.First = Math.Min(tile, part.First);
+                        part.Weight += WeightOf(tile);
+                        for (int d = 0; d < 4; d++)
+                        {
+                            int n = world.Neighbor(tile,d);
+                            if (n >= 0 && labels[n] == id && Old(n) == origin && remaining.Remove(n))
+                                part.Tiles.Add(n);
+                        }
+                    }
+                    pieces.Add(part);
+                }
+                pieces.Sort((a,b) => a.Weight != b.Weight ? b.Weight.CompareTo(a.Weight) : a.First.CompareTo(b.First));
+                // Prefer the old occupants of the retained ID, including
+                // when its neighbours have more tiles after a terrace edit.
+                var keep = pieces.Find(p => Old(p.First) == id) ?? pieces[0];
+                foreach (var part in pieces)
+                {
+                    if (part == keep) continue;
+                    int origin = Old(part.First);
+                    int target = origin > 0 && !provinces.ContainsKey(origin) ? origin : NewId();
+                    foreach (int tile in part.Tiles) Assign(tile,target,edit);
+                }
+            }
         }
 
         const int CliffMeters = 600;

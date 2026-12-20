@@ -5,6 +5,19 @@ using Orbis.Flat;
 
 namespace EmpireCraft.Core
 {
+    public static partial class RuralSettlementSystem
+    {
+        // EmpireCraft zones are individual map cells. Avoid allocating an
+        // empty list or materializing a Cell for every unoccupied brush tile.
+        internal static bool CivilSiteAt(int tile)
+        {
+            if (ByZone().TryGetValue(tile, out var group))
+                foreach (var place in group)
+                    if (!place.cleared && !place.fort) return true;
+            return false;
+        }
+    }
+
     public static partial class ProvinceSettlementSystem
     {
         public const int DependencyLimit = 5;
@@ -12,6 +25,14 @@ namespace EmpireCraft.Core
         // A burned village keeps its plot and its slot until it is actually
         // cleared. Otherwise rebuilding after a siege could create a sixth seat.
         static bool CivilSeat(RuralSettlement s) => s != null && !s.cleared && !s.fort;
+
+        public static bool OccupiedSite(EmpireWorld world, int tile)
+        {
+            if (world == null || (uint)tile >= (uint)world.TileCity.Length) return false;
+            var owner = world.CityAt(tile);
+            return owner?.Alive == true && (owner.Tile == tile ||
+                ReferenceEquals(world, EmpireWorld.Current) && RuralSettlementSystem.CivilSiteAt(tile));
+        }
 
         public static int SlotsUsed(City city)
         {

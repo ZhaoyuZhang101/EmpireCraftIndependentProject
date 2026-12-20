@@ -1260,8 +1260,7 @@ namespace Orbis.Flat
         Func<int, bool> protectCityCenter;
         bool IsOccupiedCityCenter(int tile)
         {
-            var city = CoreHere()?.CityAt(tile);
-            if (city?.Alive == true && city.Tile == tile) return true;
+            if (EmpireCraft.Core.ProvinceSettlementSystem.OccupiedSite(CoreHere(),tile)) return true;
             int owner = World.Owner[tile];
             return owner >= 0 && World.Nations[owner].Capital == tile;
         }
