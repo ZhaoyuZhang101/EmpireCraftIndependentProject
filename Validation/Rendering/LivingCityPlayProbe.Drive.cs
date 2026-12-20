@@ -213,7 +213,12 @@ namespace Orbis.Flat
             double tileAngle=2*Math.PI/app.World.Width;
             double span=tileAngle/radians;
             float metres=expected<=5?100:10;
-            var right=frame.Right*metres;
+            // At district zoom the camera still rolls toward the street
+            // bearing. Its screen-right vector then has a vertical component.
+            // The ruler lies on both the ground and the image plane, so it has
+            // neither a height offset nor any perspective foreshortening.
+            var axis=Vector3.Cross(Vector3.up,frame.Forward);
+            var right=(axis.sqrMagnitude>1e-10f ? axis.normalized : frame.Right)*metres;
             var offset=new Vector2(right.x,right.z)*CityViewTerrain.TownMetresPerCityMetre;
             var end=target.Offset(offset);
             var delta=target.LocalMetres(end)/CityViewTerrain.TownMetresPerCityMetre;
