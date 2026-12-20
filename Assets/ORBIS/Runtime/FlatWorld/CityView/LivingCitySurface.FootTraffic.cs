@@ -105,6 +105,7 @@ namespace Orbis.Flat
         void IndexStreetWalls()
         {
             streetWalls?.Clear();
+            adjacentDoors.Clear();
             if(plan.Era>=4 || rings.Count==0 && trunkSources.Count==0)return;
             streetWalls??=new();
             void Add(CityPoint a,CityPoint b,float half)
@@ -152,6 +153,7 @@ namespace Orbis.Flat
                     chart=new CityStreetJoin.Transform(there.Centre,there.Approach,here.Centre,here.Centre+here.Across*12);
                     at=there.Centre;
                 }
+                ShareDoors(peer,chart,at);
                 foreach(var ring in peer.rings)
                 {
                     if(peer.Fallen(ring))continue;
@@ -160,13 +162,6 @@ namespace Orbis.Flat
                     foreach(var span in ring.Spans)
                         if(span.Gate<0 && CityPoint.Distance(span.Centre,at)<62 && ring.SpanStage(span,damage)<3)
                             Add(chart.Apply(span.A),chart.Apply(span.B),half);
-                    foreach(var gate in ring.Portals)
-                    {
-                        if((peer.closedSides&(1<<gate.Face))==0 || ring.GateLost(gate,damage) ||
-                            CityPoint.Distance(gate.Centre,at)>62)continue;
-                        var width=gate.Along*(gate.Width*.5);
-                        Add(chart.Apply(gate.Centre-width),chart.Apply(gate.Centre+width),.15f);
-                    }
                 }
             }
         }
@@ -269,7 +264,7 @@ namespace Orbis.Flat
             internal Vector2 Point, Direction, Stop;
             internal int Next;
             internal float Travel, StopDistanceSq, Waited, Clock;
-            internal bool Present;
+            internal int Seen;
             internal bool CanQueue, Walking, InView, Crossing, Held, Door, Returning, MakeRoom;
         }
         readonly int[] sidewalkBins=new int[1024];
@@ -278,9 +273,10 @@ namespace Orbis.Flat
         static int HashBin(int x,int y)=>unchecked((x*73856093 ^ y*19349663)&1023);
         // A bounded list of walkers reaching a stripe in their next second.
         readonly (Vector2 a,Vector2 b,int slot)[] zebraSteps = new (Vector2,Vector2,int)[TownCrowdPopulation.Capacity];
-        int zebraCount;
+        int zebraCount,walkIteration;
         void ClearWalkers()
         {
+            walkIteration++;
             zebraCount=0;
             Array.Clear(sidewalkBins,0,sidewalkBins.Length);
         }
@@ -369,7 +365,7 @@ namespace Orbis.Flat
             walkers[i]=new Pedestrian
             {
                 Point=r.Position, Direction=dir, Travel=travel, Next=sidewalkBins[bin], Crossing=crossing,
-                Clock=streetTime-r.TrafficWait, Present=true,
+                Clock=streetTime-r.TrafficWait, Seen=walkIteration,
                 CanQueue=!rest && r.Companion==null, Returning=returning,
                 Walking=r.Motion==TownStreetMotion.Walk,
                 Waited=r.Motion==TownStreetMotion.Walk ? 0 : walkers[i].Waited+streetDelta

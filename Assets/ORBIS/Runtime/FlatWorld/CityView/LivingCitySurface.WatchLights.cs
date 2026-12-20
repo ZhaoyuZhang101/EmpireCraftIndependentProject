@@ -189,8 +189,8 @@ namespace Orbis.Flat
         void DrawMunicipalLights()
         {
             LampFittings=LampsOn=LampLighters=NightWalkers=0;
-            int priorPatrol=patrolsLastFrame;
-            patrolsLastFrame=0;
+            int priorPatrol=patrolMask;
+            patrolMask=0;
             if (Town==null || districtOwner!=null || frame.PixelsPerMetre<2.1f || site.Population<1)return;
             double hour=FortificationGateController.Hour(Town.GameDay,site.Location.Longitude);
             if (Town.IsNight && plan.Era<5 && !martialLaw) DrawNightRound(hour,priorPatrol);
@@ -276,15 +276,16 @@ namespace Orbis.Flat
                 if (returning) distance=path.Length*2-distance;
                 path.SampleLocal(distance,.47f,out var feet,out var facing,out _);
                 if(returning)facing=-facing;
-                bool waiting=GateEntry(Plane(patrolPositions[i]),feet,.39f,i>=previous);
+                bool first=(previous&(1<<i))==0;
+                bool waiting=GateEntry(Plane(patrolPositions[i]),feet,.39f,first);
                 if(waiting)
                 {
-                    if(i>=previous)continue;
+                    if(first)continue;
                     if(!strike)patrolHolds[i]+=streetDelta;
                     feet=Plane(patrolPositions[i]);
                 }
                 var local=patrolPositions[i]=OnLot(feet);
-                patrolsLastFrame=i+1;
+                patrolMask|=1<<i;
                 float y=GateDeck(local,path.SurfaceHeight(distance)+(float)plan.Layout.BridgeHeight(local));
                 var pos=new Vector3(feet.x,y,feet.y);
                 if(!frame.Visible(pos,3.6f) || facing.sqrMagnitude<.1f)continue;

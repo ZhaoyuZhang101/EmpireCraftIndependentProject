@@ -11,7 +11,7 @@ namespace Orbis.Flat
         // centre, no second population and no extra pathfinder per neighbour.
         const double WalkApron=118;
         readonly List<(LivingCitySurface sheet,object source)> walkSheets=new(4);
-        readonly List<(CityStreetJoin join,LivingCitySurface peer,(int,ulong,ulong,ulong) walls,int closed,bool open)> trunkSources=new(2);
+        readonly List<(CityStreetJoin join,LivingCitySurface peer,(int,ulong,ulong,ulong) walls,bool open)> trunkSources=new(2);
         readonly List<CityStreetPaths.TrunkWalk> trunkWalks=new(2);
         List<(CityPoint a,CityPoint b,float room)> ownWalks, combinedWalks;
         List<(CityPoint a,CityPoint b)> ownStripes, combinedStripes;
@@ -150,7 +150,7 @@ namespace Orbis.Flat
                 bool open=peer!=null && join.Passable && site.City?.Realm!=null && site.City.Realm==peer.site.City?.Realm &&
                     Town?.UnderSiegeBlockade!=true && Roads?.SettlementOf?.Invoke(peer.site)?.UnderSiegeBlockade!=true;
                 var walls=peer==null?default:(peer.taken,peer.wallOpenings[0],peer.wallOpenings[1],peer.wallOpenings[2]);
-                var state=(join,peer,walls,peer?.closedSides??0,open);
+                var state=(join,peer,walls,open);
                 if(n==trunkSources.Count)
                 {
                     trunkSources.Add(state);
@@ -205,7 +205,7 @@ namespace Orbis.Flat
                     for(int i=1;i<=count;i++)
                     {
                         var p=CityPoint.Lerp(from,to,(double)i/count);
-                        if(peer.SealedByWall(prev,p))break;
+                        if(peer.PermanentWall(prev,p))break;
                         line.Add(projection.Apply(p));
                         prev=p;
                     }

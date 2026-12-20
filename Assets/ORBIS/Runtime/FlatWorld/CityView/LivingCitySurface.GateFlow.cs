@@ -8,7 +8,15 @@ namespace Orbis.Flat
         readonly List<GatePassage> reservationsAtGates=new(16);
         readonly CityPoint[] patrolPositions=new CityPoint[5];
         readonly float[] patrolHolds=new float[5];
-        int patrolsLastFrame;
+        readonly List<(LivingCitySurface owner,GatePassage gate)> adjacentDoors=new(4);
+        int patrolMask;
+
+        void ShareDoors(LivingCitySurface peer,CityStreetJoin.Transform chart,CityPoint anchor)
+        {
+            foreach(var door in peer.reservationsAtGates)
+                if(CityPoint.Distance(door.Centre,anchor)<=62)
+                    adjacentDoors.Add((peer,new GatePassage(door,chart.Apply(door.Centre),chart.Apply(door.Centre+door.Axis))));
+        }
 
         void MeasureDoorways()
         {
@@ -42,10 +50,13 @@ namespace Orbis.Flat
 
         bool GateEntry(Vector2 from,Vector2 to,float radius,bool first=false)
         {
-            if(closedSides==0)return false;
+            if(closedSides==0 && adjacentDoors.Count==0)return false;
             var a=OnLot(from);var b=OnLot(to);
-            foreach(var gate in reservationsAtGates)
-                if((closedSides&gate.Bit)!=0 && (first ? gate.Inside(b,radius) : gate.Entering(a,b,radius)))return true;
+            if(closedSides!=0)
+                foreach(var gate in reservationsAtGates)
+                    if((closedSides&gate.Bit)!=0 && (first ? gate.Inside(b,radius) : gate.Entering(a,b,radius)))return true;
+            foreach(var (peer,gate) in adjacentDoors)
+                if((peer.closedSides&gate.Bit)!=0 && (first ? gate.Inside(b,radius) : gate.Entering(a,b,radius)))return true;
             return false;
         }
 
@@ -56,25 +67,32 @@ namespace Orbis.Flat
                 double hour=FortificationGateController.Hour(Town.GameDay,site.Location.Longitude);
                 foreach(var pair in marketGates)if(pair.Value.Occupies(bit,hour))return true;
             }
+            if(districtOwner!=null)
+                foreach(var (peer,door) in districtOwner.adjacentDoors)
+                    if(peer==this && door.Bit==bit && districtOwner.UsingDoor(door))return true;
             foreach(var gate in reservationsAtGates)
-            {
-                if(gate.Bit!=bit)continue;
-                for(int k=0;k<sidewalkBins.Length;k++)
-                for(int i=sidewalkBins[k]-1;i>=0;i=walkers[i].Next-1)
-                    if(gate.Inside(OnLot(walkers[i].Point),.39))return true;
-                foreach(var rider in Riders)
-                    if(gate.Inside(OnLot(rider.At),rider.Half+.18f))return true;
-                for(int i=0;i<patrolsLastFrame;i++)
-                    if(gate.Inside(patrolPositions[i],.39))return true;
-            }
+                if(gate.Bit==bit && UsingDoor(gate))return true;
+            return false;
+        }
+
+        bool UsingDoor(GatePassage gate)
+        {
+            for(int k=0;k<sidewalkBins.Length;k++)
+            for(int i=sidewalkBins[k]-1;i>=0;i=walkers[i].Next-1)
+                if(gate.Inside(OnLot(walkers[i].Point),.39f))return true;
+            foreach(var rider in Riders)
+                if(gate.Inside(OnLot(rider.At),rider.Half+.18f))return true;
+            for(int i=0;i<patrolPositions.Length;i++)
+                if((patrolMask&(1<<i))!=0 && gate.Inside(patrolPositions[i],.39f))return true;
             return false;
         }
 
         void WaitAtDoor(TownCrowdResident r,in Pedestrian before,ref float travel,ref float lane,
             ref bool returning,ref Vector2 facing,ref Vector2 across,ref bool stationary)
         {
-            if(!GateEntry(before.Point,r.Position,.39f,!before.Present))return;
-            if(!before.Present)
+            bool continued=before.Seen!=0 && before.Seen==walkIteration-1;
+            if(!GateEntry(before.Point,r.Position,.39f,!continued))return;
+            if(!continued)
             {
                 // First observation during curfew. Pick the prior legal
                 // point on the very same schedule, before its first render.

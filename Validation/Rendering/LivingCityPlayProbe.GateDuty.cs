@@ -25,13 +25,28 @@ namespace Orbis.Flat
             var measured=reservationsAtGates.First(g=>g.Bit==bit && g.Inside(door.Centre,.01));
             int stopped=0,exited=0,samples=0;
             float maxFoot=0,maxDrive=0;
+            foreach(bool shared in new[]{false,true})
             foreach(int sign in new[]{-1,1})
             for(int mode=0;mode<3;mode++)
             {
-                var test=new LivingCitySurface(this){site=site,plan=plan,closedSides=bit};
-                test.reservationsAtGates.Add(measured);
-                var centre=Plane(door.Centre);
-                var axis=Plane(door.Outside)*sign;
+                var test=new LivingCitySurface(this){site=site,plan=plan};
+                var owner=shared?new LivingCitySurface(test):test;
+                owner.reservationsAtGates.Add(measured);
+                owner.closedSides=bit;
+                var opening=measured;
+                if(shared)
+                {
+                    // A remote gate is expressed in the neighbour's rotated,
+                    // differently scaled chart. There is one walker and one
+                    // physical clearance decision, even on a shared street.
+                    var to=door.Centre+new CityPoint(-12,25);
+                    var chart=new CityStreetJoin.Transform(door.Centre,door.Centre+door.Outside,to,
+                        to+door.Outside.Rotate(.62)*1.13);
+                    test.ShareDoors(owner,chart,door.Centre);
+                    opening=test.adjacentDoors.Single().gate;
+                }
+                var centre=Plane(opening.Centre);
+                var axis=Plane(opening.Axis)*sign;
                 var start=centre-axis*120;
                 var finish=centre+axis*120;
                 Commuter car=null;
@@ -95,29 +110,29 @@ namespace Orbis.Flat
                     float limit=car==null ? walker.Stride : car.Bus ? 7.22f : 8.8f;
                     if(stride>dt*limit+.002f)throw new InvalidOperationException($"gate teleport {stride}m in {dt}s");
                     if(car==null)maxFoot=Mathf.Max(maxFoot,stride);else maxDrive=Mathf.Max(maxDrive,stride);
-                    bool inDoor=measured.Inside(OnLot(point),car==null ? .39f : car.Half+.18f);
+                    bool inDoor=opening.Inside(OnLot(point),car==null ? .39f : car.Half+.18f);
                     if(!released)
                     {
                         if(inDoor)throw new InvalidOperationException("entered reserved door");
                         if(n>0 && stride<.0001f)waiting++;
                         else waiting=0;
-                        if(waiting==16){test.closedSides=0;released=true;stopped++;}
+                        if(waiting==16){owner.closedSides=0;released=true;stopped++;}
                     }
                     else if(inDoor)
                     {
-                        if(!test.ClearingDoor(bit))throw new InvalidOperationException("closing on traffic");
-                        test.closedSides=bit;occupied=true;
+                        if(!owner.ClearingDoor(bit))throw new InvalidOperationException("closing on traffic");
+                        owner.closedSides=bit;occupied=true;
                     }
                     else if(occupied && Vector2.Dot(point-centre,axis)>0)
                     {
-                        if(test.ClearingDoor(bit))throw new InvalidOperationException("stale crossing");
+                        if(owner.ClearingDoor(bit))throw new InvalidOperationException("stale crossing");
                         departed=true;exited++;break;
                     }
                     previous=point;
                 }
                 if(!departed)throw new InvalidOperationException($"gate stuck sign={sign} mode={mode} wait={waiting}");
             }
-            return $"PASSAGE measured={door.Centre} directions=2 stop={stopped} clear={exited} steps={samples} " +
+            return $"PASSAGE measured={door.Centre} directions=2 charts=2 stop={stopped} clear={exited} steps={samples} " +
                 $"maxFoot={maxFoot:F3}m maxDrive={maxDrive:F3}m";
         }
 

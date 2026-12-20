@@ -6,34 +6,49 @@ namespace Orbis.Flat
     // People already inside clear the same side before the motor can move.
     internal readonly struct GatePassage
     {
-        readonly CityPoint centre,axis;
-        readonly double half,outside;
+        internal readonly CityPoint Centre,Axis;
+        readonly double half,outside,inside;
         internal readonly int Bit;
         internal GatePassage(CityPoint centre,CityPoint outward,int face,double width,double reach)
         {
-            this.centre=centre;
-            axis=outward;
+            Centre=centre;
+            Axis=outward;
+            inside=1.25;
             half=width*.5+.15;
             outside=Math.Max(1.25,reach);
             Bit=1<<face;
         }
 
+        // A shared street has one active walker graph. Scale the whole
+        // threshold into that chart, including the two safety margins.
+        internal GatePassage(GatePassage door,CityPoint centre,CityPoint tip)
+        {
+            Bit=door.Bit;
+            Centre=centre;
+            var delta=tip-centre;
+            double scale=delta.Length;
+            Axis=delta.Normalized;
+            inside=door.inside*scale;
+            outside=door.outside*scale;
+            half=door.half*scale;
+        }
+
         internal bool Inside(CityPoint p,double radius)
         {
-            var d=p-centre;
-            double depth=CityPoint.Dot(d,axis);
-            return depth> -1.25-radius && depth<outside+radius &&
-                Math.Abs(CityPoint.Cross(d,axis))<half+radius;
+            var d=p-Centre;
+            double depth=CityPoint.Dot(d,Axis);
+            return depth> -inside-radius && depth<outside+radius &&
+                Math.Abs(CityPoint.Cross(d,Axis))<half+radius;
         }
 
         internal bool Entering(CityPoint start,CityPoint finish,double radius)
         {
-            var a=start-centre;
-            double x=CityPoint.Dot(a,axis),y=CityPoint.Cross(a,axis);
-            double left=-1.25-radius,right=outside+radius,side=half+radius;
+            var a=start-Centre;
+            double x=CityPoint.Dot(a,Axis),y=CityPoint.Cross(a,Axis);
+            double left=-inside-radius,right=outside+radius,side=half+radius;
             if(x>left && x<right && Math.Abs(y)<side)return false;
-            var b=finish-centre;
-            double u=CityPoint.Dot(b,axis),v=CityPoint.Cross(b,axis);
+            var b=finish-Centre;
+            double u=CityPoint.Dot(b,Axis),v=CityPoint.Cross(b,Axis);
             if(x<=left && u<=left || x>=right && u>=right || y<=-side && v<=-side || y>=side && v>=side)
                 return false;
             // Clip the whole step, including short oblique cuts through

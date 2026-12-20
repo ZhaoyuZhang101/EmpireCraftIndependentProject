@@ -450,7 +450,7 @@ namespace Orbis.Flat
                     stationary=true;
                     r.Motion=TownStreetMotion.Idle;
                 }
-                if(closedSides!=0)
+                if(closedSides!=0 || adjacentDoors.Count!=0)
                     WaitAtDoor(r,in walkers[i],ref travel,ref lane,ref returning,ref facing,ref across,ref stationary);
                 if (returning) facing = -facing;
                 float height=r.Route.SurfaceHeight(travel);
@@ -478,6 +478,7 @@ namespace Orbis.Flat
         void ReleaseSurvey()
         {
             refreshFootways=false;
+            adjacentDoors.Clear();
             if(namingTown!=null)ForgetNames();
             ClearSurveys();
             construction.Clear();

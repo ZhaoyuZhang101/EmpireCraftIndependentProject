@@ -209,7 +209,7 @@ namespace Orbis.Flat
             ClearAssault();
             ClearGarrison();
             reservationsAtGates.Clear();
-            patrolsLastFrame=0;
+            patrolMask=0;
             Array.Clear(patrolHolds,0,patrolHolds.Length);
             Array.Clear(wallOpenings,0,wallOpenings.Length);
             wallsLost=0;

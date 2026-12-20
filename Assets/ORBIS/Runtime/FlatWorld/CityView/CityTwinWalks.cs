@@ -17,7 +17,7 @@ namespace Orbis.Flat
 
         // There is no intercity road object between two sides of the same
         // door. Extend the active A* window onto the opposite town's actual
-        // trunk, stopping at the first junction, curfew or active blockade.
+        // trunk, stopping at the first junction or active blockade.
         void JoinTwinWalks(ref int count,ref bool changed)
         {
             if(plan.City.Site.Twins.Length==0 || plan.Era>1 || rings==null)return;
@@ -29,10 +29,10 @@ namespace Orbis.Flat
                    site.City?.Realm==null || peer.site.City?.Realm!=site.City.Realm ||
                    Town?.UnderSiegeBlockade==true || Roads?.SettlementOf?.Invoke(peer.site)?.UnderSiegeBlockade==true)continue;
                 var far=peer.TwinThreshold(site.Key);
-                if(far==null || SealedByWall(link.Approach,link.Centre+link.Across*2) ||
-                   peer.SealedByWall(far.Approach,far.Centre+far.Across*2))continue;
+                if(far==null || PermanentWall(link.Approach,link.Centre+link.Across*2) ||
+                   peer.PermanentWall(far.Approach,far.Centre+far.Across*2))continue;
                 var walls=(peer.taken,peer.wallOpenings[0],peer.wallOpenings[1],peer.wallOpenings[2]);
-                var state=((CityStreetJoin)null,peer,walls,peer.closedSides,true);
+                var state=((CityStreetJoin)null,peer,walls,true);
                 int n=count++;
                 if(n<trunkSources.Count && trunkSources[n].Equals(state))continue;
                 var path=TwinWalk(link,peer,far);
@@ -62,7 +62,7 @@ namespace Orbis.Flat
                 var a=g.P(node);var b=g.P(next);
                 double length=Math.Min(left,(b-a).Length);
                 b=a+(b-a).Normalized*length;
-                if(peer.SealedByWall(a,b))break;
+                if(peer.PermanentWall(a,b))break;
                 int steps=(int)Math.Ceiling(length/12);
                 for(int i=1;i<=steps;i++)
                 {
