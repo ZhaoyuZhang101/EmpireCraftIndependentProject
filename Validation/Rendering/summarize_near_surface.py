@@ -44,7 +44,34 @@ def stats(label, ms):
     return fps, p95, slow
 
 
-def read_run(folder):
+def report_peak_phases(path, begin=0, end=None):
+    # NextFrameAsync can resume after Update and before rendering. A single
+    # measured interval then includes the previous image and the next tick.
+    # Never add a nested street tick to the full post-render duration.
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))[begin:end]
+    row = max(rows, key=lambda sample: float(sample["ms"]))
+    if "CameraPasses" not in row:
+        return
+    n, ticks = int(row["CameraPasses"]), int(row["streetTicks"])
+    prefix = f"    peak frame {row['frame']} ({float(row['ms']):.3f} ms)"
+    if n != 1 or ticks != 1:
+        print(f"{prefix} camera passes={n} street ticks={ticks}, no unique timing split")
+        return
+    cull, rendered, after, start, stop = (float(row[key]) for key in
+        ("PreCullOffsetMs", "PostRenderOffsetMs", "PostRenderToSampleMs",
+         "StreetStartOffsetMs", "StreetEndOffsetMs"))
+    intervals = sorted([(cull, rendered, "camera"), (start, stop, "street")])
+    (a, b, first), (c, d, second) = intervals
+    finish = rendered + after
+    if not 0 <= a <= b <= c <= d <= finish + 0.0002:
+        print(f"{prefix} overlapping callbacks, no disjoint timing split")
+        return
+    print(f"{prefix} before={a:.3f} {first}={b-a:.3f} between={c-b:.3f} "
+          f"{second}={d-c:.3f} tail={max(finish-d, 0):.3f} ms")
+
+
+def read_run(folder, phases=False):
     report = (folder / "report.txt").read_text(encoding="utf-8-sig")
     lines = report.splitlines()
     require(lines and lines[-1].strip() == "PASS", f"{folder}: incomplete or failed play probe")
@@ -70,15 +97,22 @@ def read_run(folder):
             for ppm, token in ((2.35, 24), (5, 50), (13, 130), (38, 380)):
                 require(any(r[0] == key and float(r[4]) == ppm for r in matches),
                         f"{folder}: missing #{key} {ppm} px/m")
-                ms = read_ms(folder / f"bench-{key}-{token}.csv", 96)
+                path = folder / f"bench-{key}-{token}.csv"
+                ms = read_ms(path, 96)
                 fps, _, _ = stats(f"{prefix} {ppm}px/m", ms)
+                if phases:
+                    report_peak_phases(path)
                 checks.append((fps >= 95, f"#{key} {ppm}px/m below 95 FPS"))
                 frames.extend(ms)
         else:
-            ms = read_ms(folder / f"drive-{key}.csv", 500)
+            path = folder / f"drive-{key}.csv"
+            ms = read_ms(path, 500)
             frames.extend(ms)
-            for leg, segment in (("wheel-in", ms[:152]), ("pan", ms[152:348]), ("wheel-out", ms[348:])):
+            for leg, begin, end in (("wheel-in", 0, 152), ("pan", 152, 348), ("wheel-out", 348, 500)):
+                segment = ms[begin:end]
                 stats(f"{prefix} {leg}", segment)
+                if phases:
+                    report_peak_phases(path, begin, end)
                 if leg != "pan":
                     checks.append((max(segment) <= 28, f"#{key} {leg} exceeds 28 ms"))
         for phase in ("cold-entry", "cold-exit", "warm-entry", "warm-exit", "map-reset"):
@@ -89,6 +123,8 @@ def read_run(folder):
                 continue
             sample = read_ms(path)
             stats(f"    {phase}", sample)
+            if phases:
+                report_peak_phases(path)
             if phase == "warm-entry":
                 checks.append((sum(sample) <= 500, f"#{key} warm entry exceeds 0.5 s"))
             if phase.endswith("-exit"):
@@ -129,11 +165,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", nargs="+", type=Path)
     parser.add_argument("--check", action="store_true", help="exit 1 unless one comparable group passes")
+    parser.add_argument("--phases", action="store_true", help="show ordered camera and street times for peak frames")
     args = parser.parse_args()
     require(len({f.resolve() for f in args.folders}) == len(args.folders), "duplicate result folder")
     groups = defaultdict(list)
     for folder in args.folders:
-        identity, run = read_run(folder)
+        identity, run = read_run(folder, args.phases)
         groups[identity].append(run)
     results = [summarize(key, runs) for key, runs in groups.items()]
     return int(args.check and results != [True])
