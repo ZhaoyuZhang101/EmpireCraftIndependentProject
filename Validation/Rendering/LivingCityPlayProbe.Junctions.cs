@@ -217,6 +217,7 @@ namespace Orbis.Flat
             if(name=="Junctions")test=CheckStreetJunctions();
             if(name=="Stream")test=CheckStreetStreaming();
             if(name=="Haul")test=CheckHaul();
+            if(name=="HaulArchive")test=CheckArchivedHaul();
             if(name=="DeltaHaul")test=CheckDeltaHaul();
             if(name=="Travellers")test=CheckTravellers();
             if(name=="MapCache")test=CheckMapCache();

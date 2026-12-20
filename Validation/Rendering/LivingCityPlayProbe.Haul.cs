@@ -238,6 +238,16 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // Replay the compact delta and its literal two-way street, then run
+        // Haul separately on the live district projection of the same slot.
+        static async Task CheckArchivedHaul()
+        {
+            Check(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ORBIS_QA_SLOT")),"missing legacy freight slot");
+            TownSiteCatalog.HistoricalRailScale=true;
+            try { await CheckHaul(); }
+            finally { TownSiteCatalog.HistoricalRailScale=false; }
+        }
+
         static async Task CheckHaul()
         {
             var fixture=Environment.GetEnvironmentVariable("ORBIS_QA_SLOT");
@@ -248,6 +258,8 @@ namespace Orbis.Flat
             }
             CityMapLayer.PreviewEra=5;
             float angle=Mathf.PI*2/app.World.Width;
+            Report($"HAUL projection historical={TownSiteCatalog.HistoricalRailScale} site={site.Key} metres-per-tile={angle/site.Scale:F3}");
+            if(TownSiteCatalog.HistoricalRailScale)Check(site.District==null,"legacy freight projection lost");
             await CentreOn(site.Location,angle/site.Scale*6);
             await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key,"haul view");
             using var road=new TownMapRoad(null,app.World,new[]{site.Offset(new Vector2(-190,0)),
@@ -300,9 +312,22 @@ namespace Orbis.Flat
             {
                 var home=catalogue.Records[farm.City.Id];
                 bool delta=farm.Key==-11 && home.Key==55;
-                await CentreOn(delta?site.Offset(new Vector2(98,-126)):farm.Location,61);
-                if(delta)await Wait(()=>catalogue.Sites.Count(s=>site.LocalMetres(s.Location).magnitude<500 &&
-                    demo.CityMaps?.ShownEra(s.Key)==5)>=4,"surveyed delta E5 freight sheets",60);
+                if(delta)
+                {
+                    // Old offsets refer to the geographical footprint of the
+                    // saved #5 river delta, independent of today's ruler and
+                    // which settlement the demo now chooses to feature.
+                    Check(catalogue.Records.TryGetValue(5,out var origin) && origin.Scale>0,"missing delta origin");
+                    Check(EC.SettlementGround.TryFooting(app.World,origin.Tile,false,out var survey),"missing delta survey");
+                    float ratio=survey.Scale/origin.Scale;
+                    var sheets=catalogue.Sites.Where(s=>origin.LocalMetres(s.Location).magnitude<500*ratio).ToArray();
+                    Report($"HAUL delta origin={origin.Key} ratio={ratio:F4} sheets={string.Join(",",sheets.Select(s=>s.Key))}");
+                    Check(sheets.Length>=4,"missing four delta settlements");
+                    await CentreOn(origin.Offset(new Vector2(98,-126)*ratio),61);
+                    await Wait(()=>sheets.Count(s=>demo.CityMaps?.ShownEra(s.Key)==5)>=4,"surveyed delta E5 freight sheets",60);
+                    Report("HAUL E5 "+string.Join(",",sheets.Where(s=>demo.CityMaps?.ShownEra(s.Key)==5).Select(s=>s.Key)));
+                }
+                else await CentreOn(farm.Location,61);
                 await Frames(142);
                 await CentreOn(home.Location,72);
                 double end=UnityEditor.EditorApplication.timeSinceStartup+(delta?35:12);
@@ -310,6 +335,7 @@ namespace Orbis.Flat
                     await Frames(1);
                 foreach(var l in demo.Roads.Links.Where(t=>t.A.Village!=t.B.Village))
                     Report($"HAUL ROAD {l.A.Key}/{l.B.Key} open={l.Open} length={l.Road.TotalLength/l.A.Scale:F2}m " +
+                        $"era={l.AccessA?.Era}/{l.AccessB?.Era} roadEra={l.AccessA?.RoadEra}/{l.AccessB?.RoadEra} legs={l.DriveA?.Length}/{l.DriveB?.Length} " +
                         $"join={l.Road.StreetJoin?.Era} half={l.Road.StreetJoin?.HalfA:F3} " +
                         $"bays={l.AccessA?.Bays.Count}/{l.AccessB?.Bays.Count} reached={l.BayA.HasValue}/{l.BayB.HasValue}");
                 if(Ready()!=null)break;
