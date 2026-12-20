@@ -304,7 +304,12 @@ namespace Orbis.Flat
                 builtLimit!=Mathf.Clamp(UnderstoreyLimit,0,MaxFill);
             bool newTrees=false,newGrass=false;
             if(!preCull && !changedState && !changedView && street!=null && grassMaterial && grassWeight<=0 &&
-                pixels>=2.1f*streetMetres)WarmGrassShape(true);
+                pixels>=2.15f*streetMetres)
+            {
+                ProfilePlantRebuild(true,true);
+                WarmGrass(nav.ChartCentre,pixels,false);
+                ProfilePlantRebuild(true,false);
+            }
             if(changedState||changedView)
             {
                 // TickStreets has already submitted the street buffer. A late
@@ -371,7 +376,12 @@ namespace Orbis.Flat
                 }
                 using (drawGrass.Auto())
                 {
-                    if (grassWeight <= 0) WarmGrass(loc,pixels,changedState);
+                    if (grassWeight <= 0)
+                    {
+                        ProfilePlantRebuild(true,true);
+                        WarmGrass(loc,pixels,changedState);
+                        ProfilePlantRebuild(true,false);
+                    }
                     else if (changedState || changedGround || !SameGrassSurvey(pixels))
                     {
                         ProfilePlantRebuild(true,true);

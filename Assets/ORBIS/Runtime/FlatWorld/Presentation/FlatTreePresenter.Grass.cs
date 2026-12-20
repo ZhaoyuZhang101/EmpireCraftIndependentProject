@@ -46,7 +46,7 @@ namespace Orbis.Flat
         // visibility, blade density, season and wind are always evaluated live.
         byte[] grassRoadMask = Array.Empty<byte>();
         CityRoadCover grassRoads;
-        int grassRoadRevision,warmStep,warmRoot,warmSlices;
+        int grassRoadRevision,warmStep,warmRoot,warmSlices,warmFrame=-1;
         float grassRoadMetre;
         bool grassRoadBanks;
         bool StreetBanks => street!=null && nav.StreetCover!=null && !nav.StreetCover.Empty;
@@ -268,7 +268,12 @@ namespace Orbis.Flat
         void WarmGrass(PlanetLocation centre,float pixels,bool changedState)
         {
             if(changedState){grassRadius=0;warmStep=0;}
-            if(street==null || !grassMaterial || pixels<=lastPixels || pixels<2.45f*streetMetres)return;
+            // A fully visible but stationary district has spare approach
+            // frames. Prime its geographic rows before the wheel also needs
+            // footpaths and transit. A late camera pass must not prime twice.
+            if(street==null || !grassMaterial || pixels<lastPixels || pixels<2.15f*streetMetres ||
+                warmFrame==Time.frameCount)return;
+            warmFrame=Time.frameCount;
 #if UNITY_EDITOR
             if(suppressGrass)return;
 #endif
@@ -310,7 +315,7 @@ namespace Orbis.Flat
             // A late harvest/terrain revision can invalidate a completed cap
             // just before the first visible blades. Finish the replacement in
             // the remaining approach frames without publishing a partial cap.
-            if(warmStep==0)warmSlices=pixels>=5.3f*streetMetres ? 3 : 10;
+            if(warmStep==0)warmSlices=pixels>=5.3f*streetMetres ? 3 : pixels==lastPixels ? 16 : 10;
             if(++warmStep<warmSlices)
             {
                 using var measure=primeGrassSites.Auto();
