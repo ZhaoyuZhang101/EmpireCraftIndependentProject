@@ -1698,6 +1698,13 @@ namespace Orbis.Flat
             {
                 Check(at>=Date()-.00001,"calendar moved backwards to "+label);
                 app.World.Day+=at-Date();
+                // MapMonth clamps to the end of the loaded month until the next
+                // simulation tick. A distant trip can cross that edge on its
+                // outward leg, well before the crew reaches the actual tree.
+                double firstRead=Date();
+                await Wait(()=>Date()>=at-.00001 && !EC.EmpireSimulation.InMonth(world),"work calendar "+label,20);
+                Check(Math.Abs(Date()-at)<.0001,"work calendar drift "+label);
+                Report($"SHIFT {label} requested={at:F4} first={firstRead:F4} settled={Date():F4} month={world.Month}");
                 EC.CityGatheringSites.AdvanceWorld(world,Date());
                 EC.CityGatheringSites.CollectWorkers(city,Date(),jobs);
                 var job=jobs.FirstOrDefault(x=>x.Id==id);
@@ -1762,7 +1769,16 @@ namespace Orbis.Flat
                         tip.Contains(city.Name),"no worker tooltip at "+label);
                     Check(access!=null && !access.Parcels.Blocked(foot,foot,.28),label+" crew behind a facade");
                     if(label=="wood-source")
+                    {
                         Check(trees.ProjectsModel(job.SourceTile,job.Target),"worker missing real tree "+job.SourceTile+"/"+job.Target);
+                        var surfaceView=demo.Streets;
+                        var mid=(actor.ScreenFoot+actor.ScreenHead)*.5f;
+                        var cover=surfaceView.HouseAt(mid,out float depth);
+                        var body=surfaceView.TreeRoot(actor.PreviousFooting)+Vector3.up*.87f;
+                        float worker=Vector3.Dot(body-surfaceView.Frame.Ground(mid,1024),surfaceView.Frame.Forward);
+                        Report($"FOREST FACE occluder={cover?.Kind} depth={depth} worker={worker}");
+                        Check(cover==null || depth>=worker-.2f,"sawyer hidden behind a foreground roof");
+                    }
                 }
                 return actor;
             }

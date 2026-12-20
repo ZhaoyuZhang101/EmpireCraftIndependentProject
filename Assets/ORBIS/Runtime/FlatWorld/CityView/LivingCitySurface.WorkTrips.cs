@@ -228,8 +228,11 @@ namespace Orbis.Flat
                 pad=Mathf.Max(pad,.105f+timberHeight*FlatTreePresenter.StreetRootRatio(stem.Species,stem.IsStump));
             }
             if(!staging && tree)work.RootClearance=pad;
-            // Existing trees take priority at their surveyed coordinates. Only
-            // remap when a newer street or a roof now occupies that exact point.
+            // Reserve a work face as well as a root. At the steepest street
+            // angle a legal stance in a narrow yard can be completely behind
+            // the next roof. Use the fixed street bearing, never the current
+            // camera, so a zoom does not move an established work site.
+            bool sheltered=false;
             bool Try(Vector2 pos)
             {
                 var spot=new CityPoint(pos.x,pos.y);
@@ -262,10 +265,18 @@ namespace Orbis.Flat
                     var stand=pos+side*(field?1.11f:tree?Mathf.Max(.932f,pad+.19f):.971f);
                     var a=new CityPoint(stand.x,stand.y);
                     if(access.Parcels.Blocked(a,spot,.39) || Town.SampleUrbanTerrain(stand)!=UrbanTerrainKind.DryFlat)continue;
-                    work.Route.Stance=stand;
-                    work.Route.Resource=pos;
-                    work.Root=loc;
-                    return true;
+                    bool exposed=!tree || (Vector2.Dot(side,SightAhead)<-.15f &&
+                        !access.Parcels.Blocked(a,OnLot(stand-SightAhead*12),.52));
+                    // In a dense quarter a legally reachable work point still
+                    // takes precedence over dropping the trip altogether.
+                    if(exposed || !sheltered)
+                    {
+                        work.Route.Stance=stand;
+                        work.Route.Resource=pos;
+                        work.Root=loc;
+                        if(exposed)return true;
+                        sheltered=true;
+                    }
                 }
                 return false;
             }
@@ -290,7 +301,7 @@ namespace Orbis.Flat
                     if(Try(source+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(ring*1.5f)))return true;
                 }
             }
-            return false;
+            return sheltered;
         }
 
         internal bool GroundTrip(TownSite source,ref GatheringWorkerView job,double day,out float face)
