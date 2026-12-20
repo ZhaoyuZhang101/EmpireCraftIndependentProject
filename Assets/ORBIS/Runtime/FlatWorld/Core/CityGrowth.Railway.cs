@@ -25,6 +25,13 @@ namespace Orbis.Flat
         // These belong to the plan, including when only the far sheet is kept.
         public double PositiveReach {get;internal set;}
         public double NegativeReach {get;internal set;}
+        // The street graph owns only the straight before the first rounded
+        // turnout. Keep the longer, surveyed control tangent for the regional
+        // curve without reserving a second track through the rest of town.
+        public const double MaxTurnout=178;
+        public const double StraightLead=MaxTurnout*(1-FlatPhysicalTrees.CornerTrim);
+        public double PositiveTangent {get;internal set;}
+        public double NegativeTangent {get;internal set;}
         public bool PositiveTerminus {get;internal set;}
         public bool NegativeTerminus {get;internal set;}
         internal CityRailTerminal(CityPoint street,CityPoint outward,double offset,bool hall)
@@ -80,6 +87,7 @@ namespace Orbis.Flat
             ReferenceEquals(a,b) || a!=null && b!=null && a.Covered==b.Covered &&
             a.Stop.Equals(b.Stop) && a.Axis.Equals(b.Axis) &&
             a.PositiveReach==b.PositiveReach && a.NegativeReach==b.NegativeReach &&
+            a.PositiveTangent==b.PositiveTangent && a.NegativeTangent==b.NegativeTangent &&
             a.PositiveTerminus==b.PositiveTerminus && a.NegativeTerminus==b.NegativeTerminus;
 
         // Rank competing neighbourhood links in metres. The first part
@@ -499,6 +507,19 @@ namespace Orbis.Flat
                 {
                     if(forward)east=Math.Min(east,Math.Max(Math.Max(36,stop.Offset+25),east-8));
                     if(backward)west=Math.Min(west,Math.Max(Math.Max(36,25-stop.Offset),west-8));
+                }
+                if(Site.District!=null)
+                {
+                    if(forward)
+                    {
+                        stop.PositiveTangent=Math.Min(CityRailTerminal.MaxTurnout,east-stop.Offset);
+                        east=Math.Min(east,stop.Offset+CityRailTerminal.StraightLead);
+                    }
+                    if(backward)
+                    {
+                        stop.NegativeTangent=Math.Min(CityRailTerminal.MaxTurnout,west+stop.Offset);
+                        west=Math.Min(west,CityRailTerminal.StraightLead-stop.Offset);
+                    }
                 }
                 if(!forward)east=Siding(1,east,west);
                 if(!backward)west=Siding(-1,west,east);

@@ -496,12 +496,12 @@ namespace Orbis.Flat
                     // Bend from close to one tile edge to the next, so a straightened staircase of
                     // single-tile steps reads as one continuous curve rather than a zig-zag.
                     double trim = Math.Min(CornerTrim * tileAngle, CornerTrim * Math.Min(incoming.Angle, outgoing.Angle));
-                    // Never replace a platform tangent with a chord. Leave
-                    // the full 37.24 m platform clear before a turnout.
+                    // Preserve the straight section shared with the station
+                    // survey, including the platform and the level crossing.
                     if(passenger)
                     {
-                        if(i==1)trim=Math.Min(trim,incoming.Angle-19.5*approachMetre);
-                        if(i==stops.Count-2)trim=Math.Min(trim,outgoing.Angle-19.5*approachMetre);
+                        if(i==1)trim=Math.Min(trim,incoming.Angle-CityRailTerminal.StraightLead*approachMetre);
+                        if(i==stops.Count-2)trim=Math.Min(trim,outgoing.Angle-CityRailTerminal.StraightLead*approachMetre);
                         if(trim<=1e-10){points.Add(stops[i]);continue;}
                     }
                     bool rounded = false;

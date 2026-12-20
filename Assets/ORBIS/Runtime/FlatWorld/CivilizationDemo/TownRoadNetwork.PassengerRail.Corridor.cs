@@ -76,8 +76,9 @@ namespace Orbis.Flat
                 var heading=aim-throat.Stop;
                 int direction=start?first:last;
                 double along=CityPoint.Dot(heading,throat.Axis);
-                double reach=Math.Min(Math.Max(26,Math.Abs(along)*.76),Math.Min(heading.Length*.48,
-                    Math.Min(178,direction>0?throat.PositiveReach:throat.NegativeReach)));
+                double reach=direction>0?throat.PositiveTangent:throat.NegativeTangent;
+                if(reach<=0)reach=Math.Min(Math.Max(26,Math.Abs(along)*.76),Math.Min(heading.Length*.48,
+                    Math.Min(CityRailTerminal.MaxTurnout,direction>0?throat.PositiveReach:throat.NegativeReach)));
                 // A diverted service shares the platform lead only. Following
                 // the opposite line to its end would cross it a second time.
                 if(direction!=throat.ExitDirection(aim))reach=Math.Min(reach,29);

@@ -52,6 +52,54 @@ public static partial class RulesChecks
         Console.WriteLine($"Rail inlet: original crossing={initial.Crossing} surveyed={stop.Crossing}");
     }
 
+    sealed class PassengerDistrict : ICityDistrict
+    {
+        public bool Contains(double x,double y)=>ContainsDisc(x,y,0);
+        public bool ContainsDisc(double x,double y,double radius)=>Math.Sqrt(x*x+y*y)+radius<=1800;
+        public double RadiusAt(int era)=>1800;
+    }
+
+    // On broad, dry ground, the approach keeps a control tangent for a
+    // rounded turnout. Only its straight portion belongs to the town graph.
+    static void CheckDistrictPassengerLeads()
+    {
+        foreach(int routes in new[]{1,2})
+        {
+            var site=new CitySite{Seed=777,FoundingScale=2.5,HalfExtent=1800,Form=CityForm.Grid,
+                District=new PassengerDistrict(),Terrain=new PassengerInlet{Centre=new CityPoint(3300,3300)},
+                PassengerCorridors=new[]{new CityPoint(2600,700),new CityPoint(-2600,-700)}.Take(routes).ToArray()};
+            site.AddTrunks(.3,1.8,3.55,4.7);
+            var city=new CityGrowth(site);
+            int era=0;
+            foreach(int population in new[]{550,1000,6000,15000,32000,62000})city.Grow(era++,population);
+            var layout=CityLayout.Build(city);
+            layout.FinishApproaches(city);
+            var stop=city.PassengerTerminal;
+            var graph=city.Graph;
+            Check(stop!=null && !stop.Covered && graph.InPaving(stop.Entrance,.2),
+                "the district platform needs a paved public approach");
+            var points=graph.Edges.Where(e=>e.Alive && e.Class==StreetClass.Rail)
+                .SelectMany(e=>new[]{graph.PA(e),graph.PB(e)}).ToArray();
+            Check(points.Length>=2,"missing urban station track");
+            foreach(int direction in new[]{-1,1})
+            {
+                double reach=direction>0?stop.PositiveReach:stop.NegativeReach;
+                double tangent=direction>0?stop.PositiveTangent:stop.NegativeTangent;
+                double actual=points.Max(p=>CityPoint.Dot(p-stop.Stop,stop.Axis)*direction);
+                Check(Math.Abs(actual-reach)<.02,"urban rail continues past the shared track");
+                if(direction>0?stop.PositiveTerminus:stop.NegativeTerminus)
+                    Check(tangent==0 && reach<=78,"buffer became a regional turnout");
+                else
+                    Check(Math.Abs(tangent-178)<.01 && Math.Abs(reach-92.56)<.01,
+                        "station track should stop at the beginning of the turnout curve");
+            }
+            Check(site.PassengerCorridors.Select(stop.ExitDirection).Distinct().Count()==routes,
+                "opposite passengers need opposite departures");
+            Console.WriteLine($"District rail {routes} route(s): reaches={stop.NegativeReach:F2}/{stop.PositiveReach:F2} " +
+                $"tangents={stop.NegativeTangent:F2}/{stop.PositiveTangent:F2}m");
+        }
+    }
+
     sealed class PassengerValley : ICityGroundLimits
     {
         public bool IsWater(double x,double y)=>y>22;
@@ -164,6 +212,7 @@ public static partial class RulesChecks
     // dotnet run --project Validation/EmpireCraft -c Release -- --group PassengerRail
     public static void PassengerRail()
     {
+        CheckDistrictPassengerLeads();
         CheckPassengerValley();
         CheckPassengerInlet();
         CheckPassengerFrontages();
