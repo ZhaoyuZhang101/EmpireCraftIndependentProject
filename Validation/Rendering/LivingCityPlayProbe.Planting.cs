@@ -177,7 +177,8 @@ namespace Orbis.Flat
         // Reconstruct the live seasonal mesh from the submitted transforms.
         // At calm wind the only difference between the two sets is the eave
         // response. Verify complete eave polygons, including corners.
-        internal (int trunks,int near,int before,int after,int moved) ProbeBuiltRoofs()
+        internal (int trunks,int near,int before,int after,int moved) ProbeBuiltRoofs(
+            List<(int tile,int slot,PlanetLocation root)> untrimmed)
         {
             var roofs=new CityParcelIndex();
             foreach(var lot in street.Plan.Layout.Lots)
@@ -211,7 +212,11 @@ namespace Orbis.Flat
                     if(!was)was=Inside(d.Matrix.MultiplyPoint3x4(p));
                     if(!now)now=Inside(d.Matrix.MultiplyPoint3x4(q));
                 }
-                if(was)before++;
+                if(was)
+                {
+                    before++;
+                    untrimmed.Add((d.Tree.Tile,d.Tree.Slot,where));
+                }
                 if(now)after++;
             }
             return (trunks,near,before,after,moved);
@@ -353,6 +358,7 @@ namespace Orbis.Flat
                 var actual=trees.ProbePlantingGrass();
                 Report($"GRASS-WINDOW ppm={view.Frame.PixelsPerMetre:F2} full={reference.Count} window={actual.Count}");
                 Check(reference.Count>0 && reference.SetEquals(actual),"grass projection dropped an in-frame root");
+                CheckStreetRuler(view.Site,"meadow",view.Frame.PixelsPerMetre);
             }
             finally
             {
@@ -578,21 +584,39 @@ namespace Orbis.Flat
                 var seatsBySize=catalogue.Sites.Where(s=>!s.Village && s.Scale>0)
                     .OrderByDescending(s=>s.Population).ThenBy(s=>s.Key).ToArray();
                 CityBridge[] spans=Array.Empty<CityBridge>();
-                foreach(var candidate in seatsBySize.OrderByDescending(s=>s.Key==5))
+                int selectedEdge=-1;
+                foreach(var candidate in seatsBySize.OrderByDescending(s=>s.Key==(app.World.NaturalProvinces!=null?previous.Key:5))
+                    .ThenByDescending(s=>s.RiverScore))
                 {
                     site=candidate;
                     await Focus(site.Location,8.5f);
-                    spans=demo.Streets.Plan.Layout.Bridges.Where(s=>!s.Flyover && s.WaterLength>0)
+                    var plan=demo.Streets.Plan;
+                    var terrain=(plan.City.Site.Terrain as ICityRoadSurvey)?.StreetGround??plan.City.Site.Terrain;
+                    spans=plan.Layout.Bridges.Where(s=>!s.Flyover && s.WaterLength>0)
                         .OrderBy(s=>(s.Start+s.End).Length).ToArray();
-                    if(spans.Length>0 && (spans[0].Start+spans[0].End).Length*.5<demo.CityMaps.StreetRadius(site.Key))
-                        break;
+                    Report($"BRIDGE-SURVEY site={site.Key} wet={spans.Length} centreDecks={demo.Streets.DeckCount} radius={demo.CityMaps.StreetRadius(site.Key):F1}");
+                    selectedEdge=-1;
+                    foreach(var bridge in spans)
+                    {
+                        var centre=(bridge.Start+bridge.End)*.5;
+                        if(centre.Length>=demo.CityMaps.StreetRadius(site.Key) || !terrain.IsWater(centre.X,centre.Y))continue;
+                        // The street bed is windowed. A valid bridge may be
+                        // kilometres beyond the initial town-centre bake.
+                        await Focus(site.Offset(new Vector2((float)centre.X,(float)centre.Y)),34);
+                        await Wait(()=>demo.Streets.PavingSettled(false),"bridge paving "+site.Key);
+                        if(demo.Streets.DeckCount==0)continue;
+                        Report($"BRIDGE-VIEW site={site.Key} edge={bridge.Edge} centre={centre} decks={demo.Streets.DeckCount}");
+                        selectedEdge=bridge.Edge;break;
+                    }
+                    if(selectedEdge>=0)break;
                     spans=Array.Empty<CityBridge>();
                 }
                 Check(spans.Length>0 && demo.Streets.DeckCount>0,"no built crossing");
-                var bridge=spans[0];
-                var centre=(bridge.Start+bridge.End)*.5;
-                await Focus(site.Offset(new Vector2((float)centre.X,(float)centre.Y)),34);
-                int seats=0,overlaps=0;
+                int seats=0,overlaps=0,views=0;
+                // Keep the centre control. A 97 m bridge fills a 34 px/m
+                // frame with open water, so inspect both banks independently.
+                var grass=trees.ProbePlantingGrass();
+                Shot("bridge-deck");
                 foreach(var b in spans)
                 foreach(var foot in new[]{b.Start,b.End})
                 foreach(int sign in new[]{-1,1})
@@ -601,8 +625,15 @@ namespace Orbis.Flat
                     var geo=site.Offset(new Vector2((float)toe.X,(float)toe.Y));
                     Check(nav.StreetCover.Covers(geo,0),"bridge seat missing from planted surface");
                     seats++;
+                    if(b.Edge!=selectedEdge)continue;
+                    await Focus(geo,34);
+                    Check(demo.Streets.DeckCount>0 && nav.StreetCover.Covers(geo,0),"lost focused bridge seat");
+                    var submitted=trees.ProbePlantingGrass();
+                    Report($"BRIDGE-BANK site={site.Key} toe={toe} ppm={demo.Streets.Frame.PixelsPerMetre:F2} roots={submitted.Count}");
+                    grass.UnionWith(submitted);
+                    Shot("bridge-verge-"+(++views));
                 }
-                var grass=trees.ProbePlantingGrass();
+                Check(views>=4,"missing bridge approaches");
                 foreach(var g in grass)
                 {
                     var p=site.LocalMetres(new PlanetLocation(g.lon,g.lat));
@@ -615,22 +646,38 @@ namespace Orbis.Flat
                     }
                 }
                 Report($"BRIDGE-ROOTS {site.Key} seats={seats} submitted grass={grass.Count} overlaps={overlaps}");
-                Shot("bridge-verge");
                 Check(grass.Count>0 && overlaps==0,"grass through a bridge seat or empty sample");
                 bool positive=false;
                 foreach(var candidate in seatsBySize.OrderByDescending(s=>s.Key==48))
                 {
                     site=candidate;
-                    foreach(float ppm in new[]{2.75f,7.5f})
+                    // A positive at the edge of a wide view can disappear
+                    // completely on zoom. Use its surveyed trunk as the
+                    // common camera centre and require the same physical
+                    // tree, by tile and slot, to be a positive at both scales.
+                    await Focus(site.Location,2.75f);
+                    var choices=new List<(int tile,int slot,PlanetLocation root)>();
+                    var search=trees.ProbeBuiltRoofs(choices);
+                    Report($"HOUSE-SURVEY {site.Key} trees={search.trunks} near={search.near} unconstrained={search.before}");
+                    Check(search.after==0 && search.moved==0,"branch entered a roof or trunk changed in survey");
+                    var observed=new List<(int tile,int slot,PlanetLocation root)>();
+                    foreach(var tree in choices)
                     {
-                        await Focus(site.Location,ppm);
-                        var test=trees.ProbeBuiltRoofs();
-                        Report($"HOUSE-ROOTS {site.Key} ppm={ppm} trees={test.trunks} near={test.near} "+
-                            $"unconstrained={test.before} through={test.after} moved={test.moved}");
-                        Check(test.after==0 && test.moved==0,"branch entered a roof or trunk changed");
-                        if(test.before==0)break;
-                        Shot(ppm>4?"roofs-near":"roofs-mid");
-                        if(ppm>4)positive=true;
+                        foreach(float ppm in new[]{2.75f,7.5f})
+                        {
+                            await Focus(tree.root,ppm);
+                            observed.Clear();
+                            var test=trees.ProbeBuiltRoofs(observed);
+                            bool same=observed.Any(t=>t.tile==tree.tile && t.slot==tree.slot);
+                            Report($"HOUSE-ROOTS {site.Key} ppm={ppm} trees={test.trunks} near={test.near} "+
+                                $"unconstrained={test.before} through={test.after} moved={test.moved} "+
+                                $"control={tree.tile}/{tree.slot} paired={same}");
+                            Check(test.after==0 && test.moved==0,"branch entered a roof or trunk changed");
+                            if(!same)break;
+                            Shot(ppm>4?"roofs-near":"roofs-mid");
+                            if(ppm>4)positive=true;
+                        }
+                        if(positive)break;
                     }
                     if(positive)break;
                 }
@@ -809,11 +856,39 @@ namespace Orbis.Flat
 
             // Pick a real grass root present at both ranks. Overlay a short
             // road on it, change rank again, and then remove that same row.
-            await CentreOn(site.Location,span*8.5f);
+            // A new seat may have only paving and rooftops at its centre.
+            // Select a real meadow from the uncropped reference, before
+            // comparing the submitted roots. Never insert blades for a test.
+            var meadow=site.Location;
+            bool selected=false;
+            try
+            {
+                trees.UnfilteredWindowForValidation=true;
+                for(int step=0;step<32;step++)
+                {
+                    float a=step*2.39996323f;
+                    meadow=site.Offset(new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(Mathf.Sqrt(step)*76));
+                    await CentreOn(meadow,span*8.5f);
+                    if(!demo.InStreets || demo.Streets.Site.Key!=site.Key)continue;
+                    Draw();
+                    var roots=trees.ProbePlantingGrass();
+                    if(roots.Count==0)continue;
+                    await CentreOn(meadow,span*13);
+                    if(!demo.InStreets || demo.Streets.Site.Key!=site.Key)continue;
+                    Draw();
+                    if(!roots.Overlaps(trees.ProbePlantingGrass()))continue;
+                    selected=true;
+                    break;
+                }
+            }
+            finally { trees.UnfilteredWindowForValidation=false; }
+            Check(selected,"no shared meadow on surveyed city land");
+            Report($"MEADOW site={site.Key} at={site.LocalMetres(meadow):F3}");
+            await CentreOn(meadow,span*8.5f);
             Draw();
             CompareGrassWindow(view);
             var low=trees.ProbePlantingGrass();
-            await CentreOn(site.Location,span*13);
+            await CentreOn(meadow,span*13);
             Draw();
             CompareGrassWindow(view);
             var high=trees.ProbePlantingGrass();
@@ -827,7 +902,7 @@ namespace Orbis.Flat
             {
                 Draw();
                 Check(!trees.ProbePlantingGrass().Contains(picked),"grass remained on a new road");
-                await CentreOn(site.Location,span*8.5f);
+                await CentreOn(meadow,span*8.5f);
                 Draw();
                 Check(!trees.ProbePlantingGrass().Contains(picked),"rank change restored grass through paving");
             }
