@@ -100,10 +100,28 @@ namespace EmpireCraft.UI
         CityMapViewport Clamped(CityMapViewport proposed)
         {
             double bound=site?.HalfExtent??CityViewTerrain.MapHalfExtent;
+            if(IsCurrent && connectedBound>bound)bound=connectedBound;
             double min=Math.Max(.035,Math.Max(proposed.Width,proposed.Height)*.45/bound);
             var c=proposed.Centre;
             return new CityMapViewport(new CityPoint(Math.Clamp(c.X,-bound,bound),Math.Clamp(c.Y,-bound,bound)),
                 proposed.Width,proposed.Height,Math.Clamp(proposed.Scale,min,9.0));
+        }
+
+        // Keep the opening frame on the city. On a deliberate zoom out the
+        // chart may also show a neighbouring platform already captured in
+        // this exact edition. Distant services never enlarge the pan bounds.
+        void RevealConnectingStations()
+        {
+            if(!IsCurrent || paper==null || focusSite==null || printedTraffic==null)return;
+            int from=focusSite.Key;
+            foreach(var station in paper.Stations)
+            {
+                int to=station.Key;
+                if(to<0 || to==from || !printedTraffic.Lines.ContainsKey((Math.Min(from,to),Math.Max(from,to))))continue;
+                double radius=station.Point.Length;
+                if(radius>CityViewTerrain.MapHalfExtent*1.46)continue;
+                connectedBound=Math.Max(connectedBound,1.25*radius);
+            }
         }
 
         internal void MoveAtlas(Vector2 by)

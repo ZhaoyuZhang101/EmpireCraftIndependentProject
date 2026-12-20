@@ -148,6 +148,25 @@ namespace Orbis.Flat
                         Report($"Shared regional graph {original.Length} bytes, station offset={(served-marker.Value).Length:F6}m");
                     }
                     var adjacent=new[]{5,28};
+                    // Opening the chart must still frame the home district.
+                    // The 658 m regional tile puts these two platforms well
+                    // beyond it. Reach them with the ordinary wheel and drag.
+                    if(demo.Empire.Map.NaturalProvinces!=null)
+                    {
+                        await Wait(()=>win.MapReady && adjacent.All(id=>win.Sheet.Stations.Any(s=>s.Key==id)),
+                            "both adjacent surveyed platforms",100);
+                        var stops=win.Sheet.Stations.Where(s=>s.Key==site.Key || adjacent.Contains(s.Key)).ToArray();
+                        var railCentre=new CityPoint((stops.Min(s=>s.Point.X)+stops.Max(s=>s.Point.X))*.5,
+                            (stops.Min(s=>s.Point.Y)+stops.Max(s=>s.Point.Y))*.5);
+                        double initial=win.WindowView.Scale;
+                        win.ZoomCity(-22,centre);
+                        var cursor=win.WindowView.Pixel(railCentre);
+                        win.MoveAtlas(centre-new Vector2((float)cursor.X,(float)cursor.Y));
+                        await Wait(()=>win.MapReady,"connecting passenger chart",100);
+                        await Frames(5);
+                        Report($"CONNECTING chart scale {initial:F4} -> {win.WindowView.Scale:F4}, centre={win.WindowView.Centre}");
+                        Save("atlas-connections");
+                    }
                     foreach(int key in adjacent)
                     {
                         var targetTown=demo.FindSiteForCity(key);

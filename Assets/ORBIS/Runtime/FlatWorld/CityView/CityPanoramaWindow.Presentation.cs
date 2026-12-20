@@ -231,8 +231,10 @@ namespace EmpireCraft.UI
 
         bool AtOverview=>Math.Abs(stage.Distance-overviewRadius*2.9)<.6 && stage.PlanCentre.Length<.1;
 
+        double connectedBound;
         void UseFrame(bool fit=false)
         {
+            connectedBound=0;
             var size=ScreenSize;
             plan=Clamped(new CityMapViewport(stage.PlanCentre,size.x,size.y,size.y/(stage.PlanHalfHeight*2)));
             // Opening the chart from a whole-city frame may include the
@@ -293,6 +295,7 @@ namespace EmpireCraft.UI
                 }
                 return;
             }
+            if(steps<0)RevealConnectingStations();
             plan=Clamped(plan.ZoomAt(anchor.x,anchor.y,Math.Pow(.88,-steps)));
             if(presentation==CityPresentation.Auto && steps>0 && plan.Scale>.98)
             {
