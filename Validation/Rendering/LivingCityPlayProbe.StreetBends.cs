@@ -341,6 +341,31 @@ namespace Orbis.Flat
                 Check(sheet.Crossings.Count==2 && entrance!=farKerb && links.Joined(entrance,farKerb),
                     "coastal alley loses the far sidewalk at a T");
             }
+            // On the later coastal #8 plan the lane from the avenue runs
+            // straight through a T. The turn isolates the kerb beyond it.
+            // The onward arm may be longer or shorter than the approach.
+            foreach(bool reverse in new[]{true,false})
+            foreach(int reach in new[]{18,26})
+            {
+                var block8=new CityGrowth(new CitySite{HalfExtent=240,Seed=8,Terrain=new BendGround()}){Era=5};
+                var gate=new CityPoint(0,0);var landing=new CityPoint(0,22);
+                void Add(CityPoint a,CityPoint b,StreetClass kind)=>
+                    block8.Graph.Insert(reverse?b:a,reverse?a:b,kind,2);
+                Add(new CityPoint(-48,0),gate,StreetClass.Arterial);
+                Add(gate,new CityPoint(48,0),StreetClass.Arterial);
+                Add(gate,landing,StreetClass.Lane);
+                Add(landing,new CityPoint(0,22+reach),StreetClass.Lane);
+                Add(landing,new CityPoint(-30,22),StreetClass.Lane);
+                var sheet=Bake(block8,new CityLayout(),gate,76);
+                var links=new CityWalkComponents(sheet.Footways,sheet.Crossings);
+                int PointAt(CityPoint p)=>Enumerable.Range(0,sheet.Footways.Count)
+                    .OrderBy(i=>CityGeometry.SegmentDistance(p,sheet.Footways[i].a,sheet.Footways[i].b,out _)).First();
+                int entrance=PointAt(new CityPoint(2.31,17));
+                int farKerb=PointAt(new CityPoint(-2.31,30));
+                Check(sheet.Crossings.Count==2 && sheet.Crossings.Count(z=>z.a.X*z.b.X<0 &&
+                    z.a.Y>landing.Y && z.b.Y>landing.Y)==1 && entrance!=farKerb && links.Joined(entrance,farKerb),
+                    $"through alley loses its far kerb, reverse={reverse} continuation={reach}");
+            }
             var waterfront=new CityGrowth(new CitySite{HalfExtent=300,Seed=28,Terrain=new BendGround()}){Era=5};
             var graphWater=waterfront.Graph;
             graphWater.Insert(new CityPoint(-135,0),new CityPoint(135,0),StreetClass.Arterial,5);

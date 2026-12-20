@@ -119,22 +119,33 @@ namespace Orbis.Flat
                     if(CityPoint.Dot(along,v.Normalized)<-.9)other=e;else spur=e;
                 }
                 if(found)return true;
-                // A narrow approach to the avenue can meet a second pair
-                // of alleys in a T. The far sidewalk otherwise has no way
-                // back to the ring. Mark one dry threshold on the longer
-                // through arm, using real clipped walk edges as usual.
+                // A side approach from an avenue needs one threshold on
+                // the longer through arm. Break equal lengths by edge id.
                 if(other==null || spur==null || graph.Degree(node)!=3)return false;
                 double length=(graph.PB(other)-graph.PA(other)).Length;
-                if(length>r.Length || length==r.Length && other.Id<r.Id)return false;
-                int mouth=spur.A==node?spur.B:spur.A;
-                if((graph.P(node)-graph.P(mouth)).Length>120)return false;
-                foreach(int id in graph.Nodes[mouth].Edges)
+                bool longer=r.Length>length || r.Length==length && r.Id<other.Id;
+                if(AvenueMouth(spur,false))return longer;
+
+                // When the approach itself runs straight through this T,
+                // the side lane cuts off the opposite kerb beyond the turn.
+                // Cross on the continuation, clear of the avenue entrance.
+                // Use the same tie-break if both ends open onto avenues.
+                return AvenueMouth(other,true) && (longer || !AvenueMouth(edge,true));
+
+                bool AvenueMouth(StreetEdge link,bool through)
                 {
-                    var avenue=graph.Edges[id];
-                    if(avenue.Alive && !avenue.Bridge && avenue.Class>=StreetClass.Arterial &&
-                       avenue.Class<StreetClass.Expressway)return true;
+                    int mouth=link.A==node?link.B:link.A;
+                    if((graph.P(node)-graph.P(mouth)).Length>120 || through && graph.Degree(mouth)!=3)return false;
+                    int arms=0;
+                    foreach(int id in graph.Nodes[mouth].Edges)
+                    {
+                        var avenue=graph.Edges[id];
+                        if(!avenue.Alive || avenue.Bridge || avenue.Class<StreetClass.Arterial ||
+                           avenue.Class>=StreetClass.Expressway)continue;
+                        if(!through || ++arms==2)return true;
+                    }
+                    return false;
                 }
-                return false;
             }
             float a=MeetsStreet(edge.A)?Crossing(r,nearby,first,false,0,false):0;
             float b=MeetsStreet(edge.B)?Crossing(r,nearby,first,true,a,false):0;
