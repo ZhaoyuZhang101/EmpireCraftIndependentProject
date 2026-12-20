@@ -57,6 +57,8 @@ namespace Orbis.Flat
                 }
             }
 
+            internal void ReserveShells()=>draft?.ReserveShells();
+
             internal bool Matches(LivingCitySurface view) =>
                 city==view.plan && segments==view.ownWalks && stripes==view.ownStripes &&
                 view.Town!=null && ground.Matches(view.Town);
@@ -193,6 +195,7 @@ namespace Orbis.Flat
             if(upcomingPavement==null || !upcomingPavement.Matches(this))
                 upcomingPavement=new PavementSurvey(this);
             upcomingPavement.Advance(this,stable);
+            if(stable && districtOwner==null)upcomingPavement.ReserveShells();
         }
     }
 }

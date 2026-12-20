@@ -61,6 +61,65 @@ namespace Orbis.Flat
 
     internal sealed partial class CityStreetPaths
     {
+        internal static void CheckDetachedEdges()
+        {
+            const int n=4096;
+            // Skip the first two welds, so no survey vertex ID matches
+            // its live slot. Repeat a crossing in the reverse direction.
+            PavementDraft Street()
+            {
+                var plan=new PavementDraft(8192,default,0);
+                plan.Append(new CityPoint(-2,0),new CityPoint(-1,0),true);
+                for(int i=0;i<n-1;i++)plan.Append(new CityPoint(i,0),new CityPoint(i+1,0),true);
+                for(int i=0;i<n-1;i++)plan.Admit(i,new CityPoint(i,0),new CityPoint(i+1,0),i+2,i+3,(uint)(1000+i));
+                plan.AdmitCrossing(1,0,4100);
+                return plan;
+            }
+
+            var partial=Street();
+            partial.ReserveShells();
+            if(partial.Detached!=null)throw new InvalidOperationException("partial node table considered complete");
+            var fresh=Enumerable.Range(0,n).Select(i=>new PavementNode(i)).ToArray();
+            using var fallback=new EdgeBatch(partial);
+            fallback.Complete(fresh);
+            var ready=Street();
+            for(int i=0;i<8;i++)ready.ReserveShells();
+            var nodes=ready.Detached;
+            if(nodes==null)throw new InvalidOperationException("missing dense connection job");
+            using(var batch=new EdgeBatch(ready))
+            {
+                batch.Complete(null);
+                for(int i=0;i<n;i++)
+                {
+                    var edges=batch.Slots[i];
+                    var live=fallback.Slots[i];
+                    if(ready.Local[i].key!=PavementKey(new CityPoint(i,0)) || live.Length!=edges.Length ||
+                        nodes[i].NodeIndex!=GraphNode.InvalidNodeIndex || nodes[i].connections!=null ||
+                        ((PavementNode)nodes[i]).Slot!=i ||
+                        edges.Length!=(i==0 || i==n-1 ? 1 : 2) ||
+                        i>0 && (edges[0].node!=nodes[i-1] || edges[0].cost!=(i==1?4100:999+i)) ||
+                        i<n-1 && (edges[^1].node!=nodes[i+1] || edges[^1].cost!=(i==0?4100:1000+i)))
+                        throw new InvalidOperationException("premature registration or changed connection at "+i);
+                    for(int j=0;j<edges.Length;j++)
+                        if(live[j].node!=fresh[((PavementNode)edges[j].node).Slot] || live[j].cost!=edges[j].cost ||
+                            !live[j].isOutgoing || !live[j].isIncoming || !edges[j].isOutgoing || !edges[j].isIncoming)
+                            throw new InvalidOperationException("fallback connection changed at "+i);
+                }
+            }
+            var broken=Street();
+            for(int i=0;i<8;i++)broken.ReserveShells();
+            broken.Links.Add((0,n-1,int.MaxValue,1));
+            using(var job=new EdgeBatch(broken))
+            {
+                try { job.Complete(null); }
+                catch(InvalidOperationException error) when(error.InnerException is IndexOutOfRangeException)
+                {
+                    if(broken.Detached.Take(n).All(x=>x.NodeIndex==GraphNode.InvalidNodeIndex && x.connections==null))return;
+                }
+                throw new InvalidOperationException("failed connection job published partial pavement");
+            }
+        }
+
         int visitedWorkPoints;
         partial void VisitWorkCandidate()=>visitedWorkPoints++;
 
@@ -195,6 +254,7 @@ namespace Orbis.Flat
         internal int PreparedSlices=>routes.PreparedSlices;
         internal int ReservedConnections=>routes.ReservedConnections;
         internal int PreparedPairBuffers=>routes.PreparedPairBuffers;
+        internal int PreparedReferences=>routes.PreparedReferences;
         internal int PreparedTripTables=>routes.PreparedTripTables;
         internal int TripCandidates=>routes.CandidateCount;
         internal (int n,int cold,bool equal) CompareSidewalks()
@@ -310,7 +370,9 @@ namespace Orbis.Flat
             Report($"POINTS site={site.Key} initialSlots={view.SlotsOnApproach} nodes={sidewalks.n} sameArray={view.KeptFootpathArray} "+
                 $"selectMs={view.FootpathSelectMs:F3} installMs={view.FootpathInstallMs:F3} reservedConnections={view.ReservedConnections} "+
                 $"pairBuffers={view.PreparedPairBuffers} candidates={view.TripCandidates} firstQueries={view.RouteSearches}");
-            Report($"WORKSPACE worker={view.WorkerWalkBuffers} reused={view.ReusedWalkBuffers} tripTables={view.PreparedTripTables}/3");
+            Report($"WORKSPACE worker={view.WorkerWalkBuffers} reused={view.ReusedWalkBuffers} tripTables={view.PreparedTripTables}/3 detached={view.PreparedReferences}");
+            Check(view.PreparedReferences==0 || view.PreparedReferences==sidewalks.n && sidewalks.n<=16384,
+                "a partial shell array was registered against the live pavement");
             Check(view.ReservedConnections>0 && view.TripCandidates>0,"no pavement links or destinations on approach");
             if(sidewalks.n>8192)Check(view.PreparedPairBuffers>0 && view.PreparedPairBuffers<=16384,
                 "missing or unbounded dense kerb buffer preparation");
@@ -371,6 +433,8 @@ namespace Orbis.Flat
             await CentreOn(focus,ppt*1.8f);
             Check(view.ValidationSurvey==null && view.ValidationTransit==null && Graphs()==0,"stale approach");
             Report("WITHDRAW paused=True cars=0 graphs=0 survey=none");
+            CityStreetPaths.CheckDetachedEdges();
+            Report("EDGES 4096 unregistered, partial, reverse duplicate, failed job and withdrawal PASS");
         }
     }
 }

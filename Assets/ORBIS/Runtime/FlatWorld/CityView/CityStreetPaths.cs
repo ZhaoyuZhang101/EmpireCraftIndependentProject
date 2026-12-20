@@ -102,6 +102,7 @@ namespace Orbis.Flat
         internal int PreparedSlices {get;}
         internal int ReservedConnections {get;}
         internal int PreparedPairBuffers {get;}
+        internal int PreparedReferences {get;}
         internal int PreparedTripTables {get;}
         internal int CandidateCount {get;}
         // Same lifetime as the trip enumerator. The probe compares all
@@ -166,7 +167,7 @@ namespace Orbis.Flat
             }
         }
 
-        // Value data only. Survey the millimetre welds and the split costs
+        // Survey the millimetre welds and the split costs
         // alongside the shoreline. At activation it is still the first
         // *admitted* slice, in street order, that creates each A* vertex.
         internal sealed class PavementDraft
@@ -178,13 +179,13 @@ namespace Orbis.Flat
             internal int CrossingCount {get;private set;}
             internal readonly (CityPoint end,int x,int y,uint cost)[] Pieces;
             readonly Dictionary<Int3,int> Id;
-            // A draft is consumed only once. Reserve the value-only scratch on
+            // A draft is consumed only once. Reserve the scratch on
             // approach, before the A* engine owns any nodes or path requests.
             readonly List<Int3> keys;
             internal readonly List<(Vector2 source,Int3 key)> Local;
             // Most admitted kerb vertices have two neighbours. Reserve
-            // only empty buffers in the time-sliced shore pass. Neither
-            // A* nodes nor a graph exist at this point.
+            // only empty buffers in the time-sliced shore pass. No node
+            // registration or graph exists at this point.
             readonly Connection[][] pairs;
             readonly int pairBudget;
             int readyPairs;
@@ -216,6 +217,22 @@ namespace Orbis.Flat
                     pairBudget=Math.Min(16384,rows*5/8);
                 }
             }
+
+            // Empty, unregistered references belong to one stationary street
+            // survey only. They have neither a graph nor a position. Their
+            // indices refer to future admission order, not survey vertex IDs.
+            PointNode[] shells;
+            int readyShells;
+            internal void ReserveShells()
+            {
+                if(readyShells>=readyPairs)return;
+                shells??=new PointNode[pairBudget];
+                int end=Math.Min(readyPairs,readyShells+640);
+                for(;readyShells<end;readyShells++)shells[readyShells]=new PavementNode(readyShells);
+            }
+
+            internal PointNode[] Detached =>
+                Local.Count>=4096 && Local.Count<=readyShells ? shells : null;
 
             // On a settled approach, reserve one empty value table per
             // spare frame. The live survey still filters every endpoint.
@@ -325,15 +342,15 @@ namespace Orbis.Flat
                 return reserved;
             }
 
-            internal void ConnectPavements(PointNode[] vertices)
+            internal void ConnectPavements(PointNode[] vertices,Connection[][] slots)
             {
                 void Add(int from,int to,uint cost)
                 {
                     var end=vertices[to];
-                    var links=vertices[from].connections;
+                    var links=slots[from];
                     ref int n=ref degrees[from];
                     for(int i=0;i<n;i++)
-                        if(links[i].node==end)
+                        if(ReferenceEquals(links[i].node,end))
                         {
                             links[i].cost=cost;
                             return;
@@ -349,10 +366,7 @@ namespace Orbis.Flat
                 }
                 for(int i=0;i<Local.Count;i++)
                 {
-                    var node=vertices[i];
-                    if(node.connections==null)continue;
-                    if(degrees[i]<node.connections.Length)Array.Resize(ref node.connections,degrees[i]);
-                    node.SetConnectivityDirty();
+                    if(slots[i]!=null && degrees[i]<slots[i].Length)Array.Resize(ref slots[i],degrees[i]);
                 }
                 // ReplacePointGraph calls PointGraph.RebuildNodeLookup
                 // (including connection lengths) before publishing the graph.
@@ -379,6 +393,57 @@ namespace Orbis.Flat
             {
                 Pieces[count++]=dry ? (b,Vertex(a),Vertex(b),PavementCost(a,b)) : (b,-1,-1,0u);
                 if(dry && readyPairs<pairBudget)pairs[readyPairs++]=new Connection[2];
+            }
+        }
+
+        // Admission, including live gate and water checks, has already
+        // finished. An independent job can now fill the detached rows while
+        // A* registers the same objects in a separate, exactly-sized array.
+        // It reads references only, never a node's index, flags or position.
+        sealed class EdgeBatch : IDisposable
+        {
+            readonly PavementDraft source;
+            internal readonly PointNode[] Nodes;
+            internal Connection[][] Slots;
+            internal int Reserved;
+            Unity.Jobs.JobHandle job;
+            Exception error;
+
+            internal EdgeBatch(PavementDraft draft)
+            {
+                source=draft;
+                Nodes=draft.Detached;
+                if(Nodes==null)return;
+                job=Pathfinding.Jobs.IJobExtensions.ScheduleManaged(Fill,default);
+                Unity.Jobs.JobHandle.ScheduleBatchedJobs();
+            }
+
+            void Fill()
+            {
+                try
+                {
+                    Reserved=source.ReserveConnections(out Slots);
+                    source.ConnectPavements(Nodes,Slots);
+                }
+                catch(Exception ex){error=ex;}
+            }
+
+            internal void Complete(PointNode[] vertices)
+            {
+                if(Nodes==null)
+                {
+                    Reserved=source.ReserveConnections(out Slots);
+                    source.ConnectPavements(vertices,Slots);
+                    return;
+                }
+                Dispose();
+                if(error!=null)throw new InvalidOperationException("Pavement connections failed",error);
+            }
+
+            public void Dispose()
+            {
+                job.Complete();
+                job=default;
             }
         }
 
@@ -517,6 +582,7 @@ namespace Orbis.Flat
             SelectMilliseconds=(installAt-selectedAt)*1000d/System.Diagnostics.Stopwatch.Frequency;
             PreparedSlices=draft?.Offset[prefix]??0;
 #endif
+            using var preparedLinks=draft?.Local.Count>0 ? new EdgeBatch(draft) : null;
             int candidateCount=0;
             var candidates=draft?.Candidates?.Length>=capacity ? draft.Candidates :
                 new (int id,Vector2 at,uint area,float radius)[capacity];
@@ -592,23 +658,18 @@ namespace Orbis.Flat
                     }
                     else if(draft.Local.Count!=0)
                     {
-                        int reserved;
                         using(registerNodes.Auto())
                         {
                             // This work item owns the graph. A* reserves its path
                             // storage once in weld order, while the main thread
                             // populates directed widths using only local indices.
                             int slot=0,previous=-1;
-                            Connection[][] slots;
+                            var detached=preparedLinks.Nodes;
                             var allocation=engine.AllocateNodes(g.nodes,draft.Local.Count,
-                                ()=>new PavementNode(slot++),1);
+                                ()=>detached==null ? new PavementNode(slot++) : detached[slot++],1);
                             try
                             {
                                 Unity.Jobs.JobHandle.ScheduleBatchedJobs();
-                                // A* is allocating its own nodes. Prepare only
-                                // empty connection slots on this thread. The
-                                // job touches neither the draft nor this table.
-                                reserved=draft.ReserveConnections(out slots);
                                 bool indexCrew=crewWaiting && draft.Local.Count>=512;
                                 if(indexCrew)BeginWorkIndex(draft.Local.Count,draft.WorkNext);
                                 // Test eligibility against the unrounded kerb,
@@ -633,14 +694,27 @@ namespace Orbis.Flat
                                     previousRow=e.row;
                                 }
                             }
-                            finally { allocation.Complete(); }
-                            for(int i=0;i<draft.Local.Count;i++)
+                            finally
                             {
-                                var node=g.AddNode(g.nodes[i],draft.Local[i].key);
-                                node.connections=slots[i];
+                                // Even on failure the graph must own every
+                                // allocated node so RemoveGraph can free it.
+                                allocation.Complete();
+                                for(int i=0;i<draft.Local.Count;i++)
+                                    g.AddNode(g.nodes[i],draft.Local[i].key);
                             }
                         }
-                        using(connectNodes.Auto())draft.ConnectPavements(g.nodes);
+                        using(connectNodes.Auto())
+                        {
+                            preparedLinks.Complete(g.nodes);
+                            // Attach only complete rows, then notify A* of
+                            // the hand-written connections before the flush.
+                            for(int i=0;i<draft.Local.Count;i++)
+                            {
+                                var node=g.nodes[i];
+                                node.connections=preparedLinks.Slots[i];
+                                if(node.connections!=null)node.SetConnectivityDirty();
+                            }
+                        }
                         for(int i=draft.Links.Count-draft.CrossingCount;i<draft.Links.Count;i++)
                         {
                             var e=draft.Links[i];
@@ -649,7 +723,7 @@ namespace Orbis.Flat
                             survey.marked.Add((x,y)); survey.marked.Add((y,x));
                         }
 #if UNITY_EDITOR
-                        reservedConnections=reserved;
+                        reservedConnections=preparedLinks.Reserved;
 #endif
                     }
                     if (draft==null && crossings!=null)
@@ -749,6 +823,7 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             ReservedConnections=reservedConnections;
             PreparedPairBuffers=draft?.UsedPairs??0;
+            PreparedReferences=preparedLinks?.Nodes!=null ? draft.Local.Count : 0;
             if(draft!=null)
                 PreparedTripTables=(ReferenceEquals(candidates,draft.Candidates)?1:0)+
                     (draft.Stops?.Length>=draft.Local.Count?1:0)+

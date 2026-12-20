@@ -365,11 +365,13 @@ namespace Orbis.Flat
                     && (streetWalls==null || streetWalls.Count==0);
                 CityStreetPaths.PavementDraft prepared=null;
                 var water=upcomingPavement?.Consume(this,out prepared);
+                // Transfer the single-use draft before registering any nodes.
+                // Even a failed graph build must not offer them to a retry.
+                EndPavementSurvey();
                 routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,FixedFootpath,footways,crossings,
                     walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks,
                     water,clear ? null : FixedFootBarrier,prepared,workStarts!=null);
                 ProfileActivation(routes,prepared?.Rows??0);
-                EndPavementSurvey();
                 occupiedWalks.Clear();
                 continuingWalks.Clear();
                 // Before Step, only walks verified on the new graph are here.
