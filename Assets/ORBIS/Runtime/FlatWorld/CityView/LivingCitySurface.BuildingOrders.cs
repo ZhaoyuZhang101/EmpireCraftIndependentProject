@@ -14,7 +14,9 @@ namespace Orbis.Flat
             public readonly int Hands,Section,Levels;
             public readonly CityBuildingKind Target;
             public readonly bool Road;
-            public bool PublicWorks=>Lot.UpgradeJob!=0 || Lot.DistrictWorks;
+            public bool PublicWorks=>Lot.UpgradeJob!=0 || Lot.DistrictWorks ||
+                Lot.ContractSource.Ledger is CityContractLedger.Expansion or CityContractLedger.Reclaimed
+                    or CityContractLedger.Farmstead or CityContractLedger.Modern;
             public int Seats;
             public float Distance;
             public SiteOrder(CityBuilding b,long job,int hands,CityBuildingKind target,int levels,int section,bool road=false)
