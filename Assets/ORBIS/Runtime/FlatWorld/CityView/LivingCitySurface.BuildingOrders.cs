@@ -88,6 +88,7 @@ namespace Orbis.Flat
 
         void DrawRoadWorks()
         {
+            DrawRailWorks();
             var roads=plan.Layout.UpgradeRoads;
             if(roads==null || roads.Count==0)return;
             for(int i=0;i<roads.Count;i++)
