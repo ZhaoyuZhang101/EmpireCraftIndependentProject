@@ -62,7 +62,7 @@ namespace Orbis.Flat
                 int crossings=draft?.CrossingShore.Length??0;
                 if(ready==water.Length && striped==crossings)
                 {
-                    if(stationary && water.Length>=8192)draft?.ReserveTripTable();
+                    if(stationary && water.Length>=8192)draft?.ReserveTripTable(view.workStarts!=null);
                     return;
                 }
                 using var section=measureShore.Auto();

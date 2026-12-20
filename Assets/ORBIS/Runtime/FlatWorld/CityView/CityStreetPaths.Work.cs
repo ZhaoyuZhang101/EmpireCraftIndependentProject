@@ -48,20 +48,25 @@ namespace Orbis.Flat
         static int WorkCell(float value) =>
             Math.Clamp(Mathf.FloorToInt(value/WorkCellMetres)+WorkCellCount/2,0,WorkCellCount-1);
 
-        void IndexWorkPoints(PavementDraft draft=null)
+        void BeginWorkIndex(int count,int[] spare=null)
         {
-            int count=draft?.Local.Count??points.Count;
             workCells=new int[WorkCellCount*WorkCellCount];
-            workNext=new int[count];
-            // One-based links, with zero as sentinel. Clamping extreme
-            // coordinates to the edge bins also covers long village joins.
-            for(int i=count-1;i>=0;i--)
-            {
-                var pos=(draft==null ? Point(points[i]) : XZ((Vector3)draft.Local[i].key))-centre;
-                int cell=WorkCell(pos.y)*WorkCellCount+WorkCell(pos.x);
-                workNext[i]=workCells[cell];
-                workCells[cell]=i+1;
-            }
+            workNext=spare?.Length>=count ? spare : new int[count];
+        }
+
+        // One-based links, with zero as sentinel. NearestWorkNode resolves
+        // all ties by original slot even when a cell is read in reverse.
+        void LinkWorkPoint(int slot,Vector2 offset)
+        {
+            int cell=WorkCell(offset.y)*WorkCellCount+WorkCell(offset.x);
+            workNext[slot]=workCells[cell];
+            workCells[cell]=slot+1;
+        }
+
+        void IndexWorkPoints()
+        {
+            BeginWorkIndex(points.Count);
+            for(int i=points.Count-1;i>=0;i--)LinkWorkPoint(i,Point(points[i])-centre);
         }
 
         partial void VisitWorkCandidate();

@@ -222,12 +222,15 @@ namespace Orbis.Flat
             internal (int head,bool interior)[] Stops;
             internal (int to,int previous,(float room,float limit) width)[] Widths;
 
-            internal void ReserveTripTable()
+            internal int[] WorkNext;
+
+            internal void ReserveTripTable(bool work=false)
             {
                 if(keys.Count<512 || keys.Count>40960)return;
                 if(Candidates==null)Candidates=new (int,Vector2,uint,float)[keys.Count];
                 else if(Stops==null)Stops=new (int,bool)[keys.Count];
                 else if(Widths==null)Widths=new (int,int,(float,float))[count];
+                else if(work && WorkNext==null)WorkNext=new int[keys.Count];
             }
 
             int Vertex(CityPoint p)
@@ -255,6 +258,27 @@ namespace Orbis.Flat
             internal void Admit(int row,CityPoint a,CityPoint b,int x,int y,uint cost)
             {
                 Add(row,AdmitEnd(a,x),AdmitEnd(b,y),cost);
+            }
+
+            // All slices of a clear inner chord are within range. A dry
+            // run shares each end with the following slice. A wet interval
+            // always breaks the run, even if it ends at the same weld.
+            internal void AdmitInner(int row,CityPoint start)
+            {
+                int previous=-1;
+                int end=Offset[row+1];
+                for(int i=Offset[row];i<end;i++)
+                {
+                    ref readonly var part=ref Pieces[i];
+                    if(part.x<0)previous=-1;
+                    else
+                    {
+                        int x=previous>=0 ? previous : AdmitEnd(start,part.x);
+                        previous=AdmitEnd(part.end,part.y);
+                        Add(row,x,previous,part.cost);
+                    }
+                    start=part.end;
+                }
             }
 
             // Append zebras in the same order as the cold graph. Both
@@ -435,17 +459,7 @@ namespace Orbis.Flat
                     bool inside=range==1;
                     if(inside && barrier==null)
                     {
-                        // Every piece of an inner chord is in range, even
-                        // after motion. Wet pieces have no welds. Preserve
-                        // exact endpoint order even across a wet interval.
-                        var from=a;
-                        int end=draft.Offset[row+1];
-                        for(int i=draft.Offset[row];i<end;i++)
-                        {
-                            ref readonly var part=ref draft.Pieces[i];
-                            if(part.x>=0)accept(row,from,part.end,part.x,part.y,part.cost);
-                            from=part.end;
-                        }
+                        draft.AdmitInner(row,a);
                         continue;
                     }
                     if (!inside && CityGeometry.SegmentDistance(origin,a,b,out _) > 550) continue;
@@ -595,11 +609,21 @@ namespace Orbis.Flat
                                 // empty connection slots on this thread. The
                                 // job touches neither the draft nor this table.
                                 reserved=draft.ReserveConnections(out slots);
-                                if(crewWaiting && draft.Local.Count>=512)IndexWorkPoints(draft);
+                                bool indexCrew=crewWaiting && draft.Local.Count>=512;
+                                if(indexCrew)BeginWorkIndex(draft.Local.Count,draft.WorkNext);
+                                // Test eligibility against the unrounded kerb,
+                                // then convert the A* key just once. Both the
+                                // route ranking and loading-bay grid need the
+                                // exact millimetre position relative to focus.
                                 for(int i=0;i<draft.Local.Count;i++)
                                 {
                                     var at=draft.Local[i];
-                                    Stop(i,at.source,at.key);
+                                    bool eligible=(at.source-centre).sqrMagnitude<=420*420;
+                                    if(!eligible && !indexCrew)continue;
+                                    var point=XZ((Vector3)at.key);
+                                    var offset=point-centre;
+                                    if(indexCrew)LinkWorkPoint(i,offset);
+                                    if(eligible)candidates[candidateCount++]=(i,point,0,offset.sqrMagnitude);
                                 }
                                 foreach(var e in draft.Links)
                                 {
