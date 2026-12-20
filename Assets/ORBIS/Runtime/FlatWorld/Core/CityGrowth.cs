@@ -189,6 +189,7 @@ namespace Orbis.Flat
             if (Graph.Survey != null && Era >= 4) JoinApproaches();
             if (Era >= 4)
             {
+                PruneEmptyRimLoops(Graph,Field);
                 LimitBends();
                 PruneConnectedStubs();
                 // A short return road may have been the only access at

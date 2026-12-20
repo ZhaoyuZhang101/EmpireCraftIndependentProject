@@ -48,6 +48,7 @@ internal static class CityBoulevardRegression
         CheckUnservedFragments();
         CheckOccupiedWard();
         CheckIslandQuay();
+        NoEmptyRimEarLoops();
         CheckWardFronts();
         CheckVacantCorners();
         CheckStationFronts();
@@ -208,6 +209,59 @@ internal static class CityBoulevardRegression
             if(city.JoinIslandQuays() || !bytes.SequenceEqual(g.Encode()) ||
                !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
                 throw new Exception("duplicate or unstable island access");
+        }
+    }
+
+    static void NoEmptyRimEarLoops()
+    {
+        foreach(string mode in new[]{"small","shallow","deep","threshold","inner","reserve","historic",
+            "rail","bridge","terminal","heritage","frontage","branch","transfer","broken","outer","twin","courtyard"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new ChannelTerrain(),HalfExtent=720}){Era=5};
+            var g=city.Graph;
+            g.Generation=7;
+            city.Ring=CityGeometry.Quad(default,new CityPoint(1,0),200,255).ToList();
+            city.Field.FillPolygon(CityField.Ring,city.Ring,false);
+            double half=mode=="shallow"?84:mode=="threshold"?20:mode=="deep"?50:19;
+            double size=mode is "threshold" or "deep" or "small" or "courtyard"?60:mode=="inner"?-26:35;
+            var a=new CityPoint(200,-half);var b=new CityPoint(200,half);
+            var mid=new CityPoint(200,0);var beyond=new CityPoint(size,0);
+            int Road(CityPoint p,CityPoint q,StreetClass kind,byte era=5)=>
+                g.Insert(reverse?q:p,reverse?p:q,kind,era).Single();
+            Road(new CityPoint(200,-160),a,StreetClass.Expressway);
+            Road(a,mid,StreetClass.Expressway);
+            if(mode!="broken")Road(mid,b,StreetClass.Expressway);
+            Road(b,new CityPoint(200,160),StreetClass.Expressway);
+            int primary=g.Edges.Count;
+            var cls=mode=="outer"?StreetClass.Arterial:StreetClass.Street;
+            byte age=(byte)(mode=="historic"?2:5);
+            Road(a,a+beyond,cls,age);
+            Road(a+beyond,b+beyond,cls,age);
+            Road(b+beyond,b,cls,age);
+            if(mode=="branch")Road(b+beyond,b+beyond*2,StreetClass.Street);
+            if(mode=="bridge")g.Edges[1].Bridge=true;
+            if(mode=="rail")Road(a,a-new CityPoint(80,0),StreetClass.Rail);
+            if(mode=="transfer")city.Site.PassengerCorridors=new[]{a+beyond};
+            if(mode=="terminal")city.Station=mid+beyond;
+            if(mode=="twin")city.Site.Twins=new[]{new CityTwinJoin{Centre=a+beyond}};
+            var index=new CityParcelIndex();var protectedArea=new CityParcelIndex();
+            var roof=CityGeometry.Quad(mid+beyond,new CityPoint(1,0),3,3);
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(roof);
+            if(mode=="courtyard")(g.Reserves=new CityParcelIndex()).Add(
+                CityGeometry.Quad(mid+beyond*.5,new CityPoint(1,0),.8,.8));
+            if(mode=="frontage")index.Add(roof);
+            if(mode=="heritage")protectedArea.Add(roof);
+            var before=g.Encode();
+            bool late=mode is "frontage" or "heritage";
+            int retired=late?city.PruneEmptyRimLoops(g,city.Field,index,protectedArea):
+                city.PruneEmptyRimLoops(g,city.Field);
+            bool remove=mode is "small" or "shallow" or "outer";
+            if(retired!=(remove?3:0) || g.Edges.Take(primary).Any(e=>!e.Alive) ||
+               !remove && !before.SequenceEqual(g.Encode()) || remove && g.Edges.Skip(primary).Any(e=>e.Alive))
+                throw new Exception("incorrect treatment of "+mode+" rim loop");
+            if(city.PruneEmptyRimLoops(g,city.Field,index,protectedArea)!=0)
+                throw new Exception("a second rim pass moved "+mode);
         }
     }
 

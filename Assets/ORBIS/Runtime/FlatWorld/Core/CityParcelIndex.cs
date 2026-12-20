@@ -162,6 +162,34 @@ namespace Orbis.Flat
 
         public bool Blocked(CityPoint a, CityPoint b, double halfWidth) => FirstHit(a,b,halfWidth)!=null;
 
+        // A protected courtyard can be entirely inside a face without
+        // touching its boundary. Test each nearby footprint only once.
+        internal bool Occupies(IReadOnlyList<CityPoint> face)
+        {
+            if(face.Count<3 || occupied.Count==0)return false;
+            double x0=face[0].X,x1=x0,y0=face[0].Y,y1=y0;
+            foreach(var p in face)
+            {
+                x0=Math.Min(x0,p.X);x1=Math.Max(x1,p.X);
+                y0=Math.Min(y0,p.Y);y1=Math.Max(y1,p.Y);
+            }
+            int loX=Math.Max(left,Bin(x0)),hiX=Math.Min(right,Bin(x1));
+            int loY=Math.Max(bottom,Bin(y0)),hiY=Math.Min(top,Bin(y1));
+            for(int x=loX;x<=hiX;x++)
+            for(int y=loY;y<=hiY;y++)
+            {
+                if(!occupied.TryGetValue((x,y),out var parcels))continue;
+                foreach(var parcel in parcels)
+                {
+                    if(!parcel.FirstOverlap(x,y,loX,loY) || !parcel.Overlaps(x0,x1,y0,y1))continue;
+                    if(CityGeometry.Contains(face,parcel.Roof[0]))return true;
+                    for(int i=0;i<face.Count;i++)
+                        if(CityGeometry.TouchesParcel(face[i],face[(i+1)%face.Count],.01,parcel.Roof))return true;
+                }
+            }
+            return false;
+        }
+
         // Furthest occupied eave along a terminal street, measured from
         // its parent. Use the full footprint so a long shop, field corner
         // or frontage at a bin edge never loses its entrance.

@@ -656,6 +656,8 @@ namespace Orbis.Flat
             removed+=CompleteAvenueBends(city,property);
             removed+=JoinDetachedGrids(city,property);
             removed+=FitCroppedCrossStreets(city,property);
+            removed+=city.PruneEmptyRimLoops(g,city.Field,property,heritageIndex,this);
+            removed+=city.RetireShoreTips(this,property,heritageIndex);
 
             // A promenade laid out on the previous print still needs
             // its entrance. Recreate its reservation in this local survey.
