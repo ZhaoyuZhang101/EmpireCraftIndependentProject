@@ -392,6 +392,18 @@ public static partial class RulesChecks
             "demand changes retime service without re-surveying track");
         Check(IntercityRail.For(w,4).Links.All(line=>line.Era==5),
             "preview can accelerate but cannot downgrade an existing modern service");
+        // Change the map between the policy, station and route slices. Never
+        // publish yesterday's through train, even on a synchronous lookup.
+        IntercityRail.Invalidate(w);
+        Check(!IntercityRail.Poll(w,-1,out var pendingPolicy,0) && pendingPolicy.Links.Count==0,
+            "an expired policy slice must not publish a partial timetable");
+        Check(!IntercityRail.Poll(w,-1,out var pendingStops,0) && pendingStops.Stations.Count==0,
+            "an expired station slice must not publish stations ahead of their lines");
+        map.Buildings[Seat(94)]=Structure.None;map.Touch(Seat(94));
+        Check(!IntercityRail.Poll(w,-1,out var reset,0) && reset.Stations.Count==0 &&
+            Through()==null && IntercityRail.For(w).Links.Count==2,"a changed crossing invalidates pending station work");
+        map.Buildings[Seat(94)]=Structure.Bridge;map.Touch(Seat(94));
+        Check(Through()!=null,"a synchronous survey must finish even after the incremental deadline passed");
         IntercityRail.Invalidate(w);
         int passes=0;
         IntercityRailNetwork ready;

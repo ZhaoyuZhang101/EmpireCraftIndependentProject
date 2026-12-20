@@ -126,12 +126,22 @@ namespace EmpireCraft.Core
                 var permissions=RoadTreatySystem.Save()?.treaties;
                 if(permissions!=null)
                     foreach(var pair in permissions)Mix(pair.Key.GetHashCode());
-                if(map!=w.Map || id!=stamp || prior==null && work==null)
+                if(map!=w.Map || id!=stamp)
                 {
-                    work?.Dispose();
+                    work?.Dispose();work=null;pending=null;
                     map=w.Map; stamp=id; riders=demand; prior=null;
+                    // Computing the policy and checking every road can already
+                    // consume the first slice. Never expose a stale board while
+                    // waiting. An unchanged poll must advance even at budget 0.
+                    if(deadline!=long.MaxValue && Stopwatch.GetTimestamp()>=deadline)return null;
+                }
+                if(prior==null && work==null)
+                {
+                    riders=demand;
                     pending=Begin(w);
                     work=pending.Build().GetEnumerator();
+                    // Verifying station ground is separate from route search.
+                    if(deadline!=long.MaxValue && Stopwatch.GetTimestamp()>=deadline)return null;
                 }
                 if(work!=null)
                 {
