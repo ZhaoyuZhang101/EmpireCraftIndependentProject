@@ -30,6 +30,7 @@ namespace Orbis.Flat
                 // The path graph can first become visible halfway through the drive.
                 // Register its markers before enumerating counters for the first city.
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(CityStreetPaths).TypeHandle);
+                System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(TownGatheringMapLayer).TypeHandle);
                 city=key;
                 var wanted=new HashSet<string>{
                     "PlayerLoop","Main Thread","Render Thread","EditorLoop","Camera.Render","Camera.RenderSkybox",

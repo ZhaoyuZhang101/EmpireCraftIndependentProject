@@ -322,10 +322,13 @@ namespace Orbis.Flat
         static readonly Unity.Profiling.ProfilerMarker footQueue=new("ORBIS.Footpaths.Queue");
         static readonly Unity.Profiling.ProfilerMarker footResidents=new("ORBIS.Footpaths.Residents");
         static readonly Unity.Profiling.ProfilerMarker footNames=new("ORBIS.Footpaths.Names");
+        partial void ProfileActivation(CityStreetPaths graph,int surveyedRows);
         void DrawPeople()
         {
             WalkersDrawn = BuildersDrawn = 0;
+            ProfileStreetPhase("detail");
             StagePavement();
+            ProfileStreetPhase("survey-walk");
             if (Town == null || (plan.Era >= 4 && footways == null) || frame.PixelsPerMetre < (routes == null ? 3.2f : 2.8f))
             {
                 ReleaseRoutes();
@@ -365,13 +368,16 @@ namespace Orbis.Flat
                 routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,BlockedFootpath,footways,crossings,
                     walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks,
                     water,clear ? null : FootpathBarrier,prepared);
+                ProfileActivation(routes,prepared?.Rows??0);
                 upcomingPavement=null;
                 occupiedWalks.Clear();
                 continuingWalks.Clear();
                 // Before Step, only walks verified on the new graph are here.
                 foreach(var walk in routes.Routes)continuingWalks.Add(walk);
             }
+            ProfileStreetPhase("detail");
             routes.Step();
+            ProfileStreetPhase("walk-step");
             bool pending=!routes.Ready;
             if(pending)
             {

@@ -87,6 +87,9 @@ namespace Orbis.Flat
             internal long townSetup,surveys,background,habitat,visibility,focusTown,evolution,households,gathering,views;
             internal long battleHud,endPins,controls,cityInfo,trunks,seamFit,frontage;
             internal int revised,linkA,linkB;
+            internal long stageOutfits,entrance,makePaving,bridgeCasters,uploadPaving,reserveWalk,beginPeople,streetLife,surveyWalk,walkStep,fieldHands,transitStep;
+            internal double walkSelect,walkInstall;
+            internal int walkGraphs,walkRows,walkSlices,walkPairs,walkNodes,firstSearches,collections;
             internal int cameraPasses;
             internal int count,shadows,instances,terrain,promotions,releases,pending;
             static double Ms(long ticks)=>ticks*(1000.0/Clock.Frequency);
@@ -106,9 +109,11 @@ namespace Orbis.Flat
                 "PresentMs,LabelsMs,DistrictJoinsMs,RoadsMs,PartiesMs,ArmiesMs,TownHudMs,"+
                 "RevisedLinks,CorridorMs,FarmMouthMs,ApproachMs,FitParcelsMs,FitRiverMs,BuildRoadMs,CollectorMs,PublishMs,FreightMs,SlowLinkMs,SlowLinkA,SlowLinkB,"+
                 "TownSetupMs,SurveysMs,BackgroundMs,HabitatMs,VisibilityMs,FocusTownMs,EvolutionMs,HouseholdsMs,GatheringMs,TownViewsMs," +
-                "BattleHudMs,EndPinsMs,StreetControlsMs,CityInfoMs,MeetTrunksMs,SeamFitMs,FrontageMs";
+                "BattleHudMs,EndPinsMs,StreetControlsMs,CityInfoMs,MeetTrunksMs,SeamFitMs,FrontageMs,"+
+                "StageOutfitsMs,EntranceMs,MakePavingMs,BridgeCastersMs,UploadPavingMs,ReserveWalkMs,BeginPeopleMs,StreetLifeMs,SurveyWalkMs,WalkStepMs,FieldHandsMs,TransitStepMs,"+
+                "WalkSelectMs,WalkInstallMs,WalkGraphs,SurveyedRows,PreparedSlices,PreparedPairs,WalkNodes,FirstSearches,FrameCollections";
             internal string Csv=>FormattableString.Invariant(
-                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending},{StreetStartMs:F4},{StreetEndMs:F4},{CullMs:F4},{RenderedMs:F4},{AfterRenderMs:F4},{cameraPasses},{Ms(paving):F4},{Ms(scene):F4},{Ms(buildings):F4},{Ms(walls):F4},{Ms(townStart):F4},{Ms(townEnd):F4},{Ms(preparation):F4},{Ms(sheets):F4},{Ms(focus):F4},{Ms(present):F4},{Ms(labels):F4},{Ms(joins):F4},{Ms(roads):F4},{Ms(parties):F4},{Ms(armies):F4},{Ms(hud):F4},{revised},{Ms(corridor):F4},{Ms(farm):F4},{Ms(approach):F4},{Ms(fit):F4},{Ms(river):F4},{Ms(build):F4},{Ms(collector):F4},{Ms(publish):F4},{Ms(freight):F4},{Ms(slowLink):F4},{linkA},{linkB},{Ms(townSetup):F4},{Ms(surveys):F4},{Ms(background):F4},{Ms(habitat):F4},{Ms(visibility):F4},{Ms(focusTown):F4},{Ms(evolution):F4},{Ms(households):F4},{Ms(gathering):F4},{Ms(views):F4},{Ms(battleHud):F4},{Ms(endPins):F4},{Ms(controls):F4},{Ms(cityInfo):F4},{Ms(trunks):F4},{Ms(seamFit):F4},{Ms(frontage):F4}");
+                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending},{StreetStartMs:F4},{StreetEndMs:F4},{CullMs:F4},{RenderedMs:F4},{AfterRenderMs:F4},{cameraPasses},{Ms(paving):F4},{Ms(scene):F4},{Ms(buildings):F4},{Ms(walls):F4},{Ms(townStart):F4},{Ms(townEnd):F4},{Ms(preparation):F4},{Ms(sheets):F4},{Ms(focus):F4},{Ms(present):F4},{Ms(labels):F4},{Ms(joins):F4},{Ms(roads):F4},{Ms(parties):F4},{Ms(armies):F4},{Ms(hud):F4},{revised},{Ms(corridor):F4},{Ms(farm):F4},{Ms(approach):F4},{Ms(fit):F4},{Ms(river):F4},{Ms(build):F4},{Ms(collector):F4},{Ms(publish):F4},{Ms(freight):F4},{Ms(slowLink):F4},{linkA},{linkB},{Ms(townSetup):F4},{Ms(surveys):F4},{Ms(background):F4},{Ms(habitat):F4},{Ms(visibility):F4},{Ms(focusTown):F4},{Ms(evolution):F4},{Ms(households):F4},{Ms(gathering):F4},{Ms(views):F4},{Ms(battleHud):F4},{Ms(endPins):F4},{Ms(controls):F4},{Ms(cityInfo):F4},{Ms(trunks):F4},{Ms(seamFit):F4},{Ms(frontage):F4},{Ms(stageOutfits):F4},{Ms(entrance):F4},{Ms(makePaving):F4},{Ms(bridgeCasters):F4},{Ms(uploadPaving):F4},{Ms(reserveWalk):F4},{Ms(beginPeople):F4},{Ms(streetLife):F4},{Ms(surveyWalk):F4},{Ms(walkStep):F4},{Ms(fieldHands):F4},{Ms(transitStep):F4},{walkSelect:F4},{walkInstall:F4},{walkGraphs},{walkRows},{walkSlices},{walkPairs},{walkNodes},{firstSearches},{collections}");
         }
         internal sealed class StreetMeter:IDisposable
         {
@@ -118,7 +123,9 @@ namespace Orbis.Flat
             readonly Camera camera;
             long townPhase;
             StreetTiming sample;
-            long start,section,allocated,plantBegin,wildBegin,origin;
+            long start,section,detail,allocated,plantBegin,wildBegin,origin;
+            int collections;
+            bool firstStep;
             internal StreetMeter(LivingCitySurface street,FlatScrollNavigator nav,Camera camera=null)
             {
                 if(Active!=null)throw new InvalidOperationException("A street meter is already recording");
@@ -141,7 +148,11 @@ namespace Orbis.Flat
 
             // These timestamps are diagnostic only. Elapsed times still use
             // the original pair of consecutive real-time frame boundaries.
-            internal void BeginInterval()=>origin=Clock.GetTimestamp();
+            internal void BeginInterval()
+            {
+                collections=GC.CollectionCount(0);
+                origin=Clock.GetTimestamp();
+            }
             string roadPhase;
             long roadAt,linkAt;
             int linkA,linkB;
@@ -254,13 +265,30 @@ namespace Orbis.Flat
                 long now=Clock.GetTimestamp();
                 if(result.rendered>0)result.afterRender=now-origin-result.rendered;
                 origin=now;
+                int current=GC.CollectionCount(0);
+                result.collections=current-collections;
+                collections=current;
                 result.shadows=street?.ShadowDraws??0;
                 result.instances=street?.trees?.MeterTrees()??0;
                 result.terrain=nav.TerrainTris;
                 result.releases=street?.releasedThisFrame??0;
                 result.pending=street?.pendingDestroy.Count??0;
                 sample=default;
+                firstStep=false;
                 return result;
+            }
+            internal void Activation(CityStreetPaths graph,int surveyedRows)
+            {
+                firstStep=true;
+                sample.walkGraphs++;
+                sample.walkRows+=surveyedRows;
+                sample.walkNodes+=graph.Nodes;
+#if UNITY_EDITOR
+                sample.walkSelect+=graph.SelectMilliseconds;
+                sample.walkInstall+=graph.InstallMilliseconds;
+                sample.walkPairs+=graph.PreparedPairBuffers;
+                sample.walkSlices+=graph.PreparedSlices;
+#endif
             }
             internal void Mark(string stage)
             {
@@ -270,6 +298,25 @@ namespace Orbis.Flat
                     case "start":
                         if(sample.count==0)sample.tickStart=t-origin;
                         start=t;allocated=GC.GetAllocatedBytesForCurrentThread();break;
+                    // Detail pairs are disjoint and nested inside a major
+                    // phase. Do not move its section start when timing them.
+                    case "detail":detail=t;break;
+                    case "stage-outfits":sample.stageOutfits+=t-detail;break;
+                    case "entrance":sample.entrance+=t-detail;break;
+                    case "make-paving":sample.makePaving+=t-detail;break;
+                    case "bridge-casters":sample.bridgeCasters+=t-detail;break;
+                    case "upload-paving":sample.uploadPaving+=t-detail;break;
+                    case "reserve-walk":sample.reserveWalk+=t-detail;break;
+                    case "begin-people":sample.beginPeople+=t-detail;break;
+                    case "street-life":sample.streetLife+=t-detail;break;
+                    case "survey-walk":sample.surveyWalk+=t-detail;break;
+                    case "walk-step":
+                        sample.walkStep+=t-detail;
+                        if(firstStep)sample.firstSearches+=street.routes.Searches;
+                        firstStep=false;
+                        break;
+                    case "field-hands":sample.fieldHands+=t-detail;break;
+                    case "transit-step":sample.transitStep+=t-detail;break;
                     case "paving": section=t;break;
                     case "scene": sample.paving+=t-section;section=t;break;
                     case "buildings": sample.scene+=t-section;section=t;break;
@@ -291,6 +338,7 @@ namespace Orbis.Flat
         }
         internal StreetMeter Meter {get;private set;}
         partial void ProfileStreetPhase(string stage)=>Meter?.Mark(stage);
+        partial void ProfileActivation(CityStreetPaths graph,int surveyedRows)=>Meter?.Activation(graph,surveyedRows);
 
         internal (int visible,int ready,int fine) InspectCurtainDetail()
         {

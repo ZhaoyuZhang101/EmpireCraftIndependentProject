@@ -179,9 +179,13 @@ namespace Orbis.Flat
                 if (publish)
                 {
                     Mesh replacement;
+                    ProfileStreetPhase("detail");
                     using (createStreetMesh.Auto()) replacement=baking.Result.CreateMesh();
+                    ProfileStreetPhase("make-paving");
                     Mesh casters;
+                    ProfileStreetPhase("detail");
                     using (createBridgeCasters.Auto()) casters=baking.Result.BridgeCasters();
+                    ProfileStreetPhase("bridge-casters");
                     // A pure LOD change is invisible to the traffic, yard and
                     // walking simulations. Keep the published objects and IDs.
                     if(!bakingLodOnly)
@@ -211,7 +215,9 @@ namespace Orbis.Flat
                         }
                     }
                     replacement.hideFlags = HideFlags.DontSave;
+                    ProfileStreetPhase("detail");
                     using (uploadStreetMesh.Auto()) replacement.UploadMeshData(true);
+                    ProfileStreetPhase("upload-paving");
                     ReleaseAlternateBed();
                     if(bakingLodOnly && low!=bakingLow)
                     {
@@ -365,7 +371,9 @@ namespace Orbis.Flat
                 if(miss==null)
                 {
                     restored=retainedSheet.Data;
+                    ProfileStreetPhase("detail");
                     ReserveRestoredPavement(restored);
+                    ProfileStreetPhase("reserve-walk");
                     bakingAt=retainedSheet.At;
                     bakingCoverage=retainedSheet.Radius;
 #if UNITY_EDITOR

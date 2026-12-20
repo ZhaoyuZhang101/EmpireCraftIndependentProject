@@ -70,6 +70,16 @@ def report_peak_phases(path, begin=0, end=None):
     components("hud", ("BattleHudMs", "EndPinsMs", "StreetControlsMs", "CityInfoMs"))
     components("street", ("PavingMs", "SceneJobsMs", "BuildingsMs", "WallsMs",
                           "adjacentMs", "plantsMs", "walkMs", "rideMs"))
+    components("paving", ("StageOutfitsMs", "EntranceMs", "MakePavingMs", "BridgeCastersMs",
+                          "UploadPavingMs", "ReserveWalkMs"))
+    components("scene", ("BeginPeopleMs", "StreetLifeMs"))
+    components("walk", ("SurveyWalkMs", "WalkSelectMs", "WalkInstallMs", "WalkStepMs"))
+    components("ride", ("FieldHandsMs", "TransitStepMs"))
+    if int(row.get("WalkGraphs", 0)):
+        print(f"      walk graphs={row['WalkGraphs']} nodes={row['WalkNodes']} rows={row['SurveyedRows']} "
+              f"slices={row['PreparedSlices']} pairs={row['PreparedPairs']} searches={row['FirstSearches']}")
+    if int(row.get("FrameCollections", 0)):
+        print(f"      GC collections={row['FrameCollections']}")
     if float(row.get("RoadsMs", 0)) >= .5:
         components("roads", ("CorridorMs", "FarmMouthMs", "ApproachMs", "FitParcelsMs", "FitRiverMs",
                              "BuildRoadMs", "CollectorMs", "PublishMs", "FreightMs"))

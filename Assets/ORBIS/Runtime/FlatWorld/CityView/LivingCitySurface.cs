@@ -117,10 +117,16 @@ namespace Orbis.Flat
             ProfileStreetPhase("paving");
             using (timePaving.Auto())
             {
+                ProfileStreetPhase("detail");
                 StageOutfits();
+                ProfileStreetPhase("stage-outfits");
                 PrepareStreets();
                 if(!streetBed && !pavingFailed && baking?.IsCompleted==false)
+                {
+                    ProfileStreetPhase("detail");
                     PrepareEntrance(maps);
+                    ProfileStreetPhase("entrance");
+                }
             }
             ProfileStreetPhase("scene");
             if (!streetBed && !pavingFailed) { ProfileStreetPhase("end"); return; }
@@ -159,12 +165,16 @@ namespace Orbis.Flat
             foreach(var group in groups.Values)group.Begin();
             lanternCount = 0;
             clearCanopies.Clear();
+            ProfileStreetPhase("detail");
             using (timeOutfits.Auto())
                 BeginPeople(seconds);
+            ProfileStreetPhase("begin-people");
             using (timeJobs.Auto())
             {
                 AdvanceInteriors(dt);
+                ProfileStreetPhase("detail");
                 BeginStreetLife(nav);
+                ProfileStreetPhase("street-life");
                 DrawFreight(nav.MovingShipment);
                 DrawRail(maps,nav.PassengerDay);
                 DrawParcels(Town);
@@ -200,8 +210,12 @@ namespace Orbis.Flat
             ProfileStreetPhase("transit");
             using (timeTransit.Auto())
             {
+                ProfileStreetPhase("detail");
                 DrawFieldHands();
+                ProfileStreetPhase("field-hands");
+                ProfileStreetPhase("detail");
                 DrawTransit(previousFootpaths!=routes);
+                ProfileStreetPhase("transit-step");
             }
             ProfileStreetPhase("finish");
             PrepareFacade();
