@@ -93,7 +93,7 @@ namespace EmpireCraft.Core
             g.Tile=city.Tile; g.Terrain=map.EffectiveTerrainRevision; g.Facts=map.Facts;
             g.Tried=true; g.Registered=false;
             if (!SettlementGround.TryFooting(map,city.Tile,false,out var foot))return false;
-            g.MetreRadians = foot.Scale;
+            g.MetreRadians = DistrictFootprint.Project(map,foot).Scale;
             double hand=OpeningLayoutPlan(city.Id)==1?1:-1;
             // The procedural plot without a view uses the same granary lane and
             // three farm doors. A rendered city's authored street plan registers its exact positions.
@@ -214,7 +214,8 @@ namespace EmpireCraft.Core
                 var source = new Point(t.SourceLon,t.SourceLat);
                 double length = RouteLength(map,home,source,t.Road);
                 double tilesPerMetre = TryGround(city,out var ground) && ground.MetreRadians > 0
-                    ? ground.MetreRadians * map.Width / Tau : SettlementGround.MetreInTiles;
+                    ? ground.MetreRadians * map.Width / Tau :
+                    map.NaturalProvinces!=null ? DistrictFootprint.TilesPerMetre : SettlementGround.MetreInTiles;
                 double metres = length / tilesPerMetre;
                 // The daily ledger reserves a whole shift, including work and packing.
                 // Walk only the measured route. The loaded leg ends on the tick that credits the warehouse.

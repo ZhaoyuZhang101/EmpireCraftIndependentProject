@@ -130,6 +130,7 @@ namespace Orbis.Flat
         }
 
         internal static bool SameGround(TownSite a, TownSite b) => a.Tile == b.Tile && a.Village == b.Village &&
+            a.City==b.City && (a.District==null || a.District.Matches(b.City)) &&
             a.Scale == b.Scale && a.Location.Longitude == b.Location.Longitude && a.Location.Latitude == b.Location.Latitude;
 
         internal static Transform Child(Transform parent, string name)

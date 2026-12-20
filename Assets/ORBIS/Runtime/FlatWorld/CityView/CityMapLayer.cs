@@ -331,7 +331,8 @@ namespace Orbis.Flat
                     // Hold the existing camp sheet until the asynchronously grown junction is ready.
                     e.PioneerMode = false; e.Pioneer = null; e.ShownEra = -1; e.NextCheck = 0;
                 }
-                if (e == null || e.PioneerMode != pioneer)
+                if (e == null || e.PioneerMode != pioneer ||
+                    (e.Site?.District!=null && !e.Site.District.Matches(site.City)))
                 {
                     if (e != null) Release(e);
                     entries[site.Key] = e = new Entry { Site = site, PioneerMode = pioneer };
@@ -568,7 +569,7 @@ namespace Orbis.Flat
             var site = e.Site;
             string family = site.ArchitectureFamily ?? site.Family ?? "";
             if (!sizes.TryGetValue(family, out var modelSizes)) sizes[family] = modelSizes = CityViewStage.MeasureModels(family);
-            var citySite = CityViewBuilder.MakeSite(site, town, all, e.Survey.Terrain);
+            var citySite = CityViewBuilder.MakeSite(site, town, all, e.Survey.Terrain,e.Era);
             if(e.Era>=4 && !RegionalPassengerService.BindCorridors(citySite,site))return;
             int era = e.Era, step = e.Step; string name = site.Name;
             var plan = citySite.UnwalledVillage

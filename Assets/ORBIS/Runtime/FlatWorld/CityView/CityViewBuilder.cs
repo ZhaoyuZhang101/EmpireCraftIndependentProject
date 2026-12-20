@@ -16,6 +16,21 @@ namespace Orbis.Flat
         public const double MapHalfExtent = 3600;
         const byte Dry=0, Sea=1, Slope=2, River=3, Occupied=4;
         readonly Band[] bands;
+        readonly DistrictFootprint district;
+        double outerSquared=double.PositiveInfinity;
+
+        // Share immutable survey bands, never a mutable active era. Historical
+        // replay can be building several stages concurrently in the map cache.
+        CityViewTerrain(CityViewTerrain origin, double radius)
+        {
+            bands=origin.bands; rows=origin.rows; borders=origin.borders;
+            district=origin.district;
+            outerSquared=radius*radius;
+            if(origin.streetGround is ChannelSurvey survey) streetGround=survey.Bind(this);
+        }
+
+        internal CityViewTerrain ForDistrict(int era,bool rural) => district==null ? this :
+            new CityViewTerrain(this, rural ? Math.Max(270,district.RadiusAt(1)) : district.RadiusAt(era));
         readonly int rows;
         readonly List<(Vector2 axis,float edge)> borders=new();
 
@@ -58,6 +73,7 @@ namespace Orbis.Flat
                 ? new[]{new Band(halfExtent,Cell),new Band(720,12),new Band(240,4)}
                 : new[]{new Band(halfExtent,Cell)};
             foreach(var band in bands) rows+=band.N;
+            district=site?.District;
             if (site==null || all==null || site.Scale<=0) return;
             foreach(var other in all)
             {
@@ -81,8 +97,11 @@ namespace Orbis.Flat
             Sample(town,ref row,long.MaxValue);
         }
 
-        byte Read(TownSettlement town,Vector2 p)
+        byte Read(TownSettlement town,Vector2 p,double pitch)
         {
+            // A dry interpolated sample can borrow a corner from the next
+            // band. Keep the entire cell plus the widest verge on held land.
+            if (district!=null && !district.ContainsDisc(p.x,p.y,pitch*1.42+12))return Occupied;
             foreach(var border in borders)
             {
                 if (border.edge>Math.Abs(p.x)+Math.Abs(p.y)) break;
@@ -106,7 +125,7 @@ namespace Orbis.Flat
                     for(int i=0;i<band.N;i++)
                     {
                         float x=(float)((i+.5)*band.Pitch-band.Half);
-                        band.Kind[j*band.N+i]=Read(town,new Vector2(x,y));
+                        band.Kind[j*band.N+i]=Read(town,new Vector2(x,y),band.Pitch);
                     }
                     break;
                 }
@@ -141,6 +160,7 @@ namespace Orbis.Flat
                 current == town && current.WorkWorld == world && (world?.EffectiveTerrainRevision ?? 0) == revision &&
                 world?.Facts == facts && world?.GeographicSurface == shore && facts?.RiverCurves == rivers &&
                 current.TerrainProbeOverride == probe && current.NeighborRevision == neighbourRevision &&
+                (site?.District==null || site.District.Matches(current.Site?.City)) &&
                 (current.Site == site || current.Site != null && site != null && TownDemoView.SameGround(site, current.Site));
 
         }
@@ -166,6 +186,7 @@ namespace Orbis.Flat
 
         byte Ground(double x,double y)
         {
+            if(x*x+y*y>outerSquared)return Occupied;
             double r=Math.Max(Math.Abs(x),Math.Abs(y));
             for(int k=bands.Length-1;k>=1;k--)
                 if(r<bands[k].Half-bands[k].Pitch*.5) return bands[k].Sample(x,y);
@@ -242,24 +263,28 @@ namespace Orbis.Flat
             }
         }
 
-        public static CitySite MakeSite(TownSite site, TownSettlement town, IReadOnlyList<TownSite> all, CityViewTerrain terrain = null)
+        public static CitySite MakeSite(TownSite site, TownSettlement town, IReadOnlyList<TownSite> all, CityViewTerrain terrain = null,int planEra=-1)
         {
             // stable across runs and machines (string.GetHashCode is not)
             ulong seed = (ulong)(uint)site.Key * 0x9E3779B97F4A7C15UL;
-            foreach (char ch in site.Name ?? "") seed = (seed ^ ch) * 0x100000001B3UL;
+            foreach (char ch in site.City?.StreetSurveyName ?? site.Name ?? "") seed = (seed ^ ch) * 0x100000001B3UL;
             // A village has a permanent survey identity even if the player
             // renames it or its parent is annexed.
             if(site.Rural!=null)seed=CityRng.Hash(0xc81a359UL,site.Key,site.Rural.seed);
+            int era=planEra>=0?planEra:StreetEra(site,town);
+            var ground=(terrain ?? new CityViewTerrain(town,CityViewTerrain.MapHalfExtent,all)).ForDistrict(era,site.Village);
+            double half=site.District==null ? CityViewTerrain.MapHalfExtent :
+                Math.Min(CityViewTerrain.MapHalfExtent,Math.Max(720,Math.Ceiling((site.District.RadiusAt(site.Village?1:era)+180)/40)*40));
             var citySite = new CitySite
             {
-                Centre = new CityPoint(0, 0), Seed = seed, HalfExtent = CityViewTerrain.MapHalfExtent,
+                Centre = new CityPoint(0, 0), Seed = seed, HalfExtent = half, District=site.District,
                 RuralStage=site.RuralStage,
                 Trade=site.Rural!=null ? (CountryTrade)LivelihoodSystem.Of(site.Rural) : CountryTrade.None,
                 IsCapital = !site.Village && site.City != null && site.City.IsCapital(),
                 FoundingScale = !site.Village && site.City != null && site.City.IsCapital() ? 2.5 : 1,
                 // the town art numbers its forms 0 planned grid, 1 organic burg, 2 round/radial city
                 Form = TownArchitecture.UrbanFormOf(site.ArchitectureFamily ?? site.Family) switch { 0 => CityForm.Grid, 2 => CityForm.Radial, _ => CityForm.Organic },
-                Terrain = terrain ?? new CityViewTerrain(town, CityViewTerrain.MapHalfExtent, all),
+                Terrain = ground,
                 Soil = SoilOf(site, town)
             };
             if(citySite.UnwalledVillage && site.Rural!=null)
@@ -284,7 +309,8 @@ namespace Orbis.Flat
                 bearings.Add(b);
             }
             foreach (var entry in near) { if (bearings.Count >= 5) break; Add(entry.bearing); }
-            for (int k = 0; k < 4 && bearings.Count < 4; k++) Add(k * Math.PI / 2 + .12);
+            if(site.District==null)
+                for (int k = 0; k < 4 && bearings.Count < 4; k++) Add(k * Math.PI / 2 + .12);
             citySite.AddTrunks(bearings.ToArray());
             return citySite;
         }
@@ -298,7 +324,8 @@ namespace Orbis.Flat
                     // A catalogue refresh may replace every TownSite. Even two
                     // surveys of the same address can round-trip through the
                     // globe a few millimetres apart. It is never a new market.
-                    if (other == null || other.Key == site.Key || other.Village || other.Scale <= 0) continue;
+                    if (other == null || other.Key == site.Key || other.Scale <= 0 ||
+                        other.Village && (site.District==null || site.City!=other.City)) continue;
                     var v = site.LocalMetres(other.Location);
                     if (v.sqrMagnitude > 1e-6f && !float.IsNaN(v.x)) near.Add((v.magnitude, Math.Atan2(v.y, v.x)));
                 }

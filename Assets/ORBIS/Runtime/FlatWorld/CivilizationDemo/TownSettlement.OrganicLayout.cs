@@ -77,7 +77,11 @@ namespace Orbis.Flat
             }
         }
 
-        internal UrbanTerrainKind SampleUrbanTerrain(Vector2 position) => SurveyTerrain(position,false);
+        // Limit household plots, never the global road graph or a field worker
+        // on the way to a mine. Those have their own crossing permissions.
+        internal UrbanTerrainKind SampleUrbanTerrain(Vector2 position) =>
+            Site?.District!=null && !Site.District.Contains(position.x,position.y) ?
+                UrbanTerrainKind.SteepSlope : SurveyTerrain(position,false);
 
         // The strategic water tile can be sixty metres wide while the visible
         // channel occupies only a fifth of it. Use the published mean bank, not

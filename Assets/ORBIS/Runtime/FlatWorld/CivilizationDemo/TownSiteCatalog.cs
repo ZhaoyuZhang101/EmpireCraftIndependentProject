@@ -13,6 +13,7 @@ namespace Orbis.Flat
         public readonly string Name, Realm;
         public readonly string Family, ArchitectureFamily;
         internal readonly City City;
+        internal readonly DistrictFootprint District;
         internal readonly RuralSettlement Rural;
         // Villages track real background residents + settled urban-to-suburb migrants.
         internal int Population => Village
@@ -33,6 +34,7 @@ namespace Orbis.Flat
             Key = key; Tile = tile; Name = name; Realm = realm; Village = village; Strength = strength;
             City = city; Rural = rural; Family = family; ArchitectureFamily = architecture;
             RiverScore = ground.RiverScore; Scale = ground.Scale;
+            District=DistrictFootprint.Capture(city,ground);
             Location = unsurveyed ?? new PlanetLocation(ground.Longitude, ground.Latitude);
             chart = new PlanetLocalProjection(Location);
         }
@@ -53,7 +55,7 @@ namespace Orbis.Flat
         internal bool Matches(int tile, string name, string realm, float strength, SettlementGround.Footing ground,
             City city, string family, string architecture)
         {
-            return City == city && Family == family && ArchitectureFamily == architecture &&
+            return City == city && (District==null || District.Matches(city)) && Family == family && ArchitectureFamily == architecture &&
                 tile == Tile && name == Name && realm == Realm && strength == Strength && Scale == ground.Scale
                 && RiverScore == ground.RiverScore && (Scale == 0 || Location.Longitude == ground.Longitude && Location.Latitude == ground.Latitude);
         }
@@ -156,7 +158,7 @@ namespace Orbis.Flat
                 cached = SettlementGround.TryFooting(core.Map, tile, village, out var footing) ? footing : (SettlementGround.Footing?)null;
                 footingCache.Add(address, cached);
             }
-            var ground = cached.GetValueOrDefault();
+            var ground = DistrictFootprint.Project(core.Map,cached.GetValueOrDefault());
             realm = string.IsNullOrWhiteSpace(realm) ? "无所属" : realm;
             name = string.IsNullOrWhiteSpace(name) ? (village ? "村落" : "城邑") : name;
             string family = Names.PeopleOf(city);

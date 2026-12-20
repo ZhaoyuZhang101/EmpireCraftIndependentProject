@@ -12,6 +12,9 @@ namespace EmpireCraft.Core
             // grown town, early modern, metropolis), [6] the highest step reached. Older saves omit the field.
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public int[] city_growth_steps;
+            // The street seed survives a map rename, a dynastic suffix and a reload.
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public string street_survey_name;
         }
 
         public static int[] GetGrowthSteps(this City city) =>

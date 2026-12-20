@@ -125,6 +125,7 @@ namespace EmpireCraft.Core
             {
                 if (cityName==value) return;
                 string before=cityName;
+                PreserveStreetSurvey();
                 cityName=value;
                 if (before!=null && World!=null && (uint)Id<(uint)World.Cities.Count &&
                     World.Cities[Id]==this && Alive) DistrictTitles.CityRenamed(this);
@@ -132,9 +133,16 @@ namespace EmpireCraft.Core
         }
         // Government suffixes and map renames already know whether the
         // underlying core name changed. Do not re-enter the public setter.
+        void PreserveStreetSurvey()
+        {
+            if(cityName!=null && World?.Map?.NaturalProvinces!=null && (uint)Id<(uint)World.Cities.Count &&
+                World.Cities[Id]==this && Alive) this.GetOrCreate().street_survey_name??=cityName;
+        }
+        public string StreetSurveyName => this.GetOrCreate(true)?.street_survey_name??cityName;
         internal void AssignDisplayTitle(string title)
         {
             if (cityName==title) return;
+            PreserveStreetSurvey();
             cityName=title;
             if (World!=null) World.ProvinceNameRevision++;
         }

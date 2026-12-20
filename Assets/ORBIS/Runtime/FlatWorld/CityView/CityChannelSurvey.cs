@@ -29,6 +29,8 @@ namespace Orbis.Flat
             internal ChannelSurvey(CityViewTerrain terrain,TownSite site,FlatRiverCurves curves,float[] shore)
             { this.terrain=terrain; this.site=site; this.curves=curves; this.shore=shore; }
 
+            internal ChannelSurvey Bind(CityViewTerrain ground) => new ChannelSurvey(ground,site,curves,shore);
+
             void Project(double x,double y,out float sx,out float sy)
             {
                 var loc=site.Offset(new Vector2((float)x,(float)y));

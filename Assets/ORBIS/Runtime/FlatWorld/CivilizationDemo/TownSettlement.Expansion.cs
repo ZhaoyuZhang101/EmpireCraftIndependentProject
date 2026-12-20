@@ -341,6 +341,7 @@ namespace Orbis.Flat
             if (Village || ExpansionLots.Length == 0) return;
             int terrainRev = WorkWorld?.EffectiveTerrainRevision ?? -1;
             if (!force && surveyedExpansionSite == Site && surveyedExpansionTerrain == terrainRev &&
+                (Site?.District==null || Site.District.Matches(Site.City)) &&
                 ReferenceEquals(surveyedExpansionProbe, TerrainProbeOverride))
                 return;
             surveyedExpansionSite = Site;
@@ -479,6 +480,7 @@ namespace Orbis.Flat
             if (ix < 0) ix += WorkWorld.Width;
             int iy = Math.Max(0, Math.Min(WorkWorld.Height - 1, (int)Math.Floor(gy)));
             int tile = WorkWorld.Index(ix, iy);
+            if (Site.District!=null && !Site.District.Owns(tile))return false;
             return EmpireCraft.Core.SettlementGround.DryWorkPoint(WorkWorld, tile, gx, gy);
         }
 
@@ -823,7 +825,12 @@ namespace Orbis.Flat
             return new Vector4(43.0f, 32.4f, 0f, 0f);
         }
 
-        internal float UrbanOuterRadiusMetres => Village
+        internal float UrbanOuterRadiusMetres => Site?.District!=null && !Village && !UsesPioneerCamp ?
+            (float)Math.Max(BuiltCoreRadius,Math.Min(Site.District.RadiusAt(CityViewBuilder.EraOf(Site)),
+                Math.Sqrt(CityGrowth.TargetArea(CityViewBuilder.EraOf(Site),CityViewBuilder.PopulationOf(Site))/Math.PI))) :
+            BuiltCoreRadius;
+
+        float BuiltCoreRadius => Village
             ? (IsModernMetropolis ? 66f : 13f)
             : IsModernMetropolis ? (ModernMaturity >= 2 ? 286f : ModernMaturity == 1 ? 204f : 136f)
             : UrbanExpansionTier switch

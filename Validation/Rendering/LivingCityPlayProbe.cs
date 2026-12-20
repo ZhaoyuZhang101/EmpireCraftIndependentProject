@@ -232,7 +232,8 @@ namespace Orbis.Flat
             await Frames(42);
             float actor=(layer.Frame.Screen(anchor+Vector3.up*1.68f)-layer.Frame.Screen(anchor)).magnitude;
             Report($"wheel {count} steps, cursor slip {drift:F3}px, adult {actor:F2}px, street {layer.Frame.PixelsPerMetre:F2}px/m");
-            Check(actor>=80 && actor<=84 && Math.Abs(ppt*69-4058.8f)<1,"camera cannot reach original worker scale");
+            double metre=site.District==null?EmpireCraft.Core.SettlementGround.MetreInTiles:EmpireCraft.Core.DistrictFootprint.TilesPerMetre;
+            Check(actor>=80 && actor<=84 && Math.Abs(ppt*69-69/metre)<1,"camera cannot reach original worker scale");
             Check(CityViewTerrain.TownMetresPerCityMetre==1,"original workers must not be scaled to the map plan");
             Check(drift<=3.5f,"street slips away under wheel");
             Vector3 at = doorway + new Vector3((float)gate.Outside.X,0,(float)gate.Outside.Y)*5;
@@ -595,6 +596,9 @@ namespace Orbis.Flat
             }
             Check(false,"no visible street for tree probe");
         }
+
+        static float RegionalZoom(float reference) => site.District==null ? reference :
+            (float)(reference * EmpireCraft.Core.SettlementGround.MetreInTiles/EmpireCraft.Core.DistrictFootprint.TilesPerMetre);
 
         static async Task CentreOn(PlanetLocation centre, float ppt)
         {
@@ -2823,6 +2827,7 @@ namespace Orbis.Flat
                 {
                     await RecordReel(); Report("PASS"); code=0; return;
                 }
+                if (Mode=="DistrictEnvelope") { await CheckDistrictEnvelope(); Report("PASS"); code=0; return; }
                 if (Mode=="DistrictAtlas") { await CheckDistrictAtlas(); Report("PASS"); code=0; return; }
                 if (Mode=="NearSurface")
                 {
@@ -2902,7 +2907,7 @@ namespace Orbis.Flat
                     return;
                 }
                 CityMapLayer.PreviewEra = 2;
-                nav.BeginTownView(site.Location, 70, app.CalendarDay);
+                nav.BeginTownView(site.Location, RegionalZoom(70), app.CalendarDay);
                 await Wait(() => demo.CityMaps != null && demo.CityMaps.HasNear(site.Key) && !nav.UsingShaderPreview, "first plan");
                 await Frames(12);
                 var plan = demo.CityMaps.StreetPlan(site.Key);
@@ -2910,7 +2915,7 @@ namespace Orbis.Flat
                 Report($"plan {plan.Era}, {plan.City.Graph.Nodes.Count} nodes, {plan.City.Graph.Edges.Count(e=>e.Alive)} roads, " +
                     $"{plan.Layout.Lots.Sum(l=>l.Buildings.Count)} lots, {plan.City.Walls.Count(w=>!w.Demolished)} walls, {plan.City.Walls.Sum(w=>w.Gates.Count)} gates.");
                 Shot("overview");
-                nav.BeginTownView(site.Location, 87, app.CalendarDay);
+                nav.BeginTownView(site.Location, RegionalZoom(87), app.CalendarDay);
                 await Frames(16);
                 Shot("map");
                 Check(ReferenceEquals(plan, demo.CityMaps.StreetPlan(site.Key)), "Zoom rebuilt the city");
@@ -3099,7 +3104,7 @@ namespace Orbis.Flat
                         await CheckWalls(layer,ppt);
 
                     }
-                    nav.BeginTownView(site.Location, 70, app.CalendarDay);
+                    nav.BeginTownView(site.Location, RegionalZoom(70), app.CalendarDay);
                     await Frames(12);
                     Check(!demo.InStreets && demo.Streets.HousesDrawn==0,"still rendering residents offscreen");
                     Check(demo.Streets.ResidentCount==0 && demo.Streets.RouteSearches==0,"resident graph retained offscreen");
