@@ -512,7 +512,7 @@ namespace Orbis.Flat
                 var root=new PlanetLocation(tree.Longitude,tree.Latitude);
                 // Leave the revision of an offscreen root untouched until it
                 // comes back into view, including any intervening road edits.
-                visibleCrowns[k]=!clipMap || nav.InTownBounds(root,window);
+                visibleCrowns[k]=!clipMap || nav.InTownBounds(Basis(treeBasisCache,k,root).Up,window);
                 if(!visibleCrowns[k] || roads==null)continue;
                 float height=tree.HeightInTiles*stature;
 #if UNITY_EDITOR
@@ -566,7 +566,7 @@ namespace Orbis.Flat
                 if(tree.Tile==hiddenTile && tree.Slot==hiddenSlot)continue;
 #endif
                 if (!filtered || visibleCrowns[k])
-                    Place(tree,tree.Longitude,tree.Latitude,tree.HeightInTiles*stature,tree.Variation,false,pixels,rect,true);
+                    Place(tree,tree.Longitude,tree.Latitude,tree.HeightInTiles*stature,tree.Variation,false,pixels,rect,true,k);
                 if(fill<=0||tree.IsStump)continue;
                 ScatterGrove(k,tree,fill,stature,clipMap,window,pixels,rect);
             }
@@ -623,7 +623,8 @@ namespace Orbis.Flat
             return town;
         }
 
-        void Place(FlatTreeInstance tree,double lon,double lat,float heightInTiles,float variation,bool fill,float pixels,Rect rect,bool checkedRoad=false)
+        void Place(FlatTreeInstance tree,double lon,double lat,float heightInTiles,float variation,bool fill,
+            float pixels,Rect rect,bool checkedRoad=false,int source=-1)
         {
             float heightPx=heightInTiles*pixels;
             float margin=heightPx*ShadowReach+3;
@@ -652,7 +653,7 @@ namespace Orbis.Flat
                 // The street and terrain projections can disagree on slopes and
                 // near the viewport edges. The street plane already culled its
                 // own roots. Only the map-only case needs the second rectangle.
-                if(!nav.TryTownSurface(location,street==null?camera:null,rect,margin,out at,out var frame))return;
+                if(!ProjectRoot(treeBasisCache,source,location,street==null?camera:null,rect,margin,out at,out var frame))return;
                 up=frame*Vector3.up;
                 if(!nav.IsFlat&&Vector3.Dot(up,camera.transform.position-at)<=0)return;
                 matrix=Matrix4x4.TRS(at+up*(scale*.006f),frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);

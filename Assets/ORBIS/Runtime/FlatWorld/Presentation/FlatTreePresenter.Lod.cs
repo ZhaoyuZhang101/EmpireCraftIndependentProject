@@ -7,6 +7,42 @@ namespace Orbis.Flat
 {
     public sealed partial class FlatTreePresenter
     {
+        // The geographic tangent basis is independent of the camera and
+        // terrain. A rolling slot verifies both doubles on every use, even
+        // after grass ranks change, a tree is harvested or a survey reorders.
+        // The active lattice still resolves depth and orientation every time.
+        struct RootFrame
+        {
+            internal double Lon,Lat;
+            internal bool Ready;
+            internal PlanetTangentFrame Frame;
+        }
+        readonly RootFrame[] treeBasisCache=new RootFrame[4096],grassBasisCache=new RootFrame[4096];
+
+        static ref readonly PlanetTangentFrame Basis(RootFrame[] cache,int source,PlanetLocation root)
+        {
+            ref var item=ref cache[source&(cache.Length-1)];
+            if(!item.Ready || item.Lon!=root.Longitude || item.Lat!=root.Latitude)
+            {
+                item.Lon=root.Longitude;
+                item.Lat=root.Latitude;
+                item.Frame=PlanetCoordinateSystem.LocalFrame(root,default,1);
+                item.Ready=true;
+            }
+            return ref item.Frame;
+        }
+
+        bool ProjectRoot(RootFrame[] cache,int index,PlanetLocation root,Camera viewer,Rect viewport,float margin,
+            out Vector3 position,out Quaternion rotation)
+        {
+#if UNITY_EDITOR
+            if(unfilteredWindow)index=-1; // independent full-projection reference
+#endif
+            if(index<0)return nav.TryTownSurface(root,viewer,viewport,margin,out position,out rotation);
+            ref readonly var axes=ref Basis(cache,index,root);
+            return nav.TryTownSurface(root,in axes,viewer,viewport,margin,out position,out rotation);
+        }
+
         const int MaxFill=NearSurfaceLod.MaxFill;
         internal int UnderstoreyLimit {get;set;}=MaxFill;
         int builtLimit;

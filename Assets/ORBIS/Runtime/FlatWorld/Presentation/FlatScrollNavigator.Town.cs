@@ -448,11 +448,13 @@ namespace Orbis.Flat
             return half.x>0 && half.y>0;
         }
 
-        internal bool InTownBounds(PlanetLocation location,Vector2 half)
+        internal bool InTownBounds(PlanetLocation location,Vector2 half) =>
+            InTownBounds(PlanetCoordinateSystem.SurfaceNormal(location),half);
+
+        internal bool InTownBounds(PlanetVector root,Vector2 half)
         {
             // sin(theta) <= chart radius. This cheap conservative test avoids
             // the iterative chart inverse for offscreen trees during the fold.
-            var root=PlanetCoordinateSystem.SurfaceNormal(location);
             var frame=projection.Frame;
             return Math.Abs(PlanetVector.Dot(root,frame.East))<=half.x &&
                    Math.Abs(PlanetVector.Dot(root,frame.North))<=half.y;
@@ -558,10 +560,16 @@ namespace Orbis.Flat
         internal bool TryTownSurface(PlanetLocation loc,Camera visibilityCamera,Rect viewport,float margin,
             out Vector3 position,out Quaternion rotation)
         {
+            var geographic=PlanetCoordinateSystem.LocalFrame(loc,default,1);
+            return TryTownSurface(loc,in geographic,visibilityCamera,viewport,margin,out position,out rotation);
+        }
+
+        internal bool TryTownSurface(PlanetLocation loc,in PlanetTangentFrame geographic,
+            Camera visibilityCamera,Rect viewport,float margin,out Vector3 position,out Quaternion rotation)
+        {
             position = default;
             rotation = Quaternion.identity;
             if (world == null || !viewCamera || projection == null) return false;
-            var geographic = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
             if (atlasMode) return TryAtlasTownSurface(loc, geographic, out position, out rotation) &&
                 (!visibilityCamera || InViewport(visibilityCamera,viewport,margin,position));
 

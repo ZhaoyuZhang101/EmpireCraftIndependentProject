@@ -436,7 +436,7 @@ namespace Orbis.Flat
                     if(root.Bands==bands && root.LodRank>tier)continue;
                     if(checkRoads && grassRoadMask[candidate]==1)continue;
                     var location=new PlanetLocation(root.Longitude,root.Latitude);
-                    if(filter && !nav.InTownBounds(location,window))continue;
+                    if(filter && !nav.InTownBounds(Basis(grassBasisCache,candidate,location).Up,window))continue;
                     if(FlatPhysicalTrees.Cultivated(world,location.Longitude,location.Latitude))continue;
                     if(checkRoads)
                     {
@@ -475,7 +475,7 @@ namespace Orbis.Flat
                 var loc = new PlanetLocation(site.Longitude,site.Latitude);
                 bool clump=grassRoads!=null && !grassRoads.Empty && grassRoadMask[i]==3;
                 float reach=clump ? 3+4.4f*pixelsPerMetre : margin;
-                if (!nav.TryTownSurface(loc,camera,rect,reach,out var at,out var frame)) continue;
+                if(!ProjectRoot(grassBasisCache,i,loc,camera,rect,reach,out var at,out var frame))continue;
                 // Broad leaves resolve several zoom steps before individual
                 // blades. Keep the original admission rank and fade from zero.
                 if(clump)weight=Mathf.Max(weight,Mathf.SmoothStep(0,1,Mathf.InverseLerp(.01f,.26f,weight)));
