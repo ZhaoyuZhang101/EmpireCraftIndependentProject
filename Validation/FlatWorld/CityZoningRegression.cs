@@ -153,6 +153,18 @@ internal static class CityZoningRegression
         var freight=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),
             CityDistrictPlan.Empty.Assign(industry.Centre,465,DistrictPolicy.Relocate).Advance(800),true);
         relocated=freight.Relocated;
+        var released=a.Parcels.Where((p,i)=>p.Lot.Buildings.Where((b,j)=>b.Kind==CityBuildingKind.Factory &&
+            freight.Parcels[i].Lot.Buildings[j].Kind!=CityBuildingKind.Factory).Any()).ToArray();
+        foreach(var parcel in a.Parcels.Where((p,i)=>p.Lot.Buildings.Where((b,j)=>b.Kind!=CityBuildingKind.Factory &&
+            freight.Parcels[i].Lot.Buildings[j].Kind==CityBuildingKind.Factory).Any()))
+        {
+            Test((parcel.Centre-industry.Centre).Length>465,"new plant returned to the restricted district");
+            Test(released.Any(source=>{
+                double outward=(parcel.Centre-city.Site.Centre).Length-(source.Centre-city.Site.Centre).Length;
+                return outward>100 || outward>0 && (parcel.Centre-source.Centre).Length>100 &&
+                    parcel.Freight>=67 && parcel.Freight>source.Freight;
+            }),"plant moved inward or a constrained waterfront received a worse freight connection");
+        }
         int Factories(ZoningAndLandValueEngine roll)=>roll.Parcels.Sum(p=>p.Lot.Buildings.Count(b=>b.Kind==CityBuildingKind.Factory));
         Test(Factories(freight)==Factories(a),"industry vanished without replacement");
         Console.WriteLine($"Zoning parcels={a.Parcels.Length} improved={greener} quieter={quieter} protected={protectedCount} works={permits} towers={highrises} moved={relocated}");

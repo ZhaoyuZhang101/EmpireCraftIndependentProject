@@ -279,7 +279,7 @@ namespace Orbis.Flat
             // Pair worksites before processing either lot. A newly opened
             // factory cannot become a source in the same reconstruction.
             var reserved=new HashSet<CityBuilding>();
-            var receivers=new List<(int index,CityBuilding shell,double score)>();
+            var receivers=new List<(int index,int slot,CityBuilding shell,double radius,double score)>();
             for(int i=0;i<Parcels.Length;i++)
             {
                 ref var p=ref Parcels[i];
@@ -287,26 +287,49 @@ namespace Orbis.Flat
                    p.Freight<33 || p.District.Policy!=DistrictPolicy.Inherit)continue;
                 double distance=(p.Centre-city.Site.Centre).Length;
                 if(distance<520)continue;
-                foreach(var b in p.Lot.Buildings)
+                for(int slot=0;slot<p.Lot.Buildings.Count;slot++)
+                {
+                    var b=p.Lot.Buildings[slot];
                     if(b.Width>=12 && b.Depth>=9 && b.Kind is CityBuildingKind.Slab or CityBuildingKind.Midrise or CityBuildingKind.Rowhouse)
-                        receivers.Add((i,b,distance*.056+p.Freight-.63*p.Value));
+                        receivers.Add((i,slot,b,distance,distance*.056+p.Freight-.63*p.Value));
+                }
             }
-            receivers.Sort((x,y)=>x.score==y.score?x.index.CompareTo(y.index):y.score.CompareTo(x.score));
-            int destination=0;
+            receivers.Sort((x,y)=>x.score!=y.score ? y.score.CompareTo(x.score) :
+                x.index!=y.index ? x.index.CompareTo(y.index) : x.slot.CompareTo(y.slot));
+            int first=0;
             foreach(var p in Parcels)
             {
-                if(!p.CanRebuild || destination>=receivers.Count)continue;
+                if(first>=receivers.Count)break;
+                if(!p.CanRebuild)continue;
                 bool required=p.District.Policy==DistrictPolicy.Relocate;
                 if(!required && (p.District.Policy!=DistrictPolicy.Inherit || !Districts.Renewal || p.Value<69))continue;
                 foreach(var b in p.Lot.Buildings)
                 {
-                    if(destination>=receivers.Count)break;
+                    if(first>=receivers.Count)break;
                     if(b.Kind!=CityBuildingKind.Factory || reserved.Contains(b))continue;
+                    // A high scoring platform can be too close for this plant
+                    // but usable for another. Keep it in the pool and continue
+                    // looking for a site beyond the normal 100 m outer buffer.
+                    double radius=(p.Centre-city.Site.Centre).Length;
+                    int destination=-1,peripheral=-1;
+                    for(int k=first;k<receivers.Count;k++)
+                    {
+                        var site=receivers[k];
+                        if(site.radius<=radius || reserved.Contains(site.shell))continue;
+                        if(site.radius>radius+100){destination=k;break;}
+                        // A port or peninsula can run out of buildable land on
+                        // its outer rim. An explicit order can instead follow the
+                        // rim to a better freight node outside the policy area.
+                        if(!required || peripheral>=0)continue;
+                        ref var node=ref Parcels[site.index];
+                        if(node.Freight>=67 && node.Freight>p.Freight && (node.Centre-p.Centre).Length>100)
+                            peripheral=k;
+                    }
+                    if(destination<0)destination=peripheral;
+                    if(destination<0)break;
                     var target=receivers[destination];
-                    ref var suburban=ref Parcels[target.index];
-                    if((suburban.Centre-city.Site.Centre).Length<=(p.Centre-city.Site.Centre).Length+100)continue;
-                    destination++;
                     reserved.Add(target.shell);reserved.Add(b);
+                    while(first<receivers.Count && reserved.Contains(receivers[first].shell))first++;
                     int worked=Progress(p);
                     bool built=Ready(target.shell,worked,20);
                     if(!Ready(b,worked,20) || !built)continue;
