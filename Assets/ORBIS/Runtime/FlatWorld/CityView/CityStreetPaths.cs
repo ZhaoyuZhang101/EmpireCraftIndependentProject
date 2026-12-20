@@ -138,6 +138,7 @@ namespace Orbis.Flat
             // only empty buffers in the time-sliced shore pass. Neither
             // A* nodes nor a graph exist at this point.
             readonly Connection[][] pairs;
+            readonly int pairBudget;
             int readyPairs;
 #if UNITY_EDITOR
             internal int UsedPairs {get;private set;}
@@ -157,7 +158,11 @@ namespace Orbis.Flat
                 int reserve=rows+(rows+7)/8;
                 Id=new(reserve);
                 keys=new(reserve);
-                if(rows>=8192)pairs=new Connection[Math.Min(16384,rows*5/8)][];
+                if(rows>=8192)
+                {
+                    pairs=new Connection[reserve][];
+                    pairBudget=Math.Min(16384,rows*5/8);
+                }
                 Local=new(reserve);
                 Links=new(reserve);
                 localIds=new int[reserve];
@@ -213,24 +218,28 @@ namespace Orbis.Flat
             // would allocate and copy the same array on every incident edge.
             // AddPartialConnection keeps the first slot and the latest cost
             // for duplicates. Reproduce that order even for a reverse repeat.
-            internal int ConnectPavements(List<PointNode> vertices)
+            internal int ReserveConnections(out Connection[][] slots)
             {
                 int reserved=0;
-                for(int i=0;i<vertices.Count;i++)
+                // Reuse the outer table too. Dense cities have enough rows
+                // to reserve most individual arrays on the approach.
+                slots=pairs;
+                if(slots==null || slots.Length<Local.Count)Array.Resize(ref slots,Local.Count);
+                for(int i=0;i<Local.Count;i++)
                 {
-                    if(i>=degrees.Length || degrees[i]==0)continue;
-                    if(degrees[i]==2 && readyPairs>0)
-                    {
-                        vertices[i].connections=pairs[--readyPairs];
-                        pairs[readyPairs]=null;
+                    if(i>=degrees.Length || degrees[i]==0){slots[i]=null;continue;}
+                    if(degrees[i]!=2 || slots[i]==null)slots[i]=new Connection[degrees[i]];
 #if UNITY_EDITOR
-                        UsedPairs++;
+                    else UsedPairs++;
 #endif
-                    }
-                    else vertices[i].connections=new Connection[degrees[i]];
                     reserved+=degrees[i];
                     degrees[i]=0;
                 }
+                return reserved;
+            }
+
+            internal void ConnectPavements(List<PointNode> vertices)
+            {
                 void Add(int from,int to,uint cost)
                 {
                     var end=vertices[to];
@@ -260,7 +269,6 @@ namespace Orbis.Flat
                 }
                 // ReplacePointGraph calls PointGraph.RebuildNodeLookup
                 // (including connection lengths) before publishing the graph.
-                return reserved;
             }
 
             internal int LocalIndex(CityPoint p)=>
@@ -283,7 +291,7 @@ namespace Orbis.Flat
             internal void Append(CityPoint a,CityPoint b,bool dry)
             {
                 Pieces[count++]=dry ? (b,Vertex(a),Vertex(b),PavementCost(a,b)) : (b,-1,-1,0u);
-                if(dry && pairs!=null && readyPairs<pairs.Length)pairs[readyPairs++]=new Connection[2];
+                if(dry && readyPairs<pairBudget)pairs[readyPairs++]=new Connection[2];
             }
         }
 
@@ -356,12 +364,28 @@ namespace Orbis.Flat
             {
                 if (footways == null) return;
                 int covered=draft?.InRange(origin)==true ? prefix : 0;
-                for(int row=0;row<footways.Count;row++)
+                int rows=footways.Count;
+                for(int row=0;row<rows;row++)
                 {
                     byte range=row<covered ? draft.Range[row] : (byte)0;
                     if(range==2)continue;
                     var (a,b,_)=footways[row];
                     bool inside=range==1;
+                    if(inside && barrier==null)
+                    {
+                        // Every piece of an inner chord is in range, even
+                        // after motion. Wet pieces have no welds. Preserve
+                        // exact endpoint order even across a wet interval.
+                        var from=a;
+                        int end=draft.Offset[row+1];
+                        for(int i=draft.Offset[row];i<end;i++)
+                        {
+                            ref readonly var part=ref draft.Pieces[i];
+                            if(part.x>=0)accept(row,from,part.end,part.x,part.y,part.cost);
+                            from=part.end;
+                        }
+                        continue;
+                    }
                     if (!inside && CityGeometry.SegmentDistance(origin,a,b,out _) > 550) continue;
                     uint wet=water!=null && row<water.Length ? water[row] : 0;
                     bool cached=row<prefix;
@@ -374,7 +398,7 @@ namespace Orbis.Flat
                         var p = cached ? piece.end : CityPoint.Lerp(a,b,j/(double)steps);
                         if ((inside || (p-origin).Length <= 610 && (last-origin).Length <= 610) &&
                             ((wet&KnownShore)==0 ? closed==null || !closed(last,p)
-                                 : (wet&(1u<<(j-1)))==0 && !barrier(last,p)))
+                                 : (wet&(1u<<(j-1)))==0 && (barrier==null || !barrier(last,p))))
                         {
                             accept(row,last,p,cached?piece.x:-1,cached?piece.y:-1,
                                 cached?piece.cost:PavementCost(last,p));
@@ -405,7 +429,7 @@ namespace Orbis.Flat
                     int x=draft.LocalIndex(a),y=draft.LocalIndex(b);
                     if(x<0 || y<0 || x==y)continue;
                     byte shore=i<draft.CrossingShore.Length?draft.CrossingShore[i]:(byte)0;
-                    if(shore==0 ? closed!=null && closed(a,b) : shore==2 || barrier(a,b))continue;
+                    if(shore==0 ? closed!=null && closed(a,b) : shore==2 || barrier!=null && barrier(a,b))continue;
                     draft.AdmitCrossing(x,y,(uint)Math.Ceiling((CityPoint.Distance(a,b)+2.5)*1000));
                 }
                 capacity=Math.Max(128,draft.Local.Count);
@@ -491,17 +515,23 @@ namespace Orbis.Flat
                     }
                     else if(draft.Local.Count!=0)
                     {
+                        int reserved;
                         using(registerNodes.Auto())
                         {
                             // This work item owns the graph. A* reserves its path
                             // storage once in weld order, while the main thread
                             // populates directed widths using only local indices.
                             int slot=0,previous=-1;
+                            Connection[][] slots;
                             var allocation=engine.AllocateNodes(g.nodes,draft.Local.Count,
                                 ()=>new PavementNode(slot++),1);
                             try
                             {
                                 Unity.Jobs.JobHandle.ScheduleBatchedJobs();
+                                // A* is allocating its own nodes. Prepare only
+                                // empty connection slots on this thread. The
+                                // job touches neither the draft nor this table.
+                                reserved=draft.ReserveConnections(out slots);
                                 for(int i=0;i<draft.Local.Count;i++)
                                 {
                                     var at=draft.Local[i];
@@ -517,10 +547,13 @@ namespace Orbis.Flat
                             }
                             finally { allocation.Complete(); }
                             for(int i=0;i<draft.Local.Count;i++)
-                                points.Add(g.AddNode(g.nodes[i],draft.Local[i].key));
+                            {
+                                var node=g.AddNode(g.nodes[i],draft.Local[i].key);
+                                node.connections=slots[i];
+                                points.Add(node);
+                            }
                         }
-                        int reserved;
-                        using(connectNodes.Auto())reserved=draft.ConnectPavements(points);
+                        using(connectNodes.Auto())draft.ConnectPavements(points);
                         for(int i=draft.Links.Count-draft.CrossingCount;i<draft.Links.Count;i++)
                         {
                             var e=draft.Links[i];

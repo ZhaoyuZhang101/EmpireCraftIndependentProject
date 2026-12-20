@@ -318,6 +318,10 @@ namespace Orbis.Flat
             return false;
         }
 
+        static readonly Unity.Profiling.ProfilerMarker footCensus=new("ORBIS.Footpaths.Census");
+        static readonly Unity.Profiling.ProfilerMarker footQueue=new("ORBIS.Footpaths.Queue");
+        static readonly Unity.Profiling.ProfilerMarker footResidents=new("ORBIS.Footpaths.Residents");
+        static readonly Unity.Profiling.ProfilerMarker footNames=new("ORBIS.Footpaths.Names");
         void DrawPeople()
         {
             WalkersDrawn = BuildersDrawn = 0;
@@ -351,11 +355,16 @@ namespace Orbis.Flat
                         max=Mathf.Max(max,scale);
                     }
                 IndexStreetWalls();
+                // Test the live gate and wall collections at activation, after
+                // indexing both districts. In a city with no such obstacles
+                // the same predicate is false for every surveyed kerb.
+                bool clear=rings.Count==0 && courts.Count==0 && (closedSides==0 || decks.Count==0)
+                    && (streetWalls==null || streetWalls.Count==0);
                 CityStreetPaths.PavementDraft prepared=null;
                 var water=upcomingPavement?.Consume(this,out prepared);
                 routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,BlockedFootpath,footways,crossings,
                     walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks,
-                    water,FootpathBarrier,prepared);
+                    water,clear ? null : FootpathBarrier,prepared);
                 upcomingPavement=null;
                 occupiedWalks.Clear();
                 continuingWalks.Clear();
@@ -368,7 +377,8 @@ namespace Orbis.Flat
             {
                 if(continuingWalks.Count==0)
                 {
-                    if(residents.Count==0 && routes.Searches>=6)PrepareNames();
+                    if(residents.Count==0 && routes.Searches>=6)
+                        using(footNames.Auto())PrepareNames();
                     foreach(var r in residents)r.Drawn=false;
                     DrawPendingRepairShift();
                     return;
@@ -377,7 +387,7 @@ namespace Orbis.Flat
             else
             {
                 if(routes.Routes.Count==0 && residents.Count==0){ForgetNames();return;}
-                Census();
+                using(footCensus.Auto())Census();
                 if(namingTown!=null)ForgetNames();
                 continuingWalks.Clear();
                 if(residents.Count==0)return;
@@ -390,7 +400,8 @@ namespace Orbis.Flat
             AttendFold();
             bool nightMarket = night && Town.HasNightMarket;
             int cap = !night ? residents.Count : nightMarket ? (residents.Count+1)/2 : (residents.Count+7)/8;
-            QueueOnStreet();
+            using(footQueue.Auto())QueueOnStreet();
+            using var movement=footResidents.Auto();
             ClearWalkers();
             for (int i=0;i<residents.Count;i++)
             {

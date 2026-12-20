@@ -253,18 +253,22 @@ namespace Orbis.Flat
             var origin=view.Frame.Centre;
             var focus=site.Offset(new Vector2(-1.65f,1.15f)*CityViewTerrain.TownMetresPerCityMetre);
             await CentreOn(focus,ppt*3.05f);
-            Check(view.ValidationSurvey==ready && view.ValidationTransit==null && Graphs()==0 && view.Riders.Count==0,
+            Check(view.ValidationSurvey==ready && view.ValidationTransit==null && Graphs()==0 && view.Riders.Count==0 &&
+                !view.ValidationFootpaths && view.ResidentCount==0 && view.RouteSearches==0 &&
+                !AstarPath.active.data.graphs.Any(g=>g?.name=="ORBIS · residential footpaths"),
                 "approach installed a service");
             int tests=view.PavementTests;
             nav.BeginTownView(focus,ppt*3.5f,app.CalendarDay);
             await Wait(()=>view.Frame.PixelsPerMetre>=3.2f,"activation threshold",8);
-            Check(view.ValidationFootpaths && view.ValidationTransit==null && Graphs()==0,"missed footpath-only frame");
+            Check(view.ValidationFootpaths && view.ValidationTransit==null && Graphs()==0 && view.RouteSearches==2 &&
+                AstarPath.active.data.graphs.Count(g=>g?.name=="ORBIS · residential footpaths")==1,
+                "missed footpath-only frame or the initial pair of requests");
             int hot=view.PavementTests-tests;
             var sidewalks=view.CompareSidewalks();
             Report($"PAVEMENTS nodes={sidewalks.n} cold={sidewalks.cold} at-wheel={hot} slots={view.SlotsOnApproach} equal={sidewalks.equal} prepared={view.PreparedSlices}");
             Report($"POINTS site={site.Key} initialSlots={view.SlotsOnApproach} nodes={sidewalks.n} sameArray={view.KeptFootpathArray} "+
                 $"selectMs={view.FootpathSelectMs:F3} installMs={view.FootpathInstallMs:F3} reservedConnections={view.ReservedConnections} "+
-                $"pairBuffers={view.PreparedPairBuffers} candidates={view.TripCandidates}");
+                $"pairBuffers={view.PreparedPairBuffers} candidates={view.TripCandidates} firstQueries={view.RouteSearches}");
             Check(view.ReservedConnections>0 && view.TripCandidates>0,"no pavement links or destinations on approach");
             if(sidewalks.n>8192)Check(view.PreparedPairBuffers>0 && view.PreparedPairBuffers<=16384,
                 "missing or unbounded dense kerb buffer preparation");
