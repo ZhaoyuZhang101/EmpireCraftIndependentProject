@@ -66,6 +66,7 @@ namespace Orbis.Flat
         internal struct StreetTiming
         {
             internal long total,adjacent,plants,walk,ride,bytes,tree,grass,wild;
+            internal long paving,scene,buildings,walls;
             // Absolute offsets within one game frame. A camera can be skipped
             // or render twice in the Editor, so record the number of passes.
             internal long tickStart,tickEnd,cull,rendered,afterRender;
@@ -83,9 +84,10 @@ namespace Orbis.Flat
             internal double AfterRenderMs=>Ms(afterRender);
             internal const string Columns="streetTicks,tickMs,adjacentMs,plantsMs,walkMs,rideMs,streetBytes,"+
                 "TreeRebuildMs,GrassRebuildMs,CityTickMs,WildlifeMs,ShadowDraws,TreeInstances,TerrainTris,PromotedMeshes,ReleasedMeshes,PendingMeshes,"+
-                "StreetStartOffsetMs,StreetEndOffsetMs,PreCullOffsetMs,PostRenderOffsetMs,PostRenderToSampleMs,CameraPasses";
+                "StreetStartOffsetMs,StreetEndOffsetMs,PreCullOffsetMs,PostRenderOffsetMs,PostRenderToSampleMs,CameraPasses,"+
+                "PavingMs,SceneJobsMs,BuildingsMs,WallsMs";
             internal string Csv=>FormattableString.Invariant(
-                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending},{StreetStartMs:F4},{StreetEndMs:F4},{CullMs:F4},{RenderedMs:F4},{AfterRenderMs:F4},{cameraPasses}");
+                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending},{StreetStartMs:F4},{StreetEndMs:F4},{CullMs:F4},{RenderedMs:F4},{AfterRenderMs:F4},{cameraPasses},{Ms(paving):F4},{Ms(scene):F4},{Ms(buildings):F4},{Ms(walls):F4}");
         }
         internal sealed class StreetMeter:IDisposable
         {
@@ -163,7 +165,11 @@ namespace Orbis.Flat
                     case "start":
                         if(sample.count==0)sample.tickStart=t-origin;
                         start=t;allocated=GC.GetAllocatedBytesForCurrentThread();break;
-                    case "adjacent": section=t;break;
+                    case "paving": section=t;break;
+                    case "scene": sample.paving+=t-section;section=t;break;
+                    case "buildings": sample.scene+=t-section;section=t;break;
+                    case "walls": sample.buildings+=t-section;section=t;break;
+                    case "adjacent": sample.walls+=t-section;section=t;break;
                     case "plants": sample.adjacent+=t-section;section=t;break;
                     case "walk": sample.plants+=t-section;section=t;break;
                     case "transit": sample.walk+=t-section;section=t;break;

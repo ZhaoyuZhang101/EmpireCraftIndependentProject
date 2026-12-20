@@ -114,11 +114,13 @@ namespace Orbis.Flat
             site = focus;
             Town = town ?? Town;
             frame = new CityStreetFrame(nav, camera, site, ppm);
+            ProfileStreetPhase("paving");
             using (timePaving.Auto())
             {
                 StageOutfits();
                 PrepareStreets();
             }
+            ProfileStreetPhase("scene");
             if (!streetBed && !pavingFailed) { ProfileStreetPhase("end"); return; }
             float target = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StartPpm, 2.15f, ppm));
             fade = Mathf.MoveTowards(fade, target, Mathf.Min(.16f, dt * 5));
@@ -167,8 +169,10 @@ namespace Orbis.Flat
                 DrawLabour();
                 DrawFold();
             }
+            ProfileStreetPhase("buildings");
             using (timeBuildings.Auto())
                 DrawLots();
+            ProfileStreetPhase("walls");
             using (timeWalls.Auto())
             {
                 DrawWalls(maps.SiegeOf(site.Key),dt);
