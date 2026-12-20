@@ -190,6 +190,12 @@ namespace Orbis.Flat
                 room.Load(snapshot);
                 Check(room.ActorCount==4 && snapshot.Occupants.All(o=>o.Soldier is TownSoldier member &&
                     member.CorpsId==unit.id && !view.PostedOutside(member)),"watchtower reused a sentry or civilian");
+                float gap=1;
+                for(int i=0;i<room.ActorCount;i++)
+                for(int j=0;j<i;j++)
+                    gap=Mathf.Min(gap,Vector2.Distance(room.ViewportPosOfOccupantHead(i),room.ViewportPosOfOccupantHead(j)));
+                Check(gap>.065f,"overlapping arms-rack sentries");
+                Report($"TOWER distinct={room.ActorCount} nearestHeads={gap:F3}");
                 DutyInteriorShot("gate-duty-tower",room.Texture);
                 unit.task="march";
                 room.Tick(.04f);

@@ -99,9 +99,13 @@ namespace Orbis.Flat
                 case BuildingInteriorKind.Watchtower:
                     return station switch
                     {
-                        InteriorStationKind.WatchMap => (new Vector3(0.10f, 0.04f, 1.30f), 0f, false),
-                        InteriorStationKind.WeaponRack => (new Vector3(-2.05f, 0.04f, 1.25f), 135f, false),
-                        InteriorStationKind.HearthStove => (new Vector3(1.85f, 0.04f, -0.35f), -65f, false),
+                        InteriorStationKind.WatchMap => (new Vector3(0.10f, 0.04f, 1.72f), 0f, false),
+                        // The second attendant takes the other end of the
+                        // rack. Leave a shield width at the table and stove.
+                        InteriorStationKind.WeaponRack => slotIndex<3
+                            ? (new Vector3(-1.96f, 0.04f, 1.17f), 155f, false)
+                            : (new Vector3(-3.35f, 0.04f, 1.17f), -155f, false),
+                        InteriorStationKind.HearthStove => (new Vector3(1.62f, 0.04f, -0.65f), -105f, false),
                         _ => (new Vector3(-1.1f + slotIndex * 0.9f, 0.04f, -0.55f), 10f, false)
                     };
 
