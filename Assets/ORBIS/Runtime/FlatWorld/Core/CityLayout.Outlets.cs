@@ -137,12 +137,13 @@ namespace Orbis.Flat
             }
         }
 
-        internal int FinishOutlets(CityGrowth city,CityParcelIndex property)
+        internal int FinishOutlets(CityGrowth city,CityParcelIndex property,bool unjoined=false)
         {
             var g=city.Graph;
             if(city.Era<5 || city.Site.UnwalledVillage || city.Contracts!=null)return 0;
             int changed=0;
             var chain=new List<int>();
+            List<(int start,int stop)> waiting=null;
             foreach(var n in g.Nodes)
             {
                 if(g.StreetDegree(n.Id)!=1)continue;
@@ -150,7 +151,7 @@ namespace Orbis.Flat
                 var tip=n.P;
                 int node=n.Id,last=-1;
                 double length=0;
-                int pending=0;
+                int pending=0,cut=n.Id;
                 double empty=0;
                 while(true)
                 {
@@ -176,7 +177,7 @@ namespace Orbis.Flat
                        (!city.Station.HasValue || CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)>=50) &&
                        g.Reserves?.Blocked(a,b,20)!=true)
                     {
-                        pending++;
+                        pending++;cut=next;
                         empty=length;
                     }
                     chain.Add(arm.Id);
@@ -197,8 +198,39 @@ namespace Orbis.Flat
                 {
                     int id=chain[i];
                     g.Edges[id].Class=(i<pending?length:length-empty)<75?StreetClass.Street:StreetClass.Trunk;
-                    if(i<pending)(outlets??=new Dictionary<int,CityPoint>())[id]=tip;
+                    if(i<pending && !unjoined)(outlets??=new Dictionary<int,CityPoint>())[id]=tip;
                     changed++;
+                }
+                if(pending!=0 && unjoined)(waiting??=new List<(int,int)>()).Add((n.Id,cut));
+            }
+            // An occupied block cannot join a motorway. Give it access
+            // as soon as a founding axis becomes an ordinary through road.
+            // A new tee may split the survey: reserve only the live outer
+            // tail, never the piece that now carries the last front door.
+            if(changed!=0 && unjoined)changed+=RetireDetachedStreets(city,property,out _);
+            if(waiting!=null)foreach(var (start,stop) in waiting)
+            {
+                chain.Clear();
+                int at=start,previous=-1;
+                double length=0;
+                while(at!=stop && g.StreetDegree(at)==(previous<0?1:2))
+                {
+                    StreetEdge road=null;
+                    foreach(int id in g.Nodes[at].Edges)
+                    {
+                        var e=g.Edges[id];
+                        if(e.Alive && id!=previous && e.Class!=StreetClass.Rail){road=e;break;}
+                    }
+                    if(road==null || road.Era!=0 || road.Bridge || road.Class!=StreetClass.Trunk &&
+                       road.Class!=StreetClass.Street)break;
+                    chain.Add(road.Id);
+                    length+=(g.PA(road)-g.PB(road)).Length;
+                    previous=road.Id;at=road.A==at?road.B:road.A;
+                }
+                foreach(int id in chain)
+                {
+                    if(at!=stop && length<75)g.Edges[id].Class=StreetClass.Street;
+                    (outlets??=new Dictionary<int,CityPoint>())[id]=g.P(start);
                 }
             }
             return changed;

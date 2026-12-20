@@ -654,7 +654,7 @@ namespace Orbis.Flat
             // First discard the cut-off grid, before a walk and its
             // landscaping can count as the street's own destination.
             removed+=CompleteAvenueBends(city,property);
-            removed+=JoinDetachedGrids(city,property);
+            removed+=JoinDetachedGrids(city,property,out bool unjoined);
             removed+=FitCroppedCrossStreets(city,property);
             removed+=city.PruneEmptyRimLoops(g,city.Field,property,heritageIndex,this);
             removed+=city.RetireShoreTips(this,property,heritageIndex);
@@ -693,7 +693,7 @@ namespace Orbis.Flat
                 narrowed=removed==0?0:city.PruneConnectedStubs(property,extend:false);
                 removed+=narrowed;
             }while(narrowed!=0 || retired!=0);
-            removed+=FinishOutlets(city,property);
+            removed+=FinishOutlets(city,property,unjoined);
             return removed;
         }
 

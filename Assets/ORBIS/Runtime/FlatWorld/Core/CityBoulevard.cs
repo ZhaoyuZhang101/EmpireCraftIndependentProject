@@ -314,10 +314,12 @@ namespace Orbis.Flat
                     return false;
                 }
                 double r=g.BendRadius(node.Id,a,b);
-                if(r+.0001>=(a.Class==StreetClass.Expressway?BeltMinimum:AvenueMinimum) ||
-                    Protected(before) || Protected(after))continue;
+                if(r+.0001>=(a.Class==StreetClass.Expressway?BeltMinimum:AvenueMinimum))continue;
                 var kind=r+.0001<AvenueMinimum?StreetClass.Street:StreetClass.Arterial;
-                Mark(a.Id);Mark(b.Id);
+                // The landing or slip protects its immediate approach.
+                // Let the other side of a tight bend resume local width.
+                if(!Protected(before))Mark(a.Id);
+                if(!Protected(after))Mark(b.Id);
                 void Mark(int id){if(!narrow.TryGetValue(id,out var old) || kind<old)narrow[id]=kind;}
             }
             foreach(var item in narrow)g.Edges[item.Key].Class=item.Value;

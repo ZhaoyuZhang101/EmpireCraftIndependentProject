@@ -4,7 +4,7 @@ using Orbis.Flat;
 
 internal static class CityBoulevardRegression
 {
-    sealed class Peninsula : ICityCoastalGround
+    internal sealed class Peninsula : ICityCoastalGround
     {
         readonly double phase;
         public Peninsula(double theta){phase=theta;}
@@ -47,6 +47,7 @@ internal static class CityBoulevardRegression
         CheckClippedBypass();
         CheckUnservedFragments();
         CheckOccupiedWard();
+        CheckOutletWard();
         CheckWardAprons();
         CheckBypassHomes();
         CheckBypassApproach();
@@ -59,6 +60,7 @@ internal static class CityBoulevardRegression
         CheckStationFronts();
         CheckThroughWidths();
         CheckClippedTurn();
+        CheckProtectedBend();
         CheckGridArcs();
         CheckOverlappingApproaches();
         CheckTightGridTurns();
@@ -548,6 +550,60 @@ internal static class CityBoulevardRegression
         }
     }
 
+    // A reserved E0 axis can become the only public road to an occupied
+    // district. Its new tee must be visible even before the outlet is paid.
+    static void CheckOutletWard()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(bool longer in new[]{false,true})
+        {
+            var site=new CitySite{Terrain=new WardTerrain(),HalfExtent=600};
+            var city=new CityGrowth(site){Era=5};
+            var g=city.Graph;g.PlanEra=5;
+            void Road(CityPoint a,CityPoint b,StreetClass kind,byte era)=>
+                g.Insert(reverse?b:a,reverse?a:b,kind,era);
+            var a=new CityPoint(0,-160);var b=new CityPoint(0,160);
+            Road(a,default,StreetClass.Street,2);
+            Road(default,b,StreetClass.Street,2);
+            city.Walls.Add(new CityWall{Demolished=true,RingStreet=new(){a,default,b}});
+            var axis=new CityPoint(1,0);
+            var near=axis*266;var tip=longer?axis*370:near;
+            Road(default,near,StreetClass.Expressway,0);
+            if(longer)Road(near,tip,StreetClass.Expressway,0);
+            var tee=axis*216;var entry=tee+axis.Perp*100;var end=entry+axis.Perp*100;
+            Road(entry,end,StreetClass.Street,4);
+            var home=new CityLot{Zone=CityZone.Industry};
+            var door=entry+new CityPoint(14,45);
+            home.Buildings.Add(new CityBuilding{Centre=door,Width=12,Depth=8,Axis=axis,
+                Kind=CityBuildingKind.Workshop,Footprint=CityGeometry.Quad(door,axis,6,4)});
+            var layout=new CityLayout();
+            layout.Lots.Add(home);
+            layout.FinishApproaches(city);
+            int At(CityPoint p)=>g.FindNode(p,.001);
+            if(At(tee)<0 || !g.Connected(At(tee),At(default)) || !g.Connected(At(tee),At(entry)) ||
+               !g.Connected(At(entry),At(end)) || !g.Connected(At(tee),At(near)) ||
+               longer && !g.Connected(At(near),At(tip)) || g.Degree(At(tee))!=3)
+                throw new Exception("outlet ward lost its original axis or access");
+            foreach(var e in g.Edges)
+            {
+                bool tail=e.Alive && e.Era==0 && Math.Min(g.PA(e).X,g.PB(e).X)>215;
+                if(layout.SurveyedOutlet(e.Id,out var p)!=tail || tail && (!p.Equals(tip) ||
+                    e.Class!=(longer?StreetClass.Trunk:StreetClass.Street)))
+                    throw new Exception("reserved the wrong half of an outlet");
+            }
+            var bytes=g.Encode();
+            byte[] Raster(CityPoint[] paid)=>CityMapRaster.Render(city,layout,256,128,true,windowCentre:tee,openOutlets:paid);
+            var closed=Raster(null);var paid=Raster(new[]{tip});
+            bool Changed(int x,int y)=>!closed.AsSpan(4*((128+y)*256+128+x),3)
+                .SequenceEqual(paid.AsSpan(4*((128+y)*256+128+x),3));
+            if(Changed(-40,0) || Changed(0,35) || !Changed(32,0) ||
+                !Raster(null).SequenceEqual(closed) || layout.FinishApproaches(city)!=0 ||
+                !bytes.SequenceEqual(g.Encode()) || !Raster(new[]{tip}).SequenceEqual(paid) ||
+                !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
+                throw new Exception("payment or reprint altered a working district");
+        }
+    }
+
     static void CheckWardAprons()
     {
         // A surveyed lot outline can overlap an existing turning head.
@@ -942,18 +998,48 @@ internal static class CityBoulevardRegression
         }
     }
 
+    static void CheckProtectedBend()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(bool bridge in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new WardTerrain(),HalfExtent=500}){Era=5};
+            var g=city.Graph;
+            var a=new CityPoint(-54,0);var b=new CityPoint(-17,0);var c=new CityPoint(0,18);
+            var kind=bridge?StreetClass.Arterial:StreetClass.Expressway;
+            StreetEdge Road(CityPoint x,CityPoint y,StreetClass width)=>
+                g.Edges[g.Insert(reverse?y:x,reverse?x:y,width,4).Single()];
+            var deck=Road(a,b,kind);deck.Bridge=bridge;
+            var landing=Road(b,default,kind);
+            var local=Road(default,c,kind);
+            if(!bridge)
+            {
+                var ramp=Road(b,new CityPoint(-58,11),StreetClass.Street);
+                if(!g.IsSlipArm(ramp,g.FindNode(b,.01)))throw new Exception("missing slip arm fixture");
+            }
+            var before=g.Edges.Select(e=>(g.PA(e),g.PB(e),e.Bridge,e.Alive)).ToArray();
+            if(city.LimitBends()!=1 || deck.Class!=kind || landing.Class!=kind ||
+               local.Class!=StreetClass.Street || city.LimitBends()!=0 ||
+               !before.SequenceEqual(g.Edges.Select(e=>(g.PA(e),g.PB(e),e.Bridge,e.Alive))))
+                throw new Exception("lost a landing or extended its protected width around a tight bend");
+        }
+    }
+
     static void CheckClippedTurn()
     {
-        foreach(string mode in new[]{"open","reverse","modern","shore","pinch","rail-root","verge","skinny","away","old","gate","bridge",
+        foreach(string mode in new[]{"open","reverse","modern","short","short-reverse","short-modern",
+            "shore","pinch","rail-root","verge","skinny","away","old","gate","bridge",
             "water","cliff","border","second","rail","roof","reserve","farm","proximity","station","twin"})
         {
             var ground=new WardTerrain{Limit=mode=="second"?"":mode};
             ground.StreetGround=mode=="second"?new WardTerrain{Limit="water"}:ground;
             var city=new CityGrowth(new CitySite{Terrain=ground,HalfExtent=500}){Era=5};
-            var g=city.Graph;g.PlanEra=5;g.LimitedFrontage=mode!="modern";
-            bool reverse=mode=="reverse";
-            var first=new CityPoint(10,mode=="modern"?21:mode=="skinny"?2:10);
-            var last=new CityPoint(45,0);
+            var g=city.Graph;g.PlanEra=5;g.LimitedFrontage=mode!="modern" && mode!="short-modern";
+            bool reverse=mode=="reverse" || mode=="short-reverse";
+            bool wide=mode is "open" or "reverse" or "modern";
+            bool tight=mode is "short" or "short-reverse" or "short-modern";
+            var first=new CityPoint(10,wide?44:mode=="short-modern"?21:mode=="skinny"?2:10);
+            var last=new CityPoint(wide?54:45,0);
             var rear=new CityPoint(10,90);
             var far=new CityPoint(mode=="away"?-85:140,0);
             void Avenue(CityPoint p,CityPoint q,byte era)=>g.Insert(reverse?q:p,reverse?p:q,StreetClass.Arterial,era);
@@ -978,16 +1064,20 @@ internal static class CityBoulevardRegression
             if(mode=="roof")layout.Facilities.Add(new CityBuilding{Kind=CityBuildingKind.House,
                 Width=10,Depth=8,Centre=new CityPoint(27,8),Footprint=area});
             var initial=g.Encode();int begin=g.Edges.Count;
+            var approaches=g.Edges.Select(e=>(g.PA(e),g.PB(e),e.Class,e.Era,e.Alive)).ToArray();
             layout.FinishApproaches(city);
             bool narrow=mode=="shore" || mode=="verge";
-            bool expect=narrow || mode is "open" or "reverse" or "modern";
+            bool expect=narrow || wide || tight;
             if(!expect)
             {
                 if(!g.Encode().SequenceEqual(initial))throw new Exception($"incomplete or unsafe turn {mode}");
                 continue;
             }
+            if(!approaches.SequenceEqual(g.Edges.Take(begin).Select(e=>(g.PA(e),g.PB(e),e.Class,e.Era,e.Alive))))
+                throw new Exception("published approach moved or narrowed "+mode);
             int start=g.FindNode(first,.01),end=g.FindNode(last,.01);
             int prev=-1,n=start,steps=0;
+            double minRadius=double.PositiveInfinity;
             var direction=(first-rear).Normalized;
             while(n!=end && steps<14)
             {
@@ -996,14 +1086,25 @@ internal static class CityBoulevardRegression
                 var e=g.Edges[next];
                 int point=e.A==n?e.B:e.A;
                 var v=g.P(point)-g.P(n);
-                var expected=narrow?StreetClass.Street:StreetClass.Arterial;
+                var expected=wide?StreetClass.Arterial:StreetClass.Street;
+                if(prev>=0 && !narrow)
+                {
+                    double radius=g.BendRadius(n,g.Edges[prev],e);
+                    minRadius=Math.Min(minRadius,radius);
+                    if(radius<=41.01 && (v.Length>6.0001 ||
+                       radius-Math.Sqrt(radius*radius-v.Length*v.Length*.25)>.12001))
+                        throw new Exception("clipped turn overshot its chord budget "+mode);
+                }
                 if(e.Bridge || e.Class!=expected || CityPoint.Dot(direction,v.Normalized)<(narrow && steps==0?-.06:.93) ||
                     v.Length<1 || !CityAvenueConnections.DryShoulders(g,g.P(n),g.P(point),expected))
                     throw new Exception($"bad transition at {n} in {mode}");
                 steps++;n=point;direction=v.Normalized;prev=next;
             }
+            var snapshot=g.Encode();
             if(n!=end || g.Degree(end)!=2 || steps<4 || CityPoint.Dot(direction,(far-last).Normalized)<(narrow?.76:.93) ||
-                layout.FinishApproaches(city)!=0)throw new Exception("incomplete street turn "+mode);
+                wide && (minRadius<40 || minRadius>41.01) || tight && !(minRadius<40) ||
+                layout.FinishApproaches(city)!=0 || !snapshot.SequenceEqual(g.Encode()))
+                throw new Exception("incomplete street turn "+mode);
         }
     }
 

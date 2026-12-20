@@ -93,7 +93,8 @@ namespace Orbis.Flat
             if(g.Survey==null || city.Site.Twins.Length!=0 || city.Walls.Count==0)return 0;
             foreach(var wall in city.Walls)if(!wall.Demolished)return 0;
             const StreetClass kind=StreetClass.Arterial;
-            double half=g.PavedHalfWidth(kind),reach=Math.Min(72,half*9);
+            double half=g.PavedHalfWidth(kind);
+            const double reach=72;
             CityParcelIndex parcels=null;
             int count=0,original=g.Nodes.Count;
             for(int start=0;start<original;start++)
@@ -120,8 +121,8 @@ namespace Orbis.Flat
                     double x=CityPoint.Cross(b-a,v)/cross;
                     double y=CityPoint.Cross(b-a,u)/cross;
                     if(Math.Min(x,y)<half*1.55)continue;
-                    var line=Round(a,b,u,v,x,y);
-                    if(Free(line,stem,peer,kind))width=kind;
+                    var line=Round(a,b,u,v,x,y,out bool full);
+                    if(Free(line,stem,peer,kind))width=full?kind:StreetClass.Street;
                     else
                     {
                         if(!NearWater(line))continue;
@@ -145,25 +146,30 @@ namespace Orbis.Flat
                 return false;
             }
 
-            CityPoint[] Round(CityPoint a,CityPoint b,CityPoint u,CityPoint v,double x,double y)
+            CityPoint[] Round(CityPoint a,CityPoint b,CityPoint u,CityPoint v,double x,double y,out bool full)
             {
-                // Use the same setback on each side, with a straight lead
-                // on the longer arm. Six chords leave no visible sharp kink.
-                double r=Math.Min(Math.Min(x,y),half*3);
-                var p=x-r>1?a+u*(x-r):a;
-                var q=y-r>1?b+v*(y-r):b;
-                var line=new List<CityPoint>(9){a};
-                if(x-r>1)line.Add(p);
+                // Keep both published ends fixed. Allow the largest tangent
+                // arc up to the standard avenue fillet, with no sub-metre
+                // leads. A tighter corner serves the same doors as a street.
                 double angle=Math.Acos(-CityPoint.Dot(u,v));
-                double control=r*(4.0/3)*Math.Tan(angle*.25)/Math.Tan(angle*.5);
-                var c=p+u*control;var d=q+v*control;
-                for(int j=1;j<6;j++)
-                {
-                    double t=j/6.0,s=1-t;
-                    line.Add(p*(s*s*s)+c*(3*t*s*s)+d*(3*s*t*t)+q*(t*t*t));
-                }
+                double tangent=Math.Tan(angle*.5);
+                double trim=Math.Min(Math.Min(x,y),(CityGrowth.AvenueMinimum+1)*tangent);
+                double longer=Math.Max(x,y),shorter=Math.Min(x,y);
+                if(longer-trim>1e-6 && longer-trim<1.01)trim=longer-1.01;
+                if(shorter-trim>1e-6 && shorter-trim<1.01)trim=shorter-1.01;
+                double radius=trim/tangent;
+                full=radius>=CityGrowth.AvenueMinimum;
+                double sign=-Math.Sign(CityPoint.Cross(u,v));
+                var p=x-trim>1e-6?a+u*(x-trim):a;
+                var q=y-trim>1e-6?b+v*(y-trim):b;
+                var centre=p+u.Perp*(sign*radius);
+                double step=Math.Min(6/radius,2*Math.Acos(1-.118/radius));
+                int n=Math.Max(6,(int)Math.Ceiling(angle/step));
+                var line=new List<CityPoint>(n+3){a};
+                if(!p.Equals(a))line.Add(p);
+                for(int j=1;j<n;j++)line.Add(centre+(p-centre).Rotate(sign*angle*j/n));
                 line.Add(q);
-                if(y-r>1)line.Add(b);
+                if(!q.Equals(b))line.Add(b);
                 return line.ToArray();
             }
 

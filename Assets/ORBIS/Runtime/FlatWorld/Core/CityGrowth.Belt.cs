@@ -5,7 +5,8 @@ namespace Orbis.Flat
 {
     public sealed partial class CityGrowth
     {
-        const double BeltMinimum=85, AvenueMinimum=40;
+        const double BeltMinimum=85;
+        internal const double AvenueMinimum=40;
         const double BeltSetback=20;
 
         // The boundary is also a zoning mask. Where a narrow headland

@@ -111,10 +111,10 @@ namespace Orbis.Flat
 
         // Connect occupied grids first. Only then can an empty surveyed
         // fragment be identified without removing a future ring approach.
-        int JoinDetachedGrids(CityGrowth city,CityParcelIndex property)
+        int JoinDetachedGrids(CityGrowth city,CityParcelIndex property,out bool unjoined)
         {
             int joined=JoinIndustrialGrids(city,property);
-            return joined+RetireDetachedStreets(city,property);
+            return joined+RetireDetachedStreets(city,property,out unjoined);
         }
 
         // GridDistrict leaves a green belt outside the wall. On a narrow

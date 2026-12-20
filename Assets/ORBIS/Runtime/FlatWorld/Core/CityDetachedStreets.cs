@@ -111,8 +111,9 @@ namespace Orbis.Flat
         // winding lane can even have several bends before reaching a rail
         // crossing. The number of junctions doesn't prove either has access.
         // Finish at publication time, after the bridge and address surveys.
-        int RetireDetachedStreets(CityGrowth city,CityParcelIndex property)
+        int RetireDetachedStreets(CityGrowth city,CityParcelIndex property,out bool unjoined)
         {
+            unjoined=false;
             if(city.Site.Twins.Length!=0)return 0;
             var g=city.Graph;
             var district=new int[g.Nodes.Count];
@@ -200,7 +201,11 @@ namespace Orbis.Flat
                 }
             }
             if(retained>1 && largest>=3)
-                return retired+ConnectOccupiedWards(city,property,district,main);
+            {
+                int joined=ConnectOccupiedWards(city,property,district,main);
+                unjoined=joined<retained-1;
+                return retired+joined;
+            }
             return retired;
 
             bool Serves(StreetEdge e)
