@@ -57,7 +57,7 @@ public static class Program
                 RulesChecks.Alliances(); RulesChecks.RulerSchemes(); RulesChecks.Running(); RulesChecks.Empires(); RulesChecks.CultureMap();
                 RulesChecks.EmpiresArise(); RulesChecks.FullSave(); RulesChecks.RegimeVariantsCheck(); RulesChecks.NationWikiCheck();
                 RulesChecks.WealthAcrossWorlds(); RulesChecks.FeudalPowerAcrossWorlds(); RulesChecks.Scheduling(); RulesChecks.Data(); RulesChecks.Accounts(); RulesChecks.Runner(); RulesChecks.Chronicle();
-                RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.CapitalDistricts(); RulesChecks.CapitalCalendar();
+                RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.CapitalDistricts(); RulesChecks.CapitalCalendar(); RulesChecks.DistrictJourneys();
                 RulesChecks.CitySpacingAndEnvelopeChecks(); RulesChecks.DistrictMigrations(); RulesChecks.MultiProvinceSharedCityNameChecks();
                 RulesChecks.VillageIndependenceAndSuffixChecks(); RulesChecks.OpeningSettlements(); RulesChecks.NaturalProvincePolitics();
                 RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery(); RulesChecks.SiegeHungerEnds();

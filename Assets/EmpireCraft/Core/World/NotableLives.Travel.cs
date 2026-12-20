@@ -45,14 +45,32 @@ namespace EmpireCraft.Core
             return true;
         }
 
-        // The same terrain and built-bridge checks as a travelling scholar.
-        // If the bounded local search cannot reach the city, stay at home.
+        // Survey each pair in stable order. On a peninsula the same bounded
+        // search can exhaust its budget from one end only. Try the other bank
+        // in that case, and walk the very same corridor in either direction.
         public int[] Route(City a,City b)
         {
             if(!Safe(a,b))return Array.Empty<int>();
-            var path=new AW3ScholarRoute(w,a.Tile,b.Tile,AW3TravelTransportMode.FootRetinue);
+            int first=Math.Min(a.Tile,b.Tile),last=Math.Max(a.Tile,b.Tile);
+            var map=w.Map;
+            if(first==last || !Passable(first) || !Passable(last))return Array.Empty<int>();
+            var path=new AW3ScholarRoute(w,first,last,AW3TravelTransportMode.FootRetinue);
             path.Step(1024);
-            return path.Tiles??Array.Empty<int>();
+            if(!path.Finished)
+            {
+                path=new AW3ScholarRoute(w,last,first,AW3TravelTransportMode.FootRetinue);
+                path.Step(1024);
+            }
+            var tiles=path.Tiles;
+            if(tiles==null || tiles.Length<2)return Array.Empty<int>();
+            for(int i=1;i<tiles.Length;i++)
+                if(!SettlementGround.RoadEdge(map,tiles[i],tiles[i-1]))return Array.Empty<int>();
+            if(tiles[0]!=a.Tile)Array.Reverse(tiles);
+            return tiles;
+
+            bool Passable(int t) => (uint)t<(uint)map.Count &&
+                (map.Water[t]==Orbis.Flat.WaterKind.Land ||
+                map.Water[t]==Orbis.Flat.WaterKind.River && map.Buildings[t]==Orbis.Flat.Structure.Bridge);
         }
         public void CollectJourneys(List<HouseholdJourney> result)
         {

@@ -7,6 +7,47 @@ using Orbis.Flat;
 
 public static partial class RulesChecks
 {
+    // Use the same terrain and settlement census as the 512 Unity campaign.
+    // A headland can exhaust the bounded search from only one side. Neither
+    // faction is at war on the opening frame, so every foot route is two-way.
+    public static void DistrictJourneys()
+    {
+        checks=0;
+        GameData.Folder=DataFolder(); RuleData.Load(); WorldLaws.Reset();
+        PortedSystems.Reset(); PortedSystems.Enabled=true;
+        var map=FlatGenerator.Generate(512,256,"ORBIS-2D-2026",TerrainPreset.Continents,default);
+        var w=EmpireRunner.Open(map,FMath.Seed(map.Seed));
+        int pairs=0,links=0,edges=0;
+        foreach(var a in w.Cities)
+        foreach(var b in w.Cities.Where(o=>o.Id<a.Id))
+        {
+            pairs++;
+            var outward=w.Lives.Route(a,b);
+            var homeward=w.Lives.Route(b,a);
+            Check(outward.SequenceEqual(homeward.Reverse()),
+                $"mismatched journey {a.Id}/{b.Id} ({outward.Length}/{homeward.Length})");
+            if(outward.Length==0)continue;
+            links++;
+            Check(outward[0]==a.Tile && outward[^1]==b.Tile,"a trip must connect both real seats");
+            for(int i=1;i<outward.Length;i++)
+            {
+                edges++;
+                Check(SettlementGround.RoadEdge(map,outward[i-1],outward[i]) &&
+                    SettlementGround.RoadEdge(map,outward[i],outward[i-1]),"a return route crosses an impassable bank");
+            }
+        }
+        Check(links>0 && links<pairs,"keep both reachable and cut-off districts in the sample");
+        var origin=w.Cities[8]; var target=w.Cities[1];
+        var guest=WorldOps.Birth(w,"远行",Sex.Male,WorldOps.NewClan(w,"程"),origin,null,null,25);
+        Check(w.Lives.BeginAdventure(guest) && w.Lives.Travel(guest,target),"adventurer leaves the eighth district");
+        w.Month=w.Lives.For(guest).Arrival; w.Lives.Refresh();
+        Check(w.Lives.IsPresent(guest,target) && w.Lives.Travel(guest,origin),"a safe return cannot fail at the other end");
+        w.Month=w.Lives.For(guest).Arrival; w.Lives.Refresh();
+        Check(w.Lives.IsPresent(guest,origin) && !w.Lives.InTransit(guest),"the traveller is home exactly once");
+        Console.WriteLine($"PASS district return routes {pairs} pairs, {links} connected, {edges} two-way edges, {checks} checks");
+        EmpireWorld.Current=null;
+    }
+
     public static void ResidentIndex()
     {
         var map=RoadMap("resident register");
