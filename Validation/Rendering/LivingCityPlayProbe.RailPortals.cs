@@ -347,6 +347,7 @@ namespace Orbis.Flat
                     await Frames(24);
                     Capture("rail-delta-live-entry-"+key,key);
                 }
+                await CheckPaidDockAccess();
             }
             finally
             {

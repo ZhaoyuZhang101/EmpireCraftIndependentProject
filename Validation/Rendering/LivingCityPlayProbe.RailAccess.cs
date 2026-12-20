@@ -252,6 +252,79 @@ namespace Orbis.Flat
             }
         }
 
+        // Run last on the disposable research replay. The old harbour
+        // survey, a coastal tile and a paid fishing dock are distinct.
+        // Harvest the city's own trees, then let the ordinary fishing
+        // shifts buy the quay and the launch from the same stockpile.
+        static async Task CheckPaidDockAccess()
+        {
+            var town=demo.FindSiteForCity(53);
+            var city=town.City;
+            var stocks=FlatHarvestResources.Of(city.World.Map);
+            var local=stocks.CityStock(city.Id);
+            var realm=stocks.RealmStock(city.Realm.Id);
+            await CentreOn(town.Location,980);
+            await Wait(()=>demo.CityMaps.Access(town.Key)?.Railway!=null &&
+                demo.CityMaps.StreetPlan(town.Key)?.Era==5,"live harbour before construction",90);
+            var start=demo.CityMaps.Access(town.Key).Railway.Stop;
+            Check(!EC.CityGatheringSites.HasDock(city) &&
+                EC.CityGatheringSites.TryFind(city,GatheringKind.Fish,out _),"unexpected initial harbour survey");
+            int wood=local.Wood,country=realm.Wood,global=stocks.Camp.Wood,cut=0;
+            foreach(int tile in city.Tiles)
+            {
+                if(local.Wood>=20)break;
+                cut+=FlatHarvestResources.HarvestWood(city.World.Map,tile,20-local.Wood,city.Realm.Id,city.Id,out _,out _);
+            }
+            Check(local.Wood==wood+cut && realm.Wood==country+cut && stocks.Camp.Wood==global+cut,"harvest ledger");
+            double day=Math.Ceiling(Math.Max(stocks.LastGatherDay,city.World.Month*EC.EmpireRunner.DaysPerMonth));
+            EC.CityGatheringSites.AdvanceFishing(city,day,false);
+            Check(EC.CityGatheringSites.HasDock(city) && local.Wood==wood+cut-12,"dock fee");
+            EC.CityGatheringSites.AdvanceFishing(city,day+1,false);
+            Check(EC.CityGatheringSites.TryGetFishingBoat(city,out _) && local.Wood==wood+cut-20 &&
+                realm.Wood==country+cut-20 && stocks.Camp.Wood==global+cut-20,"launch fee");
+            Report($"HARBOUR #{town.Key} harvested={cut} timber={wood}+{cut}-12-8={local.Wood} dock=True launch=True");
+            await Wait(()=>demo.CityMaps.StreetPlan(town.Key)?.Layout.Facilities.Any(
+                b=>b.Kind==CityBuildingKind.FishingDock)==true,"paid quay publication",90);
+            var plan=demo.CityMaps.StreetPlan(town.Key);
+            var access=demo.CityMaps.Access(town.Key);
+            Check(access?.Railway!=null && (start-access.Railway.Stop).Length<.01,"dock moved station");
+            var quay=plan.Layout.Facilities.Single(b=>b.Kind==CityBuildingKind.FishingDock);
+            var ground=((ICityRoadSurvey)plan.City.Site.Terrain).StreetGround;
+            int wet=quay.Footprint.Count(p=>ground.IsWater(p.X,p.Y));
+            Check(wet>0 && wet<quay.Footprint.Length,"quay lost its shoreline");
+            // Walk from the landward end to the nearest ordinary street.
+            // The final segment is open ground, separate from the road graph.
+            var land=quay.Centre+quay.Axis.Perp*(quay.Depth*.5+1.7);
+            double gap=double.PositiveInfinity;
+            CityPoint kerb=default;
+            foreach(var street in access.PublicRoads)
+            {
+                if(street.Kind>=StreetClass.Expressway)continue;
+                double d=CityGeometry.SegmentDistance(land,street.A,street.B,out double t);
+                if(d>=gap)continue;
+                gap=d;kerb=CityPoint.Lerp(street.A,street.B,t);
+            }
+            Check(gap<32 && !access.Parcels.Blocked(land,kerb,.91),"blocked quay approach");
+            var side=(kerb-land).Normalized.Perp*.91;
+            int steps=Math.Max(1,(int)Math.Ceiling(gap/.5));
+            for(int i=0;i<=steps;i++)
+            for(int across=-1;across<=1;across++)
+            {
+                var p=CityPoint.Lerp(land,kerb,(double)i/steps)+side*across;
+                Check(!ground.IsWater(p.X,p.Y) && !ground.StopRoad(p.X,p.Y) && !ground.IsSteep(p.X,p.Y) &&
+                    plan.City.Site.District.Contains(p.X,p.Y),"quay approach left dry land "+p);
+            }
+            Report($"HARBOUR #{town.Key} quay={quay.Centre} wet={wet}/4 land={land} street={kerb} "+
+                $"open={gap:F2}m checks={3*(steps+1)} station={start}");
+            var errors=new List<string>();
+            StationAccess(town.Key,plan,access,errors,kerb);
+            Check(errors.Count==0,"quay station "+string.Join(" ",errors));
+            var middle=(quay.Centre+start)*.5;
+            await CentreOn(town.Offset(new Vector2((float)middle.X,(float)middle.Y)),1720);
+            await Frames(24);
+            Shot("rail-delta-paid-quay");
+        }
+
         static async Task PaidStationAccess(EC.IntercityRailNetwork network,List<string> findings)
         {
             // Assign a hub from the original settlement roster, independently
