@@ -59,16 +59,47 @@ namespace Orbis.Flat
             // the survey's maximum 10.5% grade plus a short open section
             // take about two of the station's straight leads.
             double daylight=Math.Max(.97*RailUnit,2*CityRailTerminal.StraightLead*approachMetre);
-            int start=-1;
-            for(int i=1;i<rows.Length;i++)
+            CloseShortGaps();
+            // A single shed can otherwise produce a tunnel shorter than
+            // the two grade transitions. Move the portals out along this
+            // same dry track. Keep the full straight at each platform,
+            // and never extend a cutting onto a bridge or a missing link.
+            if(approachMetre>0 && PassengerLandConnected && crossings.Count==0 && length>=2*daylight)
             {
-                if(!railOpenGround[i]){start=-1;continue;}
-                if(dryJoin[i])continue;
-                if(start>0 && i>start+1 && rows[i-1].Distance-rows[start].Distance<daylight)
+                double lead=CityRailTerminal.StraightLead*approachMetre;
+                int before=PassengerUnderpasses;
+                for(int i=1;i<rows.Length;i++)
                 {
-                    for(int j=start+1;j<i;j++){dryJoin[j]=false;PassengerUnderpasses++;}
+                    if(dryJoin[i])continue;
+                    int a=i-1;
+                    while(i+1<rows.Length && !dryJoin[i+1])i++;
+                    if(a==0 || i+1==rows.Length)continue;
+                    double start=rows[a].Distance,end=rows[i].Distance;
+                    while(rows[i].Distance-rows[a].Distance<daylight)
+                    {
+                        bool left=a>1 && dryJoin[a] && rows[a-1].Distance>=lead;
+                        bool right=i+1<rows.Length && dryJoin[i+1] && length-rows[i+1].Distance>=lead;
+                        if(!left && !right)break;
+                        if(!right || left && start-rows[a].Distance<=rows[i].Distance-end)
+                            dryJoin[a--]=false;
+                        else dryJoin[++i]=false;
+                        PassengerUnderpasses++;
+                    }
                 }
-                start=i;
+                if(before!=PassengerUnderpasses)CloseShortGaps();
+            }
+
+            void CloseShortGaps()
+            {
+                int start=-1;
+                for(int i=1;i<rows.Length;i++)
+                {
+                    if(!railOpenGround[i]){start=-1;continue;}
+                    if(dryJoin[i])continue;
+                    if(start>0 && i>start+1 && rows[i-1].Distance-rows[start].Distance<daylight)
+                        for(int j=start+1;j<i;j++){dryJoin[j]=false;PassengerUnderpasses++;}
+                    start=i;
+                }
             }
             // A regional symbol can otherwise be longer than the whole
             // open platform lead, so even its locomotive never emerges.

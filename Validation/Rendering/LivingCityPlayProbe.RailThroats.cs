@@ -16,7 +16,8 @@ namespace Orbis.Flat
             Func<PlanetLocation,PlanetVector,bool> shown,out int faults)
         {
             int open=0,hidden=0,through=0,covered=0,cuts=0,mouths=0,missing=0,exposed=0,wrong=0;
-            double maxGap=0,maxApron=0;
+            double maxGap=0,maxApron=0,shortest=double.PositiveInfinity;
+            int shortCuts=0;
             double metre=towns[0].town.Scale;
             bool Above(int i)=>(railRows[i]&Carriage)!=0;
             for(int i=1;i<rows.Length;i++)
@@ -45,6 +46,13 @@ namespace Orbis.Flat
                 while(i+1<rows.Length && !Above(i+1))i++;
                 double start=rows[first].Distance,end=rows[i].Distance;
                 if(end-start<RailUnit*.05)continue;
+                if(first>0 && i+1<rows.Length && approachMetre>0 && crossings.Count==0)
+                {
+                    double span=(end-start)/metre;
+                    shortest=Math.Min(shortest,span);
+                    double transition=CityRailTerminal.StraightLead;
+                    if(length/metre>=4*transition && span+.01<2*transition)shortCuts++;
+                }
                 if(cuts>=guides.Count){wrong++;continue;}
                 var guide=guides[cuts++];
                 double Gap(PlanetLocation a,PlanetLocation b)=>TownRoadNetwork.Separation(a,b)/metre;
@@ -81,11 +89,12 @@ namespace Orbis.Flat
                         exposed++;
                 }
             }
-            faults=through+exposed+missing+wrong+(maxGap>.02?1:0)+
+            faults=through+exposed+missing+wrong+shortCuts+(maxGap>.02?1:0)+
                 (cuts!=guides.Count || mouths!=PassengerPortals.Count || open==0 || covered==0?1:0);
             return $"open={open} covered={covered}/{hidden} surface-clips={through} cuts={cuts}/{guides.Count} "+
                 $"guide-gap={maxGap:F5}m portals={mouths}/{PassengerPortals.Count} apron-error={maxApron:F5}m "+
-                $"missing={missing} exposed={exposed} faults={faults}";
+                $"missing={missing} exposed={exposed} min-cut={(double.IsInfinity(shortest)?"n/a":shortest.ToString("F2")+"m")} "+
+                $"short={shortCuts} faults={faults}";
         }
     }
 
