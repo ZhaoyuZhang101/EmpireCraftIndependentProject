@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Orbis.Flat;
 
 internal static class PioneerStageRegression
@@ -7,6 +8,12 @@ internal static class PioneerStageRegression
     {
         public bool IsWater(double x,double y)=>false;
         public bool IsSteep(double x,double y)=>false;
+    }
+
+    sealed class Headland:ICityTerrain
+    {
+        public bool IsWater(double x,double y)=>y< -60+.18*x || x>155;
+        public bool IsSteep(double x,double y)=>x< -137 && y>80;
     }
 
     internal static void Run()
@@ -115,6 +122,70 @@ internal static class PioneerStageRegression
                     b.ContractSource.Job==tower.Job && b.Construction==t,"tower moved after farm funding");
             }
         }
-        Console.WriteLine($"Pioneer stages: {n:N0} checks passed · 新营地 → 聚落 → 小村 → 村庄 → 集镇 → 小城 → 大城 → 都市 · 5 ledgers, paid index 1→3, farm/tower infill in either order");
+        var founding=new[]{CityBuildingKind.House,CityBuildingKind.Granary,CityBuildingKind.Hall,
+            CityBuildingKind.Market,CityBuildingKind.Watchtower,CityBuildingKind.Workshop,
+            CityBuildingKind.House,CityBuildingKind.House}.Select(kind=>new CityContract(kind)).ToArray();
+        CityGrowth Rampart(CityFortificationOrder ticket)=>CityGrowth.FromContracts(city,
+            new CityConstructionBook(founding,620,ticket.PreviousTier,ticket),2);
+        var foundation=new CityFortificationOrder(1,0,0,.1f,21,true);
+        var bare=Rampart(default);
+        var line=Rampart(foundation);
+        Check(bare.Walls.Count==0 && line.Walls.Count==1 && foundation.Active && foundation.NewCircuit &&
+            foundation.Signature==new CityFortificationOrder(1,0,0,.7f,21,true).Signature,
+            "payment did not survey a perimeter or the atlas was invalidated at every hammer stroke");
+        byte[] alignment=line.Graph.Encode();
+        for(int tier=1;tier<=3;tier++)
+        {
+            for(int part=0;part<CityFortificationOrder.SectionCount;part++)
+            {
+                var order=new CityFortificationOrder(tier,tier-1,part,.5f,20*tier+part+1,true);
+                var growth=Rampart(order);
+                var bd=CityLayout.Build(growth);
+                Check(bd.Fortification.Job==order.Job && bd.WallWorks.Count(x=>x.Value.Order!=null)==1 &&
+                    bd.WallWorks.Values.All(w=>w.Fortifying) && alignment.SequenceEqual(growth.Graph.Encode()),
+                    $"missing, detached or duplicated wall foreman at {tier}/{part}");
+                if(tier==1 && part==0)
+                    Check(bd.WallWorks.Values.All(w=>w.Height<1),"groundwork already surrounds every street at full height");
+                bd.BindFortification(growth,foundation);
+                Check(bd.Fortification.Job==order.Job,"an obsolete survey replaced a published order");
+            }
+            var done=Rampart(new CityFortificationOrder(tier,tier,-1,1,0,true));
+            var final=CityLayout.Build(done);
+            Check(!final.Fortification.Active && final.Fortification.PreviousTier==tier &&
+                final.WallWorks.Values.All(w=>w.Order==null && !w.Unfinished) &&
+                alignment.SequenceEqual(done.Graph.Encode()),"completed wall retained temporary posts or changed gate access");
+        }
+        var standing=new CityLayout();
+        standing.BindFortification(line,new CityFortificationOrder(1,0,2,.3f,271,false));
+        Check(!standing.Fortification.NewCircuit && standing.WallWorks.Values.All(w=>w.Tier>=2 && w.Height>=1),
+            "a historical stone curtain regressed to a timber fence");
+        int positions=0;
+        foreach(CityForm form in Enum.GetValues(typeof(CityForm)))
+        foreach(var style in new[]{MetropolitanStyle.Auto,MetropolitanStyle.Manhattan})
+        foreach(var ground in new ICityTerrain[]{new Plain(),new Headland()})
+        {
+            var site=new CitySite{Seed=731+(ulong)form,Form=form,HalfExtent=670,Style=style,Terrain=ground};
+            var paid=founding.Concat(Enumerable.Range(0,36).Select(i=>new CityContract(
+                i%6==0?CityBuildingKind.Workshop:CityBuildingKind.House,0,i%4==0,
+                new CityContractSource(CityContractLedger.Expansion,491,i)))).ToArray();
+            var early=CityGrowth.FromContracts(site,new CityConstructionBook(paid,625,1),1);
+            var late=paid.Concat(new[]{new CityContract(CityBuildingKind.House,2,false,farm),
+                new CityContract(CityBuildingKind.Highrise,1,false,tower)}).ToArray();
+            Check(early.Frontages.Count==early.Contracts.Count,"incomplete pioneer starting street");
+            foreach(int era in new[]{2,3,4,5})
+            {
+                var nextEra=CityGrowth.FromContracts(site,new CityConstructionBook(late,6000,1),era);
+                Check(nextEra.Frontages.Count==nextEra.Contracts.Count,"modern survey lost founder lots");
+                foreach(var previous in early.Frontages)
+                {
+                    var now=nextEra.Frontages.Single(p=>p.FrontageSlot==previous.FrontageSlot);
+                    Check(now.Centre.Equals(previous.Centre) && now.Axis.Equals(previous.Axis) &&
+                        now.Footprint.SequenceEqual(previous.Footprint) && !CityLayout.OnRoad(nextEra.Graph,now.Footprint),
+                        $"paid address moved or invaded tarmac {form}/{style}/{ground.GetType().Name} era={era} slot={now.FrontageSlot} distance={CityPoint.Distance(now.Centre,previous.Centre):F3}");
+                    positions++;
+                }
+            }
+        }
+        Console.WriteLine($"Pioneer stages: {n:N0} checks passed · 新营地 → 聚落 → 小村 → 村庄 → 集镇 → 小城 → 大城 → 都市 · 5 ledgers, farm/tower infill, 3×20 paid wall sections, {positions} fixed frontage comparisons");
     }
 }

@@ -64,6 +64,13 @@ namespace Orbis.Flat
             town.AdvanceDevelopment(.25,home.Population);
             var second=Sheet(CityContractLedger.Core,1);
             long core=Quote(second,town.Current.Progress,true);
+            // This settlement has one construction worker. Stop precisely
+            // after the last roof; a longer batch could start its wall.
+            int roofShifts=town.Lots.Sum(lot=>Mathf.CeilToInt(lot.Work/(.625f*.25f)));
+            while(town.Current!=null && roofShifts-->0)town.AdvanceDevelopment(.25,home.Population);
+            Check(town.Current==null,$"unfinished core after roof budget: {town.Completed} wood={local.Wood}");
+            Check(!town.FortificationsStarted,"walls spent the core housing stock");
+            CheckPioneerWall(town,parcel);
             town.AdvanceDevelopment(2600,home.Population);
             Quote(second,0,false);
             Check(town.Completed==town.Lots.Length && town.UrbanExpansionTier==0 &&
@@ -218,6 +225,7 @@ namespace Orbis.Flat
             Check(prior==local.Wood && stores.Camp.Wood==prior && stores.RealmStock(realm.Id).Wood==prior,
                 "quoting slots changed a warehouse");
             Report($"PAID military fixture slots={profile.Slots.Length} stale=24 duplicate debits=0");
+            CheckWallReinforcement(world,realm.Capital);
         }
     }
 }

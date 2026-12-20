@@ -1,0 +1,189 @@
+// Part of -cityMode PaidWorks. All timber, maps, residents and files are
+// isolated from the running campaign and the player's save directory.
+#if UNITY_EDITOR
+using System;
+using System.IO;
+using System.Linq;
+using EmpireCraft.Core;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    public static partial class LivingCityPlayProbe
+    {
+        static byte[] WallChart(CityGrowth city,CityLayout layout,string name)
+        {
+            int size=900;
+            double half=CityMapRaster.Extent(city,layout);
+            byte[] raw=CityMapRaster.Render(city,layout,size,half,true);
+            var tex=new Texture2D(size,size,TextureFormat.RGBA32,false,false);
+            try
+            {
+                tex.LoadRawTextureData(raw);
+                tex.Apply();
+                File.WriteAllBytes(Path.Combine(Folder,name+".png"),tex.EncodeToPNG());
+            }
+            finally { UnityEngine.Object.Destroy(tex); }
+            return raw;
+        }
+
+        static void CheckPioneerWall(TownSettlement town,CitySite parcel)
+        {
+            var site=town.Site;
+            var city=site.City;
+            var yard=FlatHarvestResources.Of(town.WorkWorld).CityStock(city.Id);
+            int opening=yard.Wood;
+            town.AdvanceDevelopment(.25,site.Population);
+            Check(opening-yard.Wood==12 && town.FortificationWork==.25f &&
+                town.TryFortificationOrder(0,out _,out int count,out float progress,out int tier) &&
+                count==1 && tier==1 && Mathf.Abs(progress-1f/24)<1e-5f,"first wall kit or worker");
+            var start=town.CapturePaidStreets();
+            var first=CityGrowth.FromContracts(parcel,start,2);
+            var layout=CityLayout.Build(first);
+            int unfinished=layout.WallWorks.Values.Count(x=>x.Fortifying && x.Unfinished);
+            Check(start.WallTier==0 && start.Fortification.NewCircuit && layout.Fortification.NewCircuit &&
+                layout.WallWorks.Values.Count(x=>x.Order!=null)==1 && unfinished>1 &&
+                layout.WallWorks.Values.All(x=>x.Height<1f),"first hammer raised the entire perimeter");
+            var early=WallChart(first,layout,"wall-first-kit");
+            town.AdvanceDevelopment(1,site.Population);
+            Check(start.Signature==town.CapturePaidStreets().Signature && !town.StartFortifications(),
+                "wall republished each frame or accepted a duplicate");
+            town.AdvanceDevelopment(60,site.Population);
+            var middle=town.CapturePaidStreets();
+            var second=CityGrowth.FromContracts(parcel,middle,2);
+            var partial=CityLayout.Build(second);
+            var half=WallChart(second,partial,"wall-halfway");
+            Check(middle.Signature!=start.Signature && middle.Fortification.Section==10 &&
+                !town.TryFortificationOrder(0,out _,out _,out _,out _) &&
+                partial.WallWorks.Values.Count(x=>x.Unfinished)<unfinished &&
+                first.Graph.Encode().SequenceEqual(second.Graph.Encode()) && !early.SequenceEqual(half),
+                "wall erection changed the street or retained an expired work face");
+            StoreWallSlot(town,"wall-pioneer","开拓地 · 首圈城墙施工", "wall-halfway");
+            town.AdvanceDevelopment(TownFortifications.TotalWork-town.FortificationWork,site.Population);
+            var complete=town.CapturePaidStreets();
+            var built=CityGrowth.FromContracts(parcel,complete,2);
+            var end=CityLayout.Build(built);
+            var after=WallChart(built,end,"wall-complete");
+            Check(!complete.Fortification.Active && complete.Fortification.PreviousTier==1 &&
+                end.WallWorks.Values.All(x=>!x.Unfinished && x.Order==null) && !after.SequenceEqual(half) &&
+                opening-yard.Wood==12 && town.People.Length==0,"unattended starter wall did not finish once");
+            Report($"WALL pioneer timber=12 sections=0,10,20 low={unfinished} street stable workers=1 visitors=0");
+        }
+
+        static void StoreWallSlot(TownSettlement town,string dir,string label,string image)
+        {
+            var site=town.Site;
+            var world=site.City.World;
+            var map=world.Map;
+            var data=town.CaptureWork();
+            map.TownWork[site.Key]=data;
+            string folder=Directory.CreateDirectory(Path.Combine(Folder,dir)).FullName;
+            string core=Path.Combine(folder,"core.ecs"),path=Path.Combine(folder,"world.orbis");
+            File.WriteAllBytes(core,EmpireSave.Encode(world));
+            FlatSave.WriteAtomic(path,map);
+            File.Copy(Path.Combine(Folder,image+".png"),Path.Combine(folder,"thumb.png"),true);
+            var loaded=FlatSave.Read(path);
+            var restored=EmpireSave.Decode(File.ReadAllBytes(core),loaded);
+            Check(loaded.TownWork[site.Key].SequenceEqual(data) && restored.Cities[site.City.Id].Tile==site.Tile &&
+                FlatHarvestResources.Of(loaded).CityStock(site.City.Id).Wood==FlatHarvestResources.Of(map).CityStock(site.City.Id).Wood,
+                "wall save did not retain its site and warehouse");
+            File.WriteAllText(Path.Combine(folder,"meta.json"),FlatWorldApp.WallProbeMetadata(label,world));
+            Report($"WALL checkpoint={dir} city={site.Key} bytes={data.Length} tier={town.FortificationTargetTier} section={town.FortificationBuildingSection}");
+        }
+
+        static void CheckWallReinforcement(EmpireWorld world,City seat)
+        {
+            var map=world.Map;
+            var city=seat;
+            Check(SettlementGround.TryFooting(map,city.Tile,false,out var ground),"wall test seat");
+            var home=new TownSite(city.Id,city.Tile,city.Name,city.Realm.Name,false,1,ground,city);
+            var resources=FlatHarvestResources.Of(map);
+            var yard=resources.CityStock(city.Id);
+            TownSettlement Create()
+            {
+                var state=new TownSettlement(home.Name,Vector2.zero,true,false,home.Key);
+                state.BindWorksite(map,home,city.Realm.Id,city.Id);
+                state.ModernStageOverride=(int)TownModernStage.Historic;
+                return state;
+            }
+            var town=Create();
+            void Timber(int count)=>FlatHarvestResources.StoreCargo(map,city.Realm.Id,city.Id,new TownCargo{Wood=count});
+            Check(yard.Wood==0 && !town.StartFortifications(),"unpaid wall at an empty warehouse");
+            Timber(11);
+            Check(!town.StartFortifications() && yard.Wood==11,"partial timber payment");
+            Timber(1);
+            Check(town.StartFortifications() && !town.StartFortifications() && yard.Wood==0,"double wall foundation");
+            float homeWork=town.Current.Done;
+            town.AdvanceDevelopment(120,home.Population);
+            Check(town.CompletedFortificationTier==1 && town.Current.Done==homeWork &&
+                !town.TryUpgradeFortifications(),"wall shift was spent twice or reinforcement was free");
+            Timber(24);
+            Check(town.TryUpgradeFortifications() && !town.TryUpgradeFortifications() && yard.Wood==12,
+                "duplicate second-tier deposit");
+            var pending=town.CaptureWork();
+            town=Create();town.RestoreWork(pending);
+            Check(pending.SequenceEqual(town.CaptureWork()) && !town.TryUpgradeFortifications() && yard.Wood==12,
+                "first strike charged twice after reload");
+            town.AdvanceDevelopment(22.5,home.Population);
+            var current=town.CaptureFortification();
+            Check(current.Active && !current.Pioneer && !current.NewCircuit &&
+                current.PreviousTier==1 && current.TargetTier==2 && current.Section==2 && current.Progress==.5f &&
+                town.TryFortificationOrder(2,out long job,out int workers,out _,out _) &&
+                workers==1 && current.Job==job && town.Current.Done==homeWork,"second-tier gate labour");
+            var site=new CitySite{Seed=731,HalfExtent=680,Terrain=new CityViewTerrain(town,680)};
+            var chart=new CityGrowth(site);
+            chart.Grow(1,1000);chart.Grow(2,9600);
+            CityLayout Sheet()
+            {
+                var snap=CityFacilitySnapshot.Capture(home,town,false);
+                var layer=CityLayout.Build(chart);
+                CityFacilitySnapshot.Publish(new CityViewResult{City=chart,Layout=layer},snap);
+                Check(layer.Fortification.Signature==town.CaptureFortification().Signature &&
+                    layer.WallWorks.Values.Count(x=>x.Order!=null)==1,"reinforcement did not resolve one standing work face");
+                return layer;
+            }
+            var active=Sheet();
+            WallChart(chart,active,"wall-reinforcement");
+            StoreWallSlot(town,"wall-manual","母城 · 二级城门加固","wall-reinforcement");
+            var data=town.CaptureWork();
+            town=Create();town.RestoreWork(data);
+            Check(data.SequenceEqual(town.CaptureWork()) && current.Job==town.CaptureFortification().Job &&
+                !town.TryUpgradeFortifications() && yard.Wood==12,"active wall reload lost the gate");
+            double people=city.Population;
+            city.Population=0;
+            town.AdvanceDevelopment(30,home.Population);
+            Check(town.FortificationUpgradeWork==22.5f && town.TryFortificationOrder(2,out _,out workers,out _,out _) &&
+                workers==0,"absent workers credited masonry");
+            city.Population=people;
+            town.AdvanceDevelopment(157.5,home.Population);
+            Check(town.CompletedFortificationTier==2 && !town.TryFortificationOrder(2,out _,out _,out _,out _) &&
+                town.TryUpgradeFortifications() && !town.TryUpgradeFortifications() && yard.Wood==0,
+                "expired job or missing final deposit");
+            town.AdvanceDevelopment(126,home.Population);
+            Check(town.FortificationSectionTier(9)==3 && town.FortificationSectionTier(10)==2 &&
+                town.CaptureFortification().Progress==.5f,"third-tier courses");
+            WallChart(chart,Sheet(),"wall-third-tier");
+            town.AdvanceDevelopment(114,home.Population);
+            Check(town.CompletedFortificationTier==3 && !town.TryUpgradeFortifications() &&
+                town.Current.Done==homeWork && town.People.Length==0 &&
+                yard.Wood==0 && resources.Camp.Wood==0 && resources.RealmStock(city.Realm.Id).Wood==0,
+                "completed or paused wall charged a duplicate shift");
+            Report("WALL manual kits=12+12+12 work=120+180+240 gate=2@0.50 tier3=10@0.50 empty+pause+reload+max passed duplicate=0 sharedHouseWork=0");
+        }
+    }
+
+    public sealed partial class FlatWorldApp
+    {
+        internal static string WallProbeMetadata(string title,EmpireWorld world)
+        {
+            return JsonUtility.ToJson(new SlotMeta
+            {
+                name=title,seed=world.Map.Seed,savedAt=DateTime.Now.Ticks,
+                year=world.Year,month=world.Month%12,realms=world.LiveRealms.Count,
+                biggest=world.LiveRealms.First().Name,width=world.Map.Width,height=world.Map.Height,
+                auto=false,core=true
+            });
+        }
+    }
+}
+#endif
