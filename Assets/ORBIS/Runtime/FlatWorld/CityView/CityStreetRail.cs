@@ -132,9 +132,13 @@ namespace Orbis.Flat
             bool Dry(CityPoint x)=>terrain==null || !terrain.IsWater(x.X,x.Y) && !terrain.IsSteep(x.X,x.Y);
             float Limit(float distance,int direction)
             {
-                float end=0;
-                for(float d=1;d<=Mathf.Min(660,distance);d+=1)
+                // A shared road node can lie in the final fraction of a
+                // metre. Test that endpoint for the same clearance before
+                // passing the continuous length to SurveyCrossings.
+                float end=0,limit=Mathf.Min(660,distance);
+                while(end<limit)
                 {
+                    float d=Mathf.Min(end+1,limit);
                     var at=P(Point(direction*d));
                     if(!Dry(at) || lots.Blocked(at,at,1.46))break;
                     end=d;
