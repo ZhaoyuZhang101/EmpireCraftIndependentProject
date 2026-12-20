@@ -94,7 +94,7 @@ namespace Orbis.Flat
             return "";
         }
         // A full-service route can change with the street survey. Replay
-        // the two failure modes independently of the generated stop order.
+        // the conflict scenarios independently of the generated stop order.
         internal string ValidationRightOfWay()
         {
             float closest=float.PositiveInfinity,slowest=0;
@@ -203,13 +203,85 @@ namespace Orbis.Flat
                 }
                 if(turns!=crossings)throw new InvalidOperationException("locked turn between two passes");
             }
-            return $"GIVE WAY pedestrian flows={crossings} gap={closest:F2}m cleared={slowest:F2}s conflicting returns={merges} turns={turns}";
+            return $"GIVE WAY pedestrian flows={crossings} gap={closest:F2}m cleared={slowest:F2}s conflicting returns={merges} turns={turns} joins={ValidationInterline()}";
+        }
+
+        int ValidationInterline()
+        {
+            int passed=0;
+            void Replay(CityStreetTransit.Line loop,float a,CityStreetTransit.Line branch,float b,string label)
+            {
+                loop.Meet(branch);
+                if(loop.Crossings.Count!=1 || branch.Crossings.Count!=1)
+                    throw new InvalidOperationException($"missing or double crossing on {label}");
+                foreach(bool firstBus in new[]{false,true})
+                foreach(bool secondBus in new[]{false,true})
+                foreach(bool reverse in new[]{false,true})
+                foreach(float dt in new[]{.05f,.16f})
+                {
+                    var test=new LivingCitySurface(this){site=site,streetDelta=dt,plan=new CityViewResult{Layout=new CityLayout()}};
+                    var lead=new Commuter{Line=loop,Bus=firstBus,S=a-22,Speed=BusCruise,ToStop=300};
+                    var peer=new Commuter{Line=branch,Bus=secondBus,S=b-22,Speed=BusCruise,ToStop=300};
+                    loop.Sample(lead.S,out lead.At,out lead.Dir);
+                    branch.Sample(peer.S,out peer.At,out peer.Dir);
+                    test.Riders.Add(lead);test.Riders.Add(peer);
+                    if(reverse)test.Riders.Reverse();
+                    for(float t=0;t<16;t+=dt)
+                    {
+                        test.streetTime=t;
+                        test.TickCommute(dt);
+                        if(Overlaps(lead,lead.At,lead.Dir,peer))throw new InvalidOperationException($"routes collided on {label}");
+                        if(lead.Odometer>38 && peer.Odometer>38)break;
+                    }
+                    if(lead.Odometer<=38 || peer.Odometer<=38)
+                        throw new InvalidOperationException($"locked on {label} buses={firstBus}/{secondBus} reverse={reverse} dt={dt}");
+                    passed++;
+                }
+            }
+
+            // The loop closes at the crossing. The second route can have
+            // either a sample there or an uninterrupted straight leg.
+            var origin=new Vector2(-39.525f,219.07f);
+            float angle=75*Mathf.Deg2Rad;
+            var along=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*74;
+            var across=new Vector2(-along.y,along.x);
+            foreach(bool split in new[]{false,true})
+            {
+                var loop=new CityStreetTransit.Line();
+                foreach(var p in new[]{origin,origin+along,origin+along+2*across,
+                    origin-along+2*across,origin-along,origin})loop.Add(p);
+                var branch=new CityStreetTransit.Line();
+                branch.Add(origin-across);
+                if(split)branch.Add(origin);
+                branch.Add(origin+across);
+                Replay(loop,loop.Length,branch,74,$"route seam split={split}");
+                if(Vector2.Distance(loop.Crossings[0].Point,origin)>.001f)
+                    throw new InvalidOperationException("displaced crossing at route seam");
+            }
+
+            // Positions, tangents and 0.4/1.6 m samples from two queues
+            // in town 15. Extend the surveyed approaches for the run-up.
+            static CityStreetTransit.Line Bend(Vector2 p,Vector2 dir,Vector2 mid,Vector2 q,Vector2 exit)
+            {
+                var line=new CityStreetTransit.Line();
+                line.Add(p-dir.normalized*64);
+                line.Add(p);line.Add(mid);line.Add(q);
+                line.Add(q+exit.normalized*64);
+                return line;
+            }
+            Replay(Bend(new(-9.289f,-5.325f),new(.965f,.263f),new(-8.91f,-5.2f),new(-7.828f,-4.69f),new(.843f,.539f)),64,
+                Bend(new(-5.115f,-5.472f),new(-.639f,.769f),new(-5.37f,-5.164f),new(-6.229f,-4.327f),new(-.756f,.654f)),64,
+                "opposing turns");
+            Replay(Bend(new(-59.232f,-5.772f),new(1,.005f),new(-58.832f,-5.77f),new(-57.632f,-5.764f),new(1,.005f)),64,
+                Bend(new(-55.265f,-3.127f),new(-.679f,-.734f),new(-55.529f,-3.428f),new(-56.245f,-4.389f),new(-.54f,-.842f)),64,
+                "turn across a straight");
+            return passed;
         }
 
         internal string ValidationHold(Commuter car)
         {
             if(car.Wait>0)return "boarding";
-            if(CrossingRoom(car)<.4f)return "return leg";
+            if(CrossingRoom(car)<.4f)return "junction";
             if(car.Line.SignalRoom(StreetSignals,streetTime,car.S+car.Half,car.Speed)<.4f)return "signal";
             car.Line.Sample(car.S+1.6f,out var next,out var axis);
             if(PedestrianAhead(next,axis,car.Half,car.Width))return "walkers";
@@ -259,9 +331,10 @@ namespace Orbis.Flat
                     {
                         if(other==car)continue;
                         bool collision=Overlaps(car,pos,axis,other);
-                        float gap=Mathf.Repeat(other.S-car.S,car.Line.Length);
-                        if(!collision && (car.Line!=other.Line || gap>18+d || d<1.5f))continue;
-                        line.Append($" ->{Riders.IndexOf(other)} gap={gap:F1} overlaps={collision}");
+                        bool same=car.Line==other.Line;
+                        float gap=same?Mathf.Repeat(other.S-car.S,car.Line.Length):Vector2.Distance(car.At,other.At);
+                        if(!collision && (!same || gap>18+d || d<1.5f))continue;
+                        line.Append($" ->{Riders.IndexOf(other)} {(same?"gap":"distance")}={gap:F1} overlaps={collision}");
                         if(!next.Contains(other))next.Add(other);
                     }
                     foreach(var truck in vehicles)
