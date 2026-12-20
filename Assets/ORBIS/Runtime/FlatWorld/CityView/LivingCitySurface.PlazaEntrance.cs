@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using PlazaPart=Orbis.Flat.CityPlazaPart;
 
@@ -16,28 +17,49 @@ namespace Orbis.Flat
             return (stall,cafe,water,period,dye);
         }
 
+        // The paving worker owns a mutable yard list until its viaduct
+        // survey finishes. Transfer only bounded, detached value data.
+        sealed class PlazaSurvey
+        {
+            readonly CityStreetFrame view;
+            readonly int era;
+            internal volatile List<CityYard> Visible;
+
+            internal PlazaSurvey(CityStreetFrame view,int era)
+            {
+                this.view=view;
+                this.era=era;
+            }
+
+            internal void Capture(IReadOnlyList<CityYard> all)
+            {
+                var pitches=new List<CityYard>(32);
+                for(int i=0;i<all.Count && i<2048 && pitches.Count<128;i++)
+                {
+                    var item=all[i];
+                    if(item.Kind==CityYardKind.Tree || item.Kind==CityYardKind.Pots ||
+                        item.Kind==CityYardKind.Garden && era!=3 || view.PixelsPerMetre*item.Radius<2.1f)continue;
+                    if(view.Visible(P(item.Centre,era>=5?.085f:.012f),3))pitches.Add(item);
+                }
+                Visible=pitches;
+            }
+        }
+
         sealed partial class EntranceArt
         {
             int yard;
 
-            // Only the completed, private street survey supplies pitches.
-            // Prepare fixed parts at the actual entry scale. Water jets, goods,
-            // weather and business hours are decided on the live street.
+            // Prepare fixed parts at the actual entry scale. Final placement,
+            // water jets, weather and business hours stay on the live street.
             EntranceModel NextPlaza(Approach job,int remaining)
             {
-                float ppm=View.PixelsPerMetre;
-                if(ppm<2.15f || ppm>=5.3f){Done=true;return null;}
-                if(!job.Reserved || Time.unscaledDeltaTime>.010f)return null;
-                var bed=job.Bed??job.Detail;
-                if(bed?.IsCompletedSuccessfully!=true || bed.Result.Yards==null){Done=true;return null;}
-
-                var pitches=bed.Result.Yards;
+                if(job.Plaza==null){Done=true;return null;}
+                var pitches=job.Plaza.Visible;
+                if(pitches==null || Time.unscaledDeltaTime>.010f)return null;
                 int era=job.Plan.Era;
                 for(int n=0;n<remaining && yard<pitches.Count;n++,yard++)
                 {
                     var item=pitches[yard];
-                    if(item.Kind==CityYardKind.Tree || ppm*item.Radius<2.1f ||
-                        !View.Visible(P(item.Centre,era>=5?.085f:.012f),3))continue;
                     var kind=TownArchitecture.YardKey(item.Kind,item.Variant,era,default,false).kind;
                     var (stall,cafe,water,period,dye)=PlazaLayout(kind,era,item.Variant);
                     // Revisit a pitch after its first piece uploads. A hit

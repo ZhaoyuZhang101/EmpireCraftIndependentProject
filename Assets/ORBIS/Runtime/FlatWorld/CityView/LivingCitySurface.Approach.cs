@@ -22,6 +22,7 @@ namespace Orbis.Flat
             internal bool Reserved,Rejected;
             internal PavementSurvey Footpaths;
             internal EntranceArt Art;
+            internal PlazaSurvey Plaza;
             internal int ExtraBytes,MeadowSteps;
             internal bool Complete=>(Bed?.IsCompleted??true) && (Detail?.IsCompleted??true);
             internal static long Size(Task<CityStreetPaving> job)=>job?.IsCompletedSuccessfully==true ? job.Result.StagingBytes : 0;
@@ -175,16 +176,24 @@ namespace Orbis.Flat
                        SystemInfo.graphicsMemorySize>=4096;
             var proposal=new Approach { Key=key,Plan=next,Centre=view.Centre,Radius=radius,
                 DetailRadius=detail,Joins=joins,Parcels=parcels,ExtraBytes=roomy?32*1024*1024:0 };
-            if(ppm<FinePavingPpm)
-                proposal.Bed=Task.Run(()=>CityStreetPaving.Bake(next.City,next.Layout,at,radius,joins,key,storage,parcels,true));
-            if(ppm>=FinePavingPpm || !direct && roomy && next.Era>=4)
-                proposal.Detail=Task.Run(()=>CityStreetPaving.Bake(next.City,next.Layout,at,detail,joins,key,storage,parcels,false));
+            Action<System.Collections.Generic.IReadOnlyList<CityYard>> survey=null;
             if(next.Era>=1 && next.Era<=5 && pendingDestroy.Count<=ReleasesPerFrame)
             {
                 var culture=focus.ArchitectureFamily??focus.Family??"";
                 proposal.Art=new EntranceArt(view,PreviewBank(culture,next.Era));
+                if(direct && ppm>=2.15f && ppm<5.3f)
+                {
+                    proposal.Plaza=new PlazaSurvey(view,next.Era);
+                    survey=proposal.Plaza.Capture;
+                }
                 TraceEntrance(key,"begin",null,0);
             }
+            if(ppm<FinePavingPpm)
+                proposal.Bed=Task.Run(()=>CityStreetPaving.Bake(next.City,next.Layout,at,radius,joins,key,storage,parcels,true,
+                    surveyedYards:survey));
+            if(ppm>=FinePavingPpm || !direct && roomy && next.Era>=4)
+                proposal.Detail=Task.Run(()=>CityStreetPaving.Bake(next.City,next.Layout,at,detail,joins,key,storage,parcels,false,
+                    surveyedYards:survey));
             districtAhead=proposal;
 #if UNITY_EDITOR
             ApproachRequests++;

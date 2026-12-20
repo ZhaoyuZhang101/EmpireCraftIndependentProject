@@ -106,7 +106,7 @@ namespace Orbis.Flat
 
         internal static CityStreetPaving Bake(CityGrowth city, CityLayout layout, CityPoint centre, double halfExtent,
             CityStreetJoin[] joins=null,int key=0,StagingPool storage=null,CityParcelIndex parcels=null,bool lowDetail=false,
-            int plannedVertices=0)
+            int plannedVertices=0,Action<IReadOnlyList<CityYard>> surveyedYards=null)
         {
             if (city == null || layout == null || halfExtent <= 0) return new CityStreetPaving(0);
             var g = city.Graph;
@@ -168,6 +168,9 @@ namespace Orbis.Flat
             }
             mesh.Ground(city, layout, centre, halfExtent, soil);
             mesh.Yards=CityStreetYards.Survey(city,layout,centre,halfExtent);
+            // The receiver copies value data now. Later viaduct clearances
+            // may still remove pitches before this sheet can be drawn.
+            surveyedYards?.Invoke(mesh.Yards);
             mesh.SurveyRoads(city,visible,border,GetRoad,soil);
             if(city.Era>=5)mesh.ResolveCrossings(g,layout,parcels);
             if(border!=null && city.Era>=5)mesh.MarkJoinedCrossings(border);
