@@ -1133,6 +1133,14 @@ namespace Orbis.Flat
         void SyncSuburbanEvolution(float dt)
         {
             if (empire == null || catalog == null || !ReferenceEquals(EmpireWorld.Current, empire)) return;
+            // Natural districts are administered in the world month. Visiting
+            // a capital must not pay for a second party or grant free villages.
+            if (empire.Map.NaturalProvinces!=null)
+            {
+                if(detailed!=null && !detailed.Town.Village)
+                    ProvinceSettlementSystem.ReadIncorporatedNames(detailed.Site.City,detailed.Town.AnnexedVillageNames);
+                return;
+            }
             suburbanSyncCooldown -= dt;
             int sum = 0;
             for (int i = 0; i < visible.Count; i++)

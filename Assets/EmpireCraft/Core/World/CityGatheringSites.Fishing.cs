@@ -63,9 +63,12 @@ namespace EmpireCraft.Core
             if (!TryFind(city,GatheringKind.Fish,out var site)) return;
             var state = FlatHarvestResources.Of(map);
             bool worked = !blockaded && city.Population >= 1 && city.Realm?.Alive == true;
+            var inheritance=city.GetOrCreate(true);
+            bool transferred=inheritance?.inherit_village_port==true;
+            if(transferred)inheritance.inherit_village_port=false;
             if (!state.FishingFleets.TryGetValue(city.Id,out var fleet) || fleet.DockTile != site.Tile || fleet.WaterTile != site.WaterTile)
             {
-                if (fleet != null && city.GetOrCreate(true)?.former_settlement != null &&
+                if (fleet != null && transferred &&
                     map.NaturalProvinces != null &&
                     map.NaturalProvinces.ProvinceAt(site.Tile)==map.NaturalProvinces.ProvinceAt(city.Tile))
                 {

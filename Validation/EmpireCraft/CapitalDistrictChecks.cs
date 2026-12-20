@@ -234,6 +234,9 @@ public static partial class RulesChecks
         var annexed=new List<string>();
         Check(SettlementGround.SyncSuburbanEvolution(near,seat,2,true,annexed,maxFoundPerCall:0)==1 &&
             annexed.Count==1 && seat.Population==12042, "Continuous suburbs absorb their neighboring town, people and trade.");
+        var history=new List<string>();
+        ProvinceSettlementSystem.ReadIncorporatedNames(seat,history);
+        Check(history.SequenceEqual(annexed),"The old district keeps its name even when the town was off-screen.");
         near.Month=300;
         ProvinceSettlementSystem.MonthTick(near);
         Check(ProvinceSettlementSystem.SlotsUsed(seat)==0 &&

@@ -68,6 +68,23 @@ namespace EmpireCraft.Core
             }
         }
 
+        internal static bool CanSendCounty(City city) =>
+            CityPopulationSystem.AbstractPopulationEnabled && WorldLaws.KingdomExpansion.IsEnabled() &&
+            !CityTerritoryProtection.BordersLocked && !HasParty(city.World,city.Id) &&
+            FlatHarvestResources.TryGetExisting(city.World.Map,out var timber) &&
+            timber.Cities.TryGetValue(city.Id,out var store) && store.Wood>=FoundingTimber;
+
+        internal static void SendCounty(City city,int[] route)
+        {
+            if(route==null || !CanSendCounty(city))return;
+            var groups=CityPopulationSystem.Get(city).groups;
+            long available=0;
+            foreach(var group in groups)available+=EligiblePeople(group);
+            if(available<450)return;
+            int travelers=(int)Math.Clamp(available/10,MinTravelers,MaxTravelers);
+            Depart(city.World,city,route,groups,travelers,available);
+        }
+
         static bool HasParty(EmpireWorld world, int sourceId)
         {
             for (int i = 0; i < world.Pioneers.Count; i++)
@@ -117,7 +134,8 @@ namespace EmpireCraft.Core
             var source = world.CityByKey(party.SourceCityId);
             var mother = world.RealmByKey(party.RealmId);
             bool traveling = expansion && mother != null && source != null && source.Realm == mother &&
-                world.TileCity[party.DestinationTile] < 0 && CurrentLegOpen(world, party);
+                (world.TileCity[party.DestinationTile] < 0 || world.Map.NaturalProvinces!=null &&
+                    world.TileCity[party.DestinationTile]==source.Id) && CurrentLegOpen(world, party);
             bool released = false;
             bool provincial = world.Map.NaturalProvinces != null;
             if (provincial && traveling && (CityTerritoryProtection.BordersLocked || source.HasOccupiedZones() ||
@@ -165,21 +183,24 @@ namespace EmpireCraft.Core
         {
             var map=world.Map;
             int tile=party.DestinationTile;
-            if (party.Timber<FoundingTimber || !CityExpansionPatch.CanExtendProvince(source) ||
+            bool county=world.TileCity[tile]==source.Id;
+            if (party.Timber<FoundingTimber ||
                 ProvinceSettlementSystem.SlotsUsed(source)>=ProvinceSettlementSystem.DependencyLimit ||
-                !WorldOps.CanClaim(world,source,tile) || !EmpireBootstrap.CanSupportSettlement(world,tile) ||
-                map.Water[tile]!=WaterKind.Land || map.Buildings[tile]!=Structure.None ||
+                !county && (!CityExpansionPatch.CanExtendProvince(source) || !WorldOps.CanClaim(world,source,tile) ||
+                    !EmpireBootstrap.CanSupportSettlement(world,tile) || map.Buildings[tile]!=Structure.None) ||
+                map.Water[tile]!=WaterKind.Land || !world.Settleable(tile) ||
                 RuralSettlementSystem.At(tile%map.Width,tile/map.Width)!=null ||
-                !SettlementSpacing.Village(world,tile,SubordinateSettlementStage.Hamlet,source.Id))return false;
+                !(county ? new SettlementSpacing.VillageSurvey(world).Hamlet(tile) :
+                    SettlementSpacing.Village(world,tile,SubordinateSettlementStage.Hamlet,source.Id)))return false;
             int province=map.NaturalProvinces.ProvinceAt(tile);
             for(int i=0;i<party.Route.Length;i++)
             {
                 int at=party.Route[i];
-                if ((world.TileCity[at]!=source.Id && (world.TileCity[at]>=0 || map.NaturalProvinces.ProvinceAt(at)!=province)) ||
-                    !PioneerLand.CanTraverse(world,at,source.Realm.Id) ||
+                if ((world.TileCity[at]!=source.Id && (county || world.TileCity[at]>=0 || map.NaturalProvinces.ProvinceAt(at)!=province)) ||
+                    !CanPass(world,party,at) ||
                     i>0 && !SettlementGround.RoadEdge(map,party.Route[i-1],at))return false;
             }
-            WorldOps.ClaimTile(world,source,tile);
+            if(!county)WorldOps.ClaimTile(world,source,tile);
             var settlement=ProvinceSettlementSystem.FoundSubordinateInCapital(world,source,tile,out _,
                 supplyFromCapital:false);
             if (settlement==null) return false;
@@ -187,6 +208,7 @@ namespace EmpireCraft.Core
             // without a second draw on the mother city's warehouse.
             settlement.settled_migrants=party.Population;
             settlement.founding_families=party.Families;
+            ProvinceSettlementSystem.RecordFounding(source);
             return true;
         }
 
@@ -229,13 +251,22 @@ namespace EmpireCraft.Core
             }
         }
 
+        static bool CanPass(EmpireWorld world,PioneerExpedition party,int tile)
+        {
+            var map=world.Map;
+            if(map.NaturalProvinces!=null && world.TileCity[party.DestinationTile]==party.SourceCityId)
+                return world.TileCity[tile]==party.SourceCityId &&
+                    (map.Habitable(tile) || map.Buildings[tile]==Structure.Bridge) && SettlementGround.RoadTile(map,tile);
+            return PioneerLand.CanTraverse(world,tile,party.RealmId);
+        }
+
         static bool CurrentLegOpen(EmpireWorld world, PioneerExpedition party)
         {
             int from = (int)Math.Floor(party.RoutePosition(world.Month - 1d));
             int to = (int)Math.Ceiling(party.RoutePosition(world.Month));
-            if (!PioneerLand.CanTraverse(world, party.Route[from], party.RealmId)) return false;
+            if (!CanPass(world, party, party.Route[from])) return false;
             for (int i = from + 1; i <= to; i++)
-                if (!PioneerLand.CanTraverse(world, party.Route[i], party.RealmId) ||
+                if (!CanPass(world, party, party.Route[i]) ||
                     !SettlementGround.RoadEdge(world.Map, party.Route[i - 1], party.Route[i])) return false;
             return true;
         }

@@ -117,13 +117,14 @@ public static partial class RulesChecks
             Check(ProvinceSettlementSystem.SuffixFor(sub) == expectSuffix, "SuffixFor for " + stage);
             Check(!string.IsNullOrWhiteSpace(ProvinceSettlementSystem.StageName(sub)), "StageName non-empty for " + stage);
             Check(RuralSettlementSystem.CityOf(sub) == capital && world.Cities.Count == initialCityCount,
-                "Even at " + stage + ", subordinate settlement remains permanently under parent capital.");
+                "Even at " + stage + ", a subordinate only secedes after meeting the distance, age and population checks.");
         }
 
         // Monthly simulation automatically founds a new 聚落 in one of the remaining unseated provinces (p2 or p3)
         capital.Population = 900;
         int beforeSubs = ProvinceSettlementSystem.StandingSubordinates(capital).Count;
-        ProvinceSettlementSystem.MonthTick(world);
+        FlatHarvestResources.StoreCargo(world.Map,capital.Realm.Id,capital.Id,new TownCargo{Wood=6});
+        SettleCounty(world);
         var afterSubs = ProvinceSettlementSystem.StandingSubordinates(capital);
         Check(afterSubs.Count == beforeSubs + 1, "MonthTick establishes a new county Hamlet in an unseated owned province.");
         var autoMade = afterSubs.First(s => s.id != sub.id);

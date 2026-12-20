@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using Orbis.Flat;
@@ -146,6 +147,8 @@ namespace EmpireCraft.Core
                 reason = "settlement_same_province_as_capital";
             else if (OwningAdminProvince(world, pid) != city)
                 reason = "settlement_outside_capital";
+            else if (world.Pioneers.Any(p=>provinces.ProvinceAt(p.DestinationTile)==pid))
+                reason = "settlement_place_taken";
             else if (IsIncorporated(city,pid))
                 reason = "settlement_place_urban";
             else if (CivilSeatInProvince(world, city, pid) != null)

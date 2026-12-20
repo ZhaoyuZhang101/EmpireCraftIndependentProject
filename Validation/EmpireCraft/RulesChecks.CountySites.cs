@@ -7,9 +7,9 @@ public static partial class RulesChecks
 {
     // A narrow parent holding, one river crossing and two long natural
     // provinces. Monthly founding must use a real dry walk to the seat.
-    static EmpireWorld CountyBank(bool extend=false)
+    static EmpireWorld CountyBank(bool extend=false,int timber=6)
     {
-        var world=PioneerFixture(1200,0,map=>
+        var world=PioneerFixture(1200,timber,map=>
         {
             var labels=Enumerable.Range(1,map.Count).ToArray();
             for(int x=18;x<=40;x++)
@@ -29,8 +29,37 @@ public static partial class RulesChecks
         return world;
     }
 
+    static void SettleCounty(EmpireWorld world)
+    {
+        var city=world.Cities[0];
+        int seats=ProvinceSettlementSystem.StandingSubordinates(city).Count;
+        int before=ProvinceSettlementSystem.SlotsUsed(city);
+        double citizens=city.Population;
+        int stock=FlatHarvestResources.Of(world.Map).CityStock(city.Id).Wood;
+        ProvinceSettlementSystem.MonthTick(world);
+        if(world.Pioneers.Count==0)return;
+        var party=world.Pioneers.Single();
+        Check(party.Route.All(tile=>world.TileCity[tile]==city.Id) && party.Timber==6 &&
+            FlatHarvestResources.Of(world.Map).CityStock(city.Id).Wood==stock-6 &&
+            Math.Abs(city.Population+party.Population-citizens)<.1,"Real county pioneers need the first home's wood and original families.");
+        Check(ProvinceSettlementSystem.StandingSubordinates(city).Count==seats &&
+            ProvinceSettlementSystem.SlotsUsed(city)==before+1,"In transit only the quota is held. Do not spawn a village ahead of its settlers.");
+        for(int i=0;i<party.TravelMonths;i++) { world.Month++; PioneerSettlementSystem.Month(world); }
+        var m=world.Map;
+        var settlement=RuralSettlementSystem.At(party.DestinationTile%m.Width,party.DestinationTile/m.Width);
+        Check(settlement?.settled_migrants==party.Population && settlement.founding_families?.Sum(g=>g.size)==party.Population &&
+            ProvinceSettlementSystem.SlotsUsed(city)==before+1,"The reserved place must now house the same cohort.");
+    }
+
     static void CountySites()
     {
+        {
+            var world=CountyBank(timber:5);
+            ProvinceSettlementSystem.MonthTick(world);
+            Check(world.Pioneers.Count==0 && RuralSettlementSystem.Save().Count==0 &&
+                FlatHarvestResources.Of(world.Map).CityStock(0).Wood==5,
+                "An already owned but empty province cannot gain a village out of thin air.");
+        }
         foreach(bool bridge in new[]{false,true})
         {
             var world=CountyBank();
@@ -40,7 +69,7 @@ public static partial class RulesChecks
             if(bridge)m.Buildings[river]=Structure.Bridge;
             m.Fertility[m.Index(22,16)]=.67f;
             m.Fertility[m.Index(28,16)]=.99f;
-            ProvinceSettlementSystem.MonthTick(world);
+            SettleCounty(world);
             var village=RuralSettlementSystem.Save().Single();
             Check(village.x==(bridge?28:22) && village.y==16,
                 $"A county cannot jump over a river for a better field. Bridge={bridge}, actual x={village.x}.");
@@ -51,10 +80,10 @@ public static partial class RulesChecks
             var m=world.Map;
             int river=m.Index(20,16);
             m.Water[river]=WaterKind.River;
-            ProvinceSettlementSystem.MonthTick(world);
+            SettleCounty(world);
             Check(RuralSettlementSystem.Save().Count==0,"An isolated province waits for a bridge.");
             m.Buildings[river]=Structure.Bridge;
-            ProvinceSettlementSystem.MonthTick(world);
+            SettleCounty(world);
             Check(RuralSettlementSystem.Save().Count==1,"An unsuccessful survey must not start the founding cooldown.");
         }
         {
@@ -68,7 +97,7 @@ public static partial class RulesChecks
             int pid=m.NaturalProvinces.ProvinceAt(field);
             Check(ProvincialEconomy.Survey(world,field,pid)==CountryTrade.Grain &&
                 ProvincialEconomy.Survey(world,harbour,pid)==CountryTrade.Fish,"Competing productive plots.");
-            ProvinceSettlementSystem.MonthTick(world);
+            SettleCounty(world);
             var village=RuralSettlementSystem.Save().Single();
             Check(village.x==23 && village.trade==LivelihoodSystem.Farm,"A fertile irrigated holding comes before a second shore bonus.");
         }
@@ -96,7 +125,7 @@ public static partial class RulesChecks
                 }
             }
             Check(ProvincialEconomy.Survey(world,site,m.NaturalProvinces.ProvinceAt(site))==specialist,"Target industry exists.");
-            ProvinceSettlementSystem.MonthTick(world);
+            SettleCounty(world);
             var village=RuralSettlementSystem.Save().Single(s=>s!=original);
             Check(village.x==35 && village.trade==(int)specialist,
                 $"A supplied town should open its own {specialist} at a viable work site. Actual {village.x}/{village.trade}.");
@@ -117,7 +146,7 @@ public static partial class RulesChecks
             }
             m.Fertility[m.Index(27,16)]=.30f;
             Check(RuralSettlementSystem.YurtGround(27,16,false,0),"The hinterland supports a dry camp.");
-            ProvinceSettlementSystem.MonthTick(world);
+            SettleCounty(world);
             var village=RuralSettlementSystem.Save().Single();
             Check(village.yurt && village.trade==LivelihoodSystem.Pasture && village.x==27,
                 "Nomad households need genuine grazing land before considering an ordinary farm.");

@@ -71,6 +71,10 @@ namespace EmpireCraft.Core
                 city.HasPioneerFrontier || RuralSettlementSystem.Fixed || !WorldLaws.KingdomExpansion.IsEnabled() ||
                 CityTerritoryProtection.BordersLocked || city.HasOccupiedZones() || city.Realm.HasEnemies()) return false;
             int reserved = ProvinceSettlementSystem.ReservedSlots(city);
+            // Pioneers walking to an already owned county take a seat slot
+            // but never reserve a second copy of its province.
+            foreach(var party in city.World.Pioneers)
+                if(party.SourceCityId==city.Id && city.World.TileCity[party.DestinationTile]==city.Id)reserved--;
             if (booked != null && booked.source == city.Key && booked.zone >= 0 && booked.district <= 0 &&
                 StateSettlementSystem.FundingRealm(city.Realm)?.GetOrCreate(true)?.settlement?.project == booked)
                 reserved--;
@@ -191,6 +195,20 @@ namespace EmpireCraft.Core
                 }
             }
             return bestEntry >= 0 ? world.CellAt(bestEntry) : null;
+        }
+
+        // The population fold is sliced across frames and can be suspended.
+        // A survey at month end must neither double-claim nor depend on which
+        // town is currently on screen. A newly obtained seat can act next month.
+        internal static void SurveyMonthlyGrowth(City city)
+        {
+            if(city.World.Map.NaturalProvinces==null){ GrowVirtualCity(city); return; }
+            if(!CanExtendProvince(city))return;
+            var data=city.GetOrCreate();
+            int stamp=city.World.Month+1;
+            if(data.provincial_survey_month==stamp)return;
+            data.provincial_survey_month=stamp;
+            GrowVirtualCityByProvince(city);
         }
 
         // Virtual monthly city expansion: annexes one whole neighboring natural province at a time.

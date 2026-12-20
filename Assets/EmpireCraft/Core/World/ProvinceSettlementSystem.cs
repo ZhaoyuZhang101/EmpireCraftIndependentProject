@@ -310,6 +310,9 @@ namespace EmpireCraft.Core
             return true;
         }
 
+        internal static void RecordFounding(City source) =>
+            source.GetOrCreate().settle_again_month=source.World.Month+FoundCooldownMonths;
+
         // Only cities present at the start of this month can act. A newly
         // elevated seat starts developing its own hinterland next month.
         public static void MonthTick(EmpireWorld world)
@@ -352,9 +355,15 @@ namespace EmpireCraft.Core
                 }
                 if (released) continue;
 
+                // Complete the monthly expansion pass without waiting for
+                // a camera visit, including a delayed population batch.
+                if(provinces!=null && world.Month>0 && ReservedSlots(capital)==0)
+                    CityExpansionPatch.SurveyMonthlyGrowth(capital);
+
                 // 2) Establish a new county settlement (聚落) inside one unseated natural province owned by this capital
                 if (provinces == null || capital.Population < 450 || SlotsUsed(capital) >= DependencyLimit) continue;
-                if (world.Month < (capital.GetOrCreate(true)?.settle_again_month ?? 0))
+                if (!PioneerSettlementSystem.CanSendCounty(capital) ||
+                    world.Month < (capital.GetOrCreate(true)?.settle_again_month ?? 0))
                     continue;
 
                 int capPid = provinces.ProvinceAt(capital.Tile);
@@ -396,9 +405,7 @@ namespace EmpireCraft.Core
                 }
                 if (bestTile < 0) continue;
 
-                var created = FoundSubordinateInCapital(world, capital, bestTile, out _, SubordinateSettlementStage.Hamlet, manual: false);
-                if (created != null)
-                    capital.GetOrCreate().settle_again_month = world.Month + FoundCooldownMonths;
+                PioneerSettlementSystem.SendCounty(capital,survey.RouteTo(bestTile));
             }
         }
 

@@ -16,6 +16,12 @@ namespace EmpireCraft.Core
             public string former_settlement;
             [JsonProperty(NullValueHandling=NullValueHandling.Ignore)]
             public List<int> incorporated_seats;
+            [JsonProperty(NullValueHandling=NullValueHandling.Ignore)]
+            public List<string> incorporated_names;
+            [JsonProperty(DefaultValueHandling=DefaultValueHandling.Ignore)]
+            public bool inherit_village_port;
+            [JsonProperty(DefaultValueHandling=DefaultValueHandling.Ignore)]
+            public int provincial_survey_month;
         }
     }
 
@@ -41,10 +47,27 @@ namespace EmpireCraft.Core
             if(zone?.City!=parent)return false;
             string name=RuralSettlementSystem.Label(s);
             var former=parent.GetOrCreate().incorporated_seats ??= new List<int>();
-            if(!former.Contains(tile))former.Add(tile);
+            if(!former.Contains(tile))
+            {
+                former.Add(tile);
+                (parent.GetOrCreate().incorporated_names ??= new List<string>()).Add(name);
+            }
             RuralSettlementSystem.Absorb(zone);
             if(names!=null && !string.IsNullOrWhiteSpace(name) && !names.Contains(name))names.Add(name);
             return true;
+        }
+
+        public static void ReadIncorporatedNames(City city,List<string> names)
+        {
+            names.Clear();
+            var data=city?.GetOrCreate(true);
+            if(data?.incorporated_names==null || data.incorporated_seats==null)return;
+            for(int i=0;i<Math.Min(data.incorporated_seats.Count,data.incorporated_names.Count);i++)
+            {
+                int t=data.incorporated_seats[i];
+                if((uint)t<(uint)city.World.Map.Count && city.World.TileCity[t]==city.Id &&
+                    !string.IsNullOrWhiteSpace(data.incorporated_names[i]))names.Add(data.incorporated_names[i]);
+            }
         }
 
         public static bool Incorporated(City city,int pid) => IsIncorporated(city,pid);
@@ -158,6 +181,7 @@ namespace EmpireCraft.Core
                 // Keep the paid boat, its catch and voyage clock. The new
                 // capital now uses its own port survey instead of a village slip.
                 Orbis.Flat.FlatHarvestResources.Of(child.World.Map).FishingFleets[child.Id]=s.fishing_boat;
+                data.inherit_village_port=true;
                 s.fishing_boat=null;
             }
             data.center_tile_x=s.x;

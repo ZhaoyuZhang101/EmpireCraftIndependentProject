@@ -145,6 +145,32 @@ namespace EmpireCraft.Core
 
             internal CountySurvey(EmpireWorld world) : base(world) {}
 
+            // Reuse the scored route rather than searching a second time with
+            // different river and bridge rules after the families have left.
+            internal int[] RouteTo(int destination)
+            {
+                if(!steps.TryGetValue(destination,out int n) || n<1 || n>=256)return null;
+                var path=new int[n+1];
+                int at=destination;
+                while(n>0)
+                {
+                    path[n--]=at;
+                    bool found=false;
+                    for(int d=0;d<4;d++)
+                    {
+                        int next=world.Map.Neighbor(at,d);
+                        if(next<0 || !steps.TryGetValue(next,out int previous) || previous!=n ||
+                            !SettlementGround.RoadEdge(world.Map,next,at)) continue;
+                        at=next;
+                        found=true;
+                        break;
+                    }
+                    if(!found)return null;
+                }
+                path[0]=at;
+                return at==home.Tile?path:null;
+            }
+
             void Walk(City city,List<RuralSettlement> villages)
             {
                 var map=world.Map;
@@ -158,8 +184,8 @@ namespace EmpireCraft.Core
                     int tile=frontier.Dequeue(),distance=steps[tile]+1;
                     for(int edge=0;edge<4;edge++)
                     {
-                        int next=map.SphereNeighbor(tile,edge);
-                        if(world.TileCity[next]!=city.Id || steps.ContainsKey(next) ||
+                        int next=map.Neighbor(tile,edge);
+                        if(next<0 || world.TileCity[next]!=city.Id || steps.ContainsKey(next) ||
                             map.Buildings[next]!=Structure.Bridge && !map.Habitable(next) ||
                             !SettlementGround.RoadTile(map,next) || !SettlementGround.RoadEdge(map,tile,next))continue;
                         steps.Add(next,distance);
@@ -184,7 +210,7 @@ namespace EmpireCraft.Core
                 float site=EmpireBootstrap.SiteScore(world,tile);
                 if(site<0)return -1;
                 if(home!=city)Walk(city,villages);
-                if(!steps.TryGetValue(tile,out var distance))return -1;
+                if(!steps.TryGetValue(tile,out var distance) || distance>=256)return -1;
                 var map=world.Map;
                 float fertility=map.Fertility[tile];
                 float score=site+fertility*1.5f-.008f*Math.Min(24,Math.Max(0,distance-4));
