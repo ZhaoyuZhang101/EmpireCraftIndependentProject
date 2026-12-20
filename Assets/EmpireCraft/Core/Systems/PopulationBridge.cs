@@ -39,16 +39,51 @@ namespace EmpireCraft.Core
             if (Synced.TryGetValue(city.Id,out double previous)) Synced[city.Id] = Math.Max(0d,previous+civilianChange);
         }
 
+        // A retired capital will no longer participate in Before/After. Move
+        // its groups while both cities are live. Named people already belong
+        // to these groups and must not also enter the civilian pool.
+        internal static void Reunite(City from,City to)
+        {
+            PopulationParallelSystem.Discard(from);
+            PopulationParallelSystem.Discard(to);
+            if (CityPopulationSystem.AbstractPopulationEnabled)
+            {
+                ApplyPending(from);
+                ApplyPending(to);
+                CityPopulationSystem.TransferBackground(from,to,1f);
+                var source=CityPopulationSystem.Get(from);
+                var dest=CityPopulationSystem.Get(to);
+                foreach(var part in source.groups)
+                {
+                    if (part.size<=0 && part.named<=0) continue;
+                    var group=dest.groups.Find(g=>g.SameKind(part.social_class,part.culture,part.species,part.ideology));
+                    if (group==null) dest.groups.Add(part);
+                    else {group.size+=part.size;group.named+=part.named;}
+                }
+                source.groups.Clear();
+                CityPopulationSystem.InvalidateHouseholdCaches();
+                Synced[to.Id]=to.Population+from.Population;
+            }
+            to.Population+=from.Population;
+            from.Population=0;
+            Synced.Remove(from.Id);
+        }
+
+        static void ApplyPending(City city)
+        {
+            double change = Synced.TryGetValue(city.Id, out double last) ? city.Population - last
+                : city.Population - CityPopulationSystem.GetTotal(city);
+            if (change >= 1d) Add(city, (float)change);
+            else if (change <= -1d) Take(city, (float)-change);
+        }
+
         public static void Before(EmpireWorld w)
         {
             if (!CityPopulationSystem.AbstractPopulationEnabled) return;
             foreach (var city in w.Cities)
             {
                 if (!city.Alive || city.Realm == null) continue;
-                double change = Synced.TryGetValue(city.Id, out double last) ? city.Population - last
-                    : city.Population - CityPopulationSystem.GetTotal(city);
-                if (change >= 1d) Add(city, (float)change);
-                else if (change <= -1d) Take(city, (float)-change);
+                ApplyPending(city);
             }
         }
 

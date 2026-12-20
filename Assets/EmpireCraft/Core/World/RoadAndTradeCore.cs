@@ -474,20 +474,25 @@ namespace EmpireCraft.Core
                 var harvest = FlatHarvestResources.Of(world.Map);
                 var vStock = harvest.CityStock(StockIdForSite(-rural.id, true));
                 var cStock = harvest.CityStock(StockIdForSite(city.Id, false));
-                if (vStock != null && cStock != null)
-                {
-                    cStock.Grain += vStock.Grain; vStock.Grain = 0;
-                    cStock.Fruit += vStock.Fruit; vStock.Fruit = 0;
-                    cStock.Wood += vStock.Wood; vStock.Wood = 0;
-                    cStock.Meat += vStock.Meat; vStock.Meat = 0;
-                    cStock.Fish += vStock.Fish; vStock.Fish = 0;
-                    cStock.Stone += vStock.Stone; vStock.Stone = 0;
-                    cStock.Gold += vStock.Gold; vStock.Gold = 0;
-                    cStock.Iron += vStock.Iron; vStock.Iron = 0;
-                    cStock.Pelts += vStock.Pelts; vStock.Pelts = 0;
-                }
+                TransferWarehouse(vStock,cStock);
             }
             return absorbed;
+        }
+
+        internal static void TransferWarehouse(HarvestStockpile source,HarvestStockpile target)
+        {
+        if (source != null && target != null && source!=target)
+        {
+            target.Grain += source.Grain; source.Grain = 0;
+            target.Fruit += source.Fruit; source.Fruit = 0;
+            target.Wood += source.Wood; source.Wood = 0;
+            target.Meat += source.Meat; source.Meat = 0;
+            target.Fish += source.Fish; source.Fish = 0;
+            target.Stone += source.Stone; source.Stone = 0;
+            target.Gold += source.Gold; source.Gold = 0;
+            target.Iron += source.Iron; source.Iron = 0;
+            target.Pelts += source.Pelts; source.Pelts = 0;
+        }
         }
 
         static readonly OverlandCargoType[] TradeOrder =

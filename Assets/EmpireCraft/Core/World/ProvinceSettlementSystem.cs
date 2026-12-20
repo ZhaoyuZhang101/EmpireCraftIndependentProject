@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Orbis.Flat;
 
 namespace EmpireCraft.Core
@@ -683,6 +684,7 @@ namespace EmpireCraft.Core
             targetAdmin.Tiles.Sort(insertAt, targetAdmin.Tiles.Count - insertAt, Comparer<int>.Default);
 
             TransferPopulation(sourceAdmin,targetAdmin,(int)Math.Round(movePop));
+            MoveNeighborhoods(sourceAdmin,targetAdmin);
             DistrictTitles.ProvinceJoined(targetAdmin,provinceId);
 
             world.TerritoryRevision++;
@@ -934,6 +936,7 @@ namespace EmpireCraft.Core
                 }
                 created.Tiles.Sort(insertAt, created.Tiles.Count - insertAt, Comparer<int>.Default);
             }
+            foreach(var source in shares.Keys) MoveNeighborhoods(source,created);
 
             world.TerritoryRevision++;
             world.Map.MarkProvinceOwnershipEdited();
@@ -951,7 +954,7 @@ namespace EmpireCraft.Core
         public static bool MergeAdministrativeProvinces(EmpireWorld world, City absorbed, City target, out string reason)
         {
             reason = null;
-            if (world?.Map == null || absorbed == null || target == null || absorbed == target ||
+            if (world?.Map == null || world!=EmpireWorld.Current || absorbed?.World!=world || target?.World!=world || absorbed == target ||
                 !absorbed.Alive || !target.Alive || absorbed.Realm == null || absorbed.Realm != target.Realm)
             {
                 reason = "admin_invalid_merge";
@@ -977,6 +980,24 @@ namespace EmpireCraft.Core
             var map = world.Map;
             int oldSeatTile = absorbed.Tile;
             string oldSeatName = absorbed.Name;
+            int oldPid=(uint)oldSeatTile<(uint)map.Count ? map.NaturalProvinces?.ProvinceAt(oldSeatTile)??0 : 0;
+            if ((uint)oldSeatTile>=(uint)map.Count || map.Water[oldSeatTile]!=WaterKind.Land ||
+                RuralSettlementSystem.At(oldSeatTile%map.Width,oldSeatTile/map.Width)!=null ||
+                map.NaturalProvinces!=null && (oldPid<=0 || oldPid==map.NaturalProvinces.ProvinceAt(target.Tile) ||
+                CivilSeatInProvince(world,absorbed,oldPid)!=null || IsIncorporated(absorbed,oldPid) ||
+                OwningAdminProvince(world,oldPid)!=absorbed || world.Pioneers.Any(p=>map.NaturalProvinces.ProvinceAt(p.DestinationTile)==oldPid)))
+            {
+                reason="admin_invalid_seat_tile";
+                return false;
+            }
+            // Outstanding carts belong to the old warehouse IDs. Settle
+            // them before transferring the former seat and its inhabitants.
+            for(int i=world.OverlandDispatches.Count-1;i>=0;i--)
+            {
+                var trip=world.OverlandDispatches[i];
+                if(trip.FromCityId==absorbed.Id || trip.ToCityId==absorbed.Id)
+                    OverlandEconomyDirector.AbortForSiegeBlockade(world,trip);
+            }
             double oldPop = absorbed.Population;
 
             // Transfer every tile (all NaturalProvinces + any subordinate settlements) into target.
@@ -991,8 +1012,8 @@ namespace EmpireCraft.Core
             absorbed.Tiles.Clear();
 
             // Merge population, residents, and realm capital pointer if needed.
-            target.Population += oldPop;
-            absorbed.Population = 0d;
+            PopulationBridge.Reunite(absorbed,target);
+            MoveNeighborhoods(absorbed,target);
             for (int i = 0; i < world.People.Count; i++)
                 if (world.People[i].City == absorbed) world.People[i].City = target;
             if (realm.Capital == absorbed) realm.Capital = target;
@@ -1008,9 +1029,13 @@ namespace EmpireCraft.Core
             if (RuralSettlementSystem.At(ox, oy) == null && world.TileCity[oldSeatTile] == target.Id)
             {
                 var demotedStage = DemotedStageForPopulation(oldPop);
-                var demoted = FoundSubordinateInCapital(world, target, oldSeatTile, out _, demotedStage, manual: true);
-                if (demoted != null && !string.IsNullOrWhiteSpace(oldSeatName))
-                    RuralSettlementSystem.Rename(demoted, oldSeatName);
+                var demoted = FoundSubordinateInCapital(world, target, oldSeatTile, out _, demotedStage,
+                    manual:true,supplyFromCapital:false);
+                if(demoted!=null)
+                {
+                    if(!string.IsNullOrWhiteSpace(oldSeatName))RuralSettlementSystem.Rename(demoted,oldSeatName);
+                    ReturnSeat(absorbed,demoted);
+                }
             }
 
             world.TerritoryRevision++;

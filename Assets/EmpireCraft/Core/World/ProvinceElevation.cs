@@ -169,6 +169,49 @@ namespace EmpireCraft.Core
             return child;
         }
 
+        // Former districts follow their geographic seat through a change
+        // of jurisdiction. Leave the old name and the anti-refounding marker
+        // together. A newly selected capital is itself the occupied seat.
+        static void MoveNeighborhoods(City from,City to)
+        {
+            var source=from.GetOrCreate(true);
+            if(source?.incorporated_seats==null || source.incorporated_names==null)return;
+            var dest=to.GetOrCreate();
+            var world=to.World;
+            for(int i=Math.Min(source.incorporated_seats.Count,source.incorporated_names.Count)-1;i>=0;i--)
+            {
+                int tile=source.incorporated_seats[i];
+                if((uint)tile>=(uint)world.Map.Count || world.TileCity[tile]!=to.Id)continue;
+                var sites=dest.incorporated_seats??=new List<int>();
+                if(!sites.Contains(tile))
+                {
+                    sites.Add(tile);
+                    (dest.incorporated_names??=new List<string>()).Add(source.incorporated_names[i]);
+                }
+                source.incorporated_seats.RemoveAt(i);
+                source.incorporated_names.RemoveAt(i);
+            }
+        }
+
+        static void ReturnSeat(City from,RuralSettlement town)
+        {
+            var data=from.GetOrCreate(true);
+            if(!string.IsNullOrWhiteSpace(data?.map_style))
+            {
+                town.style=data.map_style;
+                town.style_by_hand=data.map_style_by_hand;
+            }
+            if(data?.plan_walls>0)town.walled=true;
+            var stock=Orbis.Flat.FlatHarvestResources.Of(from.World.Map);
+            int villageId=OverlandEconomyDirector.StockIdForSite(-town.id,true);
+            OverlandEconomyDirector.TransferWarehouse(stock.CityStock(from.Id),stock.CityStock(villageId));
+            if(stock.FishingFleets.TryGetValue(from.Id,out var boat))
+            {
+                town.fishing_boat=boat;
+                stock.FishingFleets.Remove(from.Id);
+            }
+        }
+
         static void InheritSeat(City parent,City child,RuralSettlement s)
         {
             var data=child.GetOrCreate();

@@ -309,6 +309,42 @@ public static partial class RulesChecks
         Console.WriteLine($"Reload child #{child.Id} {child.Name} protection={ProvinceSettlementSystem.ProtectionMonths(child)} mother={ProvinceSettlementSystem.SlotsUsed(reloaded.Cities[0])} extra={child.GetOrCreate(true)?.map_style} province={pid} game={world.Month} liveLists={RuralSettlementSystem.Save().Count}");
         Check(child.GetCityName()=="柳河" && ProvinceSettlementSystem.ProtectionMonths(child)==120 && !ProvinceSettlementSystem.MergeAdministrativeProvinces(reloaded,child,reloaded.Cities[0],out _),
             "Capital identity and protection survive a save and reload.");
+        // Reunification is tested on a separate replay. Expansion below
+        // starts again from the same promoted city, without altering a save.
+        var mother=reloaded.Cities[0];
+        var inventory=FlatHarvestResources.Of(reloaded.Map);
+        var local=inventory.CityStock(child.Id);
+        var home=inventory.CityStock(mother.Id);
+        local.Grain=173;local.Wood=51;local.Fruit=32;local.Pelts=91;local.Meat=14;
+        local.Fish=21;local.Stone=49;local.Gold=308;local.Iron=98;
+        int woodBefore=home.Wood,grainBefore=home.Grain;
+        PopulationBridge.Before(reloaded);
+        PopulationBridge.After(reloaded);
+        double total=mother.Population+child.Population;
+        var fleet=inventory.FishingFleets[child.Id]=new FishingFleet();
+        reloaded.Month+=119;
+        Check(!ProvinceSettlementSystem.MergeAdministrativeProvinces(reloaded,child,mother,out _) &&
+            local.Gold==308 && child.Alive,"The grace period cannot expire a month early.");
+        reloaded.Month++;
+        Check(ProvinceSettlementSystem.MergeAdministrativeProvinces(reloaded,child,mother,out _) &&
+            ProvinceSettlementSystem.SlotsUsed(mother)==5,"A former seat counts as one community after its full grace period.");
+        var remained=RuralSettlementSystem.At(tile%reloaded.Map.Width,tile/reloaded.Map.Width);
+        var villageDepot=inventory.CityStock(OverlandEconomyDirector.StockIdForSite(-remained.id,true));
+        Check(villageDepot.Grain==173 && villageDepot.Wood==51 && villageDepot.Fruit==32 && villageDepot.Pelts==91 &&
+            villageDepot.Meat==14 && villageDepot.Fish==21 && villageDepot.Stone==49 && villageDepot.Gold==308 &&
+            villageDepot.Iron==98 && local.Grain==0 && local.Wood==0 && local.Gold==0 && home.Wood==woodBefore &&
+            home.Grain==grainBefore,"Demotion moves the actual nine stocks to the same site without a new endowment.");
+        Check(remained.fishing_boat==fleet && !inventory.FishingFleets.ContainsKey(child.Id) &&
+            remained.style=="japan" && remained.style_by_hand && remained.walled,"A demoted town keeps its boat, style and fortifications.");
+        PopulationBridge.After(reloaded);
+        PopulationBridge.Before(reloaded);
+        PopulationBridge.After(reloaded);
+        Check(Math.Abs(mother.Population-total)<.02 && CityPopulationSystem.GetTotal(child)==0 &&
+            reloaded.People.All(person=>person.City!=child),"A merger moves the census exactly once, including named residents.");
+        CheckProvinceOwners(reloaded);
+        reloaded=EmpireSave.Decode(bytes,world.Map);
+        reloaded.Activate();
+        child=reloaded.CityAt(tile);
         Check(GodOps.ClaimTileByGod(reloaded,child,world.Map.Index(30,16),out _) &&
             ProvinceSettlementSystem.FoundSubordinateInCapital(reloaded,child,world.Map.Index(30,16),out _,manual:true)!=null,
             "The promoted seat can establish a dependent colony of its own.");
