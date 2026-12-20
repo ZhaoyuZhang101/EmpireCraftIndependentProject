@@ -154,8 +154,12 @@ namespace Orbis.Flat
                 double angle=Math.Acos(dot);
                 double reach=radius*Math.Tan(angle*.5);
                 double width=g.PavedHalfWidth(first.Class);
-                if(Math.Min(u.Length,v.Length)<reach+width+.5 ||
-                   Site.PlannedExit(p,width+1) || Protected(before) || Protected(after))continue;
+                if(Site.PlannedExit(p,width+1) || Protected(before) || Protected(after))continue;
+                if(Math.Min(u.Length,v.Length)<reach+width+.5)
+                {
+                    if(StraightenReturn(i,first,before,second) || StraightenReturn(i,second,after,first))made++;
+                    continue;
+                }
                 bool Protected(int node)
                 {
                     foreach(int id in g.Nodes[node].Edges)
@@ -185,12 +189,16 @@ namespace Orbis.Flat
                         var other=g.Edges[id];
                         var start=g.PA(other);var end=g.PB(other);
                         double gap=width+g.PavedHalfWidth(other.Class)+.25;
-                        if(CityGeometry.Intersect(x,y,start,end,out _,out _) ||
-                           CityGeometry.SegmentDistance(x,start,end,out _)<gap ||
+                        if(CityGeometry.Intersect(x,y,start,end,out _,out _)){clear=false;break;}
+                        if(CityGeometry.SegmentDistance(x,start,end,out _)<gap ||
                            CityGeometry.SegmentDistance(y,start,end,out _)<gap ||
                            CityGeometry.SegmentDistance(start,x,y,out _)<gap ||
                            CityGeometry.SegmentDistance(end,x,y,out _)<gap)
-                        {clear=false;break;}
+                        {
+                            if(FollowsApproach(g,first,before,other,left,gap) ||
+                               FollowsApproach(g,second,after,other,right,gap))continue;
+                            clear=false;break;
+                        }
                     }
                 }
                 if(!clear)continue;
@@ -201,6 +209,78 @@ namespace Orbis.Flat
                 made++;
             }
             return made;
+        }
+
+        // The pavement of a preceding fillet naturally overlaps
+        // the straight at its own tangent. Only follow this survey's
+        // continuous approach, never another street or a junction.
+        static bool FollowsApproach(CityStreetGraph g,StreetEdge stem,int at,StreetEdge check,CityPoint tip,double gap)
+        {
+            var dir=(g.P(at)-tip).Normalized;
+            while((g.P(at)-tip).Length<gap && g.Degree(at)==2)
+            {
+                StreetEdge next=null;
+                foreach(int id in g.Nodes[at].Edges)
+                    if(g.Edges[id].Alive && id!=stem.Id){next=g.Edges[id];break;}
+                if(next==null || next.Bridge || next.Class!=stem.Class || next.Era!=stem.Era ||
+                   next.Born!=g.Generation)return false;
+                int n=next.A==at?next.B:next.A;
+                if(CityPoint.Dot((g.P(n)-g.P(at)).Normalized,dir)<.9)return false;
+                if(next==check)return true;
+                stem=next;at=n;
+            }
+            return false;
+        }
+
+        // A clipped avenue may turn sharply towards its former
+        // end just to turn straight back along a new access lane.
+        // Connect to the same local street on the original heading.
+        bool StraightenReturn(int i,StreetEdge stem,int corner,StreetEdge through)
+        {
+            var g=Graph;
+            var p=g.P(i);var q=g.P(corner);
+            if((q-p).Length>45 || g.Degree(corner)!=2 || Site.Twins.Length!=0)return false;
+            StreetEdge lane=null;
+            foreach(int id in g.Nodes[corner].Edges)
+                if(id!=stem.Id && g.Edges[id].Alive){lane=g.Edges[id];break;}
+            if(lane==null || lane.Bridge || lane.Class!=StreetClass.Lane || lane.Era!=stem.Era ||
+               lane.Born!=g.Generation)return false;
+            int end=lane.A==corner?lane.B:lane.A;
+            var r=g.P(end);var incoming=g.P(through.A==i?through.B:through.A);
+            if((r-q).Length>75 || (r-p).Length<24 || (r-p).Length>.75*((p-q).Length+(r-q).Length) ||
+               CityPoint.Dot((p-incoming).Normalized,(r-p).Normalized)<.94 ||
+               g.Degree(end)<2 || g.Degree(end)>3 || g.Connected(i,end))return false;
+            double width=g.PavedHalfWidth(stem.Class),half=g.PavedHalfWidth(StreetClass.Street);
+            bool Reserved(CityPoint a,CityPoint b,double clearance)
+            {
+                if(RimReserved(a,b,clearance+.25,null,null,null))return true;
+                int count=Math.Max(1,(int)Math.Ceiling((a-b).Length/clearance));
+                for(int k=0;k<=count;k++)
+                    if(Site.PlannedExit(CityPoint.Lerp(a,b,(double)k/count),clearance+1))return true;
+                return false;
+            }
+            if(Reserved(p,q,width) || Reserved(q,r,half) || Reserved(p,r,half) ||
+               !Site.HoldsLane(p,r,half+.68) || !CityAvenueConnections.DryShoulders(g,p,r,StreetClass.Street))return false;
+            foreach(int id in g.EdgesNear(p,r,half+20))
+            {
+                var other=g.Edges[id];
+                if(other==lane || other==stem || other==through)continue;
+                if(other.A==end || other.B==end)
+                {
+                    var next=g.P(other.A==end?other.B:other.A);
+                    if(other.Bridge || other.Class>StreetClass.Street ||
+                       CityPoint.Dot((p-r).Normalized,(next-r).Normalized)>.5)return false;
+                    continue;
+                }
+                var x=g.PA(other);var y=g.PB(other);
+                double gap=half+g.PavedHalfWidth(other.Class)+.25;
+                if(CityGeometry.Intersect(x,y,p,r,out _,out _) ||
+                   CityGeometry.SegmentDistance(x,p,r,out _)<gap || CityGeometry.SegmentDistance(y,p,r,out _)<gap ||
+                   CityGeometry.SegmentDistance(p,x,y,out _)<gap || CityGeometry.SegmentDistance(r,x,y,out _)<gap)return false;
+            }
+            lane.Alive=stem.Alive=false;
+            g.InsertSurveyed(p,r,StreetClass.Street,stem.Era);
+            return true;
         }
 
         // Older streets, including returns too tight for a 40 m fillet,

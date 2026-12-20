@@ -60,6 +60,8 @@ internal static class CityBoulevardRegression
         CheckThroughWidths();
         CheckClippedTurn();
         CheckGridArcs();
+        CheckOverlappingApproaches();
+        CheckTightGridTurns();
         CheckClippedCross();
         CheckForeshoreService();
         int count=args.Length>1?int.Parse(args[1]):160;
@@ -817,6 +819,126 @@ internal static class CityBoulevardRegression
             var saved=g.Encode();
             if(samples!=10 || city.EaseNewAvenues()!=0 || !saved.SequenceEqual(g.Encode()) ||
                !saved.SequenceEqual(CityStreetGraph.Decode(saved).Encode()))throw new Exception("unstable grid turn");
+        }
+    }
+
+    static void CheckOverlappingApproaches()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(string mode in new[]{"covered","gap","detour","bridge","rail","new","belt","past"})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new WardTerrain(),HalfExtent=300,Centre=new CityPoint(-110,-85)}){Era=5};
+            var g=city.Graph;g.Generation=4;
+            var p=new CityPoint(0,0);var a=new CityPoint(20,0);
+            var b=new CityPoint(40,15);var q=new CityPoint(40,25);
+            var u=new CityPoint(17,mode=="detour"?42:9);var v=new CityPoint(34,21);
+            void Road(CityPoint x,CityPoint y,StreetClass kind=StreetClass.Lane,byte era=4)=>
+                g.InsertSurveyed(reverse?y:x,reverse?x:y,kind,era);
+            Road(p,a,StreetClass.Arterial,5);Road(b,q,StreetClass.Arterial,5);
+            if(mode=="past")g.Edges[1].Born--;
+            Road(p,new CityPoint(-90,-15));Road(q,new CityPoint(46,110));
+            Road(p,u);Road(v,q);
+            if(mode!="gap")
+            {
+                var kind=mode=="rail"?StreetClass.Rail:mode=="belt"?StreetClass.Expressway:StreetClass.Lane;
+                Road(u,v,kind,(byte)(mode is "new" or "belt"?5:4));
+                if(mode=="bridge")g.Edges.Last().Bridge=true;
+            }
+            var original=g.Encode();
+            int added=CityAvenueConnections.Weave(g,5);
+            if(mode=="covered")
+            {
+                if(added!=0 || !original.SequenceEqual(g.Encode()))throw new Exception("wove over an existing lane");
+                if(city.PruneConnectedStubs(extend:false)!=2 || g.FindNode(a,.1)>=0 || g.FindNode(b,.1)>=0 ||
+                   !g.Connected(g.FindNode(u,.1),g.FindNode(v,.1)))
+                    throw new Exception("damaged through lane while trimming duplicate diagonal");
+                continue;
+            }
+            if(added!=1 || !g.Connected(g.FindNode(a,.01),g.FindNode(b,.01)))
+                throw new Exception("lost real gap between two clipped roads "+mode);
+        }
+        foreach(bool connected in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new WardTerrain(),HalfExtent=200}){Era=4};
+            var g=city.Graph;g.Generation=2;g.PlanEra=4;
+            var p=new CityPoint(0,5);var q=new CityPoint(-5.4,-6.6);
+            g.InsertSurveyed(p,default,StreetClass.Arterial,4);
+            g.InsertSurveyed(p,new CityPoint(0,120),StreetClass.Lane,3);
+            g.InsertSurveyed(q,new CityPoint(-80,-16),StreetClass.Lane,3);
+            if(connected)g.InsertSurveyed(p,q,StreetClass.Lane,3);
+            city.JoinApproaches();
+            if(g.Connected(g.FindNode(default,.01),g.FindNode(q,.01))==connected ||
+               g.Connected(g.FindNode(p,.01),g.FindNode(q,.01))!=connected)
+                throw new Exception("return from a 5 m overhang did not respect the existing connection");
+        }
+    }
+
+    static void CheckTightGridTurns()
+    {
+        foreach(var mode in new[]{"tangent","earlier","branch","end","old","bridge","junction","exit",
+            "station","reserve","cross","border","water","cliff","road-reserve"})
+        foreach(int sign in new[]{-1,1})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var site=new CitySite{Terrain=new WardTerrain{Limit=mode},HalfExtent=280};
+            var city=new CityGrowth(site){Era=5};
+            var g=city.Graph;g.Generation=4;
+            void Road(CityPoint x,CityPoint y,StreetClass kind=StreetClass.Arterial)=>
+                g.InsertSurveyed(reverse?y:x,reverse?x:y,kind,4);
+            if(mode is "tangent" or "earlier" or "branch")
+            {
+                // One R41 arc ends 35.23 m before the next 59.69 degree
+                // turn. Its last chords lie inside the pavement of the next
+                // tangent, with no other street, exit or published frontage.
+                var u=new CityPoint(-45.95,sign*1.42);
+                var v=new CityPoint(-40.64,sign*.36);
+                var a=new CityPoint(-35.23,0);
+                var b=CityPoint.FromAngle(sign*59.69*Math.PI/180,115);
+                Road(u,v);Road(v,a);Road(a,default);Road(default,b);
+                if(mode=="earlier")g.Edges[0].Born--;
+                if(mode=="branch")Road(v,v+new CityPoint(0,-sign*120),StreetClass.Street);
+                var snapshot=g.Encode();
+                int made=city.EaseNewAvenues();
+                if(mode!="tangent")
+                {
+                    if(made!=0 || !snapshot.SequenceEqual(g.Encode()))throw new Exception("shared grid clearance "+mode);
+                    continue;
+                }
+                if(made!=1 || g.FindNode(default,.1)>=0 || !g.Edges[0].Alive || !g.Edges[1].Alive ||
+                   g.FindNode(b,.01)<0)throw new Exception("blocked a continuous avenue at its own tangent");
+                foreach(var n in g.Nodes.Where(z=>g.Degree(z.Id)==2))
+                {
+                    var arms=n.Edges.Select(id=>g.Edges[id]).Where(e=>e.Alive).ToArray();
+                    if(g.BendRadius(n.Id,arms[0],arms[1])<40)throw new Exception("tight return below R40");
+                }
+                continue;
+            }
+
+            // A new road can turn back on itself after its far branch
+            // is trimmed. Keep both accesses and their existing geometry.
+            var start=new CityPoint(160,0);var p=new CityPoint(60,0);
+            var q=new CityPoint(45,30*sign);var end=new CityPoint(2,-18*sign);
+            var tail=new CityPoint(-102,-18*sign);
+            Road(start,p);Road(p,q);Road(q,end,StreetClass.Lane);Road(end,tail,StreetClass.Street);
+            if(mode=="old")g.Edges[2].Born--;
+            if(mode=="bridge"){Road(start,new CityPoint(210,0));g.Edges.Last().Bridge=true;}
+            if(mode=="junction")Road(q,q+new CityPoint(0,90*sign),StreetClass.Lane);
+            if(mode=="exit")site.ReserveRightOfWay(q,q+new CityPoint(100,0),5);
+            if(mode=="station")city.Station=end;
+            if(mode=="road-reserve")site.ReserveRightOfWay((q+end)*.5,(q+end)*.5+new CityPoint(0,55*sign),2);
+            var mid=(p+end)*.5;
+            if(mode=="cross")Road(mid-new CityPoint(0,5),mid+new CityPoint(0,5),StreetClass.Rail);
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(mid,new CityPoint(1,0),3,3));
+            var before=g.Encode();
+            int changed=city.EaseNewAvenues();
+            if(mode!="end")
+            {
+                if(changed!=0 || !before.SequenceEqual(g.Encode()))throw new Exception("moved protected return "+mode);
+                continue;
+            }
+            if(changed!=1 || g.FindNode(q,.1)>=0 || !g.Edges[0].Alive || !g.Edges[3].Alive ||
+               !g.Connected(g.FindNode(p,.01),g.FindNode(end,.01)) || g.Edges.Last().Class!=StreetClass.Street ||
+               city.EaseNewAvenues()!=0)throw new Exception("isolated or bent new district access");
         }
     }
 

@@ -337,6 +337,55 @@ namespace Orbis.Flat
             }
         }
 
+        // A pair of clipped grid stubs can protrude from neighbouring
+        // crossings on a single paved street. Only skip the diagonal
+        // when the same two crossings already have a short, dry route
+        // entirely within the proposed paving. Keep real gaps open to
+        // survey, including planned motorways that might still be cut.
+        static bool SharedFrontage(CityStreetGraph g,StreetEdge road,StreetEdge host,CityPoint a,CityPoint b,double half)
+        {
+            if(host.Born!=g.Generation || host.Era!=road.Era || host.Class!=road.Class)return false;
+            int from=g.Degree(road.A)>1?road.A:road.B;
+            int to=g.Degree(host.A)>1?host.A:host.B;
+            int tip=host.A==to?host.B:host.A;
+            var p=g.P(from);var q=g.P(to);
+            double run=(a-p).Length+(b-a).Length+(q-b).Length;
+            if(run>=75 || (a-p).Length>2*half || (q-b).Length>2*half ||
+               g.Degree(from)<3 || g.Degree(to)<3 || g.Degree(tip)!=1 ||
+               (g.P(tip)-b).Length>=CityStreetGraph.NodeEps)return false;
+            return Served(from,-1,3,run+half);
+
+            bool Served(int at,int prev,int links,double remaining)
+            {
+                foreach(int id in g.Nodes[at].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e.Bridge || e.Class==StreetClass.Rail ||
+                       e.Class==StreetClass.Lane && e.Era>=road.Era ||
+                       e.Class==StreetClass.Expressway && e.Era>=4)continue;
+                    int next=e.A==at?e.B:e.A;
+                    var r=g.P(next);
+                    double length=(r-g.P(at)).Length,rest=remaining-length;
+                    if(next==prev || rest<0)continue;
+                    // Every point is at most half a sample from a probe.
+                    int count=Math.Max(1,(int)Math.Ceiling(length/2));
+                    double reach=half-.5*length/count;
+                    bool inside=true;
+                    for(int k=0;k<=count;k++)
+                    {
+                        var x=CityPoint.Lerp(g.P(at),r,(double)k/count);
+                        if(CityGeometry.SegmentDistance(x,a,b,out _)>reach &&
+                           CityGeometry.SegmentDistance(x,p,a,out _)>reach &&
+                           CityGeometry.SegmentDistance(x,b,q,out _)>reach)
+                        {inside=false;break;}
+                    }
+                    if(!inside)continue;
+                    if(next==to || links>1 && Served(next,at,links-1,rest))return true;
+                }
+                return false;
+            }
+        }
+
         static bool Link(CityStreetGraph g,StreetEdge road,StreetEdge host,CityPoint a,CityPoint b,double half,byte era)
         {
             if(g.Reserves!=null && g.Reserves.Blocked(a,b,half+.18))return false;
@@ -361,7 +410,7 @@ namespace Orbis.Flat
             }
             if(!wet)
             {
-                if(length>50)return false;
+                if(length>50 || SharedFrontage(g,road,host,a,b,half))return false;
                 for(int j=0;j<=steps;j+=2)
                     if(!Landing(g,CityPoint.Lerp(a,b,(double)j/steps),u,road.Class))return false;
                 return g.Insert(a,b,road.Class,era).Count>0;

@@ -41,10 +41,20 @@ namespace Orbis.Flat
         // A gate can fall a few metres short of a ring after clipping. Snap
         // its drive to the actual street, before any lots are awarded. Preserve
         // the through axis of a T and avoid bridging a bay at a sharp corner.
-        void JoinApproaches()
+        internal void JoinApproaches()
         {
             if(Era==5)JoinIslandQuays();
             var g=Graph;
+            bool StreetBetween(int a,int b)
+            {
+                foreach(int id in g.Nodes[a].Edges)
+                {
+                    var arm=g.Edges[id];
+                    if(arm.Alive && !arm.Bridge && arm.Class<=StreetClass.Trunk &&
+                       (arm.A==b || arm.B==b))return true;
+                }
+                return false;
+            }
             int count=g.Edges.Count;
             for(int i=0;i<count;i++)
             {
@@ -75,6 +85,13 @@ namespace Orbis.Flat
                         var dir=(hit-p).Normalized;
                         double facing=CityPoint.Dot(dir,exit);
                         if(facing<.52 || Math.Abs(CityPoint.Dot(dir,(b-a).Normalized))>.92 && g.Degree(target.A)>1 && g.Degree(target.B)>1)continue;
+                        // A short overhang and a return to its own crossing
+                        // can turn an existing lane into a sliver of tarmac.
+                        // Leave the lane open, then prune the unused tip.
+                        int node=hit.Equals(a)?target.A:hit.Equals(b)?target.B:-1;
+                        if(node>=0 && e.Era>=4 && e.Born==g.Generation &&
+                           (g.P(from)-p).Length<=g.PavedHalfWidth(e.Class) && StreetBetween(from,node) &&
+                           !CityBridgeLandings.Accepts(g,node,(b-a).Normalized,dir*(-1),false))continue;
                         double cost=len*(1+(1-facing)*2);
                         if(cost>=best || !DryLine(p,hit,1.1))continue;
                         next=id; best=cost; join=hit;
