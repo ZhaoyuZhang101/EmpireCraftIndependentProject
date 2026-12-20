@@ -31,6 +31,7 @@ namespace Orbis.Flat
         internal int DistrictInk(int id) => provinceSurface.Ink(id);
         internal int MarkedSeats => districtMarks?.Count??0;
         internal int PickedSeat => districtMarks?.Selected??int.MinValue;
+        internal int SelectedAdministration => districtSelection?.Id??-1;
         internal void SwitchDistrictNames() => ChangeTitleMode();
         internal void EditDistrict(int id,string title) => ApplyProvinceRename(id,title,string.IsNullOrEmpty(title));
         internal void VerifyDistrictInks(EmpireWorld w,Action<bool,string> check)
@@ -57,6 +58,75 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // Advance the real driver, including the royal-house and village
+        // passes. No direct changes to dates of founding, levels, population
+        // or ownership. Keep the same selected province through the transfer.
+        static async Task CheckDistrictCampaign()
+        {
+            app.SetFieldSaveTestPause(true);
+            var w=site.City.World;
+            int opening=w.Cities.Count;
+            async Task Advance(int month)
+            {
+                while(w.Month<month)
+                {
+                    int end=Math.Min(w.Month+12,month);
+                    app.World.Day+=(end-w.Month)*EmpireRunner.DaysPerMonth;
+                    await Wait(()=>w.Month>=end && !EmpireSimulation.InMonth(w),"capital campaign "+end,360);
+                    Check(w.Month==end,"calendar overshot the transfer");
+                    Check(w.Cities.Where(c=>c.Alive).All(c=>ProvinceSettlementSystem.SlotsUsed(c)<=5),
+                        "a campaign opening passed the five-seat limit");
+                    Report($"CAMPAIGN month={end} cities={w.Cities.Count} parties={w.Pioneers.Count} faults={PortedSystems.TotalFaults}");
+                }
+            }
+            var panel=app.GetComponentInChildren<UIDocument>().panelSettings;
+            var previous=panel.targetTexture;
+            bool clear=panel.clearColor;var colour=panel.colorClearValue;
+            var target=new RenderTexture(Screen.width,Screen.height,24,RenderTextureFormat.ARGB32);
+            void Save(string name)=>FlatPlayViewCapture.SavePng(Path.Combine(Folder,name+".png"),cam,target);
+            try
+            {
+                panel.targetTexture=target;panel.clearColor=true;panel.colorClearValue=Color.clear;
+                await Advance(168);
+                await Frames(25);
+                var source=demo.ChartSites.Where(s=>s.Village && s.Rural!=null && !s.Rural.fort &&
+                    ProvinceSettlementSystem.StageOf(s.Rural)==SubordinateSettlementStage.LargeCity &&
+                    ProvinceSettlementSystem.CanElevate(s.City,s.Rural))
+                    .OrderBy(s=>s.City.Id).ThenBy(s=>s.Tile).FirstOrDefault();
+                Check(source!=null,"no prefecture ready for a live promotion");
+                var parent=source.City;var realm=parent.Realm;int tile=source.Tile;
+                int district=w.Map.NaturalProvinces.ProvinceAt(tile);
+                int used=ProvinceSettlementSystem.SlotsUsed(parent);
+                await CentreOn(source.Location,42);
+                app.ShowDistrictPage(source);
+                await Wait(()=>app.DistrictPageReady && app.PickedSeat==source.Key,"before promotion",30);
+                await Frames(12);
+                Report($"BEFORE province={district} parent={parent.Id} realm={realm.Id} status={app.DistrictLegend}");
+                Save("before-promotion");
+                await Advance(169);
+                await Frames(65);
+                var child=w.CityAt(tile);
+                Report($"AFTER province={district} child={child?.Id} realm={child?.Realm?.Id} selected={app.SelectedAdministration} visible={app.DistrictLegend}");
+                Save("after-promotion");
+                Check(child!=null && child!=parent && child.Realm==realm && child.IsMotherCountrySettlement &&
+                    ProvinceSettlementSystem.ProtectionMonths(child)==120 && ProvinceSettlementSystem.SlotsUsed(parent)==used-1 &&
+                    ProvinceSettlementSystem.SlotsUsed(child)==0 && w.Map.NaturalProvinces.TilesOf(district).All(t=>w.CityAt(t)==child),
+                    "the real promotion lost its province, realm or available slot");
+                Check(demo.FindSiteForRural(source.Rural.id)==null && demo.FindSiteForCity(child.Id)?.Tile==tile,
+                    "a live promotion left a ghost settlement or moved the city");
+                Check(app.SelectedAdministration==child.Id && app.PickedSeat==child.Id && app.DistrictLegend.Contains(child.Name),
+                    "the selected province did not switch to its new capital");
+                await Advance(180);
+                Check(PortedSystems.TotalFaults==0 && w.Cities.Count>opening,"incomplete campaign");
+            }
+            finally
+            {
+                panel.targetTexture=previous;panel.clearColor=clear;panel.colorClearValue=colour;
+                target.Release();
+                UnityEngine.Object.Destroy(target);
+            }
+        }
+
         static async Task CheckDistrictAtlas()
         {
             app.SetFieldSaveTestPause(true);

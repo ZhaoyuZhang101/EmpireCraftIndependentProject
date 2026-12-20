@@ -105,10 +105,10 @@ namespace EmpireCraft.Core
                 if(other.Alive && world.Distance(tile,other.Tile)<distance)return "距其他首府过近";
             if (!ParentStaysConnected(world,city,ProvinceIdOf(world,seat))) return "保留母城通道";
             if (city.HasOccupiedZones() || city.Realm.HasEnemies()) return "战时暂缓";
-            if (ReservedSlots(city)>0) return "待开拓队抵达";
+            if (city.HasPioneerFrontier || ReservedSlots(city)>0) return "待开拓队抵达";
             if (RuralSettlementSystem.Fixed || CityTerritoryProtection.BordersLocked || !WorldLaws.KingdomExpansion.IsEnabled())
                 return "疆域已锁定";
-            return "待月结升为首府";
+            return world.Settleable(tile) && WorldOps.CanFoundAt(world,tile,city) ? "待月结升为首府" : "驻地暂不可用";
         }
 
         public static float IndependentDistance(EmpireWorld world) => Math.Clamp(world.Width/64f,7f,10f);
@@ -150,23 +150,31 @@ namespace EmpireCraft.Core
             return reached.Count + units.TilesOf(removed).Count == parent.Tiles.Count;
         }
 
-        public static City TryPromoteToIndependentCity(EmpireWorld world,City parent,RuralSettlement s)
+        public static bool CanElevate(City parent,RuralSettlement s)
         {
+            var world=parent?.World;
             if (world?.Map?.NaturalProvinces==null || !ReferenceEquals(world,EmpireWorld.Current) ||
-                parent?.World!=world || !parent.Alive || parent.Realm?.Alive!=true || parent.Realm.IsWild ||
+                !parent.Alive || parent.Realm?.Alive!=true || parent.Realm.IsWild ||
                 RuralSettlementSystem.Fixed || CityTerritoryProtection.BordersLocked || !WorldLaws.KingdomExpansion.IsEnabled() ||
                 parent.HasOccupiedZones() || parent.Realm.HasEnemies() || parent.HasPioneerFrontier || ReservedSlots(parent)>0 ||
                 !CivilSeat(s) || s.ruined_at>=0 || s.founded<0 || world.Month-s.founded<96 ||
                 StageOf(s)!=SubordinateSettlementStage.LargeCity || RuralSettlementSystem.At(s.x,s.y)!=s ||
                 RuralSettlementSystem.CityOf(s)!=parent ||
-                OverlandEconomyDirector.GetSuburbanPopulation(world,s,parent)<RequiredPopulation(parent))return null;
+                OverlandEconomyDirector.GetSuburbanPopulation(world,s,parent)<RequiredPopulation(parent))return false;
             int pid=ProvinceIdOf(world,s);
             int tile=world.Map.Index(s.x,s.y);
-            if(pid<=0 || OwningAdminProvince(world,pid)!=parent || !world.Settleable(tile))return null;
+            if(pid<=0 || OwningAdminProvince(world,pid)!=parent || !world.Settleable(tile))return false;
             float distance=IndependentDistance(world);
             foreach(var other in world.Cities)
-                if(other.Alive && world.Distance(tile,other.Tile)<distance)return null;
-            if(!ParentStaysConnected(world,parent,pid))return null;
+                if(other.Alive && world.Distance(tile,other.Tile)<distance)return false;
+            return ParentStaysConnected(world,parent,pid) && WorldOps.CanFoundAt(world,tile,parent);
+        }
+
+        public static City TryPromoteToIndependentCity(EmpireWorld world,City parent,RuralSettlement s)
+        {
+            if(parent?.World!=world || !CanElevate(parent,s))return null;
+            int pid=ProvinceIdOf(world,s);
+            int tile=world.Map.Index(s.x,s.y);
             string name=SettlementNaming.PromoteNameForStage(s,parent,StageOf(s),true,ExistingNames(world));
             var child=SplitAdministrativeProvince(world,new[]{pid},tile,name,out _);
             if(child==null)return null;
