@@ -1155,34 +1155,54 @@ namespace Orbis.Flat
         static async Task CheckRail()
         {
             app.SetFieldSaveTestPause(true);
-            var catalogue=new TownSiteCatalog(site.City.World);
-            catalogue.Refresh();
             var hud=app.GetComponentInChildren<UIDocument>();
             hud?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
             int surveyed=0,trains=0,observed=0;
             foreach(var era in new[]{4,5})
             {
                 CityMapLayer.PreviewEra=era;
-                foreach(int key in new[]{68,12,16,53})
+                // Each era has its own timetable, including a smaller set
+                // of steam stations. Inspect four running surface platforms
+                // per era, with the busiest junctions visited first.
+                await Wait(()=>RegionalPassengerService.Query(demo.Empire,out _),"local rail timetable E"+era,120);
+                RegionalPassengerService.Query(demo.Empire,out var book);
+                int completed=0;
+                foreach(var scheduled in book.Stations.OrderByDescending(s=>s.Degree).ThenBy(s=>s.CityId))
                 {
-                    site=catalogue.Sites.First(s=>s.Key==key);
+                    int key=scheduled.CityId;
+                    site=demo.FindSiteForCity(key);
+                    Check(site!=null && site.Scale>0 && !site.Village,"station outside the campaign "+key);
+                    bool directory=completed==0,zoom=completed<2;
+                    // The main-line run takes over the local train for its
+                    // dwell and final three minutes. Observe the shuttle in
+                    // a daylight gap between those published calls.
                     double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
-                    app.World.Day+=midday-Math.Floor(midday);
+                    double day=app.CalendarDay+midday-Math.Floor(midday);
+                    bool Busy()=>book.CallAt(key,day,out _) || book.CallAt(key,day+3d/1440,out _);
+                    for(int n=0;n<12 && Busy();n++)day+=10d/1440;
+                    Check(!Busy(),"no daylight shuttle interval at "+key);
+                    app.World.Day+=day-app.CalendarDay;
                     float ppm=Mathf.PI*2/app.World.Width/site.Scale;
                     await CentreOn(site.Location,ppm*3.6f);
                     await Wait(()=>demo.InStreets && demo.Streets.Site.Key==key && demo.Streets.Plan.Era==era,"rail map "+site.Name,60);
                     var city=demo.Streets.Plan.City;
-                    if(!city.Station.HasValue)continue;
+                    if(!city.Station.HasValue || city.PassengerTerminal?.Covered==true)
+                    {
+                        Report($"No surface shuttle at #{key} in E{era}");
+                        continue;
+                    }
                     var track=city.Graph;
                     var stop=city.Station.Value;
                     var g=site.Offset(new Vector2((float)stop.X,(float)stop.Y));
                     Report($"STATION {key} {site.Name} E{era} {stop} edges="+string.Join(" ",track.Edges.Where(e=>e.Class==StreetClass.Rail && e.Alive).Select(e=>$"{track.PA(e)}->{track.PB(e)}")));
-                    if(key==68)
+                    if(directory)
                     {
                         demo.OpenCityWindow(site,1);
                         await Frames(29);
                         var visit=hud.rootVisualElement.Q<Button>("townVisitStation");
                         Check(visit!=null && visit.enabledInHierarchy,"no station button on the city transport page");
+                        visit.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(visit);
+                        await Frames(4);
                         Press(visit);
                         await Frames(15);
                         Check(!demo.IsCityWindowOpen && (site.LocalMetres(nav.ChartCentre)-new Vector2((float)stop.X,(float)stop.Y)).sqrMagnitude<64,
@@ -1209,7 +1229,7 @@ namespace Orbis.Flat
                     var rails=track.Edges.Where(e=>e.Class==StreetClass.Rail && e.Alive).ToArray();
                     var parcel=demo.CityMaps.Access(site.Key).Parcels;
                     var stopOnTrack=site.Offset(engine.Point(engine.Platform));
-                    if(key==68 || key==12)
+                    if(zoom)
                     {
                         await CentreOn(stopOnTrack,ppm*27);
                         await Frames(22);
@@ -1220,7 +1240,7 @@ namespace Orbis.Flat
                         if(i<90)layer.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,.12f,layer.Town,.12f);
                         else engine.Advance(.12f);
                         if(!before && engine.Doors)arrivals++;
-                        if(i==27 && (key==68 || key==12))
+                        if(i==27 && zoom)
                         {
                             await Frames(6);
                             float error=app.TerrainTrees.StreetStatureError(out int count);
@@ -1229,7 +1249,7 @@ namespace Orbis.Flat
                             Shot($"train-{key}-e{era}");
                         }
                         if(i==65)vacant=booking!=engine.Passengers;
-                        if(i==83 && key==68)
+                        if(i==83 && directory)
                         {
                             await Frames(5);
                             Shot($"depart-{key}-e{era}");
@@ -1249,26 +1269,41 @@ namespace Orbis.Flat
                     await CentreOn(site.Location,ppm*1.03f);
                     await Frames(20);
                     Check(!layer.ServingRail && layer.CoachesDrawn==0,"train not released on zoom out");
+                    if(++completed==4)break;
                 }
+                Report($"SHUTTLE E{era} scheduled={book.Stations.Count} full trips={completed}");
+                Check(completed==4,"missing four running surface platforms in E"+era);
             }
             Report($"RAIL surveyed={surveyed} running={trains} checked={observed}");
             Check(surveyed>=4 && trains>=4 && observed>=12000,"no visible train at both generations of stations");
         }
 
+        static TownSite[] CensusStreets(int count)
+        {
+            // The same settled towns in every era. Exclude satellite farms
+            // and new settlements without a complete street history.
+            var sites=demo.Empire.Cities.Where(c=>c?.Alive==true && c.PioneerMotherRealmId<0)
+                .Select(c=>demo.FindSiteForCity(c.Id)).Where(s=>s!=null && !s.Village && s.Scale>0)
+                .OrderByDescending(s=>s.Population).ThenBy(s=>s.Key).Take(count).ToArray();
+            Check(sites.Length==count,"insufficient established cities for the street census");
+            Report("STREET CENSUS "+string.Join(" ",sites.Select(s=>$"#{s.Key}({s.Population})")));
+            return sites;
+        }
+
         static async Task SurveyServices()
         {
             app.SetFieldSaveTestPause(true);
-            var catalogue=new TownSiteCatalog(site.City.World);
-            catalogue.Refresh();
+            var sample=CensusStreets(10);
             int found=0,vehicles=0,pass=0,modern=0;
             var hud=app.GetComponentInChildren<UIDocument>();
             hud?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
             foreach(var era in new[]{5,4})
             {
                 CityMapLayer.PreviewEra=era;
-                foreach(int key in new[]{68,5,25,53,48,12,4,16,33,60})
+                foreach(var district in sample)
                 {
-                    site=catalogue.Sites.First(s=>s.Key==key);
+                    site=district;
+                    int key=site.Key;
                     double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                     app.World.Day+=midday-Math.Floor(midday);
                     float ppm=Mathf.PI*2/app.World.Width/site.Scale;
@@ -1290,7 +1325,7 @@ namespace Orbis.Flat
                     if(era==5 && layer.Riders.Count>0)
                     {
                         modern++;
-                        if(key==68 || key==25)Shot($"city-{key}-traffic");
+                        if(modern<=2)Shot($"city-{key}-traffic");
                         var cars=layer.Riders.ToArray();
                         int outside=0,collide=0;
                         var lots=demo.CityMaps.Access(site.Key).Parcels;
@@ -2294,15 +2329,15 @@ namespace Orbis.Flat
         static async Task MeasureStreetLife()
         {
             app.SetFieldSaveTestPause(true);
-            var catalogue=new TownSiteCatalog(site.City.World);
-            catalogue.Refresh();
+            var sample=CensusStreets(3);
             float angle=Mathf.PI*2/app.World.Width;
             int mid=0,visible=0,close=0,all=0;
             foreach(var era in new[]{2,5})
-            foreach(var id in new[]{68,5,12})
+            foreach(var district in sample)
             {
                 CityMapLayer.PreviewEra=era;
-                site=catalogue.Sites.First(s=>s.Key==id);
+                site=district;
+                int id=site.Key;
                 double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                 app.World.Day+=midday-Math.Floor(midday);
                 foreach(float ppm in new[]{5f,16f,38f})
@@ -2346,7 +2381,7 @@ namespace Orbis.Flat
                     Array.Sort(ms);
                     Report($"CROWD site={id} E{era} ppm={ppm} pop={site.Population} night={street.Town.IsNight} residents={street.ResidentCount} mean={sum/seen:F1} low={low} high={high} walk={walking}/{total} close={hits} tick={ms[90]:F3}/{ms[171]:F3}ms alloc={bytes/150}");
                     if(ppm==38 || ppm==16)Shot($"life-{id}-e{era}-{ppm}");
-                    if(ppm==38 && id!=5 && !street.Town.IsNight)
+                    if(ppm==38 && !street.Town.IsNight)
                     {
                         mid++;visible+=total/seen;
                     }
