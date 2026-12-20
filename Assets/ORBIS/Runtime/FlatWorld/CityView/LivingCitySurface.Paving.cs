@@ -414,6 +414,8 @@ namespace Orbis.Flat
                 Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage,parcels,low,reserve));
             if(paired)
             {
+                if(walkScratch==null)
+                    waitingWalkScratch=baking.ContinueWith(NewWalkScratch,TaskScheduler.Default);
                 int estimate=Math.Min(394000,streets*150);
                 fineAhead=Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,
                     joins,key,storage,parcels,false,estimate));
@@ -488,6 +490,7 @@ namespace Orbis.Flat
             RecycleBake(baking);
             RecycleBake(fineAhead);
             baking=fineAhead=null;
+            waitingWalkScratch=null;
             bakingParcels=null;
             pavingFailed = wholePlan = earlyDistrictBed = false;
         }

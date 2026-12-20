@@ -52,8 +52,11 @@ namespace Orbis.Flat
             {
                 if(draft!=null)
                 {
-                    stops=new (int,bool)[draft.Local.Count];
-                    widths=new (int,int,(float,float))[draft.Links.Count];
+                    stops=draft.Stops?.Length>=draft.Local.Count ?
+                        draft.Stops : new (int,bool)[draft.Local.Count];
+                    int count=draft.Links.Count-draft.CrossingCount;
+                    widths=draft.Widths?.Length>=count ?
+                        draft.Widths : new (int,int,(float,float))[count];
                 }
                 marked=new(2*(draft?.CrossingCount??0));
                 clearance=new(draft==null ? nodes : 0);
@@ -97,6 +100,7 @@ namespace Orbis.Flat
         internal int PreparedSlices {get;}
         internal int ReservedConnections {get;}
         internal int PreparedPairBuffers {get;}
+        internal int PreparedTripTables {get;}
         internal int CandidateCount {get;}
         // Same lifetime as the trip enumerator. The probe compares all
         // destinations, including their unrounded eligibility boundary.
@@ -209,6 +213,21 @@ namespace Orbis.Flat
                     pairs=new Connection[localIds.Length][];
                     pairBudget=Math.Min(16384,rows*5/8);
                 }
+            }
+
+            // On a settled approach, reserve one empty value table per
+            // spare frame. The live survey still filters every endpoint.
+            // A joined district or a partial approach may require more.
+            internal (int id,Vector2 at,uint area,float radius)[] Candidates;
+            internal (int head,bool interior)[] Stops;
+            internal (int to,int previous,(float room,float limit) width)[] Widths;
+
+            internal void ReserveTripTable()
+            {
+                if(keys.Count<512 || keys.Count>40960)return;
+                if(Candidates==null)Candidates=new (int,Vector2,uint,float)[keys.Count];
+                else if(Stops==null)Stops=new (int,bool)[keys.Count];
+                else if(Widths==null)Widths=new (int,int,(float,float))[count];
             }
 
             int Vertex(CityPoint p)
@@ -483,7 +502,8 @@ namespace Orbis.Flat
             PreparedSlices=draft?.Offset[prefix]??0;
 #endif
             int candidateCount=0;
-            var candidates=new (int id,Vector2 at,uint area,float radius)[capacity];
+            var candidates=draft?.Candidates?.Length>=capacity ? draft.Candidates :
+                new (int id,Vector2 at,uint area,float radius)[capacity];
             points.Capacity=capacity;
             survey=new TripSurvey(capacity,era>=4,onApproach,draft);
             var bySurvey=era<4 ? new Dictionary<int,PointNode>(capacity) : null;
@@ -705,6 +725,10 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             ReservedConnections=reservedConnections;
             PreparedPairBuffers=draft?.UsedPairs??0;
+            if(draft!=null)
+                PreparedTripTables=(ReferenceEquals(candidates,draft.Candidates)?1:0)+
+                    (draft.Stops?.Length>=draft.Local.Count?1:0)+
+                    (draft.Widths?.Length>=draft.Links.Count-draft.CrossingCount?1:0);
             InitialFootpathSlots=initial.Length;
             KeptNodeArray=ReferenceEquals(initial,graph.nodes);
             InstallMilliseconds=(System.Diagnostics.Stopwatch.GetTimestamp()-installAt)*1000d/System.Diagnostics.Stopwatch.Frequency;

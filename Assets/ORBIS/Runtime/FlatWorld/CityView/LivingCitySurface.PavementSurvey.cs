@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 using Clock=System.Diagnostics.Stopwatch;
 
@@ -44,7 +45,7 @@ namespace Orbis.Flat
                             view.ReusedWalkBuffers++;
 #endif
                         }
-                        else view.walkScratch=new CityStreetPaths.PavementScratch(water.Length);
+                        else view.walkScratch=view.TakeWalkScratch(water.Length);
                         storage=view.walkScratch;
                     }
                     draft=new CityStreetPaths.PavementDraft(water.Length,
@@ -59,7 +60,11 @@ namespace Orbis.Flat
             internal void Advance(LivingCitySurface view,bool stationary)
             {
                 int crossings=draft?.CrossingShore.Length??0;
-                if(ready==water.Length && striped==crossings)return;
+                if(ready==water.Length && striped==crossings)
+                {
+                    if(stationary && water.Length>=8192)draft?.ReserveTripTable();
+                    return;
+                }
                 using var section=measureShore.Auto();
                 // A stable view has time to survey dense multi-lane kerbs.
                 // On a moving wheel keep the shorter original time slice.
@@ -117,8 +122,36 @@ namespace Orbis.Flat
         CityStreetPaths.PavementScratch walkScratch;
 #if UNITY_EDITOR
         internal int ReusedWalkBuffers {get;private set;}
+        internal int WorkerWalkBuffers {get;private set;}
 #endif
         float previousWalkScale;
+        Task<CityStreetPaths.PavementScratch> waitingWalkScratch;
+
+        // The coarse worker now knows the exact number of rows. Reserve
+        // plain number arrays while the camera creates the first mesh.
+        // No reference to the camera, graph or world enters the callback.
+        static CityStreetPaths.PavementScratch NewWalkScratch(Task<CityStreetPaving> sheet)
+        {
+            if(!sheet.IsCompletedSuccessfully)return null;
+            int rows=Math.Min(sheet.Result.Footways.Count,32768);
+            return rows>=8192 ? new CityStreetPaths.PavementScratch(rows) : null;
+        }
+
+        CityStreetPaths.PavementScratch TakeWalkScratch(int rows)
+        {
+            var work=waitingWalkScratch;
+            waitingWalkScratch=null;
+            if(work?.IsCompletedSuccessfully==true && work.Result?.Fits(rows)==true)
+            {
+#if UNITY_EDITOR
+                WorkerWalkBuffers++;
+#endif
+                return work.Result;
+            }
+            // Never wait on a reserve. A direct jump, cancellation or a
+            // different sheet still gets its original synchronous path.
+            return new CityStreetPaths.PavementScratch(rows);
+        }
 
         void EndPavementSurvey()
         {

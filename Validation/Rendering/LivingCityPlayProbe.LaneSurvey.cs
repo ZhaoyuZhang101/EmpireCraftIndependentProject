@@ -155,6 +155,7 @@ namespace Orbis.Flat
         internal int PreparedSlices=>routes.PreparedSlices;
         internal int ReservedConnections=>routes.ReservedConnections;
         internal int PreparedPairBuffers=>routes.PreparedPairBuffers;
+        internal int PreparedTripTables=>routes.PreparedTripTables;
         internal int TripCandidates=>routes.CandidateCount;
         internal (int n,int cold,bool equal) CompareSidewalks()
         {
@@ -269,6 +270,7 @@ namespace Orbis.Flat
             Report($"POINTS site={site.Key} initialSlots={view.SlotsOnApproach} nodes={sidewalks.n} sameArray={view.KeptFootpathArray} "+
                 $"selectMs={view.FootpathSelectMs:F3} installMs={view.FootpathInstallMs:F3} reservedConnections={view.ReservedConnections} "+
                 $"pairBuffers={view.PreparedPairBuffers} candidates={view.TripCandidates} firstQueries={view.RouteSearches}");
+            Report($"WORKSPACE worker={view.WorkerWalkBuffers} reused={view.ReusedWalkBuffers} tripTables={view.PreparedTripTables}/3");
             Check(view.ReservedConnections>0 && view.TripCandidates>0,"no pavement links or destinations on approach");
             if(sidewalks.n>8192)Check(view.PreparedPairBuffers>0 && view.PreparedPairBuffers<=16384,
                 "missing or unbounded dense kerb buffer preparation");
