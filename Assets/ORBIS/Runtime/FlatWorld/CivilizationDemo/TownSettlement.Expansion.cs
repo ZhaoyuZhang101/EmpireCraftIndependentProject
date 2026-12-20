@@ -826,8 +826,8 @@ namespace Orbis.Flat
         }
 
         internal float UrbanOuterRadiusMetres => Site?.District!=null && !Village && !UsesPioneerCamp ?
-            (float)Math.Max(BuiltCoreRadius,Math.Min(Site.District.RadiusAt(CityViewBuilder.EraOf(Site)),
-                Math.Sqrt(CityGrowth.TargetArea(CityViewBuilder.EraOf(Site),CityViewBuilder.PopulationOf(Site))/Math.PI))) :
+            (float)Math.Max(BuiltCoreRadius,DistrictFootprint.OccupiedRadius(CityViewBuilder.EraOf(Site),
+                CityViewBuilder.PopulationOf(Site),Site.District.ProvinceCount)) :
             BuiltCoreRadius;
 
         float BuiltCoreRadius => Village

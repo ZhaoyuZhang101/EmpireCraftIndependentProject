@@ -16,6 +16,7 @@ namespace Orbis.Flat
             internal double Started;
             internal CityStreetPaths.WorkRoute Route;
             internal bool Tree, Located;
+            internal float RootClearance;
             internal int Side=1;
             internal float Inset => (Side-1)*.78f;
             internal Vector2 Middle => Route.Resource+(Route.Resource-Route.Stance)*(Inset/1.11f);
@@ -217,6 +218,16 @@ namespace Orbis.Flat
             }
             if(field && LocateRows(access,source,job.Target,work,start))return true;
             float pad=tree?.74f:field?1.24f:.97f;
+            float timberHeight=0;
+            if(tree && FlatPhysicalTrees.TryGet(map,job.SourceTile,job.Target,out var stem))
+            {
+                // The renderer reserves a wider root disc for tropical
+                // buttresses. A position too small for that species leaves
+                // the worker chopping thin air even though the path fits.
+                timberHeight=stem.HeightMetres;
+                pad=Mathf.Max(pad,.105f+timberHeight*FlatTreePresenter.StreetRootRatio(stem.Species,stem.IsStump));
+            }
+            if(!staging && tree)work.RootClearance=pad;
             // Existing trees take priority at their surveyed coordinates. Only
             // remap when a newer street or a roof now occupies that exact point.
             bool Try(Vector2 pos)
@@ -229,8 +240,9 @@ namespace Orbis.Flat
                     return false;
                 }
                 if(InFold(pos,pad) || access.Parcels.Blocked(spot,spot,pad))return false;
-                if(Occupied(new Vector3(pos.x,.03f,pos.y),pad))return false;
+                var root=new Vector3(pos.x,.035f,pos.y);
                 var loc=site.Offset(pos);
+                if(tree ? !CanRoot(loc,root,pad,timberHeight) : Occupied(root,pad))return false;
                 if(trees!=null && trees.CourtyardOnRoad(loc,pad*site.Scale))return false;
                 double x=PlanetCoordinateSystem.MapU(loc)*map.Width,y=PlanetCoordinateSystem.MapV(loc)*map.Height;
                 int t=FlatScrollMath.Tile(x,y,map.Width,map.Height);
@@ -247,7 +259,7 @@ namespace Orbis.Flat
                 {
                     float angle=((n+1)/2)*(n%2==0?-.7853982f:.7853982f);
                     var side=new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle));
-                    var stand=pos+side*(field?1.11f:tree?.932f:.971f);
+                    var stand=pos+side*(field?1.11f:tree?Mathf.Max(.932f,pad+.19f):.971f);
                     var a=new CityPoint(stand.x,stand.y);
                     if(access.Parcels.Blocked(a,spot,.39) || Town.SampleUrbanTerrain(stand)!=UrbanTerrainKind.DryFlat)continue;
                     work.Route.Stance=stand;
@@ -298,7 +310,7 @@ namespace Orbis.Flat
             if(!surveys.TryGetValue(job.Id,out var survey) || survey.Tile!=job.SourceTile ||
                 survey.Target!=job.Target || survey.Started!=trip.Started ||
                 (survey.Cover!=rev && survey.Located && survey.Tree &&
-                    trees!=null && trees.CourtyardOnRoad(survey.Root,.55f*site.Scale)))
+                    trees!=null && trees.CourtyardOnRoad(survey.Root,survey.RootClearance*site.Scale)))
             {
                 var access=Roads.StreetMaps?.Access(site.Key);
                 if(access==null || access.Pioneer)return false;

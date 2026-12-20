@@ -421,6 +421,21 @@ namespace EmpireCraft.Core
                 return tile>=0;
             }
             int forestry=ProvincialEconomy.PreferredProvince(city,LivelihoodSystem.Forest);
+            // A tree may still be present in the first stand census before
+            // the town's clearing mask reaches the presenter. Do not send a
+            // sawyer to that slot and then lose the tree under a roof.
+            double occupied=0;
+            var centre=ground.Door;
+            if(map.NaturalProvinces!=null && !city.HasPioneerFrontier &&
+                SettlementGround.TryFooting(map,city.Tile,false,out var origin))
+            {
+                centre=new Point(origin.Longitude,origin.Latitude);
+                int population=Math.Max(800,city.PopulationCount());
+                int tier=TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(city));
+                int era=DistrictFootprint.CapitalEra(tier,population);
+                occupied=DistrictFootprint.OccupiedRadius(era,population,CityExpansionPatch.ProvinceCount(city))
+                    *DistrictFootprint.TilesPerMetre;
+            }
             var stock=FlatHarvestResources.Of(map);
             stock.GatheringTrips.TryGetValue(CrewId(city,CityWorkKind.Fruit),out var berries);
             var stands=ground.Stands;
@@ -448,9 +463,13 @@ namespace EmpireCraft.Core
                     {
                         if(kind==CityWorkKind.Wood && berries!=null && berries.SourceTile==t && berries.Target==slot)continue;
                         if(!FlatPhysicalTrees.TryGet(map,t,slot,out var tree) || tree.IsStump ||
-                            kind==CityWorkKind.Fruit && !tree.FruitReady)continue;
+                            kind==CityWorkKind.Fruit && !tree.FruitReady ||
+                            kind==CityWorkKind.Wood && tree.Species==TreeSpecies.Shrub)continue;
                         var source=new Point(tree.Longitude,tree.Latitude);
-                        if(Distance(map,ground.Door,source)>=best ||
+                        double fromDoor=Distance(map,ground.Door,source);
+                        if(occupied>0 && (fromDoor<96*DistrictFootprint.TilesPerMetre ||
+                            Distance(map,centre,source)<occupied+tree.RadiusMetres*DistrictFootprint.TilesPerMetre))continue;
+                        if(fromDoor>=best ||
                             !Route(city,t,ground.Door,source,out _,out var length) || length>=best)continue;
                         tile=t; target=slot; point=source; best=length;
                     }

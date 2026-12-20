@@ -208,7 +208,7 @@ namespace Orbis.Flat
     {
         public static readonly string[] EraNames = { "部落", "聚落", "古城", "扩城", "近代", "都市" };
         // Population at which each earlier stage is taken to have ended when a city's history is replayed.
-        static readonly int[] StagePopulation = { 900, 1500, 15000, 60000, 160000, int.MaxValue };
+        static readonly int[] StagePopulation = { 900, 1500, DistrictFootprint.ExpansionPopulation, 60000, 160000, int.MaxValue };
         // Cultures at or below this technology era (stone, copper) are still tribes; see TechResearchConfig.prehistoric_max_tier.
         const int TribalTier = 2;
 
@@ -223,10 +223,7 @@ namespace Orbis.Flat
                 return site.City != null && TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(site.City)) <= TribalTier ? 0 : 1;
             }
             int tier = TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(site.City));
-            if (tier <= TribalTier) return 0;
-            if (tier >= 8) return 5;
-            if (tier >= 6) return 4;
-            return site.Population >= StagePopulation[2] ? 3 : 2;
+            return DistrictFootprint.CapitalEra(tier,site.Population);
         }
 
         // One completed home is a settlement even in a stone-age culture. Technology continues to

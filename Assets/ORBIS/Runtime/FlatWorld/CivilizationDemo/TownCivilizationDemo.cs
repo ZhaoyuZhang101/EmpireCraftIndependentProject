@@ -1224,18 +1224,18 @@ namespace Orbis.Flat
         {
             if (!town.PioneerFounded || town.HasCompletedTownHall)
             {
-                footprints.Add(new FlatTreeFootprint(site.Location.Longitude, site.Location.Latitude, site.Scale * radius));
+                footprints.Add(new FlatTreeFootprint(site.Location.Longitude, site.Location.Latitude, site.Scale * radius,site.Scale));
                 return;
             }
             // Keep the forest around a new camp harvestable. Clear the unloading yard
             // and individual building sites as the settlers actually occupy them.
             var yard = site.Offset(town.Depot(0));
-            footprints.Add(new FlatTreeFootprint(yard.Longitude, yard.Latitude, site.Scale * 2));
+            footprints.Add(new FlatTreeFootprint(yard.Longitude, yard.Latitude, site.Scale * 2,site.Scale));
             for (int i = 0; i < town.MaterializedLotCount; i++)
             {
                 var bounds = TownAstarNavigation.Footprint(town.Lots[i]);
                 var center = site.Offset(bounds.center);
-                footprints.Add(new FlatTreeFootprint(center.Longitude, center.Latitude, site.Scale * (.5f * bounds.size.magnitude + .6f)));
+                footprints.Add(new FlatTreeFootprint(center.Longitude, center.Latitude, site.Scale * (.5f * bounds.size.magnitude + .6f),site.Scale));
             }
         }
 

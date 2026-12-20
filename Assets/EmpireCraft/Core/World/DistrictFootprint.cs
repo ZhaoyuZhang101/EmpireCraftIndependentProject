@@ -120,6 +120,16 @@ namespace EmpireCraft.Core
 
         public double RadiusAt(int era) => BuiltRadius(era,ProvinceCount);
 
+        // Harvest reservations are made before the camera has visited a
+        // capital. Use the same inhabited radius that its street survey will
+        // clear, independent of camera position and of the era preview slider.
+        public const int ExpansionPopulation=15000;
+        public static int CapitalEra(int tier,int population) =>
+            tier<=2 ? 0 : tier>=8 ? 5 : tier>=6 ? 4 : population>=ExpansionPopulation ? 3 : 2;
+
+        public static double OccupiedRadius(int era,int population,int provinces) =>
+            Math.Min(BuiltRadius(era,provinces),Math.Sqrt(CityGrowth.TargetArea(era,population)/Math.PI));
+
         public static double BuiltRadius(int era,int provinces)
         {
             switch(era)

@@ -8,9 +8,9 @@ namespace Orbis.Flat
 {
     public readonly struct FlatTreeFootprint
     {
-        public readonly double Longitude, Latitude, Radius;
-        public FlatTreeFootprint(double longitude, double latitude, double radius)
-        { Longitude = longitude; Latitude = latitude; Radius = radius; }
+        public readonly double Longitude, Latitude, Radius, RadiansPerMetre;
+        public FlatTreeFootprint(double longitude, double latitude, double radius,double radiansPerMetre=0)
+        { Longitude = longitude; Latitude = latitude; Radius = radius; RadiansPerMetre=radiansPerMetre; }
     }
 
     public struct FlatTreeInstance
@@ -22,6 +22,11 @@ namespace Orbis.Flat
         public double Latitude { get; internal set; }
         public float HeightInTiles { get; internal set; }
         public float RadiusInTiles { get; internal set; }
+        // The atlas symbol represents a stand. Street clearance follows the
+        // individual tree, including in the months before anyone zooms in.
+        public const float MetresPerReferenceTile=60f;
+        public float RadiusMetres => RadiusInTiles*MetresPerReferenceTile;
+        public float HeightMetres => HeightInTiles*MetresPerReferenceTile;
         public float Variation { get; internal set; }
         public bool BearsFruit { get; internal set; }
         public bool FruitReady { get; internal set; }
@@ -366,10 +371,13 @@ namespace Orbis.Flat
             return true;
         }
 
-        static bool InsideTown(State state,int tile,double lon,double lat,double margin)
+        static bool InsideTown(State state,int tile,double lon,double lat,double margin,double crownMetres=0)
         {
             if (state.Towns.TryGetValue(tile,out var towns)) foreach (var town in towns)
-                if (CosDistance(lon,lat,town.Longitude,town.Latitude) >= Math.Cos(Math.Min(Math.PI,town.Radius+margin))) return true;
+            {
+                double pad=town.RadiansPerMetre>0 && crownMetres>0 ? crownMetres*town.RadiansPerMetre : margin;
+                if (CosDistance(lon,lat,town.Longitude,town.Latitude) >= Math.Cos(Math.Min(Math.PI,town.Radius+pad))) return true;
+            }
             return false;
         }
 
@@ -415,7 +423,7 @@ namespace Orbis.Flat
                 if(stand.RoadArms!=0 && RoadCoversTrunk(stand.RoadArms,(x-col-.5)*Math.Cos(lat),y-row-.5,height,Math.Cos(lat)))continue;
                 if(checkRiver && FlatWaterGeometry.RiverDistance(w,tile,(float)(x-col),(float)(y-row))<=radius+.008f)continue;
                 if(!inland && !InlandBounds(w,x,y,x,y,radius+.008) && !DryCrown(w,lon,lat,radius))continue;
-                if (InsideTown(state,tile,lon,lat,radius*angle)) continue;
+                if (InsideTown(state,tile,lon,lat,radius*angle,radius*FlatTreeInstance.MetresPerReferenceTile)) continue;
                 float fruit=FMath.Unit(id^0xe77bu);
                 bool bearing=species==TreeSpecies.Palm || species==TreeSpecies.Tropical ||
                     (species==TreeSpecies.Broadleaf && fruit<.68f) || (species==TreeSpecies.Shrub && fruit<.58f) ||

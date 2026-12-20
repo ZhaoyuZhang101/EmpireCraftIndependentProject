@@ -609,7 +609,7 @@ namespace Orbis.Flat
                 // A cropped or high-latitude site may represent thousands of
                 // metres per tile. Reach human scale by one pixel per metre;
                 // linear interpolation left a 10 m tree over 500 m tall there.
-                float scale=60f/metresPerTile;
+                float scale=FlatTreeInstance.MetresPerReferenceTile/metresPerTile;
                 float start=Mathf.Min(120f,metresPerTile*.45f);
                 if(pixels<=start) return 1;
                 if(pixels>=metresPerTile) return scale;
