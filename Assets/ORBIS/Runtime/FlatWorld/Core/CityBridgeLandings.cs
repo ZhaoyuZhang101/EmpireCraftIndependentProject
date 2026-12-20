@@ -19,51 +19,68 @@ namespace Orbis.Flat
             { Place=p; Along=tangent; Cost=score; Node=n; }
         }
 
-        static List<Landing> Options(CityStreetGraph g,CityPoint bank,CityPoint outwards,double half)
+        internal static double Spacing(CityStreetGraph g)=>g.LimitedFrontage?65:
+            Math.Max(95,g.PavedHalfWidth(Kind)*9);
+
+        // For a split use both directions of the host. At an existing
+        // junction inspect every actual arm, including the one not used to
+        // discover this candidate. A new deck may never form a fifth way.
+        internal static bool Accepts(CityStreetGraph g,int node,CityPoint axis,CityPoint toward,bool bridge)
+        {
+            if(node<0)return Math.Abs(CityPoint.Dot(axis,toward))<=.5;
+            int degree=g.Degree(node);
+            if(degree>=4)return false;
+            int opposite=0,transverse=0;
+            const double diagonal=.258819045102521;
+            const double straight=.965925826289068;
+            foreach(int id in g.Nodes[node].Edges)
+            {
+                var edge=g.Edges[id];
+                if(!edge.Alive)continue;
+                if(edge.Bridge || edge.Class>StreetClass.Trunk)return false;
+                var dir=(g.P(edge.A==node?edge.B:edge.A)-g.P(node)).Normalized;
+                double dot=CityPoint.Dot(dir,toward);
+                if(dot>.5 || bridge && degree==1 && dot>-.978147600733806)return false;
+                if(dot<=-straight)opposite++;
+                if(Math.Abs(dot)<=diagonal)transverse++;
+                foreach(int other in g.Nodes[node].Edges)
+                {
+                    if(other>=id)continue;
+                    var arm=g.Edges[other];
+                    if(!arm.Alive || arm.Class<StreetClass.Street || edge.Class<StreetClass.Street)continue;
+                    var u=(g.P(arm.A==node?arm.B:arm.A)-g.P(node)).Normalized;
+                    double pair=CityPoint.Dot(dir,u);
+                    if(pair>.5 || bridge && degree==2 && pair>-.866025403784439)return false;
+                }
+            }
+            return !bridge || degree!=3 || opposite==1 && transverse==2;
+        }
+
+        static List<Landing> Options(CityStreetGraph g,CityPoint bank,CityPoint inward,double half)
         {
             var hits=new List<Landing>();
-            var centre=bank-outwards*42;
-            foreach(int id in g.EdgesNear(centre,centre,74))
+            var centre=bank+inward*52;
+            foreach(int id in g.EdgesNear(centre,centre,78))
             {
                 var e=g.Edges[id];
-                if(!e.Alive || e.Class<StreetClass.Street || e.Class>StreetClass.Trunk || e.Bridge)continue;
+                if(e.Class<StreetClass.Street || e.Class>StreetClass.Trunk || e.Bridge)continue;
                 var a=g.PA(e);var b=g.PB(e);var axis=(b-a).Normalized;
                 void Add(CityPoint p,int node)
                 {
-                    var vec=bank-p;
-                    double depth=CityPoint.Dot(vec,outwards);
-                    double slide=Math.Abs(CityPoint.Cross(vec,outwards));
-                    if(depth<Math.Max(3,half*.45) || depth>104 || slide>49)return;
-                    if(g.Survey.StopRoad(p.X,p.Y) || g.Water(p.X,p.Y))return;
-                    double cost=depth+slide*1.18;
-                    if(node<0)
-                    {
-                        double skew=Math.Abs(CityPoint.Dot(axis,outwards));
-                        if(skew>.75)return;
-                        cost+=skew*19;
-                    }
-                    else
-                    {
-                        if(g.Degree(node)>3)return;
-                        foreach(int k in g.Nodes[node].Edges)
-                        {
-                            var other=g.Edges[k];
-                            if(!other.Alive)continue;
-                            if(other.Bridge || other.Class>StreetClass.Trunk)return;
-                            var dir=g.P(other.A==node?other.B:other.A)-p;
-                            if(CityPoint.Dot(dir.Normalized,outwards)>.61)return;
-                        }
-                        cost-=4;
-                    }
-                    foreach(var old in hits)if((p-old.Place).Length<.25)return;
-                    hits.Add(new Landing(p,axis,cost,node));
+                    var vec=p-bank;
+                    double depth=CityPoint.Dot(vec,inward);
+                    double slide=Math.Abs(CityPoint.Cross(vec,inward));
+                    if(depth<6 || depth>112 || slide>55 || node>=0 && g.Degree(node)>3)return;
+                    if(g.Survey?.StopRoad(p.X,p.Y)==true || g.Water(p.X,p.Y))return;
+                    foreach(var old in hits)if((p-old.Place).Length<.1)return;
+                    hits.Add(new Landing(p,axis,depth+slide*1.18+(node<0?0:-4),node));
                 }
                 Add(a,e.A);Add(b,e.B);
                 double span=(b-a).Length,neck=half+g.PavedHalfWidth(e.Class)+2;
                 if(span<2*neck)continue;
-                double cut=CityPoint.Dot(bank-a,axis);
-                double crosses=CityPoint.Cross(outwards,axis);
-                if(Math.Abs(crosses)>.45)cut=CityPoint.Cross(outwards,bank-a)/crosses;
+                double crosses=CityPoint.Cross(inward,axis);
+                if(Math.Abs(crosses)<.4)continue;
+                double cut=CityPoint.Cross(inward,bank-a)/crosses;
                 Add(a+axis*Math.Clamp(cut,neck,span-neck),-1);
             }
             hits.Sort((x,y)=>
@@ -72,21 +89,7 @@ namespace Orbis.Flat
                 if(d==0)d=x.Place.X.CompareTo(y.Place.X);
                 return d!=0?d:x.Place.Y.CompareTo(y.Place.Y);
             });
-            if(hits.Count>8)hits.RemoveRange(8,hits.Count-8);
             return hits;
-        }
-
-        static bool Accepts(CityStreetGraph g,Landing land,CityPoint toward)
-        {
-            if(land.Node<0)return Math.Abs(CityPoint.Dot(land.Along,toward))<.72;
-            foreach(int id in g.Nodes[land.Node].Edges)
-            {
-                var edge=g.Edges[id];
-                if(!edge.Alive)continue;
-                var axis=(g.P(edge.A==land.Node?edge.B:edge.A)-land.Place).Normalized;
-                if(CityPoint.Dot(axis,toward)>.64)return false;
-            }
-            return true;
         }
 
         internal static bool Connect(CityStreetGraph g,CityPoint near,CityPoint far,byte era,
@@ -94,49 +97,71 @@ namespace Orbis.Flat
         {
             a=near;b=far;
             if(g.Survey==null || era<4 || (near-far).Length<2)return false;
-            double half=g.PavedHalfWidth(Kind);
-            foreach(int id in g.EdgesNear(near,far,half*4))
+            if(!CityBridgeAlignment.FindOrthogonalSpan(g.Survey,near,far,g.PavedHalfWidth(Kind),
+                out var span,allowSea:true))return false;
+            return Connect(g,span,era,out a,out b);
+        }
+
+        internal static bool Connect(CityStreetGraph g,CityBridgeAlignment.Span span,byte era,
+            out CityPoint a,out CityPoint b)
+        {
+            a=span.First;b=span.Last;
+            if(era<4)return false;
+            double half=g.PavedHalfWidth(Kind),spacing=Spacing(g);
+            foreach(int id in g.EdgesNear(a,b,spacing))
             {
                 var e=g.Edges[id];
                 if(!e.Bridge || e.Class==StreetClass.Rail)continue;
-                if(CityGeometry.SegmentDistance(near,g.PA(e),g.PB(e),out _)<half*4 ||
-                   CityGeometry.SegmentDistance(far,g.PA(e),g.PB(e),out _)<half*4)return false;
+                if(CityGeometry.SegmentDistance(a,g.PA(e),g.PB(e),out _)<spacing ||
+                   CityGeometry.SegmentDistance(b,g.PA(e),g.PB(e),out _)<spacing)return false;
             }
-            var axis=(far-near).Normalized;
-            var west=Options(g,near,axis,half);
-            if(west.Count==0)return false;
-            var east=Options(g,far,axis*(-1),half);
-            var choices=new List<(double score,int i,int j)>();
-            for(int i=0;i<west.Count;i++)
-            for(int j=0;j<east.Count;j++)
+            bool Clear(CityPoint x,CityPoint y)
             {
-                var u=west[i];var v=east[j];var spine=v.Place-u.Place;
-                var dir=spine.Normalized;
-                double dot=CityPoint.Dot(axis,dir);
-                if(dot<.91 || !Accepts(g,u,dir) || !Accepts(g,v,dir*(-1)))continue;
-                if(CityGeometry.SegmentDistance(near,u.Place,v.Place,out _)>28 ||
-                   CityGeometry.SegmentDistance(far,u.Place,v.Place,out _)>28)continue;
-                choices.Add((u.Cost+v.Cost+spine.Length+140*(1-dot),i,j));
-            }
-            choices.Sort();
-            int probes=0;
-            foreach(var (_,i,j) in choices)
-            {
-                var x=west[i].Place;var y=east[j].Place;
-                bool clear=true;
+                if(g.Reserves?.Blocked(x,y,half+.18)==true)return false;
                 foreach(int id in g.EdgesNear(x,y,1))
                 {
                     var e=g.Edges[id];
-                    if(CityGeometry.Intersect(x,y,g.PA(e),g.PB(e),out double t,out _) &&
-                       t>.0001 && t<.9999){clear=false;break;}
+                    var u=g.PA(e);var v=g.PB(e);
+                    if(CityGeometry.Intersect(x,y,u,v,out double t,out _) &&
+                        t>.0001 && t<.9999)return false;
+                    if(CityGeometry.SegmentDistance(u,x,y,out t)<CityStreetGraph.NodeEps && t>.0001 && t<.9999 ||
+                       CityGeometry.SegmentDistance(v,x,y,out t)<CityStreetGraph.NodeEps && t>.0001 && t<.9999)
+                        return false;
                 }
-                if(!clear)continue;
-                if(++probes>5)break;
-                if(g.InsertBridge(x,y,Kind,era).Count==0)continue;
-                a=x;b=y;
                 return true;
             }
-            return false;
+            bool Dry(CityPoint x,CityPoint y)=>Clear(x,y) && CityAvenueConnections.DryShoulders(g,x,y,Kind);
+            CityPoint[] Lead(CityPoint bank,CityPoint deck,CityPoint inward)
+            {
+                foreach(var landing in Options(g,bank,inward,half))
+                {
+                    var p=landing.Place;
+                    if(Math.Abs(CityPoint.Cross(p-deck,inward))<.02 &&
+                        (landing.Node<0 || g.Degree(landing.Node)<=2) &&
+                        Accepts(g,landing.Node,landing.Along,inward*(-1),true) && Clear(bank,p))return new[]{p};
+                    if(g.FindNode(deck,CityStreetGraph.NodeEps)>=0)continue;
+                    var curve=CityBridgeAlignment.Approach(deck,inward,p,half,Dry);
+                    if(curve==null)continue;
+                    var toward=(curve[curve.Length-2]-p).Normalized;
+                    if(Accepts(g,landing.Node,landing.Along,toward,true))return curve;
+                }
+                return null;
+            }
+            var west=Lead(span.First,span.A,span.Axis*(-1));
+            if(west==null)return false;
+            var east=Lead(span.Last,span.B,span.Axis);
+            if(east==null || !Clear(west[0],east[0]))return false;
+            // All candidate checks above are read-only. Insert the surveyed
+            // deck first. A veto by the final three-track check leaves the
+            // old network byte identical, including dead edges and node IDs.
+            if(g.InsertBridge(west[0],east[0],Kind,era).Count==0)return false;
+            void Commit(CityPoint[] lead)
+            {
+                for(int i=1;i<lead.Length;i++)g.InsertSurveyed(lead[i-1],lead[i],Kind,era);
+            }
+            Commit(west);Commit(east);
+            a=west[west.Length-1];b=east[east.Length-1];
+            return true;
         }
 
         // Old saves and founding plans may take an unbuilt arterial right

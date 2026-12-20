@@ -10,7 +10,7 @@ namespace Orbis.Flat
         ICityGroundLimits StreetGround { get; }
     }
 
-    internal static class CityAvenueConnections
+    internal static partial class CityAvenueConnections
     {
         internal static bool Landing(CityStreetGraph g,CityPoint p,CityPoint axis,StreetClass kind)
         {
@@ -28,7 +28,7 @@ namespace Orbis.Flat
             // A lane may be built centuries before the main road survey
             // switches to metre precision. Inspect the same shoreline here
             // in every era, without changing trunk permits or ford placement.
-            var ground=(g.Survey as ICityRoadSurvey)?.StreetGround??g.Survey;
+            var ground=(g.Survey as ICityRoadSurvey)?.StreetGround??CityBridgeAlignment.Ground(g);
             var u=(b-a).Normalized;
             double reach=g.PavedHalfWidth(kind)+.68;
             var offset=u.Perp*reach;
@@ -50,7 +50,7 @@ namespace Orbis.Flat
         // leaving triangles of tarmac where the bridge head should be.
         internal static bool DryHead(CityStreetGraph g,CityPoint a,CityPoint b,StreetClass kind)
         {
-            var ground=(g.Survey as ICityRoadSurvey)?.StreetGround??g.Survey;
+            var ground=(g.Survey as ICityRoadSurvey)?.StreetGround??CityBridgeAlignment.Ground(g);
             double radius=g.PavedHalfWidth(kind)+2.25;
             var u=(b-a).Normalized;
             var v=u.Perp;
@@ -89,7 +89,7 @@ namespace Orbis.Flat
                     var e=g.Edges[id];
                     if(!e.Alive)continue;
                     var axis=g.P(e.A==i?e.B:e.A)-g.P(i);
-                    if(CityPoint.Dot(axis.Normalized,direction)>.55)return false;
+                    if(CityPoint.Dot(axis.Normalized,direction)>.5)return false;
                 }
                 return true;
             }
@@ -249,21 +249,13 @@ namespace Orbis.Flat
                         bool opposing=node>=0 && g.Degree(node)==1 &&
                             CityPoint.Dot(((node==other.A?b:a)-point).Normalized,v.Normalized)>.88;
                         double tangent=Math.Abs(CityPoint.Dot(axis,v.Normalized));
-                        if(!opposing && tangent>.79)return;
+                        if(node<0 && (point-a).Length<CityStreetGraph.NodeEps)node=other.A;
+                        if(node<0 && (point-b).Length<CityStreetGraph.NodeEps)node=other.B;
+                        if(!CityBridgeLandings.Accepts(g,node,axis,v.Normalized*(-1),false))return;
                         if(!opposing && length>94)return;
-                        if(node>=0 && !opposing && g.Degree(node)>=4)return;
-                        if(node>=0 && !opposing)
-                        {
-                            foreach(int en in g.Nodes[node].Edges)
-                            {
-                                var incident=g.Edges[en];
-                                if(!incident.Alive)continue;
-                                var toward=g.P(incident.A==node?incident.B:incident.A)-point;
-                                if(CityPoint.Dot(toward.Normalized,v.Normalized)<-.76)return;
-                            }
-                        }
                         if(!opposing && other.Class==StreetClass.Street && length>48 &&
-                           (other.Era<4 || tangent>.56 || node>=0))return;
+                           (other.Era<4 || tangent>.5 || node>=0 &&
+                             !CityBridgeLandings.Accepts(g,node,axis,v.Normalized*(-1),true)))return;
                         double cost=length+100*(1-dot)+(opposing?-22:18*tangent)
                             +(other.Class==StreetClass.Street?20:0);
                         choices.Add((cost,id,point));
@@ -305,12 +297,12 @@ namespace Orbis.Flat
                 choices.Sort((a,b)=>a.score!=b.score?a.score.CompareTo(b.score):a.id.CompareTo(b.id));
                 foreach(var (_,id,q) in choices)
                 {
-                    if(Link(g,road,p,q,half,(byte)era)){made++;break;}
+                    if(Link(g,road,g.Edges[id],p,q,half,(byte)era)){made++;break;}
                 }
             }
         }
 
-        static bool Link(CityStreetGraph g,StreetEdge road,CityPoint a,CityPoint b,double half,byte era)
+        static bool Link(CityStreetGraph g,StreetEdge road,StreetEdge host,CityPoint a,CityPoint b,double half,byte era)
         {
             if(g.Reserves!=null && g.Reserves.Blocked(a,b,half+.18))return false;
             // An existing road between these two points must become the
@@ -339,7 +331,31 @@ namespace Orbis.Flat
                     if(!Landing(g,CityPoint.Lerp(a,b,(double)j/steps),u,road.Class))return false;
                 return g.Insert(a,b,road.Class,era).Count>0;
             }
-            if(!CityBridgeSurvey.CanCross(g,a,b,road.Class,era))return false;
+            int end=g.FindNode(b,CityStreetGraph.NodeEps);
+            var direction=(g.PB(host)-g.PA(host)).Normalized;
+            var incoming=(a-((g.PA(road)-a).Length<.01?g.PB(road):g.PA(road))).Normalized;
+            if(!CityBridgeLandings.Accepts(g,end,direction,u*(-1),true) ||
+                CityPoint.Dot(incoming,u)<=.978147600733806)return false;
+            double spacing=CityBridgeLandings.Spacing(g);
+            foreach(int id in g.EdgesNear(a,b,spacing))
+            {
+                var other=g.Edges[id];
+                if(!other.Bridge || other.Class==StreetClass.Rail)continue;
+                if(CityGeometry.SegmentDistance(a,g.PA(other),g.PB(other),out _)<spacing ||
+                   CityGeometry.SegmentDistance(b,g.PA(other),g.PB(other),out _)<spacing)return false;
+            }
+            // At a strict three-arm continuation, finish the deck on dry
+            // land before the four-way junction. The level block beyond
+            // the abutment carries its own crossings and traffic signals.
+            if(end>=0 && g.Degree(end)==3)
+            {
+                double block=Math.Max(8,half);
+                var seat=b-u*block;
+                if(!DryShoulders(g,seat,b,road.Class) ||
+                   g.InsertBridge(a,seat,road.Class,era).Count==0)return false;
+                g.InsertSurveyed(seat,b,road.Class,era);
+                return true;
+            }
             return g.InsertBridge(a,b,road.Class,era).Count>0;
         }
     }

@@ -185,7 +185,11 @@ namespace Orbis.Flat
             if (Era == 3) MaybeOuterWall();
             Graph.TidyDeadEnds((byte)Era); Graph.TidyDeadEnds((byte)Era);
             if (Graph.Survey != null && Era >= 4) JoinApproaches();
-            if (Era >= 4) PruneConnectedStubs();
+            if (Era >= 4)
+            {
+                PruneConnectedStubs();
+                CityAvenueConnections.Interchanges(Graph,Era);
+            }
             RestampUrban();
             if(Themed)
             {
@@ -845,7 +849,8 @@ namespace Orbis.Flat
             var picked = new List<double>();
             var heads = new List<CityPoint>();
             foreach(var span in CityBridgeSurvey.Build(Graph,Era)) { heads.Add(span.Start);heads.Add(span.End); }
-            double spacing=Math.Max(38,Graph.PavedHalfWidth(StreetClass.Arterial)*7);
+            double spacing=CityBridgeLandings.Spacing(Graph);
+            var ground=CityBridgeAlignment.Ground(Graph);
             bool CloseToBridge(CityPoint point)
             {
                 foreach(var anchor in heads)if(CityPoint.Distance(anchor,point)<spacing)return true;
@@ -880,40 +885,15 @@ namespace Orbis.Flat
                 var dir = CityPoint.FromAngle(c.angle);
                 var leftBank=C+dir*c.d0; var rightBank=C+dir*c.d1;
                 if(CloseToBridge(leftBank) || CloseToBridge(rightBank))continue;
-                if(c.sea)
-                {
-                    if(!CityBridgeLandings.Connect(Graph,leftBank,rightBank,(byte)Era,out var first,out var last))continue;
-                    picked.Add(c.angle);
-                    heads.Add(first);heads.Add(last);heads.Add(leftBank);heads.Add(rightBank);
-                    if(++built>=2)break;
-                    continue;
-                }
-                var landing=C + dir * Math.Max(0, c.d0 - 70);
-                var far=C + dir * (c.d1 + 90);
-                // A bridge needs land on BOTH approaches. Never extrapolate its
-                // last ninety metres past the next bay or into another settlement.
-                if (Graph.Survey!=null)
-                {
-                    while(!Clear(far,4) && CityPoint.Distance(far,C)>c.d1+10) far-=dir*5;
-                    if(!Clear(landing,4) || !Clear(far,4))continue;
-                }
-                // Establish a connection on this side before opening a crossing.
-                // The far approach has to clear the beach even at minimum length.
-                if (Graph.Survey!=null)
-                {
-                    bool joined=false;
-                    foreach(int id in Graph.EdgesNear(landing,far,1))
-                    {
-                        var edge=Graph.Edges[id];
-                        if(!edge.Alive || edge.Class==StreetClass.Rail)continue;
-                        if(CityGeometry.Intersect(landing,far,Graph.PA(edge),Graph.PB(edge),out double t,out _) &&
-                            CityPoint.Distance(C,CityPoint.Lerp(landing,far,t))<c.d0-1) {joined=true;break;}
-                    }
-                    if(!joined)continue;
-                }
-                if(Graph.InsertBridge(landing,far,StreetClass.Arterial,(byte)Era).Count==0)continue;
+                // Rays locate candidate channels only. Resolve both banks
+                // and a pair of served, dry approaches before inserting any
+                // geometry. Recheck spacing after sliding to a narrower site.
+                if(!CityBridgeAlignment.FindOrthogonalSpan(ground,leftBank,rightBank,
+                    Graph.PavedHalfWidth(StreetClass.Arterial),out var span,allowSea:c.sea) ||
+                   CloseToBridge(span.First) || CloseToBridge(span.Last) ||
+                   !CityBridgeLandings.Connect(Graph,span,(byte)Era,out var first,out var last))continue;
                 picked.Add(c.angle);
-                heads.Add(leftBank);heads.Add(rightBank);
+                heads.Add(first);heads.Add(last);heads.Add(span.First);heads.Add(span.Last);
                 if (++built >= 2) break;
             }
         }
@@ -1017,6 +997,9 @@ namespace Orbis.Flat
             }
             CityAvenueConnections.Weave(Graph,Era);
             if(Site.Terrain is ICityRoadSurvey)CityBridgeLandings.TrimForeshore(Graph);
+            // Secure the two levels before suburban side streets subdivide
+            // the ramp approaches. Revisit new surface junctions after infill.
+            CityAvenueConnections.Interchanges(Graph,Era,true);
             // CBD next to the old town on the station side
             double bearing = Station.HasValue ? (Station.Value - C).Angle : 0;
             CityPoint cbd = C + CityPoint.FromAngle(bearing, OldRadius * .6);

@@ -21,13 +21,13 @@ namespace Orbis.Flat
         public readonly StreetClass Class;
         public readonly CityBridgeKind Kind;
         public readonly double Length, WaterLength, Half, Rise;
-        public readonly bool Marine;
+        public readonly bool Marine, Flyover;
 
-        internal CityBridge(StreetEdge edge, CityPoint a,CityPoint b,double wet,double half,int era,bool sea)
+        internal CityBridge(StreetEdge edge, CityPoint a,CityPoint b,double wet,double half,int era,bool sea,bool flyover=false)
         {
             Edge=edge.Id; Class=edge.Class; Start=a; End=b;
             Axis=(b-a).Normalized; Length=(b-a).Length; WaterLength=wet;
-            Marine=sea; Half=half;
+            Marine=sea; Half=half; Flyover=flyover;
             Kind=era<=1 ? CityBridgeKind.Timber :
                 era<=3 ? CityBridgeKind.StoneArch :
                 era>=5 && wet>=82 && edge.Class!=StreetClass.Rail ? CityBridgeKind.CableStayed :
@@ -38,20 +38,31 @@ namespace Orbis.Flat
                 CityBridgeKind.Timber=>9, CityBridgeKind.StoneArch=>17,
                 CityBridgeKind.Truss=>56, _=>42
             };
-            Bays=Kind==CityBridgeKind.CableStayed ? 3 : Math.Max(1,(int)Math.Ceiling(Length/maxBay))|1;
+            Bays=flyover || Kind==CityBridgeKind.CableStayed ? 3 : Math.Max(1,(int)Math.Ceiling(Length/maxBay))|1;
             // A gently crowned deck joins both pavements at grade. These are
             // stylised dimensions for the game, not engineering load ratings.
-            Rise=Math.Min(sea ? 6 : 3.8,Length*(Class==StreetClass.Rail ? .008 : .019));
+            Rise=flyover?5.1:Math.Min(sea ? 6 : 3.8,Length*(Class==StreetClass.Rail ? .008 : .019));
         }
 
-        public double PierFraction(int i) => Kind!=CityBridgeKind.CableStayed || i<=0 || i>=Bays
-            ? (double)i/Bays : i==1 ? .235 : .765;
+        public double PierFraction(int i) => Flyover && i>0 && i<Bays ? (i==1?.25:.75) :
+            Kind!=CityBridgeKind.CableStayed || i<=0 || i>=Bays ? (double)i/Bays : i==1 ? .235 : .765;
 
         public double Height(CityPoint p)
         {
             var offset=p-Start;
             double d=CityPoint.Dot(offset,Axis);
             if (d<=0 || d>=Length || Math.Abs(CityPoint.Dot(offset,Axis.Perp))>Half+.3)return 0;
+            if(Flyover)
+            {
+                // Short vertical easements lead into a constant-grade ramp.
+                // A level crown keeps full clearance across both lower walks.
+                double run=Length*.37,along=Math.Min(d,Length-d);
+                if(along>=run)return Rise;
+                const double ease=4;
+                double station=along<ease?along*along/(2*ease):
+                    along>run-ease?run-ease-(run-along)*(run-along)/(2*ease):along-ease*.5;
+                return Rise*station/(run-ease);
+            }
             double t=d/Length;
             return 4*t*(1-t)*Rise;
         }
@@ -75,6 +86,24 @@ namespace Orbis.Flat
             return (lo+hi)*.5;
         }
 
+        // Recognise a genuine two-level crossing in a V1 save. Neither
+        // elevation nor extra flags are stored. A motorway above a river
+        // without the separate, intersecting lower road is a normal span.
+        public static bool IsFlyover(CityStreetGraph graph,StreetEdge edge)
+        {
+            if(!edge.Alive || edge.Class!=StreetClass.Expressway || !edge.Bridge || edge.Era<5)return false;
+            var a=graph.PA(edge);var b=graph.PB(edge);var u=(b-a).Normalized;
+            foreach(int id in graph.EdgesNear(a,b,1))
+            {
+                var other=graph.Edges[id];
+                if(other.Bridge || other.Class<StreetClass.Street || other.Class>StreetClass.Trunk ||
+                   Math.Abs(CityPoint.Dot(u,(graph.PB(other)-graph.PA(other)).Normalized))>.46)continue;
+                if(CityGeometry.Intersect(a,b,graph.PA(other),graph.PB(other),out double t,out _) &&
+                   t>.35 && t<.65)return true;
+            }
+            return false;
+        }
+
         public static List<CityBridge> Build(CityStreetGraph graph,int era)
         {
             var result=new List<CityBridge>();
@@ -83,6 +112,11 @@ namespace Orbis.Flat
             {
                 if(!e.Alive || joined.Contains(e.Id))continue;
                 var a=graph.PA(e); var b=graph.PB(e);
+                if(IsFlyover(graph,e))
+                {
+                    result.Add(new CityBridge(e,a,b,0,graph.PavedHalfWidth(e.Class),era,false,true));
+                    continue;
+                }
                 bool wetA=Wet(graph,a),wetB=Wet(graph,b);
                 if(wetA!=wetB)
                 {
@@ -128,8 +162,10 @@ namespace Orbis.Flat
                     double water=at-start;
                     if(start>=0 && water>=.65 && water<=MaxSpan(era,marine))
                     {
-                        double seat=Math.Max(1,Math.Min(4,half*.57));
-                        double from=start-Math.Min(seat,(start-previous)*.45);
+                        // Preserve short historical abutments. Newly surveyed
+                        // spans reserve six dry metres on both shoulders.
+                        double seat=era>=4?6:Math.Max(1,Math.Min(4,half*.57));
+                        double from=start-Math.Min(seat,(start-previous)*(previous>0?.45:1));
                         double to=Math.Min(length,at+seat);
                         // Reserve the opposite approach when channels are separated
                         // by a small dry bar. Never join the banks over that bar.
@@ -178,12 +214,13 @@ namespace Orbis.Flat
                     if(hit)start=cut;else end=cut;
                     wet=hit;
                 }
-                if(start<Math.Max(2,half*.42) || end<=start+1 || length-end<Math.Max(2,half*.42) ||
+                double apron=era>=4?6:Math.Max(2,half*.42);
+                if(start<apron-.002 || end<=start+1 || length-end<apron-.002 ||
                     end-start>MaxSpan(era,sea))return false;
                 // Reject longitudinal causeways and glancing approaches. Skew
                 // is measured from bank displacement across the actual width.
                 if(rail==-1) { l0=start; r0=end; }
-                if(rail==1 && Math.Max(Math.Abs(start-l0),Math.Abs(end-r0))>2.3*half)return false;
+                if(rail==1 && Math.Max(Math.Abs(start-l0),Math.Abs(end-r0))>.9*half)return false;
             }
             foreach(int id in g.EdgesNear(a,b,1))
             {

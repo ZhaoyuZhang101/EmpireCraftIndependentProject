@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using Orbis.Flat;
 
 static class CityBridgeRegression
@@ -43,6 +44,203 @@ static class CityBridgeRegression
         public bool IsSea(double x,double y)=>false;
         public bool IsSteep(double x,double y)=>false;
     }
+    static void OrthogonalBridgeAndSmoothApproachRadius(Action<bool,string> check)
+    {
+        var plain=new Coast { Left=-12,Right=12 };
+        var g=new CityStreetGraph { Survey=plain, Water=plain.IsWater };
+        foreach(double slope in new[]{-.92,-.46,-.44,.0,.44,.46,.92})
+        {
+            var a=new CityPoint(-75,-75*slope);
+            bool accepted=CityBridgeSurvey.CanCross(g,a,a*(-1),StreetClass.Arterial,5);
+            check(accepted==(Math.Abs(slope)<.45),"66-degree bridge limit at slope "+slope);
+        }
+        check(!CityBridgeSurvey.CanCross(g,new CityPoint(-17.8,0),new CityPoint(29,0),StreetClass.Arterial,5),
+            "a bridge needs six dry metres at both banks");
+    }
+
+    static void NoScissorFiveWayBridgeHeads(Action<bool,string> check)
+    {
+        var coast=new Coast{Left=0,Right=44,Sea=true};
+        foreach(int count in new[]{2,3,4,5})
+        {
+            var g=new CityStreetGraph{Survey=coast,Water=coast.IsWater};
+            var p=new CityPoint(-34,0);
+            for(int i=0;i<count;i++)
+            {
+                double angle=i==0?90:i==1?-90:i==2?180:i==3?35:-31;
+                g.Insert(p,p+CityPoint.FromAngle(angle*Math.PI/180,20),StreetClass.Arterial,4);
+            }
+            g.Insert(new CityPoint(84,-95),new CityPoint(84,95),StreetClass.Arterial,4);
+            var original=g.Encode();
+            bool ok=CityBridgeLandings.Connect(g,default,new CityPoint(44,8),5,out _,out _);
+            check(ok==(count<=3),"bridge accepted a crowded or oblique landing: "+count);
+            if(!ok){check(original.SequenceEqual(g.Encode()),"vetoed crossing left graph debris");continue;}
+            var span=CityBridgeSurvey.Build(g,5).Single();
+            var edge=g.Edges[span.Edge];
+            check(g.Degree(edge.A)<=3 && g.Degree(edge.B)<=3,"five-way bridge head");
+            check(Math.Abs(span.Axis.Y)<.04 && span.WaterLength<44.1,"bridge follows the survey ray");
+        }
+        foreach(double angle in new[]{28d,45,59,60.1,78,89})
+        {
+            var g=new CityStreetGraph();
+            var v=CityPoint.FromAngle(angle*Math.PI/180,100);
+            g.Insert(v*(-1),v,StreetClass.Arterial,4);
+            check(CityBridgeLandings.Accepts(g,-1,v.Normalized,new CityPoint(1,0),false)==(angle>=60),
+                "minimum avenue angle "+angle);
+        }
+        // A shifted quay forces a curved dry approach, not a relabelled
+        // straight deck. Recover and measure its actual six graph chords.
+        var river=new CityStreetGraph{Survey=coast,Water=coast.IsWater};
+        river.Insert(new CityPoint(-60,-12),new CityPoint(-60,116),StreetClass.Arterial,4);
+        river.Insert(new CityPoint(84,-96),new CityPoint(84,118),StreetClass.Arterial,4);
+        check(CityBridgeLandings.Connect(river,default,new CityPoint(44,0),5,out _,out _),
+            "unbuilt approach on a dry shifted quay");
+        var bridge=CityBridgeSurvey.Build(river,5).Single();
+        var deck=river.Edges[bridge.Edge];
+        int at=river.PA(deck).X<0?deck.A:deck.B,previous=deck.Id,steps=0;
+        var last=river.P(at);var before=default(CityPoint);
+        double radius=double.PositiveInfinity,angle0=0;
+        while(river.Degree(at)==2 && steps<9)
+        {
+            var e=river.Nodes[at].Edges.Select(id=>river.Edges[id]).Single(e=>e.Alive && e.Id!=previous);
+            at=e.A==at?e.B:e.A;
+            var next=river.P(at);
+            if(steps==0)angle0=CityGeometry.AngleBetween(next-last,bridge.Axis,false)*180/Math.PI;
+            else radius=Math.Min(radius,CityBridgeAlignment.Radius(before,last,next));
+            check(!e.Bridge && CityAvenueConnections.DryShoulders(river,last,next,e.Class),"wet fillet");
+            before=last;last=next;steps++;previous=e.Id;
+        }
+        check(steps>=4 && steps<=6 && radius>=river.PavedHalfWidth(StreetClass.Arterial)*2.5 &&
+            angle0<12 && river.Degree(at)==3,"dry approach curvature or seam");
+        Console.WriteLine($"River bridge axis={bridge.Axis}, dry chords={steps} R={radius:F2}m seam={angle0:F2}deg");
+    }
+
+    static void InterchangeRouting(Action<bool,string> check)
+    {
+        foreach(string mode in new[]{"slip","flyover","cliff","reserve"})
+        {
+            var ground=new Coast{Left=330,Right=360,Cliff=mode=="cliff"};
+            if(mode=="cliff"){ground.Left=-205;ground.Right=-58;}
+            var g=new CityStreetGraph{Survey=ground,Water=ground.IsWater,Generation=1};
+            // Create the roads first. A new conflicting survey can veto an
+            // interchange even when the historic roads already exist.
+            g.Survey=null;
+            var ends=new[]{new CityPoint(-128,0),new CityPoint(128,0),new CityPoint(0,-128),new CityPoint(0,128)};
+            g.Insert(ends[0],ends[1],mode=="slip"?StreetClass.Arterial:StreetClass.Expressway,5);
+            g.Insert(ends[2],ends[3],StreetClass.Arterial,4);
+            g.Survey=ground;
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(default,new CityPoint(1,0),47,47));
+            int made=CityAvenueConnections.Interchanges(g,5);
+            var bridges=CityBridgeSurvey.Build(g,5);
+            var decks=bridges.Where(e=>e.Flyover).ToList();
+            var ramps=g.Edges.Where(e=>e.Alive && e.Class==StreetClass.Street).ToList();
+            check(made>0 && decks.Count==(mode=="flyover"?1:0),"interchange type "+mode);
+            int hub=g.FindNode(default,.01);
+            check(g.Nodes[hub].Edges.All(id=>!g.Edges[id].Alive || g.Edges[id].Class!=StreetClass.Expressway),
+                "uncontrolled motorway intersection");
+            if(mode=="slip")check(ramps.Count==8 && g.Degree(hub)==4,"missing channelised turn");
+            if(mode=="reserve")check(ramps.Count==0,"ramp or island on a reserved plot");
+            if(mode=="flyover")
+            {
+                var deck=decks.Single();
+                var layout=new CityLayout();
+                layout.Bridges.Add(deck);
+                check(g.Degree(hub)==2 && deck.Rise>=4.5 && deck.Rise<=5.2 && deck.WaterLength==0 &&
+                    layout.BridgeHeight(default)==0 && layout.BridgeHeight(default,deck.Edge)>=4.5 &&
+                    ramps.Count==24,"grade separation, ramp pair or layer selection");
+            }
+            var encoded=g.Encode();var copy=CityStreetGraph.Decode(encoded);
+            check(BitConverter.ToInt32(encoded,0)==1 && encoded.SequenceEqual(copy.Encode()) &&
+                CityBridgeSurvey.Build(copy,5).Count(e=>e.Flyover)==decks.Count,"V1 interchange roundtrip");
+            var transfers=new HashSet<int>();
+            double radius=double.PositiveInfinity;
+            foreach(var ramp in ramps)
+            {
+                int node=ramp.B;
+                foreach(int id in g.Nodes[node].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || id==ramp.Id || e.Class!=StreetClass.Street)continue;
+                    radius=Math.Min(radius,CityBridgeAlignment.Radius(g.PA(ramp),g.P(node),g.P(e.A==node?e.B:e.A)));
+                }
+                foreach(int n in new[]{ramp.A,ramp.B})
+                    if(CityAvenueConnections.SlipArm(g,ramp,n))transfers.Add(n);
+            }
+            check(radius>=(mode=="flyover"?26:24),"sharp ramp in "+mode);
+            if(mode=="flyover" || mode=="slip")check(transfers.Count==2,"missing ramp tapers "+mode);
+            foreach(var source in ends)
+            {
+                var queue=new Queue<(int last,int here)>();
+                var seen=new HashSet<(int,int)>();
+                int start=g.FindNode(source,.01);
+                queue.Enqueue((-1,start));
+                while(queue.Count>0)
+                {
+                    var (last,here)=queue.Dequeue();
+                    foreach(int id in g.Nodes[here].Edges)
+                    {
+                        var e=g.Edges[id];
+                        if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                        int next=e.A==here?e.B:e.A;
+                        if(last==next || last>=0 && CityPoint.Dot((g.P(here)-g.P(last)).Normalized,
+                            (g.P(next)-g.P(here)).Normalized)<-.74 || !seen.Add((here,next)))continue;
+                        queue.Enqueue((here,next));
+                    }
+                }
+                foreach(var target in ends)
+                    check(target.Equals(source) || seen.Any(pair=>pair.Item2==g.FindNode(target,.01)),
+                        $"no legal vehicle turns {mode}: {source} to {target}");
+            }
+            CityAvenueConnections.Interchanges(g,5);
+            check(encoded.SequenceEqual(g.Encode()),"repeated interchange synthesis "+mode);
+            Console.WriteLine($"Interchange {mode}: decks={decks.Count}, ramp segments={ramps.Count}, minimum R={radius:F1}, 12/12 directed trips");
+        }
+    }
+
+    static void GeneratedJunctions(Action<bool,string> check)
+    {
+        int decks=0,slips=0,under=0,conflicts=0;
+        foreach(var style in new[]{MetropolitanStyle.Auto,MetropolitanStyle.Manhattan})
+        {
+            var site=new CitySite{Seed=7,Form=CityForm.Grid,Style=style,HalfExtent=3600,
+                Terrain=new Coast{Left=315,Right=365}};
+            site.AddTrunks(-Math.PI/2,Math.PI/2,Math.PI,0,Math.PI*.75);
+            var city=new CityGrowth(site);
+            int[] population={400,1500,16000,60000,160000,420000};
+            for(int era=0;era<population.Length;era++)city.Grow(era,population[era]);
+            var g=city.Graph;
+            var layout=CityLayout.Build(city);
+            foreach(var bridge in layout.Bridges)
+            {
+                var e=g.Edges[bridge.Edge];
+                check(e.Alive,"retired deck in generated district");
+                if(bridge.Flyover){under++;continue;}
+                if(e.Class!=StreetClass.Arterial || e.Era<4)continue;
+                decks++;
+                check(Math.Abs(bridge.Axis.X)>=Math.Cos(24.3*Math.PI/180),"generated skew arterial "+bridge.Axis);
+                check(g.Degree(e.A)<=3 && g.Degree(e.B)<=3,"generated five-way landing "+bridge.Start);
+            }
+            foreach(var n in g.Nodes)
+            {
+                if(g.Degree(n.Id)<3)continue;
+                int roads=0;
+                bool fast=false,slip=false;
+                foreach(int id in n.Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                    if(e.Class==StreetClass.Expressway)fast=true;
+                    if(CityAvenueConnections.SlipArm(g,e,n.Id))slip=true;
+                    roads++;
+                }
+                if(slip)slips++;
+                if(roads>=3 && fast && !slip)conflicts++;
+            }
+            Console.WriteLine($"Generated {style}: river={decks}, flyovers={under}, slip mouths={slips}, uncontrolled={conflicts}");
+        }
+        check(decks>0 && under>0 && slips>0 && conflicts==0,"untreated generated crossing");
+    }
+
     internal static void Run()
     {
         int tests=0;
@@ -51,6 +249,10 @@ static class CityBridgeRegression
             if(!ok)throw new InvalidOperationException(why);
             tests++;
         }
+        OrthogonalBridgeAndSmoothApproachRadius(Check);
+        NoScissorFiveWayBridgeHeads(Check);
+        InterchangeRouting(Check);
+        GeneratedJunctions(Check);
         // At atlas resolution a habitable upland hundreds of metres above
         // the seat can still be a gentle hillside. Test east/west wrap, a
         // real escarpment and a deep inlet next to the same dry ground.

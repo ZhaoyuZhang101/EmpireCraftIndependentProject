@@ -260,6 +260,12 @@ namespace Orbis.Flat
             foreach (int id in EdgesNear(a, b, 1))
             {
                 var e = Edges[id]; CityPoint p = PA(e), q = PB(e);
+                if(e.Bridge && e.Class==StreetClass.Expressway && CityBridgeSurvey.IsFlyover(this,e))
+                {
+                    if(CityGeometry.Intersect(a,b,p,q,out _,out var uDeck) &&
+                        uDeck>1e-6 && uDeck<1-1e-6)return made;
+                    continue;
+                }
                 if (CityGeometry.Intersect(a, b, p, q, out double t, out double u))
                 {
                     var x = CityPoint.Lerp(a, b, t);
@@ -353,6 +359,11 @@ namespace Orbis.Flat
                 if (live < 0) return -1;
                 startEdge = live;
             }
+            // The controlled belt and its flyovers admit only surveyed
+            // ramps. An older rural trunk can still feed a suburb, with
+            // its new junction downgraded to an arterial during finishing.
+            if (era>=5 && (startEdge>=0 && Controlled(Edges[startEdge]) ||
+                startNode>=0 && MotorwayJunction(startNode)))return -1;
             CityPoint b = a + dir.Normalized * length;
             // pull back from water / steep ground
             for (double s = 4; s <= length; s += 4)
@@ -381,6 +392,7 @@ namespace Orbis.Flat
             {
                 snapNode = FindNode(b, .45 * length);
                 if (snapNode == startNode || startEdge >= 0 && snapNode >= 0 && (snapNode == Edges[startEdge].A || snapNode == Edges[startEdge].B)) snapNode = -1;
+                if (era>=5 && snapNode>=0 && MotorwayJunction(snapNode))return -1;
                 if (snapNode >= 0) { end = P(snapNode); stopped = true; }
             }
             if (CityPoint.Distance(a, end) < 10) return -1;
@@ -454,6 +466,15 @@ namespace Orbis.Flat
             else endNode = snapNode >= 0 ? snapNode : NodeAt(end);
             AddEdge(startNode, endNode, cls, era);
             return endNode;
+        }
+
+        static bool Controlled(StreetEdge e)=>e.Class==StreetClass.Expressway && (e.Era==5 || e.Bridge);
+
+        bool MotorwayJunction(int node)
+        {
+            foreach(int id in Nodes[node].Edges)
+                if(Edges[id].Alive && Controlled(Edges[id]))return true;
+            return false;
         }
 
         bool AnglesClear(int node, CityPoint dir, double degrees)

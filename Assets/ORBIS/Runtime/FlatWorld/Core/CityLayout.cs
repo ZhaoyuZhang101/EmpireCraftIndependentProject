@@ -69,10 +69,15 @@ namespace Orbis.Flat
         public readonly List<List<CityPoint>> Ground = new List<List<CityPoint>>();
         public List<CityBridge> Bridges { get; private set; } = new List<CityBridge>();
 
-        public double BridgeHeight(CityPoint at)
+        // A position on the lower road does not identify the upper lane.
+        // Foot traffic and parcels use street level. Moving vehicles supply
+        // their current routed edge to select the correct carriageway.
+        public double BridgeHeight(CityPoint at)=>BridgeHeight(at,-1);
+        public double BridgeHeight(CityPoint at,int edge)
         {
             double y=0;
-            foreach(var b in Bridges) y=Math.Max(y,b.Height(at));
+            foreach(var b in Bridges)
+                if(!b.Flyover || b.Edge==edge)y=Math.Max(y,b.Height(at));
             return y;
         }
         public readonly List<CityBuilding> Facilities = new List<CityBuilding>();
