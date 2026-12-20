@@ -42,6 +42,64 @@ internal static class CityUpgradeRegression
             using var reader=new BinaryReader(new MemoryStream(data));
             return CityUpgradeSchedule.Read(reader);
         }
+        // Both early versions omitted the quote. Paid deliveries locate the
+        // original price except for a short overlap at the start of a job.
+        byte[] Original(double amount,byte paid)
+        {
+            using var stream=new MemoryStream();
+            using var w=new BinaryWriter(stream);
+            void Survey(UrbanSurvey plan)
+            {
+                w.Write(plan.Seed);w.Write((byte)plan.Era);w.Write((byte)plan.Step);w.Write((sbyte)plan.RuralStage);
+                w.Write(plan.Population);w.Write((sbyte)plan.Period);w.Write(plan.Periods);w.Write((sbyte)plan.Trade);
+                w.Write((byte)plan.Form);w.Write(plan.Capital);w.Write(plan.Vacant);
+            }
+            w.Write(CityUpgradeSchedule.LegacyMagic);Survey(prefecture);w.Write(4);w.Write(true);
+            Survey(city);Survey(city);w.Write(amount);w.Write(paid);w.Flush();
+            return stream.ToArray();
+        }
+        var first=Decode(Original(110,12));
+        var revised=Decode(Original(500,12));
+        Require(first.TotalWork==315 && first.Phase==8 && first.Completed==4 && first.Funded,"early invoice lost progress");
+        Require(revised.TotalWork==1260 && revised.Phase==9 && revised.Funded,"revised invoice repriced");
+        Require(Decode(Original(33,6)).TotalWork==315,"ambiguous quote rolled back paid progress");
+        foreach(var old in new[]{first,revised})
+        {
+            var copy=Decode(Encode(old));
+            Require(copy.TotalWork==old.TotalWork && copy.Work==old.Work && copy.Phase==old.Phase,"migrated price forgotten");
+            int charges=0;
+            double spentAfter=copy.Advance(1e6,(w,s)=>{charges++;return true;});
+            Require(charges==2 && spentAfter==old.TotalWork-old.Work && !copy.Pending,"charged twice after migration");
+        }
+        try{Decode(Original(600,6));Require(false,"accepted impossible legacy invoice");}catch(InvalidDataException){checks++;}
+        var invalidPrice=Encode(first);
+        BitConverter.GetBytes(316d).CopyTo(invalidPrice,invalidPrice.Length-8);
+        try{Decode(invalidPrice);Require(false,"accepted invented quote");}catch(InvalidDataException){checks++;}
+
+        // The old village keeps its bearings and household reservations even
+        // after it becomes the capital of a different province and is saved.
+        double[] directions={.15,2.52};
+        var registered=new UrbanSurvey(12,1,2,2,980,1,0,CountryTrade.Forest,CityForm.Grid,false,
+            roads:new SurveyRoads(directions,0,8,13,4));
+        var transfer=new CityUpgradeSchedule(town);
+        transfer.Request(registered);
+        Require(!transfer.Pending && transfer.Built.Roads!=null,"recording a survey became a construction order");
+        transfer.Request(city);
+        directions[0]=3.14;
+        var original=new CitySite{Seed=12,RuralStage=2,MarketSteps=4};
+        original.AddTrunks(.15,2.52);
+        var promoted=Decode(Encode(transfer));
+        var replay=new CitySite{Seed=promoted.Built.Seed,RuralStage=promoted.Built.RuralStage};
+        promoted.Built.Roads.Apply(replay);
+        Require(replay.Trunks.Count==2 && replay.HamletSites==8 && replay.VillageSites==13 &&
+            replay.FirstVillageStage==0 && replay.MarketSteps==4,"lost promoted village road history");
+        for(int j=0;j<original.Trunks.Count;j++)
+        {
+            Require(original.Trunks[j].Length==replay.Trunks[j].Length,"changed survey reach");
+            for(int k=0;k<original.Trunks[j].Length;k++)
+                Require(CityPoint.Distance(original.Trunks[j][k],replay.Trunks[j][k])==0,"rotated an inhabited street");
+        }
+        try{new SurveyRoads(new[]{double.NaN});Require(false,"accepted bad direction");}catch(InvalidDataException){checks++;}
         var saved=Encode(work);
         var loaded=Decode(saved);
         Require(Convert.ToBase64String(Encode(loaded))==Convert.ToBase64String(saved),"schedule did not round trip");

@@ -259,7 +259,7 @@ namespace Orbis.Flat
                     int tag=r.ReadInt32();
                     stream.Position-=4;
                     if(tag==CityProvisions.Magic && provision==null)provision=CityProvisions.Read(r);
-                    else if(tag==CityUpgradeSchedule.Magic && schedule==null && !pioneer)
+                    else if((tag==CityUpgradeSchedule.Magic || tag==CityUpgradeSchedule.LegacyMagic) && schedule==null && !pioneer)
                         schedule=CityUpgradeSchedule.Read(r);
                     else if(tag==LocalReceipt && schedule!=null && !Village && !pioneer && receipt<0)
                     {

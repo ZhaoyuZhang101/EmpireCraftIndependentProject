@@ -284,7 +284,7 @@ namespace Orbis.Flat
             long periods=period<0?0:ProvinceSettlementSystem.Periods(site.Rural,population,period);
             var trade=site.Rural==null?CountryTrade.None:(CountryTrade)LivelihoodSystem.Of(site.Rural);
             return new UrbanSurvey(SurveySeed(site),era,step,stage,population,period,periods,trade,
-                FormOf(site),!site.Village && site.City?.IsCapital()==true);
+                FormOf(site),!site.Village && site.City?.IsCapital()==true,roads:SurveyStreets(site,stage));
         }
 
         internal static void RecordSurvey(TownSite site,in UrbanSurvey demand)
@@ -331,12 +331,28 @@ namespace Orbis.Flat
             CountryPostSurvey.Bind(citySite,site);
             CityTwinSurvey.Bind(citySite,site,town,all);
             CityFarmSurvey.Bind(citySite,site,town,all);
-            // trunk roads lead to the nearest other cities
-            if(citySite.UnwalledVillage)
+            if(survey?.Roads!=null)survey.Value.Roads.Apply(citySite);
+            else if(citySite.UnwalledVillage)AddMarketRoad(citySite,site,all);
+            else citySite.AddTrunks(Avenues(site,all));
+            return citySite;
+        }
+
+        static SurveyRoads SurveyStreets(TownSite site,int stage)
+        {
+            if(site.Markets==null)return null;
+            if(stage<0 || stage>2)return site.Avenues??=new SurveyRoads(Avenues(site,site.Markets));
+            var record=site.Rural?.market_road;
+            if(record==null || !record.Matches(site.Rural.seed))
             {
-                AddMarketRoad(citySite,site,all);
-                return citySite;
+                record=FirstSurvey(site,site.Markets);
+                if(LivelihoodSystem.Of(site.Rural)==LivelihoodSystem.Farm)record.steps=-1;
             }
+            return new SurveyRoads(new[]{record.first,record.second},record.origin,record.hamlet_sites,
+                record.village_sites,record.steps);
+        }
+
+        static double[] Avenues(TownSite site,IReadOnlyList<TownSite> all)
+        {
             var near=NearbyMarkets(site,all);
             var bearings = new List<double>();
             void Add(double b)
@@ -347,8 +363,7 @@ namespace Orbis.Flat
             foreach (var entry in near) { if (bearings.Count >= 5) break; Add(entry.bearing); }
             if(site.District==null)
                 for (int k = 0; k < 4 && bearings.Count < 4; k++) Add(k * Math.PI / 2 + .12);
-            citySite.AddTrunks(bearings.ToArray());
-            return citySite;
+            return bearings.ToArray();
         }
 
         static List<(float distance,double bearing)> NearbyMarkets(TownSite site,IReadOnlyList<TownSite> all)

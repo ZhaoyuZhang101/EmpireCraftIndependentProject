@@ -15,6 +15,10 @@ namespace Orbis.Flat
         internal readonly City City;
         internal readonly DistrictFootprint District;
         internal readonly RuralSettlement Rural;
+        // Only the calendar reads the catalogue. A paid survey keeps a
+        // separate immutable copy of the ordered bearings for later replay.
+        internal IReadOnlyList<TownSite> Markets;
+        internal SurveyRoads Avenues;
         // Villages track real background residents + settled urban-to-suburb migrants.
         internal int Population => Village
             ? OverlandEconomyDirector.GetSuburbanPopulation(City?.World, Rural, City)
@@ -140,7 +144,11 @@ namespace Orbis.Flat
             foreach (var site in Settlements) if (!activeKeys.Contains(site.Key)) records.Remove(site.Key);
             Settlements.Clear(); Settlements.AddRange(next);
             Sites.Clear();
-            foreach (var site in next) if (site.Scale > 0) Sites.Add(site);
+            foreach (var site in next) if (site.Scale > 0)
+            {
+                site.Markets=Sites;
+                Sites.Add(site);
+            }
             Revision++;
             return true;
         }
