@@ -38,7 +38,7 @@ namespace Orbis.Flat
             foreach(var e in g.Edges)
                 if(e.Alive && e.Class is not (StreetClass.Lane or StreetClass.Rail) && Root(e.A)!=first)
                 {divided=true;break;}
-            if(!divided)return null;
+            if(!divided)return g.GateApproaches;
             var lanes=new List<(double length,int id)>();
             var branches=new int[parent.Length];
             foreach(var e in g.Edges)
@@ -78,6 +78,7 @@ namespace Orbis.Flat
                     }
                 }
             }
+            if(g.GateApproaches!=null)keep.UnionWith(g.GateApproaches);
             return keep.Count==0?null:keep;
         }
 
@@ -158,7 +159,7 @@ namespace Orbis.Flat
             }
             foreach (var e in g.Edges)
             {
-                if (!e.Alive || !detail && e.Class < StreetClass.Arterial) continue;
+                if (!e.Alive || !detail && e.Class < StreetClass.Arterial && g.GateApproaches?.Contains(e.Id)!=true) continue;
                 var a = g.PA(e); var b = g.PB(e);
                 var axis = (b-a).Normalized;
                 Add(a+axis*trim[e.A],b-axis*trim[e.B],e.Class,e.Id);

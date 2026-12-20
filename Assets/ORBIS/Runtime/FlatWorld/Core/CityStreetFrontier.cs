@@ -60,7 +60,10 @@ namespace Orbis.Flat
                     StreetEdge edge=null;
                     foreach(int id in g.Nodes[at].Edges)
                         if(g.Edges[id].Alive){edge=g.Edges[id];break;}
-                    if(edge==null || edge.Class!=StreetClass.Trunk)break;
+                    // A new exterior tee may leave the original surveyed
+                    // trunk tip inside its own turning head. Regional routes
+                    // still meet it there when the sheet is printed again.
+                    if(edge==null || edge.Class!=StreetClass.Trunk || g.GateApproaches?.Contains(edge.Id)==true)break;
                     int next=edge.A==at?edge.B:edge.A;
                     var a=g.P(at);var b=g.P(next);
                     if(CityPoint.Distance(b,centre)>CityPoint.Distance(a,centre)+1)break;
@@ -101,6 +104,7 @@ namespace Orbis.Flat
                     at=next;
                 }
             }
+            count+=ConnectGateAprons(city);
             if(count!=0)
             {
                 Bridges=CityBridgeSurvey.Build(g,city.Era);

@@ -748,11 +748,66 @@ internal static class WallPortalRegression
         }
     }
 
+    static void MarketGate()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(bool blocked in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new Channel(),HalfExtent=200}){Era=2};
+            var g=city.Graph;g.PlanEra=2;
+            Ring(city,0,48,2,reverse);
+            var lane=new CityPoint(-14,-42.8);
+            var street=new CityPoint(16,-25);
+            var tip=new CityPoint(16,-47.75);
+            g.Insert(new CityPoint(-26,-15),lane,StreetClass.Lane,1);
+            g.Insert(street,tip,StreetClass.Trunk,0);
+            var layout=new CityLayout();
+            if(blocked)
+                layout.Facilities.Add(new CityBuilding{Kind=CityBuildingKind.TradeMarket,
+                    Footprint=CityGeometry.Quad(new CityPoint(0,-50),new CityPoint(1,0),4,12)});
+            var before=g.Encode();
+            layout.FinishApproaches(city);
+            int start=g.FindNode(lane,.01);
+            if(blocked)
+            {
+                Check(g.Encode().SequenceEqual(before),"gate lane crossed a protected market");
+                continue;
+            }
+            Check(g.Degree(start)==2,"dry wicket still ends under the gate");
+            var reached=new HashSet<int>{start};
+            var visit=new Queue<int>();visit.Enqueue(start);
+            while(visit.TryDequeue(out int n))
+            {
+                foreach(int id in g.Nodes[n].Edges)
+                {
+                    var e=g.Edges[id];if(!e.Alive)continue;
+                    int next=e.A==n?e.B:e.A;
+                    if(reached.Add(next))visit.Enqueue(next);
+                }
+            }
+            Check(reached.Contains(g.FindNode(street,.01)) && reached.Contains(g.FindNode(tip,.01)),
+                "lane failed to join the exterior road");
+            var laneEdges=g.Edges.Where(e=>e.Alive && e.Class==StreetClass.Lane && e.Era==2).ToArray();
+            var barrier=new CityParcelIndex();CityStreetWallPlan.RoadFrontage(city,barrier);
+            foreach(bool detail in new[]{false,true})
+            {
+                var strokes=CityStreetInk.Trace(g,detail,layout);
+                Check(laneEdges.Length>0 && laneEdges.All(e=>strokes.Any(s=>s.Edge==e.Id) &&
+                    !barrier.Blocked(g.PA(e),g.PB(e),g.PavedHalfWidth(e.Class))),
+                    "gate court hidden or under a wall");
+            }
+            var delivered=g.Encode();
+            Check(layout.FinishApproaches(city)==0 && g.Encode().SequenceEqual(delivered),
+                "gate approach changed on second print");
+        }
+    }
+
     public static int Run(string[] args)
     {
         checks=failures=cities=walls=crossings=bridges=gates=splitNodes=shoulders=0;
         elapsed=0;
         for(int e=1;e<=3;e++)Twins(e);
+        MarketGate();
         VillageApproaches();
         PairedVillageGates();
         PairedStockades();
