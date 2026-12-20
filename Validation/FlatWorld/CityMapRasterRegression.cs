@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Security.Cryptography;
 using Orbis.Flat;
 
-// Standalone .NET 8 console test referencing the FlatWorld.Core.Tests assembly.
+// Run with --city-map-raster on the same layout and raster code as the game.
 // Hand-drawn parcels keep the reference pixels independent of the generator.
 // Digests from CityMapRaster.cs blob 8f42c00 cover raw RGBA32 before premultiplication.
 internal static class CityMapRasterRegression
@@ -21,7 +21,7 @@ internal static class CityMapRasterRegression
     static CityGrowth Plan(int era) =>
         new(new CitySite { Terrain = new Bank(), HalfExtent = 800, Seed = 381 }) { Era = era };
 
-    public static void Main()
+    internal static void Run()
     {
         var city = Plan(2);
         var chart = new CityLayout();

@@ -2,6 +2,7 @@
   <ItemGroup>
     <Compile Include="CityUpgradeRegression.cs"/>
     <Compile Include="CityUpgradeLayoutRegression.cs"/>
+    <Compile Include="CityMapRasterRegression.cs"/>
     <Compile Include="CivicWallRegression.cs"/>
     <Compile Include="CityFacilityWorksRegression.cs"/>
   </ItemGroup>
