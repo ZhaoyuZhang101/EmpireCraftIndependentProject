@@ -38,6 +38,40 @@ internal static class CityZoningRegression
         Test(bytes.Position==bytes.Length && back.Signature==plan.Signature,"district save");
         return back;
     }
+    static void CheckSmokeSources()
+    {
+        // Three adjoining plots share a 90 m cell. Two warehouse lots
+        // must not hide the loss of the only operating factory.
+        var city=new CityGrowth(new CitySite{Terrain=new Delta(),HalfExtent=900}){Era=5};
+        var layout=new CityLayout();
+        for(int i=0;i<3;i++)
+        {
+            var centre=new CityPoint(195+30*i,210);
+            layout.Lots.Add(new CityLot{Zone=CityZone.Industry,
+                Outline=CityGeometry.Quad(centre,new CityPoint(1,0),12,20).ToList()});
+        }
+        byte Level()=>ZoningAndLandValueEngine.Survey(city,layout).Parcels[0].Pollution;
+        byte empty=Level();
+        var plant=new CityBuilding{Centre=new CityPoint(195,210),Kind=CityBuildingKind.Warehouse,Storeys=2};
+        layout.Lots[0].Buildings.Add(plant);
+        byte store=Level();
+        plant.Kind=CityBuildingKind.Factory;
+        byte factory=Level();
+        plant.Construction=1;
+        Test(Level()==empty,"an unopened factory emitted pollution");
+        plant.DistrictWorks=true;
+        Test(Level()==factory,"an existing factory stopped emitting before its replacement opened");
+        plant.Construction=0;plant.DistrictWorks=false;
+        Test(empty<store && store<factory,"empty land or warehouse emitted as much as an operating factory");
+        for(int i=1;i<=2;i++)layout.Lots[i].Buildings.Add(new CityBuilding
+            {Centre=new CityPoint(195+30*i,210),Kind=CityBuildingKind.Warehouse,Storeys=2});
+        byte mixed=Level();
+        plant.Kind=CityBuildingKind.Midrise;plant.Storeys=6;
+        byte cleared=Level();
+        Test(mixed>cleared && cleared>store,"warehouse traffic or operating stacks lost in a shared cell");
+        Console.WriteLine($"Industrial pollution empty={empty} warehouse={store} factory={factory} mixed={mixed} cleared={cleared}");
+    }
+
     static void FixedCensus(CityGrowth city,ZoningAndLandValueEngine original,CityPoint core,CityPoint industry)
     {
         int census=city.Population;
@@ -87,6 +121,7 @@ internal static class CityZoningRegression
         var underway=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),moving.Advance(60),true);
         var moved=ZoningAndLandValueEngine.Survey(city,CityLayout.Build(city),moving.Advance(160),true);
         int newPlants=0,cleared=0;
+        bool cleaner=false,smokier=false;
         for(int i=0;i<original.Parcels.Length;i++)
         {
             var old=original.Parcels[i];
@@ -96,17 +131,22 @@ internal static class CityZoningRegression
                 var pre=old.Lot.Buildings[j];
                 var post=now.Lot.Buildings[j];
                 Test(pre.Centre.Equals(post.Centre) && pre.Width==post.Width && pre.Depth==post.Depth,"replot moved a frontage");
-                if(pre.Kind!=post.Kind && post.Kind==CityBuildingKind.Factory)newPlants++;
-                if(pre.Kind!=post.Kind && pre.Kind==CityBuildingKind.Factory)cleared++;
+                if(pre.Kind==post.Kind || pre.Kind!=CityBuildingKind.Factory && post.Kind!=CityBuildingKind.Factory)continue;
+                Test(underway.Parcels[i].Pollution==old.Pollution,"pollution changed before the transfer");
+                if(post.Kind==CityBuildingKind.Factory){newPlants++;smokier|=now.Pollution>old.Pollution;}
+                else {cleared++;cleaner|=now.Pollution<old.Pollution;}
+                Console.WriteLine($"Plant site {i} {pre.Kind} to {post.Kind} pollution {old.Pollution} to {now.Pollution}");
             }
         }
         Test(underway.Relocated==0 && underway.Building>=2*moved.Relocated && Units(underway)==Units(moved),"missing receiving site");
         Test(newPlants==moved.Relocated && newPlants==cleared && cleared>0,"plant moved more than once");
         Test(moved.Parcels.Zip(original.Parcels,(a,b)=>a.Pollution<b.Pollution).Any(v=>v),"relocation left old smokestack pollution behind");
+        Test(cleaner && smokier,"pollution did not move from the old factory to the receiving site");
         Console.WriteLine($"Fixed census {census} half-built={work.Building} renewed={after.Enhanced} relocated={newPlants} receivers={underway.Building}");
     }
     public static void Run()
     {
+        CheckSmokeSources();
         var city=Make(8);
         var before=CityLayout.Build(city);
         var a=ZoningAndLandValueEngine.Survey(city,before);

@@ -146,6 +146,17 @@ namespace Orbis.Flat
                 foreach(var b in lot.Buildings)
                 {
                     height+=Math.Max(1,b.Storeys);
+                    // Emissions follow actual buildings, including a plant
+                    // still running until its replacement opens. Empty
+                    // industrial plots have no stack. Warehouses contribute
+                    // handling traffic but no manufacturing smoke.
+                    float source=b.Kind switch
+                    {
+                        CityBuildingKind.Factory=>.7f,CityBuildingKind.Kiln=>.5f,
+                        CityBuildingKind.Workshop=>.2f,CityBuildingKind.Warehouse=>.07f,
+                        _=>0
+                    };
+                    if(source>0 && (b.Construction==0 || b.DistrictWorks))cells[Index(b.Centre)].Pollution+=source;
                     if(b.Kind==CityBuildingKind.Academy)q.School=1;
                     if(b.Kind is CityBuildingKind.TownCentre or CityBuildingKind.Hall or CityBuildingKind.Palace)
                     {q.Civic=1;q.Patrol=1;}
@@ -160,7 +171,7 @@ namespace Orbis.Flat
                     case CivicUse.Farming:q.Green+=.29f;break;
                     case CivicUse.Heritage:q.Heritage+=.37f;q.Residents+=.1f;break;
                     case CivicUse.Civic:q.Civic+=.6f;q.Patrol+=.35f;break;
-                    case CivicUse.Industry:q.Pollution+=.7f;q.Work+=.18f;break;
+                    case CivicUse.Industry:q.Work+=.18f;break;
                     case CivicUse.Office:q.Work+=.19f+height*.023f;break;
                     case CivicUse.Commerce:case CivicUse.Shops:q.Shops+=.5f;q.Work+=.18f;break;
                     default:q.Residents+=height*.045f;break;
