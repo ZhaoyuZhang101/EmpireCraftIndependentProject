@@ -388,7 +388,8 @@ namespace Orbis.Flat
             var look=new Vector2(view.Frame.Forward.x,view.Frame.Forward.z).normalized;
             var graph=view.Plan.City.Graph;
             return view.StreetSignals.Arms.GroupBy(a=>a.Node)
-                .Where(g=>g.Count()==4 && g.All(a=>a.HasCrossing) && g.Any(a=>Vector2.Dot(a.Inbound,look)>.85f))
+                .Where(g=>g.Count()==4 && g.Where(a=>a.HasCrossing).Select(a=>a.Group).Distinct().Count()==2 &&
+                    g.Any(a=>Vector2.Dot(a.Inbound,look)>.85f))
                 .OrderByDescending(g=>graph.P(g.Key).Length).FirstOrDefault();
         }
 
@@ -419,7 +420,8 @@ namespace Orbis.Flat
             await CentreOn(centre,scale*26);
             await Frames(18);
             Shot("signal-four-way");
-            Check(arms==4 && view.StreetSignals.Arms.Count(a=>a.Node==node && a.HasCrossing)==4,
+            Check(arms==4 && view.StreetSignals.Arms.Where(a=>a.Node==node && a.HasCrossing)
+                .Select(a=>a.Group).Distinct().Count()==2,
                 "incomplete four-way after recentering");
             var near=view.StreetSignals.Arms.Where(a=>a.Node==node).OrderByDescending(a=>Vector2.Dot(a.Inbound,look)).First();
             Check(Vector2.Dot(near.Inbound,look)>.85f,"no forward lamp");
@@ -482,6 +484,8 @@ namespace Orbis.Flat
                 var first=group.First();
                 foreach(var a in group)
                 {
+                    Check(graph.IsSignalApproach(graph.Edges[a.Edge],a.Node,view.Plan.Layout),
+                        "short blind arm received a light");
                     Check(view.PaintedSignal(a)==a.HasCrossing && Mathf.Abs(Vector2.Dot(a.Centre-a.StopBar,a.Inbound)-2.30f)<.002f,
                         "signal misaligned with crossing or stop bar");
                     Check(a.ClearanceSeconds>=a.Width/.82f && a.WalkSeconds>=5,"insufficient walk clearance");

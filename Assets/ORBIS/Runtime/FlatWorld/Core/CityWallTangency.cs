@@ -49,8 +49,8 @@ namespace Orbis.Flat
                 if(Math.Abs(CityPoint.Cross((At(a.Station+.05)-At(a.Station-.05)).Normalized,a.Axis))<.20 ||
                     Math.Abs(CityPoint.Cross((At(b.Station+.05)-At(b.Station-.05)).Normalized,b.Axis))<.20)continue;
                 double half=Math.Min(arc*.37,3.55);
-                requests[i]=new Cut(a.Station,half,a.At,a.Axis,a.Paving,a.Edge,a.A,a.B);
-                requests[j]=new Cut(b.Station,half,b.At,b.Axis,b.Paving,b.Edge,b.A,b.B);
+                requests[i]=new Cut(a.Station,half,a.At,a.Axis,a.Paving,a.Edge,a.A,a.B,a.WaterGate);
+                requests[j]=new Cut(b.Station,half,b.At,b.Axis,b.Paving,b.Edge,b.A,b.B,b.WaterGate);
                 (pairs??=new List<Cut>()).Add(requests[i]);
                 pairs.Add(requests[j]);
             }
@@ -65,7 +65,7 @@ namespace Orbis.Flat
                 var along=p.Axis.Perp;
                 if(CityPoint.Dot(along,At(cut.Station+.05)-At(cut.Station-.05))<0)along*=-1;
                 double width=2*(p.Paving+.46);
-                Portals.Add(new Portal(p.At,along,along.Perp*winding,cut.Station,SectionAt(p.At),width,cut.Radius,true));
+                Portals.Add(new Portal(p.At,along,along.Perp*winding,cut.Station,SectionAt(p.At),width,cut.Radius,true,p.WaterGate));
                 return true;
             }
             return false;

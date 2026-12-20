@@ -34,14 +34,42 @@ namespace Orbis.Flat
             return entries;
         }
 
+        // The road axis, not the wall normal, is the path a traveller
+        // follows. A wet sample must actually lie on a surveyed bridge.
+        internal static bool LandExit(CityStreetGraph g,ICityTerrain terrain,CityPoint at,
+            CityPoint axis,CityPoint outside,ref List<CityBridge> spans)
+        {
+            var ground=(terrain as ICityRoadSurvey)?.StreetGround??terrain;
+            if(ground==null)return true;
+            if(CityPoint.Dot(axis,outside)<0)axis*=-1;
+            for(int d=0;d<=18;d+=2)
+            {
+                var p=at+axis*d;
+                if(!ground.IsWater(p.X,p.Y))
+                {
+                    if(ground.IsSteep(p.X,p.Y))return false;
+                    continue;
+                }
+                spans??=CityBridgeSurvey.Build(g,g.PlanEra);
+                bool onBridge=false;
+                foreach(var span in spans)
+                    if(span.Class<StreetClass.Expressway && Math.Abs(CityPoint.Dot(axis,span.Axis))>.96 &&
+                       CityGeometry.SegmentDistance(p,span.Start,span.End,out _)<.45)
+                    {onBridge=true;break;}
+                if(!onBridge)return false;
+            }
+            return true;
+        }
+
         readonly struct Cut
         {
             public readonly double Station, Radius, Paving;
             public readonly CityPoint At, Axis, A, B;
             public readonly int Edge;
+            public readonly bool WaterGate;
             public Cut(double station,double radius,CityPoint at=default,CityPoint axis=default,double paving=0,
-                int edge=-1,CityPoint a=default,CityPoint b=default)
-            { Station=station; Radius=radius; At=at; Axis=axis; Paving=paving; Edge=edge; A=a; B=b; }
+                int edge=-1,CityPoint a=default,CityPoint b=default,bool waterGate=false)
+            { Station=station; Radius=radius; At=at; Axis=axis; Paving=paving; Edge=edge; A=a; B=b; WaterGate=waterGate; }
         }
 
         // The road graph can grow long after the surveyor marked the gates.
@@ -50,6 +78,7 @@ namespace Orbis.Flat
         List<Cut> SurveyPortals(CityStreetGraph streets,ICityTerrain terrain)
         {
             var outline=Wall.Outline;
+            List<CityBridge> decks=null;
             var requests=new List<Cut>(Wall.Gates.Count+4);
             for(int i=0;i<outline.Count;i++)
             {
@@ -103,9 +132,12 @@ namespace Orbis.Flat
                     // Cover the paved shoulders at the actual crossing angle.
                     // Allow for open door leaves and the depth of the jamb.
                     // Limit widening for a grazing road nearly on the rampart.
-                    double depth=Timber?.94:3.8;
+                    // Preserve an actual through street with a shallow
+                    // wicket, never a ceremonial gate facing a sea cliff.
+                    bool waterGate=!LandExit(streets,terrain,at,axis,along.Perp*winding,ref decks);
+                    double depth=Timber?.94:waterGate?1.8:3.8;
                     double clearance=(half+.44+depth*Math.Abs(CityPoint.Dot(along,axis)))/Math.Max(.35,skew);
-                    double radius=Math.Min(Timber?5.8:8.5,Math.Max(HalfGate,clearance));
+                    double radius=Math.Min(Timber?5.8:8.5,Math.Max(waterGate?half+.52:HalfGate,clearance));
                     // At a corner, metres measured on the old wall can
                     // overestimate the clear width of the straight chord.
                     // Test both shoulders against the finite approach.
@@ -117,7 +149,7 @@ namespace Orbis.Flat
                             CityGeometry.SegmentDistance(At(station+radius),a,b,out _)>=half+.24)break;
                         radius=Math.Min(radius+.35,limit);
                     }
-                    requests.Add(new Cut(station,radius,at,axis,half,id,a,b));
+                    requests.Add(new Cut(station,radius,at,axis,half,id,a,b,waterGate));
                 }
             }
 
@@ -139,7 +171,12 @@ namespace Orbis.Flat
                     double d=Math.Abs(cut.Station-station);
                     if(Math.Min(d,Length-d)<(Timber?10:24)){claimed=true;break;}
                 }
-                if(!claimed)requests.Add(new Cut(station,HalfGate));
+                if(!claimed)
+                {
+                    var outside=(At(station+.1)-At(station-.1)).Normalized.Perp*winding;
+                    if(LandExit(streets,terrain,At(station),outside,outside,ref decks))
+                        requests.Add(new Cut(station,HalfGate));
+                }
             }
             if(requests.Count==0)return requests;
 
@@ -189,7 +226,13 @@ namespace Orbis.Flat
                 if(along.Length<.9)continue;
                 var centre=(left+right)*.5;
                 double width=(right-left).Length;
-                bool compact=width>(Timber?9:13);
+                bool waterGate=false;
+                foreach(var request in requests)
+                {
+                    double d=Math.Abs(request.Station-cut.Station);
+                    if(request.WaterGate && Math.Min(d,Length-d)<=radius+.001){waterGate=true;break;}
+                }
+                bool compact=waterGate || width>(Timber?9:13);
                 for(int j=0;j<cuts.Count && !compact;j++)
                 {
                     if(j==i)continue;
@@ -221,7 +264,7 @@ namespace Orbis.Flat
                     }
                 }
                 Portals.Add(new Portal(centre,along,along.Perp*winding,cut.Station,
-                    SectionAt(centre),width,radius,compact));
+                    SectionAt(centre),width,radius,compact,waterGate));
             }
             Portals.Sort((a,b)=>a.Station.CompareTo(b.Station));
             return requests;

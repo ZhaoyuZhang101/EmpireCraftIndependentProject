@@ -15,12 +15,13 @@ namespace Orbis.Flat
             // corresponding arc removed from the curtain.
             public readonly double Station, Width, HalfArc;
             public readonly int Face, Section;
-            public readonly bool Compact;
+            public readonly bool Compact,WaterGate;
             internal Portal(CityPoint p,CityPoint along,CityPoint outside,double s,int section,
-                double width,double halfArc,bool compact)
+                double width,double halfArc,bool compact,bool waterGate=false)
             {
                 Centre=p; Along=along; Outside=outside; Station=s;
-                Face=section/5; Section=section; Width=width; HalfArc=halfArc; Compact=compact;
+                Face=section/5; Section=section; Width=width; HalfArc=halfArc;
+                Compact=compact || waterGate; WaterGate=waterGate;
             }
         }
         public readonly struct Span

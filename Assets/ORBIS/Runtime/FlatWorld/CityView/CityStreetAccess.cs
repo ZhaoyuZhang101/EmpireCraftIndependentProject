@@ -16,7 +16,7 @@ namespace Orbis.Flat
             internal readonly bool TipA, TipB, ClippedA, ClippedB;
             // The number of chords alone cannot describe the asymmetrical
             // cap of a through bend. Preserve the signed half angles exactly.
-            readonly byte facetsA,facetsB;
+            readonly byte facetsA,facetsB,trimA,trimB;
             readonly double splitA,splitB;
 
             internal Edge(CityPoint a, CityPoint b, StreetClass kind, bool tipA, bool tipB,
@@ -25,10 +25,11 @@ namespace Orbis.Flat
             {
                 A=a; B=b; Kind=kind; TipA=tipA; TipB=tipB; ClippedA=clippedA; ClippedB=clippedB;
                 facetsA=(byte)start.Count; facetsB=(byte)end.Count;
+                trimA=start.Trim; trimB=end.Trim;
                 splitA=start.Split; splitB=end.Split;
             }
-            internal CityStreetPaving.Bend StartCap=>new(facetsA,halfTurn:splitA);
-            internal CityStreetPaving.Bend EndCap=>new(facetsB,halfTurn:splitB);
+            internal CityStreetPaving.Bend StartCap=>new(facetsA,halfTurn:splitA,trim:trimA);
+            internal CityStreetPaving.Bend EndCap=>new(facetsB,halfTurn:splitB,trim:trimB);
         }
 
         internal readonly struct Entry
@@ -151,7 +152,7 @@ namespace Orbis.Flat
                 if(!Crop(a.X,b.X) || !Crop(a.Y,b.Y))continue;
                 var from=CityPoint.Lerp(a,b,t0);
                 var to=CityPoint.Lerp(a,b,t1);
-                bool shaped=Era>=2 && e.Class is not (StreetClass.Lane or StreetClass.Expressway);
+                bool shaped=Era>=2 && e.Class!=StreetClass.Expressway;
                 double width=shaped?widths[(int)e.Class]:0;
                 var start=shaped && t0==0 ? CityStreetPaving.InspectBend(g,e,false,width):default;
                 var end=shaped && t1==1 ? CityStreetPaving.InspectBend(g,e,true,width):default;
@@ -187,6 +188,7 @@ namespace Orbis.Flat
             var entrances=CityStreetWallPlan.RoadFrontage(city,Curtains);
             foreach(var gate in entrances)
             {
+                if(gate.WaterGate)continue;
                 double best=double.MaxValue;
                 Entry found=default;
                 foreach(int id in g.EdgesNear(gate.Centre,gate.Centre,2))
@@ -217,7 +219,7 @@ namespace Orbis.Flat
             // can still receive a narrow trade path. Its real mouth remains
             // authoritative even if the nearest stop is on the inner ring.
             foreach(var gate in entrances)
-                if(Nearest(gate.Centre,true,out var found,12) && CityPoint.Distance(gate.Centre,found.Point)<12)
+                if(!gate.WaterGate && Nearest(gate.Centre,true,out var found,12) && CityPoint.Distance(gate.Centre,found.Point)<12)
                     gates.Add(new Entry(gate.Centre,gate.Outside,found.Kind));
         }
 

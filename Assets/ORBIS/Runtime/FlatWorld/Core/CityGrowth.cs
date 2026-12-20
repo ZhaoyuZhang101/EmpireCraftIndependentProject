@@ -185,6 +185,7 @@ namespace Orbis.Flat
             if (Era == 3) MaybeOuterWall();
             Graph.TidyDeadEnds((byte)Era); Graph.TidyDeadEnds((byte)Era);
             if (Graph.Survey != null && Era >= 4) JoinApproaches();
+            if (Era >= 4) PruneConnectedStubs();
             RestampUrban();
             if(Themed)
             {
@@ -703,12 +704,21 @@ namespace Orbis.Flat
         List<CityPoint> Crossings(List<CityPoint> outline, StreetClass min)
         {
             var o = new List<CityPoint>();
+            double winding=CityGeometry.SignedArea(outline)>=0?-1:1;
+            List<CityBridge> decks=null;
             foreach (var e in Graph.Edges)
             {
                 if (!e.Alive || e.Class < min || e.Class == StreetClass.Rail) continue;
                 for (int i = 0; i < outline.Count; i++)
                     if (CityGeometry.Intersect(Graph.PA(e), Graph.PB(e), outline[i], outline[(i + 1) % outline.Count], out double t, out _))
-                    { o.Add(CityPoint.Lerp(Graph.PA(e), Graph.PB(e), t)); break; }
+                    {
+                        var at=CityPoint.Lerp(Graph.PA(e),Graph.PB(e),t);
+                        var outside=(outline[(i+1)%outline.Count]-outline[i]).Normalized.Perp*winding;
+                        var axis=(Graph.PB(e)-Graph.PA(e)).Normalized;
+                        if(CityStreetWallPlan.LandExit(Graph,Site.Terrain,at,axis,outside,ref decks))
+                            o.Add(at);
+                        break;
+                    }
             }
             return o;
         }

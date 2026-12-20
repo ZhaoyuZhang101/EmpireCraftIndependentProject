@@ -128,6 +128,63 @@ namespace Orbis.Flat
             Paint(r,start,a,b);
         }
 
+        sealed class CrossingPlan
+        {
+            internal Road Road;
+            internal Road[] Nearby;
+            internal int First,Last,FootwayEnd;
+            internal float A,B;
+        }
+
+        readonly struct Zebra
+        {
+            internal readonly CrossingPlan Plan;
+            internal readonly CityPoint Left,Right;
+            internal readonly int I,J;
+            internal readonly bool FromB;
+            internal readonly float Distance;
+            internal Zebra(CrossingPlan plan,CityPoint left,CityPoint right,int i,int j,bool fromB,double distance)
+            {
+                Plan=plan;Left=left;Right=right;I=i;J=j;FromB=fromB;Distance=(float)distance;
+            }
+        }
+
+        List<CrossingPlan> pending;
+        List<Zebra> stripes;
+
+        sealed class CityWalkComponents
+        {
+            readonly int[] parent;
+            internal CityWalkComponents(List<(CityPoint a,CityPoint b,float room)> walks,
+                List<(CityPoint a,CityPoint b)> crossings)
+            {
+                parent=new int[walks.Count];
+                var nodes=new Dictionary<Pathfinding.Int3,int>(walks.Count);
+                for(int i=0;i<walks.Count;i++)
+                {
+                    parent[i]=i;
+                    Weld(walks[i].a,i);Weld(walks[i].b,i);
+                }
+                foreach(var (a,b) in crossings)
+                    if(nodes.TryGetValue(Key(a),out int first) && nodes.TryGetValue(Key(b),out int last))
+                        Join(first,last);
+                static Pathfinding.Int3 Key(CityPoint p)=>(Pathfinding.Int3)V(p,0);
+                void Weld(CityPoint p,int i)
+                {
+                    var key=Key(p);
+                    if(nodes.TryGetValue(key,out int other))Join(i,other);
+                    else nodes.Add(key,i);
+                }
+            }
+            int Root(int i)
+            {
+                while(parent[i]!=i)i=parent[i]=parent[parent[i]];
+                return i;
+            }
+            internal void Join(int i,int j)=>parent[Root(i)]=Root(j);
+            internal bool Joined(int i,int j)=>Root(i)==Root(j);
+        }
+
         void SurveyMarkings(CityStreetGraph graph, Road r, List<Road> nearby, int sidewalkStart, int vertexStart)
         {
             var edge = graph.Edges[r.Id];
@@ -137,31 +194,133 @@ namespace Orbis.Flat
                 r.Length<4 && !start && !end) return;
             float a=start && graph.Degree(edge.A)==2?-1:0,b=end && graph.Degree(edge.B)==2?-1:0;
             if(start || end)AssignPitch(graph,edge,r);
-            if (!r.Bridge && !r.Motorway && r.Length >= 10)
+            bool mouthA=r.StartMouth || graph.Degree(edge.A)>=3;
+            bool mouthB=r.EndMouth || graph.Degree(edge.B)>=3;
+            bool laneA=!r.StartMouth && mouthA && Branch(graph,edge,edge.A)?.Class==StreetClass.Lane;
+            bool laneB=!r.EndMouth && mouthB && Branch(graph,edge,edge.B)?.Class==StreetClass.Lane;
+            if(laneA)a=SideOpening(graph,r,edge.A,false);
+            if(laneB)b=SideOpening(graph,r,edge.B,true);
+            bool surveyA=mouthA && !laneA,surveyB=mouthB && !laneB;
+            if (!r.Bridge && !r.Motorway && (surveyA || surveyB))
             {
+                var plan=new CrossingPlan{Road=r,First=vertexStart,Last=vertices.Count,Nearby=nearby.ToArray(),
+                    A=a,B=b,FootwayEnd=Footways.Count};
+                (pending??=new()).Add(plan);
+                Paint(r,vertexStart,a,b);
+                if(r.Length<10)return;
                 bool throughA=!r.OpenStart && graph.Degree(edge.A)==2;
                 bool throughB=!r.OpenEnd && graph.Degree(edge.B)==2;
-                if (r.StartMouth || graph.Degree(edge.A) >= 3)
-                    a = Crossing(r, nearby, sidewalkStart, false, 0, r.StartMouth && throughB);
-                if (r.EndMouth || graph.Degree(edge.B) >= 3)
-                    b = Crossing(r, nearby, sidewalkStart, true, a, r.EndMouth && throughA);
+                if(surveyA)a=Crossing(r,nearby,sidewalkStart,false,0,r.StartMouth && throughB,plan:plan);
+                if(surveyB)b=Crossing(r,nearby,sidewalkStart,true,0,r.EndMouth && throughA,plan:plan);
                 // A primary street often has a short link between the last
                 // curve sample and the side road. Retain existing crossings
                 // first, then retry with the two buried end caps discounted.
                 if(a<=0 && b<=0 && !r.OpenStart && !r.OpenEnd &&
                     r.Kind is StreetClass.Arterial or StreetClass.Trunk)
                 {
-                    if(a==0 && !r.StartMouth && graph.Degree(edge.A)>=3)
-                        a=Crossing(r,nearby,sidewalkStart,false,0,false,true);
-                    if(b==0 && !r.EndMouth && graph.Degree(edge.B)>=3)
-                        b=Crossing(r,nearby,sidewalkStart,true,a,false,true);
+                    if(a==0 && !r.StartMouth && surveyA)
+                        Crossing(r,nearby,sidewalkStart,false,0,false,true,plan);
+                    if(b==0 && !r.EndMouth && surveyB)
+                        Crossing(r,nearby,sidewalkStart,true,0,false,true,plan);
                 }
+                return;
             }
-            SignalMouth(graph,edge,r,nearby,a,b,false,vertexStart);
-            SignalMouth(graph,edge,r,nearby,b,a,true,vertexStart);
             if(a==0 && start)a=SideOpening(graph,r,edge.A,false);
             if(b==0 && end)b=SideOpening(graph,r,edge.B,true);
             Paint(r,vertexStart,a,b);
+        }
+
+        // Build the same endpoint welds as the A* point graph. Reserve
+        // scarce stations for kerbs which do not yet have a walking route
+        // to each other. Never create an invisible or unmarked walk link.
+        void ResolveCrossings(CityStreetGraph g,CityLayout layout,CityParcelIndex parcels)
+        {
+            if(pending==null)return;
+            if(stripes!=null)
+            {
+                var links=new CityWalkComponents(Footways,Crossings);
+                var survey=new CityCrossingSurvey(g,layout,parcels);
+                var spacing=new CityCrossingSpacing(g);
+                int Rank(Zebra z)
+                {
+                    var road=z.Plan.Road;var e=g.Edges[road.Id];
+                    int node=z.FromB?e.B:e.A;
+                    int degree=g.Degree(node);
+                    return degree*8+(int)e.Class;
+                }
+                stripes.Sort((x,y)=>
+                {
+                    int c=Rank(y).CompareTo(Rank(x));
+                    if(c==0)c=x.Plan.Road.Id.CompareTo(y.Plan.Road.Id);
+                    if(c==0)c=x.Plan.First.CompareTo(y.Plan.First);
+                    return c!=0?c:x.FromB.CompareTo(y.FromB);
+                });
+                foreach(var z in stripes)
+                    if(!links.Joined(z.I,z.J))Place(z);
+                // A compact grid can leave just one legal exit from a
+                // courtyard. Slide that crossing along the *same* surveyed
+                // footways, respecting the same destination and gap checks.
+                foreach(var z in stripes)
+                {
+                    if(links.Joined(z.I,z.J))continue;
+                    var p=z.Plan;var road=p.Road;
+                    if((z.FromB?p.B:p.A)!=0)continue;
+                    double other=z.FromB?p.A:p.B;
+                    double limit=Math.Min(road.Kind==StreetClass.Street?28:44,road.Length-(other>0?other+15:4));
+                    var dir=road.U*(z.FromB?-1:1);
+                    for(double d=z.Distance+2;d<=limit;d+=2)
+                    {
+                        var left=z.Left+dir*(d-z.Distance);var right=z.Right+dir*(d-z.Distance);
+                        if(!OnTrack(z.I,left) || !OnTrack(z.J,right))break;
+                        bool blocked=false;
+                        foreach(var otherRoad in p.Nearby)
+                            if(BlocksStripe(otherRoad,left,right)){blocked=true;break;}
+                        if(!blocked && Place(new Zebra(p,left,right,z.I,z.J,z.FromB,d)))break;
+                    }
+                }
+                foreach(var z in stripes)Place(z);
+                stripes=null;
+
+                bool OnTrack(int i,CityPoint point)
+                {
+                    var (a,b,_)=Footways[i];
+                    return CityGeometry.SegmentDistance(point,a,b,out _)<.00001;
+                }
+                bool Place(Zebra z)
+                {
+                    var p=z.Plan;var road=p.Road;
+                    if((z.FromB?p.B:p.A)!=0)return false;
+                    var e=g.Edges[road.Id];
+                    var centre=(z.Left+z.Right)*.5;
+                    if(e.Class is StreetClass.Arterial or StreetClass.Trunk &&
+                       (!survey.HasCrossingDestination(e,centre,road.L) ||
+                        !survey.HasCrossingDestination(e,centre,road.L*-1)))return false;
+                    int i=OnTrack(z.I,z.Left)?z.I:TrackAt(z.Left,p.FootwayEnd);
+                    int j=OnTrack(z.J,z.Right)?z.J:TrackAt(z.Right,p.FootwayEnd);
+                    if(i<0 || j<0 || i==j)return false;
+                    var pitch=(measure??=new()).Get(g,e);
+                    if(!spacing.TryAdd(e,centre,pitch.From,pitch.To))return false;
+                    links.Join(z.I,z.J);
+                    Cut(i,z.Left);Cut(j,z.Right);Crossings.Add((z.Left,z.Right));
+                    if(z.FromB)p.B=z.Distance;else p.A=z.Distance;
+                    return true;
+                }
+            }
+            foreach(var p in pending)
+            {
+                var r=p.Road;var edge=g.Edges[r.Id];
+                SignalMouth(g,edge,r,p.Nearby,p.A,p.B,false,p.First,p.Last);
+                SignalMouth(g,edge,r,p.Nearby,p.B,p.A,true,p.First,p.Last);
+                if(p.A==0 && r.Start.Through && !r.StartMouth)p.A=SideOpening(g,r,edge.A,false);
+                if(p.B==0 && r.End.Through && !r.EndMouth)p.B=SideOpening(g,r,edge.B,true);
+                for(int i=p.First;i<p.Last;i++)
+                {
+                    var m=markings[i];
+                    if(m.w<=0)continue;
+                    m.y=p.A;m.z=p.B;markings[i]=m;
+                }
+            }
+            pending=null;
         }
 
         // At a crossing, the yellow blister tiles touch the same footway that
@@ -188,7 +347,8 @@ namespace Orbis.Flat
         // Search out from the junction until the entire stripe is beyond the
         // turning radius of every other arm. Use the final, trimmed sidewalks
         // so A* never gets a crossing between two kerbs that no longer exist.
-        float Crossing(Road r, List<Road> nearby, int first, bool fromB, double other, bool through,bool compact=false)
+        float Crossing(Road r, List<Road> nearby, int first, bool fromB, double other, bool through,
+            bool compact=false,CrossingPlan plan=null)
         {
             CityPoint origin = fromB ? r.B : r.A;
             CityPoint forward = fromB ? r.U * -1 : r.U;
@@ -228,8 +388,12 @@ namespace Orbis.Flat
                     if(TrackAt(left-wing,first)<0 || TrackAt(left+wing,first)<0 ||
                        TrackAt(right-wing,first)<0 || TrackAt(right+wing,first)<0)continue;
                 }
-                Cut(i,left); Cut(j,right);
-                Crossings.Add((left,right));
+                if(plan!=null)(stripes??=new()).Add(new Zebra(plan,left,right,i,j,fromB,d));
+                else
+                {
+                    Cut(i,left); Cut(j,right);
+                    Crossings.Add((left,right));
+                }
                 return (float)d;
             }
             return 0;

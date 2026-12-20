@@ -158,9 +158,28 @@ namespace Orbis.Flat
             cross.Graph.Insert(new CityPoint(-60,0),new CityPoint(60,0),StreetClass.Arterial,5);
             cross.Graph.Insert(new CityPoint(0,-60),new CityPoint(0,60),StreetClass.Street,5);
             var junction=Bake(cross,new CityLayout(),default,130);
-            Check(junction.Crossings.Count==4,"lost four-arm crossing");
-            var paint=junction.BendSample(new CityPoint(2,.11));
-            Check(paint.a>0 || paint.b>0,"lost zebra station");
+            void CheckCross(CityStreetPaving mesh,string label)
+            {
+                Check(mesh.Crossings.Count==2 && mesh.Crossings.Count(pair=>Math.Abs(pair.a.X-pair.b.X)<.001)==1,
+                    label+" needs one spaced crossing in each direction, found "+mesh.Crossings.Count);
+                foreach(var (a,b) in mesh.Crossings)
+                {
+                    var paint=mesh.BendSample((a+b)*.5);
+                    Check(paint.a>0 || paint.b>0,label+" lost zebra station");
+                }
+                var routes=new CityWalkComponents(mesh.Footways,mesh.Crossings);
+                int first=-1;
+                foreach(int i in Enumerable.Range(0,mesh.Footways.Count))
+                {
+                    var (a,b,_)=mesh.Footways[i];
+                    if((b-a).Length<4)continue;
+                    if(first<0)first=i;
+                    Check(routes.Joined(first,i),label+" disconnected sidewalk "+a+" to "+b);
+                }
+                Check(first>=0,label+" lost all kerbs");
+            }
+            CheckCross(junction,"four-arm crossing");
+            Check(junction.Signals==null,"blind 60 m arms received traffic signals");
             // A harmless split sixteen metres before the junction used to
             // remove both zebras on the avenue by treating its own end caps
             // as cross traffic. Both street mouths must remain reachable.
@@ -169,7 +188,7 @@ namespace Orbis.Flat
                 StreetClass.Arterial,5);
             splitCity.Graph.Insert(new CityPoint(0,-58),new CityPoint(0,58),StreetClass.Street,5);
             var split=Bake(splitCity,new CityLayout(),default,120);
-            Check(split.Crossings.Count==4,"avenue split suppressed zebras "+split.Crossings.Count);
+            CheckCross(split,"split avenue");
             foreach(var (u,v) in split.Crossings)
             {
                 var axis=(u-v).Normalized.Perp;
@@ -208,11 +227,15 @@ namespace Orbis.Flat
             }
             int sideStreets=0;
             foreach(int side in new[]{-1,1})foreach(int skew in new[]{-8,0,8})
+            foreach(bool shortLink in new[]{false,true})
             {
                 var spur=new CityGrowth(new CitySite{HalfExtent=240,Seed=29,Terrain=new BendGround()}){Era=5};
-                spur.Graph.InsertPolyline(new[]{-50,-7,0,7,50}.Select(x=>new CityPoint(x,0)).ToArray(),StreetClass.Arterial,5);
+                var stations=shortLink?new[]{-50,-7,0,7,50}:new[]{-95,0,95};
+                spur.Graph.InsertPolyline(stations.Select(x=>new CityPoint(x,0)).ToArray(),StreetClass.Arterial,5);
                 spur.Graph.Insert(default,new CityPoint(skew,side*36),StreetClass.Lane,5);
                 var street=Bake(spur,new CityLayout(),default,120);
+                Check(street.Crossings.Count==1 && (street.Crossings[0].a-street.Crossings[0].b).Length<6,
+                    "single lane needs a threshold, no full-width zebra");
                 var west=street.BendSample(new CityPoint(-.002,.12));
                 var east=street.BendSample(new CityPoint(.002,.12));
                 Check(Math.Abs(west.dash-east.dash)<.025,"side street broke lane pitch");
@@ -223,7 +246,32 @@ namespace Orbis.Flat
                     sideStreets++;
                 }
             }
-            return $"BENDS cases={cases} kerbSamples={skins} cornerTests={cornerSamples} sideMouths={sideStreets} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count} projected={projected} drift={projectionError:E2}m";
+            var waterfront=new CityGrowth(new CitySite{HalfExtent=300,Seed=28,Terrain=new BendGround()}){Era=5};
+            var graphWater=waterfront.Graph;
+            graphWater.Insert(new CityPoint(-135,0),new CityPoint(135,0),StreetClass.Arterial,5);
+            graphWater.Insert(default,new CityPoint(0,-110),StreetClass.Street,5);
+            var empty=Bake(waterfront,new CityLayout(),default,180);
+            Check(empty.Crossings.All(z=>(z.a-z.b).Length<11),"zebra to empty riverbank");
+            double limit=graphWater.PavedHalfWidth(StreetClass.Arterial)*.45;
+            Check(empty.vertices.Max(v=>v.x)<=135+limit+.001,"inflated avenue end cap");
+            var served=new CityLayout();
+            var block=new CityLot();served.Lots.Add(block);
+            block.Buildings.Add(new CityBuilding{Centre=new CityPoint(5,19),
+                Footprint=CityGeometry.Quad(new CityPoint(5,19),new CityPoint(1,0),4,4)});
+            var town=Bake(waterfront,served,default,180);
+            Check(town.Crossings.Count(z=>(z.a-z.b).Length>=11)==1,"lost riverbank residence");
+            Check(town.Signals?.Arms.Count==3,"valid three-way lost stop-only phase");
+            graphWater.Insert(default,new CityPoint(0,105),StreetClass.Street,5);
+            var full=Bake(waterfront,served,default,180);
+            Check(full.Signals?.Arms.Count==4 && full.Signals.Arms.Count(a=>a.HasCrossing)==2,
+                "four-way should retain two stop bars and two zebras");
+            foreach(int x in new[]{-84,-42,42,84})
+                graphWater.Insert(new CityPoint(x,-96),new CityPoint(x,96),StreetClass.Street,5);
+            var dense=Bake(waterfront,served,default,180);
+            var marks=dense.Crossings.Where(z=>(z.a-z.b).Length>=11).Select(z=>(z.a.X+z.b.X)*.5).OrderBy(x=>x).ToArray();
+            Check(marks.Length>=2,"dense avenue lost all but one crossing");
+            for(int k=1;k<marks.Length;k++)Check(marks[k]-marks[k-1]>=59.999,"duplicate arterial zebras");
+            return $"BENDS cases={cases} kerbSamples={skins} cornerTests={cornerSamples} sideMouths={sideStreets} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count} projected={projected} drift={projectionError:E2}m denseZebras={marks.Length} cap={limit:F2}m";
 
             static bool Joined(CityStreetPaving mesh,CityPoint p,CityPoint q,CityPoint centre)
             {

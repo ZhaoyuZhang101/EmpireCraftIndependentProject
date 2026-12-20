@@ -18,7 +18,7 @@ namespace Orbis.Flat
 
     // Planar street graph. Every crossing is a node, so faces (blocks) can be walked directly.
     // Edges are never moved: growth only adds, splits (same geometry, same era) or kills them.
-    public sealed class CityStreetGraph
+    public sealed partial class CityStreetGraph
     {
         public const double Cell = 64, NodeEps = .05;
         public readonly List<StreetNode> Nodes = new List<StreetNode>();

@@ -56,7 +56,7 @@ internal static class CityBoulevardRegression
         CheckForeshoreService();
         int count=args.Length>1?int.Parse(args[1]):160;
         if(count<=0)throw new ArgumentOutOfRangeException(nameof(count));
-        int streets=0,addresses=0,bridges=0,express=0,secondary=0,blind=0,empty=0,walks=0,drift=0;
+        int streets=0,addresses=0,bridges=0,express=0,secondary=0,blind=0,empty=0,walks=0,drift=0,stubs=0;
         for(int i=0;i<count;i++)
         {
             int shape=i%4,seed=i/4;
@@ -110,6 +110,16 @@ internal static class CityBoulevardRegression
             }
             foreach(var e in roads)
             {
+                if(!e.Bridge && e.Class is StreetClass.Arterial or StreetClass.Trunk &&
+                    (degree[e.A]==1 || degree[e.B]==1))
+                {
+                    int leaf=degree[e.A]==1?e.A:e.B;
+                    double depth=g.ReachLength(e,leaf,out int hub);
+                    if(depth<75 && degree[hub]>=2)
+                    {
+                        if(++stubs<=12)Console.WriteLine($"Short {e.Class} coast={i} E{e.Era} leaf={g.P(leaf)} length={depth:F1}");
+                    }
+                }
                 if(e.Era!=5 || e.Class!=StreetClass.Expressway)continue;
                 express++;
                 if(degree[e.A]==1 || degree[e.B]==1)blind++;
@@ -117,8 +127,8 @@ internal static class CityBoulevardRegression
         }
         Console.WriteLine($"Coastal districts towns={count} roads={streets} buildings={addresses} bridges={bridges} "+
             $"additional districts={secondary} without addresses={empty} beltways={express} blind={blind} "+
-            $"walks={walks} reprint or access failures={drift}");
-        if(empty!=0 || blind!=0 || drift!=0 || count>=160 && (express==0 || bridges==0 || secondary==0))
+            $"walks={walks} stubs={stubs} reprint or access failures={drift}");
+        if(empty!=0 || blind!=0 || drift!=0 || stubs!=0 || count>=160 && (express==0 || bridges==0 || secondary==0))
             throw new Exception("coastal street survey failed: check addresses, ring ends, promenade access and reprints");
     }
 
@@ -610,8 +620,120 @@ internal static class CityBoulevardRegression
             throw new Exception("repeated frontage pass changed the retained road sheet");
     }
 
+    static void NoUselessRiverbankCrosswalks()
+    {
+        var graph=new CityStreetGraph();
+        var u=new CityPoint(1,0);
+        graph.Insert(u*-100,u*130,StreetClass.Arterial,5);
+        graph.Insert(default,new CityPoint(0,-100),StreetClass.Street,5);
+        int node=graph.FindNode(default,.01);
+        var east=graph.Edges.Single(e=>e.Alive && e.Class==StreetClass.Arterial && e.A==node);
+        var west=graph.Edges.Single(e=>e.Alive && e.Class==StreetClass.Arterial && e.B==node);
+        var centre=new CityPoint(12,0);
+        var layout=new CityLayout();
+        var survey=new CityCrossingSurvey(graph,layout);
+        if(survey.HasCrossingDestination(east,centre,u.Perp) ||
+           !survey.HasCrossingDestination(east,centre,u.Perp*-1))
+            throw new Exception("an empty river railing counted as an opposite destination");
+        var lot=new CityLot();
+        layout.Lots.Add(lot);
+        void House(double x)
+        {
+            var p=new CityPoint(x,19);
+            lot.Buildings.Add(new CityBuilding{Centre=p,Footprint=CityGeometry.Quad(p,u,3,3)});
+        }
+        House(63);
+        if(new CityCrossingSurvey(graph,layout).HasCrossingDestination(east,centre,u.Perp))
+            throw new Exception("a distant address justified a zebra beyond 45 m");
+        House(51);
+        if(!new CityCrossingSurvey(graph,layout).HasCrossingDestination(east,centre,u.Perp))
+            throw new Exception("a reachable riverbank house lost its crossing");
+        graph.Water=(x,y)=>y>12 && y<14;
+        if(new CityCrossingSurvey(graph,layout).HasCrossingDestination(east,centre,u.Perp))
+            throw new Exception("a building across water justified a zebra");
+        graph.Water=(x,y)=>false;
+        graph.Insert(default,new CityPoint(0,100),StreetClass.Street,5);
+        if(!survey.HasCrossingDestination(east,centre,u.Perp))
+            throw new Exception("a true four-way crossing was treated as a dead bank");
+        var spacing=new CityCrossingSpacing(graph);
+        if(!spacing.TryAdd(west,u*-12) || spacing.TryAdd(east,u*14) || spacing.TryAdd(east,u*47.99) ||
+           !spacing.TryAdd(east,u*48))throw new Exception("broken 60 m stationing through a four-way");
+        var links=new CityStreetGraph();
+        links.InsertPolyline(new[]{0,4,20,27,66}.Select(x=>u*x).ToList(),StreetClass.Street,5);
+        var local=new CityCrossingSpacing(links);
+        if(!local.TryAdd(links.Edges[0],u) || local.TryAdd(links.Edges[3],u*32.99) ||
+           !local.TryAdd(links.Edges[3],u*33))throw new Exception("short samples erased the 32 m spacing");
+    }
+
+    static void NoShortDeadEndSignals()
+    {
+        foreach(int length in new[]{37,64,65,79})
+        {
+            var g=new CityStreetGraph();
+            g.Insert(new CityPoint(-110,0),new CityPoint(110,0),StreetClass.Arterial,5);
+            g.InsertPolyline(new[]{0,11,26,length}.Select(y=>new CityPoint(0,y)).ToArray(),StreetClass.Street,5);
+            int hub=g.FindNode(default,.05);
+            var arm=g.Edges.Single(e=>e.Alive && e.Class==StreetClass.Street && e.A==hub);
+            var layout=new CityLayout();
+            var stop=new CityPoint(0,length);
+            if(g.ReachLength(arm,hub,out int end)!=length || !g.P(end).Equals(stop) ||
+                g.IsSignalApproach(arm,hub,layout)!=(length>=65))
+                throw new Exception("traffic light depth ignored the full blind chain "+length);
+            g.PassengerTerminal=new CityRailTerminal(stop,new CityPoint(1,0));
+            if(!g.IsSignalApproach(arm,hub,layout))
+                throw new Exception("station square did not protect its approach");
+            g.PassengerTerminal=null;
+            layout.Facilities.Add(new CityBuilding{Centre=stop,Landmark=CityLandmarkKind.Stadium});
+            if(!g.IsSignalApproach(arm,hub,layout))
+                throw new Exception("landmark square did not protect its approach");
+        }
+    }
+
+    static void NoConnectedArterialStubs()
+    {
+        foreach(string mode in new[]{"clear","water","oblique","served","reserved","long"})
+        {
+            var terrain=new WardTerrain{Limit=mode};
+            var site=new CitySite{Terrain=terrain,HalfExtent=480,Centre=new CityPoint(-155,-155)};
+            var city=new CityGrowth(site){Era=5};
+            var g=city.Graph;
+            var u=new CityPoint(1,0);
+            g.Insert(new CityPoint(0,-100),new CityPoint(0,100),StreetClass.Street,5);
+            var end=u*(mode=="long"?78:33);
+            g.InsertPolyline(new[]{default(CityPoint),u*16,end},StreetClass.Arterial,5);
+            var target=mode=="oblique"?CityPoint.FromAngle(.51):u.Perp;
+            if(mode=="clear" || mode=="water" || mode=="oblique")
+                g.Insert(u*61-target*70,u*61+target*70,StreetClass.Street,5);
+            var property=new CityParcelIndex();
+            var roof=CityGeometry.Quad(new CityPoint(26,16),u,3,3);
+            if(mode=="served")property.Add(roof);
+            if(mode=="reserved"){g.Reserves=new CityParcelIndex();g.Reserves.Add(roof);}
+            int leaf=g.FindNode(end,.01);
+            city.PruneConnectedStubs(property);
+            bool joins=g.Degree(leaf)>1;
+            bool kept=g.Degree(leaf)>0;
+            bool primary=g.Nodes[leaf].Edges.Any(id=>g.Edges[id].Alive && g.Edges[id].Class==StreetClass.Arterial);
+            if(mode=="clear" ? !joins || !primary :
+                mode=="long" ? !primary :
+                mode=="served" || mode=="reserved" ? !kept || primary : kept)
+                throw new Exception("wrong treatment of "+mode+" connected street stub");
+            var snapshot=g.Encode();
+            if(city.PruneConnectedStubs(property)!=0 || !g.Encode().SequenceEqual(snapshot) ||
+               !CityStreetGraph.Decode(snapshot).Encode().SequenceEqual(snapshot))
+                throw new Exception("stub cleanup drifted or broke a V1 graph "+mode);
+        }
+    }
+
+    internal static void StreetSafety()
+    {
+        NoUselessRiverbankCrosswalks();
+        NoShortDeadEndSignals();
+        NoConnectedArterialStubs();
+    }
+
     public static void Run(string[] args)
     {
+        StreetSafety();
         CheckClippedBypass();
         CheckUnservedFragments();
         int count=args.Length>1?int.Parse(args[1]):12;

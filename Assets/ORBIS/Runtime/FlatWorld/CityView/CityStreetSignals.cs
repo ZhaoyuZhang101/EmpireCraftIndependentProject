@@ -88,6 +88,11 @@ namespace Orbis.Flat
                 foreach(var b in lot.Buildings)
                     if(b.Kind!=CityBuildingKind.FishingBoat)parcels.Add(b.Footprint);
             }
+            // Remove short blind approaches before both counting conflicts
+            // and testing pole clearance. An omitted stop bar must not veto
+            // the remaining three-way at a four-arm junction.
+            var squares=CityStreetGraph.SignalSquares(layout);
+            survey.RemoveAll(a=>!streets.IsSignalApproach(streets.Edges[a.Edge],a.Node,layout,squares));
             var result=new CityStreetSignals();
             survey.Sort((a,b)=>a.Node!=b.Node?a.Node.CompareTo(b.Node):a.Edge.CompareTo(b.Edge));
             for(int i=0,end;i<survey.Count;i=end)
@@ -95,14 +100,17 @@ namespace Orbis.Flat
                 end=i+1;
                 while(end<survey.Count && survey[end].Node==survey[i].Node)end++;
                 if(end-i<3 || end-i>4)continue;
-                int id=survey[i].Node,n=0;
+                int id=survey[i].Node,n=0,modern=0,major=0;
                 bool primary=false,unsuitable=false;
                 foreach(int edge in streets.Nodes[id].Edges)
                 {
                     var e=streets.Edges[edge];
                     if(!e.Alive || e.Class==StreetClass.Lane)continue;
                     if(e.Bridge || e.Class>=StreetClass.Expressway)unsuitable=true;
+                    if(!streets.IsSignalApproach(e,id,layout,squares))continue;
                     if(e.Class==StreetClass.Arterial || e.Class==StreetClass.Trunk)primary=true;
+                    if(e.Class==StreetClass.Arterial && e.Era>=5)modern++;
+                    if(e.Class==StreetClass.Arterial || e.Class==StreetClass.Trunk)major++;
                     n++;
                 }
                 if(n!=end-i || !primary || unsuitable)continue;
@@ -125,9 +133,9 @@ namespace Orbis.Flat
                         if(dot<best){best=dot;p=j;q=k;}
                     }
                 }
-                // One surveyed zebra is enough to protect a crossing.
-                // Every incoming direction must still have a real stop line.
-                if(unsuitable || p<0 || crossings==0)continue;
+                // A beltway downgraded to an at-grade arterial may need
+                // vehicle phases even when neither kerb has a destination.
+                if(unsuitable || p<0 || crossings==0 && !(modern>=2 && major==n))continue;
                 int other=-1;
                 float first=12,second=12;
                 for(int j=i;j<end;j++)
@@ -168,8 +176,8 @@ namespace Orbis.Flat
         // A funded connection may split a painted edge between its actual
         // endpoints. Only the original endpoints can control a city junction.
         List<(CityStreetSignals.Arm arm,bool fromB,float distance,int first,int end)> bars;
-        void SignalMouth(CityStreetGraph streets,StreetEdge edge,Road road,List<Road> nearby,
-            double distance,double opposite,bool fromB,int first)
+        void SignalMouth(CityStreetGraph streets,StreetEdge edge,Road road,Road[] nearby,
+            double distance,double opposite,bool fromB,int first,int lastVertex)
         {
             if(distance<0 || road.Bridge || road.Motorway || (fromB?road.OpenEnd:road.OpenStart))return;
             int node=fromB?edge.B:edge.A;
@@ -212,7 +220,7 @@ namespace Orbis.Flat
                 if(!clear)continue;
                 var arm=new CityStreetSignals.Arm(node,edge.Id,centre,inbound,road.Half,road.Walk,setback,crossing);
                 (signalArms??=new()).Add(arm);
-                if(!crossing)(bars??=new()).Add((arm,fromB,(float)d,first,vertices.Count));
+                if(!crossing)(bars??=new()).Add((arm,fromB,(float)d,first,lastVertex));
                 return;
             }
         }

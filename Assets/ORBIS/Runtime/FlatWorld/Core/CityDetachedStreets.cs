@@ -1,7 +1,110 @@
+using System;
 using System.Collections.Generic;
 
 namespace Orbis.Flat
 {
+    public sealed partial class CityGrowth
+    {
+        // Work backwards from a physical street tip. A row of split edges
+        // at a bend is a single branch, not a series of expendable stubs.
+        internal int PruneConnectedStubs(CityParcelIndex property=null,bool extend=true)
+        {
+            var g=Graph;
+            int changes=0;
+            var chain=new List<int>();
+            var tips=new Queue<int>();
+            for(int i=0;i<g.Nodes.Count;i++)
+                if(g.StreetDegree(i)==1)tips.Enqueue(i);
+            while(tips.Count>0)
+            {
+                int leaf=tips.Dequeue();
+                if(g.StreetDegree(leaf)!=1)continue;
+                StreetEdge arm=null;
+                foreach(int id in g.Nodes[leaf].Edges)
+                    if(g.Edges[id].Alive && g.Edges[id].Class!=StreetClass.Rail){arm=g.Edges[id];break;}
+                if(arm==null || arm.Bridge || arm.Class<StreetClass.Street || arm.Class>=StreetClass.Expressway)continue;
+                chain.Clear();
+                double length=g.ReachLength(arm,leaf,out int hub,chain);
+                if(g.StreetDegree(hub)<2)continue;
+                // Preserve the centreline of inherited streets and the
+                // surveyed landing of a neighbouring settlement.
+                bool shared=false;
+                foreach(var twin in Site.Twins)
+                    if(CityPoint.Distance(twin.Centre,g.P(leaf))<.25){shared=true;break;}
+                if(!shared && extend && ExtendStub(arm,leaf,property)){changes++;continue;}
+                if(length>=75 || arm.Class==StreetClass.Street)continue;
+                bool served=shared;
+                double reach=g.PavedHalfWidth(arm.Class)+11;
+                foreach(int id in chain)
+                {
+                    var e=g.Edges[id];var a=g.PA(e);var b=g.PB(e);
+                    if(e.Era<4 || e.Born!=g.Generation || g.Reserves?.Blocked(a,b,reach)==true ||
+                       property?.Blocked(a,b,reach)==true || CityGeometry.SegmentDistance(C,a,b,out _)<24 ||
+                       Station.HasValue && CityGeometry.SegmentDistance(Station.Value,a,b,out _)<48 ||
+                       g.PassengerTerminal!=null && CityGeometry.SegmentDistance(g.PassengerTerminal.Entrance,a,b,out _)<25)
+                        served=true;
+                    foreach(int crossing in g.Nodes[e.A].Edges)
+                        if(g.Edges[crossing].Alive && g.Edges[crossing].Bridge)served=true;
+                    foreach(int crossing in g.Nodes[e.B].Edges)
+                        if(g.Edges[crossing].Alive && g.Edges[crossing].Bridge)served=true;
+                }
+                foreach(int id in chain)
+                {
+                    if(served)g.Edges[id].Class=StreetClass.Street;
+                    else g.Edges[id].Alive=false;
+                    changes++;
+                }
+                if(!served && g.StreetDegree(hub)==1)tips.Enqueue(hub);
+            }
+            return changes;
+        }
+
+        bool ExtendStub(StreetEdge arm,int leaf,CityParcelIndex property)
+        {
+            var g=Graph;
+            var tip=g.P(leaf);int parent=arm.A==leaf?arm.B:arm.A;
+            var axis=(tip-g.P(parent)).Normalized;
+            var probe=tip+axis*45;
+            double distance=45.0001;
+            StreetEdge target=null;
+            var join=default(CityPoint);
+            foreach(int id in g.EdgesNear(tip,probe,1))
+            {
+                var e=g.Edges[id];
+                if(e==arm || e.A==leaf || e.B==leaf ||
+                   !CityGeometry.Intersect(tip,probe,g.PA(e),g.PB(e),out double t,out _) ||
+                   t*45>=distance)continue;
+                distance=t*45;target=e;join=tip+axis*distance;
+            }
+            // Never jump over the first obstruction to reach a better one.
+            if(target==null || distance<1 || target.Bridge || target.Class>=StreetClass.Expressway ||
+               target.A==parent || target.B==parent || target.Class==StreetClass.Lane && arm.Class>StreetClass.Street)
+                return false;
+            double minAngle=(target.Class>=StreetClass.Street && arm.Class>=StreetClass.Street?60:55)*Math.PI/180;
+            if(CityGeometry.AngleBetween(g.PB(target)-g.PA(target),axis,false)<minAngle-1e-8)return false;
+            double half=g.PavedHalfWidth(arm.Class);
+            int end=g.FindNode(join,CityStreetGraph.NodeEps);
+            if(end>=0)
+            {
+                join=g.P(end);
+                if(g.StreetDegree(end)>2 || g.Connected(leaf,end))return false;
+                foreach(int id in g.Nodes[end].Edges)
+                {
+                    var arm2=g.Edges[id];
+                    if(!arm2.Alive)continue;
+                    if(arm2.Bridge || arm2.Class>=StreetClass.Expressway ||
+                       CityGeometry.AngleBetween(g.P(arm2.A==end?arm2.B:arm2.A)-join,tip-join,true)<minAngle-1e-8)
+                        return false;
+                }
+            }
+            else if(Math.Min((g.PA(target)-join).Length,(g.PB(target)-join).Length)<half+.5)return false;
+            if(property?.Blocked(tip,join,half+.42)==true || g.Reserves?.Blocked(tip,join,half+.42)==true ||
+               !DryLine(tip,join,half+.25) ||
+               g.Survey!=null && !CityAvenueConnections.DryShoulders(g,tip,join,arm.Class))return false;
+            return g.Insert(tip,join,arm.Class,(byte)Era).Count>0;
+        }
+    }
+
     public sealed partial class CityLayout
     {
         // A clipped grid can leave a T by itself. A remnant of a rural

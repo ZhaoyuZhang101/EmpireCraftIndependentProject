@@ -161,6 +161,7 @@ namespace Orbis.Flat
                 if(border!=null) AddBorderCuts(r,border,neighbours,nearby);
                 mesh.PaveStreet(g,r,neighbours,nearby,city.Era,soil);
             }
+            if(city.Era>=5)mesh.ResolveCrossings(g,layout,parcels);
             if(border!=null && city.Era>=5)mesh.MarkJoinedCrossings(border);
             mesh.PaveGreenways(city,layout,centre,halfExtent);
             mesh.bridgeStart=mesh.vertices.Count;
@@ -288,7 +289,7 @@ namespace Orbis.Flat
                     for(int k=0;k<=bend.Count;k++)
                     {
                         double t=bend.Bearing(k);
-                        var offset=(axis*Math.Sin(t)-axis.Perp*Math.Cos(t))*Half;
+                        var offset=bend.Offset(axis,t)*Half;
                         Rim[(first+1+k)%Sectors]=centre+offset;
                     }
                 }

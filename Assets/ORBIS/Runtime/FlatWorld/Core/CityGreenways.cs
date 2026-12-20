@@ -770,6 +770,10 @@ namespace Orbis.Flat
                     }
                 }
             }
+            // Retiring an unserved lane or completing the last quay can
+            // expose a *new* blind arterial. At publication all lots have
+            // been allocated, so only retire or narrow it, never extend it.
+            if(removed!=0)removed+=city.PruneConnectedStubs(property,extend:false);
             return removed;
         }
     }

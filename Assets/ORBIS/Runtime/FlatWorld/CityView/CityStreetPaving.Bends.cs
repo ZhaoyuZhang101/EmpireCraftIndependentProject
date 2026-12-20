@@ -10,13 +10,27 @@ namespace Orbis.Flat
             internal readonly bool Through;
             internal readonly int Extra;
             internal readonly double Split;
+            internal readonly byte Trim;
             internal int Count=>Cap+Extra;
 
-            internal Bend(int sectors,bool through=false,double halfTurn=0)
+            internal Bend(int sectors,bool through=false,double halfTurn=0,byte trim=0)
             {
                 Extra=sectors-Cap;
                 Through=through;
                 Split=halfTurn;
+                Trim=trim;
+            }
+
+            // The same rim defines the mesh, its clipping planes and the
+            // walk graph. Keep the two kerb ends intact on a flattened tip.
+            internal CityPoint Offset(CityPoint axis,double angle)
+            {
+                double depth=Trim==1?.45:Trim==2?.74:1;
+                // Intersect an oblique fork with a short, rounded bevel.
+                // Bound the mitre along the bisector even at acute angles.
+                double x=Math.Sin(angle),y=Math.Cos(angle);
+                double reach=Trim==2?Math.Min(1.25,1/Math.Pow(x*x*x*x*x*x+y*y*y*y*y*y,1.0/6)):1;
+                return (axis*(x*depth)-axis.Perp*y)*reach;
             }
 
             // The two visible halves meet on exactly the same bisector. Every
@@ -36,7 +50,7 @@ namespace Orbis.Flat
 
         static Bend InspectBend(CityStreetGraph graph,Road road,bool end)
         {
-            if(graph==null || road.Tracks || road.Kind==StreetClass.Lane)return default;
+            if(graph==null || road.Tracks)return default;
             var edge=graph.Edges[road.Id];
             int node=end?edge.B:edge.A;
             if(CityPoint.Distance(graph.P(node),end?road.B:road.A)>.0001)return default;
@@ -50,7 +64,8 @@ namespace Orbis.Flat
             int node=end?edge.B:edge.A;
             int degree=graph.Degree(node);
             int facets=EndFacets(half);
-            if(degree==1 && !edge.Bridge)return new Bend(facets);
+            if(degree==1 && !edge.Bridge)return new Bend(6,trim:1);
+            if(edge.Class==StreetClass.Lane)return default;
             if(degree==2 || degree==3)
             {
                 var next=Continuation(graph,edge,node,out double bend);
@@ -73,7 +88,7 @@ namespace Orbis.Flat
                 var outgoing=graph.P(other.A==node?other.B:other.A)-graph.P(node);
                 if(CityPoint.Dot(along,outgoing.Normalized)>.95)return default;
             }
-            return new Bend(Math.Min(9,facets));
+            return new Bend(8,trim:2);
         }
 
         static StreetEdge Continuation(CityStreetGraph graph,StreetEdge edge,int node,out double angle)
@@ -101,7 +116,7 @@ namespace Orbis.Flat
         }
 
         // Distinguish a narrow driveway from a fork of equal roads. A
-        // real zebra or signal still takes priority over this treatment.
+        // lane only interrupts the adjoining verge, never the centre paint.
         static StreetEdge Branch(CityStreetGraph graph,StreetEdge edge,int node)
         {
             if(edge.Bridge || edge.Class is not (StreetClass.Arterial or StreetClass.Trunk))return null;

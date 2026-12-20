@@ -442,9 +442,47 @@ internal static class CityGrowthRegression
         Console.WriteLine($"Street defences {walls} rings {gates} portals {spans} pieces · six eras, three city forms");
     }
 
+    sealed class GateCoast : ICityGroundLimits
+    {
+        public bool cliff,channel;
+        public bool IsWater(double x,double y)=>!cliff && x>=53 && (!channel || x<68);
+        public bool IsSteep(double x,double y)=>cliff && x>=53;
+        public bool StopRoad(double x,double y)=>IsSteep(x,y) || !channel && IsWater(x,y);
+    }
+
+    static void GateRunout()
+    {
+        foreach(string specimen in new[]{"sea","cliff","bridge","mark"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var terrain=new GateCoast{cliff=specimen=="cliff",channel=specimen=="bridge"};
+            var city=new CityGrowth(new CitySite{Terrain=terrain,HalfExtent=260}){Era=2};
+            city.Graph.PlanEra=2;
+            var u=new CityPoint(1,0);
+            var wall=new CityWall{Era=2,Outline=CityGeometry.Quad(default,u,40,55).ToList()};
+            if(reverse)wall.Outline.Reverse();
+            wall.Gates.Add(u*40);
+            city.Walls.Add(wall);
+            if(specimen!="mark")
+            {
+                var end=u*(terrain.channel?96:50);
+                city.Graph.Insert(reverse?end:default,reverse?default:end,StreetClass.Street,2);
+            }
+            var before=city.Graph.Encode();
+            var gates=CityStreetWallPlan.Build(city).Single().Portals;
+            Check(gates.SequenceEqual(CityStreetWallPlan.OuterPortals(city)) &&
+                city.Graph.Encode().SequenceEqual(before),"coastal gate survey modified its street");
+            if(specimen=="mark")Check(gates.Count==0,"unserved gate faces the sea");
+            else Check(gates.Count==1 && gates[0].WaterGate!=terrain.channel &&
+                (terrain.channel || gates[0].Compact),"invalid coastal gate "+specimen);
+        }
+    }
+
     public static void Run(string outDir)
     {
         var started = DateTime.UtcNow;
+        CityBoulevardRegression.StreetSafety();
+        GateRunout();
         VerifyHeadland();
         CheckRoadCanopy();
         CheckPavingClearance();
