@@ -191,7 +191,13 @@ namespace Orbis.Flat
                     float heading=0;
                     bool local=street==site.Key && Streets.GroundTrip(site,ref job,day,out heading);
                     var location = new PlanetLocation(job.Longitude, job.Latitude);
-                    if (!nav.TryProjectLocationToScreen(location, out var screen) || !rect.Contains(screen)) continue;
+                    // Cartographic pins are lifted above the map. At street scale
+                    // that bias can put the pin outside the view with the person
+                    // at its centre. Cull on the actual feet and reuse the pose.
+                    bool streetBody=local && Streets.Frame.PixelsPerMetre>=2.8f;
+                    if(streetBody && !Streets.Frame.Visible(Streets.TreeRoot(location),2.2f))continue;
+                    float margin=Mathf.Max(8f,nav.PixelsPerTile*nav.GroundMetre*(job.Kind==CityWorkKind.Fish?3.75f:2.2f));
+                    if(!nav.TryTownSurface(location,streetBody?null:camera,rect,margin,out var ground,out var rotation))continue;
                     var source=job.Kind==CityWorkKind.Fish && job.Target>0 &&
                         fishingVillages.TryGetValue(job.Target,out var village)?village:site;
                     if (!actors.TryGetValue(job.Id, out var actor) || actor.Origin.Key!=source.Key || actor.Job.Kind!=job.Kind)
@@ -204,7 +210,7 @@ namespace Orbis.Flat
                     float scale = Mathf.Clamp(tileAngle * 8f / Mathf.Max(1, nav.PixelsPerTile),
                         source.Scale, Mathf.Max(source.Scale * 2.1f, tileAngle * .095f));
                     scale = nav.StreetModelScale(scale,tileAngle);
-                    if (!TownDemoView.Place(actor.Root, nav, location, scale)) continue;
+                    TownDemoView.PlaceAtSurface(actor.Root,ground,rotation,scale);
                     var footing = !local && job.Kind is (CityWorkKind.Wood or CityWorkKind.Fruit)
                         ? PlaceAtTree(world,site.City,nav,camera,actor,job,location,scale) : location;
                     bool travelling = job.Phase == WorkPhase.Outbound || job.Phase == WorkPhase.Returning;

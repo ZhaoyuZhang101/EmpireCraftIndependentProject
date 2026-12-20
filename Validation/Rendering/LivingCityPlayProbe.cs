@@ -1724,6 +1724,15 @@ namespace Orbis.Flat
                 nav.SurfaceMaterial.SetFloat("_FlatDayNight",0);
                 nav.SurfaceMaterial.SetFloat("_FlatCloudShadows",0);
                 await Frames(7);
+                var placed=job;
+                var live=demo.InStreets && demo.Streets.Site.Key==source.Key ? demo.Streets : null;
+                bool atStreet=live!=null && live.GroundTrip(source,ref placed,Date(),out _);
+                var feet=new PlanetLocation(placed.Longitude,placed.Latitude);
+                var pin=nav.TryProjectLocationToScreen(feet,out var lifted);
+                var surface=nav.TryTownSurface(feet,out var point,out _);
+                var ground=cam.WorldToScreenPoint(point);
+                Report($"FOOT {label} day={Date():F3}/{demo.FieldCrews.Day:F3} local={atStreet} position={source.LocalMetres(feet)} pin={pin}/{lifted} ground={surface}/{ground} screen={live?.Frame.Screen(live.TreeRoot(feet))} view={live?.Frame.Centre} visible={demo.FieldCrews.VisibleCount}");
+                if(!demo.FieldCrews.VisibleActors.Any(a=>a.Job.Id==id)) Shot("trace-"+label);
                 await Wait(()=>demo.FieldCrews.VisibleActors.Any(a=>a.Job.Id==id),"workers "+label+" "+city.Id,20);
                 var actor=demo.FieldCrews.VisibleActors.First(a=>a.Job.Id==id);
                 Report($"FIELD {label} city={city.Name}/{city.Id} day={Date():F3} {actor.Job.Kind}:{actor.Job.Phase} {actor.Cycle} cargo={!actor.Job.Cargo.IsEmpty} ppm={nav.PixelsPerTile*source.Scale*world.Map.Width/(2*Math.PI):F2} street={actor.InStreet} location={source.LocalMetres(actor.PreviousFooting)}");

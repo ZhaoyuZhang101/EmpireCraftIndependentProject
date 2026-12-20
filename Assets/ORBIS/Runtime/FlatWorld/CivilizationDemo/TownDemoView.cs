@@ -148,10 +148,15 @@ namespace Orbis.Flat
                 if (root.gameObject.activeSelf) root.gameObject.SetActive(false);
                 return false;
             }
+            PlaceAtSurface(root,ground,orientation,scale);
+            return true;
+        }
+
+        internal static void PlaceAtSurface(Transform root,Vector3 ground,Quaternion orientation,float scale)
+        {
             if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
             root.SetPositionAndRotation(ground + orientation * (Vector3.up * (scale * .025f)), orientation);
             root.localScale = Vector3.one * scale;
-            return true;
         }
 
         void CreateResidents()
