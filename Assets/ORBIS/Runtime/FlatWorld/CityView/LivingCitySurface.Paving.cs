@@ -13,6 +13,10 @@ namespace Orbis.Flat
         Mesh alternateBed,alternateCasters;
         bool bedLow,bakingLow,bakingLodOnly;
         const float FinePavingPpm=4.5f;
+        int warmPavingAt;
+
+        static bool FitsSpare(Mesh bed,Mesh cast) =>
+            bed && bed.vertexCount+(cast ? cast.vertexCount : 0)<=160000;
 
         void ReleaseAlternateBed()
         {
@@ -116,7 +120,8 @@ namespace Orbis.Flat
                 // valid bed stays installed; never drop a required expansion.
                 bool cancelled=earlyDistrictBed && promised<=bedCoverage-64f &&
                     streetBed && BedContains(reach) && Matches(surveyed);
-                if(bakingLodOnly && (low!=bakingLow || !wholePlan && !BedContains(reach)))cancelled=true;
+                if(bakingLodOnly && (low!=bakingLow && districtOwner!=null || !wholePlan && !BedContains(reach)))
+                    cancelled=true;
                 if (baking.IsCompletedSuccessfully && !cancelled && Matches(inFlight))
                 {
                     Mesh replacement;
@@ -127,6 +132,7 @@ namespace Orbis.Flat
                     // walking simulations. Keep the published objects and IDs.
                     if(!bakingLodOnly)
                     {
+                        warmPavingAt=Time.frameCount+4;
                         JoinedSpans=baking.Result.JoinedSpans;
                         if(districtOwner==null && plan.Era>=4)
                             waitForPeer=routes!=null && OnlyAddedAccess() ? 2 : 0;
@@ -153,26 +159,43 @@ namespace Orbis.Flat
                     replacement.hideFlags = HideFlags.DontSave;
                     using (uploadStreetMesh.Auto()) replacement.UploadMeshData(true);
                     ReleaseAlternateBed();
-                    // Retain at most one opposite LOD for the focused sheet.
-                    // A change of survey, district or extent evicts it immediately.
-                    if(bakingLodOnly && districtOwner==null &&
-                        streetBed.vertexCount+(bridgeCasters ? bridgeCasters.vertexCount : 0)<=160000)
+                    if(bakingLodOnly && low!=bakingLow)
                     {
-                        alternateBed=streetBed;
-                        alternateCasters=bridgeCasters;
+                        // A prewarmed or reversed request is still useful for
+                        // this exact survey. Never expose it at the wrong zoom.
+                        if(FitsSpare(replacement,casters))
+                        {
+                            alternateBed=replacement;
+                            alternateCasters=casters;
+                        }
+                        else
+                        {
+                            ReleaseModel(replacement);
+                            ReleaseModel(casters);
+                        }
                     }
                     else
                     {
-                        if(streetBed)ReleaseModel(streetBed);
-                        if(bridgeCasters)ReleaseModel(bridgeCasters);
+                        // Retain at most one opposite LOD for the focused sheet.
+                        // A change of survey, district or extent evicts it immediately.
+                        if(bakingLodOnly && districtOwner==null && FitsSpare(streetBed,bridgeCasters))
+                        {
+                            alternateBed=streetBed;
+                            alternateCasters=bridgeCasters;
+                        }
+                        else
+                        {
+                            if(streetBed)ReleaseModel(streetBed);
+                            if(bridgeCasters)ReleaseModel(bridgeCasters);
+                        }
+                        streetBed = replacement;
+                        bridgeCasters=casters;
+                        bedLow=bakingLow;
+                        (districtOwner??this).shadowCurrent=false;
+                        bedOrigin = bakingAt;
+                        bedCoverage = bakingCoverage;
+                        wholePlan = baking.Result.WholePlan;
                     }
-                    streetBed = replacement;
-                    bridgeCasters=casters;
-                    bedLow=bakingLow;
-                    (districtOwner??this).shadowCurrent=false;
-                    bedOrigin = bakingAt;
-                    bedCoverage = bakingCoverage;
-                    wholePlan = baking.Result.WholePlan;
                 }
                 else if(!baking.IsCompletedSuccessfully)
                 {
@@ -197,11 +220,22 @@ namespace Orbis.Flat
                         ExitRadius(frame.PixelsPerMetre,limit)+96f-64f;
                     if(!earlyDistrictBed)
                     {
-                        if(low==bedLow)return;
+                        if(low==bedLow)
+                        {
+                            // Use the first settled district frames for the
+                            // worker's allocation-heavy bevel and bridge pass,
+                            // away from street-path and transit activation.
+                            if(!low || alternateBed || districtOwner!=null || warmPavingAt==0 ||
+                               Time.frameCount<warmPavingAt || frame.PixelsPerMetre<2.25f ||
+                               frame.PixelsPerMetre>=3.2f || !FitsSpare(streetBed,bridgeCasters))return;
+                            low=false;
+                            warmPavingAt=0;
+                        }
                         if(alternateBed)
                         {
                             (streetBed,alternateBed)=(alternateBed,streetBed);
                             (bridgeCasters,alternateCasters)=(alternateCasters,bridgeCasters);
+                            if(!FitsSpare(alternateBed,alternateCasters))ReleaseAlternateBed();
                             bedLow=low;
                             (districtOwner??this).shadowCurrent=false;
                             return;
@@ -286,6 +320,7 @@ namespace Orbis.Flat
             streetBed = bridgeCasters = null;
             ReleaseAlternateBed();
             bedLow=bakingLow=bakingLodOnly=false;
+            warmPavingAt=0;
             DeckCount=JoinedSpans=accessWait=0;
             surveyed=Array.Empty<CityStreetJoin>();
             inFlight=null;
