@@ -150,10 +150,21 @@ namespace Orbis.Flat
                         bool show=overlay.enabled;
                         try
                         {
+                            // At full opacity the early street pass skips
+                            // covered terrain quads. Draw the soil first for
+                            // this exposure or there is no rain underneath.
+                            view.ProbeEarlyPass(false);
                             overlay.enabled=false;
                             bare=Shot(t==0?"shower-uncovered":null,true);
                         }
-                        finally { overlay.enabled=show;view.ValidationStreetInk(oldAlpha); }
+                        finally
+                        {
+                            overlay.enabled=show;
+                            view.ValidationStreetInk(oldAlpha);
+                            view.ProbeEarlyPass(true);
+                        }
+                        Check(Shader.GetGlobalVector("_OrbisStreetCoverage")==Vector4.zero,
+                            "road coverage escaped the rain exposure");
                         if(previous!=null)
                         {
                             bool Near(int x,int y)

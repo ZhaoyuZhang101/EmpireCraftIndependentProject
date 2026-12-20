@@ -12,14 +12,16 @@ namespace Orbis.Flat
 {
     public sealed partial class FlatTreePresenter
     {
-        // Once street meshes own the trees, this buffer contains only grass.
-        // Toggle just its contact pass for a same-clock pixel comparison.
+        // Keep the same stone meshes and their shadows in both shots.
+        // Only the grass contact pass changes within this frame.
         internal void VergeContact(bool enabled)
         {
             if(!streetOpaque || !streetReceives)throw new InvalidOperationException("street shadow handoff incomplete");
             forest.Clear();
-            if(enabled)RecordGrass(grassShadow);
+            if(enabled && grassCastsShadows)RecordGrass(grassShadow);
+            RecordStones(grassShadow);
             RecordGrass(grassMaterial);
+            RecordStones(grassMaterial);
         }
 
         internal string VergeSurvey(float span,out int fringe,out int reeds,out int upper)
