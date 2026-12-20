@@ -29,6 +29,49 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // In a foreshortened atlas view a new avenue can appear to run
+        // through the houses along an older road. Measure the two surveyed
+        // centrelines against the actual roof polygons, including the space
+        // occupied by the ink and the full pavement in the street scene.
+        static void SurveyAtlasEaves(int key,CityViewResult plan,List<string> findings)
+        {
+            var g=plan.City.Graph;
+            var roofs=new CityParcelIndex();
+            int count=0;
+            foreach(var b in plan.Layout.Lots.SelectMany(l=>l.Buildings).Concat(plan.Layout.Facilities))
+            {
+                if(b.Footprint==null || b.Footprint.Length<3 || b.Kind==CityBuildingKind.FishingBoat)continue;
+                roofs.Add(b.Footprint);count++;
+            }
+            foreach(var group in g.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail)
+                .GroupBy(e=>(e.Era,major:e.Class>=StreetClass.Arterial)))
+            {
+                int edges=0,ink=0,paved=0,nearest=-1;
+                double clear=50;
+                foreach(var e in group)
+                {
+                    edges++;
+                    var a=g.PA(e);var b=g.PB(e);
+                    double half=g.PavedHalfWidth(e.Class);
+                    if(roofs.Blocked(a,b,CityStreetInk.Radius(e.Class,g.RoadHalfWidth(e.Class))))ink++;
+                    if(roofs.Blocked(a,b,half))
+                    {
+                        if(++paved<=3)findings.Add($"street overlaps roof #{key} E{e.Era} {e.Class} {e.Id} {a} to {b}");
+                    }
+                    if(!roofs.Blocked(a,b,clear))continue;
+                    nearest=e.Id;
+                    double lo=0;
+                    for(int i=0;i<17;i++)
+                    {
+                        double mid=(lo+clear)*.5;
+                        if(roofs.Blocked(a,b,mid))clear=mid;else lo=mid;
+                    }
+                }
+                Report($"STREET EAVES #{key} E{group.Key.Era} major={group.Key.major} edges={edges} roofs={count} "+
+                    $"ink={ink} paving={paved} nearest={nearest} centre-distance={(nearest<0?">=":"")}{clear:F3}m");
+            }
+        }
+
         // Compare the live, cropped neighbouring sheet with the saved
         // centreline. Its unbuilt remainder is neither a field driveway
         // nor a destination for an arriving market cart.

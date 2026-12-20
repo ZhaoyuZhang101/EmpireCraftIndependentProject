@@ -221,6 +221,7 @@ namespace Orbis.Flat
             Check(access?.Railway!=null && link.Open,"funded link lost station frontage");
             Report($"STATION ROAD {satellite.Key} to #{hub.Key} paid={link.WorkFraction:F2}");
             StationAccess(hub.Key,plans[hub.Key],access,findings,new CityPoint(mouth.x,mouth.y));
+            SurveyAtlasEaves(hub.Key,plans[hub.Key],findings);
             site=hub;
             await CentreOn(link.Road.At(first?0:1),154);
             Shot("rail-atlas-road");
