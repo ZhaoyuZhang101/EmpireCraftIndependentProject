@@ -9,7 +9,7 @@ namespace Orbis.Flat
         // foundation and work deck with the actual surveyed lot transform.
         // Nine sections are shared by every lot, including demolition.
         static readonly Dictionary<(int levels,int section,int style,bool detail),Mesh> workShells=new();
-        static readonly Mesh[] roadBeds=new Mesh[3];
+        static readonly Mesh[] roadBeds=new Mesh[4];
         internal static int WorkLevels(CityBuildingKind kind,int storeys)
         {
             int count=storeys>0?storeys:kind switch {
@@ -138,7 +138,14 @@ namespace Orbis.Flat
             var b=new Builder();
             // These are unmarked construction lifts. The transport plan
             // owns all working kerbs, turn arrows, stops and lane paint.
-            b.Box(0,0,0,1,.008f,1,Stone,stage==0?C(0x947452):stage==1?C(0xb89f7d):C(0x78736a));
+            if(stage==3)
+            {
+                // A narrow temporary truss instead of soil across a channel.
+                b.Box(0,0,0,1,.006f,.55f,Iron,CutWood);
+                for(int side=-1;side<=1;side+=2)
+                    b.Box(0,.006f,side*.276f,1,.006f,.036f,Steel,Iron);
+            }
+            else b.Box(0,0,0,1,.008f,1,Stone,stage==0?C(0x947452):stage==1?C(0xb89f7d):C(0x78736a));
             return roadBeds[stage]=b.Build("Road grade "+stage);
         }
     }

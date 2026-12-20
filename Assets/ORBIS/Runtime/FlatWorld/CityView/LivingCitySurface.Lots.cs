@@ -50,8 +50,9 @@ namespace Orbis.Flat
                 if (!blocks.TryGetValue(k,out var list)) blocks.Add(k,list=new List<CityBuilding>());
                 list.Add(b);
                 IndexSkyline(b);
-                if(b.Construction>0 || b.Facility?.Construction>0) workOrders.Add(b);
+                if(IsSiteWork(b))workOrders.Add(b);
             }
+            IndexWorks();
         }
 
         // While the first paving job runs, prepare one visible base mesh.
@@ -111,7 +112,7 @@ namespace Orbis.Flat
 
         Mesh LotModel(CityBuilding b,Vector3 pos,float h,int variant)
         {
-            if(plan.Era>=4 && CastOffscreenSkyline(b,pos,h,variant))return null;
+            if(!IsSiteWork(b) && plan.Era>=4 && CastOffscreenSkyline(b,pos,h,variant))return null;
             return Model(b,variant);
         }
 
@@ -134,6 +135,7 @@ namespace Orbis.Flat
         {
             if(!drewLots)FinishEntrance();
             BeginRecoveryLots();
+            DrawRoadWorks();
             lotsInFront.Clear();
             scaffoldHits.Clear();
             ForegroundRoofs=0;
@@ -213,7 +215,7 @@ namespace Orbis.Flat
                         || b.Kind==CityBuildingKind.Hall && TownArchitecture.IsGuildHall(mesh,!finest)))
                         drawScale.x=-drawScale.x;
                     var anchor = pos - rotation * Vector3.Scale(foot,drawScale);
-                    if (b.Kind==CityBuildingKind.Palace && b.Construction==0)
+                    if (b.Kind==CityBuildingKind.Palace && !IsSiteWork(b))
                     {
                         var court=TownArchitecture.PalaceCourtMesh(family);
                         var box=court.bounds;
@@ -230,8 +232,8 @@ namespace Orbis.Flat
                         anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
                     }
                     PlaceStructure(mesh,anchor,rotation,drawScale);
-                    if(Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
-                    if(frame.PixelsPerMetre>=6f || house && finest)
+                    if(!IsSiteWork(b) && Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
+                    if(!IsSiteWork(b) && (frame.PixelsPerMetre>=6f || house && finest))
                         DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,drawScale);
                     if (primeDetail && house) HouseMesh(b,variant,true);
                     else if(primeDetail && districtOwner==null && plan.Era>=4 && frame.PixelsPerMetre>=2.25f &&
@@ -276,7 +278,7 @@ namespace Orbis.Flat
         Mesh Model(CityBuilding b,int v)=>Model(b,v,finest);
         Mesh Model(CityBuilding b,int v,bool detail)
         {
-            if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family,detail);
+            if(IsSiteWork(b))return WorkModel(b,detail);
             if(b.VillageWork!=CountryTrade.None)
                 return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,
                     Math.Max(plan.Era,b.RuralEra),family,detail);

@@ -1,0 +1,170 @@
+// -cityMode BuildingCrews. Follow one financed job through the same
+// camera, queue and actor batches used to display the living city.
+#if UNITY_EDITOR
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        internal TownCrowdResident HiddenBuilder;
+        partial void OmitBuilderForProbe(TownCrowdResident resident,ref bool hidden)
+            =>hidden=resident==HiddenBuilder;
+
+        internal TownCrowdResident CrewAt(CityBuilding lot,int hand)
+        {
+            if(!appointments.TryGetValue((ReadOrder(lot).Job,hand),out int id))return null;
+            foreach(var person in residents)
+                if(person.Person.Id==id && person.AtWork==lot)return person;
+            return null;
+        }
+
+        internal CityStreetPaths.WorkRoute CrewRoute(CityBuilding lot)=>
+            construction.TryGetValue(lot,out var shift)?shift?.Trip:null;
+
+        // Seek only within the visual courier loop. The world, street
+        // clock, work account and residents' schedules remain untouched.
+        internal void CueUnload(CityBuilding lot)
+        {
+            var shift=construction[lot];
+            float duration=shift.Trip.Length/1.28f;
+            float dwell=LabourPose.Period(LabourCycle.Hoist);
+            shift.DockedAt=streetTime-(2*(duration+dwell)-Mathf.Min(1.65f,duration*.56f));
+        }
+    }
+
+    public static partial class LivingCityPlayProbe
+    {
+        static void CheckBuildingSections()
+        {
+            int meshes=0;
+            foreach(var kind in new[]{CityBuildingKind.House,CityBuildingKind.Midrise,
+                CityBuildingKind.Highrise,CityBuildingKind.Warehouse})
+            {
+                int levels=CityModernModels.WorkLevels(kind,0);
+                float previous=0;
+                for(int i=1;i<=9;i++)
+                {
+                    int phase=(i-1)/3+1;
+                    float progress=(i-.5f)/9;
+                    Check(LivingCitySurface.WorkSection(phase,progress,false)==i &&
+                        LivingCitySurface.WorkSection(phase,progress,true)==10-i,"inverted construction order");
+                    var fine=CityModernModels.WorkShell(kind,levels,i,true,true);
+                    var coarse=CityModernModels.WorkShell(kind,levels,i,true,false);
+                    var size=fine.bounds.size;
+                    Check(fine && coarse && fine==CityModernModels.WorkShell(kind,levels,i,true,true) &&
+                        size.y>=previous && Mathf.Abs(size.y-coarse.bounds.size.y)<.01f &&
+                        Mathf.Abs(size.x-12)<.001f && Mathf.Abs(size.z-10)<.001f,"unsupported site "+kind+" "+i);
+                    float deck=CityModernModels.SiteDeck(levels,i);
+                    Check(fine.vertices.Count(p=>Mathf.Abs(p.y-deck)<.001f && p.z< -3)>=4,"missing work platform");
+                    previous=size.y;meshes+=2;
+                }
+            }
+            Report($"WORKS meshes={meshes} build and removal sections=9");
+        }
+
+        static async Task CheckBuildingCrews()
+        {
+            CheckBuildingSections();
+            // Includes actual payment, three selectable adult residents,
+            // animation, a selectable slab and the nightly suspension.
+            await CheckBuilders();
+            var layer=demo.Streets;
+            var town=layer.Town;
+            app.World.Day+=.5;
+            await Wait(()=>!town.IsNight && layer.BuildersDrawn>0,"return of the paid crew",30);
+            var lot=layer.Plan.City.Frontages.First(b=>b.Construction>0);
+            var at=new Vector2((float)lot.Centre.X,(float)lot.Centre.Y);
+            float angle=Mathf.PI*2/app.World.Width;
+            float scale=angle/site.Scale;
+            await CentreOn(site.Offset(at),scale*31);
+            await Wait(()=>layer.BuildersDrawn==3,"full paid apron",30);
+            Check(town.TryConstructionOrder(lot,out var job,out var assigned,out var progress,out _,out _) &&
+                assigned==3,"unfunded or unmatched crew");
+            string Roster()
+            {
+                var names=Enumerable.Range(0,3).Select(i=>layer.CrewAt(lot,i)).ToArray();
+                Check(names.All(r=>r!=null && r.AtWork==lot && r.Age>=18 && r.Age<=64 && !r.AtCourt &&
+                    r.Record==null && !r.IsRoyal && r.RainGearPref.HandsFree) &&
+                    names.Select(r=>r.Person.Id).Distinct().Count()==3,"missing or duplicate builder");
+                return string.Join(" / ",names.Select(r=>r.Person.Id+" "+r.Name));
+            }
+            string original=Roster();
+            int stock=FlatHarvestResources.Of(app.World).CityStock(site.City.Id).Wood;
+            int population=site.Population;
+            void Draw(float step=0)=>layer.Tick(nav,demo.CityMaps,site,angle,0,town,step);
+
+            // Retain the stance, props, weather and lighting. Remove exactly
+            // one resident's skinned draw to measure their actual body pixels.
+            int Body(TownCrowdResident resident,string name)
+            {
+                Draw();
+                Check(resident.Drawn,"offscreen "+name);
+                var mid=layer.Frame.Screen((resident.Head+resident.Feet)*.5f);
+                var visible=Shot(name,true);
+                var control=Shot(null,true);
+                Color32[] empty;
+                try
+                {
+                    layer.HiddenBuilder=resident;
+                    Draw();
+                    empty=Shot(null,true);
+                }
+                finally { layer.HiddenBuilder=null;Draw(); }
+                int Delta(Color32[] image)
+                {
+                    int changed=0;
+                    for(int y=Math.Max(0,(int)mid.y-47);y<Math.Min(cam.pixelHeight,(int)mid.y+47);y++)
+                    for(int x=Math.Max(0,(int)mid.x-29);x<Math.Min(cam.pixelWidth,(int)mid.x+29);x++)
+                    {
+                        int p=y*cam.pixelWidth+x;
+                        var a=visible[p];var b=image[p];
+                        if(Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)>16)changed++;
+                    }
+                    return changed;
+                }
+                int change=Delta(empty),idle=Delta(control);
+                Report($"CREW INK {name} person={resident.Person.Id} body={change} control={idle} feet={resident.Feet} mid={mid}");
+                return change-idle;
+            }
+            Check(Body(layer.CrewAt(lot,0),"building-carpenter")>=60,"hidden carpenter");
+            await CentreOn(site.Offset(at+new Vector2(69,18)),scale*31);
+            await Frames(30);
+            Check(layer.BuildersDrawn==0,"the camera borrowed a second work party");
+            await CentreOn(site.Offset(at),scale*31);
+            await Wait(()=>layer.BuildersDrawn==3,"return to the same paid lot",30);
+            Check(Roster()==original,"different builders after a pan");
+            Report($"CREW job={job} roster={original} progress={progress:F3}");
+            await Wait(()=>layer.CrewRoute(lot)?.Length>.65f,"surveyed material route",25);
+            var route=layer.CrewRoute(lot);
+            var porter=layer.CrewAt(lot,1);
+            bool outbound=false;
+            for(int i=0;i<56;i++)
+            {
+                Draw(.125f);
+                if(porter.Motion==TownStreetMotion.Walk && !porter.Carrying &&
+                    (porter.Position-route.Stance).magnitude>.32f){outbound=true;break;}
+            }
+            Check(outbound,"porter did not leave the apron empty");
+            Check(Body(porter,"building-departure")>40,"hidden departing porter");
+            layer.CueUnload(lot);
+            Draw();
+            Check(porter.Motion==TownStreetMotion.Walk && porter.Carrying,"porter has no load on return");
+            Check(Body(porter,"building-timber")>40,"hidden delivery");
+            var from=porter.Position;
+            for(int i=0;i<20 && porter.Motion==TownStreetMotion.Walk;i++)Draw(.1125f);
+            Check(porter.Motion==TownStreetMotion.Work && porter.Assignment==LabourCycle.Hoist &&
+                (porter.Position-route.Stance).magnitude<.01f && !porter.Carrying &&
+                (porter.Position-from).magnitude>.28f,"unloading missed the scaffold");
+            Shot("building-unload");
+            Check(town.TryConstructionOrder(lot,out var after,out var hired,out var now,out _,out _) &&
+                job==after && assigned==hired && now==progress && site.Population==population && Roster()==original &&
+                FlatHarvestResources.Of(app.World).CityStock(site.City.Id).Wood==stock,"rendering advanced paid work");
+            Report($"CREW LOAD path={route.Length:F2} points={route.Points.Length} delivered={(porter.Position-from).magnitude:F2}m unchanged={now:F3}");
+        }
+    }
+}
+#endif

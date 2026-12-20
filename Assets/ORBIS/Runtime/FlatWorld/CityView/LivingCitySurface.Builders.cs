@@ -13,6 +13,11 @@ namespace Orbis.Flat
             public int Hands;
             public bool AwaitRoute;
             public float Deck;
+            public float DockedAt=float.NaN;
+            public CityStreetPaths.WorkRoute Stack;
+            public CityStreetPaths.WorkRoute Trip=>Delivery?.Length>.65f?Delivery:
+                Delivery==null || Delivery.Complete?Stack:null;
+            public int Section,Required;
         }
 
         readonly List<CityBuilding> workOrders=new();
@@ -52,7 +57,7 @@ namespace Orbis.Flat
             };
         }
 
-        BuildingShift PrepareShift(CityBuilding lot,CityStreetAccess access)
+        BuildingShift PrepareShift(CityBuilding lot,CityStreetAccess access,long job,int required,bool repair)
         {
             var origin=Plane(lot.Centre);
             // Put the bench at a clear front of the scaffold, oriented to its
@@ -67,8 +72,9 @@ namespace Orbis.Flat
                     var at=origin+outward*(extent+1.43f)+side*(i==0?0:i==1?1.92f:-1.92f);
                     var bench=at-outward*.678f;
                     bool Clear(Vector2 a,Vector2 b,double margin)
-                        => !access.Parcels.Blocked(OnLot(a),OnLot(b),margin) &&
-                           !SealedByWall(OnLot(a),OnLot(b)) && DryBuilderStance(a,b);
+                        => repair ? !access.Parcels.Blocked(OnLot(a),OnLot(b),margin) &&
+                           !SealedByWall(OnLot(a),OnLot(b)) && DryBuilderStance(a,b) :
+                           OpenWorkStance(access,a,b,margin);
                     if(!Clear(at,bench,.31) || !Clear(bench-side*.82f,bench+side*.82f,.27))continue;
                     var shift=new BuildingShift{
                         Carpenter=at,Shoulder=side,Towards=-outward,Hands=1,
@@ -80,89 +86,108 @@ namespace Orbis.Flat
                         var unload=at+shoulder*1.34f;
                         if(!Clear(at,unload,.34))continue;
                         shift.Hands=2;shift.Shoulder=shoulder;
-                        var delivery=new CityStreetPaths.WorkRoute { Resource=bench, Stance=unload };
-                        shift.AwaitRoute=routes==null || !routes.Ready;
-                        if(!shift.AwaitRoute && routes.WorkTo(access,delivery,origin,lot.ContractIndex&7,SealedByWall))
-                            shift.Delivery=delivery;
                         if(Clear(at,at-shoulder*1.031f,.34))shift.Hands=3;
                         break;
                     }
+                    if(!repair && shift.Hands<required)continue;
+                    if(shift.Hands>=2 && required>=2)RequestSupply(shift,access,lot,bench,job,repair);
                     return shift;
                 }
             }
             return null;
         }
 
+        partial void OmitBuilderForProbe(TownCrowdResident resident,ref bool hidden);
+
         void AssignBuilders(CityBuilding repair=null,int hands=0)
         {
             var access=Roads?.StreetMaps?.Access(site.Key);
             if(access==null)return;
-            // The register is bounded. Drawing a shift never spawns additional
-            // population or advances a bill. Offscreen no routes are requested.
-            int budget=repair!=null ? hands : Town.ConstructionShift(site.Population);
-            int entries=repair!=null ? 1 : workOrders.Count;
-            for (int j=0;j<entries;++j)
+            staffedSites.Clear();
+            countedJobs.Clear();
+            if(repair!=null)
+                staffedSites.Add(new SiteOrder(repair,repair.ContractIndex,hands,repair.Kind,1,0){Seats=hands});
+            else PlanCrews(access);
+            foreach(var order in staffedSites)
             {
-                var lot=repair ?? workOrders[j];
-                if(budget<=0)break;
-                if(repair==null && lot.ContractIndex<0 && lot.Facility==null && !lot.DistrictWorks)continue;
-                if(!frame.Visible(P(lot.Centre),Mathf.Max((float)lot.Width,(float)lot.Depth)+4f))continue;
-                if(!construction.TryGetValue(lot,out var shift) || shift?.AwaitRoute==true && routes?.Ready==true)
-                    construction[lot]=shift=PrepareShift(lot,access);
-                if(shift==null && repair!=null && !currentRepair.District && masonryPlatform.HasValue)
-                    construction[lot]=shift=RaisedMasonry();
-                if(shift==null || shift.Deck>0 && !masonryPlatform.HasValue)continue;
-                var bench=shift.Bench;
-                if(repair!=null)bench*=Matrix4x4.Scale(new Vector3(1,.634f,1));
-                if(shift.Deck<=0)Enqueue(TownArchitecture.Plot(WorkPlot.Hurdle),bench);
-                int capacity=Mathf.Min(shift.Hands,budget);
-                if(lot.Facility?.Workers>0)capacity=Mathf.Min(capacity,lot.Facility.Workers);
+                var lot=order.Lot;
+                int capacity=Mathf.Min(3,order.Seats);
+                if(capacity==0)continue;
+                float height=order.Road?0:CityModernModels.SiteDeck(order.Levels,order.Section);
+                bool visible=frame.Visible(P(lot.Centre,height*.5f),
+                    Mathf.Max((float)lot.Width,(float)lot.Depth)+4f+height*.5f);
+                BuildingShift shift=null;
+                Matrix4x4 bench=default;
+                if(visible || repair==null && construction.TryGetValue(lot,out shift) && shift?.Trip!=null)
+                {
+                    if(!construction.TryGetValue(lot,out shift) ||
+                       shift!=null && (shift.AwaitRoute && routes?.Ready==true ||
+                           shift.Section!=order.Section || shift.Required!=capacity))
+                    {
+                        if(order.Road)
+                        {
+                            shift??=RoadShift(order,access);
+                            if(shift!=null && capacity>=2 && shift.Delivery==null)
+                                RequestSupply(shift,access,lot,shift.Carpenter+shift.Towards*.68f,order.Job);
+                        }
+                        else shift=PrepareShift(lot,access,order.Job,capacity,repair!=null);
+                        if(shift==null && repair==null && !order.Road)shift=InboardShift(order);
+                        if(shift!=null){shift.Required=capacity;shift.Section=order.Section;}
+                        construction[lot]=shift;
+                    }
+                    if(shift==null && repair!=null && !currentRepair.District && masonryPlatform.HasValue)
+                    {
+                        construction[lot]=shift=RaisedMasonry();
+                        if(shift!=null)shift.Required=capacity;
+                    }
+                    if(shift==null || repair!=null && shift.Deck>0 && !masonryPlatform.HasValue)continue;
+                    bench=shift.Bench;
+                    if(repair!=null)bench*=Matrix4x4.Scale(new Vector3(1,.634f,1));
+                    if(visible && shift.Deck<=0)Enqueue(TownArchitecture.Plot(WorkPlot.Hurdle),bench);
+                }
+                else if(repair!=null)continue;
                 for(int hand=0;hand<capacity;hand++)
                 {
-                    int slot=-1,score=-1;
-                    for(int k=0;k<residents.Count;k++)
-                    {
-                        var r=residents[k];
-                        if(r.AtWork!=null || r.AtCourt || r==RoomResident || r.Companion!=null ||
-                           r.Record!=null || r.AgeClass!=0 || r.Age<18 || r.Age>64 || !r.RainGearPref.HandsFree)continue;
-                        int rank=hand==1 && r.Profession==TownProfession.Porter?3:
-                            r.Profession is TownProfession.Mason or TownProfession.Carpenter?2:
-                            r.Profession is TownProfession.Smith or TownProfession.Commoner?1:0;
-                        if(rank<=score)continue;
-                        score=rank;slot=k;
-                    }
+                    int slot=HireBuilder(order.Job,hand,repair!=null);
                     if(slot<0)break;
                     var who=residents[slot];
                     who.AtWork=lot;
+                    if(repair==null)activeShifts[order.Job]=hand+1;
+                    hadBuilders=true;
                     who.AtNight=who.InNightMarket=who.Carrying=who.Drawn=false;
+                    if(shift==null || hand>=shift.Hands || !visible && hand!=1)continue;
                     who.Position=shift.Carpenter;
                     who.Motion=TownStreetMotion.Work;
                     var direction=shift.Towards;
-                    var cycle=LabourCycle.Build;
+                    var cycle=order.Road?LabourCycle.Quarry:LabourCycle.Build;
                     if(hand==2)
                     {
                         who.Position-=shift.Shoulder*1.031f;
                         direction+=shift.Shoulder*.62f;
-                        cycle=LabourCycle.Sort;
+                        cycle=order.Road?LabourCycle.Survey:
+                            order.Section>=7 && !lot.Demolishing?LabourCycle.Plane:LabourCycle.Sort;
                     }
                     if(hand==1)
                     {
-                        var approach=shift.Delivery;
+                        var approach=shift.Trip;
                         who.Position+=shift.Shoulder*1.34f;
                         direction-=shift.Shoulder*.8f;
                         cycle=LabourCycle.Hoist;
-                        if(approach!=null && approach.Length>2f)
+                        if(approach!=null && approach.Length>.65f)
                         {
                             float duration=approach.Length/1.28f;
                             float dwell=LabourPose.Period(LabourCycle.Hoist);
-                            float t=Mathf.Repeat(streetTime+who.PoseOffset+duration*.6f,(duration+dwell)*2);
+                            // Start on the apron, leave empty-handed and
+                            // bring the load back along the same verified route.
+                            if(float.IsNaN(shift.DockedAt))shift.DockedAt=streetTime;
+                            float t=Mathf.Repeat(streetTime-shift.DockedAt+duration,(duration+dwell)*2);
                             bool back=t>=duration+dwell;
                             if(back)t-=duration+dwell;
                             if(t<duration)
                             {
                                 who.Position=approach.Sample(back?1-t/duration:t/duration,out direction);
                                 if(back)direction=-direction;
-                                who.Carrying=!back;
+                                who.Carrying=lot.Demolishing?back:!back;
                                 who.Motion=TownStreetMotion.Walk;
                                 cycle=LabourCycle.None;
                             }
@@ -170,17 +195,17 @@ namespace Orbis.Flat
                         }
                     }
                     who.Assignment=cycle;
-                    hadBuilders=true;
-                    budget--;
                     float floor=shift.Deck>0?shift.Deck:.056f+(float)plan.Layout.BridgeHeight(OnLot(who.Position));
                     var feet=new Vector3(who.Position.x,floor,who.Position.y);
                     if(!frame.Visible(feet,2.4f) || WalkersDrawn+LabourersDrawn+PortersDrawn+DriversDrawn>=actors.Limit)continue;
                     var rot=Quaternion.LookRotation(new Vector3(direction.x,0,direction.y));
                     if(repair!=null && hand==0)rot*=Quaternion.Euler(0,14,0);
                     var matrix=Matrix4x4.TRS(feet,rot,Vector3.one);
-                    actors.Add(who,slot,matrix,streetTime+who.PoseOffset,cycle);
-                    if(repair!=null && hand==0)DrawRepairStroke(who,bench);
-                    if(who.Carrying)Enqueue(repair!=null && MasonryShift ? WatchModel(WatchPiece.Hod) :
+                    bool hidden=false;
+                    OmitBuilderForProbe(who,ref hidden);
+                    if(!hidden)actors.Add(who,slot,matrix,streetTime+who.PoseOffset,cycle);
+                    if(hand==0 && (repair!=null || shift.Deck<=0) && cycle==LabourCycle.Build)DrawRepairStroke(who,bench);
+                    if(who.Carrying)Enqueue(order.Road || lot.Demolishing || repair!=null && MasonryShift ? WatchModel(WatchPiece.Hod) :
                         TownArchitecture.WorkMesh(TownWorkArt.TimberLoad),matrix);
                     who.Feet=feet;who.Head=feet+Vector3.up*1.68f;
                     who.Drawn=true;
