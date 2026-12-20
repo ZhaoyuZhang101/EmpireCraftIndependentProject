@@ -14,6 +14,43 @@ namespace Orbis.Flat
         static bool SameStream<T>(T[] a,T[] b) where T:struct =>
             MemoryMarshal.AsBytes(a.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(b.AsSpan()));
 
+        int firstMeadows;
+        partial void TraceFirstMeadow(int key)=>firstMeadows|=1<<key;
+
+        internal string CheckFirstMeadows()
+        {
+            if(firstForms==null)return "ENTRY MEADOW on demand";
+            int forms=0,vertices=0;
+            for(int key=0;key<grassGroups.Length;key++)
+            {
+                var shape=firstForms.FirstMeadow(key);
+                if((key==6 || key==18)!=(shape!=null))
+                    throw new InvalidOperationException("wrong base meadow index "+key);
+                if(shape==null || (firstMeadows & (1<<key))==0)continue;
+                var actual=grassGroups[key].Mesh;
+                var expected=FlatGrassModels.Build(key%6>=3,key%3,key%12>=6,key>=12);
+                try
+                {
+                    var a=new List<Vector4>();
+                    var b=new List<Vector4>();
+                    actual.GetUVs(0,a);expected.GetUVs(0,b);
+                    var x=new List<Vector3>();
+                    var y=new List<Vector3>();
+                    actual.GetUVs(1,x);expected.GetUVs(1,y);
+                    if(!SameStream(actual.vertices,expected.vertices) || !SameStream(actual.normals,expected.normals) ||
+                        !SameStream(actual.triangles,expected.triangles) || !SameStream(actual.colors32,expected.colors32) ||
+                        !SameStream(a.ToArray(),b.ToArray()) || !SameStream(x.ToArray(),y.ToArray()) ||
+                        !actual.bounds.Equals(expected.bounds) || actual.name!=expected.name)
+                        throw new InvalidOperationException("meadow geometry, colour or wind changed "+key);
+                    vertices+=actual.vertexCount;
+                    forms++;
+                }
+                finally { UnityEngine.Object.Destroy(expected); }
+            }
+            if(forms==0 && grassMaterial)throw new InvalidOperationException("no prepared meadow used");
+            return $"ENTRY MEADOW used={forms} vertices={vertices} checked colour, normals, wind, indices and bounds";
+        }
+
         internal string CheckFirstTrees(int key,bool compare)
         {
             if(firstForms==null)
@@ -66,6 +103,7 @@ namespace Orbis.Flat
         {
             // Rebuild the reference streams only after every measured jump.
             Report(app.TerrainTrees.CheckFirstTrees(target.Key,true));
+            Report(app.TerrainTrees.CheckFirstMeadows());
             CheckRoadSurveys();
             var world=app.World;
             float unit=(Mathf.PI*2/world.Width)/(target.Scale*CityViewTerrain.TownMetresPerCityMetre);

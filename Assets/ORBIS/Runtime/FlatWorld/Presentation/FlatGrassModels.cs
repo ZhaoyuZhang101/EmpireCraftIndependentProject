@@ -5,12 +5,52 @@ namespace Orbis.Flat
 {
     internal static class FlatGrassModels
     {
+        internal const int SimpleMeadow=6,SimpleBank=18;
+
+        // Numeric blade data only. Every presenter creates and releases
+        // its own GPU mesh, including the original generated normals.
+        internal sealed class Shape
+        {
+            readonly bool marsh,clump;
+            readonly int variant;
+            readonly List<Vector3> positions,wings;
+            readonly List<Color32> colours;
+            readonly List<Vector4> margins;
+            readonly List<int> triangles;
+
+            internal Shape(bool marsh,int variant,bool clump,List<Vector3> positions,List<Color32> colours,
+                List<Vector4> margins,List<Vector3> wings,List<int> triangles)
+            {
+                this.marsh=marsh;this.variant=variant;this.clump=clump;
+                this.positions=positions;this.colours=colours;this.margins=margins;
+                this.wings=wings;this.triangles=triangles;
+            }
+
+            internal Mesh Upload()
+            {
+                var mesh = new Mesh { name = (marsh ? "Marsh sedge " : "Meadow grass ") + variant, hideFlags = HideFlags.DontSave };
+                mesh.SetVertices(positions);
+                mesh.SetColors(colours);
+                mesh.SetUVs(0, margins);
+                mesh.SetUVs(1, wings);
+                mesh.SetTriangles(triangles, 0);
+                mesh.RecalculateNormals();
+                // Include wind and the furthest grazing cast, which share this instanced mesh.
+                float radius = clump ? 4f : marsh ? 2.35f : 1.51f;
+                float top = clump ? 1.10f : marsh ? .75f : .44f;
+                mesh.bounds = new Bounds(Vector3.up * (top * .5f), new Vector3(2 * radius, top + .02f, 2 * radius));
+                return mesh;
+            }
+        }
+
+        internal static Mesh Build(bool marsh,int variant,bool simple=false,bool clump=false)=>
+            Prepare(marsh,variant,simple,clump).Upload();
+
         // Dimensions are metres. Each independently oriented blade has a raised midrib,
         // a tapered cross-section and a rooted bend evaluated by PhysicalGrass.shader.
-        internal static Mesh Build(bool marsh, int variant, bool simple = false, bool clump = false)
+        internal static Shape Prepare(bool marsh,int variant,bool simple,bool clump)
         {
             variant = Mathf.Clamp(variant, 0, 2);
-            var mesh = new Mesh { name = (marsh ? "Marsh sedge " : "Meadow grass ") + variant, hideFlags = HideFlags.DontSave };
             var positions = new List<Vector3>(72);
             var colours = new List<Color32>(72);
             var margins = new List<Vector4>(72);
@@ -241,17 +281,7 @@ namespace Orbis.Flat
                     }
                 }
             }
-            mesh.SetVertices(positions);
-            mesh.SetColors(colours);
-            mesh.SetUVs(0, margins);
-            mesh.SetUVs(1, wings);
-            mesh.SetTriangles(triangles, 0);
-            mesh.RecalculateNormals();
-            // Include wind and the furthest grazing cast, which share this instanced mesh.
-            float radius = clump ? 4f : marsh ? 2.35f : 1.51f;
-            float top = clump ? 1.10f : marsh ? .75f : .44f;
-            mesh.bounds = new Bounds(Vector3.up * (top * .5f), new Vector3(2 * radius, top + .02f, 2 * radius));
-            return mesh;
+            return new Shape(marsh,variant,clump,positions,colours,margins,wings,triangles);
         }
     }
 }

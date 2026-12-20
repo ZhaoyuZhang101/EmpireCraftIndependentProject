@@ -249,11 +249,15 @@ namespace Orbis.Flat
             FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,radius,grassSites,bands,tier,grassSurvey);
         }
 
+        partial void TraceFirstMeadow(int key);
         Group GrassGroup(int key)
         {
             if(grassGroups[key]!=null)return grassGroups[key];
             using var measure=buildGrassMesh.Auto();
-            return grassGroups[key]=new Group{Mesh=FlatGrassModels.Build(key%6>=3,key%3,key%12>=6,key>=12)};
+            var shape=firstForms?.FirstMeadow(key);
+            var mesh=shape?.Upload() ?? FlatGrassModels.Build(key%6>=3,key%3,key%12>=6,key>=12);
+            if(shape!=null)TraceFirstMeadow(key);
+            return grassGroups[key]=new Group{Mesh=mesh};
         }
 
         // Distribute cold mesh uploads over wheel steps. Building a mesh
@@ -281,7 +285,7 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             if(suppressGrass)return false;
 #endif
-            int key=nav.StreetCover?.Empty==false ? 18 : 6;
+            int key=nav.StreetCover?.Empty==false ? FlatGrassModels.SimpleBank : FlatGrassModels.SimpleMeadow;
             if(shape && grassGroups[key]==null)
             {
                 warmFrame=Time.frameCount;

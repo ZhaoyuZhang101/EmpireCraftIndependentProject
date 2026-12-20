@@ -40,6 +40,7 @@ namespace Orbis.Flat
             const int Species=(int)TreeSpecies.Tropical+1;
             const int Variants=3;
             readonly Shape[] shapes=new Shape[Species*(Variants+1)];
+            FlatGrassModels.Shape meadow,bank;
             volatile bool stopped;
 
             internal FirstForms()
@@ -60,6 +61,17 @@ namespace Orbis.Flat
                         Build(species,variant,false,false,true);
                     Volatile.Write(ref shapes[i],form);
                 }
+                // At district zoom the first simple grass form depends
+                // only on whether the active map includes bank cover.
+                if(!stopped)Volatile.Write(ref meadow,FlatGrassModels.Prepare(false,0,true,false));
+                if(!stopped)Volatile.Write(ref bank,FlatGrassModels.Prepare(false,0,true,true));
+            }
+
+            internal FlatGrassModels.Shape FirstMeadow(int key)
+            {
+                if(stopped)return null;
+                if(key==FlatGrassModels.SimpleMeadow)return Volatile.Read(ref meadow);
+                return key==FlatGrassModels.SimpleBank ? Volatile.Read(ref bank) : null;
             }
 
             internal Shape Find(TreeSpecies species,int variant,bool detailed,bool stump,bool street,bool regional)

@@ -52,6 +52,7 @@ namespace Orbis.Flat
             readonly double[] plant=new double[names.Length];
             long lastPlants,peak;
             double firstShape,firstRows;
+            int meshFrame=-1,rowsFrame=-1;
             int index,frame;
             internal static FirstMeasures Current {get;private set;}
             internal int Steps,Radius,Cells,Nodes;
@@ -72,8 +73,16 @@ namespace Orbis.Flat
                 {
                     var mesh=counters[grassMesh];
                     var rows=counters[grassRows];
-                    if(mesh.Valid)firstShape=Math.Max(firstShape,mesh.LastValue*1e-6);
-                    if(rows.Valid)firstRows=Math.Max(firstRows,rows.LastValue*1e-6);
+                    if(mesh.Valid && mesh.LastValue*1e-6>firstShape)
+                    {
+                        firstShape=mesh.LastValue*1e-6;
+                        meshFrame=index-1;
+                    }
+                    if(rows.Valid && rows.LastValue*1e-6>firstRows)
+                    {
+                        firstRows=rows.LastValue*1e-6;
+                        rowsFrame=index-1;
+                    }
                 }
                 if(lastPlants>peak)
                 {
@@ -89,7 +98,7 @@ namespace Orbis.Flat
             {
                 string s=$"ENTRY GREEN #{key} frame={frame} clock={Ms(peak):F3}";
                 for(int i=0;i<names.Length;i++)s+=$" {names[i]}={plant[i]:F3}";
-                Report(s+$" pendingMesh={firstShape:F3} pendingRows={firstRows:F3}");
+                Report(s+$" pendingMesh={firstShape:F3} pendingRows={firstRows:F3} meshFrame={meshFrame} rowsFrame={rowsFrame}");
                 if(Returned!=0)
                     Report($"ENTRY RURAL #{key} steps={Steps} radius={Radius} cells={Cells} nodes={Nodes} rim={Rim} "+
                         $"buildRequest={Ms(Enqueue-Survey):F3} enqueue={Ms(Wait-Enqueue):F3} wait={Ms(Ready-Wait):F3} finish={Ms(Returned-Ready):F3}");
