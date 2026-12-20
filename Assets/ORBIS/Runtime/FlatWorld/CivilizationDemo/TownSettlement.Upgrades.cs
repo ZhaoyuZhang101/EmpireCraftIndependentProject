@@ -17,6 +17,7 @@ namespace Orbis.Flat
 
         internal void RegisterSurvey(CityUpgradeSchedule inherited=null)
         {
+            RegisterFacilityWorks();
             if(!HasSurvey)return;
             var demand=CityViewBuilder.Census(Site);
             if(UpgradeSchedule==null)
@@ -128,15 +129,22 @@ namespace Orbis.Flat
             {
                 jobId=b.UpgradeJob;
                 if(!TryRoadConstructionOrder(jobId,out assigned,out float fraction))return false;
-                float local=fraction*CityUpgradeSchedule.Steps;
-                progress=(stage-1+local-(float)Math.Floor(local))/3;
+                progress=b.UpgradeProgress(fraction);
                 return true;
             }
+            if(facility!=null && CityFacilityWorks.Manages(facility.Kind) &&
+                TryFacilityOrder(facility,out jobId,out assigned,out progress))return true;
             if(facility==null && b.ContractIndex<0 && !b.DistrictWorks)return false;
             long key=b.ContractIndex>=0 ? b.ContractIndex+1L : (long)Math.Round(b.Centre.X*1000);
             long slot=b.ContractIndex>=0 ? -1 : (long)Math.Round(b.Centre.Y*1000);
             jobId=unchecked((long)CityRng.Hash((uint)Site.Key,key,slot))|1;
             if(UnderSiegeBlockade || Site.Population<=0)return true;
+            if(b.ContractIndex>=0 && b.ContractIndex<Lots.Length && UsesPaidStreets)
+            {
+                if(b.ContractIndex!=Completed || !PioneerLotFunded)return true;
+                progress=Lots[b.ContractIndex].Progress;
+                if(progress>=1)return true;
+            }
             assigned=ConstructionShift(Site.Population);
             if(facility!=null && facility.Kind>=CityBuildingKind.Barracks && facility.Kind<=CityBuildingKind.Airbase)
                 assigned=Math.Min(assigned,Math.Max(0,facility.Workers));
