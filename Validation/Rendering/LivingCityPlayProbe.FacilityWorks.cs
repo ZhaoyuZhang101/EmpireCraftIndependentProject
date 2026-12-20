@@ -62,7 +62,7 @@ namespace Orbis.Flat
             var seat=seats.First(s=>TownSettlement.StreetAcademy(s.City)==null);
             var town=demo.DevelopmentAt(seat.Key);
             var city=seat.City;
-            SupplyRemainingLots(town);
+            SupplyCivicWorks(town);
             var world=city.World;
             var local=store.CityStock(city.Id);
             var country=store.RealmStock(city.Realm.Id);
@@ -73,6 +73,22 @@ namespace Orbis.Flat
             await CentreOn(seat.Location,ppt*.72f);
             await Wait(()=>demo.CityMaps?.SurveyCurrent(town)==true,"opening campus district",100);
             double day=app.CalendarDay;
+            void SupplyCivicWorks(TownSettlement state)
+            {
+                SupplyRemainingLots(state);
+                // Non-camp towns automatically commission their first wall
+                // on the next shift after completing the municipal queue.
+                // Account for this kit before taking the facility baseline.
+                var home=state.Site;
+                if(state.FortificationsStarted || home.Village || state.CampFortifications(home.ArchitectureFamily))return;
+                var balance=store.CityStock(home.City.Id);
+                int before=balance.Wood,kit=state.WallTimber;
+                FlatHarvestResources.StoreCargo(app.World,home.City.Realm.Id,home.City.Id,new TownCargo{Wood=kit});
+                state.AdvanceDevelopment(.25,home.Population);
+                Check(state.FortificationTargetTier==1 && state.FortificationWork>0 && balance.Wood==before,
+                    $"first wall payment #{home.Key} stock={before}+{kit} -> {balance.Wood}");
+                Report($"CIVIC #{home.Key} automatic wall kit={kit} net warehouse={balance.Wood-before}");
+            }
             void Advance(TownSettlement state,double interval)
             {
                 state.AdvanceTo(day,0);
@@ -174,7 +190,7 @@ namespace Orbis.Flat
                 EC.CityGatheringSites.TryFind(s.City,GatheringKind.Fish,out _));
             var port=demo.DevelopmentAt(bank.Key);
             var harbour=bank.City;
-            SupplyRemainingLots(port);
+            SupplyCivicWorks(port);
             var stock=store.CityStock(harbour.Id);
             FlatHarvestResources.StoreCargo(app.World,harbour.Realm.Id,harbour.Id,new TownCargo{Wood=60,Grain=90});
             int startWood=stock.Wood;
@@ -191,8 +207,9 @@ namespace Orbis.Flat
                 "quay skipped framing");
             ToStage(port,dock,3);
             ToStage(port,dock,0);
-            Check(stock.Wood==startWood-20 && CityFacilitySnapshot.Capture(bank,port,false).Plots
-                .Single(p=>p.Kind==dock).Construction==0,"duplicate harbour charge");
+            Check(stock.Wood==startWood-20,$"duplicate harbour charge #{bank.Key} paid={startWood-stock.Wood} expected=20");
+            Check(CityFacilitySnapshot.Capture(bank,port,false).Plots.Single(p=>p.Kind==dock).Construction==0,
+                "completed quay is still under construction");
             Report($"QUAY #{bank.Key} first={startWood} dock=12 boat=8 final={stock.Wood} labour=9 stages=1,2,3,0");
         }
     }
