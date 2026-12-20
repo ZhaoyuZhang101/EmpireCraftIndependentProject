@@ -63,6 +63,7 @@ internal static class CityBoulevardRegression
         if(count<=0)throw new ArgumentOutOfRangeException(nameof(count));
         int streets=0,addresses=0,bridges=0,express=0,secondary=0,blind=0,empty=0,walks=0,drift=0,stubs=0;
         var bends=new BendSurvey();
+        int pairs=0,doubles=0;
         for(int i=0;i<count;i++)
         {
             int shape=i%4,seed=i/4;
@@ -100,6 +101,8 @@ internal static class CityBoulevardRegression
             var roads=g.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToList();
             foreach(var e in roads){nodes[Root(e.A)]=Root(e.B);degree[e.A]++;degree[e.B]++;}
             CheckPublishedBends(g,degree,i,bends);
+            CheckPublishedBanks(city,i,ref pairs,ref doubles);
+            CheckPublishedRim(city,layout,i);
             var parts=roads.GroupBy(e=>Root(e.A)).OrderByDescending(z=>z.Sum(e=>(g.PB(e)-g.PA(e)).Length)).ToArray();
             streets+=roads.Count;
             addresses+=houses.Length;
@@ -143,8 +146,83 @@ internal static class CityBoulevardRegression
         Console.WriteLine($"Coastal districts towns={count} roads={streets} buildings={addresses} bridges={bridges} "+
             $"additional districts={secondary} without addresses={empty} beltways={express} blind={blind} "+
             $"walks={walks} stubs={stubs} reprint or access failures={drift}");
-        if(empty!=0 || blind!=0 || drift!=0 || stubs!=0 || count>=160 && (express==0 || bridges==0 || secondary==0))
+        Console.WriteLine($"Published waterfront transects={pairs} double arterials={doubles} empty rim ears=0");
+        if(empty!=0 || blind!=0 || drift!=0 || stubs!=0 || doubles!=0 || count>=160 && (express==0 || bridges==0 || secondary==0 || pairs==0))
             throw new Exception("coastal street survey failed: check addresses, ring ends, promenade access and reprints");
+    }
+
+    // Use the published roads and an independent one-metre water transect.
+    // A narrow strip of land between two separate channels is not a river.
+    static void CheckPublishedBanks(CityGrowth city,int key,ref int pairs,ref int doubles)
+    {
+        var g=city.Graph;
+        ICityTerrain water=g.Survey??city.Site.Terrain;
+        if(water==null)return;
+        bool Wet(CityPoint p)=>water.IsWater(p.X,p.Y);
+        foreach(var e in g.Edges)
+        {
+            if(!e.Alive || e.Bridge || e.Class!=StreetClass.Arterial)continue;
+            var a=g.PA(e);var b=g.PB(e);var u=(b-a).Normalized;
+            foreach(int id in g.EdgesNear(a,b,151))
+            {
+                var f=g.Edges[id];
+                if(!f.Alive || f.Bridge || f.Class is not (StreetClass.Street or StreetClass.Arterial) ||
+                   f.Class==StreetClass.Arterial && f.Id<=e.Id)continue;
+                var x=g.PA(f);var y=g.PB(f);
+                if(Math.Abs(CityPoint.Dot((y-x).Normalized,u))<.78)continue;
+                double p=CityPoint.Dot(x-a,u),q=CityPoint.Dot(y-a,u);
+                double from=Math.Max(0,Math.Min(p,q)),to=Math.Min((b-a).Length,Math.Max(p,q));
+                if(to-from<.1)continue;
+                double mid=(from+to)*.5;
+                var left=a+u*mid;
+                var right=CityPoint.Lerp(x,y,(mid-p)/(q-p));
+                double span=(left-right).Length;
+                if(span<12 || span>151 || Wet(left) || Wet(right))continue;
+                int steps=(int)Math.Ceiling(span);
+                int banks=0;
+                double near=0,far=0;
+                for(int j=1;j<=steps;j++)
+                {
+                    bool wet=Wet(CityPoint.Lerp(left,right,(double)j/steps));
+                    if(wet==((banks&1)!=0))continue;
+                    if(++banks>2)break;
+                    double lo=(j-1.0)/steps,hi=(double)j/steps;
+                    for(int k=0;k<11;k++)
+                    {
+                        double half=(lo+hi)*.5;
+                        if(Wet(CityPoint.Lerp(left,right,half))==wet)hi=half;else lo=half;
+                    }
+                    if(wet)near=(lo+hi)*span*.5;else far=(lo+hi)*span*.5;
+                }
+                if(banks!=2 || near>43 || span-far>43 || far-near<12 || far-near>65)continue;
+                pairs++;
+                if(f.Class==StreetClass.Arterial && ++doubles<=8)
+                    Console.WriteLine($"Double arterial coast={key} e{e.Id}/e{f.Id} water={far-near:F2} m {left}..{right}");
+            }
+        }
+    }
+
+    // Rebuild an independent property index for the final graph. An empty
+    // protrusion can become eligible after the last temporary spur disappears.
+    static void CheckPublishedRim(CityGrowth city,CityLayout layout,int key)
+    {
+        var plots=new CityParcelIndex();
+        foreach(var lot in layout.Lots)
+        {
+            if(lot.Zone is CityZone.Field or CityZone.Park)plots.Add(lot.Outline?.ToArray());
+            foreach(var b in lot.Buildings)plots.Add(b.Footprint);
+        }
+        foreach(var b in layout.Facilities)plots.Add(b.Footprint);
+        foreach(var gate in layout.PreservedGates)plots.Add(gate.Shape);
+        foreach(var parts in layout.Greenways)
+            for(int i=1;i<parts.Length;i++)plots.Strip(parts[i-1],parts[i],1.51,city.Site.HalfExtent);
+        if(city.PassengerTerminal is CityRailTerminal station)
+        {
+            plots.Add(station.Plot);
+            plots.Add(station.Walk);
+        }
+        int loose=city.PruneEmptyRimLoops(city.Graph,city.Field,plots,null,layout);
+        if(loose!=0)throw new Exception($"Empty rim ear at coast {key}, {loose} roads");
     }
 
     sealed class BendSurvey

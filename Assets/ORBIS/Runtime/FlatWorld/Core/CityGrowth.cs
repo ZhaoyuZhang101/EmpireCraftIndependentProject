@@ -182,6 +182,7 @@ namespace Orbis.Flat
                 GrowVillage(era);
                 return;
             }
+            int firstNew=Era<era?0:Graph.Edges.Count;
             while (Era < era) { Era++; Graph.PlanEra=Era; Transition(Era); RestampUrban(); }
             if(Themed && Era==3 && !portDistrict && Chronicle.Stage==5)DockQuarter();
             Expand();
@@ -203,6 +204,17 @@ namespace Orbis.Flat
                 // A junction can become a bend when its third, temporary
                 // arm is withdrawn. Each pass only reduces design width.
                 while(LimitBends()!=0 || ConsolidateRingWidths()!=0){}
+                // A clipped expressway can become a surface avenue during
+                // interchange fitting. New subdivisions can also expose a
+                // short reach opposite an older road after the first survey.
+                for(int i=firstNew;i<Graph.Edges.Count;i++)
+                {
+                    var added=Graph.Edges[i];
+                    if(!added.Alive || added.Class!=StreetClass.Arterial || added.Bridge)continue;
+                    if(ResolveDualBankBoulevards()!=0)
+                        while(ConsolidateRingWidths()!=0){}
+                    break;
+                }
                 ReserveWorkingQuay();
                 ReconnectTunnelEntrance();
             }
