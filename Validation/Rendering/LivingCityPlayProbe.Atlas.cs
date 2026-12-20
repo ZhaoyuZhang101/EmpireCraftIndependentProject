@@ -134,6 +134,20 @@ namespace Orbis.Flat
                    main.A.Key!=village.Key && main.B.Key!=village.Key)continue;
                 var hub=main.A.Village?main.B:main.A;
                 if(hub.Village || hub.Scale<=0)continue;
+                bool first=main.A.Village;
+                var access=first?main.AccessA:main.AccessB;
+                double length=main.Road.TotalLength/village.Scale;
+                if(access!=null && length>120 && access.VillageLaneEnd(village,main.Road.At(first?0:1),out var lane))
+                {
+                    var q=village.LocalMetres(main.Road.At((float)(first?4/length:1-4/length)));
+                    var direction=(new CityPoint(q.x,q.y)-lane.Point).Normalized;
+                    double turn=Math.Acos(Math.Clamp(CityPoint.Dot(lane.Out,direction),-1,1))*180/Math.PI;
+                    double half=main.Road.TrafficRadius/village.Scale;
+                    Report($"MARKET MOUTH #{village.Key} E{era} lane={lane.Point} turn={turn:F2}deg "+
+                        $"approach={half:F2}m lane-half={access.HalfWidth(lane.Kind):F2}m");
+                    Check(half>0 && half<=access.HalfWidth(lane.Kind)+.01 && turn<10,
+                        $"hard or oversized market lane arrival #{village.Key} E{era}");
+                }
                 foreach(var route in demo.Roads.Links)
                 {
                     if(route.Construction==null || !route.Open ||

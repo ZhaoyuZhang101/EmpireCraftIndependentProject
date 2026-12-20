@@ -87,6 +87,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 // contracts on the atlas. Return to the full dry shoulders
                 // as the camera enters the street. Both ends use real metres.
                 float widthScale=1;
+                float minHalfPixel=_MapHalfPixel;
                 float2 distanceToEnds=float2(v.road.y,_RoadShape.x-v.road.y);
                 float streetBlend=_CityStreetBlend;
                 // Local street beds can arrive on different frames. A negative
@@ -101,7 +102,13 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 o.road=float4(v.road,0,streetBlend);
                 UNITY_BRANCH if (_MarketInk.w>0 && _CityRoadInk>.5h)
                 {
-                    float2 proximity=1-smoothstep(0,_MarketInk.w,distanceToEnds);
+                    // The collector's minimum chart stroke otherwise masks
+                    // the whole taper to a one-pixel village lane. Let the
+                    // same transition govern its width, colour and casing.
+                    float2 laneEnds=saturate(float2(-_MarketClass.w,_MarketClass.w));
+                    float2 taper=min(.48*_RoadShape.x,_MarketInk.w*(1+laneEnds));
+                    float2 proximity=1-smoothstep(0,taper,distanceToEnds);
+                    minHalfPixel=lerp(_MapHalfPixel,min(.67,_MapHalfPixel),dot(laneEnds,proximity));
                     float2 section=1-smoothstep(0,max(.0001,min(.38,_RoadShape.x*.45)),distanceToEnds);
                     float paved=_RoadShape.w+dot(section,_RoadShape.yz-_RoadShape.ww);
                     float ink=_MarketInk.z+dot(proximity,_MarketInk.xy-_MarketInk.zz);
@@ -119,7 +126,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                         float halfPixels = length(offset * _ScreenParams.xy * .5);
                         // The underground guide is a paper symbol, even
                         // where the surveyed bed is less than a pixel wide.
-                        float ratio = _MapHalfPixel / max(.001, halfPixels);
+                        float ratio = minHalfPixel / max(.001, halfPixels);
                         float extra = (_PassengerTunnel > .5h ? min(ratio,48) : clamp(ratio,widthScale,4)) - 1;
                         o.pos.xy += offset * (extra * o.pos.w);
                     }

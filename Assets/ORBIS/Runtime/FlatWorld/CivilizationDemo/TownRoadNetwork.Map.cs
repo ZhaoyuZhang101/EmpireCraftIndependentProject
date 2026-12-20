@@ -445,7 +445,10 @@ namespace Orbis.Flat
                     if (printed && corridor.Count>0)
                         FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth);
                     if(printed && a?.Era>=4 && b?.Era>=4)
+                    {
                         pts=FitMarketFork(link,pts,width,firstWidth,lastWidth);
+                        FitVillageArrival(link,a,b,ref pts,width,ref firstWidth,ref lastWidth);
+                    }
                     ProfilePublication("river",link);
                     if(printed && link.Plan!=null)
                         pts=link.Road.FitRiverSites(pts,width,firstWidth,lastWidth,corridor);

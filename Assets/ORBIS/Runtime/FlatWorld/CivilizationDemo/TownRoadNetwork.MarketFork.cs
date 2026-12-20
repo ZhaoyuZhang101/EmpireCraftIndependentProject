@@ -4,6 +4,30 @@ using Orbis.Planet;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class CityStreetAccess
+    {
+        // A crossing or the crop at the edge of a neighbouring sheet
+        // is not the end of a lane. Only use an actual village doorstep.
+        internal bool VillageLaneEnd(TownSite village,PlanetLocation at,out Entry lane)
+        {
+            lane=default;
+            if(!village.Village || !OpenVillage || RoadEra<4 || Pioneer || Railway!=null)return false;
+            var pos=village.LocalMetres(at);
+            var p=new CityPoint(pos.x,pos.y);
+            foreach(var e in roads)
+            {
+                if(e.Kind!=StreetClass.Lane)continue;
+                if(e.TipA && !e.ClippedA && (p-e.A).Length<.03)
+                    lane=new Entry(e.A,(e.A-e.B).Normalized,e.Kind);
+                else if(e.TipB && !e.ClippedB && (p-e.B).Length<.03)
+                    lane=new Entry(e.B,(e.B-e.A).Normalized,e.Kind);
+                else continue;
+                return true;
+            }
+            return false;
+        }
+    }
+
     internal sealed partial class TownRoadNetwork
     {
         // A village link can start at either end of its construction order.
@@ -32,6 +56,23 @@ namespace Orbis.Flat
                     other.RevisitFork=true;
         }
 
+        void FitVillageArrival(Link link,CityStreetAccess left,CityStreetAccess right,ref PlanetLocation[] path,
+            float width,ref float start,ref float end)
+        {
+            if(link.Plan!=null || link.Construction==null || link.Construction.UsesMountainPass ||
+               link.A.Village==link.B.Village || link.A.City==null || link.A.City!=link.B.City || path.Length<2)return;
+            bool first=link.A.Village;
+            var village=first?link.A:link.B;
+            var access=first?left:right;
+            if(village.District==null || village.Scale<=0 ||
+               !access.VillageLaneEnd(village,path[first?0:path.Length-1],out var lane))return;
+            float lip=(float)(access.HalfWidth(lane.Kind)*village.Scale/angle);
+            if(first)start=Math.Min(start,lip);else end=Math.Min(end,lip);
+            var tiles=link.Construction.Tiles;
+            path=link.Road.RoundVillageLane(path,first,village,access,lane,tiles[first?0:tiles.Length-1],
+                width,start,end,corridor);
+        }
+
         PlanetLocation[] FitMarketFork(Link link,PlanetLocation[] points,float width,float start,float end)
         {
             if(points.Length<5 || link.Construction==null || link.Plan!=null)return points;
@@ -54,6 +95,60 @@ namespace Orbis.Flat
 
     public sealed partial class TownMapRoad
     {
+        // Two equal and opposite circular arcs leave the lane on its
+        // bearing and meet the existing straight again at full tangency.
+        // The lateral displacements cancel when 2 cos(beta)=1+cos(turn).
+        // Keep the distant approach and the common market fork unchanged.
+        internal PlanetLocation[] RoundVillageLane(PlanetLocation[] path,bool first,TownSite village,
+            CityStreetAccess access,CityStreetAccess.Entry lane,int tile,float width,float start,float end,
+            List<(TownSite site,CityStreetAccess access)> neighbours)
+        {
+            int tip=first?0:path.Length-1;
+            var mouth=path[tip];var next=path[tip+(first?1:-1)];
+            if(approachMetre<=0 || tile<0 || TileAt(mouth)!=tile ||
+               world.Water[tile]!=WaterKind.Land || world.Buildings[tile]==Structure.Bridge)return path;
+            var leg=new Leg(mouth,next,0);
+            var axis=(Local(village,next)-lane.Point).Normalized;
+            double cos=CityPoint.Dot(lane.Out,axis);
+            if(cos>Math.Cos(10*Math.PI/180) || cos<.5)return path;
+            double turn=Math.Acos(cos),beta=Math.Acos(.5*(1+cos));
+            int sense=Math.Sign(CityPoint.Cross(axis,lane.Out));
+            double half=tileAngle*width;
+            for(double radius=64;radius>=44;radius-=10)
+            {
+                double run=radius*(Math.Sin(turn)+2*Math.Sin(beta));
+                if(run*village.Scale>.22*leg.Angle)continue;
+                int count=(int)Math.Ceiling(radius*(turn+beta)/5.8);
+                int back=(int)Math.Ceiling(radius*beta/5.8);
+                var turnCentre=lane.Point-lane.Out.Perp*(sense*radius);
+                var endPoint=lane.Point+axis*run;
+                var backCentre=endPoint+axis.Perp*(sense*radius);
+                var bend=new PlanetLocation[count+back];
+                var prev=mouth;
+                bool clear=true;
+                for(int i=1;i<=bend.Length;i++)
+                {
+                    var p=i<=count
+                        ?turnCentre+(lane.Point-turnCentre).Rotate(-sense*(turn+beta)*i/count)
+                        :backCentre+(endPoint-backCentre).Rotate(-sense*beta*(bend.Length-i)/back);
+                    var q=bend[i-1]=i==bend.Length?leg.At(run*village.Scale/leg.Angle)
+                        :village.Offset(new UnityEngine.Vector2((float)p.X,(float)p.Y));
+                    var from=new CityStreetAccess.Entry(Local(village,prev),default,lane.Kind);
+                    if(!ClearSpan(new Leg(prev,q,0),tile,half) || !access.EmptyApron(village,from,q))
+                    {clear=false;break;}
+                    prev=q;
+                }
+                if(!clear)continue;
+                if(!first)Array.Reverse(bend);
+                var trial=new List<PlanetLocation>(path);
+                trial.InsertRange(first?1:tip,bend);
+                var fitted=PreparePath(trial,half);
+                if(fitted.Length>0 && DryStreet(BuildRows(fitted,tileAngle,width,start,end),neighbours))
+                    return trial.ToArray();
+            }
+            return path;
+        }
+
         // Rounding two itineraries independently at the last common waypoint
         // moves the split hundreds of metres back along the straight. Follow
         // the through road a little farther, then turn off and rejoin the

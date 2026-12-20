@@ -102,7 +102,11 @@ namespace Orbis.Flat
             material.SetVector(MarketInkId,new Vector4((float)(start/tileAngle),(float)(finish/tileAngle),
                 (float)(middle/tileAngle),(float)(taper/tileAngle)));
             float begin=l>=StreetClass.Arterial?1:0,end=r>=StreetClass.Arterial?1:0;
-            material.SetVector(MarketClassId,new Vector4(begin,end,.72f*Math.Max(begin,end),0));
+            // Sign identifies the actual village lane. Other roads retain
+            // their existing regional stroke at either end of the survey.
+            float lane=l==StreetClass.Lane && left.VillageLaneEnd(a,first,out _)?-1:
+                r==StreetClass.Lane && right.VillageLaneEnd(b,At(1),out _)?1:0;
+            material.SetVector(MarketClassId,new Vector4(begin,end,.72f*Math.Max(begin,end),lane));
             Vector4 Colour(bool rim)
             {
                 var c=CityStreetInk.Colour(StreetClass.Arterial,rim);
