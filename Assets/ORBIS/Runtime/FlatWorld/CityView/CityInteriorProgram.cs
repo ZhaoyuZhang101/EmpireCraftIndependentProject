@@ -156,6 +156,8 @@ namespace Orbis.Flat
                 CityBuildingKind.Quarry or CityBuildingKind.Kiln => CityInteriorUse.Pottery,
                 CityBuildingKind.Pen => CityInteriorUse.Farm,
                 CityBuildingKind.Hearth => CityInteriorUse.Restaurant,
+                CityBuildingKind.Eatery => key%2==0 ? CityInteriorUse.Restaurant :
+                    modern ? CityInteriorUse.Coffee : CityInteriorUse.TeaHouse,
                 CityBuildingKind.Warehouse when modern => key%2==0 ? CityInteriorUse.Parcel : CityInteriorUse.Depot,
                 CityBuildingKind.Warehouse or CityBuildingKind.Airbase or CityBuildingKind.GoldMine => CityInteriorUse.Depot,
                 CityBuildingKind.Rowhouse when key%3==0 => modern ? CityInteriorUse.Coffee : CityInteriorUse.TeaHouse,

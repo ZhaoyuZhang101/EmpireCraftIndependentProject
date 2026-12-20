@@ -84,6 +84,13 @@ namespace Orbis.Flat
         static CivicUse Classify(CityGrowth c,CityLot lot,CityPoint at,out bool mutable)
         {
             mutable=false;
+            if(lot.Buildings.Count==1 && CityAmenities.Is(lot.Buildings[0].Kind))
+                return lot.Buildings[0].Kind switch
+                {
+                    CityBuildingKind.PocketPark=>CivicUse.Park,
+                    CityBuildingKind.Eatery=>CivicUse.Shops,
+                    _=>CivicUse.Civic
+                };
             if(lot.Zone==CityZone.Field)return CivicUse.Farming;
             if(lot.Zone==CityZone.Park)return CivicUse.Park;
             if(lot.Zone==CityZone.Palace || c.IsHistoric(at))return CivicUse.Heritage;
@@ -187,6 +194,20 @@ namespace Orbis.Flat
                     if(b.Landmark==CityLandmarkKind.ForestTower)q.Green+=.38f;
                     if(b.Landmark==CityLandmarkKind.RailHall)q.Transit=1;
                     if(b.Landmark==CityLandmarkKind.Stadium)q.Noise=Math.Max(q.Noise,.68f);
+                }
+                if(lot.Buildings.Count==1 && CityAmenities.Is(lot.Buildings[0].Kind))
+                {
+                    var service=lot.Buildings[0];
+                    // A hoarding provides no shade, food, sanitation or policing.
+                    if(service.Construction!=0 || service.Demolishing)continue;
+                    switch(service.Kind)
+                    {
+                        case CityBuildingKind.PocketPark: q.Green+=.67f;break;
+                        case CityBuildingKind.Recreation: q.Green+=.22f;q.Civic+=.25f;break;
+                        case CityBuildingKind.PublicToilet: q.Civic+=.32f;break;
+                        case CityBuildingKind.Eatery: q.Shops+=.43f;q.Work+=.12f;break;
+                    }
+                    continue;
                 }
                 switch(p.Use)
                 {

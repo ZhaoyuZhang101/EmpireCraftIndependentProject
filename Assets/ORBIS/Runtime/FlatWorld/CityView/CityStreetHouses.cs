@@ -23,11 +23,7 @@ namespace Orbis.Flat
         static readonly ConditionalWeakTable<Mesh,Fittings> fittings = new();
         internal static bool TryFittings(Mesh mesh,out Fittings item) => fittings.TryGetValue(mesh,out item);
 
-        internal static int Variant(CityPoint centre)
-        {
-            uint hash=unchecked((uint)(int)(centre.X*10)*2654435761u ^ (uint)(int)(centre.Y*10)*2246822519u);
-            return (int)((hash^(hash>>13))%6);
-        }
+        internal static int Variant(CityPoint centre) => CityAmenities.Facade(centre);
 
         internal static Mesh Build(string family, int era, CityBuildingKind kind, int variant, bool detailed)
         {

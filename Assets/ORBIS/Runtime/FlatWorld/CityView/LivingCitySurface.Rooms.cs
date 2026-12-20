@@ -74,7 +74,8 @@ namespace Orbis.Flat
         }
 
         static bool HasInterior(CityBuilding b) => b!=null && b.Width>=3.15 && b.Depth>=3.15 &&
-            b.Kind is not (CityBuildingKind.Totem or CityBuildingKind.FishingBoat);
+            b.Kind is not (CityBuildingKind.Totem or CityBuildingKind.FishingBoat or
+                CityBuildingKind.PocketPark or CityBuildingKind.PublicToilet or CityBuildingKind.Recreation);
 
         string Title(CityBuilding b) => !HasInterior(b) ? "" :
             CityInteriorProgram.Describe(ProgramOf(b,b==OpenRoom ? roomLevel : 1)).Name;

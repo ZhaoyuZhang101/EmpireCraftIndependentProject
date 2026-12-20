@@ -195,7 +195,7 @@ namespace Orbis.Flat
                     // The local model origin need not be the lot centre (notably animal pens and kilns).
                     float x = width / Mathf.Max(.001f,bounds.size.x);
                     float z = depth / Mathf.Max(.001f,bounds.size.z);
-                    float y = b.Facility != null || b.Construction > 0 || IsSkyline(b) ? 1 : Mathf.Min(x,z);
+                    float y = b.Facility != null || b.Construction > 0 || IsSkyline(b) || CityAmenities.Is(b.Kind) ? 1 : Mathf.Min(x,z);
                     bool house = StreetHouse(b);
                     if (house) y = Mathf.Clamp(y,.90f,1.13f);
                     var scale = new Vector3(x,y,z);
@@ -232,8 +232,8 @@ namespace Orbis.Flat
                         anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
                     }
                     PlaceStructure(mesh,anchor,rotation,drawScale);
-                    if(!IsSiteWork(b) && Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
-                    if(!IsSiteWork(b) && (frame.PixelsPerMetre>=6f || house && finest))
+                    if(!CityAmenities.Is(b.Kind) && !IsSiteWork(b) && Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
+                    if(!CityAmenities.Is(b.Kind) && !IsSiteWork(b) && (frame.PixelsPerMetre>=6f || house && finest))
                         DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,drawScale);
                     if (primeDetail && house) HouseMesh(b,variant,true);
                     else if(primeDetail && districtOwner==null && plan.Era>=4 && frame.PixelsPerMetre>=2.25f &&
@@ -279,6 +279,18 @@ namespace Orbis.Flat
         Mesh Model(CityBuilding b,int v,bool detail)
         {
             if(IsSiteWork(b))return WorkModel(b,detail);
+            if(CityAmenities.Is(b.Kind))
+            {
+                int style=CityAmenityArt.Style(plan.Era);
+                int version=CityAmenities.Variant(b);
+                var code=(b.Kind,style,version,detail);
+                if(!activeArt.Amenities.TryGetValue(code,out var item))
+                {
+                    activeArt.Amenities[code]=item=CityAmenityArt.Build(b,version,style,detail);
+                    BuiltModel();
+                }
+                return item;
+            }
             if(b.VillageWork!=CountryTrade.None)
                 return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,
                     Math.Max(plan.Era,b.RuralEra),family,detail);

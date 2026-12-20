@@ -3,6 +3,31 @@ using System.Collections.Generic;
 
 namespace Orbis.Flat
 {
+    public sealed partial class CityLayout
+    {
+        HashSet<CityPoint[]> residentialWalks;
+        public bool IsResidentialWalk(CityPoint[] path)=>residentialWalks?.Contains(path)==true;
+
+        internal void AddResidentialWalk(CityPoint start,CityPoint end,CityPoint door,CityPoint axis,uint seed)
+        {
+            var path=new[]{start,end};
+            greenways.Add(path);
+            (residentialWalks??=new HashSet<CityPoint[]>()).Add(path);
+            gardenParts??=new List<CityGardenPart>();
+            heritageIndex??=new CityParcelIndex();
+            heritageIndex.Strip(start,end,3.8,double.PositiveInfinity);
+            // Stagger the two verges and leave the doors at 16 + 14n clear.
+            double distance=(end-door).Length;
+            for(double x=8.5;x<distance-1;x+=14)
+            for(int side=-1;side<=1;side+=2)
+            {
+                uint id=unchecked(seed*2246822519u+(uint)(int)(10*x+side));
+                var point=door+axis*(x+side*.68)+axis.Perp*(2.67*side);
+                gardenParts.Add(new CityGardenPart(point,axis,CityGardenKind.Avenue,1.92,id));
+            }
+        }
+    }
+
     public static class CityAmenities
     {
         public static bool Is(CityBuildingKind kind) =>
@@ -177,7 +202,7 @@ namespace Orbis.Flat
                 return false;
             }
 
-            bool TryPlace(in Front f,CityBuildingKind kind,double w,double d,int floors,double spacing=0)
+            bool TryPlace(in Front f,CityBuildingKind kind,double w,double d,int floors,double spacing=0,bool preview=false)
             {
                 bool civic=Is(kind);
                 bool garden=kind==CityBuildingKind.PocketPark;
@@ -205,6 +230,7 @@ namespace Orbis.Flat
                         var p=middle+u*x+n*y;
                         if(terrain.IsWater(p.X,p.Y) || terrain.IsSteep(p.X,p.Y))return false;
                     }
+                if(preview)return true;
                 var building=new CityBuilding{Kind=kind,Centre=middle,Axis=u,Width=w,Depth=d,Storeys=floors,
                     Footprint=CityGeometry.Quad(middle,u,w*.5,d*.5),Infill=true};
                 var lot=new CityLot{Outline=new List<CityPoint>(test),Frontage=true,Zone=garden?CityZone.Park:zone};
@@ -236,6 +262,73 @@ namespace Orbis.Flat
                 }
             }
 
+            // A neighbourhood walk can reach the middle of a deep block
+            // without adding a vehicle junction or paving over a prior door.
+            readonly List<(Front front,CityBuildingKind kind,double width,double depth,int floors)> row=new();
+            int Courts(int homes)
+            {
+                if(city.Era<3 || homes<4)return homes;
+                int examined=0,limit=Math.Min(96,1+homes/15);
+                var graph=city.Graph;
+                foreach(var f in fronts)
+                {
+                    if(limit==0 || homes<4 || examined>1100)break;
+                    if(f.Road==StreetClass.Trunk || f.Distance>Math.Min(730,Math.Sqrt(people)*2.2))continue;
+                    var n=f.Along.Perp;
+                    var origin=f.Door-n*graph.PavedHalfWidth(f.Road);
+                    var a=f.Door+n*.46;
+                    if(!ClearMouth(f) || occupied.Blocked(a,a+n*31,4.15) || graph.InPaving(a+n*27,4.5))continue;
+                    examined++;
+                    double end=0;
+                    for(double length=30;length<=86;length+=14)
+                    {
+                        var p=f.Door+n*length;
+                        if(!city.Field.Has(p,CityField.Core|CityField.Outer|CityField.Grid|CityField.Urban|CityField.Super))break;
+                        var rectangle=CityGeometry.Quad((a+p)*.5,n,(p-a).Length*.5,3.86);
+                        if(occupied.Blocked(a,p,3.96) || green.Blocked(a,p,3.96) ||
+                            CityLayout.OnRoad(graph,rectangle) || city.Site.Interferes(rectangle) ||
+                            city.StandingMasonry?.Occupies(rectangle)==true ||
+                            !CityLayout.OnLand(city,(a+p)*.5,rectangle) || !CityLayout.GroundOnBank(city,rectangle))break;
+                        end=length;
+                    }
+                    if(end<30)continue;
+
+                    row.Clear();
+                    double last=0;
+                    for(int i=0;16+14*i<=end && row.Count<homes;i++)
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        var p=f.Door+n*(16+14*i);
+                        uint rank=unchecked((uint)CityRng.Hash(city.Site.Seed,(long)(p.X*10)+sign,(long)(p.Y*10)));
+                        var pad=new Front(p+n.Perp*(sign*3.88),n*sign,f.Distance,StreetClass.Lane,rank);
+                        bool terrace=city.Era>=4 && rank%4!=0;
+                        var kind=terrace?CityBuildingKind.Rowhouse:CityBuildingKind.House;
+                        double w=terrace?10.9:sizes.Width[(int)kind], d=terrace?10.2:sizes.Depth[(int)kind];
+                        int floors=terrace && city.Era>=5?3:terrace?2:1;
+                        if(w>12.2 || !TryPlace(pad,kind,w,d,floors,preview:true))continue;
+                        row.Add((pad,kind,w,d,floors));
+                        last=16+i*14;
+                        if(row.Count==homes)break;
+                    }
+                    if(row.Count<3 || last<30)continue;
+                    foreach(var unit in row)
+                        if(TryPlace(unit.front,unit.kind,unit.width,unit.depth,unit.floors))homes--;
+                    var finish=f.Door+n*Math.Min(end,last+3.6);
+                    occupied.Strip(a,finish,3.88,double.PositiveInfinity);
+                    sheet.AddResidentialWalk(origin,finish,f.Door,n,f.Rank);
+                    limit--;
+                }
+                return homes;
+
+                bool ClearMouth(in Front f)
+                {
+                    // Bends, crossings, transit stops and the flared end of a
+                    // cul-de-sac need the whole pavement width.
+                    var p=f.Door-f.Along.Perp*graph.PavedHalfWidth(f.Road);
+                    return graph.FindNode(p,Math.Max(9,graph.PavedHalfWidth(f.Road)+5))<0;
+                }
+            }
+
             public void Fill()
             {
                 if(exists)return;
@@ -243,13 +336,13 @@ namespace Orbis.Flat
                 if(fronts.Count==0)return;
                 // Large uses need the widest gaps. Reserve a small, dispersed
                 // share first, leaving narrow and medium plots for dwellings.
-                int wards=Math.Clamp((int)Math.Round(Math.Sqrt(people)/4.2),1,240);
-                Service(CityBuildingKind.PocketPark,wards,85);
-                Service(CityBuildingKind.Recreation,Math.Max(1,wards*2/3),109);
-                Service(CityBuildingKind.Eatery,wards*3/2,66);
-                Service(CityBuildingKind.PublicToilet,Math.Max(1,wards/3),152);
+                int homes=Courts(HousingPlots(city.Era,people));
+                int wards=Math.Clamp((int)Math.Round(Math.Sqrt(people)/6.7),1,190);
+                Service(CityBuildingKind.PocketPark,wards,126);
+                Service(CityBuildingKind.Recreation,Math.Max(1,wards*2/3),137);
+                Service(CityBuildingKind.Eatery,wards*3/2,87);
+                Service(CityBuildingKind.PublicToilet,Math.Max(1,wards/3),194);
 
-                int homes=HousingPlots(city.Era,people);
                 foreach(var f in fronts)
                 {
                     if(homes<=0)break;

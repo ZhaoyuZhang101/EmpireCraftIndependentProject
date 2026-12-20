@@ -499,6 +499,7 @@ namespace Orbis.Flat
                 result.City = city; result.Layout = CityLayout.Build(city, modelSizes, facilities);
                 if (existing==null) result.Layout.FinishApproaches(city);
                 result.Layout.SurveyCountryPost(city,citySite.CountryClaim);
+                CityAmenities.Place(city,result.Layout,modelSizes);
                 if(planning!=null)
                     result.Assessment=ZoningAndLandValueEngine.Survey(city,result.Layout,planning,true,market);
             }

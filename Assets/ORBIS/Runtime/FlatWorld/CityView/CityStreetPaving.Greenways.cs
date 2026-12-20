@@ -40,6 +40,11 @@ namespace Orbis.Flat
                     var axis=(p-last).Normalized;double length=(p-last).Length;
                     if(length<.05)continue;
                     var mid=(p+last)*.5;
+                    if(layout.IsResidentialWalk(spine))
+                    {
+                        var border=CityGeometry.Quad(mid,axis,length*.5,3.82);
+                        Floor(new List<CityPoint>(border),.041f,C(121,151,89),Surface.Grass,axis);
+                    }
                     var path=CityGeometry.Quad(mid,axis,length*.5+.08,1.29);
                     var curb=CityGeometry.Quad(mid,axis,length*.5+.08,1.45);
                     Floor(new List<CityPoint>(curb),.045f,C(132,124,102),Surface.Setts,axis);

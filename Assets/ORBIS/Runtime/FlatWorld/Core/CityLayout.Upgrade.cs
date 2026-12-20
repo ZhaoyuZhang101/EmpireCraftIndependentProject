@@ -490,6 +490,7 @@ namespace Orbis.Flat
                 result.Ground.AddRange(source.Ground);
                 result.Bridges.AddRange(source.Bridges);
                 result.greenways.AddRange(source.greenways);
+                result.residentialWalks=source.residentialWalks;
                 // Publish only facilities that actually stand this shift.
                 // A private house being replaced is painted as a work site.
                 Copy(source,open,true);

@@ -28,6 +28,17 @@ namespace Orbis.Flat
 
         Mesh PlotMesh(CityGrowth city,CityBuilding b,int variant,uint key,bool entrance)
         {
+            if(CityAmenities.Is(b.Kind))
+            {
+                int style=CityAmenityArt.Style(city.Era),v=CityAmenities.Variant(b);
+                var code=(b.Kind,style,v);
+                if(!cottages.TryGetValue(code,out var item))
+                {
+                    cottages[code]=item=CityAmenityArt.Build(b,v,style,false);
+                    meshes.Add(item);
+                }
+                return item;
+            }
             if(b.VillageWork!=CountryTrade.None)
                 return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,
                     Math.Max(city.Era,b.RuralEra),family,false);
@@ -84,7 +95,7 @@ namespace Orbis.Flat
             bool large=CityLandmarkSpec.Fits(b,city.Era) || b.Kind is CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Highrise
                 or CityBuildingKind.Factory or CityBuildingKind.Warehouse || b.Landmark!=CityLandmarkKind.None ||
                 CityLandmarkPlanner.AdaptedShop(b);
-            float y=large?1:house && b.ContractIndex<0?Mathf.Clamp(Mathf.Min(x,z),.90f,1.13f):Mathf.Min(x,z);
+            float y=large || CityAmenities.Is(b.Kind)?1:house && b.ContractIndex<0?Mathf.Clamp(Mathf.Min(x,z),.90f,1.13f):Mathf.Min(x,z);
             var scale=new Vector3(x,y,z);
             var foot=P(b.Centre,.12f);
             var position=foot;
@@ -118,7 +129,7 @@ namespace Orbis.Flat
             }
             // The silhouette of a landmark or a preserved civic hall should
             // not turn into an anonymous cuboid at the district LOD switch.
-            if(palace || b.VillageWork!=CountryTrade.None || b.Kind==CityBuildingKind.Hall ||
+            if(palace || CityAmenities.Is(b.Kind) || b.VillageWork!=CountryTrade.None || b.Kind==CityBuildingKind.Hall ||
                 b.Landmark!=CityLandmarkKind.None || entrance)
             {
                 prominent.Add(mesh);

@@ -15,6 +15,7 @@ namespace Orbis.Flat
             internal readonly Mesh[] Houses=new Mesh[4*HousesPerLevel];
             internal Mesh[] Rural;
             internal readonly Dictionary<int,Mesh> Walls=new();
+            internal readonly Dictionary<(CityBuildingKind,int,int,bool),Mesh> Amenities=new();
             internal readonly Dictionary<(CityYardKind,int,TownArchitecture.YardCraft,int,bool),Mesh> Yards=new();
             internal readonly Dictionary<(CityPlazaPart,int,int,bool),Mesh> Plaza=new();
             // Shared prototypes are borrowed from TownArchitecture.
@@ -67,6 +68,7 @@ namespace Orbis.Flat
             foreach(var mesh in art.Houses)ReleaseModel(mesh);
             if(art.Rural!=null)foreach(var mesh in art.Rural)ReleaseModel(mesh);
             foreach(var mesh in art.Walls.Values)ReleaseModel(mesh);
+            foreach(var mesh in art.Amenities.Values)ReleaseModel(mesh);
             foreach(var mesh in art.Yards.Values)ReleaseModel(mesh);
             foreach(var mesh in art.Plaza.Values)ReleaseModel(mesh);
             art.Shared.Clear();
