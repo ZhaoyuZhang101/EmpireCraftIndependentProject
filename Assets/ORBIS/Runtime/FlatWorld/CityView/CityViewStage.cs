@@ -820,8 +820,15 @@ namespace Orbis.Flat
                 Graphics.DrawMeshInstanced(draw.mesh, 0, modelMaterial, draw.matrix, 1, instanceBlock, ShadowCastingMode.Off, false, StageLayer, stageCam);
             if (pioneer != null) DrawPioneer();
             DetailedBuckets = detailed;
-            stageCam.Render();
-            Graphics.Blit(sceneTexture, renderTexture, resolveMaterial);
+            // A panorama is nested in the world/UI pass. Blit changes the
+            // active target, including when this preview closes in this tick.
+            var previous=RenderTexture.active;
+            try
+            {
+                stageCam.Render();
+                Graphics.Blit(sceneTexture, renderTexture, resolveMaterial);
+            }
+            finally { RenderTexture.active=previous; }
         }
 
         internal static void Free(UnityEngine.Object item)
@@ -835,6 +842,8 @@ namespace Orbis.Flat
             if (disposed) return;
             disposed = true;
             Clear();
+            if(stageCam)stageCam.targetTexture=null;
+            if(RenderTexture.active==renderTexture || RenderTexture.active==sceneTexture)RenderTexture.active=null;
             if (renderTexture) { renderTexture.Release(); Free(renderTexture); }
             if (sceneTexture) { sceneTexture.Release(); Free(sceneTexture); }
             if (material) Free(material);

@@ -262,6 +262,7 @@ namespace Orbis.Flat
                 CheckVisibleTransfer(view,gate.Centre,original);
                 var tip=view.ProbeStandard.Cloth.vertices.OrderByDescending(p=>Vector3.Dot(p,view.ProbeWind)).First();
                 Check(Vector3.Dot(tip,view.ProbeWind)>1.75f,"cloth failed to follow crosswind");
+                var savedTarget=RenderTexture.active;
                 using(var stage=new CityViewStage(1600,900))
                 {
                     stage.SetGateNation(site,demo);
@@ -269,6 +270,7 @@ namespace Orbis.Flat
                     stage.FromPlan(gate.Centre,17);
                     stage.Orbit((float)Math.Atan2(-view.ProbeWind.z,view.ProbeWind.x)*Mathf.Rad2Deg,-29);
                     stage.Tick();
+                    Check(RenderTexture.active==savedTarget,"gate preview leaked its draw target");
                     Check(stage.DetailedBuckets>0,"panorama missing detailed gate");
                     CheckFlagPixels(stage.ProbeStandard,site.City,"panorama");
                     ChronicleShot(stage,"gate-nation-panorama");
@@ -278,6 +280,7 @@ namespace Orbis.Flat
                     Report($"FLAG panorama overview retained={attached} distance={stage.Distance:F1}");
                     Check(farVertices is >0 and <=768 && attached,"distant flag missing, detached or over budget");
                 }
+                Check(RenderTexture.active==savedTarget,"gate preview released the active target");
                 WriteEnsign(FlagSource(site.City),"gate-nation-source");
                 app.World.Day+=.5;
                 view.ProbeWind=-view.ProbeWind;
