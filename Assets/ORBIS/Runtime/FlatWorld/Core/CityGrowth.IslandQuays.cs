@@ -6,6 +6,92 @@ namespace Orbis.Flat
     public sealed partial class CityGrowth
     {
         bool inspectedIslandQuays;
+        int surveyedQuayEra;
+        bool workingQuay;
+
+        // A scheduled passenger stop is optional in a port. In towns
+        // without one, reserve a compact goods yard behind a connected
+        // waterfront grid. Leave subdivision and the actual warehouse
+        // footprints to the same layout and land checks as railway works.
+        internal bool ReserveWorkingQuay()
+        {
+            if(Era<4 || surveyedQuayEra>=Era || workingQuay || Contracts!=null ||
+               !double.IsNaN(RailBearing) || Site.Twins.Length!=0 ||
+               Site.Terrain is not ICityRoadSurvey || Graph.Survey is not ICityCoastalGround)return false;
+            surveyedQuayEra=Era;
+            var g=Graph;
+            var main=ConnectedToCentre();
+            if(main==null)return false;
+            const byte keep=CityField.Core|CityField.Outer|CityField.Park;
+            double best=double.PositiveInfinity;
+            int anchor=-1;
+            foreach(var n in g.Nodes)
+            {
+                if(!main[n.Id] || !Field.Has(n.P,CityField.Grid) || Field.Has(n.P,keep) ||
+                   Field.WaterDistanceAt(n.P)>145 || IsHistoric(n.P))continue;
+                int roads=0;
+                bool local=false;
+                foreach(int id in n.Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e.Bridge || e.Class>StreetClass.Arterial)continue;
+                    roads++;
+                    if(e.Class==StreetClass.Street && e.Era==4)local=true;
+                }
+                if(!local || roads<3)continue;
+                double score=Math.Abs(Field.WaterDistanceAt(n.P)-65)+(n.P-C).Length*.15+(roads==3?0:70);
+                if(score>=best || g.Reserves?.Blocked(n.P,n.P,14)==true)continue;
+                anchor=n.Id;best=score;
+            }
+            if(anchor<0)return false;
+            var at=g.P(anchor);
+            // An island's entire new ward can be just a few hectares.
+            // Keep most of its ground available for homes and shops.
+            double radius=Math.Min(94,Math.Sqrt(Field.Area(CityField.Grid)*.4/Math.PI));
+            if(radius<32)return false;
+            int reach=(int)Math.Ceiling(radius/Field.Cell);
+            for(int y=-reach;y<=reach;y++)
+            for(int x=-reach;x<=reach;x++)
+            {
+                int k=Field.Index(at+new CityPoint(x,y)*Field.Cell);
+                if(k<0 || (Field.Flags[k]&keep)!=0 || (Field.Flags[k]&CityField.Grid)==0 ||
+                   Field.Water[k] || Field.Steep[k] || Field.WaterDistance[k]<22)continue;
+                var p=Field.CentreOf(k);
+                if((p-at).Length>radius || IsHistoric(p) || !DryLine(at,p) ||
+                   g.Survey.IsWater(p.X,p.Y) || g.Survey.StopRoad(p.X,p.Y) ||
+                   g.Reserves?.Blocked(p,p,Field.Cell*.71)==true)continue;
+                Field.Set(k,CityField.Industry);
+                workingQuay=true;
+            }
+            return workingQuay;
+        }
+
+        bool[] ConnectedToCentre()
+        {
+            var g=Graph;
+            int home=-1;
+            double nearest=double.PositiveInfinity;
+            foreach(var n in g.Nodes)
+                if((n.P-C).Length<nearest && g.StreetDegree(n.Id)>0)
+                {home=n.Id;nearest=(n.P-C).Length;}
+            if(home<0)return null;
+            var reached=new bool[g.Nodes.Count];
+            var pending=new Queue<int>();
+            reached[home]=true;pending.Enqueue(home);
+            while(pending.Count>0)
+            {
+                int node=pending.Dequeue();
+                foreach(int id in g.Nodes[node].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                    int next=e.A==node?e.B:e.A;
+                    if(reached[next])continue;
+                    reached[next]=true;pending.Enqueue(next);
+                }
+            }
+            return reached;
+        }
 
         // A radial survey can miss a short strait entirely when its normal
         // points away from town. At the start of the last era, also look
@@ -17,24 +103,8 @@ namespace Orbis.Flat
             if(inspectedIslandQuays || Era!=5 || Site.Twins.Length!=0 ||
                Site.Terrain is not ICityRoadSurvey || g.Survey is not ICityCoastalGround coast)return false;
             inspectedIslandQuays=true;
-            var district=new int[g.Nodes.Count];
-            int home=-1;
-            double nearest=double.PositiveInfinity;
-            foreach(var n in g.Nodes)
-            {
-                int i=district[n.Id]=n.Id;
-                if(g.StreetDegree(i)==0 || (n.P-C).Length>=nearest)continue;
-                home=i;nearest=(n.P-C).Length;
-            }
-            if(home<0)return false;
-            int Root(int n)
-            {
-                while(district[n]!=n)n=district[n]=district[district[n]];
-                return n;
-            }
-            foreach(var e in g.Edges)
-                if(e.Alive && e.Class!=StreetClass.Rail)district[Root(e.A)]=Root(e.B);
-            int main=Root(home);
+            var main=ConnectedToCentre();
+            if(main==null)return false;
             const StreetClass kind=StreetClass.Arterial;
             double half=g.PavedHalfWidth(kind),spacing=CityBridgeLandings.Spacing(g);
             double best=double.PositiveInfinity;
@@ -59,14 +129,14 @@ namespace Orbis.Flat
             foreach(var e in g.Edges)
             {
                 if(!e.Alive || e.Era!=4 || e.Bridge || e.Class!=StreetClass.Street ||
-                   Root(e.A)==main || g.StreetDegree(e.A)<3 && g.StreetDegree(e.B)<3)continue;
+                   main[e.A] || g.StreetDegree(e.A)<3 && g.StreetDegree(e.B)<3)continue;
                 var a=g.PA(e);var b=g.PB(e);var quay=(b-a).Normalized;
                 double len=(b-a).Length,neck=half+g.PavedHalfWidth(e.Class)+5;
                 if(len<Math.Max(80,2*neck))continue;
                 foreach(int id in g.EdgesNear(a,b,394))
                 {
                     var road=g.Edges[id];
-                    if(road.Class!=kind || road.Bridge || Root(road.A)!=main)continue;
+                    if(road.Class!=kind || road.Bridge || !main[road.A])continue;
                     Offer(road.A);Offer(road.B);
                     void Offer(int node)
                     {

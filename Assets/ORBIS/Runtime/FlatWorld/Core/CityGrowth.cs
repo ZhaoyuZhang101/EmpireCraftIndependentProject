@@ -199,6 +199,7 @@ namespace Orbis.Flat
                 // A junction can become a bend when its third, temporary
                 // arm is withdrawn. Each pass only reduces design width.
                 while(LimitBends()!=0){}
+                ReserveWorkingQuay();
             }
             RestampUrban();
             if(Themed)

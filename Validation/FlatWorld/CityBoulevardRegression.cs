@@ -48,6 +48,7 @@ internal static class CityBoulevardRegression
         CheckUnservedFragments();
         CheckOccupiedWard();
         CheckIslandQuay();
+        CheckWorkingQuay();
         NoEmptyRimEarLoops();
         CheckWardFronts();
         CheckVacantCorners();
@@ -209,6 +210,44 @@ internal static class CityBoulevardRegression
             if(city.JoinIslandQuays() || !bytes.SequenceEqual(g.Encode()) ||
                !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
                 throw new Exception("duplicate or unstable island access");
+        }
+    }
+
+    static void CheckWorkingQuay()
+    {
+        foreach(string mode in new[]{"open","reverse","dry","island","old","park","rail","reserved","short"})
+        {
+            var coast=new Strait{Test=mode};
+            var city=new CityGrowth(new CitySite{Terrain=coast,HalfExtent=670,
+                PassengerCorridors=Array.Empty<CityPoint>()}){Era=5};
+            var g=city.Graph;
+            var axis=new CityPoint(1,0);
+            var p=new CityPoint(80,-55);var corner=p+new CityPoint(0,-108);
+            void Road(CityPoint a,CityPoint b,StreetClass kind=StreetClass.Street)=>
+                g.InsertSurveyed(mode=="reverse"?b:a,mode=="reverse"?a:b,kind,4);
+            if(mode!="island")Road(default,p,StreetClass.Arterial);
+            else{Road(default,axis*(-80));Road(p-axis*60,p);}
+            Road(p,p+axis*(mode=="short"?18:116));
+            if(mode!="short")
+            {
+                Road(p,corner);Road(corner,corner+axis*116);Road(corner+axis*116,p+axis*116);
+            }
+            var ward=CityGeometry.Quad(p,axis,150,140);
+            city.Field.FillPolygon(CityField.Grid|CityField.Urban,ward);
+            if(mode=="old")city.Field.FillPolygon(CityField.Core,ward);
+            if(mode=="park")city.Field.FillPolygon(CityField.Park,ward);
+            if(mode=="reserved")(g.Reserves=new CityParcelIndex()).Add(ward);
+            if(mode=="rail")city.RailBearing=.4;
+            var streets=g.Encode();
+            bool expected=mode is "open" or "reverse";
+            if(city.ReserveWorkingQuay()!=expected || city.ReserveWorkingQuay() ||
+               !streets.SequenceEqual(g.Encode()) || (city.Field.Count(CityField.Industry)>0)!=expected)
+                throw new Exception("wrong industrial reservation in "+mode);
+            var layout=CityLayout.Build(city);
+            var buildings=layout.Lots.Where(l=>l.Zone==CityZone.Industry).SelectMany(l=>l.Buildings).ToArray();
+            if(buildings.Any()!=expected || buildings.Any(b=>b.Kind is not (CityBuildingKind.Factory or CityBuildingKind.Warehouse) ||
+               !CityLayout.OnLand(city,b.Centre,b.Footprint) || CityLayout.OnRoad(g,b.Footprint)))
+                throw new Exception("warehouses lost access or built over water in "+mode);
         }
     }
 
