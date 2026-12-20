@@ -68,7 +68,15 @@ namespace Orbis.Flat
                 if(survey.eaves<(float)survey.limit)trimmed++;
                 checkedRoots++;
             }
-            return $"ENTRY EAVES #{key} checked={checkedRoots} shorter={shorter} nearby={trimmed} stale={stale}";
+            bool single=yardIndexed && drawn.Count==1;
+            if(single)
+            {
+                var tree=drawn[0];
+                var expected=tree.Batch.Street==null ? default : YardFoot(tree);
+                if(!onlyYardRoot.Equals(expected))
+                    throw new InvalidOperationException("stale solitary courtyard trunk "+key);
+            }
+            return $"ENTRY EAVES #{key} checked={checkedRoots} shorter={shorter} nearby={trimmed} stale={stale} single={single}";
         }
 
         internal string CheckFirstTrees(int key,bool compare)
