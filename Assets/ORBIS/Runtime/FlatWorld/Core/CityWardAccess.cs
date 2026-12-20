@@ -18,9 +18,15 @@ namespace Orbis.Flat
             var g=city.Graph;
             var addresses=new CityParcelIndex();
             var lots=new CityParcelIndex();
+            var protectedGround=new CityParcelIndex();
             foreach(var lot in Lots)
             {
-                if(lot.Outline?.Count>=3)lots.Add(lot.Outline.ToArray());
+                if(lot.Outline?.Count>=3)
+                {
+                    var shape=lot.Outline.ToArray();
+                    lots.Add(shape);
+                    if(lot.Zone is CityZone.Park or CityZone.Palace or CityZone.Field)protectedGround.Add(shape);
+                }
                 foreach(var b in lot.Buildings)
                     if(b.Kind!=CityBuildingKind.FishingBoat)addresses.Add(b.Footprint);
             }
@@ -69,7 +75,9 @@ namespace Orbis.Flat
                     var e=g.Edges[id];
                     if(!e.Alive || e.A!=n || e.Class==StreetClass.Rail)continue;
                     if(e.Era>1 || e.Class!=StreetClass.Lane || e.Bridge)oldApproach=false;
-                    if(e.Bridge || e.Class>=StreetClass.Expressway)continue;
+                    // Count homes on the outside of a bypass as well.
+                    // Join still admits only ordinary street junctions.
+                    if(e.Bridge)continue;
                     var a=g.PA(e);var b=g.PB(e);
                     if(addresses.Blocked(a,b,g.PavedHalfWidth(e.Class)+11))
                     {
@@ -202,7 +210,23 @@ namespace Orbis.Flat
                 StreetClass kind=StreetClass.Lane)
             {
                 double half=g.PavedHalfWidth(kind)+.36;
-                if(property.Blocked(a,b,half) || lots.Blocked(a,b,half) ||
+                // An old plot outline can extend into a newer paved
+                // turning head. Link the two centre lines only if the
+                // connector and its kerbs fit wholly inside that head.
+                // Occupied footprints and public grounds remain reserved.
+                bool WithinApron()
+                {
+                    if(start<0 || kind!=StreetClass.Lane || g.Degree(start)!=1 ||
+                       protectedGround.Blocked(a,b,half))return false;
+                    foreach(int id in g.Nodes[start].Edges)
+                    {
+                        var arm=g.Edges[id];
+                        if(arm.Alive && !arm.Bridge && arm.Class<StreetClass.Expressway &&
+                           (b-a).Length+half<=g.PavedHalfWidth(arm.Class))return true;
+                    }
+                    return false;
+                }
+                if(property.Blocked(a,b,half) || lots.Blocked(a,b,half) && !WithinApron() ||
                    g.Reserves?.Blocked(a,b,half)==true || heritageIndex?.Blocked(a,b,half)==true ||
                    city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<30)return false;
                 foreach(int id in g.EdgesNear(a,b,half+18))

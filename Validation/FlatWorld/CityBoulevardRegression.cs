@@ -47,6 +47,8 @@ internal static class CityBoulevardRegression
         CheckClippedBypass();
         CheckUnservedFragments();
         CheckOccupiedWard();
+        CheckWardAprons();
+        CheckBypassHomes();
         CheckIslandQuay();
         CheckWorkingQuay();
         CheckRingWidths();
@@ -540,6 +542,83 @@ internal static class CityBoulevardRegression
             if(layout.FinishApproaches(city)!=0 || !g.Encode().SequenceEqual(bytes) ||
                 !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
                 throw new Exception("occupied ward shifted on reprint "+limit);
+        }
+    }
+
+    static void CheckWardAprons()
+    {
+        // A surveyed lot outline can overlap an existing turning head.
+        // The new lane must not consume even a sliver of vacant ground.
+        foreach(string mode in new[]{"paved","outside","house","park","field","palace","protected"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new WardTerrain(),HalfExtent=500}){Era=5};
+            var g=city.Graph;g.PlanEra=5;
+            var a=new CityPoint(0,-172);var b=new CityPoint(0,172);
+            g.InsertPolyline(new[]{a,default,b},StreetClass.Lane,2);
+            g.InsertPolyline(new[]{a,new CityPoint(-190,-172),new CityPoint(-190,172),b},StreetClass.Trunk,0);
+            city.Walls.Add(new CityWall{Demolished=true,RingStreet=new(){a,default,b}});
+            var tip=new CityPoint(mode=="outside"?2.4:1.4,0);
+            var end=tip+new CityPoint(70,0);
+            g.Insert(reverse?end:tip,reverse?tip:end,StreetClass.Street,4);
+            var layout=new CityLayout();
+            var rim=CityGeometry.Quad(new CityPoint(2,0),new CityPoint(1,0),1,122);
+            var plot=new CityLot{Zone=mode=="park"?CityZone.Park:mode=="field"?CityZone.Field:
+                mode=="palace"?CityZone.Palace:CityZone.Industry,Outline=rim.ToList()};
+            layout.Lots.Add(plot);
+            var home=new CityLot{Zone=CityZone.Industry};
+            var p=new CityPoint(42,14);
+            home.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.Workshop,Centre=p,Width=12,Depth=8,
+                Footprint=CityGeometry.Quad(p,new CityPoint(1,0),6,4)});
+            layout.Lots.Add(home);
+            if(mode=="house")plot.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.House,
+                Centre=new CityPoint(2,0),Width=2,Depth=8,Footprint=CityGeometry.Quad(new CityPoint(2,0),new(1,0),1,4)});
+            if(mode=="protected")(g.Reserves=new CityParcelIndex()).Add(rim);
+            int before=g.Edges.Count;
+            layout.FinishApproaches(city);
+            var links=g.Edges.Skip(before).Where(e=>e.Alive).ToArray();
+            if(!g.Connected(g.FindNode(tip,.01),g.FindNode(end,.01)) ||
+               (mode=="paved"?(links.Length!=1 || links[0].Class!=StreetClass.Lane ||
+                !g.Connected(g.FindNode(tip,.01),g.FindNode(default,.01))):links.Length!=0))
+                throw new Exception($"paved ward head {mode} reverse={reverse} made={links.Length}");
+            if(layout.FinishApproaches(city)!=0)throw new Exception("paved ward head shifted on reopen");
+        }
+    }
+
+    static void CheckBypassHomes()
+    {
+        // The occupied edge of the loop is a motorway. Only an ordinary
+        // cross street may carry the access, even when there are no tips.
+        foreach(string mode in new[]{"occupied","empty","motorway"})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new WardTerrain(),HalfExtent=500}){Era=5};
+            var g=city.Graph;g.PlanEra=5;
+            var a=new CityPoint(0,-174);var b=new CityPoint(0,174);
+            g.InsertPolyline(new[]{a,default,b},StreetClass.Arterial,2);
+            g.InsertPolyline(new[]{a,new CityPoint(-182,-174),new CityPoint(-182,0),
+                new CityPoint(-182,174),b},StreetClass.Trunk,0);
+            city.Walls.Add(new CityWall{Demolished=true,RingStreet=new(){a,default,b}});
+            var south=new CityPoint(193,-72);var north=new CityPoint(193,72);
+            g.InsertPolyline(new[]{south,new CityPoint(83,-72),new CityPoint(83,0),
+                new CityPoint(83,72),north},mode=="motorway"?StreetClass.Expressway:StreetClass.Street,5);
+            g.Insert(north,south,StreetClass.Expressway,5);
+            var layout=new CityLayout();
+            if(mode!="empty")
+            {
+                var home=new CityLot{Zone=CityZone.Suburb};
+                var p=new CityPoint(215,0);
+                home.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.House,Centre=p,Width=8,Depth=10,
+                    Footprint=CityGeometry.Quad(p,new CityPoint(1,0),4,5)});
+                layout.Lots.Add(home);
+            }
+            int before=g.Edges.Count;
+            layout.FinishApproaches(city);
+            var links=g.Edges.Skip(before).Where(e=>e.Alive && e.Class<=StreetClass.Street).ToArray();
+            if(g.Degree(g.FindNode(south,.01))!=2 || g.Degree(g.FindNode(north,.01))!=2 ||
+                (mode=="occupied"?(links.Length!=1 || links[0].Bridge ||
+                    Math.Abs((g.PA(links[0])-g.PB(links[0])).Length-83)>.01):g.Edges.Count!=before))
+                throw new Exception($"occupied bypass loop {mode} made={links.Length}");
+            if(layout.FinishApproaches(city)!=0)throw new Exception("second approach to bypass homes");
         }
     }
 
