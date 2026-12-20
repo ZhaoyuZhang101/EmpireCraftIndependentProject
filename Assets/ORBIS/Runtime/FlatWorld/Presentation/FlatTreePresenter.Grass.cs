@@ -254,8 +254,12 @@ namespace Orbis.Flat
         {
             if(grassGroups[key]!=null)return grassGroups[key];
             using var measure=buildGrassMesh.Auto();
+            ProfileFirstPlant(FirstPlant.GrassLookup,true);
             var shape=firstForms?.FirstMeadow(key);
+            ProfileFirstPlant(FirstPlant.GrassLookup,false);
+            ProfileFirstPlant(FirstPlant.GrassBind,true);
             var mesh=shape?.Upload() ?? FlatGrassModels.Build(key%6>=3,key%3,key%12>=6,key>=12);
+            ProfileFirstPlant(FirstPlant.GrassBind,false);
             if(shape!=null)TraceFirstMeadow(key);
             return grassGroups[key]=new Group{Mesh=mesh};
         }

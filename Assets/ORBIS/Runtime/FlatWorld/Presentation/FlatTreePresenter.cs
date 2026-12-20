@@ -263,6 +263,8 @@ namespace Orbis.Flat
         static readonly Unity.Profiling.ProfilerMarker buildTreeMesh=new("ORBIS.Plants.Mesh");
         // Implemented only by the isolated render probe.
         partial void ProfilePlantRebuild(bool grass,bool begin);
+        internal enum FirstPlant { Trunk,Clearance,Ground,Signals,YardEaves,YardMesh,GrassLookup,GrassBind }
+        partial void ProfileFirstPlant(FirstPlant field,bool begin);
         void PrepareView(bool vegetationVisible,bool preCull=false)
         {
             if(disposed||!nav||!camera)return;
@@ -642,7 +644,10 @@ namespace Orbis.Flat
                 // street clip still belongs to the previous wheel position.
                 // Keep physical height independent of both screen scales.
                 metres=heightInTiles*streetMetres;
-                if(!StreetPlant(tree,location,metres,variation,fill,out planting))return;
+                ProfileFirstPlant(FirstPlant.Trunk,true);
+                bool admitted=StreetPlant(tree,location,metres,variation,fill,out planting);
+                ProfileFirstPlant(FirstPlant.Trunk,false);
+                if(!admitted)return;
             }
             float scale=heightInTiles*tileAngle,yaw=variation*Mathf.PI*2;
             var at=planting.Point;

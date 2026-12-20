@@ -155,6 +155,7 @@ namespace Orbis.Flat
                     Mathf.Max(radius/streetMetres,height/streetMetres*StreetCrownRatio(tree.Species)),footing.Revision)))
             {
                 footing=new StreetFooting { Point=footing.Point,Radius=radius,Surveyed=true };
+                ProfileFirstPlant(FirstPlant.Clearance,true);
                 footing.Blocked=roadCover?.Covers(where,footing.Radius/streetMetres)==true;
                 if(!footing.Blocked)
                 {
@@ -163,6 +164,7 @@ namespace Orbis.Flat
                         FitStreetCrown(roadCover,where,height/streetMetres,StreetCrownRatio(tree.Species),
                             variation*Mathf.PI*2,nearbyWalls,out footing.WallA,out footing.WallB);
                 }
+                ProfileFirstPlant(FirstPlant.Clearance,false);
                 update=true;
             }
             else if(footing.Revision!=roadRevision)update=true;
@@ -178,8 +180,10 @@ namespace Orbis.Flat
                     if(roadCover!=null)FitStreetCrown(roadCover,where,height/streetMetres,reach,
                         yaw,nearbyWalls,out footing.WallA,out footing.WallB);
                 }
+                ProfileFirstPlant(FirstPlant.Signals,true);
                 footing.Trimmed=street.FitStreetSight(footing.Point,height,height*reach,yaw+footing.North,
                     ref footing.WallA,ref footing.WallB);
+                ProfileFirstPlant(FirstPlant.Signals,false);
                 footing.SightRevision=treeSights;
                 update=true;
             }
@@ -189,8 +193,12 @@ namespace Orbis.Flat
                 if(streetRoots.Count>=8192)streetRoots.Clear();
                 streetRoots[key]=footing;
             }
-            return !footing.Blocked && street.CanRoot(where,footing.Point,footing.Radius,height) &&
+            if(footing.Blocked)return false;
+            ProfileFirstPlant(FirstPlant.Ground,true);
+            bool clear=street.CanRoot(where,footing.Point,footing.Radius,height) &&
                 !street.MasksFloor(footing.Point,height,height*.62f,height*.62f,new CityPoint(1,0));
+            ProfileFirstPlant(FirstPlant.Ground,false);
+            return clear;
         }
 
         int treeNeighbours,workRoots,treeSights;
@@ -445,8 +453,10 @@ namespace Orbis.Flat
             if(!yardSurvey.TryGetValue(address,out var survey) || survey.limit<limit ||
                 (survey.revision!=yardRevision && yardCover?.ChangedNear(where,.08,survey.revision)==true))
             {
+                ProfileFirstPlant(FirstPlant.YardEaves,true);
                 survey=((float)(yardCover?.RoofClearance(where,limit) ?? limit),GeographicNorth(where),
                     yardRevision,0,default,default,limit);
+                ProfileFirstPlant(FirstPlant.YardEaves,false);
                 if(yardSurvey.Count>=4096)yardSurvey.Clear();
                 yardSurvey[address]=survey;
             }
@@ -469,10 +479,12 @@ namespace Orbis.Flat
             int key=first+(close?1:0);
             if (!courtyardTrees.TryGetValue(key,out var group))
             {
+                ProfileFirstPlant(FirstPlant.YardMesh,true);
                 var shape=firstForms?.Find(species,variant,close,false,true,false) ??
                     FlatTreeModels.Build(species,variant,close,false,true);
                 group=new Group { Shape=shape,Mesh=shape.Upload(species+" courtyard") };
                 courtyardTrees.Add(key,group);
+                ProfileFirstPlant(FirstPlant.YardMesh,false);
             }
             int k=group.Count/BatchSize,i=group.Count%BatchSize;
             if(k==group.Batches.Count)group.Batches.Add(new Batch {Street=new Matrix4x4[BatchSize]});

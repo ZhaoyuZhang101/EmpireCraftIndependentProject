@@ -8,6 +8,12 @@ using Clock=System.Diagnostics.Stopwatch;
 
 namespace Orbis.Flat
 {
+    public sealed partial class FlatTreePresenter
+    {
+        partial void ProfileFirstPlant(FirstPlant field,bool begin)=>
+            LivingCityPlayProbe.FirstMeasures.Current?.Mark(field,begin);
+    }
+
     internal sealed partial class TownAstarNavigation
     {
         partial void ProfileRoadQuery(string stage,int destination)
@@ -51,6 +57,31 @@ namespace Orbis.Flat
             readonly ProfilerRecorder[] counters=new ProfilerRecorder[names.Length];
             readonly double[] plant=new double[names.Length];
             long lastPlants,peak;
+            // Wall-clock hooks are synchronous. Trunk includes the next
+            // three fields. Count only the first live street frame, and a
+            // separate pending-map grass upload if there was one.
+            struct Span
+            {
+                internal long Start,Ticks;
+                internal int Count;
+            }
+            static readonly string[] phases=Enum.GetNames(typeof(FlatTreePresenter.FirstPlant));
+            readonly Span[] spans=new Span[phases.Length];
+            int rootFrame=-1,bindFrame=-1;
+            long firstClock,lookup,bind;
+            internal void Mark(FlatTreePresenter.FirstPlant field,bool begin)
+            {
+                if(rootFrame>=0)return;
+                ref var span=ref spans[(int)field];
+                long now=Clock.GetTimestamp();
+                if(begin)span.Start=now;
+                else
+                {
+                    span.Ticks+=now-span.Start;
+                    span.Count++;
+                }
+            }
+
             double firstShape,firstRows;
             int meshFrame=-1,rowsFrame=-1;
             int index,frame;
@@ -69,6 +100,25 @@ namespace Orbis.Flat
 
             internal void Record(LivingCitySurface.StreetTiming sample)
             {
+                if(rootFrame<0)
+                {
+                    if(sample.plants>0)
+                    {
+                        rootFrame=index;
+                        firstClock=sample.plants;
+                    }
+                    else
+                    {
+                        long upload=spans[(int)FlatTreePresenter.FirstPlant.GrassBind].Ticks;
+                        if(upload>bind)
+                        {
+                            bindFrame=index;
+                            lookup=spans[(int)FlatTreePresenter.FirstPlant.GrassLookup].Ticks;
+                            bind=upload;
+                        }
+                        Array.Clear(spans,0,spans.Length);
+                    }
+                }
                 if(index>0 && lastPlants==0 && peak==0)
                 {
                     var mesh=counters[grassMesh];
@@ -99,6 +149,9 @@ namespace Orbis.Flat
                 string s=$"ENTRY GREEN #{key} frame={frame} clock={Ms(peak):F3}";
                 for(int i=0;i<names.Length;i++)s+=$" {names[i]}={plant[i]:F3}";
                 Report(s+$" pendingMesh={firstShape:F3} pendingRows={firstRows:F3} meshFrame={meshFrame} rowsFrame={rowsFrame}");
+                string detail=$"ENTRY ROOTS #{key} frame={rootFrame} clock={Ms(firstClock):F3} ms/calls";
+                for(int i=0;i<spans.Length;i++)detail+=$" {phases[i]}={Ms(spans[i].Ticks):F3}/{spans[i].Count}";
+                Report(detail+$" pendingFrame={bindFrame} pendingLookup={Ms(lookup):F3} pendingBind={Ms(bind):F3}");
                 if(Returned!=0)
                     Report($"ENTRY RURAL #{key} steps={Steps} radius={Radius} cells={Cells} nodes={Nodes} rim={Rim} "+
                         $"buildRequest={Ms(Enqueue-Survey):F3} enqueue={Ms(Wait-Enqueue):F3} wait={Ms(Ready-Wait):F3} finish={Ms(Returned-Ready):F3}");
