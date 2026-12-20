@@ -49,6 +49,7 @@ internal static class CityBoulevardRegression
         CheckOccupiedWard();
         CheckWardAprons();
         CheckBypassHomes();
+        CheckBypassApproach();
         CheckIslandQuay();
         CheckWorkingQuay();
         CheckRingWidths();
@@ -619,6 +620,67 @@ internal static class CityBoulevardRegression
                     Math.Abs((g.PA(links[0])-g.PB(links[0])).Length-83)>.01):g.Edges.Count!=before))
                 throw new Exception($"occupied bypass loop {mode} made={links.Length}");
             if(layout.FinishApproaches(city)!=0)throw new Exception("second approach to bypass homes");
+        }
+    }
+
+    // The diagonal between two corners fits a walk but fouls the
+    // motorway setback as a street. A pair of gentle reverse curves
+    // should admit cars unless the outer shoulder would use private land.
+    static void CheckBypassApproach()
+    {
+        foreach(string mode in new[]{"open","reserve","plot","home"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new WardTerrain(),HalfExtent=500}){Era=5};
+            var g=city.Graph;g.PlanEra=5;
+            void Road(CityPoint a,CityPoint b,StreetClass kind,byte era)=>
+                g.Insert(reverse?b:a,reverse?a:b,kind,era);
+            var from=default(CityPoint);var to=new CityPoint(-40,106);
+            var shoulder=new CityPoint(-17.9,105.2);
+            var east=new CityPoint(4,112);var west=new CityPoint(-60,114);
+            Road(east,shoulder,StreetClass.Expressway,0);
+            Road(shoulder,to,StreetClass.Arterial,0);
+            Road(to,west,StreetClass.Arterial,0);
+            var rim=new[]{west,new CityPoint(-100,169),new CityPoint(-100,234),
+                new CityPoint(36,234),new CityPoint(82,169),east};
+            for(int i=1;i<rim.Length;i++)Road(rim[i-1],rim[i],StreetClass.Trunk,0);
+            city.Walls.Add(new CityWall{Demolished=true,RingStreet=rim.ToList()});
+            var south=new CityPoint(0,-170);var tip=new CityPoint(-57,0);
+            Road(south,from,StreetClass.Arterial,5);
+            Road(from,tip,StreetClass.Street,5);
+            Road(tip,new CityPoint(-68,-75),StreetClass.Expressway,5);
+            Road(new CityPoint(-68,-75),south,StreetClass.Expressway,5);
+            var layout=new CityLayout();
+            var lot=new CityLot{Zone=CityZone.Suburb};
+            var p=new CityPoint(-86,-75);
+            lot.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.House,Centre=p,Width=8,Depth=10,
+                Footprint=CityGeometry.Quad(p,new CityPoint(1,0),4,5)});
+            layout.Lots.Add(lot);
+            var edge=new CityPoint(-1,23);
+            var reserve=CityGeometry.Quad(edge,new CityPoint(1,0),1,2);
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(reserve);
+            if(mode=="plot")lot.Outline=reserve.ToList();
+            if(mode=="home")lot.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.House,
+                Centre=edge,Width=2,Depth=4,Footprint=reserve});
+            int before=g.Edges.Count;
+            layout.FinishApproaches(city);
+            var links=g.Edges.Skip(before).Where(e=>e.Alive).ToArray();
+            bool open=mode=="open";
+            double clearance=g.PavedHalfWidth(StreetClass.Street)+.36+g.PavedHalfWidth(StreetClass.Expressway);
+            if(CityGeometry.SegmentDistance(shoulder,from,to,out _)>=clearance ||
+                g.Degree(g.FindNode(from,.01))!=3 || g.Degree(g.FindNode(to,.01))!=3 ||
+                g.Degree(g.FindNode(shoulder,.01))!=2 ||
+                (open ? links.Length<3 || links.Any(e=>e.Bridge || e.Class!=StreetClass.Street ||
+                    CityGeometry.SegmentDistance(shoulder,g.PA(e),g.PB(e),out _)<clearance) :
+                    links.Length!=1 || links[0].Class!=StreetClass.Lane))
+                throw new Exception($"bypass shoulder {mode} reverse={reverse} made={links.Length}");
+            for(int i=1;i<links.Length;i++)
+                if(links[i-1].B!=links[i].A || g.BendRadius(links[i].A,links[i-1],links[i])<24)
+                    throw new Exception("broken or tight bypass approach");
+            var encoded=g.Encode();
+            if(layout.FinishApproaches(city)!=0 || !g.Encode().SequenceEqual(encoded) ||
+                !CityStreetGraph.Decode(encoded).Encode().SequenceEqual(encoded))
+                throw new Exception("bypass approach changed on reprint");
         }
     }
 

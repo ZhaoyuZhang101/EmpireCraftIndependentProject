@@ -142,10 +142,63 @@ namespace Orbis.Flat
                 }
                 var kind=StreetClass.Lane;
                 if(source>=0 && (to-from).Length>=18 && CarriesCars(source) &&
-                    (target<0?receiving.Class>=StreetClass.Street:CarriesCars(target)) &&
-                    Clear(from,to,source,target,null,receiving,StreetClass.Street))
-                    kind=StreetClass.Street;
+                    (target<0?receiving.Class>=StreetClass.Street:CarriesCars(target)))
+                {
+                    if(Clear(from,to,source,target,null,receiving,StreetClass.Street))kind=StreetClass.Street;
+                    else if(target>=0 && RoundApproach())return true;
+                }
                 return g.Insert(from,to,kind,(byte)city.Era).Count>0;
+
+                // An oblique approach can clear a bypass as a footpath
+                // but clip its shoulder as a road. At two ordinary corners
+                // use the existing axes to enter both junctions squarely.
+                // Survey the entire curve before committing a single node.
+                bool RoundApproach()
+                {
+                    double length=(to-from).Length;
+                    if(length<72 || g.Degree(source)!=2 || g.Degree(target)!=2)return false;
+                    var dir=(to-from).Normalized;
+                    var u=Heading(source,dir);var v=Heading(target,dir*(-1));
+                    if(u.Length==0 || v.Length==0)return false;
+                    var p=from+u*(length*.4);var q=to+v*(length*.4);
+                    var path=new CityPoint[7];
+                    path[0]=from;
+                    double distance=0;
+                    for(int i=1;i<=6;i++)
+                    {
+                        double t=i/6d,s=1-t;
+                        var a=path[i-1];
+                        var b=path[i]=from*(s*s*s)+p*(3*s*s*t)+q*(3*s*t*t)+to*(t*t*t);
+                        distance+=(b-a).Length;
+                        if(distance>reach || CityPoint.Dot(b-a,dir)<=0 ||
+                           i==1 && double.IsInfinity(AngleCost(source,(b-a).Normalized)) ||
+                           i==6 && double.IsInfinity(AngleCost(target,(a-b).Normalized)) ||
+                           i>=2 && CityBridgeAlignment.Radius(path[i-2],a,b)<24 ||
+                           !Clear(a,b,i==1?source:-1,i==6?target:-1,null,null,StreetClass.Street))return false;
+                    }
+                    return g.JoinAvenues(path,StreetClass.Street,(byte)city.Era);
+                }
+
+                CityPoint Heading(int node,CityPoint toward)
+                {
+                    var heading=default(CityPoint);
+                    double alignment=.85;
+                    foreach(int id in g.Nodes[node].Edges)
+                    {
+                        var e=g.Edges[id];
+                        if(!e.Alive || e.Class<StreetClass.Street)continue;
+                        var axis=(g.P(node)-g.P(e.A==node?e.B:e.A)).Normalized;
+                        Consider(axis);
+                        Consider(CityPoint.Dot(axis.Perp,toward)>0?axis.Perp:axis.Perp*(-1));
+                    }
+                    return heading;
+                    void Consider(CityPoint v)
+                    {
+                        double dot=CityPoint.Dot(v,toward);
+                        if(dot<=alignment || double.IsInfinity(AngleCost(node,v)))return;
+                        alignment=dot;heading=v;
+                    }
+                }
 
                 void Explore(CityPoint a,int n,StreetEdge stem)
                 {
@@ -240,6 +293,9 @@ namespace Orbis.Flat
                        CityGeometry.SegmentDistance(b,x,y,out _)>=clearance &&
                        CityGeometry.SegmentDistance(x,a,b,out _)>=clearance &&
                        CityGeometry.SegmentDistance(y,a,b,out _)>=clearance)continue;
+                    // A curve must clear every unrelated edge without
+                    // borrowing a neighbouring junction's paved apron.
+                    if(street==null)return false;
                     // A narrow lane can end completely under the
                     // widened ring. Its final metres retrace existing
                     // pavement, including the mouth of the next street.
