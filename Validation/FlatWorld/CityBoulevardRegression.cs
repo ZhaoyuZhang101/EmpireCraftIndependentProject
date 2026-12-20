@@ -757,10 +757,12 @@ internal static class CityBoulevardRegression
 
     static void NoDualArterialNarrowRiverTrench()
     {
-        foreach(string test in new[]{"empty","brook","narrow","wide","estuary","access","slope","bridge","skew"})
+        foreach(string test in new[]{"empty","brook","narrow","wide","estuary","access","slope","bridge","skew",
+            "curtain","fork","brooklet"})
         foreach(bool reverse in new[]{false,true})
         {
-            double width=test switch{"empty"=>0,"brook"=>11.95,"narrow"=>12,"wide"=>65,"estuary"=>65.05,_=>35};
+            double width=test switch{"empty"=>0,"brook"=>11.95,"narrow"=>12,"wide"=>65,"estuary"=>65.05,
+                "curtain" or "fork"=>8.5,"brooklet"=>2.9,_=>35};
             var ground=new ChannelTerrain{Width=width,Shallow=test=="slope"};
             var city=new CityGrowth(new CitySite{Terrain=ground,HalfExtent=600,Centre=new CityPoint(0,90)});
             var g=city.Graph;
@@ -768,13 +770,16 @@ internal static class CityBoulevardRegression
             var southA=new CityPoint(-120,-y);var southB=new CityPoint(120,-y);
             var northA=new CityPoint(-120,y);var northB=new CityPoint(120,y);
             if(test=="skew")northB=new CityPoint(25,225);
+            if(test=="fork")northB=new CityPoint(-73,y);
+            if(test is "curtain" or "fork" or "brooklet")
+                city.Walls.Add(new CityWall{Demolished=true,RingStreet=new[]{southA,southB,northB,northA}.ToList()});
             void Road(CityPoint a,CityPoint b)=>g.Insert(reverse?b:a,reverse?a:b,StreetClass.Arterial,2);
             Road(southA,southB);
             Road(northA,northB);
             if(test=="access")Road(new CityPoint(0,y),new CityPoint(0,190));
             if(test=="bridge")g.Edges[1].Bridge=true;
             int changed=city.ResolveDualBankBoulevards();
-            bool match=test is "access" or "slope" or "narrow" or "wide";
+            bool match=test is "access" or "slope" or "narrow" or "wide" or "curtain";
             bool north=test is "access" or "slope";
             if(changed!=(match?1:0) || g.Edges.Any(e=>e.Alive && e.Class!=
                (match && (g.PA(e).Y<0)==north?StreetClass.Street:StreetClass.Arterial)))

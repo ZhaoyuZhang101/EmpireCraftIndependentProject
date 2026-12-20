@@ -92,10 +92,23 @@ namespace Orbis.Flat
             ICityTerrain terrain=g.Survey??Site.Terrain;
             if(terrain==null)return 0;
             var normals=new Dictionary<int,CityPoint>();
-            var pairs=new List<(int first,int second)>();
-            bool Wet(CityPoint p)=>terrain.IsWater(p.X,p.Y);
-            bool Channel(CityPoint a,CityPoint b)
+            var pairs=new List<(int first,int second,double overlap)>();
+            var historic=new Dictionary<int,bool>();
+            bool Wall(StreetEdge edge)
             {
+                if(historic.TryGetValue(edge.Id,out bool known))return known;
+                bool found=false;
+                if(edge.Era==2 || edge.Era==3)
+                foreach(var wall in Walls)
+                    if(wall.Demolished && OnPolyline(wall.RingStreet,g.PA(edge)) &&
+                       OnPolyline(wall.RingStreet,g.PB(edge))){found=true;break;}
+                historic.Add(edge.Id,found);
+                return found;
+            }
+            bool Wet(CityPoint p)=>terrain.IsWater(p.X,p.Y);
+            bool Channel(CityPoint a,CityPoint b,out double width)
+            {
+                width=0;
                 double distance=(b-a).Length;
                 if(distance<12 || distance>151 || Wet(a) || Wet(b))return false;
                 // Locate both physical banks to centimetres. Centre-line
@@ -103,7 +116,7 @@ namespace Orbis.Flat
                 int n=(int)Math.Ceiling(distance/2);
                 var last=a;
                 bool wet=false;
-                double start=-1,width=0;
+                double start=-1;
                 for(int i=1;i<=n;i++)
                 {
                     var p=CityPoint.Lerp(a,b,(double)i/n);
@@ -130,7 +143,7 @@ namespace Orbis.Flat
                     }
                     last=p;
                 }
-                return width>=11.998 && width<=65.002;
+                return width>=3 && width<=65.002;
             }
             bool Eligible(StreetEdge e)=>e.Alive && !e.Bridge && e.Class==StreetClass.Arterial;
             foreach(var e in g.Edges)
@@ -148,11 +161,16 @@ namespace Orbis.Flat
                     if(hi-lo<.1)continue;
                     double s=(lo+hi)*.5;
                     var p=a+axis*s;var q=CityPoint.Lerp(c,d,(s-x)/(y-x));
-                    if(!Channel(p,q))continue;
+                    if(!Channel(p,q,out double width))continue;
+                    // An old curtain can wrap around both sides of a
+                    // tapering creek. Use its historic alignment to join
+                    // the narrow reaches of a longer, measured channel.
+                    bool creek=width<11.998;
+                    if(creek && (!Wall(e) || !Wall(f)))continue;
                     var inward=(q-p).Normalized;
                     if(!normals.ContainsKey(e.Id))normals.Add(e.Id,inward);
                     if(!normals.ContainsKey(id))normals.Add(id,inward*(-1));
-                    pairs.Add((e.Id,id));
+                    pairs.Add((e.Id,id,creek?hi-lo:double.PositiveInfinity));
                 }
             }
             if(pairs.Count==0)return 0;
@@ -206,10 +224,17 @@ namespace Orbis.Flat
                 }
                 scores.Add(protectedRoad?double.PositiveInfinity:exits.Count*20+weighted/length);
             }
+            var reach=new Dictionary<(int,int),double>();
             foreach(var pair in pairs)
             {
                 int i=groups[pair.first],j=groups[pair.second];
                 if(i==j)continue;
+                var key=i<j?(i,j):(j,i);
+                reach.TryGetValue(key,out double metres);
+                reach[key]=metres+pair.overlap;
+                // A short brook under 12 m wide by itself is not a
+                // competing waterfront. Require a sustained double wall.
+                if(reach[key]<48)continue;
                 rivals[i].Add(j);rivals[j].Add(i);
             }
             order.Sort((i,j)=>scores[i]!=scores[j]?scores[j].CompareTo(scores[i]):i.CompareTo(j));
