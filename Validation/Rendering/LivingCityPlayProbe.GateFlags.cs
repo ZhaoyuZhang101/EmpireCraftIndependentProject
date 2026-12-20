@@ -321,6 +321,100 @@ namespace Orbis.Flat
             finally { UnityEngine.Object.Destroy(texture); }
         }
 
+        // The regional chart and the gate use the same river. Exercise the
+        // published GPU field *before* waiting for optional background detail.
+        // Raw signed distances isolate shoreline drift from waves and lighting.
+        static void CheckLandingField(LivingCitySurface view,CityPoint gate)
+        {
+            var curves=app.World.Facts.RiverCurves;
+            var ground=nav.SurfaceMaterial;
+            var chart=ground.GetTexture("_RiverAtlas");
+            var layout=ground.GetVector("_RiverAtlasLayout");
+            var ready=ground.GetFloat("_RiverAtlasReady");
+            var preview=ground.GetFloat("_RiverPreviewReady");
+            Report($"RIVER first gate texture={chart?.width}x{chart?.height} pitch={layout.z} ready={ready} preview={preview}");
+            Check(curves!=null && curves.SegmentCount>0 && chart && ready+preview>.5f,
+                "no river field on first approach");
+            const int columns=128,rows=32;
+            var points=new Color[columns*rows];
+            var expected=new float[points.Length];
+            int count=0;
+            void Add(float x,float y)
+            {
+                points[count]=new Color(x,y,0,0);
+                expected[count++]=curves.SampleMap(x,y).Distance;
+            }
+            var state=view.ProbeWaterLanding(gate,out _,out var head);
+            if(state=="drawn")
+            {
+                var loc=site.Offset(new Vector2((float)head.X,(float)head.Y)*CityViewTerrain.TownMetresPerCityMetre);
+                Add((float)(Orbis.Planet.PlanetCoordinateSystem.MapU(loc)*app.World.Width),
+                    (float)(Orbis.Planet.PlanetCoordinateSystem.MapV(loc)*app.World.Height));
+            }
+            // Include spots on both sides of channels, not just centre lines
+            // and interpolation knots. Include corners and narrow tributaries.
+            int samples=points.Length-count;
+            for(int i=0;i<samples;i++)
+            {
+                var line=curves.SegmentAt((int)((long)i*curves.SegmentCount/samples));
+                var a=line.A;var b=line.B;
+                float x=Mathf.Lerp(a.X,b.X,.371f),y=Mathf.Lerp(a.Y,b.Y,.371f);
+                switch(i%4)
+                {
+                    case 1:x+=.029f;break;
+                    case 2:y-=.047f;break;
+                    case 3:y+=.081f;break;
+                }
+                Add(Mathf.Repeat(x,curves.Width),Mathf.Clamp(y,.0001f,curves.Height-.0001f));
+            }
+            var mask=UnityEditor.AssetDatabase.LoadAssetAtPath<Shader>("Assets/ORBIS/Editor/RiverAtlasProbe.shader");
+            Check(mask,"river field validation shader missing");
+            var mat=new Material(mask);
+            var cells=new Texture2D(columns,rows,TextureFormat.RGBAFloat,false,true){filterMode=FilterMode.Point};
+            var target=RenderTexture.GetTemporary(columns,rows,0,RenderTextureFormat.ARGBFloat,RenderTextureReadWrite.Linear);
+            var old=RenderTexture.active;
+            bool asyncCompile=UnityEditor.ShaderUtil.allowAsyncCompilation;
+            try
+            {
+                cells.SetPixels(points);cells.Apply(false);
+                mat.SetTexture("_ProbeCells",cells);mat.SetFloat("_ProbePoints",1);
+                mat.SetTexture("_RiverAtlas",chart);mat.SetVector("_RiverAtlasLayout",layout);
+                mat.SetFloat("_RiverAtlasReady",ready);mat.SetFloat("_RiverPreviewReady",preview);
+                mat.SetTexture("_VisualTex",ground.GetTexture("_VisualTex"));
+                mat.SetVector("_MapSize",ground.GetVector("_MapSize"));
+                UnityEditor.ShaderUtil.allowAsyncCompilation=false;
+                UnityEditor.ShaderUtil.CompilePass(mat,0,true);
+                Graphics.Blit(Texture2D.whiteTexture,target,mat);
+                RenderTexture.active=target;
+                cells.ReadPixels(new Rect(0,0,columns,rows),0,0);
+                var field=cells.GetPixels();
+                int flipped=0,wet=0,dry=0;
+                float error=0;
+                for(int i=0;i<count;i++)
+                {
+                    float actual=field[i].r,reference=expected[i];
+                    Check(FMath.Finite(actual),"invalid river distance");
+                    if(Mathf.Abs(reference)>.12f)continue;
+                    error=Mathf.Max(error,Mathf.Abs(actual-reference));
+                    if(Mathf.Abs(reference)<.0002f)continue;
+                    if(reference<0)wet++;else dry++;
+                    if((reference<0)!=(actual<0))flipped++;
+                }
+                if(state=="drawn")Report($"RIVER mooring field={field[0].r:F6} surveyed={expected[0]:F6}");
+                Report($"RIVER banks sampled={count} wet={wet} dry={dry} changed={flipped} maximum={error:F7}");
+                Check(wet>100 && dry>100 && flipped==0 && error<.0002f,
+                    "street arrived before its river banks");
+            }
+            finally
+            {
+                UnityEditor.ShaderUtil.allowAsyncCompilation=asyncCompile;
+                RenderTexture.active=old;
+                RenderTexture.ReleaseTemporary(target);
+                UnityEngine.Object.Destroy(cells);
+                UnityEngine.Object.Destroy(mat);
+            }
+        }
+
         static async Task CheckAllStandards(LivingCitySurface view,float ppt)
         {
             var city=view.Plan.City;
@@ -430,6 +524,7 @@ namespace Orbis.Flat
                 CheckFlagPixels(view.ProbeStandard,site.City,"street");
                 Report($"FLAG gate={gate.Centre} mast={mast} wind={view.StandardWind} rain={view.StreetRainAmount}");
                 Shot("gate-nation-day");
+                if(Mode=="GateFlags")CheckLandingField(view,gate.Centre);
                 // Use a crosswind for the close image, then reverse that same
                 // measured wind under a saturated precipitation column.
                 view.SurveySquare=true;
