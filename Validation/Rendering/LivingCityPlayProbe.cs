@@ -1673,6 +1673,7 @@ namespace Orbis.Flat
             EC.CityGatheringSites.AdvanceWorld(world,Date());
             var jobs=new List<EC.GatheringWorkerView>();
             var choices=new Dictionary<EC.CityWorkKind,(EC.City city,EC.GatheringWorkerView job)>();
+            var logging=new List<(EC.City City,EC.GatheringWorkerView Job,GatheringTrip Trip)>();
             foreach(var city in world.Cities)
             {
                 if(!city.Alive || demo.FindSiteForCity(city.Id) is not {Scale:>0}) continue;
@@ -1680,16 +1681,22 @@ namespace Orbis.Flat
                 foreach(var j in jobs)
                 {
                     if(!choices.ContainsKey(j.Kind))choices.Add(j.Kind,(city,j));
+                    if(j.Kind==EC.CityWorkKind.Wood && jobs.Any(x=>x.Kind==EC.CityWorkKind.Grain))
+                        logging.Add((city,j,stock.GatheringTrips[j.Id]));
                 }
             }
             Report("Crews day="+Date()+" "+string.Join(" ",choices.Keys));
             Check(choices.ContainsKey(EC.CityWorkKind.Wood),"No forestry crews");
-            var (home,wood)=choices[EC.CityWorkKind.Wood];
-            var treeTrip=stock.GatheringTrips[wood.Id];
+            // A sawyer can also be far beyond the street graph. Exercise both
+            // ends of the live roster without choosing on the basis of path success.
+            var (home,wood,treeTrip)=logging.OrderBy(x=>x.Trip.WorkDay).ThenBy(x=>x.City.Id).First();
+            var (outer,remote,forestTrip)=logging.OrderByDescending(x=>x.Trip.WorkDay).ThenBy(x=>x.City.Id).First();
+            Check(home!=outer && forestTrip.WorkDay>treeTrip.WorkDay+12,"missing provincial crews");
             var clock=Date();
-            double startDay=treeTrip.Started;
+            Report($"WORKDAYS local={home.Id}/{treeTrip.WorkDay:F2} outside={outer.Id}/{forestTrip.WorkDay:F2}");
             async Task<TownGatheringMapLayer.Actor> See(EC.City city,int id,double at,string label,float ppm)
             {
+                Check(at>=Date()-.00001,"calendar moved backwards to "+label);
                 app.World.Day+=at-Date();
                 EC.CityGatheringSites.AdvanceWorld(world,Date());
                 EC.CityGatheringSites.CollectWorkers(city,Date(),jobs);
@@ -1752,6 +1759,7 @@ namespace Orbis.Flat
             }
             var cutting=await See(home,wood.Id,Math.Max(clock,treeTrip.WorkDay+.69),"wood-source",65);
             Check(cutting.Cycle==LabourCycle.Fell,"not working at actual tree");
+            Check(cutting.InStreet && demo.Streets!=null,"local wood crew did not reach its street");
             var path=demo.Streets.WorkPath(wood.Id);
             Check(path?.Length>0 && path.Points.Length>=3,"no warehouse route");
             int tested=0;
@@ -1803,7 +1811,8 @@ namespace Orbis.Flat
                 Check(row.Wake && row.Foam.sharedMaterial.name.StartsWith("SW3") && row.Foam.sharedMaterial.GetFloat("_VendorWaterReady")>.5,
                     "fishing boat lost its SW3 material");
                 bool sawHarvest=false;
-                for(int d=(int)Math.Floor(Date())+1;d<30;d++)
+                int seasonEnd=(int)Math.Ceiling(Date())+30;
+                for(int d=(int)Math.Floor(Date())+1;d<=seasonEnd;d++)
                 {
                     app.World.Day+=d+.51-Date();
                     EC.CityGatheringSites.AdvanceWorld(world,Date());
@@ -1829,7 +1838,17 @@ namespace Orbis.Flat
                     break;
                 }
                 Check(sawHarvest,"the planted bed never progressed to harvest");
-                Report("FIELD PASS working tree, loading and a paid fishing trip with crew, net, oar and fish");
+                Check(Date()<forestTrip.FetchDay && !forestTrip.Fetched,"remote site already cleared");
+                var logger=await See(outer,remote.Id,Math.Max(Date(),forestTrip.WorkDay+.4),"forest-work",57);
+                float outdoorPpm=nav.PixelsPerTile*nav.GroundMetre;
+                Check(!logger.InStreet && logger.Person && logger.Visible && logger.Cycle==LabourCycle.Fell &&
+                    outdoorPpm>48 && app.TerrainTrees.ProjectsModel(remote.SourceTile,remote.Target),
+                    "remote work needs a true-scale worker and the actual tree outside street mode");
+                Vector2 pointer=cam.WorldToScreenPoint(logger.Root.TransformPoint(logger.HitBounds.center));
+                Check(demo.FieldCrews.TryHover(cam,pointer,out var title) && title.Contains(outer.Name),
+                    "remote logger cannot be inspected");
+                Report($"FOREST OUTSIDE {outer.Id} tree={remote.SourceTile}/{remote.Target} ppm={outdoorPpm:F2} hover={title}");
+                Report("FIELD PASS working tree, loading, sowing, reaping, outside work and a paid fishing trip with crew, net, oar and fish");
                 return;
             }
             throw new Exception("no fishery trip in 12 days at "+fishery.Id);
@@ -2108,6 +2127,13 @@ namespace Orbis.Flat
                     var ledger=doc.rootVisualElement.Q<VisualElement>("townFreightLedger");
                     var row=ledger.Query<Button>().ToList().FirstOrDefault(q=>q.tooltip?.Contains(booking.LeaderName)==true && q.text.Contains("谷物"));
                     Check(row!=null,"no row for the returning party");
+                    var scroll=row.GetFirstAncestorOfType<ScrollView>();
+                    if(scroll!=null)
+                    {
+                        scroll.ScrollTo(row);
+                        await Frames(8);
+                        Check(scroll.contentViewport.worldBound.Contains(row.worldBound.center),"goods list cannot reveal the returning party");
+                    }
                     FlatPlayViewCapture.SavePng(Path.Combine(Folder,"shipment-ledger.png"),cam,target);
                     Press(row);
                     await Frames(45);
@@ -2193,6 +2219,10 @@ namespace Orbis.Flat
                         }
                     }
                     Check(wet==0,"unbridged street enters excluded ground");
+                    var districtFolder=Path.Combine(Folder,"market-"+plan.Era);
+                    Directory.CreateDirectory(districtFolder);
+                    WriteCase(s,plan,districtFolder);
+                    File.WriteAllBytes(Path.Combine(districtFolder,"roads-"+s.Key+".bin"),g.Encode());
                     Report($"DELTA {s.Key} {s.Name} era={plan.Era} terminus={tips.Length} blockedStreets={wet} half={CityMapRaster.Extent(plan.City):f1} streets={g.Edges.Count(e=>e.Alive)}");
                 }
                 if(era!=4)continue;

@@ -46,7 +46,7 @@ namespace Orbis.Flat
         readonly TownGroundPaving paving = new TownGroundPaving();
         TownDemoHud hud;
         TownGatheringMapLayer gathering;
-        float outdoorZoomUntil;
+        float outdoorZoomUntil, crewZoomUntil;
         TownArmyMapLayer armies;
         TownBattlefieldView activeBattle;
         Light sunlight;
@@ -359,10 +359,16 @@ namespace Orbis.Flat
         {
             if (delta >= 0 || !RegionVisible || !nav.TryGetPlanetLocation(screen, out var loc)) return;
             wheelSite = null;
-            if (gathering.HasWorkNear(loc, tileAngle * .25f) || roads.HasPioneerNear(loc, tileAngle * .25f))
+            bool crew = gathering.HasWorkNear(loc, tileAngle * .25f);
+            if (crew || roads.HasPioneerNear(loc, tileAngle * .25f))
             {
                 outdoorZoomUntil = Time.unscaledTime + .75f;
                 nav.SetTownZoomAvailable(true);
+                if (crew && FlatCityMaps && host.StreetViewEnabled && detailed == null && activeBattle == null)
+                {
+                    crewZoomUntil = outdoorZoomUntil;
+                    nav.SetStreetScale(nav.GroundMetre);
+                }
             }
             foreach (var site in visible)
             {
@@ -903,12 +909,19 @@ namespace Orbis.Flat
             else roads.HidePioneers();
             if(showParties && detailed==null)roads.PresentHouseholds(empire,nav,names?hud:null);
             float outdoorRadius = tileAngle * (.24f + inputMargin);
+            // A provincial work site can be kilometres beyond the last published
+            // street. Use the same physical metre without opening a distant city.
+            bool nearCrew = showParties && (Time.unscaledTime < crewZoomUntil ||
+                gathering.HasWorkNear(center, outdoorRadius));
             bool nearParty = showParties && (nav.TrackingParty || Time.unscaledTime < outdoorZoomUntil ||
-                gathering.HasWorkNear(center, outdoorRadius) || roads.HasPioneerNear(center, outdoorRadius));
+                nearCrew || roads.HasPioneerNear(center, outdoorRadius));
             nav.SetTownZoomAvailable(overTown || overFieldBattle || nearParty);
             bool enterStreets = FlatCityMaps && overTown && host.StreetViewEnabled && detailed == null &&
                 activeBattle == null && states.TryGetValue(focus.Key, out var streetTown) && !streetTown.UsesPioneerCamp;
-            nav.SetStreetScale(enterStreets ? focus.Scale * CityViewTerrain.TownMetresPerCityMetre / tileAngle : 0);
+            bool inspectCrew = nearCrew && !overTown && !overFieldBattle && FlatCityMaps &&
+                host.StreetViewEnabled && detailed == null;
+            nav.SetStreetScale(enterStreets ? focus.Scale * CityViewTerrain.TownMetresPerCityMetre / tileAngle :
+                inspectCrew ? nav.GroundMetre : 0);
             bool overTerrain = host.TryGetGatheringPointer(out Vector2 workPointer);
             gathering.EndFrame(streetView);
             UpdateGatheringHover(workPointer, overTerrain && showHud && !IsCityWindowOpen);
