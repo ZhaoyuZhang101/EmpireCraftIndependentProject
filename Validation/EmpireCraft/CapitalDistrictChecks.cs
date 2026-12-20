@@ -309,7 +309,11 @@ public static partial class RulesChecks
         CheckProvinceOwners(world);
         var bytes=EmpireSave.Encode(world);
         var reloaded=EmpireSave.Decode(bytes,world.Map);
+        Check(bytes.SequenceEqual(EmpireSave.Encode(reloaded)),
+            "A promoted capital, its protection and stock keys must round-trip byte-for-byte before advancing the simulation.");
         reloaded.Activate();
+        var activated=EmpireSave.Encode(reloaded);
+        Console.WriteLine($"Elevation round trip {bytes.Length}B inactive=True active={activated.SequenceEqual(bytes)} bytes={activated.Length}");
         child=reloaded.CityAt(tile);
         Console.WriteLine($"Reload child #{child.Id} {child.Name} protection={ProvinceSettlementSystem.ProtectionMonths(child)} mother={ProvinceSettlementSystem.SlotsUsed(reloaded.Cities[0])} extra={child.GetOrCreate(true)?.map_style} province={pid} game={world.Month} liveLists={RuralSettlementSystem.Save().Count}");
         Check(child.GetCityName()=="柳河" && ProvinceSettlementSystem.ProtectionMonths(child)==120 && !ProvinceSettlementSystem.MergeAdministrativeProvinces(reloaded,child,reloaded.Cities[0],out _),
@@ -360,6 +364,9 @@ public static partial class RulesChecks
         reloaded.Month++;
         ProvinceSettlementSystem.MonthTick(reloaded);
         var firstParty=reloaded.Pioneers.SingleOrDefault(p=>p.SourceCityId==child.Id);
+        byte[] onRoad=EmpireSave.Encode(reloaded);
+        Check(EmpireSave.Encode(EmpireSave.Decode(onRoad,reloaded.Map)).SequenceEqual(onRoad),
+            "An in-flight founding party and its reserved slot round-trip without any apparent motion.");
         Console.WriteLine($"Daughter capital pop={headBefore}, holdings={CityExpansionPatch.ProvinceCount(child)}, parties={reloaded.Pioneers.Count}");
         Check(firstParty!=null && ProvinceSettlementSystem.SlotsUsed(child)==1 &&
             reloaded.CityAt(firstParty.DestinationTile)==child && reloaded.Map.NaturalProvinces.ProvinceAt(firstParty.DestinationTile)!=pid &&
