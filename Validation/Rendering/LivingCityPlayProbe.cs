@@ -804,29 +804,42 @@ namespace Orbis.Flat
             CityMapLayer.PreviewEra=5;
             int bridges=0,sea=0,views=0,close=0,walking=0,submerged=0;
             var samples=new List<(TownSite town,CityBridge bridge)>();
-            foreach(int id in new[]{4,5,16,25,28,60,33,70,6,12,24,48,53,35,2})
+            int channelTown=-1;
+            foreach(var candidate in catalogue.Sites.Where(t=>!t.Village && t.Scale>0)
+                .OrderByDescending(t=>t.RiverScore).ThenByDescending(t=>t.Population).ThenBy(t=>t.Key))
             {
-                site=catalogue.Sites.First(s=>s.Key==id);
+                if(views>=15 && sea>0 && channelTown>=0 && samples.Select(x=>x.town.Key).Distinct().Count()>=4)break;
+                site=candidate;
+                int id=site.Key;
                 await CentreOn(site.Location,80);
                 await Wait(()=>demo.CityMaps?.StreetPlan(id)!=null && demo.CityMaps.ShownEra(id)==5,"modern bridge in "+site.Name,45);
                 var plan=demo.CityMaps.StreetPlan(id);
-                var spans=plan.Layout.Bridges;
-                var terrain=plan.City.Site.Terrain;
+                var spans=plan.Layout.Bridges.Where(b=>!b.Flyover).ToList();
+                var terrain=(plan.City.Site.Terrain as ICityRoadSurvey)?.StreetGround??plan.City.Site.Terrain;
                 int marine=0;
-                if(id==4)
+                // Follow the surveyed span even when a new province seed
+                // puts a different town at the former benchmark location.
+                bool channel=false;
+                if(channelTown<0)
+                foreach(var section in spans.Where(d=>!d.Marine && d.WaterLength>6 && d.WaterLength<90)
+                    .OrderBy(d=>(d.Start+d.End).Length))
                 {
                     int surveyed=0,water=0,coarse=0;
-                    for(int j=0;j<=105;j++)
+                    var centre=(section.Start+section.End)*.5;
+                    if(centre.Length>=demo.CityMaps.StreetRadius(id))continue;
+                    for(int j=-52;j<=53;j++)
                     {
-                        var l=site.Offset(new Vector2(0,-j));
+                        var at=centre+section.Axis*j;
+                        var l=site.Offset(new Vector2((float)at.X,(float)at.Y));
                         var map=app.World;
                         double gx=PlanetCoordinateSystem.MapU(l)*map.Width,gy=PlanetCoordinateSystem.MapV(l)*map.Height;
-                        if(terrain.IsWater(0,-j))surveyed++;
+                        if(terrain.IsWater(at.X,at.Y))surveyed++;
                         if(FlatWaterGeometry.Coverage(map,(float)gx,(float)gy,out _ )>.08)water++;
                         if(FlatGeographicSurface.WaterAt(map,new FlatSeaPoint(l.Longitude*180/Math.PI,l.Latitude*180/Math.PI))==WaterKind.River)coarse++;
                     }
-                    Report($"Channel cross-section in metres: survey={surveyed} surface={water} coarse grid={coarse}");
+                    Report($"Channel cross-section #{id} edge={section.Edge} survey={surveyed} surface={water} coarse grid={coarse}");
                     Check(water>5 && Math.Abs(surveyed-water)<=3,"mouth bridge uses an entire river tile");
+                    channel=true;channelTown=id;break;
                 }
                 foreach(var bridge in spans)
                 {
@@ -839,25 +852,26 @@ namespace Orbis.Flat
                 }
                 Report($"BRIDGES {id} {site.Name} spans={spans.Count} marine={marine} graph={plan.City.Graph.Edges.Count(e=>e.Alive && e.Bridge)}");
                 bridges+=spans.Count;sea+=marine;views++;
-                if(id==4 || marine>0 || spans.Count>0 && views<6)
+                if(channel || marine>0 || spans.Count>0 && views<6)
                 {
                     for(int frame=0;frame<360 && !demo.CityMaps.HasNear(id);frame++)await Frames(1);
                     await Frames(16);
                     await CentreOn(site.Location,80);
                     Shot("banks-"+id);
                 }
-                if(id==4)
+                if(channel)
                 {
                     await CentreOn(site.Location,610);
-                    for(int k=0;k<480 && demo.CityMaps.WindowTown!=4;k++) await Frames(1);
+                    for(int k=0;k<480 && demo.CityMaps.WindowTown!=id;k++) await Frames(1);
                     await CentreOn(site.Location,610);
                     Shot("river-mouth");
                 }
             }
             var picks=samples.OrderByDescending(x=>x.bridge.Marine).ThenByDescending(x=>x.bridge.Length)
                 .GroupBy(x=>x.town.Key).Select(g=>g.First()).Take(4).ToList();
-            var focus=samples.Where(x=>x.town.Key==4).OrderBy(x=>(x.bridge.Start+x.bridge.End).Length).FirstOrDefault();
-            if(focus.town!=null) picks.Insert(0,focus);
+            var focus=samples.Where(x=>x.town.Key==channelTown && !x.bridge.Marine).OrderBy(x=>(x.bridge.Start+x.bridge.End).Length).FirstOrDefault();
+            Check(channelTown>=0 && focus.town!=null,"no measured river-mouth cross section");
+            if(!picks.Any(x=>x.town==focus.town && x.bridge.Edge==focus.bridge.Edge))picks.Insert(0,focus);
             int serial=0;
             foreach(var (s,b) in picks)
             {

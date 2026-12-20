@@ -3,6 +3,7 @@
 #if UNITY_EDITOR
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -11,31 +12,93 @@ namespace Orbis.Flat
 {
     public static partial class LivingCityPlayProbe
     {
+        // Walk the dry, drivable side of a real bridge. Reaching a
+        // separate landing via the river itself cannot pass this check.
+        static double DryDelivery(CityStreetGraph graph,StreetEdge deck,int bank)
+        {
+            int other=deck.A==bank?deck.B:deck.A;
+            var pending=new Queue<(int at,int before,double distance)>();
+            var seen=new HashSet<int>{bank,other};
+            pending.Enqueue((bank,other,0));
+            double best=0;
+            while(pending.Count>0)
+            {
+                var (at,before,distance)=pending.Dequeue();
+                foreach(int id in graph.Nodes[at].Edges)
+                {
+                    var arm=graph.Edges[id];
+                    if(!arm.Alive || arm.Bridge || arm.Class<StreetClass.Street || arm.Class>StreetClass.Trunk)continue;
+                    int next=arm.A==at?arm.B:arm.A;
+                    var step=graph.P(next)-graph.P(at);
+                    if(CityPoint.Dot((graph.P(at)-graph.P(before)).Normalized,step.Normalized)<-.74 ||
+                        !seen.Add(next))continue;
+                    double reach=distance+step.Length;
+                    best=Math.Max(best,reach);
+                    if(reach>=100)return reach;
+                    pending.Enqueue((next,at,reach));
+                }
+            }
+            return best;
+        }
+
+        static bool ServedBridge(CityViewResult plan,out CityBridge chosen)
+        {
+            var g=plan.City.Graph;
+            chosen=default;
+            double best=double.PositiveInfinity;
+            foreach(var d in plan.Layout.Bridges)
+            {
+                var e=g.Edges[d.Edge];
+                if(!e.Alive || !e.Bridge || d.Flyover || e.Class!=StreetClass.Arterial ||
+                   g.Degree(e.A)>3 || g.Degree(e.B)>3 || d.WaterLength<5 ||
+                   DryDelivery(g,e,e.A)<=40 || DryDelivery(g,e,e.B)<=40)continue;
+                double distance=(d.Start+d.End).Length*.5;
+                if(distance>1200)continue;
+                double score=distance+(e.Era<4?150:0)+(d.Marine?200:0);
+                if(score>=best)continue;
+                best=score;chosen=d;
+            }
+            return best<double.PositiveInfinity;
+        }
+
         static async Task CheckBridgeMouths()
         {
-            if(site.Key!=66)
-            {
-                var catalog=new TownSiteCatalog(demo.Empire);catalog.Refresh();
-                site=catalog.Sites.First(s=>s.Key==66);
-            }
+            var original=site;
+            int previousEra=CityMapLayer.PreviewEra;
+            double originalDay=app.World.Day;
+            var catalog=new TownSiteCatalog(demo.Empire);catalog.Refresh();
             CityMapLayer.PreviewEra=5;
             try
             {
                 app.SetFieldSaveTestPause(true);
+                bool found=false;
+                foreach(var candidate in catalog.Sites.Where(t=>!t.Village && t.Scale>0)
+                    .OrderByDescending(t=>t.RiverScore).ThenByDescending(t=>t.Population).ThenBy(t=>t.Key))
+                {
+                    site=candidate;
+                    await CentreOn(site.Location,Mathf.PI*2/app.World.Width/site.Scale*1.1f);
+                    await Wait(()=>demo.CityMaps?.StreetPlan(site.Key)?.Era==5,"bridge plan "+site.Key,75);
+                    if(!ServedBridge(demo.CityMaps.StreetPlan(site.Key),out _))continue;
+                    found=true;break;
+                }
+                Check(found,"no served four-lane bridge on the current campaign map");
+                int key=site.Key;
                 double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);
                 float ppt=Mathf.PI*2/app.World.Width/site.Scale;
                 nav.BeginTownView(site.Location,ppt*2.35f,app.CalendarDay);
-                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==66 && demo.Streets.Paved &&
-                    demo.Streets.StreetsOpaque && demo.Streets.Plan.Era==5,"66 daylight bridges",90);
+                await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==key && demo.Streets.Paved &&
+                    demo.Streets.StreetsOpaque && demo.Streets.Plan.Era==5,"daylight bridges "+key,90);
                 app.SetFieldSaveTestPause(false);
                 await Frames(48);
                 var owner=demo.Streets.Site;
                 var plan=demo.Streets.Plan;
                 var g=plan.City.Graph;
-                Shot("mouths-66");
+                Check(ServedBridge(plan,out var deck),"active road sheet lost its bridge");
+                var crossing=g.Edges[deck.Edge];
+                Shot("mouths-"+key);
                 WriteCase(owner,plan);
-                File.WriteAllBytes(Path.Combine(Folder,"graph-66.bin"),g.Encode());
+                File.WriteAllBytes(Path.Combine(Folder,"graph-"+key+".bin"),g.Encode());
                 Vector2 Metres(CityPoint p)=>new Vector2((float)p.X,(float)p.Y)*CityViewTerrain.TownMetresPerCityMetre;
                 Vector2 Screen(CityPoint p)
                 {
@@ -62,9 +125,11 @@ namespace Orbis.Flat
                     return Enumerable.Range(0,pixels.Length).Where(i=>degree[i]>0)
                         .OrderBy(i=>(pixels[i]-target).sqrMagnitude).First();
                 }
-                int near=Nearest(920,520),far=Nearest(1295,732);
+                bool archived=((deck.Start+deck.End)*.5-new CityPoint(135,-49)).Length<1 &&
+                    g.FindNode(new CityPoint(231.72,34.69),.1)>=0;
+                int near=archived?Nearest(920,520):crossing.A,far=archived?Nearest(1295,732):crossing.B;
                 Report($"MOUTHS #{owner.Key} E{plan.Era} population={plan.Population} edges={g.Edges.Count} bridges={plan.Layout.Bridges.Count} screen={cam.pixelWidth}x{cam.pixelHeight} near={near}:{g.P(near)} far={far}:{g.P(far)}");
-                using(var file=new StreamWriter(Path.Combine(Folder,"audit-66.tsv")))
+                using(var file=new StreamWriter(Path.Combine(Folder,"audit-"+key+".tsv")))
                 {
                     file.WriteLine("id\tclass\tera\tbridge\tgroup\ta\tb\tx0\ty0\tx1\ty1\tdegree0\tdegree1\talive\tpx0\tpy0\tpx1\tpy1\thalf");
                     foreach(var e in g.Edges)
@@ -75,14 +140,14 @@ namespace Orbis.Flat
                             Report($"LANDING #{e.Id} {e.Class} E{e.Era} {e.A}:{a} -> {e.B}:{z} degree={degree[e.A]}/{degree[e.B]} bridge={e.Bridge}");
                     }
                 }
-                using(var file=new StreamWriter(Path.Combine(Folder,"bridges-66.tsv")))
+                using(var file=new StreamWriter(Path.Combine(Folder,"bridges-"+key+".tsv")))
                 {
                     file.WriteLine("id\tclass\tkind\tbays\tx0\ty0\tx1\ty1\tux\tuy\tlength\twet\thalf\trise\tmarine");
                     foreach(var d in plan.Layout.Bridges)
                         file.WriteLine(FormattableString.Invariant($"{d.Edge}\t{d.Class}\t{d.Kind}\t{d.Bays}\t{d.Start.X:R}\t{d.Start.Y:R}\t{d.End.X:R}\t{d.End.Y:R}\t{d.Axis.X:R}\t{d.Axis.Y:R}\t{d.Length:R}\t{d.WaterLength:R}\t{d.Half:R}\t{d.Rise:R}\t{d.Marine}"));
                 }
-                using(var plots=new StreamWriter(Path.Combine(Folder,"plots-66.tsv")))
-                using(var sites=new StreamWriter(Path.Combine(Folder,"buildings-66.tsv")))
+                using(var plots=new StreamWriter(Path.Combine(Folder,"plots-"+key+".tsv")))
+                using(var sites=new StreamWriter(Path.Combine(Folder,"buildings-"+key+".tsv")))
                 {
                     sites.WriteLine("kind\tx\ty\tux\tuy\twidth\tdepth\tlandmark\tcontract\tworks\tconstruction\tpx\tpy");
                     foreach(var b in plan.Layout.Lots.SelectMany(l=>l.Buildings).Concat(plan.Layout.Facilities).Distinct())
@@ -92,7 +157,7 @@ namespace Orbis.Flat
                         sites.WriteLine(FormattableString.Invariant($"{b.Kind}\t{b.Centre.X:R}\t{b.Centre.Y:R}\t{b.Axis.X:R}\t{b.Axis.Y:R}\t{b.Width:R}\t{b.Depth:R}\t{b.Landmark}\t{b.ContractIndex}\t{b.DistrictWorks}\t{b.Construction}\t{p.x:R}\t{p.y:R}"));
                     }
                 }
-                using(var file=new StreamWriter(Path.Combine(Folder,"walls-66.tsv")))
+                using(var file=new StreamWriter(Path.Combine(Folder,"walls-"+key+".tsv")))
                 {
                     file.WriteLine("era\ttype\tx\ty\tpx\tpy");
                     void Mark(int era,string type,CityPoint q)
@@ -110,7 +175,7 @@ namespace Orbis.Flat
                 }
                 var ground=((ICityRoadSurvey)plan.City.Site.Terrain).StreetGround;
                 var sea=ground as ICityCoastalGround;
-                using(var chart=new BinaryWriter(File.Create(Path.Combine(Folder,"coast-66.bin"))))
+                using(var chart=new BinaryWriter(File.Create(Path.Combine(Folder,"coast-"+key+".bin"))))
                 {
                     const int radius=420;
                     chart.Write(radius);
@@ -118,7 +183,7 @@ namespace Orbis.Flat
                     for(int x=-radius;x<=radius;x++)
                         chart.Write((byte)(ground.IsWater(x,y)?(sea?.IsSea(x,y)==true?1:3):ground.IsSteep(x,y)?2:0));
                 }
-                var centre=(g.P(near)+g.P(far))*.5;
+                var centre=(deck.Start+deck.End)*.5;
                 const int size=1280;
                 var raster=CityMapRaster.Render(plan.City,plan.Layout,size,205,true,windowCentre:centre);
                 var tex=new Texture2D(size,size,TextureFormat.RGBA32,false,false);
@@ -130,7 +195,10 @@ namespace Orbis.Flat
                 finally {UnityEngine.Object.Destroy(tex);}
                 foreach(int node in new[]{near,far})
                 {
-                    await CentreOn(owner.Offset(Metres(g.P(node))),ppt*8);
+                    var mouth=archived?g.P(node):node==near?deck.Start:deck.End;
+                    await CentreOn(owner.Offset(Metres(mouth)),ppt*8);
+                    await Wait(()=>demo.Streets?.Site?.Key==owner.Key && demo.Streets.Paved &&
+                        demo.Streets.DeckCount>0,"surveyed bridge on street mesh",60);
                     await Frames(48);
                     Shot(node==near?"mouths-near":"mouths-far");
                 }
@@ -141,11 +209,18 @@ namespace Orbis.Flat
                 // Anchor on surveyed places, not generation-order edge IDs.
                 // A delivery must reach each end by car without ever taking
                 // a walking lane. Both ring roads still carry the bridge.
-                var deck=plan.Layout.Bridges.Single(d=>
-                    ((d.Start+d.End)*.5-new CityPoint(135,-49)).Length<1);
-                var crossing=g.Edges[deck.Edge];
                 Check(crossing.Alive && crossing.Bridge && crossing.Class==StreetClass.Arterial &&
                     deck.Half==g.PavedHalfWidth(StreetClass.Arterial),"the bridge itself lost its lanes");
+                foreach(int bank in new[]{crossing.A,crossing.B})
+                {
+                    double reach=DryDelivery(g,crossing,bank);
+                    Check(reach>40 && degree[bank]>=2 && degree[bank]<=3 &&
+                        Group(crossing.A)==Group(crossing.B),"no drivable two-sided landing");
+                    Report($"DELIVERY bank={bank} metres={reach:F2} degree={degree[bank]} bridge={deck.Edge}");
+                }
+                if(!archived)return;
+                // Retain the exact gate and delivery checks on the original
+                // campaign sheet when those historical locations still exist.
                 void Delivery(int at)
                 {
                     int previous=-1;
@@ -172,7 +247,11 @@ namespace Orbis.Flat
                     g.Edges[id].Class==StreetClass.Arterial && g.Edges[id].Era==2)==2,
                     "old waterfront gate must retain the two original ring segments alone");
             }
-            finally {CityMapLayer.PreviewEra=-1;app.SetFieldSaveTestPause(false);}
+            finally
+            {
+                site=original;CityMapLayer.PreviewEra=previousEra;app.World.Day=originalDay;
+                app.SetFieldSaveTestPause(false);
+            }
         }
     }
 }

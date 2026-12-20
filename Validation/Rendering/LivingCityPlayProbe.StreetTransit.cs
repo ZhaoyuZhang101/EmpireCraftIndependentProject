@@ -1,4 +1,4 @@
-// -cityMode StreetTransit. Two fixed towns exercise a compact shuttle and a
+// -cityMode StreetTransit. Two served towns exercise a compact shuttle and a
 // multi-stop route. Timetables, right-of-way and walking are all live.
 #if UNITY_EDITOR
 using System;
@@ -211,15 +211,26 @@ namespace Orbis.Flat
             try
             {
                 CityMapLayer.PreviewEra=5;
-                foreach(int key in new[]{5,23})
+                int tested=0;
+                foreach(var candidate in catalog.Sites.Where(t=>!t.Village && t.Scale>0 && t.Population>=100)
+                    .OrderByDescending(t=>t.Population).ThenBy(t=>t.Key))
                 {
-                    site=catalog.Sites.First(s=>s.Key==key);
+                    if(tested>=2)break;
+                    site=candidate;
+                    int key=site.Key;
                     float unit=angle/site.Scale;
                     double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                     app.World.Day+=noon-Math.Floor(noon);
                     await CentreOn(site.Location,unit*5);
                     await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==key && demo.Streets.Plan?.Era==5 &&
-                        demo.Streets.StreetsOpaque && demo.Streets.Paved && demo.Streets.BusCount>0,"shuttle "+key,80);
+                        demo.Streets.StreetsOpaque && demo.Streets.Paved,"street service "+key,80);
+                    for(int poll=0;poll<480 && demo.Streets.BusCount==0;poll++)await Frames(1);
+                    if(demo.Streets.BusCount==0)
+                    {
+                        Report($"UNSERVED {key} {demo.Streets.ReportBuses()}");
+                        continue;
+                    }
+                    tested++;
                     await Frames(130);
                     var view=demo.Streets;
                     var ink=view.ValidationStreetPaintCounts();
@@ -301,6 +312,7 @@ namespace Orbis.Flat
                     await Frames(37);
                     Check(view.Riders.Count==0 && view.ValidationServices().stops==0,"remote buses still ticking");
                 }
+                Check(tested==2,"two distinct active bus services are required");
                 var model=demo.Streets.ValidationTransfer(await survey);
                 try
                 {
