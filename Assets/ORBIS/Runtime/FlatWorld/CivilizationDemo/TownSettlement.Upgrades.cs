@@ -32,14 +32,19 @@ namespace Orbis.Flat
         bool HasSurvey => !PioneerFounded && Site?.City?.Alive==true &&
             Site.City.World?.Map==WorkWorld && Site.Rural?.fort!=true;
 
-        internal void RegisterSurvey(CityUpgradeSchedule inherited=null)
+        internal void RegisterSurvey(TownSettlement inherited=null)
         {
             RegisterFacilityWorks();
             if(!HasSurvey)return;
             var demand=CityViewBuilder.Census(Site);
             if(UpgradeSchedule==null)
             {
-                if(inherited!=null)UpgradeSchedule=inherited;
+                if(inherited?.UpgradeSchedule!=null && inherited.Village && Site.PromotedSeat &&
+                    inherited.Site?.Tile==Site.Tile)
+                {
+                    UpgradeSchedule=inherited.UpgradeSchedule;
+                    InheritCivicLots(inherited);
+                }
                 else
                 {
                     // Opening cities have existing homes. A new colony starts
@@ -56,7 +61,8 @@ namespace Orbis.Flat
         {
             quotedMonth=Site.City.World.Month;
             var prior=UpgradeSchedule.Target;
-            UpgradeSchedule.Request(demand);
+            if(Site.PromotedSeat)UpgradeSchedule.RequestAtSeat(demand);
+            else UpgradeSchedule.Request(demand);
             if(!prior.SamePlan(UpgradeSchedule.Target))UpgradeRevision++;
             // Record history on the calendar, independent of visiting a town.
             if(!Site.Village)CityViewBuilder.RecordSurvey(Site,demand);

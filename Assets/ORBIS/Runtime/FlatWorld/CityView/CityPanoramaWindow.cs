@@ -27,6 +27,7 @@ namespace EmpireCraft.UI
         internal bool Showing(int era) => showingPioneer && era == liveEra || shownKey==era && shown?.City != null && pending == null && !waitingForRail;
         internal string Facts => factsLabel.text;
         internal CityViewResult Shown => shown;
+        internal bool Presents(TownSettlement town)=>!disposed && settlement==town;
         internal CitySizes ModelSizes => modelSizes;
 
         readonly Func<CityFacilitySnapshot> refreshFacilities;

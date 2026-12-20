@@ -98,6 +98,16 @@ namespace Orbis.Flat
                     Report($"CAMPAIGN month={end} cities={w.Cities.Count} parties={w.Pioneers.Count} faults={PortedSystems.TotalFaults}");
                 }
             }
+            CityUpgradeDrawing Survey(TownSite place,TownSettlement town)
+            {
+                var census=CityViewBuilder.Census(place);
+                var history=CityViewBuilder.History(place,census.Era);
+                var sizes=CityViewStage.MeasureModels(place.ArchitectureFamily??place.Family);
+                var plots=CityFacilitySnapshot.Capture(place,town,false);
+                var drawing=CityUpgradeDrawing.Capture(place,town,demo.ChartSites,null,history,sizes,plots,0,false);
+                Check(drawing!=null,"no survey for the district seat");
+                return drawing;
+            }
             var panel=app.GetComponentInChildren<UIDocument>().panelSettings;
             var previous=panel.targetTexture;
             bool clear=panel.clearColor;var colour=panel.colorClearValue;
@@ -123,6 +133,16 @@ namespace Orbis.Flat
                 await Frames(12);
                 Report($"BEFORE province={district} parent={parent.Id} realm={realm.Id} status={app.DistrictLegend}");
                 Save("before-promotion");
+                var former=demo.DevelopmentAt(source.Key);
+                var old=Survey(source,former);
+                int phase=former.UpgradeSchedule.Phase;
+                var before=await Task.Run(()=>old.Paint(phase));
+                if(before.Error!=null)throw before.Error;
+                var deeds=before.Layout.Lots.SelectMany(l=>l.Buildings).Where(b=>
+                    b.Kind==CityBuildingKind.Longhouse || b.Facility is {Construction:0} &&
+                    b.Kind is CityBuildingKind.FarmGranary or CityBuildingKind.TradeMarket).ToArray();
+                Check(deeds.Any(b=>b.Kind==CityBuildingKind.FarmGranary) &&
+                    deeds.Any(b=>b.Kind==CityBuildingKind.TradeMarket),"campaign needs an established market and granary");
                 await Advance(169);
                 await Frames(65);
                 var child=w.CityAt(tile);
@@ -146,6 +166,38 @@ namespace Orbis.Flat
                 Check(promoted.Month==169 && promoted.CityAt(tile)?.Id==child.Id &&
                     promoted.CityAt(tile).Realm.Id==realm.Id && promoted.CityAt(tile).Name==child.Name && ReferenceEquals(EmpireWorld.Current,w),
                     "saved jurisdiction did not follow the promotion");
+                var place=demo.FindSiteForCity(child.Id);
+                var seat=demo.DevelopmentAt(child.Id);
+                Check(place.PromotedSeat && place.Scale==source.Scale &&
+                    place.Location.Longitude==source.Location.Longitude && place.Location.Latitude==source.Location.Latitude,
+                    "promotion changed the geographic origin");
+                var copy=new TownSettlement(place.Name,Vector2.zero,false,false,place.Key,false);
+                copy.BindWorksite(w.Map,place,realm.Id,child.Id);
+                copy.RestoreWork(promoted.Map.TownWork[child.Id]);
+                Check(copy.UpgradeSchedule!=null && copy.UpgradeSchedule.Built.SamePlan(seat.UpgradeSchedule.Built) &&
+                    copy.UpgradeSchedule.Target.SamePlan(seat.UpgradeSchedule.Target) &&
+                    copy.UpgradeSchedule.Work==seat.UpgradeSchedule.Work && copy.Completed==seat.Completed,
+                    "reopened capital has different work in progress");
+                copy.RegisterSurvey();
+                var drawing=Survey(place,copy);
+                int comparisons=0;
+                for(int shift=0;shift<=CityUpgradeSchedule.Steps;shift++)
+                {
+                    var chart=await Task.Run(()=>drawing.Paint(shift));
+                    if(chart.Error!=null)throw chart.Error;
+                    var roofs=chart.Layout.Lots.SelectMany(l=>l.Buildings).ToArray();
+                    foreach(var deed in deeds)
+                    {
+                        var roof=roofs.SingleOrDefault(b=>b.Kind==deed.Kind);
+                        Check(roof!=null && roof.Centre.Equals(deed.Centre) && roof.Axis.Equals(deed.Axis) &&
+                            roof.Footprint.SequenceEqual(deed.Footprint) && roof.UpgradeJob==0 && !roof.Demolishing &&
+                            !CityLayout.OnRoad(chart.City.Graph,roof.Footprint) && !CityLayout.OnWall(chart.City,roof.Footprint),
+                            $"lost the original {deed.Kind} at {deed.Centre} on shift {shift}");
+                        comparisons++;
+                    }
+                }
+                Report($"SUCCESSION {source.Key}->{child.Id} deeds={deeds.Length} comparisons={comparisons} "+
+                    $"old={before.City.Site.Seed} next={drawing.Next.Seed} first={seat.Current?.Kind}");
                 await Advance(180);
                 Check(PortedSystems.TotalFaults==0 && w.Cities.Count>opening,"incomplete campaign");
             }

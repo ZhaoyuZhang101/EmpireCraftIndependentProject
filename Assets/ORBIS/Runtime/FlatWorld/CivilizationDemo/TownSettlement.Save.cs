@@ -132,7 +132,8 @@ namespace Orbis.Flat
                 bool hadSun = r.ReadBoolean(), night = r.ReadBoolean();
                 double day = r.ReadDouble();
                 int completed = r.ReadInt32();
-                if (double.IsNaN(day) || double.IsInfinity(day) || completed < (savedPioneerLayout ? 0 : 1) ||
+                bool transfer=!pioneer && !Village && Site?.PromotedSeat==true;
+                if (double.IsNaN(day) || double.IsInfinity(day) || completed < (savedPioneerLayout || transfer ? 0 : 1) ||
                     completed > Lots.Length || r.ReadInt32() != Lots.Length || funded && completed == Lots.Length) return;
                 var template = savedPioneerLayout == pioneerLayout ? Lots : MakeLots(false, 1, savedPioneerLayout, out _);
                 var progress = new float[Lots.Length];
@@ -278,6 +279,7 @@ namespace Orbis.Flat
                     else if(farm==null)farm=CityFarm.Read(r,WorkWorld?.Count??int.MaxValue);
                     else return;
                 }
+                if(transfer && completed==0 && schedule==null)return;
                 if (!ValidLayoutPlan(plan) || !ValidFortificationTiers(started, wallWork, targetTier, upgradeWork) ||
                     !ValidFortifications(started, wallWork, closed) || !(partial >= 0 && partial < WorkQuantum) || stream.Position != stream.Length) return;
                 var previousNav = navigation;

@@ -25,6 +25,7 @@ namespace Orbis.Flat
             : Math.Max(0, City?.PopulationCount() ?? 0);
         public readonly bool Village;
         internal int RuralStage => Rural != null ? (int)ProvinceSettlementSystem.StageOf(Rural) : -1;
+        internal readonly bool PromotedSeat;
         internal string RoleLabel => Rural != null ? ProvinceSettlementSystem.StageName(Rural) :
             City?.PioneerMotherRealmId >= 0 ? "开拓地" : City != null && City.IsCapital() ? "国都首府" : "大省首府";
         public readonly PlanetLocation Location;
@@ -37,6 +38,7 @@ namespace Orbis.Flat
         {
             Key = key; Tile = tile; Name = name; Realm = realm; Village = village; Strength = strength;
             City = city; Rural = rural; Family = family; ArchitectureFamily = architecture;
+            PromotedSeat=!village && TownSiteCatalog.PromotedHere(city,tile);
             RiverScore = ground.RiverScore; Scale = ground.Scale;
             District=TownSiteCatalog.DistrictScale(city?.World?.Map)?DistrictFootprint.Capture(city,ground):null;
             Location = unsurveyed ?? new PlanetLocation(ground.Longitude, ground.Latitude);
@@ -166,14 +168,23 @@ namespace Orbis.Flat
             return family;
         }
 
+        // A province raised from a subordinate town keeps its geographic
+        // origin after the monthly catalogue is rebuilt or the slot reopens.
+        // A subsequent move to a vacant tile clears former_settlement.
+        internal static bool PromotedHere(City city,int tile) => city?.Tile==tile &&
+            city.GetOrCreate(true) is {elevated_realm:not null,former_settlement:not null};
+
         void Add(int key, int tile, string name, City city, RuralSettlement rural, float strength)
         {
             bool village = rural != null;
             string realm = city?.Realm?.Name;
-            int address = tile * 2 + (village ? 1 : 0);
+            // The wider city clearance can select a different spot on
+            // the very same bank. Keep the former town's projection.
+            bool original=village || PromotedHere(city,tile);
+            int address = tile * 2 + (original ? 1 : 0);
             if (!footingCache.TryGetValue(address, out var cached))
             {
-                cached = SettlementGround.TryFooting(core.Map, tile, village, out var footing) ? footing : (SettlementGround.Footing?)null;
+                cached = SettlementGround.TryFooting(core.Map, tile, original, out var footing) ? footing : (SettlementGround.Footing?)null;
                 footingCache.Add(address, cached);
             }
             var ground = cached.GetValueOrDefault();

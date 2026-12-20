@@ -99,6 +99,55 @@ internal static class CityUpgradeRegression
             for(int k=0;k<original.Trunks[j].Length;k++)
                 Require(CityPoint.Distance(original.Trunks[j][k],replay.Trunks[j][k])==0,"rotated an inhabited street");
         }
+        // A negative prefecture key becomes a positive seat key. The
+        // normal request path above still supports unrelated settlements.
+        // Only a matching geographic transfer may keep the old plan.
+        var originalSeat=new UrbanSurvey(371,0,12,3,7315,-1,0,CountryTrade.Forest,CityForm.Radial,false,
+            roads:new SurveyRoads(new[]{2.11846,.26003,3.10963,-2.37993,-1.13528}));
+        var grownSeat=new UrbanSurvey(371,0,16,4,16038,-1,0,CountryTrade.Forest,CityForm.Radial,false,
+            roads:originalSeat.Roads);
+        var renamed=new UrbanSurvey(237,0,18,-1,16204,-1,0,CountryTrade.None,CityForm.Grid,false,
+            roads:new SurveyRoads(new[]{1.90942,.26003,2.66548,-2.37993,-1.13528}));
+        bool OriginalAddress(UrbanSurvey survey)
+        {
+            if(survey.Seed!=originalSeat.Seed || survey.Form!=originalSeat.Form || survey.Roads==null)return false;
+            var a=new CitySite{Seed=originalSeat.Seed,HalfExtent=720};
+            var b=new CitySite{Seed=survey.Seed,HalfExtent=720};
+            originalSeat.Roads.Apply(a);survey.Roads.Apply(b);
+            if(a.Trunks.Count!=b.Trunks.Count)return false;
+            for(int i=0;i<a.Trunks.Count;i++)
+                if(!System.Linq.Enumerable.SequenceEqual(a.Trunks[i],b.Trunks[i]))return false;
+            return true;
+        }
+        foreach(bool started in new[]{false,true})
+        {
+            var promotion=new CityUpgradeSchedule(originalSeat);
+            promotion.Request(grownSeat);
+            if(started)promotion.Advance(5,(w,s)=>true);
+            promotion.RequestAtSeat(renamed);
+            Require(OriginalAddress(promotion.Built) && OriginalAddress(promotion.Target) &&
+                OriginalAddress(promotion.Requested) && promotion.Requested.RuralStage==-1 &&
+                promotion.Requested.Population==16204,"promotion rotated the council house");
+            Require(started?promotion.Work==5 && promotion.Funded && promotion.Target.RuralStage==4:
+                promotion.Work==0 && !promotion.Funded && promotion.Target.RuralStage==-1,"promotion reset a paid shift");
+            promotion=Decode(Encode(promotion));
+            promotion.Advance(1e6,(w,s)=>true);
+            promotion=Decode(Encode(promotion));
+            promotion.RequestAtSeat(renamed);
+            Require(!promotion.Pending && OriginalAddress(promotion.Built) && promotion.Built.RuralStage==-1,
+                "reloading the new seat reverted to its city key");
+            promotion.RequestAtSeat(new UrbanSurvey(237,4,21,-1,28700,-1,0,CountryTrade.None,CityForm.Grid,false));
+            Require(promotion.Pending && promotion.Target.Era==4 && promotion.Target.Step==21 &&
+                OriginalAddress(promotion.Target),"the next census forgot the market approaches");
+        }
+        var oldTransfer=new CityUpgradeSchedule(originalSeat);
+        oldTransfer.Request(renamed);
+        oldTransfer.Advance(5,(w,s)=>true);
+        oldTransfer=Decode(Encode(oldTransfer));
+        double heldPrice=oldTransfer.TotalWork;
+        oldTransfer.RequestAtSeat(renamed);
+        Require(OriginalAddress(oldTransfer.Target) && oldTransfer.Work==5 && oldTransfer.TotalWork==heldPrice &&
+            oldTransfer.Funded && Decode(Encode(oldTransfer)).TotalWork==heldPrice,"reloading a paid historical handover");
         try{new SurveyRoads(new[]{double.NaN});Require(false,"accepted bad direction");}catch(InvalidDataException){checks++;}
         var saved=Encode(work);
         var loaded=Decode(saved);

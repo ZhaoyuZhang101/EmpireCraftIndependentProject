@@ -31,8 +31,12 @@ namespace Orbis.Flat
             var region=townDemo?.FindSiteForCity(site.Key);
             if(region!=null && region.City==site.City && TownDemoView.SameGround(region,site))
                 all=townDemo.ChartSites??all;
+            // A cold panorama may predate the map cache. Replay the same
+            // signed survey as CityMapLayer, including inherited bearings.
+            UrbanSurvey? published=town?.UpgradeSchedule is CityUpgradeSchedule order?
+                CityUpgradeDrawing.PublicStreets(order):null;
             var citySite = pioneer ? null : townDemo?.CityMaps?.ChartInput(site,town,era,history)
-                ?? CityViewBuilder.MakeSite(site, town, all);
+                ?? CityViewBuilder.MakeSite(site, town, all,survey:published);
             cityPanorama = new CityPanoramaWindow(citySite, site.Name, site.ArchitectureFamily ?? site.Family, era, population,
                 history, () => { DisposeCityPanorama(); CloseHudWindow(); },
                 () => town?.UsesPioneerCamp == true ? null : CityFacilitySnapshot.Capture(site, town, true), founded ? town : null,
@@ -40,6 +44,16 @@ namespace Orbis.Flat
             OpenHudWindow("city_panorama", cityPanorama, 0);
             SetStatus(pioneer ? $"已展开 {site.Name} 的施工现场。" :
                 $"已展开 {site.Name} 的城郭全景（{CityViewBuilder.EraNames[era]}）：街巷按真实尺度铺开，可切换看它各个时期的样子。");
+        }
+
+        // A window opened on the old negative key would otherwise keep
+        // polling a retired household ledger and its former parent city.
+        internal void TransferPanorama(TownSettlement previous,TownSettlement next,IReadOnlyList<TownSite> all)
+        {
+            if(cityPanorama?.Presents(previous)!=true || !ReferenceEquals(hudWindow,cityPanorama))return;
+            bool collapsed=cityPanorama.IsCollapsed;
+            OpenCityPanorama(next.Site,next,all);
+            if(collapsed)cityPanorama.SetCollapsed(true);
         }
 
         void TickCityPanorama(float dt)

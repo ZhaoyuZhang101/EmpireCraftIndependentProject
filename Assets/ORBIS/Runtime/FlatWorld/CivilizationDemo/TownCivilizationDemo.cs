@@ -217,13 +217,14 @@ namespace Orbis.Flat
                     }
                     // A promoted prefecture receives a new positive key, but
                     // its streets and outstanding invoices belong to the site.
-                    CityUpgradeSchedule prior=null;
-                    if (!hasSavedWork && !site.Village && site.City?.IsMotherCountrySettlement==true)
+                    TownSettlement prior=null;
+                    if (!hasSavedWork && site.PromotedSeat)
                         foreach (var previous in states.Values)
-                            if (previous.Village && previous.Site?.Tile==site.Tile)
-                            { prior=previous.UpgradeSchedule; break; }
+                            if (previous.Village && previous.Site?.Tile==site.Tile && !byKey.ContainsKey(previous.Site.Key))
+                            { prior=previous; break; }
                     state.RegisterSurvey(prior);
                     states.Add(site.Key, state);
+                    if(prior!=null)host.TransferPanorama(prior,state,catalog.Sites);
                 }
                 else if (!ReferenceEquals(state.Site, site))
                 {

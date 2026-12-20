@@ -89,6 +89,12 @@ namespace Orbis.Flat
             Roads!=null || current.Roads==null || Seed!=current.Seed || Rural!=current.Rural ? this :
                 new UrbanSurvey(Seed,Era,Step,RuralStage,Population,Period,Periods,Trade,Form,Capital,Vacant,current.Roads);
 
+        // The administrative key and census can change while the old
+        // district's address, founding pattern and bearings remain in force.
+        internal UrbanSurvey AtSeat(in UrbanSurvey title) =>
+            new UrbanSurvey(title.Seed,Era,Step,RuralStage,Population,Period,Periods,Trade,
+                title.Form,Capital,Vacant,title.Roads??Roads);
+
         // Population loss may leave empty houses, but cannot unbuild them.
         internal UrbanSurvey Retain(in UrbanSurvey peak)
         {
@@ -151,6 +157,23 @@ namespace Orbis.Flat
         public CityUpgradeSchedule(UrbanSurvey existing)
         {
             Built=Target=Requested=existing;
+        }
+
+        // Called only for an administrative seat raised on the original
+        // settlement. Carry its survey through subsequent censuses and cold
+        // loads. Old UWP2 saves can still hold a signed offer using the new
+        // key: repair the bearing without cancelling a paid delivery.
+        public void RequestAtSeat(in UrbanSurvey demand)
+        {
+            if(demand.RuralStage!=-1 || demand.Vacant)throw new ArgumentException("Expected an occupied seat",nameof(demand));
+            var title=!Built.Vacant && !Built.Rural?Built:!Target.Vacant && !Target.Rural?Target:Requested;
+            if(title.Vacant || title.Rural){Request(demand);return;}
+            if(Built.RuralStage>=3 && Pending)
+            {
+                if(Target.RuralStage<0)Target=Target.AtSeat(title);
+                if(Requested.RuralStage<0)Requested=Requested.AtSeat(title);
+            }
+            Request(demand.AtSeat(title));
         }
 
         public void Request(in UrbanSurvey demand)

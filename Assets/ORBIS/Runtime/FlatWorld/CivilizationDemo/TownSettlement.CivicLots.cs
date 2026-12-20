@@ -13,7 +13,25 @@ namespace Orbis.Flat
         internal bool HasLocalContracts=>!PioneerFounded && !Village && UpgradeSchedule!=null;
         bool LocalLotPaid=>Current!=null && (Current.Done>0 || paidLocalLot==Completed);
         internal bool LocalLotStarted=>HasLocalContracts && LocalLotPaid;
-        internal int FirstUnbuiltLot=>InitialCompleted;
+        internal int FirstUnbuiltLot=>Site?.PromotedSeat==true?0:InitialCompleted;
+
+        // The old warehouse and market are delivered deeds. Their new
+        // municipal indices are not consecutive, so carry their individual
+        // receipts in the existing work array. A town hall or a dwelling
+        // still needs its own timber before it appears on the new charter.
+        void InheritCivicLots(TownSettlement previous)
+        {
+            Completed=0;
+            paidLocalLot=-1;
+            foreach(var lot in Lots)
+            {
+                lot.Done=0;
+                if(lot.Kind is not (TownBuildingKind.Granary or TownBuildingKind.Market))continue;
+                foreach(var old in previous.Lots)
+                    if(old.Kind==lot.Kind && old.Done>=old.Work)
+                    {lot.Done=lot.Work;break;}
+            }
+        }
         internal long LocalJob(int lot)=>unchecked((long)CityRng.Hash((uint)SettlementSeed,lot,0x4C425431))|1;
 
         static int LocalStage(Lot lot)=>lot.Progress>=1?0:Math.Clamp((int)Math.Ceiling(lot.Progress*3),1,3);

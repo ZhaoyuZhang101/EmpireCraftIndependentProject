@@ -139,6 +139,9 @@ namespace Orbis.Flat
             if (lot.Done < lot.Work) return;
             bool packedCamp = HasTentCamp;
             Completed++;
+            // A promoted town can have finished civic lots beyond this
+            // household. Do not invoice or staff them a second time.
+            if(local)while(Current!=null && Current.Done>=Current.Work)Completed++;
             paidLocalLot=-1;
             if (packedCamp) navigation?.UpdatePioneerParcels(this);
             PioneerLotFunded = false;

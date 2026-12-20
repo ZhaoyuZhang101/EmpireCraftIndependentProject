@@ -198,10 +198,15 @@ namespace Orbis.Flat
             if(!item.Terrain.Advance(deadline))return;
             string family=s.ArchitectureFamily??s.Family??"";
             if(!farmSizes.TryGetValue(family,out var sizes))farmSizes[family]=sizes=CityViewStage.MeasureModels(family);
-            var entry=CityViewBuilder.MakeSite(s,town,catalog.Sites,item.Terrain.Terrain,item.Era);
+            // A promoted district's farm must deliver to the same warehouse
+            // and approach as the published streets, even on a cold load.
+            UrbanSurvey? original=s.PromotedSeat && town.UpgradeSchedule is CityUpgradeSchedule order?
+                CityUpgradeDrawing.PublicStreets(order):null;
+            var entry=CityViewBuilder.MakeSite(s,town,catalog.Sites,item.Terrain.Terrain,item.Era,original);
             if(entry.UnwalledVillage && s.Rural?.market_road is RuralSettlement.MarketRoad record &&
                record.steps<0 && record.Matches(s.Rural.seed))record.steps=entry.MarketSteps;
-            var plan=entry.UnwalledVillage ? new List<(int era,int population)>{(item.Era,Math.Max(0,item.Population))}
+            var plan=original.HasValue?CityUpgradeDrawing.Plan(CityViewBuilder.History(s,item.Era),original.Value):
+                entry.UnwalledVillage ? new List<(int era,int population)>{(item.Era,Math.Max(0,item.Population))}
                 : CityViewBuilder.Plan(CityViewBuilder.History(s,item.Era),item.Era,item.Era);
             var facilities=entry.UnwalledVillage?null:CityFacilitySnapshot.Capture(s,town,false);
             var chart=new FarmChart(s.Location.Longitude,s.Location.Latitude,s.Scale);
