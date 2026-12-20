@@ -14,15 +14,14 @@ namespace Orbis.Flat
     {
         // Read the same locally recorded bands as WriteCase. Loading a
         // later campaign cannot restore an older assignment of town keys.
-        internal static CityGrowth ReadCurtain66(string path)
+        internal static CitySite ReadCoastalSurvey(BinaryReader input,ulong expectedSeed,CityForm form=CityForm.Radial)
         {
-            using var input=new BinaryReader(File.OpenRead(path));
             if(input.ReadInt32()!=0x43525631)throw new InvalidDataException("coastal survey format");
             var site=new CitySite{Seed=input.ReadUInt64(),HalfExtent=input.ReadDouble(),
                 FoundingScale=input.ReadDouble(),IsCapital=input.ReadBoolean(),Form=(CityForm)input.ReadByte(),
                 RuralStage=input.ReadInt32(),Trade=(CountryTrade)input.ReadInt32()};
-            if(site.Seed!=15487681753899510473UL || site.Form!=CityForm.Radial || site.HalfExtent!=3600)
-                throw new InvalidDataException("expected the original radial coastal #66");
+            if(site.Seed!=expectedSeed || site.Form!=form || site.HalfExtent!=3600)
+                throw new InvalidDataException("expected the original coast survey "+expectedSeed);
             var chart=new CityViewTerrain(site.HalfExtent,null,null);
             if(input.ReadInt32()!=chart.bands.Length)throw new InvalidDataException("coastal survey bands");
             foreach(var band in chart.bands)
@@ -42,7 +41,13 @@ namespace Orbis.Flat
                 for(int j=0;j<n;j++)line[j]=new CityPoint(input.ReadDouble(),input.ReadDouble());
                 site.Trunks.Add(line);
             }
-            var city=new CityGrowth(site);
+            return site;
+        }
+
+        internal static CityGrowth ReadCurtain66(string path)
+        {
+            using var input=new BinaryReader(File.OpenRead(path));
+            var city=new CityGrowth(ReadCoastalSurvey(input,15487681753899510473UL));
             int calls=input.ReadInt32();
             if(calls<1 || calls>256)throw new InvalidDataException("coastal survey stages");
             for(int i=0;i<calls;i++)

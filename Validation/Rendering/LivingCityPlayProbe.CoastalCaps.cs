@@ -226,10 +226,23 @@ namespace Orbis.Flat
                 return longest;
             }
             bool industry=false,island=false;
-            foreach(var owner in towns)
+            // Several world seeds put the nearest other municipality
+            // outside every loaded district. Replay the recorded island's
+            // full history only after testing all live streets. It must pass
+            // the same component, occupancy and channel tests below.
+            for(int index=0;index<=towns.Length;index++)
             {
-                var plan=await Print(owner);
+                bool replay=index==towns.Length;
+                if(replay && (island || !industry))break;
+                var owner=replay?null:towns[index];
+                int key=replay?42:owner.Key;
+                var plan=replay?ReplayHarbour(true):await Print(owner);
                 var city=plan.City;var g=city.Graph;
+                if(replay)
+                {
+                    Report($"OFFSHORE REPLAY allRail01 #{key} terrain bands seed={city.Site.Seed} people={city.Population} era={city.Era}");
+                    Check(city.Era==5 && plan.Layout.FinishApproaches(city)==0,"archived offshore district changed on reprint");
+                }
                 var ground=(city.Site.Terrain as ICityRoadSurvey)?.StreetGround??city.Site.Terrain;
                 var roads=g.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToArray();
                 if(roads.Length<10)continue;
@@ -254,13 +267,13 @@ namespace Orbis.Flat
                         var shore=nodes.Where(n=>Root(n.Id)==mainland).OrderBy(n=>(n.P-at).Length).First().P;
                         int water=WaterRun(ground,shore,at);
                         if(water<=400)continue;
-                        WriteCase(owner,plan);
+                        if(!replay)WriteCase(owner,plan);
                         File.WriteAllBytes(Path.Combine(Folder,"offshore-roads.bin"),g.Encode());
                         // Record the metre survey used by CanCross as well
                         // as the coarser historic parcel chart. A single
                         // wet shoulder can disqualify an apparent landing.
                         int radius=(int)Math.Clamp(Math.Ceiling(at.Length+70),440,1040);
-                        using(var chart=new BinaryWriter(File.Create(Path.Combine(Folder,$"coast-{owner.Key}.bin"))))
+                        using(var chart=new BinaryWriter(File.Create(Path.Combine(Folder,$"coast-{key}.bin"))))
                         {
                             chart.Write(radius);
                             for(int y=-radius;y<=radius;y++)
@@ -275,16 +288,17 @@ namespace Orbis.Flat
                             var near=nodes.Where(n=>Root(n.Id)==mainland).OrderBy(n=>(n.P-point).Length).First().P;
                             int homes=plots.Count(b=>group.Any(n=>(n.P-b.Centre).Length<60));
                             int gap=WaterRun(ground,near,point);
-                            Report($"ISLAND site={owner.Key} group={group.Key} size={group.Count()} at={point} near={near} homes={homes} water={gap}");
+                            Report($"ISLAND site={key} group={group.Key} size={group.Count()} at={point} near={near} homes={homes} water={gap}");
                             if(gap>400 && homes>0 && group.Count()>=7)offshore++;
                         }
                         Check(offshore==off.Length,
                             "isolated mainland roads beside the island");
                         Check(plots.Any(b=>piece.Any(n=>(n.P-b.Centre).Length<60)),"empty offshore streets");
-                        Report($"OFFSHORE site={owner.Key} islandNodes={piece.Count()} mainland={nodes.Length-piece.Count()} channel={water}m");
+                        Report($"OFFSHORE site={key} islandNodes={piece.Count()} mainland={nodes.Length-piece.Count()} channel={water}m");
                         island=true;break;
                     }
                 }
+                if(replay)break;
                 if(!industry)
                 {
                     var works=plan.Layout.Lots.Where(l=>l.Zone==CityZone.Industry)
