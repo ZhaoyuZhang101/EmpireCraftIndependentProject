@@ -72,9 +72,9 @@ namespace Orbis.Flat
             return false;
         }
 
-        bool BarrierOccupied()
+        bool BarrierOccupied(CityStreetRail.LevelCrossing gate)
         {
-            if(rail.CrossingHalfWidth<=0 || !rail.Warning || rail.GateClosed>=1)return false;
+            if(!gate.Warning || gate.Closed>=1)return false;
             // Stop new arrivals outside both arms, but let a bus already
             // past its line leave before swinging either arm across it.
             bool OnDeck(Vector2 at,Vector2 along,float half,float width)
@@ -82,8 +82,10 @@ namespace Orbis.Flat
                 var p=at-rail.Origin;
                 float x=Mathf.Abs(Vector2.Dot(along,rail.Right));
                 float z=Mathf.Abs(Vector2.Dot(along,rail.Axis));
-                return Mathf.Abs(Vector2.Dot(p,rail.Right))<CityStreetRail.StopLine+.15f+x*half+z*width &&
-                    Mathf.Abs(Vector2.Dot(p,rail.Axis))<rail.CrossingHalfWidth+z*half+x*width;
+                float alongTrack=Vector2.Dot(p,rail.Axis);
+                float extent=z*half+x*width;
+                return Mathf.Abs(Vector2.Dot(p,rail.Right))<gate.Limit+.15f+x*half+z*width &&
+                    alongTrack>gate.First-extent && alongTrack<gate.Last+extent;
             }
             foreach(var car in Riders)
                 if(OnDeck(car.At,car.Dir,car.Half,car.Width))return true;
@@ -92,31 +94,34 @@ namespace Orbis.Flat
             return false;
         }
 
-        void DrawRailCrossing(Matrix4x4 local)
+        void DrawRailCrossing(Matrix4x4 local,CityStreetRail.LevelCrossing gate)
         {
-            var half=rail.CrossingHalfWidth;
-            if(half<=0 || !frame.Visible(local.MultiplyPoint3x4(Vector3.zero),half+5))return;
+            float half=gate.HalfRoad;
+            float depth=gate.Last-gate.First;
+            var middle=new Vector3(0,0,(gate.First+gate.Last)*.5f);
+            if(!frame.Visible(local.MultiplyPoint3x4(middle),depth*.5f+gate.Limit))return;
             void Put(RailPart part,Matrix4x4 space,Vector3 at,Quaternion q,float depth=1)=>
                 Enqueue(TownArchitecture.RailVehicle(part),space*Matrix4x4.TRS(at,q,new Vector3(1,1,depth)));
             var none=Quaternion.identity;
-            Put(RailPart.CrossingDeck,local,Vector3.zero,none,2*half);
-            if(frame.PixelsPerMetre<2.9f)return;
-            var rotate=Quaternion.AngleAxis(-78*(1-Mathf.SmoothStep(0,1,rail.GateClosed)),Vector3.right);
+            Put(RailPart.CrossingDeck,local,middle,none,depth);
+            if(!gate.Equipped || frame.PixelsPerMetre<2.9f)return;
+            var rotate=Quaternion.AngleAxis(-78*(1-Mathf.SmoothStep(0,1,gate.Closed)),Vector3.right);
             float boom=half-.39f;
             float lens=Mathf.Repeat(streetTime,.88f)<.44f?.241f:-.241f;
             for(int side=-1;side<=1;side+=2)
             {
-                var foot=new Vector3(side*CityStreetRail.StopLine,0,side*boom);
-                var space=local*Matrix4x4.TRS(foot,side>0?Quaternion.AngleAxis(180,Vector3.up):none,Vector3.one);
+                var foot=new Vector3(side*gate.PivotX,0,gate.At+side*gate.PivotZ);
+                var turn=Quaternion.AngleAxis(gate.Yaw+(side>0?180:0),Vector3.up);
+                var space=local*Matrix4x4.TRS(foot,turn,Vector3.one);
                 Put(rail.Modern?RailPart.Crossbuck:RailPart.TimberPost,space,Vector3.zero,none);
                 Put(rail.Modern?RailPart.RoadGate:RailPart.TimberGate,space,new Vector3(.09f,1.033f,0),rotate,boom-.08f);
                 if(rail.Modern)
                 {
                     Put(RailPart.StopStripe,space,new Vector3(-.811f,0,boom*.53f),none,boom*.82f);
-                    if(rail.Warning)Put(RailPart.RedLamp,space,new Vector3(0,0,lens),none);
+                    if(gate.Warning)Put(RailPart.RedLamp,space,new Vector3(0,0,lens),none);
                 }
-                else if(rail.Warning)Put(RailPart.RedLamp,space,new Vector3(.018f,-.065f,0),none);
-                if(rail.Warning && Town?.IsNight==true)
+                else if(gate.Warning)Put(RailPart.RedLamp,space,new Vector3(.018f,-.065f,0),none);
+                if(gate.Warning && Town?.IsNight==true)
                     AddLantern(space.MultiplyPoint3x4(new Vector3(-.43f,2.04f,lens)),2.2f);
             }
         }
@@ -143,7 +148,8 @@ namespace Orbis.Flat
             // track. Keep that train moving without submitting hidden coaches.
             if(culled && !ViewingRail)return;
             AdvanceMainline(calendar);
-            rail.SignalCrossing(streetDelta,BarrierOccupied());
+            foreach(var gate in rail.Crossings)gate.Obstructed=BarrierOccupied(gate);
+            rail.SignalCrossing(streetDelta);
             if(culled)return;
             if(rail.Covered)
             {
@@ -157,7 +163,7 @@ namespace Orbis.Flat
                 if(Town?.IsNight==true)AddLantern(local.MultiplyPoint3x4(new Vector3(-1.74f,2.51f,0)),3.1f);
                 return;
             }
-            DrawRailCrossing(local);
+            foreach(var gate in rail.Crossings)DrawRailCrossing(local,gate);
 
             void Part(RailPart part,float x,float y,float z,Quaternion q)
             {

@@ -70,7 +70,7 @@ namespace Orbis.Flat
                     {
                         float before=rail.Centre;
                         float t=Mathf.Clamp01((float)(1-(visitStart-stationDay)/lead));
-                        rail.Centre=Mathf.SmoothStep(approachFrom,rail.Platform,t);
+                        rail.Centre=rail.ProtectedApproach(Mathf.SmoothStep(approachFrom,rail.Platform,t));
                         rail.Metres+=Mathf.Abs(rail.Centre-before);
                         rail.Pause=0;rail.Target=rail.Platform;
                         rail.Speed=streetDelta>0?Mathf.Min(16,Mathf.Abs(before-rail.Centre)/streetDelta):0;

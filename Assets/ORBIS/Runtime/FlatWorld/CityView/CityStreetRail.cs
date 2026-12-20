@@ -6,7 +6,7 @@ namespace Orbis.Flat
 {
     // The surveyor may clip a railway into disconnected pieces at a bay or
     // mountain. Only the uninterrupted run through this station is operable.
-    internal sealed class CityStreetRail
+    internal sealed partial class CityStreetRail
     {
         internal const float HalfTrain=11.36f;
         internal const float StationDwell=7f;
@@ -70,14 +70,6 @@ namespace Orbis.Flat
         internal readonly float CrossingHalfWidth;
         internal string InactiveReason {get;private set;}
         internal const float StopLine=3.35f;
-        internal float GateClosed {get;private set;}
-        internal bool Warning {get;private set;}
-        float warningSeconds,clearSeconds;
-        internal bool OnCrossing=>CrossingHalfWidth>0 &&
-            Mathf.Abs(Centre)<HalfTrain+CrossingHalfWidth+.12f;
-        internal bool AwaitBarrier=>Warning && GateClosed<.98f &&
-            -Side*Centre>HalfTrain+CrossingHalfWidth &&
-            -Side*Centre<HalfTrain+CrossingHalfWidth+Mathf.Max(1.75f,Speed*.16f+.72f);
         internal Vector2 Point(float distance,float offset=0)=>Origin+Axis*distance+Right*offset;
         static Vector2 V(CityPoint p)=>new((float)p.X,(float)p.Y);
         static CityPoint P(Vector2 p)=>new(p.x,p.y);
@@ -225,6 +217,7 @@ namespace Orbis.Flat
             Centre=Target=Platform;
             Pause=StationDwell;
             Passengers=Modern?35:17;
+            SurveyCrossings(city,lots,back,ahead);
         }
         internal bool InStation(Vector2 point,float radius)
         {
@@ -248,50 +241,6 @@ namespace Orbis.Flat
             if(z<West-HalfTrain-12 || z>East+HalfTrain+12)return false;
             float half=Mathf.Min(10.4f,height*.43f);
             return Mathf.Abs(Vector2.Dot(p,Right))<2.07f+half || InStation(point,half+1.52f);
-        }
-        internal bool Crossing(Vector2 at,float pad)
-        {
-            if(!Active || Covered)return false;
-            var p=at-Origin;
-            if(Warning && Mathf.Abs(Vector2.Dot(p,Right))<StopLine+pad+.25f &&
-                Mathf.Abs(Vector2.Dot(p,Axis))<CrossingHalfWidth+pad)return true;
-            if(Mathf.Abs(Vector2.Dot(p,Right))>1.58f+pad)return false;
-            float s=Vector2.Dot(p,Axis)-Centre;
-            float future=Side*Mathf.Min(Mathf.Abs(Target-Centre),1.85f*Speed+2);
-            return s>Mathf.Min(future,0)-HalfTrain-pad && s<Mathf.Max(future,0)+HalfTrain+pad;
-        }
-
-        // Both approaches share this interlock. Flash first, lower the arms,
-        // then wait for the rear axle to clear before lifting the two gates.
-        // Use the actual consist and direction; the wall clock alone cannot
-        // decide whether a train is still passing or has reversed at a buffer.
-        internal void SignalCrossing(float dt,bool inGate)
-        {
-            if(!Active || CrossingHalfWidth<=0 || dt<=0)return;
-            float margin=HalfTrain+CrossingHalfWidth+.42f;
-            int heading=AtTerminal?-Side:Side;
-            float destination=AtTerminal?Platform:Doors?(heading>0?East:West):Target;
-            float approach=-heading*Centre-margin;
-            float lead=Mathf.Max(0,3.55f-Pause);
-            float projected=Speed*lead+.5f*(Modern?1.81f:1.26f)*lead*lead;
-            bool due=Mathf.Abs(Centre)<=margin ||
-                approach>=0 && heading*destination> -margin && approach<=projected;
-            if(due)
-            {
-                Warning=true;
-                clearSeconds=0;
-                warningSeconds+=dt;
-                if(OnCrossing && !inGate)GateClosed=1;
-                else if(warningSeconds>.82f && !inGate)
-                    GateClosed=Mathf.MoveTowards(GateClosed,1,dt/1.74f);
-            }
-            else
-            {
-                warningSeconds=0;
-                clearSeconds+=dt;
-                if(clearSeconds>.38f)GateClosed=Mathf.MoveTowards(GateClosed,0,dt/1.52f);
-                Warning=GateClosed>0;
-            }
         }
         internal void Advance(float dt)
         {
