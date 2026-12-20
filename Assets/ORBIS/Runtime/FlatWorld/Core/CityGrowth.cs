@@ -201,6 +201,7 @@ namespace Orbis.Flat
                 // arm is withdrawn. Each pass only reduces design width.
                 while(LimitBends()!=0 || ConsolidateRingWidths()!=0){}
                 ReserveWorkingQuay();
+                ReconnectTunnelEntrance();
             }
             RestampUrban();
             if(Themed)
