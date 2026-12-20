@@ -1,4 +1,5 @@
 using EmpireCraft.Core;
+using Orbis.Planet;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -29,6 +30,7 @@ namespace Orbis.Flat
                 holder.transform.SetParent(transform, false);
                 townDemo = holder.AddComponent<TownCivilizationDemo>();
                 townDemo.Initialize(this, core, map, viewCamera, viewport);
+                navigation.EntryMetresPerTile=townDemo.EntryMetresPerTile;
                 if (startInTownDemo && navigation.IsGlobe && townDemo.DemonstrationSite != null)
                     navigation.Recenter(townDemo.DemonstrationSite.Location, CalendarDay);
             }
@@ -55,9 +57,38 @@ namespace Orbis.Flat
             DisposeCityInteriors();
             DisposeCityPanorama();
             if (!townDemo) return;
+            if(navigation)navigation.EntryMetresPerTile=null;
             townDemo.Release();
             Destroy(townDemo.gameObject);
             townDemo = null;
+        }
+    }
+
+    public sealed partial class TownCivilizationDemo
+    {
+        // A direct jump may render before the very first town Tick. Only
+        // infer a ruler inside the surveyed founding plot. Outer districts,
+        // farm visits and expeditions have an explicit scale or need the
+        // normal visibility/road survey to determine who owns the camera.
+        internal float EntryMetresPerTile(PlanetLocation at,float pixels)
+        {
+            if(released || suspended || !MayVisitCity || detailed!=null || !ReferenceEquals(empire,EmpireWorld.Current) ||
+                !FlatPalette.UsesNaturalScenery(map.VisibleLayer))return 0;
+            var world=empire.Map;
+            int tile=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(at)*world.Width,
+                PlanetCoordinateSystem.MapV(at)*world.Height,world.Width,world.Height);
+            if(tile<0 || world.Water[tile]!=WaterKind.Land)return 0;
+            foreach(var site in catalog.Sites)
+            {
+                if(site.Tile!=tile || site.Scale<=0 || !states.TryGetValue(site.Key,out var town) ||
+                    town.UsesPioneerCamp || site.City?.Alive==false)continue;
+                float scale=site.Scale*CityViewTerrain.TownMetresPerCityMetre/tileAngle;
+                if(pixels*scale<LivingCitySurface.StartPpm)continue;
+                var local=site.LocalMetres(at);
+                var plot=SettlementGround.PlotHalfExtents(site.Village || site.PromotedSeat);
+                if(Mathf.Abs(local.x)<=plot.East && Mathf.Abs(local.y)<=plot.North)return 1f/scale;
+            }
+            return 0;
         }
     }
 }

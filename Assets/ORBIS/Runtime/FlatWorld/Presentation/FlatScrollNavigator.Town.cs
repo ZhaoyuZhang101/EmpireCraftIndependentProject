@@ -24,6 +24,15 @@ namespace Orbis.Flat
         internal float StreetTilt => townOblique ? TownTilt : 0f;
         internal float StreetZoomOutRatio => !atlasMode && targetZoom>zoom ? Mathf.Exp((targetZoom-zoom)*ZoomRate) : 1f;
         internal float CityMetresPerTile { get; private set; }
+        internal Func<PlanetLocation,float,float> EntryMetresPerTile;
+        bool entryRuler;
+
+        void CancelEntryRuler()
+        {
+            if(!entryRuler)return;
+            entryRuler=false;
+            CityMetresPerTile=0;
+        }
 
         // A regional wildlife or meadow symbol may be enlarged to remain
         // readable. A surveyed street always uses its own physical metre.
@@ -46,6 +55,7 @@ namespace Orbis.Flat
         // unlocks the final stops. Cropped/high-latitude footprints can have a smaller scale.
         internal void SetStreetScale(float tilesPerMetre)
         {
+            entryRuler=false;
             float oldLimit = TownPixelLimit;
             CityMetresPerTile = tilesPerMetre > 0 ? 1f / tilesPerMetre : 0;
             streetLimit = Mathf.Min(3000000f, CityMetresPerTile * StreetClose);
@@ -236,6 +246,7 @@ namespace Orbis.Flat
             if (world == null || !viewCamera) return;
             if (atlasMode) SetStrategicSurface(false);
             detailFromAtlas = atlasAligning = atlasEnterPending = atlasExitPending = false;
+            CancelEntryRuler();
             townView = true;
             townAvailable = true;
             townZoomReturning = false;
@@ -252,6 +263,14 @@ namespace Orbis.Flat
             orbitRotation = Quaternion.LookRotation(-normal, north);
             zoom = targetZoom = TownZoom(pixelsPerTile);
             zoomVelocity = 0;
+            // Between a raw jump and the first town tick, keep the same
+            // physical scale and pitch as the destination. This never
+            // unlocks another zoom stop or overwrites a visit's own scale.
+            if(CityMetresPerTile<=0 && EntryMetresPerTile!=null && FMath.Finite(pixelsPerTile))
+            {
+                CityMetresPerTile=EntryMetresPerTile(loc,Mathf.Min(pixelsPerTile,TownPixelLimit));
+                entryRuler=CityMetresPerTile>0;
+            }
             Tick(0, day);
             SyncMaterials();
         }
@@ -282,6 +301,7 @@ namespace Orbis.Flat
 
         public void EndTownView()
         {
+            CancelEntryRuler();
             SetTownFootprint(default, 0);
             if (!townView && !TownZoomAvailable) return;
             townView = false;
@@ -294,6 +314,7 @@ namespace Orbis.Flat
 
         void CancelTownFocus()
         {
+            CancelEntryRuler();
             if (townFocusPath == null) return;
             townFocusPath = null;
             MovingShipment=0;

@@ -112,6 +112,8 @@ namespace Orbis.Flat
                     double map=-1,plan=-1,paved=-1,houses=-1,full=-1;
                     float desired=i==3?5f:2.35f;
                     nav.BeginTownView(site.Location,unit*desired,app.CalendarDay);
+                    float firstMetres=nav.CityMetresPerTile,firstPixels=nav.PixelsPerTile;
+                    var firstForward=cam.transform.forward;
                     int count=0;
                     while(full<0)
                     {
@@ -131,6 +133,7 @@ namespace Orbis.Flat
                         count=street.HousesDrawn;
                         if(street.StreetOpacity>=.999f)full=ms;
                     }
+                    CheckFirstRuler(key,unit,desired,firstMetres,firstPixels,firstForward);
                     Check(plan>=0 && paved>=plan && houses>=paved && count>0,
                         "housing was displayed without the published survey and pavement");
                     Check(ReferenceEquals(demo.CityMaps.StreetPlan(key),demo.Streets.Plan),"street and map used different plans");
@@ -183,6 +186,7 @@ namespace Orbis.Flat
                     await CentreOn(original.Location,unit*.34f);
                     await Wait(()=>!demo.Streets.HasApproach,"district release",8);
                     Report("REJECT previous site, council plan, parcel index, road joins and bounds. Hide, pan, era, upload retry PASS");
+                    CheckFirstRulerCancellation(original);
                 }
             }
             finally
