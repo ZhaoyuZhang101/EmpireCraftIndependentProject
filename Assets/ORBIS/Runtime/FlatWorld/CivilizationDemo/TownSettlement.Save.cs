@@ -270,7 +270,7 @@ namespace Orbis.Flat
                     }
                     else if(tag==CityFacilityWorks.Magic && facilityWorks==null && !Village)
                         facilityWorks=CityFacilityWorks.Read(r);
-                    else if(tag==CityDistrictPlan.Header || tag==CityDistrictPlan.RenewalHeader || tag==CityDistrictPlan.HistoricalHeader)
+                    else if(CityDistrictPlan.IsRecord(tag))
                     {
                         if(districts!=null || Village || pioneer)return;
                         districts=CityDistrictPlan.Read(r);

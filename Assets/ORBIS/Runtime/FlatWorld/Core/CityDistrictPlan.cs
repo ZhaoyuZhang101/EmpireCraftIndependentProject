@@ -46,6 +46,7 @@ namespace Orbis.Flat
         public const int Complete=160,Limit=32;
         public const int Header=0x31545a44; // DZT1
         public const int RenewalHeader=0x32545a44; // DZT2, includes municipal renewal
+        public static bool IsRecord(int tag)=>tag==Header || tag==RenewalHeader || tag==HistoricalHeader;
         public static readonly CityDistrictPlan Empty=new CityDistrictPlan(Array.Empty<CityDistrict>());
         readonly CityDistrict[] zones;
         public int Count=>zones.Length;
