@@ -171,6 +171,7 @@ namespace Orbis.Flat
                 }
                 if(Setback())continue;
                 if(span<=44&&Legal(a,b)){AddDoor(a,b,water);continue;}
+                if(FitFrontage(streets,terrain,civic,i,k-begin,stone,AddDoor,next))continue;
                 for(int j=begin;j<k;j++)Keep(Spans[(first+j)%n]);
             }
             Spans.Clear();Spans.AddRange(next);

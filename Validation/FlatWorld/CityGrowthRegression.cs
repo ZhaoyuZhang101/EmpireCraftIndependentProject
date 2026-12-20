@@ -761,6 +761,76 @@ internal static class CityGrowthRegression
         Console.WriteLine($"Street defences {walls} rings {gates} portals {spans} pieces · six eras, three city forms");
     }
 
+    // A stepped district edge leaves less than a wall's width between
+    // the main approach and a service road. Link the cross streets without
+    // squeezing stone between the carriageways or consuming the next province.
+    sealed class SteppedVerge : ICityTerrain
+    {
+        public bool IsSteep(double x,double y)=>x<(y>23?-29.9:-9.9);
+        public bool IsWater(double x,double y)=>false;
+    }
+    static void ParallelGateRoads()
+    {
+        foreach(bool reverse in new[]{false,true})
+        {
+            var land=new SteppedVerge();
+            var city=new CityGrowth(new CitySite{Terrain=land,HalfExtent=260,Centre=new CityPoint(80,0)}){Era=3};
+            var g=city.Graph;
+            g.PlanEra=3;
+            var outline=new List<CityPoint>{new(-15,78),new(-12.7,58.5),new(-7.54,28.62),
+                new(-3.92,24),new(-4.75,19),new(-3,-11.36),new(-.91,-42.87),new(3.68,-73.92),
+                new(9.42,-90.12),new(12.51,-95.58),new(21.98,-106.97),new(120,-108),new(124,80)};
+            if(reverse)outline.Reverse();
+            city.Walls.Add(new CityWall{Era=3,Outline=outline});
+            void Route(StreetClass kind,params CityPoint[] path)
+            {
+                for(int i=1;i<path.Length;i++)g.Insert(path[i-1],path[i],kind,3);
+            }
+            var hub=new CityPoint(-4.64,.18);
+            var service=new CityPoint(3.12,4.02);
+            var fork=new CityPoint(-1.18,32.85);
+            var corner=new CityPoint(14.74,-84.24);
+            var last=new CityPoint(5.38,-88.79);
+            Route(StreetClass.Trunk,new(-10.25,50.04),new(-8.53,34.77),hub,last);
+            Route(StreetClass.Street,new(-5.76,59.57),fork,new(-.46,30.48),new(.86,28.31),new(2.36,25.69),
+                new(2.61,23.24),new(2.24,19.21),service,new(3.98,-10.92),new(6.05,-42.12),
+                new(9.93,-68.43),new(10.72,-72.39),new(11.89,-76.25),corner,new(19,-92));
+            Route(StreetClass.Street,new(-8.53,34.77),fork,new(23,26.56));
+            Route(StreetClass.Lane,hub,service,new(39.7,22.17));
+            Route(StreetClass.Lane,last,corner,new(25.46,-79.03));
+            var before=g.Encode();
+            city.Origins=new CityFoundations(city,new CityLayout());
+            city.SurveyStandingWalls();
+            var ring=CityStreetWallPlan.Build(city).Single();
+            Check(ring.Portals.Count>0 && ring.Portals.SequenceEqual(CityStreetWallPlan.OuterPortals(city)) &&
+                g.Encode().SequenceEqual(before),"resolving parallel approaches changed the roads or disagreed with the map");
+            foreach(var span in ring.Spans)
+                Check(!land.IsSteep(span.Centre.X,span.Centre.Y),"masonry left the surveyed province at "+span.Centre);
+            int through=0;
+            foreach(var door in ring.Portals)
+            {
+                var jamb=door.Along*(door.Width*.5);
+                foreach(int id in g.EdgesNear(door.Centre-jamb,door.Centre+jamb,.1))
+                {
+                    var edge=g.Edges[id];
+                    if(!edge.Alive || !CityGeometry.Intersect(g.PA(edge),g.PB(edge),door.Centre-jamb,
+                        door.Centre+jamb,out _,out _))continue;
+                    through++;
+                    Check(ring.Blocks(g.PA(edge),g.PB(edge),1<<door.Face,null),"open service road during curfew");
+                }
+            }
+            Check(through>=2,"lost the two cross streets while setting the wall back");
+            foreach(var edge in g.Edges.Where(e=>e.Alive))
+            {
+                var a=g.PA(edge);var b=g.PB(edge);
+                var verge=(b-a).Normalized.Perp*g.PavedHalfWidth(edge.Class);
+                for(int side=-1;side<=1;side++)
+                    Check(!ring.Blocks(a+verge*side,b+verge*side,0,null),
+                        $"parallel gate road {edge.Id} side={side} blocked {a}->{b}");
+            }
+        }
+    }
+
     sealed class GateCoast : ICityGroundLimits
     {
         public bool cliff,channel;
@@ -842,6 +912,7 @@ internal static class CityGrowthRegression
         CheckFrontageGaps();
         CityBoulevardRegression.StreetSafety();
         GateRunout();
+        ParallelGateRoads();
         VerifyHeadland();
         CheckRoadCanopy();
         CheckPavingClearance();

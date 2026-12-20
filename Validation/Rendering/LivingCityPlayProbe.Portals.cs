@@ -91,10 +91,13 @@ namespace Orbis.Flat
                         Report($"INVALID threshold city={view.Site.Key} p={gate.Centre} width={gate.Width:F2}");
                     }
                 }
-                var outline=ring.Wall.Outline;
-                for(int i=0;i<outline.Count;i++)
+                // Streets change the built course around historic plots and
+                // bridge piers. Test the joined ring used for movement, not
+                // the initial perimeter before the mason set the thresholds.
+                var outline=ring.Spans.Select(s=>s.A).ToArray();
+                for(int i=0;i<outline.Length;i++)
                 {
-                    var p=outline[i];var q=outline[(i+1)%outline.Count];
+                    var p=outline[i];var q=outline[(i+1)%outline.Length];
                     foreach(int id in graph.EdgesNear(p,q,.05))
                     {
                         var e=graph.Edges[id];
@@ -122,11 +125,13 @@ namespace Orbis.Flat
                             clearance=Math.Max(clearance,(gate.Width*.5-lateral)*Math.Abs(cosine));
                         }
                         var half=graph.PavedHalfWidth(e.Class);
-                        bool tight=clearance+.01<half;
+                        var side=d.Perp*half;
+                        bool tight=clearance+.01<half ||
+                            ring.Blocks(a+side,b+side,0,null) || ring.Blocks(a-side,b-side,0,null);
                         if(tight)narrow++;
                         if(shut || leak || tight || e.Bridge)
                             Report($"CROSS city={view.Site.Key} rank={ring.Rank} edge={id} {e.Class} bridge={e.Bridge} at={x} " +
-                                $"road={a}->{b} blocked={shut} leak={leak} half={half:F2} clear={clearance:F2}");
+                                $"road={a}->{b} blocked={shut} leak={leak} half={half:F4} clear={clearance:F4}");
                         if(shut || leak || tight)
                         {
                             var closest=ring.Portals.OrderBy(g=>CityPoint.Distance(g.Centre,x)).FirstOrDefault();
@@ -261,7 +266,14 @@ namespace Orbis.Flat
             bool surveyedWorks=false;
             try
             {
-                var cases=legacy ? new[]{(-11,0),(-11,1)} : new[]{(5,1),(4,2),(5,3),(53,2)};
+                // Spaced province seats changed the generated roster. Keep
+                // the old district where available and exercise a river site
+                // on every map in addition to the bridge and gate fixtures.
+                var river=catalogue.Sites.Where(s=>!s.Village && s.Key!=4 && s.Key!=5 && s.Key!=8)
+                    .OrderByDescending(s=>s.RiverScore).ThenBy(s=>s.Key).First();
+                var cases=legacy ? new[]{(-11,0),(-11,1)} :
+                    new[]{(5,1),(4,2),(5,3),(8,2),(river.Key,2)}.Concat(catalogue.Sites
+                        .Where(s=>s.Key==53 && s.Key!=river.Key).Select(s=>(s.Key,2))).ToArray();
                 foreach(var (key,era) in cases)
                 {
                     site=catalogue.Sites.First(x=>x.Key==key);
@@ -347,6 +359,11 @@ namespace Orbis.Flat
                         .OrderByDescending(s=>CityPoint.Distance(s.StartOffset,s.EndOffset)).FirstOrDefault();
                     if(turn.Length>0)await Detail(turn.Centre,36,"bend");
                     if(key==4)await Detail(new CityPoint(4.79,-22.04),38,"reported");
+                    if(key==5 && era==3)
+                    {
+                        await Detail(new CityPoint(-273,-756),6,"spine");
+                        await Detail(new CityPoint(-270,-737),18,"wicket");
+                    }
                     await Detail(gate.Centre,2.2f,"transition");
                     await Detail(gate.Centre,.94f,"map");
                 }
