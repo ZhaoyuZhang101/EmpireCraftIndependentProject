@@ -251,6 +251,10 @@ public static class WarCommandSystem
     // 同一个人再被拜同一职(战事停了又起、罢了又拜)不再报
     private static readonly Dictionary<(long, string), long> Announced = new();
 
+    // Realm and officer ids are local to one world. A second campaign
+    // must record its own appointments even when all ids repeat.
+    public static void ResetWorldState() => Announced.Clear();
+
     // 按人报(没有实体的生平记进族谱，见 PersonView.Note)
     private static void Announce(Realm kingdom, PersonView person, string title, string logKey)
     {

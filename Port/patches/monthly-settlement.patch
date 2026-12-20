@@ -1,0 +1,17 @@
+diff --git a/Scripts/GeneralSystems/Warfare/WarSettlement.cs b/Scripts/GeneralSystems/Warfare/WarSettlement.cs
+--- a/Scripts/GeneralSystems/Warfare/WarSettlement.cs
++++ b/Scripts/GeneralSystems/Warfare/WarSettlement.cs
+@@ -28,3 +28,2 @@
+     private static bool _indexed;
+-    private static int _frame;
+
+@@ -472,6 +471,7 @@
+
+-    // 每帧问一次(WarGoalSystem.Tick)，自己限频
++    // The host calls this once per campaign month. The two statutory
++    // deadlines below use the saved ceasefire date, including after reload.
+     public static void Tick()
+     {
+-        if (EmpireWorld.Current == null || ++_frame % 45 != 0) return;
++        if (EmpireWorld.Current == null) return;
+         EnsureIndex();

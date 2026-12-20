@@ -612,6 +612,7 @@ public static partial class RulesChecks
     public static void Running()
     {
         checks = 0;
+        GameData.Folder = DataFolder(); RuleData.Load();
         var map = FlatGenerator.Generate(256, 128, "EMPIRE-RUNNING", TerrainPreset.Continents, default);
         PortedSystems.Reset(); PortedSystems.Enabled = true;
         var w = Start(map);

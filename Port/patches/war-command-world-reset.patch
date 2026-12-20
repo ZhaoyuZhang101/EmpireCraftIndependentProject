@@ -1,0 +1,11 @@
+diff --git a/Scripts/GeneralSystems/Warfare/WarCommandSystem.cs b/Scripts/GeneralSystems/Warfare/WarCommandSystem.cs
+--- a/Scripts/GeneralSystems/Warfare/WarCommandSystem.cs
++++ b/Scripts/GeneralSystems/Warfare/WarCommandSystem.cs
+@@ -252,3 +252,7 @@
+     private static readonly Dictionary<(long, string), long> Announced = new();
++
++    // Realm and officer ids are local to one world. A second campaign
++    // must record its own appointments even when all ids repeat.
++    public static void ResetWorldState() => Announced.Clear();
+
+     // 按人报(没有实体的生平记进族谱，见 PersonView.Note)

@@ -71,6 +71,21 @@ public static partial class RulesChecks
         Check(offer != null, "a war stalled for twelve years may be called off (strength " + leaver.Warriors() + " to " + weak.Warriors() + ")");
         Settle(w, () => !quarrel.Alive);
         Check(!quarrel.Alive && !leaver.IsAtWarWith(weak), "the decision is carried through and the two are at peace");
+        // This host calls the war-goal system monthly. An unrelated number of
+        // calls in a previous world must never delay a pending settlement.
+        var terms = new WarSettlementData { started_at = GameClock.Now, loser_id = weak.Key, lead_id = leaver.Key };
+        var docket = weak.GetOrCreate().settlements ??= new System.Collections.Generic.List<WarSettlementData>();
+        docket.Add(terms);
+        WarSettlement.ResetWorldState();
+        WarSettlement.Tick();
+        Check(terms.stage == 0 && WarSettlement.All().Contains(terms), "terms stay open in the ceasefire month");
+        w.Month++;
+        WarSettlement.Tick();
+        Check(terms.stage == 1 && docket.Contains(terms), "terms are ruled on in the next month");
+        WarSettlement.ResetWorldState();
+        w.Month++;
+        WarSettlement.Tick();
+        Check(!docket.Contains(terms) && !WarSettlement.All().Contains(terms), "terms take effect in month two after reindexing");
         Check(PortedSystems.TotalFaults == 0, "no system failed");
         Console.WriteLine("Ruler schemes: stalled war called off, outgrown alliance left, alliance dates saved.");
     }

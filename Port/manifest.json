@@ -30066,7 +30066,7 @@
       "commit": "36032e264499ba24266d2c891d2480077fa8eca9",
       "ported": "2026-12-16",
       "dest": "Assets/EmpireCraft/Core/Systems/Warfare/WarCommandSystem.cs",
-      "lines": 427,
+      "lines": 431,
       "sha256": "17c8164ce4eb4950d7975ec905825d80a4ddc55b801fbd436162c91c43ed94b0",
       "kind": "source",
       "identity": true,

@@ -26,7 +26,6 @@ public static class WarSettlement
 
     private static readonly List<WarSettlementData> Active = new();
     private static bool _indexed;
-    private static int _frame;
 
     public static void ResetWorldState()
     {
@@ -470,10 +469,11 @@ public static class WarSettlement
 
     #region 裁定、生效
 
-    // 每帧问一次(WarGoalSystem.Tick)，自己限频
+    // The host calls this once per campaign month. The two statutory
+    // deadlines below use the saved ceasefire date, including after reload.
     public static void Tick()
     {
-        if (EmpireWorld.Current == null || ++_frame % 45 != 0) return;
+        if (EmpireWorld.Current == null) return;
         EnsureIndex();
         if (Active.Count == 0) return;
         foreach (WarSettlementData data in Active.ToList())
