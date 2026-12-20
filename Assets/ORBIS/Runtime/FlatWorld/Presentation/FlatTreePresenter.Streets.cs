@@ -33,7 +33,7 @@ namespace Orbis.Flat
 
         // Rounded-up maximum wood radius (below 0.1 height) across both
         // street meshes and all variants. Buttress roots and bark rings must
-        // already reserve their space before the 32 px detail transition.
+        // already reserve their space before the 44 px detail transition.
         internal static float StreetRootRatio(TreeSpecies species,bool stump) => stump ? .151f : species switch
         {
             TreeSpecies.Tropical => .122f,
@@ -136,7 +136,7 @@ namespace Orbis.Flat
             footing=default;
             bool known=cache && streetRoots.TryGetValue(key,out footing);
             if(!known)footing=new StreetFooting { Point=street.TreeRoot(where) };
-            if(!street.Frame.Visible(footing.Point,height*StreetShadowReach+1))
+            if(!street.Frame.Visible(footing.Point,height*StreetShadowReach+1+streetOverscan))
             {
                 // Keep the chart projection of nearby offscreen trunks as the
                 // camera travels. Do not evict surveyed roots for the fringe.
@@ -206,9 +206,10 @@ namespace Orbis.Flat
             // transforms, but does not invalidate the padded geographic survey.
             int sights=view.RefreshTreeSights();
             bool moving=view.FieldLumberInMotion;
+            streetClipChanged=!treeClip.Equals(view.Frame.Clip);
             streetPoseChanged=streetSubmissionDirty || moving || fallingTree || treeSights!=sights || street!=view || treeSite!=view.Site || treeRoom!=view.OpenRoom || treePlan!=view.Plan ||
                 streetOpaque!=view.StreetsOpaque || streetReceives!=view.ReceivesStreetShadows ||
-                treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision || !treeClip.Equals(view.Frame.Clip);
+                treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision;
             treeSights=sights;
             fallingTree=moving;
             streetReceives=view.ReceivesStreetShadows;
@@ -228,7 +229,7 @@ namespace Orbis.Flat
             treeNeighbours=view.AdjacentSites;
             vegetationRequested=true;
             PrepareView(true);
-            streetPoseChanged=streetSubmissionDirty=false;
+            streetPoseChanged=streetClipChanged=streetSubmissionDirty=false;
             if (!IsDrawingModels) return;
             if (!streetCrown)
             {
@@ -448,7 +449,7 @@ namespace Orbis.Flat
             }
             height=Mathf.Min(height,survey.eaves*streetMetres/StreetCrownRatio(species));
             if(height<=0)return false;
-            bool close=height*street.Frame.PixelsPerMetre>=32;
+            bool close=height*street.Frame.PixelsPerMetre>=NearSurfaceLod.PromoteTree;
             int variant=(int)(hash>>19)%2;
             int key=4*(int)species+variant*2+(close?1:0);
             if (!courtyardTrees.TryGetValue(key,out var group))

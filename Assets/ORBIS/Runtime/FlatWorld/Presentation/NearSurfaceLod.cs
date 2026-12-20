@@ -12,6 +12,11 @@ namespace Orbis.Flat
             bool editing,bool rough) => !NeedsDepth(flat,atlas) && !editing &&
                 (streetPlane || pixels>=160 && !rough);
 
+        internal const int MaxFill=5;
+        internal const float PromoteTree=44,RetainTree=38;
+        internal static bool DetailedTree(bool fill,bool previouslyDetailed,float heightInPixels)
+            => !fill && heightInPixels >= (previouslyDetailed ? RetainTree : PromoteTree);
+
         internal static int ShadowSize(float ppm) => ppm>=10 ? 2048 : 1024;
         internal static int SceneSamples(int width,int height,bool highQuality)
             => highQuality && (long)width*height<=1920*1080 ? 2 : 1;

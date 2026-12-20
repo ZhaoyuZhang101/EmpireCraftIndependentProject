@@ -10,6 +10,16 @@ namespace Orbis.Flat
     {
         readonly Material paving;
         Mesh streetBed, bridgeCasters, openGround;
+        Mesh alternateBed,alternateCasters;
+        bool bedLow,bakingLow,bakingLodOnly;
+        const float FinePavingPpm=4.5f;
+
+        void ReleaseAlternateBed()
+        {
+            if(alternateBed)UnityEngine.Object.Destroy(alternateBed);
+            if(alternateCasters)UnityEngine.Object.Destroy(alternateCasters);
+            alternateBed=alternateCasters=null;
+        }
 #if UNITY_EDITOR
         internal bool SkipOpenGround;
 #endif
@@ -98,43 +108,65 @@ namespace Orbis.Flat
         {
             float limit=plan.Era<4?1600f:1120f;
             float reach=Mathf.Min(frame.Radius,limit);
+            bool low=frame.PixelsPerMetre<FinePavingPpm;
             if (baking != null && baking.IsCompleted)
             {
                 // A reversed wheel can make an early extension obsolete. The
                 // valid bed stays installed; never drop a required expansion.
                 bool cancelled=earlyDistrictBed && promised<=bedCoverage-64f &&
                     streetBed && BedContains(reach) && Matches(surveyed);
+                if(bakingLodOnly && (low!=bakingLow || !wholePlan && !BedContains(reach)))cancelled=true;
                 if (baking.IsCompletedSuccessfully && !cancelled && Matches(inFlight))
                 {
                     Mesh replacement;
                     using (createStreetMesh.Auto()) replacement=baking.Result.CreateMesh();
-                    JoinedSpans=baking.Result.JoinedSpans;
-                    if(districtOwner==null && plan.Era>=4)
-                        waitForPeer=routes!=null && OnlyAddedAccess() ? 2 : 0;
-                    surveyed=inFlight;
-                    if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
-                    using (createBridgeCasters.Auto()) bridgeCasters=baking.Result.BridgeCasters();
-                    DeckCount=baking.Result.BuiltBridges;
-                    yards=baking.Result.Yards;
-                    yardGeo=null;
-                    ownWalks=baking.Result.Footways;
-                    ownStripes=baking.Result.Crossings;
-                    tramSupports=baking.Result.RailFeet;
-                    StreetSignals=baking.Result.Signals;
-                    if(districtOwner!=null || plan.Era<4)
+                    Mesh casters;
+                    using (createBridgeCasters.Auto()) casters=baking.Result.BridgeCasters();
+                    // A pure LOD change is invisible to the traffic, yard and
+                    // walking simulations. Keep the published objects and IDs.
+                    if(!bakingLodOnly)
                     {
-                        footways=ownWalks;
-                        crossings=ownStripes;
-                    }
-                    else
-                    {
-                        localWalksChanged=true;
-                        if(transit!=null && !transit.UpdateFootways(ownWalks))ClearTransit();
+                        JoinedSpans=baking.Result.JoinedSpans;
+                        if(districtOwner==null && plan.Era>=4)
+                            waitForPeer=routes!=null && OnlyAddedAccess() ? 2 : 0;
+                        surveyed=inFlight;
+                        DeckCount=baking.Result.BuiltBridges;
+                        yards=baking.Result.Yards;
+                        yardGeo=null;
+                        ownWalks=baking.Result.Footways;
+                        ownStripes=baking.Result.Crossings;
+                        tramSupports=baking.Result.RailFeet;
+                        StreetSignals=baking.Result.Signals;
+                        if(districtOwner!=null || plan.Era<4)
+                        {
+                            footways=ownWalks;
+                            crossings=ownStripes;
+                        }
+                        else
+                        {
+                            localWalksChanged=true;
+                            if(transit!=null && !transit.UpdateFootways(ownWalks))ClearTransit();
+                        }
                     }
                     replacement.hideFlags = HideFlags.DontSave;
                     using (uploadStreetMesh.Auto()) replacement.UploadMeshData(true);
-                    if (streetBed) UnityEngine.Object.Destroy(streetBed);
+                    ReleaseAlternateBed();
+                    // Retain at most one opposite LOD for the focused sheet.
+                    // A change of survey, district or extent evicts it immediately.
+                    if(bakingLodOnly && districtOwner==null &&
+                        streetBed.vertexCount+(bridgeCasters ? bridgeCasters.vertexCount : 0)<=160000)
+                    {
+                        alternateBed=streetBed;
+                        alternateCasters=bridgeCasters;
+                    }
+                    else
+                    {
+                        if(streetBed)UnityEngine.Object.Destroy(streetBed);
+                        if(bridgeCasters)UnityEngine.Object.Destroy(bridgeCasters);
+                    }
                     streetBed = replacement;
+                    bridgeCasters=casters;
+                    bedLow=bakingLow;
                     (districtOwner??this).shadowCurrent=false;
                     bedOrigin = bakingAt;
                     bedCoverage = bakingCoverage;
@@ -148,7 +180,7 @@ namespace Orbis.Flat
                 if(baking.IsCompletedSuccessfully)baking.Result.ReturnStaging();
                 baking = null;
                 inFlight = null;
-                earlyDistrictBed=false;
+                earlyDistrictBed=bakingLodOnly=false;
             }
             if (baking != null || pavingFailed) return;
             bool same=Matches(surveyed);
@@ -157,13 +189,23 @@ namespace Orbis.Flat
                 if(same)
                 {
                     accessWait=0;
-                    if(wholePlan || promised<=bedCoverage-64f || Mathf.Min(limit,reach+120f)<=bedCoverage-64f)return;
-                    // Neighbours can have a different metres-per-tile scale.
-                    // Only bring forward a survey which can reach the owner's
-                    // exit on its own, keeping the normal 64 m safety margin.
-                    if(districtOwner==null || ExitRadius(districtOwner.frame.PixelsPerMetre,limit)>
-                        ExitRadius(frame.PixelsPerMetre,limit)+96f-64f)return;
-                    earlyDistrictBed=true;
+                    // Expand a neighbouring survey before exchanging detail.
+                    earlyDistrictBed=!wholePlan && promised>bedCoverage-64f && Mathf.Min(limit,reach+120f)>bedCoverage-64f &&
+                        districtOwner!=null && ExitRadius(districtOwner.frame.PixelsPerMetre,limit)<=
+                        ExitRadius(frame.PixelsPerMetre,limit)+96f-64f;
+                    if(!earlyDistrictBed)
+                    {
+                        if(low==bedLow)return;
+                        if(alternateBed)
+                        {
+                            (streetBed,alternateBed)=(alternateBed,streetBed);
+                            (bridgeCasters,alternateCasters)=(alternateCasters,bridgeCasters);
+                            bedLow=low;
+                            (districtOwner??this).shadowCurrent=false;
+                            return;
+                        }
+                        bakingLodOnly=true;
+                    }
                 }
                 else if(accessWait<2 && OnlyAddedAccess()){accessWait++;return;}
             }
@@ -174,6 +216,12 @@ namespace Orbis.Flat
             // Cover it with one survey. Do not enlarge a normal close pan.
             if(streetBed && (earlyDistrictBed || reach>bedCoverage-64f))
                 bakingCoverage=Mathf.Max(bakingCoverage,ExitRadius(frame.PixelsPerMetre,limit)+96f);
+            if(bakingLodOnly)
+            {
+                bakingAt=bedOrigin;
+                bakingCoverage=bedCoverage;
+            }
+            bakingLow=low;
             var centre = new CityPoint(bakingAt.x,bakingAt.z);
             float extent = bakingCoverage;
             var snapshot = plan;
@@ -181,7 +229,7 @@ namespace Orbis.Flat
             var joins=inFlight=same?surveyed:connected.ToArray();
             var storage=(districtOwner??this).streetBuffers??=new CityStreetPaving.StagingPool();
             var parcels=snapshot.Era>=5 ? (districtOwner??this).Roads?.StreetMaps?.Access(key)?.Parcels : null;
-            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage,parcels));
+            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage,parcels,low));
         }
 
         void DrawStreets(FlatScrollNavigator nav)
@@ -234,6 +282,8 @@ namespace Orbis.Flat
             if (streetBed) UnityEngine.Object.Destroy(streetBed);
             if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
             streetBed = bridgeCasters = null;
+            ReleaseAlternateBed();
+            bedLow=bakingLow=bakingLodOnly=false;
             DeckCount=JoinedSpans=accessWait=0;
             surveyed=Array.Empty<CityStreetJoin>();
             inFlight=null;
@@ -246,6 +296,12 @@ namespace Orbis.Flat
             crossings = null;
             // Never block the camera or recycle a live job's streams.
             if(baking?.IsCompletedSuccessfully==true)baking.Result.ReturnStaging();
+            else if(baking!=null)
+                _=baking.ContinueWith(job=>
+                {
+                    if(job.IsCompletedSuccessfully)job.Result.ReturnStaging();
+                    else _=job.Exception;
+                },TaskScheduler.Default);
             baking = null;
             pavingFailed = wholePlan = earlyDistrictBed = false;
         }

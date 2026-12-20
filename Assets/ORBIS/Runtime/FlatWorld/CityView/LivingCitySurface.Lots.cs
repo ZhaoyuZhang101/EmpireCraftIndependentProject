@@ -212,13 +212,13 @@ namespace Orbis.Flat
 
         Mesh Model(CityBuilding b, int v)
         {
-            if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family);
+            if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family,finest);
             if(b.VillageWork!=CountryTrade.None)
                 return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,
                     Math.Max(plan.Era,b.RuralEra),family,finest);
             if (StreetHouse(b)) return HouseMesh(b,v,finest);
             if (IsSkyline(b)) return CitySkylineModel(b,v);
-            if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family);
+            if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family,finest);
             switch (b.Kind)
             {
                 case CityBuildingKind.House: return Shared(TownBuildingKind.Cottage, v%3);
@@ -230,12 +230,12 @@ namespace Orbis.Flat
                 case CityBuildingKind.Granary: return Shared(TownBuildingKind.Granary);
                 case CityBuildingKind.Hut: return TownArchitecture.CampWallStyle(family)
                     ? Shared(TownBuildingKind.Cottage,v%3) : CityModernModels.Hut(family,v%3);
-                case CityBuildingKind.Longhouse: return CityModernModels.Longhouse();
-                case CityBuildingKind.Kiln: return CityModernModels.Kiln();
-                case CityBuildingKind.Store: return CityModernModels.Store();
-                case CityBuildingKind.Hearth: return CityModernModels.Hearth();
-                case CityBuildingKind.Pen: return CityModernModels.Pen();
-                case CityBuildingKind.Totem: return CityModernModels.Totem();
+                case CityBuildingKind.Longhouse: return CityModernModels.Longhouse(finest);
+                case CityBuildingKind.Kiln: return CityModernModels.Kiln(finest);
+                case CityBuildingKind.Store: return CityModernModels.Store(finest);
+                case CityBuildingKind.Hearth: return CityModernModels.Hearth(finest);
+                case CityBuildingKind.Pen: return CityModernModels.Pen(finest);
+                case CityBuildingKind.Totem: return CityModernModels.Totem(finest);
                 default: return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,v,family,finest);
             }
         }

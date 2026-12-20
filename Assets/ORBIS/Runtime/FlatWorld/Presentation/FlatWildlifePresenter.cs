@@ -30,6 +30,8 @@ namespace Orbis.Flat
 #endif
         MeshRenderer display;
         FlatWildlifeModel models;
+        readonly WildlifeVisibilityIndex visibility=new();
+        bool indexed;
         struct MapHit { public WildlifeActor Actor; public Vector2 Center, Right, Up; public float Depth; }
         readonly List<MapHit> mapHits=new List<MapHit>();
         public int ModeledActors => models?.Count ?? 0;
@@ -89,6 +91,7 @@ namespace Orbis.Flat
                 for(int i=0;i<n;i++)if(actorIds[i]!=world.Wildlife[i].Id){same=false;break;}
             }
             if(same)return;
+            indexed=false;
             previousPositions=new Vector2[n];directions=new Vector2[n];stormWinds=new Vector2[n];
             actorIds=new int[n];screenFacing=new float[n];stormModes=new byte[n];
             for(int i=0;i<n;i++)
@@ -122,8 +125,8 @@ namespace Orbis.Flat
         {
             Simulation.Tick(seconds,calendarDay,pathWaitSeconds>=0?pathWaitSeconds:seconds);
             EnsureActorBuffers();
-            UpdateStormPresentationState();
             renderNatural=natural;motionAdvanced=seconds>0;
+            UpdateStormPresentationState();
         }
 
         // Pure presentation classification reusing pre-allocated buffers (zero GC, zero coordinate/path mutation).
@@ -133,15 +136,19 @@ namespace Orbis.Flat
             Vector4 cycS=map&&map.Sky?map.Sky.PublishedCycloneSouth:Vector4.zero;
             bool anyStorm=cycN.w+cycS.w>.025f;
             int count=world.Wildlife.Count;
+            visibility.Reset(world.Width,world.Height,count);
+            indexed=true;
             for(int i=0;i<count;i++)
             {
+                var actor=world.Wildlife[i];
+                visibility.Add(i,actor.X,actor.Y);
+                TrackTravel(i,actor);
                 if(!anyStorm)
                 {
                     stormWinds[i]=Vector2.zero;
                     stormModes[i]=StormModeCalm;
                     continue;
                 }
-                var actor=world.Wildlife[i];
                 Vector2 wind=SamplePublishedCycloneWind(actor.X/world.Width,actor.Y/world.Height,cycN,cycS);
                 stormWinds[i]=wind;
                 float windMag=wind.magnitude;
@@ -178,9 +185,14 @@ namespace Orbis.Flat
             if(camera!=viewCamera||!isActiveAndEnabled)return;
             RefreshArtwork();
         }
-        void RefreshArtwork()
+        void RefreshArtwork(bool input=false)
         {
-            EnsureActorBuffers();
+            // A direct pick may follow a harvest between Tick and pre-cull.
+            if(input || !indexed || actorIds.Length!=world.Wildlife.Count)
+            {
+                EnsureActorBuffers();
+                UpdateStormPresentationState();
+            }
             VisibleActors=0;
             mapHits.Clear();
             models.Begin(navigation);
@@ -205,10 +217,14 @@ namespace Orbis.Flat
             double minimumDot=Math.Cos(reach);
             uint seed=FMath.Seed(world.Seed);
             Vector3 screenRight=viewCamera.transform.right*pixelScale,screenUp=viewCamera.transform.up*pixelScale;
-            for(int i=0;i<world.Wildlife.Count;i++)
+            var chart=navigation.ChartCentre;
+            var nearby=navigation.IsAtlas || reach>=Math.PI*.5 ? null :
+                visibility.Query(PlanetCoordinateSystem.MapU(chart),PlanetCoordinateSystem.MapV(chart),reach);
+            int length=nearby?.Count ?? world.Wildlife.Count;
+            for(int cursor=0;cursor<length;cursor++)
             {
+                int i=nearby==null ? cursor : nearby[cursor];
                 var actor=world.Wildlife[i];
-                TrackTravel(i,actor);
                 var location=PlanetCoordinateSystem.FromMapUV(actor.X/world.Width,actor.Y/world.Height);
                 var frame=PlanetCoordinateSystem.LocalFrame(location,default,1);
                 if(!navigation.IsAtlas&&PlanetVector.Dot(centre,frame.Up)<minimumDot)continue;
@@ -325,7 +341,7 @@ namespace Orbis.Flat
             actor=null; rayDistance=float.PositiveInfinity;
             if(!isActiveAndEnabled||!renderNatural||!navigation||!navigation.IsFlat||!viewCamera||!viewCamera.pixelRect.Contains(screen)) return false;
             // Input can arrive after a zoom or atlas switch and before Camera.onPreCull.
-            RefreshArtwork();
+            RefreshArtwork(true);
             var ray=viewCamera.ScreenPointToRay(screen);
             models.TryPick(ray,world.Wildlife,out actor,out rayDistance);
             float bestRadius=float.PositiveInfinity;

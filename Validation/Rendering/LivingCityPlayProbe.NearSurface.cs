@@ -16,6 +16,20 @@ namespace Orbis.Flat
         internal bool HasPersistentShadow => streetShadow && streetShadow.IsCreated() &&
             streetShadow.format==RenderTextureFormat.RHalf && streetShadow.width==ShadowResolution;
         internal int SceneSamples => coveredStreets ? coveredStreets.antiAliasing : 0;
+        internal bool PavingSettled(bool low)=>streetBed && bedLow==low && baking==null && Matches(surveyed);
+        internal uint PavingTris=>streetBed.GetIndexCount(0)/3;
+        internal (object walks,object crossings,object yards,object signals) SurveyObjects =>
+            (ownWalks,ownStripes,yards,StreetSignals);
+        internal Task<CityStreetPaving> ComparePaving(bool low)
+        {
+            var planCopy=plan;
+            var centre=new CityPoint(bedOrigin.x,bedOrigin.z);
+            var extent=bedCoverage;
+            var links=surveyed;
+            var key=site.Key;
+            var parcels=Roads?.StreetMaps?.Access(key)?.Parcels;
+            return Task.Run(()=>CityStreetPaving.Bake(planCopy.City,planCopy.Layout,centre,extent,links,key,null,parcels,low));
+        }
     }
 
     public static partial class LivingCityPlayProbe
@@ -99,6 +113,58 @@ namespace Orbis.Flat
             Check(lightFrames>0 && maxError<.05f && maxDrift<.05f,"terrain picker or wheel slipped");
         }
 
+        static void CheckFacilityDetail()
+        {
+            long low=0,full=0;
+            int forms=0;
+            void Pair(string name,Mesh shell,Mesh fine)
+            {
+                Check(shell && fine && shell!=fine && shell.bounds.size.x>0 && shell.bounds.size.y>0 &&
+                    shell.bounds.size.z>0,"invalid facility "+name);
+                uint a=shell.GetIndexCount(0)/3,b=fine.GetIndexCount(0)/3;
+                Report($"MODEL {name} tris={a}/{b} height={shell.bounds.size.y:F2}/{fine.bounds.size.y:F2}");
+                Check(a>0 && a<b,"facility LOD did not save triangles "+name);
+                low+=a;
+                full+=b;
+                forms++;
+            }
+            for(int k=(int)CityBuildingKind.Barracks;k<=(int)CityBuildingKind.FishingBoat;k++)
+            {
+                var kind=(CityBuildingKind)k;
+                var shell=CityModernModels.Facility(kind,8,0,site.Family,false);
+                Pair(kind.ToString(),shell,CityModernModels.Facility(kind,8,0,site.Family,true));
+                Check(shell==CityModernModels.Facility(kind,8,0,site.Family,false),"uncached facility "+kind);
+            }
+            for(int stage=1;stage<=3;stage++)
+                Pair("construction"+stage,CityModernModels.Facility(CityBuildingKind.House,1,stage,site.Family,false),
+                    CityModernModels.Facility(CityBuildingKind.House,1,stage,site.Family));
+            Pair("Longhouse",CityModernModels.Longhouse(false),CityModernModels.Longhouse());
+            Pair("Kiln",CityModernModels.Kiln(false),CityModernModels.Kiln());
+            Pair("Pen",CityModernModels.Pen(false),CityModernModels.Pen());
+            Pair("Store",CityModernModels.Store(false),CityModernModels.Store());
+            Pair("Hearth",CityModernModels.Hearth(false),CityModernModels.Hearth());
+            Pair("Totem",CityModernModels.Totem(false),CityModernModels.Totem());
+            Report($"FACILITIES forms={forms} triangles={low}/{full} retained={100.0*low/full:F1}%");
+            Check(low<=full*.35,"coarse facilities exceed the triangle budget");
+        }
+
+        static async Task CheckPavingDetail(LivingCitySurface city,float ppt)
+        {
+            await Wait(()=>city.PavingSettled(true),"coarse streets");
+            var low=await city.ComparePaving(true);
+            var fine=await city.ComparePaving(false);
+            Check(low.ValidationSameSurvey(fine) && low.Footways.Count>0,"LOD changed a walk or crossing");
+            var survey=city.SurveyObjects;
+            uint triangles=city.PavingTris;
+            await CentreOn(site.Location,ppt*4.55f);
+            await Wait(()=>city.PavingSettled(false),"fine streets");
+            Check(city.SurveyObjects.Equals(survey) && city.PavingTris>triangles,"detail replaced a street survey");
+            Report($"PAVING triangles={triangles}/{city.PavingTris} walks={fine.Footways.Count} crossings={fine.Crossings.Count} bridges={fine.BuiltBridges}");
+            await CentreOn(site.Location,ppt*4.45f);
+            await Wait(()=>city.PavingSettled(true),"coarse streets on reversal");
+            Check(city.SurveyObjects.Equals(survey) && city.PavingTris==triangles,"reversed street detail lost its survey");
+        }
+
         static async Task NearSurfaceLodAndDepthChecks()
         {
             app.SetFieldSaveTestPause(true);
@@ -122,6 +188,8 @@ namespace Orbis.Flat
             Report($"STREET triangles={nav.TerrainTris} msaa={city.SceneSamples} shadow={city.ShadowResolution} refreshed={redrawn} reused={reused}");
             Check(reused>0 && redrawn>0,"sun map never reused or never refreshed");
             Shot("near-street");
+            await CheckPavingDetail(city,ppt);
+            CheckFacilityDetail();
             await CentreOn(site.Location,ppt*13);
             Check(city.ShadowResolution==2048 && city.HasPersistentShadow,"doorway shadow upgrade");
             Shot("near-detail");

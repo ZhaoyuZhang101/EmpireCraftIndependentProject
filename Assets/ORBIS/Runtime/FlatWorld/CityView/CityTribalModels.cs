@@ -154,7 +154,7 @@ namespace Orbis.Flat
         }
 
         // The great house: a long thatched hall with carved posts at the gables, door in the long side (-Z).
-        public static Mesh Longhouse() => Tribal(1, "City great house", b =>
+        public static Mesh Longhouse(bool finest=true) => !finest ? LonghouseShell() : Tribal(1, "City great house", b =>
         {
             b.Box(0, 0, 0, 16f, 1.9f, 8f, Wattle, Wattle);
             b.Gable(0, 1.9f, 0, 16f, 8f, 5.2f, true, Thatch, Wattle, 1.1f);
@@ -192,7 +192,7 @@ namespace Orbis.Flat
         });
 
         // A pottery kiln: a clay dome with a fire mouth, wood stacked beside it.
-        public static Mesh Kiln() => Tribal(2, "City kiln", b =>
+        public static Mesh Kiln(bool finest=true) => !finest ? KilnShell() : Tribal(2, "City kiln", b =>
         {
             b.Prism(0, 0, 0, 1.7f, 1.1f, 8, Clay, Clay);
             b.Cone(0, 1.0f, 0, 1.75f, 1.5f, 8, Dim(Clay, .92f));
@@ -211,7 +211,7 @@ namespace Orbis.Flat
         });
 
         // A stock pen of posts and rails with a lean-to and a few beasts.
-        public static Mesh Pen() => Tribal(3, "City stock pen", b =>
+        public static Mesh Pen(bool finest=true) => !finest ? PenShell() : Tribal(3, "City stock pen", b =>
         {
             const float w = 17f, d = 13f;
             foreach (float y in new[] { .55f, 1.05f })
@@ -230,7 +230,7 @@ namespace Orbis.Flat
         });
 
         // A store raised on stilts against damp and vermin.
-        public static Mesh Store() => Tribal(4, "City store on stilts", b =>
+        public static Mesh Store(bool finest=true) => !finest ? StoreShell() : Tribal(4, "City store on stilts", b =>
         {
             foreach (int sx in new[] { -1, 1 }) foreach (int sz in new[] { -1, 1 }) b.Box(sx * 1.1f, 0, sz * 1.1f, .25f, 1.6f, .25f, Timber, Timber);
             b.Box(0, 1.6f, 0, 3.2f, .2f, 3.2f, Timber, Timber);
@@ -240,7 +240,7 @@ namespace Orbis.Flat
         });
 
         // The fire on the open ground: a ring of stones, logs and embers.
-        public static Mesh Hearth() => Tribal(5, "City hearth", b =>
+        public static Mesh Hearth(bool finest=true) => !finest ? HearthShell() : Tribal(5, "City hearth", b =>
         {
             for (int i = 0; i < 8; i++) { float a = i * Mathf.PI / 4; b.Box(Mathf.Cos(a) * 1.5f, 0, Mathf.Sin(a) * 1.5f, .7f, .45f, .7f, Rock, Dim(Rock, 1.1f)); }
             b.Box(0, 0, 0, 1.9f, .3f, .35f, Soot, Timber); b.Box(0, .2f, 0, .35f, .3f, 1.9f, Soot, Timber);
@@ -249,7 +249,7 @@ namespace Orbis.Flat
         });
 
         // The tribe's pole: carved and banded, with a crosspiece.
-        public static Mesh Totem() => Tribal(6, "City pole", b =>
+        public static Mesh Totem(bool finest=true) => !finest ? TotemShell() : Tribal(6, "City pole", b =>
         {
             b.Prism(0, 0, 0, .42f, 6.4f, 6, Timber, Ochre);
             foreach (float y in new[] { 1.4f, 3.0f, 4.6f }) b.Prism(0, y, 0, .5f, .45f, 6, Ochre, Ochre);

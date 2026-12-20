@@ -6,15 +6,15 @@ namespace Orbis.Flat
 {
     internal static partial class CityModernModels
     {
-        static readonly Dictionary<(CityBuildingKind, int, int, string), Mesh> facilityModels = new();
+        static readonly Dictionary<(CityBuildingKind, int, int, string, bool), Mesh> facilityModels = new();
         static readonly Color32 YardTimber = C(0x805937), CutWood = C(0xc79562), Chalk = C(0xf1e3bd),
             YardClay = C(0xc49b78), Turf = C(0x858958), Furrow = C(0x735d39), Iron = C(0x515e65);
 
-        internal static Mesh Facility(CityBuildingKind kind, int tier, int progress, string family)
+        internal static Mesh Facility(CityBuildingKind kind, int tier, int progress, string family, bool finest=true)
         {
             family ??= "Huaxia";
             int period = tier >= 8 ? 3 : tier >= 6 ? 2 : tier >= 3 ? 1 : 0;
-            var key = (kind, kind == CityBuildingKind.Academy ? Mathf.Clamp(tier, 1, 3) : period, progress, family);
+            var key = (kind, kind == CityBuildingKind.Academy ? Mathf.Clamp(tier, 1, 3) : period, progress, family, finest);
             if (facilityModels.TryGetValue(key, out var mesh) && mesh) return mesh;
             var b = new Builder { RoofLine=kind==CityBuildingKind.FishingBoat ? float.PositiveInfinity : 3 };
             var style = StyleOf(family);
@@ -25,7 +25,9 @@ namespace Orbis.Flat
             bool port = kind == CityBuildingKind.FishingDock || kind == CityBuildingKind.NavalDockyard;
             if (!port && kind != CityBuildingKind.FishingBoat)
                 b.Box(0, .13f, 0, width, .28f, depth, Stone, kind == CityBuildingKind.FarmGranary ? Turf : YardClay);
-            if (progress > 0)
+            if (!finest)
+                BuildFacilityShell(b,kind,tier,period,progress,family,width,depth);
+            else if (progress > 0)
             {
                 b.Box(0, .4f, 2, width * .7f, .6f, depth * .53f, Stone, Concrete);
                 for (int i = -2; i <= 2; i++)

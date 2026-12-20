@@ -560,11 +560,23 @@ namespace Orbis.Flat
             }
             try
             {
-                site=catalogue.Sites.First(s=>s.Key==5);
-                await Focus(site.Location,8.5f);
-                var spans=demo.Streets.Plan.Layout.Bridges;
-                Check(spans.Count>0 && demo.Streets.DeckCount>0,"no built crossing");
-                var bridge=spans.OrderBy(b=>(b.Start+b.End).Length).First();
+                // Regenerated capitals do not retain the historical seat IDs.
+                // Require a real wet crossing inside the city's accessible radius.
+                var seatsBySize=catalogue.Sites.Where(s=>!s.Village && s.Scale>0)
+                    .OrderByDescending(s=>s.Population).ThenBy(s=>s.Key).ToArray();
+                CityBridge[] spans=Array.Empty<CityBridge>();
+                foreach(var candidate in seatsBySize.OrderByDescending(s=>s.Key==5))
+                {
+                    site=candidate;
+                    await Focus(site.Location,8.5f);
+                    spans=demo.Streets.Plan.Layout.Bridges.Where(s=>!s.Flyover && s.WaterLength>0)
+                        .OrderBy(s=>(s.Start+s.End).Length).ToArray();
+                    if(spans.Length>0 && (spans[0].Start+spans[0].End).Length*.5<demo.CityMaps.StreetRadius(site.Key))
+                        break;
+                    spans=Array.Empty<CityBridge>();
+                }
+                Check(spans.Length>0 && demo.Streets.DeckCount>0,"no built crossing");
+                var bridge=spans[0];
                 var centre=(bridge.Start+bridge.End)*.5;
                 await Focus(site.Offset(new Vector2((float)centre.X,(float)centre.Y)),34);
                 int seats=0,overlaps=0;
@@ -592,18 +604,25 @@ namespace Orbis.Flat
                 Report($"BRIDGE-ROOTS {site.Key} seats={seats} submitted grass={grass.Count} overlaps={overlaps}");
                 Shot("bridge-verge");
                 Check(grass.Count>0 && overlaps==0,"grass through a bridge seat or empty sample");
-                site=catalogue.Sites.First(s=>s.Key==48);
-                foreach(float ppm in new[]{2.75f,7.5f})
+                bool positive=false;
+                foreach(var candidate in seatsBySize.OrderByDescending(s=>s.Key==48))
                 {
-                    await Focus(site.Location,ppm);
-                    var test=trees.ProbeBuiltRoofs();
-                    Report($"HOUSE-ROOTS {site.Key} ppm={ppm} trees={test.trunks} near={test.near} "+
-                        $"unconstrained={test.before} through={test.after} moved={test.moved}");
-                    Shot(ppm>4?"roofs-near":"roofs-mid");
-                    Check(test.before>0 && test.after==0 && test.moved==0,
-                        "missing positive control, branch entered a roof or trunk changed");
-                    if(ppm>4)await CheckCoastalCaps(Focus);
+                    site=candidate;
+                    foreach(float ppm in new[]{2.75f,7.5f})
+                    {
+                        await Focus(site.Location,ppm);
+                        var test=trees.ProbeBuiltRoofs();
+                        Report($"HOUSE-ROOTS {site.Key} ppm={ppm} trees={test.trunks} near={test.near} "+
+                            $"unconstrained={test.before} through={test.after} moved={test.moved}");
+                        Check(test.after==0 && test.moved==0,"branch entered a roof or trunk changed");
+                        if(test.before==0)break;
+                        Shot(ppm>4?"roofs-near":"roofs-mid");
+                        if(ppm>4)positive=true;
+                    }
+                    if(positive)break;
                 }
+                Check(positive,"no paired positive roof controls on the generated map");
+                await CheckCoastalCaps(Focus);
             }
             finally { site=previous; CityMapLayer.PreviewEra=4; }
         }
@@ -713,7 +732,7 @@ namespace Orbis.Flat
                 bool far=Draw();
                 Report($"LATE-ROOT fallback changed on edit and demolition, submitted trunk cleared next tick={!far}");
                 float farPixels=view.Frame.PixelsPerMetre*h;
-                await CentreOn(site.Location,span*5.5f);
+                await CentreOn(site.Location,span*5.75f);
                 await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.StreetsOpaque,"planting close");
                 bool near=Draw();
                 float nearPixels=view.Frame.PixelsPerMetre*h;
@@ -722,7 +741,7 @@ namespace Orbis.Flat
                 bool released=Draw();
                 Report($"ROOT at {seed:F2} h={h}m, beside strip={far}/{near} ({farPixels:F1}/{nearPixels:F1}px), after removal={released}");
                 Shot("verge-restored");
-                Check(farPixels<32 && nearPixels>=32 && !far && !near && released,"trunk crossed the kerb when LOD changed");
+                Check(farPixels<NearSurfaceLod.RetainTree && nearPixels>=NearSurfaceLod.PromoteTree && !far && !near && released,"trunk crossed the kerb when LOD changed");
                 Check(street==0 && fallback>0 && restored==0,"duplicate terrain shadow or missing fallback");
 
                 int palm=Array.IndexOf(app.World.Facts.Trees,TreeSpecies.Palm);

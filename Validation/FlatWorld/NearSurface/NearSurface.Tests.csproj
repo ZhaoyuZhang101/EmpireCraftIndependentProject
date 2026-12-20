@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../Assets/ORBIS/Runtime/FlatWorld/Presentation/NearSurfaceLod.cs" />
+    <Compile Include="../../../Assets/ORBIS/Runtime/FlatWorld/Presentation/WildlifeVisibilityIndex.cs" />
   </ItemGroup>
 </Project>
