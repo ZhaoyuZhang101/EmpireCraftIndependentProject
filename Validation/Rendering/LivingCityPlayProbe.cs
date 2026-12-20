@@ -933,13 +933,36 @@ namespace Orbis.Flat
                 var mid=(b.Start+b.End)*.5;
                 var at=s.Offset(new Vector2((float)mid.X,(float)mid.Y));
                 float ppm=Mathf.Clamp(800f/(float)(b.Length+35),4,13);
-                await CentreOn(at,ppm*ppt);
-                await Wait(()=>demo.CityMaps.StreetPlan(s.Key)!=null && demo.CityMaps.ShownEra(s.Key)==5,"bridge regional "+s.Name);
+                // A tour through the entire catalogue can evict the first city.
+                // Enter through its centre before panning out to a remote bank.
+                await CentreOn(s.Location,80);
+                await Wait(()=>demo.CityMaps.StreetPlan(s.Key)!=null && demo.CityMaps.ShownEra(s.Key)==5,"bridge regional "+s.Name,60);
+                var sheet=demo.CityMaps.StreetPlan(s.Key);
+                Check(sheet.Layout.Bridges.Any(d=>!d.Flyover && (d.Start-b.Start).Length<.02 && (d.End-b.End).Length<.02),
+                    "bridge moved after reloading "+s.Key);
+                Report($"FOCUS {serial} {s.Key} {s.Name} {b.Kind} wet={b.WaterLength:F1}m deck={b.Length:F1}m bays={b.Bays} midpoint={mid.X:F1},{mid.Y:F1} radius={demo.CityMaps.StreetRadius(s.Key):F1}");
+                float requested=ppm*ppt;
+                await CentreOn(at,Mathf.Min(1800,requested));
                 for (int k=0;k<240 && demo.CityMaps.WindowTown!=s.Key;k++)await Frames(1);
-                Report($"FOCUS {serial} {s.Key} {s.Name} {b.Kind} wet={b.WaterLength:F1}m deck={b.Length:F1}m bays={b.Bays} midpoint={mid.X:F1},{mid.Y:F1}");
-                Shot($"bridge-{serial}-map");
+                Check(demo.CityMaps.StreetPlan(s.Key)!=null,"bridge left the ordinary map "+s.Key);
+                if(requested>1800)
+                {
+                    Shot($"bridge-{serial}-regional");
+                    // A disabled street layer normally stops at 2000 px/tile.
+                    // Only the extra paper comparison uses the street's scale.
+                    try
+                    {
+                        nav.PaperLimitForValidation=requested;
+                        await CentreOn(at,requested);
+                        await Frames(24);
+                        Shot($"bridge-{serial}-map");
+                    }
+                    finally {nav.PaperLimitForValidation=0;}
+                }
+                else Shot($"bridge-{serial}-map");
                 toggle.SetValue(app,true);
-                await CentreOn(at,ppm*ppt);
+                await CentreOn(at,Mathf.Min(1800,requested));
+                await CentreOn(at,requested);
                 for(int k=0;k<400 && !(demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved);k++)await Frames(1);
                 if(!(demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved))
                 { Report($"No street focus for bridge {serial}"); continue; }
@@ -969,8 +992,12 @@ namespace Orbis.Flat
             }
             Report($"Bridge test: towns={views} crossings={bridges} marine={sea} street views={close}");
             Report($"Footfalls: {walking}, outside the deck height range: {submerged}");
-            Check(sea>0 && bridges>sea && close==picks.Count && close>=2,"missing bridge sample");
+            Check(bridges>sea && close==picks.Count && close>=2 && nav.PaperLimitForValidation==0,"missing bridge sample");
             Check(walking>0 && submerged==0,"pedestrians do not follow the deck");
+            // This campaign may have no admissible marine corridor. Preserve
+            // the original harbour as a separate, generated regression case.
+            if(sea==0 && site.District!=null)await CheckArchivedMarineCrossing();
+            else Check(sea>0,"missing marine bridge sample");
         }
 
         static async Task CheckShoppingStreets()

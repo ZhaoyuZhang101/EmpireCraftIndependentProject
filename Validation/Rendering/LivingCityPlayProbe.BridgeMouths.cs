@@ -61,6 +61,57 @@ namespace Orbis.Flat
             return best<double.PositiveInfinity;
         }
 
+        static async Task CheckArchivedMarineCrossing()
+        {
+            // Rebuild the historical district from land, water and census
+            // data. Its sea span is never counted as a current-world bridge.
+            var plan=ReplayOffshoreDistrict();
+            var g=plan.City.Graph;
+            var ground=((ICityRoadSurvey)plan.City.Site.Terrain).StreetGround;
+            var coast=(ICityCoastalGround)ground;
+            var spans=plan.Layout.Bridges.Where(d=>!d.Flyover && d.Marine).ToArray();
+            Check(spans.Length>0,"missing archived sea bridge");
+            var deck=spans.OrderByDescending(d=>d.WaterLength).First();
+            var edge=g.Edges[deck.Edge];
+            var mid=(deck.Start+deck.End)*.5;
+            Check(edge.Alive && edge.Bridge && edge.Class==StreetClass.Arterial && deck.WaterLength>=100 &&
+                !ground.IsWater(deck.Start.X,deck.Start.Y) && !ground.IsWater(deck.End.X,deck.End.Y) &&
+                coast.IsSea(mid.X,mid.Y),"archived sea crossing lost its banks");
+            int wet=0;
+            for(int i=0;i<deck.Length;i++)
+            {
+                var p=deck.Start+deck.Axis*i;
+                if(coast.IsSea(p.X,p.Y))wet++;
+            }
+            Check(Math.Abs(wet-deck.WaterLength)<=3,"archived sea width changed");
+            double left=DryDelivery(g,edge,edge.A),right=DryDelivery(g,edge,edge.B);
+            Check(g.Degree(edge.A)<=3 && g.Degree(edge.B)<=3 && left>40 && right>40,
+                "missing archived delivery arm");
+            var access=new CityStreetAccess(plan.City,plan.Layout,CityMapRaster.Extent(plan.City,plan.Layout));
+            var pavement=CityStreetPaving.Bake(plan.City,plan.Layout,mid,160,parcels:access.Parcels);
+            Check(pavement.BuiltBridges>0,"missing archived deck geometry");
+            int vertices=pavement.VerifyUploadedChannels();
+            var casters=pavement.BridgeCasters();
+            int shadows=casters?casters.vertexCount:0;
+            if(casters)UnityEngine.Object.Destroy(casters);
+            Check(shadows>0,"missing archived bridge shadow mesh");
+            Report($"ARCHIVE harbour #15 crossings={spans.Length} wet={wet}/{deck.WaterLength:F2}m dry={left:F1}/{right:F1}m width={deck.Half*2:F2}m vertices={vertices} shadow={shadows}");
+            using(var stage=new CityViewStage(1600,900))
+            {
+                stage.Load(plan.City,plan.Layout);
+                stage.FromPlan(mid,68);
+                stage.Orbit(10f-(float)deck.Axis.Angle*Mathf.Rad2Deg,-20f);
+                stage.Tick();
+                ChronicleShot(stage,"bridge-offshore-15");
+            }
+            await Wait(()=>AstarPath.active!=null,"archived bridge A*");
+            using var traffic=new CityStreetTransit(AstarPath.active,plan,access,
+                new Vector3((float)mid.X,0,(float)mid.Y),(a,b)=>false,pavement.Footways);
+            int routes=traffic.ValidateInterchange(new[]{edge});
+            Check(routes==4,"missing two-way archived bridge turns");
+            Report($"ARCHIVE harbour #15 bidirectional A* turns={routes}");
+        }
+
         static async Task CheckBridgeMouths()
         {
             var original=site;
