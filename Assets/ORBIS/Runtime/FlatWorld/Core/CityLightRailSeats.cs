@@ -13,9 +13,10 @@ namespace Orbis.Flat
         const double Nose=MedianWidth*.5, Margin=Nose+Pitch*.5;
         public readonly struct Seat
         {
-            public readonly double Metres,Half;
+            public readonly double Metres,Half,NominalSpan;
             public bool Portal=>Half>0;
-            internal Seat(double at,double half){Metres=at;Half=half;}
+            internal Seat(double at,double half,double nominal=25)
+            {Metres=at;Half=half;NominalSpan=nominal;}
         }
 
         public readonly Seat[] Seats;
@@ -140,17 +141,29 @@ namespace Orbis.Flat
                 candidates.Add(new Seat(d,central?0:portal));
             }
 
-            // Optimise the whole run, including both terminal cantilevers.
-            // A local greedy slide can strand the next support in an exit.
-            // Keep one standard girder family per line, trying longer stock
-            // only if the normal 25 m family cannot clear the intersections.
+            // A greedy slide can strand the next support in an exit. First
+            // try one girder family on the whole line. Where the available
+            // land between two wide crossings is shorter than a long beam,
+            // specify crossing girders and standard 25 m approach girders.
+            // The obstruction defines the stock BEFORE solving the spans.
+            var corridor=new int[candidates.Count];
+            for(int i=1;i<candidates.Count;i++)
+                corridor[i]=corridor[i-1]+(candidates[i].Metres-candidates[i-1].Metres>22?1:0);
             double best=double.PositiveInfinity,nominal=0;
             var chain=new List<Seat>();
             var costs=new double[candidates.Count];
             var parent=new int[candidates.Count];
             foreach(double target in new[]{25.0,28,31,33,35.9})
             {
-                double min=target*.78,max=target*1.28;
+                Solve(target,false);
+                if(best<1000)break;
+            }
+            if(best>=1000)Solve(35.9,true);
+
+            void Solve(double target,bool mixed)
+            {
+                double max=target*1.28;
+                double Stock(int a,int b)=>mixed && (a<0 || corridor[a]==corridor[b])?25:target;
                 int low=0;
                 for(int i=0;i<candidates.Count;i++)
                 {
@@ -161,8 +174,10 @@ namespace Orbis.Flat
                     for(int j=low;j<i;j++)
                     {
                         double span=d-candidates[j].Metres;
-                        if(span<min)break;
-                        double drift=(span-target)/target;
+                        if(span<.78*25)break;
+                        double stock=Stock(j,i);
+                        if(span<.78*stock || span>1.28*stock)continue;
+                        double drift=(span-stock)/stock;
                         double score=costs[j]+drift*drift*20;
                         if(score>=cost)continue;
                         cost=score;previous=j;
@@ -176,9 +191,12 @@ namespace Orbis.Flat
                     best=total;
                     nominal=target;
                     chain.Clear();
-                    for(int j=i;j>=0;j=parent[j])chain.Add(candidates[j]);
+                    for(int j=i;j>=0;j=parent[j])
+                    {
+                        var s=candidates[j];
+                        chain.Add(new Seat(s.Metres,s.Half,Stock(parent[j],j)));
+                    }
                 }
-                if(best<1000)break;
             }
             chain.Reverse();
             return new CityLightRailPiers(chain.ToArray(),medians.ToArray(),nominal);

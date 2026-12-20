@@ -65,7 +65,8 @@ namespace Orbis.Flat
                                 new CityPoint(a.x,a.y),new CityPoint(b.x,b.y),out _)-.18-CityLightRailPiers.FootRadius);
                         }
                     }
-                    if(last>0 && (d-last<.78*fit.NominalSpan || d-last>1.28*fit.NominalSpan))
+                    double stock=seat.NominalSpan;
+                    if(last>0 && (d-last<.78*stock || d-last>1.28*stock))
                         throw new InvalidOperationException("LRT girder outside span limits");
                     longest=Math.Max(longest,d-last);
                     last=d;
@@ -133,10 +134,13 @@ namespace Orbis.Flat
             var root=app.GetComponentInChildren<UIDocument>().rootVisualElement;
             var world=new TownSiteCatalog(demo.Empire);
             world.Refresh();
-            foreach(int key in new[]{site.Key,68,12,5,23,16,53})
+            // Capitals and their numbering change with province ownership.
+            // Look up a genuinely served town in the current catalogue.
+            foreach(var candidate in world.Sites.Where(t=>!t.Village && t.Scale>0)
+                .OrderByDescending(t=>t.Population).ThenBy(t=>t.Key))
             {
-                site=world.Sites.FirstOrDefault(s=>s.Key==key);
-                if(site==null)continue;
+                site=candidate;
+                int key=site.Key;
                 float ppm=Mathf.PI*2/app.World.Width/site.Scale;
                 await CentreOn(site.Location,ppm*5);
                 await Wait(()=>demo.InStreets && demo.Streets.Site.Key==key && demo.Streets.Paved &&
@@ -181,6 +185,7 @@ namespace Orbis.Flat
             var (line,stop,index)=choices[0];
             var target=new CityBuilding{Centre=stop.Point};
             await aim(target,4.8f);
+            Report($"LRT frame lines={v.StreetTrams.Count}/{network.Lines.Count}, stops={v.TramStops}, supports={v.TramSupports}");
             Check(v.StreetTrams.Count==network.Lines.Count && v.TramStops>0 && v.TramSupports>0,
                 "atlas guideway did not reach the 3D camera");
             var train=v.StreetTrams.Single(t=>t.Line==line);
