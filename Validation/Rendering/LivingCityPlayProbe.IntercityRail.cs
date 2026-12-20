@@ -225,13 +225,15 @@ namespace Orbis.Flat
     {
         // Read the real first sheet even after the GPU has switched to the
         // 2K one. A valid station and a non-empty lot do not prove a roof was drawn.
-        internal (int painted,int eligible) RailFirstRoofs(int key,CityViewResult view)
+        internal (int painted,int eligible,int pixels) RailFirstRoofs(int key,CityViewResult view)
         {
             var entry=entries[key];
-            if(!entry.Far || entry.Far.width!=FarSize)return default;
+            if(!entry.Far || entry.Far.width!=entry.Far.height)return default;
+            int size=entry.Far.width;
+            if(size<CityMapRaster.OverviewSize || size>CityMapRaster.DistrictSize)return default;
             var rgba=entry.Far.GetPixelData<Color32>(0);
             var centre=view.City.Site.Centre;
-            double mpp=2d*entry.Half/FarSize;
+            double mpp=2d*entry.Half/size;
             int painted=0,eligible=0;
             foreach(var lot in view.Layout.Lots)
             foreach(var b in lot.Buildings)
@@ -239,15 +241,15 @@ namespace Orbis.Flat
                 if(b.Facility!=null || b.Storeys>=4 || b.Construction>0 ||
                    b.Kind is CityBuildingKind.Pen or CityBuildingKind.Hearth ||
                    Math.Min(b.Width,b.Depth)<4*mpp)continue;
-                int x=(int)Math.Floor((b.Centre.X-centre.X)/mpp+FarSize*.5);
-                int y=(int)Math.Floor((b.Centre.Y-centre.Y)/mpp+FarSize*.5);
-                if((uint)x>=FarSize || (uint)y>=FarSize)continue;
+                int x=(int)Math.Floor((b.Centre.X-centre.X)/mpp+size*.5);
+                int y=(int)Math.Floor((b.Centre.Y-centre.Y)/mpp+size*.5);
+                if((uint)x>=size || (uint)y>=size)continue;
                 eligible++;
                 var colour=CityMapRaster.BuildingColour(b.Kind);
-                var ink=rgba[y*FarSize+x];
+                var ink=rgba[y*size+x];
                 if(ink.r==colour.r && ink.g==colour.g && ink.b==colour.b && ink.a==255)painted++;
             }
-            return (painted,eligible);
+            return (painted,eligible,size);
         }
 
         internal string MapTiming(int key)
@@ -1027,7 +1029,7 @@ namespace Orbis.Flat
                     Check(station!=null && district!=null,"missing station or street plan "+key);
                     WriteCase(town,district);
                     var roofs=demo.CityMaps.RailFirstRoofs(key,district);
-                    Report($"FIRST #{key} visible low-rise roofs={roofs.painted}/{roofs.eligible}");
+                    Report($"FIRST #{key} {roofs.pixels}px visible low-rise roofs={roofs.painted}/{roofs.eligible}");
                     Check(roofs.eligible>=10 && roofs.painted>=.75*roofs.eligible,"empty first sheet "+key);
                     if(fresh)
                     {

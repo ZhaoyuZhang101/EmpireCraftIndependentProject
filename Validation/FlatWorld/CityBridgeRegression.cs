@@ -1098,6 +1098,40 @@ static class CityBridgeRegression
             Check(localGraph.Edges.Where(e=>e.Alive && e.Era<5).All(e=>e.Class==StreetClass.Arterial),
                 "parent avenue lost priority");
         }
+        // Widening the district changes the resolution budget, never parcel
+        // geometry. Even a sub-four-pixel low roof must retain its own fill.
+        {
+            var sheet=new CityLayout();
+            var location=new CityGrowth(new CitySite{HalfExtent=1600,Seed=391,Terrain=new Coast{Left=1900,Right=2000}}){Era=5};
+            var axis=CityPoint.FromAngle(.34);
+            for(int i=0;i<36;i++)
+            {
+                var at=new CityPoint((i%6-2.5)*26,(i/6-2.5)*26);
+                var roof=CityGeometry.Quad(at,axis,5,4.5);
+                var parcel=new CityLot{Outline=roof.ToList()};
+                parcel.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.House,Width=10,Depth=9,
+                    Centre=at,Footprint=roof,Axis=axis,Storeys=2});
+                sheet.Lots.Add(parcel);
+            }
+            var ink=CityMapRaster.BuildingColour(CityBuildingKind.House);
+            foreach(var (extent,expected) in new[]{(460,512),(1040,1024),(1410,1280),(1600,1280)})
+            {
+                int width=CityMapRaster.FirstSheetSize(sheet,extent);
+                Check(width==expected,"incorrect first-sheet sampling for a district "+extent);
+                var printed=CityMapRaster.Render(location,sheet,width,extent,true);
+                double mpp=2d*extent/width;
+                foreach(var parcel in sheet.Lots)
+                {
+                    var home=parcel.Buildings[0];
+                    int x=(int)Math.Floor(home.Centre.X/mpp+width*.5),y=(int)Math.Floor(home.Centre.Y/mpp+width*.5);
+                    int k=(y*width+x)*4;
+                    Check(printed[k]==ink.r && printed[k+1]==ink.g && printed[k+2]==ink.b && printed[k+3]==255 &&
+                        home.Width==10 && home.Depth==9,"missing or enlarged first-sheet roof "+extent);
+                }
+            }
+            sheet.Lots.RemoveRange(1,sheet.Lots.Count-1);
+            Check(CityMapRaster.FirstSheetSize(sheet,1600)==512,"isolated houses inflated distant map budget");
+        }
         // The map once tinted a nine-floor shop tower exactly like a
         // single-storey stall and left a luminous apron on the meadow.
         {

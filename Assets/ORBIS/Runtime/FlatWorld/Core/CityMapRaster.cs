@@ -209,6 +209,27 @@ namespace Orbis.Flat
             return Math.Min(city.Site.HalfExtent,limit);
         }
 
+        // A district can expand without changing the size of a single house.
+        // Choose a bounded first sheet from the roofs actually on the plan.
+        // Four samples across the short side preserve the fill and two edges.
+        public const int OverviewSize=512, BlockSize=1024, DistrictSize=1280;
+        public static int FirstSheetSize(CityLayout layout,double half)
+        {
+            int count=0,overview=0,blocks=0;
+            foreach(var lot in layout.Lots)
+            foreach(var b in lot.Buildings)
+            {
+                if(b.Facility!=null || b.Construction>0 || b.Storeys>=4 ||
+                    b.Kind is CityBuildingKind.Pen or CityBuildingKind.Hearth)continue;
+                count++;
+                double width=Math.Min(b.Width,b.Depth);
+                if(width*OverviewSize>=8*half)overview++;
+                if(width*BlockSize>=8*half)blocks++;
+            }
+            if(count<24 || overview*2>=count)return OverviewSize;
+            return blocks*2>=count?BlockSize:DistrictSize;
+        }
+
         // RGBA32, row 0 at the south edge (y = centre.y - halfExtent), size x size.
         public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null, CityBuilding outpost = null,
             CityPoint? windowCentre = null, byte[] reuse = null, FarmSheet fields = null)
@@ -761,7 +782,9 @@ namespace Orbis.Flat
                         }
                         var col = BuildingColour(b.Kind);
                         Fill(b.Footprint, col);
-                        if (mpp < 3.2) Outline(b.Footprint, .35, ((byte)(col.r * .8), (byte)(col.g * .8), (byte)(col.b * .8)), .5);
+                        // A half-pixel stroke on both sides can otherwise
+                        // replace the entire roof at regional magnification.
+                        if (mpp < 3.2 && Math.Min(b.Width,b.Depth)>=4*mpp) Outline(b.Footprint, .35, ((byte)(col.r * .8), (byte)(col.g * .8), (byte)(col.b * .8)), .5);
                     }
             // Render the exact footprint even on a district overview. Keep the
             // fragmented outline and timberwork inside it so roads remain clear.

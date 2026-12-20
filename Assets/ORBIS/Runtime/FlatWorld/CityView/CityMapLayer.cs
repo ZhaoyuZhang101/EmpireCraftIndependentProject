@@ -20,29 +20,31 @@ namespace Orbis.Flat
     internal sealed partial class CityMapLayer : IDisposable
     {
         // One reusable local detail window supplements the near pictures for the closest town.
-        const int FarSize = 512, NearSize = 2048, Grid = 24, MaxNear = 4, MaxTasks = 2;
+        const int FarSize = CityMapRaster.OverviewSize, NearSize = 2048, Grid = 24, MaxNear = 4, MaxTasks = 2;
         const int PioneerFarSize = 96, PioneerNearSize = 256;
         static readonly long SurveyBudgetTicks = Math.Max(1L, System.Diagnostics.Stopwatch.Frequency * 2 / 1000);
         const float NearFrom = .10f, NearFull = .22f;   // pixels per city metre at which the near picture fades in
 
-        sealed class Painted { public CitySite SurveyedSite; public bool NearOnly; public int Built = -1, Building = -1; public CityStreetAccess Access; public CityParcelIndex Paving; public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
+        sealed class Painted { public CitySite SurveyedSite; public bool NearOnly; public int Built = -1, Building = -1; public CityStreetAccess Access; public CityParcelIndex Paving; public byte[] Far, Near; public int FarPixels = FarSize; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
 
         // A worker owns this slot, never a live map entry. Once signalled,
-        // Far, Access, Paving, Half and the version keys are immutable.
+        // Far, FarPixels, Access, Paving, Half and the version keys are immutable.
         // The near picture and the result stay private until task completion.
         sealed class FirstSheet { public volatile Painted Ready; }
 
         // A finished upload relinquishes its CPU image. One spare per common
-        // resolution bounds idle storage to 17 MiB, shared with the moving window.
+        // resolution bounds idle storage to 27.25 MiB, shared with the moving window.
         // Workers take exclusive ownership; an in-flight strip never returns here.
         sealed class RasterBuffers
         {
-            byte[] far, near;
+            byte[] far, blocks, district, near;
 
             public byte[] Take(int size)
             {
                 if (size == NearSize) return Interlocked.Exchange(ref near, null);
                 if (size == FarSize) return Interlocked.Exchange(ref far, null);
+                if (size == CityMapRaster.BlockSize) return Interlocked.Exchange(ref blocks, null);
+                if (size == CityMapRaster.DistrictSize) return Interlocked.Exchange(ref district, null);
                 return null;
             }
 
@@ -51,12 +53,16 @@ namespace Orbis.Flat
                 if (pixels == null) return;
                 if (pixels.Length == NearSize * NearSize * 4) Interlocked.CompareExchange(ref near, pixels, null);
                 else if (pixels.Length == FarSize * FarSize * 4) Interlocked.CompareExchange(ref far, pixels, null);
+                else if (pixels.Length == CityMapRaster.BlockSize * CityMapRaster.BlockSize * 4) Interlocked.CompareExchange(ref blocks, pixels, null);
+                else if (pixels.Length == CityMapRaster.DistrictSize * CityMapRaster.DistrictSize * 4) Interlocked.CompareExchange(ref district, pixels, null);
             }
 
             public void Clear()
             {
                 Interlocked.Exchange(ref near, null);
                 Interlocked.Exchange(ref far, null);
+                Interlocked.Exchange(ref blocks, null);
+                Interlocked.Exchange(ref district, null);
             }
         }
 
@@ -451,7 +457,7 @@ namespace Orbis.Flat
                 }
                 if (e.Task != null && e.Task.IsCompleted) Finish(e, ref usedUploadBudget);
                 // A large near picture need not hold back the first surveyed
-                // streets and station. One early 512 sheet at most per frame.
+                // streets and station. One early sheet at most per frame.
                 // Never change the upload budget for the 2048 detail view.
                 if (!usedFirstSheet && e.Task != null && !e.Far && e.Initial?.Ready is Painted first &&
                     MatchesDrawing(e,first))
@@ -590,7 +596,9 @@ namespace Orbis.Flat
                 e.ShownWorks==works;
             // Repair progress repaints both maps without changing parcel access
             // or paving. Do not invalidate routes on every new course of brick.
-            bool nearOnly=wantNear && sameGeometry && fields==e.ShownFields && e.ShownSiege==signature;
+            bool dense=wantNear && nearSize==NearSize && citySite.District!=null && !citySite.UnwalledVillage;
+            bool nearOnly=wantNear && sameGeometry && fields==e.ShownFields && e.ShownSiege==signature &&
+                (!dense || e.Far.width==CityMapRaster.FirstSheetSize(kept.Layout,e.Half));
             var access=sameGeometry?e.Access:null;
             var paving=sameGeometry?e.Paving:null;
             bool retain=town.Cropland?.Plots.Count>0;
@@ -640,13 +648,14 @@ namespace Orbis.Flat
                             painted.Outposts.Add((work.Centre, radius,
                                 Premultiply(CityMapRaster.Render(result.City, result.Layout, 96, radius, true, outpost: work))));
                         }
-                        // The first sheet also fills the screen until the close-up finishes. Keep
-                        // the parcel footprints and local streets even on the 512px upload.
-                        painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, FarSize, half, true, marks,
-                            reuse: pixels.Take(FarSize),fields:fields));
+                        // Only a close town needs a denser first sheet. The distant
+                        // catalogue, small grants and villages retain their 512px budget.
+                        int size=painted.FarPixels=dense?CityMapRaster.FirstSheetSize(result.Layout,half):FarSize;
+                        painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, size, half, true, marks,
+                            reuse: pixels.Take(size),fields:fields));
                         if (initial != null) initial.Ready = painted;
                     }
-                    if (wantNear) painted.Near = nearSize == FarSize && painted.Far != null ? painted.Far :
+                    if (wantNear) painted.Near = nearSize == painted.FarPixels && painted.Far != null ? painted.Far :
                         Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks,
                             reuse: pixels.Take(nearSize),fields:fields));
                     if (spare != null) spare.Result = result;
@@ -678,7 +687,7 @@ namespace Orbis.Flat
 
         void PublishFirstSheet(Entry e, Painted p)
         {
-            e.Far = Upload(null, p.Far, FarSize, e.Site.Name + " far");
+            e.Far = Upload(null, p.Far, p.FarPixels, e.Site.Name + " far");
             e.Half = p.Half;
             e.Access = p.Access; e.Paving = p.Paving;
             StreetRevision++;
@@ -741,7 +750,7 @@ namespace Orbis.Flat
                     e.PioneerConstruction = painted.Building;
                     e.KeptEra = painted.Era; e.KeptStep = painted.Step;
                     e.Half = painted.Half;
-                    if (!e.PublishedFirstFar) e.Far = Upload(e.Far, painted.Far, FarSize, e.Site.Name + " far");
+                    if (!e.PublishedFirstFar) e.Far = Upload(e.Far, painted.Far, painted.FarPixels, e.Site.Name + " far");
                 }
                 e.Kept = painted.Result;
                 if (painted.Near != null)
