@@ -190,9 +190,19 @@ namespace Orbis.Flat
             catalogue.Refresh();
             try
             {
-                foreach(var (id,era) in new[]{(4,2),(48,3),(33,2),(12,4)})
+                // Opening spacing changes the number and ids of capitals.
+                // Retain all four regional walks in four distinct traditions.
+                var seen=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+                foreach(var (preferred,era) in new[]{(4,2),(48,3),(33,2),(12,4)})
                 {
-                    site=catalogue.Sites.First(s=>s.Key==id);
+                    site=catalogue.Sites.Where(s=>!s.Village && s.City?.Alive==true && s.Scale>0 &&
+                        s.Key!=original.Key && CityViewBuilder.EraOf(s)<=era &&
+                        !string.IsNullOrEmpty(s.ArchitectureFamily??s.Family) && !seen.Contains(s.ArchitectureFamily??s.Family))
+                        .OrderByDescending(s=>s.Key==preferred).ThenByDescending(s=>s.Population).ThenBy(s=>s.Key).FirstOrDefault();
+                    Check(site!=null,"four distinct regional building traditions are required");
+                    int id=site.Key;
+                    seen.Add(site.ArchitectureFamily??site.Family);
+                    Report($"DISTRICT census preferred={preferred} selected={id} sample={seen.Count}/4");
                     CityMapLayer.PreviewEra=era;
                     string family=site.ArchitectureFamily??site.Family;
                     string label=$"era-{era}-{family.ToLowerInvariant()}";
