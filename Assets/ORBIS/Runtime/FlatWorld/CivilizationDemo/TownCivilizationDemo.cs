@@ -215,12 +215,21 @@ namespace Orbis.Flat
                             state.DevelopmentDay -= (month - site.City.FoundedMonth) * EmpireRunner.DaysPerMonth;
                         }
                     }
+                    // A promoted prefecture receives a new positive key, but
+                    // its streets and outstanding invoices belong to the site.
+                    CityUpgradeSchedule prior=null;
+                    if (!hasSavedWork && !site.Village && site.City?.IsMotherCountrySettlement==true)
+                        foreach (var previous in states.Values)
+                            if (previous.Village && previous.Site?.Tile==site.Tile)
+                            { prior=previous.UpgradeSchedule; break; }
+                    state.RegisterSurvey(prior);
                     states.Add(site.Key, state);
                 }
                 else if (!ReferenceEquals(state.Site, site))
                 {
                     state.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
                     BindState(site, state, out _);
+                    state.RegisterSurvey();
                     state.PublishWallWatch();
                 }
             }
@@ -618,6 +627,7 @@ namespace Orbis.Flat
         {
             string text = null;
             if (overTerrain && InStreets && streetView.FieldWorkerAt(screen,out text)) { }
+            else if (overTerrain && InStreets && streetView.SoldierAt(screen,out text)) { }
             else if (overTerrain && InStreets && streetView.PersonAt(screen,out var resident))
                 text = resident.Name + " · " + streetView.Activity(resident);
             else if (overTerrain && InStreets && streetView.FreightAt(screen,out text)) { }
@@ -1014,6 +1024,12 @@ namespace Orbis.Flat
             {
                 int guide=roads.HitHousehold(cameraView,screen);
                 if(guide>=0) { hud.SelectScholar(null); CloseCityWindow(); InspectRecord(guide); return true; }
+                if (streetView.SoldierAt(screen,out var dutyInfo))
+                {
+                    ClosePerson();
+                    host?.SetTownStatus(dutyInfo);
+                    return true;
+                }
                 if (streetView.PersonAt(screen,out var pedestrian))
                 {
                     hud.SelectScholar(null);

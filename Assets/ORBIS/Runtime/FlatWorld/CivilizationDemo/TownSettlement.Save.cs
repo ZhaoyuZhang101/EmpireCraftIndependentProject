@@ -94,6 +94,7 @@ namespace Orbis.Flat
             if (Cropland!=null && (Cropland.Plots.Count!=0 || Cropland.Returning)) Cropland.Write(w);
             Provision?.Write(w);
             if(districtPlan.HasOrders)Districts.Write(w);
+            UpgradeSchedule?.Write(w);
             w.Flush(); return stream.ToArray();
         }
 
@@ -248,11 +249,14 @@ namespace Orbis.Flat
                 CityFarm farm=null;
                 CityProvisions provision=null;
                 CityDistrictPlan districts=null;
+                CityUpgradeSchedule schedule=null;
                 while(stream.Position<stream.Length)
                 {
                     int tag=r.ReadInt32();
                     stream.Position-=4;
                     if(tag==CityProvisions.Magic && provision==null)provision=CityProvisions.Read(r);
+                    else if(tag==CityUpgradeSchedule.Magic && schedule==null && !pioneer)
+                        schedule=CityUpgradeSchedule.Read(r);
                     else if(tag==CityDistrictPlan.Header || tag==CityDistrictPlan.RenewalHeader)
                     {
                         if(districts!=null || Village || pioneer)return;
@@ -301,6 +305,12 @@ namespace Orbis.Flat
                 RegisterFarm(farm,false);
                 Provision=provision;
                 InstallDistricts(districts);
+                UpgradeSchedule=schedule;
+                if(schedule!=null)
+                {
+                    UpgradeRevision++;
+                    activeUpgradeHands=schedule.Funded?ConstructionShift(Site?.Population??0):0;
+                }
                 wallPassages = null;
                 previousNav?.BindTown(this);
                 PublishWallWatch();

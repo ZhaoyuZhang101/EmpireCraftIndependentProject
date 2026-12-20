@@ -260,7 +260,7 @@ namespace Orbis.Flat
             }
         }
 
-        public static CitySite MakeSite(TownSite site, TownSettlement town, IReadOnlyList<TownSite> all, CityViewTerrain terrain = null,int planEra=-1)
+        static ulong SurveySeed(TownSite site)
         {
             // stable across runs and machines (string.GetHashCode is not)
             ulong seed = (ulong)(uint)site.Key * 0x9E3779B97F4A7C15UL;
@@ -268,23 +268,62 @@ namespace Orbis.Flat
             // A village has a permanent survey identity even if the player
             // renames it or its parent is annexed.
             if(site.Rural!=null)seed=CityRng.Hash(0xc81a359UL,site.Key,site.Rural.seed);
-            int era=planEra>=0?planEra:StreetEra(site,town);
-            var ground=(terrain ?? new CityViewTerrain(town,CityViewTerrain.MapHalfExtent,all)).ForDistrict(era,site.Village);
+            return seed;
+        }
+
+        static CityForm FormOf(TownSite site) => TownArchitecture.UrbanFormOf(site.ArchitectureFamily ?? site.Family) switch
+            { 0 => CityForm.Grid, 2 => CityForm.Radial, _ => CityForm.Organic };
+
+        internal static UrbanSurvey Census(TownSite site)
+        {
+            int era=EraOf(site), population=PopulationOf(site), step=StepOf(population);
+            int stage=site.RuralStage;
+            if(site.Village)step=Math.Min(step,Math.Max(0,stage)*4);
+            else if(site.City?.GetGrowthSteps() is { Length:7 } record)step=Math.Max(step,record[6]);
+            int period=stage>=0 && stage<=2?ProvinceSettlementSystem.RuralPeriod(site.City):-1;
+            long periods=period<0?0:ProvinceSettlementSystem.Periods(site.Rural,population,period);
+            var trade=site.Rural==null?CountryTrade.None:(CountryTrade)LivelihoodSystem.Of(site.Rural);
+            return new UrbanSurvey(SurveySeed(site),era,step,stage,population,period,periods,trade,
+                FormOf(site),!site.Village && site.City?.IsCapital()==true);
+        }
+
+        internal static void RecordSurvey(TownSite site,in UrbanSurvey demand)
+        {
+            if(site.City==null || site.Village)return;
+            int[] saved=site.City.GetGrowthSteps();
+            if(saved!=null && saved.Length==7 && saved[6]>=demand.Step &&
+                (demand.Era==0 || saved[demand.Era]>0))return;
+            History(site,demand.Era);
+        }
+
+        public static CitySite MakeSite(TownSite site, TownSettlement town, IReadOnlyList<TownSite> all, CityViewTerrain terrain = null,
+            int planEra=-1,UrbanSurvey? survey=null)
+        {
+            ulong seed=survey?.Seed??SurveySeed(site);
+            int era=planEra>=0?planEra:survey?.Era??StreetEra(site,town);
+            bool village=survey.HasValue ? survey.Value.RuralStage>=0 : site.Village;
+            bool capital=survey?.Capital??(!site.Village && site.City!=null && site.City.IsCapital());
+            var ground=(terrain ?? new CityViewTerrain(town,CityViewTerrain.MapHalfExtent,all)).ForDistrict(era,village);
             double half=site.District==null ? CityViewTerrain.MapHalfExtent :
-                Math.Min(CityViewTerrain.MapHalfExtent,Math.Max(720,Math.Ceiling((site.District.RadiusAt(site.Village?1:era)+180)/40)*40));
+                Math.Min(CityViewTerrain.MapHalfExtent,Math.Max(720,Math.Ceiling((site.District.RadiusAt(village?1:era)+180)/40)*40));
             var citySite = new CitySite
             {
                 Centre = new CityPoint(0, 0), Seed = seed, HalfExtent = half, District=site.District,
-                RuralStage=site.RuralStage,
-                Trade=site.Rural!=null ? (CountryTrade)LivelihoodSystem.Of(site.Rural) : CountryTrade.None,
-                IsCapital = !site.Village && site.City != null && site.City.IsCapital(),
-                FoundingScale = !site.Village && site.City != null && site.City.IsCapital() ? 2.5 : 1,
+                RuralStage=survey?.RuralStage??site.RuralStage,
+                Trade=survey?.Trade??(site.Rural!=null ? (CountryTrade)LivelihoodSystem.Of(site.Rural) : CountryTrade.None),
+                IsCapital = capital,
+                FoundingScale = capital ? 2.5 : 1,
                 // the town art numbers its forms 0 planned grid, 1 organic burg, 2 round/radial city
-                Form = TownArchitecture.UrbanFormOf(site.ArchitectureFamily ?? site.Family) switch { 0 => CityForm.Grid, 2 => CityForm.Radial, _ => CityForm.Organic },
+                Form = survey?.Form??FormOf(site),
                 Terrain = ground,
                 Soil = SoilOf(site, town)
             };
-            if(citySite.UnwalledVillage && site.Rural!=null)
+            if(citySite.UnwalledVillage && survey.HasValue)
+            {
+                citySite.RuralTechnology=survey.Value.Period;
+                citySite.RuralYears=survey.Value.Periods;
+            }
+            else if(citySite.UnwalledVillage && site.Rural!=null)
             {
                 citySite.RuralTechnology=ProvinceSettlementSystem.RuralPeriod(site.City);
                 citySite.RuralYears=ProvinceSettlementSystem.Periods(site.Rural,site.Population,citySite.RuralTechnology);

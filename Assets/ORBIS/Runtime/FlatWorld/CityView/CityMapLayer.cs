@@ -121,6 +121,9 @@ namespace Orbis.Flat
             public float SceneryWeight = 1, PaperWeight = 1, Blend, StreetFade = -1;
             public int Revision = -1; public DrapeGrid Grid; public float LastSeen, NextCheck; public bool Failed;
             public int[] History;
+            public int UpgradeRevision=-1, WorksPhase, PostStamp;
+            public UrbanSurvey? PublicSurvey;
+            public CityUpgradeDrawing Blueprints;
             public CitySiegeMarks Marks; public long Siege, TaskSiege, ShownSiege;
             public CityViewResult Kept; public int KeptEra, KeptStep;
             public FarmSheet Fields,TaskFields,ShownFields;
@@ -403,7 +406,13 @@ namespace Orbis.Flat
 
                 // what stage and size is the town at now? (asked every couple of seconds; it also records its history)
                 bool paidStreets = town.UsesPaidStreets && PreviewEra < 0;
-                if (now >= e.NextCheck || e.LastPreview!=PreviewEra || paidStreets &&
+                var order=PreviewEra<0 && !paidStreets?town.UpgradeSchedule:null;
+                // Finish one immutable sheet even if several calendar ticks
+                // elapsed in flight. On the next frame catch up to the most
+                // recent invoice, without starving publication on fast-forward.
+                bool nextInvoice=e.Task==null && order!=null && e.UpgradeRevision!=town.UpgradeRevision;
+                if ((now >= e.NextCheck && (order==null || e.Task==null)) || nextInvoice ||
+                    e.LastPreview!=PreviewEra || paidStreets &&
                     (e.LastPaid != town.Completed || e.LastPaidSites != town.MaterializedLotCount))
                 {
                     e.LastPreview=PreviewEra;
@@ -414,7 +423,18 @@ namespace Orbis.Flat
                     e.Era = PreviewEra >= 0 ? Mathf.Max(e.LiveEra, PreviewEra) : e.LiveEra;
                     e.History = CityViewBuilder.History(site, e.LiveEra);
                     e.Step = e.History[6];
-                    if(site.Rural!=null)
+                    e.UpgradeRevision=order==null?-1:town.UpgradeRevision;
+                    e.WorksPhase=order?.Pending==true?order.Phase:CityUpgradeSchedule.Steps;
+                    e.PublicSurvey=null;
+                    if(order!=null)
+                    {
+                        var survey=CityUpgradeDrawing.PublicStreets(order);
+                        e.PublicSurvey=survey;
+                        e.Capital=survey.Capital;
+                        e.LiveEra=e.Era=survey.Era;
+                        e.Step=unchecked(((survey.Step*397^order.Completed)*397^e.UpgradeRevision)*397^e.WorksPhase);
+                    }
+                    else if(site.Rural!=null)
                     {
                         int trade=EmpireCraft.Core.LivelihoodSystem.Of(site.Rural);
                         // Match the infill thresholds in SettleVillage. Farms keep
@@ -432,7 +452,9 @@ namespace Orbis.Flat
                         e.Step=unchecked((e.Step+64*(1+site.RuralStage)+512*(1+trade))*397 ^ site.Rural.seed.GetHashCode());
                     }
                     e.Marks = PreviewSiege ?? siege?.Invoke(site);
-                    e.Step=unchecked(e.Step*397 ^ CountryPostSurvey.Stamp(site));
+                    e.PostStamp=CountryPostSurvey.Stamp(site);
+                    e.Step=unchecked(e.Step*397 ^ e.PostStamp);
+                    if(order?.Pending!=true)e.Blueprints=null;
                     e.Siege = e.Marks?.Signature ?? 0;
                     e.Facilities = e.Era == e.LiveEra ? CityFacilitySnapshot.Capture(site, town, false) : null;
                     e.Fields=e.Era==e.LiveEra?town.Cropland?.Map(town.DevelopmentDay):null;
@@ -450,7 +472,7 @@ namespace Orbis.Flat
                     // Keep displaying the previous picture until the replacement is complete.
                     DiscardUpload(e);
                     if (edgeTown == e) ClearEdge();
-                    e.Survey = null; e.SurveyedSite = null; e.Task = null; e.Kept = null;
+                    e.Survey = null; e.SurveyedSite = null; e.Task = null; e.Kept = null; e.Blueprints=null;
 #if UNITY_EDITOR
                     e.Pending=null;
 #endif
@@ -578,13 +600,33 @@ namespace Orbis.Flat
             var site = e.Site;
             string family = site.ArchitectureFamily ?? site.Family ?? "";
             if (!sizes.TryGetValue(family, out var modelSizes)) sizes[family] = modelSizes = CityViewStage.MeasureModels(family);
-            var citySite = CityViewBuilder.MakeSite(site, town, all, e.Survey.Terrain,e.Era);
-            if(e.Era>=4 && !RegionalPassengerService.BindCorridors(citySite,site))return;
             int era = e.Era, step = e.Step; string name = site.Name;
-            var plan = citySite.UnwalledVillage
-                ? new List<(int era,int population)> { (era,Math.Max(0,site.Population)) }
-                : CityViewBuilder.Plan(e.History, e.LiveEra, era);
-            ReadStationSurvey(site,town,citySite,e.Era==e.LiveEra);
+            var phase=e.WorksPhase;
+            CityUpgradeDrawing drawings=null;
+            CitySite citySite;
+            List<(int era,int population)> plan=null;
+            if(phase<CityUpgradeSchedule.Steps && e.PublicSurvey.HasValue)
+            {
+                drawings=e.Blueprints;
+                if(drawings==null || !drawings.Matches(town.UpgradeSchedule,e.Facilities,e.PostStamp))
+                {
+                    drawings=CityUpgradeDrawing.Capture(site,town,all,e.Survey.Terrain,e.History,modelSizes,e.Facilities,e.PostStamp,false);
+                    if(drawings==null)return;
+                    ReadStationSurvey(site,town,drawings.Prior,true);
+                    ReadStationSurvey(site,town,drawings.Next,true);
+                    e.Blueprints=drawings;
+                }
+                citySite=phase<CityLayout.OpenUpgradeRoads?drawings.Prior:drawings.Next;
+            }
+            else
+            {
+                citySite=CityViewBuilder.MakeSite(site,town,all,e.Survey.Terrain,era,e.PublicSurvey);
+                if(era>=4 && !RegionalPassengerService.BindCorridors(citySite,site))return;
+                plan=e.PublicSurvey.HasValue?CityUpgradeDrawing.Plan(e.History,e.PublicSurvey.Value):citySite.UnwalledVillage
+                    ? new List<(int era,int population)> { (era,Math.Max(0,site.Population)) }
+                    : CityViewBuilder.Plan(e.History,e.LiveEra,era);
+                ReadStationSurvey(site,town,citySite,e.Era==e.LiveEra);
+            }
             e.TaskCapital = citySite.IsCapital;
             e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear; e.TaskSiege = e.Siege;
             var marks = e.Marks; long signature = e.Siege;
@@ -621,7 +663,7 @@ namespace Orbis.Flat
                 var painted = new Painted { NearOnly = nearOnly, Era = era, Step = step, NearSize = nearSize, Siege = signature, Works = works };
                 try
                 {
-                    var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts,
+                    var result = kept ?? drawings?.Paint(phase) ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts,
                         planning: facilities?.Districts?.HasOrders==true ? facilities.Districts : null, market: facilities?.Market ?? default);
                     if (result.Error != null) throw result.Error;
                     painted.SurveyedSite=result.City.Site;

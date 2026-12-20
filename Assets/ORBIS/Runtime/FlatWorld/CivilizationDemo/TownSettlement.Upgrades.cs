@@ -1,0 +1,147 @@
+using System;
+using EmpireCraft.Core;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class TownSettlement
+    {
+        internal CityUpgradeSchedule UpgradeSchedule { get; private set; }
+        internal int UpgradeRevision { get; private set; }
+        int quotedMonth=-1, activeUpgradeHands;
+        Func<int,int,bool> supplyUpgrade;
+
+        // Settlements which started with an expedition already have individual
+        // paid contracts, a layout and an independent bill for the first house.
+        bool HasSurvey => !PioneerFounded && Site?.City?.Alive==true &&
+            Site.City.World?.Map==WorkWorld && Site.Rural?.fort!=true;
+
+        internal void RegisterSurvey(CityUpgradeSchedule inherited=null)
+        {
+            if(!HasSurvey)return;
+            var demand=CityViewBuilder.Census(Site);
+            if(UpgradeSchedule==null)
+            {
+                if(inherited!=null)UpgradeSchedule=inherited;
+                else
+                {
+                    // Opening cities have existing homes. A new colony starts
+                    // with an empty building survey, even if the camera never visits.
+                    bool newSite=Site.Rural!=null && Site.Rural.founded>0 && Site.Rural.founded==Site.City.World.Month;
+                    UpgradeSchedule=new CityUpgradeSchedule(newSite?demand.EmptySite():demand);
+                }
+                UpgradeRevision++;
+            }
+            QuoteSurvey(demand);
+        }
+
+        void QuoteSurvey(in UrbanSurvey demand)
+        {
+            quotedMonth=Site.City.World.Month;
+            var prior=UpgradeSchedule.Target;
+            UpgradeSchedule.Request(demand);
+            if(!prior.SamePlan(UpgradeSchedule.Target))UpgradeRevision++;
+            // Record history on the calendar, independent of visiting a town.
+            if(!Site.Village)CityViewBuilder.RecordSurvey(Site,demand);
+        }
+
+        bool IssueUpgrade(int wood,int stone)
+        {
+            City owner=Site.City;
+            if(owner?.Realm==null || !owner.Alive || owner.World.CityAt(Site.Tile)!=owner)return false;
+            // The expedition's endowment belongs to the local store. Wood,
+            // stone and any later consignments are also on the parent books.
+            if(Village && FlatHarvestResources.TryGetExisting(WorkWorld,out var state))
+            {
+                lock(owner.World.Ledger)
+                {
+                    int key=OverlandEconomyDirector.StockIdForSite(Site.Key,true);
+                    if(state.Cities.TryGetValue(key,out var local) &&
+                        state.Realms.TryGetValue(owner.Realm.Id,out var realm) &&
+                        Covers(local) && Covers(realm) && Covers(state.Camp))
+                    {
+                        Debit(local); Debit(realm); Debit(state.Camp);
+                        return true;
+                    }
+                }
+            }
+            // An outlying ward may also be supplied by the capital. Its
+            // repair reservations and pioneering stock take precedence.
+            return EeCityWorks.TrySpend(owner,wood,0,stone,0);
+            bool Covers(HarvestStockpile s)=>s.Wood>=wood && s.Stone>=stone;
+            void Debit(HarvestStockpile s){s.Wood-=wood;s.Stone-=stone;}
+        }
+
+        double UpgradeShift(double from,double until,int rate,ref double daylight,double diverted)
+        {
+            var work=UpgradeSchedule;
+            if(work==null || !HasSurvey || rate<=0 || until<=from)return 0;
+            double seconds=0;
+            activeUpgradeHands=0;
+            if(work.Pending && Site.Population>0 && !UnderSiegeBlockade &&
+                !TownWallDefense.TryGetContact(Site.City,Site.Key,Site.Tile,out _))
+            {
+                int hands=RecoveryHands(Site.Population);
+                if(hands>0)
+                {
+                    double scale=FlatWorldApp.CalendarSecondsPerDay*(double)rate;
+                    if(daylight<0)daylight=DaylightDays(from,until,Site.Location.Longitude,Site.Location.Latitude)*scale;
+                    double available=Math.Max(0,daylight-diverted);
+                    double unit=scale*.5/hands;
+                    int prior=work.Phase, completed=work.Completed;
+                    bool funded=work.Funded;
+                    // Reserve time for house contracts and maintenance. A
+                    // higher playback speed does not mint extra work days.
+                    double days=work.Advance(available*.75/unit,supplyUpgrade??=IssueUpgrade);
+                    seconds=days*unit;
+                    if(work.Funded)activeUpgradeHands=hands;
+                    if(prior!=work.Phase || funded!=work.Funded || completed!=work.Completed)UpgradeRevision++;
+                }
+            }
+            // A demand first seen at month end gets no credit for past work.
+            if(quotedMonth!=Site.City.World.Month)QuoteSurvey(CityViewBuilder.Census(Site));
+            return seconds;
+        }
+
+        internal bool TryRoadConstructionOrder(long jobId,out int assigned,out float progress)
+        {
+            var work=UpgradeSchedule;
+            bool live=jobId!=0 && work?.Pending==true;
+            assigned=live && work.Funded && !UnderSiegeBlockade?activeUpgradeHands:0;
+            progress=live?work.Progress:0;
+            return live;
+        }
+
+        // The view borrows residents for these orders. Asking about a site
+        // never spends stock, advances its timer or recruits another citizen.
+        internal bool TryConstructionOrder(CityBuilding b,out long jobId,out int assigned,out float progress,
+            out CityBuildingKind target,out int storeys)
+        {
+            jobId=0; assigned=0; progress=0;
+            target=b?.Kind??CityBuildingKind.House;
+            storeys=Math.Max(1,b?.Storeys??1);
+            if(b==null || Site==null)return false;
+            var facility=b.Facility;
+            int stage=Math.Max(b.Construction,facility?.Construction??0);
+            if(stage<=0)return false;
+            progress=(stage-.5f)/3;
+            if(b.UpgradeJob!=0)
+            {
+                jobId=b.UpgradeJob;
+                if(!TryRoadConstructionOrder(jobId,out assigned,out float fraction))return false;
+                float local=fraction*CityUpgradeSchedule.Steps;
+                progress=(stage-1+local-(float)Math.Floor(local))/3;
+                return true;
+            }
+            if(facility==null && b.ContractIndex<0 && !b.DistrictWorks)return false;
+            long key=b.ContractIndex>=0 ? b.ContractIndex+1L : (long)Math.Round(b.Centre.X*1000);
+            long slot=b.ContractIndex>=0 ? -1 : (long)Math.Round(b.Centre.Y*1000);
+            jobId=unchecked((long)CityRng.Hash((uint)Site.Key,key,slot))|1;
+            if(UnderSiegeBlockade || Site.Population<=0)return true;
+            assigned=ConstructionShift(Site.Population);
+            if(facility!=null && facility.Kind>=CityBuildingKind.Barracks && facility.Kind<=CityBuildingKind.Airbase)
+                assigned=Math.Min(assigned,Math.Max(0,facility.Workers));
+            if(b.DistrictWorks && !districtPlan.Pending)assigned=0;
+            return true;
+        }
+    }
+}
