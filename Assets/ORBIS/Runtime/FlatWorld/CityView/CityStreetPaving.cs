@@ -208,14 +208,24 @@ namespace Orbis.Flat
                 if (r.Rail) { Railway(r, city.Era); continue; }
                 // Include outside neighbours of a visible edge. A camera pan must not alter a junction.
                 neighbours.Clear(); nearby.Clear();
+                double left = Math.Min(r.A.X, r.B.X), right = Math.Max(r.A.X, r.B.X);
+                double bottom = Math.Min(r.A.Y, r.B.Y), top = Math.Max(r.A.Y, r.B.Y);
                 foreach (int id in g.EdgesNear(r.A, r.B, widest + r.Half + CornerReach))
                 {
                     var e = g.Edges[id];
                     if (id == r.Id || e.Class == StreetClass.Rail) continue;
                     var other = getRoad(e);
-                    if (other.Flyover || other.Length <= .001 || !r.Touches(other, CornerReach)) continue;
-                    nearby.Add(other);
+                    if (other.Flyover || other.Length <= .001) continue;
+                    // Grid cells extend well beyond the clipped street. Only
+                    // reject disjoint bounds, keeping the exact distance test
+                    // and original order for all possible corner contacts.
+                    double pad = r.Half + other.Half + CornerReach + Eps;
+                    var a = other.A; var b = other.B;
+                    if (a.X < left-pad && b.X < left-pad || a.X > right+pad && b.X > right+pad ||
+                        a.Y < bottom-pad && b.Y < bottom-pad || a.Y > top+pad && b.Y > top+pad) continue;
                     if (r.Touches(other)) neighbours.Add(other);
+                    else if (!r.Touches(other, CornerReach)) continue;
+                    nearby.Add(other);
                 }
                 if(border!=null) AddBorderCuts(r,border,neighbours,nearby);
                 PaveStreet(g,r,neighbours,nearby,city.Era,soil);
@@ -228,14 +238,14 @@ namespace Orbis.Flat
         readonly struct Plane
         {
             public readonly CityPoint N;
-            readonly double c;
-            public Plane(CityPoint n, double offset) { N = n; c = offset; }
-            public double At(CityPoint p) => CityPoint.Dot(p, N) + c;
-            public static Plane operator -(Plane a, Plane b) => new Plane(a.N - b.N, a.c - b.c);
-            public Plane Level(double h) => new Plane(N, c - h);
-            public Plane Bisect(Plane other) => new Plane((N + other.N) * .5, (c + other.c) * .5);
+            public readonly double Offset;
+            public Plane(CityPoint n, double offset) { N = n; Offset = offset; }
+            public double At(CityPoint p) => p.X*N.X + p.Y*N.Y + Offset;
+            public static Plane operator -(Plane a, Plane b) => new Plane(a.N - b.N, a.Offset - b.Offset);
+            public Plane Level(double h) => new Plane(N, Offset - h);
+            public Plane Bisect(Plane other) => new Plane((N + other.N) * .5, (Offset + other.Offset) * .5);
             public Plane Mix(Plane other,double blend,double trim) =>
-                new Plane(N+(other.N-N)*blend,c+(other.c-c)*blend-trim);
+                new Plane(N+(other.N-N)*blend,Offset+(other.Offset-Offset)*blend-trim);
         }
 
         const int Cap = 4;
@@ -392,16 +402,42 @@ namespace Orbis.Flat
         {
             // The portion where every neighbour plane lies below this facet is convex.
             // Test separation first so distant caps don't split a long straight street.
-            int cuts = 0;
-            for (int i = 0; i < neighbour.Sectors; i++)
+            int cuts = 0, count = polygon.Count;
+            // Keep the common triangle/quad in locals while testing every
+            // plane of a neighbour. Collapsed clips still take the full loop.
+            CityPoint v0 = default, v1 = default, v2 = default, v3 = default;
+            if (count >= 3) { v0 = polygon[0]; v1 = polygon[1]; v2 = polygon[2]; }
+            if (count >= 4) v3 = polygon[3];
+            for (int k = 0; k < neighbour.Sectors; k++)
             {
-                Plane test = neighbour.Planes[i] - face;
+                // Check both long sides first. The mask still refers to the
+                // original rim order, which determines every actual split.
+                int i = k == 1 ? neighbour.Side : k == neighbour.Side ? 1 : k;
+                ref readonly var plane = ref neighbour.Planes[i];
+                double x = plane.N.X - face.N.X, y = plane.N.Y - face.N.Y;
+                double c = plane.Offset - face.Offset;
                 bool pos = false, neg = false;
-                for (int j = 0; j < polygon.Count; j++)
+                int j = 0;
+                if (count >= 3)
                 {
-                    double d = test.At(polygon[j]);
+                    double d0 = v0.X*x + v0.Y*y + c;
+                    double d1 = v1.X*x + v1.Y*y + c;
+                    double d2 = v2.X*x + v2.Y*y + c;
+                    pos = (d0 > Eps) | (d1 > Eps) | (d2 > Eps);
+                    neg = (d0 < -Eps) | (d1 < -Eps) | (d2 < -Eps);
+                    j = 3;
+                    if (count >= 4)
+                    {
+                        double d3 = v3.X*x + v3.Y*y + c;
+                        pos |= d3 > Eps; neg |= d3 < -Eps;
+                        j = 4;
+                    }
+                }
+                for (; j < count && !(pos && neg); j++)
+                {
+                    var p = polygon[j];
+                    double d = p.X*x + p.Y*y + c;
                     pos |= d > Eps; neg |= d < -Eps;
-                    if (pos && neg) break;
                 }
                 if (!neg && (pos || owner.Id < neighbour.Id)) { pieces.Add(polygon); return; }
                 if (pos) cuts |= 1 << i;
