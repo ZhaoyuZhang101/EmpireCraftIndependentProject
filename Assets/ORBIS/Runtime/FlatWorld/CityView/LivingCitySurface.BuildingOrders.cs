@@ -234,14 +234,16 @@ namespace Orbis.Flat
             var lot=order.Lot;
             if(lot.Width<1.32 || lot.Depth<2.5)return null;
             var forward=Plane(lot.Axis.Perp);
+            if(CityModernModels.QuayWorks(order.Target))forward=-forward;
             var at=Plane(lot.Centre)-forward*(float)(lot.Depth*.405);
-            float floor=.1f+CityModernModels.SiteDeck(order.Levels,order.Section);
-            var bench=at+forward*Mathf.Min(.6f,(float)(lot.Depth*.058));
+            float floor=.1f+CityModernModels.SiteDeck(order.Target,order.Levels,order.Section);
+            var bench=at+forward*Mathf.Min(.6f,(float)(lot.Depth*.052));
+            var scale=new Vector3(Mathf.Min(1,(float)lot.Width*.5f),1,Mathf.Min(1,(float)lot.Depth*.10f));
             var shift=new BuildingShift{
                 Carpenter=at,Shoulder=Plane(lot.Axis),Towards=forward,Deck=floor,
                 Hands=lot.Width>=5.8?3:lot.Width>=4.9?2:1,
                 Bench=Matrix4x4.TRS(new Vector3(bench.x,floor,bench.y),
-                    Quaternion.LookRotation(new Vector3(forward.x,0,forward.y)),Vector3.one)};
+                    Quaternion.LookRotation(new Vector3(forward.x,0,forward.y)),scale)};
             // The gantry has its own stack at the right-hand end. Never
             // invent a path from the pavement onto an elevated platform.
             float dock=(float)(lot.Width*(3.05/12))-.36f;

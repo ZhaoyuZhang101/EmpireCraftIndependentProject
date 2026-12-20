@@ -15,6 +15,29 @@ namespace Orbis.Flat
         {
             app.SetFieldSaveTestPause(true);
             CityMapLayer.PreviewEra=-1;
+            int models=0;
+            foreach(var kind in new[]{CityBuildingKind.NavalDockyard,CityBuildingKind.FishingDock,
+                CityBuildingKind.Quarry,CityBuildingKind.IronMine,CityBuildingKind.GoldMine})
+            {
+                bool shoreline=CityModernModels.QuayWorks(kind);
+                var size=CityFacility.Size(kind);
+                for(int i=1;i<=9;i++)
+                {
+                    var shell=CityModernModels.WorkShell(kind,1,i,false,true);
+                    float deck=CityModernModels.SiteDeck(kind,1,i);
+                    Check(shell.vertices.Count(v=>Mathf.Abs(v.y-deck)<.001f &&
+                        (shoreline ? v.z>3 : v.z< -3))>=4,"missing scaffold "+kind+" "+i);
+                    if(i%3==2)
+                    {
+                        var window=CityModernModels.Facility(kind,1,i/3+1,site.Family,true);
+                        Check(Math.Abs(window.bounds.size.x-size.width)<.01 &&
+                            Math.Abs(window.bounds.size.z-size.depth)<.01,"shifted facility footprint "+kind);
+                        models++;
+                    }
+                    models++;
+                }
+            }
+            Report($"FACILITY models={models} supported shore and mine decks");
             var store=FlatHarvestResources.Of(app.World);
             var seats=demo.ChartSites.Where(s=>!s.Village && s.Rural==null && s.Scale>0 &&
                 s.City?.Alive==true && s.Population>200 && demo.DevelopmentAt(s.Key)?.FacilityWorks!=null)
@@ -127,6 +150,9 @@ namespace Orbis.Flat
                 "unaccounted school workers");
             Report($"CAMPUS crew={people.Length}/{hands} job={job} progress={progress:F4}");
             Shot("facility-carpenters");
+            await CentreOn(seat.Offset(people[0].Position),ppt*44);
+            await Frames(24);
+            Shot("facility-workbench");
             await CentreOn(seat.Location,ppt*.72f);
             ToStage(town,campus,3);
             await Publish(1,3,"roof");

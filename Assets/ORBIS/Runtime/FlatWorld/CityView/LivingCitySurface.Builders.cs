@@ -113,7 +113,7 @@ namespace Orbis.Flat
                 var lot=order.Lot;
                 int capacity=Mathf.Min(3,order.Seats);
                 if(capacity==0)continue;
-                float height=order.Road?0:CityModernModels.SiteDeck(order.Levels,order.Section);
+                float height=order.Road?0:CityModernModels.SiteDeck(order.Target,order.Levels,order.Section);
                 bool visible=frame.Visible(P(lot.Centre,height*.5f),
                     Mathf.Max((float)lot.Width,(float)lot.Depth)+4f+height*.5f);
                 BuildingShift shift=null;
@@ -130,6 +130,8 @@ namespace Orbis.Flat
                             if(shift!=null && capacity>=2 && shift.Delivery==null)
                                 RequestSupply(shift,access,lot,shift.Carpenter+shift.Towards*.68f,order.Job);
                         }
+                        else if(repair==null && CityModernModels.QuayWorks(order.Target))
+                            shift=InboardShift(order);
                         else shift=PrepareShift(lot,access,order.Job,capacity,repair!=null);
                         if(shift==null && repair==null && !order.Road)shift=InboardShift(order);
                         if(shift!=null){shift.Required=capacity;shift.Section=order.Section;}
@@ -143,7 +145,7 @@ namespace Orbis.Flat
                     if(shift==null || repair!=null && shift.Deck>0 && !masonryPlatform.HasValue)continue;
                     bench=shift.Bench;
                     if(repair!=null)bench*=Matrix4x4.Scale(new Vector3(1,.634f,1));
-                    if(visible && shift.Deck<=0)Enqueue(TownArchitecture.Plot(WorkPlot.Hurdle),bench);
+                    if(visible && (shift.Deck<=0 || repair==null))Enqueue(TownArchitecture.Plot(WorkPlot.Hurdle),bench);
                 }
                 else if(repair!=null)continue;
                 for(int hand=0;hand<capacity;hand++)
@@ -159,7 +161,8 @@ namespace Orbis.Flat
                     who.Position=shift.Carpenter;
                     who.Motion=TownStreetMotion.Work;
                     var direction=shift.Towards;
-                    var cycle=order.Road?LabourCycle.Quarry:LabourCycle.Build;
+                    var cycle=order.Road || CityModernModels.MineralWorks(order.Target) && order.Section<5
+                        ? LabourCycle.Quarry : LabourCycle.Build;
                     if(hand==2)
                     {
                         who.Position-=shift.Shoulder*1.031f;
@@ -204,7 +207,7 @@ namespace Orbis.Flat
                     bool hidden=false;
                     OmitBuilderForProbe(who,ref hidden);
                     if(!hidden)actors.Add(who,slot,matrix,streetTime+who.PoseOffset,cycle);
-                    if(hand==0 && (repair!=null || shift.Deck<=0) && cycle==LabourCycle.Build)DrawRepairStroke(who,bench);
+                    if(hand==0 && cycle==LabourCycle.Build)DrawRepairStroke(who,bench);
                     if(who.Carrying)Enqueue(order.Road || lot.Demolishing || repair!=null && MasonryShift ? WatchModel(WatchPiece.Hod) :
                         TownArchitecture.WorkMesh(TownWorkArt.TimberLoad),matrix);
                     who.Feet=feet;who.Head=feet+Vector3.up*1.68f;

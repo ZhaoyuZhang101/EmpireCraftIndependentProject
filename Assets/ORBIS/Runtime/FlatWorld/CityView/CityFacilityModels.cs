@@ -20,6 +20,19 @@ namespace Orbis.Flat
             var style = StyleOf(family);
             var look = Looks[(int)style];
             var (span, length) = CityFacility.Size(kind);
+            if(progress>0 && (QuayWorks(kind) || MineralWorks(kind)))
+            {
+                // The panorama uses the midpoint of each published phase.
+                // Its origin is water level, while the street model starts
+                // at the foot of the driven piles.
+                var shell=WorkShell(kind,1,progress*3-1,false,finest);
+                var scale=new Vector3((float)span/12,1,(float)length/10);
+                var origin=Vector3.up*(QuayWorks(kind)?-.9f:0);
+                mesh=new Mesh{name=CityFacility.Label(kind,tier)+" "+progress,hideFlags=HideFlags.DontSave};
+                mesh.CombineMeshes(new[]{new CombineInstance{mesh=shell,
+                    transform=Matrix4x4.TRS(origin,Quaternion.identity,scale)}},true,true);
+                return facilityModels[key]=mesh;
+            }
             float width = (float)span - 1, depth = (float)length - 1;
             var fittings = new List<CombineInstance>();
             bool port = kind == CityBuildingKind.FishingDock || kind == CityBuildingKind.NavalDockyard;
