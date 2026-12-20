@@ -25,6 +25,10 @@ namespace EmpireCraft.Core
         // How many people a city's land can carry: every tile a little, fertile tiles much more.
         public static double Capacity(EmpireWorld w,City c){var m=w.Map;double capacity=0;foreach(int t in c.Tiles)capacity+=150+2600*m.Fertility[t];return capacity;}
 
+        // Housing can accommodate more people but cannot raise the crop
+        // yield, create tax payers, or replenish the city's food stores.
+        internal static double ResidentialLimit(EmpireWorld w,City c)=>Capacity(w,c)+c.InfillResidents();
+
         // True while another book keeps the population (the ported population system, see PopulationBridge): the
         // skeleton's own growth then gives way; its other rules still change head counts, which the bridge carries over.
         public static bool PopulationElsewhere;
@@ -41,7 +45,7 @@ namespace EmpireCraft.Core
             foreach(var c in w.Cities)
             {
                 if(!c.Alive)continue;
-                double capacity=Capacity(w,c);
+                double capacity=ResidentialLimit(w,c);
                 double growth=.018/12*c.Population*(1-c.Population/Math.Max(1,capacity));
                 c.Population=Math.Max(50,c.Population+growth);
             }

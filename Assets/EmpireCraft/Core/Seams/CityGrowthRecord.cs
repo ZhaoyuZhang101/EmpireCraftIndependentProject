@@ -15,6 +15,35 @@ namespace EmpireCraft.Core
             // The street seed survives a map rename, a dynastic suffix and a reload.
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string street_survey_name;
+            // Accepted housing is separate from food production. Absent on
+            // worlds that have never delivered an urban infill programme.
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public HousingRegister infill_housing;
+        }
+
+        public sealed class HousingRegister
+        {
+            public long survey;
+            public int addresses, residents;
+        }
+
+        static HousingRegister HousingOf(City city) =>
+            city!=null && ExtensionManager<City, CityExtraData>._table.TryGetValue(city,out var data)
+                ?data.infill_housing:null;
+
+        public static int InfillResidents(this City city)=>System.Math.Max(0,HousingOf(city)?.residents??0);
+        public static int InfillAddresses(this City city)=>System.Math.Max(0,HousingOf(city)?.addresses??0);
+        public static bool HasHousingSurvey(this City city,long stamp)=>stamp!=0 && HousingOf(city)?.survey==stamp;
+
+        // Replace, never accumulate. Processing the same chart after a load,
+        // a change of camera or a delayed map upload cannot create more homes.
+        public static void AcceptHousing(this City city,long stamp,int addresses,int residents)
+        {
+            if(city==null || !city.Alive)return;
+            if(stamp==0 || addresses<0 || residents<0 || (addresses==0)!=(residents==0))
+                throw new System.ArgumentOutOfRangeException(nameof(residents));
+            city.GetOrCreate().infill_housing=new HousingRegister
+                {survey=stamp,addresses=addresses,residents=residents};
         }
 
         public static int[] GetGrowthSteps(this City city) =>

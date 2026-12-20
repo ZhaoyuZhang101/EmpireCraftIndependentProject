@@ -259,7 +259,7 @@ namespace EmpireCraft.Core
         public int PopulationCount()=>(int)System.Math.Min(int.MaxValue,Population);
         // The base game's units here are the persons on record (the population is the number above).
         public int CountUnits()=>People.Count;
-        public int GetPopulationMaximum()=>World==null?0:(int)System.Math.Min(int.MaxValue,SkeletonRules.Capacity(World,this));
+        public int GetPopulationMaximum()=>World==null?0:(int)System.Math.Min(int.MaxValue,SkeletonRules.ResidentialLimit(World,this));
         // The faith and the culture held, if any; set by whichever system converts or assimilates.
         public Religion Religion;public Culture Culture;
         public bool HasReligion()=>Religion!=null&&Religion.Alive;
