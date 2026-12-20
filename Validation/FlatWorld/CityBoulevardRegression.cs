@@ -49,6 +49,7 @@ internal static class CityBoulevardRegression
         CheckNewDistricts();
         CheckFloodedFords();
         CheckSunkenJunctions();
+        CheckBeltOverlays();
         CheckFoundingCorners();
         CheckOccupiedWard();
         CheckOutletWard();
@@ -489,6 +490,63 @@ internal static class CityBoulevardRegression
         public bool IsSea(double x,double y)=>IsWater(x,y);
         public bool StopRoad(double x,double y)=>Limit=="border" && x>34 && x<42;
         public bool IsSteep(double x,double y)=>Limit=="cliff" && x>34 && x<42;
+    }
+
+    static void CheckBeltOverlays()
+    {
+        foreach(string mode in new[]{"shared","wide","street","old","bridge","prior","ramp","lane","branch",
+            "reserve","front","gate","paid","station","market","angle","slow","rail","twin",
+            "long","approach","wall","old-site","corridor","no-belt"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new WardTerrain(),HalfExtent=480,
+                FoundingSizes=mode=="old-site"?null:CitySizes.Default}){Era=5};
+            var g=city.Graph;g.Generation=6;
+            city.Walls.Add(new CityWall{Demolished=mode!="wall"});
+            if(mode!="no-belt")city.Ring=CityGeometry.Quad(default,new CityPoint(1,0),240,240).ToList();
+            double distance=mode=="long"?96:60;
+            var a=new CityPoint(-distance,220);var b=new CityPoint(distance,220);var c=(a+b)*.5;
+            if(reverse)g.NodeAt(b);
+            var x=CityPoint.Lerp(a,b,.3)+new CityPoint(0,mode=="wide"?38:11);
+            var y=CityPoint.Lerp(a,b,.7)+new CityPoint(0,11);
+            int Road(CityPoint p,CityPoint q,StreetClass kind,byte era)=>
+                g.InsertSurveyed(reverse?q:p,reverse?p:q,kind,era).Single();
+            Road(a-new CityPoint(85,mode=="angle"?86:0),a,StreetClass.Arterial,0);
+            Road(a,c,mode=="street"?StreetClass.Street:StreetClass.Arterial,0);
+            Road(c,b,StreetClass.Arterial,0);Road(b,b+new CityPoint(85,0),StreetClass.Arterial,0);
+            int near=Road(a,x,StreetClass.Arterial,5);
+            int belt=Road(x,y,mode=="slow"?StreetClass.Arterial:StreetClass.Expressway,5);
+            int far=Road(y,b,mode=="ramp"?StreetClass.Street:StreetClass.Arterial,5);
+            if(mode=="old")g.Edges[near].Era=4;
+            if(mode=="bridge")g.Edges[belt].Bridge=true;
+            if(mode=="prior")g.Edges[far].Born--;
+            if(mode=="lane")Road(c,c-new CityPoint(0,45),StreetClass.Lane,1);
+            if(mode=="rail")Road(b,b+new CityPoint(0,65),StreetClass.Rail,4);
+            if(mode=="branch")Road(y,y+new CityPoint(0,45),StreetClass.Street,5);
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(x,new CityPoint(1,0),3,3));
+            if(mode=="front")(g.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(x+new CityPoint(0,24),new CityPoint(1,0),3,3));
+            if(mode=="corridor")city.Site.PassengerCorridors=new[]{x};
+            if(mode=="approach")g.Edges[3].Bridge=true;
+            if(mode=="gate")g.GateApproaches=new(){near};
+            if(mode=="paid")city.Site.ReserveRightOfWay(y,y+new CityPoint(0,60),4);
+            if(mode=="station")city.Station=c;
+            if(mode=="market")city.Site.Trunks.Add(new[]{default(CityPoint),x});
+            if(mode=="twin")city.Site.Twins=new[]{new CityTwinJoin{Centre=b}};
+            var before=g.Encode();
+            city.ConnectNewDistricts();
+            if(mode=="shared")
+            {
+                if(g.Edges.Take(4).Any(e=>!e.Alive) || g.Edges.Skip(4).Any(e=>e.Alive) ||
+                   g.Degree(g.FindNode(a,.1))!=2 || g.Degree(g.FindNode(b,.1))!=2)
+                    throw new Exception("new belt duplicated an unbroken founding avenue");
+            }
+            else if(!before.SequenceEqual(g.Encode()))
+                throw new Exception("lost independent or protected belt "+mode);
+            var saved=g.Encode();
+            city.ConnectNewDistricts();
+            if(!saved.SequenceEqual(g.Encode()) || !saved.SequenceEqual(CityStreetGraph.Decode(saved).Encode()))
+                throw new Exception("belt drift "+mode);
+        }
     }
 
     static void CheckSunkenJunctions()

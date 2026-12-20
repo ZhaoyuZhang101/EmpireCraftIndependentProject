@@ -178,6 +178,107 @@ namespace Orbis.Flat
             return built;
         }
 
+        // A clipped section of belt can leave an isolated pair of motorway
+        // chords with short surface approaches on both ends. Before selling
+        // lots, retain an existing through avenue when the entire proposal
+        // overlaps its paving. Keep any branch serving another street.
+        void RemoveBeltOverlays()
+        {
+            if(Era!=5 || Ring==null)return;
+            var g=Graph;
+            var branch=new List<StreetEdge>();
+            var avenue=new List<StreetEdge>();
+            foreach(var first in g.Edges)
+            {
+                if(!New(first) || first.Class!=StreetClass.Arterial)continue;
+                int start=g.Degree(first.A)==3?first.A:first.B;
+                if(!Continuous(start,first))continue;
+                int finish=Trace(start,first,branch,true);
+                if(finish<0 || start>=finish || branch.Count<3 ||
+                   !branch.Exists(e=>e.Class==StreetClass.Expressway) ||
+                   !Continuous(finish,branch[branch.Count-1]))continue;
+                bool duplicate=false;
+                foreach(int id in g.Nodes[start].Edges)
+                {
+                    var old=g.Edges[id];
+                    if(!Old(old) || Trace(start,old,avenue,false)!=finish)continue;
+                    duplicate=Covered(branch,avenue) && Covered(avenue,branch);
+                    if(duplicate)break;
+                }
+                if(!duplicate || branch.Exists(Protected))continue;
+                foreach(var e in branch)e.Alive=false;
+            }
+
+            bool New(StreetEdge e)=>e.Alive && !e.Bridge && e.Era==5 && e.Born==g.Generation &&
+                e.Class is StreetClass.Arterial or StreetClass.Expressway;
+            bool Old(StreetEdge e)=>e.Alive && !e.Bridge && e.Era==0 && e.Class==StreetClass.Arterial;
+            bool Protected(StreetEdge e)
+            {
+                var a=g.PA(e);var b=g.PB(e);
+                double half=g.PavedHalfWidth(e.Class);
+                return g.GateApproaches?.Contains(e.Id)==true || RimReserved(a,b,half+11,null,null,null) ||
+                    Site.Interferes(CityGeometry.Quad((a+b)*.5,(b-a).Normalized,(b-a).Length*.5,half+.65));
+            }
+            bool Continuous(int node,StreetEdge proposal)
+            {
+                if(g.Degree(node)!=3 || proposal.Class!=StreetClass.Arterial)return false;
+                StreetEdge a=null;
+                foreach(int id in g.Nodes[node].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e==proposal)continue;
+                    if(!Old(e))return false;
+                    if(a==null)a=e;
+                    else return g.BendRadius(node,a,e)>=AvenueMinimum &&
+                        CityPoint.Dot((g.P(a.A==node?a.B:a.A)-g.P(node)).Normalized,
+                            (g.P(e.A==node?e.B:e.A)-g.P(node)).Normalized)<-.90;
+                }
+                return false;
+            }
+            int Trace(int start,StreetEdge arm,List<StreetEdge> path,bool proposed)
+            {
+                path.Clear();
+                int node=start;
+                double length=0;
+                while(arm!=null)
+                {
+                    if(!(proposed?New(arm):Old(arm)))return -1;
+                    path.Add(arm);
+                    length+=(g.PA(arm)-g.PB(arm)).Length;
+                    if(length>2*BeltMinimum)return -1;
+                    node=arm.A==node?arm.B:arm.A;
+                    if(node==start)return -1;
+                    if(g.Degree(node)!=2)return node;
+                    int previous=arm.Id;
+                    arm=null;
+                    foreach(int id in g.Nodes[node].Edges)
+                        if(id!=previous && g.Edges[id].Alive){arm=g.Edges[id];break;}
+                }
+                return -1;
+            }
+            bool Covered(List<StreetEdge> path,List<StreetEdge> other)
+            {
+                foreach(var e in path)
+                {
+                    var a=g.PA(e);var b=g.PB(e);
+                    // At four-metre spacing the nearest sample is at most
+                    // two metres away. Require that much overlap as margin.
+                    int steps=Math.Max(1,(int)Math.Ceiling((b-a).Length/4));
+                    for(int i=0;i<=steps;i++)
+                    {
+                        var p=CityPoint.Lerp(a,b,(double)i/steps);
+                        bool overlaps=false;
+                        foreach(var road in other)
+                            if(CityGeometry.SegmentDistance(p,g.PA(road),g.PB(road),out _)<=
+                               g.PavedHalfWidth(e.Class)+g.PavedHalfWidth(road.Class)-2)
+                            {overlaps=true;break;}
+                        if(!overlaps)return false;
+                    }
+                }
+                return true;
+            }
+        }
+
         // A peninsula can carry two returning avenues but no complete
         // expressway. Follow the departure tangent to a real inland road,
         // stopping at the first conflict. Never invent an offshore link.

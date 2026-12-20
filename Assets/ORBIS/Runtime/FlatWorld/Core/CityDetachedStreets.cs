@@ -13,6 +13,7 @@ namespace Orbis.Flat
             if(Era<4 || Site.FoundingSizes==null || Site.UnwalledVillage || Site.Twins.Length!=0 ||
                Graph.Survey==null || Walls.Count==0 || Contracts!=null)return;
             foreach(var wall in Walls)if(!wall.Demolished)return;
+            RemoveBeltOverlays();
             CityLayout.SurveyNewDistricts(this);
         }
 
