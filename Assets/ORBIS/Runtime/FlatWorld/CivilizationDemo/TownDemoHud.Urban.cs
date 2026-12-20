@@ -8,6 +8,8 @@ namespace Orbis.Flat
     {
         LivingCitySurface observedStreets;
         VisualElement streetControls, floorRow, interiorReadout;
+        VisualElement[] streetPanels;
+        Vector2 streetOffset;
         Label storey, roomPurpose, roomProcess, recoveryBill;
         Button roofFull, roofAuto, roofManual, floorUp, floorDown, visitReconstruction,visitJoinery;
         int shownFloor=-1, shownFloors=-1, shownMode=-1;
@@ -18,6 +20,16 @@ namespace Orbis.Flat
         {
             streetControls=Box(Root,"town-street-tools");
             streetControls.name="townStreetTools";
+            // The empire HUD is a sibling drawn over the entire map viewport.
+            // Keep both its draggable cards and the underlying street tools usable.
+            var empire=Root.parent?.parent?.Q("ecHud");
+            if(empire!=null)
+            {
+                streetPanels=new[] { empire.Q("ecFeed"),empire.Q("ecPill_feed"),
+                    empire.Q("ecInfo"),empire.Q("ecPill_info"),empire.Q("ecLegend"),empire.Q("ecPill_legend"),
+                    empire.Q("ecDesk"),empire.Q("ecRailList"),empire.Q("ecBrush") };
+                streetControls.RegisterCallback<GeometryChangedEvent>(_=>PlaceStreetControls());
+            }
             var modes=Box(streetControls,"town-street-modes");
             Button Control(string key,string title,string help,int mode)
             {
@@ -57,6 +69,54 @@ namespace Orbis.Flat
             Visible(visitJoinery,false);
         }
 
+        void PlaceStreetControls()
+        {
+            if(streetPanels==null || streetControls.panel==null)return;
+            // layout is the unshifted USS position. Translate a measured block,
+            // so opening a room or adding a repair bill never compounds the offset.
+            var anchor=streetControls.layout;
+            if(!(anchor.width>0 && anchor.height>0))return;
+            bool Fits(Rect start,bool below,out Rect box)
+            {
+                box=start;
+                if(box.xMax>Root.layout.width-8 || box.yMax>Root.layout.height-8)return false;
+                for(int i=0;i<streetPanels.Length;i++)
+                {
+                    var panel=streetPanels[i];
+                    if(panel==null || panel.resolvedStyle.display==DisplayStyle.None || !panel.visible)continue;
+                    var card=Root.WorldToLocal(panel.worldBound);
+                    if(!box.Overlaps(card))continue;
+                    if(below)box.y=card.yMax+8;
+                    else box.x=card.xMax+8;
+                    if(box.xMax>Root.layout.width-8 || box.yMax>Root.layout.height-8)return false;
+                    i=-1; // A dragged card can now precede the previous one.
+                }
+                return true;
+            }
+            // Prefer the left column. If selection fills it, use the space
+            // alongside the cards under the top bar. Never move the cards.
+            if(!Fits(anchor,true,out var placed) && !Fits(anchor,false,out placed))
+            {
+                // Narrow screens and staggered floating panels may need
+                // both axes. Try the clear column to the right of each card.
+                bool found=false;
+                foreach(var panel in streetPanels)
+                {
+                    if(panel==null || panel.resolvedStyle.display==DisplayStyle.None || !panel.visible)continue;
+                    var column=anchor;
+                    column.x=Mathf.Max(anchor.x,Root.WorldToLocal(panel.worldBound).xMax+8);
+                    if(!Fits(column,true,out placed))continue;
+                    found=true;
+                    break;
+                }
+                if(!found)return;
+            }
+            var offset=placed.position-anchor.position;
+            if(offset==streetOffset)return;
+            streetOffset=offset;
+            streetControls.style.translate=new Translate(offset.x,offset.y);
+        }
+
         internal void ShowStreetControls(LivingCitySurface view)
         {
             if(view==null)
@@ -71,6 +131,7 @@ namespace Orbis.Flat
             observedStreets=view;
             shownRoom=view.OpenRoom;
             Visible(streetControls,true);
+            PlaceStreetControls();
             if(shownMode!=view.InteriorMode)
             {
                 shownMode=view.InteriorMode;

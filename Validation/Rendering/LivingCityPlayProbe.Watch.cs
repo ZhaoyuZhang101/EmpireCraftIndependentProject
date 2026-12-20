@@ -1000,6 +1000,7 @@ namespace Orbis.Flat
                     await CentreOn(site.Location,ppm*.93f);
                     await Wait(()=>!demo.InStreets,"return to map after cancellation",10);
                     await Reopen();
+                    capture("watch-09-warehouse-reopened");
                     Press(locate);
                     Check(demo.PendingRepairVisit,"expected a pending visit before hand navigation");
                     Vector2 elsewhere=new Vector2(17,-11);
@@ -1029,6 +1030,25 @@ namespace Orbis.Flat
             finally {demo.CloseCityWindow();}
         }
 
+        // Drill a real formation in this paused, disposable campaign.
+        // Do not turn an empty gate into a source of free practice soldiers.
+        sealed class PracticeDetachment : IDisposable
+        {
+            readonly List<EC.CorpsData> roll;
+            readonly EC.CorpsData group;
+            public PracticeDetachment(TownSite seat)
+            {
+                var city=seat.City;
+                roll=EC.CorpsSystem.Of(city.Realm);
+                group=new EC.CorpsData{id=city.World.NextRecordId,serial=57,kingdom_id=city.Realm.Id,
+                    home_city_id=city.Id,zone_id=seat.Tile,arm=(int)EC.CorpsArmSystem.Arm.Infantry,
+                    task="reserve",strength=64,full=64};
+                roll.Add(group);
+            }
+
+            public void Dispose()=>roll.Remove(group);
+        }
+
         static async Task CheckWatch()
         {
             Report(TownSettlement.ValidateBuildingCrew());
@@ -1054,6 +1074,7 @@ namespace Orbis.Flat
             var layer=demo.Streets;
             var town=layer.Town;
             int originalStage=town.NightStageOverride;
+            using var detachment=new PracticeDetachment(site);
             double previous=town.GameDay;
             double localMidnight=Math.Floor(previous)+1-site.Location.Longitude/(2*Math.PI);
             void Clock(double hour,bool night)
@@ -1131,6 +1152,7 @@ namespace Orbis.Flat
                 Clock(20.02,true);
                 int present=layer.VerifyWatchRoll();
                 Check(layer.Opening(gate.Face)==0 && (layer.BlockMask&mask)!=0,"night gate not secured");
+                Check(present>=2 && layer.WatchDrawn>=2 && layer.LitTorches>=2,"unmanned night post");
                 Report($"Closed gate side={gate.Face}, guards={layer.WatchDrawn}/{present}, lights={layer.LitTorches}, " +
                     $"quads={layer.WatchEffectQuads}, canals ready={layer.CanalReady} banks={layer.CanalBanksDrawn}, drains={layer.WaterGates}");
                 Shot("watch-04-night");

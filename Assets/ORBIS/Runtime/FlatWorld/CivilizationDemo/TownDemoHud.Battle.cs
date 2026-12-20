@@ -878,6 +878,10 @@ namespace Orbis.Flat
             for (int i = armyChipCount; i < armyChips.Count; i++) Visible(armyChips[i].Box, false);
             for (int i = battleBadgeCount; i < battleBadges.Count; i++) Visible(battleBadges[i].Box, false);
             if (hoverTipBox != null && !hoverTipShownThisFrame) Visible(hoverTipBox, false);
+            // Pooled army and siege markers are added lazily to the same map
+            // layer as the city modal. Keep the modal above even new arrivals.
+            if (IsCityWindowVisible && wbBackdrop.parent==Root && Root[Root.childCount - 1] != wbBackdrop)
+                wbBackdrop.BringToFront();
         }
 
         /// <summary>

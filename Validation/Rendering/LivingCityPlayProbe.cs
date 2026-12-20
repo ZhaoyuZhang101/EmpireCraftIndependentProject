@@ -328,6 +328,7 @@ namespace Orbis.Flat
             var town=layer.Town;
             var real=demo.CityMaps.SiegeOf(site.Key);
             long original=real?.Signature??0;
+            using var detachment=new PracticeDetachment(site);
             Check(layer.ToggleExercise(part.Section),"exercise unavailable");
             void Step(float time)
             {
@@ -2494,7 +2495,12 @@ namespace Orbis.Flat
             Check(control!=null && control.panel!=null && control.resolvedStyle.display!=DisplayStyle.None,"missing control "+control?.name);
             var where=control.worldBound.center;
             var target=control.panel.Pick(where);
-            Check(target==control || target!=null && control.Contains(target),control.name+" intercepted by "+target?.name+" at "+where);
+            if(target!=control && (target==null || !control.Contains(target)))
+            {
+                for(var element=target;element!=null;element=element.parent)
+                    Report($"HIT {element.GetType().Name}#{element.name} [{string.Join(" ",element.GetClasses())}] {element.worldBound}");
+                Check(false,control.name+" intercepted by "+target?.name+" at "+where);
+            }
             using var down=PointerDownEvent.GetPooled(new Event{type=EventType.MouseDown,button=0,mousePosition=where});
             down.target=target; target.SendEvent(down);
             using var up=PointerUpEvent.GetPooled(new Event{type=EventType.MouseUp,button=0,mousePosition=where});
