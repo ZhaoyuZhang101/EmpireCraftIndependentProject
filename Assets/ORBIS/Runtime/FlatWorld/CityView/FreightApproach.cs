@@ -99,12 +99,14 @@ namespace Orbis.Flat
             var start=new CityPoint(offset.x,offset.y);
             PointNode source=null;
             var targets=new PointNode[access.Bays.Count];
-            graph=FlatPlanetPathfinder.ReplacePointGraph(engine,null,g=>
+            // Two ends per surveyed segment, both sets of crossings included,
+            // one loading point per bay and the road mouth. Populate the same
+            // ordered graph inside the work item and build its sparse index once.
+            int capacity=Math.Max(128,2*(access.PublicRoads.Count+access.Crossings.Count)+targets.Length+1);
+            graph=CityStreetPaths.BuildGraph(engine,capacity,g=>
             {
                 g.name="ORBIS · market approaches";
-                g.optimizeForSparseGraph=true;
-                g.nodes=new PointNode[128];
-                var byPoint=new Dictionary<Int3,PointNode>(access.PublicRoads.Count);
+                var byPoint=new Dictionary<Int3,PointNode>(capacity);
                 PointNode Node(CityPoint p)
                 {
                     var q=Position(p);
