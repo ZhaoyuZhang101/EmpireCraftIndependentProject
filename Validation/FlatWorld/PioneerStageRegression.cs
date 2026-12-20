@@ -83,6 +83,38 @@ internal static class PioneerStageRegression
                 "paying earlier gaps displaced a working tower");
         }
         Check(default(CityContractSource).Job==0,"an unsigned parcel issued a work order");
-        Console.WriteLine($"Pioneer stages: {n:N0} checks passed · 新营地 → 聚落 → 小村 → 村庄 → 集镇 → 小城 → 大城 → 都市 · 4 ledgers, paid index 1→3");
+        var farm=new CityContractSource(CityContractLedger.Farmstead,491,0);
+        Check(farm.Job!=home.Job && farm.Job!=tower.Job && farm.Job!=ring.Job,"farm job collision");
+        foreach(bool oldPlan in new[]{false,true})
+        {
+            CityGrowth Plan(int house,int high)
+            {
+                var barn=new CityContract(CityBuildingKind.House,house,house<0,farm);
+                var tall=new CityContract(CityBuildingKind.Highrise,high,high<0,tower);
+                var slots=new CityContract[22];
+                slots[0]=new CityContract(CityBuildingKind.Hall,0,false,home);
+                for(int i=1;i<slots.Length;i++)slots[i]=new CityContract(CityBuildingKind.House,0,true);
+                slots[oldPlan?2:1]=barn;
+                slots[oldPlan?1:21]=tall;
+                return CityGrowth.FromContracts(city,new CityConstructionBook(slots,6000,0),5);
+            }
+            var barn=Plan(1,-1).Frontages[1];
+            var tall=Plan(-1,1).Frontages[1];
+            Check(barn.ContractSource.Job==farm.Job && tall.ContractSource.Job==tower.Job,
+                "a reserved parcel was published");
+            for(int h=0;h<4;h++)for(int t=0;t<4;t++)
+            {
+                var built=Plan(h,t);
+                Check(built.Frontages.Count==3 && built.Contracts.Active==(h>0?1:0)+(t>0?1:0),
+                    "farm or tower counted twice");
+                var a=built.Frontages[oldPlan?2:1];
+                var b=built.Frontages[oldPlan?1:2];
+                Check(a.Centre.Equals(barn.Centre) && a.Axis.Equals(barn.Axis) && a.FrontageSlot==barn.FrontageSlot &&
+                    a.ContractSource.Job==farm.Job && a.Construction==h,"farm moved after tower funding");
+                Check(b.Centre.Equals(tall.Centre) && b.Axis.Equals(tall.Axis) && b.FrontageSlot==tall.FrontageSlot &&
+                    b.ContractSource.Job==tower.Job && b.Construction==t,"tower moved after farm funding");
+            }
+        }
+        Console.WriteLine($"Pioneer stages: {n:N0} checks passed · 新营地 → 聚落 → 小村 → 村庄 → 集镇 → 小城 → 大城 → 都市 · 5 ledgers, paid index 1→3, farm/tower infill in either order");
     }
 }

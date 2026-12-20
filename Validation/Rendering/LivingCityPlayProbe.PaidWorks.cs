@@ -69,6 +69,7 @@ namespace Orbis.Flat
             Check(town.Completed==town.Lots.Length && town.UrbanExpansionTier==0 &&
                 town.FortificationWork>=TownFortifications.TotalWork,"core, wall or demand");
             Report($"PAID core={town.Completed} original={core} wood={local.Wood} idle visitors={town.People.Length}");
+            var coreState=town.CaptureWork();
 
             city.Population=6000;
             town.ModernStageOverride=(int)TownModernStage.Metropolis;
@@ -87,6 +88,13 @@ namespace Orbis.Flat
             Check(tower.ContractIndex<updated.ContractIndex && tower.Centre.Equals(updated.Centre) &&
                 job!=street && job==Quote(updated,town.ActiveModernSites[0].Progress,true) &&
                 job==Quote(tower,town.ActiveModernSites[0].Progress,true),"infill reassigned the tower");
+            for(int i=0;i<100 && town.ActiveFarmsteadCount==0;i++)town.AdvanceUrbanGrowth(.5f,home.Population);
+            var farm=Sheet(CityContractLedger.Farmstead);
+            int farmIndex=farm.ContractSource.Slot;
+            float FarmProgress()=>town.FarmsteadProgress(town.Farmsteads[farmIndex]);
+            long farmhouse=Quote(farm,FarmProgress(),true);
+            Check(farmhouse!=job && farmhouse!=street && town.ActiveFarmsteadCount<=town.ConstructionShift(home.Population) &&
+                Sheet(CityContractLedger.Modern,0).Centre.Equals(tower.Centre),"farm occupied a commissioned site");
             var saved=town.CaptureWork();
             int wood=local.Wood;
             town=Create();town.RestoreWork(saved);
@@ -94,10 +102,25 @@ namespace Orbis.Flat
             Check(saved.SequenceEqual(town.CaptureWork()) && local.Wood==wood &&
                 job==Quote(Sheet(CityContractLedger.Modern,0),town.ActiveModernSites[0].Progress,true),
                 "paid tower reloaded incorrectly");
+            var farmAgain=Sheet(CityContractLedger.Farmstead,farmIndex);
+            Check(farmAgain.Centre.Equals(farm.Centre) && farmAgain.FrontageSlot==farm.FrontageSlot,
+                $"farm slot {farm.FrontageSlot}->{farmAgain.FrontageSlot} centre {farm.Centre}->{farmAgain.Centre}");
+            Check(farmhouse==Quote(farmAgain,FarmProgress(),true),"farm receipt changed on reload");
+            Check(Sheet(CityContractLedger.Modern,0).Centre.Equals(tower.Centre),"tower moved on reload");
             town.ModernStageOverride=(int)TownModernStage.Historic;
             Quote(updated,0,false);
+            Check(Sheet(CityContractLedger.Farmstead,farmIndex).Centre.Equals(farm.Centre),
+                "removing cranes moved a farm");
+            town.AdvanceUrbanGrowth(30,home.Population);
+            var nextFarm=Sheet(CityContractLedger.Farmstead,farmIndex);
+            Check(nextFarm.Construction>farm.Construction && farmhouse==Quote(nextFarm,FarmProgress(),true),
+                "farm did not reach its next stage");
+            Quote(farm,0,false);
+            Report($"PAID farm={farmhouse} slot={farmIndex} phases={farm.Construction}->{nextFarm.Construction} progress={FarmProgress():F3} reload stable");
             Report($"PAID tower={job} address={tower.ContractIndex}->{updated.ContractIndex} paid=10 reload={saved.Length} wood={wood}");
             town.AdvanceUrbanGrowth(1500,home.Population);
+            Quote(nextFarm,0,false);
+            Check(FarmProgress()==1,"farm not finished");
             Quote(ring,0,false);
             Check(town.InnerWallDemolished || town.TryDemolishInnerWall(1),"inner wall not released");
             for(int i=0;i<200 && !town.InnerWallCleared;i++)town.AdvanceUrbanGrowth(.25f,home.Population);
@@ -113,6 +136,60 @@ namespace Orbis.Flat
             Quote(updated,0,false);
             Check(town.ModernCompletedBlocks==1 && town.People.Length==0,"unobserved tower work");
             Report($"PAID ring={street} reclamation={reclaimed} completed={town.CountCompletedReclaimedLots()} tower=1 wood={local.Wood}");
+
+            // The same founder takes the other path. Allow the historic belt
+            // to finish before the era change. No renderer or manual plan.
+            town=Create();town.RestoreWork(coreState);
+            town.AdvanceDevelopment(5600,home.Population);
+            Check(town.ActiveFarmsteadCount>0 && town.ModernPlannedBlockCount==0 && town.People.Length==0,
+                "historic farm belt or premature tower");
+            CityBuilding BuiltFarm()=>CityGrowth.FromContracts(parcel,town.CapturePaidStreets(),5).Frontages.First(b=>
+                b.ContractSource.Job==farmhouse && b.Construction==0);
+            var priorFarm=BuiltFarm();
+            Check(EeCityWorks.TrySpend(city,local.Wood,0,0,0) && local.Wood==0,"empty local timber yard");
+            var blocked=Create();blocked.RestoreWork(coreState);
+            blocked.ModernStageOverride=(int)TownModernStage.Metropolis;
+            blocked.TerrainProbeOverride=p=>p.sqrMagnitude>900 ? UrbanTerrainKind.SeaWater : UrbanTerrainKind.DryFlat;
+            blocked.AdvanceModernConstruction(6000,home.Population,false);
+            Check(blocked.ModernPlannedBlockCount==0,"island commissioned an offshore tower");
+            blocked.TerrainProbeOverride=null;
+            blocked.AdvanceModernConstruction(.25f,home.Population,false);
+            Check(blocked.ModernPlannedBlockCount>0 && blocked.ActiveModernSites.Count==0,
+                "ground change did not release a blocked survey");
+
+            town.ModernStageOverride=(int)TownModernStage.Metropolis;
+            town.AdvanceTo(20,1);town.AdvanceTo(25,1);
+            Check(town.ModernPlannedBlockCount>0 && town.ModernCompletedBlocks==0 && town.ActiveModernSites.Count==0 &&
+                local.Wood==0 && town.People.Length==0,"calendar survey charged an unfunded shift");
+            FlatHarvestResources.StoreCargo(map,realm.Id,city.Id,new TownCargo{Wood=10});
+            town.AdvanceTo(25.5,1);town.AdvanceTo(26,1);
+            Check(town.ActiveModernSites.Count==1 && town.ModernCompletedBlocks==0 && local.Wood==0 &&
+                stores.Camp.Wood==0 && stores.RealmStock(realm.Id).Wood==0,"automatic survey did not issue a single timber kit");
+            var autoTower=Sheet(CityContractLedger.Modern,0);
+            var autoSite=town.ActiveModernSites[0];
+            float first=autoSite.Progress;
+            Check(first>.08f && first<.5f && BuiltFarm().Centre.Equals(priorFarm.Centre),
+                $"unpaid backlog or relocated farm after modernisation: first={first}");
+            long receipt=Quote(autoTower,first,true);
+            var data=town.CaptureWork();
+            town=Create();town.RestoreWork(data);town.ModernStageOverride=(int)TownModernStage.Metropolis;
+            Check(data.SequenceEqual(town.CaptureWork()) && town.ModernPlanPositions[0]==autoSite.LocalPos &&
+                receipt==Quote(Sheet(CityContractLedger.Modern,0),first,true),"automatic work not restored");
+            int phases=1<<autoTower.Construction;
+            for(int day=27;day<65 && town.ActiveModernSites.Count>0;day++)
+            {
+                town.AdvanceTo(day,1);
+                if(town.ActiveModernSites.Count==0)break;
+                var rise=Sheet(CityContractLedger.Modern,0);
+                phases|=1<<rise.Construction;
+                Check(rise.Centre.Equals(autoTower.Centre) && receipt==Quote(rise,town.ActiveModernSites[0].Progress,true),
+                    "active tower changed address or receipt while unattended");
+            }
+            Quote(autoTower,0,false);
+            Check(town.ModernCompletedBlocks==1 && town.ActiveModernSites.Count==0 && town.People.Length==0 &&
+                local.Wood==0 && phases==14 && BuiltFarm().Centre.Equals(priorFarm.Centre),
+                $"automatic offscreen completion, stages={phases} done={town.ModernCompletedBlocks}");
+            Report($"PAID automatic dry={town.ModernPlannedBlockCount} offshore=0 timber=10 stages=1,2,3,done first={first:F3} finished=1 farm stable visitors=0");
 
             // Simulate a newly posted grade, a paused project, a changed
             // target and an opening for each of the six production slots.
