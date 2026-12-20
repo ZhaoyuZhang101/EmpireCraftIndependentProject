@@ -142,7 +142,60 @@ namespace Orbis.Flat
             var g=city.Graph;
             if(city.Era<5 || city.Site.UnwalledVillage || city.Contracts!=null)return 0;
             int changed=0;
+            bool redrawnDeck=false;
             var chain=new List<int>();
+            // Ring zoning works by chord midpoint. A curved founding
+            // road may be marked motorway for just a bridge or a stretch
+            // of its landing. Match the uninterrupted public avenue on
+            // either bank, up to the transition distance in Interchanges.
+            StreetClass? Landing(StreetEdge deck,int at)
+            {
+                var previous=deck;
+                double length=0;
+                while(g.Degree(at)==2)
+                {
+                    StreetEdge arm=null;
+                    foreach(int id in g.Nodes[at].Edges)
+                        if(id!=previous.Id && g.Edges[id].Alive){arm=g.Edges[id];break;}
+                    if(arm==null || arm.Era!=0 || arm.Bridge)return null;
+                    int next=arm.A==at?arm.B:arm.A;
+                    var entering=g.P(at)-g.P(previous.A==at?previous.B:previous.A);
+                    var leaving=g.P(next)-g.P(at);
+                    if(CityPoint.Dot(entering.Normalized,leaving.Normalized)<.8)return null;
+                    if(arm.Class==StreetClass.Arterial || arm.Class==StreetClass.Trunk)return arm.Class;
+                    length+=leaving.Length;
+                    if(arm.Class!=StreetClass.Expressway || length>94)return null;
+                    chain.Add(arm.Id);
+                    previous=arm;at=next;
+                }
+                return null;
+            }
+            void ContinueAvenue(StreetClass kind)
+            {
+                foreach(int id in chain)g.Edges[id].Class=kind;
+                changed+=chain.Count;
+            }
+            foreach(var span in Bridges)
+            {
+                var deck=g.Edges[span.Edge];
+                if(span.Flyover || !deck.Alive || !deck.Bridge || deck.Era!=0)continue;
+                chain.Clear();
+                if(deck.Class==StreetClass.Expressway)
+                {
+                    if(Landing(deck,deck.A) is StreetClass kind && Landing(deck,deck.B)==kind)
+                    {
+                        chain.Add(deck.Id);
+                        ContinueAvenue(kind);
+                        redrawnDeck=true;
+                    }
+                }
+                else if(deck.Class==StreetClass.Arterial || deck.Class==StreetClass.Trunk)
+                {
+                    if(Landing(deck,deck.A)==deck.Class)ContinueAvenue(deck.Class);
+                    chain.Clear();
+                    if(Landing(deck,deck.B)==deck.Class)ContinueAvenue(deck.Class);
+                }
+            }
             List<(int start,int stop)> waiting=null;
             foreach(var n in g.Nodes)
             {
@@ -163,7 +216,11 @@ namespace Orbis.Flat
                         if(arm!=null){arm=null;break;}
                         arm=e;
                     }
-                    if(arm==null || arm.Era!=0 || arm.Class!=StreetClass.Expressway || arm.Bridge)break;
+                    if(arm==null || arm.Era!=0 || arm.Class!=StreetClass.Expressway)break;
+                    // A historic river crossing can be the only access to a
+                    // detached ward. Treat both banks as one founding axis.
+                    // A rail bridge, ramp or modern flyover never qualifies.
+                    if(arm.Bridge && (!unjoined || !Bridges.Exists(s=>s.Edge==arm.Id && !s.Flyover)))break;
                     int next=arm.A==node?arm.B:arm.A;
                     var a=g.P(node);var b=g.P(next);
                     length+=(b-a).Length;
@@ -173,7 +230,7 @@ namespace Orbis.Flat
                     // A front door near the ring does not put the next
                     // three hundred metres of country road into service.
                     // Keep the entire segment carrying the outermost door.
-                    if(pending==chain.Count && property.LastAddress(end,a,g.PavedHalfWidth(arm.Class)+11)<=0 &&
+                    if(!arm.Bridge && pending==chain.Count && property.LastAddress(end,a,g.PavedHalfWidth(arm.Class)+11)<=0 &&
                        (!city.Station.HasValue || CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)>=50) &&
                        g.Reserves?.Blocked(a,b,20)!=true)
                     {
@@ -191,13 +248,15 @@ namespace Orbis.Flat
                 foreach(int id in g.Nodes[node].Edges)
                 {
                     var e=g.Edges[id];
-                    if(e.Alive && (e.Bridge || g.IsSlipArm(e,node)))protectedApproach=true;
+                    if(e.Alive && (e.Bridge && e.Id!=last || g.IsSlipArm(e,node)))protectedApproach=true;
                 }
                 if(protectedApproach)continue;
                 for(int i=0;i<chain.Count;i++)
                 {
                     int id=chain[i];
-                    g.Edges[id].Class=(i<pending?length:length-empty)<75?StreetClass.Street:StreetClass.Trunk;
+                    var part=g.Edges[id];
+                    redrawnDeck|=part.Bridge;
+                    part.Class=(i<pending?length:length-empty)<75?StreetClass.Street:StreetClass.Trunk;
                     if(i<pending && !unjoined)(outlets??=new Dictionary<int,CityPoint>())[id]=tip;
                     changed++;
                 }
@@ -233,6 +292,16 @@ namespace Orbis.Flat
                     (outlets??=new Dictionary<int,CityPoint>())[id]=g.P(start);
                 }
             }
+            var publicLinks=CityStreetInk.FoundingLinks(g);
+            if(publicLinks!=null)
+                foreach(int id in publicLinks)
+                {
+                    var link=g.Edges[id];
+                    redrawnDeck|=link.Bridge;
+                    link.Class=StreetClass.Trunk;
+                    changed++;
+                }
+            if(redrawnDeck)Bridges=CityBridgeSurvey.Build(g,city.Era);
             return changed;
         }
     }

@@ -604,6 +604,114 @@ internal static class CityBoulevardRegression
         }
     }
 
+    // A four-lane bridge can straddle the metropolitan ring. A short
+    // motorway label in its landing cannot force a van onto a footpath.
+    // Conversely, an actual modern expressway must retain its designation.
+    static void CheckFoundingApproaches()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(bool modern in new[]{false,true})
+        foreach(bool bypass in new[]{false,true})
+        foreach(bool fastDeck in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new WardTerrain{Limit="water"},HalfExtent=450}){Era=5};
+            var g=city.Graph;g.PlanEra=5;
+            int Road(CityPoint a,CityPoint b,StreetClass kind,byte era=0)=>
+                g.InsertSurveyed(reverse?b:a,reverse?a:b,kind,era).Single();
+            var left=new CityPoint(-100,0);var right=new CityPoint(196,0);
+            Road(left,new(10,0),StreetClass.Arterial);
+            byte age=(byte)(modern?5:0);
+            int deck=Road(new(10,0),new(58,0),fastDeck?StreetClass.Expressway:StreetClass.Arterial,
+                fastDeck?age:(byte)0);
+            int first=Road(new(58,0),new(69,0),StreetClass.Expressway,age);
+            int last=Road(new(69,0),new(80,0),StreetClass.Expressway,age);
+            Road(new(80,0),right,StreetClass.Arterial);
+            if(bypass)
+            {
+                Road(left,new(-100,100),StreetClass.Lane,2);
+                Road(new(-100,100),new(196,100),StreetClass.Lane,2);
+                Road(new(196,100),right,StreetClass.Lane,2);
+            }
+            var layout=new CityLayout();
+            layout.Bridges.AddRange(CityBridgeSurvey.Build(g,5));
+            var span=layout.Bridges.Single(b=>b.Edge==deck);
+            layout.FinishApproaches(city);
+            var printed=CityStreetInk.Trace(g,false,layout);
+            var after=layout.Bridges.Single(b=>b.Edge==deck);
+            var expected=modern && fastDeck?StreetClass.Expressway:StreetClass.Arterial;
+            if(!span.Start.Equals(after.Start) || !span.End.Equals(after.End) || !g.Edges[deck].Bridge ||
+               after.Class!=expected || g.Edges[deck].Class!=expected || after.Half!=g.PavedHalfWidth(expected))
+                throw new Exception("a landing moved its established bridge");
+            foreach(int id in new[]{first,last})
+                if(g.Edges[id].Class!=(modern?StreetClass.Expressway:StreetClass.Arterial) ||
+                   !printed.Any(s=>s.Edge==id && !s.Reserved) || layout.SurveyedOutlet(id,out _))
+                    throw new Exception("landing interrupted the public avenue or consumed a motorway");
+            var record=g.Encode();
+            if(layout.FinishApproaches(city)!=0 || !record.SequenceEqual(g.Encode()))
+                throw new Exception("a second survey changed the bridge approach");
+        }
+
+        foreach(bool reverse in new[]{false,true})
+        {
+            var g=new CityStreetGraph();
+            int Road(double x,double y,StreetClass kind,byte era=0)=>
+                g.Insert(new(reverse?y:x,0),new(reverse?x:y,0),kind,era).Single();
+            Road(0,100,StreetClass.Arterial);
+            int foot=Road(100,145,StreetClass.Lane,1);
+            int local=Road(145,216,StreetClass.Street,3);
+            Road(216,330,StreetClass.Trunk);
+            int blind=g.Insert(new(145,0),new(145,40),StreetClass.Lane,2).Single();
+            var trace=CityStreetInk.Trace(g,false);
+            if(!trace.Any(x=>x.Edge==foot) || !trace.Any(x=>x.Edge==local) || trace.Any(x=>x.Edge==blind))
+                throw new Exception("low zoom must preserve the only through lanes");
+            int link=Road(330,520,StreetClass.Expressway);
+            Road(520,612,StreetClass.Street,4);
+            Road(612,812,StreetClass.Expressway,5);
+            Road(812,904,StreetClass.Street,4);
+            if(CityStreetInk.FoundingLinks(g)?.SetEquals(new[]{link})!=true)
+                throw new Exception("wrong historic link between occupied streets");
+        }
+    }
+
+    sealed class OpenPlain : ICityTerrain
+    {
+        public bool IsWater(double x,double y)=>false;
+        public bool IsSteep(double x,double y)=>false;
+    }
+
+    // Build the stop on a real trunk, then upgrade the same city without
+    // moving its plot. The full length of the platform must clear the road.
+    static void CheckStationKerb()
+    {
+        var site=new CitySite{Terrain=new OpenPlain(),Seed=31,Form=CityForm.Organic,HalfExtent=1200,
+            PassengerCorridors=new[]{new CityPoint(-1100,180)}};
+        site.AddTrunks(.34,.13+Math.PI,-1.28,1.7);
+        var city=new CityGrowth(site);
+        city.Grow(0,600);city.Grow(1,1800);city.Grow(2,6400);city.Grow(3,9800);city.Grow(4,19600);
+        var g=city.Graph;
+        var terminal=city.PassengerTerminal;
+        bool Crossing(StreetClass kind)=>g.Edges.Any(e=>e.Alive && e.Class==kind &&
+            CityGeometry.SegmentDistance(terminal.Crossing,g.PA(e),g.PB(e),out _)<.1);
+        if(terminal==null || terminal.Covered || !Crossing(StreetClass.Trunk))
+            throw new Exception("missing station on a historic trunk");
+        city.Grow(5,127700);
+        CityLayout.Build(city).FinishApproaches(city);
+        if(!Crossing(StreetClass.Arterial) || city.PassengerTerminal==null ||
+           !city.PassengerTerminal.Stop.Equals(terminal.Stop))
+            throw new Exception("avenue displaced the historic passenger platform");
+        for(double d=-18;d<=18;d+=1.5)
+        {
+            var p=terminal.Stop-terminal.Outward*3.09+terminal.Axis*d;
+            foreach(int id in g.EdgesNear(p,p,18))
+            {
+                var e=g.Edges[id];
+                if(e.Class!=StreetClass.Rail && CityGeometry.SegmentDistance(p,g.PA(e),g.PB(e),out _)<
+                   g.PavedHalfWidth(e.Class)+1.5)
+                    throw new Exception("road widened onto the passenger platform");
+            }
+        }
+    }
+
     static void CheckWardAprons()
     {
         // A surveyed lot outline can overlap an existing turning head.
@@ -1767,11 +1875,13 @@ internal static class CityBoulevardRegression
         NoUselessRiverbankCrosswalks();
         NoShortDeadEndSignals();
         NoConnectedArterialStubs();
+        CheckFoundingApproaches();
     }
 
     public static void Run(string[] args)
     {
         StreetSafety();
+        CheckStationKerb();
         NoDualArterialNarrowRiverTrench();
         NoClippedMotorwayBends();
         NoPolygonalAvenueBends();

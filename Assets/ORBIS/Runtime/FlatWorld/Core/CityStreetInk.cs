@@ -11,8 +11,17 @@ namespace Orbis.Flat
         // the sole way from a group of public streets to the parent town.
         // First contract the always-visible roads, span separate parts via
         // their actual lanes, then prune unused twigs from the lane forest.
-        public static HashSet<int> ConnectingLanes(CityStreetGraph g)
+        public static HashSet<int> ConnectingLanes(CityStreetGraph g) => Links(g,StreetClass.Street);
+
+        // The first survey also reserved radial country roads. A later
+        // expressway label cannot sever the only public way into a ward.
+        internal static HashSet<int> FoundingLinks(CityStreetGraph g) => Links(g,StreetClass.Expressway);
+
+        static HashSet<int> Links(CityStreetGraph g,StreetClass threshold)
         {
+            bool founding=threshold==StreetClass.Expressway;
+            bool Public(StreetEdge e)=>founding?e.Class<StreetClass.Expressway:e.Class>=threshold;
+            bool Candidate(StreetEdge e)=>founding?e.Class==StreetClass.Expressway && e.Era==0:e.Class<threshold;
             var parent=new int[g.Nodes.Count];
             for(int i=0;i<parent.Length;i++)parent[i]=i;
             int Root(int i)
@@ -29,26 +38,27 @@ namespace Orbis.Flat
             int first=-1;
             foreach(var e in g.Edges)
             {
-                if(!e.Alive || e.Class is StreetClass.Lane or StreetClass.Rail)continue;
+                if(!e.Alive || e.Class==StreetClass.Rail || !Public(e))continue;
                 Union(e);first=e.A;
             }
             if(first<0)return null;
             first=Root(first);
             bool divided=false;
             foreach(var e in g.Edges)
-                if(e.Alive && e.Class is not (StreetClass.Lane or StreetClass.Rail) && Root(e.A)!=first)
+                if(e.Alive && e.Class!=StreetClass.Rail && Public(e) && Root(e.A)!=first)
                 {divided=true;break;}
-            if(!divided)return g.GateApproaches;
+            if(!divided)return founding?null:g.GateApproaches;
             var lanes=new List<(double length,int id)>();
             var branches=new int[parent.Length];
             foreach(var e in g.Edges)
             {
                 if(!e.Alive || e.Class==StreetClass.Rail)continue;
-                if(e.Class!=StreetClass.Lane)
+                if(Public(e))
                 {
                     branches[e.A]=branches[e.B]=-1;
                     continue;
                 }
+                if(!Candidate(e))continue;
                 var d=g.PA(e)-g.PB(e);
                 lanes.Add((CityPoint.Dot(d,d),e.Id));
             }
@@ -78,7 +88,7 @@ namespace Orbis.Flat
                     }
                 }
             }
-            if(g.GateApproaches!=null)keep.UnionWith(g.GateApproaches);
+            if(!founding && g.GateApproaches!=null)keep.UnionWith(g.GateApproaches);
             return keep.Count==0?null:keep;
         }
 
@@ -114,6 +124,7 @@ namespace Orbis.Flat
         internal static List<Segment> Trace(CityStreetGraph g, bool detail,CityLayout layout=null)
         {
             var result = new List<Segment>(g.Edges.Count);
+            var connectors=detail?null:Links(g,StreetClass.Arterial);
             void Add(CityPoint a,CityPoint b,StreetClass kind,int id)
             {
                 if(layout==null || !layout.PrintedOutlet(id,a,b,out var run))
@@ -159,7 +170,7 @@ namespace Orbis.Flat
             }
             foreach (var e in g.Edges)
             {
-                if (!e.Alive || !detail && e.Class < StreetClass.Arterial && g.GateApproaches?.Contains(e.Id)!=true) continue;
+                if (!e.Alive || !detail && e.Class < StreetClass.Arterial && connectors?.Contains(e.Id)!=true) continue;
                 var a = g.PA(e); var b = g.PB(e);
                 var axis = (b-a).Normalized;
                 Add(a+axis*trim[e.A],b-axis*trim[e.B],e.Class,e.Id);

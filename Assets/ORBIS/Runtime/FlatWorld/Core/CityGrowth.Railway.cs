@@ -350,7 +350,11 @@ namespace Orbis.Flat
                 {
                     if(++tried>96)break;
                     var edge=Graph.Edges[s.edge];
-                    double offset=Math.Max(26,Math.Ceiling(Graph.PavedHalfWidth(edge.Class))+20);
+                    // A founding trunk inside the future belt becomes a
+                    // four-lane avenue. Reserve that kerb now so widening
+                    // cannot close the station or move its platform later.
+                    var frontage=edge.Class==StreetClass.Trunk?StreetClass.Arterial:edge.Class;
+                    double offset=Math.Max(26,Math.Ceiling(Graph.PavedHalfWidth(frontage))+20);
                     // Put a compact coast halt's platform on the outer
                     // frontage first, away from the inhabited inner strip.
                     int preferred=terrainBound && radius<135?-1:1;
