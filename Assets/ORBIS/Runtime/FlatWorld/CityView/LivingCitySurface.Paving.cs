@@ -365,6 +365,7 @@ namespace Orbis.Flat
                 if(miss==null)
                 {
                     restored=retainedSheet.Data;
+                    ReserveRestoredPavement(restored);
                     bakingAt=retainedSheet.At;
                     bakingCoverage=retainedSheet.Radius;
 #if UNITY_EDITOR
@@ -387,7 +388,10 @@ namespace Orbis.Flat
             // on separate workers. Never queue this for neighbours, moving
             // sheets or low-memory devices. Only one mesh uploads per tick.
             int streets=snapshot.City.Graph.Edges.Count;
-            bool paired=!streetBed && districtOwner==null && low && snapshot.Era>=4 &&
+            // The retained bed is ready for upload on the next tick.
+            // Leave the fine job on its normal four-frame warm-up path in
+            // that case, away from both the upload and the survey arrays.
+            bool paired=restored==null && !streetBed && districtOwner==null && low && snapshot.Era>=4 &&
                 frame.PixelsPerMetre>=2.25f && frame.PixelsPerMetre<3.2f &&
                 streets>=1024 && streets<=8192 && SystemInfo.processorCount>=8 &&
                 SystemInfo.graphicsMemorySize>=4096 && SystemInfo.systemMemorySize>=12288;

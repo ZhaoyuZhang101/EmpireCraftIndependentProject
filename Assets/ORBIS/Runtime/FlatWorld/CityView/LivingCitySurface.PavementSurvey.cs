@@ -20,11 +20,11 @@ namespace Orbis.Flat
             readonly CityStreetPaths.PavementDraft draft;
             int ready,striped;
 
-            internal PavementSurvey(LivingCitySurface view)
+            internal PavementSurvey(LivingCitySurface view,CityStreetPaving restored=null)
             {
                 city=view.plan;
-                segments=view.ownWalks;
-                stripes=view.ownStripes;
+                segments=restored?.Footways??view.ownWalks;
+                stripes=restored?.Crossings??view.ownStripes;
                 ground=new CityViewTerrain.GroundRevision(view.Town);
                 water=new uint[Math.Min(segments.Count,32768)];
                 // A dense district can now exceed 10,000 clipped walks. Match
@@ -46,8 +46,8 @@ namespace Orbis.Flat
                 // A stable view has time to survey dense multi-lane kerbs.
                 // On a moving wheel keep the shorter original time slice.
                 bool stable=stationary && water.Length>8192;
-                long deadline=Clock.GetTimestamp()+Clock.Frequency/(stable?1000:1800);
-                int end=Math.Min(ready+(stable?704:384),water.Length);
+                long deadline=Clock.GetTimestamp()+Clock.Frequency/(stable?750:1800);
+                int end=Math.Min(ready+(stable?960:384),water.Length);
                 while(ready<end)
                 {
                     var (a,b,_)=segments[ready];
@@ -97,6 +97,18 @@ namespace Orbis.Flat
         static readonly Unity.Profiling.ProfilerMarker measureShore=new("ORBIS.Footpaths.Shore");
         PavementSurvey upcomingPavement;
         float previousWalkScale;
+
+        // A retained sheet is already immutable. Reserve the empty value
+        // arrays on the restore request, away from the next frame's mesh
+        // upload. StagePavement still checks the live plan and ground before
+        // the first sample. No graph or A* work item exists on this path.
+        void ReserveRestoredPavement(CityStreetPaving restored)
+        {
+            if(districtOwner!=null || Town==null || Town.TerrainProbeOverride!=null ||
+                routes!=null || plan.Era<4 || restored.Footways.Count<8192 ||
+                frame.PixelsPerMetre<2.25f || frame.PixelsPerMetre>=3.2f)return;
+            upcomingPavement=new PavementSurvey(this,restored);
+        }
 
         void StagePavement()
         {
