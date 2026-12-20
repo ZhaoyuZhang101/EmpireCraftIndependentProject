@@ -57,7 +57,11 @@ public static class Program
                 RulesChecks.Alliances(); RulesChecks.RulerSchemes(); RulesChecks.Running(); RulesChecks.Empires(); RulesChecks.CultureMap();
                 RulesChecks.EmpiresArise(); RulesChecks.FullSave(); RulesChecks.RegimeVariantsCheck(); RulesChecks.NationWikiCheck();
                 RulesChecks.WealthAcrossWorlds(); RulesChecks.FeudalPowerAcrossWorlds(); RulesChecks.Scheduling(); RulesChecks.Data(); RulesChecks.Accounts(); RulesChecks.Runner(); RulesChecks.Chronicle();
-                RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.CapitalDistricts(); RulesChecks.CitySpacingAndEnvelopeChecks(); RulesChecks.DistrictMigrations(); RulesChecks.MultiProvinceSharedCityNameChecks(); RulesChecks.VillageIndependenceAndSuffixChecks(); RulesChecks.OpeningSettlements(); RulesChecks.NaturalProvincePolitics(); RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery(); RulesChecks.SiegeHungerEnds(); RulesChecks.NomadSeasons(); RulesChecks.NomadRaid();
+                RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.CapitalDistricts(); RulesChecks.CapitalCalendar();
+                RulesChecks.CitySpacingAndEnvelopeChecks(); RulesChecks.DistrictMigrations(); RulesChecks.MultiProvinceSharedCityNameChecks();
+                RulesChecks.VillageIndependenceAndSuffixChecks(); RulesChecks.OpeningSettlements(); RulesChecks.NaturalProvincePolitics();
+                RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery(); RulesChecks.SiegeHungerEnds();
+                RulesChecks.NomadSeasons(); RulesChecks.NomadRaid();
                 RulesChecks.AW3Phase0(); RulesChecks.ParchmentPolitics(); RulesChecks.AW3Phase1ASchools(); RulesChecks.AW3Phase1BCourt();
                 RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.EeWarfare(); RulesChecks.EmpireRoads();
                 RulesChecks.HistoricalSilkRoads(); RulesChecks.Freight(); RulesChecks.ProvinceCommerce();
@@ -147,7 +151,32 @@ public static class Program
     {
         var map=FlatGenerator.Generate(256,128,"EMPIRE-SKELETON",TerrainPreset.Continents,default);
         var a=Start(map,60,10);Consistent(a,"opening");
-        Check(a.Cities.Count==60&&a.Realms.Count>=10,"opening count "+a.Cities.Count+" cities "+a.Realms.Count+" realms");
+        // The first argument budgets candidate seats. Only the founding
+        // capital of each realm exists before its households settle the valleys.
+        var units=a.Map.NaturalProvinces;
+        Check(units!=null && a.Cities.Count==a.Realms.Count && a.Realms.Count>=10 &&
+            a.Realms.All(r=>r.Alive && r.Cities.Count==1 && r.Cities[0]==r.Capital),
+            "opening count "+a.Cities.Count+" capitals "+a.Realms.Count+" realms");
+        var seats=a.Cities.Select(c=>units.ProvinceAt(c.Tile)).ToHashSet();
+        Check(!seats.Contains(0) && seats.Count==a.Cities.Count,"Founding capitals need distinct provinces.");
+        foreach(var city in a.Cities)
+        {
+            int seat=units.ProvinceAt(city.Tile);
+            foreach(int t in units.TilesOf(seat))
+            {
+                Check(a.CityAt(t)==city,"The whole seat province belongs to its capital.");
+                for(int direction=0;direction<4;direction++)
+                {
+                    int n=a.Map.Neighbor(t,direction);
+                    if(n>=0 && units.ProvinceAt(n)!=seat)
+                        Check(!seats.Contains(units.ProvinceAt(n)),"Keep a valley between founding provinces.");
+                }
+            }
+            foreach(var other in a.Cities)
+                if(other.Id<city.Id)
+                    Check(a.Distance(city.Tile,other.Tile)>=EmpireBootstrap.MinimumCapitalSpacing(a.Map),
+                        "Capitals must be dispersed before settlement.");
+        }
         Run(a,60,w=>Consistent(w,"year "+w.Year));
         var b=Start(map,60,10);Run(b,60);
         Check(EmpireSave.Encode(a).SequenceEqual(EmpireSave.Encode(b)),"same seed must give the same 60 years");

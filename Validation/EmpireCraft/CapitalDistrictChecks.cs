@@ -225,6 +225,66 @@ public static partial class RulesChecks
         Console.WriteLine($"Capital district constraints {checks} passed.");
     }
 
+    // Follow a real expedition all the way from the fifth booking to an
+    // autonomous capital, without setting a stage or invoking elevation.
+    public static void CapitalCalendar()
+    {
+        checks=0;
+        GameData.Folder=DataFolder();
+        RuleData.Load();
+        WorldLaws.Reset();
+        var world=DistrictPlain(5,timber:0);
+        var mother=world.Cities[0];
+        for(int x=20;x<=26;x+=2)
+            Check(ProvinceSettlementSystem.FoundSubordinateInCapital(world,mother,world.Map.Index(x,16),
+                out _,SubordinateSettlementStage.Village,manual:true,supplyFromCapital:false)!=null,
+                "Four existing villages leave a single place at the frontier.");
+        FlatHarvestResources.StoreCargo(world.Map,mother.Realm.Id,mother.Id,
+            new TownCargo{Wood=PioneerSettlementSystem.FoundingTimber});
+        double startingPopulation=mother.Population;
+        world.Month=1;
+        ProvinceSettlementSystem.MonthTick(world);
+        var party=world.Pioneers.SingleOrDefault();
+        Check(party!=null && ProvinceSettlementSystem.SlotsUsed(mother)==5 &&
+            ProvinceSettlementSystem.ReservedSlots(mother)==1,"A county expedition reserves the last place.");
+        int destination=party.DestinationTile;
+        var history=new List<int>();
+        int arrival=0;
+        for(int month=2;month<=200;month++)
+        {
+            world.Month=month;
+            PioneerSettlementSystem.Month(world);
+            ProvinceSettlementSystem.MonthTick(world);
+            int used=ProvinceSettlementSystem.SlotsUsed(mother);
+            var owner=world.CityAt(destination);
+            var seat=RuralSettlementSystem.At(destination%world.Width,destination/world.Width);
+            if(owner!=mother)
+            {
+                Check(owner!=null && owner.Realm==mother.Realm && seat==null && used==4 &&
+                    ProvinceSettlementSystem.ProtectionMonths(owner)==120,
+                    "Transfer frees exactly the fifth slot, leaving one capital on the same site.");
+                Check(Math.Abs(owner.Population+mother.Population-startingPopulation)<.05,
+                    "Promotion neither creates nor loses members of the founding cohort.");
+                break;
+            }
+            Check(used==5,"A booking remains occupied throughout development.");
+            if(seat==null){Check(world.Pioneers.Count==1,"The expedition cannot silently disappear.");continue;}
+            if(arrival==0)arrival=month;
+            int stage=(int)ProvinceSettlementSystem.StageOf(seat);
+            if(history.Count==0 || history.Last()!=stage)
+            {
+                Console.WriteLine($"Month {month}, age {month-arrival}, {ProvinceSettlementSystem.StageName(seat)}, " +
+                    $"population {OverlandEconomyDirector.GetSuburbanPopulation(world,seat,mother)}, {used}/5");
+                history.Add(stage);
+            }
+            Check(month!=arrival || stage==0,"An expedition must first build a colony.");
+        }
+        Check(history.SequenceEqual(new[]{0,1,2,3,4}) && world.CityAt(destination)!=mother,
+            "The calendar alone can take a colony through every intermediate stage and seat it as a capital.");
+        CheckProvinceOwners(world);
+        Console.WriteLine($"PASS capital calendar, month {world.Month}, {checks} checks.");
+    }
+
     public static void VillageIndependenceAndSuffixChecks()
     {
         checks=0;
