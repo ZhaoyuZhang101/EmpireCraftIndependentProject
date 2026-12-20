@@ -92,9 +92,10 @@ namespace Orbis.Flat
             var original=app.World;
             var market=village.Rural.market_road;
             Check(market!=null && market.steps>0 && market.Matches(village.Rural.seed),"village market was never registered");
-            // The calendar fixture enters at noon. Back up to 08:38 local so
-            // a complete first cut is observable before the winter sunset.
+            // Start the first measured shift at 08:38 local. The new provincial
+            // layout can put a long walk before the first tree, even past dusk.
             app.World.Day-=.14;
+            town.DevelopmentDay=app.CalendarDay;
             void Advance(double days)
             {
                 var world=app.World;
@@ -143,13 +144,22 @@ namespace Orbis.Flat
                 demo.ClosePerson();
             });
             int steps=0;
-            while(clearing.Phase!=FarmPhase.Returning && steps++<120)
+            double cutStart=app.CalendarDay, remaining=clearing.Duration-clearing.Elapsed
+                +(clearing.Phase==FarmPhase.Picking ? 12d : 0d)+4.5d;
+            bool grubbed=false;
+            // Budget one winter night in wall-clock time, but no free work.
+            // Keep observing the same paid order at the original 0.2 s cadence.
+            while(clearing.Phase!=FarmPhase.Returning && app.CalendarDay-cutStart<1.25 &&
+                TownSettlement.DaylightDays(cutStart,app.CalendarDay,village.Location.Longitude,village.Location.Latitude)*normal < remaining+2)
             {
+                steps++;
                 Advance(.2/normal);
                 await Frames(2);
+                grubbed|=clearing.Phase==FarmPhase.Grubbing && clearing.Cargo.Wood>0;
+                Check(warehouse.Wood==before,"wood credited while clearing");
             }
             Report($"CUT phase={clearing.Phase} cargo={clearing.Cargo.Wood} store={before}/{warehouse.Wood} actor={clearing.Worker} elapsed={clearing.Elapsed:F2} time={app.CalendarDay:F5} night={town.IsNight} same={town.Cropland==farm} steps={steps}");
-            Check(clearing.Phase==FarmPhase.Returning && clearing.Cargo.Wood>0 && warehouse.Wood==before,"cut incomplete or credited before depot");
+            Check(grubbed && clearing.Phase==FarmPhase.Returning && clearing.Cargo.Wood>0 && warehouse.Wood==before,"cut incomplete or credited before depot");
             int load=clearing.Cargo.Wood;
             var plotId=clearing.Key;
             await Frames(8);
@@ -216,7 +226,7 @@ namespace Orbis.Flat
             await Frames(12);
             Shot("after-load");
             // Move forward from dusk, then test a second night slice.
-            Advance(.64-FlatSolarClock.Phase(app.CalendarDay-start));
+            Advance(FlatSolarClock.Phase(.64-(app.CalendarDay-start)));
             await Frames(32);
             Check(town.IsNight && demo.Streets.HandsDrawn==0,"night labour");
             string State()=>string.Join(";",town.Cropland.Plots.Select(p=>$"{p.Phase}/{p.Elapsed:F5}/{p.Deliveries}"));

@@ -1967,21 +1967,16 @@ namespace Orbis.Flat
         static async Task CheckFreight()
         {
             CheckLoadModels();
-            var centre=site.Offset(new Vector2(98,-126));
+            var market=MarketCensus();
+            var plans=new Dictionary<int,CityViewResult>();
             foreach(int era in new[]{2,5})
             {
-                CityMapLayer.PreviewEra=era;
-                await CentreOn(centre,61);
-                await Wait(()=>demo.Roads.Links.Any(l=>l.AccessA!=null && l.AccessB!=null &&
-                    (l.A.Key==55 && l.B.Key==-11 || l.B.Key==55 && l.A.Key==-11) &&
-                    Math.Max(l.AccessA.Era,l.AccessB.Era)==era),"terminal survey "+era,70);
-                await Frames(155);
-                var link=demo.Roads.Links.First(l=>l.A.Key==55 && l.B.Key==-11 || l.B.Key==55 && l.A.Key==-11);
+                var routes=await PublishMarket(market,era,plans);
+                var link=routes[0];
                 int good=0, count=0;
                 foreach(var city in new[]{link.A,link.B})
                 {
-                    var plan=demo.CityMaps.StreetPlan(city.Key);
-                    if(plan==null)continue;
+                    var plan=plans[city.Key];
                     var bays=plan.Layout.Lots.SelectMany(l=>l.Buildings).Where(Depot).ToArray();
                     var g=plan.City.Graph;
                     var legs=city==link.A ? link.DriveA : link.DriveB;
@@ -2133,37 +2128,30 @@ namespace Orbis.Flat
 
         static async Task CheckLinks()
         {
-            var catalogue=new TownSiteCatalog(site.City.World);
-            catalogue.Refresh();
-            var delta = catalogue.Sites.Where(s=>s.Scale>0 && site.LocalMetres(s.Location).magnitude<500).OrderBy(s=>s.Key).ToArray();
-            var centre=site.Offset(new Vector2(98,-126));
+            var delta=MarketCensus();
+            var plans=new Dictionary<int,CityViewResult>();
             int clashes=0;
             foreach(int era in new[]{4,2,5})
             {
-                CityMapLayer.PreviewEra=era;
-                await CentreOn(centre,61);
-                await Wait(()=>delta.Count(s=>demo.CityMaps?.ShownEra(s.Key)==Math.Max(CityViewBuilder.EraOf(s),era))>=4,"delta "+era,50);
-                await Frames(142);
-                await CentreOn(centre,61);
+                var streets=await PublishMarket(delta,era,plans);
                 Shot("delta-"+era);
-                Report($"districts={demo.Roads.DistrictJoins}");
-                Check(era >= 4 ? demo.Roads.DistrictJoins>=2 : demo.Roads.DistrictJoins==0, "district joins inconsistent with the road survey");
+                Report($"district joins={demo.Roads.DistrictJoins} inter-province roads={streets.Length}");
+                // Distant provincial seats must use built roads. A separate
+                // block-to-block seam is only legal when the footprints touch.
+                Check(streets.Length==delta.Length-1 && streets.Length>=3,"market missing one or more paid approaches");
                 int aligned=0;
                 foreach(var s in delta)
                 {
-                    var plan=demo.CityMaps.StreetPlan(s.Key);
-                    if (plan==null) continue;
+                    var plan=plans[s.Key];
                     foreach(var road in demo.Roads.Links)
                         clashes+=RoadContacts(road.Road,s,plan,$"era {era} {road.A.Key}->{road.B.Key}");
                 }
                 Report($"road/ribbon overlaps through era {era} = {clashes}");
-                foreach(var link in demo.Roads.Links)
+                foreach(var link in streets)
                 {
-                    if(!delta.Any(d=>d.Key==link.A.Key) || !delta.Any(d=>d.Key==link.B.Key))continue;
                     foreach(var s in new[]{link.A,link.B})
                     {
-                        var plan=demo.CityMaps.StreetPlan(s.Key);
-                        if(plan==null)continue;
+                        var plan=plans[s.Key];
                         var point=s.LocalMetres(link.Road.At(s.Key==link.A.Key?0f:1f));
                         var p=new CityPoint(point.x,point.y);
                         var graph=plan.City.Graph;
@@ -2171,7 +2159,7 @@ namespace Orbis.Flat
                             .Min(e=>CityGeometry.SegmentDistance(p,graph.PA(e),graph.PB(e),out _));
                         Report($"JOIN {s.Key} at {point} offset={depth:F4}m routeLength={link.Road.TotalLength/s.Scale:F2}m trip={link.TripLength/s.Scale:F2}m");
                         Check(point.magnitude>3f && depth<.08,"intercity traffic must meet an actual street at the boundary");
-                        if (s.Key==-11 || s.Key==55)
+                        if (link==streets[0] || link.BayA.HasValue && link.BayB.HasValue)
                         {
                             var gate=s.Key==link.A.Key?0f:1f;
                             Check(link.TripLength>link.Road.TotalLength+3*s.Scale, "travellers disappeared at the city boundary");
@@ -2182,11 +2170,10 @@ namespace Orbis.Flat
                         aligned++;
                     }
                 }
-                Check(aligned>=2,"no projected routes at the photographed delta");
+                Check(aligned==streets.Length*2,"a projected road is missing a street entrance");
                 foreach(var s in delta)
                 {
-                    var plan=demo.CityMaps.StreetPlan(s.Key);
-                    if(plan==null)continue;
+                    var plan=plans[s.Key];
                     var g=plan.City.Graph;
                     var tips=g.Nodes.Where(n=>g.Degree(n.Id)==1 && n.Edges.Any(e=>g.Edges[e].Alive && g.Edges[e].Class>=StreetClass.Arterial)).ToArray();
                     var limits=(ICityGroundLimits)plan.City.Site.Terrain;
@@ -2209,7 +2196,7 @@ namespace Orbis.Flat
                     Report($"DELTA {s.Key} {s.Name} era={plan.Era} terminus={tips.Length} blockedStreets={wet} half={CityMapRaster.Extent(plan.City):f1} streets={g.Edges.Count(e=>e.Alive)}");
                 }
                 if(era!=4)continue;
-                var dam=delta.First(s=>s.Key==55);
+                var dam=delta[0];
                 await CentreOn(dam.Location,72);
                 await Frames(110);
                 Shot("approach");
@@ -2221,7 +2208,7 @@ namespace Orbis.Flat
                 try
                 {
                     setting.SetValue(app,false);
-                    var street=demo.Roads.Links.First(l=>(l.A.Key==55 && l.B.Key==-11)||(l.B.Key==55 && l.A.Key==-11));
+                    var street=streets[0];
                     await CentreOn(street.Road.At(.48f),200);
                     await Frames(46);
                     Check(!demo.InStreets && street.Road.IsPrinted,"wheel exposed wheel tracks on the regional map");
@@ -2636,6 +2623,9 @@ namespace Orbis.Flat
             w.Month=flight.Arrival;
             w.Lives.Refresh();
             Check(w.Lives.IsPresent(visitor,other) && w.Lives.Appearance(visitor)==appearance,"arrival changed identity");
+            var backward=new EC.AW3ScholarRoute(w,other.Tile,here.Tile,EC.AW3TravelTransportMode.FootRetinue);
+            backward.Step(1024);
+            Report($"RETRACE from={other.Id}/{other.Tile} to={here.Id}/{here.Tile} reverse={backward.Tiles?.Length} complete={backward.Finished} forward={w.Lives.Route(here,other).Length} role={w.Lives.For(visitor).Roles} health={visitor.Health} city={visitor.City.Id} lead={visitor.IsCityLeader()}");
             Check(w.Lives.Travel(visitor,here),"return through a safe route");
             w.Month=flight.Arrival;
             w.Lives.Refresh();

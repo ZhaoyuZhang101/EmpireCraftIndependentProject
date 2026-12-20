@@ -11,24 +11,41 @@ namespace Orbis.Flat
     {
         static async Task CheckFieldRoads()
         {
-            await RestoreCampaign(Environment.GetEnvironmentVariable("ORBIS_QA_SLOT"));
             app.SetFieldSaveTestPause(true);
-            var catalogue=new TownSiteCatalog(demo.Empire);catalogue.Refresh();
             CityMapLayer.PreviewEra=-1;
             int failed=0,plots=0,studied=0;
-            foreach(var pair in new[]{(15,38),(2,25),(25,50),(38,70),(-11,55)})
+            var charts=demo.ChartSites.Where(s=>s.City!=null && s.Scale>0).ToArray();
+            var farms=charts.Where(s=>s.Village && s.Rural!=null && !s.Rural.fort &&
+                !EmpireCraft.Core.CityStyleSystem.Roadless(s.City) &&
+                EmpireCraft.Core.LivelihoodSystem.Of(s.Rural)==EmpireCraft.Core.LivelihoodSystem.Farm)
+                .GroupBy(s=>s.City.Id).OrderBy(g=>g.Key).Select(g=>g.OrderBy(p=>p.Key).First()).Take(5).ToArray();
+            Check(farms.Length==5,"need five working farms in different districts");
+            foreach(var farm in farms)
             {
-                site=catalogue.Sites.First(s=>s.Key==pair.Item1);
-                var other=catalogue.Sites.First(s=>s.Key==pair.Item2);
+                site=farm;
+                var other=charts.First(s=>!s.Village && s.City==farm.City);
+                Check(app.World.NaturalProvinces.ProvinceAt(farm.Tile)!=app.World.NaturalProvinces.ProvinceAt(other.Tile),
+                    "a capital and farm share a province");
                 double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);
                 float unit=Mathf.PI*2/app.World.Width/site.Scale;
-                var mid=site.Offset(site.LocalMetres(other.Location)*.5f);
-                await CentreOn(mid,unit*4.2f);
-                await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.StreetsOpaque,"street",80);
+                // With separated provinces the geographic midpoint is open
+                // country. Inspect both published approaches, then the farm.
+                await PublishedMarketPlan(other,-1);
+                await PublishedMarketPlan(site,-1);
+                var road=MarketLink(other,site);
+                Check(road?.Construction!=null,"farm has no route to its own market "+site.Key);
+                for(int tick=0;tick<2400 && road.Building;tick++)
+                    road.Construction.Tick(app.World,.25f,stampWorldRoad:true);
+                Check(road.Open && !road.Building,"farm road unfinished");
+                await CentreOn(site.Location,unit*4.2f);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==farm.Key &&
+                    demo.Streets.Paved && demo.Streets.StreetsOpaque,"street",80);
                 await Frames(118);
                 var group=demo.Streets.PortalDistricts().ToArray();
-                string label=$"land-{pair.Item1}-{pair.Item2}";
+                Check(group.Any(z=>z.Site.Key==farm.Key && z.Plan.Layout.Lots.Any(l=>l.Zone==CityZone.Field)),
+                    "survey did not include the planted village");
+                string label=$"land-{site.Key}-{other.Key}";
                 Shot(label);
                 foreach(var owner in group)
                 {
