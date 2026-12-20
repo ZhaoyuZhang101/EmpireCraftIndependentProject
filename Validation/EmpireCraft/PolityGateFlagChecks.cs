@@ -53,6 +53,24 @@ public static partial class RulesChecks
         var failures=new List<string>();
         int n=0;
         void Expect(bool pass,string why){n++;if(!pass)failures.Add(why);}
+        // A new district can begin warming its first standard as the
+        // national panel asks for the same artwork. Share one published
+        // instance so the fluttering mesh isn't rebuilt a second time.
+        string firstKey=PolityFlags.KeyOf(world,ruler.PolityId);
+        var prepared=new PolityFlags.Picture[3];
+        using(var ready=new System.Threading.Barrier(prepared.Length))
+        {
+            var readers=Enumerable.Range(0,prepared.Length).Select(i=>new System.Threading.Thread(()=>
+            {
+                ready.SignalAndWait();
+                prepared[i]=PolityFlags.FlagOfKey(firstKey);
+            })).ToArray();
+            foreach(var thread in readers)thread.Start();
+            foreach(var thread in readers)thread.Join();
+        }
+        var current=Face(ruler);
+        Expect(current?.Rgba is { Length: >0 } && prepared.All(flag=>ReferenceEquals(flag,current)),
+            "map worker and nation panel published different copies of a single flag");
 
         Expect(Spec(ruler)?.Name=="梁" && Spec(ruler).Virtue==(central.Id+1)%5 &&
             Spec(province)?.Key==Spec(ruler).Key,"the province must inherit the central dynasty and virtue");

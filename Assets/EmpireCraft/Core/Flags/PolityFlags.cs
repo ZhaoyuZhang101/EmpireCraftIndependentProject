@@ -419,8 +419,13 @@ public static class PolityFlags
         {
             made = null;
         }
-        lock (Cache) Cache[key] = made;
-        return made;
+        lock (Cache)
+        {
+            // Workers draw outside the lock. If the panel already published
+            // the same design, keep its identity for existing flag meshes.
+            if (Cache.TryGetValue(key, out Picture joined)) return joined;
+            return Cache[key] = made;
+        }
     }
 
     // 旗图都是 120×120 的画布：整旗占中间 120×86，圆徽占中间 92×92(按比例裁，与模组 KingdomFlagSystem.Cropped 同)

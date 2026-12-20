@@ -26,7 +26,9 @@ public static class FlagKit
         public FlagMask Mask;
     }
 
-    private static Dictionary<string, Entry> entries;
+    // A city-map worker may build the index before a UI reader asks for
+    // a seal. Publish it only once the blob and seal set are both ready.
+    private static volatile Dictionary<string, Entry> entries;
     private static byte[] blob;
     private static readonly object Gate = new();
     private static readonly HashSet<char> SealChars = new();
