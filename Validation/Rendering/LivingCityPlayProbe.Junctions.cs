@@ -192,6 +192,7 @@ namespace Orbis.Flat
             if(name=="LightRail")test=CheckLightRail();
             if(name=="Delta66")test=CheckDeltaRoads();
             if(name=="BridgeMouths")test=CheckBridgeMouths();
+            if(name=="Interchanges")test=CheckInterchanges();
             if(name=="FieldRoads")test=CheckFieldRoads();
             if(name=="ArchiveOpening")test=ArchiveOpening();
             if(name=="DeltaFresh")test=CheckDeltaRoads();
