@@ -331,7 +331,7 @@ namespace Orbis.Flat
                 if(ring.Timber)
                     foreach(var s in ring.Spans)
                     {
-                        if(s.Gate>=0)continue;
+                        if(s.Gate>=0 || layout.WallAt(s.Centre).TierOf(1)!=1)continue;
                         flats.Quad(P(s.Trace(0,1.5),.13f),P(s.Trace(1,1.5),.13f),
                             P(s.Trace(1,5),.13f),P(s.Trace(0,5),.13f),Ditch);
                     }
@@ -445,75 +445,7 @@ namespace Orbis.Flat
             SealPreview();
             BuildingCount = count;
 
-            // Both detail levels use exactly the same wall openings as the
-            // live street. Batch the near courses per existing culling cell.
-            var wallRegion=CityStreetHouses.RegionOf(family);
-            foreach(var ring in enclosures)
-            {
-                int tier=ring.Timber?1:ring.Wall.Era>=3?3:2;
-                float height=CityStreetRampartArt.Height(tier);
-                float half=ring.Timber?.31f:CityStreetRampartArt.Width(tier)*.5f;
-                var (stone,_,cap)=CityStreetRampartArt.Palette(wallRegion);
-                var wallCol=CityStreetCraft.Ink(ring.Timber?0x795236:stone);
-                var topCol=CityStreetCraft.Ink(ring.Timber?0xb88853:cap);
-                var sweeps=new Dictionary<Bucket,CityWallSweep>();
-                for(int i=0;i<ring.Spans.Count;i++)
-                {
-                    var span=ring.Spans[i];
-                    if(span.Gate>=0)continue;
-                    var bucket=BucketAt(span.Centre);
-                    if(!sweeps.TryGetValue(bucket,out var sweep))
-                        sweeps.Add(bucket,sweep=new CityWallSweep(tier,wallRegion,true));
-                    int spanCount=ring.Spans.Count;
-                    sweep.Add(ring.Spans,i,ring.Spans[(i+spanCount-1)%spanCount].Gate>=0,ring.Spans[(i+1)%spanCount].Gate>=0);
-                    var p0=StageOrigin+P(span.Trace(0,-half),0);
-                    var p1=StageOrigin+P(span.Trace(0,half),0);
-                    var q0=StageOrigin+P(span.Trace(1,-half),0);
-                    var q1=StageOrigin+P(span.Trace(1,half),0);
-                    var up=Vector3.up*height;
-                    var outward=P(span.Outside,0);
-                    shade.Project(P(span.Trace(0,0),0),P(span.Trace(1,0),0),height,default);
-                    bucket.ProxyBatch.Face(p0+up,p1+up,q1+up,q0+up,Vector3.up,topCol);
-                    bucket.ProxyBatch.Face(p0,q0,q0+up,p0+up,-outward,wallCol);
-                    bucket.ProxyBatch.Face(p1,q1,q1+up,p1+up,outward,wallCol);
-                }
-                foreach(var pair in sweeps)
-                {
-                    var mesh=pair.Value.Finish();
-                    meshes.Add(mesh);
-                    AddModel(pair.Key,mesh,Vector3.zero,Quaternion.identity,1f);
-                }
-                if(ring.Portals.Count==0)continue;
-                var gateway=CityStreetRampartArt.Make(WallPart.Gate,tier,wallRegion,true);
-                meshes.Add(gateway);
-                Mesh tower=null,pier=null;
-                foreach(var gate in ring.Portals)
-                {
-                    var bucket=BucketAt(gate.Centre);
-                    var at=P(gate.Centre,(float)layout.BridgeHeight(gate.Centre));
-                    var rot=Quaternion.LookRotation(-P(gate.Outside,0),Vector3.up);
-                    float width=(float)gate.Width;
-                    float stretch=width/(ring.Timber?5.5f:8.4f);
-                    AddModel(bucket,gateway,at,rot,new Vector3(stretch,1,1));
-                    shade.Plot(at,rot,new Vector3(width,height+3.1f,half*2+.6f),default);
-                    if(!ring.Timber)
-                    {
-                        if(gate.Compact && !pier){pier=CityWatchArt.Build(WatchPiece.Pier,tier,wallRegion,true);meshes.Add(pier);}
-                        if(!gate.Compact && !tower){tower=CityStreetRampartArt.Make(WallPart.GateTower,tier,wallRegion,true);meshes.Add(tower);}
-                    }
-                    float post=ring.Timber?.49f*stretch:gate.Compact?.63f:2.46f;
-                    for(int sign=-1;sign<=1;sign+=2)
-                    {
-                        var foot=at+rot*(Vector3.right*(sign*(width*.5f+post)));
-                        if(!ring.Timber)AddModel(bucket,gate.Compact?pier:tower,foot,rot,1f);
-                        bucket.ProxyBatch.Block(Matrix4x4.TRS(StageOrigin+foot,rot,Vector3.one),Vector3.zero,
-                            new Vector3(2*post,height+2,ring.Timber?1.86f:gate.Compact?3.5f:6.7f),false,wallCol,topCol);
-                    }
-                    var lintel=StageOrigin+at+Vector3.up*(ring.Timber?4.33f:height+1.1f);
-                    bucket.ProxyBatch.Block(Matrix4x4.TRS(lintel,rot,Vector3.one),Vector3.zero,
-                        new Vector3(width+.7f,ring.Timber?1.2f:2.8f,ring.Timber?2.4f:half*2+.8f),true,wallCol,topCol);
-                }
-            }
+            FurnishEnclosures(enclosures,layout);
             FurnishRail();
             SealGroundShadows();
             foreach (var bucket in buckets.Values)
@@ -546,6 +478,126 @@ namespace Orbis.Flat
                 }
             }
             ModelCount += facilityDraws.Count;
+        }
+
+        // Both detail levels and their ground shadows read the same ledger as
+        // the live street. A single enclosure can have three different tiers.
+        void FurnishEnclosures(List<CityStreetWallPlan> rings,CityLayout layout)
+        {
+            if(rings.Count==0)return;
+            var region=CityStreetHouses.RegionOf(family);
+            var (stone,baseStone,cap)=CityStreetRampartArt.Palette(region);
+            var parts=new Dictionary<(WallPart? part,int tier),Mesh>();
+            // A compact stone gate reuses the watch pier instead of a tower.
+            Mesh GatePart(WallPart? part,int tier)
+            {
+                if(parts.TryGetValue((part,tier),out var mesh))return mesh;
+                mesh=part.HasValue ? CityStreetRampartArt.Make(part.Value,tier,region,true) :
+                    CityWatchArt.Build(WatchPiece.Pier,tier,region,true);
+                meshes.Add(mesh);
+                return parts[(part,tier)]=mesh;
+            }
+            foreach(var ring in rings)
+            {
+                int rated=ring.Timber?1:ring.Wall.Era>=3?3:2;
+                var sweeps=new Dictionary<Bucket,CityWallSweep>();
+                int n=ring.Spans.Count;
+                for(int i=0;i<n;i++)
+                {
+                    var span=ring.Spans[i];
+                    if(span.Gate>=0)continue;
+                    var bucket=BucketAt(span.Centre);
+                    if(!sweeps.TryGetValue(bucket,out var sweep))
+                        sweeps.Add(bucket,sweep=new CityWallSweep(rated,region,true));
+                    var course=layout.WallAt(span.Centre);
+                    int tier=course.TierOf(rated);
+                    bool Seal(CityStreetWallPlan.Span neighbour)
+                    {
+                        if(neighbour.Gate>=0)return true;
+                        var adjacent=layout.WallAt(neighbour.Centre);
+                        return adjacent.TierOf(rated)!=tier || adjacent.Height<course.Height;
+                    }
+                    bool start=Seal(ring.Spans[(i+n-1)%n]),end=Seal(ring.Spans[(i+1)%n]);
+                    sweep.Add(ring.Spans,i,start,end,course);
+                    float height=CityStreetRampartArt.Height(tier)*course.Height;
+                    float half=tier==1?.31f:CityStreetRampartArt.Width(tier)*.5f;
+                    var wallCol=CityStreetCraft.Ink(tier==1?0x795236:height<1.075f?baseStone:stone);
+                    var topCol=CityStreetCraft.Ink(tier==1?0xb88853:cap);
+                    var p0=StageOrigin+P(span.Trace(0,-half),0);
+                    var p1=StageOrigin+P(span.Trace(0,half),0);
+                    var q0=StageOrigin+P(span.Trace(1,-half),0);
+                    var q1=StageOrigin+P(span.Trace(1,half),0);
+                    var up=Vector3.up*height;
+                    var outward=P(span.Outside,0);
+                    var along=P(span.B-span.A,0);
+                    shade.Project(P(span.A,0),P(span.B,0),height,default);
+                    var proxy=bucket.ProxyBatch;
+                    proxy.Face(p0+up,p1+up,q1+up,q0+up,Vector3.up,topCol);
+                    proxy.Face(p0,q0,q0+up,p0+up,-outward,wallCol);
+                    proxy.Face(p1,q1,q1+up,p1+up,outward,wallCol);
+                    if(start)proxy.Face(p0,p1,p1+up,p0+up,-along,wallCol);
+                    if(end)proxy.Face(q0,q1,q1+up,q0+up,along,wallCol);
+                }
+                foreach(var pair in sweeps)
+                {
+                    var mesh=pair.Value.Finish();
+                    meshes.Add(mesh);
+                    AddModel(pair.Key,mesh,Vector3.zero,Quaternion.identity,1f);
+                }
+                foreach(var gate in ring.Portals)
+                {
+                    var bucket=BucketAt(gate.Centre);
+                    var at=P(gate.Centre,(float)layout.BridgeHeight(gate.Centre));
+                    var rot=Quaternion.LookRotation(-P(gate.Outside,0),Vector3.up);
+                    var course=layout.WallAt(gate.Centre);
+                    int tier=course.TierOf(rated);
+                    bool wood=tier==1,frame=course.FramedGate;
+                    float height=CityStreetRampartArt.Height(tier),depth=CityStreetRampartArt.Width(tier);
+                    float width=(float)gate.Width,stretch=width/(wood?5.5f:8.4f);
+                    var gateway=GatePart(frame?WallPart.GateFrame:WallPart.Gate,tier);
+                    AddModel(bucket,gateway,at,rot,new Vector3(stretch,1,1));
+                    var timber=CityStreetCraft.Ink(0x795236);
+                    var board=CityStreetCraft.Ink(0xb88853);
+                    var wallCol=wood?timber:CityStreetCraft.Ink(frame?baseStone:stone);
+                    var topCol=wood?board:CityStreetCraft.Ink(cap);
+                    // The temporary gantry supports the full-clearance lintel
+                    // independently of the stone courses under construction.
+                    float lintel=wood?(frame?4.42f:4.33f):height+(frame?1.14f:1.1f);
+                    if(frame)
+                    {
+                        for(int side=-1;side<=1;side+=2)
+                        for(int face=-1;face<=1;face+=2)
+                        {
+                            var foot=at+rot*new Vector3(side*(width*.5f+.31f*stretch),0,face*(depth*.5f+.195f));
+                            var size=new Vector3(.37f*stretch,lintel+.57f,.32f);
+                            Block(foot,size,false,timber,board);
+                            shade.Plot(foot,rot,size,default);
+                        }
+                        Block(at+Vector3.up*lintel,new Vector3(width+1.88f*stretch,.62f,depth+1.01f),false,timber,board);
+                    }
+                    else
+                    {
+                        Block(at+Vector3.up*lintel,new Vector3(width+.7f,gateway.bounds.max.y-lintel,
+                            wood?2.4f:depth+.8f),true,wallCol,topCol);
+                        shade.Plot(at,rot,new Vector3(width,gateway.bounds.max.y,depth+.6f),default);
+                    }
+                    if(wood && frame)continue;
+                    var pier=wood?null:GatePart(frame?WallPart.GatePierCourse:gate.Compact?(WallPart?)null:WallPart.GateTower,tier);
+                    float half=wood?.49f*stretch:gate.Compact?.63f:2.46f;
+                    float rise=wood?4.9f:frame?(height+1.55f)*course.Height:pier.bounds.max.y;
+                    var pierSize=new Vector3(2*half,rise,wood?1.86f:gate.Compact?3.5f:depth+3);
+                    for(int sign=-1;sign<=1;sign+=2)
+                    {
+                        var foot=at+rot*(Vector3.right*(sign*(width*.5f+half)));
+                        if(!wood)AddModel(bucket,pier,foot,rot,frame?pierSize:Vector3.one);
+                        Block(foot,pierSize,false,wallCol,topCol);
+                        shade.Plot(foot,rot,pierSize,default);
+                    }
+                    void Block(Vector3 foot,Vector3 size,bool gabled,Color32 side,Color32 top)=>
+                        bucket.ProxyBatch.Block(Matrix4x4.TRS(StageOrigin+foot,rot,Vector3.one),
+                            Vector3.zero,size,gabled,side,top);
+                }
+            }
         }
 
         Bucket BucketAt(CityPoint p)
