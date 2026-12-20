@@ -162,6 +162,45 @@ namespace Orbis.Flat
 
         public bool Blocked(CityPoint a, CityPoint b, double halfWidth) => FirstHit(a,b,halfWidth)!=null;
 
+        // A frontage can look across a whole district to the next
+        // regional waypoint. A diagonal's bounding box includes most of
+        // the town. This boolean query walks the ribbon instead. Callers
+        // needing the identity of the first obstacle still use FirstHit.
+        public bool BlocksApproach(CityPoint a,CityPoint b,double radius)
+        {
+            const double eps=1e-6;
+            double dx=b.X-a.X,dy=b.Y-a.Y;
+            // A point query and a short local lane both fit in a handful of
+            // bins. Keep the original allocation-free lookup for those.
+            if(radius<0 || Math.Abs(dx)<Cell*2 || Math.Abs(dy)<Cell*2)
+                return Blocked(a,b,radius);
+            double lo=Math.Min(a.X,b.X)-radius,hi=Math.Max(a.X,b.X)+radius;
+            double south=Math.Min(a.Y,b.Y)-radius,north=Math.Max(a.Y,b.Y)+radius;
+            int x0=Math.Max(left,Bin(lo)),x1=Math.Min(right,Bin(hi));
+            int y0=Math.Max(bottom,Bin(south)),y1=Math.Min(top,Bin(north));
+            if(x1<x0 || y1<y0)return false;
+            int sx=dx>0?1:-1,sy=dy>0?1:-1;
+            double pad=radius+eps;
+            for(int x=sx>0?x0:x1;x>=x0 && x<=x1;x+=sx)
+            {
+                // Every contact has a centreline point in this column
+                // expanded by the radius. Its ordinate lies between the
+                // two clipped ends, plus at most the same radius.
+                double aY=a.Y+dy*Math.Clamp((x*Cell-pad-a.X)/dx,0,1);
+                double bY=a.Y+dy*Math.Clamp(((x+1)*Cell+pad-a.X)/dx,0,1);
+                int from=Math.Max(y0,Bin(Math.Min(aY,bY)-pad));
+                int until=Math.Min(y1,Bin(Math.Max(aY,bY)+pad));
+                for(int y=sy>0?from:until;y>=from && y<=until;y+=sy)
+                {
+                    if(!occupied.TryGetValue((x,y),out var list))continue;
+                    foreach(var parcel in list)
+                        if(parcel.Overlaps(lo,hi,south,north) && CityGeometry.TouchesParcel(a,b,radius,parcel.Roof))
+                            return true;
+                }
+            }
+            return false;
+        }
+
         // A protected courtyard can be entirely inside a face without
         // touching its boundary. Test each nearby footprint only once.
         internal bool Occupies(IReadOnlyList<CityPoint> face)

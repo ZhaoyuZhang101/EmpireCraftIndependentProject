@@ -23,8 +23,7 @@ namespace Orbis.Flat
             double radius=Math.Max(half+.28,1.35);
             bool Clear(CityPoint at)
             {
-                if(RoadObstacle(at,target,radius)!=null || Curtains?.Blocked(at,target,radius)==true)return false;
-                return true;
+                return !BlocksApproach(at,target,radius) && Curtains?.BlocksApproach(at,target,radius)!=true;
             }
             // A gate remains preferable while it is a true outer portal.
             foreach(var gate in gates)
@@ -147,8 +146,8 @@ namespace Orbis.Flat
                 return new CityPoint(q.x,q.y);
             }
             double margin=width+.35;
-            bool Clear(CityPoint u,CityPoint v) => access.Curtains?.Blocked(u,v,margin)!=true &&
-                access.RoadObstacle(u,v,margin)==null;
+            bool Clear(CityPoint u,CityPoint v) => access.Curtains?.BlocksApproach(u,v,margin)!=true &&
+                !access.BlocksApproach(u,v,margin);
             int lo=path.Count,hi=-1;
             var start=Local(path[0]);
             for(int i=1;i<path.Count;i++)

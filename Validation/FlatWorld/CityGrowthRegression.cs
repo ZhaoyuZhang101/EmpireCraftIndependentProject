@@ -236,6 +236,38 @@ internal static class CityGrowthRegression
             Check(parcels.Blocked(root,root,width)==CityGeometry.TouchesParcel(root,root,width,house),
                 "vegetation exclusion changed at "+step);
         }
+        // Keep the old ordered search as the reference. Use roofs spanning
+        // multiple bins, clipped off-grid endpoints and approaches in both
+        // directions, including exact cell corners and empty diagonal gaps.
+        var town=new CityParcelIndex();
+        for(int i=0;i<320;i++)
+        {
+            var pivot=CityPoint.FromAngle(i*2.399963,50+(i*53)%640);
+            town.Add(CityGeometry.Quad(pivot,CityPoint.FromAngle(i*.73),i%25==0?52:6,8));
+        }
+        int hits=0,queries=0;
+        for(int i=0;i<2048;i++)
+        {
+            var a=CityPoint.FromAngle(i*.413,190+i%917);
+            var b=CityPoint.FromAngle(i*.566,70+(i*47)%3211);
+            if(i%4==0)a=new CityPoint(36*(i%43-21),36*((i*11)%43-21));
+            if(i%5==0)b=new CityPoint(-a.Y,-a.X);
+            if(i%7==0)b=a+x*190;
+            if(i%11==0)b=a;
+            double radius=i%3==0?0:i%13==0?38:.25*(1+i%25);
+            for(int j=0;j<2;j++)
+            {
+                var roof=town.FirstHit(a,b,radius);
+                bool blocked=town.BlocksApproach(a,b,radius);
+                Check(blocked==(roof!=null) && ReferenceEquals(roof,town.FirstHit(a,b,radius)),
+                    "district approach changed parcel result "+i+"/"+j);
+                if(blocked)hits++;
+                queries++;
+                (a,b)=(b,a);
+            }
+        }
+        Check(hits>0 && hits<queries,"district approach lacks a positive or negative control");
+        Console.WriteLine($"District approach clearance {queries} ordered comparisons, {hits} hits");
         Check(parcels.Blocked(centre,centre,0),"parcel point at house");
         Check(!parcels.Blocked(centre+u*14,centre+u*22,1.5),"unrelated parcel in same cell");
         foreach(var cls in new[]{StreetClass.Street,StreetClass.Lane,StreetClass.Rail,StreetClass.Trunk})
