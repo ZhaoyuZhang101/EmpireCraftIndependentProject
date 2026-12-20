@@ -46,6 +46,8 @@ internal static class CityBoulevardRegression
     {
         CheckClippedBypass();
         CheckUnservedFragments();
+        CheckNewDistricts();
+        CheckFoundingCorners();
         CheckOccupiedWard();
         CheckOutletWard();
         CheckWardAprons();
@@ -485,6 +487,137 @@ internal static class CityBoulevardRegression
         public bool IsSea(double x,double y)=>IsWater(x,y);
         public bool StopRoad(double x,double y)=>Limit=="border" && x>34 && x<42;
         public bool IsSteep(double x,double y)=>Limit=="cliff" && x>34 && x<42;
+    }
+
+    // No lot should be issued before its new grid has an approach. A
+    // larger but disconnected proposal cannot replace the established core.
+    static void CheckNewDistricts()
+    {
+        foreach(string mode in new[]{"clear","dense","wide","station","historic","founded","bridge",
+            "reserve","water","border","cliff","inner","funded","arch","across","rail","old-site","twin"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var land=new WardTerrain{Limit=mode};
+            land.StreetGround=mode=="inner"?new WardTerrain{Limit="water"}:land;
+            var site=new CitySite{Terrain=land,HalfExtent=440,Seed=16,
+                FoundingSizes=mode=="old-site"?null:CitySizes.Default};
+            var city=new CityGrowth(site){Era=4};
+            var g=city.Graph;
+            g.PlanEra=4;g.Generation=3;
+            void Road(CityPoint p,CityPoint q,StreetClass kind,byte era)=>
+                g.InsertSurveyed(reverse?q:p,reverse?p:q,kind,era);
+            var north=new CityPoint(0,135);var south=new CityPoint(0,-135);
+            Road(north,default,StreetClass.Arterial,2);Road(default,south,StreetClass.Arterial,2);
+            city.Walls.Add(new CityWall{Demolished=mode!="arch",RingStreet=new(){north,default,south}});
+            g.Generation++;
+            var a=new CityPoint(mode=="wide"?199:82,0);var b=a+new CityPoint(68,0);
+            Road(a,b,StreetClass.Street,(byte)(mode=="founded"?1:4));
+            var proposal=g.Edges.Last();
+            int root=g.NodeAt(default),head=g.NodeAt(a);
+            if(mode=="dense")
+            {
+                Road(b,b+new CityPoint(0,70),StreetClass.Street,4);
+                Road(a,a+new CityPoint(0,70),StreetClass.Street,4);
+            }
+            if(mode=="historic")proposal.Born--;
+            if(mode=="station")city.Station=b;
+            if(mode=="bridge")proposal.Bridge=true;
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(
+                CityGeometry.Quad(b,new CityPoint(1,0),5,5));
+            if(mode=="funded")site.ReserveRightOfWay(b,b+new CityPoint(20,0),3);
+            if(mode=="across")site.ReserveRightOfWay(new CityPoint(36,-225),new CityPoint(36,225),3);
+            if(mode=="rail")Road(b,b+new CityPoint(0,80),StreetClass.Rail,4);
+            if(mode=="twin")city.Site.Twins=new[]{new CityTwinJoin{Centre=b}};
+            var before=g.Encode();
+            city.ConnectNewDistricts();
+            if(mode=="clear" || mode=="dense")
+            {
+                if(!proposal.Alive || !g.Connected(root,head) ||
+                   !g.Edges.Any(e=>e.Alive && e.Class==StreetClass.Street && e.Era==4 &&
+                        (e.A==root && e.B==head || e.A==head && e.B==root)))
+                    throw new Exception("no dry vehicle approach to "+mode);
+            }
+            else if(mode is "wide" or "water" or "border" or "cliff" or "inner" or "across")
+            {
+                if(proposal.Alive || g.Degree(head)!=0 || g.Degree(root)!=2 || g.Edges.Count(e=>e.Alive)!=2)
+                    throw new Exception("unserved lots on "+mode);
+            }
+            else if(!before.SequenceEqual(g.Encode()))throw new Exception("changed protected survey "+mode);
+            var saved=g.Encode();
+            city.Era=5;g.PlanEra=5;g.Generation++;
+            city.ConnectNewDistricts();
+            if(!saved.SequenceEqual(g.Encode()) || !saved.SequenceEqual(CityStreetGraph.Decode(saved).Encode()))
+                throw new Exception("district changed on later survey "+mode);
+        }
+    }
+
+    // Two empty overruns can survive a turn at the boundary after both
+    // founding streets are cut. Keep every paid, occupied or connected tip.
+    static void CheckFoundingCorners()
+    {
+        foreach(string mode in new[]{"clear","short","wide","rail","bridge","lot","building","station",
+            "reserve","gate","market","funded","water","cliff","border","inner","third","past","twin"})
+        foreach(int sign in new[]{-1,1})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var land=new WardTerrain{Limit=mode};
+            land.StreetGround=mode=="inner"?new WardTerrain{Limit="water"}:land;
+            var city=new CityGrowth(new CitySite{Terrain=land,HalfExtent=600}){Era=5};
+            city.Walls.Add(new CityWall{Demolished=mode!="gate",RingStreet=new(){default,new CityPoint(-210,0)}});
+            var g=city.Graph;g.Generation=6;
+            var layout=new CityLayout();
+            var hub=new CityPoint(49,219*sign);
+            var u=new CityPoint(0,-sign);var v=new CityPoint(-1,0);
+            var inner=hub+u*7;var outer=hub+v*22;
+            var p=hub+u*(mode=="short"?50:155);var q=hub+v*135;
+            var x=hub-u*(mode=="wide"?52:11);var y=hub-v*14;
+            var arc=hub+(u+v)*12;
+            void Road(CityPoint a,CityPoint b,StreetClass kind,byte era=0)=>
+                g.InsertSurveyed(reverse?b:a,reverse?a:b,kind,era);
+            Road(p,inner,StreetClass.Arterial);Road(inner,hub,StreetClass.Arterial);
+            Road(q,outer,StreetClass.Trunk);Road(outer,hub,StreetClass.Arterial);
+            Road(hub,x,StreetClass.Street);Road(hub,y,StreetClass.Street,(byte)(mode=="past"?1:0));
+            int old=g.NodeAt(hub);
+            if(mode=="rail")Road(arc+v*3,arc-v*3,StreetClass.Rail,4);
+            if(mode=="third")Road(x,x+v*80,StreetClass.Street,2);
+            if(mode=="bridge")g.Edges[2].Bridge=true;
+            if(mode=="lot")layout.Lots.Add(new CityLot{Zone=CityZone.Industry,Outline=CityGeometry.Quad(x,u,3,4).ToList()});
+            if(mode=="building")layout.Facilities.Add(new CityBuilding{Centre=arc,Kind=CityBuildingKind.Workshop,
+                Footprint=CityGeometry.Quad(arc,u,4,4)});
+            if(mode=="station")city.Station=x;
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(x,u,3,3));
+            if(mode=="market")city.Site.Trunks.Add(new[]{default(CityPoint),y});
+            if(mode=="funded")city.Site.ReserveRightOfWay(x,x-u*80,2);
+            if(mode=="twin")city.Site.Twins=new[]{new CityTwinJoin{Centre=y}};
+            var before=g.Encode();
+            layout.FinishOutlets(city,Property());
+            CityParcelIndex Property()
+            {
+                var result=new CityParcelIndex();
+                foreach(var b in layout.Facilities)result.Add(b.Footprint);
+                return result;
+            }
+            if(mode!="clear")
+            {
+                if(!before.SequenceEqual(g.Encode()))throw new Exception("lost protected founding turn "+mode);
+                continue;
+            }
+            var turns=g.Edges.Where(e=>e.Alive && e.Era==5 && e.Class==StreetClass.Arterial).ToArray();
+            if(g.Degree(old)!=0 || g.FindNode(x,.1)>=0 || g.FindNode(y,.1)>=0 ||
+               turns.Length!=11 || turns.Any(e=>e.Bridge || (g.PA(e)-g.PB(e)).Length>6) ||
+               g.Degree(g.FindNode(p,.1))!=1 || g.Degree(g.FindNode(q,.1))!=1 ||
+               g.Edges.Count(e=>e.Alive)!=13)throw new Exception("empty founding cross still protrudes");
+            foreach(var n in g.Nodes.Where(t=>g.Degree(t.Id)==2))
+            {
+                var pair=n.Edges.Where(id=>g.Edges[id].Alive).Select(id=>g.Edges[id]).ToArray();
+                if(g.BendRadius(n.Id,pair[0],pair[1])<40)
+                    throw new Exception("tight founding turn on former cross street");
+            }
+            var bytes=g.Encode();
+            if(layout.FinishOutlets(city,Property())!=0 || !bytes.SequenceEqual(g.Encode()) ||
+                !bytes.SequenceEqual(CityStreetGraph.Decode(bytes).Encode()))
+                throw new Exception("founding turn shifted on reprint");
+        }
     }
 
     // A single street with an inhabited block needs a way in. Keep the

@@ -217,8 +217,24 @@ namespace Orbis.Flat
                     return false;
                 }
             }
-            if(retained>1 && largest>=3)
+            if(retained>1 && (draft || largest>=3))
             {
+                // A dense new grid is sometimes larger than the previous
+                // settlement. Use the nearest established approach as the
+                // origin, independent of proposal size or insertion order.
+                if(draft)
+                {
+                    double nearest=double.MaxValue;
+                    foreach(var e in g.Edges)
+                    {
+                        if(!e.Alive || e.Class==StreetClass.Rail ||
+                           e.Era>=4 && e.Born==g.Generation)continue;
+                        double d=CityGeometry.SegmentDistance(city.Site.Centre,g.PA(e),g.PB(e),out _);
+                        if(d>=nearest)continue;
+                        main=district[e.A];nearest=d;
+                        if(nearest<CityStreetGraph.NodeEps)break;
+                    }
+                }
                 int joined=ConnectOccupiedWards(city,property,district,main,draft);
                 unjoined=joined<retained-1;
                 return retired+joined;

@@ -59,8 +59,13 @@ namespace Orbis.Flat
                     if(!e.Alive)continue;
                     if(e.Era<4 || e.Born!=g.Generation || e.Bridge ||
                        e.Class==StreetClass.Rail || e.Class==StreetClass.Trunk)return false;
-                    if(e.A==n && (g.Reserves?.Blocked(g.PA(e),g.PB(e),g.PavedHalfWidth(e.Class)+1)==true ||
-                       CityGeometry.SegmentDistance(city.Site.Centre,g.PA(e),g.PB(e),out _)<32))return false;
+                    if(e.A!=n)continue;
+                    var a=g.PA(e);var b=g.PB(e);
+                    double width=g.PavedHalfWidth(e.Class)+1;
+                    if(city.RimReserved(a,b,width,null,null,this) || g.GateApproaches?.Contains(e.Id)==true ||
+                       CityGeometry.SegmentDistance(city.Site.Centre,a,b,out _)<32 ||
+                       city.Site.Interferes(CityGeometry.Quad((a+b)*.5,(b-a).Normalized,(b-a).Length*.5,width)))
+                        return false;
                 }
                 return true;
             }
@@ -304,6 +309,8 @@ namespace Orbis.Flat
                     }
                     return false;
                 }
+                if(draft && city.Site.Interferes(CityGeometry.Quad((a+b)*.5,(b-a).Normalized,(b-a).Length*.5,half)))
+                    return false;
                 if(property.Blocked(a,b,half) || lots.Blocked(a,b,half) && !WithinApron() ||
                    g.Reserves?.Blocked(a,b,half)==true || heritageIndex?.Blocked(a,b,half)==true ||
                    city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<30)return false;

@@ -84,6 +84,111 @@ namespace Orbis.Flat
             }
         }
 
+        // Two founding axes sometimes cross just before both are stopped
+        // by the municipal survey. Only an unoccupied, unpromised pair of
+        // short overruns can give way to a single through avenue. Preserve
+        // the two approaches up to their real tangencies, including age.
+        int RoundFoundingCorners(CityGrowth city,CityParcelIndex built)
+        {
+            var g=city.Graph;
+            if(g.Survey==null || city.Site.Twins.Length!=0 || city.Walls.Count==0)return 0;
+            foreach(var wall in city.Walls)if(!wall.Demolished)return 0;
+            const StreetClass kind=StreetClass.Arterial;
+            double half=g.PavedHalfWidth(kind);
+            int made=0,original=g.Nodes.Count;
+            CityParcelIndex parcels=null;
+            for(int hub=0;hub<original;hub++)
+            {
+                if(g.Degree(hub)!=4 || (g.P(hub)-city.Site.Centre).Length<115)continue;
+                StreetEdge first=null,second=null,tip=null,other=null;
+                foreach(int id in g.Nodes[hub].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!Inherited(e))continue;
+                    if(e.Class==kind)
+                    {
+                        if(first==null)first=e;else second=e;
+                    }
+                    else if(e.Class==StreetClass.Street && g.Degree(Far(e,hub))==1 &&
+                        (g.PA(e)-g.PB(e)).Length<=half*2)
+                    {
+                        if(tip==null)tip=e;else other=e;
+                    }
+                }
+                if(second==null || other==null)continue;
+                var h=g.P(hub);
+                int i=Far(first,hub),j=Far(second,hub);
+                var left=Continuation(first,i);var right=Continuation(second,j);
+                if(left==null || right==null || left==right)continue;
+                var a=g.P(i);var b=g.P(j);
+                var p=g.P(Far(left,i));var q=g.P(Far(right,j));
+                var u=(p-a).Normalized;var v=(q-b).Normalized;
+                var x=g.P(Far(tip,hub));var y=g.P(Far(other,hub));
+                if(Math.Abs(CityPoint.Dot(u,v))>.20 || CityPoint.Dot((a-h).Normalized,u)<.99 ||
+                   CityPoint.Dot((b-h).Normalized,v)<.99)continue;
+                if(CityPoint.Dot((x-h).Normalized,u)>-.99)(x,y)=(y,x);
+                if(CityPoint.Dot((x-h).Normalized,u)>-.99 || CityPoint.Dot((y-h).Normalized,v)>-.99)continue;
+                double cross=CityPoint.Cross(u,v);
+                var corner=a+u*(CityPoint.Cross(b-a,v)/cross);
+                const double radius=CityGrowth.AvenueMinimum+1;
+                double angle=Math.Acos(-CityPoint.Dot(u,v)),reach=radius*Math.Tan(angle*.5);
+                var start=corner+u*reach;var end=corner+v*reach;
+                if((corner-h).Length>3 || CityPoint.Dot(start-a,u)<1 || CityPoint.Dot(end-b,v)<1 ||
+                   CityPoint.Dot(p-start,u)<2*half+1 || CityPoint.Dot(q-end,v)<2*half+1)continue;
+                if(Reserved(h,x,half+11) || Reserved(h,y,half+11) || Reserved(h,a,half+11) ||
+                   Reserved(h,b,half+11) || Reserved(a,start,g.PavedHalfWidth(left.Class)+11) ||
+                   Reserved(b,end,g.PavedHalfWidth(right.Class)+11))continue;
+                int sign=-Math.Sign(cross);
+                var centre=start-u.Perp*(sign*radius);
+                int steps=(int)Math.Ceiling(radius*angle/6);
+                var line=new CityPoint[steps+1];
+                line[0]=start;
+                for(int k=1;k<=steps;k++)
+                    line[k]=k==steps?end:centre+(start-centre).Rotate(sign*angle*k/steps);
+                if(!ClearAvenueBend(city,built,ref parcels,line,kind,
+                    e=>e==first || e==second || e==tip || e==other || e==left || e==right,Reserved))continue;
+                Trim(left,i,start);Trim(right,j,end);
+                first.Alive=second.Alive=tip.Alive=other.Alive=false;
+                for(int k=1;k<=steps;k++)g.InsertSurveyed(line[k-1],line[k],kind,5);
+                made++;
+            }
+            return made;
+
+            bool Inherited(StreetEdge e)=>e.Alive && e.Era==0 && !e.Bridge &&
+                g.GateApproaches?.Contains(e.Id)!=true && !SurveyedOutlet(e.Id,out _);
+            int Far(StreetEdge e,int n)=>e.A==n?e.B:e.A;
+            StreetEdge Continuation(StreetEdge arm,int at)
+            {
+                if(g.Degree(at)!=2)return null;
+                foreach(int id in g.Nodes[at].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(e!=arm && Inherited(e) && e.Class>=kind && e.Class<StreetClass.Rail)return e;
+                }
+                return null;
+            }
+            bool Reserved(CityPoint a,CityPoint b,double width)
+            {
+                if(city.RimReserved(a,b,width,built,heritageIndex,this) ||
+                   city.Site.Interferes(CityGeometry.Quad((a+b)*.5,(b-a).Normalized,(b-a).Length*.5,width)))return true;
+                parcels??=AvenueParcels();
+                return parcels.Blocked(a,b,width);
+            }
+            void Trim(StreetEdge stem,int inside,CityPoint at)
+            {
+                int cut=g.Split(stem.Id,at);
+                foreach(int id in g.Nodes[cut].Edges)
+                    if(Far(g.Edges[id],cut)==inside)g.Edges[id].Alive=false;
+            }
+        }
+
+        CityParcelIndex AvenueParcels()
+        {
+            var index=new CityParcelIndex();
+            foreach(var plot in Lots)if(plot.Outline?.Count>=3)index.Add(plot.Outline.ToArray());
+            return index;
+        }
+
         // A bay or a change of planning grid can clip both avenues
         // before the same corner. Round the turn wherever it fits. A
         // narrow strip of dry bank can instead carry a two-lane street.
@@ -216,47 +321,49 @@ namespace Orbis.Flat
                 return null;
             }
 
-            bool Free(CityPoint[] line,StreetEdge stem,StreetEdge peer,StreetClass paving)
+            bool Free(CityPoint[] line,StreetEdge stem,StreetEdge peer,StreetClass paving)=>
+                ClearAvenueBend(city,built,ref parcels,line,paving,e=>e==stem || e==peer);
+        }
+
+        bool ClearAvenueBend(CityGrowth city,CityParcelIndex built,ref CityParcelIndex parcels,
+            CityPoint[] line,StreetClass paving,Predicate<StreetEdge> follows,
+            Func<CityPoint,CityPoint,double,bool> reserved=null)
+        {
+            var g=city.Graph;
+            parcels??=AvenueParcels();
+            double verge=g.PavedHalfWidth(paving)+.55;
+            for(int j=1;j<line.Length;j++)
             {
-                if(parcels==null)
+                var a=line[j-1];var b=line[j];
+                if(reserved?.Invoke(a,b,verge)==true || built.Blocked(a,b,verge) || parcels.Blocked(a,b,verge) ||
+                    g.Reserves?.Blocked(a,b,verge)==true || heritageIndex?.Blocked(a,b,verge)==true ||
+                    city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<30 ||
+                    !CityAvenueConnections.DryShoulders(g,a,b,paving))return false;
+                foreach(int id in g.EdgesNear(a,b,verge+18))
                 {
-                    parcels=new CityParcelIndex();
-                    foreach(var plot in Lots)if(plot.Outline?.Count>=3)parcels.Add(plot.Outline.ToArray());
+                    var e=g.Edges[id];
+                    if(follows(e))continue;
+                    var left=g.PA(e);var right=g.PB(e);
+                    double gap=verge+g.PavedHalfWidth(e.Class);
+                    if(CityGeometry.Intersect(a,b,left,right,out _,out _) ||
+                        CityGeometry.SegmentDistance(left,a,b,out _)<gap ||
+                        CityGeometry.SegmentDistance(right,a,b,out _)<gap ||
+                        CityGeometry.SegmentDistance(a,left,right,out _)<gap ||
+                        CityGeometry.SegmentDistance(b,left,right,out _)<gap)return false;
                 }
-                double verge=g.PavedHalfWidth(paving)+.55;
-                for(int j=1;j<line.Length;j++)
+                var edge=(b-a).Normalized.Perp*verge;
+                int steps=(int)Math.Ceiling((b-a).Length);
+                for(int k=0;k<=steps;k++)
+                for(int side=-2;side<=2;side++)
                 {
-                    var a=line[j-1];var b=line[j];
-                    if(built.Blocked(a,b,verge) || parcels.Blocked(a,b,verge) ||
-                        g.Reserves?.Blocked(a,b,verge)==true || heritageIndex?.Blocked(a,b,verge)==true ||
-                        city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<30 ||
-                        !CityAvenueConnections.DryShoulders(g,a,b,paving))return false;
-                    foreach(int id in g.EdgesNear(a,b,verge+18))
-                    {
-                        var e=g.Edges[id];
-                        if(e==stem || e==peer)continue;
-                        var left=g.PA(e);var right=g.PB(e);
-                        double gap=verge+g.PavedHalfWidth(e.Class);
-                        if(CityGeometry.Intersect(a,b,left,right,out _,out _) ||
-                            CityGeometry.SegmentDistance(left,a,b,out _)<gap ||
-                            CityGeometry.SegmentDistance(right,a,b,out _)<gap ||
-                            CityGeometry.SegmentDistance(a,left,right,out _)<gap ||
-                            CityGeometry.SegmentDistance(b,left,right,out _)<gap)return false;
-                    }
-                    var edge=(b-a).Normalized.Perp*verge;
-                    int steps=(int)Math.Ceiling((b-a).Length);
-                    for(int k=0;k<=steps;k++)
-                    for(int side=-2;side<=2;side++)
-                    {
-                        var at=CityPoint.Lerp(a,b,(double)k/steps)+edge*(.5*side);
-                        if(!city.Field.Inside(at) || !Dry(g.Survey,at) ||
-                           city.Site.Terrain is ICityGroundLimits region && region!=g.Survey && !Dry(region,at) ||
-                           g.Survey is ICityRoadSurvey detail && detail.StreetGround!=null &&
-                           detail.StreetGround!=g.Survey && !Dry(detail.StreetGround,at))return false;
-                    }
+                    var at=CityPoint.Lerp(a,b,(double)k/steps)+edge*(.5*side);
+                    if(!city.Field.Inside(at) || !Dry(g.Survey,at) ||
+                       city.Site.Terrain is ICityGroundLimits region && region!=g.Survey && !Dry(region,at) ||
+                       g.Survey is ICityRoadSurvey detail && detail.StreetGround!=null &&
+                       detail.StreetGround!=g.Survey && !Dry(detail.StreetGround,at))return false;
                 }
-                return true;
             }
+            return true;
 
             bool Dry(ICityGroundLimits map,CityPoint at)=>!map.StopRoad(at.X,at.Y) &&
                 !map.IsWater(at.X,at.Y) && !map.IsSteep(at.X,at.Y);

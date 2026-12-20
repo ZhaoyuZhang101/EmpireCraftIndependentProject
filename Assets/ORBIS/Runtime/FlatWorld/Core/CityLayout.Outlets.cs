@@ -292,6 +292,7 @@ namespace Orbis.Flat
                     (outlets??=new Dictionary<int,CityPoint>())[id]=g.P(start);
                 }
             }
+            changed+=RoundFoundingCorners(city,property);
             var publicLinks=CityStreetInk.FoundingLinks(g);
             if(publicLinks!=null)
                 foreach(int id in publicLinks)
