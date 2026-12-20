@@ -104,7 +104,7 @@ namespace Orbis.Flat
                 return;
             }
             string culture = focus.ArchitectureFamily ?? focus.Family ?? "";
-            if (!ReferenceEquals(plan, next) || family != culture || site?.Key != focus.Key)
+            if (family!=culture || site?.Key!=focus.Key || site.City!=focus.City || !FollowPublication(next,town))
             {
                 SuspendStreet();
                 ResetPlan();
@@ -425,6 +425,9 @@ namespace Orbis.Flat
 
         void ResetPlan()
         {
+            pendingPublication=bakingPublication=null;
+            publishingParcels=null;
+            retainedShifts.Clear();
             FinishEntrance();
             groups.Clear();
             blocks.Clear();

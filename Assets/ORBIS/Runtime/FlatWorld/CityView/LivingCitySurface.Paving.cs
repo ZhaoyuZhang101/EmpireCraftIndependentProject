@@ -175,7 +175,8 @@ namespace Orbis.Flat
                     streetBed && BedContains(reach) && Matches(surveyed);
                 if(bakingLodOnly && (low!=bakingLow && districtOwner!=null || !wholePlan && !BedContains(reach)))
                     cancelled=true;
-                bool publish=baking.IsCompletedSuccessfully && !cancelled && Matches(inFlight);
+                bool publish=baking.IsCompletedSuccessfully && !cancelled && Matches(inFlight) &&
+                    (bakingPublication==null || pendingPublication!=null);
                 if (publish)
                 {
                     Mesh replacement;
@@ -190,6 +191,7 @@ namespace Orbis.Flat
                     // walking simulations. Keep the published objects and IDs.
                     if(!bakingLodOnly)
                     {
+                        if(bakingPublication!=null)InstallPublication(bakingPublication,true);
                         warmPavingAt=Time.frameCount+4;
                         JoinedSpans=baking.Result.JoinedSpans;
                         if(districtOwner==null && plan.Era>=4)
@@ -279,6 +281,8 @@ namespace Orbis.Flat
                 }
                 else if(baking.IsCompletedSuccessfully)baking.Result.ReturnStaging();
                 bakingParcels=null;
+                bakingPublication=null;
+                publishingParcels=null;
                 if(fineAhead!=null)
                 {
                     // This companion is valid only for the exact coarse job
@@ -302,7 +306,7 @@ namespace Orbis.Flat
             }
             if (baking != null || pavingFailed) return;
             bool same=Matches(surveyed);
-            if (streetBed && (wholePlan || BedContains(reach)))
+            if (pendingPublication==null && streetBed && (wholePlan || BedContains(reach)))
             {
                 if(same)
                 {
@@ -351,11 +355,13 @@ namespace Orbis.Flat
                 bakingCoverage=bedCoverage;
             }
             bakingLow=low;
-            var snapshot = plan;
+            bakingPublication=pendingPublication;
+            var snapshot = bakingPublication??plan;
             int key=site.Key;
             var joins=inFlight=same?surveyed:connected.ToArray();
             var storage=(districtOwner??this).streetBuffers??=new CityStreetPaving.StagingPool();
             var parcels=bakingParcels=snapshot.Era>=5 ? (districtOwner??this).Roads?.StreetMaps?.Access(key)?.Parcels : null;
+            if(bakingPublication!=null)publishingParcels=parcels??Roads?.StreetMaps?.Access(key)?.Parcels;
             CityStreetPaving restored=null;
             // Zooming out often starts a wider survey which outlives
             // the screen. Keep the initial, smaller sheet reserved until

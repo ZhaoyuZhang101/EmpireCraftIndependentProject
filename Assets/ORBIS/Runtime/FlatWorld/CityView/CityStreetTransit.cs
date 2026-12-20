@@ -143,7 +143,7 @@ namespace Orbis.Flat
         static CityPoint P(Vector2 p)=>new(p.x,p.y);
         readonly AstarPath engine;
         readonly CityStreetGraph streets;
-        readonly CityParcelIndex lots;
+        CityParcelIndex lots;
         PointGraph graph;
         readonly List<Lane> entries=new();
         sealed class LaneNode : PointNode
@@ -532,9 +532,30 @@ namespace Orbis.Flat
             patrolLoop=null;
             Ready=true;
         }
+        // Recheck the same swept vehicle volume and boarding strip used
+        // by Survey. A fresh lot map must not send an existing bus into
+        // a building or allow a newly routed one to consult obsolete lots.
+        internal bool UpdateParcels(CityParcelIndex next)
+        {
+            if(next==null)return false;
+            if(next==lots)return true;
+            foreach(var line in Lines)
+                if(!Clear(line))return false;
+            if(patrolLoop!=null && !Clear(patrolLoop))return false;
+            lots=next;
+            return true;
+
+            bool Clear(Line line)
+            {
+                foreach(var stop in line.Stops)
+                    if(next.Blocked(P(stop.Kerb-stop.Ahead*2),P(stop.Kerb+stop.Ahead*3.6f),.6))return false;
+                return ClearRoute(line,next,false);
+            }
+        }
+
         // Lines follow this plan's lane centres. A new neighbouring pavement
         // does not reroute a bus. Only a door that lost its boarding surface
-        // needs a new stop survey. Wall, blockade and plan changes still tear
+        // needs a new stop survey. Wall, blockade and road changes still tear
         // down the entire service through their existing invalidation paths.
         internal bool UpdateFootways(List<(CityPoint a,CityPoint b,float room)> next)
         {
@@ -602,13 +623,18 @@ namespace Orbis.Flat
                 line.NoteApproach(a.Id,a.B);
             }
             if(line.Length<76 || line.Length>1950) {shortRoad++;return null;}
+            if(!ClearRoute(line,lots,true)){unsafeRoad++;return null;}
+            return line;
+        }
+        bool ClearRoute(Line line,CityParcelIndex parcels,bool inspectRoad)
+        {
             for(float s=0;s<line.Length;s+=1.28f)
             {
                 line.Sample(s,out var at,out var dir);
                 var p=P(at);var d=P(dir)*3.22;
-                if(!streets.InPaving(p,-1.01) || lots.Blocked(p-d,p+d,1.22)) {unsafeRoad++;return null;}
+                if(inspectRoad && !streets.InPaving(p,-1.01) || parcels.Blocked(p-d,p+d,1.22))return false;
             }
-            return line;
+            return true;
         }
         public void Dispose()
         {
