@@ -229,9 +229,30 @@ namespace Orbis.Flat
             int n = NodeAt(at);
             if (n == e.A || n == e.B) return n;
             e.Alive = false;
-            Edges[AddEdge(e.A, n, e.Class, e.Era, OverWater(P(e.A),P(n),e.Bridge))].Born = e.Born;
-            Edges[AddEdge(n, e.B, e.Class, e.Era, OverWater(P(n),P(e.B),e.Bridge))].Born = e.Born;
+            Half(e.A,n);
+            Half(n,e.B);
             return n;
+
+            void Half(int a,int b)
+            {
+                bool bridge=OverWater(P(a),P(b),e.Bridge);
+                if(PlanEra>=4 && !bridge && !e.Bridge && e.Class!=StreetClass.Rail)
+                {
+                    // Adjacent cuts can snap to the same vertex. The common
+                    // chord belongs to the earlier street in either direction.
+                    int far=a==n?b:a;
+                    foreach(int id in Nodes[n].Edges)
+                    {
+                        var old=Edges[id];
+                        if(!old.Alive || old.Bridge || old.Class==StreetClass.Rail ||
+                            old.A!=far && old.B!=far)continue;
+                        if(old.Era>e.Era || old.Era==e.Era && old.Born>e.Born)
+                        {old.Class=e.Class;old.Era=e.Era;old.Born=e.Born;}
+                        return;
+                    }
+                }
+                Edges[AddEdge(a,b,e.Class,e.Era,bridge)].Born=e.Born;
+            }
         }
 
         public void Kill(Predicate<StreetEdge> which)

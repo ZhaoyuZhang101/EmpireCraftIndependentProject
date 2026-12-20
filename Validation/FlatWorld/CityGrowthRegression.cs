@@ -45,6 +45,38 @@ internal static class CityGrowthRegression
         public bool StopRoad(double x,double y)=>IsWater(x,y);
     }
 
+    // Two converging streets cross a third a few centimetres apart.
+    // NodeAt snaps the cuts to the same point, so the two split halves
+    // must not create a second, zero-angle street on that common chord.
+    static void CheckCoincidentSplits()
+    {
+        foreach(bool olderFirst in new[]{false,true})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var g=new CityStreetGraph();
+            var origin=default(CityPoint);
+            var a=new CityPoint(110,0);var b=new CityPoint(110,8);
+            void Set(bool old)
+            {
+                g.Generation=old?1:4;
+                var end=old?a:b;
+                g.Insert(reverse?end:origin,reverse?origin:end,
+                    old?StreetClass.Trunk:StreetClass.Arterial,(byte)(old?0:5));
+            }
+            Set(olderFirst);Set(!olderFirst);
+            g.Generation=5;
+            g.Insert(new CityPoint(.11,-48),new CityPoint(.11,49),StreetClass.Street,5);
+            int head=g.FindNode(origin,.02),cut=g.FindNode(new CityPoint(.11,0),.02);
+            var common=g.Nodes[head].Edges.Select(id=>g.Edges[id]).Where(e=>e.Alive).ToList();
+            Check(common.Count==1 && common[0].Era==0 && common[0].Class==StreetClass.Trunk &&
+                common[0].Born==1 && g.Degree(cut)==5 && g.Connected(head,cut) &&
+                g.Connected(cut,g.FindNode(a,.01)) && g.Connected(cut,g.FindNode(b,.01)),
+                $"duplicate or lost frontage at a shared split, oldFirst={olderFirst} reverse={reverse}");
+            var bytes=g.Encode();
+            Check(bytes.SequenceEqual(CityStreetGraph.Decode(bytes).Encode()),"shared split V1 replay");
+        }
+    }
+
     static void CheckEdgeWindows()
     {
         var g=new CityStreetGraph();
@@ -643,6 +675,7 @@ internal static class CityGrowthRegression
         CheckArterialSpacing();
         CheckCollectors();
         CheckEdgeWindows();
+        CheckCoincidentSplits();
         CheckPioneerBlocks();
         VerifyHarbour();
         VerifySeats();
