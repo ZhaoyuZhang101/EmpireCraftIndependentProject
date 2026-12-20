@@ -139,7 +139,9 @@ namespace Orbis.Flat
                     if(e.Alive)Line(key,e.Id,e.Class.ToString(),e.Era,all[e.Id],display[e.Id],pending.Contains(e.Id),
                         Project(g.PA(e)),Project(g.PB(e)));
                 Report($"ATLAS STREETS #{key} graph={bytes.Length} components={count} outside={loose} visible={shown} outside-visible={hidden} pending={pending.Count} paid={open.Count} twins={plan.City.Site.Twins.Length}");
-                Check(count>0 && bytes.SequenceEqual(g.Encode()),"atlas street trace changed the published plan");
+                Check(bytes.SequenceEqual(g.Encode()),"atlas street trace changed the published plan");
+                Check(count==1 && loose==0,$"#{key} has {loose} streets outside the main road network");
+                Check(shown==1 && hidden==0,$"#{key} lost a street connection at scale {viewport.Scale:F4}, {hidden} roads isolated");
             }
         }
 
