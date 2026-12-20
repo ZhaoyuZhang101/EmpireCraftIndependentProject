@@ -121,11 +121,13 @@ namespace Orbis.Flat
                 "nearby carpenters on the published tender",50);
             await Frames(35);
             var workers=demo.Streets.Residents.Where(r=>r.Drawn && r.AtWork?.UpgradeJob!=0 && r.AtWork!=null).ToArray();
-            Check(workers.Length>0 && workers.Length<=town.ConstructionShift(site.Population) &&
+            Check(workers.Length>0 && workers.Length<=town.PublicWorksHands &&
+                workers.GroupBy(r=>r.AtWork.UpgradeJob).All(group=>group.Count()<=3) &&
                 workers.All(r=>r.Age>=18 && r.Age<=64 && !r.IsRoyal && !r.AtCourt) &&
                 workers.Select(r=>r.Person.Id).Distinct().Count()==workers.Length,"unregistered or double-booked contractor");
             Report("TENDER workmen "+string.Join(", ",workers.Select(r=>$"{r.Person.Id} {r.Name} on {r.AtWork.UpgradeJob}")));
             Shot("urban-live");
+            await CheckPublicCrews(town,focus,unit);
             await CentreOn(site.Location,unit*.72f);
             await Print("return");
             Check(order.Work==before && budget==local.Wood,"changing the camera changed the bill");

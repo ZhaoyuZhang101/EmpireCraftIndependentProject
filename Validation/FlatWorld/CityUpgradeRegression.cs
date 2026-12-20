@@ -18,6 +18,10 @@ internal static class CityUpgradeRegression
         var prefecture=new UrbanSurvey(12,1,5,4,1510,2,0,CountryTrade.Forest,CityForm.Grid,false);
         var city=new UrbanSurvey(24,3,16,-1,11371,-1,0,CountryTrade.None,CityForm.Grid,true);
         var work=new CityUpgradeSchedule(village);
+        Require(CityUpgradeSchedule.PublicCrewLimit(0,false)==0 &&
+            CityUpgradeSchedule.PublicCrewLimit(1500,true)==1,"vacant or rural crew limit");
+        Require(CityUpgradeSchedule.PublicCrewLimit(5000,false)==7 &&
+            CityUpgradeSchedule.PublicCrewLimit(int.MaxValue,false)==12,"municipal crew budget");
         var payments=new List<(int wood,int stone)>();
         bool Pay(int wood,int stone){payments.Add((wood,stone));return true;}
         work.Request(town);

@@ -10,6 +10,23 @@ namespace Orbis.Flat
         int quotedMonth=-1, activeUpgradeHands;
         Func<int,int,bool> supplyUpgrade;
 
+        int MunicipalRoster(int population) => CountWorkers(population,
+            CityUpgradeSchedule.PublicCrewLimit(population,Village),true);
+
+        // A single crane/lot still has at most three working positions.
+        // Only a funded set of parallel orders can draw additional hands.
+        internal int PublicWorksHands
+        {
+            get
+            {
+                int population=Site?.Population??0;
+                if(population==0 || UnderSiegeBlockade)return 0;
+                if(UpgradeSchedule?.Funded==true || districtPlan.Pending)
+                    return MunicipalRoster(population);
+                return ConstructionShift(population);
+            }
+        }
+
         // Settlements which started with an expedition already have individual
         // paid contracts, a layout and an independent bill for the first house.
         bool HasSurvey => !PioneerFounded && Site?.City?.Alive==true &&
@@ -81,7 +98,7 @@ namespace Orbis.Flat
             if(work.Pending && Site.Population>0 && !UnderSiegeBlockade &&
                 !TownWallDefense.TryGetContact(Site.City,Site.Key,Site.Tile,out _))
             {
-                int hands=RecoveryHands(Site.Population);
+                int hands=MunicipalRoster(Site.Population);
                 if(hands>0)
                 {
                     double scale=FlatWorldApp.CalendarSecondsPerDay*(double)rate;
@@ -94,7 +111,7 @@ namespace Orbis.Flat
                     // higher playback speed does not mint extra work days.
                     double days=work.Advance(available*.75/unit,supplyUpgrade??=IssueUpgrade);
                     seconds=days*unit;
-                    if(work.Funded)activeUpgradeHands=hands;
+                    if(work.Funded)activeUpgradeHands=Math.Min(3,hands);
                     if(prior!=work.Phase || funded!=work.Funded || completed!=work.Completed)UpgradeRevision++;
                 }
             }
@@ -107,7 +124,8 @@ namespace Orbis.Flat
         {
             var work=UpgradeSchedule;
             bool live=jobId!=0 && work?.Pending==true;
-            assigned=live && work.Funded && !UnderSiegeBlockade?activeUpgradeHands:0;
+            assigned=live && work.Funded && !UnderSiegeBlockade && Site?.Population>0?
+                Math.Min(activeUpgradeHands,MunicipalRoster(Site.Population)):0;
             progress=live?work.Progress:0;
             return live;
         }

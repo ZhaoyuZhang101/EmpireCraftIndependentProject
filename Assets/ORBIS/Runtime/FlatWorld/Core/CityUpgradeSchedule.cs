@@ -62,6 +62,15 @@ namespace Orbis.Flat
         public const int Magic=0x31505755; // UWP1, optional TownWork record
         public const int Steps=24;
         const int Delivery=6;
+        // Household jobs can staff one site. A large municipal programme
+        // can schedule several crews in parallel, subject to real turnout.
+        public static int PublicCrewLimit(int people,bool village)
+        {
+            if(people<=0)return 0;
+            if(village || people<100)return 1;
+            if(people<1000)return 2;
+            return Math.Min(12,2+people/1000);
+        }
         public UrbanSurvey Built { get; private set; }
         public UrbanSurvey Target { get; private set; }
         public UrbanSurvey Requested { get; private set; }
@@ -106,8 +115,11 @@ namespace Orbis.Flat
                 return 12+3*Math.Max(1,next.Houses-(old.Vacant?0:old.Houses))+
                     (old.Vacant || old.RuralStage!=next.RuralStage?12:0);
             int growth=Math.Max(1,next.Step-old.Step);
-            return 42+6*next.Step+9*growth+(old.Era!=next.Era?42:0)+
+            int shifts=42+6*next.Step+9*growth+(old.Era!=next.Era?42:0)+
                 (old.RuralStage!=next.RuralStage || old.Capital!=next.Capital?36:0);
+            // Bigger cities take on more shifts, not faster working hours.
+            int staffing=PublicCrewLimit(next.Population,next.RuralStage>=0);
+            return shifts*Math.Max(3,staffing)/3.0;
         }
 
         // Pay each delivery once, never borrow from an unfinished job. A
