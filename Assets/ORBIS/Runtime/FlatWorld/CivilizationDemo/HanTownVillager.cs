@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -189,6 +190,7 @@ namespace Orbis.Flat
             private Vertex[] sharedBody;
             private int[] sharedFaces;
 
+            [StructLayout(LayoutKind.Sequential)]
             private struct Vertex
             {
                 public Vector3 Position, Normal;
@@ -200,6 +202,49 @@ namespace Orbis.Flat
                     Normal = Read3(data);
                     Part = Read4(data);
                     Garment = Read4(data);
+                }
+            }
+
+            // One scratch buffer per shared wardrobe. The detailed meshes
+            // are read and uploaded serially on Unity's main thread. The
+            // detached street-outfit worker owns its own data and decoder.
+            // Read only complete runs, leaving pose and hair payloads intact.
+            // Other layouts use the original little-endian scalar reader.
+            const int VertexBytes=14*sizeof(float);
+            const int GeometryBatch=128;
+            readonly byte[] geometryBatch=BitConverter.IsLittleEndian &&
+                MemoryMarshal.AsBytes(new Vertex[1].AsSpan()).Length==VertexBytes
+                ? new byte[GeometryBatch*VertexBytes] : null;
+            void FillGeometry(BinaryReader input,int wanted)
+            {
+                for(int n=0;n<wanted;)
+                {
+                    int got=input.Read(geometryBatch,n,wanted-n);
+                    if(got==0)throw new EndOfStreamException();
+                    n+=got;
+                }
+            }
+            Vertex DecodeVertex(BinaryReader input,int at,int count)
+            {
+                if(geometryBatch==null)return new Vertex(input);
+                int slot=at%GeometryBatch;
+                if(slot==0)FillGeometry(input,Math.Min(GeometryBatch,count-at)*VertexBytes);
+                return MemoryMarshal.Cast<byte,Vertex>(geometryBatch.AsSpan())[slot];
+            }
+            void DecodeFaces(BinaryReader input,int[] destination,int start,int end)
+            {
+                if(geometryBatch==null)
+                {
+                    for(int i=start;i<end;i++)destination[i]=input.ReadUInt16();
+                    return;
+                }
+                var values=MemoryMarshal.Cast<byte,ushort>(geometryBatch.AsSpan());
+                while(start<end)
+                {
+                    int count=Math.Min(values.Length,end-start);
+                    FillGeometry(input,count*sizeof(ushort));
+                    for(int i=0;i<count;i++)destination[start+i]=values[i];
+                    start+=count;
                 }
             }
 
@@ -255,8 +300,8 @@ namespace Orbis.Flat
                 int length = data.ReadInt32();
                 using (var geometry = OpenGeometry((int)data.BaseStream.Position, length))
                 {
-                    for (int i = 0; i < sharedBody.Length; i++) sharedBody[i] = new Vertex(geometry);
-                    for (int i = 0; i < sharedFaces.Length; i++) sharedFaces[i] = geometry.ReadUInt16();
+                    for (int i = 0; i < sharedBody.Length; i++) sharedBody[i] = DecodeVertex(geometry,i,sharedBody.Length);
+                    DecodeFaces(geometry,sharedFaces,0,sharedFaces.Length);
                 }
                 data.BaseStream.Position += length;
                 for (int i = 0; i < count; i++)
@@ -316,7 +361,7 @@ namespace Orbis.Flat
                 var garment = new List<Vector4>(vertices);
                 for (int i = 0; i < vertices; i++)
                 {
-                    Vertex v = i < bodyCount ? sharedBody[i] : i < hairStart ? new Vertex(data) : hair.Points[i-hairStart];
+                    Vertex v = i < bodyCount ? sharedBody[i] : i < hairStart ? DecodeVertex(data,i-bodyCount,hairStart-bodyCount) : hair.Points[i-hairStart];
                     if (i < bodyCount && v.Part.x < limbPigments.Length)
                         v.Part.y = v.Part.z = limbPigments[(int)v.Part.x];
                     if (mounted && i < bodyCount)
@@ -339,7 +384,7 @@ namespace Orbis.Flat
                 int hairFaces = bodyIndices + indices;
                 var faces = new int[hairFaces + (hair?.Faces.Length ?? 0)];
                 if (bodyIndices != 0) sharedFaces.CopyTo(faces, 0);
-                for (int i = bodyIndices; i < hairFaces; i++) faces[i] = data.ReadUInt16();
+                DecodeFaces(data,faces,bodyIndices,hairFaces);
                 for (int i = hairFaces; i < faces.Length; i++) faces[i] = hairStart + hair.Faces[i-hairFaces];
                 var mesh = new Mesh { name = name, vertices = points, normals = normals };
                 mesh.SetUVs(0, parts);
