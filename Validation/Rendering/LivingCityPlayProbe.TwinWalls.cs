@@ -39,6 +39,17 @@ namespace Orbis.Flat
         // farther apart. Check both ends of the chain 2--25--50 as well.
         static async Task CheckTwinWalls()
         {
+            // Restore the survey before the campaign creates its live catalogue.
+            // A modern province projection separates these four historical pairs
+            // by kilometres, leaving the camera between independent settlements.
+            bool previous=TownSiteCatalog.HistoricalRailScale;
+            TownSiteCatalog.HistoricalRailScale=true;
+            try { await CheckArchivedTwinWalls(); }
+            finally { TownSiteCatalog.HistoricalRailScale=previous; }
+        }
+
+        static async Task CheckArchivedTwinWalls()
+        {
             await RestoreCampaign(Environment.GetEnvironmentVariable("ORBIS_QA_SLOT"));
             var catalogue=new TownSiteCatalog(demo.Empire);
             catalogue.Refresh();
@@ -53,6 +64,12 @@ namespace Orbis.Flat
                 double noon=.5-a.Location.Longitude/(2*Math.PI)-app.CalendarDay;
                 app.World.Day+=noon-Math.Floor(noon);
                 float unit=Mathf.PI*2/app.World.Width/site.Scale;
+                double distance=a.LocalMetres(b.Location).magnitude;
+                double reach=2*Math.Sqrt(CityGrowth.TargetArea(0,600)/Math.PI)+65;
+                Report($"{label} archived metres/tile={unit:F3} distance={distance:F2}m reach={reach:F2}m");
+                Check(a.District==null && b.District==null && a.Scale>0 && b.Scale>0 &&
+                    demo.FindSiteForCity(a.Key)?.Scale==a.Scale && demo.FindSiteForCity(b.Key)?.Scale==b.Scale &&
+                    distance>=120 && distance<=reach,label+" outside the historical twin survey");
                 var mid=a.Offset(a.LocalMetres(b.Location)*.5f);
                 await CentreOn(mid,unit*1.48f);
                 await Wait(()=>demo.CityMaps.Access(a.Key)!=null && demo.CityMaps.Access(b.Key)!=null,"twin map",85);
@@ -225,7 +242,7 @@ namespace Orbis.Flat
                 }
             }
             Report($"TWIN TOTAL joined={joined} failures={failed}");
-            Check(failed==0,"missing twin district, displaced joint or unusable internal road");
+            Check(joined==4 && failed==0,"missing twin district, displaced joint or unusable internal road");
             await CheckInnerMarket(catalogue);
         }
 
@@ -235,6 +252,8 @@ namespace Orbis.Flat
         {
             site=catalogue.Sites.First(s=>s.Key==25);
             var farm=catalogue.Sites.First(s=>s.Key==-5);
+            Check(farm.Village && farm.District==null && farm.Scale>0 &&
+                demo.FindSiteForRural(5)?.Scale==farm.Scale,"lost the original enclosed village");
             var unit=Mathf.PI*2/app.World.Width/site.Scale;
             var mid=site.Offset(site.LocalMetres(farm.Location)*.47f);
             TownRoadNetwork.Link Find()=>demo.Roads.Links.SingleOrDefault(l=>
