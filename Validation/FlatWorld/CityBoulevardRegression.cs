@@ -57,6 +57,7 @@ internal static class CityBoulevardRegression
         CheckBypassHomes();
         CheckBypassApproach();
         CheckIslandQuay();
+        CheckDeferredIslandQuay();
         CheckWorkingQuay();
         CheckRingWidths();
         NoEmptyRimEarLoops();
@@ -320,6 +321,65 @@ internal static class CityBoulevardRegression
             if(city.JoinIslandQuays() || !bytes.SequenceEqual(g.Encode()) ||
                !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
                 throw new Exception("duplicate or unstable island access");
+        }
+    }
+
+    // The grid arrives before sea crossings are surveyed. It may not
+    // serve frontages before the bridge or displace a later public work.
+    static void CheckDeferredIslandQuay()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(string mode in new[]{"open","river","isolated","station","rail","belt","funded","bridge","reserve","submerged"})
+        {
+            var land=new Strait{Test=mode};
+            var city=new CityGrowth(new CitySite{Terrain=land,HalfExtent=660,FoundingSizes=CitySizes.Default}){Era=4};
+            var g=city.Graph;
+            g.PlanEra=4;g.Generation=3;
+            void Road(CityPoint a,CityPoint b,StreetClass kind,byte era)=>
+                g.InsertSurveyed(reverse?b:a,reverse?a:b,kind,era);
+            var west=new CityPoint(-100,0);var east=new CityPoint(100,0);
+            Road(west,default,StreetClass.Arterial,2);
+            Road(default,east,StreetClass.Arterial,2);
+            city.Walls.Add(new CityWall{Demolished=true,RingStreet=new(){west,default,east}});
+            g.Generation++;
+            var tip=new CityPoint(60,160);
+            Road(new CityPoint(-80,160),tip,StreetClass.Street,4);
+            if(mode!="isolated")
+            {
+                Road(tip,new CityPoint(145,160),StreetClass.Street,4);
+                Road(tip,new CityPoint(60,256),StreetClass.Arterial,4);
+            }
+            city.ConnectNewDistricts();
+            g.Generation++;
+            city.ConnectNewDistricts();
+            if(g.Edges.Count(e=>e.Alive)!=2 || g.FindNode(tip,.1)>=0)
+                throw new Exception("unserved island published before its approach "+mode);
+            city.Era=5;g.PlanEra=5;g.Generation++;
+            if(mode=="station")city.Station=tip;
+            if(mode=="rail")Road(new CityPoint(-115,174),new CityPoint(110,174),StreetClass.Rail,5);
+            if(mode=="belt")Road(new CityPoint(-120,190),new CityPoint(180,190),StreetClass.Expressway,5);
+            if(mode=="funded")city.Site.ReserveRightOfWay(tip,new CityPoint(60,208),4);
+            if(mode=="bridge")city.Site.ReserveRightOfWay(new CityPoint(-120,12),new CityPoint(140,12),4);
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(tip,new CityPoint(1,0),32,4));
+            if(mode=="submerged")land.Test="wide";
+            var before=g.Encode();
+            bool made=city.JoinIslandQuays();
+            if(made!=(mode=="open") || !made && !before.SequenceEqual(g.Encode()))
+                throw new Exception("invalid deferred quay "+mode);
+            foreach(var e in g.Edges)
+                if(g.EdgesNear(g.PA(e),g.PB(e),1).Count(i=>i==e.Id)!=(e.Alive?1:0))
+                    throw new Exception("stale quay street index "+mode);
+            if(made)
+            {
+                var deck=CityBridgeSurvey.Build(g,5).Single();
+                var edge=g.Edges[deck.Edge];
+                if(!deck.Marine || g.Degree(edge.A)!=3 || g.Degree(edge.B)!=3 || g.FindNode(tip,.1)<0)
+                    throw new Exception("deferred bridge lost its delivery streets");
+            }
+            var saved=g.Encode();
+            if(city.JoinIslandQuays() || !saved.SequenceEqual(g.Encode()) ||
+               !saved.SequenceEqual(CityStreetGraph.Decode(saved).Encode()))
+                throw new Exception("unstable deferred quay "+mode);
         }
     }
 

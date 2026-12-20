@@ -91,8 +91,11 @@ namespace Orbis.Flat
             // it for a later survey before any frontage has been assigned.
             if(draft)
                 foreach(var group in pending)
-                foreach(int n in group)
-                foreach(int id in g.Nodes[n].Edges)g.Edges[id].Alive=false;
+                {
+                    city.DeferIslandQuay(group);
+                    foreach(int n in group)
+                    foreach(int id in g.Nodes[n].Edges)g.Edges[id].Alive=false;
+                }
             return joins;
 
             double AccessReach(List<int> group)

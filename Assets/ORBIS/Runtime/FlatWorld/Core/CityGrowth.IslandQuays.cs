@@ -93,6 +93,59 @@ namespace Orbis.Flat
             return reached;
         }
 
+        // Keep only the unpublished survey of an industrial junction. It
+        // cannot serve lots or influence the belt before it has an approach.
+        List<List<StreetEdge>> deferredQuays;
+
+        internal void DeferIslandQuay(List<int> nodes)
+        {
+            var g=Graph;
+            if(Era!=4 || nodes.Count<4 || Contracts!=null || Site.Terrain is not ICityRoadSurvey ||
+               g.Survey is not ICityCoastalGround)return;
+            var roads=new List<StreetEdge>();
+            bool landing=false;
+            foreach(int n in nodes)
+            foreach(int id in g.Nodes[n].Edges)
+            {
+                var e=g.Edges[id];
+                if(!e.Alive || e.A!=n)continue;
+                if(e.Bridge || e.Era!=4 || e.Born!=g.Generation || e.Class>StreetClass.Arterial)return;
+                roads.Add(e);
+                if(e.Class==StreetClass.Street && (g.PA(e)-g.PB(e)).Length>=80 &&
+                   (g.StreetDegree(e.A)>=3 || g.StreetDegree(e.B)>=3))landing=true;
+            }
+            if(landing)(deferredQuays??=new List<List<StreetEdge>>()).Add(roads);
+        }
+
+        // The new belt, a station or a purchased right of way may now
+        // occupy the survey. Never split or move an intervening street.
+        bool QuayStillFree(List<StreetEdge> roads)
+        {
+            var g=Graph;
+            foreach(var e in roads)
+            {
+                if((uint)e.Id>=(uint)g.Edges.Count || !ReferenceEquals(g.Edges[e.Id],e) ||
+                   e.Alive || e.Bridge || e.Era!=4 || e.Class>StreetClass.Arterial)return false;
+                var a=g.PA(e);var b=g.PB(e);
+                double width=g.PavedHalfWidth(e.Class)+1;
+                if(RimReserved(a,b,width,null,null,null) ||
+                   Site.Interferes(CityGeometry.Quad((a+b)*.5,(b-a).Normalized,(b-a).Length*.5,width)) ||
+                   !CityAvenueConnections.DryShoulders(g,a,b,e.Class))return false;
+                foreach(int id in g.EdgesNear(a,b,width+18))
+                {
+                    var other=g.Edges[id];
+                    var x=g.PA(other);var y=g.PB(other);
+                    double margin=width+g.PavedHalfWidth(other.Class);
+                    if(CityGeometry.Intersect(a,b,x,y,out _,out _) ||
+                       CityGeometry.SegmentDistance(a,x,y,out _)<margin ||
+                       CityGeometry.SegmentDistance(b,x,y,out _)<margin ||
+                       CityGeometry.SegmentDistance(x,a,b,out _)<margin ||
+                       CityGeometry.SegmentDistance(y,a,b,out _)<margin)return false;
+                }
+            }
+            return true;
+        }
+
         // A radial survey can miss a short strait entirely when its normal
         // points away from town. At the start of the last era, also look
         // from real streets of an established, disconnected factory grid.
@@ -100,11 +153,30 @@ namespace Orbis.Flat
         internal bool JoinIslandQuays()
         {
             var g=Graph;
-            if(inspectedIslandQuays || Era!=5 || Site.Twins.Length!=0 ||
+            if(inspectedIslandQuays || Era!=5 || Site.Twins.Length!=0 || Contracts!=null ||
                Site.Terrain is not ICityRoadSurvey || g.Survey is not ICityCoastalGround coast)return false;
             inspectedIslandQuays=true;
             var main=ConnectedToCentre();
             if(main==null)return false;
+            var drafts=deferredQuays;
+            deferredQuays=null;
+            if(TryQuayBridge(g.Edges,main,coast))return true;
+            if(drafts==null)return false;
+            foreach(var roads in drafts)
+            {
+                if(!QuayStillFree(roads))continue;
+                // Let the normal crossing checks see all arms of this
+                // candidate. A failed survey leaves the graph unchanged.
+                foreach(var e in roads)e.Alive=true;
+                if(TryQuayBridge(roads,main,coast))return true;
+                foreach(var e in roads)e.Alive=false;
+            }
+            return false;
+        }
+
+        bool TryQuayBridge(List<StreetEdge> roads,bool[] main,ICityCoastalGround coast)
+        {
+            var g=Graph;
             const StreetClass kind=StreetClass.Arterial;
             double half=g.PavedHalfWidth(kind),spacing=CityBridgeLandings.Spacing(g);
             double best=double.PositiveInfinity;
@@ -112,6 +184,7 @@ namespace Orbis.Flat
             bool Clear(CityPoint a,CityPoint b)
             {
                 if(g.Reserves?.Blocked(a,b,half+.5)==true ||
+                   Site.Interferes(CityGeometry.Quad((a+b)*.5,(b-a).Normalized,(b-a).Length*.5,half+.5)) ||
                    Station.HasValue && CityGeometry.SegmentDistance(Station.Value,a,b,out _)<40)return false;
                 foreach(int id in g.EdgesNear(a,b,spacing))
                 {
@@ -126,7 +199,7 @@ namespace Orbis.Flat
                 return true;
             }
 
-            foreach(var e in g.Edges)
+            foreach(var e in roads)
             {
                 if(!e.Alive || e.Era!=4 || e.Bridge || e.Class!=StreetClass.Street ||
                    main[e.A] || g.StreetDegree(e.A)<3 && g.StreetDegree(e.B)<3)continue;
