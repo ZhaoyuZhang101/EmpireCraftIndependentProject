@@ -213,9 +213,65 @@ internal static class CityAtlasRegression
         }
     }
 
+    static void SurveyWorks()
+    {
+        var site=new CitySite{HalfExtent=800,Terrain=new Bend(),Seed=19};
+        var city=new CityGrowth(site){Era=3};
+        var old=new CityLayout();
+        var view=new CityMapViewport(default,370,190,2);
+        var axis=new CityPoint(1,0);
+        string Hash(CityMapSheet paper)=>Convert.ToHexString(SHA256.HashData(paper.Pixels));
+        var next=new CityGrowth(site){Era=3};
+        next.Graph.Insert(axis*(-65),axis*65,StreetClass.Street,3);
+        var fresh=new CityLayout();
+        var live=city.Graph.Encode();
+        var target=next.Graph.Encode();
+        var road=new HashSet<string>();
+        var clear=Hash(new GoogleMaps2DRenderer(city,old,null).Draw(view,CityTheme.Streets));
+        var open=Hash(new GoogleMaps2DRenderer(next,fresh,null).Draw(view,CityTheme.Streets));
+        for(int step=1;step<CityLayout.OpenUpgradeRoads;step++)
+        {
+            var staged=CityLayout.StageUpgrade(city,old,next,fresh,step,CityUpgradeSchedule.Steps);
+            if(staged.layout.UpgradeRoads.Count==0)continue;
+            var sheet=new GoogleMaps2DRenderer(staged.city,staged.layout,null).Draw(view,CityTheme.Streets);
+            var hash=Hash(sheet);
+            Expect(hash!=clear && hash!=open,"invisible or already open roadworks");
+            Expect(!sheet.Labels.Any(l=>l.Role==AtlasSymbol.Street),"street name before acceptance");
+            road.Add(hash);
+        }
+        Expect(road.Count>=3,"missing phases of street compaction");
+        var building=new CityBuilding{Kind=CityBuildingKind.Academy,Width=28,Depth=22,Axis=axis,
+            Storeys=7,Footprint=CityGeometry.Quad(default,axis,14,11)};
+        var lot=new CityLot{Zone=CityZone.Old,Outline=building.Footprint.ToList()};
+        lot.Buildings.Add(building);old.Lots.Add(lot);old.Facilities.Add(building);
+        var stages=new HashSet<string>();
+        for(int phase=0;phase<=3;phase++)
+        {
+            building.Facility=new CityFacility(building.Kind,1,phase);
+            var sheet=new GoogleMaps2DRenderer(city,old,null).Draw(view,CityTheme.Streets);
+            Expect(sheet.Labels.Any(l=>l.Role==AtlasSymbol.Education)==(phase==0),"education POI during construction");
+            Expect(stages.Add(Hash(sheet)),"facility frame is indistinguishable from finished roof");
+        }
+        building.Facility=null;
+        old.Facilities.Clear();
+        for(int i=0;i<2;i++)
+        for(int phase=1;phase<=3;phase++)
+        {
+            building.Kind=CityBuildingKind.Midrise;
+            building.Demolishing=i==1;building.Construction=phase;
+            var sheet=new GoogleMaps2DRenderer(city,old,null).Draw(view,CityTheme.Streets);
+            string id=Hash(sheet)+(i==0?"raise":"remove");
+            Expect(stages.Add(id),"ordinary lot lacks distinct scaffold stages");
+            if(i==1)Expect(!stages.Contains(Hash(sheet)+"raise"),"dismantling is indistinguishable from erection");
+        }
+        Expect(live.SequenceEqual(city.Graph.Encode()) && target.SequenceEqual(next.Graph.Encode()),"atlas changed road access");
+        Console.WriteLine($"Atlas works {road.Count} grades, 3+3 house steps and all 4 academy stages");
+    }
+
     public static void Run(string[] args)
     {
         SurveyedExits();
+        SurveyWorks();
         var outDir=args.Length>1?args[1]:null;
         if(outDir!=null)Directory.CreateDirectory(outDir);
         var ground=new Bend();

@@ -217,7 +217,7 @@ namespace Orbis.Flat
 
             void Poi(CityBuilding building)
             {
-                if(building.Construction>0 || !Visible(building.Centre,0))return;
+                if(building.Construction>0 || building.Facility?.Construction>0 || !Visible(building.Centre,0))return;
                 var p=building.Centre;
                 string name=building.Landmark switch
                 {

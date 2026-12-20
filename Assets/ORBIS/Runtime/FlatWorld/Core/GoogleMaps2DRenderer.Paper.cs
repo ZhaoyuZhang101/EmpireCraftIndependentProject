@@ -60,7 +60,7 @@ namespace Orbis.Flat
 
             // Fill true parcel outlines, including concave ones. The
             // horizontal edge coverage remains fractional at any zoom.
-            void Fill(IReadOnlyList<CityPoint> poly,int colour,double alpha=1,double dx=0,double dy=0)
+            void Fill(IReadOnlyList<CityPoint> poly,int colour,double alpha=1,double dx=0,double dy=0,bool grading=false)
             {
                 if(poly==null || poly.Count<3)return;
                 int n=poly.Count;
@@ -93,7 +93,8 @@ namespace Orbis.Flat
                         double start=Math.Max(0,crossings[k]),end=Math.Min(width,crossings[k+1]);
                         int x0=(int)Math.Floor(start),x1=(int)Math.Ceiling(end);
                         if(end<=start)continue;
-                        for(int x=x0;x<x1;x++)Ink(x,y,colour,alpha*Math.Min(1,Math.Min(end,x+1)-Math.Max(start,x)));
+                        for(int x=x0;x<x1;x++)
+                            if(!grading || MayGrade(x,y))Ink(x,y,colour,alpha*Math.Min(1,Math.Min(end,x+1)-Math.Max(start,x)));
                     }
                 }
             }

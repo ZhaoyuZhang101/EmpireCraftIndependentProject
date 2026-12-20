@@ -157,9 +157,12 @@ namespace Orbis.Flat
             internal CityMapSheet Render()
             {
                 Land();
+                GradedLand();
                 NeighbourHouses();
                 Parcels();
+                RoadWorks(false);
                 Water();
+                RoadWorks(true);
                 Roads();
                 Fortifications();
                 StationNames();
@@ -292,9 +295,11 @@ namespace Orbis.Flat
                 bool monument=b.Landmark!=CityLandmarkKind.None || b.Kind is CityBuildingKind.Hall or CityBuildingKind.Palace;
                 if(!monument && Math.Max(b.Width,b.Depth)*LogicalScale<1.7)return;
                 double alpha=Analytical?.34:1;
+                int phase=Math.Max(b.Construction,b.Facility?.Construction??0);
+                if(phase>0){Worksite(b,phase,alpha);return;}
                 double lift=design*Math.Min(5.5,.85+Math.Sqrt(Math.Max(b.Storeys,1))*.47);
                 Fill(b.Footprint,0x727B81,alpha*.26,lift*.64,lift);
-                int fill=b.Construction>0?0xE4CFB6 : b.Landmark==CityLandmarkKind.ForestTower ?
+                int fill=b.Landmark==CityLandmarkKind.ForestTower ?
                     0xADD4B9 : monument?0xF4D8AA :
                     b.Storeys>=6?0xD6DCE2:b.Kind is CityBuildingKind.Factory or CityBuildingKind.Warehouse?0xD9D6E1:0xE0DED9;
                 Fill(b.Footprint,fill,alpha);
