@@ -57,6 +57,7 @@ namespace Orbis.Flat
 
         readonly Dictionary<CityPoint,MarketGate> marketGates=new();
         int marketSurveys;
+        readonly (Vector2 at,Vector2 front)[] cartBodies=new (Vector2,Vector2)[6];
         internal int MarketCartsDrawn {get;private set;}
         internal int MarketChecks {get;private set;}
         internal int WaitingCarts {get;private set;}
@@ -141,6 +142,8 @@ namespace Orbis.Flat
                     continue;
                 }
                 if(MarketCartsDrawn==0)FirstMarketCart=at;
+                var front=facingRoad*Vector3.forward;
+                cartBodies[MarketCartsDrawn]=(new Vector2(at.x,at.z),new Vector2(front.x,front.z));
                 DrawMarketCart(pose,member,(float)(lane.Park+slot*6.39-entry.Visits[slot].WheelStation),step.Waiting,slot);
                 ++MarketCartsDrawn;
                 if(step.Waiting && step.Turn==0)++WaitingCarts;
@@ -157,6 +160,84 @@ namespace Orbis.Flat
             actors.Add(inspector,974+MarketChecks,Matrix4x4.TRS(position,facing,Vector3.one),
                 streetTime+inspector.PoseOffset,checking ? LabourCycle.Inspect : LabourCycle.None);
             if(checking)++MarketChecks;
+        }
+
+        // Pedestrians on the shared pre-industrial streets keep the
+        // shoulder that they approached on, including while the cart is
+        // under the lintel. The timetable never recreates the commuter.
+        int[] detourStep;
+        bool CanStepAside(Vector2 from,Vector2 to)
+        {
+            if((from-to).sqrMagnitude<.000001f)return true;
+            var a=OnLot(from);var b=OnLot(to);
+            return !GateEntry(from,to,.39f) && !FixedFootBarrier(a,b) &&
+                Roads?.StreetMaps?.Access(site.Key)?.Parcels?.Blocked(a,b,.235)!=true &&
+                !FootpathWater(a,b);
+        }
+
+        void ShareCartLane(int index,TownCrowdResident person,Vector2 direction,ref float travel,ref bool stationary)
+        {
+            ref var before=ref walkers[index];
+            bool continued=before.Seen!=0 && before.Seen==walkIteration-1;
+            bool diverted=continued && detourStep!=null && detourStep[index]==before.Seen;
+            if(MarketCartsDrawn==0 && !diverted)return;
+            var scheduled=person.Position;
+            var previous=continued ? before.Point : scheduled;
+            var target=scheduled;
+            bool wait=false;
+            for(int k=0;k<MarketCartsDrawn;k++)
+            {
+                var cart=cartBodies[k];
+                var d=target-cart.at;
+                if(d.sqrMagnitude>100)continue;
+                float along=Vector2.Dot(d,cart.front);
+                if(along< -5.2f || along>8.9f)continue;
+                var side=new Vector2(cart.front.y,-cart.front.x);
+                float lateral=Vector2.Dot(d,side);
+                float last=Vector2.Dot(previous-cart.at,side);
+                float sign=Mathf.Abs(last)>.025f ? Mathf.Sign(last) :
+                    Mathf.Abs(lateral)>.025f ? Mathf.Sign(lateral) : Mathf.Sign(Vector2.Dot(direction,cart.front));
+                // Start making room before the horse reaches the crossing,
+                // and fall back in behind the last axle, not between carts.
+                float taper=Mathf.Min(Mathf.InverseLerp(-5.2f,-2.32f,along),
+                    Mathf.InverseLerp(8.9f,3.24f,along));
+                float room=1.42f*Mathf.SmoothStep(0,1,taper);
+                if(Mathf.Abs(lateral)>2.2f || lateral*sign>=room)continue;
+                // A shallow diagonal can reach the second axle even when
+                // it initially follows the road. Retain the crossing side
+                // until the last vehicle has passed the walker.
+                float crossing=-Vector2.Dot(direction,side)*sign;
+                if(continued && !stationary && (crossing>.08f || crossing>0 && lateral*sign<-.025f) &&
+                    Mathf.Abs(last)<=room+.18f &&
+                    !GateEntry(previous,previous,.39f,true))
+                    wait=true;
+                target+=side*(room*sign-lateral);
+            }
+            if(!diverted && target==scheduled)return;
+            if(continued)
+                target=Vector2.MoveTowards(previous,target,streetDelta*3.2f);
+            if(!CanStepAside(previous,target))
+            {
+                if(!diverted)return;
+                target=previous;
+                wait=true;
+            }
+            if(wait)
+            {
+                person.TrafficWait=streetTime-before.Clock;
+                travel=before.Travel;
+                stationary=true;
+                person.Motion=TownStreetMotion.Idle;
+            }
+            if(target==scheduled)
+            {
+                if(diverted && (streetDelta==0 || stationary && previous==scheduled))detourStep[index]=walkIteration;
+                return;
+            }
+            person.Position=target;
+            detourStep??=new int[walkers.Length];
+            detourStep[index]=walkIteration;
+            TrafficYields++;
         }
 
         void DrawMarketCart(Matrix4x4 basis,TownCrowdResident driver,float metres,bool waiting,int slot)

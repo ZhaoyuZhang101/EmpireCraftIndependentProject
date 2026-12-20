@@ -452,6 +452,9 @@ namespace Orbis.Flat
                 }
                 if(closedSides!=0 || adjacentDoors.Count!=0)
                     WaitAtDoor(r,in walkers[i],ref travel,ref lane,ref returning,ref facing,ref across,ref stationary);
+                if(!r.Route.ModernSidewalk && (MarketCartsDrawn!=0 ||
+                    detourStep!=null && detourStep[i]==walkIteration-1))
+                    ShareCartLane(i,r,returning ? -facing : facing,ref travel,ref stationary);
                 if (returning) facing = -facing;
                 float height=r.Route.SurfaceHeight(travel);
                 RememberWalker(i,r,facing,travel,r.Route.ModernSidewalk && height<.103f,rest,returning,lane);

@@ -203,6 +203,60 @@ namespace Orbis.Flat
             }
         }
 
+        // Sample the actual final pedestrian positions against each drawn
+        // cart. In a top-down image a body hidden behind the wagon can look
+        // like a passenger, so count both contact and the centre-line margin.
+        internal sealed class MarketFootCheck
+        {
+            readonly Dictionary<TownCrowdResident,(int tick,Vector2 point)> last=new();
+            int tick,pairs,hits,walls,steps;
+            float maxStep,minGap=99;
+            string example="";
+            internal void Sample(LivingCitySurface view)
+            {
+                ++tick;
+                for(int i=0;i<view.residents.Count;i++)
+                {
+                    ref var walker=ref view.walkers[i];
+                    if(walker.Seen!=view.walkIteration || !walker.InView)continue;
+                    var person=view.residents[i];
+                    bool near=false;
+                    for(int k=0;k<view.MarketCartsDrawn;k++)
+                    {
+                        var cart=view.cartBodies[k];
+                        var diff=walker.Point-cart.at;
+                        if(diff.sqrMagnitude>64)continue;
+                        near=true;
+                        float f=Vector2.Dot(diff,cart.front);
+                        float s=diff.x*cart.front.y-diff.y*cart.front.x;
+                        // Horse, shafts, cart bed and exposed hubs, with the
+                        // width of the pedestrian included on both sides.
+                        if(f< -2.25f || f>3.15f)continue;
+                        float edge=f>2.4f?.46f:f>.63f?.74f:f>-.14f?1.02f:f> -1.5f?1.22f:1.02f;
+                        float gap=Mathf.Abs(s)-edge;
+                        minGap=Mathf.Min(minGap,gap);
+                        ++pairs;
+                        if(gap>=0)continue;
+                        ++hits;
+                        if(example.Length<325)example+=$" t{tick}r{i}c{k}({f:F2},{s:F2})";
+                    }
+                    if(!near)continue;
+                    if(last.TryGetValue(person,out var prev) && prev.tick==tick-1)
+                    {
+                        ++steps;
+                        maxStep=Mathf.Max(maxStep,Vector2.Distance(prev.point,walker.Point));
+                        if(view.FixedFootBarrier(OnLot(prev.point),OnLot(walker.Point)))++walls;
+                    }
+                    last[person]=(tick,walker.Point);
+                }
+            }
+
+            internal bool Clear=>hits==0 && walls==0 && maxStep<=.32f;
+            internal bool Sampled=>pairs>0 && steps>0;
+            internal string Summary=>$"CART WALK ticks={tick} steps={steps} pairs={pairs} overlaps={hits} " +
+                $"clearance={minGap:F3}m barriers={walls} maxStep={maxStep:F3}m{example}";
+        }
+
         // Match the actual leading cart submitted for rendering, not a
         // waiting clock at another entrance that happened to be nearby.
         internal TownCrowdResident LeadCart(CityPoint gate,bool waiting)
@@ -573,6 +627,8 @@ namespace Orbis.Flat
                             var driver=view.LeadCart(gate.Centre,true);
                             if(driver==null || view.WaitingCarts<=0)continue;
                             int waiting=view.WaitingCarts;
+                            var walk=new LivingCitySurface.MarketFootCheck();
+                            walk.Sample(view);
                             var station=view.FirstMarketCart;
                             Check((view.BlockMask&bit)!=0 && view.Opening(gate.Face)<.005f,"unsecured gate before dawn");
                             var camera=view.Frame;
@@ -587,6 +643,7 @@ namespace Orbis.Flat
                             void Follow(double hour)
                             {
                                 Clock(hour);
+                                walk.Sample(view);
                                 Check(view.LeadCart(gate.Centre,false)==driver,"lost the cart beneath the gatehouse");
                                 Check(view.Frame.Centre==camera.Centre && view.Frame.Forward==camera.Forward &&
                                     view.Frame.PixelsPerMetre==camera.PixelsPerMetre,"camera moved while cart was entering");
@@ -594,7 +651,7 @@ namespace Orbis.Flat
                                 last=view.FirstMarketCart;
                                 samples++;
                             }
-                            Clock(6.01);Follow(6.12);
+                            Clock(6.01);walk.Sample(view);Follow(6.12);
                             Check((view.BlockMask&bit)==0 && view.LeadCart(gate.Centre,false)==driver,
                                 "market gate did not release the waiting driver");
                             float first=Vector3.Distance(station,view.FirstMarketCart);
@@ -622,6 +679,8 @@ namespace Orbis.Flat
                                 if(!CartPortrait(view,gate,lane,driver,false,angle,prefix+"inside"))continue;
                             }
                             else Shot(prefix+"inside");
+                            Report(walk.Summary);
+                            Check(walk.Clear && (!portrait || walk.Sampled),"invalid pedestrian clearance at market gate");
                             Report($"MARKET rendered site={key} era={era} section={gate.Section} capacity={lane.Carts} " +
                                 $"waiting={waiting} first={first:F2} closing={distance:F2} inside={inside:F2} sameDriver=True " +
                                 $"exterior={portrait} samples={samples} maxStep={step:F3}m");
