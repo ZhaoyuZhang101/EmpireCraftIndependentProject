@@ -5,7 +5,7 @@ namespace Orbis.Flat
 {
     // Paid orders are packed for the census. Their owners keep the
     // original ledger and slot even when an earlier parcel is funded.
-    public enum CityContractLedger : byte { None, Core, Expansion, Reclaimed, Modern }
+    public enum CityContractLedger : byte { None, Core, Expansion, Reclaimed, Modern, Farmstead }
 
     public readonly struct CityContractSource
     {

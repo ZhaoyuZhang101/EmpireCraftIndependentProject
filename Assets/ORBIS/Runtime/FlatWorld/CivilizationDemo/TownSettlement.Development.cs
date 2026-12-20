@@ -67,10 +67,13 @@ namespace Orbis.Flat
             diverted+=UpgradeShift(from,day,workRate,ref daylight,diverted);
             diverted+=FacilityShift(from,day,workRate,ref daylight,diverted);
             if (navigation != null) return;
-            bool modernPending = IsModernMetropolis && !Village && ModernPlannedBlockCount > 0 && ModernCompletedBlocks < ModernTargetBlocks;
+            bool modernPending = IsModernMetropolis && !Village &&
+                (ActiveModernSites.Count>0 || ModernCompletedBlocks<ModernTargetBlocks ||
+                 PioneerFounded && (ModernPlannedBlockCount==0 || ModernCompletedBlocks<ModernPlannedBlockCount &&
+                     ModernCompletedBlocks<ComputeModernBlockDemand(ModernPlannedBlockCount,Site.Population)));
             bool expansionPending = modernPending || (CanExpandUrbanRings &&
                 (UrbanExpansionTier < 2 || !ExpansionRings[1].Completed || CountCompletedExpansionLots(2) < CountDryExpansionLots(2) ||
-                 HasPendingWallDemolitionOrInfill));
+                 HasPendingPioneerFarm || HasPendingWallDemolitionOrInfill));
             if (Current == null && !expansionPending && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
             if (daylight<0) daylight=DaylightDays(from,day,Site.Location.Longitude,Site.Location.Latitude)

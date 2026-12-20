@@ -39,6 +39,11 @@ namespace Orbis.Flat
                     if((uint)i>=ModernPlannedBlockCount || TowerKind(i)!=b.Kind ||
                         !GetModernBlockState(i,out live,out bool active,out _) || !active)return true;
                     break;
+                case CityContractLedger.Farmstead:
+                    if((uint)i>=Farmsteads.Length || Farmsteads[i].Index!=i || b.Kind!=CityBuildingKind.House)return true;
+                    live=FarmsteadProgress(Farmsteads[i]);
+                    if(live<=0 || live>=1)return true;
+                    break;
                 default:return true;
             }
             if(PaidPhase(live)!=b.Construction)return true;

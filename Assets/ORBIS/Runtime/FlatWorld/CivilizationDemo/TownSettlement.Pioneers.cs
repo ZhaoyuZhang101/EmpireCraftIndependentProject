@@ -41,17 +41,33 @@ namespace Orbis.Flat
                 if (lot.Dry)
                     parcels.Add(new CityContract(PaidKind(lot.Kind), lot.Completed ? 0 : PaidPhase(lot.Progress),
                         lot.Done<=0,Source(CityContractLedger.Reclaimed,lot.Index)));
-            // An older-era view must not inherit tower cranes. Keep the orders
-            // in the save and use their actual block numbers when visible again.
-            // A faster crew finishing first must not reorder adjacent towers.
-            if (IsModernMetropolis)
+            // Keep the farm belt in founding order even if a crane is paid
+            // first. The construction book trims all unused trailing slots.
+            // Old detailed plans stored a model per tower before farms had
+            // frontages. Leave those towers in their original street slots.
+            bool towersFirst=ModernBlockModels.Length>0 && ModernBlockModels.Length==ModernPlannedBlockCount;
+            if(!towersFirst) AddFarms();
+            bool showTowers=IsModernMetropolis;
+            if (showTowers || towersFirst && pioneerFarmWork!=null)
                 for (int i=0; i<ModernPlannedBlockCount; i++)
                 {
                     bool paid=GetModernBlockState(i,out float progress,out bool active,out _);
                     parcels.Add(new CityContract(TowerKind(i),active ? PaidPhase(progress) : 0,
                         !paid,Source(CityContractLedger.Modern,i)));
                 }
+            if(towersFirst) AddFarms();
             return new CityConstructionBook(parcels, Site?.Population ?? 0, InnerWallCleared ? 0 : CompletedFortificationTier);
+
+            void AddFarms()
+            {
+                if(pioneerFarmWork==null && ModernPlannedBlockCount==0)return;
+                for(int i=0;i<MaxFarmsteads;i++)
+                {
+                    float progress=i<Farmsteads.Length ? FarmsteadProgress(Farmsteads[i]) : 0;
+                    parcels.Add(new CityContract(CityBuildingKind.House,PaidPhase(progress),
+                        progress<=0,Source(CityContractLedger.Farmstead,i)));
+                }
+            }
         }
 
         internal bool HasTentCamp => HasPioneerMilestones && Completed==0 && HallLotIndex>=0;

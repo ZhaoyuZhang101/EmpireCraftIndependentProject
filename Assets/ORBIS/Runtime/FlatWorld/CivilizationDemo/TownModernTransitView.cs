@@ -1485,7 +1485,10 @@ namespace Orbis.Flat
             blocks.Sort((a, b) => a.LocalPos.sqrMagnitude.CompareTo(b.LocalPos.sqrMagnitude));
             var planPos = new Vector2[blocks.Count];
             var planWork = new float[blocks.Count];
-            var models = town.PioneerFounded && blocks.Count > 0 ? town.ModernBlockModels : null;
+            // The expedition's saved contracts own their block numbers. A
+            // later visit (or a smaller preview) must never reassign them.
+            bool preservePlan=town.PioneerFounded && town.ModernPlannedBlockCount>0;
+            var models = town.PioneerFounded && !preservePlan && blocks.Count > 0 ? town.ModernBlockModels : null;
             if (models != null && models.Length != blocks.Count)
                 town.ModernBlockModels = models = new (TownArchitecture.ModernBlockKind, Quaternion, Vector3)[blocks.Count];
             for (int i = 0; i < blocks.Count; i++)
@@ -1494,7 +1497,7 @@ namespace Orbis.Flat
                 planWork[i] = blocks[i].BuildWork;
                 if (models != null) models[i] = (blocks[i].Kind, blocks[i].Yaw, blocks[i].LocalScaleMul);
             }
-            town.RegisterModernMasterplan(planPos, planWork);
+            if(!preservePlan)town.RegisterModernMasterplan(planPos, planWork);
 
             town.ModernSprawlBuildingCount = totalBuildings;
             town.ModernSprawlAreaSqM = activeAreaSqM;

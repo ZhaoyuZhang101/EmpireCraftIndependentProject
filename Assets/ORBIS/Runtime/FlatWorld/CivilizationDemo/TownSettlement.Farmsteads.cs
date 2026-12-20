@@ -46,14 +46,35 @@ namespace Orbis.Flat
             return Mathf.Clamp01((UrbanGrowthWork - farm.UnlockGrowth) / FarmBuildWork);
         }
 
-        void AdvancePioneerFarmsteads(float work)
+        bool HasPendingPioneerFarm
         {
+            get
+            {
+                if(!PioneerFounded || UrbanExpansionTier<=0)return false;
+                foreach(var farm in Farmsteads)
+                    if(farm.Dry && FarmsteadProgress(farm)<1)return true;
+                return false;
+            }
+        }
+
+        void AdvancePioneerFarmsteads(float work,int crews)
+        {
+            if(crews<=0 || work<=0)return;
+            // A big calendar jump can unlock the entire belt at once.
+            // Honour earlier paid sites, then issue one new kit per free crew.
+            foreach(var farm in Farmsteads)
+                if(farm.Dry && pioneerFarmWork?[farm.Index] is >0 and <FarmBuildWork)crews--;
             foreach (var farm in Farmsteads)
             {
                 if (!farm.Dry || UrbanGrowthWork <= farm.UnlockGrowth) continue;
                 int i = farm.Index;
                 float done = pioneerFarmWork?[i] ?? 0f;
-                if (done >= FarmBuildWork || done == 0f && !SpendLocalTimber(TownBuildingKind.Cottage)) continue;
+                if (done >= FarmBuildWork) continue;
+                if (done == 0f)
+                {
+                    if(crews<=0 || !SpendLocalTimber(TownBuildingKind.Cottage))continue;
+                    crews--;
+                }
                 pioneerFarmWork ??= new float[MaxFarmsteads];
                 pioneerFarmWork[i] = Mathf.Min(FarmBuildWork, done + work);
             }

@@ -494,6 +494,7 @@ namespace Orbis.Flat
             if (UnderSiegeBlockade) return;
 
             EnsureExpansionSurvey();
+            int farmCrews=PioneerFounded ? ConstructionShift(population) : 0;
             float popScale = population < 120 ? 0.72f : population < 500 ? 1.0f : population < 1500 ? 1.38f : 1.75f;
             float prevGrowth = UrbanGrowthWork;
             bool layoutChanged = false;
@@ -579,7 +580,7 @@ namespace Orbis.Flat
                     }
                 }
 
-                if (PioneerFounded && UrbanExpansionTier > 0) AdvancePioneerFarmsteads(work);
+                if (PioneerFounded && UrbanExpansionTier > 0) AdvancePioneerFarmsteads(work,farmCrews);
                 if (AdvanceWallDemolitionAndInfill(dt, popScale, liveForeground)) layoutChanged = true;
             }
 
@@ -1008,6 +1009,10 @@ namespace Orbis.Flat
 
         void ApplyExpansionState(float growthWork, int tier, (bool started, float work, byte closed)[] rings, float[] lotDone)
         {
+            // RestoreLayout starts with a terrain-free preview. Rebuild the
+            // same dry slots before the first paid street snapshot. Otherwise
+            // a reloaded farm or tower moves until the next daylight shift.
+            if(UsesPaidStreets && Completed==Lots.Length && Site!=null)EnsureExpansionSurvey();
             UrbanGrowthWork = growthWork;
             UrbanExpansionTier = tier;
             if (rings != null)

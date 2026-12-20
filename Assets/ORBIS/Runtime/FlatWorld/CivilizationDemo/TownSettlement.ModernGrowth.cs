@@ -166,7 +166,8 @@ namespace Orbis.Flat
                 {
                     float replay = bankedModernWorkSeconds;
                     bankedModernWorkSeconds = 0f;
-                    SimulateModernWorkerShifts(replay);
+                    // No pioneer timber receipt existed before this survey.
+                    if(!PioneerFounded)SimulateModernWorkerShifts(replay);
                 }
             }
             else
@@ -241,6 +242,7 @@ namespace Orbis.Flat
             if (Village || !IsModernMetropolis || ModernPlannedBlockCount <= 0) return;
             ModernTargetBlocks = ComputeModernBlockDemand(ModernPlannedBlockCount);
             int maxConcurrent = ModernTargetBlocks >= 120 ? 6 : ModernTargetBlocks >= 48 ? 4 : 3;
+            if(PioneerFounded)maxConcurrent=Math.Min(maxConcurrent,ConstructionShift(Site?.Population??0));
             int limit = Mathf.Min(ModernTargetBlocks, ModernPlannedBlockCount);
             int scan = 0;
             while (ActiveModernSites.Count < maxConcurrent && scan < limit)
@@ -275,6 +277,13 @@ namespace Orbis.Flat
         internal void AdvanceModernConstruction(float daylightSeconds, int population, bool liveForeground)
         {
             if (Village || !IsModernMetropolis || daylightSeconds <= 0f || !FMath.Finite(daylightSeconds)) return;
+            if(PioneerFounded)
+            {
+                if(UnderSiegeBlockade || population<=0 || Site==null || Site.Population<=0 ||
+                    ConstructionShift(Site.Population)<=0)return;
+                if(ModernPlannedBlockCount==0)SurveyPioneerBlocks();
+                if(ModernPlannedBlockCount==0)return;
+            }
             if (ModernPlannedBlockCount <= 0)
             {
                 bankedModernWorkSeconds = Mathf.Min(20000f, bankedModernWorkSeconds + daylightSeconds);
@@ -288,7 +297,7 @@ namespace Orbis.Flat
             // Stronger economy & larger workforce mobilize more construction crews & tower cranes!
             float econSpeed = 0.72f + Mathf.Clamp(ModernEconomyIndex / 90f, 0f, 1.35f);
             float popSpeed = 0.65f + Mathf.Clamp(EffectiveUrbanPopulation(population) / 6000f, 0f, 1.45f);
-            float workerRate = (liveForeground ? 2.4f : 1.05f) * econSpeed * popSpeed;
+            float workerRate = (liveForeground && !PioneerFounded ? 2.4f : 1.05f) * econSpeed * popSpeed;
 
             float remaining = daylightSeconds;
             const float MaxStep = 6f;
