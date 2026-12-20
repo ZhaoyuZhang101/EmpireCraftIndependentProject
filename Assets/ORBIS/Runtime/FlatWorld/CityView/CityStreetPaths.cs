@@ -34,7 +34,7 @@ namespace Orbis.Flat
             internal HashSet<long> occupied;
             internal TownCrowdRoute lastWalk;
             internal readonly Dictionary<GraphNode,float> clearance;
-            internal readonly HashSet<(GraphNode,GraphNode)> marked = new();
+            internal readonly HashSet<(GraphNode,GraphNode)> marked;
             internal readonly HashSet<GraphNode> interior = new();
             internal readonly Dictionary<(GraphNode,GraphNode),(float room,float limit)> passing;
             internal readonly Dictionary<long,int> tripsOnEdge = new();
@@ -55,6 +55,7 @@ namespace Orbis.Flat
                     stops=new (int,bool)[draft.Local.Count];
                     widths=new (int,int,(float,float))[draft.Links.Count];
                 }
+                marked=new(2*(draft?.CrossingCount??0));
                 clearance=new(draft==null ? nodes : 0);
                 passing=new(modern && draft==null ? nodes : 0);
                 this.onApproach=onApproach;
@@ -95,6 +96,11 @@ namespace Orbis.Flat
         internal int InitialFootpathSlots {get;}
         internal int PreparedSlices {get;}
         internal int ReservedConnections {get;}
+        internal int PreparedPairBuffers {get;}
+        internal int CandidateCount {get;}
+        // Same lifetime as the trip enumerator. The probe compares all
+        // destinations, including their unrounded eligibility boundary.
+        (int id,Vector2 at,uint area,float radius)[] candidateSnapshot;
         internal bool KeptNodeArray {get;}
         internal double SelectMilliseconds {get;}
         internal double InstallMilliseconds {get;}
@@ -118,22 +124,40 @@ namespace Orbis.Flat
         internal sealed class PavementDraft
         {
             internal readonly int[] Offset;
+            internal readonly byte[] Range;
+            internal readonly byte[] CrossingShore;
+            readonly CityPoint anchor;
+            internal int CrossingCount {get;private set;}
             internal readonly (CityPoint end,int x,int y,uint cost)[] Pieces;
             readonly Dictionary<Int3,int> Id;
             // A draft is consumed only once. Reserve the value-only scratch on
             // approach, before the A* engine owns any nodes or path requests.
-            internal readonly List<CityPoint> Local;
+            readonly List<Int3> keys;
+            internal readonly List<(Vector2 source,Int3 key)> Local;
+            // Most admitted kerb vertices have two neighbours. Reserve
+            // only empty buffers in the time-sliced shore pass. Neither
+            // A* nodes nor a graph exist at this point.
+            readonly Connection[][] pairs;
+            int readyPairs;
+#if UNITY_EDITOR
+            internal int UsedPairs {get;private set;}
+#endif
             internal readonly List<(int row,int x,int y,uint cost)> Links;
             int[] localIds;
             int[] degrees;
             internal int Rows {get;private set;}
             int count;
-            internal PavementDraft(int rows)
+            internal PavementDraft(int rows,CityPoint anchor,int stripes)
             {
+                this.anchor=anchor;
+                Range=new byte[rows];
+                CrossingShore=new byte[Math.Min(4096,stripes)];
                 Offset=new int[rows+1];
                 Pieces=new (CityPoint,int,int,uint)[rows+rows/2];
                 int reserve=rows+(rows+7)/8;
                 Id=new(reserve);
+                keys=new(reserve);
+                if(rows>=8192)pairs=new Connection[Math.Min(16384,rows*5/8)][];
                 Local=new(reserve);
                 Links=new(reserve);
                 localIds=new int[reserve];
@@ -146,6 +170,7 @@ namespace Orbis.Flat
                 if(Id.TryGetValue(key,out int index))return index;
                 index=Id.Count;
                 Id.Add(key,index);
+                keys.Add(key);
                 return index;
             }
 
@@ -156,14 +181,26 @@ namespace Orbis.Flat
                 if(id<0)id=Vertex(p);
                 if(id>=localIds.Length)Array.Resize(ref localIds,Math.Max(id+1,localIds.Length*2));
                 if(localIds[id]!=0)return localIds[id]-1;
-                Local.Add(p);
+                Local.Add((XZ(p),keys[id]));
                 localIds[id]=Local.Count;
                 return Local.Count-1;
             }
 
             internal void Admit(int row,CityPoint a,CityPoint b,int x,int y,uint cost)
             {
-                int first=AdmitEnd(a,x),last=AdmitEnd(b,y);
+                Add(row,AdmitEnd(a,x),AdmitEnd(b,y),cost);
+            }
+
+            // Append zebras in the same order as the cold graph. Both
+            // endpoints now reserve room for them in their first array.
+            internal void AdmitCrossing(int x,int y,uint cost)
+            {
+                Add(-1,x,y,cost);
+                CrossingCount++;
+            }
+
+            void Add(int row,int first,int last,uint cost)
+            {
                 Links.Add((row,first,last,cost));
                 if(first==last)return;
                 if(Local.Count>degrees.Length)Array.Resize(ref degrees,Math.Max(Local.Count,degrees.Length*2));
@@ -182,7 +219,15 @@ namespace Orbis.Flat
                 for(int i=0;i<vertices.Count;i++)
                 {
                     if(i>=degrees.Length || degrees[i]==0)continue;
-                    vertices[i].connections=new Connection[degrees[i]];
+                    if(degrees[i]==2 && readyPairs>0)
+                    {
+                        vertices[i].connections=pairs[--readyPairs];
+                        pairs[readyPairs]=null;
+#if UNITY_EDITOR
+                        UsedPairs++;
+#endif
+                    }
+                    else vertices[i].connections=new Connection[degrees[i]];
                     reserved+=degrees[i];
                     degrees[i]=0;
                 }
@@ -223,15 +268,23 @@ namespace Orbis.Flat
 
             // Keep an exact prefix if a large span exceeds the scratch
             // budget or the camera beats the survey to the last block.
-            internal bool BeginRow(int row,int steps)
+            internal bool InRange(CityPoint focus)=>CityPoint.Distance(anchor,focus)<=16;
+            internal bool BeginRow(int row,int steps,CityPoint a,CityPoint b)
             {
                 if(row!=Rows || count+steps>Pieces.Length)return false;
+                // With up to 16 m of drift, leave a further metre around
+                // the live 550 m boundary. A disk contains the whole chord.
+                if(CityPoint.Distance(anchor,a)<533 && CityPoint.Distance(anchor,b)<533)Range[row]=1;
+                else if(CityGeometry.SegmentDistance(anchor,a,b,out _)>567)Range[row]=2;
                 Offset[++Rows]=count+steps;
                 return true;
             }
 
-            internal void Append(CityPoint a,CityPoint b,bool dry) =>
+            internal void Append(CityPoint a,CityPoint b,bool dry)
+            {
                 Pieces[count++]=dry ? (b,Vertex(a),Vertex(b),PavementCost(a,b)) : (b,-1,-1,0u);
+                if(dry && pairs!=null && readyPairs<pairs.Length)pairs[readyPairs++]=new Connection[2];
+            }
         }
 
         // Pre-sidewalk districts meet along a shared strip of an existing
@@ -302,14 +355,13 @@ namespace Orbis.Flat
             void Visit(Action<int,CityPoint,CityPoint,int,int,uint> accept)
             {
                 if (footways == null) return;
+                int covered=draft?.InRange(origin)==true ? prefix : 0;
                 for(int row=0;row<footways.Count;row++)
                 {
+                    byte range=row<covered ? draft.Range[row] : (byte)0;
+                    if(range==2)continue;
                     var (a,b,_)=footways[row];
-                    // A line with both ends inside the inner disk also
-                    // contains every subdivision there. Leave a metre of
-                    // margin and keep the exact tests on boundary segments.
-                    double ax=a.X-origin.X,ay=a.Y-origin.Y,bx=b.X-origin.X,by=b.Y-origin.Y;
-                    bool inside=draft!=null && ax*ax+ay*ay<549*549 && bx*bx+by*by<549*549;
+                    bool inside=range==1;
                     if (!inside && CityGeometry.SegmentDistance(origin,a,b,out _) > 550) continue;
                     uint wet=water!=null && row<water.Length ? water[row] : 0;
                     bool cached=row<prefix;
@@ -344,6 +396,18 @@ namespace Orbis.Flat
             if(draft!=null)
             {
                 Visit(draft.Admit);
+                // The shore and both endpoints belong to the same immutable
+                // sheet. Gate and wall state is always checked at activation.
+                if(crossings!=null)
+                for(int i=0;i<crossings.Count;i++)
+                {
+                    var (a,b)=crossings[i];
+                    int x=draft.LocalIndex(a),y=draft.LocalIndex(b);
+                    if(x<0 || y<0 || x==y)continue;
+                    byte shore=i<draft.CrossingShore.Length?draft.CrossingShore[i]:(byte)0;
+                    if(shore==0 ? closed!=null && closed(a,b) : shore==2 || barrier(a,b))continue;
+                    draft.AdmitCrossing(x,y,(uint)Math.Ceiling((CityPoint.Distance(a,b)+2.5)*1000));
+                }
                 capacity=Math.Max(128,draft.Local.Count);
             }
 #if UNITY_EDITOR
@@ -362,6 +426,13 @@ namespace Orbis.Flat
                 initial=g.nodes;
 #endif
                 g.name = "ORBIS · residential footpaths";
+                void Stop(int id,Vector2 source,Int3 key)
+                {
+                    if((source-centre).sqrMagnitude>420*420)return;
+                    var atNode=XZ((Vector3)key);
+                    if(candidateCount==candidates.Length)Array.Resize(ref candidates,2*candidateCount);
+                    candidates[candidateCount++]=(id,atNode,0,(atNode-centre).sqrMagnitude);
+                }
                 PointNode At(int key,CityPoint at,float width,bool stop=true)
                 {
                     if (key >= 0 && bySurvey.TryGetValue(key, out var old))
@@ -371,16 +442,10 @@ namespace Orbis.Flat
                     }
                     var pos = XZ(at);
                     var position=(Int3)new Vector3(pos.x,0,pos.y);
-                    var node=draft==null ? g.AddNode(position) :
-                        g.AddNode<PointNode>(g.nodes[points.Count],position);
+                    var node=g.AddNode(position);
                     if (key >= 0) bySurvey[key] = node;
-                    if(draft==null)survey.clearance[node]=width;
-                    if (stop && (pos-centre).sqrMagnitude <= 420*420)
-                    {
-                        var atNode=Point(node);
-                        if(candidateCount==candidates.Length)Array.Resize(ref candidates,2*candidateCount);
-                        candidates[candidateCount++]=(points.Count,atNode,0,(atNode-centre).sqrMagnitude);
-                    }
+                    survey.clearance[node]=width;
+                    if(stop)Stop(points.Count,pos,position);
                     points.Add(node);
                     return node;
                 }
@@ -396,13 +461,6 @@ namespace Orbis.Flat
                         var key=PavementKey(p);
                         if (vertices.TryGetValue(key,out var node)) return node;
                         return vertices[key]=At(-1,p,0);
-                    }
-                    bool Find(CityPoint p,out PointNode node)
-                    {
-                        if(draft==null)return vertices.TryGetValue(PavementKey(p),out node);
-                        int index=draft.LocalIndex(p);
-                        node=index>=0 ? points[index] : null;
-                        return node!=null;
                     }
                     (float room,float limit) Width(int row)
                     {
@@ -444,28 +502,42 @@ namespace Orbis.Flat
                             try
                             {
                                 Unity.Jobs.JobHandle.ScheduleBatchedJobs();
+                                for(int i=0;i<draft.Local.Count;i++)
+                                {
+                                    var at=draft.Local[i];
+                                    Stop(i,at.source,at.key);
+                                }
                                 foreach(var e in draft.Links)
                                 {
-                                    if(e.x==e.y)continue;
+                                    if(e.row<0 || e.x==e.y)continue;
                                     survey.AddWidth(e.x,e.y,Width(e.row),previousRow==e.row && e.x==previous);
                                     previous=e.y;
                                     previousRow=e.row;
                                 }
                             }
                             finally { allocation.Complete(); }
-                            foreach(var at in draft.Local)At(-1,at,0);
+                            for(int i=0;i<draft.Local.Count;i++)
+                                points.Add(g.AddNode(g.nodes[i],draft.Local[i].key));
                         }
                         int reserved;
                         using(connectNodes.Auto())reserved=draft.ConnectPavements(points);
+                        for(int i=draft.Links.Count-draft.CrossingCount;i<draft.Links.Count;i++)
+                        {
+                            var e=draft.Links[i];
+                            var x=points[e.x];
+                            var y=points[e.y];
+                            survey.marked.Add((x,y)); survey.marked.Add((y,x));
+                        }
 #if UNITY_EDITOR
                         reservedConnections=reserved;
 #endif
                     }
-                    if (crossings != null)
+                    if (draft==null && crossings!=null)
                     {
                         foreach (var (a,b) in crossings)
                         {
-                            if (!Find(a,out var x) || !Find(b,out var y) ||
+                            if (!vertices.TryGetValue(PavementKey(a),out var x) ||
+                                !vertices.TryGetValue(PavementKey(b),out var y) ||
                                 x==y || (closed!=null && closed(a,b))) continue;
                             // A small waiting cost favours staying on the same kerb.
                             GraphNode.Connect(x,y,(uint)Math.Ceiling((CityPoint.Distance(a,b)+2.5)*1000));
@@ -555,6 +627,7 @@ namespace Orbis.Flat
             },sparse:false);
 #if UNITY_EDITOR
             ReservedConnections=reservedConnections;
+            PreparedPairBuffers=draft?.UsedPairs??0;
             InitialFootpathSlots=initial.Length;
             KeptNodeArray=ReferenceEquals(initial,graph.nodes);
             InstallMilliseconds=(System.Diagnostics.Stopwatch.GetTimestamp()-installAt)*1000d/System.Diagnostics.Stopwatch.Frequency;
@@ -568,6 +641,10 @@ namespace Orbis.Flat
             for (int i=0;i<candidateCount;i++) candidates[i].area=points[candidates[i].id].Area;
             // Keep survey id order. Compare radii only for tied distances,
             // so the selected pair is stable without sorting the entire town.
+#if UNITY_EDITOR
+            candidateSnapshot=candidates;
+            CandidateCount=candidateCount;
+#endif
             pairs=SelectTrips(candidates,candidateCount);
         }
 
@@ -830,6 +907,9 @@ namespace Orbis.Flat
         {
             pairs?.Dispose();
             pairs=null;
+#if UNITY_EDITOR
+            candidateSnapshot=null;
+#endif
         }
 
         public void Dispose()

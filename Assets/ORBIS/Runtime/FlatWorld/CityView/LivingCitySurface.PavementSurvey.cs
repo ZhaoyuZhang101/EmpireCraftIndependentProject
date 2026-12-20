@@ -15,34 +15,39 @@ namespace Orbis.Flat
             readonly CityViewTerrain.GroundRevision ground;
             readonly CityViewResult city;
             readonly List<(CityPoint a,CityPoint b,float room)> segments;
+            readonly List<(CityPoint a,CityPoint b)> stripes;
             readonly uint[] water;
             readonly CityStreetPaths.PavementDraft draft;
-            int ready;
+            int ready,striped;
 
             internal PavementSurvey(LivingCitySurface view)
             {
                 city=view.plan;
                 segments=view.ownWalks;
+                stripes=view.ownStripes;
                 ground=new CityViewTerrain.GroundRevision(view.Town);
                 water=new uint[Math.Min(segments.Count,32768)];
                 // A dense district can now exceed 10,000 clipped walks. Match
                 // the shore prefix rather than discarding all precomputed welds
                 // at 8193 rows. A* still creates only its live local nodes.
-                if(water.Length>=512)draft=new CityStreetPaths.PavementDraft(water.Length);
+                if(water.Length>=512)draft=new CityStreetPaths.PavementDraft(water.Length,
+                    new CityPoint(view.frame.Centre.x,view.frame.Centre.z),stripes?.Count??0);
             }
 
             internal bool Matches(LivingCitySurface view) =>
-                city==view.plan && segments==view.ownWalks && view.Town!=null && ground.Matches(view.Town);
+                city==view.plan && segments==view.ownWalks && stripes==view.ownStripes &&
+                view.Town!=null && ground.Matches(view.Town);
 
             internal void Advance(LivingCitySurface view,bool stationary)
             {
-                if(ready==water.Length)return;
+                int crossings=draft?.CrossingShore.Length??0;
+                if(ready==water.Length && striped==crossings)return;
                 using var section=measureShore.Auto();
                 // A stable view has time to survey dense multi-lane kerbs.
                 // On a moving wheel keep the shorter original time slice.
                 bool stable=stationary && water.Length>8192;
-                long deadline=Clock.GetTimestamp()+Clock.Frequency/(stable?1200:1800);
-                int end=Math.Min(ready+(stable?640:384),water.Length);
+                long deadline=Clock.GetTimestamp()+Clock.Frequency/(stable?1000:1800);
+                int end=Math.Min(ready+(stable?704:384),water.Length);
                 while(ready<end)
                 {
                     var (a,b,_)=segments[ready];
@@ -52,7 +57,7 @@ namespace Orbis.Flat
                     if(n<=31)
                     {
                         uint bits=CityStreetPaths.KnownShore;
-                        bool keep=draft!=null && draft.BeginRow(ready,n);
+                        bool keep=draft!=null && draft.BeginRow(ready,n,a,b);
                         var last=a;
                         for(int j=1;j<=n;j++)
                         {
@@ -64,7 +69,13 @@ namespace Orbis.Flat
                         }
                         water[ready]=bits;
                     }
-                    if((++ready&15)==0 && Clock.GetTimestamp()>=deadline)break;
+                    if((++ready&15)==0 && Clock.GetTimestamp()>=deadline)return;
+                }
+                while(ready==water.Length && striped<crossings)
+                {
+                    var (a,b)=stripes[striped];
+                    draft.CrossingShore[striped]=view.FootpathWater(a,b)?(byte)2:(byte)1;
+                    if((++striped&15)==0 && Clock.GetTimestamp()>=deadline)return;
                 }
             }
 
@@ -76,6 +87,8 @@ namespace Orbis.Flat
                 // prefix. Never reuse a row against a different sheet.
                 if(view.footways!=segments && (view.footways!=view.combinedWalks ||
                    view.footways==null || view.footways.Count<segments.Count || view.localWalksChanged))return null;
+                if(striped!=0 && view.crossings!=stripes && (view.crossings!=view.combinedStripes ||
+                   view.crossings==null || view.crossings.Count<stripes.Count || view.localWalksChanged))return null;
                 if(draft?.Rows>0)prepared=draft;
                 return water;
             }

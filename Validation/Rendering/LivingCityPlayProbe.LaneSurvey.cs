@@ -2,6 +2,7 @@
 // service, then watch registration and the first ABPath on the shared engine.
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Pathfinding;
@@ -106,6 +107,20 @@ namespace Orbis.Flat
         internal bool SamePavements(CityStreetPaths cold)
         {
             if(points.Count!=cold.points.Count || survey==null || cold.survey==null)return false;
+            if(CandidateCount!=cold.CandidateCount || candidateSnapshot==null || cold.candidateSnapshot==null)return false;
+            // A* components use engine-global IDs. Compare exact membership
+            // in both directions rather than requiring equal numeric labels.
+            var hotArea=new Dictionary<uint,uint>();
+            var coldArea=new Dictionary<uint,uint>();
+            for(int i=0;i<CandidateCount;i++)
+            {
+                var a=candidateSnapshot[i];var b=cold.candidateSnapshot[i];
+                if(a.id!=b.id || !a.at.Equals(b.at) || a.radius!=b.radius ||
+                    hotArea.TryGetValue(a.area,out uint s) && s!=b.area ||
+                    coldArea.TryGetValue(b.area,out uint t) && t!=a.area)return false;
+                hotArea[a.area]=b.area;
+                coldArea[b.area]=a.area;
+            }
             for(int i=0;i<points.Count;i++)
             {
                 var a=points[i];var b=cold.points[i];
@@ -139,6 +154,8 @@ namespace Orbis.Flat
         internal double FootpathInstallMs=>routes.InstallMilliseconds;
         internal int PreparedSlices=>routes.PreparedSlices;
         internal int ReservedConnections=>routes.ReservedConnections;
+        internal int PreparedPairBuffers=>routes.PreparedPairBuffers;
+        internal int TripCandidates=>routes.CandidateCount;
         internal (int n,int cold,bool equal) CompareSidewalks()
         {
             float min=1,max=1;
@@ -246,8 +263,11 @@ namespace Orbis.Flat
             var sidewalks=view.CompareSidewalks();
             Report($"PAVEMENTS nodes={sidewalks.n} cold={sidewalks.cold} at-wheel={hot} slots={view.SlotsOnApproach} equal={sidewalks.equal} prepared={view.PreparedSlices}");
             Report($"POINTS site={site.Key} initialSlots={view.SlotsOnApproach} nodes={sidewalks.n} sameArray={view.KeptFootpathArray} "+
-                $"selectMs={view.FootpathSelectMs:F3} installMs={view.FootpathInstallMs:F3} reservedConnections={view.ReservedConnections}");
-            Check(view.ReservedConnections>0,"no pavement links reserved for this approach");
+                $"selectMs={view.FootpathSelectMs:F3} installMs={view.FootpathInstallMs:F3} reservedConnections={view.ReservedConnections} "+
+                $"pairBuffers={view.PreparedPairBuffers} candidates={view.TripCandidates}");
+            Check(view.ReservedConnections>0 && view.TripCandidates>0,"no pavement links or destinations on approach");
+            if(sidewalks.n>8192)Check(view.PreparedPairBuffers>0 && view.PreparedPairBuffers<=16384,
+                "missing or unbounded dense kerb buffer preparation");
             var work=view.CompareWorkQueries();
             Report($"BAYS queries={work.queries} exact=True inspected={work.inspected}/{work.full}");
             Check(work.queries>=300 && work.inspected>0 && work.inspected*3<work.full,
