@@ -45,6 +45,7 @@ namespace Orbis.Flat
             while (layer.DetailView?.Site.Key != site.Key || layer.DetailView.Actors == null) yield return null;
             var view = layer.DetailView;
             var nav = app.Navigation;
+            var hold = StationInfantry(site, 130);
             foreach (var p in town.People)
             {
                 if (p.GuardRole != TownGuardRole.Infantry) Require(town.AssignGuard(p.Index, TownGuardRole.Infantry), "Infantry assignment failed");
@@ -74,7 +75,6 @@ namespace Orbis.Flat
                 return corps;
             }
             var gun = Company(enemy, "attack", CorpsArmSystem.Arm.Artillery, 50, approaches[side]);
-            var hold = Company(controller, "defend", CorpsArmSystem.Arm.Infantry, 130, seat);
             int blockedTopology = paths.FortificationUpdates, section = -1, filmFrame = 0;
             var family = Names.PeopleOf(enemy) ?? "Neutral";
             bool captureAudio = record && AudioRenderer.Start();

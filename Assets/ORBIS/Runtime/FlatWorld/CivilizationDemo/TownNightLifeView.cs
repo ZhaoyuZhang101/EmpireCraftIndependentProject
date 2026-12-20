@@ -78,6 +78,7 @@ namespace Orbis.Flat
         internal int LitStreetLampCount => town.IsNight && town.HasStreetLamps ? lamps.Count : 0;
         internal int ActiveNightMarketStallCount => town.HasNightMarket ? stalls.Count : 0;
         internal int ActivePatrolGuardCount { get; private set; }
+        internal int AssignedPatrolGuardCount { get; private set; }
 
         internal TownNightLifeView(Transform parent, TownSettlement town, TownSite site)
         {
@@ -94,7 +95,7 @@ namespace Orbis.Flat
 
         internal void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, float dt)
         {
-            ActivePatrolGuardCount = 0;
+            ActivePatrolGuardCount = AssignedPatrolGuardCount = 0;
             if (disposed || town.Village || !detailed)
             {
                 if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
@@ -203,8 +204,10 @@ namespace Orbis.Flat
                 // Strict ancient curfew fields more visible torch patrols across hushed streets;
                 // lamp-lit night-market eras still keep 3–4 guards patrolling the festivities!
                 int wantPatrols = town.CurfewActive ? patrols.Count : Mathf.Min(patrols.Count, 3);
-                if (site.City!=null)
-                    wantPatrols=Mathf.Min(wantPatrols,town.Recruited(TownGuardRole.Infantry)-town.Represented(TownGuardRole.Infantry));
+                if (site.City != null)
+                    wantPatrols = Mathf.Min(wantPatrols, town.UnassignedInfantry - town.DrillSlots);
+                // A guard outside the camera still occupies a real post.
+                AssignedPatrolGuardCount = wantPatrols;
                 for (int i = 0; i < patrols.Count; i++)
                 {
                     var g = patrols[i];
@@ -722,7 +725,7 @@ namespace Orbis.Flat
             builtFamily = null;
             builtModern = false;
             lastChart = null;
-            ActivePatrolGuardCount = 0;
+            ActivePatrolGuardCount = AssignedPatrolGuardCount = 0;
         }
 
         public void Dispose()

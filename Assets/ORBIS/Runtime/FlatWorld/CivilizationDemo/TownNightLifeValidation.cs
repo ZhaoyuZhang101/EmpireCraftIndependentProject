@@ -128,6 +128,7 @@ namespace Orbis.Flat
                         targetSite = townDemo.DemonstrationSite;
                         if (targetSite == null) return;
                         targetCity = targetSite.City;
+                        TownScalePlayValidation.StationInfantry(targetSite, 10);
                         if (targetCity?.Realm != null)
                         {
                             // Preserve the realm's registered CultureService key so TechnologySystem.ForceResearch works natively!
@@ -184,6 +185,9 @@ namespace Orbis.Flat
                             $"Ancient city enforces night Curfew (isNight={town.IsNight}, stage={town.NightLifeStage}, label='{town.NightLifeLabel}')");
                         Check(town.ClosedGateMask == 15,
                             $"Ancient curfew automatically seals all 4 city gates (closedMask={town.ClosedGateMask})");
+                        Check(detail.ExteriorPosts <= town.Recruited(TownGuardRole.Infantry) &&
+                            detail.ExteriorPosts >= detail.ActivePatrolGuardCount + town.Represented(TownGuardRole.Infantry),
+                            "Every visible torch patrol occupies its own campaign slot");
                         Check(detail.PedestriansDrawn == 0 && detail.ActivePatrolGuardCount >= 4 && detail.LitStreetLampCount == 0 && detail.ActiveNightMarketStallCount == 0,
                             $"Curfew streets clear of civilians (civilians={detail.PedestriansDrawn}, torchPatrols={detail.ActivePatrolGuardCount}, lamps={detail.LitStreetLampCount}, stalls={detail.ActiveNightMarketStallCount})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_ancient_curfew_patrol_only.png"));

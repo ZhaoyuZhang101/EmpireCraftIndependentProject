@@ -32,6 +32,8 @@ namespace Orbis.Flat
         internal int LitStreetLampCount => nightLife?.LitStreetLampCount ?? 0;
         internal int ActiveNightMarketStallCount => nightLife?.ActiveNightMarketStallCount ?? 0;
         internal int ActivePatrolGuardCount => nightLife?.ActivePatrolGuardCount ?? 0;
+        internal int ExteriorPosts => Town.Represented(TownGuardRole.Infantry) + Town.DrillSlots +
+            (nightLife?.AssignedPatrolGuardCount ?? 0);
         internal void CollectNightLifeLights(System.Collections.Generic.List<TownWatchLighting.PointLight> target) => nightLife?.CollectDynamicLights(target);
         internal Vector3 SurfaceUp()
         {

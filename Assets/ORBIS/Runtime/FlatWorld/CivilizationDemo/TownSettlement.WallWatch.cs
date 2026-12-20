@@ -42,8 +42,13 @@ namespace Orbis.Flat
 
         WallPassage[] wallPassages;
         internal bool WallContactActive => WallDrillActive || contactCorps >= 0;
-        internal int AvailableWallOpponents => WallDrillActive ?
-            (Site?.City==null ? MaxCrew : Math.Max(0,Recruited(TownGuardRole.Infantry)-Represented(TownGuardRole.Infantry))) :
+        // Reserve the roll in order: resident guards, exercise partners,
+        // torch patrols, then any remaining places in a tower or the court.
+        internal int UnassignedInfantry => Site?.City == null ? MaxCrew :
+            Math.Max(0, Recruited(TownGuardRole.Infantry) - Represented(TownGuardRole.Infantry));
+        internal int DrillSlots => WallDrillActive ?
+            Math.Min(Math.Min(TownWallWalk.SlotsPerSide, Represented(TownGuardRole.Infantry)), UnassignedInfantry) : 0;
+        internal int AvailableWallOpponents => WallDrillActive ? DrillSlots :
             Site?.City==null ? 0 : TownWallDefense.AssaultRoll(Site.City,Site.Key,Site.Tile,(int)contactRealm,WallContactSide,null);
         internal int WallContactSide { get; private set; } = -1;
         internal float WallContactSeconds { get; private set; }
@@ -149,7 +154,7 @@ namespace Orbis.Flat
                         StartEncounterClock();
                     }
                 }
-                else if (!WallDrillActive && WallContactActive) EndWallContact();
+                else if (WallContactActive && (!WallDrillActive || DrillSlots == 0)) EndWallContact();
             }
             if (WallContactActive) WallContactSeconds += dt;
         }
@@ -178,7 +183,7 @@ namespace Orbis.Flat
             if (WallDrillActive) { EndWallContact(); return true; }
             contactPoll = 0;
             UpdateWallContact(0);
-            if (navigation == null || WallContactActive) return false;
+            if (navigation == null || WallContactActive || UnassignedInfantry == 0) return false;
             foreach (var person in People)
             {
                 if (person.GuardRole != TownGuardRole.Infantry) continue;

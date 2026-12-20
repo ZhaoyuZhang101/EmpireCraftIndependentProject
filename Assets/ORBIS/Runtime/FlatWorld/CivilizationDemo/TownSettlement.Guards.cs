@@ -123,12 +123,14 @@ namespace Orbis.Flat
             var world=Site?.City?.World;
             if (navigation==null || world==null || !ReferenceEquals(world,EmpireWorld.Current) || world.PendingPortedState!=null) return;
             double now=Time.realtimeSinceStartupAsDouble;
-            if (!force && now<nextMilitaryReview) return;
-            nextMilitaryReview=now+.50;
+            // Named infantry share their roll with the visible street and
+            // indoor guards. Reconcile them on the same frame as a withdrawal.
+            bool reviewField = force || now >= nextMilitaryReview;
+            if (reviewField) nextMilitaryReview = now + .50;
             int infantry = -1, archers = -1, cavalry = -1, artillery = -1;
             foreach (var person in roster)
             {
-                if (person.GuardRole==TownGuardRole.Civilian) continue;
+                if (person.GuardRole==TownGuardRole.Civilian || !reviewField && person.GuardRole!=TownGuardRole.Infantry) continue;
                 bool Available(ref int remaining)
                 {
                     if (remaining < 0) remaining = Recruited(person.GuardRole);

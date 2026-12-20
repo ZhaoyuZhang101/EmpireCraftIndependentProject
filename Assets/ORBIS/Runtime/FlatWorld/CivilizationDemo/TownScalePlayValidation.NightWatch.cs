@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System.Collections;
 using System.Linq;
+using EmpireCraft.Core;
 using Unity.Profiling;
 using UnityEngine;
 
@@ -14,6 +15,28 @@ namespace Orbis.Flat
             TownNightWatchRegression.Run();
             var town = layer.DevelopmentAt(site.Key);
             app.SetFieldSaveTestPause(true);
+            var owner = FrontSystem.Controller(site.City.World.CellAt(site.Tile));
+            var units = CorpsSystem.Of(owner);
+            var saved = units.ToArray();
+            var stability = site.City.GetOrCreate().stability;
+            float local = stability?.virtual_garrison ?? 0;
+            try
+            {
+                units.RemoveAll(unit => unit != null && unit.zone_id == site.Tile);
+                if (stability != null) stability.virtual_garrison = 0;
+                var cycle = CheckNightDuty(app, layer, site, town);
+                while (cycle.MoveNext()) yield return null;
+            }
+            finally
+            {
+                units.Clear();
+                units.AddRange(saved);
+                if (stability != null) stability.virtual_garrison = local;
+            }
+        }
+
+        static IEnumerator CheckNightDuty(FlatWorldApp app, TownCivilizationDemo layer, TownSite site, TownSettlement town)
+        {
             double localDay = System.Math.Ceiling(app.World.Day) - site.Location.Longitude / (2 * System.Math.PI);
             town.StartFortifications();
             town.AdvanceFortifications(TownFortifications.TotalWork);
@@ -28,9 +51,14 @@ namespace Orbis.Flat
             while (layer.DetailView?.Site.Key != site.Key || layer.DetailView.Actors == null) yield return null;
             var view = layer.DetailView;
             var paths = layer.ResidentNavigation;
-            Require(site.City.Warriors() == 0, "The automatic night watch test requires an empty campaign garrison.");
+            Require(town.Recruited(TownGuardRole.Infantry) == 0 &&
+                town.People.All(p => p.GuardRole != TownGuardRole.Infantry) && view.ActivePatrolGuardCount == 0 &&
+                !town.AssignGuard(0, TownGuardRole.Infantry), "An empty garrison supplied a night watch.");
+            var company = StationInfantry(site, 1);
+            town.Tick(0, app.CalendarDay, -1);
             var guard = town.People.FirstOrDefault(p => p.GuardRole == TownGuardRole.Infantry && p.NightShift);
-            Require(guard != null, "The completed walled city did not appoint an existing resident to its empty night watch.");
+            Require(guard != null && !town.ToggleWallDrill(),
+                "A lone defender was unavailable for the watch or was duplicated in a wall drill.");
             Require(view.Actors.Length == TownSettlement.CrewSize(false, site.Population) &&
                 town.People.Count(p => p.GuardRole == TownGuardRole.Infantry) == 1,
                 "Default watch materialized extra actors or reassigned more than one resident.");
@@ -102,9 +130,15 @@ namespace Orbis.Flat
 
             app.World.Day = localDay + 1;
             for (int i = 0; i < 12; i++) yield return null;
-            Require(site.City.Warriors() == 0 && town.People.Count(p => p.GuardRole == TownGuardRole.Infantry && p.NightShift) == 1,
-                "The next night did not refill the empty watch or raised campaign troops.");
-            Report("PASS empty-garrison default uses one existing resident, honors same-night retirement and refills after dawn");
+            Require(town.Recruited(TownGuardRole.Infantry) == 1 && view.ExteriorPosts == 1 &&
+                town.People.Count(p => p.GuardRole == TownGuardRole.Infantry && p.NightShift) == 1,
+                "The next night did not refill the watch from the same single campaign slot.");
+            company.task = "march";
+            town.RefreshCensus();
+            yield return null;
+            Require(town.Recruited(TownGuardRole.Infantry) == 0 && view.ExteriorPosts == 0 &&
+                town.People.All(p => p.GuardRole != TownGuardRole.Infantry), "A withdrawn company left a night guard.");
+            Report("PASS empty post, single defender, same-night retirement, relief after dawn and withdrawal");
             nav.Focus(site.Location, app.CalendarDay);
             while (layer.DetailView != null || paths.BoundTownCount != 0) yield return null;
             Require(town.People.Length == 0, "The night watch kept residents alive after leaving the city.");

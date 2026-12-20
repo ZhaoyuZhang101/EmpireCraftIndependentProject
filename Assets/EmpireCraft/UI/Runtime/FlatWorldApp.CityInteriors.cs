@@ -21,7 +21,7 @@ namespace Orbis.Flat
             if(townDemo.InStreets)return townDemo.Streets.PostedOutside(person);
             var view=townDemo.DetailView;
             if(view==null || !view.InDetail || view.Site.Tile!=person.Station)return false;
-            int slots=view.Town.Represented(TownGuardRole.Infantry);
+            int slots=view.ExteriorPosts;
             if(slots==0)return false;
             TownWallDefense.PresentInfantry(view.Site.City,view.Site.Key,view.Site.Tile,exteriorDetail,slots);
             foreach(var post in exteriorDetail)if(person.Identity==post.Identity)return true;

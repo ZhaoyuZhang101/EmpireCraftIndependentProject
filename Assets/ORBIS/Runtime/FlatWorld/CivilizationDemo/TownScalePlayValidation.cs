@@ -90,6 +90,24 @@ namespace Orbis.Flat
             EditorApplication.Exit(code);
         }
 
+        // Install a real defensive formation in this disposable test campaign.
+        // Assigning a street role must never create a soldier.
+        internal static CorpsData StationInfantry(TownSite site, int count)
+        {
+            var world = site.City.World;
+            var realm = FrontSystem.Controller(world.CellAt(site.Tile));
+            var company = new CorpsData
+            {
+                id = world.TakeRecordId(), kingdom_id = realm.Id, home_city_id = site.City.Id,
+                arm = (int)CorpsArmSystem.Arm.Infantry, task = "defend", strength = count, full = count,
+                zone_id = site.Tile, target_zone_id = site.Tile, sector_city_id = site.City.Id
+            };
+            CorpsSystem.Of(realm).Add(company);
+            Require(TownWallDefense.PresentInfantry(site.City, site.Key, site.Tile) >= count,
+                "The test company's defenders were not present at the city.");
+            return company;
+        }
+
         static IEnumerator Inspect()
         {
             Stage("loading the 256 Earth town scene");
@@ -205,6 +223,7 @@ namespace Orbis.Flat
             Require(context.text.Contains("人口 " + site.Population.ToString("N0")), "Town HUD omitted the city census");
             Report("PASS parked resident clears old route, returns on walkable ground and retains identity");
             Stage("upgrading an occupied city and assigning its watch");
+            StationInfantry(site, town.People.Length + TownWallWalk.SlotsPerSide);
             var guardChecks = CheckWatchAndWalls(app, layer, town);
             while (guardChecks.MoveNext()) yield return null;
             var recruitment = CheckPaidFieldTroops(app, layer, town);
