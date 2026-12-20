@@ -140,6 +140,8 @@ namespace Orbis.Flat
         internal bool DutyGate(CityStreetWallPlan ring,CityStreetWallPlan.Portal gate) =>
             !Fallen(ring) && !ring.GateLost(gate,Damage(ring)) && !gate.WaterGate && !SharedElsewhere(ring,gate.Centre)
             && (!surveyedGates.TryGetValue(gate.Centre,out var works) || !works.Water);
+        internal Vector2[] SentryPixels()=>militaryFigures.Where(m=>TownFortifications.GateNames.Contains(m.post))
+            .Select(m=>frame.Screen(m.feet+Vector3.up*.95f)).ToArray();
         internal (int,long,int,int)[] SentryNumbers()=>militaryFigures.Select(m=>m.soldier.Identity).ToArray();
 
         internal bool GateOccupied(int face)=>ClearingDoor(1<<face);
@@ -509,6 +511,45 @@ namespace Orbis.Flat
             }
         }
 
+        // A roof can cover both projected hit boxes. Capture the same
+        // assigned soldiers from an outward-facing gate and measure their
+        // pixels while the campaign and pedestrian clocks remain paused.
+        static async Task CheckSentryImages(LivingCitySurface view,CityStreetWallPlan.Portal[] gates,EC.CorpsData unit,float ppt)
+        {
+            var forward=view.Frame.Forward;
+            foreach(var door in gates.OrderBy(g=>forward.x*g.Outside.X+forward.z*g.Outside.Y))
+            {
+                unit.task="reserve";
+                var centre=new Vector2((float)door.Centre.X,(float)door.Centre.Y);
+                await CentreOn(site.Offset(centre*CityViewTerrain.TownMetresPerCityMetre),ppt*50);
+                await Frames(5);
+                var positions=view.SentryPixels();
+                if(positions.Length!=2 || view.CheckDuty(unit.id).picked<2)continue;
+                var armed=Shot("gate-duty-sentries",true);
+                var still=Shot(null,true);
+                unit.task="march";
+                await Frames(2);
+                Check(view.CheckDuty(unit.id)==(0,0,0,0),"sentry retained a marching unit");
+                var empty=Shot("gate-duty-sentries-released",true);
+                int Ink(Vector2 mid,Color32[] other)
+                {
+                    int changed=0;
+                    for(int y=Math.Max(0,(int)mid.y-36);y<Math.Min(cam.pixelHeight,(int)mid.y+36);y++)
+                    for(int x=Math.Max(0,(int)mid.x-22);x<Math.Min(cam.pixelWidth,(int)mid.x+22);x++)
+                    {
+                        int p=y*cam.pixelWidth+x;
+                        var a=armed[p];var b=other[p];
+                        if(Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)>32)changed++;
+                    }
+                    return changed;
+                }
+                var changed=positions.Select(mid=>Ink(mid,empty)-Ink(mid,still)).ToArray();
+                Report($"SENTRY #{unit.id} face={door.Face} section={door.Section} mid={string.Join("/",positions)} bodyPixels={string.Join("/",changed)}");
+                if(changed.Min()>=100)return;
+            }
+            throw new InvalidOperationException("no unobstructed view of both real sentries");
+        }
+
         static async Task CheckGateDuty()
         {
             app.SetFieldSaveTestPause(true);
@@ -586,6 +627,7 @@ namespace Orbis.Flat
                 await Frames(2);
                 Check(view.CheckDuty(unit.id)==(0,0,0,0),"marching formation left a copy at the gate");
                 Shot("gate-duty-withdrawn");
+                await CheckSentryImages(view,gates,unit,ppt);
                 await CentreOn(point,ppt*12);
                 Shot("gate-duty-deployed");
                 unit.task="defend";unit.sector_city_id=city.Id;unit.target_zone_id=site.Tile;
