@@ -13,6 +13,7 @@ namespace Orbis.Flat
     public sealed class StreetEdge
     {
         public int Id, A, B; public StreetClass Class; public byte Era; public bool Alive = true; public bool Bridge;
+        internal int FirstColumn,FirstRow;
         public int Born;   // growth call that laid it; halves of a split edge keep it
     }
 
@@ -109,7 +110,10 @@ namespace Orbis.Flat
             return false;
         }
 
-        static long Key(int i, int j) => ((long)i << 32) ^ (uint)j;
+        // Int64 hashes XOR the halves. Mix the column by an odd factor
+        // so nearby signed cells spread over different dictionary buckets
+        // while the full 64-bit key still identifies a unique (i,j).
+        static long Key(int i, int j) => unchecked((long)((uint)i*0x9E3779B1u) << 32) | (uint)j;
         static int C(double v) => (int)Math.Floor(v / Cell);
 
         public CityPoint P(int node) => Nodes[node].P;
@@ -130,9 +134,8 @@ namespace Orbis.Flat
                     if (nodeCells.TryGetValue(Key(i, j), out var list))
                         foreach (int n in list)
                         {
-                            if (Degree(n) == 0) continue;
                             double d = CityPoint.Distance(Nodes[n].P, p);
-                            if (d < bd) { bd = d; best = n; }
+                            if (d < bd && Degree(n) != 0) { bd = d; best = n; }
                         }
             return best;
         }
@@ -166,8 +169,11 @@ namespace Orbis.Flat
             var e = new StreetEdge { Id = Edges.Count, A = a, B = b, Class = cls, Era = era, Bridge = bridge, Born = Generation };
             Edges.Add(e); Nodes[a].Edges.Add(e.Id); Nodes[b].Edges.Add(e.Id);
             CityPoint p = Nodes[a].P, q = Nodes[b].P;
-            for (int i = C(Math.Min(p.X, q.X)); i <= C(Math.Max(p.X, q.X)); i++)
-                for (int j = C(Math.Min(p.Y, q.Y)); j <= C(Math.Max(p.Y, q.Y)); j++)
+            e.FirstColumn=C(Math.Min(p.X,q.X));
+            e.FirstRow=C(Math.Min(p.Y,q.Y));
+            int right=C(Math.Max(p.X,q.X)),top=C(Math.Max(p.Y,q.Y));
+            for (int i=e.FirstColumn;i<=right;i++)
+                for (int j=e.FirstRow;j<=top;j++)
                 {
                     if (!edgeCells.TryGetValue(Key(i, j), out var list)) edgeCells[Key(i, j)] = list = new List<int>();
                     list.Add(e.Id);
@@ -177,28 +183,56 @@ namespace Orbis.Flat
 
         public IEnumerable<int> EdgesNear(CityPoint p, CityPoint q, double pad)
         {
-            // AddEdge puts the ID in every cell of its bounding rectangle.
-            // The first cell shared with the query is unique. Visiting it in
-            // insertion order reproduces the old first-hit order without a
-            // temporary set per street, including across splits and reloads.
-            int left=C(Math.Min(p.X,q.X)-pad), right=C(Math.Max(p.X,q.X)+pad);
-            int bottom=C(Math.Min(p.Y,q.Y)-pad), top=C(Math.Max(p.Y,q.Y)+pad);
-            for(int i=left;i<=right;i++)
-            for(int j=bottom;j<=top;j++)
+            foreach(int id in Nearby(p,q,pad))yield return id;
+        }
+
+        // Growth runs hundreds of thousands of short queries. The value
+        // enumerator keeps a separate cursor per caller, including nested
+        // queries, while EdgesNear retains the public lazy sequence.
+        internal EdgeCursor Nearby(CityPoint p,CityPoint q,double pad)=>new EdgeCursor(this,p,q,pad);
+
+        internal struct EdgeCursor
+        {
+            readonly CityStreetGraph graph;
+            readonly int left,right,bottom,top;
+            int x,y;
+            bool active;
+            List<int>.Enumerator cell;
+
+            internal EdgeCursor(CityStreetGraph graph,CityPoint p,CityPoint q,double pad)
             {
-                if(!edgeCells.TryGetValue(Key(i,j),out var list))continue;
-                foreach(int id in list)
+                this.graph=graph;
+                left=C(Math.Min(p.X,q.X)-pad);right=C(Math.Max(p.X,q.X)+pad);
+                bottom=C(Math.Min(p.Y,q.Y)-pad);top=C(Math.Max(p.Y,q.Y)+pad);
+                x=left;y=bottom;cell=default;active=false;
+            }
+
+            public EdgeCursor GetEnumerator()=>this;
+            public int Current=>cell.Current;
+            public bool MoveNext()
+            {
+                while(x<=right && y<=top)
                 {
-                    var edge=Edges[id];
-                    if(!edge.Alive)continue;
-                    if(i!=left || j!=bottom)
+                    if(!active && graph.edgeCells.TryGetValue(Key(x,y),out var ids))
                     {
-                        var a=PA(edge);var b=PB(edge);
-                        if(i!=left && i!=C(Math.Min(a.X,b.X)))continue;
-                        if(j!=bottom && j!=C(Math.Min(a.Y,b.Y)))continue;
+                        cell=ids.GetEnumerator();
+                        active=true;
                     }
-                    yield return id;
+                    if(active)
+                    {
+                        while(cell.MoveNext())
+                        {
+                            // AddEdge registers every cell of the bounding
+                            // rectangle. Only its first cell shared with the
+                            // query yields this ID, in insertion order.
+                            var edge=graph.Edges[cell.Current];
+                            if(edge.Alive && (x==left || x==edge.FirstColumn) && (y==bottom || y==edge.FirstRow))return true;
+                        }
+                        active=false;
+                    }
+                    if(++y>top){y=bottom;x++;}
                 }
+                return false;
             }
         }
 
@@ -279,7 +313,7 @@ namespace Orbis.Flat
         {
             var made = new List<int>();
             var cuts = new List<(double t, int edge, CityPoint p)>();
-            foreach (int id in EdgesNear(a, b, 1))
+            foreach (int id in Nearby(a, b, 1))
             {
                 var e = Edges[id]; CityPoint p = PA(e), q = PB(e);
                 if(e.Bridge && e.Class==StreetClass.Expressway && CityBridgeSurvey.IsFlyover(this,e))
@@ -316,7 +350,7 @@ namespace Orbis.Flat
                     // the edge was split already by an earlier cut at the same spot; find the live half
                     int n0 = FindNode(c.p, NodeEps * 2);
                     if (n0 >= 0) { if (stops[stops.Count - 1] != n0) stops.Add(n0); continue; }
-                    foreach (int id in EdgesNear(c.p, c.p, 1))
+                    foreach (int id in Nearby(c.p, c.p, 1))
                         if (CityGeometry.SegmentDistance(c.p, PA(Edges[id]), PB(Edges[id]), out _) < NodeEps) { int n1 = Split(id, c.p); if (stops[stops.Count - 1] != n1) stops.Add(n1); break; }
                     continue;
                 }
@@ -367,6 +401,9 @@ namespace Orbis.Flat
         public int Grow(int startNode, CityPoint dir, double length, StreetClass cls, byte era, out bool stopped)
             => Grow(P(startNode), startNode, -1, dir, length, cls, era, out stopped);
 
+        internal bool NearHostEnd(CityPoint p,StreetEdge edge)=>
+            CityPoint.Distance(p,PA(edge))<12 || CityPoint.Distance(p,PB(edge))<12;
+
         // startEdge >= 0: start in the middle of that edge at point a (the edge is split only on success).
         public int Grow(CityPoint a, int startNode, int startEdge, CityPoint dir, double length, StreetClass cls, byte era, out bool stopped)
         {
@@ -376,7 +413,7 @@ namespace Orbis.Flat
             {
                 // the seed's edge was split by an earlier branch: continue on the live piece under the point
                 int live = -1;
-                foreach (int id in EdgesNear(a, a, 1))
+                foreach (int id in Nearby(a, a, 1))
                     if (CityGeometry.SegmentDistance(a, PA(Edges[id]), PB(Edges[id]), out _) < 1e-6) { live = id; break; }
                 if (live < 0) return -1;
                 startEdge = live;
@@ -388,17 +425,18 @@ namespace Orbis.Flat
                 startNode>=0 && MotorwayJunction(startNode)))return -1;
             bool lane=era>=4 && cls==StreetClass.Lane;
             if(lane && !LaneAccess(a,startNode,startEdge))return -1;
-            CityPoint b = a + dir.Normalized * length;
+            var forward=dir.Normalized;
+            CityPoint b = a + forward * length;
             // pull back from water / steep ground
             for (double s = 4; s <= length; s += 4)
             {
-                var q = a + dir.Normalized * s;
-                if (Blocked(q.X, q.Y)) { b = a + dir.Normalized * Math.Max(0, s - 8); break; }
+                var q = a + forward * s;
+                if (Blocked(q.X, q.Y)) { b = a + forward * Math.Max(0, s - 8); break; }
             }
             if (CityPoint.Distance(a, b) < 16) return -1;
             CityPoint probe = CityPoint.Lerp(a, b, 1.35);
             double bestT = double.MaxValue; int hitEdge = -1;
-            foreach (int id in EdgesNear(a, probe, 1))
+            foreach (int id in Nearby(a, probe, 1))
             {
                 var e = Edges[id];
                 if (e.A == startNode || e.B == startNode || id == startEdge) continue;
@@ -440,7 +478,7 @@ namespace Orbis.Flat
             {
                 CityPoint m = CityPoint.Lerp(a, end, .5);
                 double clear = cls == StreetClass.Lane ? 26 : 34;
-                foreach (int id in EdgesNear(m, m, clear))
+                foreach (int id in Nearby(m, m, clear))
                 {
                     var e = Edges[id];
                     if (e.A == startNode || e.B == startNode || e.A == snapNode || e.B == snapNode || id == hitEdge || id == startEdge) continue;
@@ -452,7 +490,7 @@ namespace Orbis.Flat
             {
                 var host = Edges[startEdge];
                 if (!host.Alive || CityGeometry.AngleBetween(end - a, PB(host) - PA(host), false) < 34 * Math.PI / 180) return -1;
-                if (CityPoint.Distance(a, PA(host)) < 12 || CityPoint.Distance(a, PB(host)) < 12) return -1;
+                if (NearHostEnd(a,host)) return -1;
             }
             else if (!AnglesClear(startNode, end - a, 34)) return -1;
             if (snapNode >= 0)
@@ -480,7 +518,7 @@ namespace Orbis.Flat
                     var q = CityPoint.Lerp(a, finalEnd, sdist / fl);
                     if (Water(q.X, q.Y)) return -1;
                 }
-                foreach (int id in EdgesNear(a, finalEnd, 1))
+                foreach (int id in Nearby(a, finalEnd, 1))
                 {
                     var e = Edges[id];
                     if (id == startEdge || id == hitEdge || e.A == startNode || e.B == startNode || e.A == snapNode || e.B == snapNode) continue;

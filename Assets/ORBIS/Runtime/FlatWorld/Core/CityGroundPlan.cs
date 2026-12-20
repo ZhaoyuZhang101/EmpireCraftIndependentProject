@@ -20,10 +20,13 @@ namespace Orbis.Flat
             return Field.Inside(p) && (t==null || !(t.IsWater(p.X,p.Y) || t.IsSteep(p.X,p.Y)));
         }
 
+        static readonly CityPoint[] clearanceRays=Array.ConvertAll(new[]{0,1,2,3,4,5,6,7},
+            k=>CityPoint.FromAngle(k*Math.PI*.25));
+
         bool Clear(CityPoint p,double r)
         {
             if (!Dry(p)) return false;
-            for(int k=0;k<8;k++) if(!Dry(p+CityPoint.FromAngle(k*Math.PI*.25,r))) return false;
+            foreach(var ray in clearanceRays)if(!Dry(p+ray*r))return false;
             return true;
         }
 

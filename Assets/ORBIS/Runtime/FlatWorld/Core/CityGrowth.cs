@@ -248,12 +248,23 @@ namespace Orbis.Flat
 
         sealed class Heap
         {
-            readonly List<Proposal> items = new List<Proposal>();
+            readonly List<Proposal> items;
+            public Heap(List<Proposal> seeds)
+            {
+                // Each insertion can move only the already visited prefix.
+                // Reuse the shuffled list in the original push order.
+                items=seeds;
+                for(int i=1;i<items.Count;i++)MoveUp(i);
+            }
             public int Count => items.Count;
             static bool Less(Proposal a, Proposal b) => a.Priority < b.Priority || a.Priority == b.Priority && a.Seq < b.Seq;
             public void Push(Proposal p)
             {
-                items.Add(p); int i = items.Count - 1;
+                items.Add(p);
+                MoveUp(items.Count-1);
+            }
+            void MoveUp(int i)
+            {
                 while (i > 0) { int up = (i - 1) / 2; if (!Less(items[i], items[up])) break; (items[i], items[up]) = (items[up], items[i]); i = up; }
             }
             public Proposal Pop()
@@ -288,8 +299,7 @@ namespace Orbis.Flat
         int seq;
         int GrowFrom(List<Proposal> seeds, int budget, Rules rules)
         {
-            var heap = new Heap();
-            foreach (var s in seeds) heap.Push(s);
+            var heap = new Heap(seeds);
             int made = 0;
             while (heap.Count > 0 && made < budget)
             {
@@ -303,6 +313,10 @@ namespace Orbis.Flat
                         heap.Push(new Proposal { Priority = p.Priority + 4, Seq = seq++, A = p.A, Node = p.Node, Edge = p.Edge, Angle = p.Angle + rng.Gauss(rules.Jitter), Class = p.Class, Depth = p.Depth + 1 });
                     continue;
                 }
+                // A split host needs the live piece under this seed. On an
+                // intact street the same end setback can reject the seed
+                // before sampling the terrain along the entire proposal.
+                if(p.Edge>=0 && Graph.Edges[p.Edge].Alive && Graph.NearHostEnd(p.A,Graph.Edges[p.Edge]))continue;
                 int end = Graph.Grow(p.A, p.Edge >= 0 ? -1 : p.Node, p.Edge, dir, len, p.Class, (byte)Era, out bool stopped);
                 if (end < 0) continue;
                 made++;
@@ -311,7 +325,7 @@ namespace Orbis.Flat
                 if (stopped || p.Depth > rules.MaxDepth) continue;
                 CityPoint at = Graph.P(end);
                 heap.Push(new Proposal { Priority = p.Priority + 1, Seq = seq++, A = at, Node = end, Edge = -1, Angle = p.Angle + rng.Gauss(rules.Jitter), Class = p.Class, Depth = p.Depth + 1 });
-                foreach (int side in new[] { 1, -1 })
+                for (int side=1;side>=-1;side-=2)
                 {
                     double chance = p.Class == StreetClass.Lane ? rules.LaneBranch : rules.StreetBranch;
                     if (rng.NextDouble() >= chance) continue;
@@ -326,9 +340,9 @@ namespace Orbis.Flat
             return made;
         }
 
-        List<Proposal> SeedsAlong(Func<StreetEdge, bool> which, double step, double sideChance, Func<CityPoint, bool> within, StreetClass cls)
+        void SeedsAlong(List<Proposal> seeds, Func<StreetEdge, bool> which, double step, double sideChance, Func<CityPoint, bool> within, StreetClass cls)
         {
-            var seeds = new List<Proposal>();
+            seeds.Clear();
             int count = Graph.Edges.Count;
             for (int id = 0; id < count; id++)
             {
@@ -348,14 +362,13 @@ namespace Orbis.Flat
                     if (t <= .08 || t >= .92) continue;
                     var p = CityPoint.Lerp(a, b, t);
                     if (!within(p)) continue;
-                    foreach (int side in new[] { 1, -1 })
+                    for (int side=1;side>=-1;side-=2)
                         if (rng.NextDouble() < sideChance)
                             seeds.Add(new Proposal { Priority = rng.NextDouble(), Seq = seq++, A = p, Node = -1, Edge = id, Angle = angle + side * Math.PI / 2 + rng.Gauss(.08), Class = branch });
                 }
             }
             // deterministic shuffle
             for (int i = seeds.Count - 1; i > 0; i--) { int j = (int)(rng.NextDouble() * (i + 1)); (seeds[i], seeds[j]) = (seeds[j], seeds[i]); }
-            return seeds;
         }
 
         Rules RulesFor(int era, double radius)
@@ -397,19 +410,22 @@ namespace Orbis.Flat
             double target = TargetArea(Era, Population);
             double radius = Math.Sqrt(target / Math.PI);
             var rules = RulesFor(Era, radius);
+            // Scratch space lasts for one expansion, even on a small
+            // peninsula where several rounds exhaust the available land.
+            var seeds=new List<Proposal>();
             int idle = 0;
             for (int round = 0; round < 40 && UrbanArea < target && idle < 3; round++)
             {
                 double reach = radius * 1.15;
-                var seeds = SeedsAlong(e => e.Class <= StreetClass.Trunk,
+                SeedsAlong(seeds, e => e.Class <= StreetClass.Trunk,
                     Era <= 3 ? 45 : 60, .35, p => CityPoint.Distance(p, C) < reach && rules.Allowed(p), rng.NextDouble() < .5 ? StreetClass.Street : StreetClass.Lane);
                 int made = GrowFrom(seeds, Math.Max(40, (int)(target / 20000)), rules);
                 idle = made == 0 ? idle + 1 : 0;
             }
-            if (Era >= 5) ExpandMetropolis(target);
+            if (Era >= 5) ExpandMetropolis(target,seeds);
         }
 
-        void ExpandMetropolis(double target)
+        void ExpandMetropolis(double target,List<Proposal> seeds)
         {
             // superblocks: straight interior streets off the arterial grid, few dead ends
             var super = new Rules
@@ -419,7 +435,7 @@ namespace Orbis.Flat
             };
             for (int round = 0; round < 6; round++)
             {
-                var seeds = SeedsAlong(e => e.Era == 5 && e.Class == StreetClass.Arterial, CollectorPitch, .7, p => Field.Has(p, CityField.Super), StreetClass.Street);
+                SeedsAlong(seeds, e => e.Era == 5 && e.Class == StreetClass.Arterial, CollectorPitch, .7, p => Field.Has(p, CityField.Super), StreetClass.Street);
                 if (GrowFrom(seeds, 400, super) == 0) break;
             }
             // suburbs: curving roads along the radials outside the expressway ring
@@ -432,7 +448,7 @@ namespace Orbis.Flat
             };
             for (int round = 0; round < 6; round++)
             {
-                var seeds = SeedsAlong(SuburbanFrontage,
+                SeedsAlong(seeds, SuburbanFrontage,
                     160, .25, p => !Field.Has(p, CityField.Ring) && CityPoint.Distance(p, C) < radius, StreetClass.Street);
                 if (GrowFrom(seeds, 150, suburb) == 0) break;
             }

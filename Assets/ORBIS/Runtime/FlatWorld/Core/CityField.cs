@@ -62,7 +62,9 @@ namespace Orbis.Flat
                 for (int i = i0; i <= i1; i++)
                 {
                     int k = j * W + i;
-                    if (onLand && (Water[k] || Steep[k])) continue;
+                    // A later census stamps every standing street again. A
+                    // cell carrying all requested bits cannot change here.
+                    if ((Flags[k] & flag) == flag || onLand && (Water[k] || Steep[k])) continue;
                     if (CityGeometry.SegmentDistance(CentreOf(k), a, b, out _) <= radius) Flags[k] |= flag;
                 }
         }

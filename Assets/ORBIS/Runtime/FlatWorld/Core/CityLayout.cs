@@ -317,7 +317,11 @@ namespace Orbis.Flat
                         if (!placed.TryGetValue(key, out var mine)) placed[key] = mine = new List<(CityPoint[], int, CityPoint[])>();
                         mine.Add((quad, l, b.Footprint));
                     }
-            if (remove.Count > 0) foreach (var lot in layout.Lots) lot.Buildings.RemoveAll(remove.Contains);
+            if (remove.Count > 0)
+            {
+                Predicate<CityBuilding> discarded=remove.Contains;
+                foreach (var lot in layout.Lots) lot.Buildings.RemoveAll(discarded);
+            }
         }
 
         static bool InsideTribe(CityGrowth city, CityPoint p)
@@ -337,7 +341,7 @@ namespace Orbis.Flat
             bool Free(CityPoint p, double clear)
             {
                 if (city.Field.IsBlocked(p) || !CityGeometry.Contains(city.Stockade, p)) return false;
-                foreach (int id in g.EdgesNear(p, p, clear + 12))
+                foreach (int id in g.Nearby(p, p, clear + 12))
                 {
                     var e = g.Edges[id];
                     if (e.Class == StreetClass.Trunk && CityGeometry.SegmentDistance(p, g.PA(e), g.PB(e), out _) < clear + g.RoadHalfWidth(e.Class)) return false;
@@ -396,7 +400,7 @@ namespace Orbis.Flat
                 double a = 2 * Math.PI * (k + .5) / 14;
                 var dir = CityPoint.FromAngle(a); var p = c + dir * (r + (k % 3 == 0 ? 26 : 48));
                 bool clear = !city.Field.IsBlocked(p) && !city.Field.IsBlocked(p + dir * 25) && !city.Field.IsBlocked(p - dir.Perp * 25) && !city.Field.IsBlocked(p + dir.Perp * 25);
-                foreach (int id in g.EdgesNear(p, p, 45))
+                foreach (int id in g.Nearby(p, p, 45))
                     if (CityGeometry.SegmentDistance(p, g.PA(g.Edges[id]), g.PB(g.Edges[id]), out _) < 34) clear = false;
                 foreach (var h in city.Hamlets) if (CityPoint.Distance(h.Centre, p) < h.Radius + 40) clear = false;
                 if (!clear) continue;
@@ -411,7 +415,7 @@ namespace Orbis.Flat
             double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
             foreach (var p in fp) { minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); }
             if(g.PassengerTerminal?.Occupies(fp,minX,minY,maxX,maxY,verge)==true)return true;
-            foreach (int id in g.EdgesNear(new CityPoint(minX, minY), new CityPoint(maxX, maxY), 20))
+            foreach (int id in g.Nearby(new CityPoint(minX, minY), new CityPoint(maxX, maxY), 20))
             {
                 var e = g.Edges[id];
                 var a=g.PA(e); var b=g.PB(e);

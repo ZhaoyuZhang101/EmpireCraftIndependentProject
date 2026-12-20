@@ -113,6 +113,20 @@ internal static class CityGrowthRegression
                     if(!expected.Contains(edge.Id))expected.Add(edge.Id);
                 }
                 Check(graph.EdgesNear(a,b,pad).SequenceEqual(expected),"edge window order at "+x+","+y);
+                // A caller can look for the opposite bank while iterating a
+                // crossing. The inner query must not advance the outer one.
+                int index=0;
+                foreach(int id in graph.Nearby(a,b,pad))
+                {
+                    if(index==0)
+                    {
+                        int nested=0;
+                        foreach(int other in graph.Nearby(b,a,pad))Check(expected[nested++]==other,"nested road order");
+                        Check(nested==expected.Count,"nested road count");
+                    }
+                    Check(expected[index++]==id,"growth road order");
+                }
+                Check(index==expected.Count,"growth road count");
             }
         }
         long begin=GC.GetAllocatedBytesForCurrentThread();
@@ -122,7 +136,28 @@ internal static class CityGrowthRegression
         Check(hits==256*g.Edges.Count(e=>e.Alive) && allocated<512*256,
             "edge lookup allocates per edge: "+allocated+" bytes for "+hits+" results");
         Check(restored.Encode().SequenceEqual(bytes),"window query changed serialized graph");
-        Console.WriteLine($"Street index 210 ordered windows, {hits} edge visits, {allocated} bytes");
+        begin=GC.GetAllocatedBytesForCurrentThread();
+        int visits=0;
+        for(int i=0;i<256;i++)foreach(int id in g.Nearby(default,default,512))visits++;
+        long scratch=GC.GetAllocatedBytesForCurrentThread()-begin;
+        Check(visits==hits && scratch==0,$"growth lookup {visits}/{hits} results, allocated {scratch} bytes");
+        Console.WriteLine($"Street index 210 ordered windows, {hits} edge visits, {allocated} bytes, growth scans {scratch} bytes");
+    }
+
+    static void CheckRepeatedStamps()
+    {
+        var field=new CityField(default,90,10,new Terrain());
+        var a=new CityPoint(-85,-15);var b=new CityPoint(75,35);
+        field.StampSegment(CityField.Urban,a,b,40);
+        field.StampSegment(CityField.Urban|CityField.Grid,a,b,45);
+        field.Clear(CityField.Urban);
+        field.StampSegment(CityField.Urban,a,b,40);
+        for(int i=0;i<field.Flags.Length;i++)
+        {
+            double d=CityGeometry.SegmentDistance(field.CentreOf(i),a,b,out _);
+            int expected=(d<=45?CityField.Grid:0)|(d<=40?CityField.Urban:0);
+            Check(field.Flags[i]==expected,"repeated or combined street mask at "+i);
+        }
     }
 
     static void CheckArterialSpacing()
@@ -675,6 +710,7 @@ internal static class CityGrowthRegression
         CheckArterialSpacing();
         CheckCollectors();
         CheckEdgeWindows();
+        CheckRepeatedStamps();
         CheckCoincidentSplits();
         CheckPioneerBlocks();
         VerifyHarbour();

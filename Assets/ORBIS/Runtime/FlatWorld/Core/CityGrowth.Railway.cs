@@ -275,7 +275,12 @@ namespace Orbis.Flat
                 return;
             }
 #endif
-            var mainRoads=Graph.Edges.FindAll(MainRoadAtGrade);
+            // Keep the same pre-rail road set for every score. Trying a
+            // previous site can split a road, but its node positions persist.
+            var mainRoads=new List<StreetEdge>();
+            foreach(var edge in Graph.Edges)
+                if(MainRoadAtGrade(edge))
+                    mainRoads.Add(new StreetEdge{A=edge.A,B=edge.B,Class=edge.Class});
             CityParcelIndex bridges=null;
             var sites=new List<(double score,int edge,CityPoint foot,CityPoint outward)>();
             for(int i=0;i<Graph.Edges.Count;i++)
@@ -325,18 +330,23 @@ namespace Orbis.Flat
                             direction=Math.Min(direction,1-Math.Abs(CityPoint.Dot((line-p).Normalized,drive.Perp)));
                         cost+=direction*125+(12-neighbours)*7;
                     }
-                    cost+=ObliqueRailCost(p,drive.Perp,mainRoads);
-                    if(terrainBound && radius<135)cost+=CompactRailFootprint(p,drive.Perp,radius);
                     sites.Add((cost,i,p,drive));
                 }
             }
-            sites.Sort((a,b)=>
+            static int Compare((double score,int edge,CityPoint foot,CityPoint outward) a,
+                (double score,int edge,CityPoint foot,CityPoint outward) b)
             {
                 int c=a.score.CompareTo(b.score);
                 if(c==0)c=a.edge.CompareTo(b.edge);
                 if(c==0)c=a.foot.X.CompareTo(b.foot.X);
                 return c!=0?c:a.foot.Y.CompareTo(b.foot.Y);
-            });
+            }
+            // Both remaining costs are nonnegative. The sorted base
+            // scores bound the best possible rank of the untested sites.
+            // Keep only the best 96 exact scores, the original trial limit.
+            sites.Sort(Compare);
+            int scored=0;
+            const int limit=96;
             // A near-parallel lane can become a collector in the next era.
             // Defer only plots whose actual, clipped railway shares that
             // lane. A projected line beyond the buffer is not a conflict.
@@ -345,10 +355,26 @@ namespace Orbis.Flat
             // Try both platform sides before abandoning a street altogether.
             for(int pass=terrainBound && radius<135?1:0;pass<2;pass++)
             {
-                int tried=0;
-                foreach(var s in sites)
+                for(int rank=0;rank<Math.Min(sites.Count,limit);rank++)
                 {
-                    if(++tried>96)break;
+                    // Evaluate the next lower bound only if it could beat
+                    // this rank, including the original edge/position ties.
+                    while(scored<sites.Count && (scored==rank || Compare(sites[scored],sites[rank])<0))
+                    {
+                        var candidate=sites[scored];
+                        var axis=candidate.outward.Perp;
+                        candidate.score+=ObliqueRailCost(candidate.foot,axis,mainRoads);
+                        if(terrainBound && radius<135)candidate.score+=CompactRailFootprint(candidate.foot,axis,radius);
+                        int at=Math.Min(scored,limit);
+                        scored++;
+                        while(at>rank && Compare(candidate,sites[at-1])<0)
+                        {
+                            if(at<limit)sites[at]=sites[at-1];
+                            at--;
+                        }
+                        if(at<limit)sites[at]=candidate;
+                    }
+                    var s=sites[rank];
                     var edge=Graph.Edges[s.edge];
                     // A founding trunk inside the future belt becomes a
                     // four-lane avenue. Reserve that kerb now so widening

@@ -150,7 +150,7 @@ namespace Orbis.Flat
             {
                 if(!Eligible(e))continue;
                 var a=g.PA(e);var b=g.PB(e);var axis=(b-a).Normalized;
-                foreach(int id in g.EdgesNear(a,b,151))
+                foreach(int id in g.Nearby(a,b,151))
                 {
                     var f=g.Edges[id];
                     if(id<=e.Id || !Eligible(f))continue;

@@ -273,13 +273,33 @@ namespace Orbis.Flat
                     CityPoint axis = (poly[(i + 1) % poly.Count] - poly[i]).Perp; double len = axis.Length;
                     if (len < 1e-9) continue;
                     axis = axis * (1 / len);
-                    double minA = double.MaxValue, maxA = double.MinValue, minB = double.MaxValue, maxB = double.MinValue;
-                    foreach (var p in a) { double d = CityPoint.Dot(p, axis); minA = Math.Min(minA, d); maxA = Math.Max(maxA, d); }
-                    foreach (var p in b) { double d = CityPoint.Dot(p, axis); minB = Math.Min(minB, d); maxB = Math.Max(maxB, d); }
+                    Project(a,axis,out double minA,out double maxA);
+                    Project(b,axis,out double minB,out double maxB);
                     if (maxA < minB + slack || maxB < minA + slack) return false;
                 }
             }
             return true;
+
+            static void Project(IReadOnlyList<CityPoint> poly,CityPoint axis,out double low,out double high)
+            {
+                low=double.MaxValue;high=double.MinValue;
+                // Footprints are arrays. Enumerating them through the
+                // interface allocates once per polygon per separating axis.
+                if(poly is CityPoint[] points)
+                {
+                    foreach(var p in points)
+                    {
+                        double d=CityPoint.Dot(p,axis);
+                        low=Math.Min(low,d);high=Math.Max(high,d);
+                    }
+                    return;
+                }
+                foreach(var p in poly)
+                {
+                    double d=CityPoint.Dot(p,axis);
+                    low=Math.Min(low,d);high=Math.Max(high,d);
+                }
+            }
         }
 
         public static CityPoint[] Quad(CityPoint centre, CityPoint axis, double halfLong, double halfShort)
