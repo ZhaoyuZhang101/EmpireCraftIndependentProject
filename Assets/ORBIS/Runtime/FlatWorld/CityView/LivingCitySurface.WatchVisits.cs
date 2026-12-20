@@ -14,12 +14,19 @@ namespace Orbis.Flat
             internal readonly TownCrowdResident[] Trades;
             internal readonly TownCrowdResident Inspector;
             internal readonly CityPoint Booth;
-            internal double Opened=6, LastTime;
-            internal bool Blocked;
+            readonly int side;
+            internal readonly CityWatchApproach.VisitClock[] Visits=new CityWatchApproach.VisitClock[3];
+            internal bool Occupies(int bit,double hour)
+            {
+                if(bit!=side || !Lane.Available)return false;
+                foreach(var trip in Visits)if(trip.Committed(Lane,hour))return true;
+                return false;
+            }
 
             internal MarketGate(CityWatchApproach lane,CityStreetWallPlan.Portal gate,
                 TownSite home,CityGrowth city,CityStreetAccess access)
             {
+                side=1<<gate.Face;
                 Lane=lane;
                 if(!lane.Available)return;
                 Trades=new TownCrowdResident[6];
@@ -94,17 +101,13 @@ namespace Orbis.Flat
             var entry=MarketAt(gate,tier,works);
             if(entry==null || !entry.Lane.Available)return;
             bool pass=(closedSides&(1<<gate.Face))==0;
-            if(hour<entry.LastTime || hour<6)entry.Opened=6;
-            else if(pass && entry.Blocked && entry.LastTime>=6)entry.Opened=hour;
-            entry.Blocked=!pass;
-            entry.LastTime=hour;
             var lane=entry.Lane;
             var inward=-P(lane.Out);
             var rotation=Quaternion.LookRotation(inward);
             int density=Mathf.Min(3,1+site.Population/330);
             for(int slot=0;slot<density && ReturningDrawn+MarketCartsDrawn<6;++slot)
             {
-                var step=lane.Visit(hour,slot,pass,entry.Opened);
+                var step=entry.Visits[slot].Advance(lane,hour,slot,pass);
                 if (!step.Visible)continue;
                 var station=lane.Point(step.Distance);
                 if(WatchReserved(station,step.Returning?.43f:1.31f))continue;
@@ -119,7 +122,7 @@ namespace Orbis.Flat
                 if(step.Returning)
                 {
                     if(ReturningDrawn==0)FirstHomebound=at;
-                    member.Motion=TownStreetMotion.Walk;
+                    member.Motion=step.Waiting ? TownStreetMotion.Idle : TownStreetMotion.Walk;
                     actors.Add(member,984+ReturningDrawn,pose*Matrix4x4.Rotate(Quaternion.Euler(6,0,0)),
                         streetTime*1.88f+member.PoseOffset);
                     ++ReturningDrawn;
@@ -128,17 +131,20 @@ namespace Orbis.Flat
                 if(MarketCartsDrawn==0)FirstMarketCart=at;
                 DrawMarketCart(pose,member,(float)(lane.Park+slot*6.39-step.Distance),step.Waiting,slot);
                 ++MarketCartsDrawn;
-                if (!step.Waiting)continue;
-                ++WaitingCarts;
-                if(slot!=0 || entry.Inspector==null || WatchReserved(entry.Booth,.4f))continue;
-                var position=P(entry.Booth,.061f);
-                var facing=Quaternion.LookRotation((at-position).normalized);
-                var inspector=entry.Inspector;
-                inspector.Motion=TownStreetMotion.Work;
-                actors.Add(inspector,974+MarketChecks,Matrix4x4.TRS(position,facing,Vector3.one),
-                    streetTime+inspector.PoseOffset,LabourCycle.Inspect);
-                ++MarketChecks;
+                if(step.Waiting)++WaitingCarts;
             }
+            // The inspector stays at the booth during the morning shift.
+            // Opening a gate ends the inspection pose, not the shift.
+            if(hour>=14 || entry.Inspector==null || WatchReserved(entry.Booth,.4f))return;
+            var position=P(entry.Booth,.061f);
+            if(!frame.Visible(position,2.4f))return;
+            bool checking=entry.Visits[0].Last.Waiting;
+            var facing=Quaternion.LookRotation((P(lane.Point(lane.Park),.061f)-position).normalized);
+            var inspector=entry.Inspector;
+            inspector.Motion=checking ? TownStreetMotion.Work : TownStreetMotion.Idle;
+            actors.Add(inspector,974+MarketChecks,Matrix4x4.TRS(position,facing,Vector3.one),
+                streetTime+inspector.PoseOffset,checking ? LabourCycle.Inspect : LabourCycle.None);
+            if(checking)++MarketChecks;
         }
 
         void DrawMarketCart(Matrix4x4 basis,TownCrowdResident driver,float metres,bool waiting,int slot)

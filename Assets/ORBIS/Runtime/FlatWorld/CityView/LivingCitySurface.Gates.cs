@@ -34,6 +34,8 @@ namespace Orbis.Flat
                 bool shut=(requestedClosed&bit)!=0;
                 float end=FortificationGateController.Target(schedule,shut,curfew && Town.ScheduledGate(side),martialLaw);
                 float before=openings[side];
+                if(gateInitialised && end<before && FortificationGateController.Cleared(before) && ClearingDoor(bit))
+                    end=before;
                 openings[side]=gateInitialised ? Mathf.MoveTowards(before,end,dt/TownFortifications.GateTravelSeconds) : end;
                 signalGates|=gateInitialised && FortificationGateController.DepartedStop(before,openings[side]);
                 // Closing reservations begin immediately. Pedestrians may cross an

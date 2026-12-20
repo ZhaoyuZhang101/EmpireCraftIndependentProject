@@ -56,7 +56,7 @@ namespace Orbis.Flat
         {
             foreach (var ring in rings)
                 if (!Fallen(ring) && ring.Blocks(a,b,closedSides,Damage(ring))) return true;
-            return CrossesGateCourt(a,b);
+            return CrossesGateCourt(a,b,closedSides);
         }
         void DrawWalls(CitySiegeMarks active,float dt)
         {
@@ -80,11 +80,12 @@ namespace Orbis.Flat
                 wallOpenings[ring.Rank]=gaps;
             }
             CurtainsDrawn=PortalsDrawn=0;
-            int previous=closedSides;
-            UpdateGates(dt);
+            bool surveyDoors=!surveyedGateWorks;
             PrepareGateWorks();
+            if(surveyDoors || changed)MeasureDoorways();
+            UpdateGates(dt);
             BeginMarketVisits();
-            if (previous!=closedSides || changed) { ReleaseRoutes(); ClearTransit(); }
+            if(changed) { ReleaseRoutes();ClearTransit(); }
             AlignAssault();
             PrepareGarrison();
             foreach (var ring in rings)
@@ -207,6 +208,9 @@ namespace Orbis.Flat
             ReleaseWatchAudio();
             ClearAssault();
             ClearGarrison();
+            reservationsAtGates.Clear();
+            patrolsLastFrame=0;
+            Array.Clear(patrolHolds,0,patrolHolds.Length);
             Array.Clear(wallOpenings,0,wallOpenings.Length);
             wallsLost=0;
             rings=entranceWalls=null;

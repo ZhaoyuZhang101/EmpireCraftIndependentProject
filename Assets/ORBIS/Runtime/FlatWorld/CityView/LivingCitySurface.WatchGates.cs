@@ -93,7 +93,7 @@ namespace Orbis.Flat
             foreach(var deck in decks)
             {
                 float blend=deck.Blend(at);
-                if(blend<=0 || (closedSides&(1<<deck.Gate.Face))!=0 ||
+                if(blend<=0 || !FortificationGateController.Cleared(openings[deck.Gate.Face]) ||
                     Fallen(deck.Ring) || deck.Ring.GateLost(deck.Gate,Damage(deck.Ring)))continue;
                 return Mathf.Lerp(ground,.241f,blend);
             }
@@ -101,16 +101,16 @@ namespace Orbis.Flat
         }
 
         bool surveyedGateWorks;
-        bool CrossesGateCourt(CityPoint a,CityPoint b)
+        bool CrossesGateCourt(CityPoint a,CityPoint b,int mask)
         {
             foreach (var court in courts)
             {
                 if (!Fallen(court.Ring) && !court.Ring.GateLost(court.Gate,Damage(court.Ring)) &&
-                    court.Intersects(a,b,closedSides)) return true;
+                    court.Intersects(a,b,mask)) return true;
             }
-            if(closedSides!=0)
+            if(mask!=0)
                 foreach (var deck in decks)
-                    if ((closedSides&(1<<deck.Gate.Face))!=0 && deck.Cuts(a,b) && !Fallen(deck.Ring) &&
+                    if ((mask&(1<<deck.Gate.Face))!=0 && deck.Cuts(a,b) && !Fallen(deck.Ring) &&
                         !deck.Ring.GateLost(deck.Gate,Damage(deck.Ring)))return true;
             return false;
         }

@@ -189,9 +189,11 @@ namespace Orbis.Flat
         void DrawMunicipalLights()
         {
             LampFittings=LampsOn=LampLighters=NightWalkers=0;
+            int priorPatrol=patrolsLastFrame;
+            patrolsLastFrame=0;
             if (Town==null || districtOwner!=null || frame.PixelsPerMetre<2.1f || site.Population<1)return;
             double hour=FortificationGateController.Hour(Town.GameDay,site.Location.Longitude);
-            if (Town.IsNight && plan.Era<5 && !martialLaw) DrawNightRound(hour);
+            if (Town.IsNight && plan.Era<5 && !martialLaw) DrawNightRound(hour,priorPatrol);
             if (plan.Era<2 || plan.Era<4 && !Town.HasStreetLamps)return;
             var access=Roads?.StreetMaps?.Access(site.Key);
             if(access==null)return;
@@ -255,7 +257,7 @@ namespace Orbis.Flat
         }
 
         float patrolSeconds;
-        void DrawNightRound(double hour)
+        void DrawNightRound(double hour,int previous)
         {
             if (actors==null || routes==null || !routes.Ready || routes.Routes.Count==0 || frame.PixelsPerMetre<3.2f)return;
             int count=Mathf.Min(watchCrew.Length,Mathf.Min(routes.Routes.Count,duty.Count-nextGuard));
@@ -269,12 +271,20 @@ namespace Orbis.Flat
             {
                 var path=routes.Routes[i*routes.Routes.Count/count];
                 if(path.Length<4)continue;
-                float distance=Mathf.Repeat(patrolSeconds*1.15f+(i+.36f)*13.11f,path.Length*2);
+                float distance=Mathf.Repeat((patrolSeconds-patrolHolds[i])*1.15f+(i+.36f)*13.11f,path.Length*2);
                 bool returning=distance>path.Length;
                 if (returning) distance=path.Length*2-distance;
                 path.SampleLocal(distance,.47f,out var feet,out var facing,out _);
                 if(returning)facing=-facing;
-                var local=OnLot(feet);
+                bool waiting=GateEntry(Plane(patrolPositions[i]),feet,.39f,i>=previous);
+                if(waiting)
+                {
+                    if(i>=previous)continue;
+                    if(!strike)patrolHolds[i]+=streetDelta;
+                    feet=Plane(patrolPositions[i]);
+                }
+                var local=patrolPositions[i]=OnLot(feet);
+                patrolsLastFrame=i+1;
                 float y=GateDeck(local,path.SurfaceHeight(distance)+(float)plan.Layout.BridgeHeight(local));
                 var pos=new Vector3(feet.x,y,feet.y);
                 if(!frame.Visible(pos,3.6f) || facing.sqrMagnitude<.1f)continue;
@@ -287,7 +297,7 @@ namespace Orbis.Flat
                         gas?TownProfession.Scholar:TownProfession.Porter,false,true);
                 var person=watchCrew[i];
                 militaryFigures.Add((member,pos,"夜巡"));
-                person.Motion=strike?TownStreetMotion.Work:TownStreetMotion.Walk;
+                person.Motion=strike?TownStreetMotion.Work:waiting?TownStreetMotion.Idle:TownStreetMotion.Walk;
                 person.AtNight=true;
                 actors.Add(person,930+i,body,streetTime,strike?LabourCycle.Sort:LabourCycle.None);
                 var light=actors.WatchGripAt(body,person,true,strike);

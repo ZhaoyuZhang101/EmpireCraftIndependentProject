@@ -108,7 +108,7 @@ namespace Orbis.Flat
             {
                 car.S=Mathf.Repeat(origin-back,car.Line.Length);
                 car.Line.Sample(car.S,out car.At,out car.Dir);
-                if(car.Dir.sqrMagnitude<.9f || CoversZebra(car))continue;
+                if(car.Dir.sqrMagnitude<.9f || GateEntry(car.At,car.At,car.Half+.18f,true) || CoversZebra(car))continue;
                 if(Obstructed(car,car.At,car.Dir,false))continue;
                 if(car.Bus)car.ToStop=19f+back;
                 return true;
@@ -160,6 +160,7 @@ namespace Orbis.Flat
 
         bool Obstructed(Commuter car,Vector2 at,Vector2 dir,bool crossings,float distance=0)
         {
+            if(GateEntry(car.At,at,car.Half+.18f))return true;
             // Two footprints can overlap in plan while a car passes below
             // a flyover. Compare the actual A* legs before stopping either.
             float height=-1;
@@ -308,7 +309,7 @@ namespace Orbis.Flat
                     return;
                 }
                 if(!navigation.Engine)return;
-                transit=new CityStreetTransit(navigation.Engine,plan,access,frame.Centre,SealedByWall,ownWalks,laneSurvey);
+                transit=new CityStreetTransit(navigation.Engine,plan,access,frame.Centre,PermanentWall,ownWalks,laneSurvey);
                 laneSurvey=null;
             }
             transit.Step();

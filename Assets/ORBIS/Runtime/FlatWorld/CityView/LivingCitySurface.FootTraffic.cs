@@ -128,12 +128,6 @@ namespace Orbis.Flat
                 float half=CityStreetRampartArt.Width(Tier(ring))*.5f;
                 foreach(var span in ring.Spans)
                     if(span.Gate<0 && ring.SpanStage(span,damage)<3)Add(span.A,span.B,half);
-                foreach(var gate in ring.Portals)
-                {
-                    if((closedSides&(1<<gate.Face))==0 || ring.GateLost(gate,damage))continue;
-                    var width=gate.Along*(gate.Width*.5);
-                    Add(gate.Centre-width,gate.Centre+width,.15f);
-                }
             }
             foreach(var source in trunkSources)
             {
@@ -274,7 +268,8 @@ namespace Orbis.Flat
         {
             internal Vector2 Point, Direction, Stop;
             internal int Next;
-            internal float Travel, StopDistanceSq, Waited;
+            internal float Travel, StopDistanceSq, Waited, Clock;
+            internal bool Present;
             internal bool CanQueue, Walking, InView, Crossing, Held, Door, Returning, MakeRoom;
         }
         readonly int[] sidewalkBins=new int[1024];
@@ -374,6 +369,7 @@ namespace Orbis.Flat
             walkers[i]=new Pedestrian
             {
                 Point=r.Position, Direction=dir, Travel=travel, Next=sidewalkBins[bin], Crossing=crossing,
+                Clock=streetTime-r.TrafficWait, Present=true,
                 CanQueue=!rest && r.Companion==null, Returning=returning,
                 Walking=r.Motion==TownStreetMotion.Walk,
                 Waited=r.Motion==TownStreetMotion.Walk ? 0 : walkers[i].Waited+streetDelta

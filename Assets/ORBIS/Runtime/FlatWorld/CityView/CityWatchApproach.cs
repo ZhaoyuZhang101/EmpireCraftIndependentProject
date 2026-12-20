@@ -89,6 +89,41 @@ namespace Orbis.Flat
             return lane;
         }
 
+        // The gate controls elapsed trip time, never identity. Freeze the
+        // line outside the approach. A traveller already committed to the
+        // deck keeps moving until the far end is clear.
+        internal struct VisitClock
+        {
+            double lastHour,phase;
+            bool known;
+            internal VisitStep Last {get;private set;}
+            internal VisitStep Advance(CityWatchApproach lane,double hour,int slot,bool pass)
+            {
+                bool fresh=!known || hour<lastHour || hour-lastHour>.75 || (lastHour<14)!=(hour<14);
+                bool wait=!pass && !fresh && Last.Visible && Last.Distance>=lane.Park-.001 &&
+                    (Last.Returning || phase>=5.41);
+                if(fresh)
+                    phase=!pass && hour<14 ? Math.Min(hour,6) : hour;
+                else if(!wait)phase+=hour-lastHour;
+                known=true;
+                lastHour=hour;
+                var next=lane.Visit(phase,slot,true,6);
+                if(!pass && !fresh && !Last.Visible && next.Visible && next.Distance<lane.Park)
+                {
+                    // A still unseen arrival cannot start inside a closed
+                    // door on the first frame of its service.
+                    phase-=hour>=14 ? (lane.Park-next.Distance)/(SecondsPerHour*3.31) : 0;
+                    next=lane.Visit(phase,slot,true,6);
+                }
+                Last=wait ? new VisitStep(Last.Distance,Last.Returning,true) : next;
+                return Last;
+            }
+
+            internal bool Committed(CityWatchApproach lane,double hour) =>
+                Last.Visible && !Last.Waiting && Math.Abs(hour-lastHour)<.5 &&
+                Last.Distance<lane.Park-.001 && Last.Distance>(Last.Returning?-1.72:-3.19);
+        }
+
         internal readonly struct VisitStep
         {
             public readonly bool Visible,Returning,Waiting;

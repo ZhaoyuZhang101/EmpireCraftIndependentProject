@@ -365,9 +365,9 @@ namespace Orbis.Flat
                     && (streetWalls==null || streetWalls.Count==0);
                 CityStreetPaths.PavementDraft prepared=null;
                 var water=upcomingPavement?.Consume(this,out prepared);
-                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,BlockedFootpath,footways,crossings,
+                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,FixedFootpath,footways,crossings,
                     walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks,
-                    water,clear ? null : FootpathBarrier,prepared,workStarts!=null);
+                    water,clear ? null : FixedFootBarrier,prepared,workStarts!=null);
                 ProfileActivation(routes,prepared?.Rows??0);
                 EndPavementSurvey();
                 occupiedWalks.Clear();
@@ -450,6 +450,8 @@ namespace Orbis.Flat
                     stationary=true;
                     r.Motion=TownStreetMotion.Idle;
                 }
+                if(closedSides!=0)
+                    WaitAtDoor(r,in walkers[i],ref travel,ref lane,ref returning,ref facing,ref across,ref stationary);
                 if (returning) facing = -facing;
                 float height=r.Route.SurfaceHeight(travel);
                 RememberWalker(i,r,facing,travel,r.Route.ModernSidewalk && height<.103f,rest,returning,lane);
