@@ -22,7 +22,7 @@ namespace Orbis.Flat
             internal bool Reserved,Rejected;
             internal PavementSurvey Footpaths;
             internal EntranceArt Art;
-            internal int ExtraBytes;
+            internal int ExtraBytes,MeadowSteps;
             internal bool Complete=>(Bed?.IsCompleted??true) && (Detail?.IsCompleted??true);
             internal static long Size(Task<CityStreetPaving> job)=>job?.IsCompletedSuccessfully==true ? job.Result.StagingBytes : 0;
         }
@@ -75,6 +75,26 @@ namespace Orbis.Flat
             job.Reserved=true;
         }
 
+        // The street ruler already identifies a direct visit. Use at most
+        // two spare pending-map frames, leaving the one-model slot to the
+        // houses first. An immediate entry still draws on demand.
+        void PreviewMeadow(Approach job,float ppm)
+        {
+            if(job.MeadowSteps>=2 || job.Art?.Regional!=false || job.Rejected || trees==null || ppm<2.15f ||
+                ppm>=5.3f || modelFrame==Time.frameCount || pendingDestroy.Count!=0 ||
+                Time.unscaledDeltaTime>.010f)return;
+            try
+            {
+                if(trees.PrimeEntryGrass(job.MeadowSteps++==0))BuiltModel();
+                else job.MeadowSteps=2;
+            }
+            catch(Exception ex)
+            {
+                job.MeadowSteps=2;
+                Debug.LogWarning("Meadow preview will retry on entry. "+ex.Message);
+            }
+        }
+
         void ApproachCity(FlatScrollNavigator nav,CityMapLayer maps,TownSite focus,TownSettlement town,
             CityViewResult next,float ppm)
         {
@@ -99,7 +119,11 @@ namespace Orbis.Flat
                 else
                 {
                     ReserveApproach(job);
-                    if(!nav.IsPointerDragging && !nav.IsZoomMoving)PreviewEntrance(job);
+                    if(!nav.IsPointerDragging && !nav.IsZoomMoving)
+                    {
+                        PreviewEntrance(job);
+                        PreviewMeadow(job,ppm);
+                    }
                     // Sample only the close-up's detached value data. The
                     // current shore, actual bridges and both lists must still
                     // match on activation. A* nodes belong to the live view.

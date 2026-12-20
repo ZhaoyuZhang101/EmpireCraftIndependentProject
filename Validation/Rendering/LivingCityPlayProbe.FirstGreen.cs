@@ -46,9 +46,12 @@ namespace Orbis.Flat
                 "Plants.YardRoads","Plants.YardTrees","Plants.YardRoots","Plants.YardPlaza","Plants.YardModel",
                 "Plants.Grass","Plants.GrassPrime","Plants.GrassMesh","Plants.GrassSurvey","Plants.Stones"
             };
+            static readonly int grassMesh=Array.IndexOf(names,"Plants.GrassMesh");
+            static readonly int grassRows=Array.IndexOf(names,"Plants.GrassPrime");
             readonly ProfilerRecorder[] counters=new ProfilerRecorder[names.Length];
             readonly double[] plant=new double[names.Length];
             long lastPlants,peak;
+            double firstShape,firstRows;
             int index,frame;
             internal static FirstMeasures Current {get;private set;}
             internal int Steps,Radius,Cells,Nodes;
@@ -65,6 +68,13 @@ namespace Orbis.Flat
 
             internal void Record(LivingCitySurface.StreetTiming sample)
             {
+                if(index>0 && lastPlants==0 && peak==0)
+                {
+                    var mesh=counters[grassMesh];
+                    var rows=counters[grassRows];
+                    if(mesh.Valid)firstShape=Math.Max(firstShape,mesh.LastValue*1e-6);
+                    if(rows.Valid)firstRows=Math.Max(firstRows,rows.LastValue*1e-6);
+                }
                 if(lastPlants>peak)
                 {
                     peak=lastPlants;
@@ -79,7 +89,7 @@ namespace Orbis.Flat
             {
                 string s=$"ENTRY GREEN #{key} frame={frame} clock={Ms(peak):F3}";
                 for(int i=0;i<names.Length;i++)s+=$" {names[i]}={plant[i]:F3}";
-                Report(s);
+                Report(s+$" pendingMesh={firstShape:F3} pendingRows={firstRows:F3}");
                 if(Returned!=0)
                     Report($"ENTRY RURAL #{key} steps={Steps} radius={Radius} cells={Cells} nodes={Nodes} rim={Rim} "+
                         $"buildRequest={Ms(Enqueue-Survey):F3} enqueue={Ms(Wait-Enqueue):F3} wait={Ms(Ready-Wait):F3} finish={Ms(Returned-Ready):F3}");

@@ -270,16 +270,38 @@ namespace Orbis.Flat
             return false;
         }
 
+        // A pending district has no actors or street geometry. Only a
+        // reusable base mesh and the terrain memo belong here. Both are
+        // already owned by this presenter and survive a change of site.
+        internal bool PrimeEntryGrass(bool shape)
+        {
+            if(disposed || street!=null || !IsDrawingModels || !nav || !camera || !grassMaterial ||
+                grassWeight>0 || streetMetres<=0 || grassSurvey!=null || warmStep!=0 ||
+                warmFrame==Time.frameCount)return false;
+#if UNITY_EDITOR
+            if(suppressGrass)return false;
+#endif
+            int key=nav.StreetCover?.Empty==false ? 18 : 6;
+            if(shape && grassGroups[key]==null)
+            {
+                warmFrame=Time.frameCount;
+                GrassGroup(key);
+                return true;
+            }
+            WarmGrass(nav.ChartCentre,nav.PixelsPerTile,false,true);
+            return false;
+        }
+
         // Spread the first cold bank/river survey over approaching wheel frames.
         // Partial surveys seed only the terrain memo. Publish the entire ordered
         // cap at once, and use the normal synchronous path for a direct jump.
-        void WarmGrass(PlanetLocation centre,float pixels,bool changedState)
+        void WarmGrass(PlanetLocation centre,float pixels,bool changedState,bool preview=false)
         {
             if(changedState){grassRadius=0;warmStep=0;}
             // A fully visible but stationary district has spare approach
             // frames. Prime its geographic rows before the wheel also needs
             // footpaths and transit. A late camera pass must not prime twice.
-            if(street==null || !grassMaterial || pixels<lastPixels || pixels<2.15f*streetMetres ||
+            if((!preview && street==null) || !grassMaterial || pixels<lastPixels || pixels<2.15f*streetMetres ||
                 warmFrame==Time.frameCount)return;
             warmFrame=Time.frameCount;
 #if UNITY_EDITOR
@@ -293,7 +315,7 @@ namespace Orbis.Flat
             // On a settled approach use the remaining frames for detail,
             // still just one upload per frame. These forms stay hidden until
             // 15 px/m and share exactly the same roots as a direct jump.
-            if(!WarmGrassShape(true) && pixels==lastPixels)WarmGrassShape(false);
+            if(!preview && !WarmGrassShape(true) && pixels==lastPixels)WarmGrassShape(false);
             double radius=tileAngle*Math.Min(FlatGrassSites.LocalRadiusInTiles(bands,tier),
                 .90*rect.size.magnitude/first+4/streetMetres);
             if(grassSurvey?.StreetBanks==StreetBanks && cachedBands==bands && cachedRank>=tier && grassRadius>=radius*.9 &&
@@ -333,6 +355,9 @@ namespace Orbis.Flat
                 // at publication used to copy every preceding buffer too.
                 if(grassSites.Capacity<4096)grassSites.Capacity=4096;
                 PrepareGrassSurvey();
+                // A different overlay, seasonal waterline or terrain edit
+                // invalidates the memo in RootSurvey.Begin before reuse.
+                if(preview)grassSurvey.StreetBanks=nav.StreetCover?.Empty==false;
                 FlatGrassSites.PrimeRows(world,centre.Longitude,centre.Latitude,radius,tier,grassSurvey,warmStep-1,warmSlices,bands);
                 return;
             }
