@@ -69,6 +69,7 @@ public static class Program {
     case "--city-bridges": CityBridgeRegression.Run(); break;
     case "--city-chronicle": CityChronicleRegression.Run(); break;
     case "--city-upgrades": CityUpgradeRegression.Run(); CityUpgradeLayoutRegression.Run(); break;
+    case "--city-facility-works": CityFacilityWorksRegression.Run(); break;
     case "--city-growth": CityGrowthRegression.Run(args.Length>1 ? args[1] : null); break;
     default: Console.WriteLine(FlatSelfTests.Run()); break;
    }

@@ -11,12 +11,13 @@ namespace Orbis.Flat
         public readonly string Name;
         public readonly CityPoint? Survey;
         public readonly CityPoint Axis;
+        public readonly long WorkId;
         public CityFacility(CityBuildingKind kind, int tier = 1, int construction = 0, string name = null,
-            CityPoint? survey = null, CityPoint axis = default, int workers = 0)
+            CityPoint? survey = null, CityPoint axis = default, int workers = 0, long workId = 0)
         {
             Kind = kind; Tier = tier; Construction = construction; Survey = survey;
             Axis = axis.Length < .01 ? new CityPoint(1, 0) : axis.Normalized;
-            Name = name ?? Label(kind, tier); Workers = workers;
+            Name = name ?? Label(kind, tier); Workers = workers; WorkId=workId;
         }
 
         public static string Label(CityBuildingKind kind, int tier) => kind switch

@@ -27,6 +27,7 @@ namespace Orbis.Flat
             foreach (var p in Plots)
             {
                 Mix((int)p.Kind); Mix(p.Tier); Mix(p.Construction); Mix(p.Workers);
+                if(p.WorkId!=0)Mix(p.WorkId);
                 if (p.Survey.HasValue)
                 {
                     Mix((long)Math.Round(p.Survey.Value.X)); Mix((long)Math.Round(p.Survey.Value.Y));
@@ -74,44 +75,68 @@ namespace Orbis.Flat
                 return new CityFacilitySnapshot(plots,contracts,districts,new CountryMarket(steps,area>0?tilled/area:0));
             }
             if (site == null || site.Village || city?.Alive != true || city.World == null) return new CityFacilitySnapshot(plots, contracts, districts);
-            var profile = EeCityMilitarySystem.GetOrSyncCityProfile(city.World, city);
-            bool dock = CityGatheringSites.HasDock(city);
-            bool coast = CityGatheringSites.TryFind(city, GatheringKind.Fish, out var fishing);
+            var profile=city.GetOrCreate(true)?.ee_facilities;
+            var works=town?.FacilityWorks;
+            CityGatheringSites.TryGetSurvey(city,out var fish,out var stone,out var gold,out var iron);
             CityPoint shore = default, along = default;
-            if (coast)
+            if (fish.HasValue)
             {
+                var fishing=fish.Value;
                 shore = Position(fishing.Longitude, fishing.Latitude);
                 var berth = Position(fishing.BerthLongitude, fishing.BerthLatitude);
                 along = (berth - shore).Normalized.Perp;
                 if (along.Length < .1) along = new CityPoint(1, 0);
-                if (dock) plots.Add(new CityFacility(CityBuildingKind.FishingDock, survey: shore, axis: along));
+                if (CityGatheringSites.HasDock(city))
+                    AddPublic(CityBuildingKind.FishingDock,TownSettlement.DockIdentity(fishing.Tile,fishing.WaterTile),
+                        point:shore,axis:along);
                 if (boat && CityGatheringSites.TryGetFishingBoat(city, out var vessel))
                     plots.Add(new CityFacility(CityBuildingKind.FishingBoat, name: vessel.Cargo > 0 ? $"渔船 · 船上渔获 {vessel.Cargo}" : "渔船",
                         survey: Position(vessel.Longitude, vessel.Latitude), axis: (berth - shore).Normalized));
             }
-            foreach (var slot in profile.Slots)
+            if(profile!=null)foreach (var slot in profile.Slots)
             {
                 if (slot.Level <= 0 && slot.BuildTarget <= 0) continue;
                 var kind = (CityBuildingKind)((int)CityBuildingKind.Barracks + (int)slot.Kind);
-                if (kind == CityBuildingKind.NavalDockyard && !coast) continue;
+                if (kind == CityBuildingKind.NavalDockyard && !fish.HasValue) continue;
                 int tier = slot.BuildTarget > 0 ? slot.BuildTarget : slot.Level;
                 int progress = slot.BuildTarget > 0 ? Math.Clamp((int)Math.Ceiling(slot.BuildProgress * 3), 1, 3) : 0;
                 plots.Add(new CityFacility(kind, tier, progress, survey: kind == CityBuildingKind.NavalDockyard ? shore + along * 42 : (CityPoint?)null,
                     axis: along, workers: slot.Workers));
             }
-            if (AW3Systems.Enabled && city.World.AW3?.Schools?.Academies != null)
-                foreach (var academy in city.World.AW3.Schools.Academies)
-                    if (academy != null && academy.CityId == city.Id && academy.FoundedMonth <= city.World.Month)
-                    { plots.Add(new CityFacility(CityBuildingKind.Academy, academy.Level, name: academy.Name)); break; }
-            AddMine(GatheringKind.Stone, CityBuildingKind.Quarry);
-            AddMine(GatheringKind.Gold, CityBuildingKind.GoldMine);
-            AddMine(GatheringKind.Iron, CityBuildingKind.IronMine);
+            var academy=TownSettlement.StreetAcademy(city);
+            if(academy!=null)
+                AddPublic(CityBuildingKind.Academy,academy.AcademyId,Math.Clamp(academy.Level,1,3),academy.Name);
+            AddMine(stone,CityBuildingKind.Quarry);
+            AddMine(gold,CityBuildingKind.GoldMine);
+            AddMine(iron,CityBuildingKind.IronMine);
             return new CityFacilitySnapshot(plots, contracts, districts);
 
-            void AddMine(GatheringKind resource, CityBuildingKind kind)
+            void AddMine(GatheringSite? source,CityBuildingKind kind)
             {
-                if (CityGatheringSites.TryFind(city, resource, out var source))
-                    plots.Add(new CityFacility(kind, survey: Position(source.Longitude, source.Latitude)));
+                if(source.HasValue)AddPublic(kind,TownSettlement.MineIdentity(source.Value),
+                    point:Position(source.Value.Longitude,source.Value.Latitude));
+            }
+            void AddPublic(CityBuildingKind kind,long identity,int tier=1,string name=null,
+                CityPoint? point=null,CityPoint axis=default)
+            {
+                int stage=0;
+                long job=0;
+                if(works!=null)
+                {
+                    if(works.TryGet(kind,out var order) && order.Identity==identity)
+                    {
+                        if(order.VisibleTier==0)return;
+                        if(tier!=order.VisibleTier)name=null;
+                        tier=order.VisibleTier;
+                        stage=order.Phase;
+                        if(stage>0)job=order.Job;
+                    }
+                    // The fishing shift can pay between two calendar ticks.
+                    // Show its surveyed foundation but lend no hands yet.
+                    else if(kind==CityBuildingKind.FishingDock)stage=1;
+                    else if(kind==CityBuildingKind.Academy || !works.InheritMinerals)return;
+                }
+                plots.Add(new CityFacility(kind,tier,stage,name,point,axis,workId:job));
             }
             CityPoint Position(double longitude, double latitude)
             {

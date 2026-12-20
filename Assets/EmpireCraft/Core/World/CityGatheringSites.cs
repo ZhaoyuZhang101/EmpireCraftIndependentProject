@@ -50,6 +50,26 @@ namespace EmpireCraft.Core
             if (city != null) Surveys.GetOrCreateValue(city).LocalCrew = active;
         }
 
+        // Read a complete survey, including negative results, without starting
+        // prospecting. A painted district must not choose a mine or a harbour
+        // before the economic survey has checked its terrain and routes.
+        public static bool TryGetSurvey(City city,out GatheringSite? fishing,out GatheringSite? stone,
+            out GatheringSite? gold,out GatheringSite? iron)
+        {
+            fishing=stone=gold=iron=null;
+            var map=city?.World?.Map;
+            if(map==null || !city.Alive || !Surveys.TryGetValue(city,out var s) || s.GroundRevision==0 ||
+                s.Terrain!=map.EffectiveTerrainRevision || s.Facts!=map.Facts || s.Surface!=map.GeographicSurface)
+                return false;
+            if(s.Territory!=city.World.TerritoryRevision)
+            {
+                if(s.TerritoryTiles.Count!=city.Tiles.Count)return false;
+                for(int i=0;i<city.Tiles.Count;i++)if(s.TerritoryTiles[i]!=city.Tiles[i])return false;
+            }
+            fishing=s.Sites[0];stone=s.Sites[1];gold=s.Sites[2];iron=s.Sites[3];
+            return true;
+        }
+
         public static bool TryFind(City city, GatheringKind kind, out GatheringSite site)
         {
             site = default;
