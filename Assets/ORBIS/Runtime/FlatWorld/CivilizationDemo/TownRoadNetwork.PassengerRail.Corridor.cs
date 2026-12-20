@@ -57,8 +57,8 @@ namespace Orbis.Flat
                     RegionalPassengerService.Approach(town,map,line));
             }
             if(left?.Covered==false && right?.Covered==false && line.Tiles.Count<=16 &&
-                (ShortRailTriangle(line,left,right) && (LinkDistrictTriangle(line,way,left,right,first,last) ||
-                    LinkNearbyPlatforms(line,way,left,right,first,last,true,triangle:true)) ||
+                (ShortRailTriangle(line,left,right,out bool bothStubs) && (LinkDistrictTriangle(line,way,left,right,first,last) ||
+                    bothStubs && LinkNearbyPlatforms(line,way,left,right,first,last,true,triangle:true)) ||
                     LinkNearbyPlatforms(line,way,left,right,first,last,true) ||
                     LinkNearbyPlatforms(line,way,left,right,first,last,false) ||
                     LinkNearbyPlatforms(line,way,left,right,first,last,false,compact:true)))
@@ -411,16 +411,42 @@ namespace Orbis.Flat
                 double radius=unit*(.343-.044*k);
                 if(!TangentRoute(start,end,u,v,radius,unit,from,way[0],way[way.Count-1],
                     out var curve,out _,true))continue;
+                if(Join(curve))return true;
+            }
+
+            // A bay can block the chord between two dry turnouts. Keep both
+            // turnouts fixed and try a short detour with a common tangent at
+            // its midpoint. Abandoning just one arm can recross its sibling.
+            var chord=(end-start).Normalized;
+            var middle=(start+end)*.5;
+            double step=Math.Min(unit*.18,(end-start).Length*.08);
+            for(int k=1;k<=6;k++)
+            for(int sign=-1;sign<=1;sign+=2)
+            {
+                var apex=middle+chord.Perp*(step*sign*k);
+                var pivot=RailGeo(from,apex);
+                double radius=unit*.343;
+                if(!TangentRoute(start,apex,u,chord,radius,unit,from,way[0],pivot,out var head,out _) ||
+                   !TangentRoute(apex,end,chord,v,radius,unit,from,pivot,way[way.Count-1],out var tail,out _))continue;
+                // Each half includes an extra endpoint. Keep the shared pivot once.
+                var curve=new PlanetLocation[head.Length+tail.Length-3];
+                Array.Copy(head,curve,head.Length-1);
+                Array.Copy(tail,2,curve,head.Length-1,tail.Length-2);
+                if(Join(curve))return true;
+            }
+            return false;
+
+            bool Join(PlanetLocation[] curve)
+            {
                 var join=new PlanetLocation[left.Count+right.Count+curve.Length-4];
                 left.CopyTo(join,0);
                 Array.Copy(curve,2,join,left.Count,curve.Length-4);
                 for(int i=0;i<right.Count;i++)join[join.Length-1-i]=right[i];
                 double length=0;
                 for(int j=1;j<join.Length;j++)length+=Separation(join[j-1],join[j]);
-                if(length>distance*from.Scale*1.62 || !ContinuousDryRail(line,join))continue;
+                if(length>distance*from.Scale*1.62 || !ContinuousDryRail(line,join))return false;
                 way.Clear();way.AddRange(join);return true;
             }
-            return false;
 
             bool Throat(TownSite town,CityRailTerminal station,int sign,out List<PlanetLocation> arm)
             {
@@ -428,6 +454,17 @@ namespace Orbis.Flat
                 if(!published.TryStation(town.Key,out var info))return false;
                 if(sign==0 || info.Degree!=2)return false;
                 var axis=station.Axis*sign;
+                double reach=sign>0?station.PositiveReach:station.NegativeReach;
+                double lead=Math.Min(CityRailTerminal.StraightLead,reach);
+                if(lead<=0)return false;
+                // Opposite departures have no common bend at a through stop.
+                // Preserve the surveyed platform tangent at this end only.
+                if(!station.PositiveTerminus && !station.NegativeTerminus)
+                {
+                    if(lead<19.5)return false;
+                    arm=new List<PlanetLocation>{RailGeo(town,station.Stop),RailGeo(town,station.Stop+axis*lead)};
+                    return true;
+                }
                 var direction=default(CityPoint);
                 double cell=angle/town.Scale;
                 bool leftSide=false,rightSide=false;
@@ -442,9 +479,6 @@ namespace Orbis.Flat
                     shortest=Math.Min(shortest,ptr.Length);
                 }
                 if(direction.Length<.01)return false;
-                double reach=sign>0?station.PositiveReach:station.NegativeReach;
-                double lead=Math.Min(CityRailTerminal.StraightLead,reach);
-                if(lead<=0)return false;
                 // Both services must make the same decision at an inlet.
                 // If the bisector cuts water, sweep the common straight
                 // around the end of the platform bend. Independent detours
@@ -477,12 +511,15 @@ namespace Orbis.Flat
             }
         }
 
-        // Three stub stations on a short circuit share their approach curves.
-        // Read the timetable only. A third station may not have been drawn
-        // yet, and loading its plan must not move a running train.
-        bool ShortRailTriangle(IntercityRailLink route,CityRailTerminal a,CityRailTerminal b)
+        // A stub shares its departure even when the opposite station is
+        // a through stop. Keep the old two-stub fallback separate. Read the
+        // timetable only so loading the third plan cannot move a running train.
+        bool ShortRailTriangle(IntercityRailLink route,CityRailTerminal a,CityRailTerminal b,out bool bothStubs)
         {
-            if(a.PositiveTerminus==a.NegativeTerminus || b.PositiveTerminus==b.NegativeTerminus)return false;
+            bool stubA=a.PositiveTerminus!=a.NegativeTerminus;
+            bool stubB=b.PositiveTerminus!=b.NegativeTerminus;
+            bothStubs=stubA && stubB;
+            if(!stubA && !stubB)return false;
             int Neighbour(int town)
             {
                 if(!published.TryStation(town,out var station) || station.Degree!=2)return -1;
