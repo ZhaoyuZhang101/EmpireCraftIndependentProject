@@ -68,7 +68,7 @@ namespace Orbis.Flat
         internal bool MiddleWallCleared => MiddleWallDemolished && MiddleWallDemolishProgress >= 0.98f;
 
         internal bool CanDemolishInnerWall =>
-            !Village && !InnerWallDemolished &&
+            !Village && !InnerWallDemolished && FortificationBuildingSection<0 &&
             FortificationsStarted && FortificationWork >= TownFortifications.TotalWork &&
             ExpansionRings.Length >= 1 && ExpansionRings[0].Completed &&
             !WallContactActive && !UnderSiegeBlockade;

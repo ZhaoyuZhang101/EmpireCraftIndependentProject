@@ -13,6 +13,7 @@ namespace Orbis.Flat
         readonly int outlets;
         readonly Lazy<CityViewResult> before,after;
         readonly CountryMarket market;
+        readonly CityFacilitySnapshot snapshot;
         internal readonly CitySite Prior,Next;
 
         internal bool Matches(CityUpgradeSchedule order,CityFacilitySnapshot facilities,int stamp) =>
@@ -49,6 +50,7 @@ namespace Orbis.Flat
             CitySizes sizes,CityFacilitySnapshot facilities,int stamp,bool assess)
         {
             Prior=prior;Next=next;
+            snapshot=facilities;
             from=old;to=target;
             works=facilities?.Signature??0;outlets=stamp;
             market=facilities?.Market??default;
@@ -63,7 +65,9 @@ namespace Orbis.Flat
                 planning:zoning,market:facilities?.Market??default));
         }
 
-        internal CityViewResult Paint(int phase)
+        internal CityViewResult Paint(int phase)=>CityFacilitySnapshot.Publish(PaintStage(phase),snapshot);
+
+        CityViewResult PaintStage(int phase)
         {
             var first=before.Value;
             if(first.Error!=null || phase==0)return first;

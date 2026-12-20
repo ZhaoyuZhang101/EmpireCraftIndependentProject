@@ -56,7 +56,8 @@ namespace Orbis.Flat
                         !paid,Source(CityContractLedger.Modern,i)));
                 }
             if(towersFirst) AddFarms();
-            return new CityConstructionBook(parcels, Site?.Population ?? 0, InnerWallCleared ? 0 : CompletedFortificationTier);
+            return new CityConstructionBook(parcels, Site?.Population ?? 0, InnerWallCleared ? 0 : CompletedFortificationTier,
+                CaptureFortification());
 
             void AddFarms()
             {

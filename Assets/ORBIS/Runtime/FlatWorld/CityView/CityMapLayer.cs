@@ -663,8 +663,9 @@ namespace Orbis.Flat
                 var painted = new Painted { NearOnly = nearOnly, Era = era, Step = step, NearSize = nearSize, Siege = signature, Works = works };
                 try
                 {
-                    var result = kept ?? drawings?.Paint(phase) ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts,
-                        planning: facilities?.Districts?.HasOrders==true ? facilities.Districts : null, market: facilities?.Market ?? default);
+                    var result = kept ?? drawings?.Paint(phase) ?? CityFacilitySnapshot.Publish(
+                        CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts,
+                            planning: facilities?.Districts?.HasOrders==true ? facilities.Districts : null, market: facilities?.Market ?? default),facilities);
                     if (result.Error != null) throw result.Error;
                     painted.SurveyedSite=result.City.Site;
 #if UNITY_EDITOR

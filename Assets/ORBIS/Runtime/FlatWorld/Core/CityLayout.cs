@@ -159,6 +159,7 @@ namespace Orbis.Flat
                 }
                 CityFacility.Place(city, layout, facilities);
                 layout.Enclose(city);
+                layout.BindFortification(city,city.Contracts.Fortification);
                 return layout;
             }
             if(city.Site.UnwalledVillage)

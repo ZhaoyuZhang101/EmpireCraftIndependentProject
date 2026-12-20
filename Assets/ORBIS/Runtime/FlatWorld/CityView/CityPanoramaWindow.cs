@@ -270,7 +270,9 @@ namespace EmpireCraft.UI
             var sizes = modelSizes; var current = pendingKey == liveEra ? facilities : null;
             pendingWorks = current?.Signature ?? 0;
             var existing = order==null && !script && pendingKey==shownKey ? shown?.City : null;
-            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan, sizes, current?.Plots, existing, current?.Contracts, current?.Districts??CityDistrictPlan.Empty, market: current?.Market ?? default));
+            pending = Task.Run(() => CityFacilitySnapshot.Publish(
+                CityViewBuilder.Grow(s, name, plan, sizes, current?.Plots, existing, current?.Contracts,
+                    current?.Districts??CityDistrictPlan.Empty, market: current?.Market ?? default),current));
         }
 
         void PresentPioneer()

@@ -80,7 +80,8 @@ namespace Orbis.Flat
                 * FlatWorldApp.CalendarSecondsPerDay * workRate;
             // The civic ledger is measured in calendar days. An accelerated
             // clock already advances the date faster than a normal frame.
-            AdvanceDevelopment((daylight-diverted)/(HasLocalContracts?workRate:1), Site.Population);
+            AdvanceDevelopment((daylight-diverted)/(HasLocalContracts || PioneerFounded ||
+                HasWallAccount && FortificationBuildingSection>=0 ? workRate : 1), Site.Population);
         }
 
         // Off-camera the same shift is represented by one headcount. Entering
@@ -93,7 +94,7 @@ namespace Orbis.Flat
             int hands=ConstructionShift(population);
             // Don't accrue a shift, spend timber or discard the last worked
             // fraction of a second while a project has no available builders.
-            if (hands==0) return;
+            if (hands==0 || WallHasBuildingShift && !WallShiftAvailable()) return;
             pendingWorkSeconds += daylightSeconds;
             double quanta = Math.Floor((pendingWorkSeconds + 1e-9) / WorkQuantum);
             pendingWorkSeconds = Math.Max(0, pendingWorkSeconds - quanta * WorkQuantum);
@@ -103,13 +104,19 @@ namespace Orbis.Flat
             float productivity = HasLocalContracts ? hands*.05f : Village ? .5f : hands<=1 ? .625f : hands*.5f;
             while (seconds > 0)
             {
+                if(HasWallAccount)
+                {
+                    seconds-=WallShift(seconds);
+                    if(seconds<=0)return;
+                }
                 var lot = Current;
                 if (lot != null && !IssueBuildingTimber()) return;
                 double slice = seconds;
                 if (lot != null)
                     slice = Math.Min(slice, Math.Ceiling((lot.Work - lot.Done) / (productivity * WorkQuantum)) * WorkQuantum);
                 float baseWallRemaining = FortificationsStarted ? Math.Max(0f, TownFortifications.TotalWork - FortificationWork) : TownFortifications.TotalWork;
-                AdvanceFortifications((float)Math.Min(slice, TownFortifications.TotalWork + TownFortifications.AllUpgradeWork));
+                if(!HasWallAccount)
+                    AdvanceFortifications((float)Math.Min(slice, TownFortifications.TotalWork + TownFortifications.AllUpgradeWork));
                 if (lot == null)
                 {
                     if (FortificationWork >= TownFortifications.TotalWork && slice > baseWallRemaining)

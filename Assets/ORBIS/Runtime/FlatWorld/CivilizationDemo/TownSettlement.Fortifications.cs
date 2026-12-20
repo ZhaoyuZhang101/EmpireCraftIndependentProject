@@ -40,7 +40,7 @@ namespace Orbis.Flat
             if (FortificationUpgradeWork < (i + 1) * (TownFortifications.TierTwoWork / TownFortifications.SectionCount)) return 1;
             return FortificationUpgradeWork < TownFortifications.TierTwoWork + (i + 1) * (TownFortifications.TierThreeWork / TownFortifications.SectionCount) ? 2 : 3;
         }
-        internal int FortificationBuildingSection => !FortificationsStarted || CompletedFortificationTier >= FortificationTargetTier ?
+        internal int FortificationBuildingSection => !FortificationsStarted || InnerWallDemolished || CompletedFortificationTier >= FortificationTargetTier ?
             -1 : Mathf.Clamp(Mathf.FloorToInt(FortificationSectionWork), 0, TownFortifications.SectionCount - 1);
         float[] gatePositions;
         byte[] movingTiers;
@@ -58,28 +58,31 @@ namespace Orbis.Flat
 
         internal bool StartFortifications()
         {
-            if (FortificationsStarted || PioneerFounded && !HasCompletedTownHall || !SpendLocalTimber(TownBuildingKind.Watchtower)) return false;
+            if (FortificationsStarted || PioneerFounded && !HasCompletedTownHall || !IssueWallTimber()) return false;
             FortificationsStarted = true;
             FortificationTargetTier = 1;
+            UpgradeRevision++;
             return true;
         }
 
         internal bool TryUpgradeFortifications()
         {
             if (!FortificationsStarted || CompletedFortificationTier != FortificationTargetTier || FortificationTargetTier >= TownFortifications.MaxTier) return false;
-            if (!SpendLocalTimber(TownBuildingKind.Watchtower)) return false;
+            if (!IssueWallTimber()) return false;
             FortificationTargetTier++;
+            UpgradeRevision++;
             return true;
         }
 
         internal void AdvanceFortifications(float daylightSeconds)
         {
-            if (!FMath.Finite(daylightSeconds) || daylightSeconds <= 0) return;
+            if (!FMath.Finite(daylightSeconds) || daylightSeconds <= 0 || !WallShiftAvailable()) return;
             int previousTier = CompletedFortificationTier;
             if (!FortificationsStarted)
             {
                 if (!TryStartAutomaticFortifications()) return;
             }
+            int previousSection=FortificationBuildingSection;
             if (FortificationWork < TownFortifications.TotalWork)
             {
                 FortificationWork = Mathf.Min(TownFortifications.TotalWork, FortificationWork + daylightSeconds);
@@ -90,14 +93,17 @@ namespace Orbis.Flat
                 float limit = FortificationTargetTier == 2 ? TownFortifications.TierTwoWork : TownFortifications.AllUpgradeWork;
                 FortificationUpgradeWork = Mathf.Min(limit, FortificationUpgradeWork + daylightSeconds);
             }
+            if(previousSection!=FortificationBuildingSection)UpgradeRevision++;
             if (CompletedFortificationTier != previousTier) PublishWallWatch();
         }
 
         bool TryStartAutomaticFortifications() => !FortificationsStarted && !Village &&
-            Completed >= 3 && !CampFortifications(Site?.ArchitectureFamily) && StartFortifications();
+            Completed >= 3 && (!HasWallAccount || Current==null) &&
+            !CampFortifications(Site?.ArchitectureFamily) && StartFortifications();
 
         Resident FindWallBuilder(bool hasBuilding)
         {
+            if(!WallShiftAvailable())return null;
             Resident first = null;
             foreach (var person in People)
             {
@@ -105,7 +111,7 @@ namespace Orbis.Flat
                 if (first != null) return first;
                 first = person;
             }
-            return hasBuilding ? null : first;
+            return hasBuilding && !HasWallAccount ? null : first;
         }
 
         void CreditWallSection(int section, float work)
@@ -262,6 +268,7 @@ namespace Orbis.Flat
             nightClosedGates = nightGateOverrides = 0;
             nightWatchFilled = false;
             FortificationTargetTier = started ? 1 : 0;
+            WallOrderNotice=null;
             FortificationUpgradeWork = 0;
             movingGates = 0; gatePositions = null; movingTiers = null;
             UpdateFortificationTopology();

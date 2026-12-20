@@ -48,7 +48,7 @@ namespace Orbis.Flat
             }
             if(PaidPhase(live)!=b.Construction)return true;
             progress=live;
-            if(!UnderSiegeBlockade && Site.Population>0)
+            if(!WallHasBuildingShift && !UnderSiegeBlockade && Site.Population>0)
                 assigned=ConstructionShift(Site.Population);
             return true;
         }

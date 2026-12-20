@@ -13,14 +13,18 @@ namespace Orbis.Flat
         public readonly CityConstructionBook Contracts;
         public readonly CityDistrictPlan Districts;
         public readonly CountryMarket Market;
+        public readonly CityFortificationOrder Fortification;
         static readonly FreightService survey=new();
-        CityFacilitySnapshot(List<CityFacility> plots, CityConstructionBook contracts, CityDistrictPlan districts,CountryMarket market=default)
+        CityFacilitySnapshot(List<CityFacility> plots, CityConstructionBook contracts, CityDistrictPlan districts,
+            CityFortificationOrder fortification,CountryMarket market=default)
         {
             Plots = plots.ToArray();
             Contracts = contracts;
             Districts=districts;
             Market=market;
+            Fortification=fortification;
             long hash = 19;
+            if(contracts==null && fortification.TargetTier>0)Mix(fortification.Signature);
             if(market.Measured)Mix(1+market.Steps+64*market.TilledQuarters);
             if(districts?.HasOrders==true)Mix(districts.Signature);
             if (contracts != null) Mix(contracts.Signature);
@@ -40,12 +44,20 @@ namespace Orbis.Flat
             void Mix(long value) => hash = unchecked(hash * 397 + value);
         }
 
+        internal static CityViewResult Publish(CityViewResult result,CityFacilitySnapshot snapshot)
+        {
+            if(snapshot!=null && result?.Layout!=null && result.Error==null)
+                result.Layout.BindFortification(result.City,snapshot.Fortification);
+            return result;
+        }
+
         internal static CityFacilitySnapshot Capture(TownSite site, TownSettlement town, bool boat)
         {
             var plots = new List<CityFacility>();
             var districts=town?.PublishedDistricts;
             var city = site?.City;
             var contracts = town?.CapturePaidStreets();
+            var fortification=contracts?.Fortification??town?.CaptureFortification()??default;
             // The paid ledger already contains the granary, hall, workshop and market.
             if (contracts == null && town?.Lots != null)
             {
@@ -79,9 +91,9 @@ namespace Orbis.Flat
                         area+=plot.Area;
                         if(plot.Tilled)tilled+=plot.Area;
                     }
-                return new CityFacilitySnapshot(plots,contracts,districts,new CountryMarket(steps,area>0?tilled/area:0));
+                return new CityFacilitySnapshot(plots,contracts,districts,fortification,new CountryMarket(steps,area>0?tilled/area:0));
             }
-            if (site == null || site.Village || city?.Alive != true || city.World == null) return new CityFacilitySnapshot(plots, contracts, districts);
+            if (site == null || site.Village || city?.Alive != true || city.World == null) return new CityFacilitySnapshot(plots, contracts, districts,fortification);
             var profile=city.GetOrCreate(true)?.ee_facilities;
             var works=town?.FacilityWorks;
             CityGatheringSites.TryGetSurvey(city,out var fish,out var stone,out var gold,out var iron);
@@ -116,7 +128,7 @@ namespace Orbis.Flat
             AddMine(stone,CityBuildingKind.Quarry);
             AddMine(gold,CityBuildingKind.GoldMine);
             AddMine(iron,CityBuildingKind.IronMine);
-            return new CityFacilitySnapshot(plots, contracts, districts);
+            return new CityFacilitySnapshot(plots, contracts, districts,fortification);
 
             void AddMine(GatheringSite? source,CityBuildingKind kind)
             {

@@ -36,7 +36,7 @@ namespace Orbis.Flat
             if(Current==null || plot.LocalLot!=Completed || id!=LocalJob(Completed) ||
                 !LocalLotPaid || LocalStage(Current)!=plot.Construction)return true;
             progress=Current.Progress;
-            if(HasSurvey && Site.Population>0 && !UnderSiegeBlockade &&
+            if(HasSurvey && !WallHasBuildingShift && Site.Population>0 && !UnderSiegeBlockade &&
                 !TownWallDefense.TryGetContact(Site.City,Site.Key,Site.Tile,out _))
                 assigned=ConstructionShift(Site.Population);
             return true;

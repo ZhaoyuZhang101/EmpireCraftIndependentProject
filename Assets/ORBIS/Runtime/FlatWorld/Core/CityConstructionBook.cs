@@ -45,15 +45,19 @@ namespace Orbis.Flat
         internal int ParcelCount => survey.Length;
         internal CityContract Parcel(int slot) => survey[slot];
         public readonly int Population, WallTier, Finished;
+        public readonly CityFortificationOrder Fortification;
+        internal bool DrawWallLine=>WallTier>0 || Fortification.NewCircuit;
         public int Count => works.Length;
         public int Active => Count - Finished;
         public CityContract this[int index] => works[index];
         public readonly long Signature;
 
-        public CityConstructionBook(IList<CityContract> contracts, int population, int wallTier)
+        public CityConstructionBook(IList<CityContract> contracts, int population, int wallTier,
+            CityFortificationOrder fortification=default)
         {
             Population = Math.Max(0, population);
             WallTier = Math.Max(0, Math.Min(3, wallTier));
+            Fortification=fortification;
             // Two crews may start out of order. Keep a gap in the founding
             // plan without counting, painting, or opening a street to it.
             int length=contracts.Count, paid=0;
@@ -62,6 +66,7 @@ namespace Orbis.Flat
             works = new CityContract[paid];
             survey = paid==length ? works : new CityContract[length];
             long hash = 127 + WallTier;
+            if(fortification.TargetTier>0)hash=unchecked(hash*397+fortification.Signature);
             int next=0;
             for (int i = 0; i < length; i++)
             {
@@ -160,7 +165,10 @@ namespace Orbis.Flat
                 }
                 return C + along*u + across*v;
             }
-            var survey = new CityStreetGraph { PlanEra = Math.Max(Era, 3), LimitedFrontage = true };
+            // Reserve the eventual avenue and its verge before the first
+            // receipt. The public Graph still draws the current era's road
+            // width. Widening it must never shift an existing doorstep.
+            var survey = new CityStreetGraph { PlanEra = 5, LimitedFrontage = true };
             var fringe = new Queue<(int x,int y)>();
             var visited = new HashSet<(int,int)> { (0,0) };
             var back = new Dictionary<int,int>();
@@ -285,7 +293,7 @@ namespace Orbis.Flat
             }
 
             // Close an inhabited block on its back lane, never a ring of vacant suburbs.
-            if (Contracts.WallTier>0 && Era<4)
+            if (Contracts.DrawWallLine && Era<4)
                 foreach (var edge in survey.Edges)
                     if (edge.A==origin) Open(edge.Id);
             var active = new HashSet<int>(used);
@@ -307,10 +315,11 @@ namespace Orbis.Flat
             }
             foreach(var plot in plots)
                 foreach(var p in plot.Footprint) FrontageRadius=Math.Max(FrontageRadius,(p-C).Length);
-            if (Contracts.WallTier>0 && Era<4 && plots.Count>0) EncloseFrontages(Link, along);
+            if (Contracts.DrawWallLine && Era<4 && plots.Count>0) EncloseFrontages(Link, along);
         }
 
-        // Follow the occupied blocks. Rise only after the settlement has actually completed its defences.
+        // Survey the full defensive line when its first kit arrives. The
+        // layout records the active section and which walls are still low.
         // Never enclose a bay or route an approach through somebody's house.
         void EncloseFrontages(Func<CityPoint, CityPoint, double, bool> dry, CityPoint axis)
         {

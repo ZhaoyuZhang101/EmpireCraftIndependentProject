@@ -682,8 +682,10 @@ namespace Orbis.Flat
             // Complete core & Era 1 wall for genuinely historical cities
             Completed = Lots.Length;
             for (int i = 0; i < Lots.Length; i++) Lots[i].Done = Lots[i].Work;
-            if (!FortificationsStarted) StartFortifications();
-            AdvanceFortifications(TownFortifications.TotalWork);
+            // Inherited masonry predates the current campaign. A new order
+            // would charge the present warehouse for the founder's wall.
+            if (!FortificationsStarted) RestoreFortifications(true,TownFortifications.TotalWork,0);
+            else if(FortificationTargetTier==1)AdvanceFortifications(TownFortifications.TotalWork);
 
             float simulatedDaylight = monthsOld * 95f * (city.IsCapital() ? 1.45f : 1.0f);
             AdvanceUrbanGrowth(simulatedDaylight, pop, liveForeground: false);

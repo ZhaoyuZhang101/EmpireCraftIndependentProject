@@ -67,6 +67,8 @@ namespace Orbis.Flat
             }
             w.Write(FortificationsStarted); w.Write(FortificationWork); w.Write(ManualGateMask);
             w.Write(pendingWorkSeconds); w.Write(establishedLayout);
+            // The accepted tier is the wall's paid receipt, even at zero
+            // progress. Keep the existing representation for older saves.
             w.Write(LayoutPlan); w.Write((byte)FortificationTargetTier); w.Write(FortificationUpgradeWork);
             if (hasHouseholds) w.Write(hasWallOrders);
             if (hasWallOrders)
@@ -333,7 +335,7 @@ namespace Orbis.Flat
             catch (FormatException) { }
         }
 
-        // Modern masterplans are first surveyed by the detailed map. Once a real
+        // Modern masterplans are surveyed by a shift or an older detailed map. Once a real
         // site has been paid for, keep its plot and model available at every zoom.
         sealed class SavedPioneerOutskirts
         {

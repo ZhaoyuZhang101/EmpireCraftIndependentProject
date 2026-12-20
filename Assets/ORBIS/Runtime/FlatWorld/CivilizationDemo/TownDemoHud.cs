@@ -584,8 +584,10 @@ namespace Orbis.Flat
             bool canBuild = !town.InnerWallDemolished && (!town.FortificationsStarted || tier == targetTier && tier < 3);
             if (town.PioneerFounded && !town.HasCompletedTownHall) canBuild = false;
             buildWall.text = town.FortificationsStarted ? "升至" + (tier + 1) + "级" : "修筑" + wall;
+            if(town.HasWallAccount)buildWall.text+=$" · {town.WallTimber} 木";
+            buildWall.tooltip=town.HasWallAccount ? $"一次备料，工人按白班逐段施工，共 {TownFortifications.SectionCount} 段" : "";
             Visible(buildWall, canBuild);
-            Visible(wallStatus, town.FortificationsStarted);
+            Visible(wallStatus, town.FortificationsStarted || canBuild && town.WallOrderNotice!=null);
 
             bool showUrban = !town.Village && (!town.HasPioneerMilestones || town.UrbanExpansionTier>0);
             Visible(urbanStatus, showUrban);
@@ -755,6 +757,8 @@ namespace Orbis.Flat
                     wallStatus.text += " · " + (town.WallContactSide >= 0 ? TownFortifications.GateNames[town.WallContactSide] : "本城") +
                         (town.WallDrillActive ? "演练中" : "遭遇攻城部队");
             }
+            if(canBuild && town.WallOrderNotice!=null)
+                wallStatus.text=(town.FortificationsStarted?wallStatus.text+" · ":"")+town.WallOrderNotice;
             if (town.WallsAreCeremonial && town.FortificationsStarted)
             {
                 // Modern metropolis: the old ramparts are a protected heritage monument, not a defence line.
