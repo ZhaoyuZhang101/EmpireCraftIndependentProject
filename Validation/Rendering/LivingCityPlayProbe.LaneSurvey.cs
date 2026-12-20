@@ -12,6 +12,33 @@ namespace Orbis.Flat
 {
     internal sealed partial class CityStreetTransit
     {
+        internal (int checks,int hits) CompareBoarding(CityStreetTransit cold)
+        {
+            if(boarding==null || cold.boarding!=null || walks!=cold.walks)
+                throw new InvalidOperationException("missing paired boarding index");
+            int checks=0,hits=0;
+            void Verify(Vector2 point,Vector2 direction)
+            {
+                bool indexed=HasFootway(point,direction);
+                if(indexed!=cold.HasFootway(point,direction))
+                    throw new InvalidOperationException("changed bus access at "+point);
+                checks++;
+                if(indexed)hits++;
+            }
+            for(int i=0;i<walks.Count;i+=Math.Max(1,walks.Count/128))
+            {
+                var w=walks[i];
+                var at=V((w.a+w.b)*.5);
+                var axis=V((w.b-w.a).Normalized);
+                var right=new Vector2(axis.y,-axis.x);
+                Verify(at,axis);
+                Verify(at+right*.47f,axis);
+                Verify(at-right*.501f,axis);
+                Verify(at,right);
+            }
+            Verify(anchor+new Vector2(1800,0),Vector2.up);
+            return (checks,hits);
+        }
         internal int ValidationLanes=>entries.Count;
         internal bool ValidationPending=>pendingLanes!=null && graph==null;
         internal bool ValidationInstalled=>pendingLanes==null && graph!=null;
@@ -83,8 +110,8 @@ namespace Orbis.Flat
             {
                 var a=points[i];var b=cold.points[i];
                 if(a.position!=b.position || a.Walkable!=b.Walkable ||
-                    survey.clearance[a]!=cold.survey.clearance[b] ||
-                    survey.interior.Contains(a)!=cold.survey.interior.Contains(b) ||
+                    !TryClearance(a,out float width) || width!=cold.survey.clearance[b] ||
+                    survey.IsInterior(a)!=cold.survey.interior.Contains(b) ||
                     (a.connections?.Length??0)!=(b.connections?.Length??0))return false;
                 if(a.connections==null)continue;
                 for(int j=0;j<a.connections.Length;j++)
@@ -92,7 +119,7 @@ namespace Orbis.Flat
                     var x=a.connections[j];var y=b.connections[j];
                     if(x.node.position!=y.node.position || x.cost!=y.cost || x.isOutgoing!=y.isOutgoing ||
                         x.isIncoming!=y.isIncoming || survey.marked.Contains((a,x.node))!=cold.survey.marked.Contains((b,y.node)) ||
-                        survey.passing.TryGetValue((a,x.node),out var m)!=cold.survey.passing.TryGetValue((b,y.node),out var n) ||
+                        survey.TryWidth(a,x.node,out var m)!=cold.survey.passing.TryGetValue((b,y.node),out var n) ||
                         m!=n)return false;
                 }
             }
@@ -241,7 +268,12 @@ namespace Orbis.Flat
                 service.Queries==0 && Graphs()==0 && view.Riders.Count==0,"premature installation or missed survey");
             using(var cold=view.CompareTransit(view.Frame.Centre))
             using(var old=view.CompareTransit(origin))
+            {
                 Check(service.SameDirections(cold) && !service.SameDirections(old),"stale centre or lane order");
+                var boarding=service.CompareBoarding(cold);
+                Report($"BOARDING checks={boarding.checks} hits={boarding.hits} exact=True");
+                Check(boarding.checks>=500 && boarding.hits>0 && boarding.hits<boarding.checks,"missing kerb controls");
+            }
             await Frames(1);
             int install=Time.frameCount-start;
             Check(service.ValidationInstalled && Graphs()==1 && service.Queries==0 && view.Riders.Count==0,

@@ -33,7 +33,22 @@ namespace Orbis.Flat
         CityStreetTransit transit;
         CityStreetTransit.LaneSurvey laneSurvey;
         float lastTransitScale;
-        int served;
+        int served,preparedTransitArt;
+        static readonly Unity.Profiling.ProfilerMarker surveyBusStops=new("ORBIS.Transit.Stops");
+        static readonly Unity.Profiling.ProfilerMarker openTransit=new("ORBIS.Transit.Enter");
+        static readonly Unity.Profiling.ProfilerMarker moveTransit=new("ORBIS.Transit.Drive");
+
+        // The shared bodies, doors, mast and tyre can upload independently
+        // of the live route. Prepare at most one on an idle approach frame.
+        // No graph, vehicles, seats or boarding positions are created here.
+        void PrepareTransitArt()
+        {
+            if(preparedTransitArt>=9 || modelFrame==Time.frameCount)return;
+            BuiltModel();
+            int index=preparedTransitArt++;
+            if(index==0)TownArchitecture.Carrier(FreightPart.Tyre);
+            else TownArchitecture.RoadVehicle(index==8?8:index-1);
+        }
         internal int CityLines=>transit?.Lines.Count??0;
         internal int BusCount
         {
@@ -262,6 +277,7 @@ namespace Orbis.Flat
             DrawLightRail();
             DrawSignals();
             float ppm=frame.PixelsPerMetre;
+            bool steady=ppm==lastTransitScale;
             bool retreating=ppm<lastTransitScale;
             lastTransitScale=ppm;
             if(plan.Era<5 || Town==null || ownWalks==null || ppm<(transit==null?2.25f:2.8f) ||
@@ -281,7 +297,8 @@ namespace Orbis.Flat
                     if(approaching && retreating)return;
                     var here=new CityPoint(frame.Centre.x,frame.Centre.z);
                     if(laneSurvey==null || laneSurvey.Complete && !laneSurvey.Covers(plan,access.Parcels,here))
-                        laneSurvey=new CityStreetTransit.LaneSurvey(plan,access.Parcels,frame.Centre);
+                        laneSurvey=new CityStreetTransit.LaneSurvey(plan,access.Parcels,frame.Centre,ownWalks);
+                    else if(approaching && steady)PrepareTransitArt();
                     return;
                 }
                 if(!navigation.Engine)return;
@@ -289,14 +306,18 @@ namespace Orbis.Flat
                 laneSurvey=null;
             }
             transit.Step();
+            using(openTransit.Auto())
             while(served<transit.Lines.Count)
             {
                 EnterService(transit.Lines[served],served);
                 served++;
             }
-            DispatchPatrol();
-            TickCommute(streetDelta);
-            DrawPlatforms();
+            using(moveTransit.Auto())
+            {
+                DispatchPatrol();
+                TickCommute(streetDelta);
+            }
+            using(surveyBusStops.Auto())DrawPlatforms();
             foreach(var car in Riders)
             {
                 var centre=OnRoad(car);

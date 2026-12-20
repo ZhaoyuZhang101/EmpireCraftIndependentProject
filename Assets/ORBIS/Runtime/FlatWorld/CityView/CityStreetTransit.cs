@@ -194,7 +194,39 @@ namespace Orbis.Flat
             internal Lane Forward,Reverse;
         }
 
-        // Only the published street plan and roof index are read in the worker.
+        // A stop tests the door and three boarding positions. Keep the
+        // original 0.5 m bounds and survey order, with a conservative column
+        // lookup over the published, immutable footways. A very long arm may
+        // still leave the index; the exact full scan handles that case.
+        sealed class FootwayColumns
+        {
+            const int Count=128;
+            readonly List<int>[] columns=new List<int>[Count];
+            readonly int first;
+            internal readonly List<(CityPoint a,CityPoint b,float room)> Source;
+            static int Cell(double x)=>(int)Math.Floor(x/16);
+            internal FootwayColumns(List<(CityPoint a,CityPoint b,float room)> walks,CityPoint centre)
+            {
+                Source=walks;
+                first=Cell(centre.X)-Count/2;
+                for(int i=0;i<walks.Count;i++)
+                {
+                    var w=walks[i];
+                    int lo=Math.Max(0,Cell(Math.Min(w.a.X,w.b.X)-.5)-first);
+                    int hi=Math.Min(Count-1,Cell(Math.Max(w.a.X,w.b.X)+.5)-first);
+                    for(int j=lo;j<=hi;j++)(columns[j]??=new List<int>()).Add(i);
+                }
+            }
+            internal bool Find(double x,out List<int> matches)
+            {
+                int i=Cell(x)-first;
+                matches=(uint)i<Count ? columns[i] : null;
+                return (uint)i<Count;
+            }
+        }
+        FootwayColumns boarding;
+
+        // Only the published street plan, roof index and footways are read in the worker.
         // Every lane is handed to at most one service. A missed deadline, changed
         // frontage or a large camera move takes the normal synchronous path.
         internal sealed class LaneSurvey
@@ -202,16 +234,18 @@ namespace Orbis.Flat
             readonly CityViewResult plan;
             readonly CityParcelIndex lots;
             readonly CityPoint origin;
-            Task<List<Candidate>> work;
+            Task<(List<Candidate> roads,FootwayColumns columns)> work;
             internal bool Complete=>work!=null && work.IsCompleted;
-            internal LaneSurvey(CityViewResult plan,CityParcelIndex lots,Vector3 centre)
+            internal LaneSurvey(CityViewResult plan,CityParcelIndex lots,Vector3 centre,
+                List<(CityPoint a,CityPoint b,float room)> walks=null)
             {
                 this.plan=plan;
                 this.lots=lots;
                 var here=new CityPoint(centre.x,centre.z);
                 origin=here;
                 // Leave one metre beyond tangency for floating point roundoff.
-                work=Task.Run(()=>FindRoads(plan,here,Radius+Margin+1,lots));
+                work=Task.Run(()=>(FindRoads(plan,here,Radius+Margin+1,lots),
+                    walks?.Count>=2048 ? new FootwayColumns(walks,here) : null));
             }
             internal bool Covers(CityViewResult current,CityParcelIndex parcels,CityPoint here)=>
                 current==plan && parcels==lots && CityPoint.Distance(origin,here)<=Margin;
@@ -220,9 +254,10 @@ namespace Orbis.Flat
             {
                 var here=P(service.anchor);
                 if(work==null || !work.IsCompletedSuccessfully || !Covers(current,service.lots,here))return false;
-                var roads=work.Result;
+                var (roads,columns)=work.Result;
                 work=null;
                 if(roads==null)return false;
+                if(columns?.Source==service.walks)service.boarding=columns;
                 // Never cap, order or reserve junctions relative to the old centre.
                 var g=service.streets;
                 int count=0;
@@ -503,6 +538,7 @@ namespace Orbis.Flat
         // down the entire service through their existing invalidation paths.
         internal bool UpdateFootways(List<(CityPoint a,CityPoint b,float room)> next)
         {
+            if(next!=walks)boarding=null;
             walks=next;
             foreach(var line in Lines)
             foreach(var stop in line.Stops)
@@ -517,8 +553,12 @@ namespace Orbis.Flat
         bool HasFootway(Vector2 door,Vector2 along)
         {
             var p=P(door);
-            foreach(var w in walks)
+            List<int> rows=null;
+            if(boarding!=null && boarding.Find(p.X,out rows) && rows==null)return false;
+            int n=rows?.Count??walks.Count;
+            for(int i=0;i<n;i++)
             {
+                var w=walks[rows!=null?rows[i]:i];
                 if(p.X<Math.Min(w.a.X,w.b.X)-.5 || p.X>Math.Max(w.a.X,w.b.X)+.5 ||
                     p.Y<Math.Min(w.a.Y,w.b.Y)-.5 || p.Y>Math.Max(w.a.Y,w.b.Y)+.5)continue;
                 if(CityGeometry.SegmentDistance(p,w.a,w.b,out _)>.47)continue;

@@ -16,6 +16,14 @@ namespace Orbis.Flat
         IEnumerator<(int start,int end)> pairs;
         internal readonly List<TownCrowdRoute> Routes = new List<TownCrowdRoute>();
         readonly int era;
+        // The prepared pavement has a known size and insertion order. A
+        // dense local slot keeps lookups independent of the other A* graphs.
+        sealed class PavementNode : PointNode
+        {
+            internal readonly int Slot;
+            internal PavementNode(AstarPath engine,int slot):base(engine){Slot=slot;}
+        }
+
         // Only the survey needs per-node widths and per-edge demand. Workers
         // continue to share the live point graph after the initial trips finish.
         sealed class TripSurvey
@@ -30,14 +38,60 @@ namespace Orbis.Flat
             internal readonly Dictionary<long,int> tripsOnEdge = new();
             internal readonly List<(long edge,int route,float metres)> stretches = new();
 
-            internal TripSurvey(int nodes,bool modern,Func<Vector2,bool> onApproach)
+            // A prepared walking graph has zero centreline clearance at
+            // every node. All useful widths live on directed kerb segments.
+            // Keep short per-node lists instead of hashing 15k node pairs.
+            // The newest width wins on a duplicate, as in the cold dictionary.
+            readonly (int head,bool interior)[] stops;
+            readonly (int to,int previous,(float room,float limit) width)[] widths;
+            int count;
+
+            internal TripSurvey(int nodes,bool modern,Func<Vector2,bool> onApproach,PavementDraft draft)
             {
-                clearance=new(nodes);
-                passing=new(modern ? nodes : 0);
+                if(draft!=null)
+                {
+                    stops=new (int,bool)[draft.Local.Count];
+                    widths=new (int,int,(float,float))[draft.Links.Count];
+                }
+                clearance=new(draft==null ? nodes : 0);
+                passing=new(modern && draft==null ? nodes : 0);
                 this.onApproach=onApproach;
+            }
+
+            internal void AddWidth(PointNode from,PointNode to,(float room,float limit) width,bool between)
+            {
+                if(stops==null)
+                {
+                    passing[(from,to)]=width;
+                    if(between)interior.Add(from);
+                    return;
+                }
+                ref var start=ref stops[((PavementNode)from).Slot];
+                widths[count]=(((PavementNode)to).Slot,start.head,width);
+                start.head=++count;
+                start.interior|=between;
+            }
+
+            internal bool IsInterior(GraphNode at)=>stops==null ? interior.Contains(at) :
+                stops[((PavementNode)at).Slot].interior;
+
+            internal bool TryWidth(GraphNode from,GraphNode to,out (float room,float limit) width)
+            {
+                if(stops==null)return passing.TryGetValue((from,to),out width);
+                int target=((PavementNode)to).Slot;
+                for(int i=stops[((PavementNode)from).Slot].head;i!=0;i=widths[i-1].previous)
+                    if(widths[i-1].to==target){width=widths[i-1].width;return true;}
+                width=default;
+                return false;
             }
         }
         TripSurvey survey;
+        bool TryClearance(GraphNode node,out float clearance)
+        {
+            if(node is not PavementNode paved)return survey.clearance.TryGetValue(node,out clearance);
+            clearance=0;
+            return (uint)paved.Slot<(uint)points.Count && points[paved.Slot]==node;
+        }
         readonly float[] walkingMetres = new float[MaxRoutes];
         int pending, sent;
         bool disposed;
@@ -297,7 +351,7 @@ namespace Orbis.Flat
             int candidateCount=0;
             var candidates=new (int id,Vector2 at,uint area,float radius)[capacity];
             points.Capacity=capacity;
-            survey=new TripSurvey(capacity,era>=4,onApproach);
+            survey=new TripSurvey(capacity,era>=4,onApproach,draft);
             var bySurvey=era<4 ? new Dictionary<int,PointNode>(capacity) : null;
             graph=BuildGraph(engine,capacity,g =>
             {
@@ -313,9 +367,11 @@ namespace Orbis.Flat
                         return old;
                     }
                     var pos = XZ(at);
-                    var node = g.AddNode((Int3)new Vector3(pos.x,0,pos.y));
+                    var position=(Int3)new Vector3(pos.x,0,pos.y);
+                    var node=draft==null ? g.AddNode(position) :
+                        g.AddNode<PointNode>(new PavementNode(engine,points.Count),position);
                     if (key >= 0) bySurvey[key] = node;
-                    survey.clearance[node] = width;
+                    if(draft==null)survey.clearance[node]=width;
                     if (stop && (pos-centre).sqrMagnitude <= 420*420)
                     {
                         var atNode=Point(node);
@@ -357,8 +413,7 @@ namespace Orbis.Flat
                         var width=shared ? (room/projection.max,TownCrowdRoute.LaneWidth*projection.min)
                                          : (room,TownCrowdRoute.LaneWidth);
                         if(draft==null)GraphNode.Connect(x,y,cost);
-                        survey.passing[(x,y)]=width;
-                        if(previousRow==row && x==previous)survey.interior.Add(x);
+                        survey.AddWidth(x,y,width,previousRow==row && x==previous);
                         previous=y;
                         previousRow=row;
                     }
@@ -503,13 +558,13 @@ namespace Orbis.Flat
                     if(marked!=stop.marked)return false;
                     if(!marked)
                     {
-                        if(!survey.passing.TryGetValue((last,at),out var width) &&
-                           !survey.passing.TryGetValue((at,last),out width))return false;
+                        if(!survey.TryWidth(last,at,out var width) &&
+                           !survey.TryWidth(at,last,out width))return false;
                         if(width.room<stop.room || width.limit<stop.limit)return false;
                     }
                     // A new branch at a formerly straight subdivision needs
                     // the shorter turning clearance of a genuine corner.
-                    if(stop.interior && (!survey.interior.Contains(at) || at.connections.Length!=2))return false;
+                    if(stop.interior && (!survey.IsInterior(at) || at.connections.Length!=2))return false;
                 }
                 last=at;
             }
@@ -632,7 +687,7 @@ namespace Orbis.Flat
                 foreach(var c in here.connections)
                 {
                     if(!c.isOutgoing || c.node==last || c.node is not PointNode node ||
-                        !survey.passing.ContainsKey((here,node)) && !survey.passing.ContainsKey((node,here)))continue;
+                        !survey.TryWidth(here,node,out _) && !survey.TryWidth(node,here,out _))continue;
                     if(last!=null && next!=null) { next=null; break; }
                     float projection=last==null ? Vector2.Dot((Point(node)-Point(here)).normalized,away) : 1;
                     if(projection<=best)continue;
@@ -697,10 +752,10 @@ namespace Orbis.Flat
                     for (int i=0;i<way.Length;i++)
                     {
                         var at = p.path[i];
-                        if (!survey.clearance.TryGetValue(at,out float width)) return;
+                        if (!TryClearance(at,out float width)) return;
                         half = Mathf.Min(half,width);
                         way[i] = Point(at);
-                        if(i>0 && i+1<way.Length && survey.interior.Contains(at) &&
+                        if(i>0 && i+1<way.Length && survey.IsInterior(at) &&
                             at is PointNode middle && middle.connections.Length==2)
                         {
                             interior ??= new bool[way.Length];
@@ -715,8 +770,8 @@ namespace Orbis.Flat
                         else if (space!=null && i>0)
                         {
                             var prev = p.path[i-1];
-                            if (!survey.passing.TryGetValue((prev,at),out space[i]))
-                                survey.passing.TryGetValue((at,prev),out space[i]);
+                            if (!survey.TryWidth(prev,at,out space[i]))
+                                survey.TryWidth(at,prev,out space[i]);
                         }
                     }
                     if (era>=4)
