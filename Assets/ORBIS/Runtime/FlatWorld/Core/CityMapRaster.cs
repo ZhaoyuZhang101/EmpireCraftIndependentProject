@@ -1048,6 +1048,25 @@ namespace Orbis.Flat
                 Fill(surveyPad,(240,230,213),242,true);
             }
 
+            foreach(var lawn in layout.Commons)
+            {
+                Fill(lawn.Bound,(167,202,155),236,true);
+                if(mpp<2)
+                {
+                    Outline(lawn.Bound,.48,(133,175,117),.43);
+                    Line(lawn.Centre,lawn.Centre,3.0,(234,223,198),.65,255);
+                }
+            }
+            if(mpp<1.4 && !rural)
+                foreach(var lot in layout.Lots)
+                foreach(var home in lot.Buildings)
+                {
+                    if(!home.FrontDoorReady ||
+                        Math.Max(Math.Abs(home.Centre.X-c.X),Math.Abs(home.Centre.Y-c.Y))>
+                            halfExtent+home.Depth+7)continue;
+                    Line(home.EntryKerb,home.FrontStep,home.EntryHalfWidth,(240,230,210),.44,243);
+                }
+
             var shadow=new CityPoint[4];
             if(city.Era>=4 && !rural)
             {
@@ -1279,7 +1298,7 @@ namespace Orbis.Flat
                 foreach(var trail in layout.Greenways)
                     for(int i=1;i<trail.Length;i++)
                     {
-                        Line(trail[i-1],trail[i],3.8,(149,186,131),.72,207);
+                        Line(trail[i-1],trail[i],layout.IsCommonWalk(trail)?1.59:3.8,(149,186,131),.72,207);
                         Line(trail[i-1],trail[i],1.11,(234,223,198),.46,245);
                     }
             CityStreetInk.Paint(city, size, mpp, ox, oy, detail || city.Era>=4 && mpp<1.4, Px,layout,openOutlets);

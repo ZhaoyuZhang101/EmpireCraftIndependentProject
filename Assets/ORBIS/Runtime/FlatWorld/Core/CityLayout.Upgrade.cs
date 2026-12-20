@@ -182,6 +182,7 @@ namespace Orbis.Flat
                         fixedLots.Strip(ring[i],ring[(i+1)%ring.Count],WallClearance(wall),double.PositiveInfinity);
                 }
                 foreach(var gate in layout.PreservedGates)fixedLots.Add(gate.Shape);
+                foreach(var garden in layout.Commons)fixedLots.Add(garden.Bound);
                 foreach(var path in layout.Greenways)
                     for(int i=1;i<path.Length;i++)fixedLots.Strip(path[i-1],path[i],3.8,double.PositiveInfinity);
                 if(layout.CountryPost!=null)fixedLots.Add(layout.CountryPost.Footprint);
@@ -491,6 +492,7 @@ namespace Orbis.Flat
                 result.Bridges.AddRange(source.Bridges);
                 result.greenways.AddRange(source.greenways);
                 result.residentialWalks=source.residentialWalks;
+                result.commons=source.commons;
                 // Publish only facilities that actually stand this shift.
                 // A private house being replaced is painted as a work site.
                 Copy(source,open,true);

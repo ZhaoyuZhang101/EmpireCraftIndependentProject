@@ -35,6 +35,21 @@ namespace Orbis.Flat
                     Check(!parcels.Blocked(b.Footprint[i],b.Footprint[(i+1)%4],.03),"roof crosses "+b.Centre);
                 parcels.Add(b.Footprint);
             }
+            int verifiedDoors=0;
+            foreach(var b in additions)
+            {
+                Check(b.FrontDoorReady && b.EntryRun>0 && layout.HeritageObstructs((b.EntryKerb+b.FrontStep)*.5,.1),
+                    "missing reserved doorstep "+b.Centre);
+                var walk=b.EntryStrip(.035);
+                Check(plan.City.Graph.InPaving(b.EntryKerb,.04) ||
+                    layout.Greenways.Any(l=>layout.IsResidentialWalk(l) &&
+                        CityGeometry.SegmentDistance(b.EntryKerb,l[0],l[1],out _)<=1.30),"disconnected doorstep "+b.Centre);
+                Check(!CityLayout.OnWall(plan.City,walk) && !CityLayout.OnRoad(plan.City.Graph,walk,.02) &&
+                    !plan.City.Site.Interferes(walk) && CityLayout.GroundOnBank(plan.City,walk),
+                    "threshold conflict "+b.Centre);
+                verifiedDoors++;
+            }
+            Report($"APPROACH #{key} doors={verifiedDoors} angled={additions.Count(b=>b.EntryShift!=0)} shared gardens={layout.Commons.Count}");
             void Dry(string caption)
             {
                 var wet=view.Moisture;var origin=view.Frame.Centre;
@@ -88,6 +103,19 @@ namespace Orbis.Flat
                 await Focus(first.Centre,24,$"amenity-{first.Kind}-{group.Key.Item2}");
                 CheckAmenityLife(view,first,angle);
             }
+            var green=layout.Commons.OrderBy(g=>g.Centre.Length).FirstOrDefault();
+            Check(green!=null && green.Centre.Length<130,"empty residential core by the palace");
+            var trees=layout.GardenParts.Count(t=>CityGeometry.Contains(green.Bound,t.Position));
+            foreach(bool coarse in new[]{true,false})
+            {
+                var sheet=CityStreetPaving.Bake(plan.City,layout,green.Centre,130,lowDetail:coarse);
+                Report($"GREEN court={green.Centre} area={CityGeometry.SignedArea(green.Bound):F1} trees={trees} "+
+                    $"coarse={coarse} paths={sheet.FrontPaths} lawns={sheet.CommonLawns} links={sheet.ParkConnections}");
+                Check(sheet.FrontPaths>0 && sheet.CommonLawns>0 && trees>1 &&
+                    sheet.Footways.Any(edge=>edge.b.Equals(green.Centre)),
+                    "green cut off from the pedestrian network");
+            }
+            await Focus(green.Centre,13,"neighbourhood-green");
             if(walks>0)
             {
                 var lane=layout.Greenways.Where(p=>layout.IsResidentialWalk(p)).OrderBy(p=>p.Last().Length).First();

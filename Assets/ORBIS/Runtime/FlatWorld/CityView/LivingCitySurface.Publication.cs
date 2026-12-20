@@ -46,7 +46,8 @@ namespace Orbis.Flat
             for(int i=0;i<old.PreservedGates.Count;i++)
                 if(!SameShape(old.PreservedGates[i].Shape,fresh.PreservedGates[i].Shape))return false;
             for(int i=0;i<old.Greenways.Count;i++)
-                if(!SameShape(old.Greenways[i],fresh.Greenways[i]))return false;
+                if(!SameShape(old.Greenways[i],fresh.Greenways[i]) ||
+                    old.IsResidentialWalk(old.Greenways[i])!=fresh.IsResidentialWalk(fresh.Greenways[i]))return false;
             if(ReferenceEquals(a,b))return true;
             var left=a.Site;var right=b.Site;
             if(left.Seed!=right.Seed || left.Style!=right.Style || left.Form!=right.Form ||
@@ -88,7 +89,9 @@ namespace Orbis.Flat
         static bool SameFrontages(CityLayout old,CityLayout fresh)
         {
             if(old.Ground.Count!=fresh.Ground.Count || old.Lots.Count!=fresh.Lots.Count ||
-                old.GardenParts.Count!=fresh.GardenParts.Count)return false;
+                old.GardenParts.Count!=fresh.GardenParts.Count || old.Commons.Count!=fresh.Commons.Count)return false;
+            for(int i=0;i<old.Commons.Count;i++)
+                if(!SameShape(old.Commons[i].Bound,fresh.Commons[i].Bound))return false;
             for(int i=0;i<old.Ground.Count;i++)
                 if(!SameShape(old.Ground[i],fresh.Ground[i]))return false;
             for(int i=0;i<old.GardenParts.Count;i++)
@@ -107,6 +110,7 @@ namespace Orbis.Flat
                     var x=left.Buildings[j];var y=right.Buildings[j];
                     if(x!=y && (x.Kind!=y.Kind || x.Landmark!=y.Landmark || x.Storeys!=y.Storeys ||
                         x.Width!=y.Width || x.Depth!=y.Depth || x.RuralEra!=y.RuralEra ||
+                        x.EntryRun!=y.EntryRun || x.EntryShift!=y.EntryShift || x.FrontDoorReady!=y.FrontDoorReady ||
                         !x.Centre.Equals(y.Centre) || !x.Axis.Equals(y.Axis) || IsSiteWork(x)!=IsSiteWork(y) ||
                         !SameShape(x.Footprint,y.Footprint)))return false;
                 }

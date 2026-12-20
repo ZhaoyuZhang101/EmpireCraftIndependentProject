@@ -155,6 +155,7 @@ namespace Orbis.Flat
                 if(Math.Max(Math.Abs(mid.X-centre.X),Math.Abs(mid.Y-centre.Y))<=halfExtent+span.Length*.5+span.Half)
                     capacity+=BridgePanels(span.Length,lowDetail)*(lowDetail?168:216)+560;
             }
+            capacity+=FrontageVertices(layout,centre,halfExtent,lowDetail);
             var mesh = new CityStreetPaving(Math.Max(capacity,plannedVertices),storage) { lowDetail=lowDetail };
             int streetCount=0;
             foreach(var e in g.Edges)if(e.Alive)streetCount++;

@@ -323,6 +323,21 @@ namespace Orbis.Flat
                 }
                 else if (lot.Frontage) flats.Poly(lot.Outline, .1f, Urban);
             }
+            foreach(var lawn in layout.Commons)
+                flats.Poly(lawn.Bound,.18f,Park);
+            var gravel=new Color32(228,214,181,255);
+            foreach(var path in layout.Greenways)
+            for(int i=1;i<path.Length;i++)
+            {
+                var side=(path[i]-path[i-1]).Normalized.Perp;
+                if(layout.IsResidentialWalk(path))
+                    Strip(flats,path[i-1],path[i],side,3.8f,.174f,Park);
+                Strip(flats,path[i-1],path[i],side,1.29f,.19f,gravel);
+            }
+            foreach(var lot in layout.Lots)
+            foreach(var b in lot.Buildings)
+                if(b.FrontDoorReady)
+                    Strip(flats,b.EntryKerb,b.FrontStep,b.Axis*-1,(float)b.EntryHalfWidth,.196f,gravel);
             Waterfront(flats,city);
             // A ditch and its openings follow the same measured bends as the
             // stockade. A daughter settlement has its own outward normals.

@@ -32,6 +32,24 @@ namespace Orbis.Flat
         public CityFacility Facility;
         public bool DistrictWorks;
         public bool Infill { get; internal set; }
+        public double EntryRun { get; internal set; }
+        public bool FrontDoorReady => Infill && EntryRun>0 && Construction==0 && UpgradeJob==0 &&
+            !Demolishing && Renovation==null;
+        public CityPoint FrontStep => Centre-Axis.Perp*(Depth*.5);
+        public double EntryShift { get; internal set; }
+        public CityPoint EntryKerb => FrontStep-Axis.Perp*EntryRun+Axis*EntryShift;
+        public double EntryHalfWidth => CityAmenities.Is(Kind) || Storeys>3 || CityAmenities.GroundShop(this)?1.22:.78;
+        // Check the full edging, leaving only the contact seam at the
+        // pavement. The same projection is used by the street mesh.
+        public CityPoint[] EntryStrip(double seam=0)
+        {
+            if(!Infill || EntryRun<=seam || seam<0)return Array.Empty<CityPoint>();
+            var edge=Axis*(EntryHalfWidth+.13);
+            var a=FrontStep;
+            var b=CityPoint.Lerp(EntryKerb,a,seam/EntryRun);
+            return new[]{a+edge,a-edge,b-edge,b+edge};
+        }
+
         public CityRenovation Renovation;
         // Paid parcel in the settlement ledger. Ordinary generated buildings have no contract.
         public int ContractIndex = -1, FrontageSlot = -1, Construction;

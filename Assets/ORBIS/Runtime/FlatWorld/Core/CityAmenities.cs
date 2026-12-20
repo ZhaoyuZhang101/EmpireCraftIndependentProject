@@ -3,10 +3,31 @@ using System.Collections.Generic;
 
 namespace Orbis.Flat
 {
+    public sealed class CityCommon
+    {
+        public CityPoint Centre { get; internal set; }
+        public CityPoint[] Bound { get; internal set; }
+        public CityPoint Kerb { get; internal set; }
+        public CityPoint[] Walk { get; internal set; }
+    }
+
     public sealed partial class CityLayout
     {
+        List<CityCommon> commons;
+        public IReadOnlyList<CityCommon> Commons=>commons??(IReadOnlyList<CityCommon>)Array.Empty<CityCommon>();
         HashSet<CityPoint[]> residentialWalks;
         public bool IsResidentialWalk(CityPoint[] path)=>residentialWalks?.Contains(path)==true;
+        public bool IsCommonWalk(CityPoint[] path)
+        {
+            if(commons!=null)foreach(var garden in commons)if(garden.Walk==path)return true;
+            return false;
+        }
+
+        internal void ReserveEntry(CityBuilding b)
+        {
+            heritageIndex??=new CityParcelIndex();
+            heritageIndex.Add(b.EntryStrip());
+        }
 
         internal void AddResidentialWalk(CityPoint start,CityPoint end,CityPoint door,CityPoint axis,uint seed)
         {
@@ -28,7 +49,7 @@ namespace Orbis.Flat
         }
     }
 
-    public static class CityAmenities
+    public static partial class CityAmenities
     {
         public static bool Is(CityBuildingKind kind) =>
             kind>=CityBuildingKind.PocketPark && kind<=CityBuildingKind.Eatery;
@@ -61,11 +82,12 @@ namespace Orbis.Flat
             public readonly double Distance;
             public readonly StreetClass Road;
             public readonly uint Rank;
-            public Front(CityPoint door,CityPoint along,double distance,StreetClass road,uint rank)
-            { Door=door;Along=along;Distance=distance;Road=road;Rank=rank; }
+            public readonly bool Court;
+            public Front(CityPoint door,CityPoint along,double distance,StreetClass road,uint rank,bool court=false)
+            { Door=door;Along=along;Distance=distance;Road=road;Rank=rank;Court=court; }
         }
 
-        sealed class Survey
+        sealed partial class Survey
         {
             readonly CityGrowth city;
             readonly CityLayout sheet;
@@ -230,13 +252,16 @@ namespace Orbis.Flat
                         var p=middle+u*x+n*y;
                         if(terrain.IsWater(p.X,p.Y) || terrain.IsSteep(p.X,p.Y))return false;
                     }
-                if(preview)return true;
                 var building=new CityBuilding{Kind=kind,Centre=middle,Axis=u,Width=w,Depth=d,Storeys=floors,
-                    Footprint=CityGeometry.Quad(middle,u,w*.5,d*.5),Infill=true};
+                    Footprint=CityGeometry.Quad(middle,u,w*.5,d*.5),Infill=true,
+                    EntryRun=setback+(f.Court?3.88-1.29:0)};
+                if(!Connect(building,f.Court))return false;
+                if(preview)return true;
                 var lot=new CityLot{Outline=new List<CityPoint>(test),Frontage=true,Zone=garden?CityZone.Park:zone};
                 lot.Buildings.Add(building);
                 sheet.Lots.Add(lot);
                 occupied.Add(test);
+                sheet.ReserveEntry(building);
                 if(civic)
                 {
                     var bin=(Bin(middle.X),Bin(middle.Y));
@@ -244,6 +269,25 @@ namespace Orbis.Flat
                     list.Add(building);
                 }
                 return true;
+            }
+
+            // The edge of a neighbouring slip road can intrude on one
+            // corner of the step. Slide only its outer end along the same
+            // sidewalk. Reject the plot if even a short skew cannot fit.
+            bool Connect(CityBuilding b,bool court)
+            {
+                for(int i=0;i<=(court?0:8);i++)
+                {
+                    b.EntryShift=((i+1)/2)*.45*(i%2==0?-1:1);
+                    if(Math.Abs(b.EntryShift)>Math.Min(b.EntryRun*.8,b.Width*.5-b.EntryHalfWidth-.2))break;
+                    var strip=b.EntryStrip(.035);
+                    if(occupied.Occupies(strip) || city.Site.Interferes(strip) ||
+                        CityLayout.OnRoad(city.Graph,strip,.01) || city.StandingMasonry?.Occupies(strip)==true ||
+                        !CityLayout.GroundOnBank(city,strip) || !CityLayout.OnLand(city,b.FrontStep,strip))continue;
+                    if(i>0 && !city.Graph.InPaving(b.EntryKerb,.01))continue;
+                    return true;
+                }
+                return false;
             }
 
             void Service(CityBuildingKind kind,int count,double radius)
@@ -300,7 +344,7 @@ namespace Orbis.Flat
                     {
                         var p=f.Door+n*(16+14*i);
                         uint rank=unchecked((uint)CityRng.Hash(city.Site.Seed,(long)(p.X*10)+sign,(long)(p.Y*10)));
-                        var pad=new Front(p+n.Perp*(sign*3.88),n*sign,f.Distance,StreetClass.Lane,rank);
+                        var pad=new Front(p+n.Perp*(sign*3.88),n*sign,f.Distance,StreetClass.Lane,rank,true);
                         bool terrace=city.Era>=4 && rank%4!=0;
                         var kind=terrace?CityBuildingKind.Rowhouse:CityBuildingKind.House;
                         double w=terrace?10.9:sizes.Width[(int)kind], d=terrace?10.2:sizes.Depth[(int)kind];
@@ -331,7 +375,7 @@ namespace Orbis.Flat
 
             public void Fill()
             {
-                if(exists)return;
+                if(exists || sheet.Commons.Count!=0)return;
                 SurveyStreets();
                 if(fronts.Count==0)return;
                 // Large uses need the widest gaps. Reserve a small, dispersed
@@ -358,7 +402,9 @@ namespace Orbis.Flat
                        terrace && TryPlace(f,CityBuildingKind.Rowhouse,10.4,11.2,city.Era==5?3:2) ||
                        TryPlace(f,CityBuildingKind.House,sizes.Width[0],sizes.Depth[0],1))homes--;
                 }
+                Gardens();
             }
+
         }
 
         // The ground-floor programme is shared by the interior and the
