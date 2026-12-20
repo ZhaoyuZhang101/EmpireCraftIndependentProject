@@ -187,6 +187,15 @@ namespace Orbis.Flat
 
         static GameObject Instance(Transform parent, string name, Mesh mesh)
         {
+            var instance = new GameObject(name);
+            instance.transform.SetParent(parent, false);
+            if (parent) instance.layer = parent.gameObject.layer;
+            AttachModel(instance,mesh);
+            return instance;
+        }
+
+        internal static void AttachModel(GameObject instance,Mesh mesh)
+        {
             if (!material)
             {
                 var shader = Resources.Load<Shader>("ORBIS/CivilizationDemo/TownArchitecture");
@@ -196,15 +205,11 @@ namespace Orbis.Flat
                 material.SetFloat(modelFraction, 1);
                 ApplyMapLighting(material);
             }
-            var instance = new GameObject(name);
-            instance.transform.SetParent(parent, false);
-            if (parent) instance.layer = parent.gameObject.layer;
             instance.AddComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = instance.AddComponent<MeshRenderer>();
             renderer.sharedMaterial = material;
             renderer.shadowCastingMode = ShadowCastingMode.On;
             renderer.receiveShadows = true;
-            return instance;
         }
 
         static Vector3 P(float x, float y, float z) => new Vector3(x, y, z);

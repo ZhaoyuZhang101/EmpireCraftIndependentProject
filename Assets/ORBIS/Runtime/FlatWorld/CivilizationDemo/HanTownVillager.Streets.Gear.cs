@@ -24,7 +24,7 @@ namespace Orbis.Flat
             // 31 KiB total. Props use the same cross-fade as the GPU body.
             static readonly int[] SocketControls={242,18,22,27,32};
             Matrix4x4[] sockets;
-            void ReadSockets(byte[] bytes,int controls,int frames)
+            void ReadSockets(ReadOnlySpan<byte> bytes,int controls,int frames)
             {
                 sockets=new Matrix4x4[frames*SocketControls.Length];
                 for (int i=0;i<sockets.Length;i++)
@@ -34,7 +34,7 @@ namespace Orbis.Flat
                     int offset=(i/SocketControls.Length*controls+bind)*48;
                     Matrix4x4 m=Matrix4x4.identity;
                     for (int r=0;r<3;r++)
-                        for (int c=0;c<4;c++) m[r,c]=BitConverter.ToSingle(bytes,offset+r*16+c*4);
+                        for (int c=0;c<4;c++) m[r,c]=BitConverter.ToSingle(bytes.Slice(offset+r*16+c*4,4));
                     sockets[i]=m;
                 }
             }

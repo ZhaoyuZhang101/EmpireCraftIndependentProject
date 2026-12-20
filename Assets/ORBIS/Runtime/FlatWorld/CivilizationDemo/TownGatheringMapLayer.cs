@@ -124,7 +124,7 @@ namespace Orbis.Flat
                 bool overlaid=streets!=null && streets.Visible && actor.OnStreetFrame==Time.frameCount;
                 actor.SetStreet(overlaid);
                 bool drawLoad=actor.Loading && !overlaid;
-                if(actor.Load.activeSelf!=drawLoad)actor.Load.SetActive(drawLoad);
+                if(actor.Load && actor.Load.activeSelf!=drawLoad)actor.Load.SetActive(drawLoad);
             }
         }
         float refreshAt, previousRadius;
@@ -257,6 +257,7 @@ namespace Orbis.Flat
                         else actor.Person.SetLabour(actor.Cycle,actor.Clock);
                     }
                     actor.Loading=!job.Cargo.IsEmpty && job.Phase==WorkPhase.Returning;
+                    if(actor.Loading && !actor.LoadMesh)AttachLoad(actor,job.Kind);
                     VisibleActors.Add(actor);
                     actor.Job = job; actor.Visible = true; actor.LastSeen = now;
                     actor.PreviousFooting = footing; actor.PreviousDay = day; actor.PreviousFrame = Time.frameCount;
@@ -386,28 +387,39 @@ namespace Orbis.Flat
             var id=new TownResidentIdentity(site.Key,job.Id);
             a.Representative=new TownCrowdResident(site.Name,unchecked((uint)id.Subject*2654435761u),trade,id.Female,handsFree:true);
             using(gatherPerson.Auto())a.Person=HanTownVillager.CreateFieldMember(parent,site.Family,a.Representative);
-            using var load=gatherLoad.Auto();
+            // The timber fixture is addressable from the outbound leg.
+            // Its mesh and renderer are needed only when wood is aboard.
             if(job.Kind==CityWorkKind.Wood)
             {
                 a.LoadAt=Vector3.zero; a.LoadScale=Vector3.one;
+                a.Load=TownDemoView.Child(a.Root,nameof(TownWorkArt.TimberLoad)).gameObject;
+                a.Load.SetActive(false);
+            }
+            return a;
+        }
+
+        static void AttachLoad(Actor a,CityWorkKind kind)
+        {
+            using var load=gatherLoad.Auto();
+            if(kind==CityWorkKind.Wood)
+            {
                 a.LoadMesh=TownArchitecture.WorkMesh(TownWorkArt.TimberLoad);
-                a.Load=TownArchitecture.WorkArt(a.Root,TownWorkArt.TimberLoad);
+                TownArchitecture.AttachModel(a.Load,a.LoadMesh);
             }
             else
             {
-                a.LoadMesh=TownArchitecture.Carrier(job.Kind switch
+                a.LoadMesh=TownArchitecture.Carrier(kind switch
                 {
                     CityWorkKind.Fruit=>FreightPart.Fruit, CityWorkKind.Grain=>FreightPart.Grain,
                     CityWorkKind.Fish=>FreightPart.Fish, CityWorkKind.Hunt=>FreightPart.Leather,
                     CityWorkKind.Stone=>FreightPart.Stone, CityWorkKind.Gold=>FreightPart.Gold,
                     CityWorkKind.Iron=>FreightPart.Iron, _=>FreightPart.Ore
                 });
-                a.Load=TownArchitecture.PackedGoods(parent,a.LoadMesh);
+                a.Load=TownArchitecture.PackedGoods(a.Hull?a.Hull:a.Root,a.LoadMesh);
                 a.Load.transform.localPosition=a.LoadAt;
                 a.Load.transform.localScale=a.LoadScale;
             }
             a.Load.SetActive(false);
-            return a;
         }
 
         internal bool HasWorkNear(PlanetLocation point, float radius)

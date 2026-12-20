@@ -180,7 +180,9 @@ namespace Orbis.Flat
         // families present in a detailed town allocate their own GPU costume mesh.
         private sealed partial class SharedAssets
         {
-            private readonly Mesh original;
+            private Mesh original;
+            readonly int baseOffset,baseBytes,baseVertices,baseIndices;
+            readonly Vector3 baseLower,baseUpper;
             public readonly Material Material;
             public readonly Clip[] Clips;
             private Texture2D ramps, poses;
@@ -266,11 +268,21 @@ namespace Orbis.Flat
                 if (!source || !shader || !costumes) throw new InvalidOperationException("Missing town resident resources.");
                 wardrobe = costumes.bytes;
                 byte[] extraPalette = ReadOutfitIndex();
-                using var data = new BinaryReader(new MemoryStream(source.bytes, false));
-                if (data.ReadUInt32() != 0x31564e48u) throw new InvalidDataException("Unknown Han RT mesh version.");
-                int vertices = data.ReadInt32(), indices = data.ReadInt32(), controls = data.ReadInt32();
-                int frames = data.ReadInt32(), paletteRows = data.ReadInt32(), clipCount = data.ReadInt32();
-                Vector3 lower = Read3(data), upper = Read3(data);
+                // The rig and palette are shared. Only an unmodified
+                // Huaxia civilian needs the embedded full-resolution mesh.
+                var bytes=source.GetData<byte>();
+                const int fixedHeader=7*sizeof(int)+6*sizeof(float);
+                using var header=new BinaryReader(new MemoryStream(bytes.GetSubArray(0,fixedHeader).ToArray(),false));
+                if(header.ReadUInt32()!=0x31564e48u)throw new InvalidDataException("Unknown Han RT mesh version.");
+                baseVertices=header.ReadInt32();
+                baseIndices=header.ReadInt32();
+                int controls=header.ReadInt32(),frames=header.ReadInt32(),paletteRows=header.ReadInt32(),clipCount=header.ReadInt32();
+                baseLower=Read3(header);
+                baseUpper=Read3(header);
+                int directory=checked(clipCount*12+paletteRows*16);
+                baseOffset=checked(fixedHeader+directory);
+                baseBytes=checked(baseVertices*VertexBytes+baseIndices*sizeof(ushort));
+                using var data=new BinaryReader(new MemoryStream(bytes.GetSubArray(fixedHeader,directory).ToArray(),false));
                 Clips = new Clip[clipCount];
                 for (int i = 0; i < clipCount; i++) Clips[i] = new Clip(data);
                 // The shader applies palette accents in authored sRGB before writing scene-linear radiance.
@@ -280,10 +292,11 @@ namespace Orbis.Flat
                 extraPalette.CopyTo(palette, originalPalette.Length);
                 civilianPalette = palette;
                 ramps = Texture(4, palette.Length / 16, TextureFormat.RGBA32, palette, "Town resident pigments");
-                original = ReadMesh(data, vertices, indices, lower, upper, "Han RT · Pingmin");
-                var motion=data.ReadBytes(checked(controls * 3 * frames * 16));
-                ReadSockets(motion,controls,frames);
-                poses = Texture(controls * 3, frames, TextureFormat.RGBAFloat,motion,"Han RT pose atlas");
+                var motion=bytes.GetSubArray(checked(baseOffset+baseBytes),checked(controls*3*frames*16));
+                ReadSockets(motion.AsReadOnlySpan(),controls,frames);
+                poses=CreateTexture(controls*3,frames,TextureFormat.RGBAFloat,"Han RT pose atlas");
+                poses.LoadRawTextureData(motion);
+                poses.Apply(false,true);
                 Material = new Material(shader) { name = "Town residents · 地表光照像素", enableInstancing = true };
                 Material.SetTexture("_HanAtlas", poses);
                 Material.SetTexture("_HanPalette", ramps);
@@ -330,6 +343,14 @@ namespace Orbis.Flat
                 if (string.Equals(family, "Huaxia", StringComparison.OrdinalIgnoreCase))
                 {
                     familyName = "Han RT";
+                    if(needOriginal && !original)
+                    {
+                        var file=Resources.Load<TextAsset>(ResourcePath+"Pingmin");
+                        if(!file)throw new InvalidOperationException("Missing Han RT mesh.");
+                        var geometry=file.GetData<byte>().GetSubArray(baseOffset,baseBytes).ToArray();
+                        using var source=new BinaryReader(new MemoryStream(geometry,false));
+                        original=ReadMesh(source,baseVertices,baseIndices,baseLower,baseUpper,"Han RT · Pingmin");
+                    }
                     mesh = original;
                     look = new Vector4((style + 2) % 5, style % 3, style == 2 ? 8 : style == 4 ? 7 : 6, accessories);
                     return;
@@ -399,15 +420,20 @@ namespace Orbis.Flat
             private static Vector3 Read3(BinaryReader r) => new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
             private static Vector4 Read4(BinaryReader r) => new Vector4(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
 
-            private static Texture2D Texture(int width, int height, TextureFormat format, byte[] bytes, string name)
+            static Texture2D CreateTexture(int width,int height,TextureFormat format,string name)
             {
-                var texture = new Texture2D(width, height, format, false, true)
+                return new Texture2D(width,height,format,false,true)
                 {
                     name = name,
                     wrapMode = TextureWrapMode.Clamp,
                     filterMode = FilterMode.Point,
                     anisoLevel = 0
                 };
+            }
+
+            private static Texture2D Texture(int width, int height, TextureFormat format, byte[] bytes, string name)
+            {
+                var texture=CreateTexture(width,height,format,name);
                 texture.LoadRawTextureData(bytes);
                 texture.Apply(false, true);
                 return texture;
@@ -420,7 +446,8 @@ namespace Orbis.Flat
                 ReleaseGuardMeshes();
                 ReleaseWatchTorches();
                 ReleaseIdentities();
-                foreach (UnityEngine.Object item in new UnityEngine.Object[] { original, Material, poses, ramps }) Free(item);
+                if(original)Free(original);
+                foreach (UnityEngine.Object item in new UnityEngine.Object[] { Material, poses, ramps }) Free(item);
             }
 
             private static void Free(UnityEngine.Object item)

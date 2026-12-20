@@ -38,6 +38,38 @@ namespace Orbis.Flat
     {
         private sealed partial class SharedAssets
         {
+            string CheckBaseModel()
+            {
+                var file=Resources.Load<TextAsset>(ResourcePath+"Pingmin");
+                using var data=new BinaryReader(new MemoryStream(file.bytes,false));
+                if(data.ReadUInt32()!=0x31564e48u)throw new InvalidDataException("wrong body asset");
+                int n=data.ReadInt32(),indices=data.ReadInt32(),controls=data.ReadInt32(),frames=data.ReadInt32();
+                int palette=data.ReadInt32(),clips=data.ReadInt32();
+                var low=Read3(data);var high=Read3(data);
+                data.BaseStream.Position+=clips*12+palette*16;
+                var at=(int)data.BaseStream.Position;
+                int size=n*56+indices*2;
+                if(at!=baseOffset || size!=baseBytes || n!=baseVertices || indices!=baseIndices ||
+                    data.BaseStream.Length-at-size!=frames*controls*48)
+                    throw new InvalidDataException("wrong body or action range");
+                for(int i=0;i<sockets.Length;i++)
+                {
+                    int control=SocketControls[i%SocketControls.Length];
+                    data.BaseStream.Position=at+size+(i/SocketControls.Length*controls+control)*48;
+                    for(int y=0;y<3;y++)
+                    for(int x=0;x<4;x++)
+                        if(sockets[i][y,x]!=data.ReadSingle())throw new InvalidDataException("wrong pose socket "+i);
+                }
+                bool loaded=original;
+                Model("Huaxia",0,false,out _,out _,out _);
+                if(!loaded && original)throw new InvalidDataException("palette query created a body");
+                Model("Huaxia",0,true,out var mesh,out _,out _);
+                if(!mesh || mesh.vertexCount!=n || mesh.GetIndexCount(0)!=indices ||
+                    mesh.bounds.center!=(high+low)*.5f || mesh.bounds.size!=high-low+Vector3.one*.04f)
+                    throw new InvalidDataException("wrong base model after first use");
+                return $"base={n}/{indices} sockets={sockets.Length}";
+            }
+
             internal string CheckWardrobeRanges()
             {
                 if(identityCache==null)LoadIdentities();
@@ -58,7 +90,7 @@ namespace Orbis.Flat
                 }
                 if(ranges==0 || identitySlice.Length>Math.Max(max,65536))
                     throw new InvalidDataException("unbounded wardrobe scratch storage");
-                return $"identity ranges={ranges} longest={max} scratch={identitySlice.Length} file={all.Length}";
+                return $"identity ranges={ranges} longest={max} scratch={identitySlice.Length} file={all.Length} {CheckBaseModel()}";
             }
         }
 
