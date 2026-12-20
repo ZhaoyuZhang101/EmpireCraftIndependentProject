@@ -203,7 +203,9 @@ namespace Orbis.Flat
             line.Add(target+arm.Inbound*90+arm.Right*40);
             line.Add(target-arm.Inbound*bar+arm.Right*40);
             line.Add(target-arm.Inbound*bar);
-            var test=new LivingCitySurface(this){StreetSignals=StreetSignals};
+            // RoadBed compares the surveyed deck level of both vehicles.
+            // Keep the real district plan when isolating their clocks.
+            var test=new LivingCitySurface(this){site=site,plan=plan,StreetSignals=StreetSignals};
             void Require(bool ok,string reason)
             {
                 if(!ok)throw new InvalidOperationException(reason);

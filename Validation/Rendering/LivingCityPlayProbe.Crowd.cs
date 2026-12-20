@@ -547,7 +547,9 @@ namespace Orbis.Flat
         internal (float separation,float passed,float held,bool braked,int onRoad,float? stop,int reserved,bool released) ValidationVehicle(
             bool bus,bool returning,float distance)
         {
-            var test=new LivingCitySurface(this);
+            // This synthetic crossing is at grade. Give the production
+            // height test an explicit empty deck list for the local sheet.
+            var test=new LivingCitySurface(this){site=site,plan=new CityViewResult{Layout=new CityLayout()}};
             var axis=returning ? new Vector2(-.8f,.6f) : new Vector2(1,0);
             Vector2 V(float x,float z)=>axis*x+new Vector2(-axis.y,axis.x)*z;
             var line=new CityStreetTransit.Line();
