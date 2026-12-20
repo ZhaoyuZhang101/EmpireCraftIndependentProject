@@ -80,6 +80,20 @@ namespace Orbis.Flat
             var start=new Vector3(p.x,.104f,p.y);
             uint key=r.Appearance;
             int side=(key&1)==0?1:-1;
+            if(seatedAtKerb<3 && LeisureOpen(null))
+            foreach(var garden in plan.Layout.Commons)
+            {
+                // Divert only at a reachable park entrance or from its
+                // existing walk. Preserve the source A* route for the return.
+                var axis=garden.Axis;
+                var delta=OnLot(p)-garden.Kerb;
+                double station=CityPoint.Dot(delta,axis);
+                if(station< -2.2 || station>(garden.Centre-garden.Kerb).Length-1 ||
+                    Math.Abs(CityPoint.Dot(delta,axis.Perp))>(station<.4?1.43:.95) ||
+                    TakenForVisit(Plane(garden.Seat(side)),p))continue;
+                visit.Garden(start,garden,side);
+                if(SafeVisit(visit))return true;
+            }
             const float reach=16;
             for(int iz=Block(p.y-reach);iz<=Block(p.y+reach);iz++)
             for(int ix=Block(p.x-reach);ix<=Block(p.x+reach);ix++)

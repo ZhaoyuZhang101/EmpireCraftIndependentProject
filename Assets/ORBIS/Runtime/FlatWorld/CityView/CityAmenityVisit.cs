@@ -91,11 +91,35 @@ namespace Orbis.Flat
             if(Resting)Forward=look;
         }
 
+        internal void Garden(Vector3 start,CityCommon garden,int side)
+        {
+            Count=0;Site=null;
+            var axis=garden.Axis;
+            var inward=new Vector3((float)axis.X,0,(float)axis.Y);
+            var front=new Vector3(inward.z*side,0,-inward.x*side);
+            Vector3 AtPoint(CityPoint p)=>new((float)p.X,.062f,(float)p.Y);
+            Path[Count++]=start;
+            var kerb=AtPoint(garden.Kerb);
+            float station=Vector3.Dot(start-kerb,inward);
+            var lane=front*(-.36f);
+            if(station<-.24f)Path[Count++]=kerb+lane;
+            var branch=AtPoint(garden.Circuit[0]);
+            if(station+.22f<Vector3.Dot(branch-kerb,inward))Path[Count++]=branch+lane;
+            Path[Count++]=AtPoint(garden.Centre)+lane;
+            Sit(AtPoint(garden.Seat(side)),front);
+            Action="街心花园 · 歇脚";
+        }
+
         internal void Bench(Vector3 start,Vector3 centre,Vector3 front)
         {
             Count=0;Site=null;
-            Address=new Vector2(centre.x,centre.z);
             Path[Count++]=start;
+            Sit(centre,front);
+        }
+
+        void Sit(Vector3 centre,Vector3 front)
+        {
+            Address=new Vector2(centre.x,centre.z);
             look=front;
             // The front slat is 0.547 m above the plinth origin. The seated
             // rig rests 0.422 m above its drawing origin, behind its feet.

@@ -8,6 +8,21 @@ namespace Orbis.Flat
     {
         // This check observes the published pedestrian slots. It must not
         // inject people, force a destination or advance the street clock.
+        internal (int at,int sitting,int away) GardenGuests(CityCommon garden)
+        {
+            int at=0,sitting=0,away=0;
+            if(guests!=null)foreach(var guest in guests)
+            {
+                if(guest.Person==null || guest.Site!=null)continue;
+                if((guest.Address-Plane(garden.Seat(1))).sqrMagnitude>.0001f &&
+                    (guest.Address-Plane(garden.Seat(-1))).sqrMagnitude>.0001f)continue;
+                at++;
+                if(guest.Seated && guest.Person.Drawn)sitting++;
+                if(guest.Leaving)away++;
+            }
+            return (at,sitting,away);
+        }
+
         internal string CheckLeisureVisits()
         {
             int active=0,seen=0,seats=0,parks=0,games=0,food=0,benches=0,leaving=0,legs=0;

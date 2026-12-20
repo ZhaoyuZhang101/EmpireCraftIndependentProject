@@ -5,18 +5,104 @@ namespace Orbis.Flat
 {
     public sealed partial class CityLayout
     {
+        // The paths meet on the exact same vertex in the mesh and the
+        // walking graph. Round the inside of the plot, keeping the entire
+        // strip away from the protected perimeter, including acute corners.
+        static void LayCircuit(CityCommon garden)
+        {
+            const int n=32;
+            var bound=garden.Bound;
+            var centre=garden.Centre;
+            var u=garden.Axis;
+            var loop=garden.Circuit=new CityPoint[n+1];
+            for(int i=0;i<n;i++)
+            {
+                var axis=(u*-1).Rotate(i*Math.PI*2/n);
+                double radius=32;
+                for(int k=0;k<bound.Length;k++)
+                {
+                    var a=bound[k];var b=bound[(k+1)%bound.Length];
+                    var normal=(b-a).Perp.Normalized;
+                    double dot=-CityPoint.Dot(axis,normal);
+                    if(dot<.001)continue;
+                    radius=Math.Min(radius,(CityPoint.Dot(centre-a,normal)-1.45)/dot);
+                }
+                loop[i]=centre+axis*Math.Min(radius,5.4+Math.Max(0,radius-6)*.558);
+            }
+            // A symmetric filter leaves the start on the access axis. Each
+            // new point is a convex combination of safe inset points.
+            for(int pass=0;pass<2;pass++)
+            {
+                var last=loop[0];
+                for(int i=1;i<n;i++)
+                {
+                    var p=loop[i];
+                    loop[i]=p*.5+(last+loop[(i+1)%n])*.25;
+                    last=p;
+                }
+            }
+            loop[n]=loop[0];
+            garden.Walk=new[]{garden.Walk[0],loop[0],centre};
+        }
+
+        static bool OffCircuit(CityCommon g,CityPoint p,double gap)
+        {
+            for(int i=1;i<g.Circuit.Length;i++)
+                if(CityGeometry.SegmentDistance(p,g.Circuit[i-1],g.Circuit[i],out _)<gap)return false;
+            return true;
+        }
+
+        void FurnishCommon(CityCommon g,uint seed)
+        {
+            var axis=g.Axis;
+            var q=g.Centre;
+            // The seats face each other across the paved centre. The rear
+            // bed is kept open at the axis when the court has a pavilion.
+            for(int sign=-1;sign<=1;sign+=2)
+            {
+                gardenParts.Add(new CityGardenPart(g.Seat(sign),axis*(-sign),CityGardenKind.ParkSeat,1.2,seed));
+                var bed=q+axis*2.15+axis.Perp*(sign*1.72);
+                gardenParts.Add(new CityGardenPart(bed,axis,CityGardenKind.FlowerBed,1.16,seed));
+            }
+            var pavilion=q+axis*7.15;
+            bool shelter=CityGeometry.Contains(g.Bound,pavilion) &&
+                CityGeometry.Contains(g.Circuit,pavilion) && OffCircuit(g,pavilion,5.02);
+            if(shelter)
+            {
+                g.Pavilion=pavilion;
+                gardenParts.Add(new CityGardenPart(pavilion,axis.Perp,CityGardenKind.Pavilion,3.84,seed));
+            }
+            // Space the secondary flower beds from the path, the central
+            // landing and one another. Tiny gardens keep just the two beds.
+            int first=gardenParts.Count;
+            for(int i=3;i<g.Circuit.Length-2;i+=4)
+            {
+                var direction=g.Circuit[i]-q;
+                var p=q+direction*.65;
+                if((p-q).Length<6.5 || !OffCircuit(g,p,2.48) ||
+                    shelter && ((p-pavilion).Length<6 || CityGeometry.SegmentDistance(p,pavilion,q,out _)<2.8))continue;
+                bool clear=true;
+                for(int k=first;k<gardenParts.Count;k++)
+                    if((gardenParts[k].Position-p).Length<4.1)clear=false;
+                if(clear)gardenParts.Add(new CityGardenPart(p,direction.Normalized.Perp,CityGardenKind.FlowerBed,1.16,
+                    unchecked(seed+(uint)i)));
+            }
+        }
+
         internal void AddGarden(CityCommon garden,uint seed)
         {
             (commons??=new List<CityCommon>()).Add(garden);
+            LayCircuit(garden);
             greenways.Add(garden.Walk);
             heritageIndex??=new CityParcelIndex();
             heritageIndex.Add(garden.Bound);
             heritageIndex.Strip(garden.Kerb,garden.Centre,1.62,double.PositiveInfinity);
             gardenParts??=new List<CityGardenPart>();
+            FurnishCommon(garden,seed);
 
             // Plant small groups just inside the surveyed edges. Keep a clear
             // central apron and leave the entrance open for the path and users.
-            var axis=(garden.Centre-garden.Kerb).Normalized;
+            var axis=garden.Axis;
             var ring=garden.Bound;
             var last=ring[ring.Length-1];
             int first=gardenParts.Count;
@@ -31,7 +117,7 @@ namespace Orbis.Flat
                     var inside=(garden.Centre-p).Normalized;
                     p+=inside*(3.6+(seed%13)*.14);
                     if((p-garden.Centre).Length<4.1 || CityGeometry.SegmentDistance(p,garden.Kerb,garden.Centre,out _)<3.7)continue;
-                    bool fits=true;
+                    bool fits=OffCircuit(garden,p,2.6);
                     for(int k=0;k<ring.Length && fits;k++)
                         if(CityGeometry.SegmentDistance(p,ring[k],ring[(k+1)%ring.Length],out _)<2.42)fits=false;
                     for(int k=first;k<gardenParts.Count && fits;k++)

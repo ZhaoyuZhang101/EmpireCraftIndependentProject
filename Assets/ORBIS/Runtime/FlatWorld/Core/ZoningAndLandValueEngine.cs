@@ -161,7 +161,10 @@ namespace Orbis.Flat
             if(c.Station is CityPoint station) {cells[Index(station)].Transit=1;cells[Index(station)].Freight=1;}
             if(c.Chronicle.Port is CityPoint port)cells[Index(port)].Freight=1;
             foreach(var gate in layout.PreservedGates)cells[Index(gate.Position)].Heritage=1;
-            foreach(var g in layout.GardenParts)cells[Index(g.Position)].Green+=g.Kind==CityGardenKind.Grove?.11f:.046f;
+            foreach(var g in layout.GardenParts)
+                if(g.Kind is not (CityGardenKind.ParkSeat or CityGardenKind.Pavilion))
+                    cells[Index(g.Position)].Green+=g.Kind==CityGardenKind.Grove?.11f:
+                        g.Kind==CityGardenKind.FlowerBed?.017f:.046f;
             foreach(var ring in c.Walls)if(!ring.Demolished)foreach(var gate in ring.Gates)cells[Index(gate)].Patrol=1;
             Parcels=new Assessment[layout.Lots.Count];
             for(int i=0;i<Parcels.Length;i++)

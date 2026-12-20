@@ -1055,6 +1055,13 @@ namespace Orbis.Flat
                 {
                     Outline(lawn.Bound,.48,(133,175,117),.43);
                     Line(lawn.Centre,lawn.Centre,3.0,(234,223,198),.65,255);
+                    for(int i=1;i<lawn.Circuit.Length;i++)
+                        Line(lawn.Circuit[i-1],lawn.Circuit[i],.94,(241,229,201),.56,250);
+                    if(lawn.Pavilion is CityPoint gazebo)
+                    {
+                        Line(lawn.Centre,gazebo,.92,(241,229,201),.54,250);
+                        Line(gazebo,gazebo,3.62,(89,119,105),.7,245);
+                    }
                 }
             }
             if(mpp<1.4 && !rural)

@@ -179,7 +179,7 @@ namespace Orbis.Flat
                 var mesh=LivingCitySurface.BuildHeritage(type,false,region);
                 art[(int)type]=mesh;
                 meshes.Add(mesh);
-                if(type is Art.Court or Art.Arch or Art.Pier or Art.Font)prominent.Add(mesh);
+                if(type is Art.Court or Art.Arch or Art.Pier or Art.Font or Art.Pavilion)prominent.Add(mesh);
                 return mesh;
             }
             Mesh pole=null;
@@ -214,6 +214,7 @@ namespace Orbis.Flat
                 var p=P(part.Position,.21f);
                 float height=tree?.88f+.01f*(part.Variant%24):1;
                 AddModel(bucket,Get(kind),p,q,new Vector3(1,height,1));
+                if(kind==Art.Pavilion)shade.Plot(p,q,new Vector3(6.8f,5.2f,6.8f),default);
                 if(tree || kind==Art.Garden)shade.Plot(p,q,new Vector3(3.6f,7*height,3.6f),default);
                 if(tree || kind==Art.Garden)
                     bucket.ProxyBatch.Cone(StageOrigin+p,2.23f,height*7.38f,

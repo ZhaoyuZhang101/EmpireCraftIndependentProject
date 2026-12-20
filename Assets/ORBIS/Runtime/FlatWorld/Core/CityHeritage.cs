@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace Orbis.Flat
 {
-    public enum CityGardenKind : byte { Avenue, Grove, Plaza, Tablet, Fountain }
+    public enum CityGardenKind : byte { Avenue, Grove, Plaza, Tablet, Fountain, ParkSeat, FlowerBed, Pavilion }
 
     public readonly struct CityGardenPart
     {

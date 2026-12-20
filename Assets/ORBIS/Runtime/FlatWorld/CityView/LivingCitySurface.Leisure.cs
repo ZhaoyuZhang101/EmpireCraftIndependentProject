@@ -49,6 +49,9 @@ namespace Orbis.Flat
 
         bool ChairPresent(Vector2 address)
         {
+            foreach(var garden in plan.Layout.Commons)
+                if((address-Plane(garden.Seat(-1))).sqrMagnitude<.001f ||
+                    (address-Plane(garden.Seat(1))).sqrMagnitude<.001f)return true;
             foreach(var spot in visibleVerge)
                 if(spot.item==CityStreetFurniture.Kind.Bench &&
                     (VisitPlane(spot.at)-address).sqrMagnitude<.001f)return true;

@@ -57,6 +57,32 @@ internal static class CityAmenityRegression
         Check(CityAmenities.Residents(unit)==0,"contract double credit");
     }
 
+    static void CheckCommon(CityLayout district,CityCommon lawn)
+    {
+        var loop=lawn.Circuit;
+        Check(loop.Length>=17 && loop[0].Equals(loop.Last()) && lawn.Walk.Length>=3 &&
+            lawn.Walk[1].Equals(loop[0]) && lawn.Walk.Last().Equals(lawn.Centre),
+            "broken garden circuit at "+lawn.Centre);
+        var art=district.GardenParts.Where(t=>CityGeometry.Contains(lawn.Bound,t.Position)).ToList();
+        Check(art.Count(t=>t.Kind==CityGardenKind.ParkSeat)==2 &&
+            art.Count(t=>t.Kind==CityGardenKind.FlowerBed)>=2,"unfurnished green");
+        for(int i=1;i<loop.Length;i++)
+        {
+            var a=loop[i-1];var b=loop[i];
+            Check((b-a).Length>.5 && CityGeometry.Contains(lawn.Bound,a),"short or escaped path");
+            for(int j=0;j<lawn.Bound.Length;j++)
+                Check(CityGeometry.SegmentDistance(a,lawn.Bound[j],lawn.Bound[(j+1)%lawn.Bound.Length],out _)>1.16,
+                    "lawn edging off title");
+            foreach(var part in art)
+                Check(CityGeometry.SegmentDistance(part.Position,a,b,out _)>=1.02+Math.Min(1.2,part.Radius),
+                    "garden promenade crosses "+part.Kind+" "+part.Position);
+        }
+        foreach(var part in art)
+            for(int i=1;i<lawn.Walk.Length;i++)
+                Check(CityGeometry.SegmentDistance(part.Position,lawn.Walk[i-1],lawn.Walk[i],out _)>=1.37+Math.Min(1.2,part.Radius),
+                    "garden entrance crosses "+part.Kind);
+    }
+
     static void StreetCheck()
     {
         int sites=0,works=0,walks=0,commons=0;
@@ -126,6 +152,7 @@ internal static class CityAmenityRegression
                 Check(!clear.Occupies(link) && !CityLayout.OnRoad(city.Graph,link,.01) &&
                     !CityLayout.OnWall(city,link) && !city.Site.Interferes(link) &&
                     CityLayout.GroundOnBank(city,link),"obstructed garden entrance at "+garden.Kerb);
+                CheckCommon(sheet,garden);
                 clear.Add(garden.Bound);
                 commons++;
             }
@@ -180,6 +207,7 @@ internal static class CityAmenityRegression
                 cap.Graph.InPaving(lawn.Kerb,.04) && district.Greenways.Contains(lawn.Walk) &&
                 district.IsCommonWalk(lawn.Walk) && district.HeritageObstructs(lawn.Centre,1),
                 "unsafe court or missing entrance");
+            CheckCommon(district,lawn);
             busy.Add(lawn.Bound);
             commons++;
         }

@@ -323,9 +323,18 @@ namespace Orbis.Flat
                 }
                 else if (lot.Frontage) flats.Poly(lot.Outline, .1f, Urban);
             }
-            foreach(var lawn in layout.Commons)
-                flats.Poly(lawn.Bound,.18f,Park);
             var gravel=new Color32(228,214,181,255);
+            foreach(var lawn in layout.Commons)
+            {
+                flats.Poly(lawn.Bound,.18f,Park);
+                for(int i=1;i<lawn.Circuit.Length;i++)
+                {
+                    var a=lawn.Circuit[i-1];var b=lawn.Circuit[i];var u=(b-a).Normalized;
+                    Strip(flats,a-u*.18,b+u*.18,u.Perp,.94f,.189f,gravel);
+                }
+                if(lawn.Pavilion is CityPoint roof)
+                    Strip(flats,lawn.Centre,roof,lawn.Axis.Perp,.91f,.19f,gravel);
+            }
             foreach(var path in layout.Greenways)
             for(int i=1;i<path.Length;i++)
             {

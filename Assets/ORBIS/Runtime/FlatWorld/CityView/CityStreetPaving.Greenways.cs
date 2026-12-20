@@ -24,7 +24,8 @@ namespace Orbis.Flat
                 if(GardenStrip(b))count+=4;
             }
             foreach(var garden in layout.Commons)
-                if((garden.Centre-centre).Length<extent*1.415+50)count+=garden.Bound.Length*2+28;
+                if((garden.Centre-centre).Length<extent*1.415+50)
+                    count+=garden.Bound.Length*2+28+(garden.Circuit.Length-1)*(low?2:4)+(garden.Pavilion!=null?4:0);
             return count;
         }
 
@@ -91,6 +92,46 @@ namespace Orbis.Flat
                 Vertex(V(b-dx,y),Vector3.up,colour,UV(b-dx,u),finish,-10);
                 Triangle(k,k+1,k+2);
                 Triangle(k,k+2,k+3);
+            }
+        }
+
+        // Join both sides of the walk at a bisected tangent. A strip
+        // shares each section with the next to avoid cracks on the bends.
+        void PaveCircuit(CityCommon garden,bool connected)
+        {
+            var ring=garden.Circuit;
+            int count=ring.Length-1;
+            if(count<3)return;
+            var stone=C(220,205,176);
+            var axis=garden.Axis;
+            for(int pass=lowDetail?1:0;pass<2;pass++)
+            {
+                int start=vertices.Count;
+                var finish=pass==0?Surface.Setts:Surface.Flags;
+                var colour=pass==0?C(142,129,106):stone;
+                double w=pass==0?1.02:.91;
+                float y=pass==0?.044f:.050f;
+                for(int i=0;i<count;i++)
+                {
+                    var p=ring[i];
+                    var normal=(ring[(i+1)%count]-ring[(i+count-1)%count]).Perp.Normalized*w;
+                    Vertex(V(p-normal,y),Vector3.up,colour,UV(p-normal,axis),finish,-10);
+                    Vertex(V(p+normal,y),Vector3.up,colour,UV(p+normal,axis),finish,-10);
+                }
+                for(int i=0;i<count;i++)
+                {
+                    int k=start+2*i,next=start+2*((i+1)%count);
+                    Triangle(k,k+1,next);
+                    Triangle(k+1,next+1,next);
+                    if(pass==1 && connected)Footways.Add((ring[i],ring[i+1],.83f));
+                }
+            }
+            if(garden.Pavilion is CityPoint canopy)
+            {
+                var end=canopy-axis*3.65;
+                var path=CityGeometry.Quad((garden.Centre+end)*.5,axis,(garden.Centre-end).Length*.5,.906);
+                Floor(new List<CityPoint>(path),.051f,stone,Surface.Flags,axis);
+                if(connected)Footways.Add((garden.Centre,end,.82f));
             }
         }
 
@@ -162,6 +203,8 @@ namespace Orbis.Flat
                 var cap=new List<CityPoint>(16);
                 for(int i=0;i<16;i++)cap.Add(last+CityPoint.FromAngle(i*Math.PI/8,1.36));
                 Floor(cap,.053f,C(218,204,174),Surface.Flags,u);
+                foreach(var garden in layout.Commons)
+                    if(garden.Walk==spine){PaveCircuit(garden,first>=0);break;}
             }
         }
     }

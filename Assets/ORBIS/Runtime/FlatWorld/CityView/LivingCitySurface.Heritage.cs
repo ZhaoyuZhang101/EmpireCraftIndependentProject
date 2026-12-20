@@ -9,7 +9,7 @@ namespace Orbis.Flat
         // The restored gate has no leaves or collision portal. The ring road
         // beside it remains open all night. Reuse the old wall's stonework,
         // scale, instancing, wind tags, sun and neighbourhood shadow pass.
-        internal enum HeritageModel { Arch, Pier, Court, Tablet, Font, Linden, Elm, Grove, Garden, Count }
+        internal enum HeritageModel { Arch, Pier, Court, Tablet, Font, Linden, Elm, Grove, Garden, Seat, Roses, Marigolds, Pavilion, Count }
         Mesh[] heritageModels;
         internal int HeritageDrawn { get; private set; }
         internal int GardenDrawn { get; private set; }
@@ -72,6 +72,9 @@ namespace Orbis.Flat
 
         internal static HeritageModel GardenArt(CityGardenPart part)=>part.Kind switch
         {
+            CityGardenKind.ParkSeat=>HeritageModel.Seat,
+            CityGardenKind.FlowerBed=>part.Variant%2==0?HeritageModel.Marigolds:HeritageModel.Roses,
+            CityGardenKind.Pavilion=>HeritageModel.Pavilion,
             CityGardenKind.Tablet=>HeritageModel.Tablet,
             CityGardenKind.Fountain=>HeritageModel.Font,
             CityGardenKind.Plaza=>HeritageModel.Garden,
@@ -93,6 +96,10 @@ namespace Orbis.Flat
             if(kind==HeritageModel.Arch || kind==HeritageModel.Pier)
                 return CityStreetRampartArt.Make(
                     kind==HeritageModel.Arch?WallPart.Gate:WallPart.GateTower,2,culture,close);
+            if(kind==HeritageModel.Pavilion)return CityCommonArt.Pavilion(culture,close);
+            if(kind==HeritageModel.Seat)return CityStreetFurnitureArt.Build(true,false,close);
+            if(kind is HeritageModel.Roses or HeritageModel.Marigolds)
+                return CityCommonArt.Flowers(kind==HeritageModel.Marigolds,close);
             var b=new CityStreetCraft();
             const int stone=Masonry|0xb9b3a0,trim=Masonry|0xd2cbb3,bronze=0x466456;
             switch(kind)

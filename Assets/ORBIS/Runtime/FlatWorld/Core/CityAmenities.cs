@@ -9,6 +9,10 @@ namespace Orbis.Flat
         public CityPoint[] Bound { get; internal set; }
         public CityPoint Kerb { get; internal set; }
         public CityPoint[] Walk { get; internal set; }
+        public CityPoint[] Circuit { get; internal set; }=Array.Empty<CityPoint>();
+        public CityPoint? Pavilion { get; internal set; }
+        public CityPoint Axis=>(Centre-Kerb).Normalized;
+        public CityPoint Seat(int side)=>Centre+Axis.Perp*(side*2.78);
     }
 
     public sealed partial class CityLayout

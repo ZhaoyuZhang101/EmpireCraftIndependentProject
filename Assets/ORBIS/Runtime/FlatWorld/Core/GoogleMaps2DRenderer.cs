@@ -272,15 +272,23 @@ namespace Orbis.Flat
                     if(p.District.Policy!=DistrictPolicy.Inherit && theme==CityTheme.Zoning)
                         Border(lot.Outline,.71*design,PolicyInk(p.District.Policy),.8);
                 }
+                if(!Analytical)
+                foreach(var lawn in map.layout.Commons)
+                {
+                    Fill(lawn.Bound,0xC8E6C9);
+                    if(LogicalScale>.35)Path(lawn.Circuit,Math.Max(.92*scale,.46*design),0xFFF9EB);
+                }
                 foreach(var route in map.layout.Greenways)
                 {Path(route,Math.Max(1.4*scale,2.3*design),0xA5D6A7);Path(route,Math.Max(.6*scale,.55*design),0xF8F6DF);}
                 if(!Analytical)
                 {
                     foreach(var yard in map.layout.GardenParts)
                     {
-                        if(yard.Kind==CityGardenKind.Tablet)continue;
+                        if(yard.Kind is CityGardenKind.Tablet or CityGardenKind.ParkSeat or CityGardenKind.FlowerBed)continue;
                         double r=Math.Clamp(yard.Radius*scale,1*design,25*design);
-                        Line(yard.Position,yard.Position,r,yard.Kind==CityGardenKind.Fountain?0x78BFD6:0xA5D6A7,.84);
+                        int ink=yard.Kind==CityGardenKind.Fountain?0x78BFD6:
+                            yard.Kind==CityGardenKind.Pavilion?0x769C86:0xA5D6A7;
+                        Line(yard.Position,yard.Position,r,ink,.84);
                     }
                 }
                 foreach(var lot in map.layout.Lots)
@@ -295,6 +303,8 @@ namespace Orbis.Flat
                    !Visible(b.Centre,(b.Width+b.Depth)*scale+12))return;
                 bool monument=b.Landmark!=CityLandmarkKind.None || b.Kind is CityBuildingKind.Hall or CityBuildingKind.Palace;
                 if(!monument && Math.Max(b.Width,b.Depth)*LogicalScale<1.7)return;
+                if(!Analytical && b.FrontDoorReady && LogicalScale>.85)
+                    Line(b.EntryKerb,b.FrontStep,b.EntryHalfWidth*scale,0xFDF7EA,.86);
                 double alpha=Analytical?.34:1;
                 int phase=Math.Max(b.Construction,b.Facility?.Construction??0);
                 if(phase>0){Worksite(b,phase,alpha);return;}

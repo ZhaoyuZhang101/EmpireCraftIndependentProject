@@ -105,17 +105,44 @@ namespace Orbis.Flat
             }
             var green=layout.Commons.OrderBy(g=>g.Centre.Length).FirstOrDefault();
             Check(green!=null && green.Centre.Length<130,"empty residential core by the palace");
-            var trees=layout.GardenParts.Count(t=>CityGeometry.Contains(green.Bound,t.Position));
+            var planted=layout.GardenParts.Where(t=>CityGeometry.Contains(green.Bound,t.Position)).ToList();
+            var trees=planted.Count(t=>t.Kind is CityGardenKind.Avenue or CityGardenKind.Grove);
+            Check(planted.Count(t=>t.Kind==CityGardenKind.ParkSeat)==2 && green.Pavilion.HasValue &&
+                planted.Count(t=>t.Kind==CityGardenKind.FlowerBed)>=2,"large civic garden unfurnished");
             foreach(bool coarse in new[]{true,false})
             {
                 var sheet=CityStreetPaving.Bake(plan.City,layout,green.Centre,130,lowDetail:coarse);
                 Report($"GREEN court={green.Centre} area={CityGeometry.SignedArea(green.Bound):F1} trees={trees} "+
                     $"coarse={coarse} paths={sheet.FrontPaths} lawns={sheet.CommonLawns} links={sheet.ParkConnections}");
+                for(int k=1;k<green.Circuit.Length;k++)
+                    Check(sheet.Footways.Any(edge=>edge.a.Equals(green.Circuit[k-1]) && edge.b.Equals(green.Circuit[k])),
+                        "broken walk on circuit "+k);
                 Check(sheet.FrontPaths>0 && sheet.CommonLawns>0 && trees>1 &&
                     sheet.Footways.Any(edge=>edge.b.Equals(green.Centre)),
                     "green cut off from the pedestrian network");
             }
             await Focus(green.Centre,13,"neighbourhood-green");
+            int seen=0,sitting=0,back=0;
+            view.ClearCartWeather(nav.SurfaceMaterial,
+                ()=>view.Tick(nav,demo.CityMaps,site,angle,0,view.Town,0),
+                ()=>
+                {
+                    for(int i=0;i<900;i++)
+                    {
+                        view.Tick(nav,demo.CityMaps,site,angle,.14f,view.Town,.14f);
+                        var guests=view.GardenGuests(green);
+                        if(guests.at>0)view.CheckLeisureVisits();
+                        if(guests.sitting>0 && sitting==0)Shot("garden-visitor");
+                        seen=Math.Max(seen,guests.at);
+                        sitting=Math.Max(sitting,guests.sitting);
+                        back=Math.Max(back,guests.away);
+                        if(sitting>0 && back>0)break;
+                    }
+                });
+            Report($"GUESTS garden visits={seen} sat={sitting} returning={back}");
+            Check(seen>0 && sitting>0 && back>0,"no live garden visit and return");
+            if(green.Pavilion is CityPoint arbour)
+                await Focus((green.Centre+arbour)*.5,45,"garden-arbour");
             if(walks>0)
             {
                 var lane=layout.Greenways.Where(p=>layout.IsResidentialWalk(p)).OrderBy(p=>p.Last().Length).First();
