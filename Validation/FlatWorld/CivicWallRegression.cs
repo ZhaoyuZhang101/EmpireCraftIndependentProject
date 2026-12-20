@@ -17,7 +17,9 @@ internal static class CivicWallRegression
             1=>Math.Abs(y+.07*x)>53,
             2=>Math.Abs(x)>155 || Math.Abs(y)>88,
             3=>y< -75 || x>165 && y>185 || x< -195 && y>145 || x< -185 || x>265,
-            _=>Math.Abs(x)>93 || Math.Abs(y)>55
+            4=>Math.Abs(x)>93 || Math.Abs(y)>55,
+            5=>(Math.Abs(x)>.8*Math.Abs(y)+49 && y>-125) || y< -217,
+            _=>Math.Abs(x)<88 && y>120 || x< -179 && y>30 || x>210 || y< -136
         };
         public bool IsSteep(double x,double y)=>false;
         public bool StopRoad(double x,double y)=>IsWater(x,y);
@@ -25,18 +27,21 @@ internal static class CivicWallRegression
 
     internal static void Run()
     {
-        var census=new[]{600,1800,6000,9000};
-        var deeds=new[]{Kind.TownCentre,Kind.FarmGranary,Kind.TimberYard,Kind.TradeMarket,Kind.Academy};
+        var census=new[]{600,1800,6000,9000,12500};
+        var deeds=new[]{Kind.TownCentre,Kind.FarmGranary,Kind.TimberYard,Kind.TradeMarket,Kind.Academy,Kind.Watchtower};
         var grants=new[]{new CityFacility(Kind.TownCentre),new CityFacility(Kind.FarmGranary),
             new CityFacility(Kind.TimberYard),new CityFacility(Kind.TradeMarket,localLot:4),
             new CityFacility(Kind.Watchtower,localLot:5),new CityFacility(Kind.House,localLot:6),
             new CityFacility(Kind.House,localLot:7),new CityFacility(Kind.Academy)}.Reverse().ToArray();
-        int samples=0,retained=0,roofs=0,shoulders=0,piers=0;
+        int samples=0,retained=0,roofs=0,shoulders=0,piers=0,shifts=0;
         foreach(var (seed,shape,form) in new[]{(274,0,CityForm.Grid),(274,0,CityForm.Radial),
             (274,0,CityForm.Organic),(274,1,CityForm.Grid),(274,2,CityForm.Radial),
-            (3865,3,CityForm.Grid),(274,4,CityForm.Grid)})
+            (3865,3,CityForm.Grid),(274,4,CityForm.Grid),(274,5,CityForm.Grid),(274,6,CityForm.Radial)})
         {
             var saved=new Dictionary<Kind,CityBuilding>();
+            CityGrowth previous=null;
+            CityLayout before=null;
+            CityParcelIndex oldWalls=null;
             for(int era=0;era<census.Length;era++)
             {
                 var site=new CitySite{Seed=(ulong)seed,Form=form,HalfExtent=era==0?720:1200,
@@ -55,23 +60,40 @@ internal static class CivicWallRegression
                 Check(streets.SequenceEqual(graph.Encode()),"changed the street network");
                 chart.FinishApproaches(city);
                 var homes=chart.Lots.SelectMany(x=>x.Buildings).ToArray();
-                foreach(var kind in deeds)
+                if(era==0)
                 {
-                    var b=chart.Facilities.SingleOrDefault(x=>x.Kind==kind);
-                    Check(b!=null,"lost "+kind);
-                    if(era==0)saved[kind]=b;
-                    else
+                    foreach(var kind in deeds)
                     {
-                        var old=saved[kind];
-                        Check(old.Centre.Equals(b.Centre)&&old.Axis.Equals(b.Axis)&&old.Footprint.SequenceEqual(b.Footprint),
-                            "moved "+kind);
-                        retained++;
+                        var b=chart.Facilities.SingleOrDefault(x=>x.Kind==kind);
+                        Check(b!=null,"lost "+kind);
+                        saved[kind]=b;
+                    }
+                    var first=homes.FirstOrDefault(b=>b.Kind==Kind.Longhouse);
+                    if(first!=null)saved[Kind.Longhouse]=first;
+                }
+                else
+                {
+                    CheckDeeds(chart,CityUpgradeSchedule.Steps);
+                    retained+=saved.Count;
+                }
+                void CheckDeeds(CityLayout layout,int phase)
+                {
+                    foreach(var (kind,old) in saved)
+                    {
+                        var b=kind==Kind.Longhouse?layout.Lots.SelectMany(l=>l.Buildings)
+                            .FirstOrDefault(x=>x.Kind==kind && old.Centre.Equals(x.Centre)):
+                            layout.Facilities.SingleOrDefault(x=>x.Kind==kind);
+                        Check(b!=null && old.Centre.Equals(b.Centre) && old.Axis.Equals(b.Axis) &&
+                            old.Footprint.SequenceEqual(b.Footprint),$"lost or moved {kind} in shift {phase}");
                     }
                 }
                 var occupied=new CityParcelIndex();
                 var rings=CityStreetWallPlan.Build(city);
-                Check(rings.Count>0 && rings[0].Rank==0 && rings[0].Portals.Count>0,"missing enclosure");
-                Check(rings[0].Portals.SequenceEqual(CityStreetWallPlan.OuterPortals(city)),"map and street doors differ");
+                if(era<4)
+                {
+                    Check(rings.Count>0 && rings[0].Rank==0 && rings[0].Portals.Count>0,"missing enclosure");
+                    Check(rings[0].Portals.SequenceEqual(CityStreetWallPlan.OuterPortals(city)),"map and street doors differ");
+                }
                 foreach(var ring in rings)
                 {
                     foreach(var span in ring.Spans.Where(s=>s.Gate<0))
@@ -114,9 +136,23 @@ internal static class CivicWallRegression
                     var paved=CityGeometry.Quad((a+b)*.5,(b-a).Normalized,(b-a).Length*.5,graph.PavedHalfWidth(edge.Class)*.98);
                     Check(!occupied.Occupies(paved),"street under a footing "+edge.Id);
                 }
+                // Before the handover a new foundation can cut into an old
+                // gate. Afterwards a late demolition can cover a new footing.
+                if(previous!=null)
+                    for(int phase=1;phase<CityUpgradeSchedule.Steps;phase++)
+                    {
+                        var frame=CityLayout.StageUpgrade(previous,before,city,chart,phase,CityUpgradeSchedule.Steps);
+                        var walls=phase<CityLayout.OpenUpgradeRoads?oldWalls:occupied;
+                        CheckDeeds(frame.layout,phase);
+                        foreach(var b in frame.layout.Lots.SelectMany(l=>l.Buildings))
+                            if(walls.Occupies(b.Footprint))
+                                Check(false,$"shift {phase} intersects masonry under {b.Kind} at {b.Centre}");
+                        shifts++;
+                    }
+                previous=city;before=chart;oldWalls=occupied;
                 samples++;
             }
         }
-        Console.WriteLine($"Civic walls: {samples} maps, {retained} original addresses, {roofs} roofs, {piers} piers, {shoulders} open streets");
+        Console.WriteLine($"Civic walls: {samples} maps, {shifts} shifts, {retained} original addresses, {roofs} roofs, {piers} piers, {shoulders} open streets");
     }
 }

@@ -199,6 +199,7 @@ namespace Orbis.Flat
 
             static bool Conflicts(CityGrowth city,CityParcelIndex parcels,CityBuilding building)=>
                 OnRoad(city.Graph,building.Footprint) || parcels.Occupies(building.Footprint) ||
+                city.StandingMasonry?.Occupies(building.Footprint)==true ||
                 !city.Site.HoldsParcel(building.Footprint);
 
             internal UpgradeSurvey(CityGrowth previous,CityLayout before,CityGrowth target,CityLayout after,int steps)
