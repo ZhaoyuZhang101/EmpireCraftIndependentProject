@@ -418,7 +418,20 @@ namespace Orbis.Flat
                         .Select(g=>(gate:g,lane:view.MarketApproach(r,g)))).Where(x=>x.lane.Carts>0)
                         .OrderByDescending(x=>x.lane.Inner>=10).ThenByDescending(x=>x.lane.Carts)
                         .ThenByDescending(x=>x.lane.Inner).ToArray();
-                    Report($"MARKET search site={key} era={era} roads={roads.Length}");
+                    int pairs=0;
+                    for(int i=0;i<roads.Length;i++)
+                    for(int j=0;j<i;j++)
+                    {
+                        var x=roads[i].lane;var y=roads[j].lane;
+                        var a=x.Point(-x.Inner);var b=x.Point(x.Outer);
+                        var p=y.Point(-y.Inner);var q=y.Point(y.Outer);
+                        Check(!CityGeometry.Intersect(a,b,p,q,out _,out _) &&
+                            CityGeometry.SegmentDistance(a,p,q,out _)>=4.4 && CityGeometry.SegmentDistance(b,p,q,out _)>=4.4 &&
+                            CityGeometry.SegmentDistance(p,a,b,out _)>=4.4 && CityGeometry.SegmentDistance(q,a,b,out _)>=4.4,
+                            "two market queues share a junction");
+                        pairs++;
+                    }
+                    Report($"MARKET search site={key} era={era} roads={roads.Length} separatePairs={pairs}");
                     foreach(var (gate,lane) in roads)
                     {
                         var target=lane.Point(lane.Park-.6);

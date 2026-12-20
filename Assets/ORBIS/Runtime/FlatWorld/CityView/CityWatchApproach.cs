@@ -23,6 +23,42 @@ namespace Orbis.Flat
             Carts=Math.Max(0,Math.Min(3,1+(int)Math.Floor((outer-2.02-Park)/AxlePitch)));
         }
 
+        // Two nearby gates can share a junction. Stop the new survey short
+        // of a lane already in use, before assigning drivers or starting a
+        // trip. A waiting cart needs space for its wheels and a full turn.
+        internal CityWatchApproach BeforeJunction(CityWatchApproach reserved)
+        {
+            if(!Available || !reserved.Available)return this;
+            var centre=Origin;
+            double gap=(Carts>0 ? 2.25 : .55)+(reserved.Carts>0 ? 2.25 : .55);
+            if(CityPoint.Distance(centre,reserved.Origin)>
+                Math.Max(Inner,Outer)+Math.Max(reserved.Inner,reserved.Outer)+gap)return this;
+            var a=reserved.Point(-reserved.Inner);
+            var b=reserved.Point(reserved.Outer);
+            if(CityGeometry.SegmentDistance(centre,a,b,out _)<gap)return default;
+            // Keep the same 1.38 m stations used by the street survey below.
+            double ClearRun(CityPoint axis,double limit)
+            {
+                int lo=0,hi=(int)Math.Ceiling(limit/1.38);
+                while(lo<hi)
+                {
+                    int mid=(lo+hi+1)/2;
+                    var end=centre+axis*Math.Min(limit,mid*1.38);
+                    if(CityGeometry.Intersect(centre,end,a,b,out _,out _) ||
+                        CityGeometry.SegmentDistance(end,a,b,out _)<gap ||
+                        CityGeometry.SegmentDistance(a,centre,end,out _)<gap ||
+                        CityGeometry.SegmentDistance(b,centre,end,out _)<gap)hi=mid-1;
+                    else lo=mid;
+                }
+                return Math.Min(limit,lo*1.38);
+            }
+            double inner=ClearRun(Out*(-1),Inner),outer=ClearRun(Out,Outer);
+            if(inner==Inner && outer==Outer)return this;
+            double stop=Park-3.41;
+            return inner<5.4 || outer<Math.Max(5.4,stop+.57) ? default :
+                new CityWatchApproach(centre,Out,inner,outer,stop);
+        }
+
         internal static CityWatchApproach Measure(CityGrowth city,CityLayout layout,CityParcelIndex parcels,
             List<CityStreetWallPlan> rings,CityStreetWallPlan.Portal gate,double apron)
         {

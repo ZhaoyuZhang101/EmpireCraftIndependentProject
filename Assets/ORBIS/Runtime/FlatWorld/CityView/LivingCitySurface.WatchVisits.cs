@@ -88,6 +88,11 @@ namespace Orbis.Flat
             double apron=works.Bridge ? works.DeckStart+6.31 : works.Court ? works.DeckStart :
                 tier==1 ? 1.44 : CityStreetRampartArt.Width(tier)*.5+1.7;
             var lane=CityWatchApproach.Measure(plan.City,plan.Layout,access.Parcels,rings,gate,apron);
+            foreach(var existing in marketGates.Values)
+            {
+                if(!lane.Available)break;
+                lane=lane.BeforeJunction(existing.Lane);
+            }
             return marketGates[gate.Centre]=new MarketGate(lane,gate,site,plan.City,access);
         }
 
