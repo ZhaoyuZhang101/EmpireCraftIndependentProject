@@ -146,7 +146,9 @@ namespace Orbis.Flat
             var border = joins?.Length > 0 ? BorderRoads(joins,key,soil,centre,halfExtent,visible) : null;
             // Bridge members are additional to the road surface. Reserve their
             // main span here to avoid doubling every vertex stream at the end.
-            int capacity=visible.Count*(city.Era<=1?70:105);
+            // Modern bevels and sidewalks average about 135 vertices per
+            // street here. The coarse sheet omits the separate kerb panel.
+            int capacity=visible.Count*(city.Era<=1?70:city.Era>=4 && !lowDetail?142:105);
             foreach(var span in layout.Bridges)
             {
                 var mid=(span.Start+span.End)*.5;
