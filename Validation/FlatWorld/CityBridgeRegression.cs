@@ -1219,6 +1219,31 @@ static class CityBridgeRegression
             Check(grown.Graph.Edges.Count(e=>e.Alive && e.Bridge)==1,"detached deck");
             Check(grown.Graph.Encode().SequenceEqual(new CityGrowth(local).Graph.Encode()),"unstable river route");
         }
+        // A provisional coastal tip can back away from the water. There
+        // is no permission to move an actual town, a dry control point in
+        // the middle of a route, or build across a strait in the first era.
+        {
+            var bed=new Coast{Left=-67,Right=67};
+            var founding=new Coarse{StreetGround=bed};
+            var route=new List<CityPoint>{new(-171,-39),new(0,2),new(142,39)};
+            var before=route.ToArray();
+            var solved=CityRiverRoute.FitClippedTrunk(route,founding);
+            Check(solved!=null && route.SequenceEqual(before) && solved[0].Equals(route[0]),
+                "clipped founding road retained a wet junction or moved a permanent point");
+            var graph=new CityStreetGraph{Survey=bed,Water=bed.IsWater};
+            graph.InsertPolyline(solved,StreetClass.Trunk,0);
+            var span=CityBridgeSurvey.Build(graph,5).Single();
+            var edge=graph.Edges[span.Edge];
+            Check(span.WaterLength<135 && graph.Degree(edge.A)==2 && graph.Degree(edge.B)==2 &&
+                !graph.Nodes.Any(n=>bed.IsWater(n.P.X,n.P.Y)) &&
+                CityBridgeSurvey.CanCross(graph,graph.PA(edge),graph.PB(edge),StreetClass.Expressway,5),
+                "coastal ford has no full-width deck or dry approaches");
+            Check(CityRiverRoute.FitClippedTrunk(before.Take(2).ToList(),founding)==null &&
+                CityRiverRoute.FitClippedTrunk(new List<CityPoint>{before[0],new(-90,-20),before[2]},founding)==null,
+                "moved a dry control point to create a bridge");
+            bed.Sea=true;
+            Check(CityRiverRoute.FitClippedTrunk(route,founding)==null,"coastal ford crosses an unapproved strait");
+        }
         var river=new Meander();
         var way=new[]{new CityPoint(-109,-83),new CityPoint(109,83)};
         var fit=CityRiverRoute.Fit(way,river,2.4);

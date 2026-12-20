@@ -147,7 +147,8 @@ namespace Orbis.Flat
                 // Resolve both approaches as one crossing before laying out
                 // streets. Never rotate a bridge model off the walking path.
                 if (Graph.Survey!=null)
-                    kept=CityRiverRoute.Fit(kept,Graph.Survey,3.2) ?? kept;
+                    kept=CityRiverRoute.Fit(kept,Graph.Survey,3.2) ??
+                        (sea && !site.UnwalledVillage ? CityRiverRoute.FitClippedTrunk(kept,Graph.Survey) : null) ?? kept;
                 if(site.UnwalledVillage && Site.District!=null)ClipMarketLane(kept);
                 var t = kept.ToArray();
                 Graph.InsertPolyline(t, StreetClass.Trunk, 0);

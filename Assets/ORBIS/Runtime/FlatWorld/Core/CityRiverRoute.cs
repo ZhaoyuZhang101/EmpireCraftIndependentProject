@@ -13,6 +13,50 @@ namespace Orbis.Flat
             public Channel(double enter,double leave){In=enter;Out=leave;}
         }
 
+        // A founding road clipped by the open sea can end at the very
+        // last dry sample. A round approach cannot reach that point with
+        // both shoulders dry. Only this provisional tip may retreat, never
+        // the terminal of a funded road or a through street. Reserve enough
+        // for the eventual ring road on the more precise industrial survey.
+        internal static List<CityPoint> FitClippedTrunk(List<CityPoint> raw,ICityGroundLimits founding)
+        {
+            if(raw.Count<3 || founding is not ICityRoadSurvey survey || survey.StreetGround==null)return null;
+            var shore=survey.StreetGround;
+            int last=raw.Count-1;
+            var back=raw[last-1]-raw[last];
+            // Straight crossings are already measured by CityBridgeSurvey.
+            // Replan only a bend with a control point stranded in the river.
+            bool submerged=false;
+            for(int i=1;i<last;i++)
+                if(shore.IsWater(raw[i].X,raw[i].Y)){submerged=true;break;}
+            if(!submerged)return null;
+            var future=new CityStreetGraph{Survey=shore,Water=shore.IsWater};
+            double half=future.PavedHalfWidth(StreetClass.Expressway);
+            if(back.Length<2*half)return null;
+            var shorter=new List<CityPoint>(raw);
+            shorter[last]+=back.Normalized*half;
+            var fit=Fit(shorter,shore,half);
+            if(fit==null)return null;
+            int crossings=0;
+            for(int i=1;i<fit.Count;i++)
+            {
+                var a=fit[i-1];var b=fit[i];
+                if(shore.IsWater(a.X,a.Y) || shore.IsWater(b.X,b.Y))return null;
+                bool wet=false;
+                int n=Math.Max(1,(int)Math.Ceiling((b-a).Length));
+                for(int j=0;j<=n;j++)
+                {
+                    var p=CityPoint.Lerp(a,b,(double)j/n);
+                    if(founding.StopRoad(p.X,p.Y) || shore.StopRoad(p.X,p.Y))return null;
+                    wet|=shore.IsWater(p.X,p.Y);
+                }
+                if(!wet)continue;
+                if(!CityBridgeSurvey.CanCross(future,a,b,StreetClass.Expressway,5))return null;
+                crossings++;
+            }
+            return crossings>0?fit:null;
+        }
+
         // Ground must distinguish a channel from a neighbouring district or
         // the open sea. Search only around crossings of the original route.
         // A paid route can additionally restrict the new deck to its permit.
