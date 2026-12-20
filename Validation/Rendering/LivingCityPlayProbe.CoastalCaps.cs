@@ -256,6 +256,18 @@ namespace Orbis.Flat
                         if(water<=400)continue;
                         WriteCase(owner,plan);
                         File.WriteAllBytes(Path.Combine(Folder,"offshore-roads.bin"),g.Encode());
+                        // Record the metre survey used by CanCross as well
+                        // as the coarser historic parcel chart. A single
+                        // wet shoulder can disqualify an apparent landing.
+                        int radius=(int)Math.Clamp(Math.Ceiling(at.Length+70),440,1040);
+                        using(var chart=new BinaryWriter(File.Create(Path.Combine(Folder,$"coast-{owner.Key}.bin"))))
+                        {
+                            chart.Write(radius);
+                            for(int y=-radius;y<=radius;y++)
+                            for(int x=-radius;x<=radius;x++)
+                                chart.Write((byte)(ground.IsWater(x,y)?
+                                    ground is ICityCoastalGround sea && sea.IsSea(x,y)?1:3:ground.IsSteep(x,y)?2:0));
+                        }
                         int offshore=0;
                         foreach(var group in off)
                         {
