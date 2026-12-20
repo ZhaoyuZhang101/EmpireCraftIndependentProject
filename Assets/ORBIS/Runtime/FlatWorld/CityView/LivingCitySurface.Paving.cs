@@ -21,7 +21,11 @@ namespace Orbis.Flat
         static long SpareBytes(Mesh bed,Mesh cast) =>
             60L*bed.vertexCount+4L*bed.GetIndexCount(0)+
             (cast ? 12L*cast.vertexCount+4L*cast.GetIndexCount(0) : 0);
-        static bool FitsSpare(Mesh bed,Mesh cast) => bed && SpareBytes(bed,cast)<=20L*1024*1024;
+        // A 25,000-footway capital needs about 23.6 MiB including the
+        // bridge caster. Keep just one opposite LOD on the focused sheet.
+        // Otherwise the warmed mesh is thrown away and baked again at 4.5.
+        static long SpareBudget => (SystemInfo.graphicsMemorySize>=4096 ? 24L : 20L)*1024*1024;
+        static bool FitsSpare(Mesh bed,Mesh cast) => bed && SpareBytes(bed,cast)<=SpareBudget;
 
         void ReleaseAlternateBed()
         {
@@ -270,7 +274,13 @@ namespace Orbis.Flat
             var joins=inFlight=same?surveyed:connected.ToArray();
             var storage=(districtOwner??this).streetBuffers??=new CityStreetPaving.StagingPool();
             var parcels=snapshot.Era>=5 ? (districtOwner??this).Roads?.StreetMaps?.Access(key)?.Parcels : null;
-            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage,parcels,low));
+            // This LOD covers the same immutable extent. Use its measured
+            // coarse size instead of the road-count estimate alone. Doubling
+            // all the streams at once could exceed the 32 MiB staging pool.
+            // Read the Unity mesh only on the main thread.
+            int reserve=bakingLodOnly && !low && streetBed
+                ? (int)Math.Min(480000L,streetBed.vertexCount*3L/2) : 0;
+            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage,parcels,low,reserve));
         }
 
         void DrawStreets(FlatScrollNavigator nav)

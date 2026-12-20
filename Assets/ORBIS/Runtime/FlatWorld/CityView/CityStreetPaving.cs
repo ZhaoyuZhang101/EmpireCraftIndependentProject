@@ -83,7 +83,8 @@ namespace Orbis.Flat
         internal bool WholePlan { get; private set; }
 
         internal static CityStreetPaving Bake(CityGrowth city, CityLayout layout, CityPoint centre, double halfExtent,
-            CityStreetJoin[] joins=null,int key=0,StagingPool storage=null,CityParcelIndex parcels=null,bool lowDetail=false)
+            CityStreetJoin[] joins=null,int key=0,StagingPool storage=null,CityParcelIndex parcels=null,bool lowDetail=false,
+            int plannedVertices=0)
         {
             if (city == null || layout == null || halfExtent <= 0) return new CityStreetPaving(0);
             var g = city.Graph;
@@ -130,7 +131,7 @@ namespace Orbis.Flat
                 if(Math.Max(Math.Abs(mid.X-centre.X),Math.Abs(mid.Y-centre.Y))<=halfExtent+span.Length*.5+span.Half)
                     capacity+=BridgePanels(span.Length,lowDetail)*(lowDetail?168:216)+560;
             }
-            var mesh = new CityStreetPaving(capacity,storage) { lowDetail=lowDetail };
+            var mesh = new CityStreetPaving(Math.Max(capacity,plannedVertices),storage) { lowDetail=lowDetail };
             int streetCount=0;
             foreach(var e in g.Edges)if(e.Alive)streetCount++;
             mesh.WholePlan=streetCount==localCount;

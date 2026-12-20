@@ -258,15 +258,16 @@ namespace Orbis.Flat
 
         // Distribute cold mesh uploads over wheel steps. Building a mesh
         // does not admit a root or submit a batch before its normal rank.
-        void WarmGrassShape(bool simple)
+        bool WarmGrassShape(bool simple)
         {
             for(int i=0;i<12;i++)
             {
                 int key=(simple?6:0)+(i<6?12:0)+i%6;
                 if(grassGroups[key]!=null || (key>=12 && !StreetBanks))continue;
                 GrassGroup(key);
-                break;
+                return true;
             }
+            return false;
         }
 
         // Spread the first cold bank/river survey over approaching wheel frames.
@@ -289,7 +290,10 @@ namespace Orbis.Flat
             GrassLayers(first,rect,out int bands,out _,out _,out float tier);
             // Start the rolling mesh upload with the terrain rows, so the
             // first visible frame never has to build all twelve forms at once.
-            WarmGrassShape(true);
+            // On a settled approach use the remaining frames for detail,
+            // still just one upload per frame. These forms stay hidden until
+            // 15 px/m and share exactly the same roots as a direct jump.
+            if(!WarmGrassShape(true) && pixels==lastPixels)WarmGrassShape(false);
             double radius=tileAngle*Math.Min(FlatGrassSites.LocalRadiusInTiles(bands,tier),
                 .90*rect.size.magnitude/first+4/streetMetres);
             if(grassSurvey?.StreetBanks==StreetBanks && cachedBands==bands && cachedRank>=tier && grassRadius>=radius*.9 &&
