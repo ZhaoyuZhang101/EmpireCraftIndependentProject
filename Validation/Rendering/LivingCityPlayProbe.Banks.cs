@@ -4,13 +4,46 @@
 #if UNITY_EDITOR
 using System;
 using System.Threading.Tasks;
+using System.Linq;
+using Orbis.Planet;
 using UnityEngine;
 
 namespace Orbis.Flat
 {
     public static partial class LivingCityPlayProbe
     {
-        static Task CheckStreetBanks()=>OpenDeltaBank(async (middle,bank,span,ribbon)=>
+        static async Task CheckStreetBanks()
+        {
+            // Check the live province scale first, including an unmodified
+            // bank shader binding. Then reproduce the original much larger
+            // display metre used by the archived delta.
+            var day=app.World.Day;
+            int era=CityMapLayer.PreviewEra;
+            try
+            {
+                app.SetFieldSaveTestPause(true);
+                CityMapLayer.PreviewEra=2;
+                double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=noon-Math.Floor(noon);
+                float span=Mathf.PI*2/app.World.Width/site.Scale;
+                await CentreOn(site.Location,span*4.5f);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.Plan.Era==2 &&
+                    demo.Streets.Paved && demo.Streets.Rings?.Count>0,"walled river district",65);
+                var view=demo.Streets;
+                var forward=view.Frame.Forward;
+                var gate=view.Rings.Where(r=>!r.Timber).SelectMany(r=>r.Portals.Where(g=>view.StandardGate(r,g)))
+                    .OrderBy(g=>forward.x*g.Outside.X+forward.z*g.Outside.Y).First();
+                var middle=site.Offset(new Vector2((float)gate.Centre.X,(float)gate.Centre.Y));
+                await CentreOn(middle,span*11.8f);
+                await Frames(24);
+                Check(site.District!=null && view.Site.Key==site.Key && view.StreetsOpaque,"no province-scale water gate");
+                await InspectBankSurface(middle,SurveyVerge(view),span,false);
+            }
+            finally { app.World.Day=day;CityMapLayer.PreviewEra=era; }
+            await OpenDeltaBank((middle,bank,span,_)=>InspectBankSurface(middle,bank,span,true));
+        }
+
+        static async Task InspectBankSurface(PlanetLocation middle,PlanetLocation bank,float span,bool archive)
         {
             int missed=0,leaks=0;
             foreach(int zoom in new[]{240,600,118,20})
@@ -27,17 +60,27 @@ namespace Orbis.Flat
                 Check(saved==1,"unbound near-surface detail");
                 Report($"BANKMAT {zoom} shader={m.shader.name} preview={nav.UsingShaderPreview} detail={saved} " +
                     $"natural={m.GetFloat("_Natural")} sw3={m.GetFloat("_VendorWaterReady")} ppt={m.GetFloat("_PixelsPerTile")}");
+                const string metres="_TownBankMetresPerTile";
+                float bound=m.GetFloat(metres);
+                Check(Mathf.Abs(bound-1/nav.GroundMetre)<.002f && (archive || Mathf.Abs(bound-span)<.002f),
+                    "live ground and water bank rulers diverged");
+                Report($"BANK RULER world={bound:F3} surveyed={span:F3} archive={archive}");
+                string name=archive?"bank-":"district-bank-";
                 Color32[] basis,lit,still;
                 try
                 {
+                    // RestoreCampaign rebuilds modern natural provinces even
+                    // on this earlier save. Match the archive-only street
+                    // projection during both synchronous exposures.
+                    if(archive)m.SetFloat(metres,span);
                     m.SetFloat(parameter,0);
                     Shot(null,true);
-                    basis=Shot("bank-base-"+zoom,true);
+                    basis=Shot(name+"base-"+zoom,true);
                     m.SetFloat(parameter,saved);
-                    lit=Shot("bank-"+zoom,true);
+                    lit=Shot(name+zoom,true);
                     still=Shot(null,true);
                 }
-                finally { m.SetFloat(parameter,saved); }
+                finally { m.SetFloat(parameter,saved);m.SetFloat(metres,bound); }
                 int[] total=new int[4],delta=new int[4],motion=new int[4],high=new int[4];
                 double[] rough=new double[4],before=new double[4];
                 for(int y=8;y<h-8;y+=4)
@@ -70,7 +113,7 @@ namespace Orbis.Flat
                 if(zoom>=240 && total[1]==0)missed++;
             }
             Check(missed==0 && leaks==0,$"unresolved bank detail groups={missed} unstable or leaking groups={leaks}");
-        });
+        }
     }
 }
 #endif
