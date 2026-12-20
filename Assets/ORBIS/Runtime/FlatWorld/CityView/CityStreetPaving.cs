@@ -143,28 +143,7 @@ namespace Orbis.Flat
             }
             mesh.Ground(city, layout, centre, halfExtent, soil);
             mesh.Yards=CityStreetYards.Survey(city,layout,centre,halfExtent);
-            var neighbours = new List<Road>();
-            var nearby = new List<Road>();
-            foreach (var r in visible)
-            {
-                // The upper carriageway is drawn by CrossingDeck only.
-                // A ground duplicate would cut holes in the lower sidewalks.
-                if (r.Flyover) continue;
-                if (r.Rail) { mesh.Railway(r, city.Era); continue; }
-                // Include outside neighbours of a visible edge. A camera pan must not alter a junction.
-                neighbours.Clear(); nearby.Clear();
-                foreach (int id in g.EdgesNear(r.A, r.B, widest + r.Half + CornerReach))
-                {
-                    var e = g.Edges[id];
-                    if (id == r.Id || e.Class == StreetClass.Rail) continue;
-                    var other = GetRoad(e);
-                    if (other.Flyover || other.Length <= .001 || !r.Touches(other, CornerReach)) continue;
-                    nearby.Add(other);
-                    if (r.Touches(other)) neighbours.Add(other);
-                }
-                if(border!=null) AddBorderCuts(r,border,neighbours,nearby);
-                mesh.PaveStreet(g,r,neighbours,nearby,city.Era,soil);
-            }
+            mesh.SurveyRoads(city,visible,border,GetRoad,soil);
             if(city.Era>=5)mesh.ResolveCrossings(g,layout,parcels);
             if(border!=null && city.Era>=5)mesh.MarkJoinedCrossings(border);
             mesh.PaveGreenways(city,layout,centre,halfExtent);
@@ -188,6 +167,34 @@ namespace Orbis.Flat
             if(mesh.Clearances!=null)mesh.Yards.RemoveAll(y=>mesh.Clearances.Blocked(y.Centre,y.Centre,y.Radius));
             mesh.FillMarkings();
             return mesh;
+        }
+
+        void SurveyRoads(CityGrowth city,List<Road> visible,List<Road> border,Func<StreetEdge,Road> getRoad,Color32 soil)
+        {
+            var g=city.Graph;
+            double widest = CityStreetGraph.HalfWidth(StreetClass.Expressway) + .5;
+            var neighbours = new List<Road>();
+            var nearby = new List<Road>();
+            foreach (var r in visible)
+            {
+                // The upper carriageway is drawn by CrossingDeck only.
+                // A ground duplicate would cut holes in the lower sidewalks.
+                if (r.Flyover) continue;
+                if (r.Rail) { Railway(r, city.Era); continue; }
+                // Include outside neighbours of a visible edge. A camera pan must not alter a junction.
+                neighbours.Clear(); nearby.Clear();
+                foreach (int id in g.EdgesNear(r.A, r.B, widest + r.Half + CornerReach))
+                {
+                    var e = g.Edges[id];
+                    if (id == r.Id || e.Class == StreetClass.Rail) continue;
+                    var other = getRoad(e);
+                    if (other.Flyover || other.Length <= .001 || !r.Touches(other, CornerReach)) continue;
+                    nearby.Add(other);
+                    if (r.Touches(other)) neighbours.Add(other);
+                }
+                if(border!=null) AddBorderCuts(r,border,neighbours,nearby);
+                PaveStreet(g,r,neighbours,nearby,city.Era,soil);
+            }
         }
 
         // A capsule made of straight facets. On a facet the distance from the outer edge,

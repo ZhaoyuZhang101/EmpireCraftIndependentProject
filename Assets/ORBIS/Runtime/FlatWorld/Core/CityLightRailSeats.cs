@@ -7,7 +7,7 @@ namespace Orbis.Flat
     // accepted zebra stripes, stop-only bars and funded intercity mouths.
     public sealed class CityLightRailPiers
     {
-        public const double Setback=6.8, FootRadius=.585;
+        public const double Setback=6.8, FootRadius=.585, MaxBracket=8;
         public const double MedianWidth=1.35, MedianHeight=.18;
         const double Pitch=.5, StopSetback=2.5+.18+FootRadius;
         const double Nose=MedianWidth*.5, Margin=Nose+Pitch*.5;
@@ -15,10 +15,13 @@ namespace Orbis.Flat
         {
             // The transverse and longitudinal components of one half of
             // the cap. The second column is symmetric about the guideway.
-            public readonly double Metres,Half,NominalSpan,Skew;
+            // Metres is the bridge bearing, Foot is the measured base.
+            // Normally aligned. A short longitudinal bracket is used only
+            // for approaches with no room for a direct bearing.
+            public readonly double Metres,Half,NominalSpan,Skew,Foot;
             public bool Portal=>Half>0;
-            internal Seat(double at,double half,double nominal=25,double skew=0)
-            {Metres=at;Half=half;NominalSpan=nominal;Skew=skew;}
+            internal Seat(double at,double half,double nominal=25,double skew=0,double foot=-1)
+            {Metres=at;Half=half;NominalSpan=nominal;Skew=skew;Foot=foot<0?at:foot;}
             public CityPoint Wing(CityPoint tangent)=>tangent.Perp*Half+tangent*Skew;
         }
 
@@ -30,7 +33,7 @@ namespace Orbis.Flat
 
         public static CityLightRailPiers Fit(CityLightRail.Line line,CityStreetGraph graph,
             List<(CityPoint a,CityPoint b)> crossings,CityParcelIndex joins,CityParcelIndex lots,
-            List<(CityPoint a,CityPoint b)> bars=null,CityLightRail rail=null)
+            List<(CityPoint a,CityPoint b)> bars=null,CityLightRail rail=null,CityLightRailPiers corridorPlan=null)
         {
             double road=graph.PavedHalfWidth(StreetClass.Arterial);
             var district=new List<StreetEdge>();
@@ -138,30 +141,58 @@ namespace Orbis.Flat
             var chain=new List<Seat>();
             var candidates=new List<Seat>(n);
             var offsets=new List<double>(n);
-            Search(false);
+            var prior=corridorPlan?.Seats;
+            bool prefer=prior!=null && prior.Length>0;
+            bool skew=prefer && Array.Exists(prior,s=>s.Skew!=0);
+            bool bracketed=prefer && Array.Exists(prior,s=>s.Foot!=s.Metres);
+            if(!skew && !bracketed)Search(false);
             if(chain.Count==0)Search(true);
+            if((chain.Count==0 || bracketed) && candidates.Count>0)Search(true,true);
             chain.Reverse();
             return new CityLightRailPiers(chain.ToArray(),medians.ToArray(),nominal);
 
-            void Search(bool oblique)
+            void Search(bool oblique,bool bracket=false)
             {
                 // Staggered side roads can leave no pair of open walks
                 // at the same chainage. Only then try a skew portal, in
                 // half-metre steps up to 11.5 m fore and aft. Cache the
                 // unavailable feet along straight sections for this pass.
-                var blocked=oblique?new byte[n+1]:null;
+                var blocked=oblique && !bracket?new byte[n+1]:null;
+                // Keep the exact two surveyed bases even with a longitudinal
+                // cantilever. A short cap projects to the bearing under the
+                // rail. Measure every unsupported span between bearings.
+                var bases=bracket?candidates.ToArray():null;
+                int next=0,known=0;
                 candidates.Clear();offsets.Clear();
                 int anchor=0;
                 for(int i=0;i<=n;i++)
                 {
                     double d=i*Pitch;
-                    if(i%64==0)Neighbourhood(d);
+                    if(!bracket && i%64==0)Neighbourhood(d);
                     if(d<.75 || line.Length-d<.75)continue;
-                    var p=line.At(d);var tangent=line.Along(d);
                     var seat=new Seat(d,0);
-                    if(!(raised[i] && Anchor(p,tangent,false)) && !TryPortal(i,p,tangent,out seat))continue;
+                    if(bracket)
+                    {
+                        while(next+1<bases.Length && d>(bases[next].Foot+bases[next+1].Foot)*.5)next++;
+                        var root=bases[next];
+                        double offset=Math.Abs(root.Foot-d);
+                        if(offset>MaxBracket)continue;
+                        seat=new Seat(d,root.Half,skew:root.Skew,foot:root.Foot);
+                    }
+                    else
+                    {
+                        var p=line.At(d);var tangent=line.Along(d);
+                        if(!(raised[i] && Anchor(p,tangent,false)) && !TryPortal(i,p,tangent,out seat))continue;
+                    }
                     while(anchor+1<line.Supports.Count && d>(line.Supports[anchor]+line.Supports[anchor+1])*.5)anchor++;
-                    offsets.Add(line.Supports.Count>0?Math.Abs(d-line.Supports[anchor]):0);
+                    double cost=line.Supports.Count>0?.047*Math.Abs(d-line.Supports[anchor]):0;
+                    if(prefer)
+                    {
+                        while(known<prior.Length && prior[known].Metres<d)known++;
+                        if(known<prior.Length && prior[known].Metres==d && prior[known].Foot==seat.Foot &&
+                            prior[known].Skew==seat.Skew && prior[known].Half==seat.Half)cost-=10000;
+                    }
+                    offsets.Add(cost);
                     candidates.Add(seat);
                 }
 
@@ -208,9 +239,9 @@ namespace Orbis.Flat
                 foreach(double target in new[]{25.0,28,31,33,36.0})
                 {
                     Solve(target,false);
-                    if(best<1000)break;
+                    if(!prefer && best<1000)break;
                 }
-                if(best>=1000)Solve(36.0,true);
+                if(prefer || best>=1000)Solve(36.0,true);
 
                 void Solve(double target,bool mixed)
                 {
@@ -229,15 +260,18 @@ namespace Orbis.Flat
                             if(span<.78*25)break;
                             double stock=Stock(j,i);
                             if(span<.78*stock || span>1.28*stock)continue;
-                            if(candidates[i].Portal && candidates[j].Portal &&
-                                span-Math.Abs(candidates[i].Skew-candidates[j].Skew)<2*FootRadius+.4)continue;
+                            double between=candidates[i].Foot-candidates[j].Foot;
+                            if(between<.78*25 || (candidates[i].Portal && candidates[j].Portal &&
+                                between-Math.Abs(candidates[i].Skew-candidates[j].Skew)<2*FootRadius+.4))continue;
                             double drift=(span-stock)/stock;
                             double score=costs[j]+drift*drift*20;
                             if(score>=cost)continue;
                             cost=score;previous=j;
                         }
                         parent[i]=previous;
-                        costs[i]=cost+.047*offsets[i]+(candidates[i].Portal?1000+Math.Abs(candidates[i].Skew)*2:0);
+                        double arm=Math.Abs(candidates[i].Foot-d);
+                        costs[i]=cost+offsets[i]+(candidates[i].Portal?1000+Math.Abs(candidates[i].Skew)*2:0)+
+                            (arm==0?0:2000+45*arm*arm);
                         double beyond=line.Length-d;
                         if(beyond>9)continue;
                         double total=costs[i]+Math.Abs(3-beyond);
@@ -248,7 +282,7 @@ namespace Orbis.Flat
                         for(int j=i;j>=0;j=parent[j])
                         {
                             var s=candidates[j];
-                            chain.Add(new Seat(s.Metres,s.Half,Stock(parent[j],j),s.Skew));
+                            chain.Add(new Seat(s.Metres,s.Half,Stock(parent[j],j),s.Skew,s.Foot));
                         }
                     }
                 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -7,6 +8,65 @@ namespace Orbis.Flat
     internal sealed partial class CityStreetPaving
     {
         internal CityLightRailPiers[] RailFeet;
+
+        // A sheet normally sees only the crossings in its own rectangle.
+        // Resolve an immutable alignment on the same clipped kerbs before
+        // adding the sheet's new connections and final paint. This stops a
+        // remote zebra entering the view from moving piers at the camera.
+        sealed class RailCorridor
+        {
+            internal readonly List<(CityPoint a,CityPoint b)> Zebras,Stops;
+            internal readonly CityLightRailPiers[] Bearings;
+            internal RailCorridor(CityGrowth city,CityLayout layout,CityLightRail rail,CityParcelIndex lots,StagingPool storage)
+            {
+                var g=city.Graph;
+                var cache=new Dictionary<int,Road>();
+                var soil=C(city.Site.Soil.r,city.Site.Soil.g,city.Site.Soil.b);
+                Road Get(StreetEdge e)
+                {
+                    if(!cache.TryGetValue(e.Id,out var road))cache.Add(e.Id,road=new Road(g,e,city.Era,soil));
+                    return road;
+                }
+                var selected=new SortedSet<int>();
+                foreach(var line in rail.Lines)
+                for(double d=0;d<line.Length;d+=64)
+                {
+                    var a=line.At(d);var b=line.At(d+64);
+                    foreach(int id in g.EdgesNear(a,b,60))selected.Add(id);
+                }
+                var roads=new List<Road>(selected.Count);
+                foreach(int id in selected)
+                {
+                    var r=Get(g.Edges[id]);
+                    if(r.Length>.001 && !r.Rail)roads.Add(r);
+                }
+                var mesh=new CityStreetPaving(roads.Count*105,storage){lowDetail=true};
+                try
+                {
+                    mesh.SurveyRoads(city,roads,null,Get,soil);
+                    mesh.ResolveCrossings(g,layout,lots);
+                    mesh.FinishSignals(city,layout,lots);
+                    Zebras=mesh.Crossings;
+                    Stops=new List<(CityPoint,CityPoint)>();
+                    mesh.CollectStops(Stops);
+                    Bearings=new CityLightRailPiers[rail.Lines.Count];
+                    foreach(var line in rail.Lines)
+                        Bearings[line.Number-1]=CityLightRailPiers.Fit(line,g,Zebras,null,lots,Stops,rail);
+                }
+                finally{mesh.ReturnStaging();}
+            }
+        }
+        static readonly ConditionalWeakTable<CityLightRail,RailCorridor> corridors=new();
+
+        void CollectStops(List<(CityPoint a,CityPoint b)> stops)
+        {
+            if(Signals==null)return;
+            foreach(var arm in Signals.Arms)
+            {
+                var start=arm.StopBar;var end=start+arm.Right*arm.Drive;
+                stops.Add((new CityPoint(start.x,start.y),new CityPoint(end.x,end.y)));
+            }
+        }
 
         // Raw supports are planning anchors. A zebra's final station is set
         // only when the real clipped kerbs and intercity approaches exist.
@@ -31,23 +91,28 @@ namespace Orbis.Flat
                 foreach(var lot in layout.Lots)
                     foreach(var building in lot.Buildings)lots.Add(building.Footprint);
             }
-            var stops=new List<(CityPoint,CityPoint)>();
-            if(Signals!=null)
-            foreach(var arm in Signals.Arms)
-            {
-                var start=arm.StopBar;var end=start+arm.Right*arm.Drive;
-                stops.Add((new CityPoint(start.x,start.y),new CityPoint(end.x,end.y)));
-            }
+            var corridor=corridors.GetValue(transit,rail=>new RailCorridor(city,layout,rail,lots,owner));
+            var stops=new List<(CityPoint,CityPoint)>(corridor.Stops);
+            CollectStops(stops);
+            var stripes=new List<(CityPoint,CityPoint)>(corridor.Zebras);
+            stripes.AddRange(Crossings);
             RailFeet=new CityLightRailPiers[transit.Lines.Count];
             foreach(var line in transit.Lines)
             {
-                var fit=CityLightRailPiers.Fit(line,city.Graph,Crossings,reserved,lots,stops,transit);
+                var fit=CityLightRailPiers.Fit(line,city.Graph,stripes,reserved,lots,stops,transit,
+                    corridor.Bearings[line.Number-1]);
+                if(fit.Seats.Length==0)
+                {
+                    var current=new List<(CityPoint,CityPoint)>();
+                    CollectStops(current);
+                    fit=CityLightRailPiers.Fit(line,city.Graph,Crossings,reserved,lots,current,transit);
+                }
                 RailFeet[line.Number-1]=fit;
                 if(fit.Seats.Length==0)continue;
                 foreach(var seat in fit.Seats)
                 {
                     if(!seat.Portal)continue;
-                    var p=line.At(seat.Metres);var wing=seat.Wing(line.Along(seat.Metres));
+                    var p=line.At(seat.Foot);var wing=seat.Wing(line.Along(seat.Foot));
                     KeepClear(p-wing);KeepClear(p+wing);
                 }
                 foreach(var m in fit.Medians)

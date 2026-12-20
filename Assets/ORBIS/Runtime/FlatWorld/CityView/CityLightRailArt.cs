@@ -6,7 +6,7 @@ namespace Orbis.Flat
     internal enum LightRailPart
     {
         Way, Support, Portal, Column, Lintel, Terminal, Platform, Walkway, Lift, Rail,
-        Body, Truck, Door, Collector, Joint, Head, Tail, Cabin, LiftDoor
+        Body, Truck, Door, Collector, Joint, Head, Tail, Cabin, LiftDoor, MedianColumn, Cantilever
     }
 
     // Metre-authored kit. +Z follows the rail, +X points from the track to
@@ -30,6 +30,15 @@ namespace Orbis.Flat
                 case LightRailPart.Support: Support(g,high,detail);break;
                 case LightRailPart.Portal: Support(g,true,detail,true);break;
                 case LightRailPart.Column: Column(g,detail,true);break;
+                case LightRailPart.MedianColumn: Column(g,detail,false);break;
+                case LightRailPart.Cantilever:
+                    // Unit length in +Z from the cap centre to the bearing.
+                    // Leave >5 m from the lowest soffit to the road surface.
+                    g.Box(0,-1.72f,.5f,1.28f,.52f,1.04f,Stone,1.58f);
+                    g.Beam(new Vector3(0,-2.10f,0),new Vector3(0,-1.62f,.92f),.52f,1.06f,Marble);
+                    g.Box(0,-1.24f,.97f,1.41f,.138f,.13f,Steel);
+                    if(detail)g.Box(0,-1.41f,.5f,1.56f,.065f,1.048f,Steel);
+                    break;
                 case LightRailPart.Lintel:
                     g.Box(0,-2.06f,0,2.075f,.82f,1.18f,Stone);
                     g.Box(0,-1.26f,0,2.085f,.17f,1.32f,Marble);

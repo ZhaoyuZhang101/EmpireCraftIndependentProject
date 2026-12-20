@@ -226,14 +226,15 @@ internal static class CityLightRailRegression
             double d=seat.Metres,span=d-previous,stock=seat.NominalSpan;
             Check(previous<0 || span>=.78*stock && span<=1.28*stock && span<=46,
                 $"span {span} out of limits");
-            var p=line.At(d);
+            Check(Math.Abs(seat.Foot-d)<=CityLightRailPiers.MaxBracket,"excessive cantilever");
+            var p=line.At(seat.Foot);
             if(!seat.Portal)
-                Check(fit.Medians.Any(m=>d>=m.Start+CityLightRailPiers.FootRadius && d<=m.End-CityLightRailPiers.FootRadius),
+                Check(fit.Medians.Any(m=>seat.Foot>=m.Start+CityLightRailPiers.FootRadius && seat.Foot<=m.End-CityLightRailPiers.FootRadius),
                     "shaft without a median");
             else Check(seat.Half>=graph.PavedHalfWidth(StreetClass.Arterial),"portal inside the walk");
             foreach(int side in seat.Portal?new[]{-1,1}:new[]{0})
             {
-                var foot=p+seat.Wing(line.Along(d))*side;
+                var foot=p+seat.Wing(line.Along(seat.Foot))*side;
                 foreach(var stripe in stripes)
                     Check(CityGeometry.SegmentDistance(foot,stripe.a,stripe.b,out _)-1.4-CityLightRailPiers.FootRadius>=4.8,
                         "edge of a foundation blocks the zebra");
@@ -248,7 +249,7 @@ internal static class CityLightRailRegression
                 {
                     var e=graph.Edges[id];
                     if(!seat.Portal && e.Class==StreetClass.Arterial && !e.Bridge &&
-                        Math.Abs(CityPoint.Dot(line.Along(d),(graph.PA(e)-graph.PB(e)).Normalized))>.925)continue;
+                        Math.Abs(CityPoint.Dot(line.Along(seat.Foot),(graph.PA(e)-graph.PB(e)).Normalized))>.925)continue;
                     Check(CityGeometry.SegmentDistance(foot,graph.PA(e),graph.PB(e),out _)>=
                         graph.PavedHalfWidth(e.Class)+CityLightRailPiers.FootRadius,"anchor slipped into a junction");
                 }
@@ -331,6 +332,17 @@ internal static class CityLightRailRegression
         var staggered=ValidateSeats(line,g,lots,null,stripes,joins,bars);
         Check(staggered.Seats.Any(s=>s.Portal && s.Metres>165 && s.Metres<219 &&
             Math.Abs(s.Skew)>2 && Math.Abs(s.Skew)<=11.5),"no skew portal on staggered approaches");
+        // Full-width protected aprons bound the terminal and a 54 m
+        // double junction. The two actual bases must remain off the apron,
+        // including when a short bracket carries the end of a girder.
+        var wide=new CityParcelIndex();
+        wide.Add(CityGeometry.Quad(new CityPoint(-5.5,0),new CityPoint(1,0),18.5,15));
+        wide.Add(CityGeometry.Quad(new CityPoint(188,0),new CityPoint(1,0),27,15));
+        var cantilever=ValidateSeats(line,g,lots,null,stripes,wide,bars);
+        Check(cantilever.Seats[0].Foot>=13+CityLightRailPiers.FootRadius &&
+            cantilever.Seats[0].Metres<=9,"unseated terminal bearing");
+        Check(cantilever.Seats.Any(s=>s.Metres>=161 && s.Metres<=215 && s.Metres!=s.Foot),
+            "no bracket over the double junction");
     }
 
     static void ObliqueRailPenalty()

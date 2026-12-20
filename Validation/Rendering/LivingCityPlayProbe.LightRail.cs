@@ -52,14 +52,16 @@ namespace Orbis.Flat
                 foreach(var seat in fit.Seats)
                 {
                     double d=seat.Metres;
-                    var p=line.At(d);
+                    var p=line.At(seat.Foot);
+                    if(Math.Abs(d-seat.Foot)>CityLightRailPiers.MaxBracket)
+                        throw new InvalidOperationException("LRT cap exceeds cantilever limit");
                     if(seat.Portal){portals++;if(seat.Skew!=0)skew++;}
-                    else if(!fit.Medians.Any(m=>d>=m.Start+CityLightRailPiers.FootRadius &&
-                        d<=m.End-CityLightRailPiers.FootRadius))
+                    else if(!fit.Medians.Any(m=>seat.Foot>=m.Start+CityLightRailPiers.FootRadius &&
+                        seat.Foot<=m.End-CityLightRailPiers.FootRadius))
                         throw new InvalidOperationException("LRT footing outside a raised median");
                     for(int side=seat.Portal?-1:0;side<=(seat.Portal?1:0);side+=2)
                     {
-                        var foot=p+seat.Wing(line.Along(d))*side;
+                        var foot=p+seat.Wing(line.Along(seat.Foot))*side;
                         foreach(var stripe in crossings)
                             closest=Math.Min(closest,CityGeometry.SegmentDistance(foot,stripe.a,stripe.b,out _));
                         if(signals==null)continue;
