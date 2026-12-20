@@ -24,6 +24,8 @@ namespace Orbis.Flat
         // The colour of bare soil where the town stands (loam, sand, red earth...): its trodden ground is drawn in it.
         public (byte r, byte g, byte b) Soil = (166, 141, 98);
         public ICityTerrain Terrain;
+        // A district already gets its villages from the simulation ledger.
+        public ICityDistrict District;
         // Roads to neighbouring places, from the centre outwards; they become the trunk roads.
         public readonly List<CityPoint[]> Trunks = new List<CityPoint[]>();
 
@@ -351,6 +353,7 @@ namespace Orbis.Flat
             if (Era <= 0)
             {
                 // a tribe keeps to its stockade; when it outgrows it, a daughter hamlet is founded nearby
+                if (Site.District != null) return;
                 int wanted = Math.Max(0, Math.Min(8, (Population - 600) / 900));
                 for (int tries = 0; Hamlets.Count < wanted && tries < 40; tries++) FoundHamlet();
                 return;
