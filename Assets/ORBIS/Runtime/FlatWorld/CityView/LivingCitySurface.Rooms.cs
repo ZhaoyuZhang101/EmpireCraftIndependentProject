@@ -94,7 +94,7 @@ namespace Orbis.Flat
                     CityBuildingKind.Villa=>"花园住宅",_=>"居民楼"
                 };
                 text=$"{building} · {b.Storeys} 层 · 可住 {capacity} 人";
-                if(CityAmenities.GroundShop(b))text+=" · 一层"+Title(b);
+                if(CityAmenities.GroundShop(b))text+=" · 一层"+CityInteriorProgram.Describe(ProgramOf(b,1)).Name;
             }
             else
             {

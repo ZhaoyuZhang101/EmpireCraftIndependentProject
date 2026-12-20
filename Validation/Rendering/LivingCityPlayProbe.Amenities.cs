@@ -80,11 +80,13 @@ namespace Orbis.Flat
                     }
                 });
             Report($"VISITS #{key} visible={visits} seated={seats}");
+            Check(visits>0 && seats>0,"no resident reached a neighbourhood seat in clear weather");
             foreach(var group in uses.GroupBy(b=>(b.Kind,CityAmenities.Variant(b))))
             {
                 var first=group.First();
                 Report($"SAMPLE {first.Kind} {group.Key.Item2} {first.Centre}");
                 await Focus(first.Centre,24,$"amenity-{first.Kind}-{group.Key.Item2}");
+                CheckAmenityLife(view,first,angle);
             }
             if(walks>0)
             {
@@ -93,6 +95,52 @@ namespace Orbis.Flat
             }
             await Focus(new CityPoint(chair.x,chair.z),46,"bench");
             await Focus(new CityPoint(bin.x,bin.z),56,"bin");
+            // The address must remain legible under a closed roof. The
+            // shop below a flat does not change profession when viewing
+            // the upstairs living quarters.
+            async Task InspectUse(CityBuilding b,string label,bool upstairs)
+            {
+                await Focus(b.Centre,31,label+"-outside");
+                Check(view.InteriorMode==1 && view.OpenRoom==null,"street entry opened a roof");
+                var spot=view.Frame.Screen(new Vector3((float)b.Centre.X,1.6f,(float)b.Centre.Y));
+                Check(view.HouseAt(spot,out _)==b,"missed street address "+label);
+                Check(view.TryAmenityTip(spot,out string tip) && !view.RoomAt(spot,out _),
+                    "intact roof lost its public tooltip or admitted a click "+label);
+                try
+                {
+                    Check(view.SetInteriorMode(2) && view.RoomAt(spot,out var hit) && hit==b,"disabled cutaway "+label);
+                    if(view.OpenRoom!=b)view.ToggleRoom(b);
+                    await Wait(()=>view.InteriorReveal>.999f,"open "+label,5);
+                    await Frames(6);
+                    var business=view.InteriorUse;
+                    string name=CityInteriorProgram.Describe(business).Name;
+                    Report($"INSPECT {label} ground={business} exterior={tip}");
+                    Check(business!=CityInteriorUse.Residence && tip.Contains(name),"shop mismatches facade "+label);
+                    Shot(label+"-business");
+                    if(!upstairs)
+                    {
+                        var expected=CityAmenities.Variant(b)==0?CityInteriorUse.Restaurant:CityInteriorUse.Coffee;
+                        Check(business==expected,"wrong eatery "+label);
+                        return;
+                    }
+                    int beds=CityAmenities.Residents(b);
+                    Check(beds>=3 && tip.Contains("可住 "+beds+" 人") && view.SelectInteriorFloor(2),
+                        "home tooltip differs from the residential register");
+                    await Frames(12);
+                    Check(view.InteriorUse==CityInteriorUse.Residence && view.InteriorVertices>0,
+                        "household missing above shop");
+                    Shot(label+"-residence");
+                    Check(view.TryAmenityTip(spot,out var upper) && upper.Contains("一层"+name),
+                        "viewing the flat changed the business name: "+upper);
+                }
+                finally {view.SetInteriorMode(1);}
+                Check(view.OpenRoom==null,"roof control did not close "+label);
+            }
+            foreach(var shop in uses.Where(b=>b.Kind==CityBuildingKind.Eatery)
+                .GroupBy(b=>CityAmenities.Variant(b)).Select(g=>g.First()))
+                await InspectUse(shop,"food-"+CityAmenities.Variant(shop),false);
+            var mixed=homes.Where(b=>CityAmenities.GroundShop(b)).OrderBy(b=>b.Centre.Length).First();
+            await InspectUse(mixed,"mixed-home",true);
             await CentreOn(site.Location,unit*5f);
             await Frames(8);
         }
