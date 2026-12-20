@@ -202,6 +202,10 @@ namespace Orbis.Flat
             Report("TENDER workmen "+string.Join(", ",workers.Select(r=>$"{r.Person.Id} {r.Name} on {r.AtWork.UpgradeJob}")));
             Shot("urban-live");
             await CheckPublicCrews(town,focus,unit);
+            Check(order.Work==before && budget==local.Wood,"inspecting crews changed the bill");
+            shells=await CheckPublication(town,ToPhase,unit);
+            before=order.Work;
+            budget=local.Wood;
             await CentreOn(site.Location,unit*.72f);
             await Print("return");
             Check(order.Work==before && budget==local.Wood,"changing the camera changed the bill");
