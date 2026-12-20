@@ -18,7 +18,13 @@ namespace Orbis.Flat
             SyncParchmentVisibility();
         }
         internal bool DistrictPageReady => parchmentVisible && provinceSurface?.Colors &&
-            themeLegend?.Q<Button>("ecSyncProvinceNames")?.worldBound.width>0;
+            themeLegend?.Q<VisualElement>("ecSyncProvinceNames")?.worldBound.width>0;
+        internal string DistrictControlState =>
+            $"visible={parchmentVisible} layer={map.Layer} theme={parchmentTheme} texture={provinceSurface?.Colors!=null} " +
+            $"button={themeLegend?.Q<VisualElement>("ecSyncProvinceNames")?.worldBound}";
+        internal bool DistrictCardVisible => parchmentNote.worldBound.height>0 &&
+            parchmentNote.resolvedStyle.display!=DisplayStyle.None && parchmentNote.worldBound.yMax<=parchmentCard.worldBound.yMax+1 &&
+            parchmentNote.text.Contains("直属");
         internal string DistrictLegend => parchmentName.text+" / "+parchmentNote.text;
         internal int DistrictInk(int id) => provinceSurface.Ink(id);
         internal void SwitchDistrictNames() => ChangeTitleMode();
@@ -67,22 +73,42 @@ namespace Orbis.Flat
             try
             {
                 panel.targetTexture=target;panel.clearColor=true;panel.colorClearValue=Color.clear;
-                await CentreOn(site.Location,26f);
+                await CentreOn(site.Location,46f);
                 app.ShowDistrictPage(site);
-                await Wait(()=>app.DistrictPageReady,"district card and switch",45);
+                await Frames(30);
+                Report("District control " + app.DistrictControlState);
+                if (!app.DistrictPageReady) Save("district-diagnostic");
+                await Wait(()=>app.DistrictPageReady,"district card and switch",12);
                 if (!w.SyncProvinceNames)app.SwitchDistrictNames();
                 await Frames(40);
                 app.VerifyDistrictInks(w,Check);
                 Report($"DISTRICT {ProvinceSettlementSystem.DistrictSummary(owner)} visible={app.DistrictLegend} provinces={ids.Count} cities={w.Cities.Count} villages={RuralSettlementSystem.Save().Count} tiles={w.Cities.Sum(c=>c.Tiles.Count)}");
                 Save("districts");
+                Check(app.DistrictCardVisible,"district quota hidden under the tile card");
                 var original=owner.Name;
                 app.SwitchDistrictNames();
                 await Frames(30);
                 Check(!w.SyncProvinceNames && ids.Select(app.DistrictInk).Distinct().Count()==ids.Count,"independent province inks");
                 app.VerifyDistrictInks(w,Check);
                 Save("provinces");
+                var village=demo.ChartSites.First(s=>s.City==owner && s.Village && s.Rural?.fort!=true);
+                app.ShowDistrictPage(village);
+                await Frames(15);
+                string geographic=ParchmentProvinceLabels.ProvinceName(w,w.Map.NaturalProvinces.ProvinceAt(village.Tile));
+                Report("Natural district card "+app.DistrictLegend);
+                Check(!string.IsNullOrEmpty(geographic) && app.DistrictLegend.StartsWith(geographic,StringComparison.Ordinal) &&
+                    app.DistrictLegend.Contains(RuralSettlementSystem.Label(village.Rural)),"independent province title hidden by settlement");
+                Save("county-natural");
                 app.SwitchDistrictNames();
-                int child=ids.First(id=>id!=w.Map.NaturalProvinces.ProvinceAt(owner.Tile));
+                app.ShowDistrictPage(village);
+                await Frames(25);
+                Save("county");
+                Report("County card "+app.DistrictLegend);
+                Check(app.DistrictCardVisible && app.DistrictLegend.Contains(RuralSettlementSystem.Label(village.Rural)),
+                    "missing settlement, stage or capital");
+                int child=w.Map.NaturalProvinces.ProvinceAt(village.Tile);
+                app.ShowDistrictPage(site);
+                await Frames(12);
                 app.EditDistrict(child,"清河");
                 await Frames(36);
                 Check(owner.Name=="清河" && ids.All(id=>ParchmentProvinceLabels.ProvinceName(w,id)==owner.Name),

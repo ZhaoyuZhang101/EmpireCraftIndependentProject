@@ -803,7 +803,8 @@ namespace Orbis.Flat
             bool echoesTilePanel = parchmentTheme == ParchmentTheme.Political ||
                 parchmentTheme == ParchmentTheme.NaturalProvinces || parchmentTheme == ParchmentTheme.Terrain;
             parchmentName.EnableInClassList("ec-hidden", echoesTilePanel);
-            parchmentNote.EnableInClassList("ec-hidden", echoesTilePanel);
+            parchmentNote.EnableInClassList("ec-hidden", echoesTilePanel && parchmentTheme!=ParchmentTheme.NaturalProvinces);
+            parchmentNote.tooltip=parchmentName.tooltip="";
             if (parchmentTheme != ParchmentTheme.Political) { RefreshThemeCard(); return; }
             CloseParchmentProvinceRename();
             parchmentRenameBtn?.AddToClassList("ec-hidden");

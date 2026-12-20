@@ -898,16 +898,18 @@ namespace Orbis.Flat
                     if (showPeelBtn) SetMiniButtonLabel(parchmentDrill, "展开地段", "剥开该省，逐块查看内部地段");
                 }
                 // Keep the concise 1-line province header visible alongside the 改名 / 展开地段 buttons on NaturalProvinces.
-                parchmentName.EnableInClassList("ec-hidden", !canRename && !showPeelBtn);
+                parchmentName.EnableInClassList("ec-hidden", id<=0 && !showPeelBtn);
+                parchmentNote.EnableInClassList("ec-hidden", id<=0);
+                parchmentName.tooltip = id>0 ? "自然省块 #" + id : "";
                 if (canRename && parchmentRenameProvinceId == id)
                 {
                     if (parchmentRenameHint != null)
-                        parchmentRenameHint.text = $"仅修改「{ownerCultureLabel}」文化下的叫法";
+                        parchmentRenameHint.text = ProvinceRenameHint(core,id,ownerCultureLabel);
                     parchmentRenameResetBtn?.EnableInClassList("ec-hidden",
                         !ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(core, id));
                 }
                 parchmentName.text = id > 0
-                    ? (string.IsNullOrEmpty(provinceTitle) ? "自然省块 #" + id : provinceTitle + " · 自然省块 #" + id)
+                    ? (string.IsNullOrEmpty(provinceTitle) ? "自然省块 #" + id : provinceTitle)
                     : (FlatTerrainAnalysis.AreaWater(themePickedWater) ? WaterName(themePickedWater) : "精细岸线");
                 parchmentNote.text = "";
                 if (id > 0)
@@ -916,6 +918,7 @@ namespace Orbis.Flat
                     string place = DescribeNaturalAddress((cell.x / World.Width - .5) * 360,
                         (cell.y / World.Height - .5) * 180, themePickedWater).TrimEnd();
                     string seatInfo = "";
+                    string holding = null;
                     if (!string.IsNullOrEmpty(provinceTitle) &&
                         PickEarthSubLocation(cell, themePickedWater, out _, out string locName, out string areaName, out string regionName, out string subName))
                     {
@@ -942,19 +945,29 @@ namespace Orbis.Flat
                         if (ownerCity != null && ownerCity.Alive)
                         {
                             int capPid = World.NaturalProvinces.ProvinceAt(ownerCity.Tile);
-                            seatInfo += " · " + ProvinceSettlementSystem.DistrictSummary(ownerCity);
+                            holding=ProvinceSettlementSystem.DistrictSummary(ownerCity);
                             if (capPid == id)
-                                seatInfo += " · 首府驻地";
+                                parchmentName.text+=" · 首府驻地";
                             else
                             {
                                 var county = ProvinceSettlementSystem.SettlementInProvince(core, ownerCity, id);
-                                seatInfo += county != null
-                                    ? $" · {RuralSettlementSystem.Label(county)}（{ProvinceSettlementSystem.StageName(county)}）"
-                                    : ProvinceSettlementSystem.Incorporated(ownerCity,id) ? " · 已并入市区" : " · 暂无聚落";
+                                if(county!=null)
+                                {
+                                    string community=RuralSettlementSystem.Label(county)+" · "+ProvinceSettlementSystem.StageName(county);
+                                    if(core.SyncProvinceNames)parchmentName.text=community;
+                                    else holding+="\n"+community;
+                                    string progress=ProvinceSettlementSystem.DistrictProgress(ownerCity,county);
+                                    if(!string.IsNullOrEmpty(progress))holding+=(core.SyncProvinceNames?"\n":" · ")+progress;
+                                }
+                                else parchmentName.text+=ProvinceSettlementSystem.Incorporated(ownerCity,id) ?
+                                    " · 已并入市区" : " · 暂无聚落";
                             }
                         }
                     }
-                    parchmentNote.text = World.NaturalProvinces.AreaKm2(id).ToString("N0") + " 平方公里 · " + place + seatInfo;
+                    string area=World.NaturalProvinces.AreaKm2(id).ToString("N0")+" 平方公里";
+                    parchmentNote.text=holding ?? area;
+                    parchmentNote.tooltip=(provinceTitle??"自然省块 #"+id)+" · "+area+" · "+place+seatInfo;
+                    parchmentName.tooltip+="\n"+parchmentNote.tooltip;
                 }
                 return;
             }
