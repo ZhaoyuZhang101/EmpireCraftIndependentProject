@@ -14,10 +14,13 @@ namespace Orbis.Flat
         public readonly long UpgradeJob;
         public readonly int Progress;
         public readonly bool Bridge;
+        // Formation reaches a junction before the last compaction pass.
+        public readonly CityPoint GradedEnd;
 
-        internal CityUpgradeRoad(CityPoint a,CityPoint b,StreetClass kind,double width,long job,int progress,bool bridge)
+        internal CityUpgradeRoad(CityPoint a,CityPoint b,StreetClass kind,double width,long job,int progress,bool bridge,double fraction)
         {
             A=a;B=b;Kind=kind;HalfWidth=width;UpgradeJob=job;Progress=progress;Bridge=bridge;
+            GradedEnd=CityPoint.Lerp(a,b,fraction);
         }
     }
 
@@ -26,12 +29,45 @@ namespace Orbis.Flat
         public IReadOnlyList<CityUpgradeRoad> UpgradeRoads {get;private set;}=Array.Empty<CityUpgradeRoad>();
         public const int OpenUpgradeRoads=10;
         internal double UpgradeExtent {get;private set;}
+        internal IReadOnlyList<GradedBlock> UpgradeBlocks {get;private set;}=Array.Empty<GradedBlock>();
+        internal int UpgradeGrading {get;private set;}
+        internal int FutureEra {get;private set;}
+
+        internal readonly struct GradedBlock
+        {
+            internal readonly List<CityPoint> Face;
+            internal readonly int Start;
+            internal readonly bool Paved;
+            internal GradedBlock(List<CityPoint> face,int first,bool paved)
+            {Face=face;Start=first;Paved=paved;}
+        }
 
         // Both plans are immutable publications, sometimes shared with a
         // live viewport. Memoise only their differences. A discarded plan
         // must not keep the other town, its terrain or the survey alive.
-        static readonly ConditionalWeakTable<CityLayout,ConditionalWeakTable<CityLayout,Lazy<UpgradeSurvey>>>
-            upgrades=new();
+        static readonly ConditionalWeakTable<CityLayout,ConditionalWeakTable<CityLayout,Editions>> upgrades=new();
+
+        // Keep the public map at 24 publications. A caller needing finer
+        // stages can sample e.g. 96 or 120 shifts without allocating that
+        // many maps, changing the ledger or evicting the normal survey.
+        sealed class Editions
+        {
+            UpgradeSurvey normal,finer;
+            internal UpgradeSurvey Get(CityGrowth previous,CityLayout before,CityGrowth target,CityLayout after,int steps)
+            {
+                lock(this)
+                {
+                    if(steps==CityUpgradeSchedule.Steps)
+                        return normal??=new UpgradeSurvey(previous,before,target,after,steps);
+                    if(finer==null || finer.Duration!=steps)
+                        finer=new UpgradeSurvey(previous,before,target,after,steps);
+                    return finer;
+                }
+            }
+        }
+
+        public static int OpenUpgradeRoadsAt(int steps)=>
+            (int)(((long)steps*OpenUpgradeRoads+CityUpgradeSchedule.Steps-1)/CityUpgradeSchedule.Steps);
 
         public static (CityGrowth city,CityLayout layout) StageUpgrade(CityGrowth previous,CityLayout oldLayout,
             CityGrowth target,CityLayout newLayout,int step,int steps)
@@ -40,19 +76,24 @@ namespace Orbis.Flat
             if(step>=steps || previous==null || oldLayout==null)return (target,newLayout);
             if(step<=0)return (previous,oldLayout);
             if(ReferenceEquals(oldLayout,newLayout))return (target,newLayout);
-            var history=upgrades.GetValue(oldLayout,_=>new ConditionalWeakTable<CityLayout,Lazy<UpgradeSurvey>>());
-            var survey=history.GetValue(newLayout,_=>new Lazy<UpgradeSurvey>(
-                ()=>new UpgradeSurvey(previous,oldLayout,target,newLayout))).Value;
-            int phase=Math.Clamp((int)((long)step*UpgradeSurvey.Duration/steps),1,UpgradeSurvey.Duration-1);
-            bool open=phase>=UpgradeSurvey.Open;
+            var history=upgrades.GetValue(oldLayout,_=>new ConditionalWeakTable<CityLayout,Editions>());
+            var editions=history.GetValue(newLayout,_=>new Editions());
+            int ticks=Math.Clamp(steps,CityUpgradeSchedule.Steps,CityUpgradeSchedule.Steps*5);
+            var survey=editions.Get(previous,oldLayout,target,newLayout,ticks);
+            int phase=Math.Clamp((int)((long)step*ticks/steps),1,ticks-1);
+            bool open=phase>=survey.Open;
             return (open?target:previous,survey.Print(oldLayout,newLayout,phase,open));
         }
 
         sealed class UpgradeSurvey
         {
-            internal const int Duration=CityUpgradeSchedule.Steps,Open=OpenUpgradeRoads;
-            const int Courses=3,FirstClear=Courses+1,LastClear=6;
+            internal readonly int Duration,Open;
+            const int Courses=3,FirstClear=Courses+1;
+            readonly int LastClear;
             readonly double extent;
+            readonly int beforeEra,afterEra;
+            readonly bool beforeVillage,afterVillage;
+            readonly List<GradedBlock> pads=new();
             readonly Dictionary<CityBuilding,Order> removals=new();
             readonly Dictionary<CityBuilding,Order> additions=new();
             readonly List<RoadOrder> roads=new();
@@ -60,9 +101,9 @@ namespace Orbis.Flat
             readonly struct Order
             {
                 internal readonly long Job;
-                internal readonly int Start;
+                internal readonly int Start,Span;
 
-                internal Order(long job,int start){Job=job;Start=start;}
+                internal Order(long job,int start,int span=Courses){Job=job;Start=start;Span=span;}
             }
 
             readonly struct RoadOrder
@@ -81,8 +122,13 @@ namespace Orbis.Flat
 
             // Neither graph indices nor lot order survive a subdivision.
             // Quantise the surveyed metres, retaining floor and model changes.
-            static ulong Position(ulong seed,CityPoint p)=>
-                CityRng.Hash(seed,(long)Math.Round(p.X*1000),(long)Math.Round(p.Y*1000));
+            // Keep both signed coordinates in independent lanes. Mixing
+            // signed products directly can alias antipodal radial streets.
+            static ulong Position(ulong seed,CityPoint p)
+            {
+                long x=(long)Math.Round(p.X*1000),y=(long)Math.Round(p.Y*1000);
+                return CityRng.Hash(seed,(x<<32)|unchecked((uint)y),0);
+            }
 
             static ulong Shape(CityBuilding b)
             {
@@ -134,8 +180,14 @@ namespace Orbis.Flat
                 OnRoad(city.Graph,building.Footprint) || parcels.Occupies(building.Footprint) ||
                 !city.Site.HoldsParcel(building.Footprint);
 
-            internal UpgradeSurvey(CityGrowth previous,CityLayout before,CityGrowth target,CityLayout after)
+            internal UpgradeSurvey(CityGrowth previous,CityLayout before,CityGrowth target,CityLayout after,int steps)
             {
+                Duration=steps;
+                Open=OpenUpgradeRoadsAt(steps);
+                LastClear=Duration/4;
+                beforeEra=previous.Era;afterEra=target.Era;
+                beforeVillage=previous.Site.UnwalledVillage && previous.Contracts==null;
+                afterVillage=target.Site.UnwalledVillage && target.Contracts==null;
                 extent=Math.Max(CityMapRaster.Extent(previous,before),CityMapRaster.Extent(target,after));
                 var old=new Dictionary<ulong,CityBuilding>();
                 var next=new Dictionary<ulong,CityBuilding>();
@@ -150,24 +202,36 @@ namespace Orbis.Flat
                 // Neighbouring projects start together, with a small local
                 // stagger. Never use a render frame or a camera visit as time.
                 var incoming=new CityParcelIndex[Duration];
-                var queue=new List<(ulong block,ulong shape)>();
+                var queue=new List<(double block,ulong shape)>();
                 foreach(var item in next)
                 {
                     if(old.ContainsKey(item.Key))continue;
-                    var p=item.Value.Centre;
-                    queue.Add((CityRng.Hash(seed,(long)Math.Floor(p.X/64),(long)Math.Floor(p.Y/64)),item.Key));
+                    // Build out from town in adjoining neighbourhoods. A
+                    // street has a lead of its own, and adjoining doors do
+                    // not all reach the same scaffold course on one day.
+                    var p=item.Value.Centre-target.Site.Centre;
+                    var block=new CityPoint(Math.Floor(p.X/94),Math.Floor(p.Y/94));
+                    double lead=Position(seed,block)%178;
+                    double local=CityRng.Hash(seed,unchecked((long)item.Key),7)%67;
+                    queue.Add((p.Length+lead+local,item.Key));
                 }
                 queue.Sort();
+                bool sparse=queue.Count*Courses<Duration-1;
                 for(int i=0;i<queue.Count;i++)
                 {
                     ulong shape=queue[i].shape;
                     var b=next[shape];
                     long job=Job(seed,shape,1);
-                    int start=1+(int)Math.Round(i*(Duration-Courses-1d)/Math.Max(1,queue.Count-1));
+                    int start=sparse?1+i*(Duration-1)/queue.Count:
+                        1+(int)Math.Round(i*(Duration-Courses-1d)/(queue.Count-1));
                     if(start<Open && Conflicts(previous,oldGround,b))
-                        start=Open+(int)(job%(Duration-Courses-Open+1));
+                        start=Open+(sparse?0:(int)(job%(Duration-Courses-Open+1)));
                     if(start<FirstClear && outgoing.Occupies(b.Footprint))start=FirstClear;
-                    additions[b]=new Order(job,start);
+                    // A lone cottage still needs its final consignment. Give
+                    // each small job its share of the paid shifts, up to the
+                    // next start, instead of finishing everything on day 3.
+                    int end=sparse?1+(i+1)*(Duration-1)/queue.Count:start+Courses;
+                    additions[b]=new Order(job,start,Math.Max(Courses,end-start));
                     (incoming[start]??=new CityParcelIndex()).Add(b.Footprint);
                 }
 
@@ -193,7 +257,7 @@ namespace Orbis.Flat
                 foreach(var lot in before.Lots)
                     foreach(var b in lot.Buildings)
                         if(Managed(b))standing.Add(b.Footprint);
-                SurveyRoads(previous.Graph,target.Graph,seed,standing,clearance);
+                SurveyRoads(previous.Graph,target.Graph,seed,standing,clearance,target.Site.Centre,after);
             }
 
             // Survey continuous coverage. Splitting an existing avenue in
@@ -230,10 +294,51 @@ namespace Orbis.Flat
                 return false;
             }
 
+            // Advance from the existing street front along the target graph.
+            // A near road behind a river is reached via its bridge rather
+            // than starting as a detached strip across the water.
+            static double[] Access(CityStreetGraph old,CityStreetGraph next,CityPoint centre)
+            {
+                var arrival=new double[next.Nodes.Count];
+                var queue=new SortedSet<(double cost,int node)>();
+                double closest=double.MaxValue;
+                int origin=-1;
+                foreach(var node in next.Nodes)
+                {
+                    double radius=CityPoint.Distance(centre,node.P);
+                    arrival[node.Id]=double.PositiveInfinity;
+                    if(next.Degree(node.Id)==0)continue;
+                    if(radius<closest){closest=radius;origin=node.Id;}
+                    if(old.InPaving(node.P,.12))
+                        queue.Add((arrival[node.Id]=radius*.45,node.Id));
+                }
+                if(origin>=0 && arrival[origin]>0)
+                    queue.Add((arrival[origin]=0,origin));
+                while(queue.Count>0)
+                {
+                    var start=queue.Min;
+                    queue.Remove(start);
+                    if(start.cost>arrival[start.node])continue;
+                    foreach(int id in next.Nodes[start.node].Edges)
+                    {
+                        var e=next.Edges[id];
+                        if(!e.Alive)continue;
+                        int node=e.A==start.node?e.B:e.A;
+                        double cost=start.cost+CityPoint.Distance(next.PA(e),next.PB(e));
+                        if(cost>=arrival[node])continue;
+                        arrival[node]=cost;
+                        queue.Add((cost,node));
+                    }
+                }
+                return arrival;
+            }
+
             void SurveyRoads(CityStreetGraph old,CityStreetGraph next,ulong seed,
-                CityParcelIndex standing,CityParcelIndex[] clearance)
+                CityParcelIndex standing,CityParcelIndex[] clearance,CityPoint centre,CityLayout after)
             {
                 var pieces=new List<(double,double)>();
+                var access=Access(old,next,centre);
+                var queue=new List<(double reach,long job,int edge,int clear,bool reverse)>();
                 foreach(var edge in next.Edges)
                 {
                     if(!edge.Alive)continue;
@@ -241,15 +346,53 @@ namespace Orbis.Flat
                     double width=next.PavedHalfWidth(edge.Class);
                     if(AlreadyBuilt(old,a,b,edge,width,pieces) ||
                         standing.BlocksApproach(a,b,width+.12))continue;
-                    // Start on the side nearest town, independent of graph
-                    // insertion order or the orientation of a split edge.
-                    if(a.Length>b.Length || a.Length==b.Length && (a.X>b.X || a.X==b.X && a.Y>b.Y))(a,b)=(b,a);
+                    double first=access[edge.A],last=access[edge.B];
+                    if(double.IsInfinity(first))
+                    {
+                        first=extent+CityPoint.Distance(a,centre);
+                        last=extent+CityPoint.Distance(b,centre);
+                    }
+                    bool reverse=first>last || first==last && (a.X>b.X || a.X==b.X && a.Y>b.Y);
+                    if(reverse)(a,b)=(b,a);
                     ulong key=Position(Position((ulong)edge.Class,a),b);
                     long job=Job(seed,key,edge.Bridge?4:3);
-                    int start=1+(int)(job%LastClear);
-                    for(int i=LastClear;i>start;i--)
-                        if(clearance[i]?.BlocksApproach(a,b,width+.12)==true){start=i;break;}
-                    roads.Add(new RoadOrder(a,b,edge,width,new Order(job,start)));
+                    int clear=1;
+                    for(int i=LastClear;i>=FirstClear;i--)
+                        if(clearance[i]?.BlocksApproach(a,b,width+.12)==true){clear=i;break;}
+                    queue.Add((Math.Min(first,last),job,edge.Id,clear,reverse));
+                }
+                queue.Sort();
+                var starts=new Dictionary<CityPoint,int>();
+                for(int i=0;i<queue.Count;i++)
+                {
+                    var q=queue[i];
+                    var edge=next.Edges[q.edge];
+                    var a=next.PA(edge);var b=next.PB(edge);
+                    if(q.reverse)(a,b)=(b,a);
+                    int begin=Math.Max(q.clear,1+(int)((long)i*(Open-2)/queue.Count));
+                    roads.Add(new RoadOrder(a,b,edge,next.PavedHalfWidth(edge.Class),new Order(q.job,begin)));
+                    int day=Math.Max(1,begin*OpenUpgradeRoads/Open);
+                    if(!starts.TryGetValue(a,out int at) || at>day)starts[a]=day;
+                    if(!starts.TryGetValue(b,out at) || at>day)starts[b]=day;
+                }
+                if(roads.Count==0 || afterVillage)return;
+                // Clear the ground along the same working edge as the road.
+                // The structure of a block remains the active plan's until
+                // the day the new road is accepted for traffic.
+                foreach(var face in after.Ground)Register(face,false);
+                foreach(var block in after.Blocks)if(after.PaveBlock(block))Register(block,true);
+                void Register(List<CityPoint> face,bool paved)
+                {
+                    int day=OpenUpgradeRoads;
+                    foreach(var p in face)
+                        if(starts.TryGetValue(p,out int begin))day=Math.Min(day,begin);
+                    if(day==OpenUpgradeRoads && face.Count>0)
+                    {
+                        var middle=default(CityPoint);
+                        foreach(var p in face)middle+=p;
+                        day=1+(int)(CityPoint.Distance(middle*(1d/face.Count),centre)*7/Math.Max(1,extent));
+                    }
+                    pads.Add(new GradedBlock(face,Math.Min(day,OpenUpgradeRoads-3),paved));
                 }
             }
 
@@ -261,7 +404,9 @@ namespace Orbis.Flat
                 var source=open?after:before;
                 var result=new CityLayout
                 {
-                    UpgradeExtent=extent,CountryPost=source.CountryPost,
+                    UpgradeExtent=extent,CountryPost=source.CountryPost,FutureEra=afterEra,
+                    UpgradeBlocks=open?Array.Empty<GradedBlock>():pads,
+                    UpgradeGrading=open?0:Math.Max(1,phase*OpenUpgradeRoads/Open),
                     outlets=source.outlets,frontage=source.frontage,farmBranches=source.farmBranches,
                     preservedGates=source.preservedGates,gardenParts=source.gardenParts,
                     heritageIndex=source.heritageIndex,divided=source.divided
@@ -281,8 +426,14 @@ namespace Orbis.Flat
                     {
                         var order=road.Work;
                         if(phase<order.Start)continue;
-                        int progress=Math.Min(99,100*(phase-order.Start+1)/(Open-order.Start));
-                        grading.Add(new CityUpgradeRoad(road.A,road.B,road.Kind,road.Width,order.Job,progress,road.Bridge));
+                        // Lay most of a short section in the first shift,
+                        // then compact its remaining shoulder. Long roads
+                        // have a moving front over several shifts.
+                        int elapsed=phase-order.Start+1;
+                        int progress=Math.Min(99,100*elapsed/(Open-order.Start));
+                        double fraction=Math.Min(1,Math.Max(elapsed/(double)(Open-order.Start),
+                            elapsed*95d/Math.Max(1,(road.B-road.A).Length)));
+                        grading.Add(new CityUpgradeRoad(road.A,road.B,road.Kind,road.Width,order.Job,progress,road.Bridge,fraction));
                     }
                     result.UpgradeRoads=grading;
                 }
@@ -299,9 +450,11 @@ namespace Orbis.Flat
                             CityBuilding shown=b;
                             if(jobs.TryGetValue(b,out var order))
                             {
-                                int course=phase-order.Start;
-                                if(incoming?course<0:course>=Courses)continue;
-                                if(course>=0 && course<Courses)shown=b.WithUpgrade(order.Job,course+1,!incoming);
+                                int elapsed=phase-order.Start;
+                                if(incoming?elapsed<0:elapsed>=order.Span)continue;
+                                if(elapsed>=0 && elapsed<order.Span)
+                                    shown=b.WithUpgrade(order.Job,1+elapsed*Courses/order.Span,!incoming,
+                                        order.Start,order.Span,Duration,incoming?afterEra:beforeEra);
                             }
                             else if(!current)continue;
 
@@ -314,7 +467,9 @@ namespace Orbis.Flat
                             {
                                 // The other survey's whole lot could cover
                                 // an operating street or a working farm.
-                                var retained=new CityLot {Zone=lot.Zone,Outline=new List<CityPoint>(shown.Footprint)};
+                                var retained=new CityLot {Zone=lot.Zone,Outline=new List<CityPoint>(shown.Footprint),
+                                    UpgradeVillage=incoming?afterVillage:beforeVillage,
+                                    UpgradeEra=incoming?afterEra:beforeEra};
                                 retained.Buildings.Add(shown);
                                 result.Lots.Add(retained);
                             }

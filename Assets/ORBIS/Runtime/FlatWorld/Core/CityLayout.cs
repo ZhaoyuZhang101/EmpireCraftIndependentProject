@@ -36,13 +36,24 @@ namespace Orbis.Flat
         // phase advances 1..3 for both erection and demolition.
         public long UpgradeJob;
         public bool Demolishing;
+        public int UpgradeEra=-1;
 
-        internal CityBuilding WithUpgrade(long job,int phase,bool removal)
+        // A small tender may spend several shifts on a single course.
+        // The continuous site progress must not reset on those boundaries.
+        int upgradeStart,upgradeSpan,upgradeSteps;
+        public float UpgradeProgress(float fraction)=>upgradeSpan<=0?0:
+            Math.Clamp((fraction*upgradeSteps-upgradeStart)/upgradeSpan,0f,1f);
+
+        internal CityBuilding WithUpgrade(long job,int phase,bool removal,int start,int span,int steps,int era)
         {
             var site=(CityBuilding)MemberwiseClone();
             site.UpgradeJob=job;
             site.Construction=phase;
             site.Demolishing=removal;
+            site.upgradeStart=start;
+            site.upgradeSpan=span;
+            site.upgradeSteps=steps;
+            site.UpgradeEra=era;
             return site;
         }
     }
@@ -69,6 +80,9 @@ namespace Orbis.Flat
     public sealed class CityLot
     {
         public List<CityPoint> Outline; public CityZone Zone; public bool Frontage;
+        // A temporary plot can outlive the public survey it came from.
+        internal bool? UpgradeVillage;
+        internal int? UpgradeEra;
         public readonly List<CityBuilding> Buildings = new List<CityBuilding>();
     }
 

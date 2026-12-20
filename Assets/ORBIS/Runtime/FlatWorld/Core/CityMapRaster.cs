@@ -462,7 +462,7 @@ namespace Orbis.Flat
 
             // Keep roofs and yard equipment inside the paid parcel. Their
             // separate footprints replace the distant solid urban block tint.
-            void CountryRoof(CityBuilding b)
+            void CountryRoof(CityBuilding b,int period)
             {
                 var q=b.Footprint;
                 if(q==null || q.Length!=4)return;
@@ -480,7 +480,7 @@ namespace Orbis.Flat
                     CountryTrade.Forest=>(143,89,57),
                     CountryTrade.Pasture=>(159,108,61),
                     _=>b.Kind==CityBuildingKind.Hut?((byte)181,(byte)139,(byte)86):
-                        (b.RuralEra<0?old:b.RuralEra<=3)?((byte)180,(byte)116,(byte)89):((byte)147,(byte)140,(byte)130)
+                        (b.RuralEra<0?period<=3:b.RuralEra<=3)?((byte)180,(byte)116,(byte)89):((byte)147,(byte)140,(byte)130)
                 };
                 double tint=(FarmPlot.KeyOf(q)&3)*.043;
                 roof=Mix(roof,pale,tint);
@@ -559,7 +559,21 @@ namespace Orbis.Flat
                 lot.Buildings.Count==1 && lot.Buildings[0].UpgradeJob==0 && (lot.Buildings[0].Kind==CityBuildingKind.Market ||
                     CityLandmarkPlanner.AdaptedShop(lot.Buildings[0]));
 
+            bool Country(CityLot lot)=>lot.UpgradeVillage??rural;
             int blockAlpha = 246;
+            if(layout.UpgradeBlocks.Count>0)
+            {
+                // Strip and compact an adjoining block over three shifts.
+                // Road opening should not paint an entire district at once.
+                var future=layout.FutureEra<=3?soil:Mix(soil,((byte)198,(byte)194,(byte)184),.55);
+                foreach(var pad in layout.UpgradeBlocks)
+                {
+                    int course=layout.UpgradeGrading-pad.Start+1;
+                    if(course<1)continue;
+                    int density=Math.Min(3,course)*(pad.Paved?blockAlpha:240)/3;
+                    Fill(pad.Face,future,density,true,!pad.Paved);
+                }
+            }
             if(city.Era<=1 && city.Site.Twins.Length>0)
                 foreach(var wall in city.Walls)
                     if(!wall.Demolished && wall.Twins.Length>0)Fill(wall.Outline,beaten,104,true,true);
@@ -567,7 +581,7 @@ namespace Orbis.Flat
             foreach (var block in layout.Blocks) if(layout.PaveBlock(block))Fill(block, veil, blockAlpha, true);
             foreach (var lot in layout.Lots)
             {
-                if(rural && (lot.Zone==CityZone.Field || lot.Zone==CityZone.Park))CountryParcel(lot);
+                if(Country(lot) && (lot.Zone==CityZone.Field || lot.Zone==CityZone.Park))CountryParcel(lot);
                 else if (lot.Zone == CityZone.Park) Fill(lot.Outline, Park, 236, true);
                 else if (lot.Zone == CityZone.Tribe)
                 {
@@ -603,18 +617,18 @@ namespace Orbis.Flat
                 else if (lot.Frontage && CityLayout.HasYard(lot) && !ShopCourt(lot)) Fill(lot.Outline, veil, blockAlpha, true);
             }
             // far away, where single houses are not drawn, built lots read as a denser tone
-            if (!detail && !rural)
+            if (!detail && (!rural || layout.UpgradeExtent>0))
                 foreach (var lot in layout.Lots)
-                    if (lot.Buildings.Count > 0 && lot.Zone != CityZone.Park && lot.Zone != CityZone.Field && !ShopCourt(lot))
+                    if (!Country(lot) && lot.Buildings.Count > 0 && lot.Zone != CityZone.Park && lot.Zone != CityZone.Field && !ShopCourt(lot))
                         Fill(lot.Outline, Mix(veil, old ? ((byte)206, (byte)190, (byte)166) : ((byte)206, (byte)200, (byte)196), .36), 250, true);
             // A village has small measured yards around each farmhouse.
-            if (detail && !rural)
+            if (detail && (!rural || layout.UpgradeExtent>0))
             {
                 var yard = new CityPoint[4];
                 foreach (var lot in layout.Lots)
                     foreach (var b in lot.Buildings)
                     {
-                        if (b.Footprint == null || b.Footprint.Length != 4 || ShopCourt(lot) || !Yard(b.Kind, out var yardColour, out double margin, out int yardAlpha)) continue;
+                        if (Country(lot) || b.Footprint == null || b.Footprint.Length != 4 || ShopCourt(lot) || !Yard(b.Kind, out var yardColour, out double margin, out int yardAlpha)) continue;
                         // beaten earth is the local soil, packed pale
                         if (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Hut || b.Kind == CityBuildingKind.Longhouse
                             || b.Kind == CityBuildingKind.Store || b.Kind == CityBuildingKind.Kiln) { yardColour = beaten; yardAlpha = 250; }
@@ -693,7 +707,7 @@ namespace Orbis.Flat
             foreach(var work in layout.UpgradeRoads)
             {
                 var a=work.A;
-                var b=CityPoint.Lerp(a,work.B,work.Progress*.01);
+                var b=work.GradedEnd;
                 var across=(work.B-a).Normalized.Perp;
                 double r=Math.Min(work.HalfWidth,CityStreetInk.Radius(work.Kind,work.HalfWidth)*1.36);
                 Line(a,b,r,(140,111,81),.76,226);
@@ -712,14 +726,36 @@ namespace Orbis.Flat
             {
                 var corners=b.Footprint;
                 int level=b.Demolishing?4-b.Construction:b.Construction;
-                var timber=b.Demolishing?((byte)130,(byte)83,(byte)60):((byte)133,(byte)103,(byte)58);
-                var soil=level==1?((byte)192,(byte)147,(byte)103):level==2?
-                    ((byte)222,(byte)177,(byte)112):((byte)224,(byte)205,(byte)164);
-                if(b.Demolishing)soil=Mix(soil,(142,109,96),.35);
+                // A timber frame, a concrete podium and a stripped roof
+                // need different silhouettes at both map resolutions.
+                int style=(int)(b.UpgradeJob%11);
+                bool steel=b.Storeys>=4 || b.Kind is CityBuildingKind.Factory or CityBuildingKind.Warehouse;
+                var timber=b.Demolishing?((byte)129,(byte)72,(byte)50):steel?
+                    ((byte)93,(byte)105,(byte)115):((byte)132,(byte)96,(byte)61);
+                var raw=steel?((byte)165,(byte)157,(byte)140):((byte)183,(byte)143,(byte)108);
+                var shell=steel?((byte)183,(byte)184,(byte)173):((byte)207,(byte)167,(byte)115);
+                var roof=BuildingColour(b.Kind);
+                var baseCoat=level==1?raw:level==2?shell:Mix(roof,shell,.22);
+                var soil=Mix(baseCoat,style<6?((byte)125,(byte)106,(byte)87):((byte)242,(byte)231,(byte)203),
+                    .025*Math.Abs(style-5));
+                if(b.Demolishing)soil=Mix(soil,(143,87,70),.50);
                 Fill(corners,soil);
                 if(corners.Length!=4 || Math.Min(b.Width,b.Depth)<2.7*mpp)return;
                 Outline(corners,.25,timber,.50);
-                CityPoint At(double x,double z)=>corners[0]+(corners[1]-corners[0])*x+(corners[3]-corners[0])*z;
+                CityPoint At(double x,double z)=>corners[0]+(corners[1]-corners[0])*x+
+                    (corners[3]-corners[0])*((style&1)==0?z:1-z);
+                if(b.Demolishing)
+                {
+                    if(level>=2)
+                    {
+                        double end=level==3?.73:.38;
+                        Fill(new[]{At(.08,.08),At(.92,.08),At(.92,end-.14),At(.54,end),At(.08,end-.05)},roof);
+                        Line(At(.10,.16),At(.89,.16),.25,timber,.45);
+                    }
+                    Line(At(.15,.65),At(.38,.79),.37,(113,84,72),.49);
+                    Line(At(.52,.73),At(.86,.61),.39,(219,180,142),.54);
+                    return;
+                }
                 if(level==1)
                 {
                     Line(At(.14,.25),At(.86,.25),.32,(238,208,158),.46);
@@ -727,17 +763,19 @@ namespace Orbis.Flat
                 }
                 else
                 {
-                    var pale=level==2?((byte)255,(byte)220,(byte)156):((byte)250,(byte)237,(byte)206);
-                    for(int i=1;i<=3;i++)
+                    var pale=steel?((byte)222,(byte)230,(byte)228):((byte)239,(byte)213,(byte)171);
+                    int bays=Math.Clamp((int)(b.Width/3.5),2,5);
+                    for(int i=1;i<bays;i++)
                     {
-                        double x=i*.25;
+                        double x=(double)i/bays;
                         Line(At(x,.09),At(x,.91),.26,pale,.43);
                     }
                     Line(At(.07,.50),At(.93,.50),.26,timber,.43);
                     if(level==3)
                     {
-                        var panel=new[]{At(.08,.08),At(.92,.08),At(.92,.48),At(.08,.48)};
-                        Fill(panel,Mix(BuildingColour(b.Kind),soil,.31));
+                        double covered=.49+.034*(style%6);
+                        var panel=new[]{At(.08,.08),At(.92,.08),At(.92,covered),At(.08,covered)};
+                        Fill(panel,Mix(roof,steel?((byte)107,(byte)123,(byte)139):((byte)158,(byte)98,(byte)69),.32));
                     }
                 }
             }
@@ -845,8 +883,9 @@ namespace Orbis.Flat
                         // Damage is an overprint strictly inside the footprint.
                         if (b.Facility != null) continue;
                         if(b.UpgradeJob!=0){BuildingWork(b);continue;}
-                        if(!detail && !rural)continue;
-                        if(rural && b.Construction==0){CountryRoof(b);continue;}
+                        if(!detail && !Country(lot))continue;
+                        int era=lot.UpgradeEra??city.Era;
+                        if(Country(lot) && b.Construction==0){CountryRoof(b,era);continue;}
                         if (b.Kind == CityBuildingKind.Pen || b.Kind == CityBuildingKind.Hearth) { Outline(b.Footprint, .3, BuildingColour(b.Kind), .5); continue; }
                         if (b.Construction > 0)
                         {
@@ -854,7 +893,7 @@ namespace Orbis.Flat
                             Outline(b.Footprint, .55, (130, 92, 62), .65);
                             continue;
                         }
-                        if(city.Era>=4 && b.Storeys>=4 && b.Footprint?.Length==4 &&
+                        if(era>=4 && b.Storeys>=4 && b.Footprint?.Length==4 &&
                            (b.Landmark!=CityLandmarkKind.None || CityLandmarkPlanner.AdaptedShop(b) ||
                             b.Kind is CityBuildingKind.Highrise or CityBuildingKind.Slab or CityBuildingKind.Midrise))
                         {

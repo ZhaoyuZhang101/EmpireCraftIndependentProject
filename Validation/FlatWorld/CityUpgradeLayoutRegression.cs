@@ -112,7 +112,8 @@ internal static class CityUpgradeLayoutRegression
             foreach(byte value in img)hash=unchecked(hash*31+value);
             prints.Add(hash);
         }
-        Check(courses.SequenceEqual(new[]{1,2,3}) && removal.SequenceEqual(courses),"in-place demolition and rebuild");
+        Check(removal.SequenceEqual(new[]{1,2,3}) && courses.SequenceEqual(courses.OrderBy(x=>x)) &&
+            courses.Distinct().SequenceEqual(removal) && courses.Count>3,"in-place demolition and extended rebuild");
         Check(prints.Count>=9 && works>0,"stagnant map or missing civil works");
         Console.WriteLine($"Upgrade block {prints.Count} distinct maps, {works} road observations, in-place 3+3 courses");
     }
@@ -184,9 +185,48 @@ internal static class CityUpgradeLayoutRegression
             $"working={distinct} idle={string.Join(",",idle)}");
     }
 
+    static void CheckSmallTenders()
+    {
+        var old=Vacant();var next=Vacant();
+        var p=new CityPoint(0,21);var axis=new CityPoint(1,0);
+        var house=new CityBuilding{Kind=CityBuildingKind.House,Centre=p,Width=12,Depth=10,Axis=axis,
+            Footprint=CityGeometry.Quad(p,axis,6,5)};
+        var lot=new CityLot{Zone=CityZone.Old,Outline=house.Footprint.ToList()};
+        lot.Buildings.Add(house);next.layout.Lots.Add(lot);
+        foreach(int count in new[]{Steps,96,120,Steps})
+        {
+            float prior=-1;
+            for(int day=1;day<count;day++)
+            {
+                var stage=CityLayout.StageUpgrade(old.city,old.layout,next.city,next.layout,day,count);
+                var b=Houses(stage.layout).Single();
+                float fraction=b.UpgradeProgress((day+.5f)/count);
+                Check(b.UpgradeJob>0 && b.Construction==1+(day-1)*3/(count-1) &&
+                    fraction>prior && fraction<1,"single cottage finished between deliveries or repeated a shift");
+                prior=fraction;
+                Check(ReferenceEquals(stage.city,day<CityLayout.OpenUpgradeRoadsAt(count)?old.city:next.city),
+                    "fine clock changed the street handover");
+            }
+            var final=CityLayout.StageUpgrade(old.city,old.layout,next.city,next.layout,count,count);
+            Check(Houses(final.layout).Single()==house && house.Construction==0,"single cottage not delivered");
+        }
+
+        var radial=Vacant();
+        foreach(int sign in new[]{-1,1})
+        {
+            var a=new CityPoint(23.47,-9.72)*sign;var b=new CityPoint(24.92,-4.96)*sign;
+            radial.city.Graph.Insert(a,b,StreetClass.Lane,1);
+        }
+        var roads=CityLayout.StageUpgrade(old.city,old.layout,radial.city,radial.layout,9,Steps).layout.UpgradeRoads;
+        Check(roads.Count==2 && roads.Select(r=>r.UpgradeJob).Distinct().Count()==2 &&
+            roads.All(r=>(r.GradedEnd-r.B).Length<1e-6),"opposite radial streets shared one crew address");
+        Console.WriteLine("Upgrade single cottage 23/95/119 paid shifts, mirrored road orders distinct");
+    }
+
     internal static void Run()
     {
         CheckBlock();
+        CheckSmallTenders();
         var village=Plan(1,500,village:true);
         var town=Plan(2,1800);
         var expanded=Plan(2,3600);
