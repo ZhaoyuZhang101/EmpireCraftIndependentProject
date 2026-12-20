@@ -3,6 +3,12 @@ using Orbis.Flat;
 
 internal static class PioneerStageRegression
 {
+    sealed class Plain:ICityTerrain
+    {
+        public bool IsWater(double x,double y)=>false;
+        public bool IsSteep(double x,double y)=>false;
+    }
+
     internal static void Run()
     {
         int n=0;
@@ -45,6 +51,38 @@ internal static class PioneerStageRegression
                 previous=(int)p.Stage;
             }
         }
-        Console.WriteLine($"Pioneer stages: {n:N0} checks passed · 新营地 → 聚落 → 小村 → 村庄 → 集镇 → 小城 → 大城 → 都市");
+        var city=new CitySite{Seed=731,HalfExtent=540,Terrain=new Plain()};
+        var tower=new CityContractSource(CityContractLedger.Modern,491,0);
+        var ring=new CityContractSource(CityContractLedger.Expansion,491,4);
+        var infill=new CityContractSource(CityContractLedger.Reclaimed,491,4);
+        var home=new CityContractSource(CityContractLedger.Core,491,0);
+        CityConstructionBook Book(bool reserve,CityContractSource last,int phase=1)=>new(new[]{
+            new CityContract(CityBuildingKind.House,0,false,home),
+            new CityContract(CityBuildingKind.Workshop,2,reserve,ring),
+            new CityContract(CityBuildingKind.House,3,reserve,infill),
+            new CityContract(CityBuildingKind.Highrise,phase,false,last)
+        },5100,1);
+        var first=Book(true,tower);
+        var next=Book(false,tower);
+        Check(first.Count==2 && first.Finished==1 && next.Count==4 && next.Active==3,"reserved lot was charged");
+        Check(first.Signature!=Book(true,new CityContractSource(CityContractLedger.Modern,491,5)).Signature &&
+            first.Signature!=Book(true,new CityContractSource(CityContractLedger.Modern,392,0)).Signature,
+            "new tenant inherited a stale plan");
+        Check(first[1].Source.Job==next[3].Source.Job && tower.Job!=home.Job && ring.Job!=infill.Job,
+            "receipt collided or depended on the compacted address");
+        var old=CityGrowth.FromContracts(city,first,5).Frontages[1];
+        for(int phase=0;phase<=3;phase++)
+        {
+            var now=CityGrowth.FromContracts(city,Book(false,tower,phase),5).Frontages;
+            Check(now.Count==4 && now[1].ContractSource.Job==ring.Job && now[2].ContractSource.Job==infill.Job,
+                "independent ledgers collapsed into one building");
+            var site=now[3];
+            Check(site.Construction==phase && site.ContractIndex==3 && old.ContractIndex==1 &&
+                site.ContractSource.Job==old.ContractSource.Job && old.ContractSource.Job==tower.Job &&
+                site.FrontageSlot==old.FrontageSlot && site.Centre.Equals(old.Centre) && site.Axis.Equals(old.Axis),
+                "paying earlier gaps displaced a working tower");
+        }
+        Check(default(CityContractSource).Job==0,"an unsigned parcel issued a work order");
+        Console.WriteLine($"Pioneer stages: {n:N0} checks passed · 新营地 → 聚落 → 小村 → 村庄 → 集镇 → 小城 → 大城 → 都市 · 4 ledgers, paid index 1→3");
     }
 }
