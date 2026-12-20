@@ -349,6 +349,7 @@ namespace Orbis.Flat
             Check(service.Queries==1 && view.Riders.Count==0,"first route request");
             await Frames(1);
             int first=Time.frameCount-start;
+            if(service.Lines.Count!=1)Report($"REJECT frame=+{first} {view.ReportBuses()}");
             Check(service.Lines.Count==1,"the paused timetable did not open exactly one service");
             float length=service.Lines[0].Length;
             int slots=Math.Clamp((int)(length/47),3,6);
