@@ -30,6 +30,7 @@ namespace Orbis.Flat
         internal static void ReleaseCache()
         {
             if (--owners != 0) return;
+            LabourPose.DropStage();
             assets?.Release();
             assets = null;
         }

@@ -139,7 +139,11 @@ namespace Orbis.Flat
         // deliberately have smaller footprints even in an industrial country.
         void AddCandidate(TownSite site)=>candidates.Add((site,Math.Max(CityViewBuilder.EraOf(site),CityMapLayer.PreviewEra)));
 
-        public TownGatheringMapLayer(Transform parent) => root = TownDemoView.Child(parent, "城外作业队");
+        public TownGatheringMapLayer(Transform parent)
+        {
+            root=TownDemoView.Child(parent,"城外作业队");
+            LabourPose.Stage();
+        }
 
         public void Draw(EmpireWorld world, IReadOnlyList<TownSite> sites, FlatScrollNavigator nav, Camera camera,
             PlanetLocation center, float radius, float tileAngle, double calendarDay, bool advancing)

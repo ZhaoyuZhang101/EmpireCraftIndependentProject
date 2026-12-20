@@ -74,7 +74,7 @@ namespace Orbis.Flat
                     HairMesh hair = null;
                     if (appearance != 0)
                     {
-                        if (identityBytes == null) LoadIdentities();
+                        if (identityCache == null) LoadIdentities();
                         var outfit = identityOutfits[(family, appearance)];
                         using var style = IdentityData(outfit.HairOffset, outfit.HairSize);
                         hair = new HairMesh(style);

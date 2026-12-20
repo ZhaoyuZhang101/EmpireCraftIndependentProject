@@ -21,7 +21,8 @@ namespace Orbis.Flat
             // A street view owns at most twelve residents. Keep two former crews'
             // unused meshes warm; active civilian and uniform meshes always remain live.
             const int SpareIdentityMeshes = 24;
-            private byte[] identityBytes;
+            TextAsset identityFile;
+            byte[] identitySlice;
             private float[] shapeHeights;
             private Vector3[][] bodyShapes;
             private Dictionary<(string, int), IdentityOutfit> identityOutfits;
@@ -85,12 +86,39 @@ namespace Orbis.Flat
                 return count;
             }
 
+            TextAsset IdentityFile()
+            {
+                if(!identityFile)identityFile=Resources.Load<TextAsset>(ResourcePath+"ResidentIdentities");
+                if(!identityFile)throw new InvalidOperationException("Missing town resident identity wardrobe.");
+                return identityFile;
+            }
+
             private void LoadIdentities()
             {
-                var file = Resources.Load<TextAsset>(ResourcePath + "ResidentIdentities");
-                if (!file) throw new InvalidOperationException("Missing town resident identity wardrobe.");
-                var bytes = file.bytes;
-                using var reader = new BinaryReader(new MemoryStream(bytes, false));
+                // The variable-length directory is only 18 KiB in the
+                // current wardrobe. Keep the native source, without also
+                // retaining a managed copy of every family's geometry.
+                var source=IdentityFile().GetData<byte>();
+                int window=Math.Min(32768,source.Length);
+                for(;;)
+                {
+                    var header=new byte[window];
+                    Unity.Collections.NativeArray<byte>.Copy(source,header,window);
+                    try
+                    {
+                        using var reader=new BinaryReader(new MemoryStream(header,false));
+                        ReadIdentities(reader);
+                        return;
+                    }
+                    catch(EndOfStreamException) when(window<source.Length)
+                    {
+                        window=Math.Min(source.Length,window*2);
+                    }
+                }
+            }
+
+            void ReadIdentities(BinaryReader reader)
+            {
                 int count=ReadShapes(reader);
                 var records = new Dictionary<(string, int), IdentityOutfit>(count);
                 for (int i = 0; i < count; i++)
@@ -110,12 +138,11 @@ namespace Orbis.Flat
                 identityOutfits = records;
                 identityCache = new Dictionary<(string, int, TownGuardRole), IdentityLease>();
                 unusedIdentities = new LinkedList<IdentityLease>();
-                identityBytes = bytes;
             }
 
             public IdentityLease AcquireIdentity(string family, int look, TownGuardRole role)
             {
-                if (identityBytes == null) LoadIdentities();
+                if (identityCache == null) LoadIdentities();
                 var key = (family, look, role);
                 if (!identityCache.TryGetValue(key, out var lease))
                 {
@@ -143,9 +170,22 @@ namespace Orbis.Flat
                 return lease;
             }
 
+            // As with geometryBatch, readers run serially during main
+            // thread mesh creation. Reuse the largest single packed range.
+            byte[] ReadIdentityRange(int offset,int length)
+            {
+                var source=IdentityFile().GetData<byte>();
+                if(offset<0 || length<=0 || offset>source.Length-length)
+                    throw new InvalidDataException("Truncated resident wardrobe.");
+                if(identitySlice==null || identitySlice.Length<length)
+                    identitySlice=new byte[Math.Max(65536,length)];
+                Unity.Collections.NativeArray<byte>.Copy(source,offset,identitySlice,0,length);
+                return identitySlice;
+            }
+
             private BinaryReader IdentityData(int offset, int length)
             {
-                var stream = new MemoryStream(identityBytes, offset, length, false);
+                var stream = new MemoryStream(ReadIdentityRange(offset,length),0,length,false);
                 return new BinaryReader(new BufferedStream(new DeflateStream(stream, CompressionMode.Decompress), 32768));
             }
 

@@ -66,23 +66,37 @@ namespace Orbis.Flat
         }
         internal static void Grip(LabourCycle job,Vector4 frames,out Vector3 point,out Quaternion rotation)
         {
-            ref readonly var a=ref Atlas.keys[(int)frames.x];
-            ref readonly var b=ref Atlas.keys[(int)frames.y];
+            var keys=Atlas.Keys;
+            ref readonly var a=ref keys[(int)frames.x];
+            ref readonly var b=ref keys[(int)frames.y];
             point=Vector3.LerpUnclamped(a.PropPosition(job),b.PropPosition(job),frames.z);
             rotation=Quaternion.SlerpUnclamped(a.Tool,b.Tool,frames.z);
         }
         internal static Matrix4x4 Attachment(Vector4 pair,int handle)
         {
-            var a=Atlas.keys[(int)pair.x].Motor(handle);
-            var b=Atlas.keys[(int)pair.y].Motor(handle);
+            var keys=Atlas.Keys;
+            var a=keys[(int)pair.x].Motor(handle);
+            var b=keys[(int)pair.y].Motor(handle);
             for(int i=0;i<3;i++)a.SetRow(i,Vector4.LerpUnclamped(a.GetRow(i),b.GetRow(i),pair.z));
             return a;
         }
-        internal static LabourPose At(LabourCycle job,int frame) => Atlas.keys[Index(job,frame)];
+        internal static LabourPose At(LabourCycle job,int frame) => Atlas.Keys[Index(job,frame)];
 
         static class Atlas
         {
-            internal static readonly LabourPose[] keys=Build();
+            // Publish only a complete table. The foreground never waits
+            // on the background job's static constructor.
+            static LabourPose[] table;
+            internal static LabourPose[] Keys
+            {
+                get
+                {
+                    var ready=System.Threading.Volatile.Read(ref table);
+                    if(ready!=null)return ready;
+                    var own=Build();
+                    return System.Threading.Interlocked.CompareExchange(ref table,own,null)??own;
+                }
+            }
             static LabourPose[] Build()
             {
                 var table=new LabourPose[Count];
@@ -437,16 +451,59 @@ namespace Orbis.Flat
             }
         }
 
+        // Prepare one immutable pose table. This worker only packs
+        // thread-safe rig maths, never a texture, actor or simulation clock.
+        // A direct jump is allowed to win the race and fill the texture
+        // itself. A discarded result has no route back into a later world.
+        sealed class Preparation
+        {
+            internal volatile bool Discarded;
+            internal volatile Rows[] Ready;
+            internal void Run()
+            {
+                if(Discarded)return;
+                var rows=new Rows[Channels*Count];
+                Pack(rows,this);
+                if(!Discarded)Ready=rows;
+            }
+        }
+        static Preparation preparation;
+
+        internal static void Stage()
+        {
+            if(preparation!=null || SystemInfo.processorCount<6 || SystemInfo.systemMemorySize<8192)return;
+            var job=preparation=new Preparation();
+            _=System.Threading.Tasks.Task.Run(job.Run);
+        }
+
+        internal static void DropStage()
+        {
+            if(preparation==null)return;
+            preparation.Discarded=true;
+            preparation=null;
+        }
+
         internal static Texture2D Bake()
         {
             var tex=new Texture2D(3*Channels,Count,TextureFormat.RGBAHalf,false,true)
                 {name="Han RT · trades",hideFlags=HideFlags.HideAndDontSave,
                  wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Point,anisoLevel=0};
             var pixels=tex.GetPixelData<Rows>(0);
+            var ready=preparation?.Ready;
+            DropStage();
+            if(ready!=null)pixels.CopyFrom(ready);
+            else Pack(pixels.AsSpan(),null);
+            tex.Apply(false,true);
+            return tex;
+        }
+
+        static void Pack(Span<Rows> pixels,Preparation job)
+        {
             int offset=0;
             var identity=new Rows(Matrix4x4.identity);
-            foreach(var pose in Atlas.keys)
+            foreach(var pose in Atlas.Keys)
             {
+                if(job!=null && job.Discarded)return;
                 var chest=new Rows(pose.trunk);
                 var head=new Rows(pose.neck);
                 var belt=new Rows(pose.lower);
@@ -462,8 +519,6 @@ namespace Orbis.Flat
                         _=>identity
                     };
             }
-            tex.Apply(false,true);
-            return tex;
         }
     }
 
