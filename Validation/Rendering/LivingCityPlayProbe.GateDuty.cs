@@ -144,6 +144,17 @@ namespace Orbis.Flat
 
         internal bool GateOccupied(int face)=>ClearingDoor(1<<face);
 
+        // Match the actual leading cart submitted for rendering, not a
+        // waiting clock at another entrance that happened to be nearby.
+        internal TownCrowdResident LeadCart(CityPoint gate,bool waiting)
+        {
+            if(MarketCartsDrawn==0 || !marketGates.TryGetValue(gate,out var entry) || entry.Lane.Carts==0)return null;
+            var step=entry.Visits[0].Last;
+            if(!step.Visible || step.Returning || step.Waiting!=waiting)return null;
+            var position=entry.Lane.Point(step.Distance);
+            return (FirstMarketCart-P(position,GateDeck(position,.061f))).sqrMagnitude<.0001f ? entry.Trades[0] : null;
+        }
+
         // The ordinary city preview has no scripted garrison. An empty
         // post is correct when the field army is elsewhere.
         internal int VerifyWatchRoll()
@@ -280,15 +291,17 @@ namespace Orbis.Flat
 
         // A historic gate can have an alley with no room for an axle.
         // Run its real survey and a separate three-cart road in all cases.
-        static async Task CheckMarketDay(LivingCitySurface view,float ppt)
+        static async Task CheckMarketDay(LivingCitySurface view)
         {
             var roads=view.Rings.Where(r=>r.Rank==0)
                 .SelectMany(r=>r.Portals.Where(g=>view.DutyGate(r,g)).Select(g=>view.MarketApproach(r,g)))
                 .Where(l=>l.Available).OrderByDescending(l=>l.Carts).ToArray();
+            var actual=await FindMarketTraffic();
+            Check(actual.Carts>0,"no rendered morning cart on a surveyed gate road");
             int ticks=0,admitted=0,declined=0;
             // Include one road shorter than the second waiting place
             // and another too short for a single parked cart.
-            foreach(var lane in roads.Take(1)
+            foreach(var lane in roads.Take(1).Append(actual)
                 .Append(new CityWatchApproach(default,new CityPoint(1,0),11.04,24.84,3.4))
                 .Append(new CityWatchApproach(default,new CityPoint(1,0),5.52,9.66,4.1))
                 .Append(new CityWatchApproach(default,new CityPoint(1,0),5.52,5.52,1.44)))
@@ -335,40 +348,97 @@ namespace Orbis.Flat
             }
             Check(admitted>0 && declined>0,"untested market closure");
             Report($"MARKET days=2 measured={roads.Length} capacity={roads.FirstOrDefault().Carts} " +
-                $"referenceRoads=3 ticks={ticks} admitted={admitted} turned={declined}");
-            if(roads.Length==0 || roads[0].Carts==0)return;
-            var target=roads[0].Point(roads[0].Park);
-            await CentreOn(site.Offset(new Vector2((float)target.X,(float)target.Y)*CityViewTerrain.TownMetresPerCityMetre),ppt*15);
-            var town=view.Town;
-            int stage=town.NightStageOverride;
-            double day=town.GameDay;
-            bool preview=town.WatchClockPreview;
-            double midnight=Math.Floor(day)+1-site.Location.Longitude/(2*Math.PI);
-            void Clock(double hour)
-            {
-                town.SampleNightWatch(midnight+hour/24,view.Frame.Radial);
-                view.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,1,town,.08f);
-            }
+                $"cartLane={actual.Carts} referenceRoads=3 ticks={ticks} admitted={admitted} turned={declined}");
+        }
+
+        // Use a separate, real trading town if the capital is all alleys.
+        // The cart must be drawn on the selected road in all three samples.
+        static async Task<CityWatchApproach> FindMarketTraffic()
+        {
+            var original=site;
+            int originalEra=CityMapLayer.PreviewEra;
+            double day=app.World.Day;
+            float angle=Mathf.PI*2/app.World.Width;
+            var catalogue=new TownSiteCatalog(demo.Empire);
+            catalogue.Refresh();
             try
             {
-                town.NightStageOverride=0;town.WatchClockPreview=true;
-                Clock(5.65);
-                int waiting=view.WaitingCarts;
-                var station=view.FirstMarketCart;
-                if(waiting>0)Shot("gate-duty-market-line");
-                Clock(6.01);Clock(6.32);
-                float distance=Vector3.Distance(view.FirstMarketCart,station);
-                Report($"MARKET rendered waiting={waiting} moving={view.MarketCartsDrawn-view.WaitingCarts} delta={distance:F2}");
-                if(waiting>0)
+                foreach(var (key,era) in new[]{(53,2),(4,2),(5,1),(53,3),(4,3)})
                 {
-                    Check(view.MarketCartsDrawn>0 && distance>.4f,"observed cart did not enter after dawn");
-                    Shot("gate-duty-market-admission");
+                    site=catalogue.Sites.FirstOrDefault(s=>s.Key==key);
+                    if(site==null)continue;
+                    CityMapLayer.PreviewEra=era;
+                    double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                    app.World.Day+=noon-Math.Floor(noon);
+                    float ppt=angle/site.Scale;
+                    await CentreOn(site.Location,ppt*6);
+                    await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==key && demo.Streets.Paved &&
+                        demo.Streets.StreetsOpaque && demo.Streets.Plan?.Era==era,"cart road "+key,80);
+                    var view=demo.Streets;
+                    var town=view.Town;
+                    if(town==null)continue;
+                    bool Focused()=>demo.InStreets && view.Site?.Key==key && view.Town==town && view.Plan?.Era==era;
+                    await Frames(48);
+                    if(!Focused())continue;
+                    var roads=view.Rings.Where(r=>r.Rank==0).SelectMany(r=>r.Portals.Where(g=>view.DutyGate(r,g))
+                        .Select(g=>(gate:g,lane:view.MarketApproach(r,g)))).Where(x=>x.lane.Carts>0)
+                        .OrderByDescending(x=>x.lane.Carts).ToArray();
+                    Report($"MARKET search site={key} era={era} roads={roads.Length}");
+                    foreach(var (gate,lane) in roads)
+                    {
+                        var target=lane.Point(lane.Park-.6);
+                        await CentreOn(site.Offset(new Vector2((float)target.X,(float)target.Y)*
+                            CityViewTerrain.TownMetresPerCityMetre),ppt*16);
+                        if(!Focused())break;
+                        int stage=town.NightStageOverride,bit=1<<gate.Face;
+                        double time=town.GameDay;
+                        double midnight=Math.Floor(time)+1-site.Location.Longitude/(2*Math.PI);
+                        bool preview=town.WatchClockPreview,ordered=false;
+                        void Clock(double hour)
+                        {
+                            town.SampleNightWatch(midnight+hour/24,view.Frame.Radial);
+                            view.Tick(nav,demo.CityMaps,site,angle,1,town,.08f);
+                        }
+                        try
+                        {
+                            town.NightStageOverride=0;town.WatchClockPreview=true;
+                            Clock(5.65);
+                            var driver=view.LeadCart(gate.Centre,true);
+                            if(driver==null || view.WaitingCarts<=0)continue;
+                            int waiting=view.WaitingCarts;
+                            var station=view.FirstMarketCart;
+                            Check((view.BlockMask&bit)!=0,"unreserved gate before dawn");
+                            Shot("gate-duty-market-line");
+                            Clock(6.01);Clock(6.12);
+                            Check((view.BlockMask&bit)==0 && view.LeadCart(gate.Centre,false)==driver,
+                                "market gate did not release the waiting driver");
+                            float first=Vector3.Distance(station,view.FirstMarketCart);
+                            Check(first>.4f && view.GateOccupied(gate.Face),"cart did not start its approach");
+                            ordered=view.ToggleGate(gate.Face);
+                            Check(ordered,"gate order while a market cart was crossing");
+                            Clock(6.32);
+                            Check((view.BlockMask&bit)!=0 && view.GateMotion(gate.Face).CanCross &&
+                                view.LeadCart(gate.Centre,false)==driver,"cart vanished or gate closed on the cart");
+                            float distance=Vector3.Distance(station,view.FirstMarketCart);
+                            Check(Mathf.Abs(distance-4.8875f)<.1f,"gate order displaced the leading cart");
+                            Shot("gate-duty-market-admission");
+                            Report($"MARKET rendered site={key} era={era} section={gate.Section} capacity={lane.Carts} " +
+                                $"waiting={waiting} first={first:F2} closing={distance:F2} sameDriver=True");
+                            return lane;
+                        }
+                        finally
+                        {
+                            if(ordered)town.SetStreetOrder(gate.Face,false);
+                            town.WatchClockPreview=preview;town.NightStageOverride=stage;
+                            town.SampleNightWatch(time,nav.SurfaceMaterial.GetVector("_FlatSun"));
+                        }
+                    }
                 }
+                return default;
             }
             finally
             {
-                town.WatchClockPreview=preview;town.NightStageOverride=stage;
-                town.SampleNightWatch(day,nav.SurfaceMaterial.GetVector("_FlatSun"));
+                CityMapLayer.PreviewEra=originalEra;site=original;app.World.Day=day;
             }
         }
 
@@ -461,7 +531,6 @@ namespace Orbis.Flat
                 await Frames(2);
                 Check(view.CheckDuty(unit.id)==(0,0,0,0),"guard remained after annihilation");
                 Report($"DUTY #{unit.id} empty=0 supplied={supplied} marching=0 afterLoss={hurt} annihilated=0");
-                await CheckMarketDay(view,ppt);
             }
             finally
             {
@@ -469,6 +538,7 @@ namespace Orbis.Flat
                 units.AddRange(old);
                 if(state!=null)state.virtual_garrison=guard;
             }
+            await CheckMarketDay(view);
         }
     }
 }
