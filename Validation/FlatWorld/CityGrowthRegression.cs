@@ -906,9 +906,42 @@ internal static class CityGrowthRegression
         }
     }
 
+    // The clipped closing edge of this era-4 parcel is only two ULPs
+    // high. Treating that edge as an axis made both halves of every
+    // subdivision repeat the entire block and collapsed the house corners.
+    static void CheckClippedParcel()
+    {
+        var plot = new[]
+        {
+            new CityPoint(-13.15970162237014, -30.807320558653082),
+            new CityPoint(-67.20396317495322, -35.94519359415056),
+            new CityPoint(-99.64095420959259, -39.971196950947665),
+            new CityPoint(-97.05827395829843, -58.16632108209053),
+            new CityPoint(-93.36841860055809, -84.16155460989785),
+            new CityPoint(-87.92658181217378, -96.82080687460694),
+            new CityPoint(-22.01656410458861, -90.55488163073102),
+            new CityPoint(-13.15970162237014, -30.80732055865309)
+        };
+        CityGeometry.OrientedBox(plot, out var origin, out var axis, out var side, out double width, out double depth);
+        Check(Math.Abs(axis.Length - 1) < 1e-9 && Math.Abs(side.Length - 1) < 1e-9 &&
+            Math.Abs(CityPoint.Dot(axis, side)) < 1e-9 &&
+            Math.Abs(width - 86.960357) < 1e-5 && Math.Abs(depth - 58.641158) < 1e-5,
+            "a clipped corner collapsed the oriented parcel bounds");
+        var cut = origin + axis * (width * .5);
+        double area = Math.Abs(CityGeometry.SignedArea(plot));
+        double a = Math.Abs(CityGeometry.SignedArea(CityGeometry.ClipHalfPlane(plot, cut, axis)));
+        double b = Math.Abs(CityGeometry.SignedArea(CityGeometry.ClipHalfPlane(plot, cut, axis * -1)));
+        Check(a > 0 && b > 0 && a < area && b < area && Math.Abs(a + b - area) < 1e-6,
+            "parcel split duplicated or lost land");
+        var roof = CityGeometry.Quad(CityGeometry.Centroid(plot), axis, 4.7, 4.8);
+        Check(CityGeometry.ContainsQuad(plot, roof) && Math.Abs(CityGeometry.SignedArea(roof) - 9.4 * 9.6) < 1e-6,
+            "a clipped parcel lost its house footprint");
+    }
+
     public static void Run(string outDir)
     {
         var started = DateTime.UtcNow;
+        CheckClippedParcel();
         CheckFrontageGaps();
         CityBoulevardRegression.StreetSafety();
         GateRunout();

@@ -151,7 +151,12 @@ namespace Orbis.Flat
             if (hull.Count < 3) return;
             for (int i = 0; i < hull.Count; i++)
             {
-                CityPoint u = (hull[(i + 1) % hull.Count] - hull[i]).Normalized, v = u.Perp;
+                CityPoint u = (hull[(i + 1) % hull.Count] - hull[i]).Normalized;
+                // Clipping can leave two almost identical corners on the hull.
+                // A zero direction projects every point to the same place and
+                // would win the minimum-area search even on a wide parcel.
+                if (u.X == 0 && u.Y == 0) continue;
+                CityPoint v = u.Perp;
                 double minU = double.MaxValue, maxU = double.MinValue, minV = double.MaxValue, maxV = double.MinValue;
                 foreach (var q in hull)
                 {
