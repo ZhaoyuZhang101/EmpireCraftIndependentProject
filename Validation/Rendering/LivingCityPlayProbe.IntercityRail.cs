@@ -1140,12 +1140,12 @@ namespace Orbis.Flat
             Check(first==loaded,"reloading the same campaign moved a surveyed railway");
             CityMapLayer.PreviewEra=-1;
             Report("REOPEN island rail geometry stable");
-            await CheckLiveIsland(slot,keys);
+            await CheckLiveIsland(slot,keys,centre);
         }
 
         // A real research advance preserves a different street history
         // from a forced era preview, even when the cities have equal eras.
-        static async Task CheckLiveIsland(string slot,int[] keys)
+        static async Task CheckLiveIsland(string slot,int[] keys,PlanetLocation centre)
         {
             await RestoreCampaign(slot,false);
             site=demo.FindSiteForCity(53);
@@ -1181,6 +1181,15 @@ namespace Orbis.Flat
                         (actual.City.PassengerTerminal.Stop-stop.Stop).Length<.01,"stale live island plan "+k);
                     WriteCase(demo.FindSiteForCity(k),actual,live);
                     Report($"LIVE #{k} era={actual.Era} pop={actual.Population} graph={actual.City.Graph.Encode().Length} stop={actual.City.Station}");
+                }
+                if(site.District!=null)
+                {
+                    // At district scale the far platform lies outside the
+                    // viewport when centred on the terminus. Retain both
+                    // views and measure all three signs at the same zoom.
+                    Shot("rail-delta-live-terminal");
+                    await CentreOn(centre,84);
+                    await Frames(30);
                 }
                 Shot("rail-delta-live");
                 Report("LIVE "+roads.PassengerDigest(keys,out int active,out int absent,out int missing));

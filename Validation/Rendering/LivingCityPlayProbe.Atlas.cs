@@ -166,6 +166,8 @@ namespace Orbis.Flat
                         await Frames(5);
                         Report($"CONNECTING chart scale {initial:F4} -> {win.WindowView.Scale:F4}, centre={win.WindowView.Centre}");
                         Save("atlas-connections");
+                        Check(win.PrintedRailSurvey!=null,"atlas has no printed passenger lines");
+                        VerifyDistrictTrunks(demo.Roads,true,win.PrintedRailSurvey);
                     }
                     foreach(int key in adjacent)
                     {

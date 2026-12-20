@@ -7,6 +7,14 @@ using System.Linq;
 using System.Threading.Tasks;
 using EmpireCraft.Core;
 
+namespace EmpireCraft.UI
+{
+    internal sealed partial class CityPanoramaWindow
+    {
+        internal Orbis.Flat.TownRoadNetwork.ChartTraffic PrintedRailSurvey=>printedTraffic;
+    }
+}
+
 namespace Orbis.Flat
 {
     internal sealed partial class TownSiteCatalog
@@ -23,11 +31,13 @@ namespace Orbis.Flat
         // Compare the finished train paths, including the real turnouts
         // after spherical rounding. A 0.009-tile tolerance used to represent
         // half a metre. At district scale it would hide two parallel rails.
-        internal int JointRailMetres(int first,int second,int terminus,out double worst)
+        internal int JointRailMetres(int first,int second,int terminus,out double worst,ChartTraffic edition=null)
         {
             var town=railSites[terminus];
-            var a=ActiveIslandRail(first,terminus);
-            var b=ActiveIslandRail(second,terminus);
+            TownMapRoad PathTo(int peer)=>edition==null?ActiveIslandRail(peer,terminus):
+                edition.Lines.TryGetValue((Math.Min(peer,terminus),Math.Max(peer,terminus)),out var road)?road:null;
+            var a=PathTo(first);
+            var b=PathTo(second);
             if(a==null || b==null)throw new InvalidOperationException("missing junction "+terminus);
             CityPoint Point(TownMapRoad route,int peer,double metres)
             {
@@ -91,11 +101,11 @@ namespace Orbis.Flat
             finally { TownSiteCatalog.HistoricalRailScale=false; }
         }
 
-        static void VerifyDistrictTrunks(TownRoadNetwork roads,bool live)
+        static void VerifyDistrictTrunks(TownRoadNetwork roads,bool live,TownRoadNetwork.ChartTraffic edition=null)
         {
             foreach(var (town,first,second,minimum) in new[]{(53,5,28,5d),(28,5,53,1.50),(5,28,53,1.40)})
             {
-                int metres=roads.JointRailMetres(first,second,town,out var drift);
+                int metres=roads.JointRailMetres(first,second,town,out var drift,edition);
                 var stop=demo.CityMaps.Access(town).Railway;
                 Report($"DISTRICT JOINT #{town} shared={metres}m deviation={drift:F4}m termini={stop.PositiveTerminus}/{stop.NegativeTerminus} full branches clear");
                 if(!live)
@@ -104,6 +114,7 @@ namespace Orbis.Flat
                     Check(metres>=Math.Min(CityRailTerminal.StraightLead-2,Math.Max(stop.PositiveReach,stop.NegativeReach)-2),
                         "branch left the live terminal platform at "+town);
             }
+            if(edition!=null)return; // The atlas snapshot has no globe portal meshes.
             roads.CheckDistrictPortals();
             Report($"DISTRICT PORTALS distinct={roads.RailPortals}, guides={roads.ActiveTunnelInk().Count()}");
         }

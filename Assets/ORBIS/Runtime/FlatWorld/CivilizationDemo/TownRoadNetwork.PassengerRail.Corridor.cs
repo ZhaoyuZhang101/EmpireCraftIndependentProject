@@ -57,7 +57,8 @@ namespace Orbis.Flat
                     RegionalPassengerService.Approach(town,map,line));
             }
             if(left?.Covered==false && right?.Covered==false && line.Tiles.Count<=16 &&
-                (ShortRailTriangle(line,left,right) && LinkNearbyPlatforms(line,way,left,right,first,last,true,triangle:true) ||
+                (ShortRailTriangle(line,left,right) && (LinkDistrictTriangle(line,way,left,right,first,last) ||
+                    LinkNearbyPlatforms(line,way,left,right,first,last,true,triangle:true)) ||
                     LinkNearbyPlatforms(line,way,left,right,first,last,true) ||
                     LinkNearbyPlatforms(line,way,left,right,first,last,false) ||
                     LinkNearbyPlatforms(line,way,left,right,first,last,false,compact:true)))
@@ -380,6 +381,88 @@ namespace Orbis.Flat
             if(!current || count<2)return 0;
             double lead=Math.Min(unit*6.15,shortest*.968);
             return lead>(positive?terminal.PositiveReach:terminal.NegativeReach)+unit*.61?lead:0;
+        }
+
+        // At district scale the first regional bend can be kilometres
+        // from a stub station. Both departures use the same straight
+        // platform, circular bend and bisector of the two destinations.
+        // Only after that switch do we join the two terminal tangents.
+        // The timetable determines the common track even if the third
+        // station is off screen. The ordinary survey handles blocked land.
+        bool LinkDistrictTriangle(IntercityRailLink line,List<PlanetLocation> way,
+            CityRailTerminal a,CityRailTerminal b,int first,int last)
+        {
+            var from=railSites[line.A];
+            var to=railSites[line.B];
+            if(from.District==null || to.District==null || boundWorld==null)return false;
+            foreach(int tile in line.Tiles)
+                if(map.Water[tile]!=WaterKind.Land || map.Buildings[tile]==Structure.Bridge)return false;
+            double unit=angle/from.Scale;
+            double distance=Separation(way[0],way[way.Count-1])/from.Scale;
+            if(distance<unit*3 || distance>unit*13)return false;
+            if(!Throat(from,a,first,out var left) || !Throat(to,b,last,out var right))return false;
+            var start=RailLocal(from,left[left.Count-1]);
+            var end=RailLocal(from,right[right.Count-1]);
+            var u=(start-RailLocal(from,left[left.Count-2])).Normalized;
+            var v=(RailLocal(from,right[right.Count-2])-end).Normalized;
+            if((end-start).Length<unit*.45)return false;
+            for(int k=0;k<4;k++)
+            {
+                double radius=unit*(.343-.044*k);
+                if(!TangentRoute(start,end,u,v,radius,unit,from,way[0],way[way.Count-1],
+                    out var curve,out _,true))continue;
+                var join=new PlanetLocation[left.Count+right.Count+curve.Length-4];
+                left.CopyTo(join,0);
+                Array.Copy(curve,2,join,left.Count,curve.Length-4);
+                for(int i=0;i<right.Count;i++)join[join.Length-1-i]=right[i];
+                double length=0;
+                for(int j=1;j<join.Length;j++)length+=Separation(join[j-1],join[j]);
+                if(length>distance*from.Scale*1.62 || !ContinuousDryRail(line,join))continue;
+                way.Clear();way.AddRange(join);return true;
+            }
+            return false;
+
+            bool Throat(TownSite town,CityRailTerminal station,int sign,out List<PlanetLocation> arm)
+            {
+                arm=null;
+                if(!published.TryStation(town.Key,out var info))return false;
+                if(sign==0 || info.Degree!=2)return false;
+                var axis=station.Axis*sign;
+                var direction=default(CityPoint);
+                double cell=angle/town.Scale;
+                bool leftSide=false,rightSide=false;
+                double shortest=double.PositiveInfinity;
+                foreach(var pair in info.Services)
+                {
+                    var ptr=RegionalPassengerService.Approach(town,map,pair)-station.Stop;
+                    if(CityPoint.Dot(ptr,axis)<0)return false;
+                    double cross=CityPoint.Cross(axis,ptr.Normalized);
+                    leftSide|=cross>.10;rightSide|=cross<-.10;
+                    direction+=ptr.Normalized;
+                    shortest=Math.Min(shortest,ptr.Length);
+                }
+                if(direction.Length<.01)return false;
+                double reach=sign>0?station.PositiveReach:station.NegativeReach;
+                double lead=Math.Min(CityRailTerminal.StraightLead,reach);
+                if(lead<=0)return false;
+                arm=new List<PlanetLocation>(16){RailGeo(town,station.Stop)};
+                var origin=station.Stop+axis*lead;
+                arm.Add(RailGeo(town,origin));
+                double bend=Math.Atan2(CityPoint.Cross(axis,direction),CityPoint.Dot(axis,direction));
+                double radius=.30*cell;
+                var centre=origin+axis.Perp*(Math.Sign(bend)*radius);
+                int steps=(int)Math.Ceiling(Math.Abs(bend)/.10);
+                for(int i=1;i<=steps;i++)
+                    arm.Add(RailGeo(town,centre+(origin-centre).Rotate(bend*i/steps)));
+                var next=centre+(origin-centre).Rotate(bend);
+                // Leave room for the other station's throat and the pair
+                // of arcs between them. Branches on opposite sides of the
+                // platform axis can stay together farther from the bend.
+                double straight=leftSide && rightSide?
+                    Math.Min(2.2*cell,shortest*.57):Math.Min(1.5*cell,shortest*.45);
+                arm.Add(RailGeo(town,next+direction.Normalized*straight));
+                return true;
+            }
         }
 
         // Three stub stations on a short circuit share their approach curves.
