@@ -109,7 +109,8 @@ namespace Orbis.Flat
         static string SurveyTramTerminals(CityViewResult survey)
         {
             var lines=survey.Layout.PublishedLightRail.Lines;
-            int windows=0,piers=0,portals=0,skew=0;
+            int windows=0,piers=0,portals=0,skew=0,stable=0;
+            double arm=0;
             double closest=double.PositiveInfinity,bar=double.PositiveInfinity,longest=0;
             foreach(var route in lines)
             foreach(bool district in new[]{false,true})
@@ -119,10 +120,31 @@ namespace Orbis.Flat
                 var fit=LivingCitySurface.InspectTramFeet(lines,sheet.RailFeet,sheet.Crossings,sheet.Signals);
                 if(fit.piers==0 || fit.stripes==0 || fit.closest<CityLightRailPiers.Setback || fit.stop<2.5 || fit.longest>46)
                     throw new InvalidOperationException($"unsafe LRT terminal sheet {route.Number} at {stop.Point}");
+                foreach(var run in sheet.RailFeet)
+                foreach(var seat in run.Seats)arm=Math.Max(arm,Math.Abs(seat.Metres-seat.Foot));
+                if(district)
+                {
+                    var near=CityStreetPaving.Bake(survey.City,survey.Layout,stop.Point,510);
+                    var first=sheet.RailFeet[route.Number-1];
+                    var second=near.RailFeet[route.Number-1];
+                    var view=LivingCitySurface.InspectTramFeet(lines,near.RailFeet,near.Crossings,near.Signals);
+                    if(view.closest<CityLightRailPiers.Setback || view.stop<2.5 || view.longest>46)
+                        throw new InvalidOperationException("LRT collision on zoom");
+                    foreach(var seat in first.Seats)
+                    {
+                        if(CityPoint.Distance(route.At(seat.Metres),stop.Point)>260)continue;
+                        if(!second.Seats.Any(s=>s.Metres==seat.Metres && s.Foot==seat.Foot &&
+                            s.Skew==seat.Skew && s.Half==seat.Half))
+                            throw new InvalidOperationException($"LRT {route.Number} pier moved on zoom at {seat.Metres}");
+                        stable++;
+                    }
+                }
                 windows++;piers+=fit.piers;portals+=fit.portals;skew+=fit.skew;
                 closest=Math.Min(closest,fit.closest);bar=Math.Min(bar,fit.stop);longest=Math.Max(longest,fit.longest);
             }
+            if(stable==0)throw new InvalidOperationException("no observable LRT supports on zoom");
             return $"LRT terminal sheets={windows}, piers={piers}, portals={portals}, skew={skew}, " +
+                $"stable on zoom={stable}, longest cantilever={arm:F2}m, " +
                 $"nearest={closest:F3}m, stop clearance={bar:F3}m, max span={longest:F2}m";
         }
 

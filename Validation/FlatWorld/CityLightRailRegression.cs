@@ -215,9 +215,9 @@ internal static class CityLightRailRegression
 
     static CityLightRailPiers ValidateSeats(CityLightRail.Line line,CityStreetGraph graph,CityParcelIndex parcels,
         CityLightRail rail,List<(CityPoint a,CityPoint b)> stripes,CityParcelIndex joins,
-        List<(CityPoint a,CityPoint b)> bars=null)
+        List<(CityPoint a,CityPoint b)> bars=null,CityLightRailPiers prior=null)
     {
-        var fit=CityLightRailPiers.Fit(line,graph,stripes,joins,parcels,bars,rail);
+        var fit=CityLightRailPiers.Fit(line,graph,stripes,joins,parcels,bars,rail,prior);
         Check(fit.Seats.Length>0 && fit.Seats[0].Metres<=9 && line.Length-fit.Seats[^1].Metres<=9,
             $"unsupported terminal on {line.Number}, length {line.Length:F2}");
         double previous=-1;
@@ -318,6 +318,13 @@ internal static class CityLightRailRegression
         var fit=ValidateSeats(line,g,lots,null,stripes,null,bars);
         Check(fit.Seats.All(s=>s.Metres!=78 && s.Metres!=103),"unsafe original anchor accepted");
         Check(fit.Seats.Any(s=>!s.Portal),"no central piers on an unobstructed avenue");
+        var same=ValidateSeats(line,g,lots,null,stripes,null,bars,fit);
+        Check(same.Seats.SequenceEqual(fit.Seats),"unchanged crossing survey moved a footing");
+        var old=fit.Seats.First(s=>!s.Portal && s.Foot>110 && s.Foot<220);
+        var revised=new List<(CityPoint,CityPoint)>(stripes)
+            {(new CityPoint(old.Foot,-10),new CityPoint(old.Foot,10))};
+        var adjusted=ValidateSeats(line,g,lots,null,revised,null,bars,fit);
+        Check(!adjusted.Seats.Any(s=>!s.Portal && s.Foot==old.Foot),"cached pier at a new zebra");
         // A protected service strip occupies the centre for more than one
         // maximum span. Both legs of the transverse frame must be surveyed.
         var joins=new CityParcelIndex();
@@ -332,6 +339,11 @@ internal static class CityLightRailRegression
         var staggered=ValidateSeats(line,g,lots,null,stripes,joins,bars);
         Check(staggered.Seats.Any(s=>s.Portal && s.Metres>165 && s.Metres<219 &&
             Math.Abs(s.Skew)>2 && Math.Abs(s.Skew)<=11.5),"no skew portal on staggered approaches");
+        var skew=staggered.Seats.First(s=>s.Portal && Math.Abs(s.Skew)>2);
+        var left=line.At(skew.Foot)+skew.Wing(line.Along(skew.Foot));
+        var blocked=new List<(CityPoint,CityPoint)>(bars){(left,left+new CityPoint(0,3))};
+        var reseated=ValidateSeats(line,g,lots,null,stripes,joins,blocked,staggered);
+        Check(!reseated.Seats.Contains(skew),"cached portal leg at a new stop line");
         // Full-width protected aprons bound the terminal and a 54 m
         // double junction. The two actual bases must remain off the apron,
         // including when a short bracket carries the end of a girder.

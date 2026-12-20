@@ -28,8 +28,9 @@ namespace Orbis.Flat
         public readonly Seat[] Seats;
         public readonly (double Start,double End)[] Medians;
         public readonly double NominalSpan;
-        CityLightRailPiers(Seat[] seats,(double,double)[] medians,double nominal)
-        {Seats=seats;Medians=medians;NominalSpan=nominal;}
+        readonly CityLightRail.Line alignment;
+        CityLightRailPiers(CityLightRail.Line line,Seat[] seats,(double,double)[] medians,double nominal)
+        {alignment=line;Seats=seats;Medians=medians;NominalSpan=nominal;}
 
         public static CityLightRailPiers Fit(CityLightRail.Line line,CityStreetGraph graph,
             List<(CityPoint a,CityPoint b)> crossings,CityParcelIndex joins,CityParcelIndex lots,
@@ -135,21 +136,52 @@ namespace Orbis.Flat
                 begin=-1;
             }
 
+            // A district pan normally changes peripheral paint only. Recheck
+            // every old base, including both portal legs, against this sheet's
+            // actual stops, roads, parcels and newly accepted approaches. If
+            // they still fit, no new girder search is needed.
+            var prior=ReferenceEquals(corridorPlan?.alignment,line)?corridorPlan.Seats:null;
+            bool prefer=prior!=null && prior.Length>0;
+            if(prefer && StillClear())
+                return new CityLightRailPiers(line,(Seat[])prior.Clone(),medians.ToArray(),corridorPlan.NominalSpan);
+
+            bool StillClear()
+            {
+                int block=-1;
+                foreach(var seat in prior)
+                {
+                    int sample=(int)(seat.Foot/Pitch);
+                    if(sample<0 || sample>n)return false;
+                    if(sample/64!=block)
+                    {
+                        block=sample/64;
+                        Neighbourhood(block*32);
+                    }
+                    var p=line.At(seat.Foot);var axis=line.Along(seat.Foot);
+                    if(!seat.Portal)
+                    {
+                        if(!raised[sample] || !Anchor(p,axis,false))return false;
+                        continue;
+                    }
+                    var wing=seat.Wing(axis);
+                    if(!Anchor(p-wing,axis,false,true) || !Anchor(p+wing,axis,false,true))return false;
+                }
+                return true;
+            }
+
             // Keep the complete circular base outside the paved width.
             double portal=road+.62;
             double best=double.PositiveInfinity,nominal=0;
             var chain=new List<Seat>();
             var candidates=new List<Seat>(n);
             var offsets=new List<double>(n);
-            var prior=corridorPlan?.Seats;
-            bool prefer=prior!=null && prior.Length>0;
             bool skew=prefer && Array.Exists(prior,s=>s.Skew!=0);
             bool bracketed=prefer && Array.Exists(prior,s=>s.Foot!=s.Metres);
             if(!skew && !bracketed)Search(false);
             if(chain.Count==0)Search(true);
             if((chain.Count==0 || bracketed) && candidates.Count>0)Search(true,true);
             chain.Reverse();
-            return new CityLightRailPiers(chain.ToArray(),medians.ToArray(),nominal);
+            return new CityLightRailPiers(line,chain.ToArray(),medians.ToArray(),nominal);
 
             void Search(bool oblique,bool bracket=false)
             {
@@ -186,6 +218,8 @@ namespace Orbis.Flat
                     }
                     while(anchor+1<line.Supports.Count && d>(line.Supports[anchor]+line.Supports[anchor+1])*.5)anchor++;
                     double cost=line.Supports.Count>0?.047*Math.Abs(d-line.Supports[anchor]):0;
+                    // Avoid moving other bays for a remote change. The
+                    // preference applies to already validated sites only.
                     if(prefer)
                     {
                         while(known<prior.Length && prior[known].Metres<d)known++;
