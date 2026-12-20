@@ -49,6 +49,7 @@ internal static class CityBoulevardRegression
         CheckOccupiedWard();
         CheckIslandQuay();
         CheckWorkingQuay();
+        CheckRingWidths();
         NoEmptyRimEarLoops();
         CheckWardFronts();
         CheckVacantCorners();
@@ -210,6 +211,72 @@ internal static class CityBoulevardRegression
             if(city.JoinIslandQuays() || !bytes.SequenceEqual(g.Encode()) ||
                !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
                 throw new Exception("duplicate or unstable island access");
+        }
+    }
+
+    static void CheckRingWidths()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(string mode in new[]{"short","near","long","feeder","crossing","unrelated","gate","branch"})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new ChannelTerrain(),HalfExtent=650}){Era=5};
+            var g=city.Graph;
+            double span=mode=="long"?60:mode=="near"?59.99:18.5;
+            var west=new CityPoint(-span*.5,0);var east=west*(-1);
+            var start=new CityPoint(-136,0);var finish=new CityPoint(125,0);
+            var axis=new CityPoint(0,1);
+            int Road(CityPoint a,CityPoint b,StreetClass kind,byte era=2)=>
+                g.InsertSurveyed(reverse?b:a,reverse?a:b,kind,era).Single();
+            Road(start,west,StreetClass.Street);
+            int left=Road(west,default,StreetClass.Arterial);
+            int right=Road(default,east,StreetClass.Arterial);
+            Road(east,finish,mode=="feeder"?StreetClass.Arterial:StreetClass.Street);
+            if(mode=="crossing")Road(default,axis*80,StreetClass.Arterial,5);
+            if(mode=="branch")Road(default,axis*55,StreetClass.Lane);
+            if(mode!="unrelated")city.Walls.Add(new CityWall{Era=2,Demolished=mode!="gate",
+                RingStreet=new[]{start,finish,finish+axis*131,start+axis*131}.ToList()});
+            var original=g.Encode();
+            bool local=mode is "short" or "near" or "branch";
+            if(city.ConsolidateRingWidths()!=(local?2:0) || city.ConsolidateRingWidths()!=0 ||
+               !local && !original.SequenceEqual(g.Encode()) ||
+               local && (g.Edges[left].Class!=StreetClass.Street || g.Edges[right].Class!=StreetClass.Street))
+                throw new Exception("isolated arterial on a sampled ring "+mode);
+        }
+        foreach(bool reverse in new[]{false,true})
+        foreach(string mode in new[]{"local","wide","station","regional","lane","modern","offRing"})
+        {
+            var land=new ChannelTerrain{Width=12};
+            var city=new CityGrowth(new CitySite{Terrain=land,HalfExtent=570}){Era=5};
+            var g=city.Graph;
+            double spread=mode=="wide"?41:19;
+            byte age=(byte)(mode=="modern"?4:0);
+            var north=new CityPoint(0,12);var south=north*(-1);
+            var u=new CityPoint(94,0);
+            void Road(CityPoint a,CityPoint b,StreetClass cls,byte era)=>
+                g.InsertSurveyed(reverse?b:a,reverse?a:b,cls,era);
+            Road(north,south,StreetClass.Arterial,age);
+            var ring=CityGeometry.Quad(default,new CityPoint(1,0),94,spread);
+            if(mode!="offRing")city.Walls.Add(new CityWall{Era=2,Demolished=true,RingStreet=ring.ToList()});
+            foreach(int sign in new[]{1,-1})
+            {
+                var join=new CityPoint(0,sign*spread);
+                Road(north*sign,join,StreetClass.Arterial,age);
+                Road(join,join+u,sign==1 && mode=="regional"?StreetClass.Arterial:StreetClass.Street,2);
+                Road(join,join-u,sign==1 && mode=="lane"?StreetClass.Lane:StreetClass.Street,2);
+            }
+            if(mode=="station")city.Station=north;
+            var sheet=new CityLayout();
+            sheet.Bridges.AddRange(CityBridgeSurvey.Build(g,5));
+            var original=sheet.Bridges.Single();
+            var before=g.Edges.Select(e=>(e.Id,e.A,e.B,e.Bridge,e.Alive)).ToArray();
+            sheet.FinishApproaches(city);
+            var deck=sheet.Bridges.Single();
+            var expected=mode=="local"?StreetClass.Street:StreetClass.Arterial;
+            if(!before.SequenceEqual(g.Edges.Select(e=>(e.Id,e.A,e.B,e.Bridge,e.Alive))) ||
+               deck.Class!=expected || g.Edges.Any(e=>e.Era==age && e.Class!=expected) ||
+               deck.Half!=g.PavedHalfWidth(expected) || !deck.Start.Equals(original.Start) ||
+               !deck.End.Equals(original.End) || sheet.FinishApproaches(city)!=0)
+                throw new Exception("a quay crossing changed class or lost an abutment "+mode);
         }
     }
 

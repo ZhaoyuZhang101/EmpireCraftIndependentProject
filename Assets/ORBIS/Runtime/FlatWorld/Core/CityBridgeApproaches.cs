@@ -106,15 +106,70 @@ namespace Orbis.Flat
             var g=city.Graph;
             var run=new List<int>(6);
             int changed=0;
+            bool resized=false;
             foreach(var deck in Bridges)
             {
                 var crossing=g.Edges[deck.Edge];
-                if(deck.Marine || crossing.Era<4 || crossing.Class!=StreetClass.Arterial ||
+                if(deck.Marine || crossing.Class!=StreetClass.Arterial ||
                     !crossing.Alive || !crossing.Bridge)continue;
+                if(crossing.Era<4)
+                {
+                    // A founding ford may be the short cross street between
+                    // two local quays, bypassed by a through bridge further
+                    // downriver. Match the whole T-to-T reach in one pass.
+                    if(crossing.Era!=0 || deck.Length>50 || deck.WaterLength>36 ||
+                       city.Era<5 || city.Walls.Count==0)continue;
+                    run.Clear();
+                    run.Add(crossing.Id);
+                    double length=(g.PA(crossing)-g.PB(crossing)).Length;
+                    if(!Quay(crossing,crossing.A,ref length,out var at) ||
+                       !Quay(crossing,crossing.B,ref length,out var to) ||
+                       length>=60 || !city.FormerRing(at,to))continue;
+                    foreach(int id in run)g.Edges[id].Class=StreetClass.Street;
+                    resized=true;
+                    changed+=run.Count;
+                    continue;
+                }
                 changed+=Local(crossing,crossing.A,crossing.B);
                 changed+=Local(crossing,crossing.B,crossing.A);
             }
+            if(resized)Bridges=CityBridgeSurvey.Build(g,city.Era);
             return changed;
+
+            bool Quay(StreetEdge deck,int bank,ref double length,out CityPoint end)
+            {
+                int node=bank;
+                end=g.P(node);
+                var axis=(end-g.P(deck.A==node?deck.B:deck.A)).Normalized;
+                var previous=deck;
+                for(;;)
+                {
+                    if(g.Survey.IsWater(end.X,end.Y) || city.Station.HasValue &&
+                       (end-city.Station.Value).Length<48 || g.Reserves?.Blocked(end,end,8)==true ||
+                       heritageIndex?.Blocked(end,end,8)==true)return false;
+                    int banks=0;
+                    StreetEdge next=null;
+                    foreach(int id in g.Nodes[node].Edges)
+                    {
+                        var e=g.Edges[id];
+                        if(!e.Alive || e==previous)continue;
+                        if(e.Bridge)return false;
+                        var arm=g.P(e.A==node?e.B:e.A)-end;
+                        if(e.Class==StreetClass.Street && e.Era is 2 or 3)
+                            banks|=CityPoint.Cross(axis,arm)>0?1:2;
+                        else if(e.Class==StreetClass.Arterial && e.Era==deck.Era &&
+                            next==null && CityPoint.Dot(axis,arm.Normalized)>.80)next=e;
+                        else return false;
+                    }
+                    if(next==null)return banks==3 && g.Degree(node)==3;
+                    if(banks!=0)return false;
+                    node=next.A==node?next.B:next.A;
+                    length+=(g.P(node)-end).Length;
+                    end=g.P(node);
+                    if(length>=60 || (end-g.P(bank)).Length>22)return false;
+                    run.Add(next.Id);previous=next;
+                }
+            }
 
             int Local(StreetEdge crossing,int bank,int opposite)
             {

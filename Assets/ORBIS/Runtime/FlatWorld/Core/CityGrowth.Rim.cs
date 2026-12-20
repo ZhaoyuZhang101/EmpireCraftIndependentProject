@@ -124,7 +124,74 @@ namespace Orbis.Flat
             return retired;
         }
 
-        bool FormerRing(CityPoint p,CityPoint q)
+        // A sharp return or a quay can force a local cross section.
+        // Between two such returns, count the entire intervening avenue,
+        // including the splits left by frontages and gates. A stretch
+        // shorter than one crossing interval cannot regain four lanes.
+        internal int ConsolidateRingWidths()
+        {
+            if(Era<4 || Walls.Count==0 || Site.Twins.Length!=0)return 0;
+            var g=Graph;
+            int changes=0;
+            var run=new List<int>();
+            foreach(var edge in g.Edges)
+            {
+                if(!edge.Alive || edge.Bridge || edge.Class!=StreetClass.Arterial ||
+                   edge.Era is not (2 or 3))continue;
+                if(!TryFrom(edge,edge.A))TryFrom(edge,edge.B);
+            }
+            return changes;
+
+            StreetEdge Continue(StreetEdge previous,int node)
+            {
+                var dir=(g.P(node)-g.P(previous.A==node?previous.B:previous.A)).Normalized;
+                StreetEdge next=null;
+                foreach(int id in g.Nodes[node].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e==previous || e.Class==StreetClass.Lane)continue;
+                    if(e.Bridge || e.Class>=StreetClass.Trunk || g.IsSlipArm(e,node))return null;
+                    var arm=g.P(e.A==node?e.B:e.A)-g.P(node);
+                    if(e.Era==previous.Era && CityPoint.Dot(dir,arm.Normalized)>.70)
+                    {
+                        if(next!=null)return null;
+                        next=e;
+                    }
+                    else if(e.Class==StreetClass.Arterial)return null;
+                }
+                return next;
+            }
+            bool TryFrom(StreetEdge first,int start)
+            {
+                var before=Continue(first,start);
+                if(before?.Class!=StreetClass.Street)return false;
+                run.Clear();
+                double length=0;
+                int at=start;
+                var arm=first;
+                while(arm!=null && arm.Class==StreetClass.Arterial)
+                {
+                    run.Add(arm.Id);
+                    length+=(g.PA(arm)-g.PB(arm)).Length;
+                    if(length>=60)return false;
+                    at=arm.A==at?arm.B:arm.A;
+                    if(at==start)return false;
+                    arm=Continue(arm,at);
+                }
+                if(arm?.Class!=StreetClass.Street ||
+                   !FormerRing(g.P(before.A==start?before.B:before.A),g.P(arm.A==at?arm.B:arm.A)))return false;
+                foreach(int id in run)
+                {
+                    var e=g.Edges[id];
+                    if(!FormerRing(g.PA(e),g.PB(e)))return false;
+                }
+                foreach(int id in run)g.Edges[id].Class=StreetClass.Street;
+                changes+=run.Count;
+                return true;
+            }
+        }
+
+        internal bool FormerRing(CityPoint p,CityPoint q)
         {
             foreach(var wall in Walls)
                 if(wall.Demolished && OnPolyline(wall.RingStreet,p) && OnPolyline(wall.RingStreet,q))return true;

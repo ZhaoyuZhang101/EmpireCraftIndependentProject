@@ -198,7 +198,7 @@ namespace Orbis.Flat
                 CityAvenueConnections.Interchanges(Graph,Era);
                 // A junction can become a bend when its third, temporary
                 // arm is withdrawn. Each pass only reduces design width.
-                while(LimitBends()!=0){}
+                while(LimitBends()!=0 || ConsolidateRingWidths()!=0){}
                 ReserveWorkingQuay();
             }
             RestampUrban();
