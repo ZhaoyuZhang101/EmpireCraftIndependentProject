@@ -190,6 +190,7 @@ namespace Orbis.Flat
                         $"A*={across:F2}/{back:F2}m on-deck={there}/{here} "+
                         $"bank-station={arrive:F2}/{leave:F2}m on-deck={deckHits}");
                     expectedDeck=null;
+                    CheckBridgeDrive(key,plan,access,edge,far==left?edge.A:edge.B);
                 }
                 if(fault!=null)findings.Add($"A* station #{key} {fault}");
                 Report($"STATION ACCESS #{key} paid={mouth.HasValue} rails={rails} walk={walk:F2}m "+
@@ -198,6 +199,57 @@ namespace Orbis.Flat
                     $"edges={segments} checks={samples} on-deck={crossings} mouth={mouth??destination}");
             }
             finally{FlatPlanetPathfinder.ReleasePointGraph(engine,graph);}
+        }
+
+        // Locate the first modern avenue in the ward beyond a highway
+        // crossing. Follow the public centre lines, *including* alleys, to
+        // select the approach before testing the actual right-hand lanes.
+        // Otherwise a foot-only link could make the whole test disappear.
+        static void CheckBridgeDrive(int key,CityViewResult plan,CityStreetAccess access,StreetEdge deck,int bank)
+        {
+            if(deck.Class!=StreetClass.Expressway || plan.City.Walls.Any(w=>!w.Demolished))return;
+            var g=plan.City.Graph;
+            int near=deck.A==bank?deck.B:deck.A;
+            var previous=new Dictionary<int,StreetEdge>{{bank,deck}};
+            var queue=new Queue<(int node,double distance)>();
+            queue.Enqueue((bank,0));
+            while(queue.Count>0)
+            {
+                var (node,distance)=queue.Dequeue();
+                foreach(int id in g.Nodes[node].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e.Bridge || e.Class==StreetClass.Rail)continue;
+                    if(e.Era>=4 && e.Class==StreetClass.Arterial && g.Degree(node)>=3)
+                    {
+                        var path=new List<StreetEdge>();
+                        for(int n=node;n!=near;)
+                        {
+                            var step=previous[n];
+                            int from=step.A==n?step.B:step.A;
+                            path.Add(new StreetEdge{Id=step.Id,A=from,B=n});
+                            n=from;
+                        }
+                        path.Reverse();
+                        var focus=g.P(bank);
+                        using var traffic=new CityStreetTransit(AstarPath.active,plan,access,
+                            new Vector3((float)focus.X,0,(float)focus.Y),(a,b)=>false,new());
+                        Report($"DRIVEWAY #{key} bridge={deck.Id} approach={distance:F2}m "+
+                            $"edges={string.Join(",",path.Select(s=>s.Id))}");
+                        int queries=traffic.ValidateInterchange(path);
+                        Report($"STATION DRIVE #{key} bridge={deck.Id} legs={path.Count} bidirectional A*={queries}");
+                        Check(queries==(path.Count>1?6:4),"missing motor access across the river");
+                        return;
+                    }
+                    int next=e.A==node?e.B:e.A;
+                    double d=distance+(g.P(next)-g.P(node)).Length;
+                    // Stay within the local traffic survey and leave room
+                    // for an adjoining through lane beyond the final turn.
+                    if(next==near || previous.ContainsKey(next) || d>250)continue;
+                    previous[next]=e;
+                    queue.Enqueue((next,d));
+                }
+            }
         }
 
         static async Task PaidStationAccess(EC.IntercityRailNetwork network,List<string> findings)
