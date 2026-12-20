@@ -18,6 +18,7 @@ namespace EmpireCraft.Core
 public static class TribalWarSystem
 {
     private const float TributeShare = 0.3f;
+    internal static int ConcessionGold(Realm loser) => global::System.Math.Max(0, (int)(loser.GetMoney() * TributeShare));
 
     // 本文化会不会联合诸部：华夏看「部落联合」(之后的家天下也算)，日本看弥生小国，游牧看诸部联合(之后的汗国也算)，
     // 阿拉伯看部族联合(之后的哈里发国也算；用户 2026-10-17 选"游牧、阿拉伯也从部落起步")；原始封建线看部落联盟(王权要以它为前置)；
@@ -87,7 +88,7 @@ public static class TribalWarSystem
     public static void Concede(Realm loser, Realm winner)
     {
         string loserName = loser.GetKingdomName(), winnerName = winner.GetKingdomName();
-        int tribute = global::System.Math.Max(0, (int)(loser.GetMoney() * TributeShare));
+        int tribute = ConcessionGold(loser);
         if (tribute > 0)
         {
             loser.SubMoney(tribute, TreasuryCategory.Reparations);

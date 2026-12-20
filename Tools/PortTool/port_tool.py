@@ -572,6 +572,22 @@ def transform(text, key, commit, namespaces, identity=False, keep=()):
         if key in ("Scripts/GeneralSystems/Polities/Western/CityStateService.cs", "Scripts/GeneralSystems/Polities/Tribal/TribalFissionService.cs"):
             line = line.replace("!candidate.GetOrCreate().placed_by_hand",
                                 "!candidate.IsMotherCountrySettlement && !candidate.GetOrCreate().placed_by_hand")
+        # Price an autonomous tribe's final seat as a concession, never a
+        # cession followed by a one-city split. Player drafts stay untouched.
+        if key == "Scripts/GeneralSystems/Polities/Tribal/TribalFissionService.cs":
+            line = line.replace("static class TribalFissionService", "static partial class TribalFissionService")
+        if key == "Scripts/GeneralSystems/WarGoals/PeaceTable.cs":
+            line = line.replace("if (Balance(war, deal, lockMain: true))",
+                                "bool tribal = TribalAccord.IsLastSeatOffer(war, deal);\n"
+                                "            if (tribal && TribalAccord.TrySettle(war, Basis(war))) return;\n"
+                                "            if (!tribal && Balance(war, deal, lockMain: true))")
+        if key == "Scripts/GeneralSystems/Polities/Tribal/TribalWarSystem.cs":
+            amount = "global::System.Math.Max(0, (int)(loser.GetMoney() * TributeShare))"
+            if "private const float TributeShare =" in line:
+                line += "\n    internal static int ConcessionGold(Realm loser) => " + amount + ";"
+            else:
+                line = re.sub(r"int tribute = (?:global::)?(?:System\.)?Math\.Max\(0, \(int\)\(loser\.GetMoney\(\) \* TributeShare\)\)",
+                              "int tribute = ConcessionGold(loser)", line)
         for old, new in REWRITES:
             if old in line:
                 line = line.replace(old, new)

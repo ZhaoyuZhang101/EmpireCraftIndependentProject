@@ -712,7 +712,9 @@ public static class PeaceTable
         if (!first && TalksAllowed(war))
         {
             PeaceDeal deal = Offer(war);
-            if (Balance(war, deal, lockMain: true))
+            bool tribal = TribalAccord.IsLastSeatOffer(war, deal);
+            if (tribal && TribalAccord.TrySettle(war, Basis(war))) return;
+            if (!tribal && Balance(war, deal, lockMain: true))
             {
                 long id = Id(war);
                 Concluded[id] = (deal, Source.Talks);

@@ -41,7 +41,7 @@ namespace EmpireCraft.Core
 //     原始政体的国不走称帝的路(见 EmpireFormationService.MeetsBaseRequirements)，只能这样成帝国；
 //   · 旧档里一部自立的部落帝国读档后静默撤去(见 DissolveSettledTribes)；
 //   · 共事关系按月缓存成反查表(见 VassalIndex)，每月整理里的整图重画并成末尾一次(见 Redraw)。
-public static class TribalFissionService
+public static partial class TribalFissionService
 {
     public static bool IsTribal(Realm kingdom) =>
         kingdom?.Record != null && !kingdom.IsGone() && !kingdom.IsWild && RegimeManager.IsPrimitive(kingdom.GetRegime()?.type);
