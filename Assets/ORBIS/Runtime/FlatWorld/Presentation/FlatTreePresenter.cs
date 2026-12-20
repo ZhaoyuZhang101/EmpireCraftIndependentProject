@@ -665,7 +665,9 @@ namespace Orbis.Flat
             // Keep the exact same geometry for picking at every scale.
             int key=compact ? 128+(int)tree.Species*2+(tree.IsStump?1:0) :
                 (tree.IsStump ? 64+(int)tree.Species*2 : ((int)tree.Species*3+variant)*2)+(detailed?1:0);
-            if (street!=null) key+=256;
+            // A forestry crew can unlock metre scale miles from any street.
+            // Use the same physical root profile as the lot survey here.
+            if (street!=null || (!compact && streetMetres>0 && pixels>=streetMetres)) key+=256;
             if(!compact && !fill && heightPx>=32)
             {
                 int fine=key|1;

@@ -277,6 +277,9 @@ namespace Orbis.Flat
             var trunk=new PlanetLocation(job.SourceLongitude,job.SourceLatitude);
             double distance=TownRoadNetwork.Separation(location,trunk);
             if (distance>=3*scale || !nav.TryTownSurface(trunk,out var at,out var orientation)) return location;
+            float reach=1.05f;
+            if (FlatPhysicalTrees.TryGet(world.Map,job.SourceTile,job.Target,out var tree))
+                reach=Mathf.Clamp(tree.HeightMetres*FlatTreePresenter.StreetRootRatio(tree.Species,tree.IsStump)+.36f,reach,2.5f);
             var tangent=PlanetCoordinateSystem.LocalFrame(trunk,default,1);
             var from=distance>1e-9 ? location : new PlanetLocation(job.HomeLongitude,job.HomeLatitude);
             var local=tangent.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(from));
@@ -304,7 +307,7 @@ namespace Orbis.Flat
                     bool clear=true;
                     for (int step=0;step<=6 && clear;step++)
                     {
-                        var p=TreeApproach(tangent,approach,side,scale,step*.5f);
+                        var p=TreeApproach(tangent,approach,side,scale,step*.5f,reach);
                         double x=PlanetCoordinateSystem.MapU(p)*map.Width,y=PlanetCoordinateSystem.MapV(p)*map.Height;
                         int tile=FlatScrollMath.Tile(x,y,map.Width,map.Height);
                         clear=tile>=0 && world.TileCity[tile]==city.Id && (map.Buildings[tile]==Structure.None || map.Buildings[tile]==Structure.Road)
@@ -314,7 +317,7 @@ namespace Orbis.Flat
                 }
             }
             if (actor.TreeSide==Vector2.zero) return location;
-            var stance=TreeApproach(tangent,approach,actor.TreeSide,scale,(float)(distance/scale));
+            var stance=TreeApproach(tangent,approach,actor.TreeSide,scale,(float)(distance/scale),reach);
             if (!nav.TryTownSurface(stance,out var ground,out var rotation)) return location;
             actor.Root.SetPositionAndRotation(ground+rotation*(Vector3.up*(scale*.025f)),rotation);
             if (job.Phase==WorkPhase.Working)
@@ -322,11 +325,11 @@ namespace Orbis.Flat
             return stance;
         }
 
-        static PlanetLocation TreeApproach(PlanetTangentFrame frame,Vector2 approach,Vector2 side,float scale,float metres)
+        static PlanetLocation TreeApproach(PlanetTangentFrame frame,Vector2 approach,Vector2 side,float scale,float metres,float reach)
         {
             float turn=1-Mathf.SmoothStep(0,1,metres/3);
             float angle=(Mathf.Atan2(approach.y,approach.x)*Mathf.Rad2Deg+Vector2.SignedAngle(approach,side)*turn)*Mathf.Deg2Rad;
-            double radius=scale*Math.Max(1.05f,metres);
+            double radius=scale*Math.Max(reach,metres);
             var direction=frame.East*Math.Cos(angle)+frame.North*Math.Sin(angle);
             return PlanetCoordinateSystem.FromWorld(frame.Up*Math.Cos(radius)+direction*Math.Sin(radius),default,1);
         }

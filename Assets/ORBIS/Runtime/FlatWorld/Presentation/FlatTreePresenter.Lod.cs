@@ -106,7 +106,7 @@ namespace Orbis.Flat
         {
             using var measure=buildTreeMesh.Auto();
             var shape=compact ? FlatTreeModels.BuildRegional(species,stump) :
-                FlatTreeModels.Build(species,variant,detailed,stump,street!=null);
+                FlatTreeModels.Build(species,variant,detailed,stump,(key&256)!=0);
             var mesh=shape.Upload(stump?"Harvested tree stump":species+(compact?" regional tree":" geographic tree"));
             mesh.bounds=new Bounds(new Vector3(0,.5f,0),new Vector3(ShadowReach*2,1.28f,ShadowReach*2));
             var group=new Group{Shape=shape,Mesh=mesh};
