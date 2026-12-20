@@ -111,6 +111,7 @@ namespace Orbis.Flat
         internal double FootpathSelectMs=>routes.SelectMilliseconds;
         internal double FootpathInstallMs=>routes.InstallMilliseconds;
         internal int PreparedSlices=>routes.PreparedSlices;
+        internal int ReservedConnections=>routes.ReservedConnections;
         internal (int n,int cold,bool equal) CompareSidewalks()
         {
             float min=1,max=1;
@@ -218,7 +219,8 @@ namespace Orbis.Flat
             var sidewalks=view.CompareSidewalks();
             Report($"PAVEMENTS nodes={sidewalks.n} cold={sidewalks.cold} at-wheel={hot} slots={view.SlotsOnApproach} equal={sidewalks.equal} prepared={view.PreparedSlices}");
             Report($"POINTS site={site.Key} initialSlots={view.SlotsOnApproach} nodes={sidewalks.n} sameArray={view.KeptFootpathArray} "+
-                $"selectMs={view.FootpathSelectMs:F3} installMs={view.FootpathInstallMs:F3}");
+                $"selectMs={view.FootpathSelectMs:F3} installMs={view.FootpathInstallMs:F3} reservedConnections={view.ReservedConnections}");
+            Check(view.ReservedConnections>0,"no pavement links reserved for this approach");
             var work=view.CompareWorkQueries();
             Report($"BAYS queries={work.queries} exact=True inspected={work.inspected}/{work.full}");
             Check(work.queries>=300 && work.inspected>0 && work.inspected*3<work.full,

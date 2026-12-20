@@ -44,6 +44,7 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
         internal int InitialFootpathSlots {get;}
         internal int PreparedSlices {get;}
+        internal int ReservedConnections {get;}
         internal bool KeptNodeArray {get;}
         internal double SelectMilliseconds {get;}
         internal double InstallMilliseconds {get;}
@@ -74,6 +75,7 @@ namespace Orbis.Flat
             internal readonly List<CityPoint> Local;
             internal readonly List<(int row,int x,int y,uint cost)> Links;
             int[] localIds;
+            int[] degrees;
             internal int Rows {get;private set;}
             int count;
             internal PavementDraft(int rows)
@@ -85,6 +87,7 @@ namespace Orbis.Flat
                 Local=new(reserve);
                 Links=new(reserve);
                 localIds=new int[reserve];
+                degrees=new int[reserve];
             }
 
             int Vertex(CityPoint p)
@@ -108,8 +111,62 @@ namespace Orbis.Flat
                 return Local.Count-1;
             }
 
-            internal void Admit(int row,CityPoint a,CityPoint b,int x,int y,uint cost)=>
-                Links.Add((row,AdmitEnd(a,x),AdmitEnd(b,y),cost));
+            internal void Admit(int row,CityPoint a,CityPoint b,int x,int y,uint cost)
+            {
+                int first=AdmitEnd(a,x),last=AdmitEnd(b,y);
+                Links.Add((row,first,last,cost));
+                if(first==last)return;
+                if(Local.Count>degrees.Length)Array.Resize(ref degrees,Math.Max(Local.Count,degrees.Length*2));
+                degrees[first]++;
+                degrees[last]++;
+            }
+
+            // While the graph is private inside the A* work item, allocate
+            // one connection array per pavement vertex. Repeated Connects
+            // would allocate and copy the same array on every incident edge.
+            // AddPartialConnection keeps the first slot and the latest cost
+            // for duplicates. Reproduce that order even for a reverse repeat.
+            internal int ConnectPavements(List<PointNode> vertices)
+            {
+                int reserved=0;
+                for(int i=0;i<vertices.Count;i++)
+                {
+                    if(i>=degrees.Length || degrees[i]==0)continue;
+                    vertices[i].connections=new Connection[degrees[i]];
+                    reserved+=degrees[i];
+                    degrees[i]=0;
+                }
+                void Add(int from,int to,uint cost)
+                {
+                    var end=vertices[to];
+                    var links=vertices[from].connections;
+                    int n=degrees[from];
+                    for(int i=0;i<n;i++)
+                        if(links[i].node==end)
+                        {
+                            links[i].cost=cost;
+                            return;
+                        }
+                    links[n]=new Connection(end,cost,true,true);
+                    degrees[from]=n+1;
+                }
+                foreach(var e in Links)
+                {
+                    if(e.x==e.y)continue;
+                    Add(e.x,e.y,e.cost);
+                    Add(e.y,e.x,e.cost);
+                }
+                for(int i=0;i<vertices.Count;i++)
+                {
+                    var node=vertices[i];
+                    if(node.connections==null)continue;
+                    if(degrees[i]<node.connections.Length)Array.Resize(ref node.connections,degrees[i]);
+                    node.SetConnectivityDirty();
+                }
+                // ReplacePointGraph calls PointGraph.RebuildNodeLookup
+                // (including connection lengths) before publishing the graph.
+                return reserved;
+            }
 
             internal int LocalIndex(CityPoint p)=>
                 Id.TryGetValue(PavementKey(p),out int id) && id<localIds.Length ? localIds[id]-1 : -1;
@@ -221,6 +278,7 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             long selectedAt=System.Diagnostics.Stopwatch.GetTimestamp();
             PointNode[] initial=null;
+            int reservedConnections=0;
 #endif
             // Evaluate live barriers exactly once at the usual activation
             // threshold. Counting unique admitted welds before taking the
@@ -298,7 +356,7 @@ namespace Orbis.Flat
                         bool shared=row>=projection.own && projection.max>0;
                         var width=shared ? (room/projection.max,TownCrowdRoute.LaneWidth*projection.min)
                                          : (room,TownCrowdRoute.LaneWidth);
-                        GraphNode.Connect(x,y,cost);
+                        if(draft==null)GraphNode.Connect(x,y,cost);
                         survey.passing[(x,y)]=width;
                         if(previousRow==row && x==previous)survey.interior.Add(x);
                         previous=y;
@@ -314,8 +372,12 @@ namespace Orbis.Flat
                     {
                         // The first accepted end created each local ordinal. Register
                         // in that exact order, including zero-length welded pieces.
-                        PointNode Registered(int id)=>id<points.Count ? points[id] : At(-1,draft.Local[id],0);
-                        foreach(var e in draft.Links)Link(e.row,Registered(e.x),Registered(e.y),e.cost);
+                        foreach(var at in draft.Local)At(-1,at,0);
+                        int reserved=draft.ConnectPavements(points);
+#if UNITY_EDITOR
+                        reservedConnections=reserved;
+#endif
+                        foreach(var e in draft.Links)Link(e.row,points[e.x],points[e.y],e.cost);
                     }
                     if (crossings != null)
                     {
@@ -410,6 +472,7 @@ namespace Orbis.Flat
                 }
             },sparse:false);
 #if UNITY_EDITOR
+            ReservedConnections=reservedConnections;
             InitialFootpathSlots=initial.Length;
             KeptNodeArray=ReferenceEquals(initial,graph.nodes);
             InstallMilliseconds=(System.Diagnostics.Stopwatch.GetTimestamp()-installAt)*1000d/System.Diagnostics.Stopwatch.Frequency;
