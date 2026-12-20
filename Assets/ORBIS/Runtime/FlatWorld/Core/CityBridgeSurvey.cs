@@ -193,7 +193,8 @@ namespace Orbis.Flat
         // New bridges use a dry approach, a single continuous crossing and a
         // dry exit on all three survey lines. Test both shoulders, not only the
         // road centre. A strait may be crossed only by this explicit operation.
-        internal static bool CanCross(CityStreetGraph g,CityPoint a,CityPoint b,StreetClass cls,int era)
+        internal static bool CanCross(CityStreetGraph g,CityPoint a,CityPoint b,StreetClass cls,int era,
+            List<int> replacing=null)
         {
             double length=(b-a).Length,half=g.PavedHalfWidth(cls);
             if(length<5 || length>820)return false;
@@ -233,7 +234,9 @@ namespace Orbis.Flat
             foreach(int id in g.EdgesNear(a,b,1))
             {
                 var edge=g.Edges[id];
-                if(!edge.Alive)continue;
+                // A submerged control vertex of the very ford being
+                // replaced is not an independent crossing in the channel.
+                if(!edge.Alive || replacing?.Contains(id)==true)continue;
                 if(CityGeometry.Intersect(a,b,g.PA(edge),g.PB(edge),out double t,out _) &&
                     Wet(g,CityPoint.Lerp(a,b,t)))return false;
             }

@@ -47,6 +47,7 @@ internal static class CityBoulevardRegression
         CheckClippedBypass();
         CheckUnservedFragments();
         CheckNewDistricts();
+        CheckFloodedFords();
         CheckFoundingCorners();
         CheckOccupiedWard();
         CheckOutletWard();
@@ -487,6 +488,75 @@ internal static class CityBoulevardRegression
         public bool IsSea(double x,double y)=>IsWater(x,y);
         public bool StopRoad(double x,double y)=>Limit=="border" && x>34 && x<42;
         public bool IsSteep(double x,double y)=>Limit=="cliff" && x>34 && x<42;
+    }
+
+    // A detailed river survey supersedes the founding ford. The approach
+    // is sometimes still marked dry although a few metres are now in water.
+    // Test both drawing orders, unpaid surveys and protected crossings.
+    static void CheckFloodedFords()
+    {
+        foreach(string mode in new[]{"linked","aligned","narrow","empty","paid","gate","station","reserve","house",
+            "bank","rail","public","twin","property","detour","legacy","steep","junction","inside"})
+        foreach(bool reverse in new[]{false,true})
+        foreach(int era in new[]{4,5})
+        {
+            var land=new WardTerrain();
+            var city=new CityGrowth(new CitySite{Terrain=land,HalfExtent=480,Seed=15}){Era=era};
+            var g=city.Graph;g.Generation=6;g.PlanEra=era;
+            city.Walls.Add(new CityWall{Demolished=mode!="gate",RingStreet=new(){default,new CityPoint(-180,0)}});
+            var a=new CityPoint(0,mode=="inside"?0:150);
+            var x=a+new CityPoint(38,mode=="aligned"?0:.72);var y=a+new CityPoint(45,mode=="detour"?19:1);
+            bool blind=mode is "empty" or "paid" or "gate" or "house" or "twin" or "inside";
+            var b=a+new CityPoint(blind?47:55,0);
+            void Road(CityPoint p,CityPoint q,StreetClass kind=StreetClass.Trunk,byte age=0)=>
+                g.InsertSurveyed(reverse?q:p,reverse?p:q,kind,age);
+            Road(a-new CityPoint(105,0),a);
+            if(blind)Road(a,a+new CityPoint(0,95),StreetClass.Lane,3);
+            Road(a,x,mode=="narrow"?StreetClass.Street:StreetClass.Trunk);
+            var crossing=g.Edges.Last();
+            crossing.Bridge=true;
+            Road(x,y,StreetClass.Trunk,(byte)(mode=="legacy"?2:0));
+            Road(y,b);
+            if(!blind)
+            {
+                Road(b,b+new CityPoint(75,0),StreetClass.Arterial);
+                Road(b,b+new CityPoint(0,-110),StreetClass.Street,3);
+            }
+            if(mode=="rail")Road(x,x+new CityPoint(0,58),StreetClass.Rail,4);
+            if(mode=="junction")Road(x,x+new CityPoint(0,58),StreetClass.Street,3);
+            if(mode=="station")city.Station=b;
+            if(mode=="twin")city.Site.Twins=new[]{new CityTwinJoin{Centre=b}};
+            if(mode=="bank")city.Site.Trunks.Add(new[]{a,b});
+            if(mode=="paid")city.Site.ReserveRightOfWay(b,b+new CityPoint(0,20),3);
+            if(mode=="public")city.Site.ReserveRightOfWay(x,x+new CityPoint(0,20),3);
+            var footprint=CityGeometry.Quad(b+new CityPoint(0,mode=="house"?15:4),new CityPoint(1,0),3,3);
+            if(mode=="reserve")(g.Reserves=new CityParcelIndex()).Add(footprint);
+            var lots=new CityParcelIndex();
+            if(mode=="house" || mode=="property")lots.Add(footprint);
+            g.Survey=new WardTerrain{Limit=mode=="steep"?"cliff":"water"};
+            var layout=new CityLayout();
+            var before=g.Encode();
+            int count=layout.FinishOutlets(city,lots);
+            if(mode is "linked" or "aligned" or "narrow")
+            {
+                if(count!=1 || crossing.Alive || layout.Bridges.Count!=1 || g.FindNode(x,.1)>=0 ||
+                    g.FindNode(y,.1)>=0 || !g.Connected(g.FindNode(a,.1),g.FindNode(b,.1)))
+                    throw new Exception($"missing real dry-bank span {mode} reverse={reverse} era={era} count={count} decks={layout.Bridges.Count} approved={CityBridgeSurvey.CanCross(g,a,b,crossing.Class,era)}");
+                var deck=layout.Bridges.Single();
+                if(!g.Edges[deck.Edge].Alive || !g.Edges[deck.Edge].Bridge || deck.WaterLength<7.99 ||
+                   deck.Class!=crossing.Class || layout.BridgeHeight(x)<=0 || g.Degree(g.FindNode(b,.1))!=3)
+                    throw new Exception("missing or misplaced carriageway "+mode);
+            }
+            else if(mode=="empty")
+            {
+                if(count!=3 || crossing.Alive || g.FindNode(b,.1)>=0 || g.Degree(g.FindNode(a,.1))!=2 ||
+                   layout.Bridges.Count!=0)throw new Exception("orphan on a vacant far bank");
+            }
+            else if(count!=0 || !before.SequenceEqual(g.Encode()))throw new Exception("replaced protected ford "+mode);
+            var after=g.Encode();
+            if(layout.FinishOutlets(city,lots)!=0 || !after.SequenceEqual(g.Encode()) ||
+               !CityStreetGraph.Decode(after).Encode().SequenceEqual(after))throw new Exception("ford drift "+mode);
+        }
     }
 
     // No lot should be issued before its new grid has an approach. A

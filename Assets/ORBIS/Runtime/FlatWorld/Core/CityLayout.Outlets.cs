@@ -140,7 +140,8 @@ namespace Orbis.Flat
         internal int FinishOutlets(CityGrowth city,CityParcelIndex property,bool unjoined=false)
         {
             var g=city.Graph;
-            if(city.Era<5 || city.Site.UnwalledVillage || city.Contracts!=null)return 0;
+            if(city.Site.UnwalledVillage || city.Contracts!=null)return 0;
+            if(city.Era<5)return FinishFloodedFords(city,property);
             int changed=0;
             bool redrawnDeck=false;
             var chain=new List<int>();
@@ -303,7 +304,9 @@ namespace Orbis.Flat
                     changed++;
                 }
             if(redrawnDeck)Bridges=CityBridgeSurvey.Build(g,city.Era);
-            return changed;
+            // Establish the final public approaches first. Their width can
+            // determine which old survey legs still need a new abutment.
+            return changed+FinishFloodedFords(city,property);
         }
     }
 }

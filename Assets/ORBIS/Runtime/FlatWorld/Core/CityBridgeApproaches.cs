@@ -5,6 +5,123 @@ namespace Orbis.Flat
 {
     public sealed partial class CityLayout
     {
+        // A coarse founding ford can end inside the later river survey.
+        // Follow that road to dry land, without taking a junction or a
+        // neighbour's plot. A single new chord is published only after both
+        // shoulders and the full length of the crossing have been approved.
+        int FinishFloodedFords(CityGrowth city,CityParcelIndex property)
+        {
+            var g=city.Graph;
+            if(city.Era<4 || g.Survey==null || city.Site.Twins.Length!=0 ||
+               city.Site.UnwalledVillage || city.Contracts!=null || city.Walls.Count==0)return 0;
+            foreach(var wall in city.Walls)if(!wall.Demolished)return 0;
+            var chain=new List<int>();
+            int changed=0,original=g.Edges.Count;
+            CityParcelIndex parcels=null;
+            for(int index=0;index<original;index++)
+            {
+                var ford=g.Edges[index];
+                if(!ford.Alive || !ford.Bridge || ford.Era!=0 || ford.Class<StreetClass.Street ||
+                   ford.Class>=StreetClass.Expressway || Wet(ford.A)==Wet(ford.B) ||
+                   Bridges.Exists(deck=>deck.Edge==index))continue;
+                int start=Wet(ford.A)?ford.B:ford.A;
+                var a=g.P(start);
+                int at=start,bank=-1;
+                chain.Clear();
+                var road=ford;
+                while(road!=null && chain.Count<10)
+                {
+                    int next=road.A==at?road.B:road.A;
+                    var p=g.P(at);var q=g.P(next);
+                    if(next==start || road.Era!=0 || road.Class<StreetClass.Street ||
+                       road.Class>=StreetClass.Expressway || g.GateApproaches?.Contains(road.Id)==true ||
+                       Bridges.Exists(deck=>deck.Edge==road.Id) || Protected(p,q,g.PavedHalfWidth(road.Class)))break;
+                    chain.Add(road.Id);
+                    at=next;
+                    if(!Wet(at))
+                    {
+                        if(bank<0)bank=at;
+                        if((q-g.P(bank)).Length>50)break;
+                        var kind=ford.Class==StreetClass.Street?StreetClass.Street:StreetClass.Trunk;
+                        if(Span(at,kind))
+                        {
+                            foreach(int id in chain)g.Edges[id].Alive=false;
+                            g.InsertSurveyed(a,q,kind,0);
+                            changed++;
+                            break;
+                        }
+                        // A short vacant run beyond an impossible crossing
+                        // has no public access. Withdraw only the unbuilt
+                        // survey from an established junction to a blind tip.
+                        if(g.StreetDegree(start)>=3 && g.Degree(at)==1 && (a-city.Site.Centre).Length>90 &&
+                           (q-g.P(bank)).Length<=42 && ChainVacant())
+                        {
+                            foreach(int id in chain)g.Edges[id].Alive=false;
+                            changed+=chain.Count;
+                        }
+                    }
+                    else if(bank>=0)break;
+                    if(g.Degree(at)!=2)break;
+                    int previous=road.Id;
+                    road=null;
+                    foreach(int id in g.Nodes[at].Edges)
+                        if(g.Edges[id].Alive && id!=previous){road=g.Edges[id];break;}
+                }
+
+                bool Span(int end,StreetClass kind)
+                {
+                    var b=g.P(end);
+                    if((b-a).Length>420 || Protected(a,b,g.PavedHalfWidth(kind)) ||
+                       !CityBridgeSurvey.CanCross(g,a,b,kind,city.Era,chain))return false;
+                    var axis=(b-a).Normalized;
+                    foreach(int id in chain)
+                    {
+                        var e=g.Edges[id];
+                        if(Math.Abs(CityPoint.Dot(axis,(g.PB(e)-g.PA(e)).Normalized))<.86 ||
+                           CityGeometry.SegmentDistance(g.PA(e),a,b,out _)>g.PavedHalfWidth(kind) ||
+                           CityGeometry.SegmentDistance(g.PB(e),a,b,out _)>g.PavedHalfWidth(kind))return false;
+                    }
+                    foreach(int id in g.EdgesNear(a,b,1))
+                    {
+                        if(chain.Contains(id))continue;
+                        var e=g.Edges[id];
+                        if(e.A==start || e.B==start || e.A==end || e.B==end)
+                        {
+                            if(e.Bridge || e.Class==StreetClass.Rail)return false;
+                            continue;
+                        }
+                        var p=g.PA(e);var q=g.PB(e);
+                        if(CityGeometry.Intersect(a,b,p,q,out _,out _) ||
+                           CityGeometry.SegmentDistance(p,a,b,out _)<CityStreetGraph.NodeEps ||
+                           CityGeometry.SegmentDistance(q,a,b,out _)<CityStreetGraph.NodeEps)return false;
+                    }
+                    return true;
+                }
+            }
+            if(changed>0)Bridges=CityBridgeSurvey.Build(g,city.Era);
+            return changed;
+
+            bool Wet(int node)=>g.Survey.IsWater(g.P(node).X,g.P(node).Y);
+            bool Protected(CityPoint a,CityPoint b,double half)
+            {
+                parcels??=AvenueParcels();
+                return city.RimReserved(a,b,half+.65,property,heritageIndex,this) ||
+                    parcels.Blocked(a,b,half+.65) ||
+                    city.Site.Interferes(CityGeometry.Quad((a+b)*.5,(b-a).Normalized,(b-a).Length*.5,half+.65));
+            }
+            bool ChainVacant()
+            {
+                foreach(int id in chain)
+                {
+                    var e=g.Edges[id];
+                    var a=g.PA(e);var b=g.PB(e);
+                    if(Protected(a,b,g.PavedHalfWidth(e.Class)+11) ||
+                       CityGeometry.SegmentDistance(city.Site.Centre,a,b,out _)<90)return false;
+                }
+                return true;
+            }
+        }
+
         // A founding survey can end at a coastal limit immediately after
         // fording a small stream. Do not build a second bridge to a few
         // metres of empty bank when a neighbouring crossing already exists.
