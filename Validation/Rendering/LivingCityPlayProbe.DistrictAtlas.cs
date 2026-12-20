@@ -67,6 +67,7 @@ namespace Orbis.Flat
             app.SetFieldSaveTestPause(true);
             var w=site.City.World;
             int opening=w.Cities.Count;
+            double origin=app.CalendarDay-w.Month*EmpireRunner.DaysPerMonth;
             string root=Path.Combine(Folder,"district-slots");
             var originalDirectory=FlatWorldApp.ProbeSaveDirectory;
             FlatWorldApp.ProbeSaveDirectory=root;
@@ -78,6 +79,8 @@ namespace Orbis.Flat
                 Check(restored.Cyclones!=null && restored.Cyclones.StepIndex==FlatCycloneWeather.StepAt(restored.Day),
                     "saved cyclone clock disagrees with the map");
                 Report($"READ {mask} month={session.Month} day={restored.Day:F2} cities={session.Cities.Count}");
+                Check(Math.Abs((restored.Day-origin)-session.Month*EmpireRunner.DaysPerMonth)<.1,
+                    "saved map day and political month disagree");
                 return session;
             }
             async Task Advance(int month)

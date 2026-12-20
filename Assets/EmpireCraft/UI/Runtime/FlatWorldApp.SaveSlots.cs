@@ -181,6 +181,10 @@ namespace Orbis.Flat
             if (w == null || Busy) return;
             if (!ReferenceEquals(w, lastAutoWorld)) { lastAutoWorld = w; lastAutoYear = w.Year; return; }
             if (w.Year - lastAutoYear < AutoEveryYears) return;
+            // At high speed one frame can cover several months of map time.
+            // Wait for the corresponding political month before saving the pair.
+            var runner = EmpireCoreDriver.Instance?.Runner;
+            if (EmpireSimulation.InMonth(w) || (runner?.World == w && runner.MonthsBehind(CalendarDay) > 0)) return;
             lastAutoYear = w.Year;
             string failed = WriteSlot("自动 · 第 " + YearText(w, w.Month) + " 年", true);
             if (failed == null) SetStatus("已自动存档：第 " + YearText(w, w.Month) + " 年。");
