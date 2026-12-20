@@ -47,6 +47,7 @@ internal static class CityBoulevardRegression
         CheckClippedBypass();
         CheckUnservedFragments();
         CheckOccupiedWard();
+        CheckIslandQuay();
         CheckWardFronts();
         CheckVacantCorners();
         CheckStationFronts();
@@ -151,6 +152,62 @@ internal static class CityBoulevardRegression
             double radius=g.BendRadius(n.Id,arms[0],arms[1]);
             if(radius+.0001<(kind==StreetClass.Expressway?85:40))
                 throw new Exception($"Published {kind} bend at coast {key} {n.P} radius {radius:F2}");
+        }
+    }
+
+    sealed class Strait : ICityCoastalGround,ICityRoadSurvey
+    {
+        public string Test;
+        public ICityGroundLimits StreetGround=>this;
+        public bool IsWater(double x,double y)=>Test!="dry" && y>(Test=="seat"?5:18) && y<(Test=="wide"?418:118);
+        public bool IsSteep(double x,double y)=>Test=="cliff" && y>5 && y<12;
+        public bool StopRoad(double x,double y)=>IsWater(x,y)||IsSteep(x,y);
+        public bool IsSea(double x,double y)=>IsWater(x,y) && Test!="river";
+    }
+
+    static void CheckIslandQuay()
+    {
+        foreach(string mode in new[]{"open","reverse","dry","river","wide","isolated","seat","cliff",
+            "reserved","rail","junction","twin","early","station","neighbour"})
+        {
+            var land=new Strait{Test=mode};
+            var city=new CityGrowth(new CitySite{Terrain=land,HalfExtent=660}){Era=mode=="early"?4:5};
+            var g=city.Graph;
+            void Road(CityPoint a,CityPoint b,StreetClass kind,byte era)=>
+                g.InsertSurveyed(mode=="reverse"?b:a,mode=="reverse"?a:b,kind,era);
+            var west=new CityPoint(-100,0);var east=new CityPoint(100,0);
+            Road(west,default,StreetClass.Arterial,2);
+            Road(default,east,StreetClass.Arterial,2);
+            double y=mode=="wide"?450:160;
+            var tip=new CityPoint(60,y);
+            Road(new CityPoint(-80,y),tip,StreetClass.Street,4);
+            if(mode!="isolated")
+            {
+                Road(tip,new CityPoint(145,y),StreetClass.Street,4);
+                Road(tip,new CityPoint(60,y+96),StreetClass.Arterial,4);
+            }
+            if(mode=="junction")Road(default,new CityPoint(0,-70),StreetClass.Street,3);
+            if(mode=="rail")Road(new CityPoint(-115,147),new CityPoint(110,147),StreetClass.Rail,4);
+            if(mode=="reserved")(g.Reserves=new CityParcelIndex()).Add(
+                CityGeometry.Quad(new CityPoint(0,12),new CityPoint(1,0),70,4));
+            if(mode=="station")city.Station=new CityPoint(0,10);
+            if(mode=="twin")city.Site.Twins=new[]{new CityTwinJoin{Centre=tip}};
+            if(mode=="neighbour")Road(new CityPoint(52,0),new CityPoint(52,y),StreetClass.Arterial,5);
+            byte[] original=g.Encode();
+            bool made=city.JoinIslandQuays();
+            if(made!=(mode=="open" || mode=="reverse") || !made && !original.SequenceEqual(g.Encode()))
+                throw new Exception("island quay changed a refused crossing or missed a dry T in "+mode);
+            if(!made)continue;
+            var deck=CityBridgeSurvey.Build(g,city.Era).Single();
+            var edge=g.Edges[deck.Edge];
+            if(!edge.Alive || !deck.Marine || Math.Abs(deck.WaterLength-100)>.03 ||
+               Math.Abs(deck.Axis.Y)<.985 || g.Degree(edge.A)!=3 || g.Degree(edge.B)!=3 ||
+               !CityBridgeSurvey.CanCross(g,g.PA(edge),g.PB(edge),edge.Class,5))
+                throw new Exception("unsafe access to a working island");
+            var bytes=g.Encode();
+            if(city.JoinIslandQuays() || !bytes.SequenceEqual(g.Encode()) ||
+               !CityStreetGraph.Decode(bytes).Encode().SequenceEqual(bytes))
+                throw new Exception("duplicate or unstable island access");
         }
     }
 

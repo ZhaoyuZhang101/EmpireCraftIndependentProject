@@ -43,6 +43,7 @@ namespace Orbis.Flat
         // the through axis of a T and avoid bridging a bay at a sharp corner.
         void JoinApproaches()
         {
+            if(Era==5)JoinIslandQuays();
             var g=Graph;
             int count=g.Edges.Count;
             for(int i=0;i<count;i++)
