@@ -224,7 +224,7 @@ namespace Orbis.Flat
             public readonly bool Join;
             public readonly StreetClass Kind;
             public bool StartMouth,EndMouth,OpenStart,OpenEnd;
-            public double ChainAt,ChainLength,StartSlope,EndSlope;
+            public double ChainAt,ChainLength,StartSlope,EndSlope,RailA,RailB;
             public JoinedPaint Curve;
 
             public Road(CityStreetGraph graph, StreetEdge e, int era, Color32 soil)

@@ -130,6 +130,88 @@ namespace Orbis.Flat
     {
         public CityRailTerminal PassengerTerminal => Graph.PassengerTerminal;
 
+        static bool MainRoadAtGrade(StreetEdge e)=>e.Alive && !e.Bridge &&
+            e.Class is StreetClass.Arterial or StreetClass.Street;
+
+        bool OpenRailBed(CityPoint p,CityPoint outward)
+        {
+            if(!Dry(p) || Graph.Survey?.StopRoad(p.X,p.Y)==true ||
+                Graph.Reserves?.Blocked(p,p,2.56)==true)return false;
+            if(Palace!=null && Palace.Count>2 && CityGeometry.Contains(Palace,p))return false;
+            return Dry(p+outward*2.35) && Dry(p-outward*2.35);
+        }
+
+        // Rank the rail axis, not the public street normal. A sampled
+        // approach can hit both halves of a split boulevard at one node.
+        internal double ObliqueRailCost(CityPoint origin,CityPoint axis,List<StreetEdge> roads=null)
+        {
+            const double shallow=.90630778703665,steep=.42261826174070; // cos(25), cos(65)
+            var normal=axis.Perp;
+            List<(double at,CityPoint along,int cost)> hits=null;
+            foreach(var edge in roads??Graph.Edges)
+            {
+                if(!MainRoadAtGrade(edge))continue;
+                var a=Graph.PA(edge);var delta=Graph.PB(edge)-a;
+                double slope=CityPoint.Dot(delta,normal);
+                if(Math.Abs(slope)<.00001)continue;
+                double t=CityPoint.Dot(origin-a,normal)/slope;
+                if(t<-.000001 || t>1.000001)continue;
+                var u=delta.Normalized;
+                double cos=Math.Abs(CityPoint.Dot(axis,u));
+                if(cos>shallow+.0000001 || cos<steep-.0000001)continue;
+                double at=CityPoint.Dot(a+delta*t-origin,axis);
+                int cost=edge.Class==StreetClass.Arterial?160:105;
+                hits??=new();
+                bool duplicate=false;
+                for(int j=0;j<hits.Count;j++)
+                {
+                    var prev=hits[j];
+                    if(Math.Abs(prev.at-at)>.05 || Math.Abs(CityPoint.Dot(prev.along,u))<.97)continue;
+                    if(cost>prev.cost)hits[j]=(at,u,cost);
+                    duplicate=true;
+                    break;
+                }
+                if(!duplicate)hits.Add((at,u,cost));
+            }
+            if(hits==null)return 0;
+            // Walk each lead once. A road beyond a cliff, protected
+            // precinct or the far shore of a bay cannot affect this score.
+            double reachPositive=0,reachNegative=0;
+            foreach(var hit in hits)
+                if(hit.at>0)reachPositive=Math.Max(reachPositive,hit.at);
+                else reachNegative=Math.Max(reachNegative,-hit.at);
+            double ClearReach(double limit,int side)
+            {
+                for(double d=3;d<limit+3;d+=3)
+                {
+                    var p=origin+axis*(d*side);
+                    if(!OpenRailBed(p,normal) || !RailBedDry(p) ||
+                        !RailBedDry(p+normal*2.35) || !RailBedDry(p-normal*2.35))return d-3;
+                }
+                return limit;
+            }
+            double to=ClearReach(reachPositive,1),from=-ClearReach(reachNegative,-1);
+            int result=0;
+            foreach(var hit in hits)if(hit.at>=from && hit.at<=to)result+=hit.cost;
+            return result;
+        }
+
+        // On a headland that can fit only a small halt, a second track
+        // across the entire built-up spit can displace a row of houses.
+        // Given two equally clean routes, prefer the smaller easement.
+        double CompactRailFootprint(CityPoint p,CityPoint axis,double radius)
+        {
+            double built=0;
+            for(int sign=-1;sign<=1;sign+=2)
+            for(double d=3;d<=2*radius;d+=3)
+            {
+                var point=p+axis*(sign*d);
+                if(!OpenRailBed(point,axis.Perp) || !RailBedDry(point))break;
+                if(Field.Has(point,CityField.Core|CityField.Outer|CityField.Urban))built+=3;
+            }
+            return built*.16;
+        }
+
         // Survey an inhabited street on the inside of the former wall.
         // A distant flat plain can be cheaper to build on, but it has no
         // passengers. Keep the public approach, the rail bed and the stop
@@ -142,6 +224,7 @@ namespace Orbis.Flat
             if(corridors!=null)
                 radius=Math.Min(radius,Math.Max(118,Math.Min(310,Math.Sqrt(Population*1.25))));
             double target=Math.Max(62,Math.Min(radius*.87,Math.Max(102,UrbanRadius(.9))));
+            var mainRoads=Graph.Edges.FindAll(MainRoadAtGrade);
             var sites=new List<(double score,int edge,CityPoint foot,CityPoint outward)>();
             for(int i=0;i<Graph.Edges.Count;i++)
             {
@@ -181,6 +264,8 @@ namespace Orbis.Flat
                             direction=Math.Min(direction,1-Math.Abs(CityPoint.Dot((line-p).Normalized,drive.Perp)));
                         cost+=direction*125+(12-neighbours)*7;
                     }
+                    cost+=ObliqueRailCost(p,drive.Perp,mainRoads);
+                    if(terrainBound && radius<135)cost+=CompactRailFootprint(p,drive.Perp,radius);
                     sites.Add((cost,i,p,drive));
                 }
             }
@@ -201,9 +286,13 @@ namespace Orbis.Flat
                     if(++tried>96)break;
                     var edge=Graph.Edges[s.edge];
                     double offset=Math.Max(26,Math.Ceiling(Graph.PavedHalfWidth(edge.Class))+20);
-                    for(int side=1;side>=-1;side-=2)
+                    // Put a compact coast halt's platform on the outer
+                    // frontage first, away from the inhabited inner strip.
+                    int preferred=terrainBound && radius<135?-1:1;
+                    for(int i=0;i<2;i++)
                     for(int sign=-1;sign<=1;sign+=2)
                     {
+                        int side=i==0?preferred:-preferred;
                         var stop=new CityRailTerminal(s.foot,s.outward*side,offset*sign,pass==0);
                         if(CityPoint.Distance(stop.Stop,C)>radius+4 ||
                             corridors!=null && !DryLine(C,stop.Stop) || !PlatformClear(stop))continue;
@@ -326,13 +415,7 @@ namespace Orbis.Flat
 
         bool OpenRailway(CityRailTerminal stop)
         {
-            bool Permitted(CityPoint p)
-            {
-                if(!Dry(p) || Graph.Survey?.StopRoad(p.X,p.Y)==true ||
-                    Graph.Reserves?.Blocked(p,p,2.56)==true)return false;
-                if(Palace!=null && Palace.Count>2 && CityGeometry.Contains(Palace,p))return false;
-                return Dry(p+stop.Outward*2.35) && Dry(p-stop.Outward*2.35);
-            }
+            bool Permitted(CityPoint p)=>OpenRailBed(p,stop.Outward);
             // Only the contiguous alignment containing the platform is built.
             // No detached track on the far shore of a bay or through a ridge.
             double End(int sign)

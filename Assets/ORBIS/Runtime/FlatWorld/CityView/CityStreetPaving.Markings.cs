@@ -90,7 +90,13 @@ namespace Orbis.Flat
                 if(road.ChainLength>8 && road.Curve!=null)
                     SurveyCurve(road,nearby,first,start);
             }
-            else SurveyMarkings(g,road,nearby,first,start);
+            else
+            {
+                road.RailA=RailStop(g,road,false);road.RailB=RailStop(g,road,true);
+                SurveyMarkings(g,road,nearby,first,start);
+                MarkRailBuffer(road,false,road.RailA);
+                MarkRailBuffer(road,true,road.RailB);
+            }
         }
 
         void LaneMouth(CityStreetGraph graph,Road r,List<Road> nearby,int first,int start)
@@ -225,7 +231,9 @@ namespace Orbis.Flat
             bool laneB=!r.EndMouth && mouthB && Opening(edge.B);
             if(laneA)a=SideOpening(graph,r,edge.A,false);
             if(laneB)b=SideOpening(graph,r,edge.B,true);
-            bool surveyA=mouthA && !laneA,surveyB=mouthB && !laneB;
+            if(r.RailA>0)a=-1;
+            if(r.RailB>0)b=-1;
+            bool surveyA=mouthA && !laneA && r.RailA==0,surveyB=mouthB && !laneB && r.RailB==0;
             if (!r.Bridge && !r.Motorway && (surveyA || surveyB))
             {
                 var plan=new CrossingPlan{Road=r,First=vertexStart,Last=vertices.Count,Nearby=nearby.ToArray(),
@@ -314,7 +322,7 @@ namespace Orbis.Flat
                 bool Place(Zebra z)
                 {
                     var p=z.Plan;var road=p.Road;
-                    if((z.FromB?p.B:p.A)!=0)return false;
+                    if((z.FromB?p.B:p.A)!=0 || !OutsideRailBuffer(road,z.Distance,z.FromB))return false;
                     var e=g.Edges[road.Id];
                     var centre=(z.Left+z.Right)*.5;
                     if(e.Class is StreetClass.Arterial or StreetClass.Trunk &&
@@ -334,8 +342,8 @@ namespace Orbis.Flat
             foreach(var p in pending)
             {
                 var r=p.Road;var edge=g.Edges[r.Id];
-                SignalMouth(g,edge,r,p.Nearby,p.A,p.B,false,p.First,p.Last);
-                SignalMouth(g,edge,r,p.Nearby,p.B,p.A,true,p.First,p.Last);
+                SignalMouth(g,edge,r,p.Nearby,p.A,Math.Max(p.B,RailBuffer(r.RailB)),false,p.First,p.Last);
+                SignalMouth(g,edge,r,p.Nearby,p.B,Math.Max(p.A,RailBuffer(r.RailA)),true,p.First,p.Last);
                 if(p.A==0 && r.Start.Through && !r.StartMouth)p.A=SideOpening(g,r,edge.A,false);
                 if(p.B==0 && r.End.Through && !r.EndMouth)p.B=SideOpening(g,r,edge.B,true);
                 for(int i=p.First;i<p.Last;i++)
@@ -381,6 +389,7 @@ namespace Orbis.Flat
             var offset = r.L * (r.Half - .49*r.Walk);
             for (double d=4.5; d<=limit; d+=.5)
             {
+                if(!OutsideRailBuffer(r,d,fromB))continue;
                 var centre = origin + forward*d;
                 var left = centre + offset;
                 var right = centre - offset;

@@ -223,8 +223,8 @@ internal static class CityLightRailRegression
         double previous=-1;
         foreach(var seat in fit.Seats)
         {
-            double d=seat.Metres,span=d-previous;
-            Check(previous<0 || span>=.78*fit.NominalSpan && span<=1.28*fit.NominalSpan && span<=46,
+            double d=seat.Metres,span=d-previous,stock=seat.NominalSpan;
+            Check(previous<0 || span>=.78*stock && span<=1.28*stock && span<=46,
                 $"span {span} out of limits");
             var p=line.At(d);
             if(!seat.Portal)
@@ -325,10 +325,40 @@ internal static class CityLightRailRegression
         Check(portal.Seats.Any(s=>s.Portal && s.Metres>165 && s.Metres<219),"no portal over the obstruction");
     }
 
+    static void ObliqueRailPenalty()
+    {
+        var city=new CityGrowth(new CitySite{Seed=88,HalfExtent=400,Terrain=new Bend()});
+        var graph=city.Graph;
+        var east=new CityPoint(1,0);
+        void Road(double x,double angle,StreetClass kind,bool cut=false)
+        {
+            var p=east*x;
+            var u=CityPoint.FromAngle(angle*Math.PI/180)*12;
+            int id=graph.Insert(p-u,p+u,kind,4).Single();
+            if(cut)graph.Split(id,p);
+        }
+        double Cost()=>city.ObliqueRailCost(default,east);
+        Road(-112,24,StreetClass.Arterial);Road(-80,66,StreetClass.Street);
+        Road(-48,90,StreetClass.Arterial);Road(-16,45,StreetClass.Lane);
+        Check(Cost()==0,"parallel, near-normal or lane crossing charged");
+        Road(16,25,StreetClass.Arterial,true);
+        double first=Cost();
+        Check(first>=100,"no penalty at shallow threshold");
+        Road(48,155,StreetClass.Arterial);
+        Check(Cost()==2*first,"split or reversed avenue counted twice");
+        Road(80,65,StreetClass.Street);
+        Check(Cost()>=2*first+80 && Cost()==city.ObliqueRailCost(default,east*-1),"direction-dependent crossing cost");
+        // There is no track beyond an impassable reserve.
+        graph.Reserves=new CityParcelIndex();
+        graph.Reserves.Add(CityGeometry.Quad(east*64,east,4,4));
+        Check(Cost()==2*first,"charged a road beyond an impassable reserve");
+    }
+
     public static void Run()
     {
         checks=0;
         ApproachClearance();
+        ObliqueRailPenalty();
         LightRailPierCrosswalkClearance();
         var city=new CityGrowth(Site());
         int[] population={400,1500,16000,60000,160000,420000};

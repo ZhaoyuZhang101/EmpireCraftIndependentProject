@@ -200,6 +200,35 @@ namespace Orbis.Flat
                         "warning stripe beyond the corner");
                 }
             }
+            int railArms=0;
+            foreach(int degree in new[]{45,65,90,115,135})
+            foreach(bool reverse in new[]{false,true})
+            {
+                var city=new CityGrowth(new CitySite{HalfExtent=240,Seed=71,Terrain=new BendGround()}){Era=5};
+                var u=CityPoint.FromAngle(.27);
+                var t=CityPoint.FromAngle(.27+degree*Math.PI/180);
+                city.Graph.Insert(u*(reverse?65:-65),u*(reverse?-65:65),StreetClass.Arterial,5);
+                city.Graph.Insert(t*-65,t*65,StreetClass.Rail,4);
+                var sheet=Bake(city,new CityLayout(),default,120);
+                Check(sheet.Crossings.Count==0 && sheet.Signals==null,"false pedestrian/signal arm at a rail crossing");
+                foreach(int side in new[]{-1,1})
+                {
+                    int bars=0,letters=0;
+                    for(int i=0;i<sheet.vertices.Count;i++)
+                    {
+                        var v=sheet.vertices[i];
+                        if(sheet.colours[i].r!=242 || sheet.normals[i].y<.99f)continue;
+                        var q=new CityPoint(v.x,v.z);
+                        if(CityPoint.Dot(q,u)*side<=0)continue;
+                        Check(CityPoint.Dot(q,u.Perp)*side>.05,"rail mark is in the outbound lane");
+                        Check(Math.Abs(CityPoint.Cross(q,t))>CityStreetRail.StopLine,"rail mark inside barrier");
+                        if(Math.Abs(v.y-RoadY-.015)<.0001)bars++;
+                        if(Math.Abs(v.y-RoadY-.014)<.0001)letters++;
+                    }
+                    Check(bars==4 && letters==16,"missing stop bar or pair of rail warning crosses");
+                    railArms++;
+                }
+            }
             int cornerSamples=0;
             foreach(var kind in new[]{StreetClass.Street,StreetClass.Trunk,StreetClass.Arterial})
             {
@@ -295,7 +324,7 @@ namespace Orbis.Flat
             var marks=dense.Crossings.Where(z=>(z.a-z.b).Length>=11).Select(z=>(z.a.X+z.b.X)*.5).OrderBy(x=>x).ToArray();
             Check(marks.Length>=2,"dense avenue lost all but one crossing");
             for(int k=1;k<marks.Length;k++)Check(marks[k]-marks[k-1]>=59.999,"duplicate arterial zebras");
-            return $"BENDS cases={cases} kerbSamples={skins} cornerTests={cornerSamples} sideMouths={sideStreets} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count} projected={projected} drift={projectionError:E2}m denseZebras={marks.Length} cap={limit:F2}m";
+            return $"BENDS cases={cases} kerbSamples={skins} cornerTests={cornerSamples} railArms={railArms} sideMouths={sideStreets} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count} projected={projected} drift={projectionError:E2}m denseZebras={marks.Length} cap={limit:F2}m";
 
             static bool Joined(CityStreetPaving mesh,CityPoint p,CityPoint q,CityPoint centre)
             {
