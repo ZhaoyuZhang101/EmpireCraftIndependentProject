@@ -37,7 +37,7 @@ namespace Orbis.Flat
         }
     }
 
-    public static class CityMapRaster
+    public static partial class CityMapRaster
     {
         static readonly (byte r, byte g, byte b) Park = (197, 231, 201), Wall = (150, 118, 98), Stockade = (110, 84, 60);
 
@@ -56,6 +56,8 @@ namespace Orbis.Flat
             CityBuildingKind.Quarry => (153, 153, 141), CityBuildingKind.GoldMine => (183, 147, 73), CityBuildingKind.IronMine => (145, 107, 89),
             CityBuildingKind.Highrise => (172, 170, 196), CityBuildingKind.Slab => (190, 190, 208),
             CityBuildingKind.Factory or CityBuildingKind.Warehouse => (204, 192, 214),
+            CityBuildingKind.PocketPark => (141, 166, 100), CityBuildingKind.PublicToilet => (71, 126, 146),
+            CityBuildingKind.Recreation => (50, 130, 123), CityBuildingKind.Eatery => (173, 73, 54),
             _ => (206, 198, 186)
         };
 
@@ -990,7 +992,7 @@ namespace Orbis.Flat
                 foreach(var lot in layout.Lots)
                 foreach(var b in lot.Buildings)
                 {
-                    if(b.Footprint?.Length!=4 || b.Facility!=null || b.Construction>0 ||
+                    if(b.Footprint?.Length!=4 || b.Facility!=null || b.Construction>0 || CityAmenities.Is(b.Kind) ||
                        b.Storeys<3 || !detail && !ShopCourt(lot) ||
                        Math.Max(Math.Abs(b.Centre.X-c.X),Math.Abs(b.Centre.Y-c.Y))>halfExtent+b.Width+b.Depth)continue;
                     var offset=new CityPoint(.68,-1)*Math.Min(3.45,.92+b.Storeys*.24);
@@ -1043,17 +1045,25 @@ namespace Orbis.Flat
                     else Fill(b.Footprint,BuildingColour(b.Kind));
                 }
 
-            // Preserve isolated farmsteads even on the regional atlas.
-            if (detail || rural || layout.UpgradeExtent>0 || layout.HasRenovations)
-                foreach (var lot in layout.Lots)
+            // Preserve public spaces and isolated farmsteads even on the regional atlas.
+            bool showBuildings = detail || rural || layout.UpgradeExtent>0 || layout.HasRenovations;
+            foreach (var lot in layout.Lots)
+                if (lot.Buildings.Count != 0)
                     foreach (var b in lot.Buildings)
                     {
                         // Keep the survey's original keyline and cast shadow.
                         // Damage is an overprint strictly inside the footprint.
                         if (b.Facility != null) continue;
+                        bool amenity = CityAmenities.Is(b.Kind);
+                        if (!showBuildings && !amenity) continue;
                         if(b.UpgradeJob!=0 || b.Renovation!=null){BuildingWork(b);continue;}
-                        if(!detail && !Country(lot))continue;
+                        if(!detail && !Country(lot) && !amenity)continue;
                         int era=lot.UpgradeEra??city.Era;
+                        if (amenity && b.Construction == 0)
+                        {
+                            PaintAmenity(b, era, img, size, ox, oy, mpp);
+                            continue;
+                        }
                         if(Country(lot) && b.Construction==0){CountryRoof(b,era);continue;}
                         if (b.Kind == CityBuildingKind.Pen || b.Kind == CityBuildingKind.Hearth) { Outline(b.Footprint, .3, BuildingColour(b.Kind), .5); continue; }
                         if (b.Construction > 0)

@@ -49,7 +49,60 @@ internal static class CityMapRasterRegression
         var work = CityLayout.StageUpgrade(city, chart, Plan(5), expansion, 7, 24);
         Check("graded", work.city, work.layout, 513, 196,
             "BD9CABE0D553A67974F4F3256AF69F175A984EDF909664CDC69DC8026525EA12");
-        Console.WriteLine("PASS raster ground, feather, graded blocks and reused buffers");
+        CheckAmenities();
+        Console.WriteLine("PASS raster ground, feather, graded blocks, reused buffers and amenity plots");
+    }
+
+    static void CheckAmenities()
+    {
+        var city = Plan(5);
+        var axis = CityPoint.FromAngle(.51);
+        var palette = new HashSet<(byte, byte, byte)>();
+        foreach (var (kind, w, d, variants) in new[] {
+            (CityBuildingKind.PocketPark, 18, 16, 2), (CityBuildingKind.PublicToilet, 8, 6, 2),
+            (CityBuildingKind.Recreation, 20, 16, 3), (CityBuildingKind.Eatery, 12, 10, 2) })
+        {
+            if (!palette.Add(CityMapRaster.BuildingColour(kind)))
+                throw new InvalidOperationException("Indistinct overview colour for " + kind);
+            var seen = new HashSet<int>();
+            var views = new HashSet<string>();
+            for (int n = 0; n < 128 && seen.Count < variants; n++)
+            {
+                var centre = new CityPoint(-32 + n * 1.37, -n * .26);
+                var b = new CityBuilding { Centre = centre, Axis = axis, Width = w, Depth = d, Kind = kind,
+                    Storeys = kind == CityBuildingKind.Eatery ? 3 : 1,
+                    Footprint = CityGeometry.Quad(centre, axis, w * .5, d * .5) };
+                if (!seen.Add(CityAmenities.Variant(b))) continue;
+                var lot = new CityLot { Outline = new List<CityPoint>(b.Footprint), Zone = CityZone.Grid };
+                var layout = new CityLayout();
+                layout.Lots.Add(lot);
+                lot.Buildings.Add(b);
+                const int size = 192;
+                var image = CityMapRaster.Render(city, layout, size, 16, true, windowCentre: centre);
+                var colours = new HashSet<int>();
+                for (int j = 0; j < size; j++)
+                for (int i = 0; i < size; i++)
+                {
+                    int k = (j * size + i) * 4;
+                    var p = centre + new CityPoint((i + .5) / 6 - 16, (j + .5) / 6 - 16);
+                    if (CityGeometry.Contains(b.Footprint, p) != (image[k + 3] != 0))
+                        throw new InvalidOperationException($"{kind} outside surveyed plot or unpainted at {p}");
+                    if (image[k + 3] != 0) colours.Add(image[k] << 16 | image[k + 1] << 8 | image[k + 2]);
+                }
+                if (colours.Count < 5 || !views.Add(Convert.ToHexString(SHA256.HashData(image))))
+                    throw new InvalidOperationException("Missing map details or variant for " + kind);
+                var atlas = CityMapRaster.Render(city, layout, 33, 66, false, windowCentre: centre);
+                var ink = CityMapRaster.BuildingColour(kind);
+                const int mid = (16 * 33 + 16) * 4;
+                if ((atlas[mid], atlas[mid + 1], atlas[mid + 2]) != ink)
+                    throw new InvalidOperationException("Missing overview mark for " + kind);
+                b.Construction = 2;
+                var work = CityMapRaster.Render(city, layout, 33, 16, true, windowCentre: centre);
+                if ((work[mid], work[mid + 1], work[mid + 2]) != (218, 188, 147))
+                    throw new InvalidOperationException("Unfinished amenity printed as complete: " + kind);
+            }
+            if (seen.Count != variants) throw new InvalidOperationException("Missing variants for " + kind);
+        }
     }
 
     static void Check(string label, CityGrowth city, CityLayout chart, int size, double half, string expected,
