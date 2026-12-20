@@ -92,12 +92,14 @@ namespace Orbis.Flat
 
         void DrawStreetLife()
         {
+            DrawAmenityLife();
             DrawPatrons();
             DrawFlocks();
         }
 
         void ReleaseStreetLife()
         {
+            ReleaseSwings();
             ClearPatrons(true);
             ClearFlocks();
             plaza=default;

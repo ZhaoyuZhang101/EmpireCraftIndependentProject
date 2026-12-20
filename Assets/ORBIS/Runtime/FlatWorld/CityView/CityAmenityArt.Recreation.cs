@@ -165,10 +165,9 @@ namespace Orbis.Flat
                 for(int j=-1;j<=1;j+=2)
                     p.Beam(V(x,.087f,1.208f+j*1.338f),V(x,3.132f,1.208f),.149f,.143f,frame);
                 p.Box(x,1.219f,1.208f,.13f,.125f,1.732f,frame);
-                float seat=4.212f+i*.955f;
-                for(int j=-1;j<=1;j+=2)
-                    p.Beam(V(seat+.333f*j,3.086f,1.208f),V(seat+.326f*j,.589f,1.208f+i*.19f),.034f,.036f,Steel);
-                p.Box(seat,.517f,1.208f+i*.19f,.741f,.092f,.387f,i==1?Red:Honey);
+                // The map and far LOD have no moving attachments. Closer
+                // batches receive these same pieces once, at the hinge.
+                if(!detail)SwingSeat(p,i,SwingPin(i));
             }
             p.Box(4.212f,3.035f,1.208f,4.648f,.176f,.163f,frame);
             p.Box(3.873f,.061f,-3.314f,.634f,.708f,.72f,cover,.39f,.61f);
@@ -180,6 +179,22 @@ namespace Orbis.Flat
                 p.Box(3.873f+s*1.68f,1.16f+s*.277f,-3.314f,.086f,.075f,.483f,frame);
                 Bench(p,s*4.425f,-6.474f,2.441f,1,detail);
             }
+        }
+
+        internal static Vector3 SwingPin(int side)=>V(4.212f+side*.955f,3.086f,1.208f);
+
+        static void SwingSeat(CityStreetCraft p,int side,Vector3 pin)
+        {
+            for(int j=-1;j<=1;j+=2)
+                p.Beam(pin+V(.333f*j,0,0),pin+V(.326f*j,-2.497f,side*.19f),.034f,.036f,Steel);
+            p.Box(pin.x,pin.y-2.569f,pin.z+side*.19f,.741f,.092f,.387f,side==1?Red:Honey);
+        }
+
+        internal static Mesh SwingMesh(int side)
+        {
+            var p=new CityStreetCraft();
+            SwingSeat(p,side,Vector3.zero);
+            return p.Finish(side>0?"Park swing red":"Park swing honey");
         }
 
         static void Slide(CityStreetCraft p,float x,int colour,bool detail)
