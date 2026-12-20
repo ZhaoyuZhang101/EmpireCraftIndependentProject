@@ -621,21 +621,33 @@ public static partial class RulesChecks
         Check(PortedSystems.TotalFaults == 0, "no ported system fails: " + faults);
         Check(PortedSystems.Slots.Count >= 13 && PortedSystems.Slots.All(s => !s.Off && s.Runs > 0) && PortedSystems.Slots.Where(s => s.Name == "ambition" || s.Name == "hostages").All(s => s.Runs == 40) &&
               PortedSystems.Slots.First(s => s.Name == "renown").Runs == 480, "every system is called each month, the yearly ones each year");
+        // Compare simulation results before opening income breakdowns. The ported
+        // character APIs lazily create a personal record on first inspection.
+        var bytes = EmpireSave.Encode(w);
         var rulers = w.LiveRealms.Where(r => r.Ruler != null).Select(r => r.Ruler).ToList();
         int withStanding = rulers.Count(p => p.Renown > 0); long total = w.Living.Sum(p => (long)p.Renown);
         Check(withStanding >= rulers.Count * 3 / 4 && total > 0, "rulers earn standing year by year (" + withStanding + "/" + rulers.Count + ")");
         var great = w.LiveRealms.OrderByDescending(r => r.Cities.Count).First().Ruler; var small = w.LiveRealms.OrderBy(r => r.Cities.Count).First().Ruler;
         int income = RenownSystem.Income(great);
         Check(income > 0 && income >= RenownSystem.Income(small) && great.Renown <= income * 12, "standing follows the size of the realm and levels off as it fades");
-        var commoner = w.Living.FirstOrDefault(p => p.Throne == null && p.IsAdult() && !p.IsCityLeader());
-        Check(commoner == null || commoner.Renown <= great.Renown, "a ruler outshines a subject");
+        // A subject without a throne can still be an heir, royal relative or official.
+        // Compare against the whole unprivileged cohort, independent of roster order.
+        static List<Person> Subjects(EmpireWorld world) => world.Living.Where(p => p.Throne == null &&
+            p.IsAdult() && !p.IsCityLeader() && !p.IsWarMachine() && RenownSystem.Income(p) == 0).ToList();
+        var commoners = Subjects(w);
+        Check(commoners.Count > 0 && commoners.All(p => p.Renown <= great.Renown),
+            $"ruler standing {great.Renown} vs {commoners.Count} ordinary subjects, peak {commoners.Select(p => p.Renown).DefaultIfEmpty().Max()}");
         string slow = string.Join(", ", PortedSystems.Slots.OrderByDescending(s => s.WorstMs).Take(4).Select(s => s.Name + " " + s.WorstMs.ToString("0.00") + " ms at month " + s.WorstMonth + " (" + (s.TotalMs / Math.Max(1, s.Runs)).ToString("0.000") + " avg)"));
         Console.WriteLine("   slowest calls: " + slow + "; all systems " + PortedSystems.Slots.Sum(s => s.TotalMs).ToString("0") + " ms over 480 months");
         // The same world again gives the same bytes: nothing the systems keep between calls leaks from one world into the next.
-        var bytes = EmpireSave.Encode(w);
+        var inspected = EmpireSave.Encode(w);
         PortedSystems.Reset();
         var again = Start(map); Run(again, 40);
         Check(EmpireSave.Encode(again).SequenceEqual(bytes), "the same seed gives the same world with the ported systems running");
+        RenownSystem.Income(again.People[great.Id]);
+        RenownSystem.Income(again.People[small.Id]);
+        Check(Subjects(again).Count == commoners.Count && EmpireSave.Encode(again).SequenceEqual(inspected),
+            "the same character inspections give identical records in both worlds");
         // Saved while still switched off: a world saves the ported systems' state only while they run (EmpireSave, version 8).
         PortedSystems.Enabled = false; var bare = Start(map); Run(bare, 40); var bareTwin = Start(map); Run(bareTwin, 40);
         var bareBytes = EmpireSave.Encode(bare); var twinBytes = EmpireSave.Encode(bareTwin); PortedSystems.Enabled = true;
