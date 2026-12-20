@@ -541,7 +541,9 @@ namespace Orbis.Flat
             // mouth into the measured gate instead of bisecting its fields.
             if(link.Plan==null && tiles.Length<=5 && a!=null && b!=null)
             {
+                ProfilePublication("trunks",link);
                 var seam=MeetTrunks(A,B,a,b,funded:true,passable:false);
+                ProfilePublication("approach",link);
                 if(seam!=null)
                 {
                     var path=new List<PlanetLocation>(seam.PathA.Length+2);
@@ -559,7 +561,10 @@ namespace Orbis.Flat
                         if(b.ThresholdBehind(seam.PathB[seam.PathB.Length-1],out var last))path.Add(last.World(B));
                     }
                     float half=RegionalHalfWidth(A,B,true,a,b);
-                    if(link.Road.FitsRoute(path,half,half,half,corridor))
+                    ProfilePublication("seam-fit",link);
+                    bool fitsSeam=link.Road.FitsRoute(path,half,half,half,corridor);
+                    ProfilePublication("approach",link);
+                    if(fitsSeam)
                     {
                         // The two approaches replace every old tile centre
                         // on this short local survey. Keep the old symbols
@@ -606,8 +611,13 @@ namespace Orbis.Flat
                     toward+=step;
                     gate=next;
                 }
-                if(site.District!=null && survey.DistrictFrontage(site,way[toward],
-                    RegionalHalfWidth(A,B,true,a,b)*angle/site.Scale,out var frontage))gate=frontage;
+                if(site.District!=null)
+                {
+                    ProfilePublication("frontage",link);
+                    if(survey.DistrictFrontage(site,way[toward],
+                        RegionalHalfWidth(A,B,true,a,b)*angle/site.Scale,out var frontage))gate=frontage;
+                    ProfilePublication("approach",link);
+                }
                 if(first){left=gate;leftSet=true;}else{right=gate;rightSet=true;}
                 way[index]=gate.World(site);
                 int n=Math.Abs(toward-index)-1;

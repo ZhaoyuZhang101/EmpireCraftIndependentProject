@@ -65,11 +65,15 @@ def report_peak_phases(path, begin=0, end=None):
 
     components("town", ("TownPrepMs", "SheetsMs", "FocusMs", "CityTickMs", "PresentMs", "LabelsMs",
                         "DistrictJoinsMs", "RoadsMs", "PartiesMs", "ArmiesMs", "TownHudMs"))
+    components("preparation", ("TownSetupMs", "SurveysMs", "BackgroundMs", "HabitatMs", "VisibilityMs",
+                               "FocusTownMs", "EvolutionMs", "HouseholdsMs", "GatheringMs", "TownViewsMs"))
+    components("hud", ("BattleHudMs", "EndPinsMs", "StreetControlsMs", "CityInfoMs"))
     components("street", ("PavingMs", "SceneJobsMs", "BuildingsMs", "WallsMs",
                           "adjacentMs", "plantsMs", "walkMs", "rideMs"))
     if float(row.get("RoadsMs", 0)) >= .5:
         components("roads", ("CorridorMs", "FarmMouthMs", "ApproachMs", "FitParcelsMs", "FitRiverMs",
                              "BuildRoadMs", "CollectorMs", "PublishMs", "FreightMs"))
+        components("approach", ("MeetTrunksMs", "SeamFitMs", "FrontageMs"))
         if float(row.get("SlowLinkMs", 0)) >= .5:
             print(f"      slowest link #{row['SlowLinkA']} to #{row['SlowLinkB']} "
                   f"{float(row['SlowLinkMs']):.3f} ms over {row['RevisedLinks']} revised links")

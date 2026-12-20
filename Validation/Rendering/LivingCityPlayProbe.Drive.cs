@@ -84,6 +84,8 @@ namespace Orbis.Flat
             // or render twice in the Editor, so record the number of passes.
             internal long tickStart,tickEnd,cull,rendered,afterRender;
             internal long corridor,farm,approach,fit,river,build,collector,publish,freight,slowLink;
+            internal long townSetup,surveys,background,habitat,visibility,focusTown,evolution,households,gathering,views;
+            internal long battleHud,endPins,controls,cityInfo,trunks,seamFit,frontage;
             internal int revised,linkA,linkB;
             internal int cameraPasses;
             internal int count,shadows,instances,terrain,promotions,releases,pending;
@@ -102,9 +104,11 @@ namespace Orbis.Flat
                 "StreetStartOffsetMs,StreetEndOffsetMs,PreCullOffsetMs,PostRenderOffsetMs,PostRenderToSampleMs,CameraPasses,"+
                 "PavingMs,SceneJobsMs,BuildingsMs,WallsMs,TownStartOffsetMs,TownEndOffsetMs,TownPrepMs,SheetsMs,FocusMs,"+
                 "PresentMs,LabelsMs,DistrictJoinsMs,RoadsMs,PartiesMs,ArmiesMs,TownHudMs,"+
-                "RevisedLinks,CorridorMs,FarmMouthMs,ApproachMs,FitParcelsMs,FitRiverMs,BuildRoadMs,CollectorMs,PublishMs,FreightMs,SlowLinkMs,SlowLinkA,SlowLinkB";
+                "RevisedLinks,CorridorMs,FarmMouthMs,ApproachMs,FitParcelsMs,FitRiverMs,BuildRoadMs,CollectorMs,PublishMs,FreightMs,SlowLinkMs,SlowLinkA,SlowLinkB,"+
+                "TownSetupMs,SurveysMs,BackgroundMs,HabitatMs,VisibilityMs,FocusTownMs,EvolutionMs,HouseholdsMs,GatheringMs,TownViewsMs," +
+                "BattleHudMs,EndPinsMs,StreetControlsMs,CityInfoMs,MeetTrunksMs,SeamFitMs,FrontageMs";
             internal string Csv=>FormattableString.Invariant(
-                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending},{StreetStartMs:F4},{StreetEndMs:F4},{CullMs:F4},{RenderedMs:F4},{AfterRenderMs:F4},{cameraPasses},{Ms(paving):F4},{Ms(scene):F4},{Ms(buildings):F4},{Ms(walls):F4},{Ms(townStart):F4},{Ms(townEnd):F4},{Ms(preparation):F4},{Ms(sheets):F4},{Ms(focus):F4},{Ms(present):F4},{Ms(labels):F4},{Ms(joins):F4},{Ms(roads):F4},{Ms(parties):F4},{Ms(armies):F4},{Ms(hud):F4},{revised},{Ms(corridor):F4},{Ms(farm):F4},{Ms(approach):F4},{Ms(fit):F4},{Ms(river):F4},{Ms(build):F4},{Ms(collector):F4},{Ms(publish):F4},{Ms(freight):F4},{Ms(slowLink):F4},{linkA},{linkB}");
+                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending},{StreetStartMs:F4},{StreetEndMs:F4},{CullMs:F4},{RenderedMs:F4},{AfterRenderMs:F4},{cameraPasses},{Ms(paving):F4},{Ms(scene):F4},{Ms(buildings):F4},{Ms(walls):F4},{Ms(townStart):F4},{Ms(townEnd):F4},{Ms(preparation):F4},{Ms(sheets):F4},{Ms(focus):F4},{Ms(present):F4},{Ms(labels):F4},{Ms(joins):F4},{Ms(roads):F4},{Ms(parties):F4},{Ms(armies):F4},{Ms(hud):F4},{revised},{Ms(corridor):F4},{Ms(farm):F4},{Ms(approach):F4},{Ms(fit):F4},{Ms(river):F4},{Ms(build):F4},{Ms(collector):F4},{Ms(publish):F4},{Ms(freight):F4},{Ms(slowLink):F4},{linkA},{linkB},{Ms(townSetup):F4},{Ms(surveys):F4},{Ms(background):F4},{Ms(habitat):F4},{Ms(visibility):F4},{Ms(focusTown):F4},{Ms(evolution):F4},{Ms(households):F4},{Ms(gathering):F4},{Ms(views):F4},{Ms(battleHud):F4},{Ms(endPins):F4},{Ms(controls):F4},{Ms(cityInfo):F4},{Ms(trunks):F4},{Ms(seamFit):F4},{Ms(frontage):F4}");
         }
         internal sealed class StreetMeter:IDisposable
         {
@@ -152,6 +156,9 @@ namespace Orbis.Flat
                     case "corridor":sample.corridor+=duration;break;
                     case "farm":sample.farm+=duration;break;
                     case "approach":sample.approach+=duration;break;
+                    case "trunks":sample.approach+=duration;sample.trunks+=duration;break;
+                    case "seam-fit":sample.approach+=duration;sample.seamFit+=duration;break;
+                    case "frontage":sample.approach+=duration;sample.frontage+=duration;break;
                     case "fit":sample.fit+=duration;break;
                     case "river":sample.river+=duration;break;
                     case "build":sample.build+=duration;break;
@@ -189,7 +196,16 @@ namespace Orbis.Flat
                 switch(phase)
                 {
                     case "town":sample.townStart=now-origin;break;
-                    case "sheets":sample.preparation+=delta;break;
+                    case "surveys":sample.preparation+=delta;sample.townSetup+=delta;break;
+                    case "background":sample.preparation+=delta;sample.surveys+=delta;break;
+                    case "habitat":sample.preparation+=delta;sample.background+=delta;break;
+                    case "visibility":sample.preparation+=delta;sample.habitat+=delta;break;
+                    case "focus-town":sample.preparation+=delta;sample.visibility+=delta;break;
+                    case "evolution":sample.preparation+=delta;sample.focusTown+=delta;break;
+                    case "households":sample.preparation+=delta;sample.evolution+=delta;break;
+                    case "gathering":sample.preparation+=delta;sample.households+=delta;break;
+                    case "views":sample.preparation+=delta;sample.gathering+=delta;break;
+                    case "sheets":sample.preparation+=delta;sample.views+=delta;break;
                     case "focus":sample.sheets+=delta;break;
                     case "street":
                         sample.focus+=delta;
@@ -201,7 +217,10 @@ namespace Orbis.Flat
                     case "parties":sample.roads+=delta;break;
                     case "armies":sample.parties+=delta;break;
                     case "hud":sample.armies+=delta;break;
-                    case "done":sample.hud+=delta;sample.townEnd=now-origin;break;
+                    case "end-pins":sample.hud+=delta;sample.battleHud+=delta;break;
+                    case "controls":sample.hud+=delta;sample.endPins+=delta;break;
+                    case "info":sample.hud+=delta;sample.controls+=delta;break;
+                    case "done":sample.hud+=delta;sample.cityInfo+=delta;sample.townEnd=now-origin;break;
                 }
             }
             void Cull(Camera source)

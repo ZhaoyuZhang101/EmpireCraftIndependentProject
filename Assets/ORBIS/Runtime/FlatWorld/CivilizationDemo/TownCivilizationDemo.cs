@@ -647,8 +647,11 @@ namespace Orbis.Flat
             if (!EmpireSimulation.InMonth(empire) && catalog.Refresh()) PublishCatalog();
             if (nav.MovingResident>=0) UpdateTrackedResident();
             else UpdateTrackedShipment();
+            ProfileTownPhase("surveys");
             AdvanceSurveys();
+            ProfileTownPhase("background");
             AdvanceBackground(host.CalendarDay, sun);
+            ProfileTownPhase("habitat");
             paths.BeginResidentFrame(MaxResidentPaths);
             int day = (int)Math.Floor(host.CalendarDay);
             if (day != lastHabitatDay)
@@ -663,6 +666,7 @@ namespace Orbis.Flat
             bool advancing = animate && !paused;
             bool local = natural && ModelsVisible;
             bool names = showHud && RegionVisible;
+            ProfileTownPhase("visibility");
             hud.BeginPins();
             hud.BeginBattlePins();
             if (!local)
@@ -730,6 +734,7 @@ namespace Orbis.Flat
                 lastVisibleCenter = center;
                 refreshIn = .18f;
             }
+            ProfileTownPhase("focus-town");
             TownSite focus = near;
             bool aimed = RegionVisible && wheelSite.HasValue && byKey.TryGetValue(wheelSite.Value, out var pointed)
                 && (FlatCityMaps || views.ContainsKey(wheelSite.Value))
@@ -779,6 +784,7 @@ namespace Orbis.Flat
                 detailed.Town.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
                 RunWork(dt, advancing, sun);
             }
+            ProfileTownPhase("evolution");
             SyncSuburbanEvolution(dt);
             RefreshExpandedTreeFootprints();
             if (RegionVisible && focus != null && (!FlatCityMaps || detailed != null))
@@ -788,15 +794,18 @@ namespace Orbis.Flat
                 nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(town), mask);
             }
             else nav.SetTownFootprint(default, 0);
+            ProfileTownPhase("households");
             bool showParties = RegionVisible && activeBattle == null;
             if(showParties && detailed==null)
                 roads.PrepareHouseholds(empire,nav,cameraView,center,ViewRadius(),roads.CurrentMapMonth(empire,host.CalendarDay),
                     advancing,overTown && FlatCityMaps && host.StreetViewEnabled ? focus : null);
             else roads.HideHouseholds();
+            ProfileTownPhase("gathering");
             gathering.Streets=streetView;
             if (showParties)
                 gathering.Draw(empire, catalog.Sites, nav, cameraView, center, ViewRadius(), tileAngle, host.CalendarDay, animate);
             else gathering.Hide();
+            ProfileTownPhase("views");
             Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, activeBattle != null ? activeBattle.Center : center, true);
             buildingShadows.Bind(nav.SurfaceMaterial);
             if (advancing) elapsed += dt * rate;
@@ -947,10 +956,13 @@ namespace Orbis.Flat
                 hud.HideBattleHud();
             }
 
+            ProfileTownPhase("end-pins");
             hud.EndPins();
             hud.EndBattlePins();
+            ProfileTownPhase("controls");
             hud.ShowStreetControls(showHud && InStreets && !IsCityWindowOpen &&
                 detailed==null && activeBattle==null ? streetView : null);
+            ProfileTownPhase("info");
             RefreshCityInfo(dt,showHud,names);
             ProfileTownPhase("done");
         }
