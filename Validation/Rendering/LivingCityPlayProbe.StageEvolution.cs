@@ -152,6 +152,9 @@ namespace Orbis.Flat
                     stage.FromPlan(gate.Position+gate.Along.Perp*6,19);
                     stage.Orbit(9,8);
                     stage.Tick();ChronicleShot(stage,"preserved-standard");
+                    stage.Focus(gate.Position,1200);
+                    stage.Tick();
+                    Check(stage.ProbeDistantStandard(gate.Position),"protected gate lost its flag in the overview");
                 }
                 if(chapter==8)
                 {

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using EmpireCraft.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -12,14 +13,45 @@ namespace Orbis.Flat
     // faces in the panorama use the same fabric, seen reversed from behind.
     internal sealed class CityGateStandard
     {
-        internal readonly Mesh Cloth;
+        // One phase and one set of fold normals per city, even when a
+        // panorama spans several levels of detail. Upload only the levels
+        // that are actually drawn, at most once per wave sample.
+        sealed class Surface
+        {
+            internal readonly Mesh Mesh;
+            internal CityGateFlagPattern Pattern;
+            internal List<CityGateFlagPattern.Patch> Patches;
+            internal Vector3[] Points,Normals;
+            internal int Sample;
+
+            internal Surface(string name)
+            {
+                Mesh=new Mesh { name=name, hideFlags=HideFlags.DontSave };
+                Mesh.MarkDynamic();
+            }
+
+            internal void Clear(bool panorama)
+            {
+                Mesh.Clear();
+                if(panorama)Mesh.subMeshCount=1;
+                Pattern=null; Patches=null;
+            }
+        }
+
+        readonly Surface close=new("City · national standard");
+        Surface far;
+        int sample;
+        internal Mesh Cloth => Draw(close);
+        internal Mesh Overview => Draw(far??=new Surface("City · national standard · distant"));
+        internal Mesh CloseMesh => close.Mesh;
+        internal Mesh OverviewMesh => far?.Mesh;
         internal CityGateFlagPattern Pattern { get; private set; }
         readonly bool panorama;
         Realm owner;
         uint nation;
         float nextSurvey, lastMotion = float.NegativeInfinity;
         bool warned;
-        Vector3[] points, normals, folds, faceNormals;
+        Vector3[] folds, faceNormals;
         Vector3 heading = Vector3.right;
         Vector3 lastWind;
         float lastRain;
@@ -27,8 +59,6 @@ namespace Orbis.Flat
         internal CityGateStandard(bool panorama)
         {
             this.panorama=panorama;
-            Cloth=new Mesh { name="City · national standard", hideFlags=HideFlags.DontSave };
-            Cloth.MarkDynamic();
         }
 
         internal static float Foot(int tier, Region region)
@@ -48,8 +78,8 @@ namespace Orbis.Flat
             {
                 if(Pattern!=null)
                 {
-                    Cloth.Clear();
-                    if(panorama)Cloth.subMeshCount=1;
+                    close.Clear(panorama);
+                    far?.Clear(panorama);
                 }
                 Pattern=null; owner=null;
                 return false;
@@ -77,7 +107,12 @@ namespace Orbis.Flat
                     warned=true;
                 }
                 if(Pattern==null || face!=Pattern.Source || face==null && nation!=realm.Color)
-                    Weave(new CityGateFlagPattern(face,realm.Color));
+                {
+                    Pattern=new CityGateFlagPattern(face,realm.Color);
+                    folds=new Vector3[Pattern.Width+1];
+                    faceNormals=new Vector3[Pattern.Width+1];
+                    lastMotion=float.NegativeInfinity;
+                }
                 owner=realm; nation=realm.Color;
             }
             if(clock<lastMotion || clock-lastMotion>=1f/30 || (clock==lastMotion &&
@@ -85,25 +120,25 @@ namespace Orbis.Flat
             {
                 lastMotion=clock; lastWind=wind; lastRain=rain;
                 Wave(clock,wind,rain);
+                sample++;
             }
             return Pattern.Patches.Count>0;
         }
 
-        void Weave(CityGateFlagPattern pattern)
+        void Weave(Surface layer)
         {
-            Pattern=pattern;
-            int count=pattern.Patches.Count;
-            points=new Vector3[count*4];
-            normals=new Vector3[count*4];
-            folds=new Vector3[pattern.Width+1];
-            faceNormals=new Vector3[pattern.Width+1];
+            layer.Pattern=Pattern;
+            layer.Patches=layer==close ? Pattern.Patches : Pattern.Overview();
+            int count=layer.Patches.Count;
+            var points=layer.Points=new Vector3[count*4];
+            layer.Normals=new Vector3[points.Length];
             var colours=new Color32[points.Length];
             var indices=new int[count*(panorama?12:6)];
             int k=0;
             for(int i=0;i<count;i++)
             {
                 int a=i*4;
-                var colour=CityStreetCraft.Ink(pattern.Patches[i].Rgb);
+                var colour=CityStreetCraft.Ink(layer.Patches[i].Rgb);
                 colours[a]=colours[a+1]=colours[a+2]=colours[a+3]=colour;
                 indices[k++]=a; indices[k++]=a+1; indices[k++]=a+2;
                 indices[k++]=a; indices[k++]=a+2; indices[k++]=a+3;
@@ -111,15 +146,14 @@ namespace Orbis.Flat
                 indices[k++]=a; indices[k++]=a+2; indices[k++]=a+1;
                 indices[k++]=a; indices[k++]=a+3; indices[k++]=a+2;
             }
-            Cloth.Clear();
-            Cloth.indexFormat=points.Length>65534 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-            Cloth.SetVertices(points);
-            Cloth.SetColors(colours);
+            layer.Mesh.Clear();
+            layer.Mesh.indexFormat=points.Length>65534 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            layer.Mesh.SetVertices(points);
+            layer.Mesh.SetColors(colours);
             var fabric=new Vector2[points.Length];
             Array.Fill(fabric,new Vector2(0,-74)); // woven cloth, no emission
-            Cloth.SetUVs(0,fabric);
-            Cloth.SetTriangles(indices,0,false);
-            lastMotion=float.NegativeInfinity;
+            layer.Mesh.SetUVs(0,fabric);
+            layer.Mesh.SetTriangles(indices,0,false);
         }
 
         void Wave(float time, Vector3 wind, float rain)
@@ -133,7 +167,6 @@ namespace Orbis.Flat
             float swing=(.037f+.124f*breeze)*(1-.42f*damp);
             float phase=time*(2.1f+3.5f*breeze);
             float drop=.38f-.32f*breeze+.14f*damp;
-            float pitch=2.22f/Pattern.Width;
             int first=Pattern.Hoist;
             if(first>=Pattern.Width)return;
             // All coloured patches use one piecewise-linear strip. A long
@@ -157,9 +190,19 @@ namespace Orbis.Flat
                 }
                 last=x;
             }
-            for(int i=0;i<Pattern.Patches.Count;i++)
+        }
+
+        Mesh Draw(Surface layer)
+        {
+            if(Pattern==null)return layer.Mesh;
+            if(layer.Pattern!=Pattern)Weave(layer);
+            else if(layer.Sample==sample)return layer.Mesh;
+            layer.Sample=sample;
+            float pitch=2.22f/Pattern.Width;
+            var points=layer.Points;var normals=layer.Normals;
+            for(int i=0;i<layer.Patches.Count;i++)
             {
-                var p=Pattern.Patches[i];
+                var p=layer.Patches[i];
                 var a=folds[p.Left]; var b=folds[p.Right];
                 int k=i*4;
                 points[k]=a-Vector3.up*(pitch*p.Top);
@@ -168,9 +211,10 @@ namespace Orbis.Flat
                 points[k+3]=a-Vector3.up*(pitch*p.Bottom);
                 normals[k]=normals[k+1]=normals[k+2]=normals[k+3]=faceNormals[p.Left];
             }
-            Cloth.SetVertices(points,0,points.Length,MeshUpdateFlags.DontRecalculateBounds);
-            Cloth.SetNormals(normals);
-            Cloth.bounds=new Bounds(new Vector3(0,2,0),new Vector3(5,3,5));
+            layer.Mesh.SetVertices(points,0,points.Length,MeshUpdateFlags.DontRecalculateBounds);
+            layer.Mesh.SetNormals(normals);
+            layer.Mesh.bounds=new Bounds(new Vector3(0,2,0),new Vector3(5,3,5));
+            return layer.Mesh;
         }
     }
 }

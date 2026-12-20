@@ -12,6 +12,20 @@ namespace Orbis.Flat
     internal sealed partial class LivingCitySurface
     {
         internal CityGateStandard ProbeStandard => gateStandard;
+        internal int ProbeDistantGate(CityPoint centre)
+        {
+            if(finest || !frame.Visible(P(centre,8),30))return -1;
+            foreach(var batch in groups)
+            {
+                if(!batch.Key || batch.Key!=gateStandard?.OverviewMesh)continue;
+                foreach(var matrix in batch.Value)
+                {
+                    var pos=matrix.MultiplyPoint3x4(Vector3.zero);
+                    if(Math.Abs(pos.x-centre.X)<.03 && Math.Abs(pos.z-centre.Y)<.03)return batch.Key.vertexCount;
+                }
+            }
+            return 0;
+        }
         internal Vector3 ProbeMast(CityPoint centre)
         {
             if(gateStandard!=null && groups.TryGetValue(gateStandard.Cloth,out var draws))
@@ -27,6 +41,26 @@ namespace Orbis.Flat
     public sealed partial class CityViewStage
     {
         internal CityGateStandard ProbeStandard => gateStandard;
+
+        internal bool ProbeDistantStandard(CityPoint gate)
+        {
+            var bucket=BucketAt(gate);
+            if((bucket.Centre-stageCam.transform.position).sqrMagnitude<DetailRange*DetailRange ||
+                !GeometryUtility.TestPlanesAABB(planes,bucket.Survey))return false;
+            bool mast=false,cloth=false;
+            foreach(var (mesh,matrices,_,hero) in bucket.Draws)
+            {
+                if(!hero)continue;
+                foreach(var matrix in matrices)
+                {
+                    var foot=matrix.MultiplyPoint3x4(Vector3.zero)-StageOrigin;
+                    if(Math.Abs(foot.x-gate.X)>.04 || Math.Abs(foot.z-gate.Y)>.04)continue;
+                    if(mesh==gateStandard.CloseMesh)cloth=true;
+                    if(mesh.name.Contains("Standard"))mast=true;
+                }
+            }
+            return mast && cloth && gateStandard.OverviewMesh && gateStandard.OverviewMesh.vertexCount is >0 and <=768;
+        }
     }
 
     public static partial class LivingCityPlayProbe
@@ -86,10 +120,14 @@ namespace Orbis.Flat
             {
                 flag.Fly(test,0,0,Vector3.right,0);
                 var old=flag.Pattern.Source;
+                var low=flag.Overview;
+                var pixels=low.colors32;
+                Check(low.vertexCount is >0 and <=768 && pixels.Distinct().Count()>1,"distant flag flat or too large");
                 test.Realm=other.Realm;
                 flag.Fly(test,.01f,0,Vector3.right,0);
                 CheckFlagPixels(flag,test,"transfer");
                 Check(old!=flag.Pattern.Source,"unchanged flag after transfer");
+                Check(low==flag.Overview && !pixels.SequenceEqual(low.colors32),"overview did not follow transfer");
                 old=flag.Pattern.Source;
                 record.RulingClanId=Math.Max(0,original)+8192;
                 flag.Fly(test,.5f,0,Vector3.right,0);
@@ -99,13 +137,15 @@ namespace Orbis.Flat
                 flag.Fly(test,.6f,.12f,Vector3.right,0);
                 Check(!flag.Cloth.vertices.SequenceEqual(first),"flag did not ripple");
                 test.Realm=null;
-                Check(!flag.Fly(test,.7f,.12f,Vector3.right,0) && flag.Cloth.vertexCount==0,
+                Check(!flag.Fly(test,.7f,.12f,Vector3.right,0) && flag.Cloth.vertexCount==0 &&
+                    low.vertexCount==0,
                     "unowned city retained a flag");
             }
             finally
             {
                 record.RulingClanId=original;
-                UnityEngine.Object.Destroy(flag.Cloth);
+                UnityEngine.Object.Destroy(flag.CloseMesh);
+                if(flag.OverviewMesh)UnityEngine.Object.Destroy(flag.OverviewMesh);
             }
         }
 
@@ -197,6 +237,11 @@ namespace Orbis.Flat
                 var gate=view.Rings.Where(r=>!r.Timber).SelectMany(r=>r.Portals.Where(g=>view.DutyGate(r,g) &&
                     !view.Plan.Layout.WallAt(g.Centre).FramedGate)).OrderBy(g=>forward.x*g.Outside.X+forward.z*g.Outside.Y).First();
                 var centre=new Vector2((float)gate.Centre.X,(float)gate.Centre.Y);
+                await CentreOn(site.Offset(centre*CityViewTerrain.TownMetresPerCityMetre),ppt*2.18f);
+                await Frames(16);
+                int farVertices=view.ProbeDistantGate(gate.Centre);
+                Report($"FLAG overview vertices={farVertices} ppm={view.Frame.PixelsPerMetre:F2}");
+                Shot("gate-nation-overview");
                 await CentreOn(site.Offset(centre*CityViewTerrain.TownMetresPerCityMetre),ppt*25);
                 await Frames(10);
                 var mast=view.ProbeMast(gate.Centre);
@@ -227,6 +272,11 @@ namespace Orbis.Flat
                     Check(stage.DetailedBuckets>0,"panorama missing detailed gate");
                     CheckFlagPixels(stage.ProbeStandard,site.City,"panorama");
                     ChronicleShot(stage,"gate-nation-panorama");
+                    stage.Focus(gate.Centre,1200);
+                    stage.Tick();
+                    bool attached=stage.ProbeDistantStandard(gate.Centre);
+                    Report($"FLAG panorama overview retained={attached} distance={stage.Distance:F1}");
+                    Check(farVertices is >0 and <=768 && attached,"distant flag missing, detached or over budget");
                 }
                 WriteEnsign(FlagSource(site.City),"gate-nation-source");
                 app.World.Day+=.5;
@@ -242,6 +292,21 @@ namespace Orbis.Flat
                     Vector3.Dot(wet,view.ProbeWind)<Vector3.Dot(tip,-view.ProbeWind)-.05f,"rain or wind reversed incorrectly");
                 Shot("gate-nation-rain-night");
                 CheckFlagSuccession(site.City);
+                var closeMesh=view.ProbeStandard.CloseMesh;
+                var distantMesh=view.ProbeStandard.OverviewMesh;
+                var closeColours=closeMesh.colors32;
+                for(int i=0;i<3;i++)
+                {
+                    await CentreOn(site.Offset(centre*CityViewTerrain.TownMetresPerCityMetre),ppt*2.18f);
+                    await Frames(9);
+                    Check(view.ProbeDistantGate(gate.Centre)==farVertices &&
+                        view.ProbeStandard.OverviewMesh==distantMesh,"lost or rebuilt flag while pulling back");
+                    await CentreOn(site.Offset(centre*CityViewTerrain.TownMetresPerCityMetre),ppt*25);
+                    await Frames(9);
+                    Check(view.ProbeMast(gate.Centre)==mast && view.ProbeStandard.Cloth==closeMesh &&
+                        closeColours.SequenceEqual(closeMesh.colors32),"zoom moved the mast or changed its flag");
+                }
+                Report("FLAG three detail round trips kept both meshes, national ink and mast");
             }
             finally
             {

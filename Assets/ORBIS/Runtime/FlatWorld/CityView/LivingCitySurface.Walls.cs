@@ -29,10 +29,11 @@ namespace Orbis.Flat
 
         void RaiseStandard(Vector3 at,Quaternion rot,int tier,CityStreetHouses.Region style,float size=1)
         {
-            if(!finest || !NationalColours())return;
+            if(!NationalColours())return;
             var mast=at+Vector3.up*(CityGateStandard.Foot(tier,style)*size);
             Enqueue(Part(WallPart.Standard,tier),Matrix4x4.TRS(mast,rot,Vector3.one*size));
-            Enqueue(gateStandard.Cloth,Matrix4x4.TRS(mast,Quaternion.identity,Vector3.one*size));
+            Enqueue(finest ? gateStandard.Cloth : gateStandard.Overview,
+                Matrix4x4.TRS(mast,Quaternion.identity,Vector3.one*size));
         }
 
         internal Vector3 StandardWind => (districtOwner??this).squareWind;
@@ -234,7 +235,11 @@ namespace Orbis.Flat
         }
         void ReleaseWalls()
         {
-            if(gateStandard!=null)ReleaseModel(gateStandard.Cloth);
+            if(gateStandard!=null)
+            {
+                ReleaseModel(gateStandard.CloseMesh);
+                if(gateStandard.OverviewMesh)ReleaseModel(gateStandard.OverviewMesh);
+            }
             gateStandard=null;
             ReleaseWallJoins();
             ReleaseCountryPost();

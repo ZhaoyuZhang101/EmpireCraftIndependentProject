@@ -25,12 +25,25 @@ namespace Orbis.Flat
             if(gateStandard==null)
             {
                 gateStandard=new CityGateStandard(true);
-                meshes.Add(gateStandard.Cloth);
                 UpdateGateStandards();
+                meshes.Add(gateStandard.CloseMesh);
+                prominent.Add(gateStandard.CloseMesh);
             }
+            // At a distance a proxy still carries the gateway. Both the
+            // pole and cloth must stay with it in the same culling bucket.
+            prominent.Add(pole);
             var mast=at+Vector3.up*(CityGateStandard.Foot(tier,region)*size);
             AddModel(bucket,pole,mast,rot,size);
             AddModel(bucket,gateStandard.Cloth,mast,Quaternion.identity,size);
+        }
+
+        Mesh GateCloth(bool near)
+        {
+            if(near)return gateStandard.Cloth;
+            bool first=!gateStandard.OverviewMesh;
+            var mesh=gateStandard.Overview;
+            if(first)meshes.Add(mesh);
+            return mesh;
         }
 
         void UpdateGateStandards()

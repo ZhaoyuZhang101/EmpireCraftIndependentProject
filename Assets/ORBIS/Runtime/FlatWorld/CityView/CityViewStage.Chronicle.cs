@@ -297,7 +297,13 @@ namespace Orbis.Flat
                     ScaffoldsDrawn+=matrices.Length;
                 }
                 else if(!near && !hero)continue;
-                Graphics.DrawMeshInstanced(mesh,0,kit?scaffold:panorama,matrices,matrices.Length,
+                var visible=mesh;
+                if(gateStandard!=null && mesh==gateStandard.CloseMesh)
+                {
+                    if(gateStandard.Pattern==null)continue;
+                    visible=GateCloth(near);
+                }
+                Graphics.DrawMeshInstanced(visible,0,kit?scaffold:panorama,matrices,matrices.Length,
                     UnderConstruction?timing:null,ShadowCastingMode.Off,false,StageLayer,stageCam,LightProbeUsage.Off);
             }
         }

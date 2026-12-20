@@ -21,6 +21,34 @@ namespace Orbis.Flat
         internal readonly int Width, Height, Hoist;
         internal readonly List<Patch> Patches = new();
 
+        // A street at the relief transition projects each flag onto about
+        // five pixels. Filter the nation panel's ink over each physical fold
+        // instead of drawing thousands of sub-pixel triangles or substituting
+        // another emblem. Keep the original dimensions and the hoist.
+        internal List<Patch> Overview()
+        {
+            if(Source==null || Patches.Count<=96)return Patches;
+            var cells=new List<Patch>(((Width+Fold-1)/Fold)*((Height+Fold-1)/Fold));
+            var px=Source.Rgba;
+            for(int y=0;y<Height;y+=Fold)
+            for(int x=0;x<Width;x+=Fold)
+            {
+                int left=Math.Max(x,Hoist),right=Math.Min(Width,x+Fold),bottom=Math.Min(Height,y+Fold);
+                int n=0,r=0,g=0,b=0;
+                for(int row=y;row<bottom;row++)
+                for(int col=left;col<right;col++)
+                {
+                    int i=(row*Width+col)*4;
+                    if(px[i+3]<128)continue;
+                    n++; r+=px[i]; g+=px[i+1]; b+=px[i+2];
+                }
+                if(n==0 || n*2<(right-left)*(bottom-y))continue;
+                int rgb=((r+n/2)/n<<16) | ((g+n/2)/n<<8) | (b+n/2)/n;
+                cells.Add(new Patch(left,right,y,bottom,rgb));
+            }
+            return cells.Count==0 || cells.Count>=Patches.Count ? Patches : cells;
+        }
+
         internal CityGateFlagPattern(PolityFlags.Picture source, uint nation)
         {
             Source=source;
