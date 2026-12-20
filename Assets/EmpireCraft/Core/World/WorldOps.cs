@@ -75,7 +75,7 @@ namespace EmpireCraft.Core
             else w.Annals.Add(w,AnnalKind.Accession,r.Id,p.Id);
         }
 
-        public static City FoundCity(EmpireWorld w,int tile,Realm r,string name,int initialPopulation=200)
+        public static City FoundCity(EmpireWorld w,int tile,Realm r,string name,int initialPopulation=200,int promotedFrom=-1)
         {
             Require(CanFoundAt(w,tile),"City site must be in a free settleable province");
             Require(initialPopulation>=0,"Negative founding population");
@@ -83,7 +83,7 @@ namespace EmpireCraft.Core
             var c=new City{Id=w.Cities.Count,World=w,Name=name,Tile=tile,Realm=r,FoundedMonth=w.Month,Population=initialPopulation};
             w.Cities.Add(c);r.Cities.Add(c);AcquireLand(w,c,tile);
             if(r.Capital==null)r.Capital=c;
-            w.Annals.Add(w,AnnalKind.CityFounded,c.Id,r.Id);
+            w.Annals.Add(w,AnnalKind.CityFounded,c.Id,r.Id,promotedFrom);
             return c;
         }
 

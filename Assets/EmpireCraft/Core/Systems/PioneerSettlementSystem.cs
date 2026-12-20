@@ -59,7 +59,11 @@ namespace EmpireCraft.Core
                 foreach (var group in groups) available += EligiblePeople(group);
                 int travelers = (int)Math.Min(MaxTravelers, available / 10);
                 if (travelers < MinTravelers) continue;
-                if (PioneerLand.TryPlan(world, city, out var route))
+                int[] route;
+                bool ready = world.Map.NaturalProvinces == null
+                    ? PioneerLand.TryPlan(world,city,out route)
+                    : ProvinceSettlementSystem.TryFrontierPlot(world,city,out route);
+                if (ready)
                     Depart(world, city, route, groups, travelers, available);
             }
         }
@@ -114,10 +118,22 @@ namespace EmpireCraft.Core
             var mother = world.RealmByKey(party.RealmId);
             bool traveling = expansion && mother != null && source != null && source.Realm == mother &&
                 world.TileCity[party.DestinationTile] < 0 && CurrentLegOpen(world, party);
+            bool released = false;
+            bool provincial = world.Map.NaturalProvinces != null;
+            if (provincial && traveling && (CityTerritoryProtection.BordersLocked || source.HasOccupiedZones() ||
+                mother.HasEnemies())) traveling = false;
             if (traveling)
             {
                 if (world.Month - party.DepartureMonth < party.TravelMonths) return;
-                if (PioneerLand.ValidDestination(world, party.DestinationTile, party.SourceCityId))
+                if (provincial)
+                {
+                    // Revalidate against today's land and release only this
+                    // party's reservation. A failed claim refunds the cohort.
+                    world.RemovePioneer(index);
+                    released = true;
+                    if (SettleProvince(world,source,party)) return;
+                }
+                else if (PioneerLand.ValidDestination(world, party.DestinationTile, party.SourceCityId))
                 {
                     string culture = CultureService.GetMainCulture(source, initialize: false);
                     string name = Names.Place(world, party.DestinationTile, Names.PeopleOf(source));
@@ -142,7 +158,36 @@ namespace EmpireCraft.Core
             if (refuge == null) return; // keep the cohort in the save until it has somewhere to live
             Deposit(refuge, party);
             ReturnTimber(refuge, party.Timber);
-            world.RemovePioneer(index);
+            if (!released) world.RemovePioneer(index);
+        }
+
+        static bool SettleProvince(EmpireWorld world,City source,PioneerExpedition party)
+        {
+            var map=world.Map;
+            int tile=party.DestinationTile;
+            if (party.Timber<FoundingTimber || !CityExpansionPatch.CanExtendProvince(source) ||
+                ProvinceSettlementSystem.SlotsUsed(source)>=ProvinceSettlementSystem.DependencyLimit ||
+                !WorldOps.CanClaim(world,source,tile) || !EmpireBootstrap.CanSupportSettlement(world,tile) ||
+                map.Water[tile]!=WaterKind.Land || map.Buildings[tile]!=Structure.None ||
+                RuralSettlementSystem.At(tile%map.Width,tile/map.Width)!=null ||
+                !SettlementSpacing.Village(world,tile,SubordinateSettlementStage.Hamlet,source.Id))return false;
+            int province=map.NaturalProvinces.ProvinceAt(tile);
+            for(int i=0;i<party.Route.Length;i++)
+            {
+                int at=party.Route[i];
+                if ((world.TileCity[at]!=source.Id && (world.TileCity[at]>=0 || map.NaturalProvinces.ProvinceAt(at)!=province)) ||
+                    !PioneerLand.CanTraverse(world,at,source.Realm.Id) ||
+                    i>0 && !SettlementGround.RoadEdge(map,party.Route[i-1],at))return false;
+            }
+            WorldOps.ClaimTile(world,source,tile);
+            var settlement=ProvinceSettlementSystem.FoundSubordinateInCapital(world,source,tile,out _,
+                supplyFromCapital:false);
+            if (settlement==null) return false;
+            // The first house consumes the six logs issued on departure,
+            // without a second draw on the mother city's warehouse.
+            settlement.settled_migrants=party.Population;
+            settlement.founding_families=party.Families;
+            return true;
         }
 
         public static bool TryIssueFoundingTimber(City city)

@@ -22,6 +22,7 @@ public sealed class RuralSettlement
     public string style = "";
     public bool style_by_hand;
     public string name = "";
+    public string name_stem = "", name_origin = "";
     // 名字是手改的(改名后不再按文化重起)；按文化起名的版本(0 = 旧版写死的词库，读档时改按文化重起，见 SettlementNaming)
     public bool named_by_hand;
     public int naming_version;
@@ -43,6 +44,8 @@ public sealed class RuralSettlement
     public int stage = -1;
     // 迁出母城并在此落户的人口，与背景人口份额分开。旧档未记录时为 0。
     public int settled_migrants;
+    [Newtonsoft.Json.JsonProperty(NullValueHandling=Newtonsoft.Json.NullValueHandling.Ignore)]
+    public System.Collections.Generic.List<PopGroup> founding_families;
     // 村庄增建次序，每个建址占三位。旧存档无此项按原有屋式恢复。
     [Newtonsoft.Json.JsonProperty(DefaultValueHandling=Newtonsoft.Json.DefaultValueHandling.Ignore)]
     public long building_periods;

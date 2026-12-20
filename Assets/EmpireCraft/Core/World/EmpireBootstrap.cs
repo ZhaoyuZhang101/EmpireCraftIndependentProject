@@ -9,7 +9,8 @@ namespace EmpireCraft.Core
     public static class EmpireBootstrap
     {
         const uint Stream=0x5345454Du;
-        const float MinimumCapitalSpacing = 5f;
+        public static float MinimumCapitalSpacing(WorldData map) => map.Preset == TerrainPreset.Earth ? 4f :
+            map.NaturalProvinces == null ? 5f : Math.Clamp(map.Width / 56f, 8.5f, 13f);
 
         internal static bool CanSupportSettlement(EmpireWorld w,int t) =>
             w.Settleable(t) && w.Map.Elevation[t] <= 2800 && w.Map.Fertility[t] >= .12f;
@@ -42,7 +43,10 @@ namespace EmpireCraft.Core
             var seats = new HashSet<int>();
             // The last pass still needs two founding stockades, a street and
             // room to shift both seats to dry ground within their own cells.
-            float minimum = localFounding ? MinimumCapitalSpacing : 4f;
+            float minimum = MinimumCapitalSpacing(m);
+            bool districtStart = localFounding && m.NaturalProvinces != null;
+            var buffer = new HashSet<int>();
+            bool reserveValleys=districtStart && cityCount>realmCount;
             while (sites.Count < cityCount)
             {
                 float separation = Math.Max(minimum, spacing);
@@ -50,7 +54,7 @@ namespace EmpireCraft.Core
                 {
                     if(sites.Count>=cityCount)break;if(taken[t])continue;
                     int province = m.NaturalProvinces?.ProvinceAt(t) ?? 0;
-                    if (province > 0 && seatProvinces.Contains(province)) continue;
+                    if (province > 0 && (seatProvinces.Contains(province) || buffer.Contains(province))) continue;
                     bool near=false;foreach(int s in sites)if(w.Distance(s,t)<separation){near=true;break;}
                     if(near)continue;
                     taken[t]=true;
@@ -74,11 +78,32 @@ namespace EmpireCraft.Core
                             if (open) seat = inland;
                         }
                     }
+                    if (reserveValleys && province>0 && !HasValleyExit(w,seat,province))continue;
                     seats.Add(seat);
                     sites.Add(seat);
                     if (province > 0) seatProvinces.Add(province);
+                    if (districtStart && province > 0)
+                        foreach (int member in m.NaturalProvinces.TilesOf(province))
+                        for (int d=0;d<4;d++)
+                        {
+                            int n=m.Neighbor(member,d);
+                            if(n>=0)buffer.Add(m.NaturalProvinces.ProvinceAt(n));
+                        }
                 }
-                if (sites.Count == 0 || separation == minimum) break;
+                if (sites.Count == 0 || separation == minimum)
+                {
+                    // On a tiny archipelago the whole habitable world may
+                    // consist of single-province islands. Keep the settlement
+                    // viable without ever waiving the spacing or buffer.
+                    if (reserveValleys && sites.Count < Math.Min(cityCount,realmCount))
+                    {
+                        reserveValleys=false;
+                        Array.Clear(taken,0,taken.Length);
+                        spacing=minimum;
+                        continue;
+                    }
+                    break;
+                }
                 spacing*=.85f;
             }
             if(sites.Count==0)return;
@@ -99,8 +124,8 @@ namespace EmpireCraft.Core
             for(int i=0;i<sites.Count;i++)if(massHasCapital.Add(landmass[sites[i]]))capitals.Add(i);
             var realmOfSite=new Realm[sites.Count];
             foreach(int c in capitals)realmOfSite[c]=FoundHouse(w,sites[c]);
-            if (localFounding) FoundNearbyCities(w, cityCount, candidates);
-            else
+            if (localFounding && !districtStart) FoundNearbyCities(w, cityCount, candidates);
+            else if (!localFounding)
             {
                 for(int i=0;i<sites.Count;i++)
                 {
@@ -129,6 +154,39 @@ namespace EmpireCraft.Core
                 fertility*=Math.Min(13,c.Tiles.Count)/(double)Math.Max(1,c.Tiles.Count);
                 c.Population=Math.Round(600+fertility*900*(.7+.6*w.Chance(Stream,c.Id,7)));
             }
+        }
+
+        // A lone rock may have enough dry land for the stockade but no
+        // reachable hinterland. Prefer seats on a valley with a second
+        // habitable holding. A single-province world must still be playable.
+        static bool HasValleyExit(EmpireWorld w,int seat,int province)
+        {
+            var map=w.Map;
+            var provinces=map.NaturalProvinces;
+            if(provinces.NextId<=2)return true;
+            var clearance=new SettlementSpacing.OpeningSurvey(w,new HashSet<int>{seat});
+            var seen=new HashSet<int>{seat};
+            var work=new Queue<(int Tile,int Depth)>();
+            work.Enqueue((seat,0));
+            while(work.Count>0)
+            {
+                var (tile,depth)=work.Dequeue();
+                int from=provinces.ProvinceAt(tile);
+                if(depth>=PioneerLand.MaxTravelSteps)continue;
+                for(int d=0;d<4;d++)
+                {
+                    int n=map.Neighbor(tile,d);
+                    if(n<0 || seen.Contains(n) || !map.Habitable(n))continue;
+                    int pid=provinces.ProvinceAt(n);
+                    if(pid<=0 || from!=province && pid!=from ||
+                        !SettlementGround.RoadTile(map,n) || !SettlementGround.RoadEdge(map,tile,n))continue;
+                    seen.Add(n);
+                    if(pid!=province && w.Distance(seat,n)>=1.8f && CanSupportSettlement(w,n) &&
+                        clearance.Farm(n,out _,out _) && WorldOps.ProvinceObstacle(w,n,null)==null)return true;
+                    work.Enqueue((n,depth+1));
+                }
+            }
+            return false;
         }
 
         static void FoundNearbyCities(EmpireWorld world, int cityCount, List<int> candidates)

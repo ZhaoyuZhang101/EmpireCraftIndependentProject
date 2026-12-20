@@ -19,24 +19,22 @@ public static partial class RulesChecks
             var map = FlatGenerator.Generate(256, 128, seed, preset, default);
             var world = EmpireRunner.Open(map, FMath.Seed(seed));
             CheckOpeningClearance(world);
-            int secondaries = world.Cities.Count - world.Realms.Count;
-            int connected = 0, local = 0;
-            foreach (var realm in world.Realms)
+            int farms = RuralSettlementSystem.Save().Count;
+            int occupied = world.Cities.Count(c => ProvinceSettlementSystem.SlotsUsed(c) > 0);
+            foreach (var c in world.Cities.Where(c=>ProvinceSettlementSystem.SlotsUsed(c)==0))
             {
-                var reached = OpeningWalk(world, realm.Capital);
-                foreach (var city in realm.Cities)
-                {
-                    if (city == realm.Capital) continue;
-                    if (reached.Contains(city.Tile)) connected++;
-                    var nearby = OpeningWalk(world, city, 18);
-                    if (realm.Cities.Any(older => older.Id < city.Id && nearby.Contains(older.Tile))) local++;
-                }
+                int front=c.Tiles.SelectMany(t=>Enumerable.Range(0,4).Select(d=>map.Neighbor(t,d)))
+                    .Where(t=>t>=0&&WorldOps.CanClaim(world,c,t)).Select(map.NaturalProvinces.ProvinceAt).Distinct().Count();
+                Console.WriteLine($"Isolated {c.Name}#{c.Id} at {c.Tile%map.Width},{c.Tile/map.Width} population={c.Population} holdings={CityExpansionPatch.ProvinceCount(c)}/{CityExpansionPatch.ProvinceTarget(c)} cells={c.Tiles.Count} frontiers={front}");
+                Check(!ProvinceSettlementSystem.TryFrontierPlot(world,c,out _,new SettlementSpacing.OpeningSurvey(world)),
+                    "Free land with a viable plot and a walk home should carry an opening farm.");
             }
-            string result = $"{preset}/{seed}: {world.Realms.Count} realms, {world.Cities.Count} seats, " +
-                $"{connected}/{secondaries} secondary seats reachable from their own capital, {local}/{secondaries} within 18 walking steps of an older home city";
+            string result = $"{preset}/{seed}: {world.Realms.Count} realms, {world.Cities.Count} capitals, " +
+                $"{farms} dependencies dispersed around {occupied} capitals";
             Console.WriteLine(result);
-            if (world.Cities.Count != 30 || world.Realms.Count < 10 || secondaries < 10 ||
-                connected != secondaries || local != secondaries || EmpireInvariants.Check(world).Count != 0)
+            if (world.Cities.Count != world.Realms.Count || world.Realms.Count < 10 ||
+                world.Realms.Any(r => r.Cities.Count != 1 || r.Cities[0] != r.Capital) ||
+                occupied != world.Realms.Count || EmpireInvariants.Check(world).Count != 0)
                 failures.Add(result);
         }
         Check(failures.Count == 0, "Random opening settlement placement failed: " + string.Join(" | ", failures));
@@ -78,7 +76,27 @@ public static partial class RulesChecks
             plots.Add((-rural.id, farm, CityLayout.VillageHouseReach((int)ProvinceSettlementSystem.StageOf(rural)) + 7));
         }
         int villages = plots.Count - towns;
-        Check(villages == (world.Cities.Count + 4) / 5, "These four openings have enough land to retain the full farm budget.");
+        var units = map.NaturalProvinces;
+        var heads = new HashSet<int>(world.Cities.Select(c => units.ProvinceAt(c.Tile)));
+        Check(heads.Count==towns && villages > 0, "Each opening capital has a unique province and there is a rural economy.");
+        var seated = new HashSet<int>(heads);
+        foreach (var village in RuralSettlementSystem.Save())
+            Check(seated.Add(ProvinceSettlementSystem.ProvinceIdOf(world,village)), "A rural plot never duplicates a provincial seat.");
+        foreach (var city in world.Cities)
+        {
+            Check(ProvinceSettlementSystem.SlotsUsed(city) <= 3, "Never start above three hamlets.");
+            int own = units.ProvinceAt(city.Tile);
+            foreach(int tile in units.TilesOf(own))
+            for(int d=0;d<4;d++)
+            {
+                int neighbor = map.Neighbor(tile,d);
+                if(neighbor >= 0 && units.ProvinceAt(neighbor) != own)
+                    Check(!heads.Contains(units.ProvinceAt(neighbor)), "Capital provinces need a buffer along every shared edge.");
+            }
+            foreach(var other in world.Cities)
+                if (other.Id<city.Id)
+                    Check(world.Distance(city.Tile,other.Tile)>=Math.Clamp(map.Width/56f,8.5f,13f),"Capital centres cannot touch on small maps.");
+        }
         double least = double.MaxValue, between = double.MaxValue;
         for (int i = 0; i < plots.Count; i++)
         for (int j = 0; j < i; j++)

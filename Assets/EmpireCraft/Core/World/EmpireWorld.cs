@@ -358,7 +358,8 @@ namespace EmpireCraft.Core
             switch(e.Kind)
             {
                 case AnnalKind.RealmFounded: return when+"，"+P(e.B)+"据"+C(e.C)+"立"+R(e.A)+"。";
-                case AnnalKind.CityFounded: return when+"，"+R(e.B)+"筑"+C(e.A)+"城。";
+                case AnnalKind.CityFounded: return e.C >= 0 ? when+"，"+C(e.C)+"所辖"+C(e.A)+"繁盛置城，另立首府。" :
+                    when+"，"+R(e.B)+"筑"+C(e.A)+"城。";
                 case AnnalKind.CityTransferred: return when+"，"+C(e.A)+"自"+R(e.B)+"归于"+R(e.C)+"。";
                 case AnnalKind.RealmEnded: return when+"，"+R(e.A)+"亡。";
                 case AnnalKind.Accession: return when+"，"+P(e.B)+"继"+R(e.A)+"之位。";

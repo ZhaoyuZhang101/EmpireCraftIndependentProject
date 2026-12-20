@@ -38,7 +38,9 @@ public static partial class RulesChecks
             Check(realm.Cities.All(town => accessible.Contains(town.Tile)),
                 "A whole-province opening corridor must still give every home town a walkable route from the capital.");
         }
-        Check(world.Cities.Count > world.Realms.Count, "The generated opening includes connected secondary settlements.");
+        Check(world.Cities.Count == world.Realms.Count && RuralSettlementSystem.Save().Count > 0 &&
+            RuralSettlementSystem.Save().All(v => OpeningWalk(world,RuralSettlementSystem.CityOf(v),18).Contains(map.Index(v.x,v.y))),
+            "Secondary settlements open as reachable dependencies, one provincial capital per realm.");
         CheckProvinceClaimsAndConquest();
         CheckProvincePioneers();
         ProvinceReservations();
@@ -249,23 +251,28 @@ public static partial class RulesChecks
     {
         var world = PioneerFixture(timber: 6, prepareMap: PartitionPlain);
         var source = world.Cities[0];
-        var colony = LandPioneer(world, out var journey);
-        var map = world.Map;
-        Check(colony != null && colony.Realm == source.Realm && colony.IsMotherCountrySettlement &&
-            map.NaturalProvinces.TilesOf(map.NaturalProvinces.ProvinceAt(journey[^1])).All(t => world.CityAt(t) == colony),
-            "A traveling party plants an actual daughter city and acquires its destination province.");
-        for (int month = 0; month < 30 && world.PioneerFrontiers.Count != 0; month++)
-        {
-            int[] before = (int[])world.TileCity.Clone();
-            AdvanceFrontier(world, 1);
-            var changes = Enumerable.Range(0, map.Count).Where(t => before[t] != world.TileCity[t]).ToArray();
-            Check(changes.Select(map.NaturalProvinces.ProvinceAt).Distinct().Count() <= 1 &&
-                (changes.Length == 0 || changes.Any(t => Enumerable.Range(0, 4).Any(d => {
-                    int n = map.Neighbor(t, d); return n >= 0 && before[n] == world.TileCity[t];
-                }))), "Each seasonal pioneer claim has a shared edge with the claimant's previous land.");
-        }
-        Check(JoinedToMother(world, colony, source) && world.PioneerFrontiers.Count == 0,
-            "Seasonal pioneer provinces finish the walking corridor to the real departure city.");
+        world.Month=1;
+        PioneerSettlementSystem.Month(world);
+        var party=world.Pioneers.Single();
+        var journey=party.Route;
+        var map=world.Map;
+        int destination=map.NaturalProvinces.ProvinceAt(journey[^1]);
+        int origin=map.NaturalProvinces.ProvinceAt(source.Tile);
+        Check(destination!=origin && journey.All(t=>map.NaturalProvinces.ProvinceAt(t)==origin ||
+            map.NaturalProvinces.ProvinceAt(t)==destination),"Expeditions may not leapfrog a natural province.");
+        var before=(int[])world.TileCity.Clone();
+        for(int i=0;i<party.TravelMonths;i++){world.Month++;PioneerSettlementSystem.Month(world);}
+        var colony=ProvinceSettlementSystem.StandingSubordinates(source).Single();
+        Check(world.Pioneers.Count==0 && world.Cities.Count==1 && world.PioneerFrontiers.Count==0 &&
+            ProvinceSettlementSystem.StageOf(colony)==SubordinateSettlementStage.Hamlet &&
+            ProvinceSettlementSystem.ProvinceIdOf(world,colony)==destination &&
+            map.NaturalProvinces.TilesOf(destination).All(t=>world.CityAt(t)==source) &&
+            map.NaturalProvinces.TilesOf(destination).Any(t=>Enumerable.Range(0,4).Any(d=>{
+                int n=map.Neighbor(t,d);return n>=0&&before[n]==source.Id;})),
+            "Claim a single adjoining holding under the mother capital, then build the first colony there.");
+        Check(colony.settled_migrants==party.Population && source.Population+colony.settled_migrants==2000 &&
+            FlatHarvestResources.Of(map).CityStock(source.Id).Wood==0,
+            "All traveling families reach the colony and the first house consumes its six logs once.");
         CheckProvinceOwners(world);
     }
 
@@ -430,6 +437,9 @@ public static partial class RulesChecks
         Check(startProvinces == 1, "Newly founded city starts owning exactly one whole river-side province.");
         Check(city.Tiles.All(t => t % map.Width <= 62), "West-bank founding province never crosses the river onto the east bank.");
 
+        // At 2,800 people the fourth holding is affordable. Confirm that
+        // crossing this threshold does not jump over any frontier.
+        city.Population = 2800;
         // Grow step-by-step via province expansion and verify each step annexes one complete province.
         for (int step = 0; step < 3; step++)
         {

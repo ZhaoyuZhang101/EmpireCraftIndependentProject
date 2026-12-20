@@ -362,6 +362,7 @@ namespace EmpireCraft.Core
                     if (p == null || e.Month <= p.FoundedMonth) break;
                     if (p.Events.Count < 80)
                         AddEventUnique(p, e.Month, PolityEventCategory.Expansion,
+                            e.C>=0 ? (C(e.C)?.Name??"")+"所辖"+city.Name+"繁盛置城，另立首府。" :
                             "开拓" + city.Name + "并筑城纳入版图。", -1, -1, city.Id, -1);
                     break;
                 }

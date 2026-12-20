@@ -114,15 +114,15 @@ public static partial class RulesChecks
         Array.Fill(map.Climates,Koppen.Cfb);
         var labels = new int[map.Count];
         for (int y = 14; y <= 17; y++)
-        for (int x = 16; x <= 26; x++)
+        for (int x = 16; x <= 31; x++)
         {
             int tile = map.Index(x,y);
             map.Water[tile] = WaterKind.Land;
             map.Fertility[tile] = .35f;
-            labels[tile] = x >= 23 && x <= 25 ? map.Index(23,14) : tile;
+            labels[tile] = x >= 26 && x <= 28 ? map.Index(26,14) : tile;
         }
         map.Water[map.Index(20,16)] = WaterKind.River;
-        int first=map.Index(18,16), crowded=map.Index(23,15), open=map.Index(24,15);
+        int first=map.Index(18,16), crowded=map.Index(26,15), open=map.Index(27,15);
         map.Fertility[first] = 1;
         map.Fertility[crowded] = .94f;
         map.Fertility[open] = .86f;
@@ -131,7 +131,7 @@ public static partial class RulesChecks
         EmpireBootstrap.Seed(world,2,2);
         Console.WriteLine("Capital plots " + string.Join(", ",world.Cities.Select(c=>$"{c.Tile%map.Width}/{c.Tile/map.Width}")));
         Check(world.Cities.Count == 2 && world.Realms.Count == 2 &&
-            world.Cities[0].Tile == first && world.Cities[1].Tile == open, "A second opening capital should use the interior of its chosen bank.");
+            world.Cities[0].Tile == first && world.Cities[1].Tile == open, "A second opening capital should use the interior of its chosen bank, beyond the 8.5-tile minimum.");
     }
 
     public static void ProvinceFarmClearance()
@@ -208,7 +208,7 @@ public static partial class RulesChecks
         var pair = PioneerFixture(prepareMap: ForkMap);
         var family = pair.Cities[0].Realm;
         for (int i=0;i<4;i++) WorldOps.FoundCity(pair,pair.Map.Index(31+i*7,12),family,"Existing"+i);
-        var second = WorldOps.FoundCity(pair,pair.Map.Index(25,20),family,"Second");
+        var second = WorldOps.FoundCity(pair,pair.Map.Index(25,20),family,"Second",2000);
         SettlementGround.FoundOpeningVillages(pair);
         var both = RuralSettlementSystem.Save();
         Check(both.Count==2 && pair.CityAt(pair.Map.Index(21,20))==second &&

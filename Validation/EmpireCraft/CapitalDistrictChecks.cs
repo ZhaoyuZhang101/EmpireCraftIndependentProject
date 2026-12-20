@@ -1,0 +1,166 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using EmpireCraft.Core;
+using Orbis.Flat;
+
+public static partial class RulesChecks
+{
+    static EmpireWorld DistrictPlain(int count = 6)
+    {
+        var world = PioneerFixture(population:12000, timber:18, prepareMap:PartitionPlain);
+        for (int i=1; i<=count; i++)
+            Check(GodOps.ClaimTileByGod(world,world.Cities[0],world.Map.Index(18+i*2,16),out var reason),
+                "District survey requires a connected belt of empty provinces: " + reason);
+        return world;
+    }
+
+    public static void CapitalDistricts()
+    {
+        checks=0;
+        GameData.Folder=DataFolder();
+        RuleData.Load();
+        WorldLaws.Reset();
+        var world=DistrictPlain();
+        var city=world.Cities[0];
+        RuralSettlement Found(int x,int y=16) =>
+            ProvinceSettlementSystem.FoundSubordinateInCapital(world,city,world.Map.Index(x,y),out _,manual:true);
+        Check(Found(19)==null,"Manual placement cannot place a village in the capital's own province.");
+        Check(Found(20)!=null && Found(21,17)==null,"One natural province has only one civil seat, even by hand.");
+        for(int x=22;x<=28;x+=2) Check(Found(x)!=null,"A free province can house a dependent seat.");
+        var town=RuralSettlementSystem.At(26,16);
+        ProvinceSettlementSystem.SetStage(town,SubordinateSettlementStage.LargeCity);
+        Check(Found(30)==null && ProvinceSettlementSystem.StandingSubordinates(city).Count==5,
+            "A prefecture still takes a slot until actual promotion. Never allow six dependent seats.");
+        CheckProvinceOwners(world);
+        var small = PioneerFixture(population:699,timber:0,prepareMap:PartitionPlain);
+        Check(CityExpansionPatch.PickNeighborProvinceEntry(small.Cities[0])==null,"Early small capitals cannot outgrow their population target.");
+        small.Cities[0].Population=700;
+        Check(CityExpansionPatch.PickNeighborProvinceEntry(small.Cities[0])!=null,"The second province opens at 700 people.");
+        var reserved=PioneerFixture(population:12000,timber:30,prepareMap:map=>
+        {
+            var units=Enumerable.Range(0,map.Count).Select(t=>1+t%map.Width/7+t/map.Width/2*10).ToArray();
+            map.NaturalProvinces=NaturalProvinceMap.Restore(map,units,units.Max()+1);
+        });
+        var origin=reserved.Cities[0];
+        foreach(var (x,y) in new[]{(21,16),(10,16),(14,14),(14,19)})
+        {
+            int plot=reserved.Map.Index(x,y);
+            Check(GodOps.ClaimTileByGod(reserved,origin,plot,out _) &&
+                ProvinceSettlementSystem.FoundSubordinateInCapital(reserved,origin,plot,out _,manual:true)!=null,
+                "Make room for exactly one more expedition.");
+        }
+        reserved.Month=1;
+        PioneerSettlementSystem.Month(reserved);
+        Check(reserved.Pioneers.Count==1,"The last place can be reserved by a real expedition.");
+        int extra=reserved.Map.Index(26,14);
+        if (reserved.Map.NaturalProvinces.ProvinceAt(extra)==reserved.Map.NaturalProvinces.ProvinceAt(reserved.Pioneers[0].DestinationTile))
+            extra=reserved.Map.Index(26,18);
+        Check(GodOps.ClaimTileByGod(reserved,origin,extra,out _),"A manual grant of empty land is distinct from founding.");
+        Check(ProvinceSettlementSystem.FoundSubordinateInCapital(reserved,origin,extra,out _,manual:true)==null,
+            "A manual village cannot take a place promised to a party in transit.");
+        WorldLaws.FixedSettlements.Enabled=true;
+        reserved.Month++;
+        PioneerSettlementSystem.Month(reserved);
+        WorldLaws.FixedSettlements.Enabled=false;
+        Check(reserved.Pioneers.Count==0 && origin.Population==12000 && FlatHarvestResources.Of(reserved.Map).CityStock(origin.Id).Wood>=6,
+            "Suspended expansion returns families and timber and releases the reservation.");
+        Console.WriteLine($"Capital district constraints {checks} passed.");
+    }
+
+    public static void VillageIndependenceAndSuffixChecks()
+    {
+        checks=0;
+        GameData.Folder=DataFolder();
+        RuleData.Load();
+        WorldLaws.Reset();
+        var near=DistrictPlain(1);
+        var seat=near.Cities[0];
+        var village=ProvinceSettlementSystem.FoundSubordinateInCapital(near,seat,near.Map.Index(21,16),out _,
+            SubordinateSettlementStage.Town,manual:true);
+        village.settled_migrants=42;
+        var annexed=new List<string>();
+        Check(SettlementGround.SyncSuburbanEvolution(near,seat,2,true,annexed,maxFoundPerCall:0)==1 &&
+            annexed.Count==1 && seat.Population==12042, "Continuous suburbs absorb their neighboring town, people and trade.");
+        near.Month=300;
+        ProvinceSettlementSystem.MonthTick(near);
+        Check(ProvinceSettlementSystem.SlotsUsed(seat)==0 &&
+            ProvinceSettlementSystem.FoundSubordinateInCapital(near,seat,near.Map.Index(20,16),out _,manual:true)==null,
+            "An incorporated neighborhood cannot be re-founded every year on a different cell of the same province.");
+        var world=DistrictPlain(5);
+        var capital=world.Cities[0];
+        var realm=capital.Realm;
+        var seats=new List<RuralSettlement>();
+        for(int x=20;x<=28;x+=2) seats.Add(ProvinceSettlementSystem.FoundSubordinateInCapital(
+            world,capital,world.Map.Index(x,16),out _,SubordinateSettlementStage.Village,manual:true));
+        string NewName(string n,bool city=true,bool named=false,bool yurt=false,HashSet<string> used=null) =>
+            SettlementNaming.PromoteNameForStage(new RuralSettlement{name=n,named_by_hand=named,yurt=yurt},capital,
+                SubordinateSettlementStage.Town,city,used);
+        Console.WriteLine($"Names {NewName("罗家村")}, {NewName("罗家村",false)}, {NewName("青石村")}, {NewName("西坪庄",named:true)}, {NewName("蓝山营",yurt:true)}, {NewName("Oakham",false)}, {NewName("Waldorf")}");
+        Check(NewName("罗家村")=="罗城" && NewName("罗家村",false)=="罗家集" &&
+            NewName("青石村")=="青石" && NewName("西坪庄",named:true)=="西坪庄" &&
+            NewName("青石村",used:new HashSet<string>{"青石"})!="青石" &&
+            NewName("蓝山营",yurt:true)=="蓝山斡耳朵" && NewName("Oakham",false)=="Oakton" &&
+            NewName("Waldorf")=="Walstadt", "Cultural names retain their stems, avoid collisions and respect manual names.");
+        var last=seats.Last();
+        last.name="柳河村";
+        last.name_stem=last.name_origin="";
+        ProvinceSettlementSystem.SetStage(last,SubordinateSettlementStage.Town);
+        Check(last.name==(LM.Language=="ch"?"柳河鎮":"柳河镇") && last.name_stem=="柳河","A terrain name keeps its root when the village becomes a town.");
+        ProvinceSettlementSystem.SetStage(last,SubordinateSettlementStage.SmallCity);
+        last.style="japan"; last.style_by_hand=true;
+        last.settled_migrants=81;
+        int oldId=last.id;
+        var stores=FlatHarvestResources.Of(world.Map);
+        var depot=stores.CityStock(OverlandEconomyDirector.StockIdForSite(-last.id,true));
+        depot.Gold=37; depot.Grain=109; depot.Pelts=15; depot.Iron=23;
+        int tile=world.Map.Index(last.x,last.y),pid=ProvinceSettlementSystem.ProvinceIdOf(world,last);
+        int inMother=stores.CityStock(capital.Id).Gold;
+        world.Month=200;
+        WorldLaws.FixedSettlements.Enabled=true;
+        ProvinceSettlementSystem.MonthTick(world);
+        Check(world.Cities.Count==1 && ProvinceSettlementSystem.SlotsUsed(capital)==5,"Fixed layouts do not self-promote.");
+        WorldLaws.FixedSettlements.Enabled=false;
+        ProvinceSettlementSystem.SetStage(last,SubordinateSettlementStage.LargeCity);
+        // Also put a prefecture in the middle of the chain. Even when very
+        // prosperous, it must not cut the mother's land in two.
+        ProvinceSettlementSystem.SetStage(seats[3],SubordinateSettlementStage.LargeCity);
+        double population=capital.Population+last.settled_migrants;
+        ProvinceSettlementSystem.MonthTick(world);
+        var child=world.CityAt(tile);
+        Check(world.Cities.Count==2 && child!=capital && child.Realm==realm && realm.Capital==capital &&
+            child.Name=="柳河" && RuralSettlementSystem.ById(oldId)==null && ProvinceSettlementSystem.SlotsUsed(capital)==4,
+            "A distant prefecture becomes its own capital under the same country, freeing exactly one place.");
+        Check(ProvinceSettlementSystem.OwningAdminProvince(world,pid)==child &&
+            world.CityAt(world.Map.Index(26,16))==capital && ProvinceSettlementSystem.SlotsUsed(child)==0,
+            "A promotion transfers the whole province, leaves its mother connected, and starts a fresh jurisdiction.");
+        var moved=stores.CityStock(child.Id);
+        Check(depot.Gold==0 && depot.Grain==0 && moved.Gold==37 && moved.Grain==109 && moved.Pelts==15 && moved.Iron==23 &&
+            stores.CityStock(capital.Id).Gold==inMother && child.GetOrCreate().map_style=="japan" &&
+            child.GetOrCreate().plan_walls>0, "The original styles, walls and inventory travel with the seat.");
+        Check(Math.Abs(capital.Population+child.Population-population)<.01 && child.Population>=650,"Promotion balances both ledgers immediately.");
+        PopulationBridge.After(world);
+        PopulationBridge.Before(world);
+        PopulationBridge.After(world);
+        Check(Math.Abs(capital.Population+child.Population-population)<.01,"A monthly census must not undo the transfer.");
+        Check(!ProvinceSettlementSystem.MergeAdministrativeProvinces(world,child,capital,out _),"Ten-year protection prevents immediate reabsorption.");
+        Check(world.Annals.Entries.Any(entry=>entry.A==child.Id && Annals.Format(world,entry).Contains("置城")),
+            "A witnessed promotion is recorded in the annals.");
+        CheckProvinceOwners(world);
+        var bytes=EmpireSave.Encode(world);
+        var reloaded=EmpireSave.Decode(bytes,world.Map);
+        reloaded.Activate();
+        child=reloaded.CityAt(tile);
+        Console.WriteLine($"Reload child #{child.Id} {child.Name} protection={ProvinceSettlementSystem.ProtectionMonths(child)} mother={ProvinceSettlementSystem.SlotsUsed(reloaded.Cities[0])} extra={child.GetOrCreate(true)?.map_style} province={pid} game={world.Month} liveLists={RuralSettlementSystem.Save().Count}");
+        Check(child.GetCityName()=="柳河" && ProvinceSettlementSystem.ProtectionMonths(child)==120 && !ProvinceSettlementSystem.MergeAdministrativeProvinces(reloaded,child,reloaded.Cities[0],out _),
+            "Capital identity and protection survive a save and reload.");
+        Check(GodOps.ClaimTileByGod(reloaded,child,world.Map.Index(30,16),out _) &&
+            ProvinceSettlementSystem.FoundSubordinateInCapital(reloaded,child,world.Map.Index(30,16),out _,manual:true)!=null,
+            "The promoted seat can establish a dependent colony of its own.");
+        Check(GodOps.ClaimTileByGod(reloaded,reloaded.Cities[0],world.Map.Index(16,16),out _) &&
+            ProvinceSettlementSystem.FoundSubordinateInCapital(reloaded,reloaded.Cities[0],world.Map.Index(16,16),out _,manual:true)!=null,
+            "The original seat can use the released slot.");
+        CheckProvinceOwners(reloaded);
+        Console.WriteLine($"Village elevation and suffixes {checks} passed.");
+    }
+}

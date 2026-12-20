@@ -447,8 +447,26 @@ namespace EmpireCraft.Core
                 if(trip.FromSiteKey==-rural.id || trip.ToSiteKey==-rural.id)AbortForSiegeBlockade(world,trip);
             }
             int absorbed = Math.Max(0,rural.settled_migrants);
-            city.Population += absorbed;
+            if (absorbed>0)
+            {
+                PopulationParallelSystem.Discard(city);
+                int rest=absorbed;
+                if (rural.founding_families!=null)
+                    foreach(var group in rural.founding_families)
+                    {
+                        int people=Math.Min(rest,(int)group.size);
+                        if(people<=0)continue;
+                        CityPopulationSystem.AddBackground(city,group.social_class,group.culture,group.species,group.ideology,people);
+                        rest-=people;
+                    }
+                if(rest>0)
+                    CityPopulationSystem.AddBackground(city,SocialClass.Peasant,
+                        CultureService.GetMainCulture(city,initialize:false),city.GetSpecies(),IdeologyPopulationSystem.GetDominant(city),rest);
+                PopulationBridge.PublishTransfer(city,absorbed);
+                CityPopulationSystem.InvalidateHouseholdCaches();
+            }
             rural.settled_migrants = 0;
+            rural.founding_families = null;
             if (world.Map != null)
             {
                 var harvest = FlatHarvestResources.Of(world.Map);

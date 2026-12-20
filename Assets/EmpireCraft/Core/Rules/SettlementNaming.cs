@@ -22,7 +22,7 @@ namespace EmpireCraft.Core
 //     没配的照村、镇的分量与字库，后缀用通用的毡帐后缀，名字与农耕村镇分得开；
 //   · 同一城里不重名；起好的名字记进存档，不随归属、语言变；手改过的不再动；
 //   · 旧版按写死的词库起的名字(读档时认得出来的)清掉，按文化重起。
-public static class SettlementNaming
+public static partial class SettlementNaming
 {
     public const int Version = 1;
     private const string Surname = "surname", Terrain = "terrain", Words = "words";
@@ -146,7 +146,7 @@ public static class SettlementNaming
         // 没配：都按姓氏(本城宗族或本文化的姓)起——通用字库是汉字、英文雅名，不合别的文化
         if (modes == null || modes.Count == 0 || modes.Values.Sum() <= 0f) modes = new Dictionary<string, float> { [Surname] = 1f };
 
-        string name = null;
+        string name = null, accepted = Words;
         for (int attempt = 0; attempt < Attempts && name == null; attempt++)
         {
             long s = seed + attempt * 7919L;
@@ -156,13 +156,20 @@ public static class SettlementNaming
                 Surname => BySurname(settlement, city, culture, setting, config, kind, s),
                 Terrain => ByTerrain(settlement, culture, config, kind, s),
                 _ => ByWords(culture, config, kind, s)
-            } ?? ByWords(culture, config, kind, s);
-            if (!string.IsNullOrWhiteSpace(candidate) && used.Add(candidate)) name = candidate;
+            };
+            if (candidate == null)
+            {
+                mode = Words;
+                candidate = ByWords(culture, config, kind, s);
+            }
+            if (!string.IsNullOrWhiteSpace(candidate) && used.Add(candidate))
+            { name = candidate; accepted = mode; }
         }
         name ??= ByWords(culture, config, kind, seed + 3) ?? "";
         if (settlement != null && name.Length > 0)
         {
             settlement.name = name;
+            RememberStem(settlement, culture, config, accepted);
             settlement.naming_version = Version;
         }
         return name;

@@ -302,37 +302,74 @@ namespace EmpireCraft.Core
             var survey = new SettlementSpacing.OpeningSurvey(core);
             var promised = new HashSet<int>();
             var planned = new List<(City Owner, int Original, List<int> Options)>();
-            // Preserve the one-in-five opening budget. A narrow coastal
-            // province can lack space for two distinct settlements. Try the
-            // other seats in its cohort, then leave this allotment unused.
-            for (int first = 0; first < core.Cities.Count; first += 5)
+            var units = map.NaturalProvinces;
+            bool districts = units != null && map.Preset != TerrainPreset.Earth;
+            if (units != null && RuralSettlementSystem.Fixed) return;
+            int cohort = districts ? 1 : 5;
+            // Give every capital first choice before a large city gets a
+            // second parcel. Historical Earth retains its original frequency.
+            int rounds = districts ? 3 : 1;
+            for(int round=0; round<rounds; round++)
             {
-                int end = Math.Min(first + 5, core.Cities.Count);
-                for (int i = first; i < end; i++)
+                planned.Clear();
+                for (int first = 0; first < core.Cities.Count; first += cohort)
                 {
-                    var city = core.Cities[i];
-                    if (city.Alive && RoadTile(map, city.Tile) && TryFound(city)) break;
+                    int end = Math.Min(first + cohort, core.Cities.Count);
+                    for (int i = first; i < end; i++)
+                    {
+                        var city = core.Cities[i];
+                        if (!city.Alive || !RoadTile(map,city.Tile)) continue;
+                        if (units != null)
+                        {
+                            int count = ProvinceSettlementSystem.SlotsUsed(city);
+                            int target = districts ? 1 + (city.Population >= 3000 ? 1 : 0) + (city.Population >= 6000 ? 1 : 0) : 1;
+                            if (count >= target || count != round || city.HasOccupiedZones() || city.Realm.HasEnemies()) continue;
+                        }
+                        if(TryFound(city))break;
+                    }
                 }
+                BuildPromisedFields();
             }
 
-            // Improve the chosen fields without stealing a later village's
-            // only viable parcel. Never revisit an existing settlement.
-            foreach (var (city,original,options) in planned)
+            void BuildPromisedFields()
             {
-                survey.Occupied.Remove(original);
-                if (map.NaturalProvinces != null && core.TileCity[original] < 0)
-                    promised.Remove(map.NaturalProvinces.ProvinceAt(original));
-                int selected = OpeningField(core,original,options,survey,promised);
-                if (core.TileCity[selected] < 0) WorldOps.ClaimTile(core,city,selected);
-                survey.Occupied.Add(selected);
-                var record = RuralSettlementSystem.Add(selected % map.Width,selected / map.Width,false,0,false);
-                ProvincialEconomy.Assign(core,record);
-                RuralSettlementSystem.Label(record);
+                // Improve the chosen fields without stealing a later village's
+                // only viable parcel. Never revisit an existing settlement.
+                foreach (var (city,original,options) in planned)
+                {
+                    survey.Occupied.Remove(original);
+                    if (map.NaturalProvinces != null && core.TileCity[original] < 0)
+                        promised.Remove(map.NaturalProvinces.ProvinceAt(original));
+                    int selected = OpeningField(core,original,options,survey,promised);
+                    if (core.TileCity[selected] < 0) WorldOps.ClaimTile(core,city,selected);
+                    survey.Occupied.Add(selected);
+                    if(units != null)
+                    {
+                        var seat = ProvinceSettlementSystem.FoundSubordinateInCapital(core,city,selected,out _,
+                            SubordinateSettlementStage.Village);
+                        if(seat == null) survey.Occupied.Remove(selected);
+                    }
+                    else
+                    {
+                        var record = RuralSettlementSystem.Add(selected % map.Width,selected / map.Width,false,0,false);
+                        ProvincialEconomy.Assign(core,record);
+                        RuralSettlementSystem.Label(record);
+                    }
+                }
             }
 
             bool TryFound(City city)
             {
+                var seated = new HashSet<int>();
+                if (units != null)
+                {
+                    seated.Add(units.ProvinceAt(city.Tile));
+                    foreach (var v in RuralSettlementSystem.InCity(city))
+                        if (!v.fort && !v.cleared) seated.Add(ProvinceSettlementSystem.ProvinceIdOf(core,v));
+                }
+                bool mayExtend = units == null || CityExpansionPatch.CanExtendProvince(city);
                 var reached = new HashSet<int> { city.Tile };
+                var distance = new Dictionary<int,int> { [city.Tile]=0 };
                 var open = new Queue<int>();
                 var options = new List<int>();
                 var frontier = new HashSet<int>();
@@ -340,6 +377,7 @@ namespace EmpireCraft.Core
                 while (open.Count > 0)
                 {
                     int tile = open.Dequeue();
+                    if (units != null && distance[tile] >= 14) continue;
                     for (int edge = 0; edge < 4; edge++)
                     {
                         int n = map.Neighbor(tile, edge);
@@ -350,13 +388,15 @@ namespace EmpireCraft.Core
                             !map.Habitable(n) || !RoadTile(map,n) || !RoadEdge(map,tile,n)) continue;
                         if (core.TileCity[n] < 0)
                         {
-                            if (core.Settleable(n) && map.Water[n] == WaterKind.Land && core.Distance(city.Tile, n) >= 1.8f &&
+                            if (mayExtend && core.Settleable(n) && map.Water[n] == WaterKind.Land && core.Distance(city.Tile, n) >= 1.8f &&
                                 (map.NaturalProvinces == null || !promised.Contains(map.NaturalProvinces.ProvinceAt(n))) &&
                                 WorldOps.ProvinceObstacle(core, n, city) == null &&
                                 frontier.Add(n)) options.Add(n);
                             continue;
                         }
                         reached.Add(n); open.Enqueue(n);
+                        distance[n]=distance[tile]+1;
+                        if (units != null && seated.Contains(units.ProvinceAt(n))) continue;
                         if (map.Water[n] == WaterKind.Land && core.Settleable(n) && core.Distance(city.Tile, n) >= 1.3f)
                             options.Add(n);
                     }
@@ -385,6 +425,16 @@ namespace EmpireCraft.Core
                     province = map.NaturalProvinces?.ProvinceAt(candidate) ?? 0;
                     if (province <= 0) break;
                     equivalent = EmpireBootstrap.SiteScore(core, candidate) * .75f;
+                }
+                // A small capital province may end before its first viable
+                // farm plot. Survey inland as well as the entry tile.
+                if (selected < 0 && units != null &&
+                    ProvinceSettlementSystem.TryFrontierPlot(core,city,out var walk,survey,promised))
+                {
+                    selected=walk[walk.Length-1];
+                    // This plot was independently reached within 18 steps.
+                    // Do not walk another four steps beyond the journey budget.
+                    options.Clear();
                 }
                 if (selected < 0) return false;
                 if (core.TileCity[selected] < 0)
@@ -472,7 +522,8 @@ namespace EmpireCraft.Core
             List<string> annexedNames = null, int maxFoundPerCall = 2)
         {
             if (core == null || !ReferenceEquals(core, EmpireWorld.Current) || city == null || !city.Alive || city.HasPioneerFrontier) return 0;
-            if (RuralSettlementSystem.Fixed || OverlandEconomyDirector.IsCityUnderAttack(core, city)) return 0;
+            if (RuralSettlementSystem.Fixed || city.HasOccupiedZones() || city.Realm == null || city.Realm.HasEnemies() ||
+                OverlandEconomyDirector.IsCityUnderAttack(core, city)) return 0;
             var map = core.Map;
             if (map == null || !RoadTile(map, city.Tile)) return 0;
 
@@ -493,12 +544,7 @@ namespace EmpireCraft.Core
                     if (owner != city) continue;
                     if (core.Distance(city.Tile, rTile) > annexTiles) continue;
 
-                    string name = RuralSettlementSystem.Label(r);
-                    var cell = core.CellAt(r.x, r.y);
-                    if (cell?.Zone != null) RuralSettlementSystem.Absorb(cell.Zone);
-                    if (annexedNames != null && !string.IsNullOrWhiteSpace(name) && !annexedNames.Contains(name))
-                        annexedNames.Add(name);
-                    changes++;
+                    if (ProvinceSettlementSystem.Incorporate(city,r,annexedNames)) changes++;
                 }
             }
 
@@ -522,8 +568,16 @@ namespace EmpireCraft.Core
             // Provincial surveys may use the city's existing hinterland and one bordering
             // province. A road to a distant village must not annex every province along it.
             var provinces = map.NaturalProvinces;
-            bool mayExtend = provinces == null || WorldLaws.KingdomExpansion.IsEnabled() &&
-                !CityTerritoryProtection.BordersLocked && !CityExpansionPatch.AtLimit(city);
+            bool mayExtend = provinces == null || CityExpansionPatch.CanExtendProvince(city);
+            var occupied = new HashSet<int>();
+            if (provinces != null)
+            {
+                occupied.Add(provinces.ProvinceAt(city.Tile));
+                foreach (var s in RuralSettlementSystem.InCity(city))
+                    if (!s.fort && !s.cleared) occupied.Add(ProvinceSettlementSystem.ProvinceIdOf(core,s));
+                toFound = Math.Min(toFound,ProvinceSettlementSystem.DependencyLimit - ProvinceSettlementSystem.SlotsUsed(city));
+                if (toFound <= 0) return changes;
+            }
             var parent = new Dictionary<int, int> { [city.Tile] = -1 };
             var open = new Queue<int>();
             var candidates = new List<int>();
@@ -568,6 +622,8 @@ namespace EmpireCraft.Core
                 {
                     int cand = candidates[ci];
                     if (!mayExtend && core.TileCity[cand] < 0) continue;
+                    if (provinces != null && (occupied.Contains(provinces.ProvinceAt(cand)) ||
+                        ProvinceSettlementSystem.IsIncorporated(city,provinces.ProvinceAt(cand)))) continue;
                     int tx = cand % map.Width, ty = cand / map.Width;
                     if (RuralSettlementSystem.At(tx, ty) != null) continue;
 
@@ -634,13 +690,11 @@ namespace EmpireCraft.Core
                     }
                 }
                 if (core.TileCity[bestTile] != city.Id) continue;
-                int bx = bestTile % map.Width, by = bestTile / map.Width;
-                var rec = RuralSettlementSystem.Add(bx, by, false, 0, false);
-                ProvincialEconomy.Assign(core,rec);
-                RuralSettlementSystem.Label(rec);
+                var rec = ProvinceSettlementSystem.FoundSubordinateInCapital(core,city,bestTile,out _);
+                if (rec == null) break;
+                if (provinces != null) occupied.Add(provinces.ProvinceAt(bestTile));
                 existingOwned.Add(rec);
                 allRural.Add(rec);
-                ProvincialEconomy.Endow(city,rec,12,8);
                 changes++;
             }
 

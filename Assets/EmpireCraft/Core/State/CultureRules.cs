@@ -104,6 +104,7 @@ public class SettlementSetting
     public string fort_words = "";
     // 后缀(默认 VillageSuffix / TownSuffix / FortSuffix)
     public string village_suffix = "";
+    public string city_suffix = "";
     public string town_suffix = "";
     public string fort_suffix = "";
     // 姓氏方式的后缀(默认 SurnameSuffix)；姓氏词库(本城没有宗族时用，默认取本文化 Family 的第一个词库)

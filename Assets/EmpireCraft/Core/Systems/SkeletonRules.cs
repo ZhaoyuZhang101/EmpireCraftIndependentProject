@@ -86,8 +86,9 @@ namespace EmpireCraft.Core
         // A populous realm plants a daughter city on good free land beyond its frontier.
         static void NewCities(EmpireWorld w)
         {
-            // A daughter town would claim its entire province even with normal growth closed.
-            if (w.Map.NaturalProvinces != null && !WorldLaws.KingdomExpansion.IsEnabled()) return;
+            // Provincial campaigns use the expedition and dependency ladder.
+            // Never create an extra capital by bypassing them at year end.
+            if (w.Map.NaturalProvinces != null) return;
             int realms=w.Realms.Count;
             for(int r=0;r<realms;r++)
             {

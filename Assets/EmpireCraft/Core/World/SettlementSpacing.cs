@@ -74,9 +74,13 @@ namespace EmpireCraft.Core
         {
             internal readonly HashSet<int> Occupied;
 
-            internal OpeningSurvey(EmpireWorld world) : base(world)
+            readonly HashSet<int> reserved;
+
+            internal OpeningSurvey(EmpireWorld world, HashSet<int> proposed = null) : base(world)
             {
-                Occupied = new HashSet<int>(PioneerLand.RuralSites(world));
+                reserved = proposed;
+                var existing=PioneerLand.RuralSites(world);
+                Occupied = existing==null ? new HashSet<int>() : new HashSet<int>(existing);
             }
 
             internal bool Farm(int tile, out bool tight, out double room)
@@ -85,7 +89,7 @@ namespace EmpireCraft.Core
                 room = 0;
                 return !Occupied.Contains(tile) && Footing(tile,true,out var foot) &&
                     Clear(world,tile,foot,Radius(SubordinateSettlementStage.Village),true,
-                        null,Occupied,-1,out tight,out room,this);
+                        reserved,Occupied,-1,out tight,out room,this);
             }
         }
 

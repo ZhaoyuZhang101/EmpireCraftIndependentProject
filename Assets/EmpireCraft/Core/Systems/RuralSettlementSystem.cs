@@ -74,6 +74,7 @@ public static partial class RuralSettlementSystem
     public static void ResetWorldState()
     {
         All.Clear();
+        SharedInCity.Clear();
         _byZone = _clearedByZone = null;
         _nextId = 1;
         _lastMonth = -1d;
@@ -187,11 +188,11 @@ public static partial class RuralSettlementSystem
             if (!_byZone.TryGetValue(zone.Index, out List<RuralSettlement> list)) _byZone[zone.Index] = list = new List<RuralSettlement>();
             list.Add(settlement);
         }
-        Revision++;
+        Touch();
         return settlement;
     }
 
-    public static void Touch() => Revision++;
+    public static void Touch() { SharedInCity.Clear(); Revision++; }
 
     #region 新建村镇划地
 
@@ -739,6 +740,16 @@ public static partial class RuralSettlementSystem
         if (seat == null || target?.Record == null || target.IsGone()) return LM.Get("settlement_place_no_city");
         string name = Label(settlement), targetName = target.GetCityName();
         if (source == target) return string.Format(LM.Get("settlement_assign_same"), name, targetName);
+        var world = EmpireWorld.Current;
+        if (world.Map.NaturalProvinces != null)
+        {
+            int pid = ProvinceSettlementSystem.ProvinceIdOf(world,settlement);
+            if (!ProvinceSettlementSystem.ReassignProvince(world,pid,target,out string reason))
+                return LM.Has(reason) ? LM.Get(reason) : string.Format(LM.Get("settlement_assign_failed"),name,targetName);
+            GameView.Redraw(target);
+            if (source != null) GameView.Redraw(source);
+            return string.Format(LM.Get("settlement_assign_done"),name,targetName);
+        }
         List<Cell> zones = source == null ? new List<Cell> { seat } : CityDistricts.ZonesOfSettlement(source, settlement);
         if (!zones.Contains(seat)) zones.Add(seat);
         Cell center = source?.SeatCell()?.Zone;
@@ -779,7 +790,7 @@ public static partial class RuralSettlementSystem
             changed = true;
         }
         if (!changed) return;
-        Revision++;
+        Touch();
         CityDistricts.Reset();
     }
 

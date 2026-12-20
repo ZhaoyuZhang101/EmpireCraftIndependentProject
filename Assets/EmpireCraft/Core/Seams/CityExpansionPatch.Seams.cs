@@ -27,9 +27,13 @@ namespace EmpireCraft.Core
         public static bool AtLimit(City city)
         {
             int limit = ZoneLimit;
-            if (city == null || limit <= 0 || city.Tiles.Count < limit) return false;
-            var provinces = city.World?.Map?.NaturalProvinces;
-            if (provinces == null) return true;
+            return city != null && limit > 0 && city.Tiles.Count >= limit && ProvinceCount(city) >= limit;
+        }
+
+        public static int ProvinceCount(City city)
+        {
+            var provinces = city?.World?.Map?.NaturalProvinces;
+            if (provinces == null) return city?.Tiles.Count ?? 0;
             var count = Holdings.GetOrCreateValue(city);
             if (count.Territory != city.World.TerritoryRevision || count.Geography != provinces.Revision ||
                 count.Cells != city.Tiles.Count)
@@ -44,7 +48,27 @@ namespace EmpireCraft.Core
                 count.Geography = provinces.Revision;
                 count.Cells = city.Tiles.Count;
             }
-            return count.Ids.Count >= limit;
+            return count.Ids.Count;
+        }
+
+        // Count full doublings, including exactly 700, 1400, ... . A zero
+        // scenario limit removes only the hard cap, never population demand.
+        public static int ProvinceTarget(double people, int era)
+        {
+            int target = 1 + Math.Max(0,era-2);
+            for(double threshold=700;people>=threshold && target<31;threshold*=2) target++;
+            return ZoneLimit>0 ? Math.Min(target,ZoneLimit) : target;
+        }
+
+        public static int ProvinceTarget(City city) => ProvinceTarget(city.Population,
+            TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(city)));
+
+        public static bool CanExtendProvince(City city)
+        {
+            if (city?.World?.Map?.NaturalProvinces == null || !city.Alive || city.Realm?.Alive != true ||
+                city.HasPioneerFrontier || RuralSettlementSystem.Fixed || !WorldLaws.KingdomExpansion.IsEnabled() ||
+                CityTerritoryProtection.BordersLocked || city.HasOccupiedZones() || city.Realm.HasEnemies()) return false;
+            return ProvinceCount(city) + ProvinceSettlementSystem.ReservedSlots(city) < ProvinceTarget(city);
         }
 
         sealed class CandidateProvince
@@ -65,7 +89,7 @@ namespace EmpireCraft.Core
             var provinces = map?.NaturalProvinces;
             if (world == null || map == null || provinces == null || !city.Alive || city.Tiles.Count == 0)
                 return null;
-            if (!WorldLaws.KingdomExpansion.IsEnabled() || AtLimit(city) || CityTerritoryProtection.BordersLocked) return null;
+            if (!CanExtendProvince(city)) return null;
 
             bool active = ReferenceEquals(EmpireWorld.Current, world);
             var candidates = new Dictionary<int, CandidateProvince>();
