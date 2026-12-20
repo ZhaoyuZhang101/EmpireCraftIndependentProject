@@ -11,6 +11,51 @@ namespace Orbis.Flat
 {
     public static partial class LivingCityPlayProbe
     {
+        // Preserve the exact pre-expansion coastal district even when a
+        // new campaign assigns the same key to an inland settlement.
+        static async Task CheckCurtain66()
+        {
+            await RestoreCampaign(Environment.GetEnvironmentVariable("ORBIS_QA_SLOT"),false);
+            var catalog=new TownSiteCatalog(demo.Empire);catalog.Refresh();
+            site=catalog.Sites.Single(s=>s.Key==66);
+            int old=CityMapLayer.PreviewEra;
+            CityMapLayer.PreviewEra=2;
+            try
+            {
+                float ppt=Mathf.PI*2/app.World.Width/site.Scale;
+                await CentreOn(site.Location,ppt*6);
+                await Wait(()=>demo.CityMaps?.StreetPlan(site.Key)!=null && demo.CityMaps.ShownEra(site.Key)==2 &&
+                    demo.InStreets && demo.Streets.Site?.Key==site.Key && demo.Streets.Rings?.Count>0,"legacy curtain",90);
+                var plan=demo.CityMaps.StreetPlan(site.Key);
+                WriteCase(site,plan);
+                var city=plan.City;var ground=city.Site.Terrain;
+                var ring=demo.Streets.Rings.Single(r=>r.Rank==0);
+                Check(city.Site.Form==CityForm.Radial && city.Core?.Count>120 && ring.Spans.Count>120 &&
+                    ring.Portals.Count>0,"different town loaded at legacy coastal #66");
+                int samples=0,wet=0;
+                CityPoint focus=ring.Portals[0].Centre;
+                foreach(var s in ring.Spans)
+                {
+                    int count=2*Math.Max(1,(int)Math.Ceiling(s.Length*2));
+                    for(int i=0;i<=count;i++)
+                    {
+                        var at=CityPoint.Lerp(s.A,s.B,(double)i/count);
+                        samples++;
+                        if(!ground.IsWater(at.X,at.Y) && !ground.IsSteep(at.X,at.Y))continue;
+                        if(wet++>=12)continue;
+                        focus=at;
+                        Report($"CURTAIN66 shore at={at} from={s.A} to={s.B} gate={s.Gate} section={s.Section} wet={ground.IsWater(at.X,at.Y)}");
+                    }
+                }
+                Report($"CURTAIN66 core={city.Core.Count} spans={ring.Spans.Count} portals={ring.Portals.Count} samples={samples} obstructed={wet}");
+                await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)),ppt*12);
+                await Frames(24);
+                Shot("legacy-curtain-66");
+                Check(wet==0,"legacy #66 curtain crosses water or an occupied hillside");
+            }
+            finally{CityMapLayer.PreviewEra=old;}
+        }
+
         static async Task CheckBoulevards(bool legacy)
         {
             if(legacy) await RestoreCampaign(Environment.GetEnvironmentVariable("ORBIS_QA_SLOT"));
