@@ -434,7 +434,8 @@ namespace Orbis.Flat
                 var streetCentre=r.Route.ModernSidewalk ? default : r.Position-across*lane;
                 YieldToTraffic(r,walkers[i].Travel,ref travel,lane,returning,ref facing,ref across,ref stationary);
                 if(!rest && r.Route.ModernSidewalk && r.Companion==null)
-                    ApproachCorner(r,walkers[i].Travel,ref travel,lane,returning,ref facing,ref across,ref stationary);
+                    ApproachCorner(r,walkers[i].Travel,ref travel,lane,returning,ref facing,ref across,
+                        ref stationary,walkers[i].MakeRoom);
                 if(!r.Route.ModernSidewalk)KeepInsideStreet(r,streetCentre);
                 if(ServingRail && rail.Crossing(r.Position,.65f))
                 {

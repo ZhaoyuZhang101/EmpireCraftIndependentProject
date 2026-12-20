@@ -381,7 +381,7 @@ namespace Orbis.Flat
             return edge!=probe && (returning?edge>start:edge<end) && Route.PavementStop(travel,returning)==travel;
         }
 
-        internal bool WaitForSignal(float previous,ref float travel,bool returning,float dt,float edge)
+        internal bool WaitForSignal(float previous,ref float travel,bool returning,float dt,float edge,bool makeRoom=false)
         {
             // On a late change of aspect stop in place. Neither this nor the
             // physical kerb test below may pull a person backwards.
@@ -398,9 +398,25 @@ namespace Orbis.Flat
             if(dt<=0 || Mathf.Abs(travel-previous)>dt*stride+.001f ||
                 Route.PavementStop(previous,returning)!=previous)return false;
             float stop=returning?Mathf.Min(previous,stand):Mathf.Max(previous,stand);
+            bool courtesy=false;
+            // A short refuge may leave the next person against a red queue.
+            // Share only the extra setback, at a walking pace. Keep both
+            // feet on the pavement and never advance past the scheduled step.
+            if(makeRoom && stop==previous)
+            {
+                float sign=returning?-1:1;
+                float spare=sign*(edge-previous)-.85f;
+                float step=Mathf.Min(.70f*dt,spare);
+                if(step>0 && sign*(travel-previous)>0)
+                {
+                    if(step>=sign*(travel-previous))return false;
+                    stop=previous+sign*step;
+                    courtesy=stop!=previous;
+                }
+            }
             TrafficWait+=Mathf.Min(dt,Mathf.Abs(travel-stop)/stride);
             travel=stop;
-            Motion=TownStreetMotion.Idle;
+            Motion=courtesy ? TownStreetMotion.Walk : TownStreetMotion.Idle;
             return true;
         }
 

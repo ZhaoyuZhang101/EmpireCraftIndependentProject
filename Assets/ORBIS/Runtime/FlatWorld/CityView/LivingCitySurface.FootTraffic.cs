@@ -275,7 +275,7 @@ namespace Orbis.Flat
             internal Vector2 Point, Direction, Stop;
             internal int Next;
             internal float Travel, StopDistanceSq, Waited;
-            internal bool CanQueue, Walking, InView, Crossing, Held, Door, Returning;
+            internal bool CanQueue, Walking, InView, Crossing, Held, Door, Returning, MakeRoom;
         }
         readonly int[] sidewalkBins=new int[1024];
         readonly Pedestrian[] walkers=new Pedestrian[TownCrowdPopulation.Capacity];
@@ -309,15 +309,15 @@ namespace Orbis.Flat
             r.DelayFirstArrival(clock);
 
         void ApproachCorner(TownCrowdResident r,float previous,ref float travel,float lane,bool returning,
-            ref Vector2 facing,ref Vector2 across,ref bool stationary)
+            ref Vector2 facing,ref Vector2 across,ref bool stationary,bool makeRoom=false)
         {
             if((!stationary || previous==0) && StreetSignals!=null && r.SignalApproach(travel,returning,out float edge) &&
                 r.Route.CrossingAhead(edge,edge+(returning?-3.6f:3.6f),lane,out var a,out var b) &&
                 (returning ? SignalStopsWalker(b,a) : SignalStopsWalker(a,b)) &&
-                r.WaitForSignal(previous,ref travel,returning,streetDelta,edge))
+                r.WaitForSignal(previous,ref travel,returning,streetDelta,edge,makeRoom))
             {
                 r.Route.SampleLocal(travel,lane,out r.Position,out facing,out across);
-                stationary=true;
+                stationary=r.Motion!=TownStreetMotion.Walk;
                 TrafficYields++;
             }
             // Different walk sheets can first publish a commuter on the very
@@ -425,7 +425,7 @@ namespace Orbis.Flat
                 float margin=.16f*stride;
                 float headway=1.48f+margin;
                 float gap=headway;
-                bool stopped=false,pressed=false,separate=false;
+                bool stopped=false,pressed=false,separate=false,behind=false;
                 for (int v=y-1;v<=y+1;v++)
                 for (int u=x-1;u<=x+1;u++)
                 for (int j=sidewalkBins[HashBin(u,v)]-1;j>=0;j=walkers[j].Next-1)
@@ -440,7 +440,15 @@ namespace Orbis.Flat
                     // Progress still follows A* and the kerb signal.
                     if(!me.Crossing && !me.Door && !other.Crossing && other.CanQueue &&
                        !other.Walking && d.sqrMagnitude<.46f*.46f &&
-                       Vector2.Dot(me.Direction,d)<=0)separate=true;
+                       Vector2.Dot(me.Direction,d)<=0)
+                    {
+                        separate=true;
+                        // Someone leaving a short crossing can reach the
+                        // rear of this same line before their feet are clear.
+                        behind|=!other.Door && me.Returning==other.Returning &&
+                            residents[i].Route==residents[j].Route &&
+                            Vector2.Dot(me.Direction,other.Direction)>.73f;
+                    }
                     if(TakingDoor(in me,in other))continue;
                     if(TakingDoor(in other,in me))
                     {
@@ -513,6 +521,7 @@ namespace Orbis.Flat
                         stopped=!other.Walking;
                     }
                 }
+                me.MakeRoom=behind && gap>.76f;
                 if (gap<headway)
                 {
                     // In a close queue use a walking pace in metres/second.

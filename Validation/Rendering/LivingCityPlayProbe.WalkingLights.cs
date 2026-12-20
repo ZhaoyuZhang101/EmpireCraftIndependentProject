@@ -74,6 +74,54 @@ namespace Orbis.Flat
             return nearest;
         }
 
+        // A pedestrian finishing the previous crossing is on the same
+        // short refuge as a waiting walker. Exercise both directions with
+        // the real queue, clock and signal setback. No backwards correction.
+        internal (float close,float clearance,float advance,float step) ValidationRefuge(bool returning)
+        {
+            const float dt=.1f;
+            var test=new LivingCitySurface(this){streetDelta=dt};
+            var route=new TownCrowdRoute(new[]{new Vector2(-60,0),new Vector2(-8.35f,0),
+                    new Vector2(-2.35f,0),Vector2.zero,new Vector2(12,0),new Vector2(14.35f,0),
+                    new Vector2(20.35f,0),new Vector2(72,0)},TownDistrict.Trade,0,0,null,true,
+                new[]{false,false,true,false,true,false,true,false},
+                new[]{(0f,0f),(.275f,.275f),(.275f,.275f),(.275f,.275f),
+                    (.275f,.275f),(.275f,.275f),(.275f,.275f),(.275f,.275f)});
+            // The faster walker reaches the light first (1.22 and .87 m/s).
+            for(int i=0;i<2;i++)test.residents.Add(new TownCrowdResident(site,i,null,route,i==0?884u:355u,false,i,2));
+            float sign=returning?-1:1,edge=returning?72:60;
+            float front=edge-sign*(1.18f+.16f*test.residents[0].Stride);
+            float near=0,longest=0,clearance=10,step=0;
+            for(int tick=0;tick<=60;tick++)
+            {
+                test.QueueOnStreet();
+                test.ClearWalkers();
+                for(int i=0;i<2;i++)
+                {
+                    var r=test.residents[i];
+                    var prior=test.walkers[i];
+                    float d=front+sign*((tick*dt-r.TrafficWait)*r.Stride-.223f*i);
+                    bool waiting=tick==0 || prior.Held;
+                    r.Motion=waiting?TownStreetMotion.Idle:TownStreetMotion.Walk;
+                    if(!waiting && tick<40 && r.SignalApproach(d,returning,out var kerb))
+                        r.WaitForSignal(prior.Travel,ref d,returning,dt,kerb,prior.MakeRoom);
+                    if(tick<40)clearance=Mathf.Min(clearance,sign*(edge-d));
+                    if(tick>0 && tick<40)
+                    {
+                        float advance=sign*(d-prior.Travel);
+                        if(advance<-.0001f)throw new InvalidOperationException("backwards step on a refuge");
+                        step=Mathf.Max(step,advance);
+                    }
+                    route.SampleLocal(d,sign,out r.Position,out var dir,out _);
+                    test.RememberWalker(i,r,dir*sign,d,route.SurfaceHeight(d)<.103f,false,returning,sign);
+                }
+                float distance=Vector2.Distance(test.residents[0].Position,test.residents[1].Position);
+                near=distance<.38f ? near+dt : 0;
+                longest=Mathf.Max(near,longest);
+            }
+            return(longest,clearance,sign*(test.walkers[0].Travel-front),step);
+        }
+
         internal (int waits,int walks,int clears,int upstream,int wrong) ValidationSignals()
         {
             int waits=0,walks=0,clears=0,upstream=0,wrong=0;
@@ -179,6 +227,14 @@ namespace Orbis.Flat
                 if(!testedEntry)
                 {
                     CheckDoorVisits(street);
+                    foreach(bool returning in new[]{false,true})
+                    {
+                        var refuge=street.ValidationRefuge(returning);
+                        Report($"REFUGE reverse={returning} close={refuge.close:F2}s kerb={refuge.clearance:F3}m "+
+                            $"step={refuge.step:F3}m release={refuge.advance:F2}m");
+                        Check(refuge.close<3 && refuge.clearance>=.8499f && refuge.step<=.0701f && refuge.advance>1.6f,
+                            "compressed queue failed to clear behind the signal or enter on green");
+                    }
                     foreach(bool mirror in new[]{false,true})
                     {
                         var queue=street.ValidationTangledQueue(mirror);
