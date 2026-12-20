@@ -30,6 +30,7 @@ Shader "ORBIS/FlatWorld/LocalSurface"
   [HideInInspector] _ScrollRelief("Terrain relief view",Vector)=(0,0,.72,0)
   [HideInInspector] _FlatStreetCoverage("Physical street opacity",Range(0,1))=0
   [HideInInspector] _TownBankDetail("Near-surface earth and ripples",Range(0,1))=1
+  [HideInInspector] _TownBankMetresPerTile("Metres per map tile",Float)=0
   [HideInInspector] _TownFootprint("Settlement radial and metres per radian",Vector)=(0,0,0,0)
   [HideInInspector] _TownGroundPlot("Surveyed yard and street lengths",Vector)=(0,0,0,0)
   [HideInInspector] _TownGroundEast("Town east and courtyard mask ready",Vector)=(0,0,0,0)

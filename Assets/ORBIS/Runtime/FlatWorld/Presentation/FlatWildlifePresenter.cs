@@ -216,7 +216,8 @@ namespace Orbis.Flat
             vertices.Clear();pixels.Clear();actors.Clear();states.Clear();geography.Clear();motion.Clear();cellMappings.Clear();indices.Clear();
             float tileAngle=(float)(PlanetCoordinateSystem.Tau/world.Width), pixelScale=tileAngle/32f;
             float pixelsPerTile=navigation.PixelsPerTile;
-            float pixelsPerMetre=pixelsPerTile*FlatWildlifeModel.TilesPerMetre;
+            float metre=navigation.StreetModelScale(FlatScrollNavigator.RegionalMetre,1f);
+            float pixelsPerMetre=pixelsPerTile*metre;
             bool allowModels=!navigation.IsAtlas&&models.Supported;
             var centre=navigation.LocalFrame.Up;
             double reach=Math.Min(Math.PI,tileAngle*(3+.85*viewCamera.pixelRect.size.magnitude/pixelsPerTile));
@@ -242,7 +243,7 @@ namespace Orbis.Flat
                 int tile=FlatWildlifeSimulation.Tile(world,actor);
                 float projected=Mathf.Max(size.Length,size.Span)*pixelsPerMetre;
                 if(allowModels&&projected>=size.DetailPixels
-                    &&TryShowModel(i,actor,location,size,pixelsPerMetre,tileAngle,variant,tile))continue;
+                    &&TryShowModel(i,actor,location,size,pixelsPerMetre,tileAngle*metre,variant,tile))continue;
                 if(!navigation.TryActorSurface(location,out var ground,out var east,out var north,out var cellAxes))continue;
                 var viewport=viewCamera.WorldToViewportPoint(ground);
                 if(viewport.z<0||viewport.x<-.1f||viewport.x>1.1f||viewport.y<-.1f||viewport.y>1.1f)continue;
@@ -322,7 +323,7 @@ namespace Orbis.Flat
         }
 
         bool TryShowModel(int i,WildlifeActor actor,PlanetLocation location,
-            FlatWildlifeModel.SpeciesSize size,float pixelsPerMetre,float tileAngle,float variant,int tile)
+            FlatWildlifeModel.SpeciesSize size,float pixelsPerMetre,float radiansPerMetre,float variant,int tile)
         {
             if(!navigation.TryTownSurface(location,out var ground,out var terrainRotation))return false;
             var p=viewCamera.WorldToViewportPoint(ground);
@@ -334,7 +335,7 @@ namespace Orbis.Flat
             var rotation=terrainRotation*yaw;
             if(!size.Resolves(Quaternion.Inverse(rotation)*viewCamera.transform.forward,pixelsPerMetre))return false;
             var forward=yaw*Vector3.forward;
-            models.Show(actor,ground,rotation,tileAngle*FlatWildlifeModel.TilesPerMetre,
+            models.Show(actor,ground,rotation,radiansPerMetre,
                 new Vector2((float)(actor.X/world.Width),(float)(actor.Y/world.Height)),new Vector2(forward.x,forward.z),
                 stormModes[i],variant,world.Facts.Wetness[tile]);
             return true;

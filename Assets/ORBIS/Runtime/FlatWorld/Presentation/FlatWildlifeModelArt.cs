@@ -11,9 +11,6 @@ namespace Orbis.Flat
         enum Motion { Idle, Move, Eat, Sleep, Shelter, Brace, Count }
         const int Frames = 24;
         const int Joints = (int)Joint.Count;
-        // One model metre uses the same ground scale as a full-sized settlement metre.
-        internal const float TilesPerMetre = .017f;
-
         internal readonly struct SpeciesSize
         {
             internal readonly float Length, Span, DetailPixels;

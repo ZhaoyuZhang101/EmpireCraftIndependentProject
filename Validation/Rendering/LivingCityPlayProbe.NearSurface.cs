@@ -79,6 +79,28 @@ namespace Orbis.Flat
             }
         }
 
+        static IEnumerable<(float ppt,int reference,bool extra)> DrapeZooms(TownSite town)
+        {
+            // Keep all 28 native paper views at their original map zooms.
+            foreach(int zoom in new[]{145,610,1280,46})yield return (zoom,zoom,false);
+            // Only the diagnostic depth pair needs to isolate the paper at
+            // the original physical street resolution. A player's street
+            // camera would already cover that sheet with opaque buildings.
+            float factor=(float)EmpireCraft.Core.SettlementGround.MetreInTiles*Mathf.PI*2 /
+                (app.World.Width*town.Scale*CityViewTerrain.TownMetresPerCityMetre);
+            if(factor<1.01f)yield break;
+            try
+            {
+                foreach(int zoom in new[]{610,1280})
+                {
+                    float requested=zoom*factor;
+                    nav.PaperLimitForValidation=requested;
+                    yield return (requested,zoom,true);
+                }
+            }
+            finally { nav.PaperLimitForValidation=0; }
+        }
+
         static void CheckCameraState(string stage)
         {
             bool depth=!nav.IsFlat || nav.IsAtlas;
@@ -282,6 +304,7 @@ namespace Orbis.Flat
             }
             Report($"STREET triangles={nav.TerrainTris} msaa={city.SceneSamples} shadow={city.ShadowResolution} refreshed={redrawn} reused={reused}");
             Check(reused>0 && redrawn>0,"sun map never reused or never refreshed");
+            CheckStreetRuler(site,"district",2.35f);
             Shot("near-street");
             // Preserve the exact generated survey behind the screenshot.
             var cameraFrame=city.Frame;
@@ -295,7 +318,15 @@ namespace Orbis.Flat
             CheckFacilityDetail();
             await CentreOn(site.Location,ppt*13);
             Check(city.ShadowResolution==2048 && city.HasPersistentShadow,"doorway shadow upgrade");
+            CheckStreetRuler(site,"detail",13f);
             Shot("near-detail");
+            var person=city.Residents.Where(r=>r.Drawn && r.Age>=18 && !r.AtCourt && r.AtWork==null)
+                .OrderBy(r=>r.Position.sqrMagnitude).FirstOrDefault();
+            var location=person==null?site.Location:site.Offset(person.Position*CityViewTerrain.TownMetresPerCityMetre);
+            await CentreOn(location,ppt*nav.StreetClose);
+            await Frames(12);
+            CheckStreetRuler(site,"doorway",nav.StreetClose);
+            Shot("near-doorway");
             await CentreOn(site.Location,ppt*1.72f);
             await Frames(20);
             Check(city.HasPersistentScene && city.CoverageReleased && city.StreetOpacity<1,

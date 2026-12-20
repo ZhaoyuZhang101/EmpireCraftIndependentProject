@@ -1,11 +1,11 @@
 #ifndef ORBIS_TOWN_BANK_DETAIL
 #define ORBIS_TOWN_BANK_DETAIL
 
-float _TownBankDetail;
+float _TownBankDetail, _TownBankMetresPerTile;
 
 // Keep the phase in the planetary frame even across the date line, high
-// latitudes and a change of active settlement. SettlementGround.MetreInTiles
-// is .017. Do not refit surface textures to an individual cramped town.
+// latitudes and a change of active settlement. The projection is fixed
+// per world, including when a cropped district has a different local size.
 struct TownBank
 {
     float3 metres;
@@ -16,10 +16,11 @@ struct TownBank
 TownBank TownBankSample(float3 radial,float edge,float pixelsPerTile,float weight)
 {
     TownBank b;
-    b.metres=radial*(_MapSize.x/(6.283185307*.017));
+    float span=max(1,_TownBankMetresPerTile);
+    b.metres=radial*(_MapSize.x*span/6.283185307);
     b.pixel=max(length(ddx(b.metres)),length(ddy(b.metres)));
-    b.dry=edge/.017;
-    b.weight=weight*saturate(_TownBankDetail)*smoothstep(156,520,pixelsPerTile);
+    b.dry=edge*span;
+    b.weight=weight*saturate(_TownBankDetail)*smoothstep(2.652,8.84,pixelsPerTile/span);
     return b;
 }
 

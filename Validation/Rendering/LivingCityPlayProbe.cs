@@ -694,7 +694,7 @@ namespace Orbis.Flat
             RegionalCamera();
             var catalogue=new TownSiteCatalog(site.City.World);
             catalogue.Refresh();
-            int peak=0, visible=0, total=0;
+            int peak=0, visible=0, total=0, extraPeak=0, extraVisible=0, extraTotal=0;
             foreach(var (target,era,windowCheck) in DrapeSites(catalogue))
             {
                 site=target;
@@ -703,17 +703,19 @@ namespace Orbis.Flat
                 await CentreOn(site.Location,145);
                 await Wait(()=>demo.CityMaps?.StreetPlan(site.Key)!=null && demo.CityMaps.ShownEra(site.Key)==era,
                     "regional drape at "+site.Name,60);
-                foreach(float ppt in new[]{145,610,1280,46})
+                foreach(var (ppt,reference,extra) in DrapeZooms(target))
                 {
-                    string tag=$"drape-{id}-e{era}-p{ppt}";
+                    string tag=extra?$"drape-paper-only-{id}-e{era}-ref{reference}":$"drape-{id}-e{era}-p{ppt}";
+                    bool sameScale=extra || nav.PaperLimitForValidation==0 &&
+                        site.Scale*app.World.Width>=.99f*Mathf.PI*2*(float)EmpireCraft.Core.SettlementGround.MetreInTiles;
                     await CentreOn(site.Location,ppt);
                     await Frames(12);
-                    if(ppt>=600)
+                    if(reference>=600 && sameScale)
                     {
                         for(int k=0;k<360 && (demo.CityMaps.WindowTown!=id || demo.CityMaps.WindowHalf*CityMapLayer.PixelsPerMetre(nav,site,Mathf.PI*2/app.World.Width)>1550);k++)
                             await Frames(1);
                         Report($"window for {id} at {ppt}: {demo.CityMaps.WindowTown} half={demo.CityMaps.WindowHalf:F1} m");
-                        if(windowCheck && ppt==610) Check(demo.CityMaps.WindowTown==id,"no high resolution city window");
+                        if(windowCheck && reference==610) Check(demo.CityMaps.WindowTown==id,"no high resolution city window");
                     }
                     Shot(tag);
                     var ground=(MeshRenderer)typeof(FlatScrollNavigator).GetField("terrain",
@@ -732,6 +734,13 @@ namespace Orbis.Flat
                         if (Different(a[k],b[k]))changed++;
                         if (Different(a[k],blank[k]))ink++;
                     }
+                    if(extra)
+                    {
+                        extraTotal++; if(ink>500)extraVisible++;
+                        extraPeak=Math.Max(extraPeak,changed);
+                        Report($"PAPER-ONLY {id} E{era} editor limit={nav.PaperLimitForValidation:F2} reference={reference} lost={changed}/{a.Length} visible={ink}");
+                        continue;
+                    }
                     total++; if(ink>500)visible++;
                     peak=Math.Max(peak,changed);
                     Report($"DEPTH {id} {era} at {ppt} lost={changed}/{a.Length} visible={ink}");
@@ -740,6 +749,9 @@ namespace Orbis.Flat
             Report($"Drape views with visible artwork {visible}/{total}, peak={peak}");
             Check(total==28 && visible==total,"missing or completely obscured city plan");
             Check(peak==0,$"ground clipped city texture peak={peak}");
+            Report($"Extra paper-only depth controls (Editor zoom override) {extraVisible}/{extraTotal}, peak={extraPeak}");
+            Check(extraVisible==extraTotal && extraPeak==0 && nav.PaperLimitForValidation==0,
+                "missing paper-only depth sample, clipped ink or validation zoom left active");
         }
 
         static async Task SurveyRegionalRoads()

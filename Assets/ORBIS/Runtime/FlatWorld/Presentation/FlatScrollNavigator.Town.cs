@@ -11,12 +11,25 @@ namespace Orbis.Flat
         // stop is independent of the number of buildings or available coastline.
         internal float StreetClose => Mathf.Clamp(viewCamera ? viewCamera.pixelHeight/900f : 1f,.75f,2f)*69;
         float streetLimit;
-        float TownPixelLimit => Mathf.Max(BaseTownLimit, streetLimit);
+#if UNITY_EDITOR
+        // Off-screen depth comparisons can inspect the paper alone at the
+        // optical scale of a street. The normal input path leaves this at zero.
+        internal float PaperLimitForValidation;
+        float TownPixelLimit => Mathf.Max(PaperLimitForValidation,Mathf.Max(BaseTownLimit,streetLimit));
+#else
+        float TownPixelLimit => Mathf.Max(BaseTownLimit,streetLimit);
+#endif
         internal PlanetLocation ChartCentre => projection.Center;
         internal bool ReturningFromTown => townZoomReturning;
         internal float StreetTilt => townOblique ? TownTilt : 0f;
         internal float StreetZoomOutRatio => !atlasMode && targetZoom>zoom ? Mathf.Exp((targetZoom-zoom)*ZoomRate) : 1f;
         internal float CityMetresPerTile { get; private set; }
+
+        // A regional wildlife or meadow symbol may be enlarged to remain
+        // readable. A surveyed street always uses its own physical metre.
+        internal const float RegionalMetre=(float)EmpireCraft.Core.SettlementGround.MetreInTiles;
+        internal float GroundMetre => world?.NaturalProvinces!=null
+            ? (float)EmpireCraft.Core.DistrictFootprint.TilesPerMetre : RegionalMetre;
 
         // Transition from minimum-size transport symbols to the same physical metre
         // as the houses. A full-size worker is already on this scale.
@@ -137,6 +150,7 @@ namespace Orbis.Flat
         internal Texture2D TownPavingMask => townPaving;
         static readonly int townFootprintId = Shader.PropertyToID("_TownFootprint");
         static readonly int townBankDetailId = Shader.PropertyToID("_TownBankDetail");
+        static readonly int bankMetresId = Shader.PropertyToID("_TownBankMetresPerTile");
         static readonly int townGroundPlotId = Shader.PropertyToID("_TownGroundPlot");
         static readonly int townGroundEastId = Shader.PropertyToID("_TownGroundEast");
         static readonly int townPavingId = Shader.PropertyToID("_TownPaving");
@@ -182,10 +196,11 @@ namespace Orbis.Flat
             // Outside a street plan the empty footprint still has a metre scale.
             // Otherwise each pixel of a regional reed symbol grows as large as a worker.
             if (groundScale.w == 0 && pixels > 96 && world != null)
-                groundScale.w = (float)(world.Width / (2 * Math.PI * EmpireCraft.Core.SettlementGround.MetreInTiles));
+                groundScale.w = (float)(world.Width / (2 * Math.PI * GroundMetre));
             // SyncMaterials copies the regional map's values first. Rebind
             // local-only artwork just like the plot and its metre scale.
             material.SetFloat(townBankDetailId,1f);
+            material.SetFloat(bankMetresId,1/GroundMetre);
             material.SetVector(townFootprintId, groundScale);
             material.SetVector(townGroundPlotId, townGroundPlot);
             material.SetVector(townGroundEastId, townGroundEast);

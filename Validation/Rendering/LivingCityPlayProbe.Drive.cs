@@ -15,6 +15,33 @@ namespace Orbis.Flat
         partial void ProfilePlantRebuild(bool grass,bool begin)=>
             LivingCitySurface.StreetMeter.Active?.Plant(this,grass,begin);
 
+        internal (int trunks,float heightError,int tufts,float min,float max) StreetScaleSample(float radiansPerMetre)
+        {
+            int trunks=0,tufts=0;
+            float heightError=0,lo=float.MaxValue,hi=0;
+            foreach(var item in drawn)
+            {
+                if(item.Fill)continue;
+                trunks++;
+                float metres=item.Matrix.GetColumn(1).magnitude;
+                heightError=Mathf.Max(heightError,Mathf.Abs(metres-item.Tree.HeightInTiles*60));
+            }
+            if(grassWeight>0)
+                foreach(var group in grassGroups)
+                {
+                    if(group==null)continue;
+                    foreach(var batch in group.Batches)
+                        for(int i=0;i<batch.Count;i++)
+                        {
+                            float metres=batch.Matrices[i].GetColumn(1).magnitude/radiansPerMetre;
+                            lo=Mathf.Min(lo,metres);
+                            hi=Mathf.Max(hi,metres);
+                            tufts++;
+                        }
+                }
+            return(trunks,heightError,tufts,tufts>0?lo:0,hi);
+        }
+
         internal int MeterTrees()
         {
             if(!IsDrawingModels)return 0;
@@ -31,6 +58,9 @@ namespace Orbis.Flat
 
     internal sealed partial class LivingCitySurface
     {
+        internal (int trunks,float heightError,int tufts,float min,float max) InspectPlantedScale(float radiansPerMetre)
+            => trees.StreetScaleSample(radiansPerMetre);
+
         // Capture the city's one real update between consecutive frame
         // boundaries. Never advance agents a second time for the benchmark.
         internal struct StreetTiming
@@ -134,6 +164,54 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // An independent geographic ruler and the actual street clip matrix.
+        // Invoke outside timed windows. Never insert a resident or a test tree.
+        static void CheckStreetRuler(TownSite target,string label,float expected)
+        {
+            var city=demo.Streets;
+            Check(demo.InStreets && city.Site.Key==target.Key,label+" wrong ruler site");
+            var frame=city.Frame;
+            var radians=target.Scale*CityViewTerrain.TownMetresPerCityMetre;
+            double tileAngle=2*Math.PI/app.World.Width;
+            double span=tileAngle/radians;
+            float metres=expected<=5?100:10;
+            var right=frame.Right*metres;
+            var offset=new Vector2(right.x,right.z)*CityViewTerrain.TownMetresPerCityMetre;
+            var end=target.Offset(offset);
+            var delta=target.LocalMetres(end)/CityViewTerrain.TownMetresPerCityMetre;
+            double sx=Math.Sin(.5*(end.Longitude-target.Location.Longitude));
+            double sy=Math.Sin(.5*(end.Latitude-target.Location.Latitude));
+            double gap=2*Math.Asin(Math.Sqrt(sy*sy+Math.Cos(end.Latitude)*Math.Cos(target.Location.Latitude)*sx*sx));
+            float length=(float)(gap/tileAngle*nav.PixelsPerTile);
+            Vector2 Project(Vector3 at)
+            {
+                var q=frame.Clip*new Vector4(at.x,at.y,at.z,1);
+                return Vector2.Scale(new Vector2(q.x,q.y),frame.Viewport.size)*(.5f/q.w);
+            }
+            var origin=Project(frame.Centre);
+            float pixels=(Project(frame.Centre+new Vector3(delta.x,0,delta.y))-origin).magnitude;
+            float adult=(Project(frame.Centre+Vector3.up*1.68f)-origin).magnitude;
+            int adults=0;
+            float tallest=0;
+            foreach(var resident in city.Residents)
+                if(resident.Drawn && resident.Age>=18 && frame.Viewport.Contains(frame.Screen(resident.Feet)))
+                {
+                    adults++;
+                    tallest=Mathf.Max(tallest,(Project(resident.Head)-Project(resident.Feet)).magnitude);
+                }
+            var test=city.InspectPlantedScale(radians);
+            Report($"RULER {label} site={target.Key} tileMetres={span:F6} ppt={nav.PixelsPerTile:F3} ppm={frame.PixelsPerMetre:F4} "+
+                $"rulerM={metres} geoPx={length:F4} clipPx={pixels:F4} ref1.68mPx={adult:F3} visibleAdults={adults} tallestHeadPx={tallest:F3} "+
+                $"trunks={test.trunks} heightErrorM={test.heightError:F6} grass={test.tufts} grassScale={test.min:F4}..{test.max:F4}");
+            Check(Math.Abs(span-nav.CityMetresPerTile)<span*.00001 && Mathf.Abs(expected-frame.PixelsPerMetre)<.01f &&
+                Mathf.Abs(length-pixels)<.05f && Mathf.Abs(length-metres*expected)<.05f,
+                label+" town, geographic and camera rulers disagree");
+            Check(test.heightError<.001f && (test.tufts==0 || test.min>=.8599f && test.max<=1.0901f),
+                label+" planted geometry is not at street scale");
+            if(expected>=68.9f)Check(Mathf.Abs(adult-expected*1.68f*Mathf.Sqrt(.5f))<.05f,
+                label+" close-up adult reference projected at the wrong height");
+        }
+
         // Timing samples use actual Update/pre-cull, including zero on cache
         // hits. Tree and grass work can be nested in CityTickMs. Never sum them.
         sealed class StreetRound
@@ -368,6 +446,7 @@ namespace Orbis.Flat
                         Report($"START {s.Key} {s.Name} E{demo.Streets.Plan.Era} day={app.CalendarDay:F3} ready={cold:F3}s");
                         app.SetFieldSaveTestPause(false);
                         await Frames(48);
+                        CheckStreetRuler(s,"drive-start",2.35f);
                         var curved=demo.Streets.InspectCurtainDetail();
                         Report($"CURTAIN {s.Key} prepared={curved.ready}/{curved.visible} detail-vertices={curved.fine}");
                         await DriveStreet(s,ppt,round);
@@ -466,6 +545,7 @@ namespace Orbis.Flat
                             $"fps={1000/frame.Average():F1} frameMs p50={frame[n/2]:F2} p95={frame[n*95/100]:F2} worst={frame[n-1]:F2} p99={frame[n*99/100]:F2} >16.67={frame.Count(x=>x>16.67)} tickMs p50={cpu[n/2]:F3} p95={cpu[n*95/100]:F3} GC p50={alloc[n/2]} p95={alloc[n*95/100]}");
                         Check(city.ResidentCount<=240 && city.RoutedPaths<=22,"crowd budget");
                         if (ppm<3) Check(city.ResidentCount==0 && city.RoutedPaths==0,"unnecessary street simulation");
+                        CheckStreetRuler(s,"bench",ppm);
                         Shot($"bench-{s.Key}-{Mathf.RoundToInt(ppm*10)}");
                     }
                     if(Mode=="Bench" || Mode=="DayBench")
