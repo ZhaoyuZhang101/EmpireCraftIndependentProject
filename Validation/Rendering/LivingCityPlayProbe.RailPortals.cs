@@ -4,7 +4,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using EmpireCraft.Core;
+using Orbis.Planet;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
@@ -25,7 +27,7 @@ namespace Orbis.Flat
     {
         internal MeshRenderer RailInkRenderer=>renderer;
 
-        internal IEnumerable<Vector2> RailCentreSamples(Camera view)
+        internal IEnumerable<(Vector2 point,float step)> RailCentreSamples(Camera view)
         {
             Vector2 Screen(int row) => view.WorldToScreenPoint(root.transform.TransformPoint(vertices[3*row+1]));
             for(int i=1;i<rows.Length;i++)
@@ -33,8 +35,9 @@ namespace Orbis.Flat
                 if(stripMask[i]==0)continue;
                 var a=Screen(i-1);
                 var b=Screen(i);
-                int n=Mathf.CeilToInt((b-a).magnitude);
-                for(int j=0;j<n;j++)yield return Vector2.Lerp(a,b,(j+.5f)/n);
+                float pixels=(b-a).magnitude;
+                int n=Mathf.CeilToInt(pixels);
+                for(int j=0;j<n;j++)yield return (Vector2.Lerp(a,b,(j+.5f)/n),pixels/n);
             }
         }
     }
@@ -43,6 +46,13 @@ namespace Orbis.Flat
     {
         internal IEnumerable<TownMapRoad> ActiveTunnelInk() => passengerPrint
             .SelectMany(p=>p.path.Tunnels).Where(t=>t.RailInkRenderer.enabled);
+
+        internal bool AtStationSymbol(Vector2 p)
+        {
+            foreach(var pin in passengerPins)
+                if((p-pin.screen).sqrMagnitude<(pin.radius+2)*(pin.radius+2))return true;
+            return false;
+        }
 
         internal float StationSymbolClearance()
         {
@@ -221,7 +231,7 @@ namespace Orbis.Flat
             Check(cars>0 && hidden>0 && reappeared>0 && roofs==0,"train lost the northern portal or appeared on a rooftop");
         }
 
-        static void VerifyTunnelInk(TownRoadNetwork roads)
+        static void VerifyTunnelInk(TownRoadNetwork roads,string shot=null,bool detail=false)
         {
             // Same frozen camera and frame, toggle just the buried ribbons.
             // A full-width translucent rail would paint every centre sample.
@@ -231,9 +241,9 @@ namespace Orbis.Flat
             else
             {
                 Check(guides.Length>0,"missing district underpass ink");
-                roads.CheckDistrictPortals();
+                if(!detail)roads.CheckDistrictPortals();
             }
-            var with=Shot(null,true);
+            var with=Shot(shot,true);
             Color32[] bare;
             try
             {
@@ -241,23 +251,105 @@ namespace Orbis.Flat
                 bare=Shot(null,true);
             }
             finally { foreach(var guide in guides)guide.RailInkRenderer.enabled=true; }
-            int count=0,visible=0;
+            int count=0,visible=0,steel=0,readable=0;
+            float worstGap=0;
             foreach(var guide in guides)
-            foreach(var p in guide.RailCentreSamples(cam))
             {
-                if(!cam.pixelRect.Contains(p))continue;
-                int at=(int)p.y*cam.pixelWidth+(int)p.x;
-                var a=with[at];
-                var b=bare[at];
-                count++;
-                if(Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)>34)visible++;
+                float gap=0,longest=0,span=0;
+                int sampled=0,marked=0;
+                foreach(var (p,step) in guide.RailCentreSamples(cam))
+                {
+                    if(!cam.pixelRect.Contains(p)){gap=0;continue;}
+                    int at=(int)p.y*cam.pixelWidth+(int)p.x;
+                    var a=with[at];
+                    var b=bare[at];
+                    int delta=Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b);
+                    count++;
+                    if(delta>34)visible++;
+                    // Count pin pixels in the original full-screen test. Only
+                    // the new gap test exempts the opaque station symbols.
+                    if(roads.AtStationSymbol(p)){gap=0;continue;}
+                    sampled++;span+=step;
+                    if(delta>34)
+                    {
+                        marked++;gap=0;
+                        if(delta>75 && a.b-a.r>24 && a.b>a.g+5)steel++;
+                    }
+                    else {gap+=step;longest=Math.Max(longest,gap);}
+                }
+                if(span<42)continue;
+                readable++;
+                worstGap=Math.Max(worstGap,longest);
+                Report($"GUIDE length={span:F1}px marked={marked}/{sampled} max-gap={longest:F1}px");
+                if(site.District!=null)
+                    Check(marked>.18*sampled && longest<=24,"broken or faint approach to a station");
             }
             float clearance=roads.StationSymbolClearance();
             int blue=roads.StationInk(with,cam.pixelWidth,cam.pixelHeight);
-            Report($"TUNNEL ppt={nav.PixelsPerTile:F0} marked={visible}/{count} station-gap={clearance:F1}px pin-ink={blue}px");
-            Check(clearance>=1 && !float.IsInfinity(clearance),"station pins overlap or disappeared");
-            Check(blue>35,"station pin washed out during street transition");
+            Report($"TUNNEL ppt={nav.PixelsPerTile:F0} marked={visible}/{count} steel={steel} long-guides={readable} max-gap={worstGap:F1}px station-gap={clearance:F1}px pin-ink={blue}px");
+            if(!detail)
+            {
+                Check(clearance>=1 && !float.IsInfinity(clearance),"station pins overlap or disappeared");
+                Check(blue>35,"station pin washed out during street transition");
+            }
             Check(count>100 && visible>count*.065 && visible<count*.6,"tunnel vanished or drew continuous surface ink");
+            if(site.District!=null)
+                Check(readable>0 && visible>count*.18 && steel>count*.08,"no distinct steel-blue underground railway");
+        }
+
+        // Keep the live research history and rail masks fixed. Change only
+        // the clock and weather for an equal-scale daylight comparison, then
+        // follow the same buried approaches into each of the larger towns.
+        static async Task VerifyLivePortalViews(TownRoadNetwork roads,PlanetLocation centre)
+        {
+            double previous=app.CalendarDay;
+            var clouds=app.GetComponentInChildren<UIDocument>().rootVisualElement.Q<Toggle>("clouds");
+            bool old=clouds.value;
+            void Capture(string name,bool detail)
+            {
+                var material=nav.SurfaceMaterial;
+                float rain=material.GetFloat("_FlatRain");
+                try
+                {
+                    material.SetFloat("_FlatRain",0);
+                    VerifyTunnelInk(roads,name,detail);
+                }
+                finally {material.SetFloat("_FlatRain",rain);}
+            }
+            try
+            {
+                clouds.SetValueWithoutNotify(false);
+                double noon=.5-centre.Longitude/(Math.PI*2)-previous;
+                app.World.Day+=noon-Math.Floor(noon);
+                await CentreOn(centre,84);
+                await Frames(20);
+                Capture("rail-delta-live-day",false);
+                var guides=roads.ActiveTunnelInk().ToArray();
+                var views=new List<(int key,PlanetLocation target)>();
+                foreach(int key in new[]{53,28})
+                {
+                    var station=demo.FindSiteForCity(key);
+                    double Distance(PlanetLocation p)=>TownRoadNetwork.Separation(station.Location,p)/station.Scale;
+                    var guide=guides.Where(t=>Math.Min(Distance(t.At(0)),Distance(t.At(1)))<1000)
+                        .OrderByDescending(t=>t.TotalLength).First();
+                    bool startOutside=Distance(guide.At(0))>Distance(guide.At(1));
+                    var mouth=guide.At(startOutside?0:1);
+                    Report($"ENTRY #{key} outer={Distance(mouth):F1}m buried={guide.TotalLength/station.Scale:F1}m");
+                    views.Add((key,guide.At(startOutside?.23f:.77f)));
+                }
+                foreach(var (key,target) in views)
+                {
+                    await CentreOn(target,480);
+                    await Frames(24);
+                    Capture("rail-delta-live-entry-"+key,true);
+                }
+            }
+            finally
+            {
+                clouds.SetValueWithoutNotify(old);
+                app.World.Day+=previous-app.CalendarDay;
+                await CentreOn(centre,84);
+            }
         }
 
         static async Task VerifyEasternTrains(TownRoadNetwork roads,Action<string> capture)

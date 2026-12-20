@@ -11,6 +11,16 @@ namespace Orbis.Flat
         internal float PassengerCoachLimit {get;private set;}=float.MaxValue;
         static readonly int PassengerTunnelId=Shader.PropertyToID("_PassengerTunnel");
 
+        // Pin both portals to the ends of the same repeating pattern. At
+        // the next scale each existing mark stays put and gains a neighbour
+        // halfway to the next one. Panning never changes this cadence.
+        void RefreshTunnelInk(float pixelsPerTile)
+        {
+            float pixels=(float)(length/tileAngle)*pixelsPerTile;
+            int repeats=Mathf.NextPowerOfTwo(Math.Max(1,Mathf.CeilToInt(pixels/18f)));
+            material.SetFloat(PassengerTunnelId,repeats);
+        }
+
         // A tunnel has map ink but owns no surface or tree clearance. Its
         // centreline is taken from the same arc-length rows as the moving train.
         void PrintRailTunnels(List<TownMapRoad> current)
@@ -32,7 +42,7 @@ namespace Orbis.Flat
                 ink.SetSurfaceStyle(SurfaceStyle.Railway);
                 ink.SetRenderQueueOffset(1);
                 ink.PrintAs(StreetClass.Rail);
-                ink.material.SetFloat(PassengerTunnelId,1);
+                ink.material.SetFloat(MapHalfPixelId,2.4f);
                 current.Add(ink);
             }
         }

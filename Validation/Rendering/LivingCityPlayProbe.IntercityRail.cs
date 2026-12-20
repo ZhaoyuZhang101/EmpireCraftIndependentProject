@@ -1098,6 +1098,8 @@ namespace Orbis.Flat
                     await Frames(40);
                     var live=demo.Streets;
                     Check(live.ServingRail && live.Site.Key==site.Key && !live.MainlineDwell,"local railway was not activated");
+                    Check(!roads.ActiveTunnelInk().Any(),"map tunnel symbols survived in street view");
+                    Report("STREET tunnel guides hidden at crossing");
                     CheckRailDrape(roads);
                     var train=live.Railway;
                     var parcels=demo.CityMaps.Access(site.Key).Parcels;
@@ -1191,7 +1193,8 @@ namespace Orbis.Flat
                     await CentreOn(centre,84);
                     await Frames(30);
                 }
-                Shot("rail-delta-live");
+                if(site.District!=null)VerifyTunnelInk(roads,"rail-delta-live");
+                else Shot("rail-delta-live");
                 Report("LIVE "+roads.PassengerDigest(keys,out int active,out int absent,out int missing));
                 Report("LIVE PRINT "+roads.PassengerClearance(keys,out int faults,35,observed));
                 CheckRailDrape(roads);
@@ -1206,6 +1209,7 @@ namespace Orbis.Flat
                 else Check(a>=.24 && a<1.25 && b>=1.4 && b<2.5,"live junction failed to share and diverge beyond the platform");
                 await VerifyLiveUnderpass(roads);
                 await VerifyStationReprint(roads);
+                if(site.District!=null)await VerifyLivePortalViews(roads,centre);
             }
             finally {CityMapLayer.PreviewEra=-1;}
         }

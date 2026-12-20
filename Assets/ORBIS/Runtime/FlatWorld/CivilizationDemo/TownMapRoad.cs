@@ -308,7 +308,7 @@ namespace Orbis.Flat
             stripMask = new byte[rows.Length];
             dryJoin = new bool[rows.Length];
             vertices = new Vector3[rows.Length * 3];
-            if (this.roadSymbols) rowCentres = new Vector3[vertices.Length];
+            if (this.roadSymbols || alignment==Alignment.TunnelGuide) rowCentres = new Vector3[vertices.Length];
             indices = new List<int>(rows.Length * 12);
             if (!HasPath) return;
 
@@ -924,6 +924,7 @@ namespace Orbis.Flat
                 if (WorksiteScale>0)
                     blend=Mathf.Max(blend,Mathf.SmoothStep(0,1,Mathf.InverseLerp(4f,10f,WorksiteScale*nav.PixelsPerTile)));
                 material.SetFloat(MapStreetId,localPaving ? 1f : blend);
+                if(alignment==Alignment.TunnelGuide)RefreshTunnelInk(nav.PixelsPerTile);
             }
             // Only symbols with a legacy, tile-based width need the street
             // transition. Physical carriageways and platform tracks already

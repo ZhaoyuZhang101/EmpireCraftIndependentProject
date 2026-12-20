@@ -26,7 +26,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _MarketClass ("Market grading", Vector) = (0,0,0,0)
         [HideInInspector] _MarketFill ("Market arterial fill", Vector) = (0,0,0,0)
         [HideInInspector] _MarketRim ("Market arterial rim", Vector) = (0,0,0,0)
-        [HideInInspector] _PassengerTunnel ("Subsurface alignment", Float) = 0
+        [HideInInspector] _PassengerTunnel ("Subsurface alignment repeats", Float) = 0
         [HideInInspector] _CityRoadBody ("Street fill", Vector) = (1,1,1,1)
         [HideInInspector] _CityRoadRim ("Street rim", Vector) = (.76,.75,.71,1)
         [HideInInspector] _TownDistrict("Parcel surface", Float) = 0
@@ -117,7 +117,10 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     {
                         float2 offset = o.pos.xy / o.pos.w - centre.xy / centre.w;
                         float halfPixels = length(offset * _ScreenParams.xy * .5);
-                        float extra = clamp(_MapHalfPixel / max(.001, halfPixels), widthScale, 4) - 1;
+                        // The underground guide is a paper symbol, even
+                        // where the surveyed bed is less than a pixel wide.
+                        float ratio = _MapHalfPixel / max(.001, halfPixels);
+                        float extra = (_PassengerTunnel > .5h ? min(ratio,48) : clamp(ratio,widthScale,4)) - 1;
                         o.pos.xy += offset * (extra * o.pos.w);
                     }
                 }
@@ -185,34 +188,25 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     {
                         UNITY_BRANCH if (_PassengerTunnel > .5h)
                         {
-                            // A covered route has gaps all the way through the
-                            // ink. No continuous ballast or paper centre over
-                            // rooftops. Fit whole repeats to both tunnel mouths
-                            // so reversing a shared service has the same phase.
-                            float width = max(.001, _RoadShape.w);
-                            float run = max(.001, _RoadShape.x);
-                            float pitch = run / max(1, floor(run/(4.85*width)+.5));
-                            float u = along / pitch;
-                            float end = max(0, abs(frac(u)-.5)*pitch/width-.43);
-                            float d = length(float2(x,end));
-                            float px = length(float2(ddx(x),ddy(x)));
-                            float pad = clamp(.55*px,.025,.52);
-                            float radius = clamp(.55*px,.48,.62);
-                            float dotInk = 1-smoothstep(radius-pad,radius+pad,d);
-                            float halo = 1-smoothstep(radius+.29-pad,radius+.29+pad,d);
-                            // Keep a faint paper keyline around the blue-grey
-                            // dots on dark parcels. Suppress unresolved repeats.
-                            float coverage = dotInk*.91 + (halo-dotInk)*.46;
-                            half3 ink = lerp(half3(.956,.976,1),half3(.162,.323,.467),dotInk);
-                            float far = smoothstep(.24,.55,fwidth(u));
-                            float mean = .26*(1-smoothstep(radius-pad,radius+pad,edge));
-                            coverage = lerp(coverage,mean,far);
-                            ink = lerp(ink,half3(.162,.323,.467),far);
-                            // Keep the tunnel legible through the transition.
-                            // The street composite also fades this entire sheet.
-                            coverage = saturate(coverage*(1+.31*smoothstep(.28,.78,_CityStreetBlend)));
+                            // Use a whole number of marks per covered run.
+                            // Only the antialiasing and round caps use local
+                            // screen derivatives; the phase follows chainage.
+                            float u = along * _PassengerTunnel / max(.00001,_RoadShape.x);
+                            float pitch = rcp(max(.01,length(float2(ddx(u),ddy(u)))));
+                            float phase = abs(frac(u+.5)-.5);
+                            float end = max(0,(phase-.19)*pitch+.9);
+                            float d = length(float2(x*_MapHalfPixel,end));
+                            // A wider half-mark at each portal meets the
+                            // open rail. Leave real gaps right through the rim.
+                            float mouth = 1-smoothstep(.65,1.85,min(u,_PassengerTunnel-u)*pitch);
+                            d -= .55*mouth;
+                            float core = 1-smoothstep(.39,1.41,d);
+                            float rimInk = 1-smoothstep(1.06,2.06,d);
+                            half3 steel = lerp(half3(.34,.59,.78),half3(.105,.265,.425),i.daylight);
+                            half3 ink = lerp(half3(.9,.95,.99),steel,core);
+                            float coverage = .97*core + .68*(rimInk-core);
                             coverage *= 1-smoothstep(.82,.995,_CityStreetBlend);
-                            return fixed4(GammaToLinearSpace(ink)*max(i.illumination,.71h),coverage);
+                            return fixed4(GammaToLinearSpace(ink)*max(i.illumination,.81h),coverage);
                         }
                         float dash = along / max(.001, _RoadShape.w * 6.2);
                         float filter = clamp(.54 * fwidth(dash), .004, .24);
