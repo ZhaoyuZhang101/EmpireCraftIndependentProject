@@ -20,6 +20,12 @@ namespace Orbis.Flat
         internal int YardTreesDrawn {get;private set;}
 
         static readonly Unity.Profiling.ProfilerMarker drawYards=new("ORBIS.Plants.Yards");
+        static readonly Unity.Profiling.ProfilerMarker testYardRoads=new("ORBIS.Plants.YardRoads");
+        static readonly Unity.Profiling.ProfilerMarker plantYardTree=new("ORBIS.Plants.YardTrees");
+        static readonly Unity.Profiling.ProfilerMarker placeYardItem=new("ORBIS.Plants.YardRoots");
+        static readonly Unity.Profiling.ProfilerMarker drawYardPlaza=new("ORBIS.Plants.YardPlaza");
+        static readonly Unity.Profiling.ProfilerMarker makeYardItem=new("ORBIS.Plants.YardModel");
+
         void DrawCourtyards()
         {
             using var measure=drawYards.Auto();
@@ -58,6 +64,7 @@ namespace Orbis.Flat
                 ref var geo=ref district.yardGeo[index];
                 if(!geo.Known || geo.Revision!=version)
                 {
+                    using var roads=testYardRoads.Auto();
                     if(!geo.Known)geo.Where=district.site.Offset(new Vector2(pos.x,pos.z)*CityViewTerrain.TownMetresPerCityMetre);
                     geo.Blocked=trees!=null && trees.CourtyardOnRoad(geo.Where,(float)item.Radius*district.site.Scale);
                     geo.Revision=version;
@@ -66,6 +73,7 @@ namespace Orbis.Flat
                 if(geo.Blocked)continue;
                 if(tree)
                 {
+                    using var treeMeasure=plantYardTree.Auto();
                     if(trees!=null && trees.CourtyardTree(district.site.Tile,geo.Where,treePoint,
                         ppm/frame.PixelsPerMetre,item.Variant))
                     {
@@ -77,6 +85,7 @@ namespace Orbis.Flat
                 var scale=1f;
                 if(era<5 && trees!=null)
                 {
+                    using var roots=placeYardItem.Auto();
                     var ownerPoint=district==this ? pos : district.placement.MultiplyPoint3x4(pos);
                     var shifted=ownerPoint;
                     float ratio=ppm/frame.PixelsPerMetre;
@@ -84,6 +93,7 @@ namespace Orbis.Flat
                     if(scale<1)pos=district==this ? shifted : district.placement.inverse.MultiplyPoint3x4(shifted);
                 }
                 var key=TownArchitecture.YardKey(item.Kind,item.Variant,era,district.yardCraft,close);
+                using(drawYardPlaza.Auto())
                 if(DrawPlaza(district,item,key.kind,pos,scale,close))
                 {
                     YardsDrawn++;
@@ -103,6 +113,7 @@ namespace Orbis.Flat
                 }
                 if(!yardModels.TryGetValue(key,out var mesh))
                 {
+                    using var construction=makeYardItem.Auto();
                     mesh=TownArchitecture.YardModel(key);
                     yardModels.Add(key,mesh);
                 }

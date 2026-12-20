@@ -107,6 +107,7 @@ namespace Orbis.Flat
                     int hits=demo.Streets?.ApproachHits??0;
                     var frames=new List<double>(2048);
                     var timings=new List<LivingCitySurface.StreetTiming>(2048);
+                    using var firstMeasures=new FirstMeasures();
                     using var meter=new LivingCitySurface.StreetMeter(demo.Streets,nav,cam);
                     double start=Time.realtimeSinceStartupAsDouble,previous=start;
                     double map=-1,plan=-1,paved=-1,houses=-1,full=-1;
@@ -121,6 +122,7 @@ namespace Orbis.Flat
                         double now=Time.realtimeSinceStartupAsDouble,ms=(now-start)*1000;
                         frames.Add((now-previous)*1000);
                         timings.Add(meter.Take());
+                        firstMeasures.Record(timings[timings.Count-1]);
                         previous=now;
                         Check(ms<120000,"entry timeout "+key);
                         if(map<0 && demo.CityMaps?.Ready(key)==true)map=ms;
@@ -133,6 +135,7 @@ namespace Orbis.Flat
                         count=street.HousesDrawn;
                         if(street.StreetOpacity>=.999f)full=ms;
                     }
+                    firstMeasures.Publish(key);
                     CheckFirstRuler(key,unit,desired,firstMetres,firstPixels,firstForward);
                     Check(plan>=0 && paved>=plan && houses>=paved && count>0,
                         "housing was displayed without the published survey and pavement");

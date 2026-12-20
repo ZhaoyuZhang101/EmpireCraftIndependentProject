@@ -1,0 +1,96 @@
+// StreetEntry keeps observing the same street through its natural fade.
+// Read the completed marker samples one frame after each update, including
+// the final painted frame of the shorter TraceDrive measurement.
+#if UNITY_EDITOR
+using System;
+using Unity.Profiling;
+using Clock=System.Diagnostics.Stopwatch;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class TownAstarNavigation
+    {
+        partial void ProfileRoadQuery(string stage,int destination)
+        {
+            if(roadGraph==null)return;
+            var capture=LivingCityPlayProbe.FirstMeasures.Current;
+            if(capture==null || capture.Returned!=0)return;
+            long now=Clock.GetTimestamp();
+            switch(stage)
+            {
+                case "survey":
+                    int w=roadWorld.Width,dx=Math.Abs(roadStart%w-destination%w);
+                    capture.Steps=Math.Min(dx,w-dx)+Math.Abs(roadStart/w-destination/w);
+                    capture.Radius=roadRadius;
+                    capture.Cells=RoadGraphCells;
+                    capture.Nodes=roadNodes.Count;
+                    capture.Survey=now;
+                    break;
+                case "enqueue":capture.Enqueue=now;break;
+                case "await":capture.Wait=now;break;
+                case "returned":capture.Ready=now;break;
+                case "result":
+                    capture.Returned=now;
+                    capture.Rim=roadTraversal.VisitedRim;
+                    break;
+            }
+        }
+    }
+
+    public static partial class LivingCityPlayProbe
+    {
+        internal sealed class FirstMeasures:IDisposable
+        {
+            static readonly string[] names={
+                "Street.Plants","Plants.Trees","Plants.StreetTrees","Plants.Mesh","Plants.Yards",
+                "Plants.YardRoads","Plants.YardTrees","Plants.YardRoots","Plants.YardPlaza","Plants.YardModel",
+                "Plants.Grass","Plants.GrassPrime","Plants.GrassMesh","Plants.GrassSurvey","Plants.Stones"
+            };
+            readonly ProfilerRecorder[] counters=new ProfilerRecorder[names.Length];
+            readonly double[] plant=new double[names.Length];
+            long lastPlants,peak;
+            int index,frame;
+            internal static FirstMeasures Current {get;private set;}
+            internal int Steps,Radius,Cells,Nodes;
+            internal bool Rim;
+            internal long Survey,Enqueue,Wait,Ready,Returned;
+            static double Ms(long ticks)=>ticks*1000.0/Clock.Frequency;
+
+            internal FirstMeasures()
+            {
+                for(int i=0;i<names.Length;i++)
+                    counters[i]=ProfilerRecorder.StartNew(ProfilerCategory.Scripts,"ORBIS."+names[i],2);
+                Current=this;
+            }
+
+            internal void Record(LivingCitySurface.StreetTiming sample)
+            {
+                if(lastPlants>peak)
+                {
+                    peak=lastPlants;
+                    frame=index-1;
+                    for(int i=0;i<names.Length;i++)plant[i]=counters[i].Valid ? counters[i].LastValue*1e-6 : -1;
+                }
+                lastPlants=sample.plants;
+                index++;
+            }
+
+            internal void Publish(int key)
+            {
+                string s=$"ENTRY GREEN #{key} frame={frame} clock={Ms(peak):F3}";
+                for(int i=0;i<names.Length;i++)s+=$" {names[i]}={plant[i]:F3}";
+                Report(s);
+                if(Returned!=0)
+                    Report($"ENTRY RURAL #{key} steps={Steps} radius={Radius} cells={Cells} nodes={Nodes} rim={Rim} "+
+                        $"buildRequest={Ms(Enqueue-Survey):F3} enqueue={Ms(Wait-Enqueue):F3} wait={Ms(Ready-Wait):F3} finish={Ms(Returned-Ready):F3}");
+            }
+
+            public void Dispose()
+            {
+                Current=null;
+                foreach(var counter in counters)counter.Dispose();
+            }
+        }
+    }
+}
+#endif
