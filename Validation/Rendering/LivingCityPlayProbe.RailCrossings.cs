@@ -11,7 +11,8 @@ namespace Orbis.Flat
         // Survey the actual graph joins independently of the intersection
         // calculation used by CityStreetRail. A road split in two is one
         // join, and a pair of adjoining streets can share a protected deck.
-        internal static string VerifyRoadInterlocks(int key,CityGrowth city,CityParcelIndex lots,bool island)
+        internal static string VerifyRoadInterlocks(int key,CityGrowth city,CityParcelIndex lots,
+            bool outerArterial,bool independentStreets=false)
         {
             static void Check(bool ok,string why)
             {
@@ -43,9 +44,13 @@ namespace Orbis.Flat
             var gates=train.Crossings;
             Check(train.Active && gates.Count>0 && joins.Count>=gates.Count,"invalid gate survey "+key);
             var outer=gates.Where(g=>Mathf.Abs(g.At)>.25f).OrderByDescending(g=>g.HalfRoad).FirstOrDefault();
-            if(island)
+            bool paired=outerArterial || independentStreets;
+            if(outerArterial)
+                Check(outer!=null && outer.HalfRoad>=10,"missing outer arterial barrier #"+key);
+            if(paired)
             {
-                Check(outer!=null && outer.HalfRoad>=10,"missing outer arterial barrier");
+                Check(train.stationGate?.Equipped==true && outer?.Equipped==true,
+                    "missing equipped station or outer barrier #"+key);
                 foreach(int n in joins)
                 foreach(int i in graph.Nodes[n].Edges)
                 {
@@ -55,7 +60,7 @@ namespace Orbis.Flat
                     Check(Math.Abs(CityPoint.Dot(dir,stop.Axis))<.965926,"railway running along a street "+i);
                 }
             }
-            int samples=0,openings=0,holds=0,independent=0;
+            int samples=0,openings=0,holds=0,independent=0,overlap=0;
             foreach(float dt in new[]{.08f,.16f})
             {
                 train=new CityStreetRail(city,lots);
@@ -69,7 +74,8 @@ namespace Orbis.Flat
                 var warned=new bool[runs.Count];
                 var crossed=new bool[runs.Count];
                 var released=new bool[runs.Count];
-                int halted=0;
+                int halted=0,station=runs.IndexOf(train.stationGate);
+                bool releasedAtOuter=false;
                 for(float time=0;time<160;time+=dt)
                 {
                     for(int j=0;j<runs.Count;j++)
@@ -97,6 +103,13 @@ namespace Orbis.Flat
                             train.Crossing(p,.65f) && train.Crossing(p,3.5f),
                             $"unprotected train #{key} at={g.At:F2} centre={train.Centre:F2}");
                         if(!train.Warning)independent++;
+                        // The first street must actually reopen while this
+                        // train still occupies the selected second street.
+                        if(paired && g==blocked && released[station] && !train.Warning && train.GateClosed<=0)
+                        {
+                            releasedAtOuter=true;
+                            overlap++;
+                        }
                         if(!crossed[j])
                         {
                             // Also check the approaches outside the body of
@@ -114,12 +127,14 @@ namespace Orbis.Flat
                     if(released.All(r=>r))break;
                 }
                 Check(halted==8 && released.All(r=>r),"barrier failed to hold or release #"+key);
+                if(paired)Check(releasedAtOuter,$"station did not reopen at the outer crossing #{key} dt={dt}");
                 holds+=halted;
             }
-            if(island)Check(independent>0,"two independent streets shared a single warning");
+            if(paired)Check(independent>0,"two independent streets shared a single warning");
             return $"GRADE #{key} joins={joins.Count} decks={gates.Count} pairs={gates.Count(g=>g.Equipped)} "+
                 $"held={holds} protected={samples} released={openings} independent={independent} "+
-                string.Join(" ",gates.Select(g=>$"{g.At:F2}m/{g.HalfRoad*2:F2}m"));
+                string.Join(" ",gates.Select(g=>$"{g.At:F2}m/{g.HalfRoad*2:F2}m"))+
+                (paired?$" station-open-at-outer={overlap}":"");
         }
     }
 }

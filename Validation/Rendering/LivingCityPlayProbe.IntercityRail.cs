@@ -1062,6 +1062,19 @@ namespace Orbis.Flat
                     "three complete island maps",125);
                 await Frames(28);
                 var roads=demo.Roads;
+                var crossings=new List<string>();
+                void RecordCrossings(int key,CityViewResult view,bool arterial)
+                {
+                    var parcels=demo.CityMaps.Access(key).Parcels;
+                    var stop=view.City.PassengerTerminal;
+                    var grade=CityStreetRail.VerifyRoadInterlocks(key,view.City,parcels,
+                        outerArterial:arterial,independentStreets:true);
+                    Report(grade);
+                    var train=new CityStreetRail(view.City,parcels);
+                    crossings.Add($"{key}:{stop.Crossing.X:R},{stop.Crossing.Y:R},{stop.Axis.X:R},{stop.Axis.Y:R},{stop.Offset:R} "+
+                        string.Join(" ",train.Crossings.Select(g=>
+                            $"{g.At:R}/{g.First:R}/{g.Last:R}/{g.HalfRoad:R}/{g.PivotX:R}/{g.PivotZ:R}/{g.Yaw:R}/{g.Equipped}")));
+                }
                 foreach(var key in keys)
                 {
                     var town=demo.FindSiteForCity(key);
@@ -1069,6 +1082,7 @@ namespace Orbis.Flat
                     var station=demo.CityMaps.Access(key)?.Railway;
                     Check(station!=null && district!=null,"missing station or street plan "+key);
                     WriteCase(town,district);
+                    if(site.District!=null)RecordCrossings(key,district,false);
                     var roofs=demo.CityMaps.RailFirstRoofs(key,district);
                     Report($"FIRST #{key} {roofs.pixels}px visible low-rise roofs={roofs.painted}/{roofs.eligible}");
                     Check(roofs.eligible>=10 && roofs.painted>=.75*roofs.eligible,"empty first sheet "+key);
@@ -1106,7 +1120,37 @@ namespace Orbis.Flat
                 ClearShot(fresh?"rail-delta":"rail-delta-reopened");
                 Check(active==3 && missing==0 && absent==0 && faults==0,"missing or obstructed island rail service");
                 VerifyTrunk();
-                if(!fresh)return fixture;
+                async Task<string> FinishSurvey()
+                {
+                    if(site.District==null)return fixture;
+                    // These three island stations now have narrow outer
+                    // streets. Survey the 22 m outer road at the Bantu
+                    // station from the same save, after all island views.
+                    const int key=30;
+                    var place=demo.FindSiteForCity(key);
+                    Check(place?.District!=null,"missing outer arterial survey town #"+key);
+                    await CentreOn(place.Location,126);
+                    await Wait(()=>demo.CityMaps.HasNear(key) && demo.CityMaps.StreetPlan(key)?.Era==5 &&
+                        demo.CityMaps.Access(key)?.Railway!=null,"outer arterial street plan #"+key,125);
+                    RecordCrossings(key,demo.CityMaps.StreetPlan(key),true);
+                    // This inland approach ends 66.56 m beyond its
+                    // station. The last intersecting road node at 66.135 m
+                    // still needs a pair of arms and an independent release.
+                    const int last=33;
+                    var inland=demo.FindSiteForCity(last);
+                    Check(inland?.District!=null,"missing rail-end survey town #"+last);
+                    await CentreOn(inland.Location,126);
+                    await Wait(()=>demo.CityMaps.HasNear(last) && demo.CityMaps.StreetPlan(last)?.Era==5 &&
+                        demo.CityMaps.Access(last)?.Railway!=null,"rail-end plan #"+last,125);
+                    var plan=demo.CityMaps.StreetPlan(last);
+                    RecordCrossings(last,plan,false);
+                    var end=new CityStreetRail(plan.City,demo.CityMaps.Access(last).Parcels);
+                    var gate=end.Crossings.FirstOrDefault(g=>g.At>66 && g.At<66.56f);
+                    Check(gate!=null && gate.Equipped && gate.Last>66.5f,"missing final half-metre crossing");
+                    Report($"FRACTIONAL #{last} crossing={gate.At:F5} deck={gate.First:F5}..{gate.Last:F5}");
+                    return fixture+" | "+string.Join(" | ",crossings);
+                }
+                if(!fresh)return await FinishSurvey();
                 foreach(float ppt in new[]{106f,109f,62f,36f,71f})
                 {
                     await CentreOn(centre,ppt);
@@ -1147,7 +1191,8 @@ namespace Orbis.Flat
                     ClearShot("rail-delta-crossing");
                     VerifyRailGates(live.Plan.City,parcels);
                     if(site.District!=null)
-                        Report(CityStreetRail.VerifyRoadInterlocks(site.Key,live.Plan.City,parcels,true));
+                        Report(CityStreetRail.VerifyRoadInterlocks(site.Key,live.Plan.City,parcels,
+                            outerArterial:false,independentStreets:true));
                     train.Side=train.Platform<0?1:-1;
                     bool shut=false,reopened=false,warning=false;
                     for(int i=0;i<310;i++)
@@ -1184,13 +1229,13 @@ namespace Orbis.Flat
                     Report("BACK "+back);
                     Check(back==fixture,"returning from the gate displaced the island railway");
                 }
-                return fixture;
+                return await FinishSurvey();
                 }
                 finally {clouds.SetValueWithoutNotify(old);}
             }
             var first=await Survey(true);
             var loaded=await Survey(false);
-            Check(first==loaded,"reloading the same campaign moved a surveyed railway");
+            Check(first==loaded,"reloading the same campaign moved a surveyed railway or a crossing");
             CityMapLayer.PreviewEra=-1;
             Report("REOPEN island rail geometry stable");
             await CheckLiveIsland(slot,keys,centre);
