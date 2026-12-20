@@ -4,6 +4,13 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 namespace Orbis.Flat
 {
+    // A surveyed exclusion (a neighbouring plot or the end of this
+    // district's grant) is distinct from a natural bank or hillside.
+    public interface ICitySurveyMargin
+    {
+        bool Excluded(double x,double y);
+    }
+
     // The city as a flat street map (the look of an online map): built-up ground, streets by class, building
     // outlines, walls, rail. Painted into RGBA with alpha 0 where nothing is built, so it can be laid over the
     // terrain. Two levels: the far one shows the built-up area and main roads, the near one every street and house.
@@ -119,6 +126,47 @@ namespace Orbis.Flat
                         if (i + step != end) v = Relax(v, dist[above + step], sign, d2);
                     }
                     dist[k] = v * sign;
+                }
+            }
+        }
+
+        // The normal soil feather extends into unused ground. A neighbouring
+        // holding forbids that extension and can leave a straight opaque cut.
+        // At a confirmed survey limit taper only the last few metres inside
+        // the existing stain. Neither a window edge nor a bank is such a limit.
+        static void FadeSurveyEdge(byte[] image,int size,ICitySurveyMargin margin,Grain grain,
+            double ox,double oy,double mpp,uint[] rejected,int words)
+        {
+            int stride=size*4,last=size-1;
+            for(int n=0;n<words;n++)
+            {
+                uint bits=rejected[n];
+                for(int p=n*32;bits!=0;bits>>=1,p++)
+                {
+                    if((bits&1)==0)continue;
+                    int y=p/size,x=p-y*size,k=p*4+3;
+                    bool west=x>0 && image[k-4]!=0, east=x<last && image[k+4]!=0;
+                    bool south=y>0 && image[k-stride]!=0, north=y<last && image[k+stride]!=0;
+                    if(!(west || east || north || south) || !margin.Excluded(ox+(x+.5)*mpp,oy+(y+.5)*mpp))continue;
+                    double step=mpp/(12+6*grain.Sample(4,x,y));
+                    if(west)Taper(image,k,-4,x,step);
+                    if(east)Taper(image,k,4,last-x,step);
+                    if(south)Taper(image,k,-stride,y,step);
+                    if(north)Taper(image,k,stride,last-y,step);
+                }
+            }
+
+            static void Taper(byte[] image,int k,int stride,int count,double step)
+            {
+                double t=step*.5;
+                for(int i=0;i<count && t<1;i++,t+=step)
+                {
+                    k+=stride;
+                    if(image[k]==0)break;
+                    // Keep the weakest layer across both axes. A faint first
+                    // pixel keeps this pass from creating new edges as it goes.
+                    int cap=Math.Max(1,(int)(255*t*t*(3-2*t)));
+                    if(image[k]>cap)image[k]=(byte)cap;
                 }
             }
         }
@@ -774,6 +822,7 @@ namespace Orbis.Flat
                 // before the chamfer passes, so even overlapping cities can reuse the pool.
                 var inside = ArrayPool<float>.Shared.Rent(m * m);
                 var sample = ArrayPool<double>.Shared.Rent(size);
+                uint[] rejected=null;
                 try
                 {
                     int left = m, right = -1, bottom = m, top = -1, occupied = 0;
@@ -795,6 +844,15 @@ namespace Orbis.Flat
                         bottom = Math.Min(bottom, j); top = j;
                     }
                     bool mixed = occupied > 0 && occupied < m * m;
+                    var margin=city.Site.District==null ? null : city.Site.Terrain as ICitySurveyMargin;
+                    int words=(size*size+31)/32;
+                    if(mixed && margin!=null)
+                    {
+                        // One bit per blocked sample keeps the second pass
+                        // off the untouched map and independent of window alignment.
+                        rejected=ArrayPool<uint>.Shared.Rent(words);
+                        Array.Clear(rejected,0,words);
+                    }
                     double rOut = Math.Max(10, Math.Min(42, (windowCentre.HasValue ? Extent(city) : halfExtent) * .036)), rIn = rOut * .55, ragged = rOut * .6;
                     // A distance step costs at least one cell. Beyond this
                     // border even the longest feather is invisible. Keep an
@@ -829,16 +887,23 @@ namespace Orbis.Flat
                             double t = Math.Max(0, Math.Min(1, (sd + noise + rOut) / (rIn + rOut))), f = t * t * (3 - 2 * t);
                             int k = (j * size + i) * 4;
                             if (img[k + 3] > 0) img[k + 3] = (byte)(img[k + 3] * f);
-                            else if (f > .03 && Open(i, j,layout.UpgradeBlocks.Count>0))
+                            else if (f > .03)
                             {
+                                if(!Open(i,j,layout.UpgradeBlocks.Count>0))
+                                {
+                                    if(rejected!=null)rejected[k>>7]|=1u<<((k>>2)&31);
+                                    continue;
+                                }
                                 var col = Worn(veil, i, j);
                                 img[k] = col.Item1; img[k + 1] = col.Item2; img[k + 2] = col.Item3; img[k + 3] = (byte)(236 * f);
                             }
                         }
                     }
+                    if(rejected!=null)FadeSurveyEdge(img,size,margin,grain,ox,oy,mpp,rejected,words);
                 }
                 finally
                 {
+                    if(rejected!=null)ArrayPool<uint>.Shared.Return(rejected);
                     ArrayPool<double>.Shared.Return(sample);
                     ArrayPool<float>.Shared.Return(inside);
                 }

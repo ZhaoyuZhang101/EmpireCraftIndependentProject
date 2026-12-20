@@ -15,6 +15,17 @@ internal static class CityMapRasterRegression
         public bool StopRoad(double x, double y) => IsSteep(x, y);
     }
 
+    sealed class Holdings : ICityGroundLimits, ICityDistrict, ICitySurveyMargin
+    {
+        public bool Contains(double x,double y) => ContainsDisc(x,y,0);
+        public bool ContainsDisc(double x,double y,double r) => Math.Max(Math.Abs(x),Math.Abs(y))+r<=92;
+        public double RadiusAt(int era) => 160;
+        public bool Excluded(double x,double y) => !ContainsDisc(x,y,28);
+        public bool IsWater(double x,double y) => Math.Abs(x)<7;
+        public bool IsSteep(double x,double y) => Excluded(x,y) || Math.Abs(x-28)<6 && Math.Abs(y)<18;
+        public bool StopRoad(double x,double y) => IsSteep(x,y);
+    }
+
     static List<CityPoint> Rect(double x, double y, double w, double h) =>
         new() { new(x, y), new(x + w, y), new(x + w, y + h), new(x, y + h) };
 
@@ -50,7 +61,51 @@ internal static class CityMapRasterRegression
         Check("graded", work.city, work.layout, 513, 196,
             "BD9CABE0D553A67974F4F3256AF69F175A984EDF909664CDC69DC8026525EA12");
         CheckAmenities();
-        Console.WriteLine("PASS raster ground, feather, graded blocks, reused buffers and amenity plots");
+        CheckSurveyMargin();
+        Console.WriteLine("PASS raster ground, feather, graded blocks, reused buffers, amenity plots and survey margins");
+    }
+
+    static void CheckSurveyMargin()
+    {
+        var boundary=new Holdings();
+        var site=new CitySite { Terrain=boundary, HalfExtent=800, Seed=381 };
+        var city=new CityGrowth(site) { Era=3 };
+        var chart=new CityLayout();
+        chart.Blocks.Add(Rect(-85,-85,170,170));
+        byte[] Draw(int n,CityPoint? window=null) =>
+            CityMapRaster.Render(city,chart,n,window.HasValue?27:96,true,windowCentre:window);
+        foreach(int size in new[]{192,384,2048})
+        {
+            site.District=null;
+            var before=Draw(size);
+            site.District=boundary;
+            var after=Draw(size);
+            double step=192.0/size;
+            int lowered=0;
+            for(int y=0;y<size;y++)
+            for(int x=0;x<size;x++)
+            {
+                int k=(y*size+x)*4;
+                double east=(x+.5)*step-96, north=(y+.5)*step-96;
+                double inside=64-Math.Max(Math.Abs(east),Math.Abs(north));
+                if(after[k+3]>before[k+3] || after[k]!=before[k] || after[k+1]!=before[k+1] || after[k+2]!=before[k+2])
+                    throw new InvalidOperationException("Soil spread or changed colour");
+                if(after[k+3]==before[k+3])continue;
+                if(inside<0 || inside>19 || boundary.IsWater(east,north) || boundary.IsSteep(east,north))
+                    throw new InvalidOperationException("A bank, slope or interior pixel changed");
+                if(inside<step && after[k+3]>8)throw new InvalidOperationException("Hard cut at district limit");
+                lowered++;
+            }
+            if(lowered<size*12)throw new InvalidOperationException("Missing inward fade along surveyed exclusion");
+        }
+        // Registered windows sample the same world-space noise. A texture
+        // boundary alone must never be mistaken for the end of a holding.
+        var wide=Draw(384);
+        var narrow=Draw(108,new CityPoint(-54,0));
+        for(int y=0;y<108;y++)
+        for(int x=0;x<108;x++)
+            if(narrow[(y*108+x)*4+3]!=wide[((y+138)*384+x+30)*4+3])
+                throw new InvalidOperationException("District fade moved with the camera");
     }
 
     static void CheckAmenities()
