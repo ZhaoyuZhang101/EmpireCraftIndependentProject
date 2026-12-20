@@ -724,6 +724,54 @@ internal static class CityBoulevardRegression
         }
     }
 
+    sealed class ChannelTerrain : ICityGroundLimits
+    {
+        public double Width;
+        public bool Shallow;
+        public bool IsWater(double x,double y)=>Math.Abs(y)<Width*.5;
+        public bool IsSteep(double x,double y)=>Shallow && y< -Width*.5-42;
+        public bool StopRoad(double x,double y)=>IsWater(x,y)||IsSteep(x,y);
+    }
+
+    static void NoDualArterialNarrowRiverTrench()
+    {
+        foreach(string test in new[]{"empty","brook","narrow","wide","estuary","access","slope","bridge","skew"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            double width=test switch{"empty"=>0,"brook"=>11.95,"narrow"=>12,"wide"=>65,"estuary"=>65.05,_=>35};
+            var ground=new ChannelTerrain{Width=width,Shallow=test=="slope"};
+            var city=new CityGrowth(new CitySite{Terrain=ground,HalfExtent=600,Centre=new CityPoint(0,90)});
+            var g=city.Graph;
+            double y=width*.5+23;
+            var southA=new CityPoint(-120,-y);var southB=new CityPoint(120,-y);
+            var northA=new CityPoint(-120,y);var northB=new CityPoint(120,y);
+            if(test=="skew")northB=new CityPoint(25,225);
+            void Road(CityPoint a,CityPoint b)=>g.Insert(reverse?b:a,reverse?a:b,StreetClass.Arterial,2);
+            Road(southA,southB);
+            Road(northA,northB);
+            if(test=="access")Road(new CityPoint(0,y),new CityPoint(0,190));
+            if(test=="bridge")g.Edges[1].Bridge=true;
+            int changed=city.ResolveDualBankBoulevards();
+            bool match=test is "access" or "slope" or "narrow" or "wide";
+            bool north=test is "access" or "slope";
+            if(changed!=(match?1:0) || g.Edges.Any(e=>e.Alive && e.Class!=
+               (match && (g.PA(e).Y<0)==north?StreetClass.Street:StreetClass.Arterial)))
+                throw new Exception("incorrect paired quays "+test);
+            var flags=city.Field;
+            if(match!=(flags.Count(CityField.Park)>0))throw new Exception("missing or spurious waterfront park "+test);
+            for(int i=0;i<flags.Flags.Length;i++)
+            {
+                if((flags.Flags[i]&CityField.Park)==0)continue;
+                var p=flags.CentreOf(i);
+                if(ground.IsWater(p.X,p.Y) || (p.Y<0)!=north || Math.Abs(p.Y)>=y-5 || Math.Abs(p.Y)<y-17)
+                    throw new Exception("waterfront park escaped the released bank "+test);
+            }
+            var bytes=g.Encode();
+            if(city.ResolveDualBankBoulevards()!=0 || !bytes.SequenceEqual(g.Encode()))
+                throw new Exception("bank choice drifted "+test);
+        }
+    }
+
     internal static void StreetSafety()
     {
         NoUselessRiverbankCrosswalks();
@@ -734,6 +782,7 @@ internal static class CityBoulevardRegression
     public static void Run(string[] args)
     {
         StreetSafety();
+        NoDualArterialNarrowRiverTrench();
         CheckClippedBypass();
         CheckUnservedFragments();
         int count=args.Length>1?int.Parse(args[1]):12;

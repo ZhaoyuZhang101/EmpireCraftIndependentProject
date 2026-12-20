@@ -805,11 +805,13 @@ namespace Orbis.Flat
                 }
             }
             OldRadius = Math.Max(OldRadius, UrbanRadius(.9));
+            ResolveDualBankBoulevards();
             Bridges();
             Railway();
             if(Themed && Site.Style==MetropolitanStyle.Boulevards)Boulevards();
             GridDistrict();
             CityAvenueConnections.Weave(Graph,Era);
+            ResolveDualBankBoulevards();
             if(Themed)CityLayout.ReserveMonuments(this);
             // industry along the railway and the riverside downstream of town, outside the old walls
             if (!double.IsNaN(RailBearing))
@@ -997,6 +999,7 @@ namespace Orbis.Flat
             }
             CityAvenueConnections.Weave(Graph,Era);
             if(Site.Terrain is ICityRoadSurvey)CityBridgeLandings.TrimForeshore(Graph);
+            ResolveDualBankBoulevards();
             // Secure the two levels before suburban side streets subdivide
             // the ramp approaches. Revisit new surface junctions after infill.
             CityAvenueConnections.Interchanges(Graph,Era,true);

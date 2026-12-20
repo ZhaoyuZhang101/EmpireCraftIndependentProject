@@ -84,6 +84,168 @@ namespace Orbis.Flat
             };
         }
 
+        // Pair whole stretches, not individual chords. Otherwise splitting one
+        // side at a gate can make the winning bank alternate every few metres.
+        internal int ResolveDualBankBoulevards()
+        {
+            var g=Graph;
+            ICityTerrain terrain=g.Survey??Site.Terrain;
+            if(terrain==null)return 0;
+            var normals=new Dictionary<int,CityPoint>();
+            var pairs=new List<(int first,int second)>();
+            bool Wet(CityPoint p)=>terrain.IsWater(p.X,p.Y);
+            bool Channel(CityPoint a,CityPoint b)
+            {
+                double distance=(b-a).Length;
+                if(distance<12 || distance>151 || Wet(a) || Wet(b))return false;
+                // Locate both physical banks to centimetres. Centre-line
+                // spacing includes the two quays, which may be asymmetric.
+                int n=(int)Math.Ceiling(distance/2);
+                var last=a;
+                bool wet=false;
+                double start=-1,width=0;
+                for(int i=1;i<=n;i++)
+                {
+                    var p=CityPoint.Lerp(a,b,(double)i/n);
+                    if(Wet(p)!=wet)
+                    {
+                        var lo=last;var hi=p;
+                        for(int j=0;j<10;j++)
+                        {
+                            var mid=(lo+hi)*.5;
+                            if(Wet(mid)==wet)lo=mid;else hi=mid;
+                        }
+                        double at=((lo+hi)*.5-a).Length;
+                        if(!wet)
+                        {
+                            if(start>=0 || at>43)return false;
+                            start=at;
+                        }
+                        else
+                        {
+                            if(distance-at>43)return false;
+                            width=at-start;
+                        }
+                        wet=!wet;
+                    }
+                    last=p;
+                }
+                return width>=11.998 && width<=65.002;
+            }
+            bool Eligible(StreetEdge e)=>e.Alive && !e.Bridge && e.Class==StreetClass.Arterial;
+            foreach(var e in g.Edges)
+            {
+                if(!Eligible(e))continue;
+                var a=g.PA(e);var b=g.PB(e);var axis=(b-a).Normalized;
+                foreach(int id in g.EdgesNear(a,b,151))
+                {
+                    var f=g.Edges[id];
+                    if(id<=e.Id || !Eligible(f))continue;
+                    var c=g.PA(f);var d=g.PB(f);
+                    if(Math.Abs(CityPoint.Dot(axis,(d-c).Normalized))<.78)continue;
+                    double x=CityPoint.Dot(c-a,axis),y=CityPoint.Dot(d-a,axis);
+                    double lo=Math.Max(0,Math.Min(x,y)),hi=Math.Min((b-a).Length,Math.Max(x,y));
+                    if(hi-lo<.1)continue;
+                    double s=(lo+hi)*.5;
+                    var p=a+axis*s;var q=CityPoint.Lerp(c,d,(s-x)/(y-x));
+                    if(!Channel(p,q))continue;
+                    var inward=(q-p).Normalized;
+                    if(!normals.ContainsKey(e.Id))normals.Add(e.Id,inward);
+                    if(!normals.ContainsKey(id))normals.Add(id,inward*(-1));
+                    pairs.Add((e.Id,id));
+                }
+            }
+            if(pairs.Count==0)return 0;
+            var groups=new Dictionary<int,int>();
+            var banks=new List<List<int>>();
+            var scores=new List<double>();
+            var rivals=new List<HashSet<int>>();
+            var order=new List<int>();
+            foreach(var first in g.Edges)
+            {
+                if(!normals.ContainsKey(first.Id) || groups.ContainsKey(first.Id))continue;
+                int index=banks.Count;
+                var bank=new List<int>{first.Id};
+                banks.Add(bank);groups.Add(first.Id,index);order.Add(index);
+                rivals.Add(new HashSet<int>());
+                var exits=new HashSet<int>();
+                double weighted=0,length=0;
+                bool protectedRoad=false;
+                for(int k=0;k<bank.Count;k++)
+                {
+                    int id=bank[k];var e=g.Edges[id];var water=normals[id];
+                    var a=g.PA(e);var b=g.PB(e);var mid=(a+b)*.5;
+                    double extent=(b-a).Length;
+                    int blocks=0;
+                    for(int s=1;s<=6;s++)
+                    {
+                        var p=mid-water*(s*20);
+                        if(!Field.Inside(p) || Wet(p) || terrain.IsSteep(p.X,p.Y))break;
+                        blocks+=Field.Has(p,CityField.Urban|CityField.Grid|CityField.Outer)?2:1;
+                    }
+                    length+=extent;
+                    weighted+=extent*(blocks*2+Math.Min(12,(mid-C).Length/45));
+                    Visit(e.A);Visit(e.B);
+                    void Visit(int node)
+                    {
+                        foreach(int next in g.Nodes[node].Edges)
+                        {
+                            var f=g.Edges[next];
+                            if(!f.Alive || f==e || f.Class==StreetClass.Rail)continue;
+                            if(g.IsSlipArm(f,node)){protectedRoad=true;continue;}
+                            if(f.Class<StreetClass.Arterial)continue;
+                            double dot=Math.Abs(CityPoint.Dot((b-a).Normalized,(g.PB(f)-g.PA(f)).Normalized));
+                            if(f.Bridge && dot>=.78)protectedRoad=true;
+                            if(dot>=.78 && normals.TryGetValue(next,out var n) && CityPoint.Dot(n,water)>.65)
+                            {
+                                if(!groups.ContainsKey(next)){groups.Add(next,index);bank.Add(next);}
+                            }
+                            else exits.Add(next);
+                        }
+                    }
+                }
+                scores.Add(protectedRoad?double.PositiveInfinity:exits.Count*20+weighted/length);
+            }
+            foreach(var pair in pairs)
+            {
+                int i=groups[pair.first],j=groups[pair.second];
+                if(i==j)continue;
+                rivals[i].Add(j);rivals[j].Add(i);
+            }
+            order.Sort((i,j)=>scores[i]!=scores[j]?scores[j].CompareTo(scores[i]):i.CompareTo(j));
+            var local=new bool[banks.Count];
+            int changed=0;
+            foreach(int i in order)
+            {
+                if(!local[i])
+                {
+                    foreach(int rival in rivals[i])if(!double.IsInfinity(scores[rival]))local[rival]=true;
+                    continue;
+                }
+                foreach(int id in banks[i])
+                {
+                    var e=g.Edges[id];e.Class=StreetClass.Street;changed++;
+                    // Reserve one 10 m strip on the water side only. Leave
+                    // the dry back street, established gates and water alone.
+                    var a=g.PA(e);var b=g.PB(e);var n=normals[id];
+                    double half=g.PavedHalfWidth(e.Class);
+                    int steps=Math.Max(1,(int)Math.Ceiling((a-b).Length/4));
+                    for(int j=0;j<=steps;j++)
+                    for(double width=half+1;width<half+11;width+=3)
+                    {
+                        var p=CityPoint.Lerp(a,b,(double)j/steps)+n*width;
+                        int cell=Field.Index(p);
+                        if(cell<0 || Field.Water[cell] || Field.Steep[cell])continue;
+                        var q=Field.CentreOf(cell);
+                        double offset=CityPoint.Dot(q-a,n);
+                        if(offset>=half && offset<=half+11 && !Wet(q) && g.Reserves?.Blocked(q,q,1)!=true)
+                            Field.Set(cell,CityField.Park);
+                    }
+                }
+            }
+            return changed;
+        }
+
         List<(CityPoint,CityPoint)> SurveyShortcuts()
         {
             var result=new List<(CityPoint,CityPoint)>();

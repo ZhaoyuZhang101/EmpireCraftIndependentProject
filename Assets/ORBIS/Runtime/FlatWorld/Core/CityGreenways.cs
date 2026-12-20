@@ -622,13 +622,12 @@ namespace Orbis.Flat
             removed+=RetireOverruns(city,property,homes);
             removed+=RetireGridCaps(city,property);
             removed+=MatchWaterfrontWalks(city,property);
-            bool Minor(StreetEdge e)=>e.Alive && e.Era>=4 && !e.Bridge && e.Class<=StreetClass.Street;
             // A secondary fork which immediately rejoins the same avenue
             // must enclose a usable block. Otherwise it only consumes the
             // refuge and the waiting area at a bridge landing.
             foreach(var e in g.Edges)
             {
-                if(!Minor(e))continue;
+                if(!MinorFrontage(e))continue;
                 var a=g.PA(e);var b=g.PB(e);
                 if((b-a).Length>34 || property.Blocked(a,b,g.PavedHalfWidth(e.Class)+1.8))continue;
                 foreach(int i in g.Nodes[e.A].Edges)
@@ -668,6 +667,26 @@ namespace Orbis.Flat
             // block, a station forecourt or an older lane keeps its access.
             var spur=new List<int>();
             var chain=new List<CityPoint>();
+            // Retiring one frontage can expose another blind avenue.
+            // Its replacement Street must go through the same parcel and
+            // promenade survey before this plan is handed to pathfinding.
+            // With extensions disabled each pass only removes or narrows
+            // edges, so even a nested series of short spurs terminates.
+            int narrowed;
+            do
+            {
+                removed+=InspectSpurs(city,property,spur,chain);
+                narrowed=removed==0?0:city.PruneConnectedStubs(property,extend:false);
+                removed+=narrowed;
+            }while(narrowed!=0);
+            return removed;
+        }
+
+        static bool MinorFrontage(StreetEdge e)=>e.Alive && e.Era>=4 && !e.Bridge && e.Class<=StreetClass.Street;
+        int InspectSpurs(CityGrowth city,CityParcelIndex property,List<int> spur,List<CityPoint> chain)
+        {
+            var g=city.Graph;
+            int removed=0;
             for(int leaf=0;leaf<g.Nodes.Count;leaf++)
             {
                 if(g.Degree(leaf)!=1)continue;
@@ -680,7 +699,7 @@ namespace Orbis.Flat
                     StreetEdge edge=null;
                     foreach(int id in g.Nodes[node].Edges)
                         if(id!=previous && g.Edges[id].Alive){edge=g.Edges[id];break;}
-                    if(edge==null || !Minor(edge))break;
+                    if(edge==null || !MinorFrontage(edge))break;
                     int next=edge.A==node?edge.B:edge.A;
                     var a=g.P(node);var b=g.P(next);
                     double width=g.PavedHalfWidth(edge.Class);
@@ -770,10 +789,6 @@ namespace Orbis.Flat
                     }
                 }
             }
-            // Retiring an unserved lane or completing the last quay can
-            // expose a *new* blind arterial. At publication all lots have
-            // been allocated, so only retire or narrow it, never extend it.
-            if(removed!=0)removed+=city.PruneConnectedStubs(property,extend:false);
             return removed;
         }
     }
