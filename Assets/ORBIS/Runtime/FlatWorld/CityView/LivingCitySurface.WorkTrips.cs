@@ -78,9 +78,11 @@ namespace Orbis.Flat
                 workStarts[(int)job.Kind]=start;
             }
             // Give every crew its original first turn. Then extend only a
-            // fully obstructed prefix on a stationary approach. The first
-            // possible point and all live exclusions still run on arrival.
-            else if(start.Complete || tick<start.ResumeAt || frame.PixelsPerMetre!=previousWalkScale)return;
+            // fully obstructed prefix at steady zoom. Gathering runs before
+            // the next street tick, so compare live zoom to the last frame.
+            // The first possible point and live exclusions run on arrival.
+            else if(start.Complete || tick<start.ResumeAt || !coverageNav ||
+                coverageNav.PixelsPerTile!=presentedTileScale)return;
             workStartFrame=tick;
             start.Complete=LocateGround(access,job,null,start) || start.Points>=WorkPointCount;
         }

@@ -32,6 +32,7 @@ namespace Orbis.Flat
         TownSite site;
         string family;
         CityStreetFrame frame;
+        float presentedTileScale;
         float fade;
         bool attached;
 
@@ -151,6 +152,7 @@ namespace Orbis.Flat
             }
             BindEvents(cover);
             coverageNav=nav;
+            presentedTileScale=nav.PixelsPerTile;
             nav.SetStreetCoverage(streetBed ? opacity : 0);
             PrepareSunTarget(nav.FineStreetQuality);
             maps.SetPaperOpacity(site.Key, 1 - fade, nav);
