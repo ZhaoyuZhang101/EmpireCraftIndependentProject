@@ -21,7 +21,9 @@ namespace Orbis.Flat
         sealed class PavementNode : PointNode
         {
             internal readonly int Slot;
-            internal PavementNode(AstarPath engine,int slot):base(engine){Slot=slot;}
+            // AllocateNodes registers every index. The parameterless
+            // PointNode base must not register it a second time.
+            internal PavementNode(int slot):base(){Slot=slot;}
         }
 
         // Only the survey needs per-node widths and per-edge demand. Workers
@@ -58,16 +60,10 @@ namespace Orbis.Flat
                 this.onApproach=onApproach;
             }
 
-            internal void AddWidth(PointNode from,PointNode to,(float room,float limit) width,bool between)
+            internal void AddWidth(int from,int to,(float room,float limit) width,bool between)
             {
-                if(stops==null)
-                {
-                    passing[(from,to)]=width;
-                    if(between)interior.Add(from);
-                    return;
-                }
-                ref var start=ref stops[((PavementNode)from).Slot];
-                widths[count]=(((PavementNode)to).Slot,start.head,width);
+                ref var start=ref stops[from];
+                widths[count]=(to,start.head,width);
                 start.head=++count;
                 start.interior|=between;
             }
@@ -259,6 +255,8 @@ namespace Orbis.Flat
         // ReplacePointGraph rebuilds the final index before any query can see it.
         static readonly Unity.Profiling.ProfilerMarker bakeGraph=new("ORBIS.Footpaths.Graph");
         static readonly Unity.Profiling.ProfilerMarker populateGraph=new("ORBIS.Footpaths.Links");
+        static readonly Unity.Profiling.ProfilerMarker registerNodes=new("ORBIS.Footpaths.Register");
+        static readonly Unity.Profiling.ProfilerMarker connectNodes=new("ORBIS.Footpaths.Connect");
         static readonly Unity.Profiling.ProfilerMarker buildFootpaths=new("ORBIS.Footpaths.Build");
         static readonly Unity.Profiling.ProfilerMarker sendRequests=new("ORBIS.Footpaths.Requests");
         internal static PointGraph BuildGraph(AstarPath engine,int capacity,Action<PointGraph> populate,
@@ -307,7 +305,12 @@ namespace Orbis.Flat
                 for(int row=0;row<footways.Count;row++)
                 {
                     var (a,b,_)=footways[row];
-                    if (CityGeometry.SegmentDistance(origin,a,b,out _) > 550) continue;
+                    // A line with both ends inside the inner disk also
+                    // contains every subdivision there. Leave a metre of
+                    // margin and keep the exact tests on boundary segments.
+                    double ax=a.X-origin.X,ay=a.Y-origin.Y,bx=b.X-origin.X,by=b.Y-origin.Y;
+                    bool inside=draft!=null && ax*ax+ay*ay<549*549 && bx*bx+by*by<549*549;
+                    if (!inside && CityGeometry.SegmentDistance(origin,a,b,out _) > 550) continue;
                     uint wet=water!=null && row<water.Length ? water[row] : 0;
                     bool cached=row<prefix;
                     int first=cached ? draft.Offset[row] : 0;
@@ -317,7 +320,7 @@ namespace Orbis.Flat
                     {
                         var piece=cached ? draft.Pieces[first+j-1] : default;
                         var p = cached ? piece.end : CityPoint.Lerp(a,b,j/(double)steps);
-                        if ((p-origin).Length <= 610 && (last-origin).Length <= 610 &&
+                        if ((inside || (p-origin).Length <= 610 && (last-origin).Length <= 610) &&
                             ((wet&KnownShore)==0 ? closed==null || !closed(last,p)
                                  : (wet&(1u<<(j-1)))==0 && !barrier(last,p)))
                         {
@@ -369,7 +372,7 @@ namespace Orbis.Flat
                     var pos = XZ(at);
                     var position=(Int3)new Vector3(pos.x,0,pos.y);
                     var node=draft==null ? g.AddNode(position) :
-                        g.AddNode<PointNode>(new PavementNode(engine,points.Count),position);
+                        g.AddNode<PointNode>(g.nodes[points.Count],position);
                     if (key >= 0) bySurvey[key] = node;
                     if(draft==null)survey.clearance[node]=width;
                     if (stop && (pos-centre).sqrMagnitude <= 420*420)
@@ -401,38 +404,62 @@ namespace Orbis.Flat
                         node=index>=0 ? points[index] : null;
                         return node!=null;
                     }
-                    PointNode previous=null;
-                    int previousRow=-1;
-                    void Link(int row,PointNode x,PointNode y,uint cost)
+                    (float room,float limit) Width(int row)
                     {
-                        if(x==y)return;
                         // Undo the neighbouring scale for the opening angle
                         // only, keeping the projected passing cap.
                         float room=footways[row].room;
                         bool shared=row>=projection.own && projection.max>0;
-                        var width=shared ? (room/projection.max,TownCrowdRoute.LaneWidth*projection.min)
-                                         : (room,TownCrowdRoute.LaneWidth);
-                        if(draft==null)GraphNode.Connect(x,y,cost);
-                        survey.AddWidth(x,y,width,previousRow==row && x==previous);
-                        previous=y;
-                        previousRow=row;
+                        return shared ? (room/projection.max,TownCrowdRoute.LaneWidth*projection.min)
+                                      : (room,TownCrowdRoute.LaneWidth);
                     }
+                    int previousRow=-1;
                     if(draft==null)
                     {
                         // A cold jump or a retained pedestrian trip still uses the live
                         // dictionary. Consume each slice and weld in street order.
-                        Visit((row,a,b,_,_,cost)=>Link(row,WalkPoint(a),WalkPoint(b),cost));
+                        PointNode previous=null;
+                        Visit((row,a,b,_,_,cost)=>
+                        {
+                            var x=WalkPoint(a);
+                            var y=WalkPoint(b);
+                            if(x==y)return;
+                            GraphNode.Connect(x,y,cost);
+                            survey.passing[(x,y)]=Width(row);
+                            if(previousRow==row && x==previous)survey.interior.Add(x);
+                            previous=y;
+                            previousRow=row;
+                        });
                     }
-                    else
+                    else if(draft.Local.Count!=0)
                     {
-                        // The first accepted end created each local ordinal. Register
-                        // in that exact order, including zero-length welded pieces.
-                        foreach(var at in draft.Local)At(-1,at,0);
-                        int reserved=draft.ConnectPavements(points);
+                        using(registerNodes.Auto())
+                        {
+                            // This work item owns the graph. A* reserves its path
+                            // storage once in weld order, while the main thread
+                            // populates directed widths using only local indices.
+                            int slot=0,previous=-1;
+                            var allocation=engine.AllocateNodes(g.nodes,draft.Local.Count,
+                                ()=>new PavementNode(slot++),1);
+                            try
+                            {
+                                Unity.Jobs.JobHandle.ScheduleBatchedJobs();
+                                foreach(var e in draft.Links)
+                                {
+                                    if(e.x==e.y)continue;
+                                    survey.AddWidth(e.x,e.y,Width(e.row),previousRow==e.row && e.x==previous);
+                                    previous=e.y;
+                                    previousRow=e.row;
+                                }
+                            }
+                            finally { allocation.Complete(); }
+                            foreach(var at in draft.Local)At(-1,at,0);
+                        }
+                        int reserved;
+                        using(connectNodes.Auto())reserved=draft.ConnectPavements(points);
 #if UNITY_EDITOR
                         reservedConnections=reserved;
 #endif
-                        foreach(var e in draft.Links)Link(e.row,points[e.x],points[e.y],e.cost);
                     }
                     if (crossings != null)
                     {

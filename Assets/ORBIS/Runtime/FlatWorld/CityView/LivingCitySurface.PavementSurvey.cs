@@ -24,7 +24,7 @@ namespace Orbis.Flat
                 city=view.plan;
                 segments=view.ownWalks;
                 ground=new CityViewTerrain.GroundRevision(view.Town);
-                water=new uint[Math.Min(segments.Count,24576)];
+                water=new uint[Math.Min(segments.Count,32768)];
                 // A dense district can now exceed 10,000 clipped walks. Match
                 // the shore prefix rather than discarding all precomputed welds
                 // at 8193 rows. A* still creates only its live local nodes.
