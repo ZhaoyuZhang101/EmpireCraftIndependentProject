@@ -74,6 +74,11 @@ namespace Orbis.Flat
                         anchor=new TownSite(site.Key,site.Tile,site.Name,site.Realm,site.Village,site.Strength,
                             ground,site.City,site.Family,site.ArchitectureFamily,anchor.Offset(error),site.Rural);
                     }
+                    // A 41 px/m platform close-up may legitimately contain no
+                    // houses. Require the actual station and its guideway here.
+                    // Wider district approaches must still submit buildings.
+                    bool platform=Mode=="LightRail" && ppm>=12;
+                    bool InFrame()=>platform ? v.TramStops>0 && v.TramPieces>v.TramStops : v.HousesDrawn>0;
                     double enter=Time.realtimeSinceStartupAsDouble,deadline=enter+70;
                     double first=-1,opaque=-1,peak=0;
                     int before=v.ValidationSkylineModels, countAtEntry=0, entryUploads=0,maxUploads=0;
@@ -92,7 +97,7 @@ namespace Orbis.Flat
                             waitingPeak=Math.Max(waitingPeak,lastTick);
                             waiting++;
                         }
-                        if(v.Paved && v.Visible && v.HousesDrawn>0)
+                        if(v.Paved && v.Visible && InFrame())
                         {
                             if(first<0)
                             {
@@ -118,7 +123,9 @@ namespace Orbis.Flat
                     Report($"ARRIVE {b.Landmark} ppm={ppm} first={first:F1} opaque={opaque:F1} tickPeak={peak:F1} "+
                         $"roofs={countAtEntry} cached={before} firstUploads={entryUploads} peakUploads={maxUploads} final={v.ValidationSkylineModels} "+
                         $"previews={previews}/{waiting} waitingPeak={waitingPeak:F1} firstTick={firstTick:F1}");
-                    Check(first>=0 && opaque>=first,"no complete district on approach");
+                    if(platform)Report($"STATION CLOSE stops={v.TramStops} pieces={v.TramPieces} roofs={v.HousesDrawn}");
+                    Check(first>=0 && opaque>=first && InFrame(),platform?
+                        "no complete station on approach":"no complete district on approach");
                     Report($"STREAM {b.Landmark} ppm={ppm} candidates={count.broad} visible={count.exact} "+
                         $"missed={count.missed} warm={warm} waiting={v.SkylineWaits} MB={v.SkylineMemory/1048576f:F1}");
                     Check(count.missed==0 && v.SkylineWaits==0,"skyline clipping or stalled worker");
