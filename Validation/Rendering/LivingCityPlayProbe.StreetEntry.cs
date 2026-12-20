@@ -155,7 +155,9 @@ namespace Orbis.Flat
                     Report($"TIMING #{key} {demo.CityMaps.MapTiming(key)} approach={demo.Streets.ApproachHits}/{demo.Streets.ApproachRequests} retained={demo.Streets.SheetBytes}");
                     Check(demo.Streets.HousesDrawn>0 && demo.Streets.Site?.Key==key &&
                         ReferenceEquals(demo.CityMaps.StreetPlan(key),demo.Streets.Plan),"lost published plan during texture handover");
+                    Report(demo.Streets.CheckEntranceArt(key,large && i==0));
                     Shot("entry-"+key);
+                    if(Mode=="Amenities" && local)await InspectNeighbourhood(unit,angle,i==3);
                     await CentreOn(site.Location,unit*.68f);
                     await Wait(()=>!demo.InStreets && demo.Streets.Plan==null,"release after entry "+key,10);
                 }
