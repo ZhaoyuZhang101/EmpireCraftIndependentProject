@@ -17,6 +17,9 @@ namespace Orbis.Flat
         CityStreetHouses.Region region;
         bool finest, primeDetail, drewLots;
         int modelFrame = -1;
+        readonly HashSet<Mesh> warmedFacades=new();
+        (CityBuilding building,int variant,Mesh coarse) nextFacade;
+        static readonly Unity.Profiling.ProfilerMarker primeFacade=new("ORBIS.Street.PrepareFacade");
 #if UNITY_EDITOR
         static readonly Unity.Profiling.ProfilerMarker districtSkyline=new("ORBIS.District.Skyline");
         static readonly Unity.Profiling.ProfilerMarker districtHomes=new("ORBIS.District.Homes");
@@ -54,6 +57,21 @@ namespace Orbis.Flat
         {
             if(plan.Era>=4 && CastOffscreenSkyline(b,pos,h,variant))return null;
             return Model(b,variant);
+        }
+
+        // Houses, walls, neighbouring blocks and public transport get
+        // first choice of the frame's one spare model upload. At 2.65 px/m
+        // shops and civic buildings switch to their detailed models too.
+        void PrepareFacade()
+        {
+            if(nextFacade.coarse && primeDetail && modelFrame!=Time.frameCount)
+            {
+                using var section=primeFacade.Auto();
+                BuiltModel();
+                Model(nextFacade.building,nextFacade.variant,true);
+                warmedFacades.Add(nextFacade.coarse);
+            }
+            nextFacade=default;
         }
 
         void DrawLots()
@@ -159,6 +177,12 @@ namespace Orbis.Flat
                     if(frame.PixelsPerMetre>=6f || house && finest)
                         DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,drawScale);
                     if (primeDetail && house) HouseMesh(b,variant,true);
+                    else if(primeDetail && districtOwner==null && plan.Era>=4 && frame.PixelsPerMetre>=2.25f &&
+                        !nextFacade.coarse && !IsSkyline(b) && !warmedFacades.Contains(mesh) &&
+                        (b.Construction>0 || b.Facility!=null || b.VillageWork!=CountryTrade.None ||
+                         b.Kind is not (CityBuildingKind.Highrise or CityBuildingKind.Midrise or CityBuildingKind.Slab
+                             or CityBuildingKind.Factory or CityBuildingKind.Rowhouse or CityBuildingKind.Villa)))
+                        nextFacade=(b,variant,mesh);
                     if (frame.PixelsPerMetre >= 1.5f)
                     {
                         if(b.Construction>0 || b.Facility?.Construction>0)
@@ -173,7 +197,7 @@ namespace Orbis.Flat
             }
         }
 
-        Mesh Shared(TownBuildingKind kind, int variant = 0)
+        Mesh Shared(TownBuildingKind kind,bool detail,int variant=0)
         {
             // A working granary becomes a delivery depot, never a parking
             // garage. Courts and gate towers retain their local architecture.
@@ -181,10 +205,10 @@ namespace Orbis.Flat
                 (plan.Era>=4 && kind==TownBuildingKind.Workshop);
             if (modern)
                 variant=kind==TownBuildingKind.Workshop ? 1 : kind==TownBuildingKind.Granary ? 2 : variant%4;
-            var key=(kind,family,variant,modern,finest);
+            var key=(kind,family,variant,modern,detail);
             if (!sharedModels.TryGetValue(key,out var mesh) || !mesh)
-                sharedModels[key]=mesh=modern ? TownArchitecture.ModernMesh(kind,!finest,variant) :
-                    TownArchitecture.StreetMesh(family,kind,variant,!finest);
+                sharedModels[key]=mesh=modern ? TownArchitecture.ModernMesh(kind,!detail,variant) :
+                    TownArchitecture.StreetMesh(family,kind,variant,!detail);
             return mesh;
         }
 
@@ -192,33 +216,34 @@ namespace Orbis.Flat
             !CityLandmarkPlanner.AdaptedShop(b) && !IsSkyline(b) &&
             (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Rowhouse || b.Kind == CityBuildingKind.Villa);
 
-        Mesh Model(CityBuilding b, int v)
+        Mesh Model(CityBuilding b,int v)=>Model(b,v,finest);
+        Mesh Model(CityBuilding b,int v,bool detail)
         {
-            if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family,finest);
+            if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family,detail);
             if(b.VillageWork!=CountryTrade.None)
                 return TownArchitecture.RuralWork(b.VillageWork,b.Kind==CityBuildingKind.Store,
-                    Math.Max(plan.Era,b.RuralEra),family,finest);
-            if (StreetHouse(b)) return HouseMesh(b,v,finest);
+                    Math.Max(plan.Era,b.RuralEra),family,detail);
+            if (StreetHouse(b)) return HouseMesh(b,v,detail);
             if (IsSkyline(b)) return CitySkylineModel(b,v);
-            if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family,finest);
+            if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family,detail);
             switch (b.Kind)
             {
-                case CityBuildingKind.House: return Shared(TownBuildingKind.Cottage, v%3);
-                case CityBuildingKind.Hall: return Shared(TownBuildingKind.Hall);
-                case CityBuildingKind.Palace: return TownArchitecture.PalaceResidence(family,!finest);
-                case CityBuildingKind.Market: return Shared(TownBuildingKind.Market,plan.Era>=5?v:0);
-                case CityBuildingKind.Workshop: return Shared(TownBuildingKind.Workshop);
-                case CityBuildingKind.Watchtower: return Shared(TownBuildingKind.Watchtower);
-                case CityBuildingKind.Granary: return Shared(TownBuildingKind.Granary);
+                case CityBuildingKind.House: return Shared(TownBuildingKind.Cottage,detail, v%3);
+                case CityBuildingKind.Hall: return Shared(TownBuildingKind.Hall,detail);
+                case CityBuildingKind.Palace: return TownArchitecture.PalaceResidence(family,!detail);
+                case CityBuildingKind.Market: return Shared(TownBuildingKind.Market,detail,plan.Era>=5?v:0);
+                case CityBuildingKind.Workshop: return Shared(TownBuildingKind.Workshop,detail);
+                case CityBuildingKind.Watchtower: return Shared(TownBuildingKind.Watchtower,detail);
+                case CityBuildingKind.Granary: return Shared(TownBuildingKind.Granary,detail);
                 case CityBuildingKind.Hut: return TownArchitecture.CampWallStyle(family)
-                    ? Shared(TownBuildingKind.Cottage,v%3) : CityModernModels.Hut(family,v%3);
-                case CityBuildingKind.Longhouse: return CityModernModels.Longhouse(finest);
-                case CityBuildingKind.Kiln: return CityModernModels.Kiln(finest);
-                case CityBuildingKind.Store: return CityModernModels.Store(finest);
-                case CityBuildingKind.Hearth: return CityModernModels.Hearth(finest);
-                case CityBuildingKind.Pen: return CityModernModels.Pen(finest);
-                case CityBuildingKind.Totem: return CityModernModels.Totem(finest);
-                default: return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,v,family,finest);
+                    ? Shared(TownBuildingKind.Cottage,detail,v%3) : CityModernModels.Hut(family,v%3);
+                case CityBuildingKind.Longhouse: return CityModernModels.Longhouse(detail);
+                case CityBuildingKind.Kiln: return CityModernModels.Kiln(detail);
+                case CityBuildingKind.Store: return CityModernModels.Store(detail);
+                case CityBuildingKind.Hearth: return CityModernModels.Hearth(detail);
+                case CityBuildingKind.Pen: return CityModernModels.Pen(detail);
+                case CityBuildingKind.Totem: return CityModernModels.Totem(detail);
+                default: return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,v,family,detail);
             }
         }
 

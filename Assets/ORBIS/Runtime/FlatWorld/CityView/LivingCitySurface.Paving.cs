@@ -42,6 +42,50 @@ namespace Orbis.Flat
         Vector3 bedOrigin, bakingAt;
         float bedCoverage, bakingCoverage;
         Task<CityStreetPaving> baking,fineAhead;
+        CityParcelIndex bakingParcels;
+        DistrictSheet retainedSheet;
+#if UNITY_EDITOR
+        internal int RestoredSheets {get;private set;}
+        internal string SheetLookup {get;private set;}="empty";
+        internal long SheetBytes {get;private set;}
+#endif
+
+        // Keep CPU streams only. Never keep the city, parcel map or a
+        // neighbouring street plan alive just to accelerate a return visit.
+        sealed class DistrictSheet
+        {
+            internal readonly CityStreetPaving Data;
+            internal readonly Vector3 At;
+            internal readonly float Radius;
+            readonly int key;
+            readonly WeakReference<CityViewResult> layout;
+            readonly WeakReference<CityParcelIndex> parcels;
+            readonly WeakReference<CityStreetJoin>[] links;
+            internal DistrictSheet(LivingCitySurface view,CityStreetPaving data)
+            {
+                Data=data;
+                At=view.bakingAt;
+                Radius=view.bakingCoverage;
+                key=view.site.Key;
+                layout=new(view.plan);
+                if(view.bakingParcels!=null)parcels=new(view.bakingParcels);
+                links=new WeakReference<CityStreetJoin>[view.inFlight.Length];
+                for(int i=0;i<links.Length;i++)links[i]=new(view.inFlight[i]);
+            }
+
+            internal string Miss(LivingCitySurface view,float reach)
+            {
+                if(key!=view.site.Key)return "site";
+                if(!layout.TryGetTarget(out var old) || old!=view.plan)return "layout";
+                if(links.Length!=view.inFlight.Length)return "join-count";
+                if(parcels==null ? view.bakingParcels!=null :
+                    !parcels.TryGetTarget(out var original) || original!=view.bakingParcels)return "parcels";
+                for(int i=0;i<links.Length;i++)
+                    if(!links[i].TryGetTarget(out var link) || link!=view.inFlight[i])return "join";
+                var offset=view.frame.Centre-At;
+                return Mathf.Max(Mathf.Abs(offset.x),Mathf.Abs(offset.z))+reach<=Radius-64f ? null : "bounds";
+            }
+        }
         CityStreetPaving.StagingPool streetBuffers;
         readonly List<CityStreetJoin> connected=new();
         CityStreetJoin[] surveyed=Array.Empty<CityStreetJoin>(), inFlight;
@@ -212,7 +256,17 @@ namespace Orbis.Flat
                     pavingFailed = true;
                     Debug.LogWarning("City street surface unavailable: " + baking.Exception?.GetBaseException().Message);
                 }
-                if(baking.IsCompletedSuccessfully)baking.Result.ReturnStaging();
+                bool retain=publish && !bakingLodOnly && bakingLow && districtOwner==null && plan.Era>=4 &&
+                    retainedSheet==null && streetBed.vertexCount>=65536 && SystemInfo.systemMemorySize>=12288;
+                if(retain && baking.Result.HoldStaging())
+                {
+                    retainedSheet=new DistrictSheet(this,baking.Result);
+#if UNITY_EDITOR
+                    SheetBytes=baking.Result.StagingBytes;
+#endif
+                }
+                else if(baking.IsCompletedSuccessfully)baking.Result.ReturnStaging();
+                bakingParcels=null;
                 if(fineAhead!=null)
                 {
                     // This companion is valid only for the exact coarse job
@@ -285,29 +339,62 @@ namespace Orbis.Flat
                 bakingCoverage=bedCoverage;
             }
             bakingLow=low;
-            var centre = new CityPoint(bakingAt.x,bakingAt.z);
-            float extent = bakingCoverage;
             var snapshot = plan;
             int key=site.Key;
             var joins=inFlight=same?surveyed:connected.ToArray();
             var storage=(districtOwner??this).streetBuffers??=new CityStreetPaving.StagingPool();
-            var parcels=snapshot.Era>=5 ? (districtOwner??this).Roads?.StreetMaps?.Access(key)?.Parcels : null;
+            var parcels=bakingParcels=snapshot.Era>=5 ? (districtOwner??this).Roads?.StreetMaps?.Access(key)?.Parcels : null;
+            CityStreetPaving restored=null;
+            // Zooming out often starts a wider survey which outlives
+            // the screen. Keep the initial, smaller sheet reserved until
+            // the next entry actually needs to consume it or disprove it.
+#if UNITY_EDITOR
+            if(!streetBed && !bakingLodOnly && retainedSheet==null)
+            {
+                SheetLookup="empty";
+                SheetBytes=0;
+            }
+#endif
+            if(!streetBed && !bakingLodOnly && retainedSheet!=null)
+            {
+                storage.Unhold();
+                var miss=low ? retainedSheet.Miss(this,reach) : "detail";
+#if UNITY_EDITOR
+                SheetLookup=miss??"hit";
+#endif
+                if(miss==null)
+                {
+                    restored=retainedSheet.Data;
+                    bakingAt=retainedSheet.At;
+                    bakingCoverage=retainedSheet.Radius;
+#if UNITY_EDITOR
+                    RestoredSheets++;
+#endif
+                }
+                else retainedSheet.Data.ReturnStaging();
+                retainedSheet=null;
+            }
+            var centre = new CityPoint(bakingAt.x,bakingAt.z);
+            float extent = bakingCoverage;
             // This LOD covers the same immutable extent. Use its measured
             // coarse size instead of the road-count estimate alone. Doubling
             // all the streams at once could exceed the 32 MiB staging pool.
             // Read the Unity mesh only on the main thread.
             int reserve=bakingLodOnly && !low && streetBed
                 ? (int)Math.Min(480000L,streetBed.vertexCount*3L/2) : 0;
-            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage,parcels,low,reserve));
             // A dense city's bevels can take as long as its first sheet.
             // On roomy machines build both from the same immutable snapshot
             // on separate workers. Never queue this for neighbours, moving
             // sheets or low-memory devices. Only one mesh uploads per tick.
             int streets=snapshot.City.Graph.Edges.Count;
-            if(!streetBed && districtOwner==null && low && snapshot.Era>=4 &&
+            bool paired=!streetBed && districtOwner==null && low && snapshot.Era>=4 &&
                 frame.PixelsPerMetre>=2.25f && frame.PixelsPerMetre<3.2f &&
                 streets>=1024 && streets<=8192 && SystemInfo.processorCount>=8 &&
-                SystemInfo.graphicsMemorySize>=4096 && SystemInfo.systemMemorySize>=12288)
+                SystemInfo.graphicsMemorySize>=4096 && SystemInfo.systemMemorySize>=12288;
+            if(paired)reserve=Math.Min(335000,streets*110);
+            baking = restored!=null ? Task.FromResult(restored) :
+                Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage,parcels,low,reserve));
+            if(paired)
             {
                 int estimate=Math.Min(394000,streets*150);
                 fineAhead=Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,
@@ -383,6 +470,7 @@ namespace Orbis.Flat
             RecycleBake(baking);
             RecycleBake(fineAhead);
             baking=fineAhead=null;
+            bakingParcels=null;
             pavingFailed = wholePlan = earlyDistrictBed = false;
         }
 

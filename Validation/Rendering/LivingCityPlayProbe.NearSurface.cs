@@ -31,6 +31,8 @@ namespace Orbis.Flat
         internal int ReleaseCount=>releasedThisFrame;
         internal object ArtTicket=>activeArt;
         internal Mesh PavingTicket=>streetBed;
+        internal (object walks,object crossings,object yards,object signals) RetainedSurvey =>
+            retainedSheet?.Data is CityStreetPaving d ? (d.Footways,d.Crossings,d.Yards,d.Signals) : default;
         internal Mesh SparePavingTicket=>alternateBed;
         internal long StreetPayload=>SpareBytes(streetBed,bridgeCasters);
         internal long StreetSpareBudget=>SpareBudget;
@@ -193,6 +195,8 @@ namespace Orbis.Flat
         static async Task CheckStreetRelease(LivingCitySurface city,float ppt)
         {
             var retired=city.PavingTicket;
+            var survey=city.RetainedSurvey;
+            int restored=city.RestoredSheets;
             var retained=city.ReusableShape;
             var ticket=city.ArtTicket;
             Check(retired && retained && ticket!=null,"missing paving or cache sample");
@@ -221,7 +225,10 @@ namespace Orbis.Flat
             nav.BeginTownView(site.Location,ppt*2.35f,app.CalendarDay);
             await Wait(()=>demo.InStreets && city.Paved && city.Site.Key==site.Key,"street cache re-entry");
             Check(ReferenceEquals(city.ArtTicket,ticket) && city.ReusableShape==retained,"same-city model cache missed");
-            Report($"CACHE sameShape=True reentry={Time.realtimeSinceStartupAsDouble-start:F3}s");
+            bool reused=city.RestoredSheets>restored;
+            if(reused)Check(city.SurveyObjects.Equals(survey),"restored a different district survey");
+            Report($"CACHE sameShape=True reentry={Time.realtimeSinceStartupAsDouble-start:F3}s restoredPaving={reused} "+
+                $"lookup={city.SheetLookup} bytes={city.SheetBytes}");
             await CentreOn(site.Location,ppt*.92f);
         }
 

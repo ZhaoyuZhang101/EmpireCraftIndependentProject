@@ -40,7 +40,25 @@ namespace Orbis.Flat
         {
             const int MaxEntries=5, MaxBytes=32*1024*1024;
             readonly List<Staging> idle=new(MaxEntries);
-            long bytes;
+            long bytes,held;
+
+            // At most one read-only district can be retained by the camera.
+            // Charge its streams against this pool, including its paint.
+            internal bool Hold(long cost)
+            {
+                lock(idle)
+                {
+                    if(held!=0 || cost<=0 || cost>MaxBytes)return false;
+                    while(idle.Count>=MaxEntries || bytes+cost>MaxBytes)
+                    {
+                        bytes-=idle[0].Bytes;
+                        idle.RemoveAt(0);
+                    }
+                    held=cost;
+                    return true;
+                }
+            }
+            internal void Unhold(){lock(idle)held=0;}
 
             internal Staging Take(int count)
             {
@@ -69,7 +87,8 @@ namespace Orbis.Flat
                 if(cost==0 || cost>MaxBytes)return;
                 lock(idle)
                 {
-                    while(idle.Count>=MaxEntries || bytes+cost>MaxBytes)
+                    if(cost+held>MaxBytes)return;
+                    while(idle.Count+(held>0?1:0)>=MaxEntries || bytes+held+cost>MaxBytes)
                     {
                         bytes-=idle[0].Bytes;
                         idle.RemoveAt(0);
@@ -82,6 +101,15 @@ namespace Orbis.Flat
 
         StagingPool owner;
         readonly Staging buffers;
+
+#if UNITY_EDITOR
+        internal long StagingBytes=>buffers.Bytes;
+#endif
+        internal bool HoldStaging()
+        {
+            buffers.Paint=markings??buffers.Paint;
+            return owner?.Hold(buffers.Bytes)==true;
+        }
 
         // A completed result has one consumer. The final reader is the
         // bridge caster upload. A discarded result may also be returned.

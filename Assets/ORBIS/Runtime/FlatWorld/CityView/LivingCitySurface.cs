@@ -202,6 +202,7 @@ namespace Orbis.Flat
                 DrawTransit(previousFootpaths!=routes);
             }
             ProfileStreetPhase("finish");
+            PrepareFacade();
             using (timeInteriors.Auto())
             {
                 DrawInside();
@@ -409,6 +410,8 @@ namespace Orbis.Flat
             ReleaseInteriors();
             ReleaseSkyline();
             drewLots=primeDetail=finest=false;
+            warmedFacades.Clear();
+            nextFacade=default;
             ReleaseYardModels();
             ClearRoadSigns();
             ResetStreetWeather();
@@ -433,6 +436,8 @@ namespace Orbis.Flat
         public void Dispose()
         {
             Hide();
+            retainedSheet=null;
+            streetBuffers=null;
             DisposeModels();
             commands.Release();
             present.Release();
