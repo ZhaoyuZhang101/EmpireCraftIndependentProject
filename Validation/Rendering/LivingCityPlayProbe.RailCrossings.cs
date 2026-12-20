@@ -31,8 +31,14 @@ namespace Orbis.Flat
                 if(!graph.Nodes[n].Edges.Any(i=>graph.Edges[i].Alive && !graph.Edges[i].Bridge &&
                     graph.Edges[i].Class!=StreetClass.Rail) || !joins.Add(n))return;
                 double at=CityPoint.Dot(graph.P(n)-stop.Crossing,stop.Axis);
-                Check(train.Crossings.Any(g=>g.Equipped && at>=g.First-.06 && at<=g.Last+.06),
-                    $"unprotected level crossing #{key} node={n} at={at:F3}");
+                if(!train.Crossings.Any(g=>g.Equipped && at>=g.First-.06 && at<=g.Last+.06))
+                {
+                    string barriers=string.Join(" ",train.Crossings.Select(g=>
+                        $"{g.At:F2}[{g.First:F2}..{g.Last:F2}] equipped={g.Equipped}"));
+                    throw new InvalidOperationException($"unprotected level crossing #{key} node={n} at={at:F3} "+
+                        $"active={train.Active} reason={train.InactiveReason} platform={stop.Offset:F2} "+
+                        $"crossing={stop.Crossing} frontage={train.CrossingHalfWidth:F2} gates={barriers}");
+                }
             }
             var gates=train.Crossings;
             Check(train.Active && gates.Count>0 && joins.Count>=gates.Count,"invalid gate survey "+key);

@@ -75,13 +75,27 @@ namespace Orbis.Flat
             }
             var a=stop.Crossing-stop.Axis*back;
             var b=stop.Crossing+stop.Axis*ahead;
+            // A road already split at the rail shares a surveyed node.
+            // Floating-point intersection can reject BOTH halves, e.g.
+            // u = 1 + one ulp on one road and a tiny negative on the next.
+            bool RailJoin(int n,out double t)
+            {
+                if(CityGeometry.SegmentDistance(g.P(n),a,b,out t)>CityStreetGraph.NodeEps)return false;
+                foreach(int i in g.Nodes[n].Edges)
+                {
+                    var rail=g.Edges[i];
+                    if(rail.Alive && !rail.Bridge && rail.Class==StreetClass.Rail)return true;
+                }
+                return false;
+            }
             var hits=new List<(float at,float half,float x,float z)>();
             foreach(int id in g.EdgesNear(a,b,.2))
             {
                 var road=g.Edges[id];
                 if(road.Bridge || road.Class==StreetClass.Rail)continue;
                 var p=g.PA(road);var q=g.PB(road);
-                if(!CityGeometry.Intersect(a,b,p,q,out double t,out _))continue;
+                if(!CityGeometry.Intersect(a,b,p,q,out double t,out _) &&
+                   !RailJoin(road.A,out t) && !RailJoin(road.B,out t))continue;
                 float at=(float)((back+ahead)*t-back);
                 var along=(q-p).Normalized;
                 if(CityPoint.Dot(along,stop.Outward)<0)along=along*-1;
