@@ -569,6 +569,8 @@ namespace Orbis.Flat
             }
         }
 
+        static partial void ReadStationSurvey(TownSite site,TownSettlement town,CitySite plan,bool live);
+
         void Start(Entry e, TownSettlement town, IReadOnlyList<TownSite> all, bool wantNear, int nearSize, bool atEdge)
         {
             e.TaskNearSize = wantNear ? nearSize : 0;
@@ -581,6 +583,7 @@ namespace Orbis.Flat
             var plan = citySite.UnwalledVillage
                 ? new List<(int era,int population)> { (era,Math.Max(0,site.Population)) }
                 : CityViewBuilder.Plan(e.History, e.LiveEra, era);
+            ReadStationSurvey(site,town,citySite,e.Era==e.LiveEra);
             e.TaskCapital = citySite.IsCapital;
             e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear; e.TaskSiege = e.Siege;
             var marks = e.Marks; long signature = e.Siege;

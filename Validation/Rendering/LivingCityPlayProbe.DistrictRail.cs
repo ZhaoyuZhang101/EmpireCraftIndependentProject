@@ -96,9 +96,18 @@ namespace Orbis.Flat
     {
         static async Task CheckArchivedRailDelta()
         {
+            CityMapLayer.LoadStationSurveys();
             TownSiteCatalog.HistoricalRailScale=true;
-            try { await CheckRailDelta(); }
-            finally { TownSiteCatalog.HistoricalRailScale=false; }
+            try
+            {
+                Report("ARCHIVE trainDelta27 / 03f6228a pre-rail streets and surveyed station plots");
+                await CheckRailDelta();
+            }
+            finally
+            {
+                TownSiteCatalog.HistoricalRailScale=false;
+                CityMapLayer.ReleaseStationSurveys();
+            }
         }
 
         static void VerifyDistrictTrunks(TownRoadNetwork roads,bool live,TownRoadNetwork.ChartTraffic edition=null)

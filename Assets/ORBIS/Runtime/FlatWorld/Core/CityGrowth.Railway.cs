@@ -8,7 +8,28 @@ namespace Orbis.Flat
         // Null for the standalone historical scenarios. A campaign supplies
         // the surveyed directions; an empty set means no main-line service.
         public CityPoint[] PassengerCorridors;
+#if UNITY_EDITOR
+        // Optional inputs for a previously surveyed station. The player
+        // always chooses its site from the generated streets below.
+        public (byte[] Streets,CityPoint Crossing,CityPoint Outward,double Offset,bool Hall)? ArchivedRailPlot;
+#endif
     }
+
+#if UNITY_EDITOR
+    public sealed partial class CityStreetGraph
+    {
+        internal void ReadBeforeRail(byte[] data)
+        {
+            var survey=Decode(data);
+            if(survey.Edges.Exists(e=>e.Class==StreetClass.Rail))
+                throw new ArgumentException("pre-rail street survey contains track");
+            Nodes.Clear();Edges.Clear();nodeCells.Clear();edgeCells.Clear();
+            Nodes.AddRange(survey.Nodes);Edges.AddRange(survey.Edges);
+            foreach(var p in survey.nodeCells)nodeCells.Add(p.Key,p.Value);
+            foreach(var p in survey.edgeCells)edgeCells.Add(p.Key,p.Value);
+        }
+    }
+#endif
 
     // A surveyed city plot. Crossing is the centre of a pre-existing public
     // street, Stop is where the train and both platform doors actually stop.
@@ -243,6 +264,17 @@ namespace Orbis.Flat
             if(corridors!=null)
                 radius=Math.Min(radius,Math.Max(118,Math.Min(310,Math.Sqrt(Population*1.25))));
             double target=Math.Max(62,Math.Min(radius*.87,Math.Max(102,UrbanRadius(.9))));
+#if UNITY_EDITOR
+            if(Site.ArchivedRailPlot is { } survey)
+            {
+                Graph.ReadBeforeRail(survey.Streets);
+                var existing=new CityRailTerminal(survey.Crossing,survey.Outward,survey.Offset,survey.Hall);
+                if(!Graph.InPaving(existing.Crossing,.1) || CityPoint.Distance(existing.Stop,C)>radius+4 ||
+                    !DryLine(C,existing.Stop) || !PlatformClear(existing) || !OpenRailway(existing))
+                    throw new InvalidOperationException("archived railway plot no longer clear "+Site.Seed);
+                return;
+            }
+#endif
             var mainRoads=Graph.Edges.FindAll(MainRoadAtGrade);
             var sites=new List<(double score,int edge,CityPoint foot,CityPoint outward)>();
             for(int i=0;i<Graph.Edges.Count;i++)
