@@ -254,6 +254,48 @@ namespace Orbis.Flat
                         "footway lost at corner "+kind);
                 }
             }
+            int localArcs=0;
+            foreach(int era in new[]{3,4,5})
+            foreach(var one in new[]{StreetClass.Lane,StreetClass.Street})
+            foreach(var two in new[]{StreetClass.Lane,StreetClass.Street})
+            foreach(int degrees in new[]{45,72,90,108,135})
+            foreach(bool low in new[]{true,false})
+            {
+                var city=new CityGrowth(new CitySite{HalfExtent=240,Seed=49,Terrain=new BendGround()}){Era=era};
+                var g=city.Graph;
+                var u=CityPoint.FromAngle(.33);var v=u.Rotate(degrees*Math.PI/180);
+                g.Insert(u*-67,u*67,one,(byte)era);
+                g.Insert(v*67,v*-67,two,(byte)era);
+                var mesh=Bake(city,new CityLayout(),default,145,lowDetail:low);
+                string scenario=$"E{era} {one} {two} {degrees} low={low}";
+                bool lane=one==StreetClass.Lane || two==StreetClass.Lane;
+                if(era<(lane?4:5))
+                {
+                    Check(mesh.Clearances==null,"anachronistic round corner "+scenario);
+                    continue;
+                }
+                double radius=lane?.95:degrees==45?1.6:1.9;
+                double a=g.PavedHalfWidth(one),b=g.PavedHalfWidth(two);
+                double wa=.32+.163*a,wb=.32+.163*b;
+                var n=u.Perp;var m=v.Perp*-1;
+                var start=n*(a-wa);
+                var foot=start+u*((b-wb-CityPoint.Dot(m,start))/CityPoint.Dot(m,u));
+                var centre=foot+(n+m)*(radius/(1+CityPoint.Dot(n,m)));
+                for(int i=0;i<=16;i++)
+                {
+                    var normal=CityPoint.Lerp(n,m,i/16.0).Normalized;
+                    var at=centre-normal*radius;
+                    Check(mesh.ValidationRoad(at+normal*.075)==2,"lost curved sidewalk "+scenario+" arc="+i);
+                    Check(mesh.ValidationRoad(at-normal*.075)==1,"kerb spills into lane "+scenario+" arc="+i);
+                }
+                var tangent=centre-n*radius;
+                Check(mesh.Clearances!=null && mesh.Clearances.Count==8 &&
+                    mesh.Clearances.Blocked(tangent+u*1.49,tangent+u*1.49,0) &&
+                    !mesh.Clearances.Blocked(tangent+u*1.51,tangent+u*1.51,0),"lamp clearance "+scenario);
+                Check(Joined(mesh,u*45+n*(a-.49*wa),v*45+m*(b-.49*wb),default),
+                    "local kerb severs footway "+scenario);
+                localArcs++;
+            }
             int sideStreets=0;
             foreach(int side in new[]{-1,1})foreach(int skew in new[]{-8,0,8})
             foreach(bool shortLink in new[]{false,true})
@@ -324,7 +366,7 @@ namespace Orbis.Flat
             var marks=dense.Crossings.Where(z=>(z.a-z.b).Length>=11).Select(z=>(z.a.X+z.b.X)*.5).OrderBy(x=>x).ToArray();
             Check(marks.Length>=2,"dense avenue lost all but one crossing");
             for(int k=1;k<marks.Length;k++)Check(marks[k]-marks[k-1]>=59.999,"duplicate arterial zebras");
-            return $"BENDS cases={cases} kerbSamples={skins} cornerTests={cornerSamples} railArms={railArms} sideMouths={sideStreets} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count} projected={projected} drift={projectionError:E2}m denseZebras={marks.Length} cap={limit:F2}m";
+            return $"BENDS cases={cases} kerbSamples={skins} cornerTests={cornerSamples} localArcs={localArcs} railArms={railArms} sideMouths={sideStreets} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count} projected={projected} drift={projectionError:E2}m denseZebras={marks.Length} cap={limit:F2}m";
 
             static bool Joined(CityStreetPaving mesh,CityPoint p,CityPoint q,CityPoint centre)
             {
@@ -368,6 +410,8 @@ namespace Orbis.Flat
             {
                 if(frame.Visible(lamp.Pole,1))drawn++;
                 var p=new CityPoint(lamp.Pole.x,lamp.Pole.z);
+                if(furnitureClearance?.Blocked(p,p,0)==true)
+                    throw new InvalidOperationException("streetlamp at a rounded kerb "+p);
                 foreach(int id in g.EdgesNear(p,p,18))
                 {
                     var e=g.Edges[id];

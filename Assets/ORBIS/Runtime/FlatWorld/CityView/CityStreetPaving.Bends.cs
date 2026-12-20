@@ -293,12 +293,67 @@ namespace Orbis.Flat
             Return(outside);Return(inside);
         }
 
-        void CornerPanel(List<CityPoint> corner,Road road,Plane chamfer,int era)
+        static double LocalCornerRadius(Road a,Road b,int era,double cosine)
+        {
+            double half=Math.Min(a.Half,b.Half);
+            if(era<4 || half<1.8)return 0;
+            bool lane=a.Kind==StreetClass.Lane || b.Kind==StreetClass.Lane;
+            if(!lane && (era<5 || half<3 ||
+                a.Kind!=StreetClass.Street && b.Kind!=StreetClass.Street))return 0;
+            double minimum=lane?.75:1.6;
+            double preferred=lane?(half<2.25?.75:.95):(half<4?1.6:1.9);
+            // At the shared bisector the curb must leave a walkable strip
+            // on both sides of the A* trace. Try the tighter standard radius
+            // before retaining a bevel at an extremely acute unsurveyable tip.
+            double reach=(a.Walk+b.Walk+Math.Sqrt(2*a.Walk*b.Walk*(1+cosine)))/(1-cosine);
+            double limit=reach*(1-Lip/.51-.01);
+            return preferred<=limit?preferred:minimum<=limit?minimum:0;
+        }
+
+        // At angle t from the first inward normal the circular fillet is
+        // R*(1-cos(t)) from that kerb. Each face stops at the SAME point
+        // where the two normalized displacements agree. This keeps a true
+        // metre radius even between a lane and a wider oblique street.
+        void LocalCorner(List<CityPoint> polygon,Road road,Plane face,Plane side,Plane gap,
+            int era,double radius,double otherWalk,double cosine)
+        {
+            double phi=Math.Acos(cosine);
+            double ratio=Math.Sqrt(otherWalk/road.Walk);
+            double turn=2*Math.Atan2(Math.Sin(phi*.5),ratio+Math.Cos(phi*.5));
+            int steps=Math.Max(2,(int)Math.Ceiling(turn/(Math.PI/12)-1e-7));
+            double start=0,prior=radius*(1-cosine)/otherWalk;
+            var rest=polygon;
+            for(int i=1;i<=steps && rest.Count>=3;i++)
+            {
+                double t=turn*i/steps;
+                double end=radius*(1-Math.Cos(t))/road.Walk;
+                double next=i==steps?0:radius*(1-Math.Cos(phi-t))/otherWalk-end;
+                double slope=(end-start)/(prior-next);
+                var lip=face.Mix(side,slope,start+slope*prior);
+                // The walk must stay halfway across the remaining width,
+                // including where an acute return has a very narrow wedge.
+                var trace=face.Mix(lip,.49,0);
+                if(i==steps)CornerPanel(rest,road,lip,era,trace);
+                else
+                {
+                    var inside=Rent();var outside=Rent();
+                    Split(rest,gap.Level(next),inside,outside);
+                    if(outside.Count>=3)CornerPanel(outside,road,lip,era,trace);
+                    Return(outside);
+                    if(rest!=polygon)Return(rest);
+                    rest=inside;
+                }
+                start=end;prior=next;
+            }
+            if(rest!=polygon)Return(rest);
+        }
+
+        void CornerPanel(List<CityPoint> corner,Road road,Plane chamfer,int era,Plane? centreline=null)
         {
             var lane=Rent();var walk=Rent();
             Split(corner,chamfer.Level(-1),lane,walk);
             Panel(lane,chamfer,road,0,era);
-            Kerb(walk,road,chamfer,era);
+            Kerb(walk,road,chamfer,era,centreline:centreline);
             Return(lane);Return(walk);
         }
     }

@@ -577,12 +577,13 @@ namespace Orbis.Flat
             // Clip off the point of a pavement corner. Both adjoining walks construct the
             // same bevel from their two distance planes, including at an oblique junction.
             var rest = polygon;
-            const double radius = .43;
+            const double bevel = .43;
             if (straight)
             {
                 foreach (var other in neighbours)
                 {
                     if (Math.Abs(CityPoint.Dot(road.U, other.U)) > .9) continue;
+                    bool primary=era>=5 && Math.Max(road.Half,other.Half)>=7;
                     for (int i = 0; i <= other.Side && rest.Count >= 3; i += other.Side)
                     {
                         Plane side = other.Planes[i], gap = side - plane;
@@ -593,15 +594,19 @@ namespace Orbis.Flat
                         var dt = plane.N.Perp * (1 / det);
                         var corner = road.A - ds * plane.At(road.A) - dt * side.At(road.A);
                         var foot = corner - ds - dt;
-                        var left = corner + ds * (radius * 2);
-                        var right = corner + dt * (radius * 2);
+                        double cosine=CityPoint.Dot(plane.N,side.N)*road.Walk*other.Walk;
+                        double radius=primary?0:LocalCornerRadius(road,other,era,cosine);
+                        double leftGap=radius>0?radius*(1-cosine)/road.Walk:bevel*2;
+                        double rightGap=radius>0?radius*(1-cosine)/other.Walk:bevel*2;
+                        var left = corner + ds * leftGap;
+                        var right = corner + dt * rightGap;
                         if (!road.Spans(foot) || !road.Spans(left) || !road.Spans(right)
                             || !other.Spans(foot) || !other.Spans(left) || !other.Spans(right)) continue;
                         bool touches = false;
                         foreach (var q in rest)
                         {
                             if (gap.At(q) < -Eps) { touches = false; break; }
-                            if (gap.At(q) < radius * 2) touches = true;
+                            if (gap.At(q) < rightGap) touches = true;
                         }
                         if (!touches) continue;
 
@@ -612,7 +617,7 @@ namespace Orbis.Flat
                         foreach (var blocker in nearby)
                         {
                             if (blocker == other) continue;
-                            if(era>=5 && Math.Max(road.Half,other.Half)>=7 &&
+                            if((primary || radius>0) &&
                                (CoveredEnd(road,blocker) || CoveredEnd(other,blocker)))continue;
                             double d = CityGeometry.SegmentDistance(corner, blocker.A, blocker.B, out double t);
                             if (d >= reach + blocker.Half) continue;
@@ -623,14 +628,18 @@ namespace Orbis.Flat
                         }
                         if (!touches) continue;
                         var bend = Rent(); var strip = Rent();
-                        Split(rest, gap.Level(2 * radius), bend, strip);
+                        Split(rest, gap.Level(rightGap), bend, strip);
                         if (rest != polygon) Return(rest);
                         rest = strip;
                         if (bend.Count >= 3)
                         {
-                            if(era>=5 && Math.Max(road.Half,other.Half)>=7)
-                                RoundedCorner(bend,road,plane,side,gap,era,2*radius);
-                            else CornerPanel(bend,road,plane.Bisect(side).Level(radius),era);
+                            if(primary || radius>0)
+                            {
+                                KeepClear(foot+dt*rightGap);
+                                if(primary)RoundedCorner(bend,road,plane,side,gap,era,rightGap);
+                                else LocalCorner(bend,road,plane,side,gap,era,radius,other.Walk,cosine);
+                            }
+                            else CornerPanel(bend,road,plane.Bisect(side).Level(bevel),era);
                         }
                         Return(bend);
                     }
@@ -640,7 +649,8 @@ namespace Orbis.Flat
             if (rest != polygon) Return(rest);
         }
 
-        void Kerb(List<CityPoint> edge, Road road, Plane plane, int era, in RoundCap cap = default)
+        void Kerb(List<CityPoint> edge, Road road, Plane plane, int era, in RoundCap cap = default,
+            Plane? centreline=null)
         {
             if (edge.Count < 3) return;
             var riser = Rent(); var walk = Rent();
@@ -657,7 +667,7 @@ namespace Orbis.Flat
             {
                 // One connected centreline on each pavement. The clipped polygon
                 // determines how much room is left for opposing foot traffic.
-                TraceWalk(walk, plane.Level(-.49));
+                TraceWalk(walk, (centreline??plane).Level(-.49));
             }
             Return(riser); Return(walk);
         }
