@@ -94,6 +94,7 @@ namespace Orbis.Flat
         {
             ProfileStreetPhase("start");
             using var zone=measureStreet.Auto();
+            double wallStart=rings?.Count>0 ? Time.realtimeSinceStartupAsDouble : 0;
             var next = focus != null ? maps.StreetPlan(focus.Key) : null;
             float ppm = next != null ? CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) : 0;
             if (next == null || ppm < StartPpm || !surface || !composite || !nav.IsFlat || nav.IsAtlas)
@@ -193,7 +194,9 @@ namespace Orbis.Flat
             using (timeWalls.Auto())
             {
                 DrawWalls(maps.SiegeOf(site.Key),dt);
-                DrawHeritage();
+                ProfileStreetPhase("detail");
+                using(timeHeritage.Auto())DrawHeritage();
+                ProfileStreetPhase("heritage");
             }
             ProfileStreetPhase("adjacent");
             using (timeAdjacent.Auto())
@@ -264,6 +267,7 @@ namespace Orbis.Flat
             {
                 commands.Blit(coveredStreets,BuiltinRenderTextureType.CameraTarget,composite,0);
             }
+            if(wallStart!=0 && rings?.Count>0)PrepareWiderWalls(nav,wallStart);
             ProfileStreetPhase("end");
         }
 

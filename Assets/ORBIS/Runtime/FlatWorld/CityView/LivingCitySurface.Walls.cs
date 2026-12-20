@@ -6,6 +6,12 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
+        static readonly Unity.Profiling.ProfilerMarker timeWallSpans=new("ORBIS.Walls.Spans");
+        static readonly Unity.Profiling.ProfilerMarker timeWallJoins=new("ORBIS.Walls.Joins");
+        static readonly Unity.Profiling.ProfilerMarker timeCanal=new("ORBIS.Walls.Canal");
+        static readonly Unity.Profiling.ProfilerMarker timePortals=new("ORBIS.Walls.Portals");
+        static readonly Unity.Profiling.ProfilerMarker timeWallScene=new("ORBIS.Walls.Scene");
+        static readonly Unity.Profiling.ProfilerMarker timeHeritage=new("ORBIS.Walls.Heritage");
         Dictionary<int,Mesh> wallArt => activeArt.Walls;
         List<CityStreetWallPlan> rings,entranceWalls;
         CitySiegeMarks marks;
@@ -88,6 +94,8 @@ namespace Orbis.Flat
                 bool fallen=Fallen(ring);
                 var attacks=Damage(ring);
                 double watch=0;
+                ProfileStreetPhase("detail");
+                using(timeWallSpans.Auto())
                 foreach (var span in ring.Spans)
                 {
                     watch+=span.Length;
@@ -111,8 +119,15 @@ namespace Orbis.Flat
                         if (CityPoint.Distance(gate.Centre,span.Centre)<gate.Width*.5+10) { nearGate=true; break; }
                     if (!nearGate) DrawWatchTower(ring,span,at,rot,tier);
                 }
-                DrawWallJoins(ring,tier,fallen,attacks);
-                DrawCanal(ring,tier,attacks);
+                ProfileStreetPhase("wall-spans");
+                ProfileStreetPhase("detail");
+                using(timeWallJoins.Auto())DrawWallJoins(ring,tier,fallen,attacks);
+                ProfileStreetPhase("wall-joins");
+                ProfileStreetPhase("detail");
+                using(timeCanal.Auto())DrawCanal(ring,tier,attacks);
+                ProfileStreetPhase("canal");
+                ProfileStreetPhase("detail");
+                using(timePortals.Auto())
                 foreach (var gate in ring.Portals)
                 {
                     if(SharedElsewhere(ring,gate.Centre))continue;
@@ -141,12 +156,18 @@ namespace Orbis.Flat
                     DrawWatch(gate,at,rot,tier);
                     if(ring.Rank==0)DrawGateVisits(gate,tier);
                 }
+                ProfileStreetPhase("portals");
             }
-            DrawAssault();
-            DrawMunicipalLights();
-            DrawCountryPost();
-            if(signalGates && PortalsDrawn>0 && plan.Era<4)
-                WatchSound(WatchTone.Bell);
+            ProfileStreetPhase("detail");
+            using(timeWallScene.Auto())
+            {
+                DrawAssault();
+                DrawMunicipalLights();
+                DrawCountryPost();
+                if(signalGates && PortalsDrawn>0 && plan.Era<4)
+                    WatchSound(WatchTone.Bell);
+            }
+            ProfileStreetPhase("wall-scene");
         }
 
         void DrawLeaves(CityStreetWallPlan.Portal gate,Vector3 at,Quaternion rot,int tier,float scale,float t)

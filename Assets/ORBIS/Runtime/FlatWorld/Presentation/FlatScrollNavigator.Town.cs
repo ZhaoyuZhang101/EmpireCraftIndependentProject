@@ -81,11 +81,17 @@ namespace Orbis.Flat
         // The game camera, street buffer and inverse wheel/drag all use this basis.
         internal void TownAxes(Vector3 eastAxis,Vector3 northAxis,Vector3 vertical,float tilt,
             out Vector3 forward,out Vector3 right,out Vector3 up)
+            => TownAxesAtScale(eastAxis,northAxis,vertical,tilt,CityMetresPerTile<=0 ? 0 : pixels/CityMetresPerTile,
+                out forward,out right,out up);
+
+        internal const float TownLevelPpm=4.2f;
+
+        internal static void TownAxesAtScale(Vector3 eastAxis,Vector3 northAxis,Vector3 vertical,float tilt,
+            float ppm,out Vector3 forward,out Vector3 right,out Vector3 up)
         {
             var bearing=northAxis*.92718385f-eastAxis*.3746066f;
             forward=(bearing*Mathf.Sin(tilt)-vertical*Mathf.Cos(tilt)).normalized;
-            float level=CityMetresPerTile<=0 ? 0 :
-                Mathf.SmoothStep(0,1,Mathf.InverseLerp(.75f,4.2f,pixels/CityMetresPerTile));
+            float level=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.75f,TownLevelPpm,ppm));
             var reference=Vector3.LerpUnclamped(northAxis,bearing,level);
             right=Vector3.Cross(reference,forward).normalized;
             up=Vector3.Cross(forward,right);

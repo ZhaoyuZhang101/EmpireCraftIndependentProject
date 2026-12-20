@@ -179,7 +179,7 @@ namespace Orbis.Flat
         // invalidates only stretches containing the changed campaign sector.
         sealed class BendBatch
         {
-            internal int Start,End,Tier,Ready;
+            internal int Start,End,Tier,Ready,Pending;
             internal Vector3 Centre;
             internal float Radius;
             internal ulong Sectors,Damage,HiddenTwins;
@@ -188,6 +188,18 @@ namespace Orbis.Flat
 
         readonly Dictionary<CityStreetWallPlan,List<BendBatch>> wallJoins=new();
         CityStreetCraft wallScratch;
+        // Count only speculative meshes not yet used in a real draw. Repeated
+        // changes of direction cannot fill the cache with unseen districts.
+        internal const int WallReserveLimit=16;
+        int pendingWallModels;
+
+        void ConsumeBend(BendBatch batch,int level)
+        {
+            int bit=1<<level;
+            if((batch.Pending&bit)==0)return;
+            batch.Pending&=~bit;
+            pendingWallModels--;
+        }
 
         partial void BentCurtain(Span span,ref bool handled)=>handled=span.Gate<0;
         partial void CompactGate(CityStreetWallPlan.Portal gate,ref bool compact)=>compact=gate.Compact;
@@ -228,6 +240,7 @@ namespace Orbis.Flat
         {
             for(int i=0;i<batch.Models.Length;i++)
             {
+                ConsumeBend(batch,i);
                 var model=batch.Models[i];
                 if(!model)continue;
                 groups.Remove(model);
@@ -281,28 +294,147 @@ namespace Orbis.Flat
                     (districtOwner??this).modelFrame!=Time.frameCount ? 1 : level;
                 if((batch.Ready&(1<<buildLevel))==0)
                 {
-                    BuiltModel();
-                    // Adjoining districts upload sequentially on the camera
-                    // thread. No mesh retains the previous batch's lists.
-                    var owner=districtOwner??this;
-                    var sweep=new CityWallSweep(tier,region,buildLevel==1,owner.wallScratch??=new CityStreetCraft());
-                    int n=ring.Spans.Count;
-                    bool Joined(Span s)=>s.Gate<0 && !SharedElsewhere(ring,s.Centre) && ring.SpanStage(s,attacks)==0;
-                    for(int i=batch.Start;i<batch.End;i++)
-                    {
-                        var s=ring.Spans[i];
-                        if(!Joined(s))continue;
-                        sweep.Add(ring.Spans,i,!Joined(ring.Spans[(i+n-1)%n]),!Joined(ring.Spans[(i+1)%n]));
-                    }
-                    batch.Models[buildLevel]=sweep.Finish();
-                    // Bound retained storage per camera to roughly one MiB.
-                    if(owner.wallScratch.VertexCapacity>32768)owner.wallScratch=null;
-                    batch.Ready|=1<<buildLevel;
+                    BuildBend(ring,batch,tier,attacks,buildLevel);
                     if(warming)return true;
                 }
-                if(!warming)Enqueue(batch.Models[level],Matrix4x4.identity);
+                if(!warming)
+                {
+                    ConsumeBend(batch,level);
+                    Enqueue(batch.Models[level],Matrix4x4.identity);
+                }
             }
             return false;
+        }
+
+        static readonly Unity.Profiling.ProfilerMarker makeBend=new("ORBIS.Walls.BuildStretch");
+        static readonly Unity.Profiling.ProfilerMarker reserveWall=new("ORBIS.Walls.Prepare");
+
+        void BuildBend(CityStreetWallPlan ring,BendBatch batch,int tier,CitySiegeMarks attacks,int level)
+        {
+            using var timing=makeBend.Auto();
+            BuiltModel();
+            ProfileStreetPhase("bend-built");
+            // Adjoining districts upload sequentially on the camera thread.
+            // No mesh retains the previous batch's lists.
+            var owner=districtOwner??this;
+            var sweep=new CityWallSweep(tier,region,level==1,owner.wallScratch??=new CityStreetCraft());
+            int n=ring.Spans.Count;
+            bool Joined(Span s)=>s.Gate<0 && !SharedElsewhere(ring,s.Centre) && ring.SpanStage(s,attacks)==0;
+            for(int i=batch.Start;i<batch.End;i++)
+            {
+                var s=ring.Spans[i];
+                if(!Joined(s))continue;
+                sweep.Add(ring.Spans,i,!Joined(ring.Spans[(i+n-1)%n]),!Joined(ring.Spans[(i+1)%n]));
+            }
+            batch.Models[level]=sweep.Finish();
+            // Bound retained storage per camera to roughly one MiB.
+            if(owner.wallScratch.VertexCapacity>32768)owner.wallScratch=null;
+            batch.Ready|=1<<level;
+        }
+
+        // Invert CityStreetFrame.Visible for this camera direction. Larger
+        // scales enter the expanding viewport first. The actual draw pass
+        // still checks the live centre, tilt, ownership and damage.
+        float WallEntry(Vector3 centre,float radius,Vector3 right,Vector3 up)
+        {
+            var p=centre-frame.Centre;
+            float x=Mathf.Abs(Vector3.Dot(p,right))-radius;
+            float y=Mathf.Abs(Vector3.Dot(p,up))-radius;
+            return Mathf.Min(x<=0 ? float.MaxValue : frame.Viewport.width*.5f/x,
+                y<=0 ? float.MaxValue : frame.Viewport.height*.5f/y);
+        }
+
+        // An outward wheel can reveal a whole row of bends and banks in
+        // one tick. Only the focus uses a spare upload, after live work.
+        // Leave stationary cameras, sieges and already busy frames alone.
+        void PrepareWiderWalls(FlatScrollNavigator nav,double started)
+        {
+            if(pendingWallModels>=WallReserveLimit ||
+                modelFrame==Time.frameCount || detailFrame==Time.frameCount ||
+                districtOwner!=null || hiddenTwins!=0 || marks!=null || Engaged ||
+                Time.unscaledDeltaTime>1f/60 || Time.realtimeSinceStartupAsDouble-started>.004)return;
+            float widening=nav.StreetZoomOutRatio;
+            if(widening<=1.01f)return;
+            using var timing=reserveWall.Auto();
+            ProfileStreetPhase("detail");
+            // Anticipate continued wheel motion but never scan beyond four
+            // screen widths, nor below the map handoff or canal cut-off.
+            float floor=Mathf.Max(StartPpm,frame.PixelsPerMetre/Mathf.Min(4f,1+3*(widening-1)));
+            // The view rolls back toward north as we leave street scale.
+            // Sample its basis once at each detail band, without changing
+            // the live navigator or any of the draw pass visibility tests.
+            bool rolls=floor<FlatScrollNavigator.TownLevelPpm;
+            Vector3 edgeRight=default,edgeUp=default,farRight=default,farUp=default;
+            if(rolls)
+            {
+                var east=frame.ChartEast;
+                var north=Vector3.Cross(east,Vector3.up);
+                FlatScrollNavigator.TownAxesAtScale(east,north,Vector3.up,nav.StreetTilt,DetailExitPpm,
+                    out _,out edgeRight,out edgeUp);
+                FlatScrollNavigator.TownAxesAtScale(east,north,Vector3.up,nav.StreetTilt,(StartPpm+CanalStartPpm)*.5f,
+                    out _,out farRight,out farUp);
+            }
+            float Forecast(Vector3 centre,float radius)
+            {
+                float at=WallEntry(centre,radius,frame.Right,frame.Up);
+                if(!rolls || at>FlatScrollNavigator.TownLevelPpm)return at;
+                float near=WallEntry(centre,radius,edgeRight,edgeUp);
+                return near>DetailExitPpm ? near : Mathf.Min(DetailExitPpm,WallEntry(centre,radius,farRight,farUp));
+            }
+            float first=floor;
+            BendBatch bend=null;
+            CityStreetWallPlan source=null;
+            int level=0;
+            foreach(var ring in rings)
+            {
+                if(Fallen(ring) || Damage(ring)!=null || !wallJoins.TryGetValue(ring,out var batches))continue;
+                int tier=Tier(ring);
+                foreach(var b in batches)
+                {
+                    if(b.Ready==3 || b.Damage!=0 || b.HiddenTwins!=0 || b.Ready!=0 && b.Tier!=tier)continue;
+                    float at=Forecast(b.Centre,b.Radius);
+                    bool fine=finest && at>DetailExitPpm && (b.Ready&2)==0;
+                    if(!fine)
+                    {
+                        if((b.Ready&1)!=0)continue;
+                        if(finest)at=Mathf.Min(at,DetailExitPpm);
+                    }
+                    if(at<=first || at>=frame.PixelsPerMetre)continue;
+                    first=at;
+                    source=ring;
+                    bend=b;
+                    level=fine?1:0;
+                }
+            }
+            DitchGroup bank=null;
+            if(groupedBanks && CityWatchPresentation.CanalBanks && frame.PixelsPerMetre>CanalStartPpm)
+                foreach(var b in ditchGroups)
+                {
+                    if(b.Model)continue;
+                    float at=Forecast(b.Centre,b.Radius);
+                    if(at<CanalStartPpm || at<=first || at>=frame.PixelsPerMetre)continue;
+                    first=at;
+                    bank=b;
+                }
+            if(bank!=null)
+            {
+                bank.Model=BuildCanalGroup(bank);
+                bank.Pending=true;
+                pendingWallModels++;
+                ProfileStreetPhase("bank-prepared");
+            }
+            else if(bend!=null)
+            {
+                bend.Tier=Tier(source);
+                BuildBend(source,bend,bend.Tier,null,level);
+                if(bend.Models[level])
+                {
+                    bend.Pending|=1<<level;
+                    pendingWallModels++;
+                }
+                ProfileStreetPhase("bend-prepared");
+            }
+            ProfileStreetPhase("wall-reserve");
         }
 
         partial void ReleaseWallJoins()

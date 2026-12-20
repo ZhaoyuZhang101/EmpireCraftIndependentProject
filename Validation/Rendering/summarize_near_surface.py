@@ -73,6 +73,8 @@ def report_peak_phases(path, begin=0, end=None):
     components("paving", ("StageOutfitsMs", "EntranceMs", "MakePavingMs", "BridgeCastersMs",
                           "UploadPavingMs", "ReserveWalkMs"))
     components("scene", ("BeginPeopleMs", "StreetLifeMs"))
+    components("walls", ("WallSpansMs", "WallJoinsMs", "CanalMs", "PortalsMs", "WallSceneMs", "HeritageMs"))
+    components("after drawing", ("WallReserveMs",))
     components("walk", ("SurveyWalkMs", "WalkSelectMs", "WalkInstallMs", "WalkStepMs"))
     components("ride", ("FieldHandsMs", "TransitStepMs"))
     if int(row.get("WalkGraphs", 0)):

@@ -15,6 +15,7 @@ namespace Orbis.Flat
         Mesh[] houses => activeArt.Houses;
         Mesh[] villageHouses {get=>activeArt.Rural; set=>activeArt.Rural=value;}
         CityStreetHouses.Region region;
+        const float DetailExitPpm=2.25f;
         bool finest, primeDetail, drewLots;
         int modelFrame = -1;
         readonly HashSet<Mesh> warmedFacades=new();
@@ -140,7 +141,7 @@ namespace Orbis.Flat
                 !frame.Visible(P(OpenRoom.Centre),(float)(OpenRoom.Width+OpenRoom.Depth)))) CloseRoom();
             // Use the same variant and envelope on both sides of the switch. Hysteresis
             // keeps roof detail from blinking when the wheel spring comes to rest.
-            finest = frame.PixelsPerMetre > (finest ? 2.25f : 2.65f);
+            finest = frame.PixelsPerMetre > (finest ? DetailExitPpm : 2.65f);
             var owner = districtOwner ?? this;
             // The opacity ramp is time based. Waiting for 100% can leave a
             // fast camera no spare frames to prepare the bends behind the

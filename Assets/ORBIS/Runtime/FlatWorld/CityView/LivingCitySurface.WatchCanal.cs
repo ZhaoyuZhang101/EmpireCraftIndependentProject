@@ -20,8 +20,11 @@ namespace Orbis.Flat
             public Vector3 Centre;
             public float Radius;
             public Mesh Model;
+            public bool Pending;
         }
 
+        static readonly Unity.Profiling.ProfilerMarker makeBank=new("ORBIS.Walls.BuildBank");
+        const float CanalStartPpm=1.95f;
         readonly List<DitchGroup> ditchGroups=new(12);
         CityWatchCanal ditch;
         int ditchTier, watchNeighbours;
@@ -85,6 +88,7 @@ namespace Orbis.Flat
             if(CanalReady && ditch.Banks.Count>0)RootRevision++;
             foreach(var group in ditchGroups)
             {
+                if(group.Pending)pendingWallModels--;
                 if(!group.Model)continue;
                 groups.Remove(group.Model);
                 ReleaseModel(group.Model);
@@ -105,7 +109,7 @@ namespace Orbis.Flat
                 if(ditch!=null)ResetCanal();
                 return;
             }
-            if(frame.PixelsPerMetre<1.95f)return;
+            if(frame.PixelsPerMetre<CanalStartPpm)return;
             int reservations=WatchNeighbours();
             if(ditch!=null && (watchNeighbours!=reservations || ditchTier!=tier))ResetCanal();
             if(ditch==null)
@@ -149,8 +153,12 @@ namespace Orbis.Flat
                 if(!group.Model)
                 {
                     if(builds--<=0)continue;
-                    BuiltModel();
                     group.Model=BuildCanalGroup(group);
+                }
+                if(group.Pending)
+                {
+                    group.Pending=false;
+                    pendingWallModels--;
                 }
                 Enqueue(group.Model,Matrix4x4.identity);
                 CanalBanksDrawn+=group.Count;
@@ -192,7 +200,12 @@ namespace Orbis.Flat
 
         Mesh BuildCanalGroup(DitchGroup group)
         {
-            var craft=new CityStreetCraft();
+            using var timing=makeBank.Auto();
+            BuiltModel();
+            ProfileStreetPhase("bank-built");
+            // Focus-only bank meshes upload sequentially with the ramparts.
+            var craft=wallScratch??=new CityStreetCraft();
+            craft.Clear();
             var (stone,baseStone,cap)=CityStreetRampartArt.Palette(region);
             void Surface(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 up,int colour)
             {
@@ -256,7 +269,9 @@ namespace Orbis.Flat
                     Surface(At(p,.02,.021f),At(p,.98,.021f),At(p,.98,.187f),At(p,.02,.187f),tangent,baseStone);
                 }
             }
-            return craft.Finish("Town · revetted moat");
+            var model=craft.Finish("Town · revetted moat");
+            if(craft.VertexCapacity>32768)wallScratch=null;
+            return model;
         }
     }
 }

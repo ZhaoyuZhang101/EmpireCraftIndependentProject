@@ -79,6 +79,8 @@ namespace Orbis.Flat
         {
             internal long total,adjacent,plants,walk,ride,bytes,tree,grass,wild;
             internal long paving,scene,buildings,walls;
+            internal long wallSpans,wallJoins,canal,portals,wallScene,heritage,wallReserve;
+            internal int bendsBuilt,banksBuilt,bendsPrepared,banksPrepared,wallPending;
             internal long townStart,townEnd,preparation,sheets,focus,present,labels,joins,roads,parties,armies,hud;
             // Absolute offsets within one game frame. A camera can be skipped
             // or render twice in the Editor, so record the number of passes.
@@ -111,9 +113,10 @@ namespace Orbis.Flat
                 "TownSetupMs,SurveysMs,BackgroundMs,HabitatMs,VisibilityMs,FocusTownMs,EvolutionMs,HouseholdsMs,GatheringMs,TownViewsMs," +
                 "BattleHudMs,EndPinsMs,StreetControlsMs,CityInfoMs,MeetTrunksMs,SeamFitMs,FrontageMs,"+
                 "StageOutfitsMs,EntranceMs,MakePavingMs,BridgeCastersMs,UploadPavingMs,ReserveWalkMs,BeginPeopleMs,StreetLifeMs,SurveyWalkMs,WalkStepMs,FieldHandsMs,TransitStepMs,"+
-                "WalkSelectMs,WalkInstallMs,WalkGraphs,SurveyedRows,PreparedSlices,PreparedPairs,WalkNodes,FirstSearches,FrameCollections";
+                "WalkSelectMs,WalkInstallMs,WalkGraphs,SurveyedRows,PreparedSlices,PreparedPairs,WalkNodes,FirstSearches,FrameCollections,"+
+                "WallSpansMs,WallJoinsMs,CanalMs,PortalsMs,WallSceneMs,HeritageMs,WallReserveMs,BendsBuilt,BanksBuilt,BendsPrepared,BanksPrepared,WallPending";
             internal string Csv=>FormattableString.Invariant(
-                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending},{StreetStartMs:F4},{StreetEndMs:F4},{CullMs:F4},{RenderedMs:F4},{AfterRenderMs:F4},{cameraPasses},{Ms(paving):F4},{Ms(scene):F4},{Ms(buildings):F4},{Ms(walls):F4},{Ms(townStart):F4},{Ms(townEnd):F4},{Ms(preparation):F4},{Ms(sheets):F4},{Ms(focus):F4},{Ms(present):F4},{Ms(labels):F4},{Ms(joins):F4},{Ms(roads):F4},{Ms(parties):F4},{Ms(armies):F4},{Ms(hud):F4},{revised},{Ms(corridor):F4},{Ms(farm):F4},{Ms(approach):F4},{Ms(fit):F4},{Ms(river):F4},{Ms(build):F4},{Ms(collector):F4},{Ms(publish):F4},{Ms(freight):F4},{Ms(slowLink):F4},{linkA},{linkB},{Ms(townSetup):F4},{Ms(surveys):F4},{Ms(background):F4},{Ms(habitat):F4},{Ms(visibility):F4},{Ms(focusTown):F4},{Ms(evolution):F4},{Ms(households):F4},{Ms(gathering):F4},{Ms(views):F4},{Ms(battleHud):F4},{Ms(endPins):F4},{Ms(controls):F4},{Ms(cityInfo):F4},{Ms(trunks):F4},{Ms(seamFit):F4},{Ms(frontage):F4},{Ms(stageOutfits):F4},{Ms(entrance):F4},{Ms(makePaving):F4},{Ms(bridgeCasters):F4},{Ms(uploadPaving):F4},{Ms(reserveWalk):F4},{Ms(beginPeople):F4},{Ms(streetLife):F4},{Ms(surveyWalk):F4},{Ms(walkStep):F4},{Ms(fieldHands):F4},{Ms(transitStep):F4},{walkSelect:F4},{walkInstall:F4},{walkGraphs},{walkRows},{walkSlices},{walkPairs},{walkNodes},{firstSearches},{collections}");
+                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending},{StreetStartMs:F4},{StreetEndMs:F4},{CullMs:F4},{RenderedMs:F4},{AfterRenderMs:F4},{cameraPasses},{Ms(paving):F4},{Ms(scene):F4},{Ms(buildings):F4},{Ms(walls):F4},{Ms(townStart):F4},{Ms(townEnd):F4},{Ms(preparation):F4},{Ms(sheets):F4},{Ms(focus):F4},{Ms(present):F4},{Ms(labels):F4},{Ms(joins):F4},{Ms(roads):F4},{Ms(parties):F4},{Ms(armies):F4},{Ms(hud):F4},{revised},{Ms(corridor):F4},{Ms(farm):F4},{Ms(approach):F4},{Ms(fit):F4},{Ms(river):F4},{Ms(build):F4},{Ms(collector):F4},{Ms(publish):F4},{Ms(freight):F4},{Ms(slowLink):F4},{linkA},{linkB},{Ms(townSetup):F4},{Ms(surveys):F4},{Ms(background):F4},{Ms(habitat):F4},{Ms(visibility):F4},{Ms(focusTown):F4},{Ms(evolution):F4},{Ms(households):F4},{Ms(gathering):F4},{Ms(views):F4},{Ms(battleHud):F4},{Ms(endPins):F4},{Ms(controls):F4},{Ms(cityInfo):F4},{Ms(trunks):F4},{Ms(seamFit):F4},{Ms(frontage):F4},{Ms(stageOutfits):F4},{Ms(entrance):F4},{Ms(makePaving):F4},{Ms(bridgeCasters):F4},{Ms(uploadPaving):F4},{Ms(reserveWalk):F4},{Ms(beginPeople):F4},{Ms(streetLife):F4},{Ms(surveyWalk):F4},{Ms(walkStep):F4},{Ms(fieldHands):F4},{Ms(transitStep):F4},{walkSelect:F4},{walkInstall:F4},{walkGraphs},{walkRows},{walkSlices},{walkPairs},{walkNodes},{firstSearches},{collections},{Ms(wallSpans):F4},{Ms(wallJoins):F4},{Ms(canal):F4},{Ms(portals):F4},{Ms(wallScene):F4},{Ms(heritage):F4},{Ms(wallReserve):F4},{bendsBuilt},{banksBuilt},{bendsPrepared},{banksPrepared},{wallPending}");
         }
         internal sealed class StreetMeter:IDisposable
         {
@@ -273,6 +276,7 @@ namespace Orbis.Flat
                 result.terrain=nav.TerrainTris;
                 result.releases=street?.releasedThisFrame??0;
                 result.pending=street?.pendingDestroy.Count??0;
+                result.wallPending=street?.pendingWallModels??0;
                 sample=default;
                 firstStep=false;
                 return result;
@@ -309,6 +313,19 @@ namespace Orbis.Flat
                     case "reserve-walk":sample.reserveWalk+=t-detail;break;
                     case "begin-people":sample.beginPeople+=t-detail;break;
                     case "street-life":sample.streetLife+=t-detail;break;
+                    case "wall-spans":sample.wallSpans+=t-detail;break;
+                    case "wall-joins":sample.wallJoins+=t-detail;break;
+                    case "canal":sample.canal+=t-detail;break;
+                    case "portals":sample.portals+=t-detail;break;
+                    case "wall-scene":sample.wallScene+=t-detail;break;
+                    case "heritage":sample.heritage+=t-detail;break;
+                    // The spare upload comes after drawing. It is part of
+                    // CityTickMs and never part of the visible WallsMs.
+                    case "wall-reserve":sample.wallReserve+=t-detail;break;
+                    case "bend-built":sample.bendsBuilt++;break;
+                    case "bank-built":sample.banksBuilt++;break;
+                    case "bend-prepared":sample.bendsPrepared++;break;
+                    case "bank-prepared":sample.banksPrepared++;break;
                     case "survey-walk":sample.surveyWalk+=t-detail;break;
                     case "walk-step":
                         sample.walkStep+=t-detail;
@@ -618,6 +635,17 @@ namespace Orbis.Flat
                 Report($"DRIVE {target.Key} {target.Population} {tag} frames={count} ppm={scales[at]:F1}..{scales[at+count-1]:F1} fps={1000/dt.Average():F1} p50={dt[count/2]:F2} p95={dt[count*95/100]:F2} p99={dt[count*99/100]:F2} max={dt.Last():F2}@{worst} >16.67={dt.Count(x=>x>1000.0/60)} >33.33={dt.Count(x=>x>1000.0/30)} >47={dt.Count(x=>x>47)}");
             }
             Leg("wheel-in",0,leg); Leg("pan",leg,pan); Leg("wheel-out",leg+pan,leg);
+            var retreat=streets.Skip(leg+pan).ToArray();
+            Report($"WALL-RETREAT site={target.Key} bends={retreat.Sum(x=>x.bendsPrepared)}/{retreat.Sum(x=>x.bendsBuilt)} "+
+                $"banks={retreat.Sum(x=>x.banksPrepared)}/{retreat.Sum(x=>x.banksBuilt)} "+
+                $"queuedPeak={retreat.Max(x=>x.wallPending)} end={retreat.Last().wallPending} "+
+                $"sparePeakMs={retreat.Max(x=>x.wallReserve)*1000.0/Clock.Frequency:F3}");
+            Check(streets.All(x=>x.bendsPrepared+x.banksPrepared<=Math.Min(1,x.count) &&
+                x.bendsPrepared<=x.bendsBuilt && x.banksPrepared<=x.banksBuilt &&
+                (uint)x.wallPending<=LivingCitySurface.WallReserveLimit),
+                "a spare wall upload exceeded the frame allowance");
+            Check(ids[n-1]>=0 || streets[n-1].wallPending==0,
+                "unseen ramparts or banks remained in the cache after leaving the street");
             int hidden=Array.FindIndex(ids,leg+pan,key=>key<0);
             if(hidden>0)
             {
