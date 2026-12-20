@@ -77,7 +77,7 @@ namespace Orbis.Flat
                 // The paid alignment can end at the printed sheet boundary
                 // partway down a long, split founding trunk.
                 foreach(var road in map.streets)
-                    if(map.layout.SurveyedOutlet(road.Edge,out var tip))Inspect(road.A,road.B,tip);
+                    if(road.Reserved && map.layout.SurveyedOutlet(road.Edge,out var tip))Inspect(road.A,road.B,tip);
                 foreach(var pair in region.OutletTips)
                 {
                     var e=region.Streets[pair.Key];

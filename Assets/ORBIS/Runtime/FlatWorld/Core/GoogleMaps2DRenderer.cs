@@ -44,7 +44,7 @@ namespace Orbis.Flat
             if(audit.Parcels.Length!=layout.Lots.Count)throw new ArgumentException("Survey does not match parcel layout");
             SurveyDistricts();
             var graph=city.Graph;
-            streets=CityStreetInk.Trace(graph,true);
+            streets=CityStreetInk.Trace(graph,true,layout);
             walls=CityStreetWallPlan.Build(city,true);
             if(city.Era>=4 && !city.Site.UnwalledVillage)trams=layout.LightRail(city);
             rings=new bool[graph.Edges.Count];

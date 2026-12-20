@@ -166,7 +166,8 @@ internal static class CountryRegression
             if(++fail<18)Console.WriteLine(why);
         }
         int served=0,ruralAddresses=0,doors=0,backwards=0;
-        int paths=0,courts=0;
+        int paths=0,courts=0,surveyedTails=0,partialTails=0;
+        double unbuilt=0;
         void CheckFrontages(CityGrowth city,CityLayout layout)
         {
             var g=city.Graph;
@@ -181,6 +182,12 @@ internal static class CountryRegression
                 {
                     if(!e.Alive || e.Bridge || e.Class==StreetClass.Rail)continue;
                     var a=g.PA(e);var b=g.PB(e);
+                    if(layout.OutletSegment(e.Id,a,b,out _,out var start,out var end))
+                    {
+                        if(!a.Equals(start))b=start;
+                        else if(!b.Equals(end))a=end;
+                        else continue;
+                    }
                     if(Math.Abs(CityPoint.Dot(home.Axis,(b-a).Normalized))<.9999)continue;
                     double d=CityGeometry.SegmentDistance(home.Centre,a,b,out double t);
                     var foot=CityPoint.Lerp(a,b,t);
@@ -321,6 +328,13 @@ internal static class CountryRegression
             var fieldsAt=map.Lots.Where(l=>l.Zone==CityZone.Field || l.Zone==CityZone.Park)
                 .Select(l=>(l.Outline,d:l.Outline.Min(Distance))).ToArray();
             int changed=map.FinishApproaches(city);
+            foreach(var e in g.Edges)
+            {
+                if(!e.Alive || !map.OutletSegment(e.Id,g.PA(e),g.PB(e),out _,out var startPoint,out var endPoint))continue;
+                Check(e.Class==StreetClass.Trunk && !e.Bridge && e.Era==0,"survey swallowed a lane or bridge");
+                surveyedTails++;unbuilt+=(endPoint-startPoint).Length;
+                if(!startPoint.Equals(g.PA(e)) || !endPoint.Equals(g.PB(e)))partialTails++;
+            }
             edits+=changed;
             villages++;
             string tag=$"published village {trade}/{seed}";
@@ -366,6 +380,8 @@ internal static class CountryRegression
         }
         Console.WriteLine($"Village lanes in {villages} surveys revised={edits}, metres={beforeMetres:F0}->{afterMetres:F0} shortened={saved} unsupported={unsupported} new loops={loops}");
         Console.WriteLine($"Published field and pasture grants checked={fieldsChecked} road intrusions={intrusions}");
+        Console.WriteLine($"Reserved market approaches={surveyedTails} partial={partialTails} metres={unbuilt:F1}");
+        Check(surveyedTails>villages && partialTails>0 && unbuilt>villages*100,"unserved market trunk shown as a through road");
         Check(fieldsChecked>villages && intrusions==0,"published road runs through a cultivated strip");
         Check(loops>0,"no court ever closed behind a mature row of houses");
         Check(unsupported==0 && saved>=villages/2 && afterMetres<beforeMetres*.68,"unsupported lane ends beyond working holdings");

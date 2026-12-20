@@ -41,7 +41,7 @@ namespace Orbis.Flat
             }
             void Serve(StreetEdge street,double at,double run)
             {
-                if(street?.Class!=StreetClass.Lane)return;
+                if(street==null || street.Class is not (StreetClass.Lane or StreetClass.Trunk))return;
                 double span=(graph.PB(street)-graph.PA(street)).Length;
                 var old=access[street.Id];
                 access[street.Id]=(Math.Min(old.used?old.fromA:span,at*span-run),
@@ -108,6 +108,7 @@ namespace Orbis.Flat
                 }
             }
             changed+=JoinWorkingYards(city);
+            if(city.Era>=4)ReserveFarmOutlets(city,access);
             if(changed!=0)
             {
                 city.ReshapedFrontage=true;

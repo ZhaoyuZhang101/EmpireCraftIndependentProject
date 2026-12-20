@@ -32,6 +32,46 @@ internal static class CityAtlasRegression
     {
         foreach(bool reverse in new[]{false,true})
         {
+            var site=new CitySite{Terrain=new Bend(),HalfExtent=450,RuralStage=1,Trade=CountryTrade.Grain};
+            var city=new CityGrowth(site){Era=5};
+            var g=city.Graph;
+            var east=new CityPoint(1,0);
+            int Route(CityPoint tip)=>g.Insert(reverse?tip:default,reverse?default:tip,StreetClass.Trunk,0).Single();
+            int west=Route(east*(-230)),eastId=Route(east*230);
+            g.Insert(default,east.Perp*38,StreetClass.Lane,0);
+            var fields=new CityLayout();
+            var centre=new CityPoint(63,14);
+            var grant=new CityLot{Zone=CityZone.Tribe,Outline=CityGeometry.Quad(centre,east,8,7).ToList()};
+            grant.Buildings.Add(new CityBuilding{Centre=centre,Axis=east,Width=10,Depth=9,
+                Footprint=CityGeometry.Quad(centre,east,5,4.5)});
+            fields.Lots.Add(grant);
+            fields.FinishApproaches(city);
+            var before=g.Encode();
+            foreach(int id in new[]{west,eastId})
+            {
+                var edge=g.Edges[id];
+                Expect(edge.Alive && fields.OutletSegment(id,g.PA(edge),g.PB(edge),out _,out _,out _),
+                    "market route lost its reserved end");
+            }
+            var trace=CityStreetInk.Trace(g,true,fields);
+            Expect(trace.Any(s=>s.Edge==eastId && !s.Reserved && CityGeometry.SegmentDistance(centre,s.A,s.B,out _)<14.1) &&
+                trace.Any(s=>s.Edge==west && s.Reserved && (s.B-s.A).Length>200),"field road lost its last doorstep");
+            var paid=new[]{east*230};
+            byte[] Map(CityPoint[] opened)=>CityMapRaster.Render(city,fields,256,256,true,openOutlets:opened);
+            var closedMap=Map(null);var paidMap=Map(paid);
+            bool Diff(int x)
+            {
+                int i=4*(128*256+128+x/2);
+                return closedMap[i]!=paidMap[i] || closedMap[i+1]!=paidMap[i+1];
+            }
+            Expect(!Diff(-182) && !Diff(60) && Diff(182) && Map(null).SequenceEqual(closedMap),
+                "paid approach switched the opposite door or left a stray branch");
+            Expect(g.Connected(g.FindNode(default,.01),g.FindNode(east*230,.01)) &&
+                g.Connected(g.FindNode(default,.01),g.FindNode(east*(-230),.01)) &&
+                before.SequenceEqual(g.Encode()),"the paid market route was cut out of the graph");
+        }
+        foreach(bool reverse in new[]{false,true})
+        {
             var city=new CityGrowth(new CitySite{Terrain=new Bend(),HalfExtent=480}){Era=5};
             var g=city.Graph;
             var axis=new CityPoint(1,0);

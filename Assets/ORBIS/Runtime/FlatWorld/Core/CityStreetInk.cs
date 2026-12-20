@@ -29,14 +29,24 @@ namespace Orbis.Flat
             public readonly CityPoint A, B;
             public readonly StreetClass Class;
             public readonly int Edge;
-            public Segment(CityPoint a, CityPoint b, StreetClass kind,int edge) { A=a; B=b; Class=kind; Edge=edge; }
+            public readonly bool Reserved;
+            public Segment(CityPoint a, CityPoint b, StreetClass kind,int edge,bool reserved=false)
+            { A=a; B=b; Class=kind; Edge=edge; Reserved=reserved; }
         }
 
         // Trim degree-two bends only. Quadratic fillets fit inside the reserved
         // verge, and an actual T, bridge or gate keeps its surveyed anchor.
-        internal static List<Segment> Trace(CityStreetGraph g, bool detail)
+        internal static List<Segment> Trace(CityStreetGraph g, bool detail,CityLayout layout=null)
         {
             var result = new List<Segment>(g.Edges.Count);
+            void Add(CityPoint a,CityPoint b,StreetClass kind,int id)
+            {
+                if(layout==null || !layout.OutletSegment(id,a,b,out _,out var start,out var end))
+                {result.Add(new Segment(a,b,kind,id));return;}
+                if(!a.Equals(start))result.Add(new Segment(a,start,kind,id));
+                result.Add(new Segment(start,end,kind,id,true));
+                if(!b.Equals(end))result.Add(new Segment(end,b,kind,id));
+            }
             var trim = new double[g.Nodes.Count];
             foreach (var n in g.Nodes)
             {
@@ -68,7 +78,7 @@ namespace Orbis.Flat
                 {
                     double t = i*.2;
                     var next = CityPoint.Lerp(CityPoint.Lerp(p,n.P,t),CityPoint.Lerp(n.P,q,t),t);
-                    result.Add(new Segment(prev,next,a.Class,i<3?a.Id:b.Id));
+                    Add(prev,next,a.Class,i<3?a.Id:b.Id);
                     prev = next;
                 }
             }
@@ -77,7 +87,7 @@ namespace Orbis.Flat
                 if (!e.Alive || !detail && e.Class < StreetClass.Arterial) continue;
                 var a = g.PA(e); var b = g.PB(e);
                 var axis = (b-a).Normalized;
-                result.Add(new Segment(a+axis*trim[e.A],b-axis*trim[e.B],e.Class,e.Id));
+                Add(a+axis*trim[e.A],b-axis*trim[e.B],e.Class,e.Id);
             }
             return result;
         }
@@ -88,7 +98,7 @@ namespace Orbis.Flat
         {
             var survey = city.Site.Terrain as ICityGroundLimits;
             var g = city.Graph;
-            var lines = Trace(g,detail);
+            var lines = Trace(g,detail,layout);
             bool Pending(int id)
             {
                 if(layout==null || !layout.SurveyedOutlet(id,out var tip))return false;
@@ -109,7 +119,7 @@ namespace Orbis.Flat
                 foreach (var s in lines)
                 {
                     if (s.Class != cls) continue;
-                    bool pending=Pending(s.Edge);
+                    bool pending=s.Reserved && Pending(s.Edge);
                     // Regional textures are mipmapped far below their first
                     // resolution. A broad amber line survives that reduction
                     // as a false motorway. Print survey marks on details only.

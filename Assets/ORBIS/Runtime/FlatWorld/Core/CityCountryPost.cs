@@ -114,10 +114,14 @@ namespace Orbis.Flat
                 if(span<12 || CityGeometry.SegmentDistance(origin,a,b,out _)>limit+10)continue;
                 var u=d*(1/span);
                 double verge=graph.PavedHalfWidth(edge.Class);
+                bool reserved=OutletSegment(id,a,b,out _,out var start,out var end);
                 int steps=Math.Max(1,(int)Math.Floor(span/9));
                 for(int k=0;k<steps;k++)
                 {
                     var point=a+u*((k+.5)*span/steps);
+                    // The watch must reach the entrance on a built portion
+                    // of the local road even after a regional link closes.
+                    if(reserved && CityGeometry.SegmentDistance(point,start,end,out _)<3)continue;
                     double dist=(point-origin).Length;
                     if(dist<minimum || dist>limit)continue;
                     if(++examined>768)return;

@@ -36,7 +36,7 @@ namespace Orbis.Flat
                         foreach(var seg in map.streets)
                         {
                             if(seg.Class!=kind)continue;
-                            if(map.layout.SurveyedOutlet(seg.Edge,out var tip) && Pending(tip))
+                            if(seg.Reserved && map.layout.SurveyedOutlet(seg.Edge,out var tip) && Pending(tip))
                             {PlotSurvey(seg.A,seg.B,rim);continue;}
                             bool main=map.rings[seg.Edge] || kind==StreetClass.Expressway;
                             int rgb=main?(rim?0xDDA367:0xFCD6A4):rim?0xBDC4CA:0xFFFFFF;
@@ -49,7 +49,7 @@ namespace Orbis.Flat
                     foreach(var seg in map.streets)
                     {
                         if(seg.Class==StreetClass.Rail || seg.Class==StreetClass.Lane && LogicalScale<.65)continue;
-                        if(map.layout.SurveyedOutlet(seg.Edge,out var tip) && Pending(tip))continue;
+                        if(seg.Reserved && map.layout.SurveyedOutlet(seg.Edge,out var tip) && Pending(tip))continue;
                         double radius=radii[(int)seg.Class];
                         float live=observed!=null && seg.Edge<observed.Length?observed[seg.Edge]:0;
                         Line(seg.A,seg.B,Math.Max(.63*design,radius*.67),
