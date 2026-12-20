@@ -56,31 +56,42 @@ namespace Orbis.Flat
             const int Side=128,Pitch=8;
             const byte Surveyed=1,NoSea=2,NoRiver=4;
             static readonly float BankMargin=FlatWaterGeometry.SurveyBank;
-            byte[] panels;
+            byte[] panels,districtPanels,outerPanels;
 
             byte Panel(double x,double y)
             {
-                int i=(int)Math.Floor(x/Pitch)+Side/2,j=(int)Math.Floor(y/Pitch)+Side/2;
-                if((uint)i>=Side || (uint)j>=Side)return 0;
+                // The 8 m neighbourhood ends just 512 m from the centre.
+                // Bound the suburbs with two more 16 KiB negative caches.
+                // Any square near a bank still takes the exact point query.
+                double radius=Math.Max(Math.Abs(x),Math.Abs(y));
+                if(radius<Side*Pitch*.5)return Lookup(ref panels,Pitch,x,y);
+                if(radius<Side*Pitch*2)return Lookup(ref districtPanels,Pitch*4,x,y);
+                if(radius<Side*Pitch*8)return Lookup(ref outerPanels,Pitch*16,x,y);
+                return 0;
+            }
+
+            byte Lookup(ref byte[] cache,int pitch,double x,double y)
+            {
+                int i=(int)Math.Floor(x/pitch)+Side/2,j=(int)Math.Floor(y/pitch)+Side/2;
                 // Lazy allocation leaves an unvisited town's survey small.
                 // Races compute the same byte from immutable source data.
-                var data=panels??=new byte[Side*Side];
+                var data=cache??=new byte[Side*Side];
                 int index=j*Side+i;
                 byte result=data[index];
                 if(result!=0)return result;
-                result=SurveyPanel((i-Side/2+.5)*Pitch,(j-Side/2+.5)*Pitch);
+                result=SurveyPanel((i-Side/2+.5)*pitch,(j-Side/2+.5)*pitch,pitch);
                 data[index]=result;
                 return result;
             }
 
-            byte SurveyPanel(double x,double y)
+            byte SurveyPanel(double x,double y,int pitch)
             {
                 Project(x,y,out float u,out float v);
                 int w=curves.Width,h=curves.Height;
                 // A unit-sphere exponential cannot stretch the half diagonal.
                 // Pad float rounding and use the least cosine within that disc
                 // to bound all longitudes. Fall back at the poles and seam.
-                double radius=Pitch*.708*site.Scale+1e-6;
+                double radius=pitch*.708*site.Scale+1e-6;
                 double latitude=Math.Abs(v/h-.5)*Math.PI+radius+1e-5;
                 if(latitude>=1.48)return Surveyed;
                 double dx=radius*w/(2*Math.PI*Math.Cos(latitude))+w*1e-6;

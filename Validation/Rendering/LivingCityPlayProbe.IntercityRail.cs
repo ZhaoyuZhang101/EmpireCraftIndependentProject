@@ -23,12 +23,13 @@ namespace Orbis.Flat
             internal (int sampled,int skipped,int wrong) ComparePanels()
             {
                 int n=0,reused=0,wrong=0;
+                foreach(int step in new[]{Pitch,Pitch*4,Pitch*16})
                 for(int row=-Side/2;row<=Side/2;row+=2)
                 for(int col=-Side/2;col<=Side/2;col+=2)
                 for(int k=0;k<5;k++)
                 {
-                    double x=col*Pitch+(k==4?.5:k%2==0?0:.999999)*Pitch;
-                    double y=row*Pitch+(k==4?.5:k<2?0:.999999)*Pitch;
+                    double x=col*step+(k==4?.5:k%2==0?0:.999999)*step;
+                    double y=row*step+(k==4?.5:k<2?0:.999999)*step;
                     Project(x,y,out float sx,out float sy);
                     bool sea=Tidal(x,y,sx,sy);
                     bool water=sea || !curves.CanExcludeBank(sx,sy,BankMargin) &&
