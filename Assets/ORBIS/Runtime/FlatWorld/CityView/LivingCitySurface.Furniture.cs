@@ -14,7 +14,7 @@ namespace Orbis.Flat
         readonly CityStreetFurniture verge=new();
         readonly CityStreetFurniture changingFronts=new();
         List<(Vector3 at,Quaternion turn,Fitting item)> visibleVerge=new(),incomingVerge=new();
-        int vergeCursor,vergeSigns=-1,vergeStops=-1,vergeGates;
+        int vergeCursor,vergeSigns=-1,vergeStops=-1;
         CityStreetAccess vergeAccess;
         List<(CityPoint a,CityPoint b)> vergeStripes;
         Mesh[] vergeModels;
@@ -39,12 +39,12 @@ namespace Orbis.Flat
 
         void BeginVergeSurvey(CityStreetAccess access)
         {
-            if(vergeAccess!=access || vergeStripes!=ownStripes || lightingRail!=lightRail || vergeGates!=closedSides)
+            if(vergeAccess!=access || vergeStripes!=ownStripes || lightingRail!=lightRail)
             {
                 visibleVerge.Clear();
                 visibleLights.Clear();
             }
-            vergeAccess=access;vergeStripes=ownStripes;vergeGates=closedSides;
+            vergeAccess=access;vergeStripes=ownStripes;
             incomingVerge.Clear();
             verge.Clear();vergeCursor=0;
         }
@@ -140,7 +140,7 @@ namespace Orbis.Flat
                     furnitureClearance?.Blocked(l,r,.47)==true ||
                     lightRail?.Occupied(l,r,.55)==true || graph.Blocked(p.X,p.Y) ||
                     !CityStreetFurniture.OffRoad(graph,edge,spot) ||
-                    NearGateHouse(p,spot.HalfLength+.52) || SealedByWall(l,r) || IntersectsApproach(l,r) ||
+                    NearGateHouse(p,spot.HalfLength+.52) || SealedByWall(l,r,AllGateFaces) || IntersectsApproach(l,r) ||
                     !Town.IsUrbanDrySegment(new Vector2((float)l.X,(float)l.Y),new Vector2((float)r.X,(float)r.Y)))continue;
                 verge.Reserve(p,CityStreetFurniture.Radius(spot.Item),spot.Item);
                 incomingVerge.Add((at,Quaternion.LookRotation(P(spot.Front),Vector3.up),spot.Item));

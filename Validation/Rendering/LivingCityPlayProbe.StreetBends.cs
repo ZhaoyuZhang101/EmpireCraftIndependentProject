@@ -401,6 +401,9 @@ namespace Orbis.Flat
 
     internal sealed partial class LivingCitySurface
     {
+        internal (Vector3,int)[] KerbsideInventory()=>visibleLights.Select(p=>(p.Pole,-1))
+            .Concat(visibleVerge.Select(p=>(p.at,(int)p.item))).ToArray();
+
         internal (int count,int inFrame,double closest) CheckLampClearance()
         {
             var g=plan.City.Graph;
@@ -495,10 +498,8 @@ namespace Orbis.Flat
                     if(layer.Site?.Key!=key || !layer.LampSurveyReady)continue;
                     var poles=layer.CheckLampClearance();
                     var town=layer.Town;
-                    var centre=layer.Frame.Centre;
-                    int dayFittings=layer.LampFittings;
-                    Report($"LAMP day poles={poles.inFrame}/{poles.count} fitted={dayFittings} actualSite={layer.Site==site} "+
-                        $"scale={layer.Site.Scale:R}/{site.Scale:R} {layer.NightSurveyReport()}");
+                    var daylight=layer.KerbsideInventory();
+                    int dayFittings=layer.LampFittings,dayMask=layer.BlockMask;
                     Report($"BEND street {key} at={at} lamps={poles.count} inFrame={poles.inFrame} minGap={poles.closest:F3}m");
                     if(poles.inFrame==0)continue;
                     Shot("street-bend-day-"+key);
@@ -514,9 +515,10 @@ namespace Orbis.Flat
                         town.SampleNightWatch(Math.Floor(previous)+2-site.Location.Longitude/(2*Math.PI)+23d/24,dark);
                         layer.Tick(nav,demo.CityMaps,site,angle,1,town,.08f);
                         var nightPoles=layer.CheckLampClearance();
-                        Report($"LAMP night poles={nightPoles.inFrame}/{nightPoles.count} lit={layer.LampsOn}/{layer.LampFittings} "+
-                            $"dark={town.IsNight} sameTown={town==layer.Town} shift={(centre-layer.Frame.Centre).magnitude:F3}m "+
-                            $"hour={FortificationGateController.Hour(town.GameDay,site.Location.Longitude):F3} {layer.NightSurveyReport()}");
+                        Report($"LAMP night #{key} poles={nightPoles.inFrame}/{nightPoles.count} lit={layer.LampsOn}/{layer.LampFittings} "+
+                            $"closures={dayMask}->{layer.BlockMask} survey={layer.LampSurveyReady} fittings={daylight.Length}");
+                        Check(layer.LampSurveyReady && layer.LampFittings==dayFittings &&
+                            daylight.SequenceEqual(layer.KerbsideInventory()),"street furniture shifted at curfew "+key);
                         Check(layer.LampsOn>=poles.inFrame && layer.LampsOn==layer.LampFittings,
                             "unlit street at 23:00 "+key);
                         lights+=layer.LampsOn;

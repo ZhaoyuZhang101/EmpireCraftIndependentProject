@@ -60,7 +60,7 @@ namespace Orbis.Flat
             RefreshFrontage();
             if (lightingReach==0 || lightingEra!=era || (lightingCentre-frame.Centre).sqrMagnitude>145*145 ||
                 lightingReach+20<extent || lightingBed!=streetBed || lightingRail!=lightRail ||
-                vergeAccess!=access || vergeStripes!=ownStripes || vergeGates!=closedSides)
+                vergeAccess!=access || vergeStripes!=ownStripes)
             {
                 lightingSurvey?.Dispose();
                 BeginVergeSurvey(access);
@@ -177,7 +177,7 @@ namespace Orbis.Flat
                 plan.Layout.HeritageObstructs(p,.36) || access.Crops?.Blocked(p,p,.36)==true ||
                 furnitureClearance?.Blocked(p,p,.18)==true ||
                 plan.City.Site.Terrain?.IsWater(p.X,p.Y)==true ||
-                NearGateHouse(p,.36) || SealedByWall(p,p))return false;
+                NearGateHouse(p,.36) || SealedByWall(p,p,AllGateFaces))return false;
             if(outerLip>=0)
             {
                 foreach(int id in g.EdgesNear(p,p,17))

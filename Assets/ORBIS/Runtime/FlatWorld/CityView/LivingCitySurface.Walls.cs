@@ -77,11 +77,15 @@ namespace Orbis.Flat
             ring.Wall.Era>=3 || ring.Wall.PioneerRing<0 && (town?.CompletedFortificationTier??0)>=3 ? 3 : 2;
         bool Fallen(CityStreetWallPlan ring) => ring.Rank>=0 && ring.Rank<taken;
         CitySiegeMarks Damage(CityStreetWallPlan ring) => DamageFor(ring);
-        bool SealedByWall(CityPoint a,CityPoint b)
+        // A lamp or bench must clear even a lowered portcullis and a raised
+        // bridge. Its survey does not change when the street closes at dusk.
+        const int AllGateFaces=(1<<TownFortifications.Sides)-1;
+        bool SealedByWall(CityPoint a,CityPoint b)=>SealedByWall(a,b,closedSides);
+        bool SealedByWall(CityPoint a,CityPoint b,int mask)
         {
             foreach (var ring in rings)
-                if (!Fallen(ring) && ring.Blocks(a,b,closedSides,Damage(ring))) return true;
-            return CrossesGateCourt(a,b,closedSides);
+                if (!Fallen(ring) && ring.Blocks(a,b,mask,Damage(ring))) return true;
+            return CrossesGateCourt(a,b,mask);
         }
         void DrawWalls(CitySiegeMarks active,float dt)
         {
