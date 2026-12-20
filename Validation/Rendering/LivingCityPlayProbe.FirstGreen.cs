@@ -3,11 +3,28 @@
 // the final painted frame of the shorter TraceDrive measurement.
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
+using UnityEngine;
 using Unity.Profiling;
 using Clock=System.Diagnostics.Stopwatch;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class LivingCitySurface
+    {
+        partial void TraceEntryBend(string phase,Mesh model,double started)
+        {
+            var capture=LivingCityPlayProbe.FirstMeasures.Current;
+            if(capture==null || districtOwner!=null)return;
+            if(phase=="preview" && (plan!=null || activeArt!=null || actors!=null || routes!=null ||
+                transit!=null || rings!=null || wallJoins.Count!=0 || modelFrame!=Time.frameCount ||
+                districtAhead?.Walls==null || districtAhead.Walls.Saved.Count>WallReserveLimit ||
+                districtAhead.Walls.Bytes>WallEntrance.Budget))
+                capture.InvalidWallPreview=true;
+            capture.Wall(phase,model,started);
+        }
+    }
+
     public sealed partial class FlatTreePresenter
     {
         partial void ProfileFirstPlant(FirstPlant field,bool begin)=>
@@ -82,6 +99,47 @@ namespace Orbis.Flat
                 }
             }
 
+            readonly HashSet<Mesh> pendingBends=new();
+            int lastBendFrame=-1,previewed,adopted,finished,returned,drawn;
+            double wallSurvey,draftPeak,draftTotal,wallPeak,wallTotal;
+            internal bool InvalidWallPreview;
+
+            internal void Wall(string phase,Mesh model,double started)
+            {
+                if(phase=="survey")
+                {
+                    wallSurvey+=(Time.realtimeSinceStartupAsDouble-started)*1000;
+                    return;
+                }
+                if(phase=="draft")
+                {
+                    double ms=(Time.realtimeSinceStartupAsDouble-started)*1000;
+                    draftPeak=Math.Max(draftPeak,ms);
+                    draftTotal+=ms;
+                    return;
+                }
+                if(phase=="draw")
+                {
+                    if(pendingBends.Remove(model))drawn++;
+                    return;
+                }
+                if(!model || model.vertexCount==0)InvalidWallPreview=true;
+                if(phase=="preview")
+                {
+                    double ms=(Time.realtimeSinceStartupAsDouble-started)*1000;
+                    wallPeak=Math.Max(wallPeak,ms);
+                    wallTotal+=ms;
+                    previewed++;
+                    if(lastBendFrame==Time.frameCount)InvalidWallPreview=true;
+                    lastBendFrame=Time.frameCount;
+                    return;
+                }
+                if(!pendingBends.Add(model))InvalidWallPreview=true;
+                if(phase=="return")returned++;
+                else if(phase=="finish")finished++;
+                else adopted++;
+            }
+
             double firstShape,firstRows;
             int meshFrame=-1,rowsFrame=-1;
             int index,frame;
@@ -146,6 +204,10 @@ namespace Orbis.Flat
 
             internal void Publish(int key)
             {
+                if(previewed+adopted+returned>0 || draftTotal>0)
+                    Report($"ENTRY BENDS #{key} prepared={previewed} adopted={adopted} fromDraft={finished} returned={returned} drawn={drawn} "+
+                        $"survey={wallSurvey:F3} draftPeak={draftPeak:F3} drafts={draftTotal:F3} uploadPeak={wallPeak:F3} uploads={wallTotal:F3} ms");
+                if(InvalidWallPreview)throw new InvalidOperationException($"Invalid wall preview or duplicate upload #{key}");
                 string s=$"ENTRY GREEN #{key} frame={frame} clock={Ms(peak):F3}";
                 for(int i=0;i<names.Length;i++)s+=$" {names[i]}={plant[i]:F3}";
                 Report(s+$" pendingMesh={firstShape:F3} pendingRows={firstRows:F3} meshFrame={meshFrame} rowsFrame={rowsFrame}");

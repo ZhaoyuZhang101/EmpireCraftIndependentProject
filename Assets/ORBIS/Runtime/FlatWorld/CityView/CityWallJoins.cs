@@ -219,6 +219,7 @@ namespace Orbis.Flat
             }
         }
 
+        internal int VertexCapacity=>mesh.VertexCapacity;
         internal Mesh Finish()=>count==0?null:mesh.Finish("City · swept rampart");
     }
 
@@ -234,6 +235,8 @@ namespace Orbis.Flat
             internal float Radius;
             internal ulong Sectors,Damage,HiddenTwins;
             internal object WallEdition;
+            internal CityWallSweep Draft;
+            internal bool DrawnLow;
             internal readonly Mesh[] Models=new Mesh[2];
         }
 
@@ -299,15 +302,18 @@ namespace Orbis.Flat
                 batch.Models[i]=null;
             }
             batch.Ready=0;
+            batch.DrawnLow=false;
+            batch.Draft=null;
         }
 
         // Keep the unpublished plan separate from live gates and collision
         // tests. The draw pass checks damage, wall ownership and tier again.
         bool PrepareEntranceWall()
         {
+            if(Town?.Recovery!=null || Exercising)return false;
             if(entranceWalls==null)
             {
-                entranceWalls=CityStreetWallPlan.Build(plan.City);
+                entranceWalls=EntryWallSurvey();
                 return true;
             }
             foreach(var ring in entranceWalls)
@@ -352,6 +358,13 @@ namespace Orbis.Flat
                 }
                 if(!warming)
                 {
+                    if(level==0 && !batch.DrawnLow && batch.Models[0])
+                    {
+                        batch.DrawnLow=true;
+                        if(wallEntrance!=null && wallEntrance.Drawn.Count<WallReserveLimit)
+                            wallEntrance.Drawn.Add((rings.IndexOf(ring),batches.IndexOf(batch),batch));
+                        TraceEntryBend("draw",batch.Models[0],0);
+                    }
                     ConsumeBend(batch,level);
                     Enqueue(batch.Models[level],Matrix4x4.identity);
                 }
@@ -365,31 +378,49 @@ namespace Orbis.Flat
         void BuildBend(CityStreetWallPlan ring,BendBatch batch,int tier,CitySiegeMarks attacks,int level)
         {
             using var timing=makeBend.Auto();
+            var owner=districtOwner??this;
+            var sweep=level==0 ? batch.Draft : null;
+            if(sweep==null)
+            {
+                // Adjoining districts share scratch on the camera thread.
+                sweep=new CityWallSweep(tier,region,level==1,owner.wallScratch??=new CityStreetCraft());
+                SweepBend(ring,batch,tier,attacks,plan.Layout,sweep);
+                if(owner.wallScratch.VertexCapacity>32768)owner.wallScratch=null;
+            }
+            batch.Models[level]=UploadBend(sweep);
+            if(level==0 && batch.Draft!=null)
+            {
+                TraceEntryBend("finish",batch.Models[0],0);
+                batch.Draft=null;
+            }
+            batch.Ready|=1<<level;
+        }
+
+        Mesh UploadBend(CityWallSweep sweep)
+        {
             BuiltModel();
             ProfileStreetPhase("bend-built");
-            // Adjoining districts upload sequentially on the camera thread.
-            // No mesh retains the previous batch's lists.
-            var owner=districtOwner??this;
-            var sweep=new CityWallSweep(tier,region,level==1,owner.wallScratch??=new CityStreetCraft());
+            return sweep.Finish();
+        }
+
+        void SweepBend(CityStreetWallPlan ring,BendBatch batch,int tier,CitySiegeMarks attacks,
+            CityLayout layout,CityWallSweep sweep)
+        {
             int n=ring.Spans.Count;
             bool Joined(Span s)=>s.Gate<0 && !SharedElsewhere(ring,s.Centre) && ring.SpanStage(s,attacks)==0;
             for(int i=batch.Start;i<batch.End;i++)
             {
                 var s=ring.Spans[i];
                 if(!Joined(s))continue;
-                var course=plan.Layout.WallAt(s.Centre);
+                var course=layout.WallAt(s.Centre);
                 bool Cap(Span other)
                 {
                     if(!Joined(other))return true;
-                    var adjacent=plan.Layout.WallAt(other.Centre);
+                    var adjacent=layout.WallAt(other.Centre);
                     return adjacent.TierOf(tier)!=course.TierOf(tier) || adjacent.Height<course.Height;
                 }
                 sweep.Add(ring.Spans,i,Cap(ring.Spans[(i+n-1)%n]),Cap(ring.Spans[(i+1)%n]),course);
             }
-            batch.Models[level]=sweep.Finish();
-            // Bound retained storage per camera to roughly one MiB.
-            if(owner.wallScratch.VertexCapacity>32768)owner.wallScratch=null;
-            batch.Ready|=1<<level;
         }
 
         // Invert CityStreetFrame.Visible for this camera direction. Larger
@@ -452,7 +483,7 @@ namespace Orbis.Flat
                 foreach(var b in batches)
                 {
                     if(b.Ready==3 || b.Damage!=0 || b.HiddenTwins!=0 ||
-                        b.Ready!=0 && (b.Tier!=tier || b.WallEdition!=plan.Layout.WallEdition))continue;
+                        (b.Ready!=0 || b.Draft!=null) && (b.Tier!=tier || b.WallEdition!=plan.Layout.WallEdition))continue;
                     float at=Forecast(b.Centre,b.Radius);
                     bool fine=finest && at>DetailExitPpm && (b.Ready&2)==0;
                     if(!fine)
@@ -501,6 +532,7 @@ namespace Orbis.Flat
 
         partial void ReleaseWallJoins()
         {
+            if(plan!=null)KeepDrawnBends();
             foreach(var list in wallJoins.Values)foreach(var batch in list)FreeBends(batch);
             wallJoins.Clear();
         }

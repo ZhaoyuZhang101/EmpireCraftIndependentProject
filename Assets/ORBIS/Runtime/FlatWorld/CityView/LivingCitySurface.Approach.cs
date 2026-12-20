@@ -23,6 +23,8 @@ namespace Orbis.Flat
             internal PavementSurvey Footpaths;
             internal EntranceArt Art;
             internal PlazaSurvey Plaza;
+            internal WallEntrance Walls;
+            internal bool WallsDone;
             internal int ExtraBytes,MeadowSteps;
             internal bool Complete=>(Bed?.IsCompleted??true) && (Detail?.IsCompleted??true);
             internal static long Size(Task<CityStreetPaving> job)=>job?.IsCompletedSuccessfully==true ? job.Result.StagingBytes : 0;
@@ -41,6 +43,7 @@ namespace Orbis.Flat
             if(old==null)return;
             districtAhead=null;
             old.Art?.ReleaseSkyline(this);
+            old.Walls?.Release(this);
             if(old.Art?.Work!=null)
             {
                 retiringModel=old.Art.Release();
@@ -71,6 +74,8 @@ namespace Orbis.Flat
                     RecycleBake(job.Bed);
                     job.Bed=null;
                     job.Rejected=true;
+                    job.Walls?.Release(this);
+                    job.Walls=null;
                     return;
                 }
             }
@@ -123,8 +128,11 @@ namespace Orbis.Flat
                     ReserveApproach(job);
                     if(!nav.IsPointerDragging && !nav.IsZoomMoving)
                     {
+                        double started=Time.realtimeSinceStartupAsDouble;
                         PreviewEntrance(job);
                         PreviewMeadow(job,ppm);
+                        if(next.Era<4 && Time.realtimeSinceStartupAsDouble-started<.001)
+                            PreviewBends(job,focus,town,maps,ppm);
                     }
                     // Sample only the close-up's detached value data. The
                     // current shore, actual bridges and both lists must still
@@ -221,6 +229,11 @@ namespace Orbis.Flat
             {
                 DropApproach();
                 return null;
+            }
+            if(low && old.Walls?.Matches(site,snapshot,family)==true && wallEntrance==null)
+            {
+                wallEntrance=old.Walls;
+                old.Walls=null;
             }
             if(low)old.Bed=null;
             else

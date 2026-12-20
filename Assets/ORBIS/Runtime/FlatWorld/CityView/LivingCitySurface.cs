@@ -116,6 +116,7 @@ namespace Orbis.Flat
                 site = focus;
                 family = culture;
                 plan = next;
+                if(wallEntrance!=null && !wallEntrance.Matches(site,plan,family))ClearWallEntrance();
                 IndexLots();
             }
             site = focus;
@@ -482,6 +483,7 @@ namespace Orbis.Flat
             walkScratch=null;
             streetBuffers=null;
             ClearSkylineCache();
+            ClearWallEntrance();
             DisposeModels();
             commands.Release();
             present.Release();
