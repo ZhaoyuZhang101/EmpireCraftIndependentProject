@@ -138,7 +138,8 @@ namespace Orbis.Flat
 
         // Test the complete paved corridor, including shoulders. Mainline
         // and exit may share a gore but cannot intersect unrelated streets.
-        static bool ClearRamp(CityStreetGraph g,int hub,CityPoint[] path,HashSet<int> corridor=null)
+        static bool ClearRamp(CityStreetGraph g,int hub,CityPoint[] path,HashSet<int> corridor=null,
+            Run replaced=null)
         {
             double half=g.PavedHalfWidth(StreetClass.Street);
             for(int i=1;i<path.Length;i++)
@@ -152,7 +153,8 @@ namespace Orbis.Flat
                     var e=g.Edges[id];
                     var a=g.PA(e);var b=g.PB(e);
                     if(CityGeometry.Intersect(p,q,a,b,out double t,out _) &&
-                       !(i==1 && t<1e-6 || i==path.Length-1 && t>1-1e-6))return false;
+                       !(i==1 && t<1e-6 || i==path.Length-1 && t>1-1e-6) &&
+                       !(i==1 && replaced?.BelowDeck(g,e,CityPoint.Lerp(p,q,t))==true))return false;
                     if(e.A==hub || e.B==hub || corridor?.Contains(id)==true)continue;
                     double radius=half+g.PavedHalfWidth(e.Class)+.3;
                     if(CityGeometry.SegmentDistance(a,p,q,out _)<radius ||
@@ -264,6 +266,18 @@ namespace Orbis.Flat
                 }
             }
 
+            // The first taper chord can cross a curved old mainline just
+            // inside the future abutment. Cut removes exactly this part.
+            // Do not exempt a radial, a neighbouring lot or the retained
+            // part of a chord beyond the abutment.
+            internal bool BelowDeck(CityStreetGraph g,StreetEdge e,CityPoint p)
+            {
+                foreach(var part in links)
+                    if(part.edge==e && !e.Bridge && e.Class==StreetClass.Expressway)
+                        return part.at+(p-g.P(part.node)).Length<62;
+                return false;
+            }
+
             internal CityPoint At(CityStreetGraph g,double distance,out CityPoint along)
             {
                 var leg=links[0];
@@ -366,8 +380,8 @@ namespace Orbis.Flat
                     CityGeometry.SegmentDistance(g.PB(e),a1,b1,out _)<18)return false;
             }
             if(CityPoint.Cross(axis,u.Direction)<0)(u,v)=(v,u);
-            var first=Diamond(g,node,a1,axis,u,corridor);
-            var second=Diamond(g,node,b1,axis*(-1),v,corridor);
+            var first=Diamond(g,node,a1,axis,u,corridor,x);
+            var second=Diamond(g,node,b1,axis*(-1),v,corridor,y);
             if(first==null || second==null)return false;
             u.Radial(g);v.Radial(g);
             int start=x.Cut(g,a1,joinA),end=y.Cut(g,b1,joinB);
@@ -380,7 +394,8 @@ namespace Orbis.Flat
             return true;
         }
 
-        static CityPoint[] Diamond(CityStreetGraph g,int hub,CityPoint from,CityPoint axis,Run arm,HashSet<int> corridor)
+        static CityPoint[] Diamond(CityStreetGraph g,int hub,CityPoint from,CityPoint axis,Run arm,
+            HashSet<int> corridor,Run replaced)
         {
             var heading=axis.Rotate(Math.Sign(CityPoint.Cross(axis,arm.Direction))*15*Math.PI/180);
             for(double side=33;side>=25;side-=2)
@@ -401,7 +416,7 @@ namespace Orbis.Flat
                 double cut=CityGeometry.AngleBetween(path[1]-path[0],axis,true)*180/Math.PI;
                 if(cut<15 || cut>20 || length<45 || length>75 || radius<26 ||
                    Math.Abs(CityPoint.Dot((to-path[11]).Normalized,lower))>.2588190451 ||
-                   !ClearRamp(g,hub,path,corridor))continue;
+                   !ClearRamp(g,hub,path,corridor,replaced))continue;
                 return path;
             }
             return null;

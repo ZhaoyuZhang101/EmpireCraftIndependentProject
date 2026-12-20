@@ -147,11 +147,15 @@ namespace Orbis.Flat
             {
                 int straight=0,sharp=0,measured=0,narrow=0,photos=0;
                 var candidates=new List<(int key,CityPoint at,double score)>();
-                foreach(int key in new[]{4,5,27,53,28,66,51,38,15,25,55,16,12,70,6,33})
+                var keys=legacy?new[]{4,5,27,53,28,66,51,38,15,25,55,16,12,70,6,33}:
+                    catalog.Sites.Where(t=>!t.Village && t.Scale>0).OrderByDescending(t=>t.RiverScore)
+                        .ThenByDescending(t=>t.Population).ThenBy(t=>t.Key).Take(16).Select(t=>t.Key).ToArray();
+                int avenues=0,belts=0,substandard=0;
+                foreach(int key in keys)
                 {
                     site=catalog.Sites.FirstOrDefault(s=>s.Key==key);
                     if(site==null)continue;
-                    await CentreOn(site.Location,93);
+                    await CentreOn(site.Location,legacy?93:Mathf.PI*2/app.World.Width/site.Scale*1.25f);
                     await Wait(()=>demo.CityMaps?.StreetPlan(key)!=null && demo.CityMaps.ShownEra(key)==5,"boulevard "+site.Name,75);
                     var plan=demo.CityMaps.StreetPlan(key);
                     WriteCase(site,plan);
@@ -159,6 +163,22 @@ namespace Orbis.Flat
                     int count=0,hard=0,hairpins=0,shortTips=0;
                     double maxAngle=0,maxScore=-1;
                     CityPoint at=default;
+                    // A corner on a historical plan can be too tight to
+                    // widen. Measure the actual classes after all street
+                    // splits, excluding bridge decks and intersections.
+                    foreach(var node in graph.Nodes)
+                    {
+                        var arms=node.Edges.Select(id=>graph.Edges[id])
+                            .Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToArray();
+                        if(arms.Length!=2 || arms[0].Class!=arms[1].Class || arms.Any(e=>e.Bridge))continue;
+                        var kind=arms[0].Class;
+                        if(kind!=StreetClass.Arterial && kind!=StreetClass.Expressway)continue;
+                        if(kind==StreetClass.Expressway)belts++;else avenues++;
+                        double radius=graph.BendRadius(node.Id,arms[0],arms[1]);
+                        if(radius+.0001>=(kind==StreetClass.Expressway?85:40))continue;
+                        Report($"BEND RADIUS city={key} class={kind} at={node.P} measured={radius:F3}");
+                        substandard++;
+                    }
                     foreach(var wall in plan.City.Walls)
                     {
                         var loop=wall.RingStreet;
@@ -208,6 +228,8 @@ namespace Orbis.Flat
                     Shot("bend-"+site.Key);photos++;
                 }
                 Report($"RINGS corners={measured} shallow={straight} gt32={sharp} tight={narrow} cameras={photos}");
+                Report($"PAVED BENDS avenues={avenues} beltways={belts} underRadius={substandard}");
+                Check(avenues>0 && substandard==0,"published roadway below its design radius");
                 Check(measured>100 && photos>=3,"no modern waterfront avenues surveyed");
                 Check(sharp<measured*.065 && narrow<measured*.023,
                     "real waterfront districts still exhibit clipped ends or acute bends");

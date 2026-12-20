@@ -93,6 +93,7 @@ internal static class CityBoulevardRegression
             }
             var roads=g.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToList();
             foreach(var e in roads){nodes[Root(e.A)]=Root(e.B);degree[e.A]++;degree[e.B]++;}
+            CheckPublishedBends(g,degree,i);
             var parts=roads.GroupBy(e=>Root(e.A)).OrderByDescending(z=>z.Sum(e=>(g.PB(e)-g.PA(e)).Length)).ToArray();
             streets+=roads.Count;
             addresses+=houses.Length;
@@ -122,7 +123,13 @@ internal static class CityBoulevardRegression
                 }
                 if(e.Era!=5 || e.Class!=StreetClass.Expressway)continue;
                 express++;
-                if(degree[e.A]==1 || degree[e.B]==1)blind++;
+                if(degree[e.A]==1 || degree[e.B]==1)
+                {
+                    int leaf=degree[e.A]==1?e.A:e.B;
+                    double depth=g.ReachLength(e,leaf,out int hub);
+                    Console.WriteLine($"Blind belt coast={i} road={e.Id} leaf={g.P(leaf)} hub={g.P(hub)} length={depth:F2}");
+                    blind++;
+                }
             }
         }
         Console.WriteLine($"Coastal districts towns={count} roads={streets} buildings={addresses} bridges={bridges} "+
@@ -130,6 +137,21 @@ internal static class CityBoulevardRegression
             $"walks={walks} stubs={stubs} reprint or access failures={drift}");
         if(empty!=0 || blind!=0 || drift!=0 || stubs!=0 || count>=160 && (express==0 || bridges==0 || secondary==0))
             throw new Exception("coastal street survey failed: check addresses, ring ends, promenade access and reprints");
+    }
+
+    static void CheckPublishedBends(CityStreetGraph g,int[] degree,int key)
+    {
+        foreach(var n in g.Nodes)
+        {
+            if(degree[n.Id]!=2)continue;
+            var arms=n.Edges.Select(id=>g.Edges[id]).Where(e=>e.Alive && e.Class!=StreetClass.Rail).ToArray();
+            var kind=arms[0].Class;
+            if(kind!=arms[1].Class || kind!=StreetClass.Arterial && kind!=StreetClass.Expressway ||
+               arms.Any(e=>e.Bridge))continue;
+            double radius=g.BendRadius(n.Id,arms[0],arms[1]);
+            if(radius+.0001<(kind==StreetClass.Expressway?85:40))
+                throw new Exception($"Published {kind} bend at coast {key} {n.P} radius {radius:F2}");
+        }
     }
 
     sealed class WardTerrain : ICityCoastalGround,ICityRoadSurvey
@@ -772,6 +794,104 @@ internal static class CityBoulevardRegression
         }
     }
 
+    sealed class BeltTerrain : ICityGroundLimits
+    {
+        public bool Headland;
+        public bool IsWater(double x,double y)=>Headland?x>204:x>312+37*Math.Sin(y/92)+7*Math.Cos(y/36);
+        public bool IsSteep(double x,double y)=>y>362+28*Math.Cos(x/90);
+        public bool StopRoad(double x,double y)=>IsSteep(x,y)||IsWater(x,y);
+    }
+
+    static void NoClippedMotorwayBends()
+    {
+        foreach(var ground in new ICityGroundLimits[]{new ChannelTerrain(),new BeltTerrain(),new Peninsula(.47)})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=ground,HalfExtent=720}){Era=5};
+            var g=city.Graph;
+            var ring=city.RelaxBelt(430);
+            int laid=city.LayBelt(ring);
+            if(ground is ChannelTerrain && (laid!=ring.Count || ring.Any(p=>Math.Abs(p.Length-430)>.001) ||
+                g.Edges.Any(e=>g.Degree(e.A)!=2 || g.Degree(e.B)!=2 || (g.PA(e)-g.PB(e)).Length>=30)))
+                throw new Exception("a short sampling chord was omitted on a dry belt");
+            if(ground is BeltTerrain && (laid<ring.Count*.65 || ring.Min(p=>p.Length)>=391))
+                throw new Exception("the ring did not retreat from the breaking shore and cliff");
+            foreach(var e in g.Edges.Where(e=>e.Alive && e.Class==StreetClass.Expressway))
+            {
+                var a=g.PA(e);var b=g.PB(e);
+                if(e.Bridge || !city.BeltRibbon(a,b))throw new Exception("illegal motorway shoulder");
+                foreach(int id in g.Nodes[e.B].Edges)
+                {
+                    var f=g.Edges[id];
+                    if(!f.Alive || f==e || f.Class!=e.Class)continue;
+                    if(CityBridgeAlignment.Radius(a,b,g.P(f.A==e.B?f.B:f.A))<85-.0001)
+                        throw new Exception("an outer bend fell below the 85 m radius");
+                }
+                if(ground is ChannelTerrain)continue;
+                var normal=(b-a).Normalized.Perp;
+                for(double d=0;d<(b-a).Length;d++)
+                for(int side=-1;side<=1;side+=2)
+                {
+                    var p=a+(b-a).Normalized*d+normal*(side*(g.PavedHalfWidth(e.Class)+18));
+                    if(ground.IsSteep(p.X,p.Y) || ground.IsWater(p.X,p.Y))
+                        throw new Exception("a motorway consumed its seafront park");
+                }
+            }
+            CityAvenueConnections.FinishBelt(g);
+            if(g.Edges.Any(e=>e.Alive && e.Class==StreetClass.Expressway &&
+                (g.StreetDegree(e.A)<2 || g.StreetDegree(e.B)<2)))
+                throw new Exception("a clipped peninsula left a blind motorway");
+        }
+        // An eastern headland leaves enough dry land to turn onto two
+        // cross streets but too little to continue with a 32 m motorway.
+        var coast=new CityGrowth(new CitySite{Terrain=new BeltTerrain{Headland=true},HalfExtent=600}){Era=5};
+        var graph=coast.Graph;
+        foreach(int side in new[]{-1,1})
+            graph.Insert(new CityPoint(120,side*94),new CityPoint(187,side*94),StreetClass.Arterial,4);
+        var loop=Enumerable.Range(0,192).Select(i=>CityPoint.FromAngle(i*Math.PI/96,210)).ToArray();
+        coast.LayBelt(loop);
+        CityAvenueConnections.FinishBelt(graph);
+        var exits=graph.Edges.Where(e=>e.Alive && e.Era==5 && e.Class==StreetClass.Arterial).ToArray();
+        if(exits.Length!=2 || graph.Edges.Count(e=>e.Alive && e.Class==StreetClass.Expressway)<96 ||
+           exits.Any(e=>e.Bridge || !CityAvenueConnections.DryShoulders(graph,graph.PA(e),graph.PB(e),e.Class) ||
+               graph.StreetDegree(e.A)<2 || graph.StreetDegree(e.B)<2))
+            throw new Exception("a dry returning pair of headland avenues was lost");
+    }
+
+    static void NoPolygonalAvenueBends()
+    {
+        var city=new CityGrowth(new CitySite{Terrain=new ChannelTerrain(),HalfExtent=700});
+        var g=city.Graph;
+        var pivot=new CityPoint(0,0);
+        var left=new CityPoint(-18,0);var right=new CityPoint(10,2);
+        g.Insert(left,pivot,StreetClass.Arterial,2);
+        g.Insert(pivot,right,StreetClass.Arterial,2);
+        g.Insert(new CityPoint(-.75,0),new CityPoint(-.75,55),StreetClass.Lane,4);
+        g.Insert(right*.05,new CityPoint(20,-50),StreetClass.Lane,4);
+        int n=g.FindNode(pivot,.01);
+        var arms=g.Nodes[n].Edges.Select(id=>g.Edges[id]).Where(e=>e.Alive).ToArray();
+        if(Math.Abs(g.BendRadius(n,arms[0],arms[1])-CityBridgeAlignment.Radius(left,pivot,right))>.001 ||
+           city.LimitBends()!=0)throw new Exception("a driveway split distorted the surveyed bend");
+        var wall=new[]{new CityPoint(-345,-345),new CityPoint(345,-345),
+            new CityPoint(345,345),new CityPoint(-345,345)}.ToList();
+        var square=wall.Select(p=>p*.80).ToList();
+        var corner=new CityPoint(0,-276);
+        square.Insert(1,corner);
+        square[2]=new CityPoint(276,-176);
+        var eased=city.EaseInnerCourse(square,wall);
+        if(eased.Count<30 || eased.Any(p=>(p-corner).Length<.1) || !eased.Any(p=>(p-corner).Length<9))
+            throw new Exception("20 degree avenue bend was skipped");
+        for(int i=0;i<eased.Count;i++)
+        {
+            var a=eased[(i+eased.Count-1)%eased.Count];var b=eased[i];var c=eased[(i+1)%eased.Count];
+            double radius=CityBridgeAlignment.Radius(a,b,c);
+            if(radius<40)throw new Exception("a free avenue turn needs a 40 m fillet");
+            double chord=(c-b).Length;
+            if(radius>42)continue;
+            if(chord>6.0001 || radius-Math.Sqrt(radius*radius-.25*chord*chord)>.12001)
+                throw new Exception("a curved avenue chord exceeds the sagitta budget");
+        }
+    }
+
     internal static void StreetSafety()
     {
         NoUselessRiverbankCrosswalks();
@@ -783,6 +903,8 @@ internal static class CityBoulevardRegression
     {
         StreetSafety();
         NoDualArterialNarrowRiverTrench();
+        NoClippedMotorwayBends();
+        NoPolygonalAvenueBends();
         CheckClippedBypass();
         CheckUnservedFragments();
         int count=args.Length>1?int.Parse(args[1]):12;

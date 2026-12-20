@@ -187,8 +187,15 @@ namespace Orbis.Flat
             if (Graph.Survey != null && Era >= 4) JoinApproaches();
             if (Era >= 4)
             {
+                LimitBends();
                 PruneConnectedStubs();
+                // A short return road may have been the only access at
+                // this end of a clipped belt. Recheck before fitting ramps.
+                if(Era==5)CityAvenueConnections.FinishBelt(Graph);
                 CityAvenueConnections.Interchanges(Graph,Era);
+                // A junction can become a bend when its third, temporary
+                // arm is withdrawn. Each pass only reduces design width.
+                while(LimitBends()!=0){}
             }
             RestampUrban();
             if(Themed)
@@ -954,37 +961,13 @@ namespace Orbis.Flat
             double target = TargetArea(5, Population);
             double rr = Math.Max(UrbanRadius(.95) * 1.1, Math.Sqrt(target / Math.PI) * .85);
             rr = Math.Min(rr, Site.HalfExtent * .8);
-            Ring = new List<CityPoint>();
-            for (int b = 0; b < 120; b++)
-            {
-                var dir = CityPoint.FromAngle(2 * Math.PI * b / 120); double r = rr;
-                while (r > rr * .35 && Field.Inside(C + dir * r) && (Field.Steep[Field.Index(C + dir * r)] || Field.IsOpenWater(C + dir * r))) r -= 20;
-                if (Field.IsWater(C + dir * r) && r < rr) r -= 60;   // came in from the sea: stand back from the shore
-                Ring.Add(C + dir * r);
-            }
-            Ring = CityGeometry.Chaikin(CityGeometry.Simplify(Ring, 20), 2);
+            Ring = RelaxBelt(rr);
             Field.FillPolygon(CityField.Ring, Ring, false);
             // trunks: arterials inside the ring, expressways outside
             foreach (var e in Graph.Edges)
                 if (e.Alive && e.Class == StreetClass.Trunk)
                     e.Class = CityGeometry.Contains(Ring, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)) ? StreetClass.Arterial : StreetClass.Expressway;
-            // On a surveyed coast even a shallow inlet is sea. Reserve the
-            // entire carriageway on both sides, and keep valid river crossings.
-            bool Belt(CityPoint p)
-            {
-                if(Field.IsOpenWater(p))return false;
-                if(Graph.Survey==null)return true;
-                if(!Field.Inside(p) || Graph.Survey.StopRoad(p.X,p.Y))return false;
-                double shoulder=Graph.PavedHalfWidth(StreetClass.Expressway);
-                for(int k=0;k<8;k++)
-                {
-                    var q=p+CityPoint.FromAngle(k*Math.PI*.25,shoulder);
-                    if(Graph.Survey.StopRoad(q.X,q.Y))return false;
-                }
-                return true;
-            }
-            for (int i = 0; i < Ring.Count; i++)
-                InsertClipped(Ring[i], Ring[(i + 1) % Ring.Count], StreetClass.Expressway, Belt, 30);
+            LayBelt(Ring);
             var builtUp = Field.Morph(Field.Mask(k => (Field.Flags[k] & (CityField.Urban | CityField.Core | CityField.Outer | CityField.Grid)) != 0), 4);
             for (int k = 0; k < Field.Flags.Length; k++)
                 if ((Field.Flags[k] & CityField.Ring) != 0 && !Field.Water[k] && !Field.Steep[k] && !builtUp[k] && RailDistance(Field.CentreOf(k)) > 40)
@@ -1000,6 +983,7 @@ namespace Orbis.Flat
             CityAvenueConnections.Weave(Graph,Era);
             if(Site.Terrain is ICityRoadSurvey)CityBridgeLandings.TrimForeshore(Graph);
             ResolveDualBankBoulevards();
+            LimitBends();
             // Secure the two levels before suburban side streets subdivide
             // the ramp approaches. Revisit new surface junctions after infill.
             CityAvenueConnections.Interchanges(Graph,Era,true);

@@ -147,7 +147,7 @@ namespace Orbis.Flat
         // line. Only touch this survey's new belt, never a promoted trunk.
         internal static void FinishBelt(CityStreetGraph g)
         {
-            bool Proposal(StreetEdge e)=>e.Alive && e.Class==StreetClass.Expressway &&
+            bool Proposal(StreetEdge e)=>e.Alive && !e.Bridge && e.Class==StreetClass.Expressway &&
                 e.Era==5 && e.Born==g.Generation;
             HashSet<int> visited=null;
             List<int> nodes=null;

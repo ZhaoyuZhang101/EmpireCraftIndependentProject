@@ -3,16 +3,41 @@ using System.Collections.Generic;
 
 namespace Orbis.Flat
 {
+    public sealed partial class CityStreetGraph
+    {
+        // A later frontage can split either tangent centimetres from
+        // the turn. Recover its full measured chord across collinear
+        // junctions, so a new driveway cannot change the road radius.
+        public double BendRadius(int node,StreetEdge first,StreetEdge second)
+        {
+            CityPoint End(StreetEdge road)
+            {
+                int at=road.A==node?road.B:road.A;
+                var origin=P(node);var dir=(P(at)-origin).Normalized;
+                while(true)
+                {
+                    var next=AlongStreet(road,at);
+                    if(next==null || next.Bridge || next.Era!=road.Era)break;
+                    int far=next.A==at?next.B:next.A;
+                    var v=P(far)-P(at);
+                    if(CityPoint.Dot(dir,v)<=0 || Math.Abs(CityPoint.Cross(dir,P(far)-origin))>.001)break;
+                    at=far;road=next;
+                }
+                return P(at);
+            }
+            return CityBridgeAlignment.Radius(End(first),P(node),End(second));
+        }
+    }
+
     public sealed partial class CityGrowth
     {
         // A walk inset behind a short wall tooth can acquire a new acute
         // turn even after the *outer* survey was faired. Round only those
         // teeth before allocating gates. The original curtain and every
         // later generation of street centrelines stay untouched.
-        List<CityPoint> EaseInnerCourse(List<CityPoint> street,List<CityPoint> curtain)
+        internal List<CityPoint> EaseInnerCourse(List<CityPoint> street,List<CityPoint> curtain)
         {
-            if(street.Count<5 || Graph.Survey==null)return street;
-            double half=Graph.LimitedFrontage ? 5.36 : 11.18;
+            if(street.Count<4)return street;
             var line=new List<CityPoint>(street.Count);
             int n=street.Count;
             double Gap(CityPoint p)
@@ -27,10 +52,11 @@ namespace Orbis.Flat
                 var a=street[(k+n-1)%n];var p=street[k];var b=street[(k+1)%n];
                 var u=p-a;var v=b-p;
                 double angle=CityGeometry.AngleBetween(u,v,true);
-                if(angle<31*Math.PI/180 || Math.Min(u.Length,v.Length)<.58)
+                if(angle<10*Math.PI/180 || Math.Min(u.Length,v.Length)<1.3 || angle>Math.PI-.01)
                 {line.Add(p);continue;}
-                double reach=Math.Min(Math.Min(u.Length,v.Length)*.42,Math.Tan(angle*.5)*half*2.65);
-                int segments=Math.Clamp((int)Math.Ceiling(angle*180/(Math.PI*22)),2,8);
+                double tangent=Math.Tan(angle*.5);
+                double reach=Math.Min(Math.Min(u.Length,v.Length)*.45,tangent*(AvenueMinimum+1));
+                double turn=Math.Sign(CityPoint.Cross(u,v));
                 // Around a concave point an inset chord runs *towards*
                 // the wall. Limit its excursion to local available space.
                 bool inward=CityPoint.Cross(u,v)>0;
@@ -38,13 +64,16 @@ namespace Orbis.Flat
                 bool made=false;
                 for(int retry=0;retry<5 && reach>.24;retry++,reach*=.63)
                 {
+                    double radius=reach/tangent;
+                    double step=Math.Min(6/radius,2*Math.Acos(Math.Max(-1,1-.118/radius)));
+                    int segments=Math.Max(2,(int)Math.Ceiling(angle/step));
                     var l=p-u.Normalized*reach;var r=p+v.Normalized*reach;
+                    var pivot=l+u.Normalized.Perp*(radius*turn);
                     var arc=new List<CityPoint>(segments+1){l};
-                    bool inside=true;
+                    bool inside=CityGeometry.Contains(curtain,l) && (gap==0 || Gap(l)>=gap);
                     for(int j=1;j<=segments;j++)
                     {
-                        double t=(double)j/segments;
-                        var z=CityPoint.Lerp(CityPoint.Lerp(l,p,t),CityPoint.Lerp(p,r,t),t);
+                        var z=j==segments?r:pivot+(l-pivot).Rotate(turn*angle*j/segments);
                         var last=arc[arc.Count-1];
                         if((z-last).Length<.14 || !DryLine(last,z,2) ||
                            !CityGeometry.Contains(curtain,z) || gap>0 && Gap(z)<gap)
@@ -72,6 +101,47 @@ namespace Orbis.Flat
                 }
             }
             return line;
+        }
+
+        // Older streets, including returns too tight for a 40 m fillet,
+        // retain their survey and frontage. Only widen a bend when both
+        // of its arms can actually carry the proposed road class. Never
+        // relabel a slip road, an abutment or a deck as an ordinary bend.
+        internal int LimitBends()
+        {
+            var g=Graph;
+            var narrow=new Dictionary<int,StreetClass>();
+            foreach(var node in g.Nodes)
+            {
+                if(g.StreetDegree(node.Id)!=2)continue;
+                StreetEdge a=null,b=null;
+                foreach(int id in node.Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                    if(a==null)a=e;else b=e;
+                }
+                if(a.Class!=b.Class || a.Bridge || b.Bridge ||
+                   a.Class!=StreetClass.Arterial && a.Class!=StreetClass.Expressway)continue;
+                int before=a.A==node.Id?a.B:a.A,after=b.A==node.Id?b.B:b.A;
+                bool Protected(int n)
+                {
+                    foreach(int id in g.Nodes[n].Edges)
+                    {
+                        var e=g.Edges[id];
+                        if(e.Alive && (e.Bridge || g.IsSlipArm(e,n)))return true;
+                    }
+                    return false;
+                }
+                double r=g.BendRadius(node.Id,a,b);
+                if(r+.0001>=(a.Class==StreetClass.Expressway?BeltMinimum:AvenueMinimum) ||
+                    Protected(before) || Protected(after))continue;
+                var kind=r+.0001<AvenueMinimum?StreetClass.Street:StreetClass.Arterial;
+                Mark(a.Id);Mark(b.Id);
+                void Mark(int id){if(!narrow.TryGetValue(id,out var old) || kind<old)narrow[id]=kind;}
+            }
+            foreach(var item in narrow)g.Edges[item.Key].Class=item.Value;
+            return narrow.Count;
         }
 
         // A flood fill measures developable land, not road curvature. Survey
