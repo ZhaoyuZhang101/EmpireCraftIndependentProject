@@ -25,9 +25,10 @@ namespace Orbis.Flat
                 segments=view.ownWalks;
                 ground=new CityViewTerrain.GroundRevision(view.Town);
                 water=new uint[Math.Min(segments.Count,16384)];
-                // Only dense, local sheets repay the extra scratch space.
-                if(segments.Count>=512 && segments.Count<=8192)
-                    draft=new CityStreetPaths.PavementDraft(segments.Count);
+                // A dense district can now exceed 10,000 clipped walks. Match
+                // the shore prefix rather than discarding all precomputed welds
+                // at 8193 rows. A* still creates only its live local nodes.
+                if(water.Length>=512)draft=new CityStreetPaths.PavementDraft(water.Length);
             }
 
             internal bool Matches(LivingCitySurface view) =>

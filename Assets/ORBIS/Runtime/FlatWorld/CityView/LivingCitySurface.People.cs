@@ -64,9 +64,31 @@ namespace Orbis.Flat
         internal IReadOnlyList<TownCrowdResident> Residents => residents;
 
         HanTownVillager.StreetArt.Outfits loadingOutfits;
+        HanTownVillager.StreetArt stagedActors;
+
+        HanTownVillager.StreetArt TakeOutfits()
+        {
+            var ready=stagedActors ?? new HanTownVillager.StreetArt(site.Family??family,loadingOutfits)
+                { GearQueue=Enqueue,CanopyQueue=QueueClearRain };
+            stagedActors=null;
+            loadingOutfits=null;
+            return ready;
+        }
+
         void StageOutfits()
         {
-            if(Town==null || actors!=null || loadingOutfits!=null || frame.PixelsPerMetre<1.6f)return;
+            if(Town==null || actors!=null || stagedActors!=null || frame.PixelsPerMetre<1.6f)return;
+            if(loadingOutfits!=null)
+            {
+                // Move the two basic rig uploads off the first graph frame.
+                // This private batch has no census, actor or behaviour attached.
+                if(loadingOutfits.Ready && frame.PixelsPerMetre>=2.15f && frame.PixelsPerMetre<2.8f)
+                {
+                    stagedActors=TakeOutfits();
+                    stagedActors.BeginStreets(frame.PixelsPerMetre,plan.Era>=4,this);
+                }
+                return;
+            }
             // A direct jump into an already-paved city takes the synchronous
             // path. Never enqueue a new job just to wait on it this frame.
             if(streetBed && frame.PixelsPerMetre>=2.8f)return;
@@ -79,8 +101,7 @@ namespace Orbis.Flat
             streetTime+=streetDelta;
             if (frame.PixelsPerMetre>=2.8f && Town!=null && actors==null)
             {
-                actors=new HanTownVillager.StreetArt(site.Family??family,loadingOutfits) { GearQueue=Enqueue,CanopyQueue=QueueClearRain };
-                loadingOutfits=null;
+                actors=TakeOutfits();
             }
             actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4,this);
             if(actors!=null)
@@ -465,6 +486,8 @@ namespace Orbis.Flat
             previousWalkScale=0;
             streetWalls=null;
             loadingOutfits=null;
+            stagedActors?.Dispose();
+            stagedActors=null;
             actors?.Dispose();
             actors=null;
             Town=null;

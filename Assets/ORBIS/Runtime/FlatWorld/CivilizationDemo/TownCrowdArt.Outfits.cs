@@ -65,6 +65,7 @@ namespace Orbis.Flat
                     finally { Resources.UnloadAsset(file); }
                 }
 
+                internal bool Ready=>immediate!=null || task.IsCompletedSuccessfully;
                 internal OutfitData[] Result()=>immediate??task.GetAwaiter().GetResult();
 
                 // Inspect the little CRD1 directory without copying all cultures

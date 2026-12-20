@@ -63,8 +63,7 @@ namespace Orbis.Flat
             if(!frame.Visible(feet,1.9f) || Roads.StreetMaps?.Access(site.Key)?.Parcels.Blocked(here,here,.24)==true)return false;
             if(actors==null)
             {
-                actors=new HanTownVillager.StreetArt(site.Family??family,loadingOutfits) { GearQueue=Enqueue };
-                loadingOutfits=null;
+                actors=TakeOutfits();
                 actors.BeginStreets(frame.PixelsPerMetre,plan.Era>=4,this);
             }
             if(TravellersDrawn>=actors.Limit)return false;
