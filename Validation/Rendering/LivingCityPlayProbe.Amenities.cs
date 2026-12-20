@@ -6,6 +6,38 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class CityStreetPaving
+    {
+        // Check the actual two pavements across the bevel. A centreline
+        // can be connected while both corners of the entrance are floating.
+        internal int CheckParkLip(CityCommon garden)
+        {
+            var u=garden.Axis;var v=u.Perp;
+            int misses=0;
+            for(int across=-8;across<=8;across++)
+            for(int along=-20;along<=10;along++)
+            {
+                var q=garden.Kerb+u*(along*.10)+v*(across*.16);
+                bool hit=false;
+                static double Side(Vector3 a,Vector3 b,CityPoint p)=>
+                    (b.x-a.x)*(p.Y-a.z)-(b.z-a.z)*(p.X-a.x);
+                for(int i=0;i<triangles.Count;i+=3)
+                {
+                    int k=triangles[i];
+                    var a=vertices[k];
+                    if(a.y<.05f || normals[k].y<.65f)continue;
+                    var b=vertices[triangles[i+1]];var c=vertices[triangles[i+2]];
+                    if(q.X<Math.Min(a.x,Math.Min(b.x,c.x)) || q.X>Math.Max(a.x,Math.Max(b.x,c.x)) ||
+                        q.Y<Math.Min(a.z,Math.Min(b.z,c.z)) || q.Y>Math.Max(a.z,Math.Max(b.z,c.z)))continue;
+                    if(Side(a,b,q)>1e-5 || Side(b,c,q)>1e-5 || Side(c,a,q)>1e-5)continue;
+                    hit=true;break;
+                }
+                if(!hit)misses++;
+            }
+            return misses;
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         static async Task InspectNeighbourhood(float unit,float angle,bool details)
@@ -109,9 +141,11 @@ namespace Orbis.Flat
             var trees=planted.Count(t=>t.Kind is CityGardenKind.Avenue or CityGardenKind.Grove);
             Check(planted.Count(t=>t.Kind==CityGardenKind.ParkSeat)==2 && green.Pavilion.HasValue &&
                 planted.Count(t=>t.Kind==CityGardenKind.FlowerBed)>=2,"large civic garden unfurnished");
+            int unpaved=0;
             foreach(bool coarse in new[]{true,false})
             {
                 var sheet=CityStreetPaving.Bake(plan.City,layout,green.Centre,130,lowDetail:coarse);
+                unpaved+=sheet.CheckParkLip(green);
                 Report($"GREEN court={green.Centre} area={CityGeometry.SignedArea(green.Bound):F1} trees={trees} "+
                     $"coarse={coarse} paths={sheet.FrontPaths} lawns={sheet.CommonLawns} links={sheet.ParkConnections}");
                 for(int k=1;k<green.Circuit.Length;k++)
@@ -121,28 +155,48 @@ namespace Orbis.Flat
                     sheet.Footways.Any(edge=>edge.b.Equals(green.Centre)),
                     "green cut off from the pedestrian network");
             }
+            Report($"PARK LIP missing={unpaved}/1054 street={green.Walk[0]} kerb={green.Kerb}");
             await Focus(green.Centre,13,"neighbourhood-green");
             int seen=0,sitting=0,back=0;
+            CityAmenityVisit firstGuest=null;
+            TownCrowdResident who=null;
+            bool rejoined=false;
             view.ClearCartWeather(nav.SurfaceMaterial,
                 ()=>view.Tick(nav,demo.CityMaps,site,angle,0,view.Town,0),
                 ()=>
                 {
-                    for(int i=0;i<900;i++)
+                    for(int i=0;i<1250;i++)
                     {
                         view.Tick(nav,demo.CityMaps,site,angle,.14f,view.Town,.14f);
                         var guests=view.GardenGuests(green);
                         if(guests.at>0)view.CheckLeisureVisits();
-                        if(guests.sitting>0 && sitting==0)Shot("garden-visitor");
+                        if(guests.sitting>0 && sitting==0)
+                        {
+                            firstGuest=view.SeatedInGarden(green);
+                            who=firstGuest.Person;
+                            Shot("garden-visitor");
+                        }
                         seen=Math.Max(seen,guests.at);
                         sitting=Math.Max(sitting,guests.sitting);
                         back=Math.Max(back,guests.away);
-                        if(sitting>0 && back>0)break;
+                        if(firstGuest==null)continue;
+                        Check(firstGuest.Person==who,"garden visitor reassigned before returning");
+                        if(!firstGuest.Back)continue;
+                        rejoined=who.Position==new Vector2(firstGuest.Path[0].x,firstGuest.Path[0].z);
+                        break;
                     }
                 });
-            Report($"GUESTS garden visits={seen} sat={sitting} returning={back}");
-            Check(seen>0 && sitting>0 && back>0,"no live garden visit and return");
+            Report($"GUESTS garden visits={seen} sat={sitting} returning={back} rejoined={rejoined}");
+            Check(seen>0 && sitting>0 && back>0 && rejoined,"no live garden visit and return");
             if(green.Pavilion is CityPoint arbour)
                 await Focus((green.Centre+arbour)*.5,45,"garden-arbour");
+            await Focus(green.Kerb,51,"garden-threshold");
+            Check(unpaved==0,"garden walk stops short of the rounded street end");
+            var border=planted.Where(t=>t.Kind==CityGardenKind.FlowerBed && (t.Position-green.Centre).Length>5).ToList();
+            Report($"PARK BORDER {border.Count} boxes, palettes={border.Select(t=>t.Variant%2).Distinct().Count()}");
+            Check(border.Count>=9 && border.Select(t=>t.Variant%2).Distinct().Count()==2 &&
+                border.Any(a=>border.Any(b=>CityPoint.Distance(a.Position,b.Position) is >2.2 and <3.1)),
+                "large common has only single or single-colour flower boxes");
             if(walks>0)
             {
                 var lane=layout.Greenways.Where(p=>layout.IsResidentialWalk(p)).OrderBy(p=>p.Last().Length).First();

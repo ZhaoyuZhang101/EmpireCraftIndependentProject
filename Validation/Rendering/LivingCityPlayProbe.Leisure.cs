@@ -23,6 +23,15 @@ namespace Orbis.Flat
             return (at,sitting,away);
         }
 
+        internal CityAmenityVisit SeatedInGarden(CityCommon garden)
+        {
+            foreach(var v in guests)
+                if(v.Person!=null && v.Site==null && v.Seated && v.Person.Drawn &&
+                    ((v.Address-Plane(garden.Seat(1))).sqrMagnitude<.0001f ||
+                     (v.Address-Plane(garden.Seat(-1))).sqrMagnitude<.0001f))return v;
+            throw new InvalidOperationException("no resident on garden bench");
+        }
+
         internal string CheckLeisureVisits()
         {
             int active=0,seen=0,seats=0,parks=0,games=0,food=0,benches=0,leaving=0,legs=0;

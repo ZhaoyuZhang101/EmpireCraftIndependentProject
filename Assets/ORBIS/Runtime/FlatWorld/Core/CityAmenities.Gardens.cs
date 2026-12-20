@@ -72,20 +72,29 @@ namespace Orbis.Flat
                 g.Pavilion=pavilion;
                 gardenParts.Add(new CityGardenPart(pavilion,axis.Perp,CityGardenKind.Pavilion,3.84,seed));
             }
-            // Space the secondary flower beds from the path, the central
-            // landing and one another. Tiny gardens keep just the two beds.
+            // Short drifts follow the inner curve. Size them to the space
+            // left between the two walks, the seating and the shelter. Keep
+            // opposite petals clear of the entrance, even in clipped lawns.
             int first=gardenParts.Count;
+            bool Plant(CityPoint radial,uint variety)
+            {
+                var p=q+radial;
+                if(radial.Length<6.5 || !CityGeometry.Contains(g.Circuit,p) || !OffCircuit(g,p,2.48) ||
+                    CityGeometry.SegmentDistance(p,g.Kerb,q,out _)<2.74 ||
+                    shelter && ((p-pavilion).Length<6 || CityGeometry.SegmentDistance(p,pavilion,q,out _)<2.8))return false;
+                for(int k=first;k<gardenParts.Count;k++)
+                    if((gardenParts[k].Position-p).Length<2.48)return false;
+                gardenParts.Add(new CityGardenPart(p,radial.Normalized.Perp,CityGardenKind.FlowerBed,1.24,variety));
+                return true;
+            }
             for(int i=3;i<g.Circuit.Length-2;i+=4)
             {
-                var direction=g.Circuit[i]-q;
-                var p=q+direction*.65;
-                if((p-q).Length<6.5 || !OffCircuit(g,p,2.48) ||
-                    shelter && ((p-pavilion).Length<6 || CityGeometry.SegmentDistance(p,pavilion,q,out _)<2.8))continue;
-                bool clear=true;
-                for(int k=first;k<gardenParts.Count;k++)
-                    if((gardenParts[k].Position-p).Length<4.1)clear=false;
-                if(clear)gardenParts.Add(new CityGardenPart(p,direction.Normalized.Perp,CityGardenKind.FlowerBed,1.16,
-                    unchecked(seed+(uint)i)));
+                var radial=(g.Circuit[i]-q)*.65;
+                uint variety=seed^(uint)(i/4);
+                if(!Plant(radial,variety) || radial.Length<8.3)continue;
+                double angle=2.57/radial.Length;
+                Plant(radial.Rotate(angle),variety^1u);
+                Plant(radial.Rotate(-angle),variety^1u);
             }
         }
 
