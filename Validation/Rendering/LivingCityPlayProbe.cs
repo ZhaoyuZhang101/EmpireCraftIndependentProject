@@ -42,6 +42,43 @@ namespace Orbis.Flat
         }
     }
 
+    internal sealed partial class CityStreetAccess
+    {
+        // Diagnostic snapshot of the exact immutable frontage used by the regional survey.
+        internal void RegionalSnapshot(StreamWriter file)
+        {
+            string XY(CityPoint p)=>$"{p.X:R},{p.Y:R}";
+            file.WriteLine($"ACCESS era={Era} roadEra={RoadEra} measured={MeasuredGates} pioneer={Pioneer} reach={Reach:R} gates={gates.Count} structures={Structures}");
+            foreach(var g in gates)file.WriteLine($"GATE {XY(g.Point)} {XY(g.Out)} {g.Kind}");
+            foreach(var g in Ends)file.WriteLine($"END {XY(g.Point)} {XY(g.Out)} {g.Kind}");
+            foreach(var r in roads)file.WriteLine($"EDGE {XY(r.A)} {XY(r.B)} {r.Kind} {r.TipA} {r.TipB}");
+            void Dump(string kind,CityParcelIndex index)
+            {
+                index?.VisitFootprints(fp=>file.WriteLine(kind+" "+string.Join(" ",fp.Select(XY))));
+            }
+            Dump("PARCEL",Parcels);
+            Dump("WALL",Curtains);
+            Dump("FIELD",Crops);
+        }
+    }
+
+    public sealed partial class TownMapRoad
+    {
+        internal void RegionalRows(StreamWriter file,TownSite origin)
+        {
+            string Local(PlanetLocation p)
+            {
+                var v=origin.LocalMetres(p);
+                return $"{v.x:R},{v.y:R}";
+            }
+            for(int i=0;i<rows.Length;i++)
+            {
+                var r=rows[i];
+                file.WriteLine($"ROW {i} {Local(r.Center)} {Local(r.LeftEdge)} {Local(r.RightEdge)} {r.HalfTiles:R} {r.Distance:R}");
+            }
+        }
+    }
+
     [InitializeOnLoad]
     public static partial class LivingCityPlayProbe
     {
@@ -759,6 +796,48 @@ namespace Orbis.Flat
                 "missing paper-only depth sample, clipped ink or validation zoom left active");
         }
 
+        static void RegionalDiagnostic(int era,TownRoadNetwork.Link link,TownSite observed,CityViewResult plan,int hit)
+        {
+            var a=link.A;var b=link.B;var road=link.Road;
+            var maps=demo.CityMaps;
+            var publishedA=maps.Access(a.Key);var publishedB=maps.Access(b.Key);
+            var left=publishedA??link.AccessA;var right=publishedB??link.AccessB;
+            var tiles=link.Construction?.Tiles??link.Plan?.tiles.ToArray()??Array.Empty<int>();
+            string State(CityStreetAccess c)=>c==null?"none":$"E{c.Era}/m{c.MeasuredGates}/p{c.Pioneer}/n{c.Structures}";
+            string Local(TownSite t,PlanetLocation point)
+            {
+                var v=t.LocalMetres(point);
+                return $"{v.x:R},{v.y:R}";
+            }
+            string Side(TownSite t,CityStreetAccess access,CityStreetAccess old,CityStreetAccess rejected)
+                =>$"#{t.Key} live={State(access)} installed={State(old)} rejected={State(rejected)} district={t.District!=null}";
+            Report($"REG-LINK E{era} {a.Key}->{b.Key} seen={observed.Key} hits={hit} rows={road.SurveyRows} " +
+                $"start={Local(a,road.At(0))} end={Local(b,road.At(1))} widthScale={a.Scale:R}/{b.Scale:R} " +
+                $"progress={road.BuiltProgress:R} open={link.Open} building={link.Building} version={link.StreetRevision}/{maps.StreetRevision} " +
+                $"cutA={road.CrossesParcels(a,left)} cutB={road.CrossesParcels(b,right)} {Side(a,publishedA,link.AccessA,link.RejectedA)} " +
+                $"{Side(b,publishedB,link.AccessB,link.RejectedB)} tiles={string.Join(",",tiles)}");
+            if(hit==0)return;
+            using var file=new StreamWriter(Path.Combine(Folder,$"regional-E{era}-{a.Key}-to-{b.Key}-seen{observed.Key}.txt"));
+            file.WriteLine($"ROUTE {a.Key} {b.Key} {observed.Key} {era} {hit} {string.Join(",",tiles)}");
+            file.WriteLine($"LAYOUT {plan.City.Graph.Edges.Count(e=>e.Alive)} {plan.Layout.Lots.Count} {plan.Layout.Lots.Sum(l=>l.Buildings.Count)}");
+            if(plan.City.Site.FoundingSizes is CitySizes sizes)
+                file.WriteLine($"MODELS #{observed.Key} "+string.Join(",",Enumerable.Range(0,sizes.Width.Length).Select(i=>$"{sizes.Width[i]:R}/{sizes.Depth[i]:R}")));
+            foreach(var l in plan.Layout.Lots)
+                foreach(var h in l.Buildings)
+                    file.WriteLine($"BUILDING {h.Kind} {h.Centre.X:R},{h.Centre.Y:R} "+string.Join(" ",h.Footprint.Select(p=>$"{p.X:R},{p.Y:R}")));
+            road.RegionalRows(file,observed);
+            void Capture(TownSite town,CityStreetAccess access)
+            {
+                file.WriteLine($"SITE {town.Key} {town.Tile} {town.Scale:R} {town.Location.Longitude:R} {town.Location.Latitude:R} {town.ArchitectureFamily}");
+                access?.RegionalSnapshot(file);
+            }
+            Capture(a,left);Capture(b,right);
+            var nearby=new List<(TownSite site,CityStreetAccess access)>();
+            maps.Surroundings(road.At(.5f),road.TotalLength*.5+Mathf.PI*2/app.World.Width,nearby);
+            foreach(var other in nearby)
+                if(other.site.Key!=a.Key && other.site.Key!=b.Key)Capture(other.site,other.access);
+        }
+
         static async Task SurveyRegionalRoads()
         {
             var catalogue = new TownSiteCatalog(site.City.World);
@@ -798,6 +877,8 @@ namespace Orbis.Flat
                             if (road.SurveyRows<2 || TownRoadNetwork.Separation(road.At(.5f),seen.Location)>radius+road.TotalLength*.5)continue;
                             tests++;
                             int hit=RoadContacts(road,seen,plan,$"era {era} {link.A.Key}->{link.B.Key}");
+                            if(hit>0 || seen.Key==0 || seen.Key==10)
+                                RegionalDiagnostic(era,link,seen,plan,hit);
                             local+=hit;
                             if (hit>0 && seen.Key!=link.A.Key && seen.Key!=link.B.Key) crossings+=hit;
                         }
