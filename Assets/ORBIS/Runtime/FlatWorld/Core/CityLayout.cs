@@ -9,7 +9,8 @@ namespace Orbis.Flat
     public enum CityBuildingKind : byte { House, Hall, Market, Workshop, Granary, Palace, Rowhouse, Midrise, Slab, Highrise, Factory, Warehouse, Villa,
         Hut, Longhouse, Kiln, Pen, Store, Hearth, Totem,
         Barracks, ArcheryRange, StableFactory, SiegeFoundry, NavalDockyard, Airbase, TownCentre, FarmGranary, TradeMarket,
-        TimberYard, Academy, Quarry, GoldMine, IronMine, FishingDock, FishingBoat, Watchtower }
+        TimberYard, Academy, Quarry, GoldMine, IronMine, FishingDock, FishingBoat, Watchtower,
+        PocketPark, PublicToilet, Recreation, Eatery }
 
     public enum CityLandmarkKind : byte
     {
@@ -30,6 +31,7 @@ namespace Orbis.Flat
         public int RuralEra=-1;
         public CityFacility Facility;
         public bool DistrictWorks;
+        public bool Infill { get; internal set; }
         public CityRenovation Renovation;
         // Paid parcel in the settlement ledger. Ordinary generated buildings have no contract.
         public int ContractIndex = -1, FrontageSlot = -1, Construction;
@@ -69,11 +71,13 @@ namespace Orbis.Flat
     // game's models for the city's culture and passes them in; the defaults stand for the tests.
     public sealed class CitySizes
     {
-        public readonly double[] Width = new double[(int)CityBuildingKind.Watchtower + 1], Depth = new double[(int)CityBuildingKind.Watchtower + 1];
+        public readonly double[] Width = new double[(int)CityBuildingKind.Eatery + 1], Depth = new double[(int)CityBuildingKind.Eatery + 1];
         public static readonly CitySizes Default = new CitySizes();
         public CitySizes()
         {
             Set(CityBuildingKind.Watchtower, 6.5, 6.5);
+            Set(CityBuildingKind.PocketPark, 18, 16); Set(CityBuildingKind.PublicToilet, 8, 6);
+            Set(CityBuildingKind.Recreation, 20, 16); Set(CityBuildingKind.Eatery, 12, 10);
             Set(CityBuildingKind.House, 9.4, 9.6); Set(CityBuildingKind.Hall, 22.4, 13.6); Set(CityBuildingKind.Market, 11.8, 8.2);
             Set(CityBuildingKind.Workshop, 10.9, 7.6); Set(CityBuildingKind.Granary, 11.2, 8.2); Set(CityBuildingKind.Hut, 8.6, 8.6);
             Set(CityBuildingKind.Longhouse, 18.4, 10.4); Set(CityBuildingKind.Kiln, 6.2, 4.4); Set(CityBuildingKind.Pen, 17.4, 13.4);
