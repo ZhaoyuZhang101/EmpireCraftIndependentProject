@@ -80,7 +80,10 @@ public static partial class StateSettlementSystem
         }
     }
 
-    private static bool AllCitiesAtLimit(Realm payer) => ModClass.CITY_MAX_ZONES <= 0 ||
+    private static bool AllCitiesAtLimit(Realm payer) =>
+        // State-sponsored districts fill the permitted capacity of a capital.
+        // Waiting until every province is already claimed would deadlock it.
+        EmpireWorld.Current?.Map?.NaturalProvinces != null || ModClass.CITY_MAX_ZONES <= 0 ||
         ExpansionCities(payer).All(city => CityExpansionPatch.AtLimit(city));
 
     private static bool PopulationMode => CityPopulationSystem.AbstractPopulationEnabled && !ModClass.IS_CLEAR;
@@ -194,7 +197,7 @@ public static partial class StateSettlementSystem
         if (project == null || !project.spontaneous && project.city < 0L && !project.committing)
         {
             bool planning = project != null && project.zone >= 0;
-            City source = Cities(payer).FirstOrDefault(city => SpontaneousCause(city) is string cause &&
+            City source = Cities(payer).FirstOrDefault(city => SpontaneousCause(city) is string cause && OpenSource(city) &&
                 (!planning || cause == "famine" || cause == "war") &&
                 CityPopulationSystem.CivilianBackground(city) >= 1f && HasFounder(city.Realm, city));
             if (source != null)
@@ -307,8 +310,13 @@ public static partial class StateSettlementSystem
         return TreasuryRules.AvailableBalance(money, reserve, projectReserve);
     }
 
+    private static bool OpenSource(City city) => city?.World?.Map?.NaturalProvinces == null ||
+        (ProvinceSettlementSystem.SlotsUsed(city)<ProvinceSettlementSystem.DependencyLimit &&
+         CityExpansionPatch.CanExtendProvince(city));
+
     private static bool NeedsSettlement(City city, Realm payer, StateSettlementData state)
     {
+        if (!OpenSource(city)) return false;
         if (CityExpansionPatch.AtLimit(city)) return true;
         CityPopulationData population = CityPopulationSystem.Get(city);
         var growth = CityPopulationSystem.GetGrowthFactors(city, population);
@@ -403,12 +411,15 @@ public static partial class StateSettlementSystem
         { state.status = "unsafe"; PendingSearches.Enqueue(id); return; }
         // 建城人只提供原版物种/文化初始化上下文，不派人寻路，也不检查人物所在位置；选址只用得着亚种(可能取不到，见 Settlers)。
         state.status = search.sea != null ? "sea_searching" : project.spontaneous ? "spontaneous_searching" : "searching";
+        bool provincial = source.World.Map.NaturalProvinces != null;
+        if (provincial && search.sea == null && !HasDistrictCapacity(source, project))
+        { Cancel(payer,state,"land"); return; }
         if (search.weighted) WeightedSteps(search, source, settlers, project, payer);
         else
             for (int steps = 0; steps < 8 && search.queue.Count > 0 && SimulationFrameBudget.HasTime; steps++)
             {
                 (Cell zone, int depth) = search.queue.Dequeue();
-                if (depth >= (project.spontaneous ? 2 : 5) && GoodSite(zone, source, settlers, project.spontaneous))
+                if (depth >= (provincial ? 1 : project.spontaneous ? 2 : 5) && GoodSite(zone, source, settlers, project.spontaneous))
                     search.candidates.Add((zone, SiteScore(zone, depth, source, settlers, search)));
                 if (depth >= 8) continue;
                 foreach (Cell neighbour in zone.Neighbours)
@@ -475,7 +486,8 @@ public static partial class StateSettlementSystem
     private static void WeightedSteps(Search search, City source, Subspecies settlers, StateSettlementProject project, Realm payer)
     {
         ConnectivityConfig config = ConnectivitySystem.Config;
-        float near = project.spontaneous ? config.settle_min_cost_spontaneous : config.settle_min_cost;
+        float near = source.World.Map.NaturalProvinces != null ? 0f :
+            project.spontaneous ? config.settle_min_cost_spontaneous : config.settle_min_cost;
         for (int steps = 0; steps < 8 && search.open.Count > 0 && SimulationFrameBudget.HasTime; steps++)
         {
             (float cost, Cell zone) = search.open.Pop();
@@ -530,6 +542,8 @@ public static partial class StateSettlementSystem
     private static bool GoodSite(Cell zone, City source, Subspecies settlers, bool spontaneous = false,
         Cell landOrigin = null, bool overseas = false)
     {
+        if (source.World.Map.NaturalProvinces != null)
+            return DistrictSite(zone,source,settlers,overseas,landOrigin);
         Cell origin = landOrigin ?? source.SeatCell();
         if (zone?.Center == null || zone.City != null || !zone.CanStartCityHere() ||
             settlers != null && !zone.CheckCanSettleInThisBiomes(settlers) ||
@@ -556,6 +570,9 @@ public static partial class StateSettlementSystem
         reason = "land";
         if (project.overseas && !SettlementSeaSearch.Validate(project, source, out landfall, out reason)) return false;
         reason = "land";
+        if (source.World.Map.NaturalProvinces != null)
+            return HasDistrictCapacity(source,project) &&
+                DistrictSite(target,source,settlers,project.overseas,landfall,project);
         return GoodSite(target, source, settlers, project.spontaneous, landfall, project.overseas);
     }
 
@@ -588,6 +605,7 @@ public static partial class StateSettlementSystem
             float people = Math.Min(need, StateSettlementRules.MigrantPeople(
                 CityPopulationSystem.CivilianBackground(donor), CityPopulationSystem.PeoplePerSlot(donor),
                 ModClass.SETTLEMENT_RETAIN_HOUSEHOLDS, ModClass.SETTLEMENT_MAX_MIGRATION_PERCENT));
+            if (source.World.Map.NaturalProvinces != null) people = (float)Math.Floor(people);
             if (people <= 0f) continue;
             project.migrants.Add(new SettlementMigration { source = donor.Key, people = people });
             need -= people;
@@ -600,24 +618,25 @@ public static partial class StateSettlementSystem
             !PlanCargo(project, donors, "stone", ModClass.SETTLEMENT_STONE)) return false;
         reason = "food";
         int food = (int)Math.Ceiling(project.people / targetScale * ModClass.SETTLEMENT_FOOD_YEARS);
-        ResourceKind[] foods = ResourceKinds.Table.list.Where(resource => resource.type == ResType.Food).ToArray();
+        string[] foods = source.World.Map.NaturalProvinces != null ? DistrictFood :
+            ResourceKinds.Table.list.Where(resource => resource.type == ResType.Food).Select(resource=>resource.id).ToArray();
         // 自主藩国不会使用帝国核心的粮仓。没有粮仓制度时直接用城市余粮。
         if (GranarySystem.ModRealm(payer) == payer && GranarySystem.Enabled(payer) && foods.Length > 0)
         {
             project.granary_food = Math.Min(food, (int)Math.Max(0f, payer.GetOrCreate().granary));
-            project.granary_resource = foods[0].id;
+            project.granary_resource = foods[0];
             food -= project.granary_food;
         }
         foreach (City donor in donors)
         {
             // 原版食物缓存可能尚未反映本帧吃粮，保护线必须读取实际库存。
-            int surplus = Math.Max(0, foods.Sum(resource => donor.GetResourcesAmount(resource.id)) -
+            int surplus = Math.Max(0, foods.Sum(resource => Available(donor,resource)) -
                 CityPopulationSystem.Households(donor));
-            foreach (ResourceKind resource in foods)
+            foreach (string resource in foods)
             {
-                int amount = Math.Min(food, Math.Min(surplus, donor.GetResourcesAmount(resource.id)));
+                int amount = Math.Min(food, Math.Min(surplus, Available(donor,resource)));
                 if (amount <= 0) continue;
-                AddCargo(project, donor, resource.id, amount);
+                AddCargo(project, donor, resource, amount);
                 food -= amount; surplus -= amount;
             }
             if (food <= 0) break;
@@ -630,7 +649,7 @@ public static partial class StateSettlementSystem
         project.startup_gold = Math.Min(50, project.gold);
         var empire = payer.GetEmpire();
         var regime = payer.GetRegime();
-        project.create_fief = empire != null && empire.CoreKingdom == payer &&
+        project.create_fief = source.World.Map.NaturalProvinces == null && empire != null && empire.CoreKingdom == payer &&
             regime?.type is RegimeType.ZhouFeudalism or RegimeType.Feudalism;
         project.empire = project.create_fief ? empire.Key : -1L;
         project.fief_regime = project.create_fief ? (int)regime.type : -1;
@@ -654,12 +673,14 @@ public static partial class StateSettlementSystem
         // 百姓只带现有行粮，不征用国库、国家粮仓或建材，也不生成启动物资。
         int food = (int)Math.Ceiling(people / CityPopulationSystem.PeoplePerSlot(source));
         float share = people / Math.Max(1f, CityPopulationSystem.GetTotal(source));
-        foreach (ResourceKind resource in ResourceKinds.Table.list)
+        IEnumerable<string> edible = source.World.Map.NaturalProvinces != null ? DistrictFood :
+            ResourceKinds.Table.list.Where(r=>r.type==ResType.Food).Select(r=>r.id);
+        foreach (string resource in edible)
         {
-            if (resource.type != ResType.Food || food <= 0) continue;
-            int amount = Math.Min(food, (int)Math.Floor(Math.Max(0, source.GetResourcesAmount(resource.id)) * share));
+            if (food <= 0) break;
+            int amount = Math.Min(food,(int)Math.Floor(Math.Max(0,Available(source,resource))*share));
             if (amount <= 0) continue;
-            project.cargo.Add(new SettlementCargo { source = source.Key, resource = resource.id, amount = amount });
+            project.cargo.Add(new SettlementCargo {source=source.Key,resource=resource,amount=amount});
             food -= amount;
         }
         // 自发聚落按原居地国家归属；后续沿用原有城邦与帝国分封规则。
@@ -674,7 +695,7 @@ public static partial class StateSettlementSystem
     {
         foreach (City donor in donors)
         {
-            int amount = Math.Min(need, Math.Max(0, donor.GetResourcesAmount(resource)));
+            int amount = Math.Min(need, Math.Max(0, Available(donor,resource)));
             if (amount <= 0) continue;
             AddCargo(project, donor, resource, amount);
             need -= amount;
@@ -687,7 +708,7 @@ public static partial class StateSettlementSystem
     {
         var stock = CityPopulationSystem.Get(donor).public_stock;
         int publicAmount = stock != null && stock.TryGetValue(resource, out int have)
-            ? Math.Min(amount, Math.Max(0, Math.Min(have, donor.GetResourcesAmount(resource)))) : 0;
+            ? Math.Min(amount, Math.Max(0, Math.Min(have, Available(donor,resource)))) : 0;
         project.cargo.Add(new SettlementCargo { source = donor.Key, resource = resource, amount = amount,
             price = (amount - publicAmount) * Math.Max(0f, PopulationEconomySystem.UnitValue(donor, resource)) });
     }
@@ -701,6 +722,11 @@ public static partial class StateSettlementSystem
         City city = EmpireWorld.Current.CityByKey(project.city);
         try
         {
+            if (project.district > 0)
+            {
+                FinishDistrict(payer,state,source,owner);
+                return;
+            }
             if (city == null)
             {
                 if (!Ready(project)) { state.status = project.overseas ? "sailing" : "planning"; return; }
@@ -712,6 +738,11 @@ public static partial class StateSettlementSystem
                     !ValidSite(project, target, source, Settlers(owner, source), out _) ||
                     !Prepare(payer, project, source, target, out _))
                 { Cancel(payer, state, "changed"); return; }
+                if (source.World.Map.NaturalProvinces != null)
+                {
+                    if (OpenDistrict(state,source,target)) FinishDistrict(payer,state,source,owner);
+                    return;
+                }
                 // 到这一刻才要建城人的实体(纯数据的城主、君主不为选址、筹备落成)。一时落成不了(人口见底、君主落成还在冷却)
                 // 不取消，项目留着下一轮再试
                 Person actor = TakeFounder(owner, source, out int how);
@@ -753,72 +784,7 @@ public static partial class StateSettlementSystem
                 CultureService.SetCityMainCulture(city, CultureService.GetMainCulture(source));
                 project.initialized = true;
             }
-            if (!project.paid)
-            {
-                int startup = Math.Min(project.gold, project.startup_gold);
-                payer.SubMoney(project.gold - startup, TreasuryCategory.Construction);
-                payer.SubMoney(startup, TreasuryCategory.InternalTransfer);
-                project.paid = true;
-                // 官办建城征发民力筑城：记一笔工役，算大兴土木(自发移民不算，见 CorveeSystem)
-                if (!project.spontaneous) CorveeSystem.Add(payer, CorveeSystem.NewCity, true);
-            }
-            ReserveForProject(state, 0);
-            if (!project.startup_paid) { city.AddMoney(project.startup_gold, TreasuryCategory.InternalTransfer); project.startup_paid = true; }
-            foreach (SettlementMigration move in project.migrants)
-            {
-                if (move.done) continue;
-                City donor = EmpireWorld.Current.CityByKey(move.source);
-                if (!ValidCity(donor) || donor.Realm != owner || FundingRealm(owner) != payer ||
-                    CityPopulationSystem.CivilianBackground(donor) + 0.01f < move.people)
-                { state.status = "recovery"; return; }
-                float moved = CityPopulationSystem.TransferCivilianBackground(donor, city, move.people);
-                move.people -= moved;
-                move.done = move.people < 0.01f;
-                if (!move.done) { state.status = "recovery"; return; }
-            }
-            if (project.granary_food > 0 && !project.granary_taken)
-            {
-                if (payer.GetOrCreate().granary < project.granary_food) { state.status = "recovery"; return; }
-                payer.GetOrCreate().granary -= project.granary_food;
-                AddSupplies(population, project.granary_resource, project.granary_food);
-                project.granary_taken = true;
-            }
-            foreach (SettlementCargo cargo in project.cargo)
-            {
-                if (cargo.delivered) continue;
-                City donor = EmpireWorld.Current.CityByKey(cargo.source);
-                if (!cargo.taken)
-                {
-                    int remaining = cargo.amount - cargo.in_transit;
-                    if (project.spontaneous && ValidCity(donor) && donor.Realm == owner)
-                    {
-                        // 恢复期间行粮被消耗也不能卡死迁民；已有启运数量仍按原日志交付。
-                        remaining = Math.Min(remaining, Math.Max(0, donor.GetResourcesAmount(cargo.resource)));
-                        cargo.amount = cargo.in_transit + remaining;
-                        if (cargo.amount == 0) { cargo.taken = cargo.delivered = true; continue; }
-                    }
-                    if (!ValidCity(donor) || donor.Realm != owner || donor.GetResourcesAmount(cargo.resource) < remaining)
-                    { state.status = "recovery"; return; }
-                    int before = donor.GetResourcesAmount(cargo.resource);
-                    try
-                    {
-                        using (PopulationEconomySystem.PrivateUse()) donor.TakeResource(cargo.resource, remaining);
-                    }
-                    finally
-                    {
-                        // 原版/其它钩子只扣了部分货物或扣货后抛错时，也保存已经启运的实际数量。
-                        int taken = Math.Max(0, Math.Min(remaining, before - donor.GetResourcesAmount(cargo.resource)));
-                        cargo.in_transit += taken;
-                        cargo.taken = cargo.in_transit >= cargo.amount;
-                        PopulationEconomySystem.TakePublicStock(donor, cargo.resource, taken);
-                        CityPopulationSystem.Get(donor).public_paid += cargo.price * taken / cargo.amount;
-                    }
-                    if (!cargo.taken) { state.status = "recovery"; return; }
-                }
-                AddSupplies(population, cargo.resource, cargo.amount);
-                PopulationEconomySystem.AddPublicStock(city, cargo.resource, cargo.amount);
-                cargo.delivered = true;
-            }
+            if (!DeliverProject(payer,state,owner,city,population,null)) return;
             if (!project.politics_done)
             {
                 CityPopulationSystem.Census(city, population, keepBackground: true, preserveSmallGroups: true);
@@ -875,6 +841,100 @@ public static partial class StateSettlementSystem
             state.status = state.project == null ? project.spontaneous ? "spontaneous_done" : "cooldown" : "recovery";
             LogService.LogWarning($"[EmpireCraft] 国家建城项目待恢复({payer.Key}): {error.Message}");
         }
+    }
+
+    // Both destinations settle the same invoices. Delivery flags let a
+    // partially completed project resume without charging the treasury twice.
+    private static bool DeliverProject(Realm payer,StateSettlementData state,Realm owner,City city,
+        CityPopulationData population,RuralSettlement district)
+    {
+        var project=state.project;
+        if (!project.paid)
+        {
+            int startup = Math.Min(project.gold, project.startup_gold);
+            payer.SubMoney(project.gold - startup, TreasuryCategory.Construction);
+            payer.SubMoney(startup, TreasuryCategory.InternalTransfer);
+            project.paid = true;
+            // 官办建城征发民力筑城：记一笔工役，算大兴土木(自发移民不算，见 CorveeSystem)
+            if (!project.spontaneous) CorveeSystem.Add(payer, CorveeSystem.NewCity, true);
+        }
+        ReserveForProject(state, 0);
+        if (!project.startup_paid)
+        {
+            if (district == null) city.AddMoney(project.startup_gold,TreasuryCategory.InternalTransfer);
+            else DeliverToDistrict(city,district,"gold",project.startup_gold);
+            project.startup_paid = true;
+        }
+        foreach (SettlementMigration move in project.migrants)
+        {
+            if (move.done) continue;
+            City donor = EmpireWorld.Current.CityByKey(move.source);
+            if (!ValidCity(donor) || donor.Realm != owner || FundingRealm(owner) != payer ||
+                CityPopulationSystem.CivilianBackground(donor) + 0.01f < move.people)
+            { state.status = "recovery"; return false; }
+            float moved = district != null ? SendHouseholds(donor,district,move.people)
+                : CityPopulationSystem.TransferCivilianBackground(donor, city, move.people);
+            move.people -= moved;
+            move.done = move.people < 0.01f;
+            if (!move.done) { state.status = "recovery"; return false; }
+        }
+        if (project.granary_food > 0 && !project.granary_taken)
+        {
+            if (payer.GetOrCreate().granary < project.granary_food) { state.status = "recovery"; return false; }
+            payer.GetOrCreate().granary -= project.granary_food;
+            if (district == null) AddSupplies(population, project.granary_resource, project.granary_food);
+            else DeliverToDistrict(city,district,project.granary_resource,project.granary_food);
+            project.granary_taken = true;
+        }
+        foreach (SettlementCargo cargo in project.cargo)
+        {
+            if (cargo.delivered) continue;
+            City donor = EmpireWorld.Current.CityByKey(cargo.source);
+            if (!cargo.taken)
+            {
+                int remaining = cargo.amount - cargo.in_transit;
+                if (project.spontaneous && ValidCity(donor) && donor.Realm == owner)
+                {
+                    // 恢复期间行粮被消耗也不能卡死迁民；已有启运数量仍按原日志交付。
+                    remaining = Math.Min(remaining, Math.Max(0, Available(donor,cargo.resource)));
+                    cargo.amount = cargo.in_transit + remaining;
+                    if (cargo.amount == 0) { cargo.taken = cargo.delivered = true; continue; }
+                }
+                if (!ValidCity(donor) || donor.Realm != owner || Available(donor,cargo.resource) < remaining)
+                { state.status = "recovery"; return false; }
+                int before = Available(donor,cargo.resource);
+                int delivered=0;
+                try
+                {
+                    if (district!=null) delivered=LoadShipment(donor,cargo.resource,remaining);
+                    else using (PopulationEconomySystem.PrivateUse()) donor.TakeResource(cargo.resource, remaining);
+                }
+                finally
+                {
+                    // 原版/其它钩子只扣了部分货物或扣货后抛错时，也保存已经启运的实际数量。
+                    int taken = district!=null ? delivered : Math.Max(0, Math.Min(remaining, before - Available(donor,cargo.resource)));
+                    cargo.in_transit += taken;
+                    cargo.taken = cargo.in_transit >= cargo.amount;
+                    PopulationEconomySystem.TakePublicStock(donor, cargo.resource, taken);
+                    CityPopulationSystem.Get(donor).public_paid += cargo.price * taken / cargo.amount;
+                }
+                if (!cargo.taken) { state.status = "recovery"; return false; }
+            }
+            if (district == null)
+            {
+                AddSupplies(population, cargo.resource, cargo.amount);
+                PopulationEconomySystem.AddPublicStock(city, cargo.resource, cargo.amount);
+            }
+            else
+            {
+                // Several donors can supply one house. Debit its six logs only once.
+                int logs = cargo.resource=="wood" ? Math.Min(project.timber_due,cargo.amount) : 0;
+                DeliverToDistrict(city,district,cargo.resource,cargo.amount-logs);
+                project.timber_due-=logs;
+            }
+            cargo.delivered = true;
+        }
+        return true;
     }
 
     // 城主能出面立国(同原版 isUnitFitToRule，再要成年)：有实体的照实体判；纯数据城主按族谱判，他的国就是所在城的国

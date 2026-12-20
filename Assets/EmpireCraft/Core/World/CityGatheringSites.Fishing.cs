@@ -65,6 +65,16 @@ namespace EmpireCraft.Core
             bool worked = !blockaded && city.Population >= 1 && city.Realm?.Alive == true;
             if (!state.FishingFleets.TryGetValue(city.Id,out var fleet) || fleet.DockTile != site.Tile || fleet.WaterTile != site.WaterTile)
             {
+                if (fleet != null && city.GetOrCreate(true)?.former_settlement != null &&
+                    map.NaturalProvinces != null &&
+                    map.NaturalProvinces.ProvinceAt(site.Tile)==map.NaturalProvinces.ProvinceAt(city.Tile))
+                {
+                    // Re-anchor the former village berth to the new capital's
+                    // waterfront survey. Neither the hull nor unpaid catch is lost.
+                    fleet.DockTile=site.Tile;
+                    fleet.WaterTile=site.WaterTile;
+                    return;
+                }
                 if (worked && EeCityWorks.TrySpend(city,DockTimber,0,0,0))
                     state.FishingFleets[city.Id] = new FishingFleet { DockTile = site.Tile, WaterTile = site.WaterTile, LastDay = day };
                 return;

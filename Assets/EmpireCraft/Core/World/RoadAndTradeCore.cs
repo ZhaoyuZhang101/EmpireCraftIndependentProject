@@ -424,7 +424,9 @@ namespace EmpireCraft.Core
             // The permanent community, not a process-global dictionary, owns
             // the new households. Reassignment follows the settlement.
             var stage=ProvinceSettlementSystem.StageOf(rural);
-            if(stage==SubordinateSettlementStage.Hamlet && rural.settled_migrants>=24)
+            if (rural.founding_families?.Count > 0)
+                ProvinceSettlementSystem.TryPromoteSubordinate(world,source,rural);
+            else if(stage==SubordinateSettlementStage.Hamlet && rural.settled_migrants>=24)
                 ProvinceSettlementSystem.SetStage(rural,SubordinateSettlementStage.Village);
             else if(stage==SubordinateSettlementStage.Village && rural.settled_migrants>=72)
                 ProvinceSettlementSystem.SetStage(rural,SubordinateSettlementStage.Town);
@@ -498,7 +500,7 @@ namespace EmpireCraft.Core
         public static int StockIdForSite(int siteKey, bool isVillage) =>
             isVillage ? (int.MaxValue + siteKey) : siteKey;
 
-        static int ReadStock(HarvestStockpile s, OverlandCargoType kind) => s == null ? 0 : kind switch
+        internal static int ReadStock(HarvestStockpile s, OverlandCargoType kind) => s == null ? 0 : kind switch
         {
             OverlandCargoType.Grain => s.Grain,
             OverlandCargoType.Wood => s.Wood,
@@ -512,7 +514,7 @@ namespace EmpireCraft.Core
             _ => 0
         };
 
-        static int TakeStock(HarvestStockpile s, OverlandCargoType kind, int want)
+        internal static int TakeStock(HarvestStockpile s, OverlandCargoType kind, int want)
         {
             if (s == null || want <= 0) return 0;
             int have = ReadStock(s, kind);
@@ -532,7 +534,7 @@ namespace EmpireCraft.Core
             return take;
         }
 
-        static void DepositBundle(HarvestStockpile s, OverlandCargoBundle b)
+        internal static void DepositBundle(HarvestStockpile s, OverlandCargoBundle b)
         {
             if (s == null || b.IsEmpty) return;
             s.Grain += b.Grain;

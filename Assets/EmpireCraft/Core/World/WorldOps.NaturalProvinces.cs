@@ -6,7 +6,7 @@ namespace EmpireCraft.Core
     {
         public static bool CanFoundAt(EmpireWorld world, int tile, City releasing = null, HashSet<int> held = null) =>
             (uint)tile < (uint)world.Map.Count && world.Settleable(tile) && world.TileCity[tile] == (releasing?.Id ?? -1) &&
-            (releasing == null || CanReleaseLand(world, releasing, tile)) && ProvinceObstacle(world, tile, null, releasing, held) == null;
+            (releasing == null || CanReleaseLand(world, releasing, tile, transferringSeat:true)) && ProvinceObstacle(world, tile, null, releasing, held) == null;
 
         // Whether ClaimTile would take this cell for the city.
         public static bool CanClaim(EmpireWorld world, City city, int tile) =>
@@ -48,7 +48,8 @@ namespace EmpireCraft.Core
         // An old save can have several historical owners in one natural province. Their titles,
         // seats and original tile lists survive loading verbatim. Only a sole owner may complete
         // a partial province through normal expansion. A new settlement needs a wholly free one.
-        internal static string ProvinceObstacle(EmpireWorld world, int tile, City city, City releasing = null, HashSet<int> held = null)
+        internal static string ProvinceObstacle(EmpireWorld world, int tile, City city, City releasing = null, HashSet<int> held = null,
+            StateSettlementProject redeem = null)
         {
             var provinces = world.Map.NaturalProvinces;
             if (provinces == null) return null;
@@ -76,9 +77,30 @@ namespace EmpireCraft.Core
                 if (plot >= 0 && !WildernessPlotSystem.MayTake(city, world.CellAt(member)) &&
                     (plot != foundingPlot || WildernessPlotSystem.Taken(world.CellAt(member)))) return "god_fail_plot";
             }
-            if (held == null && active && PioneerLand.PendingProvince(world, province, city == null ? tile : -1))
+            if (held == null && active && PioneerLand.PendingProvince(world, province, city == null ? tile : -1,redeem))
                 return "god_fail_owned";
             return null;
+        }
+
+        // Only the named expedition may redeem its own reservation. No
+        // other colony, automatic growth or manual territorial grant can do so.
+        internal static bool CanClaimDistrict(City source,int tile,bool overseas,StateSettlementProject project)
+        {
+            var world=source.World;
+            if (project!=null && (project.source!=source.Key || project.owner!=source.Realm.Key ||
+                project.zone!=tile || StateSettlementSystem.FundingRealm(source.Realm)?.GetOrCreate(true)?.settlement?.project!=project))
+                return false;
+            return world.Claimable(tile) && world.TileCity[tile]<0 &&
+                (overseas || ClaimEntryObstacle(world,source,tile)==null) &&
+                ProvinceObstacle(world,tile,source,redeem:project)==null;
+        }
+
+        internal static bool ClaimDistrict(City source,StateSettlementProject project)
+        {
+            if (project==null || !CanClaimDistrict(source,project.zone,project.overseas,project) ||
+                project.overseas && !SettlementSeaSearch.Validate(project,source,out _,out _)) return false;
+            AcquireLand(source.World,source,project.zone);
+            return true;
         }
 
         // All eligibility checks finish before either index changes. Put the chosen seat first,
@@ -106,13 +128,15 @@ namespace EmpireCraft.Core
             world.TerritoryRevision++;
         }
 
-        internal static bool CanReleaseLand(EmpireWorld world, City city, int tile)
+        internal static bool CanReleaseLand(EmpireWorld world, City city, int tile, bool transferringSeat = false)
         {
             if (tile == city.Tile) return false;
             var provinces = world.Map.NaturalProvinces;
             if (provinces == null) return true;
             int id = provinces.ProvinceAt(tile);
             if (id == 0 || id == provinces.ProvinceAt(city.Tile)) return false;
+            if (!transferringSeat && ReferenceEquals(world, EmpireWorld.Current) &&
+                ProvinceSettlementSystem.CivilSeatInProvince(world,city,id) != null) return false;
             foreach (int member in provinces.TilesOf(id))
                 if (world.TileCity[member] >= 0 && world.TileCity[member] != city.Id) return false;
             return true;

@@ -24,9 +24,15 @@ namespace EmpireCraft.Core
         public static int ReservedSlots(City city)
         {
             if (city?.World?.Map?.NaturalProvinces == null) return 0;
+            int count = 0;
             foreach (var party in city.World.Pioneers)
-                if (party.SourceCityId == city.Id) return 1;
-            return 0;
+                if (party.SourceCityId == city.Id) count++;
+            var payer = StateSettlementSystem.FundingRealm(city.Realm);
+            if (payer != null && ExtensionManager<Realm, KingdomExtension.KingdomExtraData>._table.TryGetValue(payer,out var record) &&
+                record.settlement?.project is StateSettlementProject project && project.source == city.Key &&
+                project.owner == city.Realm.Key && project.zone >= 0 && project.city < 0 && !project.committing)
+                count++;
+            return count;
         }
 
         internal static RuralSettlement CivilSeatInProvince(EmpireWorld world, City city, int province)
@@ -98,6 +104,34 @@ namespace EmpireCraft.Core
                 path=new int[walk[at].Depth+1];
                 for(int n=path.Length-1;n>=0;n--){path[n]=walk[at].Tile;at=walk[at].Parent;}
                 return true;
+            }
+            return false;
+        }
+
+        internal static bool ReachablePlot(City city,int destination)
+        {
+            var world=city.World;
+            var map=world.Map;
+            int district=map.NaturalProvinces.ProvinceAt(destination);
+            var seen=new HashSet<int>{city.Tile};
+            var walk=new List<(int Tile,int Depth)>{(city.Tile,0)};
+            for(int i=0;i<walk.Count;i++)
+            {
+                var step=walk[i];
+                if (step.Depth>=PioneerLand.MaxTravelSteps) continue;
+                bool free=world.TileCity[step.Tile]<0;
+                for(int dir=0;dir<4;dir++)
+                {
+                    int n=map.Neighbor(step.Tile,dir);
+                    if(n<0 || seen.Contains(n)) continue;
+                    int owner=world.TileCity[n];
+                    if(owner<0 ? map.NaturalProvinces.ProvinceAt(n)!=district : free || owner!=city.Id) continue;
+                    if(!SettlementGround.RoadTile(map,n) || !SettlementGround.RoadEdge(map,step.Tile,n) ||
+                        !free && owner<0 && !CityExpansionPatch.CanClaimZone(city,world.CellAt(n))) continue;
+                    if(n==destination)return true;
+                    seen.Add(n);
+                    walk.Add((n,step.Depth+1));
+                }
             }
             return false;
         }

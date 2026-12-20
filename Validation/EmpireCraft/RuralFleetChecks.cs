@@ -143,11 +143,17 @@ public static partial class RulesChecks
         }
         finally { FrameStamp.MainThread=previousThread; }
         int villageTile=map.Index(b.x,b.y);
-        WorldOps.ReleaseTile(world,owner,villageTile);
+        Check(!WorldOps.CanReleaseLand(world,owner,villageTile),
+            "A working fishing village cannot lose its province without a new capital.");
+        var neighbour=WorldOps.FoundCity(world,map.Index(26,18),owner.Realm,"邻港");
+        var harbour=map.NaturalProvinces.ProvinceAt(villageTile);
+        Check(ProvinceSettlementSystem.ReassignProvince(world,harbour,neighbour,out _),
+            "The harbour must transfer to the neighbouring capital as a whole.");
         CityGatheringSites.CollectWorkers(owner,9,workers);
         Check(workers.All(job=>job.Kind!=CityWorkKind.Fish || job.Target!=id) && local.Fish==0,
             "The previous port kept directing a released village.");
-        WorldOps.ClaimTile(world,owner,villageTile);
+        Check(ProvinceSettlementSystem.ReassignProvince(world,harbour,owner,out _),
+            "Return the harbour with its boat and outstanding cargo.");
         Check(Boat().Cargo.Fish==caught.Cargo.Fish && local.Fish==0,"Reclaiming a landing duplicated or lost its load.");
         b.trade=LivelihoodSystem.Farm;
         RuralSettlementSystem.Touch();

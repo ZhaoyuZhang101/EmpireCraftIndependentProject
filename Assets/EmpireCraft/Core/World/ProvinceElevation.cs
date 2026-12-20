@@ -10,12 +10,12 @@ namespace EmpireCraft.Core
         {
             [JsonProperty(DefaultValueHandling=DefaultValueHandling.Ignore)]
             public int elevation_until;
+            [JsonProperty(DefaultValueHandling=DefaultValueHandling.Ignore)]
+            public int settle_again_month;
             [JsonProperty(NullValueHandling=NullValueHandling.Ignore)]
             public string former_settlement;
             [JsonProperty(NullValueHandling=NullValueHandling.Ignore)]
             public List<int> incorporated_seats;
-            [JsonProperty(NullValueHandling=NullValueHandling.Ignore)]
-            public Orbis.Flat.FishingFleet inherited_fishing_boat;
         }
     }
 
@@ -117,7 +117,13 @@ namespace EmpireCraft.Core
             data.map_style_by_hand=s.style_by_hand;
             data.plan_walls=s.walled ? 1 : 0;
             data.former_settlement=s.name;
-            data.inherited_fishing_boat=s.fishing_boat;
+            if (s.fishing_boat!=null)
+            {
+                // Keep the paid boat, its catch and voyage clock. The new
+                // capital now uses its own port survey instead of a village slip.
+                Orbis.Flat.FlatHarvestResources.Of(child.World.Map).FishingFleets[child.Id]=s.fishing_boat;
+                s.fishing_boat=null;
+            }
             data.center_tile_x=s.x;
             data.center_tile_y=s.y;
         }

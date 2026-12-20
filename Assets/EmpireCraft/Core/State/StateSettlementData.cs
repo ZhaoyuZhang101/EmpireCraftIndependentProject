@@ -44,6 +44,9 @@ public class StateSettlementProject
     public SettlementRoutePoint landfall;
     public List<SettlementRoutePoint> sea_route = new();
     public long city = -1L;
+    // The distinct rural record is the recovery journal for a district.
+    public int district;
+    public int timber_due;
     public bool committing;
     public bool paid;
     public bool startup_paid;

@@ -69,11 +69,11 @@ namespace EmpireCraft.Core
             return sites;
         }
 
-        static int PendingSite(Realm realm)
+        static int PendingSite(Realm realm, StateSettlementProject redeem = null)
         {
             if (!ExtensionManager<Realm, KingdomExtension.KingdomExtraData>._table.TryGetValue(realm, out var record)) return -1;
             var project = record.settlement?.project;
-            return project != null && project.city < 0 ? project.zone : -1;
+            return project != null && project != redeem && project.city < 0 && project.district<=0 ? project.zone : -1;
         }
 
         // A planner may probe hundreds of cells. Project each reservation only
@@ -98,11 +98,11 @@ namespace EmpireCraft.Core
         // month. Single actions use their live records so abandoning a plan
         // releases the whole holding immediately. Rechecking the intended seat
         // remains possible until StateSettlementSystem actually registers it.
-        internal static bool PendingProvince(EmpireWorld world, int province, int except)
+        internal static bool PendingProvince(EmpireWorld world, int province, int except, StateSettlementProject redeem = null)
         {
             foreach (var realm in world.LiveRealms)
             {
-                int tile = PendingSite(realm);
+                int tile = PendingSite(realm,redeem);
                 if (tile >= 0 && tile != except && world.Map.NaturalProvinces.ProvinceAt(tile) == province)
                     return true;
             }

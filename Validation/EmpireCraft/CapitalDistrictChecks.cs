@@ -15,6 +15,80 @@ public static partial class RulesChecks
         return world;
     }
 
+    // Exercise the public state/people migration path. A funded project is
+    // an alternative means of founding a dependency, not a sixth seat.
+    public static void DistrictMigrations()
+    {
+        checks=0;
+        GameData.Folder=DataFolder();
+        RuleData.Load();
+        WorldLaws.Reset();
+        var world=DistrictPlain(0);
+        var city=world.Cities[0];
+        world.Month=3;
+        int tile=world.Map.Index(21,16);
+        var state=city.Realm.GetOrCreate().settlement=new StateSettlementData();
+        state.project=new StateSettlementProject{source=city.Key,owner=city.Realm.Key,zone=tile,started=GameClock.Now,
+            spontaneous=true,cause="famine"};
+        Check(ProvinceSettlementSystem.SlotsUsed(city)==1,
+            "A funded or spontaneous migration with a destination must reserve a dependent slot.");
+        Check(!WorldOps.CanClaim(world,city,tile) && WorldOps.CanClaimDistrict(city,tile,false,state.project),
+            "Ordinary expansion may not spend the migration project reservation.");
+        int timber=FlatHarvestResources.Of(world.Map).CityStock(city.Id).Wood;
+        double census=city.Population;
+        StateSettlementSystem.Check(city.Realm);
+        var s=RuralSettlementSystem.At(21,16);
+        Check(world.Cities.Count==1 && state.project==null && s!=null && s.stage==0 &&
+            RuralSettlementSystem.CityOf(s)==city && s.settled_migrants>0 && s.founding_families?.Count>0,
+            $"A state-organized group starts at a dependent camp in a neighboring province ({state.status}).");
+        Check(Math.Abs(city.Population+s.settled_migrants-census)<.5 && ProvinceSettlementSystem.SlotsUsed(city)==1 &&
+            FlatHarvestResources.Of(world.Map).CityStock(city.Id).Wood==timber-PioneerSettlementSystem.FoundingTimber,
+            "No free settlers, duplicated project slot or double payment for supplies.");
+        Check(!WorldOps.CanReleaseLand(world,city,tile),"Releasing a province under a town would orphan all of its families.");
+        ProvinceSettlementSystem.MonthTick(world);
+        Check(s.stage==0,"A large founding cohort must still live through the first-house season.");
+        world.Month+=6;
+        ProvinceSettlementSystem.MonthTick(world);
+        Check(s.stage==1,"The first season leads to a village before a market town.");
+        world.Month++;
+        ProvinceSettlementSystem.MonthTick(world);
+        Check(s.stage==1,"The village cannot skip its development period on the following tick.");
+        world.Month+=18;
+        ProvinceSettlementSystem.MonthTick(world);
+        Check(s.stage==2,"A large established village can develop into a town.");
+        var oldStatus=state.status;
+        state.project=new StateSettlementProject{source=city.Key,owner=city.Realm.Key,zone=world.Map.Index(30,16),
+            started=GameClock.Now,spontaneous=true,cause="famine"};
+        world.Month++;
+        StateSettlementSystem.Check(city.Realm);
+        Check(state.project==null && world.Cities.Count==1 && ProvinceSettlementSystem.SlotsUsed(city)==1 &&
+            world.CityAt(world.Map.Index(30,16))==null,"A project cannot jump over intervening empty provinces.");
+        CheckProvinceOwners(world);
+        int moved=s.settled_migrants;
+        world=DistrictPlain(0);
+        city=world.Cities[0];
+        world.Month=100;
+        city.Realm.AddMoney(50000);
+        FlatHarvestResources.StoreCargo(world.Map,city.Realm.Id,city.Id,
+            new TownCargo{Wood=16,Grain=16000,Stone=80});
+        state=city.Realm.GetOrCreate().settlement=new StateSettlementData();
+        state.project=new StateSettlementProject{source=city.Key,owner=city.Realm.Key,zone=tile,started=0};
+        var stores=FlatHarvestResources.Of(world.Map);
+        int cash=city.Realm.GetMoney(), logs=stores.Camp.Wood;
+        census=city.Population;
+        StateSettlementSystem.Check(city.Realm);
+        s=RuralSettlementSystem.At(21,16);
+        Check(state.project==null && s!=null && world.Cities.Count==1 && s.founding_families.Count>0 &&
+            s.settled_migrants>0 && Math.Abs(city.Population+s.settled_migrants-census)<.5 &&
+            RuralSettlementSystem.CityOf(s)==city && city.Realm.GetMoney()<cash && state.reserved_project_gold==0,
+            $"Official migration needs real families, a dependent settlement and paid invoices ({state.status}).");
+        var depot=stores.CityStock(OverlandEconomyDirector.StockIdForSite(-s.id,true));
+        Check(depot.Stone==ModClass.SETTLEMENT_STONE && depot.Wood==ModClass.SETTLEMENT_WOOD-PioneerSettlementSystem.FoundingTimber &&
+            stores.Camp.Wood==logs-PioneerSettlementSystem.FoundingTimber && depot.Grain>0 && depot.Gold==50,
+            "Government cargo debits the donor, deposits into the village and consumes six first-house logs once.");
+        Console.WriteLine($"District migration {checks} passed. {moved} settlers. {oldStatus}. Sponsored {s.settled_migrants} people.");
+    }
+
     public static void CapitalDistricts()
     {
         checks=0;

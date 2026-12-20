@@ -82,7 +82,6 @@ public static partial class RuralSettlementSystem
         Pending.Clear();
         Revision++;
         SettlementNaming.ResetWorldState();
-        ProvinceSettlementSystem.ResetWorldState();
     }
 
     public static void Load(List<RuralSettlement> saved)
@@ -144,24 +143,43 @@ public static partial class RuralSettlementSystem
 
     // 只看不改的地方用(逐个过一遍算份额、算折扣)：同一帧里同一座城问过就给现成的那张表，别往里加减。
     // InCity 每回新拼一张表，月结里一座城要问十来回，流速三千时光拼表占主线程 2%
-    private static readonly Dictionary<City, (int frame, Dictionary<int, List<RuralSettlement>> index, int zones, List<RuralSettlement> list)> SharedInCity = new();
+    private static readonly Dictionary<City, (int revision,int territory,int zones,
+        Dictionary<int,List<RuralSettlement>> index,List<RuralSettlement> list)> SharedInCity = new();
 
     public static List<RuralSettlement> InCityShared(City city)
     {
-        if (city?.Zones == null || !EmpireCraft.Core.FrameStamp.OnMainThread) return InCity(city);
-        Dictionary<int, List<RuralSettlement>> index = ByZone();
-        int frame = EmpireCraft.Core.FrameStamp.Current;
-        if (SharedInCity.TryGetValue(city, out var cached) && cached.frame == frame && ReferenceEquals(cached.index, index) &&
-            cached.zones == city.Zones.Count)
+        if (city?.World == null || !FrameStamp.OnMainThread) return InCity(city);
+        var index = ByZone();
+        var territory = city.World.TerritoryRevision;
+        if (SharedInCity.TryGetValue(city,out var cached) && ReferenceEquals(cached.index,index) &&
+            cached.zones == city.Tiles.Count)
         {
-            if (EmpireCraft.Core.CacheAudit.Enabled)
-                EmpireCraft.Core.CacheAudit.Compare("城内村镇", global::System.Linq.Enumerable.SequenceEqual(cached.list, InCity(city)));
-            return cached.list;
+            // Most notices concern another holding. Compare the live seat IDs
+            // in order before replacing a list that callers may still be reading.
+            if (cached.revision == Revision && cached.territory == territory ||
+                SameMembership(city,index,cached.list))
+            {
+                if (CacheAudit.Enabled)
+                    CacheAudit.Compare("城内村镇", global::System.Linq.Enumerable.SequenceEqual(cached.list, InCity(city)));
+                if (cached.revision != Revision || cached.territory != territory)
+                    SharedInCity[city]=(Revision,territory,city.Tiles.Count,index,cached.list);
+                return cached.list;
+            }
         }
         if (SharedInCity.Count > 4096) SharedInCity.Clear();
-        List<RuralSettlement> list = InCity(city);
-        SharedInCity[city] = (frame, index, city.Zones.Count, list);
+        var list=InCity(city);
+        SharedInCity[city]=(Revision,territory,city.Tiles.Count,index,list);
         return list;
+    }
+
+    static bool SameMembership(City city,Dictionary<int,List<RuralSettlement>> index,List<RuralSettlement> previous)
+    {
+        int at=0;
+        foreach(int tile in city.Tiles)
+            if(index.TryGetValue(tile,out var group))
+                foreach(var seat in group)
+                    if(at==previous.Count || previous[at++]!=seat) return false;
+        return at==previous.Count;
     }
 
     public static List<RuralSettlement> InZone(Cell zone) =>
@@ -192,7 +210,7 @@ public static partial class RuralSettlementSystem
         return settlement;
     }
 
-    public static void Touch() { SharedInCity.Clear(); Revision++; }
+    public static void Touch() { Revision++; }
 
     #region 新建村镇划地
 

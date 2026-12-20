@@ -63,12 +63,18 @@ namespace EmpireCraft.Core
         public static int ProvinceTarget(City city) => ProvinceTarget(city.Population,
             TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(city)));
 
-        public static bool CanExtendProvince(City city)
+        public static bool CanExtendProvince(City city) => CanExtendProvince(city, null);
+
+        internal static bool CanExtendProvince(City city, StateSettlementProject booked)
         {
             if (city?.World?.Map?.NaturalProvinces == null || !city.Alive || city.Realm?.Alive != true ||
                 city.HasPioneerFrontier || RuralSettlementSystem.Fixed || !WorldLaws.KingdomExpansion.IsEnabled() ||
                 CityTerritoryProtection.BordersLocked || city.HasOccupiedZones() || city.Realm.HasEnemies()) return false;
-            return ProvinceCount(city) + ProvinceSettlementSystem.ReservedSlots(city) < ProvinceTarget(city);
+            int reserved = ProvinceSettlementSystem.ReservedSlots(city);
+            if (booked != null && booked.source == city.Key && booked.zone >= 0 && booked.district <= 0 &&
+                StateSettlementSystem.FundingRealm(city.Realm)?.GetOrCreate(true)?.settlement?.project == booked)
+                reserved--;
+            return ProvinceCount(city) + Math.Max(0,reserved) < ProvinceTarget(city);
         }
 
         sealed class CandidateProvince

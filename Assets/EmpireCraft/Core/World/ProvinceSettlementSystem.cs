@@ -48,22 +48,6 @@ namespace EmpireCraft.Core
         const double TownToSmallCityYears = 8.0;
         const double SmallToLargeCityYears = 14.0;
 
-        static EmpireWorld trackedWorld;
-        static readonly Dictionary<long, int> lastFoundMonthByCapital = new Dictionary<long, int>();
-
-        static void EnsureWorld(EmpireWorld world)
-        {
-            if (ReferenceEquals(trackedWorld, world)) return;
-            trackedWorld = world;
-            lastFoundMonthByCapital.Clear();
-        }
-
-        public static void ResetWorldState()
-        {
-            trackedWorld = null;
-            lastFoundMonthByCapital.Clear();
-        }
-
         public static SubordinateSettlementStage StageOf(RuralSettlement s)
         {
             if (s == null || s.fort) return SubordinateSettlementStage.Village;
@@ -295,10 +279,15 @@ namespace EmpireCraft.Core
 
             int pop = OverlandEconomyDirector.GetSuburbanPopulation(world, s, capital);
             int migrants = OverlandEconomyDirector.GetSuburbanMigrantsOf(world, s.id);
-            double ageYears = s.founded >= 0d ? Math.Max(0d, GameClock.YearsSince(s.founded)) : 6d;
+            double ageYears = s.founded >= 0d ? Math.Max(0d, GameClock.MonthsSince(s.founded)/12d) : 6d;
             string culture = capital.Realm != null ? TechnologySystem.GetCultureOf(capital.Realm) : "";
             int era = string.IsNullOrEmpty(culture) ? 1 : Math.Max(1, TechnologySystem.GetEraTier(culture));
 
+            // A large arriving cohort still needs its first roofs and harvest.
+            // Keep the camp visible for a season and the village for a year.
+            if (s.founding_families?.Count > 0 &&
+                (current == SubordinateSettlementStage.Hamlet && ageYears < .5d ||
+                 current == SubordinateSettlementStage.Village && ageYears < 1.5d)) return false;
             if(current<=SubordinateSettlementStage.Town)
                 s.building_periods=Periods(s,pop,BuildingPeriod(era));
             bool promote = current switch
@@ -327,7 +316,6 @@ namespace EmpireCraft.Core
         {
             if (world?.Map == null || !ReferenceEquals(world, EmpireWorld.Current)) return;
             if (RuralSettlementSystem.Fixed || ModClass.IS_CLEAR) return;
-            EnsureWorld(world);
 
             var map = world.Map;
             var provinces = map.NaturalProvinces;
@@ -366,8 +354,7 @@ namespace EmpireCraft.Core
 
                 // 2) Establish a new county settlement (聚落) inside one unseated natural province owned by this capital
                 if (provinces == null || capital.Population < 450 || SlotsUsed(capital) >= DependencyLimit) continue;
-                if (lastFoundMonthByCapital.TryGetValue(capital.Key, out int lastMonth) &&
-                    world.Month - lastMonth < FoundCooldownMonths)
+                if (world.Month < (capital.GetOrCreate(true)?.settle_again_month ?? 0))
                     continue;
 
                 int capPid = provinces.ProvinceAt(capital.Tile);
@@ -411,7 +398,7 @@ namespace EmpireCraft.Core
 
                 var created = FoundSubordinateInCapital(world, capital, bestTile, out _, SubordinateSettlementStage.Hamlet, manual: false);
                 if (created != null)
-                    lastFoundMonthByCapital[capital.Key] = world.Month;
+                    capital.GetOrCreate().settle_again_month = world.Month + FoundCooldownMonths;
             }
         }
 
@@ -688,11 +675,7 @@ namespace EmpireCraft.Core
             }
             targetAdmin.Tiles.Sort(insertAt, targetAdmin.Tiles.Count - insertAt, Comparer<int>.Default);
 
-            if (movePop > 0d)
-            {
-                sourceAdmin.Population -= movePop;
-                targetAdmin.Population += movePop;
-            }
+            TransferPopulation(sourceAdmin,targetAdmin,(int)Math.Round(movePop));
 
             world.TerritoryRevision++;
             world.Map.MarkProvinceOwnershipEdited();

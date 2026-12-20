@@ -214,7 +214,7 @@ namespace EmpireCraft.Core
             }
         }
 
-        static void ReturnTimber(City city, int amount)
+        internal static void ReturnTimber(City city, int amount)
         {
             if (amount <= 0) return;
             var state = FlatHarvestResources.Of(city.World.Map);
