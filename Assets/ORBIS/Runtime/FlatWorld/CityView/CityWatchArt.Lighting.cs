@@ -21,9 +21,12 @@ namespace Orbis.Flat
             switch(piece)
             {
                 case WatchPiece.Pole:
-                    b.Drum(0,0,0,.28f,.18f,.249f,0x80766b,8);
-                    b.Drum(0,.18f,0,.21f,.24f,.157f,type==0?Wood:post,8);
-                    b.Drum(0,.41f,0,.128f,bulb.y-(type==1?.7f:.12f),.061f,type==0?Wood:type==2?metal:post,close?9:5);
+                    // Keep the bolted modern foot within the measured outer
+                    // strip, including the narrower position on a broad kerb.
+                    b.Drum(0,0,0,type>=2?.18f:.28f,.18f,type>=2?.176f:.249f,0x80766b,8);
+                    b.Drum(0,.18f,0,type>=2?.164f:.21f,.24f,.157f,type==0?Wood:post,8);
+                    b.Drum(0,.41f,0,.128f,bulb.y-(type==1?.7f:type>=2?.39f:.12f),.061f,
+                        type==0?Wood:type==2?metal:post,close?9:5);
                     if (type==0)
                     {
                         b.Box(0,2.99f,.305f,.135f,.129f,1.14f,Charred);
@@ -55,12 +58,20 @@ namespace Orbis.Flat
                     else
                     {
                         int alloy=type==2?metal:post;
-                        b.Beam(new Vector3(0,bulb.y-.62f,0),new Vector3(0,bulb.y+.113f,bulb.z*.78f),.103f,.102f,alloy);
-                        b.Box(0,bulb.y+.082f,bulb.z*.5f,.109f,.097f,bulb.z,alloy);
-                        b.Box(0,bulb.y+.028f,bulb.z,.42f,.157f,.84f,alloy,.32f,.78f);
-                        b.Box(0,bulb.y-.063f,bulb.z,.33f,.094f,.71f,type==2?0xb2bbba:0xaca182);
+                        float width=type==2?.528f:.404f,depth=type==2?1.052f:.802f;
+                        var elbow=new Vector3(0,bulb.y+.087f,bulb.z*.417f);
+                        b.Beam(new Vector3(0,bulb.y-.63f,0),elbow,.112f,.111f,alloy);
+                        b.Beam(elbow,new Vector3(0,bulb.y+.093f,bulb.z),.115f,.127f,alloy);
+                        b.Beam(new Vector3(0,bulb.y-.19f,0),new Vector3(0,bulb.y+.086f,bulb.z*.674f),.074f,.081f,alloy);
+                        b.Box(0,bulb.y+.023f,bulb.z,width,.147f,depth,alloy,width*.78f,depth*.91f);
+                        b.Box(0,bulb.y-.033f,bulb.z,width*.978f,.061f,depth*.981f,post);
+                        b.Box(0,bulb.y-.059f,bulb.z,width*.824f,.049f,depth*.864f,type==2?0xb2bbba:0xaca182);
                         if (close)
                         {
+                            for(int j=-2;j<=2;j++)
+                                b.Box(0,bulb.y+.169f,bulb.z+j*depth*.137f,width*.659f,.034f,.044f,post);
+                            for(int s=-1;s<=1;s+=2)
+                                b.Drum(s*.133f,.174f,0,.029f,.053f,.029f,metal,5);
                             b.Box(0,1.1f,.119f,.126f,.34f,.034f,post);
                             b.Box(0,1.14f,.143f,.106f,.121f,.022f,0xcebc64);
                         }
@@ -69,7 +80,14 @@ namespace Orbis.Flat
                 case WatchPiece.Lamp:
                     if (type==0)b.Drum(0,2.43f,bulb.z,.178f,.41f,.191f,0xffbd61|LED,8,0xff9548|LED);
                     else if(type==1)b.Drum(0,3.25f,0,.177f,.49f,.248f,0xffce7c|LED,6,0xffb456|LED);
-                    else b.Box(0,bulb.y-.093f,bulb.z,.354f,.121f,.744f,(type==2?0xe4f0ff:0xffbe69)|LED);
+                    else
+                    {
+                        // Paired lenses share a single instanced night mesh.
+                        float width=type==2?.528f:.404f,depth=type==2?1.052f:.802f;
+                        for(int s=-1;s<=1;s+=2)
+                            b.Box(s*width*.218f,bulb.y-.093f,bulb.z,width*.38f,.044f,depth*.85f,
+                                (type==2?0xe4f0ff:0xffbe69)|LED);
+                    }
                     break;
                 case WatchPiece.Lantern:
                     b.Box(0,0,.149f,.034f,.032f,.42f,Charred);

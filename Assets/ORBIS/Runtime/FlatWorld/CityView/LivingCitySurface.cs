@@ -229,6 +229,7 @@ namespace Orbis.Flat
                 ProfileStreetPhase("detail");
                 DrawTransit(previousFootpaths!=routes);
                 ProfileStreetPhase("transit-step");
+                DrawModernStreetLights();
             }
             ProfileStreetPhase("finish");
             PrepareFacade();

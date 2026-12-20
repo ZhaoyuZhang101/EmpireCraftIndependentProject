@@ -40,6 +40,7 @@ namespace Orbis.Flat
 
         void ReleaseLighting()
         {
+            ReleaseVerge();
             lightingSurvey?.Dispose();lightingSurvey=null;
             visibleLights.Clear();incomingLights.Clear();
             lightingReach=0;
@@ -56,10 +57,13 @@ namespace Orbis.Flat
             // metropolis's edges on wheel movement or a single change of hour.
             float extent=Mathf.Min(520,frame.Radius+106);
             var graph=plan.City.Graph;
+            RefreshFrontage();
             if (lightingReach==0 || lightingEra!=era || (lightingCentre-frame.Centre).sqrMagnitude>145*145 ||
-                lightingReach+20<extent || lightingBed!=streetBed || lightingRail!=lightRail)
+                lightingReach+20<extent || lightingBed!=streetBed || lightingRail!=lightRail ||
+                vergeAccess!=access || vergeStripes!=ownStripes || vergeGates!=closedSides)
             {
                 lightingSurvey?.Dispose();
+                BeginVergeSurvey(access);
                 lightingCentre=frame.Centre;
                 lightingEra=era;
                 lightingBed=streetBed;lightingRail=lightRail;
@@ -69,7 +73,7 @@ namespace Orbis.Flat
                 var centre=new CityPoint(lightingCentre.x,lightingCentre.z);
                 lightingSurvey=graph.EdgesNear(centre,centre,lightingReach).GetEnumerator();
             }
-            if (lightingSurvey==null)return;
+            if (lightingSurvey==null || !ReserveFrontage())return;
             int budget=74;
             while (budget-->0)
             {
@@ -77,6 +81,7 @@ namespace Orbis.Flat
                 {
                     lightingSurvey.Dispose();lightingSurvey=null;
                     (visibleLights,incomingLights)=(incomingLights,visibleLights);
+                    (visibleVerge,incomingVerge)=(incomingVerge,visibleVerge);
                     return;
                 }
                 var edge=graph.Edges[lightingSurvey.Current];
@@ -90,7 +95,7 @@ namespace Orbis.Flat
                 var along=(b-a).Normalized;
                 var inward=along.Perp;
                 int style=era<4?0:era==4?1:edge.Era<4 || edge.Class is StreetClass.Street or StreetClass.Lane ? 3:2;
-                double interval=style==2?34:style==3?28:style==1?23:29;
+                double interval=style==2?31:style==3?26:style==1?23:29;
                 int count=Math.Max(1,(int)Math.Round(length/interval)),first=0;
                 double pitch=length/count,from=0,sign=1;
                 var half=graph.PavedHalfWidth(edge.Class);
@@ -114,14 +119,22 @@ namespace Orbis.Flat
                     double d=((i+.5)*pitch-from)*sign;
                     var q=a+along*d;
                     if((P(q)-lightingCentre).sqrMagnitude>(lightingReach+half+7)*(lightingReach+half+7))continue;
+                    // A continuous avenue may pass a junction on a tiny
+                    // subdivision. The bus-bay shifts only occur on blocks
+                    // >=28 m, so those bases stay at least 9.22 m from an end.
+                    if(era>=5 && (d<6 && graph.Degree(edge.A)>=3 ||
+                        length-d<6 && graph.Degree(edge.B)>=3))continue;
                     int edgeSide=style>=2 && (i&1)==1?-side:side;
                     for(int attempt=0;attempt<2;attempt++,edgeSide=-edgeSide)
                     {
                         var sideward=inward*edgeSide;
-                        bool reserved=era>=5 && edge.Class is not (StreetClass.Lane or StreetClass.Expressway);
+                        // A modern alley is too narrow to put a post on its
+                        // walking line. Prefer the outer shoulder on every arm.
+                        bool reserved=era>=5;
                         // Keep both sides clear of the bus shelter, doors and
                         // boarding path even before transit planning finishes.
-                        bool bay=reserved && length>=28 && Math.Abs(d-length*.5)<4.78;
+                        bool bay=reserved && edge.Class is not (StreetClass.Lane or StreetClass.Expressway)
+                            && CityStreetFurniture.InBay(d,length,.13);
                         var foot=bay?(a+b)*.5+along*(edgeSide*4.78):q;
                         var p=foot+sideward*(reserved?half+.316:half-.35);
                         float ground=reserved ? .019f : .101f;
@@ -138,28 +151,43 @@ namespace Orbis.Flat
                             // adjacent roads' clipping at a bend or junction.
                             p=foot+sideward*(half-.252);
                             ground=.101f;
-                            ok=LampFootClear(access,p,true);
+                            ok=LampFootClear(access,p,true,edge.Id);
                         }
                         if(!ok)continue;
                         var at=P(p,ground);
                         if((at-lightingCentre).sqrMagnitude>lightingReach*lightingReach)continue;
+                        verge.Reserve(p,.33,CityStreetFurniture.Kind.Lamp);
                         incomingLights.Add(new WatchPost(at,P(sideward*-1),P(along),style,edge.Id+(i/2)*31,i,(float)pitch));
                         break;
                     }
+                    if(era>=4 && streetBed)SurveyVerge(access,edge,a,along,length,d,i);
                 }
             }
         }
 
-        bool LampFootClear(CityStreetAccess access,CityPoint p,bool pavement)
+        bool LampFootClear(CityStreetAccess access,CityPoint p,bool pavement,int outerLip=-1)
         {
             var g=plan.City.Graph;
             // Reject every road interior, including an unrelated one of
             // greater width. Only the outside 42 cm of a walk is admissible.
-            if(g.InPaving(p,pavement?-.42:.276) || g.Blocked(p.X,p.Y) ||
+            if(!verge.ClearAt(p,CityStreetFurniture.Kind.Lamp) ||
+                !changingFronts.ClearAt(p,CityStreetFurniture.Kind.Lamp) ||
+                g.InPaving(p,pavement?-.42:.276) || g.Blocked(p.X,p.Y) ||
                 access.Parcels.Blocked(p,p,.36) || lightRail?.Occupied(p,p,.35)==true ||
+                plan.Layout.HeritageObstructs(p,.36) || access.Crops?.Blocked(p,p,.36)==true ||
                 furnitureClearance?.Blocked(p,p,.18)==true ||
-                plan.City.Site.Terrain?.IsWater(p.X,p.Y)==true || SignalPostNear(p,1.05) ||
+                plan.City.Site.Terrain?.IsWater(p.X,p.Y)==true ||
                 NearGateHouse(p,.36) || SealedByWall(p,p))return false;
+            if(outerLip>=0)
+            {
+                foreach(int id in g.EdgesNear(p,p,17))
+                {
+                    if(id==outerLip)continue;
+                    var other=g.Edges[id];
+                    if(CityGeometry.SegmentDistance(p,g.PA(other),g.PB(other),out _)<
+                        g.PavedHalfWidth(other.Class)+.276)return false;
+                }
+            }
             foreach(var join in surveyed)
             {
                 var line=join.Path(site.Key);
@@ -186,9 +214,19 @@ namespace Orbis.Flat
             WatchQuad(foot,side*(radius*.41f),ahead*radius,hue,amount,WatchEffect.Streak,streetTime*.91f);
         }
 
-        void DrawMunicipalLights()
+        // Keep historical lamplighters with the night watch. Modern
+        // fittings need the signs and bus platforms published this frame.
+        void DrawModernStreetLights()
         {
+            if(plan.Era>=5)DrawMunicipalLights(true);
+        }
+
+        void DrawMunicipalLights(bool afterTransit=false)
+        {
+            if(!afterTransit && plan.Era>=5 && districtOwner==null)return;
             LampFittings=LampsOn=LampLighters=NightWalkers=0;
+            StreetBenches=StreetBins=ModernLampFittings=0;
+            FirstStreetBench=FirstStreetBin=default;
             int priorPatrol=patrolMask;
             patrolMask=0;
             if (Town==null || districtOwner!=null || frame.PixelsPerMetre<2.1f || site.Population<1)return;
@@ -198,6 +236,7 @@ namespace Orbis.Flat
             var access=Roads?.StreetMaps?.Access(site.Key);
             if(access==null)return;
             SurveyLights(plan.Era,access);
+            DrawVerge();
             bool detail=frame.PixelsPerMetre>=7;
             foreach (var post in visibleLights)
             {
@@ -205,6 +244,7 @@ namespace Orbis.Flat
                 if (!frame.Visible(pos+Vector3.up*3,7)) continue;
                 if (LampFittings==0) FirstLamp=pos;
                 ++LampFittings;
+                if(post.Style>=2)++ModernLampFittings;
                 var pose=Matrix4x4.TRS(pos,post.Turn,Vector3.one);
                 Enqueue(WatchModel(WatchPiece.Pole,post.Style,detail),pose);
                 if(post.Style==1 && hour>16 && hour<20 && !martialLaw)DrawLamplighter(post,hour);

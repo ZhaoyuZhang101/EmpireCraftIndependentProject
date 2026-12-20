@@ -17,6 +17,8 @@ namespace Orbis.Flat
         readonly List<Commuter> surveyedRiders=new(32);
         partial void SurveyedStop();
         readonly List<Platform> platforms=new(8);
+        // Replacing a line may move its stops without changing their count.
+        int platformRevision;
         internal int SheltersOnScreen {get;private set;}
         internal int BusBaysOnScreen {get;private set;}
         internal int PlatformUsers {get;private set;}
@@ -78,6 +80,7 @@ namespace Orbis.Flat
 
         void ClearPlatformSurvey()
         {
+            if(platforms.Count!=0)platformRevision++;
             platforms.Clear();
             surveyedRiders.Clear();
             platformBed=null;
@@ -124,6 +127,7 @@ namespace Orbis.Flat
             for(int i=0;reuse && i<first;i++)reuse=surveyedRiders[i]==Riders[i];
             if(!reuse)
             {
+                if(platforms.Count!=0)platformRevision++;
                 platforms.Clear();
                 surveyedRiders.Clear();
                 first=0;
@@ -210,6 +214,7 @@ namespace Orbis.Flat
                     // survives actual pavement clipping at both ends.
                     if(!transit.BoardingPath(stop))shelter=seat=false;
                     platforms.Add(new Platform(bus,i,flag,back,mast,seat,shelter,bay));
+                    platformRevision++;
                 }
             }
         }
