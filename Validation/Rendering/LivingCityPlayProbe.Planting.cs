@@ -98,6 +98,19 @@ namespace Orbis.Flat
                 foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,material);
         }
 
+        // A newly cleared verge can still be drawing its fallback. Identify
+        // the *submitted* mesh, not merely a model present in the cache.
+        internal Mesh ProbeFineCrown(int tile,int slot)
+        {
+            foreach(var d in drawn)
+            {
+                if(d.Fill || d.Tree.Tile!=tile || d.Tree.Slot!=slot)continue;
+                foreach(var pair in groups)
+                    if(pair.Value==d.Group && pair.Key>=256 && (pair.Key&1)!=0)return d.Group.Mesh;
+            }
+            return null;
+        }
+
         // Replay the real instanced batch from above, with all other trees
         // outside the receiver. This exercises both street shader variants and
         // their property arrays, including slot reuse after demolition.
@@ -744,6 +757,13 @@ namespace Orbis.Flat
                 Check(farPixels<NearSurfaceLod.RetainTree && nearPixels>=NearSurfaceLod.PromoteTree && !far && !near && released,"trunk crossed the kerb when LOD changed");
                 Check(street==0 && fallback>0 && restored==0,"duplicate terrain shadow or missing fallback");
 
+                // The first frame after demolition admits the trunk. Its
+                // detailed canopy has the same one-per-frame budget as every
+                // other tree. Compare identical geometry across the wall edit.
+                int admitted=Time.frameCount;
+                await Wait(()=>trees.ProbeFineCrown(site.Tile,slot)!=null,"detailed eave control",5);
+                var control=trees.ProbeFineCrown(site.Tile,slot);
+                Report($"EAVE-LOD wait={Time.frameCount-admitted} tris={control.GetIndexCount(0)/3}");
                 int palm=Array.IndexOf(app.World.Facts.Trees,TreeSpecies.Palm);
                 Check(palm>=0,"no palm species in this world");
                 var at=view.TreeRoot(root);
@@ -758,6 +778,7 @@ namespace Orbis.Flat
                 try
                 {
                     Check(Draw(),"roof removed the physical trunk");
+                    Check(trees.ProbeFineCrown(site.Tile,slot)==control,"eave comparison crossed a canopy LOD");
                     beside=trees.ProbePlantingSpan(palm,root,at);
                     var colour=trees.ProbeWallPixels(site.Tile,slot,false,wall);
                     var shade=trees.ProbeWallPixels(site.Tile,slot,true,wall);
@@ -768,7 +789,8 @@ namespace Orbis.Flat
                         "lost or rescaled the far side of the canopy");
                 }
                 finally { cover.RemoveDistrict(row); }
-                Check(Draw() && trees.ProbeWallPixels(site.Tile,slot,false,wall)==freeColour &&
+                Check(Draw() && trees.ProbeFineCrown(site.Tile,slot)==control &&
+                      trees.ProbeWallPixels(site.Tile,slot,false,wall)==freeColour &&
                       trees.ProbeWallPixels(site.Tile,slot,true,wall)==freeShade,"stale eave after rebuilding the batch");
                 float reopened=trees.ProbePlantingSpan(palm,root,at);
                 Report($"EAVE palm mesh radius clear={open:F3} beside wall(2.10m)={beside:F3} reopened={reopened:F3}");

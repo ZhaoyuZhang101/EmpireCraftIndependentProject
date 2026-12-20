@@ -275,6 +275,14 @@ namespace Orbis.Flat
             Report($"STREET triangles={nav.TerrainTris} msaa={city.SceneSamples} shadow={city.ShadowResolution} refreshed={redrawn} reused={reused}");
             Check(reused>0 && redrawn>0,"sun map never reused or never refreshed");
             Shot("near-street");
+            // Preserve the exact generated survey behind the screenshot.
+            var cameraFrame=city.Frame;
+            var rect=cameraFrame.Viewport;
+            Report($"NEAR-GROUND site={site.Key} centre={cameraFrame.Centre:F4} ppm={cameraFrame.PixelsPerMetre:F4} "+
+                $"tl={cameraFrame.Ground(new Vector2(rect.xMin,rect.yMax)):F4} tr={cameraFrame.Ground(rect.max):F4} "+
+                $"bl={cameraFrame.Ground(rect.min):F4} br={cameraFrame.Ground(new Vector2(rect.xMax,rect.yMin)):F4}");
+            WriteCase(site,city.Plan);
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(Folder,"near-roads.bin"),city.Plan.City.Graph.Encode());
             await CheckPavingDetail(city,ppt);
             CheckFacilityDetail();
             await CentreOn(site.Location,ppt*13);
@@ -285,6 +293,7 @@ namespace Orbis.Flat
             Check(city.HasPersistentScene && city.CoverageReleased && city.StreetOpacity<1,
                 "street fade suppressed the terrain");
             Shot("near-blend");
+            await Frames(2); // Finish screenshot readback before timing the transition.
             await CheckStreetRelease(city,ppt);
             CheckUnderstorey();
             CheckReliefWheel();
