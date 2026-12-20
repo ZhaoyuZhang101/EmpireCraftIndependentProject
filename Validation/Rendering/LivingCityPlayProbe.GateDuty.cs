@@ -700,6 +700,31 @@ namespace Orbis.Flat
                             Report($"MARKET rendered site={key} era={era} section={gate.Section} capacity={lane.Carts} " +
                                 $"waiting={waiting} first={first:F2} closing={distance:F2} inside={inside:F2} sameDriver=True " +
                                 $"exterior={portrait} samples={samples} maxStep={step:F3}m");
+                            if(portrait)
+                            {
+                                // The close driver view crops out the roof. Keep the
+                                // actual gate, trading party and local weather, and
+                                // check the owning country's flag in the same frame.
+                                var mast=view.ProbeMast(gate.Centre);
+                                var flag=mast+Vector3.up*2.42f;
+                                var mid=view.Frame.Ground((view.Frame.Screen(flag)+
+                                    view.Frame.Screen(view.FirstMarketCart+Vector3.up))*.5f);
+                                await CentreOn(site.Offset(new Vector2(mid.x,mid.z)*
+                                    CityViewTerrain.TownMetresPerCityMetre),ppt*34);
+                                Check(Focused(),"market standard lost its town");
+                                Clock(until);
+                                Check(view.ProbeMast(gate.Centre)==mast && view.LeadCart(gate.Centre,false)==driver,
+                                    "showing the gate standard replaced the cart or moved the roof");
+                                var safe=view.Frame.Viewport;
+                                safe.xMin+=106; safe.yMin+=90; safe.xMax-=106; safe.yMax-=90;
+                                var top=view.Frame.Screen(flag);
+                                var cart=view.Frame.Screen(view.FirstMarketCart);
+                                Check(safe.Contains(top) && safe.Contains(cart),"clipped cart or standard at "+top+" / "+cart);
+                                CheckFlagPixels(view.ProbeStandard,site.City,"market");
+                                Report($"MARKET colours site={key} gate={gate.Centre} flag={top} cart={cart} rain={view.StreetRainAmount:F3} gear={view.RainGearDrawn}");
+                                WriteEnsign(FlagSource(site.City),prefix+"national-source");
+                                Shot(prefix+"national");
+                            }
                             return lane;
                         }
                         finally
