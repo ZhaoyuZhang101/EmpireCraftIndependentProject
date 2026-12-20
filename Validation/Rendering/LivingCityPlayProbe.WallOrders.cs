@@ -27,6 +27,31 @@ namespace Orbis.Flat
             return raw;
         }
 
+        static void WallPanorama(CityGrowth city,CityLayout layout,string family,string name,
+            bool distant=false,CityStreetWallPlan.Portal? gate=null)
+        {
+            // Use a separate camera per view. Instanced draw commands submitted
+            // for a previous view remain alive until the Unity frame ends.
+            using var stage=new CityViewStage(1600,900);
+            stage.Load(city,layout,family);
+            if(gate.HasValue)
+            {
+                var door=gate.Value;
+                stage.FromPlan(door.Centre,17);
+                stage.Orbit(18+(float)Math.Atan2(-door.Outside.X,-door.Outside.Y)*Mathf.Rad2Deg,-29);
+            }
+            else if(distant)stage.Frame(735);
+            else
+            {
+                stage.FromPlan(city.Site.Centre,Math.Max(62,city.FrontageRadius*1.28));
+                stage.Orbit(32,-18);
+            }
+            stage.Tick();
+            Check(distant ? stage.DetailedBuckets==0 : stage.DetailedBuckets>0,"incorrect panorama detail "+name);
+            ChronicleShot(stage,name);
+            Report($"WALL {name} distance={stage.Distance:F1} nearBuckets={stage.DetailedBuckets} vertices={stage.VertexCount}");
+        }
+
         static void CheckPioneerWall(TownSettlement town,CitySite parcel)
         {
             var site=town.Site;
@@ -39,12 +64,23 @@ namespace Orbis.Flat
                 count==1 && tier==1 && Mathf.Abs(progress-1f/24)<1e-5f,"first wall kit or worker");
             var start=town.CapturePaidStreets();
             var first=CityGrowth.FromContracts(parcel,start,2);
+            var future=CityGrowth.FromContracts(parcel,start,5);
+            Check(first.Frontages.Count==start.Count && future.Frontages.Count==start.Count &&
+                first.Frontages.All(a=>future.Frontages.Any(b=>a.ContractSource.Job==b.ContractSource.Job &&
+                    a.Centre.Equals(b.Centre) && a.Axis.Equals(b.Axis) && a.Footprint.SequenceEqual(b.Footprint))),
+                "later planning displaced a paid house");
+            Report($"WALL core addresses unchanged era=2->5 count={start.Count}");
             var layout=CityLayout.Build(first);
             int unfinished=layout.WallWorks.Values.Count(x=>x.Fortifying && x.Unfinished);
             Check(start.WallTier==0 && start.Fortification.NewCircuit && layout.Fortification.NewCircuit &&
                 layout.WallWorks.Values.Count(x=>x.Order!=null)==1 && unfinished>1 &&
                 layout.WallWorks.Values.All(x=>x.Height<1f),"first hammer raised the entire perimeter");
             var early=WallChart(first,layout,"wall-first-kit");
+            var gate=CityStreetWallPlan.Build(first)[0].Portals.First(p=>!p.WaterGate);
+            Check(layout.WallAt(gate.Centre).FramedGate,"missing temporary gate frame");
+            WallPanorama(first,layout,site.ArchitectureFamily,"wall-panorama-first");
+            WallPanorama(first,layout,site.ArchitectureFamily,"wall-proxy-first",true);
+            WallPanorama(first,layout,site.ArchitectureFamily,"wall-gate-first",gate:gate);
             town.AdvanceDevelopment(1,site.Population);
             Check(start.Signature==town.CapturePaidStreets().Signature && !town.StartFortifications(),
                 "wall republished each frame or accepted a duplicate");
@@ -53,6 +89,7 @@ namespace Orbis.Flat
             var second=CityGrowth.FromContracts(parcel,middle,2);
             var partial=CityLayout.Build(second);
             var half=WallChart(second,partial,"wall-halfway");
+            WallPanorama(second,partial,site.ArchitectureFamily,"wall-panorama-halfway");
             Check(middle.Signature!=start.Signature && middle.Fortification.Section==10 &&
                 !town.TryFortificationOrder(0,out _,out _,out _,out _) &&
                 partial.WallWorks.Values.Count(x=>x.Unfinished)<unfinished &&
@@ -64,6 +101,13 @@ namespace Orbis.Flat
             var built=CityGrowth.FromContracts(parcel,complete,2);
             var end=CityLayout.Build(built);
             var after=WallChart(built,end,"wall-complete");
+            WallPanorama(built,end,site.ArchitectureFamily,"wall-panorama-finished");
+            WallPanorama(built,end,site.ArchitectureFamily,"wall-proxy-finished",true);
+            WallPanorama(built,end,site.ArchitectureFamily,"wall-gate-finished",gate:gate);
+            foreach(string level in new[]{"wall-proxy","wall-panorama","wall-gate"})
+                Check(!File.ReadAllBytes(Path.Combine(Folder,level+"-first.png"))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(Folder,level+"-finished.png"))),
+                    level+" unchanged on completion");
             Check(!complete.Fortification.Active && complete.Fortification.PreviousTier==1 &&
                 end.WallWorks.Values.All(x=>!x.Unfinished && x.Order==null) && !after.SequenceEqual(half) &&
                 opening-yard.Wood==12 && town.People.Length==0,"unattended starter wall did not finish once");
@@ -162,7 +206,17 @@ namespace Orbis.Flat
             town.AdvanceDevelopment(126,home.Population);
             Check(town.FortificationSectionTier(9)==3 && town.FortificationSectionTier(10)==2 &&
                 town.CaptureFortification().Progress==.5f,"third-tier courses");
-            WallChart(chart,Sheet(),"wall-third-tier");
+            var third=Sheet();
+            WallChart(chart,third,"wall-third-tier");
+            var span=third.WallWorks.Values.Single(x=>x.Order!=null);
+            using(var stage=new CityViewStage(1600,900))
+            {
+                stage.Load(chart,third,home.ArchitectureFamily);
+                stage.FromPlan(span.Order.Centre,23);
+                stage.Orbit(27+(float)Math.Atan2(-span.Outside.X,-span.Outside.Y)*Mathf.Rad2Deg,-22);
+                stage.Tick();
+                ChronicleShot(stage,"wall-panorama-third-tier");
+            }
             town.AdvanceDevelopment(114,home.Population);
             Check(town.CompletedFortificationTier==3 && !town.TryUpgradeFortifications() &&
                 town.Current.Done==homeWork && town.People.Length==0 &&
