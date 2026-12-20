@@ -42,7 +42,7 @@ namespace Orbis.Flat
         double DistrictShift(double from,double day,int rate,ref double daylight,double recovery)
         {
             if(rate<=0 || !CanPlanDistricts || Site.Population<=0 || day<=from)return 0;
-            if(!districtPlan.Renewal && Site.Population>=6000 && CityViewBuilder.EraOf(Site)>=5)
+            if(!districtPlan.Renewal && Site.Population>=6000 && CityViewBuilder.EraOf(Site)>=(Site.District==null?5:2))
                 InstallDistricts(Districts.BeginRenewal());
             if(!districtPlan.Pending || UnderSiegeBlockade ||
                TownWallDefense.TryGetContact(Site.City,Site.Key,Site.Tile,out _))return 0;

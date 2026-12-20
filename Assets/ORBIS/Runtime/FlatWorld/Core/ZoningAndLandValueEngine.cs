@@ -44,7 +44,7 @@ namespace Orbis.Flat
         {
             if(city==null || lots==null)throw new ArgumentNullException();
             var survey=new ZoningAndLandValueEngine(city,lots,districts??CityDistrictPlan.Empty,market);
-            if(!redevelop || city.Era<4 || city.Site.UnwalledVillage || city.Contracts!=null || !survey.Districts.HasOrders)
+            if(!redevelop || city.Era<2 || city.Site.UnwalledVillage || city.Contracts!=null || !survey.Districts.HasOrders)
                 return survey;
             survey.Renew();
             if(survey.Relocated==0 && survey.Enhanced==0)return survey;
@@ -260,6 +260,22 @@ namespace Orbis.Flat
                 b.DistrictWorks=true; Building++;
                 return false;
             }
+            double pressure=HousingPressure();
+            if(city.Era<4)
+            {
+                if(pressure<=0)return;
+                foreach(var parcel in Parcels)
+                foreach(var b in parcel.Lot.Buildings)
+                {
+                    int floors=InfillStoreys(parcel,b,pressure);
+                    int lag=(int)(CityRng.Hash(city.Site.Seed,(long)b.Centre.X,(long)b.Centre.Y)%13u)*10;
+                    if(floors<=b.Storeys || !Ready(b,Progress(parcel),lag,10))continue;
+                    b.Kind=CityBuildingKind.Rowhouse;
+                    b.Storeys=floors;
+                    Enhanced++;
+                }
+                return;
+            }
             // Pair worksites before processing either lot. A newly opened
             // factory cannot become a source in the same reconstruction.
             var reserved=new HashSet<CityBuilding>();
@@ -314,16 +330,18 @@ namespace Orbis.Flat
                         {b.Storeys=4;b.Kind=CityBuildingKind.Midrise;Enhanced++;}
                         continue;
                     }
+                    int infill=InfillStoreys(p,b,pressure);
                     if(rule==DistrictPolicy.Relocate || p.Use==CivicUse.Industry ||
-                       b.Kind is not (CityBuildingKind.Villa or CityBuildingKind.Rowhouse or CityBuildingKind.Midrise or
+                       infill==0 && b.Kind is not (CityBuildingKind.Villa or CityBuildingKind.Rowhouse or CityBuildingKind.Midrise or
                                       CityBuildingKind.Slab or CityBuildingKind.Highrise))continue;
                     bool business=rule==DistrictPolicy.Finance;
                     int targetFloors=city.Era==4 ? 4 : business ? 10+(p.Value-40)/6 :
                         p.Value>=80 ? 12 : p.Value>=69 ? 7 : p.Value>=59 ? 4 : 2;
                     if(rule==DistrictPolicy.Eco)targetFloors=Math.Min(5,targetFloors);
                     if(b.Width<11 || b.Depth<9)targetFloors=Math.Min(5,targetFloors);
-                    if(targetFloors<=b.Storeys || !business && p.Value<59)continue;
-                    if(rule==DistrictPolicy.Inherit && (city.Era<5 || p.Value<74))continue;
+                    if(!business && p.Value<59 || rule==DistrictPolicy.Inherit && (city.Era<5 || p.Value<74))targetFloors=0;
+                    targetFloors=Math.Max(targetFloors,infill);
+                    if(targetFloors<=b.Storeys)continue;
                     // Spread large municipal programmes across the whole
                     // construction season. Neighbouring addresses have stable
                     // starts; small painted orders retain the longer site cycle.

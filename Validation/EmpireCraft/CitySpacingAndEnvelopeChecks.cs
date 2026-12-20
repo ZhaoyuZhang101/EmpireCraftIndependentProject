@@ -13,6 +13,53 @@ public static partial class RulesChecks
         public bool StopRoad(double x,double y)=>false;
     }
 
+    static void ConstrainedRedevelopment(ICityDistrict deeds)
+    {
+        var site=new CitySite {Seed=9351,Centre=new CityPoint(0,0),HalfExtent=720,Terrain=new OwnedPlain(),District=deeds};
+        site.AddTrunks(0,Math.PI*.5,Math.PI,Math.PI*1.5);
+        var city=new CityGrowth(site);
+        city.Grow(0,480);
+        for(int era=1;era<=5;era++)city.Grow(era,era==5?76000:4200*era);
+        // Keep the building mix fixed; only the title and the completed work
+        // budget may change between snapshots of this encircled city.
+        long floors=0;
+        int units=0;
+        foreach(var work in new[]{0,40,160,160})
+        {
+            var layout=CityLayout.Build(city);
+            var automatic=CityDistrictPlan.Empty.BeginRenewal().Advance(work);
+            var structures=layout.Lots.SelectMany(x=>x.Buildings).ToArray();
+            var original=structures.Select(b=>(b.Centre,b.Storeys,b.Width,b.Depth,b.Kind,b.Landmark,b.ContractIndex)).ToArray();
+            var constrained=ZoningAndLandValueEngine.Survey(city,layout,automatic,true);
+            Check(structures.Length>0 && structures.Length==original.Length,"A bounded city has homes.");
+            int count=0;
+            long sum=0;
+            for(int i=0;i<structures.Length;i++)
+            {
+                var building=structures[i];var b=original[i];
+                Check(b.Centre.Equals(building.Centre) && b.Width==building.Width && b.Depth==building.Depth,
+                    "Additional population must not enlarge a footprint.");
+                if(work==0 || b.Landmark!=0 || b.ContractIndex>=0 || city.IsHistoric(b.Centre))
+                    Check(b.Storeys==building.Storeys,"Unpaid work and historic addresses cannot be rebuilt.");
+                if(building.Storeys>b.Storeys)count++;
+                sum+=building.Storeys;
+            }
+            if(work==40)Check(constrained.Building>0,"Crowded redevelopment has a staffed construction phase.");
+            if(work==160)
+            {
+                var saved=site.District;site.District=null;
+                var unrestricted=CityLayout.Build(city);
+                ZoningAndLandValueEngine.Survey(city,unrestricted,automatic,true);
+                site.District=saved;
+                long normal=unrestricted.Lots.SelectMany(x=>x.Buildings).Sum(b=>(long)b.Storeys);
+                Console.WriteLine($"Bounded land: {structures.Length} structures, {count} upgraded, floors {normal} -> {sum}");
+                Check(count>0 && sum>normal,"A constrained capital fits extra housing vertically within its deeds.");
+                if(floors>0)Check(floors==sum && count==units,"Repainting never compounds an extension.");
+                floors=sum;units=count;
+            }
+        }
+    }
+
     public static void CitySpacingAndEnvelopeChecks()
     {
         checks=0;
@@ -69,6 +116,7 @@ public static partial class RulesChecks
         var tribe=new CityGrowth(siteA);
         tribe.Grow(0,4200);
         Check(tribe.Hamlets.Count==0,"A populous tribe must not draw unregistered daughter villages over the district.");
+        ConstrainedRedevelopment(fresh);
         Console.WriteLine($"Spherical district footprints {checks} checks");
     }
 }
