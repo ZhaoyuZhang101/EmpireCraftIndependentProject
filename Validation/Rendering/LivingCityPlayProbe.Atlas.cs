@@ -29,6 +29,57 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // Compare the live, cropped neighbouring sheet with the saved
+        // centreline. Its unbuilt remainder is neither a field driveway
+        // nor a destination for an arriving market cart.
+        static void SurveyFarmApproach(TownSite source,CityViewResult plan)
+        {
+            var g=plan.City.Graph;
+            var original=g.Encode();
+            var access=demo.CityMaps.Access(source.Key);
+            Check(access!=null,$"village {source.Key} missing its published roads");
+            var sheet=new CityAtlasRegion(source.Key);
+            access.ProjectInto(sheet,source,source);
+            demo.Roads.ExportRoads(source,sheet,true);
+            var opened=access.ActiveOutlets(sheet.OpenEnds,null);
+            bool Open(CityPoint tip)=>opened!=null && opened.Contains(tip);
+            double main=0,field=0,reserved=0;
+            int count=0;
+            foreach(var edge in g.Edges)
+            {
+                if(!edge.Alive || edge.Class!=StreetClass.Trunk || edge.Bridge)continue;
+                var a=g.PA(edge);var b=g.PB(edge);
+                if(!plan.Layout.PrintedOutlet(edge.Id,a,b,out var run) || Open(run.Tip))
+                {main+=(b-a).Length;continue;}
+                double d=(run.Door-run.Start).Length,f=(run.Field-run.Door).Length,s=(run.End-run.Field).Length;
+                Check(Math.Abs(d+f+s-(b-a).Length)<1e-5,"market street lost its heading");
+                main+=d;field+=f;reserved+=s;
+            }
+            CityPoint Project(CityPoint p)
+            {
+                var point=source.LocalMetres(source.Offset(new Vector2((float)p.X,(float)p.Y)));
+                return new CityPoint(point.x,point.y);
+            }
+            foreach(var segment in sheet.Streets)
+            {
+                if(segment.Intercity || segment.Farm==CityAtlasRegion.FarmRoad.None)continue;
+                bool Matches(StreetEdge e)
+                {
+                    if(!e.Alive || e.Bridge || e.Class!=StreetClass.Trunk ||
+                        !plan.Layout.PrintedOutlet(e.Id,g.PA(e),g.PB(e),out var run))return false;
+                    bool farm=segment.Farm==CityAtlasRegion.FarmRoad.Service;
+                    var a=Project(farm?run.Door:run.Field);var b=Project(farm?run.Field:run.End);
+                    return CityGeometry.SegmentDistance(segment.A,a,b,out _)<=.12 &&
+                        CityGeometry.SegmentDistance(segment.B,a,b,out _)<=.12;
+                }
+                Check(g.Edges.Any(Matches),$"#{source.Key} projected farm road left its street at {segment.A}");
+                count++;
+            }
+            Check(original.SequenceEqual(g.Encode()),"map projection changed a village street");
+            Report($"MARKET #{source.Key} E{plan.Era} full={main:F1}m field={field:F1}m surveyed={reserved:F1}m "+
+                $"projected={count} active={opened?.Length??0}");
+        }
+
         // Keep the projected street survey beside the connecting chart. A
         // short white stroke can be a disconnected street, a connected road
         // whose linking lane was hidden at this zoom, or part of a symbol.
