@@ -16,7 +16,11 @@ namespace EmpireCraft.Core
     // Advanced once per rendered frame (or once per step by a headless host).
     public static class FrameClock
     {
+        // What the ported systems take for the frame they run in: the rendered frame, and within a month's step a new one
+        // for every system (Step). They keep answers for "this frame", and some do their month's work once a frame.
         public static int frameCount { get; private set; }
+        // Rendered frames alone: the time budget (SimulationFrameBudget) is shared out over these.
+        public static int renderFrame { get; private set; }
         public static float realtimeSinceStartup { get; private set; }
         public static float unscaledDeltaTime { get; private set; }
         public static float unscaledTime => realtimeSinceStartup;
@@ -24,17 +28,28 @@ namespace EmpireCraft.Core
         // Game-speed multiplier the player picked; background budgets may widen with it.
         public static float SpeedFactor = 1f;
 
+        // The next system of a month's step: several months may be settled in one rendered frame, none of them on answers
+        // kept from the one before. No time passes.
+        public static void Step()
+        {
+            frameCount++;
+            FrameStamp.Current = frameCount;
+            FrameStamp.MainThread = Environment.CurrentManagedThreadId;
+        }
+
         public static void Advance(float deltaSeconds)
         {
             if (float.IsNaN(deltaSeconds) || deltaSeconds < 0f) deltaSeconds = 0f;
-            frameCount++;
+            frameCount++; renderFrame++;
+            FrameStamp.Current = frameCount;
+            FrameStamp.MainThread = Environment.CurrentManagedThreadId;
             unscaledDeltaTime = deltaSeconds;
             realtimeSinceStartup += deltaSeconds;
         }
 
         public static void Reset()
         {
-            frameCount = 0;
+            frameCount = renderFrame = 0;
             realtimeSinceStartup = unscaledDeltaTime = 0f;
             SpeedFactor = 1f;
         }
@@ -89,6 +104,9 @@ namespace EmpireCraft.Core
         public int x, y;
         public EcVector2Int(int x, int y) { this.x = x; this.y = y; }
         public static EcVector2Int zero => new EcVector2Int(0, 0);
+        public int sqrMagnitude => x * x + y * y;
+        public static EcVector2Int RoundToInt(EcVector2 v) => new EcVector2Int(EcMath.RoundToInt(v.x), EcMath.RoundToInt(v.y));
+        public static float Distance(EcVector2Int a, EcVector2Int b) => (float)Math.Sqrt((a - b).sqrMagnitude);
         public static EcVector2Int operator +(EcVector2Int a, EcVector2Int b) => new EcVector2Int(a.x + b.x, a.y + b.y);
         public static EcVector2Int operator -(EcVector2Int a, EcVector2Int b) => new EcVector2Int(a.x - b.x, a.y - b.y);
         public static bool operator ==(EcVector2Int a, EcVector2Int b) => a.x == b.x && a.y == b.y;
@@ -203,6 +221,8 @@ namespace EmpireCraft.Core
     public static class EcRandom
     {
         static ulong _state = 0x9E3779B97F4A7C15UL;
+        // Where the stream stands: a month settled over several frames takes it up again where it left off (EmpireSimulation).
+        internal static ulong State { get => _state; set => _state = value; }
         public static void Seed(ulong seed, int step)
         {
             unchecked { _state = seed ^ ((ulong)(uint)step * 0xBF58476D1CE4E5B9UL) ^ 0x94D049BB133111EBUL; }
@@ -281,6 +301,7 @@ namespace EmpireCraft.Core
         public static int Count => Table.Count;
         public static bool Has(string key) => key != null && Table.ContainsKey(key);
         public static string Get(string key) => key != null && Table.TryGetValue(key, out string text) ? text : key;
+        public static void AddToCurrentLocale(string key, string text) => Set(key, text);
         public static void Set(string key, string text) { if (key != null) Table[key] = text ?? ""; }
         public static void Clear() => Table.Clear();
 

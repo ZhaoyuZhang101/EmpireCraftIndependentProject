@@ -20,6 +20,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,27 @@ DIRS = closure.DEFAULT_DIRS + ["Scripts/GameClassExtensions", "Scripts/AI", "Scr
         "Scripts/GamePatches/WarPatch.cs",
         "Scripts/GamePatches/ActorPatch.cs",
         "Scripts/GamePatches/CityExpansionPatch.cs"]
+
+# Mod files to leave out of the port: the flag generator (Scripts/GeneralSystems/Flags), whose pure C# was ported by
+# hand to Core/Flags (namespace EmpireCraft.Core.Flags) before the mod moved it there.
+# RealmRelations colours the mod's diplomacy window and RelationMap its map layer (its enum takes the name of our
+# RealmRelation); this game draws its own.
+# HistoryScribe has an outside AI service write histories, with the player's own key: not brought over (the rest of the
+# scribe's code keeps and files what is written; see ScribeSettings in Host/BaseGameAnswers.cs).
+EXCLUDE = {"Scripts/GeneralSystems/Diplomacy/RealmRelations.cs", "Scripts/Layer/RelationMap.cs",
+           "Scripts/GeneralSystems/History/HistoryScribe.cs"}
+EXCLUDE_DIRS = ("Scripts/GeneralSystems/Flags/",)
+
+
+# Types that hold both an `Actor Actor` and a `PersonView Person` (mod 2026-12 virtual people): the identity rewrite
+# would turn the first into a second `Person`. In these files the member keeps the name Actor (its type still becomes
+# Person), as do reads of it elsewhere (`context.Actor`), which the rewrite leaves alone. A use of the name not
+# followed by another name, generic bracket or array is the member; `Actor actor`, `List<Actor>` are the type.
+ACTOR_MEMBER = {"Scripts/GeneralSystems/EmpireLaw/EmpireLawSystem.cs", "Scripts/GeneralSystems/EmpireLaw/EmpireLawSystem.Justice.cs"}
+ACTOR_MEMBER_USE = re.compile(r"(?<![.\w<])Actor\b(?!\s+@?[A-Za-z_]|\s*[>\[])")
+
+
+REALM_MEMBER = {"Scripts/GeneralSystems/Decisions/DecisionSystem.Schemes.cs", "Scripts/GeneralSystems/Flags/KingdomFlagSystem.cs"}
 
 
 def generated_header(text, path):
@@ -79,6 +101,15 @@ def generated_header(text, path):
         # Settlement and its treasury reserve must use the same territorial cap as city growth.
         rest = rest.replace("StateSettlementRules.AtZoneLimit(city.zones.Count, ModClass.CITY_MAX_ZONES)",
                             "CityExpansionPatch.AtLimit(city)")
+    if path == "Scripts/GeneralSystems/History/BiographySystem.cs":
+        # The class has a method named DeathCause; the base game's AttackType, which the rewrite names DeathCause too,
+        # is written in full there.
+        rest = re.sub(r"(?<![.\w])DeathCause\.(?=[A-Z])", "EmpireCraft.Core.DeathCause.", rest)
+    if path in REALM_MEMBER:
+        # A field named Realm (the decision's realm, a flag's realm seed): the identity rewrite takes a bare Realm for
+        # a mod type of that name (ModRealm). Reads through a value (`context.Realm`, `spec.Realm`) keep the name, so
+        # the field does too; a method of that name (`ModRealm(item)`) stays as the rewrite left it.
+        rest = re.sub(r"\bModRealm\b(?!\s*\()", "Realm", rest)
     return first + "\n" + rest
 
 
@@ -88,7 +119,10 @@ def find(args):
     manifest = tool.load_manifest()
     done = {e["mod"] for e in manifest["files"] if e.get("kind") == "source" and not e.get("generated")}
     listed = tool.git(mod, "ls-tree", "-r", "--name-only", commit, "--", *args.dirs).stdout.decode("utf-8").splitlines()
-    candidates = [p for p in listed if p.endswith(".cs") and p not in done]
+    # Files the mod sorted into Flags later (KingdomFlagSystem) are not the generator's.
+    moved = tool.moved_paths()
+    candidates = [p for p in listed if p.endswith(".cs") and p not in done and p not in EXCLUDE
+                  and (p in moved or not p.startswith(EXCLUDE_DIRS))]
     work = os.path.abspath(args.work or os.path.join(tempfile.gettempdir(), "ec_port_members"))
     if os.path.isdir(work):
         shutil.rmtree(work)
@@ -98,7 +132,13 @@ def find(args):
     for path in candidates:
         source = tool.show(mod, commit, path)
         sources[path] = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        if path in ACTOR_MEMBER:
+            source = ACTOR_MEMBER_USE.sub("ActorMember__", source)
         text, _ = tool.transform(source, path, commit, namespaces, True, [])
+        text = text.replace("ActorMember__", "Actor")
+        if "EmpireCraft.Scripts.GeneralSystems.Flags" in source:
+            # The flag generator is the hand port's (see EXCLUDE_DIRS), in a namespace of its own.
+            text = text.replace("\nnamespace EmpireCraft.Core\n", "\nusing EmpireCraft.Core.Flags;\n\nnamespace EmpireCraft.Core\n", 1)
         text = generated_header(text, path)
         full = os.path.join(work, "src", *path.split("/"))
         os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -126,6 +166,16 @@ def find(args):
         if result.returncode != 0:
             raise SystemExit(result.stderr[-2000:] or "a member listed in Port/seams.json was not found")
     print("by-type member renames: " + tool.semantic_fix(os.path.join(work, "src"), core))
+    # Changes this game makes inside generated files (a whole member is better replaced by a seam).
+    patches = os.path.join(tool.ROOT, "Port", "patches")
+    for name in sorted(os.listdir(patches)) if os.path.isdir(patches) else []:
+        if not name.endswith(".patch"):
+            continue
+        result = subprocess.run(["git", "apply", "-C1", "--whitespace=nowarn", os.path.join(patches, name)],
+                                cwd=os.path.join(work, "src"), capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if result.returncode != 0:
+            raise SystemExit("Port/patches/%s no longer fits the mod:\n%s" % (name, result.stderr[-2000:]))
+        print("patch applied: " + name)
     if args.graph:
         # Only the member graph: what every member lacks and which members it uses, before anything is suspended.
         result = subprocess.run(["dotnet", "run", "--project", os.path.join(tool.ROOT, "Validation", "PortSurvey"), "-c", "Release", "--",

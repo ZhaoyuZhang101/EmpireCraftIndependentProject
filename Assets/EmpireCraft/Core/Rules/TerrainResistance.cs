@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/TerrainResistance.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Terrain/TerrainResistance.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Vector2 = EmpireCraft.Core.EcVector2;

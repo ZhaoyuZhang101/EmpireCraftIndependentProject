@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WarChronicle.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WarGoals/WarChronicle.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;

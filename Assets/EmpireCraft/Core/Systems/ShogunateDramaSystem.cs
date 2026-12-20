@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ShogunateDramaSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Japan/ShogunateDramaSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -61,7 +61,6 @@ public static class ShogunateDramaSystem
     private static bool Chance(float chance) => EcRandom.value < chance;
 
     // 每年(见 ConstitutionalEconomySystem.Update 的年度段，排在派系失衡之后)
-#if EC_PENDING
     public static void Yearly(Empire empire)
     {
         if (empire?.data == null || empire.IsGone() || empire.IsArchived() || empire.CoreKingdom == null) return;
@@ -100,7 +99,6 @@ public static class ShogunateDramaSystem
             LogService.LogWarning($"{Tag} {empire.GetEmpireName()} 年度结算失败: {exception.Message}");
         }
     }
-#endif
 
     // ① 开幕：这一家将军头一回就任，幕府派添势(已经最大的不再添；旧档里早已开幕的头一年也照此补一次)
     private static void Opening(Empire empire, FixedFaction shogunal)
@@ -115,13 +113,14 @@ public static class ShogunateDramaSystem
     private static void Rising(Empire empire, FixedFaction shogunal, FixedFaction loyalist)
     {
         EmpireData data = empire.data;
-        Person emperor = empire.Emperor, shogun = MilitaryRegency.Regent(empire);
-        if (emperor?.Record == null || !emperor.Alive || !emperor.IsAdult() || shogun == null) return;
+        PersonView emperor = empire.EmperorPerson;
+        Person shogun = MilitaryRegency.Regent(empire);
+        if (!emperor.Alive || !emperor.Adult || shogun == null) return;
         if (loyalist.CentralRatio <= shogunal.CentralRatio) return;
         if (data.shogunate_rising_at >= 0d && GameClock.YearsSince(data.shogunate_rising_at) < RisingCooldownYears) return;
         if (!Chance(RisingChance)) return;
         data.shogunate_rising_at = GameClock.Now;
-        string name = empire.GetEmpireName(), emperorName = emperor.FullName(), shogunName = shogun.FullName();
+        string name = empire.GetEmpireName(), emperorName = emperor.Name, shogunName = shogun.FullName();
         float odds = RisingOdds(loyalist.CentralRatio, shogunal.CentralRatio, empire.Legitimacy);
         if (!Chance(odds))
         {
@@ -142,21 +141,20 @@ public static class ShogunateDramaSystem
     }
 
     // ③ 公家新政 → ④ 南北朝分立(分不出来就再开幕府)
-#if EC_PENDING
     private static void Kenmu(Empire empire, FixedFaction loyalist, FixedFaction daimyo)
     {
         EmpireData data = empire.data;
         Boost(empire, daimyo, KenmuDrift);
         if (data.shogunate_stage_at >= 0d && GameClock.YearsSince(data.shogunate_stage_at) < KenmuYears) return;
         if (daimyo.CentralRatio < loyalist.CentralRatio) return;
-        string name = empire.GetEmpireName(), emperorName = empire.Emperor?.FullName() ?? "";
+        string name = empire.GetEmpireName(), emperorName = empire.EmperorPerson.Name;
         Empire rival = UpheavalGuard.Blocked(empire, out _) ? null : EmpirePartitionSystem.SplitRivalCourt(empire);
         if (rival == null)
         {
             // 另立不成：武家直接再开幕府(下个月由 MilitaryRegency 择一家将军)
             data.shogunate_stage = StageNormal;
             data.shogunate_stage_at = GameClock.Now;
-            MilitaryRegency.Refresh(empire);
+            empire.TendMilitaryRegency(refresh: true);
             Record(empire, string.Format(LM.Get("shogunate_reopened_history"), name), major: false);
             LogService.LogInfo($"{Tag} {name} 公家新政失武士之心，另立不成，再开幕府");
             return;
@@ -167,13 +165,12 @@ public static class ShogunateDramaSystem
         FixedFaction rivalDaimyo = Faction(rival, FactionType.自治);
         if (rivalDaimyo != null) Boost(rival, rivalDaimyo, SplitBoost);
         MilitaryRegency.EstablishNow(rival);
-        string text = string.Format(LM.Get("shogunate_split_history"), name, emperorName, rival.Emperor?.FullName() ?? "",
+        string text = string.Format(LM.Get("shogunate_split_history"), name, emperorName, rival.EmperorPerson.Name,
             rival.CoreKingdom?.Capital?.GetCityName() ?? "");
         Record(empire, text, major: true);
         rival.RecordHistory(directContent: text, kingdomId: rival.CoreKingdom?.Key ?? -1L);
         LogService.LogInfo($"{Tag} {name} 南北朝分立：{rival.GetEmpireFullName()} 立于 {rival.CoreKingdom?.Capital?.GetCityName()}");
     }
-#endif
 
     // ⑤ 南北朝合一：由有将军的武家一朝来判(empire 是武家一朝，court 是天皇亲政的那一朝)
     private static void Reunite(Empire empire, Empire court, FixedFaction shogunal, FixedFaction loyalist)

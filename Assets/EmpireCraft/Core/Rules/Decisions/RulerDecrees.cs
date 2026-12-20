@@ -23,6 +23,8 @@ namespace EmpireCraft.Core
 //   · 设内阁、行郡县：推制度树上对应的节点(同朝议里「设立内阁」「转天朝制度」两条诉求推的是同一个节点)，节点办成才真的改；
 //   · 行分封：华夏的帝国改行周制分封(同朝议里「转周制」)，上回改制要过了 EnfeoffCooldownYears 年；
 //   · 划行省：按法理把直辖的地重划成省、遣流官(现成的帝国改划，用户 2026-11-17 问答选"按法理重划成省")。
+// 2026-12-02(谋划按人记，见 DecisionSystem.Schemes.cs)：八项都是上下文版定义——条件结果收 SchemeContext，只看发起人是不是本国之主
+// (ctx.RulesRealm)和本国(ctx.Realm)；点的那座城记在谋划上(ctx.TargetCity)，不再读牌子。
 public static class RulerDecrees
 {
     public const string MoveCapital = "ruler_move_capital", AddJing = "ruler_add_jing", RemoveJing = "ruler_remove_jing",
@@ -61,32 +63,47 @@ public static class RulerDecrees
         return empire != null && empire.CoreKingdom == realm ? empire.Legitimacy : RealmAuthority.Get(realm);
     }
 
-    private static bool Ruler(Person actor) =>
-        actor?.Record != null && actor.Alive && actor.IsRuler() && actor.Realm?.Record != null && !actor.Realm.IsGone();
+    // 发起人治下的国：是本国之主才有(以前的 actor.isKing())
+    private static Realm Ruled(SchemeContext ctx) => ctx != null && ctx.RulesRealm ? ctx.Realm : null;
 
-    // 皇帝本人坐镇的帝国(不是帝国中央的君主返回空)
-    private static Empire Court(Person actor)
+    private static Realm Ruled(PersonView person)
     {
-        if (!Ruler(actor)) return null;
-        Empire empire = actor.Realm.GetEmpire();
-        return empire?.data != null && !empire.IsGone() && !empire.IsArchived() && empire.CoreKingdom == actor.Realm ? empire : null;
+        Realm realm = DecisionSystem.RealmOf(person);
+        // 按人认(君主改纯数据的国里国君是国官职的任上者，原版 king 为空，见 KingdomRulers)
+        return realm != null && KingdomRulers.IsRulerOf(person, realm) ? realm : null;
     }
 
-    private static bool Enough(Person actor, string id) =>
-        Ruler(actor) && (ProbeIgnoresAuthority || Authority(actor.Realm) >= MinAuthority(id));
+    // 君主本人坐镇的帝国(不是帝国中央的返回空)
+    private static Empire Court(Realm realm)
+    {
+        if (realm?.Record == null || realm.IsGone()) return null;
+        Empire empire = realm.GetEmpire();
+        return empire?.data != null && !empire.IsGone() && !empire.IsArchived() && empire.CoreKingdom == realm ? empire : null;
+    }
+
+    private static bool Enough(Realm realm, string id) =>
+        realm?.Record != null && !realm.IsGone() && (ProbeIgnoresAuthority || Authority(realm) >= MinAuthority(id));
 
     // 办不成的缘由(文字键)：权威不够的单说，其余都是"条件不合"
-    public static string WhyNot(string id, Person actor) =>
-        Ruler(actor) && Authority(actor.Realm) < MinAuthority(id) ? "decision_outcome_authority" : "decision_outcome_unfit";
+    public static string WhyNot(string id, Person actor) => WhyNot(id, PersonView.Of(actor));
+
+    public static string WhyNot(string id, PersonView person)
+    {
+        Realm realm = Ruled(person);
+        return realm != null && Authority(realm) < MinAuthority(id) ? "decision_outcome_authority" : "decision_outcome_unfit";
+    }
 
     // ───────── 可选的城 ─────────
-    public static List<City> Candidates(string id, Person actor)
+    public static List<City> Candidates(string id, Person actor) => CandidatesIn(id, Ruled(PersonView.Of(actor)));
+    public static List<City> Candidates(string id, PersonView person) => CandidatesIn(id, Ruled(person));
+
+    private static List<City> CandidatesIn(string id, Realm realm)
     {
-        if (!Ruler(actor)) return new List<City>();
-        Empire court = Court(actor);
+        if (realm?.Record == null || realm.IsGone()) return new List<City>();
+        Empire court = Court(realm);
         switch (id)
         {
-            case MoveCapital: return CapitalCandidates(actor.Realm);
+            case MoveCapital: return CapitalCandidates(realm);
             case AddJing: return court == null ? new List<City>() : MultiCapitalSystem.DecreeCandidates(court, MaxCandidates);
             case RemoveJing: return court == null ? new List<City>() : MultiCapitalSystem.DecreedCities(court);
             case SetZhili: return court == null ? new List<City>() : MultiCapitalSystem.ZhiliCandidates(court);
@@ -108,50 +125,38 @@ public static class RulerDecrees
         return result.OrderByDescending(city => CityPopulationSystem.GetTotal(city)).ThenBy(city => city.Key).Take(MaxCandidates).ToList();
     }
 
-    private static bool CanMoveCapital(Person actor)
+    private static bool CanMoveCapital(Realm realm)
     {
-        if (!Enough(actor, MoveCapital)) return false;
-        Empire court = Court(actor);
+        if (!Enough(realm, MoveCapital)) return false;
+        Empire court = Court(realm);
         // 选帝制的帝都随当选的家族走(见 HolyRomanSystem)；周室的王畿另有一套(见 ZhouEraSystem)
         if (court != null && (HolyRomanSystem.IsElective(court) || ZhouEraSystem.RoyalReclaimBlocked(court))) return false;
-        return CapitalCandidates(actor.Realm).Count > 0;
+        return CapitalCandidates(realm).Count > 0;
     }
 
-    // ───────── 立项：把点的那座城记到决议上 ─────────
-    private static bool StartWithCity(Person actor, PlotKind asset, bool forced)
+    // 要点城的几项：可选的城里还有能点的
+    private static bool HasCandidates(SchemeContext ctx, string id)
     {
-        City target = DecisionSystem.PendingTarget;
-        if (target?.Record == null || actor == null || actor.IsGone() || EmpireWorld.Current?.Plots == null || actor.Plot?.IsActive() == true) return false;
-        Plot plot = EmpireWorld.Current.Plots.newPlot(actor, asset, forced);
-        if (plot == null) return false;
-        plot.TargetCity = target;
-        return true;
+        Realm realm = Ruled(ctx);
+        return Enough(realm, id) && CandidatesIn(id, realm).Count > 0;
     }
-
-    private static bool StartPlain(Person actor, PlotKind asset, bool forced)
-    {
-        if (actor == null || actor.IsGone() || EmpireWorld.Current?.Plots == null || actor.Plot?.IsActive() == true) return false;
-        return EmpireWorld.Current.Plots.newPlot(actor, asset, forced) != null;
-    }
-
-    private static City TargetOf(Person actor) => actor?.Plot?.TargetCity;
 
     // 办着的时候点的那座城还得在可选的里头(城丢了、被占了就作罢)
-    private static bool TargetStillFits(string id, Person actor)
+    private static bool TargetStillFits(SchemeContext ctx, string id)
     {
-        City target = TargetOf(actor);
-        return target?.Record != null && !target.IsGone() && Candidates(id, actor).Contains(target);
+        Realm realm = Ruled(ctx);
+        City target = ctx.TargetCity;
+        return Enough(realm, id) && target?.Record != null && !target.IsGone() && CandidatesIn(id, realm).Contains(target);
     }
 
     // ───────── 施行 ─────────
-#if EC_PENDING
-    private static bool DoMoveCapital(Person actor)
+    private static bool DoMoveCapital(SchemeContext ctx)
     {
-        City target = TargetOf(actor);
-        Realm realm = actor?.Realm;
-        if (!CanMoveCapital(actor) || target?.Record == null || target.IsGone() || target.Realm != realm || target == realm.Capital) return false;
+        Realm realm = Ruled(ctx);
+        City target = ctx.TargetCity;
+        if (!CanMoveCapital(realm) || target?.Record == null || target.IsGone() || target.Realm != realm || target == realm.Capital) return false;
         City old = realm.Capital;
-        Empire court = Court(actor);
+        Empire court = Court(realm);
         EmpireCore core = court == null ? null : EmpireCoreManager.Get(court);
         if (core != null)
         {
@@ -174,25 +179,25 @@ public static class RulerDecrees
         // 迁都营建宫室、官署，征发民力：记工役，算大兴土木(见 CorveeSystem)
         CorveeSystem.Add(realm, CorveeSystem.CapitalMove, true);
         if (court != null)
-            EventRecorder.Record(court, string.Format(LM.Get("empire_move_capital_history"), court.GetEmpireFullName(), target.GetCityName()), actor);
+            EventRecorder.Record(court, string.Format(LM.Get("empire_move_capital_history"), court.GetEmpireFullName(), target.GetCityName()), ctx.Body);
         else
-            EventRecorder.Record(realm, string.Format(LM.Get("empire_move_capital_history"), realm.GetKingdomName(), target.GetCityName()), actor);
+            EventRecorder.Record(realm, string.Format(LM.Get("empire_move_capital_history"), realm.GetKingdomName(), target.GetCityName()), ctx.Body);
         LogService.LogInfo($"[EmpireCraft][大政] {realm.GetKingdomName()} 奉诏迁都 {target.GetCityName()}(旧都 {old?.GetCityName()})");
         return true;
     }
 
-    private static bool DoJing(Person actor, string id)
+    private static bool DoJing(SchemeContext ctx, string id)
     {
-        Empire court = Court(actor);
-        City target = TargetOf(actor);
-        if (court == null || target?.Record == null || !Enough(actor, id)) return false;
+        Realm realm = Ruled(ctx);
+        Empire court = Court(realm);
+        City target = ctx.TargetCity;
+        if (court == null || target?.Record == null || !Enough(realm, id)) return false;
         bool done = id == AddJing ? MultiCapitalSystem.DecreeJing(court, target)
             : id == RemoveJing ? MultiCapitalSystem.RevokeJing(court, target)
             : MultiCapitalSystem.DecreeZhili(court, target);
         if (done) LogService.LogInfo($"[EmpireCraft][大政] {court.GetEmpireFullName()} 奉诏 {id} {target.GetCityName()}");
         return done;
     }
-#endif
 
     // 制度树上声明了这条诉求的节点(同朝议里那条诉求推的是同一个)
     private static InstitutionNodeConfig ReformNode(Empire court, string claim, TemporaryFactionType? push)
@@ -211,72 +216,78 @@ public static class RulerDecrees
         return force;
     }
 
-    private static bool CanReformByNode(Person actor, string id, string claim, TemporaryFactionType? push)
+    private static bool CanReformByNode(SchemeContext ctx, string id, string claim, TemporaryFactionType? push)
     {
-        if (!Enough(actor, id)) return false;
-        Empire court = Court(actor);
+        Realm realm = Ruled(ctx);
+        if (!Enough(realm, id)) return false;
+        Empire court = Court(realm);
         return NodeReady(court, ReformNode(court, claim, push), out _);
     }
 
-    private static bool DoReformByNode(Person actor, string id, string claim, TemporaryFactionType? push)
+    private static bool DoReformByNode(SchemeContext ctx, string id, string claim, TemporaryFactionType? push)
     {
-        Empire court = Court(actor);
+        Realm realm = Ruled(ctx);
+        Empire court = Court(realm);
         InstitutionNodeConfig node = ReformNode(court, claim, push);
-        if (!Enough(actor, id) || !NodeReady(court, node, out bool force)) return false;
+        if (!Enough(realm, id) || !NodeReady(court, node, out bool force)) return false;
         if (!InstitutionSystem.StartReform(court, node.id, force)) return false;
         LogService.LogInfo($"[EmpireCraft][大政] {court.GetEmpireFullName()} 奉诏改制 {id}：推行 {node.id}{(force ? "(强推)" : "")}");
         return true;
     }
 
     // 行分封：华夏的帝国、眼下不是周制、上回改制过了 EnfeoffCooldownYears 年、中央没有领土战争
-    private static bool CanEnfeoff(Person actor)
+    private static bool CanEnfeoff(SchemeContext ctx)
     {
-        if (!Enough(actor, ReformEnfeoff)) return false;
-        Empire court = Court(actor);
+        Realm realm = Ruled(ctx);
+        if (!Enough(realm, ReformEnfeoff)) return false;
+        Empire court = Court(realm);
         if (court == null || !RealmNamingSystem.IsHuaxia(court)) return false;
         Realm core = court.CoreKingdom;
         return core.GetRegime()?.type is RegimeType type && type != RegimeType.ZhouFeudalism && type != RegimeType.Modern && type != RegimeType.Republic &&
                core.GetSystemChangeYear() >= EnfeoffCooldownYears && !court.HasTerritorialWar();
     }
 
-    private static bool DoEnfeoff(Person actor)
+    private static bool DoEnfeoff(SchemeContext ctx)
     {
-        if (!CanEnfeoff(actor)) return false;
-        Empire court = Court(actor);
+        if (!CanEnfeoff(ctx)) return false;
+        Empire court = Court(Ruled(ctx));
         InstitutionSystem.ChangeRegimeForTransition(court, RegimeType.ZhouFeudalism);
         if (court.CoreKingdom.GetRegime()?.type != RegimeType.ZhouFeudalism) return false;
         InstitutionSystem.SyncEnactedNodeForRegime(court, RegimeType.ZhouFeudalism);
-        EventRecorder.Record(court, string.Format(LM.Get("ruler_reform_enfeoff_history"), court.GetEmpireFullName()), actor);
+        EventRecorder.Record(court, string.Format(LM.Get("ruler_reform_enfeoff_history"), court.GetEmpireFullName()), ctx.Body);
         LogService.LogInfo($"[EmpireCraft][大政] {court.GetEmpireFullName()} 奉诏改行分封");
         return true;
     }
 
+    // 划行省：帝国改划按国判(皇帝多半没有实体，见 AdministrationReorganizationSystem.CanPropose(Realm))
+    private static bool CanReorganize(SchemeContext ctx) =>
+        Enough(Ruled(ctx), ReformProvince) && AdministrationReorganizationSystem.CanPropose(Ruled(ctx));
+
     // ───────── 登记 ─────────
-    private static void Add(string id, string icon, float progress, Func<Person, bool> possible, Func<Person, bool> proceed, Func<Person, bool> act)
+    private static void Add(string id, string icon, float progress, Func<SchemeContext, bool> possible, Func<SchemeContext, bool> proceed,
+        Func<SchemeContext, bool> act)
     {
         bool targets = HasTargets(id);
-        var asset = new PlotKind
+        PlotKind asset = PlotKinds.Library.add(new PlotKind
         {
             Id = id, path_icon = "ui/icons/plots/" + icon, group_id = "empirecraft_diplomacy", is_basic_plot = true, min_level = 1,
-            progress_needed = progress, can_be_done_by_king = true, money_cost = Rules[id].cost,
-            check_is_possible = actor => Guard(id, "条件", actor, possible),
-            check_should_continue = actor => Guard(id, "复核", actor, proceed),
-            action = actor => Guard(id, "施行", actor, act)
-        };
-        if (targets)
+            progress_needed = progress, can_be_done_by_king = true, money_cost = Rules[id].cost, check_target_city = targets
+        });
+        DecisionSystem.Define(asset, new SchemeDef
         {
-            asset.check_target_city = true;
-            asset.try_to_start_advanced = StartWithCity;
-        }
-        else asset.try_to_start_advanced = StartPlain;
-        PlotKinds.Library.add(asset);
+            Possible = ctx => Guard(id, "条件", ctx, possible),
+            // 要点城的：亲自发起时点的城已写进 ctx(见 DecisionSystem.Launch)；旧代码直接立的读 PendingTarget；没点城的不发起
+            Begin = targets ? ctx => (ctx.TargetCity ??= DecisionSystem.PendingTarget)?.Record != null : null,
+            Continue = ctx => Guard(id, "复核", ctx, proceed),
+            Execute = ctx => Guard(id, "施行", ctx, act)
+        });
     }
 
-    private static bool Guard(string id, string stage, Person actor, Func<Person, bool> body)
+    private static bool Guard(string id, string stage, SchemeContext ctx, Func<SchemeContext, bool> body)
     {
         try
         {
-            return body(actor);
+            return body(ctx);
         }
         catch (Exception exception)
         {
@@ -286,34 +297,27 @@ public static class RulerDecrees
     }
 
     // 在决议库里登记这八条(见 EmpireCraftPlotsAddition.init)
-#if EC_PENDING
     public static void Register()
     {
-        Add(MoveCapital, "plot_empire_move_back_to_capital", 24f, CanMoveCapital,
-            actor => CanMoveCapital(actor) && TargetStillFits(MoveCapital, actor), DoMoveCapital);
-        Add(AddJing, "plot_empire_move_back_to_capital", 15f,
-            actor => Enough(actor, AddJing) && Candidates(AddJing, actor).Count > 0,
-            actor => Enough(actor, AddJing) && TargetStillFits(AddJing, actor), actor => DoJing(actor, AddJing));
-        Add(RemoveJing, "plot_empire_move_back_to_capital", 9f,
-            actor => Enough(actor, RemoveJing) && Candidates(RemoveJing, actor).Count > 0,
-            actor => Enough(actor, RemoveJing) && TargetStillFits(RemoveJing, actor), actor => DoJing(actor, RemoveJing));
-        Add(SetZhili, "plot_empire_take_back_title", 18f,
-            actor => Enough(actor, SetZhili) && Candidates(SetZhili, actor).Count > 0,
-            actor => Enough(actor, SetZhili) && TargetStillFits(SetZhili, actor), actor => DoJing(actor, SetZhili));
+        Add(MoveCapital, "plot_empire_move_back_to_capital", 24f, ctx => CanMoveCapital(Ruled(ctx)),
+            ctx => CanMoveCapital(Ruled(ctx)) && TargetStillFits(ctx, MoveCapital), DoMoveCapital);
+        Add(AddJing, "plot_empire_move_back_to_capital", 15f, ctx => HasCandidates(ctx, AddJing),
+            ctx => TargetStillFits(ctx, AddJing), ctx => DoJing(ctx, AddJing));
+        Add(RemoveJing, "plot_empire_move_back_to_capital", 9f, ctx => HasCandidates(ctx, RemoveJing),
+            ctx => TargetStillFits(ctx, RemoveJing), ctx => DoJing(ctx, RemoveJing));
+        Add(SetZhili, "plot_empire_take_back_title", 18f, ctx => HasCandidates(ctx, SetZhili),
+            ctx => TargetStillFits(ctx, SetZhili), ctx => DoJing(ctx, SetZhili));
         Add(ReformCabinet, "plot_empire_take_back_title", 24f,
-            actor => CanReformByNode(actor, ReformCabinet, "设立内阁", null),
-            actor => CanReformByNode(actor, ReformCabinet, "设立内阁", null),
-            actor => DoReformByNode(actor, ReformCabinet, "设立内阁", null));
+            ctx => CanReformByNode(ctx, ReformCabinet, "设立内阁", null),
+            ctx => CanReformByNode(ctx, ReformCabinet, "设立内阁", null),
+            ctx => DoReformByNode(ctx, ReformCabinet, "设立内阁", null));
         Add(ReformPrefecture, "plot_empire_take_back_title", 30f,
-            actor => CanReformByNode(actor, ReformPrefecture, "转天朝制度", TemporaryFactionType.转天朝制度),
-            actor => CanReformByNode(actor, ReformPrefecture, "转天朝制度", TemporaryFactionType.转天朝制度),
-            actor => DoReformByNode(actor, ReformPrefecture, "转天朝制度", TemporaryFactionType.转天朝制度));
+            ctx => CanReformByNode(ctx, ReformPrefecture, "转天朝制度", TemporaryFactionType.转天朝制度),
+            ctx => CanReformByNode(ctx, ReformPrefecture, "转天朝制度", TemporaryFactionType.转天朝制度),
+            ctx => DoReformByNode(ctx, ReformPrefecture, "转天朝制度", TemporaryFactionType.转天朝制度));
         Add(ReformEnfeoff, "plot_empire_take_back_title", 30f, CanEnfeoff, CanEnfeoff, DoEnfeoff);
-        Add(ReformProvince, "plot_empire_take_back_title", 24f,
-            actor => Enough(actor, ReformProvince) && AdministrationReorganizationSystem.CanPropose(actor),
-            actor => Enough(actor, ReformProvince) && AdministrationReorganizationSystem.CanPropose(actor),
-            AdministrationReorganizationSystem.Begin);
+        Add(ReformProvince, "plot_empire_take_back_title", 24f, CanReorganize, CanReorganize,
+            ctx => CanReorganize(ctx) && AdministrationReorganizationSystem.Begin(Ruled(ctx)));
     }
-#endif
 }
 }

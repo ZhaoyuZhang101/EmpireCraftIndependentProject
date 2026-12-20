@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SmoothBorders.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/MapView/SmoothBorders.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -26,7 +26,6 @@ public static partial class SmoothBorders
     private const int ZoneSize = EmpireCraft.Core.Land.ZoneSize;
     private const float NoiseAmplitude = 0.28f, NoiseCell = 6f;
     internal const int ZoneReach = 1;
-    private static readonly EcColor32 EmpireGold = new(232, 184, 64, 255), FrontRed = new(226, 64, 52, 255);
 
     public static bool Enabled { get; private set; }
 
@@ -112,16 +111,9 @@ public static partial class SmoothBorders
     }
 #endif
 
-    // 联盟图层(原版没有按地块取归属的函数，结盟的国家按联盟画、没结盟的按城画，见 MetaTypeLibrary.alliance.draw_zones)：
-    // 同样的规则逐格平滑(用户 2026-10-17 "明明是平滑地图模式我选择联盟图层居然还是原版的")
+    // 邦交图层(原版的同盟图层改的，原版没有按地块取归属的函数)：归属是各国自己，颜色换成阵营或关系的(见 RelationMap、SafeColor)
 #if EC_PENDING
-    private static IMetaObject AllianceMeta(Cell zone, int option)
-    {
-        City city = zone.City;
-        if (city?.Record == null || city.IsGone()) return null;
-        Alliance alliance = zone.getAllianceOnZone(option);
-        return alliance != null && alliance.Alive ? alliance : city;
-    }
+    private static IMetaObject AllianceMeta(Cell zone, int option) => EmpireCraft.Core.RelationMap.MetaOf(zone);
 #endif
 
     // 平滑国界接手的图层：城市、联盟，以及原版按地块取归属的图层
@@ -424,6 +416,10 @@ public static partial class SmoothBorders
             if (!CanvasHandles(entry, entry.getZoneOptionState())) RepaintAll("进图");
         }
         TrackHover();
+        // 国旗图层：不在帝国图层模式一了就关(见 SmoothBorders.Flags)
+        FlagWatch();
+        // 显卡上色(试验)：F6 开关，那一层跟着原版色块层显隐(见 SmoothBorders.Gpu)
+        GpuFrame();
         SweepTick();
         int frame = Time.frameCount;
         if (_collectFrame == frame || _collectFrame == frame - 1) return;
@@ -715,14 +711,14 @@ public static partial class SmoothBorders
             if (edge && frontLayer && (AtWar(owner, x + 1, y, width, height) || AtWar(owner, x - 1, y, width, height) ||
                                        AtWar(owner, x, y + 1, width, height) || AtWar(owner, x, y - 1, width, height)))
             {
-                pixels[id] = Marked(id, FrontRed);
+                pixels[id] = Marked(id, MapTone.Front);
                 continue;
             }
             // 纯净地图的国家图层：帝国与外界的边界描金(原版只沿地块边描，见 PureMapPatch.AfterApplyColors)
             if (edge && goldLayer && EmpireOf(owner) is Empire empire &&
                 (EmpireDiffers(empire, x + 1, y, width, height) || EmpireDiffers(empire, x - 1, y, width, height) ||
                  EmpireDiffers(empire, x, y + 1, width, height) || EmpireDiffers(empire, x, y - 1, width, height)))
-                color = EmpireGold;
+                color = MapTone.Brass;
             pixels[id] = Marked(id, color);
         }
         _paintedZone = zone.Index;
@@ -2448,7 +2444,7 @@ public static partial class SmoothBorders
         if (meta == null) return null;
         try
         {
-            return CustomColorSystem.Of(meta) ?? meta.getColor();
+            return EmpireCraft.Core.RelationMap.Tint(meta) ?? CustomColorSystem.Of(meta) ?? meta.getColor();
         }
         catch
         {
@@ -2459,7 +2455,9 @@ public static partial class SmoothBorders
 
     // 城市精细层的底色也从当前图层、当前选项和实际控制方取，不能固定拿国家色或选项 0。
 #if EC_PENDING
-    internal static Tint DisplayColor(Cell zone)
+    internal static Tint DisplayColor(Cell zone) => SafeColor(DisplayMeta(zone));
+
+    private static IMetaObject DisplayMeta(Cell zone)
     {
         MetaTypeAsset layer = EmpireWorld.Current?.getCachedMapMetaAsset();
         if (zone == null || !Smoothable(layer)) return null;
@@ -2468,14 +2466,14 @@ public static partial class SmoothBorders
         Realm hover = HoveredProvince(layer, option);
         if (meta is Empire empire && hover == zone.City?.Realm && hover != null && EmpireMembershipService.MapEmpire(hover) == empire)
             meta = hover;
-        return SafeColor(meta);
+        return meta;
     }
 
     private static void ColorsFrom(Tint color, bool clearInside, ref EcColor32 inside, ref EcColor32 outside)
     {
         if (color == null) return;
-        inside = clearInside ? new EcColor32(0, 0, 0, 0) : color.getColorBorderInsideAlpha32();
-        outside = color.getColorMainSecond32();
+        inside = clearInside ? new EcColor32(0, 0, 0, 0) : MapTone.NationFill(color.getColorBorderInsideAlpha32());
+        outside = MapTone.Edge(color.getColorMainSecond32());
     }
 #endif
 

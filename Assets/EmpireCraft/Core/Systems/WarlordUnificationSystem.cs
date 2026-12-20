@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WarlordUnificationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rebellion/WarlordUnificationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Random = EmpireCraft.Core.EcRandom;
@@ -46,7 +46,6 @@ public static partial class WarlordEraSystem
     // 法统 = 都城所在的天下(军阀时期以天下为单位，见 WarlordEraSystem 文件头)
     private static EmpireCore LawfulCoreOf(Realm kingdom) => RealmOf(kingdom);
 
-#if EC_PENDING
     private static void UpdateUnification(EmpireCore core, Dictionary<Realm, int> held, int total, Empire central,
         HashSet<Empire> representatives)
     {
@@ -62,7 +61,6 @@ public static partial class WarlordEraSystem
         PopularShift(core, cities, representatives);
         Collapse(held, total, central, representatives);
     }
-#endif
 
     // 4. 民心即正统
     private static void AlignMandates(List<City> cities, HashSet<Empire> representatives)
@@ -84,7 +82,7 @@ public static partial class WarlordEraSystem
         HashSet<Empire> representatives)
     {
         Realm centralKingdom = central.CoreKingdom;
-        if (centralKingdom == null || !centralKingdom.HasRuler() || CorpsSystem.CannotFundWar(centralKingdom) ||
+        if (centralKingdom == null || !centralKingdom.HasRulerPerson() || CorpsSystem.CannotFundWar(centralKingdom) ||
             Random.value >= UnifyWarChance) return;
         if (centralKingdom.GetWars().Count(IsCivilWar) >= MaxCivilWars) return;
         Realm target = held.Keys
@@ -95,14 +93,16 @@ public static partial class WarlordEraSystem
             .OrderByDescending(holder => Government(holder) != null && representatives.Contains(Government(holder)))
             .ThenBy(holder => held[holder]).FirstOrDefault();
         if (target == null) return;
-        War war = EmpireWorld.Current.StartWar(centralKingdom, target, WarKinds.Normal);
-        if (war == null) return;
-        EventRecorder.Record(centralKingdom, string.Format(LM.Get("warlord_unify_war_history"),
-            central.GetBaseEmpireFullName(), HolderName(target)));
+        // 先集结再开战(见 WarMuster)：下面的善后留到真开战那一刻
+        void Begun(War war)
+        {
+            EventRecorder.Record(centralKingdom, string.Format(LM.Get("warlord_unify_war_history"),
+                central.GetBaseEmpireFullName(), HolderName(target)));
+        }
+        if (!WarMuster.Declare(centralKingdom, target, EmpireWarType.None, after: Begun, gate: WarMuster.Gate.Law)) return;
     }
 
     // 3. 民心所向
-#if EC_PENDING
     private static void PopularShift(EmpireCore core, List<City> cities, HashSet<Empire> representatives)
     {
         var byIdeology = new Dictionary<PartyIdeology, Empire>();
@@ -170,7 +170,6 @@ public static partial class WarlordEraSystem
         war.SetEmpireWarType(EmpireWarType.地方叛乱);
         return true;
     }
-#endif
 
     // 统治者宪法的意识形态强度越高，越压得住异见民心
     private static float Suppression(Empire government) => government == null ? 1f :
@@ -194,7 +193,7 @@ public static partial class WarlordEraSystem
         {
             if (holder == centralKingdom || !IsLocalHolder(core, holder) || Government(holder) != null ||
                 holder.IsInEmpire() || FeudalVassalService.GetOverlord(holder) != null ||
-                holder.GetRegime()?.type != RegimeType.Modern || !holder.HasRuler()) continue;
+                holder.GetRegime()?.type != RegimeType.Modern || !holder.HasRulerPerson()) continue;
             if (leftoversOnly && (holder.IsFactionRebelling() || holder.IsLocalRebelling() ||
                                   holder.IsEnemy(centralKingdom))) continue;
             if (Random.value >= chance) continue;
@@ -236,14 +235,15 @@ public static partial class WarlordEraSystem
                               kingdom.GetEmpire()?.CoreKingdom == kingdom && RulerTraitSystem.FounderReigns(kingdom) &&
                               IsCoreHolder(core, kingdom))
             .OrderByDescending(kingdom => held[kingdom]).FirstOrDefault();
-        if (founderKingdom == null) return;
+        // 西方之国不望风归附：版图靠血缘与宣称合(见 WesternRealm)
+        if (founderKingdom == null || WesternRealm.Applies(founderKingdom)) return;
         Empire founder = founderKingdom.GetEmpire();
         float share = held[founderKingdom] / (float)total;
         if (share < BandwagonShare) return;
         float chance = Mathf.Clamp(0.10f + (share - BandwagonShare) * 1.25f, 0f, 0.5f);
         foreach (Realm holder in held.Keys.ToList())
         {
-            if (holder == null || holder == founderKingdom || holder.IsGone() || !holder.HasRuler() ||
+            if (holder == null || holder == founderKingdom || holder.IsGone() || !holder.HasRulerPerson() ||
                 !IsCoreHolder(core, holder) || holder.IsInEmpire() || FeudalVassalService.GetOverlord(holder) != null ||
                 holder.GetRegime()?.type == RegimeType.Modern || (holder.Cities?.Count ?? 0) > BandwagonMaxCities ||
                 !Borders(holder, founder) || Random.value >= chance) continue;
@@ -253,8 +253,8 @@ public static partial class WarlordEraSystem
             if (holder.IsEnemy(founderKingdom) || !AbsorbDefector(founder, holder)) continue;
             EmpireCoreControl.Invalidate(core);
             EventRecorder.Record(founderKingdom, string.Format(LM.Get("founder_bandwagon_history"),
-                holder.GetKingdomFullName(), founder.GetBaseEmpireFullName(), founder.Emperor?.FullName() ?? "",
-                RulerTraitSystem.FounderTitle(founder.Emperor)));
+                holder.GetKingdomFullName(), founder.GetBaseEmpireFullName(), founder.EmperorPerson.Name,
+                RulerTraitSystem.FounderTitle(founder.EmperorPerson)));
         }
     }
 
@@ -268,15 +268,16 @@ public static partial class WarlordEraSystem
     {
         if (NationalSentimentSystem.InUnitedFront(TianxiaSystem.Lead(core))) return;
         Realm founderKingdom = held.Keys
-            .Where(kingdom => kingdom != null && !kingdom.IsGone() && kingdom.IsEmpire() && kingdom.HasRuler() &&
+            .Where(kingdom => kingdom != null && !kingdom.IsGone() && kingdom.IsEmpire() && kingdom.HasRulerPerson() &&
                               kingdom.GetEmpire()?.CoreKingdom == kingdom && RulerTraitSystem.FounderReigns(kingdom) &&
                               IsCoreHolder(core, kingdom))
             .OrderByDescending(kingdom => held[kingdom]).FirstOrDefault();
-        if (founderKingdom == null || CorpsSystem.CannotFundWar(founderKingdom)) return;
+        // 西方的开国之君不是那一位雄主就不兴一统之兵(见 WesternRealm.YearlyConquerorSeat)
+        if (founderKingdom == null || CorpsSystem.CannotFundWar(founderKingdom) || WesternRealm.HoldsFounderBack(founderKingdom)) return;
         Empire founder = founderKingdom.GetEmpire();
         int wars = founderKingdom.GetWars().Count(RulerTraitSystem.IsFounderUnificationWar);
         foreach (Realm target in held.Keys
-                     .Where(holder => holder != null && holder != founderKingdom && !holder.IsGone() && holder.HasRuler() &&
+                     .Where(holder => holder != null && holder != founderKingdom && !holder.IsGone() && holder.HasRulerPerson() &&
                                       IsCoreHolder(core, holder) && holder.GetEmpire() != founder &&
                                       FeudalVassalService.GetOverlord(holder) != founderKingdom &&
                                       !holder.IsEnemy(founderKingdom) && !InTruce(founderKingdom, holder, founder) &&
@@ -285,14 +286,17 @@ public static partial class WarlordEraSystem
                      .OrderBy(holder => held[holder]).ToList())
         {
             if (wars >= MaxFounderWars || Random.value >= FounderWarChance) break;
-            War war = EmpireWorld.Current.StartWar(founderKingdom, target, WarKinds.Normal);
-            if (war == null) continue;
-            // 雄主之战志在一统：目标吞并(以前交给 WarGoalSystem.Ensure 按兵力、接壤定，多半成了赔款、割地，一赔就停战三年)
-            WarGoalSystem.Preset(war, WarGoal.吞并);
+            // 先集结再开战(见 WarMuster)：下面的善后留到真开战那一刻
+            void Begun(War war)
+            {
+                // 雄主之战志在一统：目标吞并(以前交给 WarGoalSystem.Ensure 按兵力、接壤定，多半成了赔款、割地，一赔就停战三年)
+                WarGoalSystem.Preset(war, WarGoal.吞并);
+                EventRecorder.Record(founderKingdom, string.Format(LM.Get("founder_unify_war_history"),
+                    founder.GetBaseEmpireFullName(), RulerTraitSystem.FounderTitle(founder.EmperorPerson),
+                    founder.EmperorPerson.Name, target.GetKingdomFullName()));
+            }
+            if (!WarMuster.Declare(founderKingdom, target, EmpireWarType.None, WarGoal.吞并, after: Begun, gate: WarMuster.Gate.Law)) continue;
             wars++;
-            EventRecorder.Record(founderKingdom, string.Format(LM.Get("founder_unify_war_history"),
-                founder.GetBaseEmpireFullName(), RulerTraitSystem.FounderTitle(founder.Emperor),
-                founder.Emperor?.FullName() ?? "", target.GetKingdomFullName()));
         }
     }
 
@@ -351,8 +355,8 @@ public static partial class WarlordEraSystem
             if (core != null) EmpireCoreControl.Invalidate(core);
             if (founderWar)
                 EventRecorder.Record(founderKingdom, string.Format(LM.Get("founder_capitulation_history"),
-                    rival.GetKingdomFullName(), founder.GetBaseEmpireFullName(), RulerTraitSystem.FounderTitle(founder.Emperor),
-                    founder.Emperor?.FullName() ?? ""));
+                    rival.GetKingdomFullName(), founder.GetBaseEmpireFullName(), RulerTraitSystem.FounderTitle(founder.EmperorPerson),
+                    founder.EmperorPerson.Name));
             else
                 EventRecorder.Record(founderKingdom, string.Format(LM.Get("warlord_capitulation_history"),
                     HolderName(rival), founder.GetBaseEmpireFullName()));
@@ -373,7 +377,6 @@ public static partial class WarlordEraSystem
                 neighbour?.Realm != null && neighbour.Realm.GetEmpire() == empire));
 
     // 6. 兵败如山倒
-#if EC_PENDING
     private static void Collapse(Dictionary<Realm, int> held, int total, Empire central,
         HashSet<Empire> representatives)
     {
@@ -401,7 +404,6 @@ public static partial class WarlordEraSystem
             }
         }
     }
-#endif
 
     // 易帜归附：先按宗属绑定并尝试并入政府；并入不了(法统判定对不上等)就直接加入政府成为正式成员，
     // 只有加入也失败才保留附庸身份。返回是否已归附(成员或附庸)。

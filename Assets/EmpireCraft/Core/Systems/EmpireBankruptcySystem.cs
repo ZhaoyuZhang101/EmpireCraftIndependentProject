@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/EmpireBankruptcySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Finance/EmpireBankruptcySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -63,7 +63,6 @@ public static class EmpireBankruptcySystem
         }
     }
 
-#if EC_PENDING
     public static void Update(Empire empire, ConstitutionalEconomyState state)
     {
         if (state == null || empire?.CoreKingdom == null || EmpireWorld.Current == null) return;
@@ -118,18 +117,17 @@ public static class EmpireBankruptcySystem
             if (lost >= budget || empire.IsGone() || core.IsGone()) break;
             bool jiedushi = member.GetKingdomType() == KingdomType.LvLing_jiedushi ||
                             member.GetKingdomType() == KingdomType.LvLing_duhufu;
-            bool autonomous = member.HasRuler() && (jiedushi || IsAutonomous(member));
+            bool autonomous = member.HasRulerPerson() && (jiedushi || IsAutonomous(member));
             if (cityLevel && (!autonomous || !RebellionSystem.CanAttempt(member))) continue;
             Realm rebel = autonomous ? null : FindNearbyRebel(member, rebels);
             float factor = jiedushi ? JiedushiFactor
                 : autonomous ? AutonomousFactor
                 : rebel != null ? 1f
-                : member.HasRuler() ? StrandedFactor : 0f;
+                : member.HasRulerPerson() ? StrandedFactor : 0f;
             if (EcRandom.value >= chance * factor) continue;
             if (rebel != null ? Defect(empire, member, rebel) : DeclareIndependence(empire, core, member)) lost++;
         }
     }
-#endif
 
     // 自主性强：可自募军队、自办外交、不供养中央军
     private static bool IsAutonomous(Realm kingdom)
@@ -139,7 +137,6 @@ public static class EmpireBankruptcySystem
     }
 
     // 与本国接壤的叛军优先，其次是首都相距不远的
-#if EC_PENDING
     private static Realm FindNearbyRebel(Realm member, List<Realm> rebels)
     {
         if (rebels.Count == 0 || member.Cities == null) return null;
@@ -149,7 +146,7 @@ public static class EmpireBankruptcySystem
         Cell home = member.Capital?.SeatCell(false);
         if (home == null) return null;
         return rebels.Where(rebel => !rebel.IsGone() && rebel.Capital?.SeatCell(false) != null)
-            .Select(rebel => (rebel, distance: Land.Dist(home, rebel.capital.getTile(false))))
+            .Select(rebel => (rebel, distance: Land.Dist(home, rebel.Capital.SeatCell(false))))
             .Where(pair => pair.distance <= NearbyRebelDistance)
             .OrderBy(pair => pair.distance).Select(pair => pair.rebel).FirstOrDefault();
     }
@@ -157,7 +154,7 @@ public static class EmpireBankruptcySystem
     private static bool Defect(Empire empire, Realm member, Realm rebel)
     {
         string name = member.GetKingdomFullName();
-        Person defector = member.Ruler;
+        PersonView defector = member.RulerPerson();
         City capital = member.Capital;
         int moved = 0;
         foreach (City city in member.Cities.ToList().OrderBy(city => city == capital ? 1 : 0))
@@ -168,20 +165,20 @@ public static class EmpireBankruptcySystem
         }
         if (moved == 0) return false;
         // 举城投贼记在原来那一国之主身上(量刑天平的叛逆砝码)
-        if (defector?.Record != null && !defector.IsGone()) EmpireCraft.Core.EmpireLawSystem.NoteDefiance(defector, true);
-        EventRecorder.Record(empire, actor: rebel.Ruler, logKingdom: rebel, text: string.Format(
+        // (纯数据君主没有实体，直接记在族谱身份上，同 NoteDefiance)
+        EmpireCraft.Core.EmpireLawSystem.NoteDefiance(defector, true);
+        EventRecorder.Record(empire, person: rebel.RulerPerson(), logKingdom: rebel, text: string.Format(
             LM.Get("bankruptcy_defect_history"), empire.GetEmpireFullName(), name, rebel.GetKingdomFullName()));
         return true;
     }
-#endif
 
     private static bool DeclareIndependence(Empire empire, Realm core, Realm member)
     {
-        if (!member.HasRuler()) return false;
+        if (!member.HasRulerPerson()) return false;
         empire.leave(member);
         War war = EmpireWorld.Current.StartWar(member, core, WarKinds.Normal);
         war?.SetEmpireWarType(EmpireWarType.地方独立);
-        EventRecorder.Record(empire, actor: member.Ruler, logKingdom: member, text: string.Format(
+        EventRecorder.Record(empire, person: member.RulerPerson(), logKingdom: member, text: string.Format(
             LM.Get("bankruptcy_independence_history"), empire.GetEmpireFullName(), member.GetKingdomFullName()));
         return true;
     }

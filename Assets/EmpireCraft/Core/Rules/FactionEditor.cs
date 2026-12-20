@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FactionEditor.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Factions/FactionEditor.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -265,13 +265,13 @@ public static class FactionEditor
         return label;
     }
 
-    // 魁首之姓："严党"；没有姓的用全名
+    // 魁首之姓："严党"；没有姓的用全名(魁首按人物视图读，纯净地图下可以没有实体)
     public static string LeaderName(FixedFaction faction)
     {
-        Person leader = faction?.GetLeader();
-        if (leader == null) return null;
-        string surname = SurnameInheritanceSystem.FamilyNameOf(leader);
-        if (string.IsNullOrWhiteSpace(surname)) surname = leader.FullName();
+        PersonView leader = faction?.GetLeaderPerson() ?? default;
+        if (!leader.Exists) return null;
+        string surname = FactionPeople.Surname(leader);
+        if (string.IsNullOrWhiteSpace(surname)) surname = leader.Name;
         return string.IsNullOrWhiteSpace(surname) ? null : string.Format(LM.Get("clique_name_party"), surname);
     }
 

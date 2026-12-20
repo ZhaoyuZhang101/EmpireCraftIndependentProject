@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/TreasurySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Finance/TreasurySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -261,6 +261,24 @@ public static class TreasurySystem
         if (actor.RecordCrime(LawType.贪污, stolen)) data.last_fiscal_corruption_crime_timestamp = now;
     }
 
+    // 同上，按人(纯净地图下的纯数据城主)：有实体的照实体；没有的赃额累计在族谱的未发之罪上，新立案一年至多一次(记在按人物编号放的扩展数据里)
+    private static void RecordTaxCorruption(PersonView person, int stolen)
+    {
+        if (person.Body != null)
+        {
+            RecordTaxCorruption(person.Body, stolen);
+            return;
+        }
+        if (!person.Alive || person.Id <= 0) return;
+        if (EmpireCraft.Core.EmpireLawSystem.AddCrimeAmount(person, LawType.贪污, stolen)) return;
+        var data = PersonExtras.GetOrCreate(person.Id);
+        double now = GameClock.Now;
+        if (data.last_fiscal_corruption_crime_timestamp >= 0d && now >= data.last_fiscal_corruption_crime_timestamp &&
+            GameClock.YearsSince(data.last_fiscal_corruption_crime_timestamp) < 1) return;
+        if (EmpireCraft.Core.EmpireLawSystem.RecordCrime(person, LawType.贪污, stolen))
+            data.last_fiscal_corruption_crime_timestamp = now;
+    }
+
     // 劫掠只转移现有现金；债务不能作为负数战利品转嫁给胜方。
     // share：拿走几成(劫掠三成，用户 2026-10-17 选"劫掠只拿三成国库")
     public static void TransferWarSpoils(City city, Realm recipient, float share = 1f)
@@ -284,7 +302,9 @@ public static class TreasurySystem
         // 不服水土的旱地城再少收(见 ShuiTuSystem.TaxFactor)
         if (TaxErosionSystem.IsTax(category))
         {
-            amount = (int)Math.Round(amount * (double)(AdministrativeControlSystem.Yield(city) * ShuiTuSystem.TaxFactor(city)));
+            amount = (int)Math.Round(amount * (double)(AdministrativeControlSystem.Yield(city) * ShuiTuSystem.TaxFactor(city) *
+                // 养着私兵的城主截留一份税(见 RoyalPower)
+                RoyalPower.TaxFactor(city)));
             if (amount <= 0) return;
         }
         var local = city.Realm;
@@ -313,21 +333,24 @@ public static class TreasurySystem
             if (amount <= 0) return;
         }
         city.AddMoney(amount, category);
-        // 城市征收环节的漏损只扣本期款项，并明确记为腐败支出。
-        bool hasCollector = city.HasLeader() && city.Leader.Alive && !city.Leader.IsGone();
+        // 城市征收环节的漏损只扣本期款项，并明确记为腐败支出。经手的是城主(纯净地图下是城官职上的纯数据人，见 CityLeaders)
+        PersonView collector = city.LeaderPerson();
+        bool hasCollector = collector.Alive;
         double leak = hasCollector ? amount * CorruptionRules.Leak(city.GetCorruptionRate()) + data.tax_corruption_carry / 10000d : 0d;
         int stolen = Math.Min(amount, (int)leak);
         if (hasCollector) data.tax_corruption_carry = (int)Math.Floor((leak - stolen) * 10000d);
         if (stolen > 0)
         {
             city.SubMoney(stolen, TreasuryCategory.Corruption);
-            city.Leader.AddMoney(stolen);
-            RecordTaxCorruption(city.Leader, stolen);
+            collector.AddMoney(stolen);
+            RecordTaxCorruption(collector, stolen);
             if (taxed) TaxErosionSystem.RecordStolen(realm, stolen);
         }
         // 保留原城市征税 AI 的政治拒缴规则；恢复忠诚后只分配新税款，不追抽留存余额。
         if (city.GetLoyalty() <= 0 && !CityStabilitySystem.ControlsTax(city)) return;
-        var share = TreasuryRules.SplitTax(amount - stolen, cityPercent, centralPercent,
+        // 封在这座城的侯、王先食一份(见 CityPeerageSystem)
+        int fed = taxed ? CityPeerageSystem.Feed(city, amount - stolen) : 0;
+        var share = TreasuryRules.SplitTax(amount - stolen - fed, cityPercent, centralPercent,
             ref data.tax_city_carry, ref data.tax_central_carry);
         int localShare = share.local, centralShare = share.central;
         // 地方截留：吏治坏了，省里把该解送中央的截下一部分(见 TaxErosionSystem)——截下的一半落入经手官吏私囊，
@@ -355,16 +378,18 @@ public static class TreasurySystem
     {
         kingdom.AddMoney(amount, TreasuryCategory.InternalTransfer);
         TreasuryRules.AttributeTaxTransfer(kingdom.GetOrCreate().treasury, amount, source);
-        if (!kingdom.HasRuler() || kingdom.Ruler.IsGone() || !kingdom.Ruler.Alive) return;
+        // 君主按人认(纯数据君主的钱记进族谱钱包，见 PersonView.AddMoney)
+        PersonView king = kingdom.RulerPerson();
+        if (!king.Alive) return;
         var data = kingdom.GetOrCreate();
         double leak = amount * CorruptionRules.Leak(kingdom.GetCorruptionRate()) + data.tax_corruption_carry / 10000d;
         int stolen = Math.Min(amount, (int)leak);
         data.tax_corruption_carry = (int)Math.Floor((leak - stolen) * 10000d);
         if (stolen <= 0) return;
         kingdom.SubMoney(stolen, TreasuryCategory.Corruption);
-        kingdom.Ruler.AddMoney(stolen);
+        king.AddMoney(stolen);
         PrivyPurse.Note(kingdom, PrivyPurse.Graft, stolen);
-        RecordTaxCorruption(kingdom.Ruler, stolen);
+        RecordTaxCorruption(king, stolen);
     }
 }
 }

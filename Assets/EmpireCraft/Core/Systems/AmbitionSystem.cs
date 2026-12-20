@@ -1,6 +1,7 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/AmbitionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/People/AmbitionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace EmpireCraft.Core
@@ -13,6 +14,8 @@ namespace EmpireCraft.Core
 //     · 想拜相的在朝官员，一成机会与当朝首辅结怨(引出构陷，见 PersonalTieSystem)；
 //     · 想敛财的在任官员每年侵吞一笔，所在城腐败上升；
 //     · 想篡位的：功高震主时自立的分量加倍(见 ThroneSuspicion)，与君主结仇后投敌的机会加倍(见 PersonalTieSystem)。
+// 纯净地图(2026-12-01 第 7 期 7.1)：官员、派系成员多半没有实体。年结照旧过一遍地图上的人，再过一遍没有实体的朝堂人物
+// (官职表上的任上者、派系成员，见 FactionPeople)，按人物视图判要人、达成与追求；没有实体的不落成。有小人的模式只过地图上的人，同以前
 public static class AmbitionSystem
 {
     public const string Peerage = "peerage", Chancellor = "chancellor", Wealth = "wealth", Fame = "fame", Throne = "throne";
@@ -25,8 +28,14 @@ public static class AmbitionSystem
         return identity != null && !identity.ambition_done && identity.ambition == ambition;
     }
 
+    // 同上，按人物视图(志向记在族谱上，有没有实体都一样)
+    public static bool Wants(PersonView person, string ambition) =>
+        person.Body != null ? Wants(person.Body, ambition)
+            : person.Identity is { ambition_done: false } identity && identity.ambition == ambition;
+
+    // 城主按人认(纯净地图下落成的城主原版 City.leader 是空的，按城官职认，见 CityLeaders)
     private static bool Notable(Person actor) =>
-        actor.IsOnOffice() || CorpsSystem.IsGeneral(actor) || actor.IsCityLeader() || FamousTalentSystem.IsFamous(actor) ||
+        actor.IsOnOffice() || CorpsSystem.IsGeneral(actor) || CityLeaders.CityOf(actor) != null || FamousTalentSystem.IsFamous(actor) ||
         (actor.GetOwnedTitle()?.Count ?? 0) > 0;
 
     public static void Yearly()
@@ -41,7 +50,7 @@ public static class AmbitionSystem
             {
                 if (string.IsNullOrEmpty(identity.ambition))
                 {
-                    if (Notable(actor) && !actor.IsRuler()) Assign(actor, identity);
+                    if (Notable(actor) && !actor.IsRulerPerson()) Assign(actor, identity);
                     continue;
                 }
                 if (identity.ambition_done) continue;
@@ -58,13 +67,94 @@ public static class AmbitionSystem
                 LogService.LogWarning($"[EmpireCraft][野心] {actor.FullName()} 结算失败: {exception.Message}");
             }
         }
+        if (PureMapMode.Enabled) YearlyVirtual();
+    }
+
+    // 纯净地图：没有实体的朝堂人物(官职表上的任上者、派系成员)按人物视图走志向
+    private static void YearlyVirtual()
+    {
+        var seen = new HashSet<long>();
+        foreach (PersonView person in FactionPeople.AllVirtualHolders().Concat(FactionPeople.AllVirtualMembers()).ToList())
+        {
+            if (person.Body != null || !seen.Add(person.Id) || !FactionPeople.Living(person) || !person.Adult) continue;
+            PersonalClanIdentity identity = person.Identity;
+            if (identity == null) continue;
+            try
+            {
+                if (string.IsNullOrEmpty(identity.ambition))
+                {
+                    if (Notable(person)) Assign(person, identity);
+                    continue;
+                }
+                if (identity.ambition_done) continue;
+                if (Fulfilled(person, identity.ambition))
+                {
+                    identity.ambition_done = true;
+                    person.Note(string.Format(LM.Get("bio_ambition_done"), LM.Get("ambition_" + identity.ambition)), major: true);
+                    continue;
+                }
+                Pursue(person, identity.ambition);
+            }
+            catch (Exception exception)
+            {
+                LogService.LogWarning($"[EmpireCraft][野心] {person.Name} 结算失败: {exception.Message}");
+            }
+        }
+    }
+
+    // 要人(没有实体的)：在任官员、挂名统领、名将名臣、有封地的
+    private static bool Notable(PersonView person) =>
+        person.IsOnOffice() || CorpsSystem.IsGeneral(person) || FamousTalentSystem.IsFamous(person) ||
+        FactionPeople.HasFief(person);
+
+    private static void Assign(PersonView person, PersonalClanIdentity identity)
+    {
+        identity.ambition = Roll(person.HasTrait("ambitious"), person.HasTrait("greedy"));
+        identity.ambition_done = Fulfilled(person, identity.ambition);
+    }
+
+    private static bool Fulfilled(PersonView person, string ambition) => ambition switch
+    {
+        Peerage => FactionPeople.HoldsPeerage(person),
+        Chancellor => FactionPeople.CabinetLeader(FactionPeople.EmpireOf(person)) is { Exists: true } leader && leader.Id == person.Id,
+        Wealth => person.Money >= WealthGoal,
+        Fame => FamousTalentSystem.IsFamous(person),
+        Throne => person.IsKing,
+        _ => true
+    };
+
+    private static void Pursue(PersonView person, string ambition)
+    {
+        switch (ambition)
+        {
+            case Chancellor:
+                PersonView leader = FactionPeople.CabinetLeader(FactionPeople.EmpireOf(person));
+                if (leader.Exists && leader.Id != person.Id && leader.Alive && person.IsOnOffice() &&
+                    EcRandom.value < ChancellorRivalChance)
+                    PersonalTieSystem.MakeRivals(person, leader, PersonalTieSystem.CauseRank);
+                break;
+            case Wealth:
+                City city = person.City;
+                if (!person.IsOnOffice() || city?.Record == null) break;
+                person.AddMoney(Skim);
+                city.AddCorruptionRate(SkimCorruption);
+                break;
+        }
     }
 
     private static void Assign(Person actor, PersonalClanIdentity identity)
     {
-        (string key, float weight)[] options = actor.HasTrait("ambitious")
+        string chosen = Roll(actor.HasTrait("ambitious"), actor.HasTrait("greedy"));
+        identity.ambition = chosen;
+        identity.ambition_done = Fulfilled(actor, chosen);
+    }
+
+    // 有野心的多想拜相篡位，贪婪的多想敛财
+    private static string Roll(bool ambitious, bool greedy)
+    {
+        (string key, float weight)[] options = ambitious
             ? new[] { (Throne, 0.3f), (Chancellor, 0.4f), (Peerage, 0.3f) }
-            : actor.HasTrait("greedy")
+            : greedy
                 ? new[] { (Wealth, 0.7f), (Peerage, 0.2f), (Chancellor, 0.1f) }
                 : new[] { (Peerage, 0.35f), (Chancellor, 0.25f), (Fame, 0.3f), (Wealth, 0.1f) };
         float roll = EcRandom.value * options.Sum(option => option.weight);
@@ -78,17 +168,16 @@ public static class AmbitionSystem
             }
             roll -= weight;
         }
-        identity.ambition = chosen;
-        identity.ambition_done = Fulfilled(actor, chosen);
+        return chosen;
     }
 
     private static bool Fulfilled(Person actor, string ambition) => ambition switch
     {
-        Peerage => (actor.GetOwnedTitle()?.Count ?? 0) > 0 || !string.IsNullOrWhiteSpace(actor.GetPersonalIdentity()?.PeeragesLevel),
-        Chancellor => actor.Realm?.GetEmpire()?.GetCabinetLeader() == actor,
+        Peerage => FactionPeople.HoldsPeerage(PersonView.Of(actor)),
+        Chancellor => FactionPeople.CabinetLeader(actor.Realm?.GetEmpire()).Id == actor.Key,
         Wealth => actor.Money >= WealthGoal,
         Fame => FamousTalentSystem.IsFamous(actor),
-        Throne => actor.IsRuler(),
+        Throne => actor.IsRulerPerson(),
         _ => true
     };
 
@@ -97,10 +186,11 @@ public static class AmbitionSystem
         switch (ambition)
         {
             case Chancellor:
-                Person leader = actor.Realm?.GetEmpire()?.GetCabinetLeader();
-                if (leader?.Record != null && leader != actor && leader.Alive && actor.IsOnOffice() &&
+                // 首辅按人认(纯净地图下多半没有实体)
+                PersonView leader = FactionPeople.CabinetLeader(actor.Realm?.GetEmpire());
+                if (leader.Alive && leader.Id != actor.Key && actor.IsOnOffice() &&
                     EcRandom.value < ChancellorRivalChance)
-                    PersonalTieSystem.MakeRivals(actor, leader, PersonalTieSystem.CauseRank);
+                    PersonalTieSystem.MakeRivals(PersonView.Of(actor), leader, PersonalTieSystem.CauseRank);
                 break;
             case Wealth:
                 if (!actor.IsOnOffice() || actor.City?.Record == null) break;

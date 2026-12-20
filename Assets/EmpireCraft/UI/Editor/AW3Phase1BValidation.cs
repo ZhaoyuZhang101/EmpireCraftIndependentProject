@@ -115,10 +115,9 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0) return;
                         var hudWin = Get<IHudWindow>(app, "hudWindow");
                         var labels = hudWin?.Root.Query<Label>().ToList() ?? new List<Label>();
-                        bool hasOrgTree = labels.Any(l => l.text.Contains("政治官制架构树"));
-                        bool hasCourtCard = labels.Any(l => l.text.Contains("朝堂科举与官署"));
-                        bool hasHaremCard = labels.Any(l => l.text.Contains("中宫与后宫"));
-                        Check(hasOrgTree && hasCourtCard && hasHaremCard, "国务 -> 世系 renders embedded 政治官制架构树 + symmetrical 朝堂科举与官署 & 中宫与后宫 cards");
+                        bool hasCourt = labels.Any(l => l.text.Contains("朝堂官署录"));
+                        bool hasHarem = labels.Any(l => l.text.Contains("后宫妃嫔"));
+                        Check(hasCourt && hasHarem, "国务 -> 世系 leads to both 朝堂官署录 & 后宫妃嫔");
                         var mainScroll = hudWin?.Root.Q<ScrollView>(className: "ec-win-main");
                         if (mainScroll != null) mainScroll.scrollOffset = new Vector2(0, 440f);
                         stage = 10; waitFrames = 4;
@@ -139,8 +138,13 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0) return;
                         var hudWin = Get<IHudWindow>(app, "hudWindow");
                         var labels = hudWin?.Root.Query<Label>().ToList() ?? new List<Label>();
-                        bool hasVassalOrg = labels.Any(l => l.text.Contains("政统与藩属架构树"));
-                        Check(hasVassalOrg, "国务 -> 外交战事 renders embedded 政统与藩属架构树");
+                        bool hasVassalOrg = labels.Any(l => l.text.Contains("藩属树"));
+                        Check(hasVassalOrg, "国务 -> 外交 leads to the tree of suzerain and vassals");
+                        Call(app, "OpenAW3VassalTree", focusRealm);
+                        Check(app.Aw3CourtWindow?.Root.Query<Label>().ToList().Any(l => l.text.Contains("帝国藩属与政统树")) == true,
+                            "藩属树 opens the court window on the tree of suzerain and vassals");
+                        Call(app, "OpenCoreState", focusRealm, "foreign");
+                        hudWin = Get<IHudWindow>(app, "hudWindow");
                         var mainScroll = hudWin?.Root.Q<ScrollView>(className: "ec-win-main");
                         if (mainScroll != null) mainScroll.scrollOffset = new Vector2(0, 420f);
                         stage = 12; waitFrames = 4;

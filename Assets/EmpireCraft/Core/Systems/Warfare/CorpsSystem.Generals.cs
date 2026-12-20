@@ -1,0 +1,574 @@
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/CorpsSystem.Generals.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// see Port/manifest.json and Tools/PortTool.
+using Mathf = EmpireCraft.Core.EcMath;
+using Time = EmpireCraft.Core.FrameClock;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace EmpireCraft.Core
+{
+
+// 挂名的统领(2026-12-01，朝堂人物纯数据化第 5 期；方案见 Docs/virtual-people-phase5-2026-12-01.md)：
+// 关了「军团统领实体」(纯净地图强制关)时，统领不再从驻地人口生成实体，改由族谱里的一个人挂名，按族谱身份认
+// (CorpsData.general_identity_id；旧档只有 general_id 的照读)。开关开着时一切照旧(EnsureGeneral 生成一名兵当统领)。
+//   · 人选：先名将(武将、在世、本国或本帝国、没统别的军)；再本国武官、宗室、世家子弟(成年，按武略排；族里的人不挑妃嫔，
+//     男子为主的宗族只挑男子)；
+//     本国卸了任的旧统领(族谱生平里记着"受命统领")也在这一档，带过兵的优先；
+//     都没有就在驻地记一位兵出身的新人入谱(驻地已有兵出身的人家、人还不多的就记进那一家，不然自立一家；不生成实体，
+//     出仕前不添丁)。资格同统领实体：不是君主、城主，不同时统两军，另外储君、在押、被禁锢、在别国为质、
+//     功高震主被罢官告老还在冷却中的不挑，等着起事的剧本人物不挑。都按族谱与人物视图判，不落成；
+//   · 挑中的人本来就在地图上(名将实体等)就用他，不另造；卸任时不并回人口(那是统领实体的规矩)；
+//     没有实体的随军住进驻地(同统领实体是驻地的人，驻地失陷、军改投别国时卸任)；
+//   · 在世按族谱：族谱身故(虚拟族人寿终、遇刺、伏诛……)同阵亡一样收尾——组织度大挫、下个月另择统领；
+//     被俘归降(BattleDrama)、当了君主城主、换了国、下狱都卸任。卸任、阵亡、被俘都按统过的兵力给品级(OfficialRankSystem)；
+//   · 义军、先锋营、渡海先遣军(仗打完就并回、解散)不另挂名。
+public static partial class CorpsSystem
+{
+    // 族谱身份 → (国, 军)
+    private static readonly Dictionary<long, (long kingdom, long corps)> NamedIndex = new();
+    // 军 → 什么时候再挑统领(世界时间)：阵亡、被俘的下个月补任；挑不出人的过一个月再挑
+    private static readonly Dictionary<long, double> NamedRetryAt = new();
+    private static bool _namedIndexReady;
+    private static int _namedPicks;
+    // 一个世界秒至多补任几位(旧档读进来几百支军一齐空着，分几秒补完)
+    private const int NamedPicksPerSecond = 6;
+    // 挑人要把旧将、宗室、世家翻一遍，人多的国一次就要几十毫秒：这一趟挑人已用掉这么多，余下的军留到下一秒(每趟至少挑一个)
+    private const double NamedPickMilliseconds = 5d;
+    private static long _namedPickTicks;
+    // 一个月(世界秒)
+    private const double NamedRetrySeconds = 5d;
+    // 统领阵亡、被俘时组织度大挫(同统领实体)
+    private const float GeneralLossOrg = 20f;
+
+    // 战场上斩杀统领(BattleDrama 经 KillGeneral)：这时死的统领记"阵亡"，别的死因记"身故"
+    private static bool _fallingInBattle;
+
+    // 生平里的记号：受命统领(带过兵的旧统领按它认)、起于行伍(兵出身的人家按它认)
+    private const string CommandKey = "corps_command", RecruitKey = "corps_recruit";
+    // 本世界在世的旧统领(族谱身份)与各城兵出身的人家(城 → 宗族)：读档后头一回挑人时从族谱生平里扫一遍，之后随任命补记
+    private static readonly HashSet<long> FormerGenerals = new();
+    private static bool _formerScanned;
+
+    // 统领挂名(军团开着、统领实体关着)
+    public static bool NamedGenerals => Enabled && !GeneralUnits;
+
+    private static void ResetNamed()
+    {
+        NamedIndex.Clear();
+        NamedRetryAt.Clear();
+        _namedIndexReady = false;
+        _namedPicks = 0;
+        _fallingInBattle = false;
+        FormerGenerals.Clear();
+        // 补官、补宦官的新人入谱(见 PersonRecruit)：换世界时一并忘掉各城的人家
+        PersonRecruit.ResetWorldState();
+        _formerScanned = false;
+    }
+
+    #region 读
+
+    // 这支军的统领(人物视图)：统领实体，或挂名的人；没有、已故为 default
+    public static PersonView GeneralView(CorpsData corps)
+    {
+        if (corps == null || EmpireWorld.Current == null) return default;
+        if (corps.general_id >= 0)
+        {
+            Person actor = EmpireWorld.Current.PersonByKey(corps.general_id);
+            if (actor?.Record != null && !actor.IsGone() && actor.Alive) return PersonView.Of(actor);
+        }
+        if (corps.general_identity_id <= 0) return default;
+        PersonalClanIdentity person = SpecificClanManager.getPerson(corps.general_identity_id);
+        return person != null && person.is_alive ? PersonView.Of(person) : default;
+    }
+
+    // 有统领(统领实体或挂名的人)
+    public static bool HasGeneral(CorpsData corps) => corps != null && (corps.general_id >= 0 || corps.general_identity_id > 0);
+
+    // 界面上的统领名字(没有为空)
+    public static string GeneralName(CorpsData corps)
+    {
+        PersonView general = GeneralView(corps);
+        return general.Alive ? general.Name : null;
+    }
+
+    // 统领是谁的记号(禁军记上任时间用，见 PalaceArmySystem)：统领实体记单位编号，挂名的记族谱身份；没有为 -1
+    public static long GeneralKey(CorpsData corps) =>
+        corps == null ? -1L : corps.general_id >= 0 ? corps.general_id : corps.general_identity_id > 0 ? corps.general_identity_id : -1L;
+
+    public static bool IsGeneral(PersonView person) =>
+        person.Body != null && IsGeneral(person.Body) || person.Identity != null && NamedCorps(person.Identity.id) != null;
+
+    // 这人统领的军(不是统领返回空)
+    public static CorpsData CorpsOf(PersonView person)
+    {
+        if (person.Body != null && CorpsOf(person.Body) is CorpsData corps) return corps;
+        return person.Identity != null ? NamedCorps(person.Identity.id) : null;
+    }
+
+    // 地图上这个人是哪位挂名统领(族谱身份)；不是返回 -1。按族谱的单位编号表认，不给普通人建扩展数据；
+    // 并回人口的人族谱先改成虚拟族人再移除实体，这时不算(见 VirtualGenealogySystem.TryVirtualize)
+    private static long NamedOf(Person actor)
+    {
+        if (NamedIndex.Count == 0 || actor?.Record == null) return -1L;
+        if (!SpecificClanManager._actorToPersonLookup.TryGetValue(actor.Key, out PersonalClanIdentity person) || person == null ||
+            person.actor_id != actor.Key || person.is_virtual || !NamedIndex.ContainsKey(person.id)) return -1L;
+        // 索引按军核对(军转让、解散后索引没来得及重建的不算)
+        return NamedCorps(person.id) != null ? person.id : -1L;
+    }
+
+    // 统领实体(地图上那张表；DormantActorAI 只看这个)
+    public static bool IsEntityGeneral(Person actor) => actor?.Record != null && GeneralIndex.ContainsKey(actor.Key);
+
+    // 族谱里这个人眼下挂名统着军(族谱整理用，见 VirtualGenealogySystem.CheckClanHead)
+    public static bool IsNamedGeneral(long identityId) => NamedCorps(identityId) != null;
+
+    private static CorpsData NamedCorps(long identityId)
+    {
+        if (identityId <= 0 || !NamedIndex.TryGetValue(identityId, out var key) || EmpireWorld.Current?.LiveRealms == null) return null;
+        Realm kingdom = EmpireWorld.Current.RealmByKey(key.kingdom);
+        CorpsData corps = kingdom == null ? null : Find(kingdom, key.corps);
+        return corps != null && corps.general_identity_id == identityId ? corps : null;
+    }
+
+    #endregion
+
+    #region 每秒：在任与补任
+
+    // 义军、先锋营、渡海先遣军不另挂名(仗打完就散、就并回)
+    private static bool NeedsNamed(CorpsData corps) => !corps.militia && !corps.vanguard && corps.parent_id < 0;
+
+    // 每秒每支军(关了统领实体时，见 SecondTick)：旧档的统领实体改挂名、卸下别的统领实体、补任挂名统领。
+    // 一支军出错只跳过这支(过一个月再挑)，不打断整趟行军
+    private static void TendNamed(Realm kingdom, CorpsData corps)
+    {
+        try
+        {
+            AdoptEntityGeneral(kingdom, corps);
+            RemoveGeneral(corps);
+            EnsureNamed(kingdom, corps);
+        }
+        catch (Exception exception)
+        {
+            if (EmpireWorld.Current != null) NamedRetryAt[corps.id] = GameClock.Now + NamedRetrySeconds;
+            // 日志限频(真实时间三十秒一条)
+            if (Time.unscaledTime < _namedWarnAt) return;
+            _namedWarnAt = Time.unscaledTime + 30f;
+            LogService.LogWarning($"[EmpireCraft][军团] 挂名统领出错(军 {corps.id}): {exception}");
+        }
+    }
+
+    private static float _namedWarnAt;
+
+    private static void EnsureNamed(Realm kingdom, CorpsData corps)
+    {
+        if (corps.general_identity_id > 0)
+        {
+            PersonalClanIdentity person = SpecificClanManager.getPerson(corps.general_identity_id);
+            if (person == null)
+            {
+                // 族谱里没了这个人(读档对不上)：只清掉记号
+                NamedIndex.Remove(corps.general_identity_id);
+                corps.general_identity_id = -1L;
+            }
+            else if (!person.is_alive)
+            {
+                // 族谱身故(虚拟族人寿终、遇刺、伏诛……)：同阵亡收尾，下个月另择
+                NamedDied(corps, person.id, person.name);
+                return;
+            }
+            else if (NamedIndex.TryGetValue(person.id, out var held) && held.corps != corps.id && NamedCorps(person.id) != null)
+            {
+                // 一人记在两支军上(不该有)：这支让出来
+                corps.general_identity_id = -1L;
+            }
+            else
+            {
+                PersonView general = PersonView.Of(person);
+                if (KeepsCommand(kingdom, general))
+                {
+                    NamedIndex[person.id] = (kingdom.Key, corps.id);
+                    // 驻地变了(改驻、并给本国别的军镇)：没有实体的随军搬过去
+                    City home = Home(corps);
+                    if (general.Body == null && home != null && home.Realm == kingdom && general.City != home) general.MoveTo(home);
+                    return;
+                }
+                ReleaseNamed(corps);
+            }
+        }
+        if (!NeedsNamed(corps) || EmpireWorld.Current == null) return;
+        double now = GameClock.Now;
+        if (NamedRetryAt.TryGetValue(corps.id, out double at) && now < at && at - now <= NamedRetrySeconds * 2d) return;
+        if (_namedPicks == 0) _namedPickTicks = 0L;
+        else if (_namedPicks >= NamedPicksPerSecond ||
+                 _namedPickTicks * 1000d / SimWatch.Frequency >= NamedPickMilliseconds) return;
+        _namedPicks++;
+        long started = SimWatch.GetTimestamp();
+        PersonView pick = PickGeneral(kingdom, corps);
+        _namedPickTicks += SimWatch.GetTimestamp() - started;
+        if (pick.Exists && AssignNamed(kingdom, corps, pick)) return;
+        NamedRetryAt[corps.id] = now + NamedRetrySeconds;
+    }
+
+    // 还统着这支军：在世；不是君主、城主；没下狱；人在本国或本帝国(没有实体的看所在城现在的主人)
+    private static bool KeepsCommand(Realm kingdom, PersonView person)
+    {
+        if (!person.Alive || person.Identity == null || person.IsKing || person.IsCityLeader) return false;
+        if (EmpireLawSystem.IsImprisoned(person.Identity)) return false;
+        Realm realm = person.Realm;
+        return realm != null && (realm == kingdom || realm.IsInSameEmpire(kingdom));
+    }
+
+    // 卸任(不是阵亡、被俘)：按统过的兵力留品级；人不动(在地图上的也不并回人口)
+    private static void ReleaseNamed(CorpsData corps)
+    {
+        if (corps == null) return;
+        // 军解散、合并、转让、换了统领：补任的等待一并清掉
+        NamedRetryAt.Remove(corps.id);
+        if (corps.general_identity_id <= 0) return;
+        long id = corps.general_identity_id;
+        corps.general_identity_id = -1L;
+        if (NamedIndex.TryGetValue(id, out var key) && key.corps == corps.id) NamedIndex.Remove(id);
+        PersonalClanIdentity person = SpecificClanManager.getPerson(id);
+        if (person != null && person.is_alive) OfficialRankSystem.OnCommandEnded(PersonView.Of(person), corps);
+    }
+
+    // 旧档(统领实体时存的，或刚关了开关)记着统领实体的：族谱里有这个人的改为挂名，人不换——只把实体并回人口
+    // (转成虚拟族人接着统领)，不算卸任(不定品级、不清禁军的上任时间)；没有族谱身份的普通兵照旧卸下，另挑统领
+    // (不为每个兵另立一家)
+    private static void AdoptEntityGeneral(Realm kingdom, CorpsData corps)
+    {
+        if (corps.general_id < 0 || corps.general_identity_id > 0 || !NeedsNamed(corps)) return;
+        Person actor = EmpireWorld.Current?.PersonByKey(corps.general_id);
+        if (actor?.Record == null || actor.IsGone() || !actor.Alive || actor.Realm != kingdom || actor.IsRulerPerson() ||
+            actor.IsCityLeader() || actor.GetPersonalIdentity() == null) return;
+        long entityKey = actor.Key;
+        GeneralIndex.Remove(actor.Key);
+        if (!AssignNamed(kingdom, corps, PersonView.Of(actor), note: false))
+        {
+            GeneralIndex[actor.Key] = (kingdom.Key, corps.id);
+            return;
+        }
+        // 禁军记着的统领从单位编号换成族谱身份，上任时间照旧(私兵化不归零，见 PalaceArmySystem)
+        if (corps.commander_seen == entityKey) corps.commander_seen = corps.general_identity_id;
+        corps.general_id = -1L;
+        if (actor.IsFavorite()) return;
+        City home = Home(corps) ?? actor.City;
+        if (home != null) CityPopulationSystem.DisbandIntoPopulation(actor, home);
+    }
+
+    // 地图上现成的人改统这支军(宦官掌兵、剧本起事的部将等，见 AssignGeneral)：按族谱身份挂名，没有族谱身份的先入谱
+    // 改由某人统领这支军(按人认，宦官掌兵等)：地图上的照 AssignGeneral(Person)；没有实体的关了统领实体时挂名、不落成，
+    // 开着统领实体时这时落成(真要他本人带兵)
+    public static bool AssignGeneral(Realm kingdom, CorpsData corps, PersonView general)
+    {
+        if (general.Body != null) return AssignGeneral(kingdom, corps, general.Body);
+        if (kingdom == null || corps == null || !KinRoster.Virtual(general.Identity) || IsGeneral(general) ||
+            EmpireCraft.Core.FactionPeople.KingdomOf(general) != kingdom) return false;
+        if (!GeneralUnits) return AssignNamed(kingdom, corps, general);
+        Person body = PersonRef.Take(general.Identity, actor => actor.Realm == kingdom, out bool fresh);
+        if (body != null && AssignGeneral(kingdom, corps, body)) return true;
+        PersonRef.Release(body, fresh);
+        return false;
+    }
+
+    private static bool AssignNamed(Realm kingdom, CorpsData corps, Person actor)
+    {
+        if (actor.GetPersonalIdentity() == null) actor.CheckSpecificClan(false);
+        PersonView person = PersonView.Of(actor);
+        return person.Identity != null && AssignNamed(kingdom, corps, person);
+    }
+
+    private static bool AssignNamed(Realm kingdom, CorpsData corps, PersonView person, bool note = true)
+    {
+        PersonalClanIdentity identity = person.Identity;
+        if (kingdom == null || corps == null || identity == null || !person.Alive || NamedCorps(identity.id) != null ||
+            person.Body != null && GeneralIndex.ContainsKey(person.Body.Key)) return false;
+        ReleaseNamed(corps);
+        City home = Home(corps);
+        // 没有实体的随军住进驻地(统领实体也是驻地的人)
+        if (person.Body == null && home != null) person.MoveTo(home);
+        corps.general_identity_id = identity.id;
+        NamedIndex[identity.id] = (kingdom.Key, corps.id);
+        NamedRetryAt.Remove(corps.id);
+        FormerGenerals.Add(identity.id);
+        // 记作大事：生平瘦身时留着，带过兵的旧统领按它认
+        if (note) person.Note(string.Format(LM.Get("bio_corps_command"), Name(corps)), CommandKey, major: true);
+        return true;
+    }
+
+    // 读档后头一回挑人：从族谱生平里认出在世的旧统领、各城兵出身的人家(族谱还没载入时不算扫过)
+    private static void EnsureFormerScan()
+    {
+        if (_formerScanned || SpecificClanManager._globalPersonLookup.Count == 0) return;
+        _formerScanned = true;
+        foreach (PersonalClanIdentity person in SpecificClanManager._globalPersonLookup.Values.ToList())
+        {
+            if (person?.personal_history == null || person.personal_history.Count == 0) continue;
+            bool commanded = false, recruit = false;
+            foreach (PersonalHistoryRecord record in person.personal_history)
+            {
+                if (record?.event_key == CommandKey) commanded = true;
+                else if (record?.event_key == RecruitKey) recruit = true;
+            }
+            if (commanded && person.is_alive) FormerGenerals.Add(person.id);
+            if (recruit && person._specificClan is SpecificClan clan && clan.ancestral_city_id > 0)
+                PersonRecruit.RememberHouse(PersonRecruit.Kind.Soldier, clan.ancestral_city_id, clan.id);
+        }
+    }
+
+    #endregion
+
+    #region 挑人
+
+    // 先名将，再本国武官、宗室、世家子弟(按武略)，都没有就在驻地记一位新人入谱
+    private static PersonView PickGeneral(Realm kingdom, CorpsData corps)
+    {
+        City home = Home(corps);
+        if (home == null || home.Realm != kingdom) return default;
+        Empire empire = kingdom.GetEmpire();
+        long heir = kingdom.GetHeirPerson().Identity?.id ?? -1L;
+        HostageCache.Clear();
+        EnsureFormerScan();
+        PersonView pick = PickFamous(kingdom, empire, heir);
+        if (pick.Exists) return pick;
+        pick = PickKin(kingdom, empire, home, heir);
+        if (pick.Exists) return pick;
+        PersonalClanIdentity recruit = RecordRecruit(home);
+        return recruit != null ? PersonView.Of(recruit) : default;
+    }
+
+    // 名将：武将、在世、本国或本帝国、没统别的军；档位高、功业多的在先
+    private static PersonView PickFamous(Realm kingdom, Empire empire, long heir)
+    {
+        PersonView best = default;
+        float bestScore = float.MinValue;
+        foreach (TalentRecord record in FamousTalentSystem.Alive().ToList())
+        {
+            if (record.kind != TalentKind.General) continue;
+            // 名册记着的势力先粗筛(年结刷新)，再按人物视图细判
+            if (record.kingdom_id != kingdom.Key && (empire == null || record.empire_id != empire.Key)) continue;
+            // 功高震主被罢官、告老的，冷却里不再起用(见 ThroneSuspicion)
+            if (Barred(record)) continue;
+            PersonView person = FamousTalentSystem.ViewOf(record);
+            if (!Eligible(kingdom, person, empireWide: true, heir)) continue;
+            float score = (int)record.rank * 10000f + record.fame;
+            if (score <= bestScore || Banned(kingdom, person)) continue;
+            best = person;
+            bestScore = score;
+        }
+        return best;
+    }
+
+    // 本国武官(地图上的在任武职)、宗室、驻地与都城的世家子弟：成年、在本国，武略高的在先(同等的男子在先、名望高的在先)
+    private static PersonView PickKin(Realm kingdom, Empire empire, City home, long heir)
+    {
+        var pool = new Dictionary<long, PersonView>();
+        void Consider(PersonView person)
+        {
+            if (person.Identity == null || pool.ContainsKey(person.Identity.id)) return;
+            if (Eligible(kingdom, person, empireWide: false, heir)) pool[person.Identity.id] = person;
+        }
+        // 族里的人：妃嫔不挑；男子为主的宗族(华夏宗法等)只挑男子
+        void ConsiderKin(PersonalClanIdentity person)
+        {
+            if (person == null || person.is_concubine) return;
+            if (person.sex != Sex.Male && person._specificClan?.isMalePriority() != false) return;
+            Consider(PersonView.Of(person));
+        }
+        // 武职官署里在任的本国人(不整国遍历人)
+        foreach (OfficeObject office in OfficeManager.Offices.Values.ToList())
+        {
+            if (office == null || office.peerageType != PeerageType.Military || office.actor_id < 0) continue;
+            // 任上的人按人认(纯净地图下的数据官员没有实体)
+            PersonView holder = office.GetHolder();
+            if (holder.Alive && holder.Realm == kingdom) Consider(holder);
+        }
+        // 卸了任的旧统领(带过兵的优先，见排序)
+        var veterans = new HashSet<long>();
+        foreach (long id in FormerGenerals.ToList())
+        {
+            PersonalClanIdentity person = SpecificClanManager.getPerson(id);
+            if (person == null || !person.is_alive)
+            {
+                FormerGenerals.Remove(id);
+                continue;
+            }
+            veterans.Add(id);
+            // 没有实体的跟着所在城走(见 PersonView.Kingdom)：城不在本国的本来就不合格(见 Eligible)，先筛掉
+            if (person.is_virtual && EmpireWorld.Current.CityByKey(person.virtual_city_id)?.Realm != kingdom) continue;
+            Consider(PersonView.Of(person));
+        }
+        var clans = new List<SpecificClan>();
+        SpecificClan royal = kingdom.RulerPerson().Identity?._specificClan;
+        if (royal != null) clans.Add(royal);
+        if (empire?.CoreKingdom == kingdom && empire.EmpireSpecificClan is SpecificClan imperial && !clans.Contains(imperial))
+            clans.Add(imperial);
+        foreach (SpecificClan clan in clans)
+            foreach (PersonalClanIdentity person in KinRoster.Lineage(clan).ToList())
+                ConsiderKin(person);
+        foreach (City city in new[] { home, kingdom.Capital }.Where(city => city?.Record != null).Distinct())
+            foreach (SpecificClan clan in VirtualGenealogySystem.MagnatesOf(city))
+                foreach (PersonalClanIdentity person in clan.LivingPeople)
+                    ConsiderKin(person);
+        if (pool.Count == 0) return default;
+        // 禁锢要沿族谱往上查几代，排好序再逐个查
+        return pool.Values.OrderByDescending(person => person.Stat("warfare") + (MilitaryOfficer(person) ? 3 : 0) +
+                                                       (veterans.Contains(person.Identity.id) ? 3 : 0))
+            .ThenByDescending(person => person.Male).ThenByDescending(person => person.Renown)
+            .ThenBy(person => person.Identity.id).FirstOrDefault(person => !Banned(kingdom, person));
+    }
+
+    // 做过武官(地图上的看现任武职，没有实体的看留着的官身)
+    private static bool MilitaryOfficer(PersonView person)
+    {
+        if (person.Body != null) return person.Body.IsOnOffice() && person.Body.GetOffice()?.peerageType == PeerageType.Military;
+        if (person.CurrentOffice?.peerageType == PeerageType.Military) return true;
+        long id = person.Identity?.actor_id ?? -1L;
+        return id > 0 && PersonExtras.Get(id)?.officeIdentity?.peerageType == PeerageType.Military;
+    }
+
+    // 统领资格(同统领实体)：在世、成年；不是君主、城主、储君；没统别的军；没下狱；
+    // 地图上的不是等着起事的剧本人物、不是文官；人在本国(名将可以是本帝国别国的)。禁锢另查(见 Banned)
+    private static bool Eligible(Realm kingdom, PersonView person, bool empireWide, long heir)
+    {
+        PersonalClanIdentity identity = person.Identity;
+        if (!person.Alive || identity == null || !person.Adult || person.IsKing || person.IsCityLeader || identity.id == heir) return false;
+        if (NamedCorps(identity.id) != null) return false;
+        if (person.Body != null)
+        {
+            if (GeneralIndex.ContainsKey(person.Body.Key) ||
+                EmpireCraft.Core.ScenarioEventSystem.IsReserved(person.Body)) return false;
+            if (person.Body.IsOnOffice() && person.Body.GetOffice()?.peerageType != PeerageType.Military) return false;
+        }
+        // 没有实体的在任文官(纯净地图的数据官员)同样不挑；等着起事的剧本人物按族谱身份认
+        else if (person.CurrentOffice is OfficeObject office && office.peerageType != PeerageType.Military ||
+                 EmpireCraft.Core.ScenarioEventSystem.IsReserved(person)) return false;
+        Realm realm = person.Realm;
+        if (realm == null || realm != kingdom && !(empireWide && realm.IsInSameEmpire(kingdom))) return false;
+        if (EmpireLawSystem.IsImprisoned(identity) || Barred(person)) return false;
+        // 在别国为质的(质子不搬家，族谱上还在本国)
+        return !Hostage(realm, identity) && (realm == kingdom || !Hostage(kingdom, identity));
+    }
+
+    // 这一国在别国为质的人(族谱身份)：一次挑人里按国记下(查宗主要绕好几层)
+    private static readonly Dictionary<long, long> HostageCache = new();
+
+    private static bool Hostage(Realm kingdom, PersonalClanIdentity identity)
+    {
+        if (!HostageCache.TryGetValue(kingdom.Key, out long hostage))
+            HostageCache[kingdom.Key] = hostage = HostageSystem.Binds(kingdom) ? HostageSystem.HostageOf(kingdom).Identity?.id ?? -1L : -1L;
+        return hostage > 0 && hostage == identity.id;
+    }
+
+    // 功高震主被罢官、告老的冷却(记在名册条目上，随名册存档，见 ThroneSuspicion)
+    private static bool Barred(TalentRecord record) =>
+        record != null && record.command_barred_until >= 0d && EmpireWorld.Current != null &&
+        GameClock.Now < record.command_barred_until;
+
+    private static bool Barred(PersonView person) => person.Id > 0 && Barred(FamousTalentSystem.OfActorId(person.Id));
+
+    // 本人或祖上在本国、本帝国被禁锢(不得出仕，见 OfficeBans)
+    private static bool Banned(Realm kingdom, PersonView person)
+    {
+        PersonalClanIdentity identity = person.Identity;
+        if (identity == null || OfficeBans.Banned(identity, kingdom.Key, true)) return true;
+        Empire empire = kingdom.GetEmpire();
+        return empire != null && OfficeBans.Banned(identity, empire.Key, false);
+    }
+
+    // 驻地记一位兵出身的新人入谱：同补官、补宦官的新人一样走 PersonRecruit(阶层、立场、心性特质、人物表都记上)。
+    // 以前这里另抄了一份，漏了阶层、立场和特质，兵出身的统领入不了派系、也没有贪婪野心这些心性
+    private static PersonalClanIdentity RecordRecruit(City home) => PersonRecruit.Record(home, PersonRecruit.Kind.Soldier);
+
+    #endregion
+
+    #region 阵亡、被俘
+
+    // 统领战死、殉城、被俘遇害(BattleDrama)：地图上的照原样让他死(死时经 ActorPatch 回到 OnGeneralDied)；
+    // 没有实体的按族谱处死(下手的人记在死因上)，当场收尾。这时死的统领军报记"阵亡"
+    public static void KillGeneral(PersonView general, string cause, PersonView killer, bool executed = false)
+    {
+        if (!general.Alive) return;
+        // 挂名的统领阵亡也按统过的兵力定品级(生前最后一任；统领实体照旧不管)
+        if (NamedCorps(general.Identity?.id ?? -1L) is CorpsData command) OfficialRankSystem.OnCommandEnded(general, command);
+        _fallingInBattle = true;
+        try
+        {
+            // 身后事(名将落局记战死或伏诛、挂名统领同阵亡收尾……)都在身故入口办(见 PersonDeath)
+            DeathKind kind = executed ? DeathKind.Executed : DeathKind.Battle;
+            if (general.Body != null)
+            {
+                BiographySystem.Kill(general.Body, cause, killer, executed: executed, kind: kind);
+                return;
+            }
+            PersonalClanIdentity person = general.Identity;
+            if (person == null) return;
+            VirtualGenealogySystem.Kill(person, cause, violent: true, killer: killer, executed: executed, kind: kind);
+        }
+        finally
+        {
+            _fallingInBattle = false;
+        }
+    }
+
+    // 挂名的统领死了(战死，或族谱身故)：同统领实体阵亡——组织度大挫，下个月补任
+    private static void NamedDied(long identityId, string name) => NamedDied(NamedCorps(identityId), identityId, name);
+
+    // 人物身故(统一入口 PersonDeath 调)：地图上的照 OnGeneralDied(统领实体阵亡、挂名统领本人在地图上)；
+    // 没有实体的挂名统领同阵亡收尾。战场上斩杀的(KillGeneral)军报记"阵亡"，别的记"身故"
+    public static void OnPersonDied(Person body, long identityId, string name)
+    {
+        if (body?.Record != null)
+        {
+            OnGeneralDied(body);
+            return;
+        }
+        if (identityId > 0 && NamedIndex.Count > 0) NamedDied(identityId, name);
+    }
+
+    // 并回人口(不是身故，见 PersonDeath.OnFolded)：统领实体卸下，下回另挑——不记阵亡、不挫组织度。
+    // 挂名统领本人在地图上的，转成虚拟族人照旧挂名统领(按族谱身份认)
+    public static void OnFolded(Person actor)
+    {
+        if (actor?.Record == null || !GeneralIndex.TryGetValue(actor.Key, out var key)) return;
+        GeneralIndex.Remove(actor.Key);
+        Realm kingdom = EmpireWorld.Current?.RealmByKey(key.kingdom);
+        CorpsData corps = kingdom == null ? null : Find(kingdom, key.corps);
+        if (corps != null && corps.general_id == actor.Key) corps.general_id = -1L;
+    }
+
+    private static void NamedDied(CorpsData corps, long identityId, string name)
+    {
+        if (NamedIndex.TryGetValue(identityId, out var key) && (corps == null || key.corps == corps.id)) NamedIndex.Remove(identityId);
+        if (corps == null || corps.general_identity_id != identityId) return;
+        corps.general_identity_id = -1L;
+        corps.org = Mathf.Max(0f, corps.org - GeneralLossOrg);
+        if (EmpireWorld.Current != null) NamedRetryAt[corps.id] = GameClock.Now + NamedRetrySeconds;
+        Realm kingdom = EmpireWorld.Current?.RealmByKey(corps.kingdom_id);
+        if (kingdom == null) return;
+        FrontSystem.Log(kingdom, string.Format(LM.Get(_fallingInBattle ? "corps_log_general_killed" : "corps_log_general_died"),
+            Name(corps), name ?? ""));
+    }
+
+    // 统领被俘归降(按人)：统领实体照旧(LoseGeneral(Person))；挂名的不再统领这支军，按统过的兵力留品级，组织度大挫，下个月补任
+    public static void LoseGeneral(PersonView person)
+    {
+        if (person.Body != null && GeneralIndex.ContainsKey(person.Body.Key))
+        {
+            LoseGeneral(person.Body);
+            return;
+        }
+        long id = person.Identity?.id ?? -1L;
+        CorpsData corps = NamedCorps(id);
+        if (corps == null) return;
+        NamedIndex.Remove(id);
+        corps.general_identity_id = -1L;
+        corps.org = Mathf.Max(0f, corps.org - GeneralLossOrg);
+        if (EmpireWorld.Current != null) NamedRetryAt[corps.id] = GameClock.Now + NamedRetrySeconds;
+        if (person.Alive) OfficialRankSystem.OnCommandEnded(person, corps);
+    }
+
+    #endregion
+}
+}

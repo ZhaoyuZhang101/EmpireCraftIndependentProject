@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CultureReformSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Culture/CultureReformSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -29,12 +29,12 @@ public static class CultureReformSystem
     private const int MaxRenamedClans = 32;
 
     public static bool CanReform(Person actor) =>
-        actor?.Realm?.Ruler == actor && FindCandidate(actor.Realm, out _, out _);
+        actor?.Realm != null && KingdomRulers.IsRulerOf(PersonView.Of(actor), actor.Realm) && FindCandidate(actor.Realm, out _, out _);
 
     public static bool FindCandidate(Realm kingdom, out string target, out string previous)
     {
         target = previous = null;
-        if (kingdom?.Record == null || kingdom.IsGone() || kingdom.Ruler == null || AncientWarfareCompatibility.Owns(kingdom) ||
+        if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.HasRulerPerson() || AncientWarfareCompatibility.Owns(kingdom) ||
             JimiSystem.IsJimiAdministration(kingdom) || CultureService.IsProtectorateGeneralTitle(kingdom.GetMainTitle()))
             return false;
         Empire empire = kingdom.GetEmpire();
@@ -42,7 +42,7 @@ public static class CultureReformSystem
         bool composite = core && CompositeEmpireService.IsComposite(empire);
         previous = composite ? CompositeEmpireService.GetRulingCulture(empire) : CultureService.GetRealmCulture(kingdom);
         if (!CompositeEmpireService.IsNomadicCulture(previous)) return false;
-        City capital = kingdom.Ruler.City ?? kingdom.Capital;
+        City capital = kingdom.RulerPerson().City ?? kingdom.Capital;
         if (capital?.Record == null || capital.IsGone() || capital.Realm != kingdom) return false;
         string local = CultureService.GetMainCulture(capital);
         if (!CultureService.IsValidCulture(local) || string.Equals(local, previous, StringComparison.Ordinal)) return false;
@@ -75,7 +75,8 @@ public static class CultureReformSystem
     public static bool Enact(Person king)
     {
         Realm kingdom = king?.Realm;
-        if (kingdom?.Ruler != king || !FindCandidate(kingdom, out string target, out string previous)) return false;
+        if (kingdom == null || !KingdomRulers.IsRulerOf(PersonView.Of(king), kingdom) ||
+            !FindCandidate(kingdom, out string target, out string previous)) return false;
         return Apply(kingdom, king, target, previous, false);
     }
 
@@ -89,8 +90,16 @@ public static class CultureReformSystem
         string previous = core && CompositeEmpireService.IsComposite(empire)
             ? CompositeEmpireService.GetRulingCulture(empire) : CultureService.GetRealmCulture(kingdom);
         if (string.Equals(previous, target, StringComparison.Ordinal)) return false;
-        Person king = kingdom.Ruler != null && !kingdom.Ruler.IsGone() && kingdom.Ruler.Alive ? kingdom.Ruler : null;
-        return Apply(kingdom, king, target, previous, true);
+        // 君主本人随新俗、王族改姓要实体：纯数据君主这时才落成，办完并回(见 KingdomRulerSummon)
+        Person king = KingdomRulerSummon.Take(kingdom, null, out bool fresh);
+        try
+        {
+            return Apply(kingdom, king, target, previous, true);
+        }
+        finally
+        {
+            KingdomRulerSummon.Release(king, fresh);
+        }
     }
 
     private static bool Apply(Realm kingdom, Person king, string target, string previous, bool force)
@@ -161,8 +170,21 @@ public static class CultureReformSystem
     public static string ConvertRulers(Realm kingdom, string target, IEnumerable<Realm> scope = null)
     {
         if (kingdom?.Record == null || kingdom.IsGone() || !CultureService.IsValidCulture(target)) return null;
+        // 君主本人改从新俗、王族改姓要实体：纯数据君主这时才落成，办完并回(见 KingdomRulerSummon)
+        Person king = KingdomRulerSummon.Take(kingdom, null, out bool fresh);
+        try
+        {
+            return ConvertRulers(kingdom, target, scope, king);
+        }
+        finally
+        {
+            KingdomRulerSummon.Release(king, fresh);
+        }
+    }
+
+    private static string ConvertRulers(Realm kingdom, string target, IEnumerable<Realm> scope, Person king)
+    {
         var within = new HashSet<Realm>(scope ?? Enumerable.Empty<Realm>()) { kingdom };
-        Person king = kingdom.Ruler != null && !kingdom.Ruler.IsGone() && kingdom.Ruler.Alive ? kingdom.Ruler : null;
         Culture native = string.Equals(Cultures.FamilyOf(kingdom.Culture), target, StringComparison.Ordinal)
             ? kingdom.Culture
             : CultureService.GetNativeCultureObject(target);
@@ -324,6 +346,8 @@ public static class CultureReformSystem
                 continue;
             }
             person.culture = target;
+            // 人物表记的原版文化也改(没有实体的城主靠它带城的文化，见 CityLeaderBonus.SetCulture；日后落成也随新俗)
+            CityLeaderBonus.SetCulture(PersonView.Of(person), native);
             if (string.IsNullOrWhiteSpace(surname)) continue;
             person.surname = surname;
             person.name = string.IsNullOrWhiteSpace(person.given_name) ? person.name

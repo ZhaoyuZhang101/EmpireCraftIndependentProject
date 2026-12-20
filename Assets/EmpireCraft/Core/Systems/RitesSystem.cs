@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RitesSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rulers/RitesSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Random = EmpireCraft.Core.EcRandom;
@@ -19,7 +19,8 @@ public static class RitesSystem
     private static bool Has(string culture, string feature) =>
         CultureService.IsValidCulture(culture) && InstitutionSystem.GetFeature(culture, feature) > 0f;
 
-    private static string RulerName(Realm kingdom) => kingdom?.Ruler?.FullName() ?? kingdom?.GetKingdomName() ?? "";
+    private static string RulerName(Realm kingdom) =>
+        RulerPersonText.NameOr(kingdom.RulerPerson(), kingdom?.GetKingdomName() ?? "");
 
     // 每年(帝国例行检查，见 EmpireCraftEmpireBehCheckMandate)
     public static void Yearly(Empire empire)

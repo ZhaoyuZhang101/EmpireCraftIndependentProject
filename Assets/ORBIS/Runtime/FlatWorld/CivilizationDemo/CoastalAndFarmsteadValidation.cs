@@ -282,7 +282,7 @@ namespace Orbis.Flat
                         // Test B: Full 3-wall city (Era 3 + Era 2 + Era 1 = mask 7) must require 3 sequential entries!
                         // Cleanly restore war state & rebuild all 3 intact standing walls on inlandTown (no demolition).
                         city.ClearOccupiedStatus();
-                        if (city.Realm != defender) city.JoinRealm(defender, captured: false);
+                        if (city.Realm != defender) city.JoinRealm(defender, pCaptured: false);
                         inlandTown.RestartFromHall();
                         inlandTown.AdvanceUrbanGrowth(0f, 5000, liveForeground: false);
                         foreach (var l in inlandTown.Lots) l.Done = l.Work;

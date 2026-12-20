@@ -83,7 +83,9 @@ namespace EmpireCraft.Core
             string word = StateWords.FirstOrDefault(item => trimmed.EndsWith(item, StringComparison.Ordinal));
             if (word == null)
             {
-                if (trimmed.EndsWith(tail, StringComparison.Ordinal)) suffix = "";
+                // "某某骑士团"不再补"骑士团国"
+                string body = tail.TrimEnd('国', '國');
+                if (trimmed.EndsWith(tail, StringComparison.Ordinal) || body.Length > 1 && trimmed.EndsWith(body, StringComparison.Ordinal)) suffix = "";
                 return;
             }
             if (tail == word || tail == "国" || tail == "國" || word.EndsWith(tail, StringComparison.Ordinal))
@@ -305,6 +307,10 @@ namespace EmpireCraft.Core
                 // 文化专属称谓(印度不称哈里发国……见 DynastyNaming.CultureVariant)
                 key = EmpireCraft.Core.DynastyNaming.CultureVariant(coreKingdom, key) ?? key;
             }
+            // 多元帝国称帝国(用户 2026-11-30，见 DynastyNaming.MultiethnicStyled)：哈里发国、汗国、至高王国、朝廷都改称帝国
+            if (key != null && !key.StartsWith("Origin_empire", StringComparison.Ordinal) &&
+                EmpireCraft.Core.DynastyNaming.MultiethnicStyled(coreKingdom))
+                key = EmpireCraft.Core.DynastyNaming.MultiethnicEmpireKey;
 
             if (string.IsNullOrWhiteSpace(key)) return "EmpireText";
             string translated = LM.Get(key);
@@ -516,11 +522,11 @@ namespace EmpireCraft.Core
                     if (officer != null)
                     {
                         // 为皇帝所生的在世子女，按族谱数(虚拟族人也算；以前只数地图上的、又靠 getParents 认父亲)
-                        long emperorIdentity = empire?.Emperor?.GetPersonalIdentity()?.id ?? -1L;
+                        long emperorIdentity = empire == null ? -1L : empire.EmperorPerson.Identity?.id ?? -1L;
                         additions.addition[OfficerPowerType.生育] = EmpireCraft.Core.KinRoster.Children(officer)
                             .Count(child => emperorIdentity > 0 && (child.father == emperorIdentity || child.mother == emperorIdentity) ||
                                             EmpireCraft.Core.KinRoster.OnMap(child) &&
-                                            child._actor.GetParents().Any(p => p.IsEmperor()));
+                                            child._actor.GetParents().Any(p => p.IsEmperorPerson()));
                     }
                     else
                     {

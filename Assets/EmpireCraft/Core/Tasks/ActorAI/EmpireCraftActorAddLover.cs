@@ -12,11 +12,16 @@ public class EmpireCraftActorAddLover:GameAIActorBase
 #if EC_PENDING
     public override BehResult Execute(Person pActor)
     {
+        // 世界法则关了后宫：不纳妾、不与妾室生子(2026-12-08 用户：世界法则不生效)
+        if (!OfficeSelector.HaremAllowed) return BehResult.Continue;
+        // 纯净地图(2026-12-03 7.6 收尾)：纳妾生育只走族谱(见 RoyalHouseSystem)，不按落成着的实体纳妾、与实体妃嫔生子
+        // 古战接管的国照旧(君主还是原版实体)
+        if (PureMapMode.Enabled && !EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(pActor)) return BehResult.Continue;
         if (!pActor.IsFitToRule()) return BehResult.Continue;
         // 原版几岁就算成年：到了生养的年纪才纳妾、娶妻(见 RealisticAgeSystem.MinParentAge)
         if (!pActor.IsAdult() || !RealisticAgeSystem.OldEnoughToParent(pActor)) return BehResult.Continue;
         if (!pActor.HasRealm()) return BehResult.Continue;
-        if (pActor.IsEmperor()) return BehResult.Continue;
+        if (pActor.IsEmperorPerson()) return BehResult.Continue;
         var culture = pActor.Culture;
         if (culture==null) return BehResult.Continue;
         if (!culture.HasTrait("patriarchy")&&!culture.HasTrait("matriarchy")) return BehResult.Continue;

@@ -163,26 +163,39 @@ public static partial class CorpsSystem
         return best;
     }
 
-    private static void MergeRemnants(Realm kingdom, List<CorpsData> group, Dictionary<long, float> awayByParent)
+    // 小股自动合并照模组(mod 46b36f3b "小股军团自动合并"，AutoMerge)，挑并进哪支时再加本作的一条：
+    // 兵种要配得上装备(见 CompatibleEquipment)，弓弩、火器的军不并进没有那份装备的军。以前的 MergeRemnants 模组已删
+    private static bool MergeFits(CorpsData small, CorpsData into)
     {
-        if (group == null || group.Count < 2) return;
-        List<CorpsData> idle = group.Where(corps => corps.task == "reserve" && !corps.embarked && corps.strength >= 1f &&
-                                                    !awayByParent.ContainsKey(corps.id))
-            .OrderByDescending(corps => corps.strength).ToList();
-        for (int i = 0; i < idle.Count; i++)
+        if (into.militia != small.militia) return false;
+        if (!small.manual && into.manual) return false;
+        if (!CompatibleEquipment(small, into)) return false;
+        if (Idle(small)) return true;
+        return into.task == small.task && into.sector_city_id == small.sector_city_id;
+    }
+
+    private static bool MergeIntoSibling(Realm kingdom, CorpsData corps, List<CorpsData> here, int wanted,
+        Dictionary<long, float> awayByParent)
+    {
+        if (!MergeFree(corps, awayByParent) || corps.militia || corps.manual) return false;
+        Cell at = Zone(corps);
+        if (at == null) return false;
+        CorpsData best = null;
+        float nearest = float.MaxValue;
+        for (int i = 0; i < Mathf.Min(wanted, here.Count); i++)
         {
-            CorpsData keep = idle[i];
-            for (int j = idle.Count - 1; j > i; j--)
-            {
-                CorpsData small = idle[j];
-                if (!CompatibleEquipment(keep,small) || small.zone_id != keep.zone_id || keep.strength + small.strength > Mathf.Max(keep.full, small.full)) continue;
-                keep.full = Mathf.Max(keep.full, small.full);
-                keep.legions = Mathf.Max(keep.legions, small.legions);
-                Rejoin(kingdom, keep, small);
-                idle.RemoveAt(j);
-                group.Remove(small);
-            }
+            CorpsData other = here[i];
+            if (other == corps || !MergeFree(other, awayByParent) || other.manual || other.militia || !CompatibleEquipment(corps, other)) continue;
+            Cell there = Zone(other);
+            if (there == null || !SameLand(at, there)) continue;
+            float distance = ZoneDistance(there, at);
+            if (distance >= nearest) continue;
+            best = other;
+            nearest = distance;
         }
+        if (best == null) return false;
+        MergeInto(kingdom, best, corps);
+        return true;
     }
 
     private static void AbsorbLegacyLegions(Realm kingdom)

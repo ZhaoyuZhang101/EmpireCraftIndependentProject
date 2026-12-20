@@ -7,9 +7,8 @@ using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
-    // The one place to change what the map shows. It docks above the minimap: a row of groups
-    // (自然 / 气候 / 水文 / 政治 / 社会) and, below it, the maps of the chosen group. It replaces
-    // the observe-mode layer rail, the top-bar map buttons and the parchment-only mode bar.
+    // 换地图上画什么的唯一去处：一排类别(自然 / 气候 / 水文 / 政治 / 社会)，下面是这一类的图。
+    // 平时收着，点小案桌围上的图层名、或观察案上的图件时弹在小地图上方
     public sealed partial class FlatWorldApp
     {
         const float ParchmentBarGap = 4f;
@@ -46,8 +45,10 @@ namespace Orbis.Flat
             frame.Insert(0, parchmentModeSpacer);
 
             parchmentModeBar = new VisualElement { name = "ecMapViewBar" };
-            parchmentModeBar.AddToClassList("ec-frame");
-            parchmentModeBar.AddToClassList("ec-mapview-bar");
+            parchmentModeBar.AddToClassList("ec-layers");
+            parchmentModeBar.AddToClassList("ec-hidden");
+            ShellSkin.Frame(parchmentModeBar, ShellStyle.Window);
+            ShellFont.Apply(parchmentModeBar);
             // It lives in the HUD layer, not inside the minimap: the HUD sits above the whole map
             // viewport, so a child of the viewport can lose clicks to any HUD panel over it.
             // Below the window layer, so open windows still cover it.
@@ -69,6 +70,7 @@ namespace Orbis.Flat
                 var group = mapViewGroups[i];
                 group.Tab = Hud.Button("ec-mapview-tab", group.Icon, group.Name, () => ShowMapViewGroup(index));
                 group.Tab.RemoveFromClassList("ec-frame");
+                if (MapGroupArt.TryGetValue(group.Name, out var art)) group.Tab[0].style.backgroundImage = new StyleBackground(ShellArt.Icon(art));
                 group.Tab.tooltip = group.Name + "地图";
                 mapViewTabs.Add(group.Tab);
                 group.Chips = new VisualElement();
@@ -77,7 +79,7 @@ namespace Orbis.Flat
                 foreach (var tool in group.Maps)
                 {
                     var t = tool;
-                    var chip = Hud.Button("ec-mapview-chip", t.Icon, t.Name, () => { RunHudTool(t); RefreshMapViewBar(); });
+                    var chip = Hud.Button("ec-mapview-chip", null, t.Name, () => { RunHudTool(t); RefreshMapViewBar(); });
                     chip.RemoveFromClassList("ec-frame");
                     chip.tooltip = string.IsNullOrEmpty(t.Hint) ? t.Name : t.Name + "：" + t.Hint;
                     if (t.StayOpen) chip.AddToClassList("ec-mapview-toggle");
@@ -104,6 +106,9 @@ namespace Orbis.Flat
             });
             ShowMapViewGroup(Math.Max(0, ActiveMapViewGroup()));
         }
+
+        static readonly Dictionary<string, string> MapGroupArt = new Dictionary<string, string>
+        { { "自然", "hud_natural" }, { "气候", "hud_climate" }, { "水文", "hud_water" }, { "政治", "hud_politics" }, { "社会", "hud_social" } };
 
         void BuildMapViewGroups()
         {
@@ -190,7 +195,7 @@ namespace Orbis.Flat
         void RefreshMapViewBar()
         {
             if (parchmentModeBar == null) return;
-            bool visible = World != null && !Busy && !screenshotMode;
+            bool visible = mapViewsOpen && World != null && !Busy;
             if (visible != parchmentModeBarVisible)
             {
                 parchmentModeBarVisible = visible;
@@ -217,7 +222,9 @@ namespace Orbis.Flat
             }
             foreach (var (el, tool) in mapViewChips)
             {
-                el.EnableInClassList("ec-on", ToolOn(tool));
+                bool on = ToolOn(tool);
+                el.EnableInClassList("ec-on", on);
+                ShellSkin.Frame(el, on ? ShellStyle.ChipOn : ShellStyle.Chip);
                 el.EnableInClassList("ec-off", tool.Run == null);
             }
         }

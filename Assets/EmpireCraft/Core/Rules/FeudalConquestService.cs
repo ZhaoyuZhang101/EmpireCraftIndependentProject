@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FeudalConquestService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Vassals/FeudalConquestService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -64,6 +64,8 @@ public static class FeudalConquestService
             ModClass.EMPIRE_MANAGER?.dissolveEmpire(conquered.GetEmpire());
         if (conquered.IsEmpire() || (empire != null && conquered.GetEmpire() == empire) || conquered.Capital != city)
             return false;
+        // 叛军从王畿占去的城：打回来照旧归王室，不就地另立诸侯(以前饥民占了王畿一城，平定后那城就封给了本地贵族)
+        if (zhou && ZhouAllegiance.RoyalDomain(empire, city)) return false;
         if (conquered.GetEmpire() != null && !RealmDiplomacySystem.CanChooseOverlord(conquered)) return false;
         // 一城小国(只剩都城)：不论集权与否都不再留作附庸，照普通攻城易主——这座城就是它的全部，等于整国并入，
         // 民心、天命、新征服城的治理度照普通攻城算(用户 2026-10-21 选"西欧能整合、帝国能倒")
@@ -84,7 +86,9 @@ public static class FeudalConquestService
         // 帝国成员的都城被帝国外的封建君主攻下(同一帝国的在上面已交普通攻城)：照普通攻城只易主这一城，不收作附庸——
         // 收附庸会把整个成员国连同其余城市拉出帝国，帝国被外人一座都城一座都城地掏空(用户 2026-10-21 选"堵住成员流失")
         if (western && conquered.IsInEmpire()) return false;
-        if (western && (!conquered.HasRuler() || !FeudalVassalService.CanBind(captor, conquered))) return false;
+        // 同一天下里攻下都城不收附庸，照普通攻城易主(用户 2026-12-08，见 SubjectRules)
+        if (western && SubjectRules.SameTianxia(captor, conquered)) return false;
+        if (western && (!conquered.HasRulerPerson() || !FeudalVassalService.CanBind(captor, conquered))) return false;
         bool rebel = empire != null &&
                      (conquered.HasRebelledAgainst(empire) ||
                       conquered.GetWars().Any(war => war != null && !war.HasEnded() && IsRebellionWar(war) &&
@@ -191,20 +195,33 @@ public static class FeudalConquestService
             member != empire.CoreKingdom && HasEnfeoffmentInstitution(empire)) TryInstallPrince(empire, member);
     }
 
-    // 叛君被废，扶立一位本地贵族为君：优先贵族阶层，其次本国其他成年人，按威望取最高者
+    // 叛君被废，扶立一位本地贵族为君：优先贵族阶层，其次本国其他成年人，按威望取最高者。
+    // 纯净地图下城里几乎没有实体，城主多是纯数据人(见 CityLeaders)：各城城主按人一并列为人选，扶立那一刻才落成，没立成并回人口
     private static void InstallLocalNoble(Empire empire, Realm conquered)
     {
-        Person formerKing = conquered.Ruler;
-        List<Person> locals = (conquered.People ?? new List<Person>()).ToList()
+        Person formerKing = conquered.RulerBody();
+        List<PersonView> locals = (conquered.People ?? new List<Person>()).ToList()
             .Where(actor => actor != null && !actor.IsGone() && actor.Alive && actor.IsAdult() &&
-                            !actor.IsRuler() && actor != formerKing && actor.IsFitToRule())
-            .ToList();
-        Person noble = locals.Where(actor => actor.GetOrCreate().socialClass == SocialClass.Noble)
-                          .OrderByDescending(actor => actor.Renown).FirstOrDefault()
-                      ?? locals.OrderByDescending(actor => actor.Renown).FirstOrDefault();
+                            !actor.IsRulerPerson() && actor != formerKing && actor.IsFitToRule())
+            .Select(actor => PersonView.Of(actor)).ToList();
+        foreach (City city in conquered.Cities ?? new List<City>())
+        {
+            PersonView leader = city.LeaderPerson();
+            if (leader.Virtual && leader.Adult && locals.All(person => person.Id != leader.Id)) locals.Add(leader);
+        }
+        PersonView pick = locals.Where(person => PartyPeople.ClassOf(person) == SocialClass.Noble)
+            .OrderByDescending(person => person.Renown).FirstOrDefault();
+        if (!pick.Alive) pick = locals.OrderByDescending(person => person.Renown).FirstOrDefault();
+        if (!pick.Alive) return;
+        Person noble = PartyPeople.Embody(pick, actor => actor.Alive && actor.IsAdult() && !actor.IsRulerPerson() &&
+                                                        actor.IsFitToRule(), out bool fresh);
         if (noble == null) return;
         GraceEdictService.Crown(conquered, noble);
-        if (conquered.Ruler != noble) return;
+        if (!KingdomRulers.IsRulerOf(PersonView.Of(noble), conquered))
+        {
+            CityLeaderSummon.Release(noble, fresh);
+            return;
+        }
         Record(empire, conquered, "feudal_conquest_noble_history", empire.GetEmpireName(), conquered.GetKingdomName(),
             formerKing?.FullName() ?? "", noble.FullName());
     }
@@ -212,30 +229,35 @@ public static class FeudalConquestService
     // 分封之后：把归附国的君位封给一位皇子(太子除外)，原国君迁往王畿
     private static bool TryInstallPrince(Empire empire, Realm conquered)
     {
-        PersonalClanIdentity emperorIdentity = empire.Emperor?.GetPersonalIdentity();
+        PersonalClanIdentity emperorIdentity = empire.EmperorPerson.Identity;
         if (emperorIdentity == null) return false;
         long crownPrinceId = empire.CoreKingdom.GetHeir()?.Key ?? -1L;
+        // 太子按人认(立储不落成，没有实体的也是太子)：落成前就按族谱身份除去
+        long crownPrince = empire.CoreKingdom.GetHeirPerson().Identity?.id ?? -1L;
         Person prince = VirtualGenealogySystem.RealizeFirst(SpecificClanManager.getChildren(emperorIdentity)
                 .Select(item => item.Item2)
-                .Where(identity => identity != null && identity.CanHeir())
+                .Where(identity => identity != null && identity.id != crownPrince && identity.CanHeir())
                 .OrderBy(identity => identity.rank),
             actor => !actor.IsGone() && actor.Alive && actor.IsAdult() &&
-                     !actor.IsRuler() && actor.Key != crownPrinceId && actor.Realm?.GetEmpire() == empire);
+                     !actor.IsRulerPerson() && actor.Key != crownPrinceId && actor.Realm?.GetEmpire() == empire);
         if (prince == null) return false;
 
-        Person formerKing = conquered.Ruler;
+        // 原国君按人认(纯数据君主没有实体，见 KingdomRulers)：迁往王畿时有实体的走过去，没有的改记到王畿
+        PersonView formerKing = conquered.RulerPerson();
         GraceEdictService.Crown(conquered, prince);
-        if (conquered.Ruler != prince) return false;
+        if (!KingdomRulers.IsRulerOf(PersonView.Of(prince), conquered)) return false;
         City royalDomain = empire.CoreKingdom.Capital;
-        if (formerKing != null && !formerKing.IsGone() && formerKing.Alive && royalDomain != null)
+        Person formerBody = formerKing.Body;
+        if (formerBody != null && !formerBody.IsGone() && formerBody.Alive && royalDomain != null)
         {
-            formerKing.RemoveFromArmy();
-            if (formerKing.IsCityLeader()) formerKing.City.RemoveLeader();
-            formerKing.JoinCity(royalDomain);
-            if (royalDomain.SeatCell() != null) formerKing.GoTo(royalDomain.SeatCell());
+            formerBody.RemoveFromArmy();
+            CityLeaderSummon.StepDown(formerBody);
+            formerBody.JoinCity(royalDomain);
+            if (royalDomain.SeatCell() != null) formerBody.GoTo(royalDomain.SeatCell());
         }
+        else if (formerBody == null && formerKing.Alive && royalDomain != null) formerKing.MoveTo(royalDomain);
         Record(empire, conquered, "feudal_conquest_prince_history", empire.GetEmpireName(), prince.FullName(),
-            conquered.GetKingdomName(), formerKing?.FullName() ?? "");
+            conquered.GetKingdomName(), formerKing.Name);
         return true;
     }
 

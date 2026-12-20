@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PopeLegitimacy.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/Papacy/PopeLegitimacy.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -22,21 +22,21 @@ public static class PopeLegitimacy
     public const int AntipopeBelow = 40, HealedAt = 50, CoronationBelow = 40;
     public const float AntipopeChance = 0.05f, RallyPerPoint = 0.004f;
 
-    public static bool Applies(Religion religion) => ReligionFaith.IsPapal(religion) && PapacySystem.Pope(religion) != null;
+    public static bool Applies(Religion religion) => ReligionFaith.IsPapal(religion) && PapacySystem.PopePerson(religion).Alive;
 
-#if EC_PENDING
     public static List<(string key, int value)> Breakdown(Religion religion, bool countSchism = true)
     {
         var items = new List<(string key, int value)>();
-        Person pope = PapacySystem.Pope(religion);
-        if (pope == null || !ReligionFaith.IsPapal(religion)) return items;
+        // 教宗按人认(教廷之主多半没有实体，见 KingdomRulers)
+        PersonView pope = PapacySystem.PopePerson(religion);
+        if (!pope.Alive || !ReligionFaith.IsPapal(religion)) return items;
         ReligionExtension.ReligionExtraData data = religion.GetOrCreate();
         items.Add(("pope_legit_base", Base));
         items.Add(RulerQualitySystem.LegitimacyItem(pope));
-        int chosen = data.LeaderID == pope.Key ? data.PopeChosenBy : 0;
+        Realm see = PapacySystem.Papacy(religion);
+        int chosen = RulerKeys.Is(see, pope, data.LeaderID) ? data.PopeChosenBy : 0;
         if (chosen == PapalElection.ByConclave) items.Add(("pope_legit_conclave", Conclave));
         else if (chosen == PapalElection.ByImposition) items.Add(("pope_legit_imposed", Imposed));
-        Realm see = PapacySystem.Papacy(religion);
         double since = see?.Record?.timestamp_king_rule ?? -1d;
         int tenure = since >= 0d ? Mathf.Min(TenureCap, GameClock.YearsSince(since) / TenureYearsPerPoint) : 0;
         if (tenure > 0) items.Add(("pope_legit_tenure", tenure));
@@ -54,6 +54,5 @@ public static class PopeLegitimacy
         List<(string key, int value)> items = Breakdown(religion, countSchism);
         return items.Count == 0 ? Base : Mathf.Clamp(items.Sum(item => item.value), 0, 100);
     }
-#endif
 }
 }

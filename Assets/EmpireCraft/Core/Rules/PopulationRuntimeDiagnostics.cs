@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PopulationRuntimeDiagnostics.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Population/PopulationRuntimeDiagnostics.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System.Linq;
@@ -53,7 +53,7 @@ public static class PopulationRuntimeDiagnostics
             else if (actor.Asset == null || !actor.Asset.Civ) wild++;
             else if (CorpsSystem.IsGeneral(actor)) generals++;
             else if (CityPopulationSystem.IsSoldier(actor)) soldiers++;
-            else if (actor.IsRuler() || actor.IsCityLeader()) rulers++;
+            else if (actor.IsRulerPerson() || CityLeaders.CityOf(actor) != null) rulers++;
             else
             {
                 if (!actor.IsAdult()) children++;
@@ -81,6 +81,7 @@ public static class PopulationRuntimeDiagnostics
             $"{EmpireCraft.Core.NativeWorldOptimizationPatch.OriginalZoneChecks}；" +
             $"合并地图刷新 {EmpireCraft.Core.NativeWorldOptimizationPatch.DeferredMiniMaps}；" +
             $"省略空边缘上传 {EmpireCraft.Core.NativeWorldOptimizationPatch.SkippedEdgeUploads}；" +
+            $"隐藏图层免传 {EmpireCraft.Core.NativeWorldOptimizationPatch.HiddenLayerUploads}；" +
             $"边缘逐格重画 {EmpireCraft.Core.NativeWorldOptimizationPatch.PartialEdgeRedraws}；" +
             $"原版建筑并行帧 {EmpireCraft.Core.NativeWorldOptimizationPatch.BuildingParallelFrames}；" +
             $"最近建筑批次实际后台线程 {EmpireCraft.Core.NativeWorldOptimizationPatch.LastBuildingBackgroundThreads}；" +
@@ -98,6 +99,10 @@ public static class PopulationRuntimeDiagnostics
             $"风车农田扫描/地块读取 {VirtualFarmScan.Scans}/{VirtualFarmScan.TileChecks}。结合[帧率]与[每帧耗时]判断瓶颈";
         LogService.LogInfo(report);
         PerformanceTraceFile.Record(report);
+#if !EC_SERVER
+        if (EmpireCraft.Core.SimStepMergePatch.Installed)
+            PerformanceTraceFile.Record("[EmpireCraft][模拟合并] " + EmpireCraft.Core.SimStepMergePatch.Report());
+#endif
         NativeBenchmarkSnapshot.Record();
     }
 #endif

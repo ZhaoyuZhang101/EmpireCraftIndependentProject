@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/HolyRomanSystem.Election.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Western/HolyRomanSystem.Election.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -40,40 +40,122 @@ public static partial class HolyRomanSystem
 
     public static bool Interregnum(Empire empire) => State(empire)?.interregnum_since >= 0d;
 
-    public static Person Vicar(Empire empire)
+    // 选帝侯、候选诸侯按人认(2026-12-02 君主改纯数据：国君多半没有实体，教会席的主教、城主也是纯数据人，见 KingdomRulers、CityLeaders)：
+    // 一个人 + 他的国。列候选、算票、拉票都不落成，真要他坐上帝位那一刻才请本人出面(见 Install)
+    public readonly struct Prince
     {
-        HolyRomanState state = State(empire);
-        Person actor = state?.vicar_id >= 0 ? EmpireWorld.Current.PersonByKey(state.vicar_id) : null;
-        return actor?.Record != null && !actor.IsGone() && actor.Alive ? actor : null;
+        public readonly PersonView who;
+        public readonly Realm realm;
+
+        public Prince(PersonView who, Realm realm)
+        {
+            this.who = who;
+            this.realm = realm;
+        }
+
+        public bool Exists => who.Exists;
+        public string Name => who.Name;
+        public bool Is(Prince other) => SamePerson(who, other.who);
     }
 
-    // 在座选帝侯(被禁者停权)
-    private static List<Person> SeatedElectors(Empire empire) =>
-        empire.GetCabinetMembers().Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive &&
-                                                  actor.Realm?.GetEmpire() == empire && !IsBanned(actor.Realm)).ToList();
+    // 是不是同一个人(落成、并回会换实体，按人物编号比，没有编号的比族谱身份)
+    internal static bool SamePerson(PersonView a, PersonView b)
+    {
+        if (!a.Exists || !b.Exists) return false;
+        if (a.Body != null && a.Body == b.Body) return true;
+        if (a.Identity != null && b.Identity != null) return a.Identity.id == b.Identity.id;
+        return a.Id > 0 && a.Id == b.Id;
+    }
 
-    private static List<Person> ElectionCandidates(Empire empire) =>
-        Members(empire).Where(realm => realm.HasRuler() && Estate(realm) == EstateNone && !IsBanned(realm))
-            .Select(realm => realm.Ruler)
-            .Where(candidate => candidate?.Record != null && !candidate.IsGone() && candidate.Alive && candidate.IsAdult() &&
-                                candidate.IsFitToRule() && candidate.CanServeOffice(empire.CoreKingdom) && !candidate.IsSkeleton())
-            .ToList();
+    // 这个人算哪国的：国君看君位所在国，主教、城主看他的城，再不然看人在哪国
+    internal static Realm RealmOfPrince(PersonView person)
+    {
+        if (!person.Alive) return null;
+        return KingdomRulers.RealmOf(person) ?? CityLeaders.CityOf(person)?.Realm ?? person.Realm;
+    }
+
+    // 派系：有实体照实体，没有的照派系名单查
+    private static FixedFaction FactionOf(Empire empire, PersonView person) =>
+        person.Body != null ? person.Body.GetFaction() : FactionPeople.FactionOf(person, empire);
+
+    // 选帝侯团里在世的人(连同各自的国；内阁名单记的是人物编号，没有实体的也在)
+    internal static List<Prince> ElectorPrinces(Empire empire)
+    {
+        var result = new List<Prince>();
+        if (empire?.data == null) return result;
+        foreach (PersonView person in empire.GetCabinetPeople())
+        {
+            if (!person.Alive) continue;
+            Realm realm = RealmOfPrince(person);
+            if (realm?.Record != null && !realm.IsGone()) result.Add(new Prince(person, realm));
+        }
+        return result;
+    }
+
+    // 帝国代理(大空位时)：记的是人物编号，落成换了号认不出时下一年另择(见 InterregnumYearly)
+    public static Prince VicarPrince(Empire empire)
+    {
+        HolyRomanState state = State(empire);
+        PersonView person = state?.vicar_id >= 0 ? PersonView.Of(state.vicar_id, -1L) : default;
+        if (!person.Alive) return default;
+        return new Prince(person, LiveKingdom(state.vicar_realm_id) ?? RealmOfPrince(person));
+    }
+
+    // 帝国代理眼下的实体(没有实体为空；要名字的用 VicarPrince)
+    public static Person Vicar(Empire empire) => VicarPrince(empire).who.Body;
+
+    // 在座选帝侯(被禁者停权)
+    private static List<Prince> SeatedElectors(Empire empire) =>
+        ElectorPrinces(empire).Where(elector => elector.realm.GetEmpire() == empire && !IsBanned(elector.realm)).ToList();
+
+    private static List<Prince> ElectionCandidates(Empire empire)
+    {
+        var result = new List<Prince>();
+        foreach (Realm realm in Members(empire))
+        {
+            if (Estate(realm) != EstateNone || IsBanned(realm)) continue;
+            PersonView ruler = realm.RulerPerson();
+            if (CanBeElected(empire, ruler)) result.Add(new Prince(ruler, realm));
+        }
+        return result;
+    }
+
+    // 能当选：成年、能在中央任职；有实体的照旧另查能不能统治、不是骷髅(没有实体的是族谱里的常人，不查这两样)
+    private static bool CanBeElected(Empire empire, PersonView person)
+    {
+        if (!person.Alive || !person.Adult || !person.CanServeOffice(empire.CoreKingdom)) return false;
+        Person body = person.Body;
+        return body == null || body.IsFitToRule() && !body.IsSkeleton();
+    }
 
     private static string CampaignKey(Realm candidate, Realm elector) => $"{candidate?.Key ?? -1L}:{elector?.Key ?? -1L}";
 
-    private static float VoteScore(Empire empire, HolyRomanState state, Person elector, Person candidate, double maxPower, bool random)
+    private static float VoteScore(Empire empire, HolyRomanState state, Prince elector, Prince candidate, double maxPower, bool random) =>
+        VoteScore(empire, state, elector, candidate.realm, FactionPeople.ClanOf(candidate.who), FactionOf(empire, candidate.who),
+            elector.Is(candidate), SameHouse(elector.who, candidate.who), maxPower, random);
+
+    // 储君(并回人口的皇子，见 ElectiveYearly)不是诸侯：所在国、宗族按人物视图，不在派系
+    private static float VoteScore(Empire empire, HolyRomanState state, Prince elector, PersonView candidate, double maxPower, bool random)
     {
-        Realm from = elector.Realm, realm = candidate.Realm;
+        SpecificClan clan = FactionPeople.ClanOf(candidate);
+        return VoteScore(empire, state, elector, candidate.Realm, clan, candidate.Body?.GetFaction(), SamePerson(elector.who, candidate),
+            clan != null && SpecificClanManager.SameLineage(FactionPeople.ClanOf(elector.who), clan), maxPower, random);
+    }
+
+    private static float VoteScore(Empire empire, HolyRomanState state, Prince elector, Realm realm, SpecificClan clan,
+        FixedFaction candidateFaction, bool self, bool sameHouse, double maxPower, bool random)
+    {
+        Realm from = elector.realm;
         float score = 0f;
-        if (elector == candidate) score += 1f;
-        if (SameHouse(elector, candidate)) score += 0.5f;
-        FixedFaction faction = elector.GetFaction();
-        if (faction != null && faction == candidate.GetFaction()) score += 0.3f;
+        if (self) score += 1f;
+        if (sameHouse) score += 0.5f;
+        FixedFaction faction = FactionOf(empire, elector.who);
+        if (faction != null && faction == candidateFaction) score += 0.3f;
         if (from != null && realm != null && from != realm) score += Mathf.Clamp(Opinion(from, realm) / 100f, -0.3f, 0.3f);
         if (from?.HasReligion() == true && realm?.HasReligion() == true) score += from.Religion == realm.Religion ? 0.1f : -0.4f;
         if (maxPower > 0d && realm != null) score += 0.25f * (float)Math.Min(1d, realm.GetNationalPower() / maxPower);
         if (state.house_terms >= 2 && SpecificClanManager.Get(state.house_clan_id) is SpecificClan house &&
-            SpecificClanManager.SameLineage(house, candidate.GetSpecificClan())) score += 0.15f;
+            SpecificClanManager.SameLineage(house, clan)) score += 0.15f;
         int party = PapacySystem.Party(from);
         if (party != PapacySystem.PartyNone && party == PapacySystem.Party(realm)) score += 0.1f;
         if (state.campaign != null && state.campaign.TryGetValue(CampaignKey(realm, from), out long paid))
@@ -82,18 +164,22 @@ public static partial class HolyRomanSystem
         return score;
     }
 
-    private static double MaxPower(IEnumerable<Person> candidates) =>
-        candidates.Select(candidate => candidate.Realm?.GetNationalPower() ?? 0d).DefaultIfEmpty(0d).Max();
+    private static double MaxPower(IEnumerable<Prince> candidates) =>
+        candidates.Select(candidate => candidate.realm?.GetNationalPower() ?? 0d).DefaultIfEmpty(0d).Max();
 
     // 票势前几名(不含随机项)
-    private static List<Person> TopCandidates(Empire empire, HolyRomanState state, List<Person> electors, List<Person> pool, int take)
+    private static List<Prince> TopCandidates(Empire empire, HolyRomanState state, List<Prince> electors, List<Prince> pool, int take)
     {
         double max = MaxPower(pool);
         return pool.OrderByDescending(candidate => electors.Sum(elector => VoteScore(empire, state, elector, candidate, max, false)))
             .Take(take).ToList();
     }
 
-    private static float[,] ScoreMatrix(Empire empire, HolyRomanState state, List<Person> electors, List<Person> candidates)
+    // 这位选帝侯眼下最属意的候选(不含随机项)
+    private static Prince Leaning(Empire empire, HolyRomanState state, Prince elector, List<Prince> pool, double max) =>
+        pool.OrderByDescending(other => VoteScore(empire, state, elector, other, max, false)).First();
+
+    private static float[,] ScoreMatrix(Empire empire, HolyRomanState state, List<Prince> electors, List<Prince> candidates)
     {
         double max = MaxPower(candidates);
         var scores = new float[electors.Count, candidates.Count];
@@ -103,12 +189,12 @@ public static partial class HolyRomanSystem
         return scores;
     }
 
-    private static string TallyText(List<Person> candidates, ImperialElectionRules.Result tally)
+    private static string TallyText(List<Prince> candidates, ImperialElectionRules.Result tally)
     {
         if (tally.runoff)
-            return $"{candidates[tally.winner].FullName()} {tally.winnerVotes} · {candidates[tally.rival].FullName()} {tally.rivalVotes}";
+            return $"{candidates[tally.winner].Name} {tally.winnerVotes} · {candidates[tally.rival].Name} {tally.rivalVotes}";
         return string.Join(" · ", Enumerable.Range(0, candidates.Count).Where(i => tally.firstRound[i] > 0)
-            .OrderByDescending(i => tally.firstRound[i]).Select(i => $"{candidates[i].FullName()} {tally.firstRound[i]}"));
+            .OrderByDescending(i => tally.firstRound[i]).Select(i => $"{candidates[i].Name} {tally.firstRound[i]}"));
     }
 
     // 中央无君时(KingBehCheck)：会选或维持大空位。返回 true = 已处理，不再走普通选任
@@ -116,12 +202,13 @@ public static partial class HolyRomanSystem
     {
         try
         {
-            if (seat?.Record == null || seat.HasRuler() || !seat.IsEmpire()) return false;
+            if (seat?.Record == null || seat.HasRulerPerson() || !seat.IsEmpire()) return false;
             Empire empire = seat.GetEmpire();
             if (empire == null || empire.CoreKingdom != seat || !IsElective(empire) || !HasDiet(empire)) return false;
             HolyRomanState state = State(empire);
             if (state.interregnum_since >= 0d) return true;
-            if (KingOfRomans(empire) != null) return false;
+            // 有储君(并回人口的也算)就不会选，交给普通选任由储君即位(见 OfficeSelector、CrownKingOfRomans)
+            if (KingOfRomansPerson(empire).Exists) return false;
             return RunElection(empire, state, inInterregnum: false);
         }
         catch (Exception exception)
@@ -134,8 +221,8 @@ public static partial class HolyRomanSystem
     // 会选：选出即位返回 true；进入大空位也返回 true；装不上人(SetActor 没成)返回 false 交给普通选任
     private static bool RunElection(Empire empire, HolyRomanState state, bool inInterregnum)
     {
-        List<Person> electors = SeatedElectors(empire);
-        List<Person> pool = ElectionCandidates(empire);
+        List<Prince> electors = SeatedElectors(empire);
+        List<Prince> pool = ElectionCandidates(empire);
         if (pool.Count == 0) return inInterregnum;
         if (!inInterregnum)
         {
@@ -150,7 +237,7 @@ public static partial class HolyRomanSystem
         }
         // 一位在座选帝侯都没有：等满五年由代理定夺
         if (electors.Count == 0) return inInterregnum;
-        List<Person> candidates = TopCandidates(empire, state, electors, pool, MaxCandidates);
+        List<Prince> candidates = TopCandidates(empire, state, electors, pool, MaxCandidates);
         float[,] scores = ScoreMatrix(empire, state, electors, candidates);
         ImperialElectionRules.Result tally = ImperialElectionRules.Tally(scores);
         string text = TallyText(candidates, tally);
@@ -159,7 +246,7 @@ public static partial class HolyRomanSystem
             // 平票：首席选帝侯所投者即位；不在大空位时另一位自立为对立国王
             int first = tally.winner, second = tally.rival;
             bool chiefFirst = scores[0, first] >= scores[0, second];
-            Person emperor = candidates[chiefFirst ? first : second], rival = candidates[chiefFirst ? second : first];
+            Prince emperor = candidates[chiefFirst ? first : second], rival = candidates[chiefFirst ? second : first];
             if (!Install(empire, state, emperor, inInterregnum ? "hre_election_outcome_chief" : "hre_election_outcome_double", text))
                 return inInterregnum;
             if (!inInterregnum)
@@ -169,47 +256,60 @@ public static partial class HolyRomanSystem
                 for (int e = 0; e < electors.Count; e++)
                 {
                     bool forRival = scores[e, chiefFirst ? second : first] > scores[e, chiefFirst ? first : second];
-                    (forRival ? antiVoters : loyalVoters).Add(electors[e].Realm);
+                    (forRival ? antiVoters : loyalVoters).Add(electors[e].realm);
                 }
                 ProclaimAntiKing(empire, state, emperor, rival, tally.winnerVotes, antiVoters, loyalVoters);
             }
             return true;
         }
-        Person winner = candidates[tally.winner];
+        Prince winner = candidates[tally.winner];
         bool done = Install(empire, state, winner, tally.runoff ? "hre_election_outcome_runoff" : "hre_election_outcome_first", text);
         return done || inInterregnum;
     }
 
-    // 即位：照 OfficeSelector 的办法置 Electing 后 SetActor(换家族走 TryElectHouse)
-    private static bool Install(Empire empire, HolyRomanState state, Person winner, string outcomeKey, string tally)
+    // 即位：照 OfficeSelector 的办法置 Electing 后 SetActor(换家族走 TryElectHouse)。
+    // 当选的诸侯多半没有实体：这一刻才请他本人出面(落成在自家都城)，坐上之后并回——并回后他照旧是皇帝(君位不要实体)；
+    // 没坐上的也并回，照旧是原国的君主
+    private static bool Install(Empire empire, HolyRomanState state, Prince winner, string outcomeKey, string tally)
     {
         Realm core = empire.CoreKingdom;
         OfficeObject office = core?.GetOffice();
-        if (office == null || winner?.Record == null) return false;
+        if (office == null || !winner.who.Alive) return false;
         office.is_local = true;
         office.meta_object = core;
+        bool fresh = false;
+        Person body = winner.who.Body;
+        if (body == null)
+            body = winner.realm != null && KingdomRulers.IsRulerOf(winner.who, winner.realm)
+                ? KingdomRulerSummon.Take(winner.realm, null, out fresh)
+                : PartyPeople.Embody(winner.who, null, out fresh);
+        if (body?.Record == null) return false;
+        string name = body.FullName(), realmName = winner.realm?.GetKingdomName();
+        bool seated;
         Electing = true;
         try
         {
-            office.SetActor(winner);
+            office.SetActor(body);
+            seated = KingdomRulers.IsRulerOf(PersonView.Of(body), empire.CoreKingdom);
         }
         finally
         {
             Electing = false;
+            KingdomRulerSummon.Release(body, fresh);
         }
-        if (empire.Emperor != winner) return false;
+        if (!seated) return false;
         int years = state.interregnum_since >= 0d ? GameClock.YearsSince(state.interregnum_since) : -1;
         if (years >= 0)
         {
-            Record(empire, string.Format(LM.Get("hre_interregnum_ended_history"), Math.Max(1, years), winner.FullName()));
+            Record(empire, string.Format(LM.Get("hre_interregnum_ended_history"), Math.Max(1, years), name));
             state.interregnum_since = -1d;
             state.vicar_id = state.vicar_realm_id = -1L;
             state.vicar_name = "";
         }
         state.campaign?.Clear();
-        NoteElection(state, winner.FullName(), tally, LM.Get(outcomeKey));
+        NoteElection(state, name, tally, LM.Get(outcomeKey));
         FiscalDiagnostics.Count("神罗·会选");
-        LogService.LogInfo($"[EmpireCraft][神罗] {empire.GetEmpireFullName()} 会选：{winner.FullName()}({winner.Realm?.GetKingdomName()})" +
+        LogService.LogInfo($"[EmpireCraft][神罗] {empire.GetEmpireFullName()} 会选：{name}({realmName})" +
                            $"当选，{tally}，{LM.Get(outcomeKey)}");
         return true;
     }
@@ -223,7 +323,7 @@ public static partial class HolyRomanSystem
 
     #region 大空位
 
-    private static void StartInterregnum(Empire empire, HolyRomanState state, string reason, List<Person> candidates)
+    private static void StartInterregnum(Empire empire, HolyRomanState state, string reason, List<Prince> candidates)
     {
         state.interregnum_since = GameClock.Now;
         PickVicar(empire, state, candidates);
@@ -235,32 +335,33 @@ public static partial class HolyRomanSystem
         LogService.LogInfo($"[EmpireCraft][神罗] {empire.GetEmpireFullName()} 大空位：{reason}，帝国代理 {state.vicar_name}");
     }
 
-    // 帝国代理：在座世俗选帝侯中国力最强、不是候选的一位；没有就最强诸侯
-    private static void PickVicar(Empire empire, HolyRomanState state, List<Person> candidates)
+    // 帝国代理：在座世俗选帝侯中国力最强、不是候选的一位；没有就最强诸侯(都按人认，没有实体的国君也能代理)
+    private static void PickVicar(Empire empire, HolyRomanState state, List<Prince> candidates)
     {
-        var excluded = new HashSet<Person>(candidates ?? new List<Person>());
-        Person vicar = SecularElectorKings(empire).Where(id => id >= 0).Select(id => EmpireWorld.Current.PersonByKey(id))
-                          .Where(actor => actor?.Record != null && actor.Realm != null && !excluded.Contains(actor))
-                          .OrderByDescending(actor => actor.Realm.GetNationalPower()).FirstOrDefault()
-                      ?? Members(empire).Where(realm => realm.HasRuler() && Estate(realm) == EstateNone && !IsBanned(realm))
-                          .OrderByDescending(realm => realm.GetNationalPower()).Select(realm => realm.Ruler).FirstOrDefault();
-        state.vicar_id = vicar?.Key ?? -1L;
-        state.vicar_realm_id = vicar?.Realm?.Key ?? -1L;
-        state.vicar_name = vicar == null ? LM.Get("label_none") : $"{vicar.FullName()}({vicar.Realm?.GetKingdomName()})";
+        Prince vicar = SecularElectorKings(empire).Where(id => id >= 0).Select(id => PersonView.Of(id, -1L))
+            .Where(person => person.Alive).Select(person => new Prince(person, RealmOfPrince(person)))
+            .Where(prince => prince.realm != null && !(candidates?.Any(candidate => candidate.Is(prince)) ?? false))
+            .OrderByDescending(prince => prince.realm.GetNationalPower()).FirstOrDefault();
+        if (!vicar.Exists)
+            vicar = Members(empire).Where(realm => realm.HasRulerPerson() && Estate(realm) == EstateNone && !IsBanned(realm))
+                .OrderByDescending(realm => realm.GetNationalPower()).Select(realm => new Prince(realm.RulerPerson(), realm))
+                .FirstOrDefault();
+        state.vicar_id = vicar.Exists ? vicar.who.Id : -1L;
+        state.vicar_realm_id = vicar.Exists ? vicar.realm?.Key ?? -1L : -1L;
+        state.vicar_name = !vicar.Exists ? LM.Get("label_none") : $"{vicar.Name}({vicar.realm?.GetKingdomName()})";
     }
 
     // 满五年：帝国代理定夺，投他自己最属意的人(代理自己也行)
-    private static bool VicarDecides(Empire empire, HolyRomanState state, List<Person> pool)
+    private static bool VicarDecides(Empire empire, HolyRomanState state, List<Prince> pool)
     {
-        Person vicar = Vicar(empire);
-        if (vicar == null)
+        Prince vicar = VicarPrince(empire);
+        if (!vicar.Exists)
         {
             PickVicar(empire, state, null);
-            vicar = Vicar(empire);
+            vicar = VicarPrince(empire);
         }
-        if (vicar == null || pool.Count == 0) return false;
-        double max = MaxPower(pool);
-        Person pick = pool.OrderByDescending(candidate => VoteScore(empire, state, vicar, candidate, max, false)).First();
+        if (!vicar.Exists || pool.Count == 0) return false;
+        Prince pick = Leaning(empire, state, vicar, pool, MaxPower(pool));
         return Install(empire, state, pick, "hre_election_outcome_vicar", state.vicar_name);
     }
 
@@ -268,17 +369,17 @@ public static partial class HolyRomanSystem
 
     #region 对立国王
 
-    private static void ProclaimAntiKing(Empire empire, HolyRomanState state, Person emperor, Person rival, int votes,
+    private static void ProclaimAntiKing(Empire empire, HolyRomanState state, Prince emperor, Prince rival, int votes,
         List<Realm> antiVoters, List<Realm> loyalVoters)
     {
-        Realm realm = rival.Realm, core = empire.CoreKingdom;
+        Realm realm = rival.realm, core = empire.CoreKingdom;
         if (realm?.Record == null || realm == core || realm.GetEmpire() != empire) return;
-        state.anti_king_id = rival.Key;
+        state.anti_king_id = rival.who.Id;
         state.anti_king_realm_id = realm.Key;
-        state.anti_king_name = rival.FullName();
+        state.anti_king_name = rival.Name;
         state.year_turmoil = true;
-        ChangeAuthority(empire, AuthDoubleElection, "hre_auth_double_election", rival.FullName());
-        Record(empire, string.Format(LM.Get("hre_double_election_history"), emperor.FullName(), rival.FullName(), votes));
+        ChangeAuthority(empire, AuthDoubleElection, "hre_auth_double_election", rival.Name);
+        Record(empire, string.Format(LM.Get("hre_double_election_history"), emperor.Name, rival.Name, votes));
         FiscalDiagnostics.Count("神罗·双重选举");
         War war;
         DeclaringContest = true;
@@ -300,8 +401,8 @@ public static partial class HolyRomanSystem
         foreach (Realm member in loyalVoters.Distinct())
             if (member?.Record != null && !member.IsGone() && member != realm && member != core && member.GetEmpire() == empire &&
                 !war.HasRealm(member) && EcRandom.value < ContestJoinChance) war.JoinDefenders(member);
-        LogService.LogInfo($"[EmpireCraft][神罗] {empire.GetEmpireFullName()} 双重选举：{emperor.FullName()}即位，" +
-                           $"{rival.FullName()}({realm.GetKingdomName()})自立为对立国王，开{war.Name}");
+        LogService.LogInfo($"[EmpireCraft][神罗] {empire.GetEmpireFullName()} 双重选举：{emperor.Name}即位，" +
+                           $"{rival.Name}({realm.GetKingdomName()})自立为对立国王，开{war.Name}");
     }
 
     public static War ContestWar(Empire empire) => LiveWar(State(empire)?.anti_king_war_id ?? -1L);
@@ -324,14 +425,16 @@ public static partial class HolyRomanSystem
         state.anti_king_id = state.anti_king_realm_id = state.anti_king_war_id = -1L;
         state.anti_king_name = "";
         state.year_turmoil = true;
-        Person claimant = realm?.Ruler;
-        if (winner == WarOutcome.Attackers && realm != null && realm.GetEmpire() == empire && claimant?.Record != null &&
+        // 对立国王就是那一国眼下的君主(按人认，没有实体的也算)
+        PersonView claimant = realm?.Record != null ? realm.RulerPerson() : default;
+        string claimantName = claimant.Name;
+        if (winner == WarOutcome.Attackers && realm != null && realm.GetEmpire() == empire && claimant.Alive &&
             realm != empire.CoreKingdom &&
-            Install(empire, state, claimant, "hre_election_outcome_contest", name))
+            Install(empire, state, new Prince(claimant, realm), "hre_election_outcome_contest", name))
         {
             Concede(empire, state);
-            ChangeAuthority(empire, AuthAntiKingWon, "hre_auth_anti_king_won", claimant.FullName());
-            Record(empire, string.Format(LM.Get("hre_contest_won_history"), claimant.FullName()));
+            ChangeAuthority(empire, AuthAntiKingWon, "hre_auth_anti_king_won", claimantName);
+            Record(empire, string.Format(LM.Get("hre_contest_won_history"), claimantName));
             return;
         }
         ChangeAuthority(empire, AuthAntiKingFailed, "hre_auth_anti_king_failed", name);
@@ -343,7 +446,6 @@ public static partial class HolyRomanSystem
     #region 年结
 
     // 每年(Yearly)：大空位重开会选、争位之战期满、拉票；已改回世袭的只清掉残留的虚悬
-#if EC_PENDING
     private static void ElectionYearly(Empire empire, HolyRomanState state)
     {
         state.campaign ??= new Dictionary<string, long>();
@@ -383,12 +485,11 @@ public static partial class HolyRomanSystem
         }
         Campaign(empire, state);
     }
-#endif
 
     private static void InterregnumYearly(Empire empire, HolyRomanState state)
     {
         // 别处已立了皇帝(如共主继承)：虚悬就此结束
-        if (empire.Emperor != null)
+        if (empire.HasEmperorPerson())
         {
             state.interregnum_since = -1d;
             state.vicar_id = state.vicar_realm_id = -1L;
@@ -397,9 +498,9 @@ public static partial class HolyRomanSystem
         }
         state.year_turmoil = true;
         ChangeAuthority(empire, AuthInterregnumYear, "hre_auth_interregnum_year");
-        if (Vicar(empire) == null || LiveKingdom(state.vicar_realm_id)?.GetEmpire() != empire) PickVicar(empire, state, null);
+        if (!VicarPrince(empire).Exists || LiveKingdom(state.vicar_realm_id)?.GetEmpire() != empire) PickVicar(empire, state, null);
         int years = GameClock.YearsSince(state.interregnum_since);
-        List<Person> pool = ElectionCandidates(empire);
+        List<Prince> pool = ElectionCandidates(empire);
         if (years < InterregnumMaxYears)
         {
             if (EcRandom.value < ImperialElectionRules.InterregnumChance(years)) RunElection(empire, state, inInterregnum: true);
@@ -414,62 +515,64 @@ public static partial class HolyRomanSystem
     }
 
     // 拉票：皇帝年迈、没有储君时，票势前两名的候选给还没倒向自己的选帝侯送钱
-#if EC_PENDING
     private static void Campaign(Empire empire, HolyRomanState state)
     {
-        Person emperor = empire.Emperor;
-        if (emperor == null || KingOfRomans(empire) != null) return;
+        PersonView emperor = empire.EmperorPerson;
+        if (!emperor.Exists || KingOfRomansPerson(empire).Exists) return;
         bool adultHeirs = EmpireCraftKingdomBehCheckHeir.HeirCandidateCount(empire.CoreKingdom, adultOnly: true) > 0;
-        if (emperor.Age() < (adultHeirs ? CampaignAge : CampaignAgeNoHeir)) return;
-        List<Person> electors = SeatedElectors(empire);
-        List<Person> pool = ElectionCandidates(empire);
+        if (emperor.Age < (adultHeirs ? CampaignAge : CampaignAgeNoHeir)) return;
+        List<Prince> electors = SeatedElectors(empire);
+        List<Prince> pool = ElectionCandidates(empire);
         if (electors.Count == 0 || pool.Count < 2) return;
         double max = MaxPower(pool);
         var spent = new List<string>();
-        foreach (Person candidate in TopCandidates(empire, state, electors, pool, 2))
+        foreach (Prince candidate in TopCandidates(empire, state, electors, pool, 2))
         {
-            Realm realm = candidate.Realm;
-            List<Person> targets = electors.Where(elector => elector.Realm != realm &&
-                                                            pool.OrderByDescending(other => VoteScore(empire, state, elector, other, max, false))
-                                                                .First() != candidate).ToList();
+            Realm realm = candidate.realm;
+            List<Prince> targets = electors.Where(elector => elector.realm != realm &&
+                                                             !Leaning(empire, state, elector, pool, max).Is(candidate)).ToList();
             long budget = ImperialElectionRules.CampaignBudget(realm.GetMoney(), StateDebtSystem.AnnualStableIncome(realm));
             if (targets.Count == 0 || budget < targets.Count) continue;
             long share = budget / targets.Count;
-            foreach (Person elector in targets)
+            foreach (Prince elector in targets)
             {
                 realm.SubMoney((int)share, TreasuryCategory.Gift);
-                elector.Realm.AddMoney((int)share, TreasuryCategory.Gift);
-                string key = CampaignKey(realm, elector.Realm);
+                elector.realm.AddMoney((int)share, TreasuryCategory.Gift);
+                string key = CampaignKey(realm, elector.realm);
                 state.campaign[key] = (state.campaign.TryGetValue(key, out long had) ? had : 0L) + share;
             }
-            spent.Add($"{candidate.FullName()}送{targets.Count}位共{share * targets.Count}");
+            spent.Add($"{candidate.Name}送{targets.Count}位共{share * targets.Count}");
         }
         if (spent.Count > 0)
-            LogService.LogInfo($"[EmpireCraft][神罗] {empire.GetEmpireFullName()} 拉票(皇帝{emperor.Age()}岁)：{string.Join("；", spent)}");
+            LogService.LogInfo($"[EmpireCraft][神罗] {empire.GetEmpireFullName()} 拉票(皇帝{emperor.Age}岁)：{string.Join("；", spent)}");
     }
-#endif
 
-    // 界面用：拉票中的两位候选与眼下倒向他们的在座选帝侯数
-    public static List<(Person candidate, int votes)> CampaignStanding(Empire empire)
+    // 界面用：拉票中的两位候选与眼下倒向他们的在座选帝侯数(按人，没有实体的诸侯也列)
+    public static List<(Prince candidate, int votes)> CampaignStandingPeople(Empire empire)
     {
         HolyRomanState state = State(empire);
-        var result = new List<(Person, int)>();
-        if (state?.campaign == null || state.campaign.Count == 0 || empire.Emperor == null) return result;
-        List<Person> electors = SeatedElectors(empire);
-        List<Person> pool = ElectionCandidates(empire);
+        var result = new List<(Prince, int)>();
+        if (state?.campaign == null || state.campaign.Count == 0 || !empire.HasEmperorPerson()) return result;
+        List<Prince> electors = SeatedElectors(empire);
+        List<Prince> pool = ElectionCandidates(empire);
         if (electors.Count == 0 || pool.Count == 0) return result;
         double max = MaxPower(pool);
-        var leaning = electors.Select(elector => pool.OrderByDescending(other => VoteScore(empire, state, elector, other, max, false)).First())
-            .ToList();
-        foreach (Person candidate in TopCandidates(empire, state, electors, pool, 2))
-            result.Add((candidate, leaning.Count(pick => pick == candidate)));
+        List<Prince> leaning = electors.Select(elector => Leaning(empire, state, elector, pool, max)).ToList();
+        foreach (Prince candidate in TopCandidates(empire, state, electors, pool, 2))
+            result.Add((candidate, leaning.Count(pick => pick.Is(candidate))));
         return result;
     }
 
-    // 选立储君过票：储君与票势最高的诸侯决选，皇帝替储君出的钱分给选帝侯；过半才立(返回 false = 选帝侯没答应)
-    private static bool KingOfRomansVote(Empire empire, HolyRomanState state, Person heir, long budget)
+    // 旧接口(只给有实体的候选)：界面改读 CampaignStandingPeople 之前留着
+    public static List<(Person candidate, int votes)> CampaignStanding(Empire empire) =>
+        CampaignStandingPeople(empire).Where(item => item.candidate.who.Body != null)
+            .Select(item => (item.candidate.who.Body, item.votes)).ToList();
+
+    // 选立储君过票：储君与票势最高的诸侯决选，皇帝替储君出的钱分给选帝侯；过半才立(返回 false = 选帝侯没答应)。
+    // 储君按人物视图(并回人口的皇子不落成，见 ElectiveYearly)
+    private static bool KingOfRomansVote(Empire empire, HolyRomanState state, PersonView heir, long budget)
     {
-        List<Person> electors = SeatedElectors(empire).Where(elector => elector != heir).ToList();
+        List<Prince> electors = SeatedElectors(empire).Where(elector => !SamePerson(elector.who, heir)).ToList();
         Realm core = empire.CoreKingdom;
         if (electors.Count == 0)
         {
@@ -479,27 +582,26 @@ public static partial class HolyRomanSystem
         if (budget >= electors.Count)
         {
             long share = budget / electors.Count;
-            foreach (Person elector in electors.Where(elector => elector.Realm != core))
+            foreach (Prince elector in electors.Where(elector => elector.realm != core))
             {
                 core.SubMoney((int)share, TreasuryCategory.Gift);
-                elector.Realm.AddMoney((int)share, TreasuryCategory.Gift);
-                string key = CampaignKey(core, elector.Realm);
+                elector.realm.AddMoney((int)share, TreasuryCategory.Gift);
+                string key = CampaignKey(core, elector.realm);
                 state.campaign ??= new Dictionary<string, long>();
                 state.campaign[key] = (state.campaign.TryGetValue(key, out long had) ? had : 0L) + share;
             }
         }
-        List<Person> pool = ElectionCandidates(empire);
-        Person rival = TopCandidates(empire, state, electors, pool, 1).FirstOrDefault();
-        if (rival == null) return true;
-        var candidates = new List<Person> { heir, rival };
-        float[,] scores = ScoreMatrix(empire, state, electors, candidates);
+        List<Prince> pool = ElectionCandidates(empire);
+        Prince rival = TopCandidates(empire, state, electors, pool, 1).FirstOrDefault();
+        if (!rival.Exists) return true;
+        double max = Math.Max(heir.Realm?.GetNationalPower() ?? 0d, rival.realm?.GetNationalPower() ?? 0d);
         int yes = 0;
-        for (int e = 0; e < electors.Count; e++)
-            if (scores[e, 0] >= scores[e, 1]) yes++;
+        foreach (Prince elector in electors)
+            if (VoteScore(empire, state, elector, heir, max, true) >= VoteScore(empire, state, elector, rival, max, true)) yes++;
         bool passed = yes * 2 > electors.Count;
-        NoteElection(state, passed ? heir.FullName() : LM.Get("label_none"), $"{heir.FullName()} {yes} · {rival.FullName()} {electors.Count - yes}",
+        NoteElection(state, passed ? heir.Name : LM.Get("label_none"), $"{heir.Name} {yes} · {rival.Name} {electors.Count - yes}",
             LM.Get(passed ? "hre_election_outcome_heir" : "hre_election_outcome_heir_refused"));
-        if (!passed) Record(empire, string.Format(LM.Get("hre_king_of_romans_refused_history"), heir.FullName(), rival.FullName()));
+        if (!passed) Record(empire, string.Format(LM.Get("hre_king_of_romans_refused_history"), heir.Name, rival.Name));
         return passed;
     }
 
@@ -510,9 +612,9 @@ public static partial class HolyRomanSystem
             return $"帝位虚悬{GameClock.YearsSince(state.interregnum_since)}年，代理 {state.vicar_name}，" +
                    $"今年会选几率{ImperialElectionRules.InterregnumChance(GameClock.YearsSince(state.interregnum_since)):P0}";
         string anti = state.anti_king_id >= 0 ? $"对立国王{state.anti_king_name}在争位；" : "";
-        List<(Person candidate, int votes)> standing = CampaignStanding(empire);
+        List<(Prince candidate, int votes)> standing = CampaignStandingPeople(empire);
         string campaign = standing.Count > 0
-            ? "拉票中：" + string.Join("、", standing.Select(item => $"{item.candidate.FullName()}{item.votes}票"))
+            ? "拉票中：" + string.Join("、", standing.Select(item => $"{item.candidate.Name}{item.votes}票"))
             : "未拉票";
         ElectionRecord last = state.elections?.LastOrDefault();
         return anti + campaign + (last == null ? "" : $"；上次{GameClock.YearsSince(last.at)}年前 {last.winner}({last.tally}，{last.outcome})");

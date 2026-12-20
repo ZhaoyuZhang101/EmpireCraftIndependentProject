@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/VassalReduction.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Vassals/VassalReduction.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -170,8 +170,7 @@ public static class VassalReduction
     private static string FreeTitle(Realm realm, Realm other)
     {
         Empire empire = realm.GetEmpire();
-        Person king = other.Ruler;
-        if (empire == null || king == null || !king.Alive) return null;
+        if (empire == null || !other.RulerPerson().Alive) return null;
         return realm.GetRegime()?.virtual_honorary_peerages?.FirstOrDefault(key => !empire.IsHonoraryPeerageReserved(key));
     }
 
@@ -182,7 +181,13 @@ public static class VassalReduction
         if (realm.GetTreasuryBalance() < fee + promised) return "vassal_fail_money";
         string name = other.GetKingdomName();
         Empire empire = realm.GetEmpire();
-        if (extras.Any(extra => extra.Id == "title") && FreeTitle(realm, other) is string title) other.Ruler.GrantHonoraryPeerage(empire, title);
+        if (extras.Any(extra => extra.Id == "title") && FreeTitle(realm, other) is string title)
+        {
+            // 【待 GrantHonoraryPeerage 出人物版】虚爵眼下只授得到有实体的君主；纯数据君主先落成受封，办完并回
+            Person lord = KingdomRulerSummon.Take(other, null, out bool freshLord);
+            lord?.GrantHonoraryPeerage(empire, title);
+            KingdomRulerSummon.Release(lord, freshLord);
+        }
         if (fee + promised > 0L) realm.AddMoney(-(int)Math.Min(int.MaxValue, fee + promised));
         if (promised > 0L) other.AddMoney((int)Math.Min(int.MaxValue, promised));
         bool province = Convert(realm, other, kind);
@@ -281,7 +286,6 @@ public static class VassalReduction
     {
         Realm core = empire?.CoreKingdom;
         if (core == null || amount <= 0) return;
-        double now = GameClock.Now;
         var others = new HashSet<Realm>();
         foreach (Realm member in empire.kingdoms_list)
             if (member != core && Alive(member) && (!member.IsAdministrativeKingdomType() || JimiSystem.IsJimiAdministration(member))) others.Add(member);
@@ -290,14 +294,17 @@ public static class VassalReduction
         foreach (Realm vassal in FeudalVassalService.GetDirectVassals(core))
             if (Alive(vassal)) others.Add(vassal);
         others.Remove(except);
-        foreach (Realm other in others)
-        {
-            var data = other.GetOrCreate();
-            int left = data.vassal_alarm_empire == empire.Key ? VassalReductionRules.AlarmNow(data.vassal_alarm, Years(data.vassal_alarm_at)) : 0;
-            data.vassal_alarm = VassalReductionRules.AlarmAdd(left, amount);
-            data.vassal_alarm_at = now;
-            data.vassal_alarm_empire = empire.Key;
-        }
+        foreach (Realm other in others) Resent(empire, other, amount);
+    }
+
+    // 一国对朝廷添一笔不满(会淡去)
+    public static void Resent(Empire empire, Realm realm, int amount)
+    {
+        var data = realm.GetOrCreate();
+        int left = data.vassal_alarm_empire == empire.Key ? VassalReductionRules.AlarmNow(data.vassal_alarm, Years(data.vassal_alarm_at)) : 0;
+        data.vassal_alarm = VassalReductionRules.AlarmAdd(left, amount);
+        data.vassal_alarm_at = GameClock.Now;
+        data.vassal_alarm_empire = empire.Key;
     }
 
     private static float Years(double at) => at < 0d || GameClock.Now < at ? 0f : GameClock.YearsSince(at);

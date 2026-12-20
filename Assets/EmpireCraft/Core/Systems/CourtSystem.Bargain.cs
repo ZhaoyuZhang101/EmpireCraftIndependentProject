@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CourtSystem.Bargain.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/CourtSystem.Bargain.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -182,8 +182,9 @@ public static partial class CourtSystem
             case "capital":
                 return term.amount + rest.Where(other => other.kind == "capital").Sum(other => other.amount) > mine.capital ? "deal_no_capital" : null;
             case "money":
-                Person leader = proposer.GetLeader();
-                return leader?.Record == null || leader.IsGone() ||
+                // 首领的钱按人物视图(没有实体的看族谱钱包)
+                PersonView leader = proposer.GetLeaderPerson();
+                return !leader.Alive ||
                        term.amount + rest.Where(other => other.kind == "money").Sum(other => other.amount) > leader.Money ? "deal_no_money" : null;
             case "promise":
                 return mine.owed.Values.Sum() + 1 + rest.Count(other => other.kind == "promise") > MaxPromises ? "deal_too_many_promises" : null;
@@ -191,8 +192,9 @@ public static partial class CourtSystem
                 return !string.IsNullOrEmpty(mine.ally) || !string.IsNullOrEmpty(FactionState(empire, partner).ally) ? "deal_ally_taken"
                     : proposer.CentralRatio > 55 || partner.CentralRatio > 55 ? "deal_ally_too_big" : null;
             case "office":
-                return OfficeManager.Offices.TryGetValue(term.office, out OfficeObject office) && office.GetActor()?.GetFaction() == proposer &&
-                       Successor(partner, office) != null ? null : "deal_no_office";
+                return OfficeManager.Offices.TryGetValue(term.office, out OfficeObject office) &&
+                       FactionOf(empire, HolderOf(office)) == proposer &&
+                       Successor(partner, office).Alive ? null : "deal_no_office";
             case "withdraw":
                 TemporaryFaction own = WithdrawableClaim(empire, proposer, (TemporaryFactionType)term.amount);
                 return own == null ? "deal_no_withdraw" : null;
@@ -200,10 +202,13 @@ public static partial class CourtSystem
         return "deal_unknown";
     }
 
-    // 对方顶这个官的人：它的成员里够得上这个官、名望最高的
-    private static Person Successor(FixedFaction partner, OfficeObject office) =>
-        partner.AllMembers.Where(actor => actor != null && !actor.IsGone() && actor.Alive && office.GetActor() != actor && office.Accepts(actor))
-            .OrderByDescending(actor => actor.Renown).FirstOrDefault();
+    // 对方顶这个官的人：它的成员里够得上这个官、名望最高的。按人认(纯净地图下成员多半没有实体，不落成)
+    private static PersonView Successor(FixedFaction partner, OfficeObject office)
+    {
+        long holder = office.GetHolder().Id;
+        return partner.MemberViews.Where(person => person.Alive && Present(person) && person.Id != holder && office.Accepts(person))
+            .OrderByDescending(person => person.Renown).FirstOrDefault();
+    }
 
     // 上奏一派能拿出来的筹码(交换台的"加筹码")：本派在中枢的官、各档资本与钱、人情、结盟
     public static List<(CourtTerm term, string reason)> Options(Empire empire, FixedFaction proposer, FixedFaction partner, IEnumerable<CourtTerm> onTable)
@@ -221,7 +226,7 @@ public static partial class CourtSystem
                 Add(new CourtTerm { kind = "withdraw", amount = (int)own.type });
         foreach (long id in CentralOffices(empire))
         {
-            if (!OfficeManager.Offices.TryGetValue(id, out OfficeObject office) || office.GetActor()?.GetFaction() != proposer) continue;
+            if (!OfficeManager.Offices.TryGetValue(id, out OfficeObject office) || FactionOf(empire, HolderOf(office)) != proposer) continue;
             Add(new CourtTerm { kind = "office", office = id });
         }
         return result;
@@ -250,8 +255,8 @@ public static partial class CourtSystem
                     theirs.capital = Mathf.Min(100f, theirs.capital + term.amount);
                     break;
                 case "money":
-                    proposer.GetLeader()?.AddMoney(-term.amount);
-                    partner.GetLeader()?.AddMoney(term.amount);
+                    proposer.GetLeaderPerson().AddMoney(-term.amount);
+                    partner.GetLeaderPerson().AddMoney(term.amount);
                     break;
                 case "promise":
                     mine.owed[partner.GetID()] = (mine.owed.TryGetValue(partner.GetID(), out int count) ? count : 0) + 1;
@@ -267,10 +272,10 @@ public static partial class CourtSystem
                     break;
                 case "office":
                     if (!OfficeManager.Offices.TryGetValue(term.office, out OfficeObject office)) break;
-                    Person successor = Successor(partner, office);
-                    if (successor == null) break;
+                    PersonView successor = Successor(partner, office);
+                    if (!successor.Alive) break;
                     office.RemoveActor();
-                    office.SetActor(successor);
+                    office.SetPerson(successor);
                     break;
             }
         }
@@ -281,7 +286,6 @@ public static partial class CourtSystem
     #region 串联(AI)
 
     // 票拟过后、廷议前：上奏一派收人情、换票(见文件头)
-#if EC_PENDING
     private static void Bargain(Empire empire, CourtState state, CourtMemorial memorial, TemporaryFaction claim, FixedFaction proposer)
     {
         memorial.deals ??= new List<CourtDeal>();
@@ -331,7 +335,6 @@ public static partial class CourtSystem
             if (!dealt) break;
         }
     }
-#endif
 
     // 凑出对方肯、上奏一派付得起的最省一份：依次试资本(各档)、钱(各档)、人情、结盟、让官，不够再叠一项；凑不出返回 null。
     // ai 时资本至少留下上奏的本钱
@@ -403,7 +406,6 @@ public static partial class CourtSystem
     }
 
     // 成交：对方肯、付得起才成；forced 强令成交，不看意愿、不付代价，记作神力
-#if EC_PENDING
     public static bool Sign(Empire empire, string partnerId, bool forced)
     {
         if (!CanBargain(empire, out CourtMemorial memorial, out TemporaryFaction claim, out FixedFaction proposer)) return false;
@@ -431,10 +433,8 @@ public static partial class CourtSystem
         ClearDraft(empire);
         return true;
     }
-#endif
 
     // 撤下一笔成交的交换：资本、人情退回，结盟拆散；给出去的钱和官收不回
-#if EC_PENDING
     public static bool Cancel(Empire empire, string partnerId)
     {
         if (!CanBargain(empire, out CourtMemorial memorial, out TemporaryFaction claim, out FixedFaction proposer)) return false;
@@ -472,7 +472,6 @@ public static partial class CourtSystem
         Retally(empire, memorial, claim, proposer);
         return true;
     }
-#endif
 
     // 人情账：谁欠谁几回(诉求天平页)
     public static List<(string debtor, string creditor, int count)> Ledger(Empire empire)

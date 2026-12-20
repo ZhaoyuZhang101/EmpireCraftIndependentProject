@@ -7,7 +7,7 @@ using UnityEngine.UIElements;
 namespace EmpireCraft.UI
 {
     /// <summary>
-    /// Interactive Lacquer ("漆器朱") 3D Academy Interior Theater window:
+    /// 学院讲堂观辩：外框照外壳样式，当中是 3D 讲堂。
     ///   - Renders the live 3D civilization-styled Academy Hall & animated speakers via AcademyInteriorStage
     ///   - Projects live floating speech bubbles directly over whichever 3D scholar is speaking
     ///   - Provides round-by-round dialogue playback (auto-play, pause, next/prev, replay, camera orbit & presets)
@@ -15,23 +15,14 @@ namespace EmpireCraft.UI
     /// </summary>
     public sealed class AW3AcademyInteriorWindow : IHudWindow, IDisposable
     {
-        static readonly Color32 BubbleBg = new Color32(28, 22, 18, 242);
-        static readonly Color32 BubbleBorderGold = new Color32(224, 180, 82, 255);
-        static readonly Color32 BubbleBorderGreen = new Color32(106, 178, 126, 255);
-        static readonly Color32 BubbleBorderRed = new Color32(204, 88, 72, 255);
-        static readonly Color32 TextIvory = new Color32(246, 237, 218, 255);
-        static readonly Color32 TextMuted = new Color32(174, 158, 142, 255);
-        static readonly Color32 TextGold = new Color32(236, 198, 108, 255);
-        static readonly Color32 StageFrameBg = new Color32(18, 14, 12, 255);
-        static readonly Color32 StageFrameBorder = new Color32(94, 76, 62, 255);
+        static readonly Color32 BubbleBg = ShellColors.Alpha(ShellColors.Slot, .95f), BubbleBorderGold = ShellColors.Gold, BubbleBorderGreen = ShellColors.Green, BubbleBorderRed = ShellColors.Red,
+            TextIvory = ShellColors.Text, TextMuted = ShellColors.Muted, TextGold = ShellColors.Gold, StageFrameBg = ShellColors.Slot, StageFrameBorder = ShellColors.Trim;
 
-        public VisualElement Root { get; }
+        public VisualElement Root => frame.Root;
         public bool CurrentIsLive => true;
-        public HudFloatingPanel Floating => floating;
-        HudFloatingPanel floating;
-        readonly VisualElement titleBar;
-        readonly Label titleLabel;
-        readonly VisualElement tradBtn;
+        public HudFloatingPanel Floating => frame.Floating;
+        readonly ShellFrame frame;
+        readonly Label tradBtn;
         readonly VisualElement stageHost;
         readonly Image stageImage;
         readonly VisualElement bubbleBox;
@@ -72,40 +63,14 @@ namespace EmpireCraft.UI
             this.onOpenPerson = onOpenPerson;
             stage = new AcademyInteriorStage(1024, 520);
 
-            Root = new VisualElement();
-            Root.AddToClassList("ec-frame");
-            Root.AddToClassList("ec-win");
-            Root.AddToClassList("ec-arc");
-            Root.style.width = 1020;
-            Root.style.height = 708;
-
-            // Header bar (Lacquer Crimson + Gold matching AW3SchoolsWindow)
-            titleBar = new VisualElement { tooltip = T("按住标题栏可拖动窗口") };
-            titleBar.AddToClassList("ec-win-tb");
-            titleBar.Add(Hud.Icon("TabInstitutions"));
-            titleLabel = Hud.Text("学院讲堂观辩", "ec-win-title");
-            titleBar.Add(titleLabel);
-
-            tradBtn = Hud.Button("ec-win-script", null, "简体", () => SetTraditional(!traditional));
-            tradBtn.tooltip = "切换简体中文 / 繁體中文";
-            titleBar.Add(tradBtn);
-            titleBar.Add(Hud.Button("ec-win-min", null, "−", () => SetCollapsed(true)));
-            titleBar.Add(Hud.Button("ec-win-close", null, "×", () => { Dispose(); this.onClose?.Invoke(); }));
-            Root.Add(titleBar);
-
-            // Body column (Live 3D Stage + Momentum Bar & Controls + Scrollable Transcript)
-            var body = new VisualElement();
-            body.style.flexGrow = 1;
-            body.style.flexDirection = FlexDirection.Column;
-            body.style.paddingLeft = 10;
-            body.style.paddingRight = 10;
-            body.style.paddingTop = 8;
-            body.style.paddingBottom = 8;
+            frame = new ShellFrame("aw3_academy_interior", "学院讲堂观辩", "edification", () => { Dispose(); this.onClose?.Invoke(); }, null);
+            tradBtn = frame.AddButton("简体", 52f, () => SetTraditional(!traditional), "切换简体中文 / 繁體中文");
+            var body = frame.Column();
 
             // 1. Live 3D Interior Stage Viewport + Floating 3D-Projected Speech Bubble Overlay
             stageHost = new VisualElement();
             stageHost.style.position = Position.Relative;
-            stageHost.style.height = 388;
+            stageHost.style.height = 446;
             stageHost.style.backgroundColor = (Color)StageFrameBg;
             stageHost.style.borderTopWidth = 2;
             stageHost.style.borderBottomWidth = 2;
@@ -152,7 +117,7 @@ namespace EmpireCraft.UI
             // Floating Speech Bubble Overlay (projected right over the speaking 3D scholar's head!)
             bubbleBox = new VisualElement { pickingMode = PickingMode.Ignore };
             bubbleBox.style.position = Position.Absolute;
-            bubbleBox.style.width = 418;
+            bubbleBox.style.width = 470;
             bubbleBox.style.paddingLeft = 10;
             bubbleBox.style.paddingRight = 10;
             bubbleBox.style.paddingTop = 7;
@@ -174,15 +139,15 @@ namespace EmpireCraft.UI
             bTop.style.marginBottom = 4;
 
             bubbleHeader = new Label("");
-            bubbleHeader.style.fontSize = 12;
+            bubbleHeader.style.fontSize = 15;
             bubbleHeader.style.color = (Color)TextGold;
             bubbleHeader.style.whiteSpace = WhiteSpace.NoWrap;
             bTop.Add(bubbleHeader);
 
             bubblePhase = new Label("");
-            bubblePhase.style.fontSize = 11;
+            bubblePhase.style.fontSize = 14;
             bubblePhase.style.color = (Color)TextIvory;
-            bubblePhase.style.backgroundColor = (Color)new Color32(72, 52, 34, 255);
+            bubblePhase.style.backgroundColor = (Color)ShellColors.CellOn;
             bubblePhase.style.paddingLeft = 5;
             bubblePhase.style.paddingRight = 5;
             bubblePhase.style.paddingTop = 1;
@@ -191,7 +156,7 @@ namespace EmpireCraft.UI
             bubbleBox.Add(bTop);
 
             bubbleText = new Label("");
-            bubbleText.style.fontSize = 13;
+            bubbleText.style.fontSize = 16;
             bubbleText.style.color = (Color)TextIvory;
             bubbleText.style.whiteSpace = WhiteSpace.Normal;
             bubbleBox.Add(bubbleText);
@@ -218,9 +183,9 @@ namespace EmpireCraft.UI
             orbitHint.style.position = Position.Absolute;
             orbitHint.style.right = 8;
             orbitHint.style.top = 6;
-            orbitHint.style.fontSize = 10;
+            orbitHint.style.fontSize = 13;
             orbitHint.style.color = (Color)TextMuted;
-            orbitHint.style.backgroundColor = (Color)new Color32(18, 14, 12, 180);
+            orbitHint.style.backgroundColor = (Color)ShellColors.Alpha(ShellColors.Slot, .85f);
             orbitHint.style.paddingLeft = 5;
             orbitHint.style.paddingRight = 5;
             orbitHint.style.paddingTop = 2;
@@ -245,7 +210,7 @@ namespace EmpireCraft.UI
             transcriptScroll = new ScrollView(ScrollViewMode.Vertical);
             transcriptScroll.style.flexGrow = 1;
             transcriptScroll.style.minHeight = 115;
-            transcriptScroll.style.backgroundColor = (Color)new Color32(22, 17, 15, 255);
+            transcriptScroll.style.backgroundColor = (Color)ShellColors.Cell;
             transcriptScroll.style.borderTopWidth = 1;
             transcriptScroll.style.borderBottomWidth = 1;
             transcriptScroll.style.borderLeftWidth = 1;
@@ -260,31 +225,15 @@ namespace EmpireCraft.UI
             transcriptScroll.style.paddingBottom = 6;
             body.Add(transcriptScroll);
 
-            Root.Add(body);
         }
 
-        public bool IsCollapsed => floating != null && floating.IsCollapsed;
+        public bool IsCollapsed => frame.IsCollapsed;
 
-        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null)
-        {
-            if (floating != null) return;
-            floating = new HudFloatingPanel(
-                "aw3_academy_interior",
-                Root,
-                container,
-                titleBar,
-                "TabInstitutions",
-                T(script != null ? script.AcademyName : "学院讲堂"),
-                rightAligned: false,
-                bottomAligned: false,
-                dragOnPanelSurface: false,
-                persist: false,
-                onCollapsedChanged: onCollapsedChanged);
-        }
+        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null) => frame.AttachFloating(container, onCollapsedChanged);
 
         public void SetCollapsed(bool collapsed)
         {
-            floating?.SetCollapsed(collapsed, save: false);
+            frame.SetCollapsed(collapsed);
         }
 
         static VisualElement MakeNameplate(bool leftSide)
@@ -293,14 +242,14 @@ namespace EmpireCraft.UI
             el.style.position = Position.Absolute;
             el.style.bottom = 8;
             if (leftSide) el.style.left = 10; else el.style.right = 10;
-            el.style.backgroundColor = (Color)new Color32(22, 17, 15, 224);
+            el.style.backgroundColor = (Color)ShellColors.Alpha(ShellColors.Slot, .85f);
             el.style.borderTopWidth = 1;
             el.style.borderBottomWidth = 1;
             el.style.borderLeftWidth = 3;
             el.style.borderRightWidth = 1;
-            el.style.borderTopColor = (Color)new Color32(94, 76, 62, 255);
-            el.style.borderBottomColor = (Color)new Color32(94, 76, 62, 255);
-            el.style.borderRightColor = (Color)new Color32(94, 76, 62, 255);
+            el.style.borderTopColor = (Color)ShellColors.Trim;
+            el.style.borderBottomColor = (Color)ShellColors.Trim;
+            el.style.borderRightColor = (Color)ShellColors.Trim;
             el.style.paddingLeft = 7;
             el.style.paddingRight = 8;
             el.style.paddingTop = 3;
@@ -324,7 +273,7 @@ namespace EmpireCraft.UI
         {
             if (traditional == trad) return;
             traditional = trad;
-            Hud.SetText(tradBtn, traditional ? "繁體" : "简体");
+            tradBtn.text = traditional ? "繁體" : "简体";
             RebuildChrome();
             UpdateBubbleAndScene(0f, instantText: true);
         }
@@ -362,7 +311,7 @@ namespace EmpireCraft.UI
         public void Tick(float dt)
         {
             if (disposed || script == null || script.Lines.Count == 0) return;
-            if (floating != null && floating.IsCollapsed) return;
+            if (frame.IsCollapsed) return;
 
             lineElapsed += dt;
             if (autoPlay && lineElapsed >= SecondsPerLine && currentLineIndex < script.Lines.Count - 1)
@@ -415,14 +364,14 @@ namespace EmpireCraft.UI
             // Project bubble cleanly above the active 3D speaker's head (never covering the face!)
             float viewW = stageHost.resolvedStyle.width;
             float viewH = stageHost.resolvedStyle.height;
-            if (float.IsNaN(viewW) || viewW < 200f) viewW = 996f;
-            if (float.IsNaN(viewH) || viewH < 150f) viewH = 388f;
+            if (float.IsNaN(viewW) || viewW < 200f) viewW = 1156f;
+            if (float.IsNaN(viewH) || viewH < 150f) viewH = 446f;
 
             Vector2 vp = stage.ViewportPosOfSpeakerHead(line.SpeakerSlot);
             float headPx = vp.x * viewW;
             float headPy = (1f - vp.y) * viewH; // UI Toolkit top-left origin
 
-            float bw = 428f;
+            float bw = 470f;
             float bh = !float.IsNaN(bubbleBox.resolvedStyle.height) && bubbleBox.resolvedStyle.height > 40f
                 ? bubbleBox.resolvedStyle.height : 96f;
             float bx = Mathf.Clamp(headPx - bw * 0.5f, 14f, viewW - bw - 14f);
@@ -439,7 +388,7 @@ namespace EmpireCraft.UI
             if (script == null) return;
             string kind = script.IsGrandExchange ? "学院大交流" : "学院大辩论";
             string tier = AW3SchoolCatalog.AcademyTierRankName(script.AcademyLevel);
-            titleLabel.text = T($"{script.AcademyName}（{tier}）· {kind}：{script.TopicName}");
+            frame.SetTitle(T($"{script.AcademyName}（{tier}）· {kind}：{script.TopicName}"));
 
             FillNameplate(nameplateLeft, "正方", script.FirstSpeakerName, script.FirstSchoolId, script.FirstSchoolRgb, script.FirstSpeakerId);
             FillNameplate(nameplateRight, "反方", script.SecondSpeakerName, script.SecondSchoolId, script.SecondSchoolRgb, script.SecondSpeakerId);
@@ -455,7 +404,7 @@ namespace EmpireCraft.UI
             string civShort = def != null ? AW3SchoolCatalog.CivCircleShortName(def.OriginCivCircle) : "";
             string sName = def != null ? def.Name : schoolId;
             var lbl = new Label(T($"{sideTag} · {speakerName}（{civShort}·{sName}）"));
-            lbl.style.fontSize = 11;
+            lbl.style.fontSize = 14;
             lbl.style.color = (Color)TextIvory;
             host.Add(lbl);
             if (personId >= 0 && onOpenPerson != null)
@@ -474,14 +423,14 @@ namespace EmpireCraft.UI
             var line = script.Lines[Mathf.Clamp(currentLineIndex, 0, script.Lines.Count - 1)];
             Color c1 = Hud.Rgb(script.FirstSchoolRgb);
             Color c2 = Hud.Rgb(script.SecondSchoolRgb);
-            var tug = Arc.Tug("iconHistory", line.FirstScoreAfter, line.SecondScoreAfter,
+            var tug = Arc.Tug(null, line.FirstScoreAfter, line.SecondScoreAfter,
                 T($"{script.FirstSpeakerName} {line.FirstScoreAfter:0.0}"),
                 T($"{line.SecondScoreAfter:0.0} {script.SecondSpeakerName}"),
                 c1, c2);
             var tugA = tug.Q<Label>(className: "ec-tug-a");
             var tugB = tug.Q<Label>(className: "ec-tug-b");
-            if (tugA != null) { tugA.style.width = StyleKeyword.Auto; tugA.style.minWidth = 108; }
-            if (tugB != null) { tugB.style.width = StyleKeyword.Auto; tugB.style.minWidth = 108; }
+            if (tugA != null) { tugA.style.width = StyleKeyword.Auto; tugA.style.minWidth = 128; }
+            if (tugB != null) { tugB.style.width = StyleKeyword.Auto; tugB.style.minWidth = 128; }
             tugHost.Add(tug);
 
             var leftBtns = new VisualElement();
@@ -512,6 +461,8 @@ namespace EmpireCraft.UI
             camBtns.Add(cam1);
             camBtns.Add(cam2);
             controlsHost.Add(camBtns);
+            ShellSkin.Apply(tugHost);
+            ShellSkin.Apply(controlsHost);
         }
 
         void RebuildTranscript()
@@ -531,21 +482,21 @@ namespace EmpireCraft.UI
                 row.style.paddingLeft = 6;
                 row.style.paddingRight = 6;
                 row.style.marginBottom = 2;
-                row.style.backgroundColor = isCur ? (Color)new Color32(48, 36, 26, 255) : (Color)new Color32(28, 22, 18, 255);
+                row.style.backgroundColor = isCur ? (Color)ShellColors.CellOn : (Color)ShellColors.Card;
                 row.style.borderLeftWidth = 3;
                 row.style.borderLeftColor = l.SpeakerSlot == 0 ? Hud.Rgb(script.FirstSchoolRgb)
                     : l.SpeakerSlot == 1 ? Hud.Rgb(script.SecondSchoolRgb)
                     : (Color)BubbleBorderGold;
 
                 var who = new Label(T($"[{l.PhaseTag}] {l.SpeakerName}："));
-                who.style.fontSize = 11;
+                who.style.fontSize = 14;
                 who.style.color = isCur ? (Color)TextGold : (Color)TextMuted;
                 who.style.flexShrink = 0;
                 who.style.marginRight = 4;
                 row.Add(who);
 
                 var msg = new Label(T(l.SpeechText));
-                msg.style.fontSize = 11;
+                msg.style.fontSize = 14;
                 msg.style.color = isCur ? (Color)TextIvory : (Color)TextMuted;
                 msg.style.whiteSpace = WhiteSpace.Normal;
                 msg.style.flexShrink = 1;

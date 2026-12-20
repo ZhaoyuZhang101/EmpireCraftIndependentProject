@@ -63,18 +63,51 @@ public static partial class EmpireLawSystem
     {
         Empire empire = RealmEmpire(kingdom);
         Person ruler = empire != null ? empire.Emperor : kingdom?.Ruler;
-        return ruler != null && !ruler.IsGone() && ruler.Alive ? ruler : null;
+        if (ruler != null && !ruler.IsGone() && ruler.Alive) return ruler;
+        // 君主改纯数据的国(见 KingdomRulers)：原版 king 是空的，君主为办事落成时才有实体
+        return KingdomRulers.Active ? RealmRulerPerson(kingdom).Body : null;
+    }
+
+    // 本国之主的族谱身份(有实体的走上面的快路；没有实体的君主按人取)：判宗室、近支用
+    public static PersonalClanIdentity RealmRulerIdentity(Realm kingdom)
+    {
+        Person ruler = RealmRuler(kingdom);
+        if (ruler != null) return ruler.GetPersonalIdentity();
+        return KingdomRulers.Active ? RealmRulerPerson(kingdom).Identity : null;
+    }
+
+    // 本国之主这个人(同上，按人：君主改纯数据的国里是国官职的任上者，没有实体也认，见 KingdomRulers)
+    public static PersonView RealmRulerPerson(Realm kingdom)
+    {
+        Empire empire = RealmEmpire(kingdom);
+        return empire != null ? empire.EmperorPerson : kingdom.RulerPerson();
     }
 
     // 宗室：与本朝君主同一宗(含分出去的支系)
     public static bool IsRoyalKin(Person actor, Realm kingdom)
     {
+        // 本朝君主按人认(没有实体的君主照族谱身份取宗族，见 KingdomRulers)
         Person ruler = RealmRuler(kingdom);
-        if (actor == null || ruler == null || ruler == actor) return false;
+        PersonalClanIdentity rulerIdentity = ruler != null ? ruler.GetPersonalIdentity() : RealmRulerIdentity(kingdom);
+        if (actor == null || ruler == null && rulerIdentity == null || ruler == actor) return false;
         // 宗人府废为庶人的不再算宗室(见 ApplyRoyalCourt)
         if (actor.GetPersonalIdentity()?.stripped_royal == true) return false;
         SpecificClan own = actor.GetSpecificClan();
-        SpecificClan royal = ruler.GetSpecificClan();
+        SpecificClan royal = rulerIdentity?._specificClan;
+        return own != null && royal != null && SpecificClanManager.SameLineage(own, royal);
+    }
+
+    // 宗室(按人物)：有实体的照实体判；虚拟族人按族谱的宗族判(同上：与本朝君主同一宗，废为庶人的不算)
+    public static bool IsRoyalKin(PersonView person, Realm kingdom)
+    {
+        if (person.Body != null) return IsRoyalKin(person.Body, kingdom);
+        PersonalClanIdentity identity = person.Identity;
+        PersonalClanIdentity rulerIdentity = RealmRulerIdentity(kingdom);
+        if (identity == null || !person.Alive || identity.stripped_royal) return false;
+        if (rulerIdentity == null) return false;
+        if (rulerIdentity.id == identity.id) return false;
+        SpecificClan own = identity._specificClan;
+        SpecificClan royal = rulerIdentity._specificClan;
         return own != null && royal != null && SpecificClanManager.SameLineage(own, royal);
     }
 
@@ -143,19 +176,19 @@ public static partial class EmpireLawSystem
         }
 
         // 君主：暴君、明君，残忍好杀、好和平
-        Person ruler = RealmRuler(realm);
-        if (ruler != null)
+        PersonView ruler = RealmRulerPerson(realm);
+        if (ruler.Exists)
         {
             RulerQualitySystem.Grade grade = RulerQualitySystem.Of(ruler);
             if (grade == RulerQualitySystem.Grade.Tyrant && config.TyrantRulerSeverity != 0f)
-                info.Breakdown.Add(new LawFactor("law_stance_tyrant", config.TyrantRulerSeverity, ruler.FullName()));
+                info.Breakdown.Add(new LawFactor("law_stance_tyrant", config.TyrantRulerSeverity, ruler.Name));
             else if (grade == RulerQualitySystem.Grade.Wise && config.WiseRulerSeverity != 0f)
-                info.Breakdown.Add(new LawFactor("law_stance_wise", config.WiseRulerSeverity, ruler.FullName()));
+                info.Breakdown.Add(new LawFactor("law_stance_wise", config.WiseRulerSeverity, ruler.Name));
             float traits = 0f;
             foreach (KeyValuePair<string, float> pair in config.TraitSeverity)
                 if (ruler.HasTrait(pair.Key)) traits += pair.Value;
             traits = Mathf.Clamp(traits, -0.5f, 0.5f);
-            if (Mathf.Abs(traits) > 0.001f) info.Breakdown.Add(new LawFactor("law_stance_ruler_traits", traits, ruler.FullName()));
+            if (Mathf.Abs(traits) > 0.001f) info.Breakdown.Add(new LawFactor("law_stance_ruler_traits", traits, ruler.Name));
         }
 
         float severity = Mathf.Clamp(info.Breakdown.Sum(item => item.Value), -1f, 1f);
@@ -215,12 +248,12 @@ public static partial class EmpireLawSystem
             foreach (OfficeObject office in CourtSystem.CoreOfficeObjects(empire).Concat(CourtSystem.DivisionOfficeObjects(empire)))
             {
                 if (office?.powers == null || !office.powers.Contains(OfficerPowerType.司法)) continue;
-                Person holder = office.GetActor();
-                if (holder?.Record == null || holder.IsGone() || !holder.Alive) holder = null;
-                float score = holder != null ? JusticeScore(holder) : 0f;
-                info.Offices.Add(new JudicialOfficeInfo { Office = office, Holder = holder, Score = score });
+                // 在任者按人认(纯净地图下司法官多半没有实体，见 CourtSystem.HolderOf)
+                PersonView holder = CourtSystem.HolderOf(office);
+                float score = holder.Alive ? JusticeScore(holder) : 0f;
+                info.Offices.Add(new JudicialOfficeInfo { Office = office, Holder = holder.Body, Person = holder, Score = score });
                 info.Total++;
-                if (holder != null) info.Filled++;
+                if (holder.Alive) info.Filled++;
             }
         }
         if (info.Total > 0)
@@ -231,10 +264,10 @@ public static partial class EmpireLawSystem
             info.Breakdown.Add(new LawFactor("law_judicial_offices", info.Factor, $"{info.Filled}/{info.Total}"));
             return info;
         }
-        Person ruler = RealmRuler(realm);
-        info.Factor = 0.85f + 0.25f * (ruler != null ? Ability(ruler) : 0f);
-        info.Breakdown.Add(ruler != null
-            ? new LawFactor("law_judicial_ruler", info.Factor, ruler.FullName())
+        PersonView ruler = RealmRulerPerson(realm);
+        info.Factor = 0.85f + 0.25f * (ruler.Exists ? Ability(ruler) : 0f);
+        info.Breakdown.Add(ruler.Exists
+            ? new LawFactor("law_judicial_ruler", info.Factor, ruler.Name)
             : new LawFactor("law_judicial_none", info.Factor));
         return info;
     }
@@ -242,6 +275,22 @@ public static partial class EmpireLawSystem
     // 才干：智力与管理之和，30 为满
     private static float Ability(Person actor) =>
         actor == null ? 0f : Mathf.Clamp01((Mathf.Max(0, actor.Intelligence) + Mathf.Max(0, actor.Stewardship)) / 30f);
+
+    // 才干(按人：没有实体的君主读人物表记的才干)
+    private static float Ability(PersonView person) => person.Body != null ? Ability(person.Body)
+        : Mathf.Clamp01((Mathf.Max(0, person.Stat("intelligence")) + Mathf.Max(0, person.Stat("stewardship"))) / 30f);
+
+    // 司法官的得分(按人：没有实体的读人物表记的才干与特质)
+    public static float JusticeScore(PersonView holder)
+    {
+        if (holder.Body != null) return JusticeScore(holder.Body);
+        if (!holder.Alive) return 0f;
+        float ability = Mathf.Clamp01((Mathf.Max(0, holder.Stat("intelligence")) + Mathf.Max(0, holder.Stat("stewardship"))) / 30f);
+        float score = 0.4f + 0.6f * ability;
+        if (holder.HasTrait("honest")) score += 0.15f;
+        if (holder.HasTrait("greedy") || holder.HasTrait("deceitful")) score -= 0.25f;
+        return Mathf.Clamp01(score);
+    }
 
     // 司法官的得分(0~1)
     public static float JusticeScore(Person holder)
@@ -577,13 +626,27 @@ public static partial class EmpireLawSystem
         Realm realm = RealmKingdom(kingdom);
         if (realm != null && realm.HasHeir() && realm.GetHeir() == actor) return RoyalRank.Heir;
         if (!IsRoyalKin(actor, kingdom)) return RoyalRank.None;
-        PersonalClanIdentity ruler = RealmRuler(kingdom)?.GetPersonalIdentity();
-        if (own != null && ruler != null &&
-            (own.father == ruler.id || own.mother == ruler.id || ruler.father == own.id || ruler.mother == own.id ||
-             own.father >= 0 && own.father == ruler.father || own.mother >= 0 && own.mother == ruler.mother))
-            return RoyalRank.Close;
+        PersonalClanIdentity ruler = RealmRulerIdentity(kingdom);
+        if (CloseKin(own, ruler)) return RoyalRank.Close;
         return RoyalRank.Kin;
     }
+
+    // 虚拟族人的皇室身份：储君按人认(立储不落成，没有实体的族谱人也可以是储君)；同宗、近支照族谱判(同 RoyalRankOf)
+    private static RoyalRank VirtualRoyalRank(PersonView person, Realm kingdom)
+    {
+        PersonalClanIdentity own = person.Identity;
+        if (own == null || own.stripped_royal) return RoyalRank.None;
+        Realm realm = RealmKingdom(kingdom);
+        if (realm != null && realm.IsHeir(own)) return RoyalRank.Heir;
+        if (!IsRoyalKin(person, kingdom)) return RoyalRank.None;
+        return CloseKin(own, RealmRulerIdentity(kingdom)) ? RoyalRank.Close : RoyalRank.Kin;
+    }
+
+    // 近支：君主的子女、父母，同父或同母的兄弟(按族谱父母，死了的也认)
+    private static bool CloseKin(PersonalClanIdentity own, PersonalClanIdentity ruler) =>
+        own != null && ruler != null &&
+        (own.father == ruler.id || own.mother == ruler.id || ruler.father == own.id || ruler.mother == own.id ||
+         own.father >= 0 && own.father == ruler.father || own.mother >= 0 && own.mother == ruler.mother);
 
     // 皇室身份：0 不是、1 宗室、2 近支、3 储君(名望年入也按它，见 RenownSystem)
     public static int RoyalStanding(Person actor, Realm kingdom) => (int)RoyalRankOf(actor, kingdom);
@@ -608,15 +671,72 @@ public static partial class EmpireLawSystem
     //   情面：皇室、议贵、议功、政绩、影响力、宠信(昏君偏袒)、宽仁之政。十恶、暴君情面不上秤；现代政体只论宽仁
     public static SentencingScaleInfo GetScale(Person actor, Realm kingdom, LawEnforcementContext context = null)
     {
+        if (actor?.Record == null || actor.IsGone() || kingdom?.Record == null || kingdom.IsGone()) return new SentencingScaleInfo();
+        return WeighScale(new ScaleSubject { Actor = actor, Identity = context?.Identity ?? actor.GetPersonalIdentity() }, kingdom, context);
+    }
+
+    // 量刑天平(按人物)：有实体的照实体算；虚拟族人(2026-12-01 起神力也能判)的各项从族谱、扩展数据、人物视图取，砝码算法同一套
+    // (见 ScaleSubject)。取不到的项按"没有"算：宠臣是地图上的人，虚拟族人当不上(储君可以是虚拟族人，见 VirtualRoyalRank)；没有扩展数据的旧档没有功勋政绩
+    public static SentencingScaleInfo GetScale(PersonView person, Realm kingdom, LawEnforcementContext context = null)
+    {
+        if (person.Body != null) return GetScale(person.Body, kingdom, context);
+        if (!IsVirtualSubject(person) || kingdom?.Record == null || kingdom.IsGone()) return new SentencingScaleInfo();
+        return WeighScale(new ScaleSubject { Person = person, Identity = context?.Identity ?? person.Identity }, kingdom, context);
+    }
+
+    // 天平的取数：有实体(Actor)的从实体取，同以前；虚拟族人(Actor 为空)——
+    //   名望：并回人口时的名望逐年衰减(PersonView.Renown，虚拟时没有身份年入)；
+    //   皇室：储君、宗室、近支照族谱(VirtualRoyalRank)，储君可以是虚拟族人(立储不落成)；
+    //   爵位、封号：扩展数据，没有的看族谱快照(VirtualPeerage、VirtualHasTitle)；
+    //   功勋、政绩：扩展数据里跟人走的官身(并回人口时品级、功勋、政绩留着，见 PersonExtras.Shed)，没有按没有；
+    //   宿怨：君主那边的恩怨记着他的族谱编号；血债宗室：死者死因里记的凶手是他的旧单位编号(族谱 actor_id)；
+    //   宠臣：按人认(纯净地图下宠臣可以没有实体，见 FavouriteSystem.Is)。
+    // 前科、叛逆、赃额、神力砝码与保释本来就记在族谱上(Identity)，两边一样
+    private sealed class ScaleSubject
+    {
+        public Person Actor;
+        public PersonView Person;
+        public PersonalClanIdentity Identity;
+
+        public bool IsRuler(Person ruler) => ruler != null && Actor == ruler;
+        // 按人(本国之主可以没有实体，见 KingdomRulers)
+        public bool IsRuler(PersonView ruler) =>
+            ruler.Exists && (Actor != null ? Actor == ruler.Body : Person.Id > 0 && Person.Id == ruler.Id);
+        public int Renown => Actor != null ? Actor.Renown : Person.Renown;
+
+        public int RoyalKills(Realm kingdom) =>
+            Actor != null ? RoyalBloodDebt(Actor, kingdom) : RoyalBloodDebt(Person.Identity, Person.Identity?.actor_id ?? -1L, kingdom);
+
+        public bool RivalOf(Person ruler) => Actor != null
+            ? PersonalTieSystem.AreRivals(ruler, Actor)
+            : PersonalTieSystem.TieOf(ruler?.GetPersonalIdentity(), Person.Identity?.id ?? -1L)?.kind == PersonalTieSystem.Rival;
+
+        public bool RivalOf(PersonView ruler) => ruler.Body != null
+            ? RivalOf(ruler.Body)
+            : PersonalTieSystem.TieOf(ruler.Identity, Identity?.id ?? -1L)?.kind == PersonalTieSystem.Rival;
+
+        public RoyalRank Royal(Realm kingdom) => Actor != null ? RoyalRankOf(Actor, kingdom) : VirtualRoyalRank(Person, kingdom);
+        public int Peerage => Actor != null ? (int)Actor.GetPeeragesLevel() : (int)VirtualPeerage(Person.Identity);
+        public bool HasTitle => Actor != null ? Actor.HasTitle() : VirtualHasTitle(Person.Identity);
+
+        public OfficeIdentity Office => Actor != null
+            ? Actor.GetOrCreate().officeIdentity
+            : PersonExtras.Get(Person.Identity?.actor_id ?? -1L)?.officeIdentity;
+
+        public bool IsFavourite(Empire empire) => FavouriteSystem.Is(empire, Actor != null ? PersonView.Of(Actor) : Person);
+    }
+
+    private static SentencingScaleInfo WeighScale(ScaleSubject subject, Realm kingdom, LawEnforcementContext context)
+    {
         var info = new SentencingScaleInfo();
-        if (actor?.Record == null || actor.IsGone() || kingdom?.Record == null || kingdom.IsGone()) return info;
         PenalRegime regime = GetPenalRegime(kingdom);
         LawStanceInfo stance = GetLawStance(kingdom);
-        PersonalClanIdentity identity = context?.Identity ?? actor.GetPersonalIdentity();
-        Person ruler = RealmRuler(kingdom);
-        RulerQualitySystem.Grade temper = ruler != null ? RulerQualitySystem.Of(ruler) : RulerQualitySystem.Grade.Average;
+        PersonalClanIdentity identity = subject.Identity;
+        // 本国之主按人读(没有实体的君主一样有脾性、宿怨、名望，见 KingdomRulers)
+        PersonView ruler = RealmRulerPerson(kingdom);
+        RulerQualitySystem.Grade temper = RulerQualitySystem.Of(ruler);
         info.Grave = context?.Grave == true;
-        info.Tyrant = temper == RulerQualitySystem.Grade.Tyrant && ruler != actor;
+        info.Tyrant = temper == RulerQualitySystem.Grade.Tyrant && !subject.IsRuler(ruler);
         void Weigh(List<LawFactor> side, string key, float value, string arg = null)
         {
             if (Mathf.Abs(value - 1f) > 0.001f) side.Add(new LawFactor(key, value, arg));
@@ -624,21 +744,25 @@ public static partial class EmpireLawSystem
 
         Weigh(info.Guilt, "law_scale_priors", SentencingScale.PriorFactor(identity?.law_convictions?.Count ?? 0));
         Weigh(info.Guilt, "law_scale_defiance", SentencingScale.DefianceFactor(DefianceCount(identity, context?.ReasonKey)));
-        int royalKills = RoyalBloodDebt(actor, kingdom);
+        int royalKills = subject.RoyalKills(kingdom);
         Weigh(info.Guilt, "law_scale_royal_blood", SentencingScale.RoyalBloodFactor(royalKills), royalKills.ToString());
         int loot = context != null ? context.Loot : PendingLoot(identity);
         Weigh(info.Guilt, "law_scale_loot", SentencingScale.LootFactor(loot), loot.ToString());
         Person accuser = context?.Accuser;
         if (accuser?.Record != null && !accuser.IsGone())
-            Weigh(info.Guilt, "law_scale_accuser", SentencingScale.AccuserFactor(accuser.Renown, actor.Renown), accuser.FullName());
+            Weigh(info.Guilt, "law_scale_accuser", SentencingScale.AccuserFactor(accuser.Renown, subject.Renown), accuser.FullName());
+        // 没有实体的告发者按人物视图的名望(见 LawEnforcementContext.AccuserPerson)
+        else if (context != null && context.AccuserPerson.Alive)
+            Weigh(info.Guilt, "law_scale_accuser", SentencingScale.AccuserFactor(context.AccuserPerson.Renown, subject.Renown),
+                context.AccuserPerson.Name);
         Weigh(info.Guilt, "law_scale_harsh", SentencingScale.HarshFactor(stance.Severity));
-        if (ruler != null && ruler != actor && PersonalTieSystem.AreRivals(ruler, actor))
-            Weigh(info.Guilt, "law_scale_rival", SentencingScale.RulerRival, ruler.FullName());
-        if (info.Tyrant) Weigh(info.Guilt, "law_scale_tyrant", SentencingScale.TyrantGuilt, ruler.FullName());
+        if (ruler.Exists && !subject.IsRuler(ruler) && subject.RivalOf(ruler))
+            Weigh(info.Guilt, "law_scale_rival", SentencingScale.RulerRival, ruler.Name);
+        if (info.Tyrant) Weigh(info.Guilt, "law_scale_tyrant", SentencingScale.TyrantGuilt, ruler.Name);
         // 神力加的砝码与保释(见 EmpireLawSystem.Divine)：各朝各政体都算
         AddDivineWeights(identity, info.Guilt, info.Mercy);
 
-        RoyalRank royal = RoyalRankOf(actor, kingdom);
+        RoyalRank royal = subject.Royal(kingdom);
         info.RoyalKey = royal switch
         {
             RoyalRank.Heir => "law_scale_heir",
@@ -655,19 +779,19 @@ public static partial class EmpireLawSystem
                     RoyalRank.Close => SentencingScale.RoyalClose,
                     _ => SentencingScale.RoyalKin
                 });
-            int peerage = (int)actor.GetPeeragesLevel();
+            int peerage = subject.Peerage;
             Weigh(info.Mercy, "law_scale_noble", peerage >= (int)PeeragesLevel.peerages_3 ? SentencingScale.PeerHigh
-                : peerage > (int)PeeragesLevel.peerages_6 || actor.HasTitle() ? SentencingScale.PeerLow : 1f);
-            OfficeIdentity office = actor.GetOrCreate().officeIdentity;
+                : peerage > (int)PeeragesLevel.peerages_6 || subject.HasTitle ? SentencingScale.PeerLow : 1f);
+            OfficeIdentity office = subject.Office;
             if (office != null && office.meritLevel <= GreatMeritLevel) Weigh(info.Mercy, "law_scale_merit", SentencingScale.GreatMerit);
             if (office != null) Weigh(info.Mercy, "law_scale_performance", SentencingScale.PerformanceFactor(office.TotalPerformance));
-            Weigh(info.Mercy, "law_scale_influence", SentencingScale.InfluenceFactor(actor.Renown, ruler?.Renown ?? 0, ruler != null));
+            Weigh(info.Mercy, "law_scale_influence", SentencingScale.InfluenceFactor(subject.Renown, ruler.Renown, ruler.Exists));
             Empire empire = RealmEmpire(kingdom);
-            if (empire != null && FavouriteSystem.Of(empire) == actor)
+            if (empire != null && subject.IsFavourite(empire))
             {
                 bool indulgent = temper is RulerQualitySystem.Grade.Fatuous or RulerQualitySystem.Grade.Dissolute;
                 Weigh(info.Mercy, indulgent ? "law_scale_favourite_indulged" : "law_scale_favourite",
-                    indulgent ? SentencingScale.FatuousFavourite : SentencingScale.Favourite, ruler?.FullName());
+                    indulgent ? SentencingScale.FatuousFavourite : SentencingScale.Favourite, ruler.Exists ? ruler.Name : null);
             }
         }
         if (!info.Grave) Weigh(info.Mercy, "law_scale_lenient", SentencingScale.LenientFactor(stance.Severity));
@@ -695,10 +819,15 @@ public static partial class EmpireLawSystem
     private static void ApplyScale(LawEnforcementContext context, List<PunishmentLevel> sentence, List<PunishmentLevel> grades,
         PenalRegime regime, LawStanceInfo stance)
     {
-        SentencingScaleInfo info = GetScale(context.Person, context.Realm, context);
+        // 虚拟族人按人物算(见 GetScale(PersonView))
+        SentencingScaleInfo info = context.Virtual
+            ? GetScale(context.Person, context.Realm, context)
+            : GetScale(context.Actor, context.Realm, context);
         context.Scale = info;
         context.RoyalKin = info.Royal;
-        context.Faction = context.Person?.GetFaction();
+        // 所属派系按人认(纯净地图下的数据官员按扩展数据记的派系，见 FactionPeople.FactionOf)
+        context.Faction = context.Virtual ? FactionPeople.FactionOf(context.Person, context.Realm?.GetEmpire())
+            : context.Actor?.GetFaction();
         int shift = info.Shift;
         int applied = 0;
         if (shift > 0 && Escalate(sentence, grades, context)) applied = 1;
@@ -790,20 +919,22 @@ public static partial class EmpireLawSystem
         if (info.Heir) context.DeposeHeir = true;
     }
 
-    // 宗人府议处的后事(施刑以后)：废储——储君之位另立，此人不再入继承人之列；废为庶人——不再算宗室，去爵
+    // 宗人府议处的后事(施刑以后)：废储——储君之位另立，此人不再入继承人之列；废为庶人——不再算宗室，去爵。
+    // 储君可以是没有实体的族谱人(立储不落成)：废储、废为庶人照族谱记，生平记进族谱；爵位只有实体身上的才去
     private static void ApplyRoyalCourt(LawEnforcementContext context)
     {
-        Person actor = context?.Person;
-        if (actor?.Record == null || !context.DeposeHeir && !context.StripRoyal) return;
-        PersonalClanIdentity identity = context.Identity ?? actor.GetPersonalIdentity();
+        if (context == null || !context.DeposeHeir && !context.StripRoyal) return;
+        Person actor = context.Actor?.Record != null ? context.Actor : null;
+        PersonalClanIdentity identity = context.Identity ?? actor?.GetPersonalIdentity();
+        if (actor == null && identity == null) return;
         Realm realm = RealmKingdom(context.Realm);
-        Person ruler = RealmRuler(context.Realm);
+        PersonView rulerPerson = RealmRulerPerson(context.Realm);
+        Person ruler = rulerPerson.Body;
         if (context.DeposeHeir && realm != null)
         {
             if (identity != null) identity.disinherited = true;
-            var data = realm.GetOrCreate();
-            if (data.designated_heir_id == actor.Key) data.designated_heir_id = -1L;
-            if (realm.GetHeir() == actor)
+            if (actor != null ? realm.IsDesignatedHeir(actor) : realm.IsDesignatedHeir(identity)) realm.ClearDesignatedHeir();
+            if (actor != null ? realm.IsHeir(actor) : realm.IsHeir(identity))
             {
                 realm.RemoveHeir();
                 realm.StartToChooseHeir();
@@ -813,12 +944,14 @@ public static partial class EmpireLawSystem
             Empire empire = RealmEmpire(context.Realm);
             if (empire != null) EventRecorder.Record(empire, text, actor, realm);
             else EventRecorder.Record(realm, text, actor);
-            BiographySystem.Note(actor, BiographySystem.Format("bio_heir_deposed_law", context.LawName), ruler);
+            string note = BiographySystem.Format("bio_heir_deposed_law", context.LawName);
+            if (actor != null) BiographySystem.Note(actor, note, ruler);
+            else PersonView.Of(identity).Note(note, relatedActorId: rulerPerson.Id, major: true);
         }
         if (context.StripRoyal && identity != null)
         {
             identity.stripped_royal = true;
-            ApplyStripPeerage(actor);
+            if (actor != null) ApplyStripPeerage(actor);
         }
     }
 
@@ -845,7 +978,7 @@ public static partial class EmpireLawSystem
                 if (state != null) state.grievance = Mathf.Min(100f, state.grievance + HardlineGrievance);
             }
             if (info.Royal) empire?.AddMandate(-2);
-            if (info.Tyrant) RealmRuler(context.Realm)?.AddTyrantValue(3);
+            if (info.Tyrant) RealmRulerPerson(context.Realm).AddTyrantValue(3);
             AddNote(context.Notes, "law_note_cost_hardline");
             LogService.LogInfo($"[律法][量刑] 硬判 {context.ActorName}：情面本可减 {-mercyShift} 等，实判 {info.Shift:+0;-0;0}，" +
                                $"派系怨望 +{HardlineGrievance}{(info.Royal ? "，正统 -2" : "")}");
@@ -862,10 +995,14 @@ public static partial class EmpireLawSystem
 
     // 血债宗室：这人亲手杀过几个本朝皇亲(与本朝君主同一宗，含支系)。按他生平里"手刃某某"那几笔回查——死者的死因记录写着
     // 凶手就是他，旧档里早先杀的也算得上(用户 2026-11-10 "都杀了皇室的亲人了这罪名呢")
-    public static int RoyalBloodDebt(Person actor, Realm kingdom)
+    public static int RoyalBloodDebt(Person actor, Realm kingdom) =>
+        RoyalBloodDebt(actor?.GetPersonalIdentity(), actor?.Record != null ? actor.Key : -1L, kingdom);
+
+    // 按族谱算(虚拟族人用它的旧单位编号：死因里记的凶手编号是他在地图上时的编号)
+    private static int RoyalBloodDebt(PersonalClanIdentity identity, long actorId, Realm kingdom)
     {
-        PersonalClanIdentity identity = actor?.GetPersonalIdentity();
-        SpecificClan royal = RealmRuler(kingdom)?.GetSpecificClan();
+        // 本朝君主按人认(没有实体的君主照族谱身份取宗族)
+        SpecificClan royal = RealmRulerIdentity(kingdom)?._specificClan ?? RealmRuler(kingdom)?.GetSpecificClan();
         if (identity?.personal_history == null || royal == null) return 0;
         var victims = new HashSet<long>();
         foreach (PersonalHistoryRecord record in identity.personal_history)
@@ -875,7 +1012,7 @@ public static partial class EmpireLawSystem
             if (victim == null || victim.is_alive || victim.id == identity.id ||
                 !SpecificClanManager.SameLineage(victim._specificClan, royal)) continue;
             bool killedByHim = victim.personal_history?.Any(death => death != null && death.event_key == BiographySystem.DeathKey &&
-                                                                     death.related_actor_id == actor.Key) == true;
+                                                                     death.related_actor_id == actorId) == true;
             if (killedByHim) victims.Add(record.related_actor_id);
         }
         return victims.Count;
@@ -885,20 +1022,28 @@ public static partial class EmpireLawSystem
     // 别的记杀人(十恶)，日后年审查出来按律论处；打仗阵前杀的不算(用户 2026-11-10 "都杀了皇室的亲人了这罪名呢")
     public static void OnNotableKilled(Person victim, Person killer)
     {
-        if (!Enabled || victim?.Record == null || killer?.Record == null || killer.IsGone() || !killer.Alive || killer == victim) return;
-        Realm realm = killer.Realm, home = victim.Realm;
+        if (victim?.Record == null || killer?.Record == null || killer == victim) return;
+        OnNotableKilled(PersonView.Of(killer), victim.Realm, RealmRuler(victim.Realm) == victim, victim.FullName());
+    }
+
+    // 按人(人物身故统一入口 PersonDeath 调；死者、凶手地图上有没有实体都行)：home 死者生前所在的国，ruler 死者是不是那一国之主。
+    // 凶手没有实体的按所在城的国、在任的按官职所属(见 FactionPeople.KingdomOf)，未发之罪记进族谱(见 RecordCrime(PersonView))
+    public static void OnNotableKilled(PersonView killer, Realm home, bool ruler, string victimName)
+    {
+        if (!Enabled || !killer.Alive) return;
+        Realm realm = killer.Body != null ? killer.Body.Realm : FactionPeople.KingdomOf(killer);
         if (realm?.Record == null || home?.Record == null || realm.IsGone() || home.IsGone()) return;
         bool sameRealm = realm == home || realm.IsInEmpire() && home.IsInEmpire() && realm.GetEmpire() == home.GetEmpire();
         if (!sameRealm || realm.IsAtWarWith(home)) return;
-        LawType crime = RealmRuler(home) == victim ? LawType.谋反 : LawType.杀人;
+        LawType crime = ruler ? LawType.谋反 : LawType.杀人;
         try
         {
-            if (killer.RecordCrime(crime))
-                LogService.LogInfo($"[律法][实事] {killer.FullName()} 杀 {victim.FullName()}(同朝、未交战)，记{crime}");
+            if (RecordCrime(killer, crime))
+                LogService.LogInfo($"[律法][实事] {killer.Name} 杀 {victimName}(同朝、未交战)，记{crime}");
         }
         catch (Exception exception)
         {
-            LogService.LogWarning($"[律法][实事] 给 {killer.FullName()} 记{crime}失败: {exception.Message}");
+            LogService.LogWarning($"[律法][实事] 给 {killer.Name} 记{crime}失败: {exception.Message}");
         }
     }
 
@@ -906,14 +1051,21 @@ public static partial class EmpireLawSystem
     // 记在离去那一国的君主身上。各处在确认已离开帝国后调用(用户 2026-11-10 "接着做"自立的判定)
     public static void NoteSecession(Realm kingdom)
     {
-        Person ruler = kingdom?.Record != null && !kingdom.IsGone() ? kingdom.Ruler : null;
-        if (ruler?.Record != null && !ruler.IsGone()) NoteDefiance(ruler, true);
+        // 记在国君的族谱身份上：按人认(没有实体的国君也记得上，见 KingdomRulers)
+        if (kingdom?.Record == null || kingdom.IsGone()) return;
+        PersonalClanIdentity identity = kingdom.RulerPerson().Identity;
+        if (identity != null) identity.law_secessions++;
     }
 
     // 起兵叛乱、拥兵自立记在首领的族谱身份上(叛逆砝码)：每场仗每位首领记一次(见 LawEvents.TrackRebelLeader)
-    public static void NoteDefiance(Person leader, bool secession)
+    public static void NoteDefiance(Person leader, bool secession) => NoteDefiance(leader?.GetPersonalIdentity(), secession);
+
+    // 按人记(没有实体的君主记在族谱身份上)
+    public static void NoteDefiance(PersonView leader, bool secession) =>
+        NoteDefiance(leader.Body != null ? leader.Body.GetPersonalIdentity() : leader.Identity, secession);
+
+    private static void NoteDefiance(PersonalClanIdentity identity, bool secession)
     {
-        PersonalClanIdentity identity = leader?.GetPersonalIdentity();
         if (identity == null) return;
         if (secession) identity.law_secessions++;
         else identity.law_rebellions++;
@@ -932,7 +1084,8 @@ public static partial class EmpireLawSystem
         if (commutable.Count == 0) return;
         float factor = GetLawStance(context.Realm).FineFactor;
         int cost = Mathf.RoundToInt(commutable.Sum(punishment => config.RansomCost[punishment]) * factor);
-        int money = context.Person?.Money ?? 0;
+        // 虚拟族人按钱包(见 PersonView.Money)
+        int money = context.Actor?.Money ?? (context.Virtual ? VirtualCash(context.Person) : 0);
         if (cost <= 0 || money < RansomMinWealth || cost > money * RansomMaxShare) return;
         foreach (PunishmentLevel punishment in commutable) sentence.Remove(punishment);
         context.RansomPaid = cost;
@@ -943,11 +1096,14 @@ public static partial class EmpireLawSystem
     private static void PayRansom(LawEnforcementContext context)
     {
         if (context == null || context.RansomPaid <= 0) return;
-        Person actor = context.Person;
-        int paid = Math.Min(context.RansomPaid, Math.Max(0, actor?.Money ?? 0));
+        Person actor = context.Actor;
+        // 虚拟族人从钱包出(见 PersonView.AddMoney)
+        bool virtualPerson = actor == null && context.Virtual;
+        int paid = Math.Min(context.RansomPaid, Math.Max(0, actor?.Money ?? (virtualPerson ? VirtualCash(context.Person) : 0)));
         context.RansomPaid = paid;
         if (paid <= 0) return;
-        actor.AddMoney(-paid);
+        if (virtualPerson) context.Person.AddMoney(-paid);
+        else actor.AddMoney(-paid);
         if (context.Realm != null && !context.Realm.IsGone()) context.Realm.AddMoney(paid, TreasuryCategory.Other);
     }
 

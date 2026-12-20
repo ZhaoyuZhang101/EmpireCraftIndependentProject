@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/OccupationPuppetSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Dependencies/OccupationPuppetSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -133,7 +133,6 @@ public static class OccupationPuppetSystem
             .FirstOrDefault(puppet => puppet.Capital != null && !puppet.Capital.IsGone() && Sphere(puppet.Capital) == sphere);
 
     // 把这些城交给占领者这一片的傀儡；这一片还没有的立一个。返回交出去几座
-#if EC_PENDING
     public static int Hand(Realm occupier, List<City> cities)
     {
         cities = cities.Where(city => city?.Record != null && !city.IsGone() && city.Realm != null &&
@@ -159,21 +158,19 @@ public static class OccupationPuppetSystem
         }
         return handed;
     }
-#endif
 
     // 立这一片的傀儡：最大的城(片里有帝国法理首府先取首府)作治所，从当地人里扶一个领头
     private static bool PolityLike(string name) =>
         name.EndsWith("政府") || name.EndsWith("边区") || name.EndsWith("邊區") || name.EndsWith("委员会") ||
         name.EndsWith("委員會") || name.Contains("军") || name.Contains("軍") || name.Contains("Government") || name.Contains("Council");
 
-#if EC_PENDING
     private static Realm Create(Realm occupier, List<City> cities)
     {
         EmpireCore core = cities[0].GetEmpireCore();
         City seat = cities.FirstOrDefault(city => core != null && core.GetCoreCapital() == city) ??
                     cities.OrderByDescending(PeaceTermRules.CityValue).First();
-        Person leader = Collaborator(seat, occupier);
-        if (leader == null) return null;
+        PersonView leader = Collaborator(seat, occupier);
+        if (!leader.Exists) return null;
         // 法理用了国名的(剧本里没写地区的国按国名立的法理，如"蒙古军政府")：改用法理首府、本城的名，免得叫"蒙古军政府自治政府"
         string region = seat.GetTitle()?.data?.name;
         if (string.IsNullOrWhiteSpace(region) || PolityLike(region)) region = seat.GetTitle()?.GetTitleProvinceName();
@@ -181,32 +178,39 @@ public static class OccupationPuppetSystem
         string name = string.Format(LM.Get("occupation_puppet_name"), region);
         Realm puppet = PuppetStateSystem.Found(occupier, seat, cities, leader, name);
         if (puppet == null) return null;
-        string text = string.Format(LM.Get("occupation_puppet_history"), occupier.GetKingdomName(), leader.FullName(), seat.GetCityName(),
+        string text = string.Format(LM.Get("occupation_puppet_history"), occupier.GetKingdomName(), leader.Name, seat.GetCityName(),
             puppet.GetKingdomName());
         EventRecorder.Record(occupier, text, leader);
         TranslateHelper.LogEventMessage(text, occupier);
         LogService.LogInfo($"[EmpireCraft][占领] {occupier.GetKingdomName()} 在 {seat.GetCityName()} 立傀儡 {puppet.GetKingdomName()}，{cities.Count} 城");
         return puppet;
     }
-#endif
 
     // 领头的本地人：城里本族的成年名人，奉行主国执政理念的先(见 PuppetStateSystem.MasterIdeology)，再按声望；
-    // 没有就从城里推举一位读书人(无小人模式)。立了傀儡以后领头人的理念照主国改(见 PuppetStateSystem.SyncIdeology)
-#if EC_PENDING
-    private static Person Collaborator(City seat, Realm occupier)
+    // 没有就从城里推举一位读书人(无小人模式；纯数据君主的世界里记一位新人入谱，不生成实体，见 PersonRecruit)。
+    // 立了傀儡以后领头人的理念照主国改(见 PuppetStateSystem.SyncIdeology)
+    private static PersonView Collaborator(City seat, Realm occupier)
     {
         string culture = CultureService.GetMainCulture(seat, initialize: false);
         PartyIdeology ideology = PuppetStateSystem.MasterIdeology(occupier);
         Person local = (seat.People ?? new List<Person>())
-            .Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && !actor.IsRuler() &&
+            .Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && !actor.IsRulerPerson() &&
                             actor.CanFoundCivKingdom() &&
                             CultureService.SameKin(CultureService.GetActorCulture(actor), culture))
             .OrderByDescending(actor => IdeologyPopulationSystem.Get(actor) == ideology ? 1 : 0)
-            .ThenByDescending(actor => CityPopulationSystem.IsNotable(actor) ? 1 : 0).ThenByDescending(actor => actor.Renown)
+            .ThenByDescending(actor => CityPopulationSystem.IsCourtFigure(actor) ? 1 : 0).ThenByDescending(actor => actor.Renown)
             .FirstOrDefault();
-        return local ?? (CityPopulationSystem.AbstractPopulationEnabled ? CityPopulationSystem.SpawnScholar(seat) : null);
+        if (local != null) return PersonView.Of(local);
+        if (!CityPopulationSystem.AbstractPopulationEnabled) return default;
+        if (KingdomFounding.Available(seat))
+        {
+            var recruit = PersonRecruit.Record(seat, PersonRecruit.Kind.Scholar);
+            return recruit == null ? default : PersonView.Of(recruit);
+        }
+        Person scholar = CityPopulationSystem.SpawnScholar(seat);
+        return scholar == null ? default : PersonView.Of(scholar);
+
     }
-#endif
 
     #endregion
 
@@ -222,7 +226,6 @@ public static class OccupationPuppetSystem
         Pending.Clear();
     }
 
-#if EC_PENDING
     public static void Tick()
     {
         EmpireWorld world = EmpireWorld.Current;
@@ -268,10 +271,8 @@ public static class OccupationPuppetSystem
             }
         }
     }
-#endif
 
     // 军管满 SettleMonths 个月的他国本土(这一方打下来的)：交给这一片的傀儡
-#if EC_PENDING
     private static void Settle(Realm realm)
     {
         if (!StateModernization.IsModernPower(realm)) return;
@@ -284,7 +285,6 @@ public static class OccupationPuppetSystem
         }).ToList();
         if (settled.Count > 0) Hand(realm, settled);
     }
-#endif
 
     #endregion
 }

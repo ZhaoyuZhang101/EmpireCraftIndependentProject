@@ -265,6 +265,8 @@ namespace EmpireCraft.EditorTools
         static void SetupWorld(FlatWorldApp app, FlatScrollNavigator nav, EmpireWorld core)
         {
             core.Activate();
+            // The bubble sits on the academy of a 3D town; on the flat street maps only pioneer towns have one.
+            FlatCityMaps(false);
             var realms = core.LiveRealms.Where(r => r.Capital != null && r.Capital.Alive).ToList();
             var specs = new[]
             {
@@ -522,8 +524,12 @@ namespace EmpireCraft.EditorTools
             return tex;
         }
 
+        static void FlatCityMaps(bool on) => typeof(FlatWorldApp).Assembly.GetType("Orbis.Flat.TownCivilizationDemo", true)
+            .GetField("FlatCityMaps", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).SetValue(null, on);
+
         static void Finish(string outDir, int exitCode)
         {
+            FlatCityMaps(true);
             SessionState.EraseString(Flag);
             SessionState.EraseBool(MapFlag);
             EditorApplication.update -= Step;

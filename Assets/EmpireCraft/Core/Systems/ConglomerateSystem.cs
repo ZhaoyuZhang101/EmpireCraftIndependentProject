@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ConglomerateSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Companies/ConglomerateSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -132,7 +132,7 @@ public static class ConglomerateSystem
     private static void Found(Empire empire, ConstitutionalEconomyState state)
     {
         var taken = new HashSet<long>(state.conglomerates.Select(house => house.clan_id));
-        long royal = empire.Emperor != null && !RepublicSystem.IsRepublic(empire) ? empire.Emperor.GetSpecificClan()?.id ?? -1L : -1L;
+        long royal = empire.HasEmperorPerson() && !RepublicSystem.IsRepublic(empire) ? FactionPeople.ClanOf(empire.EmperorPerson)?.id ?? -1L : -1L;
         bool Fit(SpecificClan clan) => clan != null && clan.Count > 0 && clan.id != royal && !taken.Contains(clan.id);
 
         // 本国有公司的照资本主义的路子走(见 CompanySystem)：工业时代还是自由竞争，起不了财阀；电气时代起，
@@ -147,14 +147,16 @@ public static class ConglomerateSystem
         {
             gentry = false;
             var candidates = new List<SpecificClan>();
-            void Add(Person actor)
+            // 首脑、议员按人认(纯净地图下多半没有实体，看族谱上的宗族)
+            void Add(PersonView person)
             {
-                SpecificClan clan = actor != null && !actor.IsGone() ? actor.GetSpecificClan() : null;
+                SpecificClan clan = person.Exists ? FactionPeople.ClanOf(person) : null;
                 if (Fit(clan) && !candidates.Contains(clan)) candidates.Add(clan);
             }
-            Add(ParliamentSystem.GetHeadOfGovernment(empire));
-            foreach (Person member in ParliamentSystem.GetRepresentatives(empire) ?? new List<Person>()) Add(member);
-            foreach (City city in ClaimPolicySystem.Cities(empire)) Add(city.Leader);
+            Add(ParliamentSystem.GetHeadOfGovernmentPerson(empire));
+            foreach (PersonView member in ParliamentSystem.GetRepresentativePeople(empire)) Add(member);
+            // 各城城主(纯净地图下是城官职上的纯数据人，见 CityLeaders)
+            foreach (City city in ClaimPolicySystem.Cities(empire)) Add(city.LeaderPerson());
             pick = candidates.OrderByDescending(clan => clan.Count).FirstOrDefault();
         }
         if (pick == null) return;
@@ -265,7 +267,8 @@ public static class ConglomerateSystem
         if (state?.conglomerates == null || state.conglomerates.Count == 0) return false;
         int year = GameClock.Year;
         if (OfficeCache.TryGetValue(empire.Key, out var cached) && cached.year == year) return cached.value;
-        long clan = ParliamentSystem.GetHeadOfGovernment(empire)?.GetSpecificClan()?.id ?? -1L;
+        PersonView head = ParliamentSystem.GetHeadOfGovernmentPerson(empire);
+        long clan = head.Exists ? FactionPeople.ClanOf(head)?.id ?? -1L : -1L;
         bool value = clan >= 0 && state.conglomerates.Any(house => house.clan_id == clan);
         OfficeCache[empire.Key] = (year, value);
         return value;
@@ -355,31 +358,38 @@ public static class ConglomerateSystem
         state.house_terms ??= new Dictionary<long, int>();
         state.political_houses ??= new List<long>();
         if (!ParliamentSystem.HasParliament(empire) && !RepublicSystem.IsRepublic(empire)) return;
-        Person head = ParliamentSystem.HasParliament(empire) ? ParliamentSystem.GetPrimeMinister(empire) : empire.Emperor;
+        // 首相按人认(纯净地图下多半没有实体)
+        PersonView head = ParliamentSystem.HasParliament(empire) ? ParliamentSystem.GetPrimeMinisterPerson(empire) : empire.EmperorPerson;
         state.house_counted ??= new List<long>();
-        if (head == null || head.IsGone() || state.house_counted.Contains(head.Key)) return;
-        state.house_counted.Add(head.Key);
+        if (!head.Exists || state.house_counted.Contains(head.Id)) return;
+        state.house_counted.Add(head.Id);
         if (state.house_counted.Count > 40) state.house_counted.RemoveAt(0);
-        SpecificClan clan = head.GetSpecificClan();
+        SpecificClan clan = FactionPeople.ClanOf(head);
         if (clan == null) return;
         state.house_terms.TryGetValue(clan.id, out int terms);
         state.house_terms[clan.id] = ++terms;
         if (terms < HouseTerms || state.political_houses.Contains(clan.id)) return;
         state.political_houses.Add(clan.id);
         string surname = !string.IsNullOrEmpty(clan.shi) ? clan.shi.TrimEnd('氏') : clan.name ?? "";
-        EventRecorder.RecordRoutine(empire, string.Format(LM.Get("political_house_history"), surname, terms, empire.GetEmpireFullName()), head);
+        PartyPeople.RecordRoutine(empire, string.Format(LM.Get("political_house_history"), surname, terms, empire.GetEmpireFullName()), head);
     }
 
     // 政治世家：出过几位政府首脑的宗族；门第甲乙等的大家族进了议会时代也算(累世公卿转成政治世家，见 GentrySystem.Commerce)
     public const float GentryHousePedigree = 55f;
 
-    public static bool IsPoliticalHouse(Empire empire, Person actor) =>
-        actor?.GetSpecificClan() is { } clan && (State(empire)?.political_houses?.Contains(clan.id) == true ||
-                                                 GentrySystem.IsGentry(clan) && clan.gentry_pedigree >= GentryHousePedigree);
+    public static bool IsPoliticalHouse(Empire empire, Person actor) => IsPoliticalClan(empire, actor?.GetSpecificClan());
 
-    // 党魁出自政治世家的党多得一点票(见 PartyFinanceSystem.VoteFactor)
+    // 同上，按人认(没有实体的看族谱上的宗族)
+    public static bool IsPoliticalHouse(Empire empire, PersonView person) =>
+        person.Exists && IsPoliticalClan(empire, FactionPeople.ClanOf(person));
+
+    private static bool IsPoliticalClan(Empire empire, SpecificClan clan) =>
+        clan != null && (State(empire)?.political_houses?.Contains(clan.id) == true ||
+                         GentrySystem.IsGentry(clan) && clan.gentry_pedigree >= GentryHousePedigree);
+
+    // 党魁出自政治世家的党多得一点票(见 PartyFinanceSystem.VoteFactor)：党魁按人认
     public static float VoteFactor(Empire empire, FixedFaction party) =>
-        IsPoliticalHouse(empire, party?.GetLeader()) ? HouseVote : 1f;
+        IsPoliticalHouse(empire, party?.GetLeaderPerson() ?? default) ? HouseVote : 1f;
 
     // 界面用：各政治世家的姓氏与出过几位首脑
     public static List<(string name, int terms)> Houses(Empire empire)

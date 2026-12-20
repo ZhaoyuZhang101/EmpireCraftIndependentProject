@@ -111,6 +111,12 @@ public class WorldMapWildSave
     // 本剧本开无人区(见 WorldMapEra.own_wilderness)：随存档，这一局一直开着；照原图归城的地块 → 那座城
     public bool own_wild;
     public Dictionary<int, long> city_claims;
+    // 化外之地(见 WorldMapWilderness.SetFrontier)：开局设成中立无人区的地块，挨着的国家进了近代放开后清空
+    public List<int> frontier;
+    public bool ShouldSerializefrontier() => frontier is { Count: > 0 };
+    // 已经设成中立无人区了(没设上就存了档的，读档后头一回挂法理时补设)
+    public bool frontier_applied;
+    public bool ShouldSerializefrontier_applied() => frontier_applied;
 }
 
 public static class WorldMapWilderness
@@ -201,7 +207,37 @@ public static class WorldMapWilderness
     {
         if (zone == null || city?.Record == null || city.IsGone() || BoundedAnchor(zone) || _state?.anchors == null ||
             !_state.anchors.ContainsKey(zone.Index)) return;
+        if (_state.anchors[zone.Index] == city.Key) return;
         _state.anchors[zone.Index] = city.Key;
+        _anchorEdits++;
+    }
+
+    // 无人区"照指定不动"(见 WildernessSystem.ClaimFixed)与挂法理依据的剧本数据换没换过：剧本、史实归属、地方辖境、州府锚点、
+    // 刷给城的地块、剧本笔刷各表换了张、添了键，或锚点改跟了别的城，这个数就变(无人区按事件改时据此决定沿不沿用上一核，见 WildernessSystem)
+    private static int _anchorEdits;
+
+    internal static long InputsStamp()
+    {
+        unchecked
+        {
+            long stamp = 1_469_598_103_934_665_603L;
+            void Mix(object table, int count)
+            {
+                long value = (table == null ? 0L : (global::System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(table) + 1L) * 31L) + count;
+                stamp = (stamp ^ value) * 1_099_511_628_211L;
+            }
+            Mix(_state, 0);
+            Mix(_frame, 0);
+            Mix(_state?.owners, _state?.owners?.Count ?? 0);
+            Mix(_state?.regional, _state?.regional?.Count ?? 0);
+            Mix(_state?.anchors, _state?.anchors?.Count ?? 0);
+            Mix(_state?.bounded_anchors, _state?.bounded_anchors?.Count ?? 0);
+            Mix(_cityClaims, _cityClaims?.Count ?? 0);
+            Mix(_painted, _painted?.Count ?? 0);
+            Mix(_paintKeys, _paintKeys?.Count ?? 0);
+            Mix(null, _anchorEdits);
+            return stamp;
+        }
     }
 
     internal static void CaptureTerritory(IEnumerable<City> cities)
@@ -370,6 +406,7 @@ public static class WorldMapWilderness
         _ownWild = saved.own_wild;
         SetCityClaims(saved.city_claims);
         _state = saved;
+        _frontierPending = saved.frontier is { Count: > 0 } && !saved.frontier_applied;
         Bind();
         if (_painted != null || _neutral != null || _state?.regional is { Count: > 0 } || NeedsBoundaryRepair) WildernessSystem.RequestReattach();
     }
@@ -406,6 +443,10 @@ public static class WorldMapWilderness
         _paintTitles = null;
         _painted = null;
         _neutral = null;
+        _frontierPending = false;
+        _frontierYear = int.MinValue;
+        _frontierSet = null;
+        _frontierSetOf = null;
         _kept = null;
         _ownWild = false;
         _cityClaims = null;
@@ -557,6 +598,77 @@ public static class WorldMapWilderness
         float reach = JitterZones * 8f * _degrees;
         lon += (SmoothBorders.BorderNoise(zone.X * 4, zone.Y * 4, 7717) - 0.5f) * 2f * reach;
         lat += (SmoothBorders.BorderNoise(zone.X * 4, zone.Y * 4, 8831) - 0.5f) * 2f * reach;
+    }
+
+    // 每块地落在哪些单元的范围里(只看经纬度与取样噪声，不看类型与归属)。用户 2026-11-28 嫌无人区挂法理一次近一秒：
+    // 认领时每走一块邻地都问一遍"是不是剧本定死的"(见 WildernessSystem.ClaimFixed)，每问一遍把时代文件的史实单元
+    // 逐个比方框与圆点、一次还比两遍。单元的形状、地块的经纬度都不会变，按地块记一次就够；换了范围或大小(见 Bind)作废
+    private static WorldMapWildUnit[][] _coverOf;
+    private static WorldMapFrame _coverFrame;
+    private static float _coverBottom, _coverDegrees;
+
+    private static WorldMapWildUnit[] CoverOf(Cell zone)
+    {
+        if (_coverFrame != _frame || _coverBottom != _bottom || _coverDegrees != _degrees)
+        {
+            _coverOf = null;
+            _coverFrame = _frame;
+            _coverBottom = _bottom;
+            _coverDegrees = _degrees;
+        }
+        int id = zone.Index;
+        if (id >= 0 && _coverOf != null && id < _coverOf.Length && _coverOf[id] != null) return _coverOf[id];
+        LonLat(zone, out float lon, out float lat);
+        Jitter(zone, ref lon, ref lat);
+        List<WorldMapWildUnit> found = null;
+        foreach (WorldMapWildUnit unit in _unitById.Values)
+            if (Covers(unit, lon, lat)) (found ??= new List<WorldMapWildUnit>()).Add(unit);
+        WorldMapWildUnit[] cover = found?.ToArray() ?? Array.Empty<WorldMapWildUnit>();
+        if (id < 0) return cover;
+        if (_coverOf == null || id >= _coverOf.Length)
+        {
+            int size = Math.Max(id + 1, EmpireWorld.Current?.Zones?.All?.Count ?? 0);
+            Array.Resize(ref _coverOf, size);
+        }
+        return _coverOf[id] = cover;
+    }
+
+    // 盖得住这块地、又写了史实归属的单元(归属表的键，次序同归属表)。归属表只在开局定都城时添键、读档时整张换，
+    // 所以按表本身与键数作废；单元的范围作废时(见 CoverOf)一并作废。一张表 97 个单元，以前每问一块地都把整张表过一遍
+    private static string[][] _ownerKeysOf;
+    private static Dictionary<string, long> _ownerKeysTable;
+    private static int _ownerKeysCount;
+    private static WorldMapWildUnit[][] _ownerKeysCover;
+
+    private static string[] OwnerKeysOf(Cell zone)
+    {
+        WorldMapWildUnit[] cover = CoverOf(zone);
+        if (_ownerKeysTable != _state.owners || _ownerKeysCount != _state.owners.Count || _ownerKeysCover != _coverOf)
+        {
+            _ownerKeysOf = null;
+            _ownerKeysTable = _state.owners;
+            _ownerKeysCount = _state.owners.Count;
+            _ownerKeysCover = _coverOf;
+        }
+        int id = zone.Index;
+        if (id >= 0 && _ownerKeysOf != null && id < _ownerKeysOf.Length && _ownerKeysOf[id] != null) return _ownerKeysOf[id];
+        string[] keys;
+        if (cover.Length == 0) keys = Array.Empty<string>();
+        else
+        {
+            List<string> found = null;
+            foreach (KeyValuePair<string, long> pair in _state.owners)
+                if (_unitById.TryGetValue(pair.Key, out WorldMapWildUnit unit) && Array.IndexOf(cover, unit) >= 0)
+                    (found ??= new List<string>()).Add(pair.Key);
+            keys = found?.ToArray() ?? Array.Empty<string>();
+        }
+        if (id < 0) return keys;
+        if (_ownerKeysOf == null || id >= _ownerKeysOf.Length)
+        {
+            int size = Math.Max(id + 1, EmpireWorld.Current?.Zones?.All?.Count ?? 0);
+            Array.Resize(ref _ownerKeysOf, size);
+        }
+        return _ownerKeysOf[id] = keys;
     }
 
     private static void LonLat(Cell zone, out float lon, out float lat)
@@ -859,6 +971,111 @@ public static class WorldMapWilderness
     {
         ResolvePaint();
         if (WildernessSystem.Regions.Count > 0) ApplyNeutral();
+        if (WildernessSystem.Regions.Count > 0) ApplyFrontier();
+    }
+
+    // 化外之地：哪块法理范围都不在的陆地(见 WorldMapScenario.MarkFrontier)，开局设成中立无人区——不挂法理、不认领、不开发；
+    // 挨着它的国家里有进了近代的(国界划定)就整片放开，之后照普通无人区认领、开发。地块记在存档里，放开后清空
+    private static bool _frontierPending;
+    private static int _frontierYear = int.MinValue;
+
+    public static void SetFrontier(IEnumerable<int> zones)
+    {
+        if (_state == null) return;
+        _state.frontier = zones?.OrderBy(id => id).ToList();
+        if (_state.frontier is not { Count: > 0 })
+        {
+            _state.frontier = null;
+            return;
+        }
+        _state.frontier_applied = false;
+        _frontierPending = true;
+        WildernessSystem.RequestReattach();
+    }
+
+    private static void ApplyFrontier()
+    {
+        if (!_frontierPending) return;
+        _frontierPending = false;
+        if (_state?.frontier == null) return;
+        int count = WildernessSystem.SetNeutralZones(_state.frontier, true);
+        _state.frontier_applied = true;
+        LogService.LogInfo($"[EmpireCraft][世界地图] 化外之地：{_state.frontier.Count} 块里 {count} 块设成中立无人区");
+    }
+
+    // 还没放开的化外之地(没划进无人区的零碎地块也算)：城不往里扩(见 CityExpansionPatch.CanAddZone)
+    private static HashSet<int> _frontierSet;
+    private static List<int> _frontierSetOf;
+
+    internal static bool IsFrontier(Cell zone)
+    {
+        List<int> list = _state?.frontier;
+        if (list == null || zone == null) return false;
+        if (!ReferenceEquals(list, _frontierSetOf))
+        {
+            _frontierSet = new HashSet<int>(list);
+            _frontierSetOf = list;
+        }
+        return _frontierSet.Contains(zone.Index);
+    }
+
+    // 每年看一次：进了近代的国家，从它挨着化外之地的城往里 FrontierReach 块以内的放开；城往里扩了、建了新城，来年接着往里放。
+    // 没进近代的国家挨着的照旧不放
+    private const int FrontierReach = 10;
+
+    internal static void TickFrontier()
+    {
+        if (_state?.frontier == null || _frontierPending || EmpireWorld.Current == null) return;
+        int year = GameClock.Year;
+        if (year == _frontierYear) return;
+        _frontierYear = year;
+        bool any = false;
+        foreach (Realm kingdom in EmpireWorld.Current.LiveRealms)
+            if (kingdom?.Record != null && !kingdom.IsGone() && ModernStability.IsModern(kingdom))
+            {
+                any = true;
+                break;
+            }
+        if (!any) return;
+        List<Cell> all = EmpireWorld.Current.Zones?.All;
+        if (all == null) return;
+        var left = new Dictionary<int, Cell>();
+        var wanted = new HashSet<int>(_state.frontier);
+        foreach (Cell zone in all)
+            if (zone != null && wanted.Contains(zone.Index)) left[zone.Index] = zone;
+        // 从挨着近代国家的城的地块起，一圈圈往里
+        var depth = new Dictionary<int, int>();
+        var queue = new Queue<Cell>();
+        Realm opener = null;
+        foreach (Cell zone in left.Values)
+            foreach (Cell next in zone.NeighboursAll ?? Array.Empty<Cell>())
+            {
+                Realm owner = next?.City?.Realm;
+                if (owner == null || owner.IsGone() || !ModernStability.IsModern(owner)) continue;
+                depth[zone.Index] = 1;
+                queue.Enqueue(zone);
+                opener ??= owner;
+                break;
+            }
+        if (queue.Count == 0) return;
+        while (queue.Count > 0)
+        {
+            Cell zone = queue.Dequeue();
+            int at = depth[zone.Index];
+            if (at >= FrontierReach) continue;
+            foreach (Cell next in zone.NeighboursAll ?? Array.Empty<Cell>())
+            {
+                if (next == null || depth.ContainsKey(next.Index) || !left.ContainsKey(next.Index)) continue;
+                depth[next.Index] = at + 1;
+                queue.Enqueue(next);
+            }
+        }
+        var opened = depth.Keys.ToList();
+        var kept = _state.frontier.Where(id => !depth.ContainsKey(id)).ToList();
+        int count = WildernessSystem.SetNeutralZones(opened, false);
+        _state.frontier = kept.Count > 0 ? kept : null;
+        WildernessSystem.RequestReattach();
+        LogService.LogInfo($"[EmpireCraft][世界地图] {opener.Name} 等进了近代，挨着的化外之地放开 {opened.Count} 块(其中中立无人区 {count} 块)，还剩 {kept.Count} 块");
     }
 
     // 刷了永久中立的：盖到的那几片设为永久中立区(头一回划区挂法理时，这时各片已划好)，设过就清掉
@@ -943,19 +1160,21 @@ public static class WorldMapWilderness
         if (_state.owners.Count == 0 || !EnsureUnits()) return null;
         string kind = KindKey(WildernessSystem.KindOf(zone));
         if (kind == null) return null;
-        LonLat(zone, out float lon, out float lat);
-        Jitter(zone, ref lon, ref lat);
+        // 落在哪些写了归属的单元里按地块记着(见 OwnerKeysOf)：一个都不在的直接没有；在的只看这几个，次序同归属表，挑法照旧
+        string[] keys = OwnerKeysOf(zone);
+        if (keys.Length == 0) return null;
         WorldMapWildUnit best = null;
         KingdomTitle chosen = null;
-        foreach (KeyValuePair<string, long> pair in _state.owners)
+        foreach (string key in keys)
         {
-            if (!_unitById.TryGetValue(pair.Key, out WorldMapWildUnit unit) || !unit.kinds.Contains(kind) || !Covers(unit, lon, lat)) continue;
+            WorldMapWildUnit unit = _unitById[key];
+            if (!unit.kinds.Contains(kind)) continue;
             if (best != null && unit.Area >= best.Area) continue;
-            KingdomTitle title = ModClass.KINGDOM_TITLE_MANAGER?.Get(pair.Value);
+            KingdomTitle title = ModClass.KINGDOM_TITLE_MANAGER?.Get(_state.owners[key]);
             if (title == null || title.IsGone())
             {
                 // 首都法理消失后，仍存续的明确地方辖境不跟着失效。
-                title = _state.regional != null && _state.regional.TryGetValue(pair.Key, out long local)
+                title = _state.regional != null && _state.regional.TryGetValue(key, out long local)
                     ? ModClass.KINGDOM_TITLE_MANAGER?.Get(local) : null;
                 if (title == null || title.IsGone()) continue;
             }

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SouthernRetreatSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/SouthernRetreatSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using System.Linq;
@@ -49,7 +49,6 @@ public static class SouthernRetreatSystem
     }
 
     // 每月看一次(见 Empire.update)
-#if EC_PENDING
     public static void Check(Empire empire)
     {
         if (empire?.data == null || EmpireWorld.Current == null || empire.IsGone() || empire.IsArchived()) return;
@@ -111,7 +110,7 @@ public static class SouthernRetreatSystem
         // 打着为明复仇的旗号、与朝廷罢兵期间不结成(清军入关先打顺，次年南下才与南明开战)
         if (invader == null || !FrontSystem.Hostile(core, invader)) return;
         int cities = empire.kingdoms_list.Where(Alive).Sum(kingdom => kingdom.Cities?.Count ?? 0);
-        bool successor = empire.Emperor != null && !empire.Emperor.IsGone() || core.HasHeir();
+        bool successor = empire.HasEmperorPerson() || core.HasHeir();
         if (!SouthernRetreatRules.Triggers(holdsCapital, holdsThird, successor, cities, since)) return;
         data.southern_retreat_at = now;
         data.southern_ming_invader = invader.Key;
@@ -122,13 +121,12 @@ public static class SouthernRetreatSystem
         string text = holdsCapital
             ? string.Format(LM.Get("southern_retreat_history"), invader.GetKingdomName(), capital.GetCityName(), empire.GetEmpireFullName())
             : string.Format(LM.Get("southern_retreat_third"), invader.GetKingdomName(), empire.GetEmpireFullName());
-        EventRecorder.Record(empire, text, empire.Emperor, core);
+        EventRecorder.Record(empire, text, empire.EmperorPerson, core);
         TranslateHelper.LogEventMessage(text, core);
         LogService.LogInfo($"[EmpireCraft][南明] {empire.GetEmpireFullName()}：{invader.GetKingdomName()} " +
                            $"{(holdsCapital ? "据京师 " + capital.GetCityName() : "据天下三分之一")}，朝廷在 {core.Capital.GetCityName()}，" +
                            $"{cities} 城，正统 {empire.Legitimacy}，积弊 {DynasticCycleSystem.GetPressure(empire):0}");
     }
-#endif
 
     // 南方反过本朝、从本朝分出去的同族政权来投：都城在入侵者都城以南，不是入侵者一边的(成员、朝贡、附庸、同盟)，
     // 国力比朝廷小、朝廷够得着；按入侵者的压力掷机会，一年至多 RallyMaxPerYear 家

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RealmNamingSystem.Huaxia.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Naming/RealmNamingSystem.Huaxia.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -128,7 +128,7 @@ public static partial class RealmNamingSystem
     private static EmpireFoundingNameChoice SelectRestorationName(Empire empire, Realm kingdom, EmpireCore dominion,
         EmpireCore riseCore)
     {
-        SpecificClan house = RestorationHouse(kingdom.Ruler, empire);
+        SpecificClan house = RestorationHouse(RulerPersonText.ClanOf(kingdom.RulerPerson()), empire);
         if (house == null) return null;
         string name = EmpireCoreManager.NormalizeCoreName(house.empire_name);
         if (string.IsNullOrWhiteSpace(name)) return null;
@@ -153,9 +153,12 @@ public static partial class RealmNamingSystem
     }
 
     // 复国之家：国君的宗族，没有帝国记录就沿分家往上找；那一朝须已亡、本世系眼下没在别处称帝
-    public static SpecificClan RestorationHouse(Person king, Empire founding = null)
+    public static SpecificClan RestorationHouse(Person king, Empire founding = null) =>
+        RestorationHouse(king?.GetSpecificClan(), founding);
+
+    // 按宗族(国君没有实体时取族谱身份上的宗族，见 RulerPersonText.ClanOf)
+    public static SpecificClan RestorationHouse(SpecificClan clan, Empire founding = null)
     {
-        SpecificClan clan = king?.GetSpecificClan();
         SpecificClan house = null;
         var visited = new HashSet<long>();
         for (SpecificClan current = clan; current != null && visited.Add(current.id);
@@ -184,24 +187,25 @@ public static partial class RealmNamingSystem
         if (!Enabled || empire?.data == null ||
             empire.data.name_source != SourceEmpireTitle && empire.data.name_source != SourceRestoration) return null;
         string own = EmpireCoreManager.NormalizeCoreName(empire.GetEmpireName());
-        bool Taken(string name) => EmpireCoreManager.EmpireCores.Values.Any(core =>
-            core != null && string.Equals(CoreName(core), name, StringComparison.Ordinal));
-        if (!Taken(own)) return null;
+        if (!CoreNameTaken(own)) return null;
         // 不再拿都城名给帝国法理起名：后来绑上这个法理的国家国号就成了城名(用户 2026-11-08 "这种应该是绝对避免的")
         KingdomTitle main = empire.CoreKingdom?.GetMainTitle();
         string title = EmpireCoreManager.NormalizeCoreName(main?.data?.name);
-        return !string.IsNullOrWhiteSpace(title) && !Taken(title) && !PlaceTitle(main) ? title : null;
+        return !string.IsNullOrWhiteSpace(title) && !CoreNameTaken(title) && !PlaceTitle(main) ? title : null;
     }
+
+    // 已有帝国法理叫这个名字(新建、改名的帝国法理不与它重名)
+    public static bool CoreNameTaken(string name) => EmpireCoreManager.EmpireCores.Values.Any(core =>
+        core != null && string.Equals(CoreName(core), name, StringComparison.Ordinal));
 
     // 帝国绑完法理(EmpireManager.NewEmpire 末尾)：开国之君的宗族补记祖上帝国法理
     public static void OnEmpireBound(Empire empire, Realm founder)
     {
-        SpecificClanRemember(founder?.Ruler, empire);
+        SpecificClanRemember(RulerPersonText.ClanOf(founder.RulerPerson()), empire);
     }
 
-    private static void SpecificClanRemember(Person king, Empire empire)
+    private static void SpecificClanRemember(SpecificClan clan, Empire empire)
     {
-        var clan = king?.GetSpecificClan();
         if (clan == null || !clan.HasHistoryEmpire()) return;
         if (!string.Equals(clan.empire_name, empire.GetEmpireName(), StringComparison.Ordinal)) return;
         RememberAncestralCore(clan, empire);
@@ -223,8 +227,8 @@ public static partial class RealmNamingSystem
         if (!PendingAncestral.TryGetValue(empire.data.id, out string ancestral)) return;
         PendingAncestral.Remove(empire.data.id);
         string text = empire.data.founding_prefix == RealmNameRules.Later
-            ? string.Format(LM.Get("realm_restoration_same_history"), empire.Emperor?.FullName() ?? "", ancestral, empire.GetEmpireFullName())
-            : string.Format(LM.Get("realm_restoration_history"), empire.Emperor?.FullName() ?? "", ancestral,
+            ? string.Format(LM.Get("realm_restoration_same_history"), empire.EmperorPerson.Name, ancestral, empire.GetEmpireFullName())
+            : string.Format(LM.Get("realm_restoration_history"), empire.EmperorPerson.Name, ancestral,
                 LM.Get(empire.data.founding_prefix), empire.GetEmpireFullName());
         EventRecorder.Record(empire, text);
     }
@@ -260,17 +264,19 @@ public static partial class RealmNamingSystem
     }
 
     // 每年(帝国年度结算，见 ConstitutionalEconomySystem)
-#if EC_PENDING
     public static void Yearly(Empire empire)
     {
         if (empire?.data == null || empire.IsGone() || empire.IsArchived() || empire.CoreKingdom == null) return;
         try
         {
             if (Enabled) YearlyHuaxia(empire);
-            if (Enabled) YearlyContest(empire);
-            if (Enabled) YearlyUniversal(empire);
-            YearlyModern(empire);
-            MultiCapitalSystem.Yearly(empire);
+            if (Enabled)
+                using (FrameProfiler.Measure("国名·同名相争")) YearlyContest(empire);
+            if (Enabled)
+                using (FrameProfiler.Measure("国名·普世之名")) YearlyUniversal(empire);
+            using (FrameProfiler.Measure("国名·天下之名")) YearlyModern(empire);
+            DynastyNaming.YearlyMultiethnic(empire);
+            using (FrameProfiler.Measure("国名·多京")) MultiCapitalSystem.Yearly(empire);
             SyncCoercionClaim(empire);
         }
         catch (Exception exception)
@@ -278,6 +284,5 @@ public static partial class RealmNamingSystem
             LogService.LogWarning($"[EmpireCraft][天下之名] 年度结算失败: {exception.Message}");
         }
     }
-#endif
 }
 }

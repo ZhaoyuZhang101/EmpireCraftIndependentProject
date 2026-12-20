@@ -21,8 +21,30 @@ namespace EmpireCraft.Core
 //     对方是三城以内的小国，DeterChance 的机会当场称臣(附庸或朝贡，见 SmallStateSubmissionSystem.Submit)，仗不打了；
 //   · 集结的兵过十万的记一笔大事，开战后主将用最高一档的官名(见 WarCommandSystem.TitleKey)。
 //   不在军团模式、与目标不接壤(跨海)、以战养战的起义军：照旧当场开战。定下的目标存在王国数据里，读档接着集结。
+// 铺到各处主动对外开战(用户 2026-12-08 "铺到全部开战"，照钢铁雄心"开战前军队提前集结在战线")：统一战争与共主平定、
+//   谋求统一、逼冕、霸主讨不庭与伐僭越、战国兼并、攘夷、军阀混战里中央与雄主的统一之战、两帝争正统、圣战(十字军、
+//   改革运动的圣战、朝堂的圣战决议)、讨伐脱离的朝贡国、讨伐不赴会的部落、澳宋的攻略，都改走 Declare。
+//   · 这些入口开战后各有各的善后(战争类型、目标、战名、记事、记账)，不能在开战总入口(WarReachPatch)一刀拦下：
+//     多数是每年掷骰起意、现挑目标，拦下后不会原样再来。所以各处把善后交进来(after)，真开战那一刻才做；
+//     善后只在内存里，读档后丢了的照存下的类型、目标开战(少了战名、记事)；
+//   · 已经在打仗的国不集结(军队已经动员、在别的战线上，陈不了兵)，照旧当场开战；集结途中被别国打上门的不再等，当月出师；
+//   · 集结期间每月看还打不打：各处原来过不过宣战闸(WarGate)不一样，照 Gate 分；
+//   · 突然动手的不集结，照旧当场开战：游牧劫掠、草场之争与反目、诸镇火并、战国大名混战、僭号称帝与两朝分立、
+//     帝国内部执行禁令、各类起兵叛乱、剧本点名的仗、神力与外交面板里开的仗。
 public static class WarMuster
 {
+    // 集结期间每月按哪道闸看还打不打：Full 过宣战闸(WarGate.CanDeclare)；OwnTributary 同上、但自己的朝贡国照打(共主平定)；
+    // Law 只看世界法则(发起的那一处原来就不过宣战闸：同一帝国里的诸侯互伐、有自己的停战规矩的)
+    public enum Gate
+    {
+        Full,
+        OwnTributary,
+        Law
+    }
+
+    // 真开战那一刻的善后(见类头)
+    private static readonly Dictionary<long, Action<War>> After = new();
+
     private const float FilledShare = 0.6f, WideEdge = 1f, AbortEdge = 0.5f, DeterEdge = 4f, DeterChance = 0.5f;
     private const int MaxWaitMonths = 10, WideAfterMonths = 2, DeterMaxCities = 3;
     public const float GrandHost = 100000f;
@@ -35,6 +57,7 @@ public static class WarMuster
     {
         Active.Clear();
         Follower.Clear();
+        After.Clear();
     }
 
     private static bool Alive(Realm kingdom) => kingdom?.Record != null && !kingdom.IsGone();
@@ -69,15 +92,18 @@ public static class WarMuster
 
     // 朝议定下要打：军团模式下先集结，返回 true 表示受理了(当场开战或开始集结)。
     // announce：开战时走带通告的入口(startWar)，否则直接立战(newWar)，同各诉求原先的写法
+    // after：真开战那一刻的善后，给了就全归它(战争类型、目标、战名、记事)，type、goal 只在读档丢了它时兜底；
+    // gate：集结期间每月按哪道闸看还打不打；deter：许不许对方闻大军压境称臣(圣战、逼冕不许)
     public static bool Declare(Realm attacker, Realm target, EmpireWarType type, WarGoal goal = WarGoal.None,
-        bool locked = false, bool announce = true)
+        bool locked = false, bool announce = true, Action<War> after = null, Gate gate = Gate.Full, bool deter = true)
     {
         if (!Alive(attacker) || !Alive(target) || attacker == target || attacker.IsAtWarWith(target)) return false;
-        if (!CorpsSystem.Enabled || CorpsSystem.Insurgent(attacker) || !Borders(attacker, target))
-            return Start(attacker, target, type, goal, locked, announce) != null;
         var data = attacker.GetOrCreate();
         // 已经在为别的仗集结：不换目标
         if (data.muster_target_id >= 0 && Alive(EmpireWorld.Current.RealmByKey(data.muster_target_id))) return false;
+        // 已经在打仗的国陈不了兵(军队在别的战线上)：当场开战
+        if (!CorpsSystem.Enabled || CorpsSystem.Insurgent(attacker) || attacker.HasEnemies() || !Borders(attacker, target))
+            return Start(attacker, target, type, goal, locked, announce, after, after != null) != null;
         data.muster_target_id = target.Key;
         data.muster_since = GameClock.Now;
         data.muster_war_type = (int)type;
@@ -85,6 +111,11 @@ public static class WarMuster
         data.muster_goal_locked = locked;
         data.muster_announce = announce;
         data.muster_wide = false;
+        data.muster_custom = after != null;
+        data.muster_gate = (int)gate;
+        data.muster_no_deter = !deter;
+        if (after != null) After[attacker.Key] = after;
+        else After.Remove(attacker.Key);
         Active[attacker.Key] = Followers(attacker, target);
         RebuildFollowers();
         City at = Staging(attacker, target);
@@ -93,13 +124,27 @@ public static class WarMuster
         return true;
     }
 
-    private static War Start(Realm attacker, Realm target, EmpireWarType type, WarGoal goal, bool locked, bool announce)
+    // custom：发起的那一处自己做善后(after)；读档丢了 after 的，存下的类型不是"无"才设(那几处原来就不设类型)
+    private static War Start(Realm attacker, Realm target, EmpireWarType type, WarGoal goal, bool locked, bool announce,
+        Action<War> after = null, bool custom = false)
     {
         War war = announce
             ? EmpireWorld.Current.StartWar(attacker, target, WarKinds.Normal)
             : EmpireWorld.Current.StartWar(attacker, target, WarKinds.Normal);
-        if (war == null) return null;
-        war.SetEmpireWarType(type);
+        if (war?.Record == null) return null;
+        if (after != null)
+        {
+            try
+            {
+                after(war);
+            }
+            catch (Exception exception)
+            {
+                LogService.LogWarning($"[EmpireCraft][集结] {attacker.GetKingdomName()} 向 {target.GetKingdomName()} 开战后的善后失败: {exception.Message}");
+            }
+            return war;
+        }
+        if (!custom || type != EmpireWarType.None) war.SetEmpireWarType(type);
         if (goal != WarGoal.None) WarGoalSystem.Preset(war, goal);
         if (locked) war.GetOrCreate().war_goal_locked = true;
         return war;
@@ -173,6 +218,7 @@ public static class WarMuster
         data.muster_since = -1d;
         data.muster_wide = false;
         Active.Remove(kingdom.Key);
+        After.Remove(kingdom.Key);
         RebuildFollowers();
     }
 
@@ -209,15 +255,18 @@ public static class WarMuster
         var data = kingdom.GetOrCreate();
         if (data.muster_target_id < 0)
         {
+            After.Remove(kingdom.Key);
             if (Active.Remove(kingdom.Key)) RebuildFollowers();
             return;
         }
+        After.TryGetValue(kingdom.Key, out Action<War> after);
+        bool custom = data.muster_custom;
         Realm target = EmpireWorld.Current.RealmByKey(data.muster_target_id);
         var type = (EmpireWarType)data.muster_war_type;
         var goal = (WarGoal)Math.Max(0, data.muster_goal);
         string name = kingdom.GetKingdomName(), targetName = target?.GetKingdomName() ?? "";
         // 目标没了、已经打起来了、和约或盟约不许打、自己已经顾不上：作罢
-        if (!Alive(target) || kingdom.IsAtWarWith(target) || !WarGate.CanDeclare(kingdom, target) ||
+        if (!Alive(target) || kingdom.IsAtWarWith(target) || !StillAllowed(kingdom, target, (Gate)data.muster_gate) ||
             WarSituation.Overstretched(kingdom) || CorpsSystem.Unpaid(kingdom))
         {
             if (Alive(target) && !kingdom.IsAtWarWith(target))
@@ -228,7 +277,7 @@ public static class WarMuster
         if (!CorpsSystem.Enabled)
         {
             Clear(kingdom);
-            Start(kingdom, target, type, goal, data.muster_goal_locked, data.muster_announce);
+            Start(kingdom, target, type, goal, data.muster_goal_locked, data.muster_announce, after, custom);
             return;
         }
         List<Realm> followers = Active[kingdom.Key] = Followers(kingdom, target);
@@ -236,7 +285,9 @@ public static class WarMuster
         int months = data.muster_since < 0d || GameClock.Now < data.muster_since ? 0 : GameClock.MonthsSince(data.muster_since);
         float host = Host(kingdom, followers), theirs = Strength(target);
         bool ready = months >= 1 && WarReadinessSystem.Ready(new[] { kingdom }.Concat(followers), FilledShare);
-        if (!ready && months < MaxWaitMonths)
+        // 集结途中被别国打上门(已经在打仗，陈不了兵了)：不再等，当月照仓促出师的规矩办
+        bool embattled = months >= 1 && kingdom.HasEnemies();
+        if (!ready && !embattled && months < MaxWaitMonths)
         {
             // 就近的兵不够看：范围翻倍、京师的军也上
             if (!data.muster_wide && months >= WideAfterMonths && host < theirs * WideEdge)
@@ -254,14 +305,21 @@ public static class WarMuster
             LogService.LogInfo($"[EmpireCraft][集结] {name} 伐 {targetName} 作罢：可集结 {host:0} 对 {theirs:0}");
             return;
         }
-        if (ready && Deterred(kingdom, target, host, theirs)) return;
+        if (ready && !data.muster_no_deter && Deterred(kingdom, target, host, theirs)) return;
         string text = string.Format(LM.Get(ready ? "war_ready_massed" : "war_ready_rushed"), name, targetName);
         FrontSystem.Log(kingdom, text);
         if (host >= GrandHost)
             TranslateHelper.LogEventMessage(string.Format(LM.Get("war_muster_grand"), name, Mathf.RoundToInt(host / 10000f), targetName), kingdom);
-        Start(kingdom, target, type, goal, data.muster_goal_locked, data.muster_announce);
-        LogService.LogInfo($"[EmpireCraft][集结] {name} 向 {targetName} 开战：集结 {host:0} 对 {theirs:0}，等了 {months} 月{(ready ? "" : "(仓促)")}");
+        War war = Start(kingdom, target, type, goal, data.muster_goal_locked, data.muster_announce, after, custom);
+        LogService.LogInfo($"[EmpireCraft][集结] {name} 向 {targetName} {(war == null ? "开战被拦下" : "开战")}：集结 {host:0} 对 {theirs:0}，等了 {months} 月{(ready ? "" : "(仓促)")}{(custom && after == null ? "(读档后善后已失)" : "")}");
     }
+
+    private static bool StillAllowed(Realm kingdom, Realm target, Gate gate) => gate switch
+    {
+        Gate.Law => !DiplomacyLaws.WarBlocked,
+        Gate.OwnTributary => WarGate.CanDeclare(kingdom, target, ownTributary: true),
+        _ => WarGate.CanDeclare(kingdom, target)
+    };
 
     // 不战而屈人之兵：大军压境，三城以内的小国称臣(附庸或朝贡)
     private static bool Deterred(Realm kingdom, Realm target, float host, float theirs)

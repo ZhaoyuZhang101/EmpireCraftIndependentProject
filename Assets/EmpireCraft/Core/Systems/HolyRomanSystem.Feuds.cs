@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/HolyRomanSystem.Feuds.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Western/HolyRomanSystem.Feuds.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -38,7 +38,7 @@ public static partial class HolyRomanSystem
     // 游牧争草场(开战那一刻起)；劫掠之战也不拉姻亲、不扩封建、不升级世界大战(联盟各部由 NomadRaidSystem 自己拉进来)
     public static bool ContainedWar(War war) =>
         DeclaringFeud || DeclaringContest || SchismSystem.Declaring || NomadRaidSystem.Declaring || SteppeOrderSystem.Declaring ||
-        SouthernGarrisonSystem.Declaring ||
+        SouthernGarrisonSystem.Declaring || FiefFeud.Declaring ||
         war?.Record != null && war.GetEmpireWarType() is EmpireWarType.私战 or EmpireWarType.对立国王 or EmpireWarType.劫掠 or
             EmpireWarType.草场之争;
 
@@ -81,14 +81,14 @@ public static partial class HolyRomanSystem
     // 能兴私战的诸侯
     private static bool FeudCapable(Empire empire, Realm kingdom) =>
         kingdom?.Record != null && !kingdom.IsGone() && kingdom != empire.CoreKingdom && SecularPrince(kingdom) &&
-        !IsBanned(kingdom) && kingdom.HasRuler() && kingdom.Ruler.IsAdult() && !AtWar(kingdom) && !Rebelling(kingdom);
+        !IsBanned(kingdom) && kingdom.RulerPerson() is { Exists: true, Adult: true } && !AtWar(kingdom) && !Rebelling(kingdom);
 
     // claimant 对这座城有法理：城所属法理在它的法理头衔里，或法理主国就是它
     private static bool ClaimsCity(Realm claimant, List<long> titles, City city)
     {
         var title = city?.GetTitle();
         if (title == null || title.IsGone()) return false;
-        return titles.Contains(title.Key) || (title.main_kingdom ?? title.owner?.Realm) == claimant;
+        return titles.Contains(title.Key) || (title.main_kingdom ?? TitleHolders.OwnerRealm(title)) == claimant;
     }
 
     // holder 手里属于 claimant 法理的非都城(与 claimant 接壤的在前)
@@ -281,7 +281,7 @@ public static partial class HolyRomanSystem
     #region 帝国法院
 
     private static bool CanSue(Empire empire, Realm kingdom) =>
-        kingdom?.Record != null && !kingdom.IsGone() && kingdom.GetEmpire() == empire && !IsBanned(kingdom) && kingdom.HasRuler() &&
+        kingdom?.Record != null && !kingdom.IsGone() && kingdom.GetEmpire() == empire && !IsBanned(kingdom) && kingdom.HasRulerPerson() &&
         (kingdom == empire.CoreKingdom || SecularPrince(kingdom)) && !Rebelling(kingdom);
 
     private static void LawsuitsYearly(Empire empire, HolyRomanState state)
@@ -349,10 +349,10 @@ public static partial class HolyRomanSystem
     }
 
     private static bool IsElectorRealm(Empire empire, Realm kingdom) =>
-        empire.GetCabinetMembers().Any(actor => actor?.Realm == kingdom && !actor.IsGone());
+        ElectorPrinces(empire).Any(elector => elector.realm == kingdom);
 
     private static bool ImperialHouse(Empire empire, Realm kingdom) =>
-        kingdom == empire.CoreKingdom || SameHouse(kingdom.Ruler, empire.Emperor);
+        kingdom == empire.CoreKingdom || SameHouse(kingdom.RulerPerson(), empire.EmperorPerson);
 
     private static void Verdict(Empire empire, HolyRomanState state, LawsuitRecord suit, Realm plaintiff, Realm defendant,
         City city)

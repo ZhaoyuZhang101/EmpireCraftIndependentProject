@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ExclaveMaintenanceSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Administration/ExclaveMaintenanceSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -163,7 +163,9 @@ public static class ExclaveMaintenanceSystem
         // 陆上飞地整片自立；正统崩坏的帝国隔海的也放弃(见文件头)
         Cell seat = work.capital.SeatCell();
         Empire empire = work.realm.IsEmpire() ? work.realm.GetEmpire() : null;
-        bool faltering = empire?.data != null && !empire.IsGone() && !empire.IsArchived() && empire.Legitimacy < FalterLegitimacy;
+        // 够格采用当地制度的(入主中原正筹备)：异族之地那笔扣分采用了就消，不算崩坏(见 CompositeEmpireService.GetAdoptionStatus)
+        bool faltering = empire?.data != null && !empire.IsGone() && !empire.IsArchived() && empire.Legitimacy < FalterLegitimacy &&
+                         !CompositeEmpireService.GetAdoptionStatus(empire).IsEligible;
         foreach (List<Cell> part in remote.Where(part => faltering || seat != null && part.FirstOrDefault()?.Center is Cell at &&
                                                               at.IsSameIsland(seat)).ToList())
             if (Secede(work, part)) remote.Remove(part);
@@ -233,6 +235,8 @@ public static class ExclaveMaintenanceSystem
     // 正统崩坏：都城在本帝国法理之外、或远在中央控制范围之外的成员国一律自立(正在与中央交战、神力拉入保护期内的不算)
     private static void ReleaseDistantMembers(Empire empire, Realm core)
     {
+        // 周室(西周、春秋)：礼崩乐坏、时代下移，诸侯不各自独立(见 ZhouEraSystem.DeclineInstead)
+        if (ZhouEraSystem.DeclineInstead(empire)) return;
         EmpireCore own = EmpireCoreManager.Get(empire);
         var gone = new List<Realm>();
         foreach (Realm member in empire.kingdoms_list.ToList())

@@ -41,7 +41,10 @@ namespace EmpireCraft.Core
         public bool IsCivilized()=>true;
         public override EntityKind KindOfEntity=>EntityKind.Realm;
         public Clan GetRulingClan()=>RulingClan;
-        public long RulingClanKey=>RulingClan==null?-1L:RulingClan.Key;
+        // Settable: the mod writes back the reigning house it found (KingdomRulers.RoyalClanOf).
+        // The base game's pause before an empty throne is filled (mod EmpireCraftKingdomBehCheckKing). Not saved.
+        public float timer_new_king;
+        public long RulingClanKey{get=>RulingClan==null?-1L:RulingClan.Key;set=>RulingClan=value>0?EmpireWorld.Current?.ClanByKey(value):null;}
         public List<City> GetCities()=>Cities;
         // Where the realm is on the map: its capital's seat.
         public EcVector2 Location=>Capital==null?default(EcVector2):Capital.Center;
@@ -51,6 +54,8 @@ namespace EmpireCraft.Core
 
         // The realm's colours as the ported systems ask for them, from its map colour.
         Tint _tint;uint _tintOf;
+        // The mod forgets a realm's colour this way before giving it another.
+        public Tint _cached_color{get=>_tint;set=>_tint=value;}
         public Tint GetColor(){if(_tint==null||_tintOf!=Color){_tint=Tint.FromRgb(Color);_tintOf=Color;}return _tint;}
         public void UpdateColor(Tint tint){if(tint!=null)Color=tint.Main.Rgb;}
         public int BannerIconId,BannerBackgroundId;     // which emblem the realm flies; for the client
@@ -80,6 +85,12 @@ namespace EmpireCraft.Core
         public int PopulationCount() => (int)System.Math.Min(int.MaxValue, CensusPopulation);
         public int CountUnits()=>People.Count;
         public int Warriors(){long total=0;foreach(var city in Cities)total+=city.Warriors();return (int)System.Math.Min(int.MaxValue,total);}
+        // How strong the realm stands among the others: its troops, and a twentieth of its people as those it could still raise.
+        // This game's own measure; the base game's had none of its populations.
+        public float power=>Warriors()+CensusPopulation*0.05f;
+        // The strongest of all living realms, and the next after it.
+        public bool isSupreme()=>World!=null&&World.Diplomacy.Standing(this)==0;
+        public bool isSecondBest()=>World!=null&&World.Diplomacy.Standing(this)==1;
         // Years since the realm was founded.
         public int GetAge()=>World==null?0:System.Math.Max(0,(World.Month-FoundedMonth)/12);
         // When it last went to war (a world month), -1 for never. Kept by WorldOps, rebuilt from the wars on load.
@@ -109,6 +120,8 @@ namespace EmpireCraft.Core
         public string Name;
         public int Tile;                // seat tile on the ORBIS grid
         public Realm Realm;
+        // When it last changed hands (a world month); 0, long ago, after a load. Not saved.
+        public double timestamp_kingdom;
         public double Population;
         public int PioneerMotherRealmId = -1;
         internal bool HasPioneerFrontier;  // membership of this world's seasonal survey queue
@@ -139,6 +152,8 @@ namespace EmpireCraft.Core
             if(Leader!=null)World?.Lives.ReplaceCaptain(Leader);
         }
         public void RemoveLeader(){Leader=null;}
+        // The base game's main branch of the people living in a city: this world has one people and no branches.
+        public Subspecies getMainSubspecies()=>null;
         public Tint GetColor()=>Realm==null?null:Realm.GetColor();   // a city wears its realm's colours
         CityStatus _status;
         public CityStatus Status=>_status??(_status=new CityStatus(this));
@@ -241,7 +256,8 @@ namespace EmpireCraft.Core
                 _zones=cells;_zonesAt=World.TerritoryRevision;return cells;
             }
         }
-        public Cell SeatCell()=>World==null?null:World.CellAt(Tile);
+        // The argument is the base game's (report a missing tile): nothing to report here.
+        public Cell SeatCell(bool report=false)=>World==null?null:World.CellAt(Tile);
         public EcVector2 Center=>World==null?default(EcVector2):new EcVector2(Tile%World.Width,Tile/World.Width);
         // Cities and foreign realms whose land touches this city's.
         public HashSet<City> NeighbourCities{get{Near();return _nearCities;}}
@@ -311,6 +327,14 @@ namespace EmpireCraft.Core
         public bool IsCityLeader()=>City!=null&&City.Leader==this;
         // The plot this person is working on (one at a time; see PlotStore.newPlot). Not saved: the decision system raises it again.
         public Plot Plot;
+        // The base game's Actor.leavePlot: the mod drops a person from a scheme that ended or was taken over.
+        public void leavePlot(){Plot=null;}
+        // The base game's Actor.becomeLoversWith (the mod marries off royals it brings in): here a marriage.
+        public void becomeLoversWith(Person other){SetLover(other);}
+        // The base game's last attacker (the mod names who killed a person by it). Nobody fights in person here.
+        public BaseSimObject attackedBy=>null;
+        // The base game's count of living children.
+        public int current_children_count{get{int n=0;foreach(var child in Children)if(child.Alive)n++;return n;}}
         // Belongs to a living realm of settled people (every person here is of the one civilised people).
         public bool IsKingdomCiv()=>Alive&&Realm!=null&&Realm.Alive;
         public bool HasPlot()=>Plot!=null&&Plot.IsActive();
@@ -343,16 +367,17 @@ namespace EmpireCraft.Core
             Clan=clan;
             if(Throne!=null&&Throne.Alive&&Throne.Ruler==this)Throne.RulingClan=clan;
         }
-        byte health=100, nutrition=100;
-        public int GetHealth()=>health;
+        // Named apart from the base game's fields (data.health, data.nutrition) so ported reads of those bind to Health, Nutrition.
+        byte _health=100, _nutrition=100;
+        public int GetHealth()=>_health;
         public int GetMaxHealth()=>100;
-        public int Health{get=>health;set=>health=(byte)System.Math.Max(0,System.Math.Min(GetMaxHealth(),value));}
+        public int Health{get=>_health;set=>_health=(byte)System.Math.Max(0,System.Math.Min(GetMaxHealth(),value));}
         public void SetHealth(int value)=>Health=value;
         public void EndJob(){}
         public void StopBeingWarrior(){}
         public bool HasStatus(string status)=>false;
         public void FinishStatusEffect(string status){}
-        public int Nutrition{get=>nutrition;set=>nutrition=(byte)System.Math.Max(0,System.Math.Min(GetMaxNutrition(),value));}
+        public int Nutrition{get=>_nutrition;set=>_nutrition=(byte)System.Math.Max(0,System.Math.Min(GetMaxNutrition(),value));}
         public int GetMaxNutrition()=>100;
         public int Loot;
         public bool IsFavorite()=>false;
@@ -430,6 +455,8 @@ namespace EmpireCraft.Core
         HashSet<string> _traits;
         public IEnumerable<string> Traits=>_traits??(IEnumerable<string>)System.Array.Empty<string>();
         public int TraitCount=>_traits==null?0:_traits.Count;
+        // The base game's Actor.getTraits (the mod's person view lists a body's traits).
+        public List<PersonTrait> getTraits()=>TraitList;
         // The traits as objects, in a fixed order, for the ported code that walks over them.
         public List<PersonTrait> TraitList{get{var found=new List<PersonTrait>();if(_traits!=null){var ids=new List<string>(_traits);ids.Sort(System.StringComparer.Ordinal);foreach(string id in ids)found.Add(new PersonTrait(id));}return found;}}
         public bool HasTrait(string id)=>id!=null&&_traits!=null&&_traits.Contains(id);

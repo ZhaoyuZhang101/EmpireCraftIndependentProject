@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WorldChronicle.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/History/WorldChronicle.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -160,7 +160,8 @@ public static class WorldChronicle
     // 转手发消息的(不是事情本身的出处)
     private static readonly HashSet<string> Relays = new(StringComparer.Ordinal)
     {
-        nameof(WorldChronicle), nameof(News), nameof(WorldNews), nameof(PortedSystems), nameof(TranslateHelper), nameof(EventRecorder)
+        nameof(WorldChronicle), nameof(News), nameof(WorldNews), nameof(PortedSystems), nameof(PortedSystems), nameof(TranslateHelper), nameof(EventRecorder),
+        nameof(EmpireCraft.Core.HistoryRecordSystem)
     };
 
     private static readonly Dictionary<string, string> AssetKinds = new(StringComparer.Ordinal);
@@ -182,7 +183,7 @@ public static class WorldChronicle
     }
 
     // 模组通用事件：调用栈上第一个不是转手的模组类型(嵌套的、编译器生成的取最外层)。一年几十条，取一次栈不碍事
-    private static string KindOfCaller()
+    public static string KindOfCaller()
     {
         try
         {

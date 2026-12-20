@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/IdeologyFamilies.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Ideology/IdeologyFamilies.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 
 namespace EmpireCraft.Core
@@ -92,7 +92,10 @@ public static class IdeologyFamilies
         if (party != null) return party.Ideology;
         if (empire != null && RepublicSystem.IsRepublic(empire) && empire.data?.constitutional_economy != null)
             return empire.data.constitutional_economy.republic_ideology;
-        if (kingdom.Ruler != null && !kingdom.Ruler.IsGone()) return IdeologyPopulationSystem.Get(kingdom.Ruler);
+        // 君主的立场：纯数据君主没有实体，记在扩展数据里(见 FactionPeople.Ideology)
+        PersonView ruler = kingdom.RulerPerson();
+        if (ruler.Body != null) return IdeologyPopulationSystem.Get(ruler.Body);
+        if (ruler.Alive) return PartyPeople.IdeologyOf(ruler);
         return kingdom.Capital != null && !kingdom.Capital.IsGone()
             ? IdeologyPopulationSystem.GetDominant(kingdom.Capital)
             : PartyIdeology.Centrism;

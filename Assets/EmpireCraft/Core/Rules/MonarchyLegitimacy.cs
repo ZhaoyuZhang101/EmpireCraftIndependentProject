@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/MonarchyLegitimacy.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Succession/MonarchyLegitimacy.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -50,10 +50,12 @@ public static class MonarchyLegitimacy
         var items = new List<(string key, int value)>();
         if (empire?.data == null || empire.CoreKingdom == null) return items;
         items.Add(("mandate_governance_base", MonarchyLegitimacyRules.Base));
-        bool ruler = empire.Emperor != null && !empire.Emperor.IsGone() && empire.Emperor.Alive;
+        bool ruler = empire.EmperorPerson.Alive;
         // 君主在位：按资质(见 RulerQualitySystem)，中主 +10
-        items.Add(ruler ? RulerQualitySystem.LegitimacyItem(empire.Emperor) : ("mandate_interregnum", -20));
-        if (empire.InFoundingGrace) items.Add(("mandate_founding_order", 10));
+        items.Add(ruler ? RulerQualitySystem.LegitimacyItem(empire.EmperorPerson) : ("mandate_interregnum", -20));
+        // 统一后的开国气象到期后逐年消退，退到平常的 +5 为止(见 UnificationSystem.Unrest)
+        int founding = empire.InFoundingGrace ? 10 : Mathf.RoundToInt(10f * (1f - UnificationSystem.Unrest(empire.CoreKingdom)));
+        if (founding > 5) items.Add(("mandate_founding_order", founding));
         else if (DynasticCycleSystem.GetAge(empire) >= 10)
             items.Add(("mandate_established_order", 5));
         double debtSince = empire.data.constitutional_economy?.bankrupt_since ?? -1d;

@@ -61,11 +61,13 @@ ALIASES = [
 # Fixed text swaps applied to every line (the same on both sides of a sync).
 REWRITES = [
     ("ModClass._declare.FolderPath", "GameData.Folder"),
+    ("ModClass._declare == null", "GameData.Folder == null"),
     ("NeoModLoader.General.LM.", "LM."),
     ("NeoModLoader.services.LogService.", "LogService."),
     ('PlayerConfig.dict["language"].stringVal', "LM.Language"),
     ("Config.time_scale_asset?.multiplier ?? 1f", "FrameClock.SpeedFactor"),
     ("UnityEngine.Random.", "EcRandom."),
+    ("global::FrameProfiler", "FrameProfiler"),
     ("UnityEngine.Mathf.", "Mathf."),
     ("UnityEngine.Time.", "Time."),
 ]
@@ -88,11 +90,32 @@ IDENTITY = [
     (r"\bWorldChronicle\.Realm\b", "WorldChronicle.ModRealm"),
     # ... except the one helper ported before the identity rewrite, which kept its name.
     (r"\bCorruptionRules\.ModRealm\(", "CorruptionRules.Realm("),
+    # Members of that name in an anonymous type, a node of the road and port graph and a private enum: read back as .Realm.
+    (r"new \{ ModRealm =", "new { Realm ="),
+    # The leaders in a war's record are kept by key (Core/Entities/Wars.cs); the war's own fields are the realms.
+    (r"\bwar\.data\.main_(attacker|defender)\b", lambda found: "war.Main" + found.group(1).capitalize() + "Key"),
+    (r"\bglobal::Culture\b", "Culture"),
+    (r"(?<=Zone = center\.id, )ModRealm =", "Realm ="),
+    (r"(?<=Prefecture, )ModRealm(?= \})", "Realm"),
     (r"\bWorld\.world\.getCurWorldTime\(\)", "GameClock.Now"),
     (r"\bWorld\.world\b", "EmpireWorld.Current"),
     # A member named in an anonymous type (new { Kingdom = kingdom }) is read back as .Kingdom and keeps its name.
     (r"(?<![.\w])(?<!new \{ )Kingdom\b", "Realm"),
+    # The mod's person record (Scripts/Data/Person.cs, mod ab1e8d6e 人物表) is not the Person entity, which the
+    # mod's Actor becomes on the next line: it keeps a type of its own. Only the type; a member of that name
+    # (`public PersonView Person;`, `Person = view`, `ctx.Person`) keeps its name.
+    # Written in full (EmpireCraft.Scripts.Data.Person) it has been through the namespace rewrite already.
+    (r"\bEmpireCraft\.Core\.Person\b", "EmpireCraft.Core.PersonRecord"),
+    # Only where it stands as a type: declaring something (`Person person`, `Person? p`), in generics or arrays
+    # (`List<Person>`, `Dictionary<Person, int>`, `Person[]`), made (`new Person`), cast, `typeof`, declared. A bare
+    # `Person` anywhere else (`EmpireOf(Person)`, `Person.Id`, `return Person;`) is the member of that name (a PersonView),
+    # and `Person(...)` a method of that name (PersonRef.Person, PartyPeople.Person).
+    (r"(?<![.\w])Person\b(?=\s+@?(?!(?:is|as|and|or|not|switch|with|when|in)\b)[A-Za-z_]|\s*>|\s*\[\s*\]|\?\s+@?[A-Za-z_]"
+     r"|\s*,\s*[A-Za-z_][\w<>]*\s*>)|(?<=new )Person\b|(?<=class )Person\b|(?<=\()Person(?=\)\s*[\w(])|(?<=typeof\()Person(?=\))",
+     "PersonRecord"),
     (r"(?<![.\w])(?<!new \{ )Actor\b", "Person"),
+    # A behaviour that stood in for a base game one names it (OriginalBeh); here it stands for itself, like the others.
+    (r"\btypeof\(KingdomBehCheckKing\)", "GetType()"),
     # The map's size was a static of the world class; here it belongs to the world in play.
     (r"(?<![.\w])MapBox\.width\b", "EmpireWorld.Current.Width"),
     (r"(?<![.\w])MapBox\.height\b", "EmpireWorld.Current.Height"),
@@ -178,6 +201,11 @@ IDENTITY = [
     # ... and its inline ones: a number of years times 60, a span divided by 60, months times 5 (all seconds there).
     (r"(?<=[\w)]) \* 60d\b", " * 12d"),
     (r"(\(now - [\w.]+\)) / 60d\b", r"\1 / 12d"),
+    (r"(\.timestamp) / 60d\b", r"\1 / 12d"),
+    (r"\b(private const double Year = )60d;", r"\g<1>12d; // world time counts months here"),
+    (r"\b(private const double Moment = )1d;", r"\g<1>0.2d; // world time counts months here"),
+    (r"\b(private const double UnmetSeconds = )10d;", r"\g<1>2d; // world time counts months here"),
+    (r"(now - _at|Math\.Abs\(_circleAt - now\)) < 5d\b", r"\1 < 1d"),
     (r"\b12 \* 5d\b", "12d"),
     (r"\b(\w*Months) \* 5d\b", r"\1 * 1d"),
     (r"\bRange\(0, 12\) \* 5d\b", "Range(0, 12) * 1d"),
@@ -199,6 +227,8 @@ IDENTITY = [
     (r"(?<![.\w])WorldLogMessage\b", "News"),
     (r"(?<![.\w])WorldLogAsset\b", "NewsKind"),
     (r"(?<![.\w])EmpireCraftWorldLogLibrary\b", "NewsKinds"),
+    # Written in full it has been through the namespace rewrite already.
+    (r"\bEmpireCraft\.Core\.EmpireCraftWorldLogLibrary\b", "NewsKinds"),
     (r"(?<![.\w])(?:EmpireCraft\.Core\.)?ScreenFeedPatch\.Level\b", "NewsLevel"),
     (r"(?<![.\w])(?:EmpireCraft\.Core\.)?ScreenFeedPatch\.PendingKingdom\b", "WorldNews.PendingRealm"),
     (r"(?<![.\w])(?:EmpireCraft\.Core\.)?ScreenFeedPatch\.Pending\b", "WorldNews.Pending"),
@@ -294,8 +324,37 @@ def mod_repo(args):
     return mod
 
 
+_moves = None
+_moved_at = {}
+
+
+def moved_paths():
+    """New path -> old path of the sources the mod sorted into subfolders in 2026-12."""
+    global _moves
+    if _moves is None:
+        with open(os.path.join(ROOT, "Port", "mod-moves.json"), encoding="utf-8") as f:
+            _moves = json.load(f)
+    return _moves
+
+
+def path_at(mod, commit, path):
+    """A mod file's path at one commit: the manifest names the new paths, an older commit has the old ones."""
+    moves = moved_paths()
+    if path not in moves:
+        return path
+    if commit not in _moved_at:
+        listed = git(mod, "ls-tree", "-r", "--name-only", commit, "--", "Scripts").stdout.decode("utf-8")
+        _moved_at[commit] = set(listed.splitlines())
+    return path if path in _moved_at[commit] else moves[path]
+
+
+def blobs(mod, old, new, path):
+    """The two versions of a mod file as git diff takes them, wherever the file was at each commit."""
+    return ["%s:%s" % (commit, path_at(mod, commit, path)) for commit in (old, new)]
+
+
 def show(mod, commit, path):
-    data = git(mod, "show", "%s:%s" % (commit, path)).stdout
+    data = git(mod, "show", "%s:%s" % (commit, path_at(mod, commit, path))).stdout
     if data.startswith(b"\xef\xbb\xbf"):
         data = data[3:]
     return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
@@ -510,7 +569,7 @@ def transform(text, key, commit, namespaces, identity=False, keep=()):
         line = qualified.sub(NAMESPACE + ".", line)
         # The campaign has civilian pioneer towns that keep their mother realm.
         # Exempt these only from the monthly one-city split while that realm owns them.
-        if key in ("Scripts/GeneralSystems/CityStateService.cs", "Scripts/GeneralSystems/TribalFissionService.cs"):
+        if key in ("Scripts/GeneralSystems/Polities/Western/CityStateService.cs", "Scripts/GeneralSystems/Polities/Tribal/TribalFissionService.cs"):
             line = line.replace("!candidate.GetOrCreate().placed_by_hand",
                                 "!candidate.IsMotherCountrySettlement && !candidate.GetOrCreate().placed_by_hand")
         for old, new in REWRITES:
@@ -743,7 +802,7 @@ def cmd_note(args):
 
 def changed_since(mod, entry, now):
     path = entry["mod"].partition("#")[0]
-    if git(mod, "diff", "--quiet", entry["commit"], now, "--", path, check=False).returncode == 0:
+    if git(mod, "diff", "--quiet", *blobs(mod, entry["commit"], now, path), check=False).returncode == 0:
         return False
     if entry.get("kind") != "extract":
         return True
@@ -764,7 +823,7 @@ def cmd_status(args):
         dirty = git(mod, "status", "--porcelain", "--", path).stdout.strip() != b""
         if changed:
             behind += 1
-            stat = git(mod, "diff", "--shortstat", entry["commit"], now, "--", path).stdout.decode().strip()
+            stat = git(mod, "diff", "--shortstat", *blobs(mod, entry["commit"], now, path)).stdout.decode().strip()
             print("BEHIND %s  %s" % (entry["mod"], stat))
         elif dirty:
             print("note   %s  has uncommitted edits in the mod working tree" % entry["mod"])
@@ -778,7 +837,7 @@ def cmd_diff(args):
     entry = find(load_manifest(), args.path)
     if not entry:
         raise SystemExit("Not in the manifest: " + args.path)
-    sys.stdout.buffer.write(git(mod, "diff", entry["commit"], head(mod), "--", entry["mod"].partition("#")[0]).stdout)
+    sys.stdout.buffer.write(git(mod, "diff", *blobs(mod, entry["commit"], head(mod), entry["mod"].partition("#")[0])).stdout)
 
 
 def cmd_sync(args):

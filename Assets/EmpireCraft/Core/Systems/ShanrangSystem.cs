@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ShanrangSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Succession/ShanrangSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Random = EmpireCraft.Core.EcRandom;
 using System.Collections.Generic;
@@ -46,46 +46,68 @@ public static class ShanrangSystem
                 empire.data.shanrang_cleaned = true;
                 DropInterimReigns(empire);
             }
-            Person ruler = empire.Emperor;
-            if (ruler?.Record == null || ruler.IsGone() || !ruler.Alive) continue;
+            // 共主按人认(君主改纯数据后多没有实体，见 KingdomRulers)：换没换人照族谱身份比(落成、并回会换单位编号)；
+            // 要推举、禅让了才请他本人出面(纯数据的这时落成，事后由王位检查并回)
+            PersonView rulerPerson = empire.EmperorPerson;
+            if (!rulerPerson.Alive) continue;
             bool known = LastRuler.TryGetValue(empire.Key, out var last);
-            LastRuler[empire.Key] = (ruler.Key, ruler.FullName());
-            bool succeeded = known && last.id != ruler.Key;
-            bool abdicate = !succeeded && ruler.Age() >= AbdicateAge && Random.value < AbdicateChance;
+            LastRuler[empire.Key] = (RulerKey(rulerPerson), rulerPerson.Name);
+            bool succeeded = known && last.id != RulerKey(rulerPerson);
+            bool abdicate = !succeeded && rulerPerson.Age >= AbdicateAge && Random.value < AbdicateChance;
             if (!succeeded && !abdicate) continue;
+            Person ruler = KingdomRulerSummon.Take(empire, null, out _);
+            if (ruler == null) continue;
             Person best;
             Realm tribe;
             int votes = -1;
-            if (TribalCouncilSystem.Active(empire) && TribalCouncilSystem.Members(empire).Count > 0)
+            // 推出来的是为这次推举刚落成的纯数据城主(见下)：没立成并回人口
+            bool fresh = false;
+            if (TribalCouncilSystem.Active(empire) && TribalCouncilSystem.MemberPeople(empire).Count > 0)
             {
-                List<(Person actor, Realm tribe)> candidates = Candidates(empire, ruler);
-                if (succeeded) candidates.Insert(0, (ruler, empire.CoreKingdom));
-                var tally = TribalCouncilSystem.Tally(empire, candidates);
+                // 议事、候选都按人(各部首领、城主多半没有实体)，推出来的那一刻才落成
+                List<(PersonView person, Realm tribe)> candidates = CandidatePeople(empire, ruler);
+                if (succeeded) candidates.Insert(0, (PersonView.Of(ruler), empire.CoreKingdom));
+                var tally = TribalCouncilSystem.TallyPeople(empire, candidates);
                 if (tally.Count == 0) continue;
-                (best, tribe, votes) = tally[0];
+                PersonView elected = tally[0].person;
+                tribe = tally[0].tribe;
+                votes = tally[0].votes;
                 // 议事会认了原定继位的：不换
-                if (best == null || best == ruler || tribe == null) continue;
+                if (!elected.Alive || elected.Id == ruler.Key || tribe == null) continue;
+                best = elected.Body ?? PartyPeople.Embody(elected, Fit, out fresh);
+                if (best == null) continue;
             }
             else
             {
-                (best, tribe) = Worthiest(empire, ruler);
-                if (best == null || best == ruler || tribe == null) continue;
-                if (Score(best, tribe) < Score(ruler, empire.CoreKingdom) * Margin + MarginFlat) continue;
+                // 按人比(纯净地图下城主多是纯数据人，见 CityLeaders)，推出来的那一刻才落成
+                (PersonView worthiest, Realm worthiestTribe) = Worthiest(empire, ruler);
+                tribe = worthiestTribe;
+                if (!worthiest.Alive || worthiest.Id == ruler.Key || tribe == null) continue;
+                if (Score(worthiest, tribe) < Score(ruler, empire.CoreKingdom) * Margin + MarginFlat) continue;
+                best = PartyPeople.Embody(worthiest, Fit, out fresh);
+                if (best == null) continue;
             }
             string previous = abdicate ? ruler.FullName() : last.name;
             string chosen = tribe == empire.CoreKingdom ? best.FullName() : tribe.GetKingdomName() + best.FullName();
             try
             {
-                if (!Install(empire, best, tribe)) continue;
+                if (!Install(empire, best, tribe))
+                {
+                    CityLeaderSummon.Release(best, fresh);
+                    continue;
+                }
             }
             catch (global::System.Exception exception)
             {
                 LogService.LogWarning($"[EmpireCraft][禅让] {empire.GetEmpireName()} 推举共主失败: {exception.Message}");
+                CityLeaderSummon.Release(best, fresh);
                 continue;
             }
-            Person installed = empire.Emperor ?? best;
+            // 推出的是本部的城主：城主之位空出来(共主不兼城主，见 CityLeaderSummon.StepDown)
+            CityLeaderSummon.StepDown(best);
+            Person installed = empire.EmperorBody ?? best;
             if (succeeded && installed != ruler) DropInterimReign(empire, ruler.Key, ruler.Name);
-            LastRuler[empire.Key] = (installed.Key, installed.FullName());
+            LastRuler[empire.Key] = (RulerKey(PersonView.Of(installed)), installed.FullName());
             string content = votes >= 0
                 ? string.Format(LM.Get(abdicate ? "tribal_council_abdicate_history" : "tribal_council_elect_history"), previous, chosen, votes)
                 : string.Format(LM.Get(abdicate ? "shanrang_abdicate_history" : "shanrang_elect_history"), previous, chosen);
@@ -128,28 +150,56 @@ public static class ShanrangSystem
     internal static float Score(Person actor, Realm tribe)
     {
         if (actor?.Record == null) return 0f;
-        int age = actor.Age();
-        return actor.Renown + PerCity * (tribe?.Cities?.Count ?? 0) + (age >= PrimeMin && age <= PrimeMax ? 10f : 0f) -
-               (age >= OldAge ? 25f : 0f);
+        return Score(actor.Renown, actor.Age(), tribe);
     }
+
+    // 同上，按人(纯数据城主看人物视图记的名望、岁数)
+    internal static float Score(PersonView person, Realm tribe)
+    {
+        if (person.Body != null) return Score(person.Body, tribe);
+        return person.Alive ? Score(person.Renown, person.Age, tribe) : 0f;
+    }
+
+    private static float Score(int renown, int age, Realm tribe) =>
+        renown + PerCity * (tribe?.Cities?.Count ?? 0) + (age >= PrimeMin && age <= PrimeMax ? 10f : 0f) - (age >= OldAge ? 25f : 0f);
 
     private static bool Fit(Person actor) =>
         actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && actor.IsFitToRule();
 
-    // 候选：共主之部各城的城主、共事它的各部首领(不含 ruler)
-    internal static List<(Person actor, Realm tribe)> Candidates(Empire empire, Person ruler)
+    // 候选：共主之部各城的城主、共事它的各部首领(不含 ruler)。城主按人认(纯净地图下多是纯数据人，见 CityLeaders)：
+    // 有实体的照 Fit 判，没有的看在世、成年，推出来的那一刻才落成(见 Monthly)
+    internal static List<(PersonView person, Realm tribe)> CandidatePeople(Empire empire, Person ruler)
     {
         Realm core = empire.CoreKingdom;
-        var candidates = new List<(Person actor, Realm tribe)>();
+        long rulerId = ruler?.Key ?? -1L;
+        var candidates = new List<(PersonView person, Realm tribe)>();
         foreach (City city in core?.Cities ?? new List<City>())
-            if (Fit(city?.Leader) && city.Leader != ruler && !city.Leader.IsRuler()) candidates.Add((city.Leader, core));
+        {
+            PersonView leader = city.LeaderPerson();
+            if (!(leader.Body != null ? Fit(leader.Body) : leader.Alive && leader.Adult) || leader.Id == rulerId || leader.IsKing) continue;
+            candidates.Add((leader, core));
+        }
         foreach (Realm tribe in TribalFissionService.VassalsOf(empire))
-            if (Fit(tribe.Ruler) && tribe.HasCapital() && tribe.Ruler != ruler) candidates.Add((tribe.Ruler, tribe));
+        {
+            // 各部首领同城主按人认
+            PersonView chief = tribe.RulerPerson();
+            if ((chief.Body != null ? Fit(chief.Body) : chief.Alive && chief.Adult) && tribe.HasCapital() && chief.Id != rulerId)
+                candidates.Add((chief, tribe));
+        }
         return candidates;
     }
 
-    private static (Person actor, Realm tribe) Worthiest(Empire empire, Person ruler) =>
-        Candidates(empire, ruler).OrderByDescending(entry => Score(entry.actor, entry.tribe)).FirstOrDefault();
+    // 记"上一位共主"用的键：有族谱身份的按身份(负数，与单位编号分开)，没有的按单位编号
+    private static long RulerKey(PersonView person) =>
+        person.Identity != null && person.Identity.id > 0 ? -person.Identity.id : person.Id;
+
+    // 有实体的候选(议事会界面的旧接口；计票已按人，见 TribalCouncilSystem.TallyPeople)：纯数据城主不在其列
+    internal static List<(Person actor, Realm tribe)> Candidates(Empire empire, Person ruler) =>
+        CandidatePeople(empire, ruler).Where(entry => entry.person.Body != null)
+            .Select(entry => (entry.person.Body, entry.tribe)).ToList();
+
+    private static (PersonView person, Realm tribe) Worthiest(Empire empire, Person ruler) =>
+        CandidatePeople(empire, ruler).OrderByDescending(entry => Score(entry.person, entry.tribe)).FirstOrDefault();
 
     private static bool Install(Empire empire, Person best, Realm tribe)
     {

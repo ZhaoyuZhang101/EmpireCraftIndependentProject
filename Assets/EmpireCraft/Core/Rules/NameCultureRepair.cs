@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/NameCultureRepair.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Naming/NameCultureRepair.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -155,6 +155,7 @@ public static class NameCultureRepair
     }
 
     // 年度扫描(CityPatch.WorldYearlyScans)
+#if EC_PENDING
     public static void TryYearlyScan()
     {
         if (EmpireWorld.Current?.LiveRealms == null || ModClass.IS_CLEAR) return;
@@ -166,17 +167,25 @@ public static class NameCultureRepair
         double now = GameClock.Now;
         if (_lastYear >= 0d && now >= _lastYear && GameClock.YearsSince(_lastYear) < 1) return;
         _lastYear = now;
-        try
-        {
-            foreach (KingdomTitle title in ModClass.KINGDOM_TITLE_MANAGER?.ToList() ?? new List<KingdomTitle>()) RepairTitle(title, false);
-            foreach (Realm kingdom in EmpireWorld.Current.LiveRealms.ToList()) RepairKingdom(kingdom, false);
-            // 原版按物种起的英文姓名、氏族名按文明重起(见 TemplateNameRepair)
-            TemplateNameRepair.RepairNames();
-        }
-        catch (Exception exception)
-        {
-            LogService.LogWarning($"[EmpireCraft][国号文化] 年度核对失败: {exception.Message}");
-        }
+        // 逐个头衔、逐国分帧核对，次序照旧；中途出错照旧停下本年余下的(见 YearlySlices.RunOne)
+        Yearly.StartEach(YearlySteps, step => step(), batch: 4);
     }
+#endif
+
+    private static readonly YearlySlices Yearly = new("年度扫描·国号文化·分帧");
+
+#if EC_PENDING
+    private static List<Action> YearlySteps()
+    {
+        var steps = new List<Action>();
+        foreach (KingdomTitle title in ModClass.KINGDOM_TITLE_MANAGER?.ToList() ?? new List<KingdomTitle>())
+            steps.Add(() => { if (title != null && !title.IsGone()) RepairTitle(title, false); });
+        foreach (Realm kingdom in EmpireWorld.Current.LiveRealms.ToList())
+            steps.Add(() => { if (kingdom != null && !kingdom.IsGone()) RepairKingdom(kingdom, false); });
+        // 原版按物种起的英文姓名、氏族名按文明重起(见 TemplateNameRepair)
+        steps.AddRange(TemplateNameRepair.RepairSteps());
+        return steps;
+    }
+#endif
 }
 }

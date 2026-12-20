@@ -18,7 +18,7 @@ public static class SettingGroups
     {
         ("mod_settings_cat_display", new[]
         {
-            "pure_map_toggle", "smooth_borders_toggle", "performance_stable_framerate_toggle", "performance_high_population_toggle",
+            "pure_map_toggle", "smooth_borders_toggle", "map_desk_toggle", "performance_stable_framerate_toggle", "performance_high_population_toggle",
             "performance_adaptive_throughput_toggle", "performance_hidden_visuals_toggle", "performance_nameplate_overlap_toggle",
             "performance_diagnostics_toggle", "save_freeze_toggle_Text"
         }),
@@ -60,6 +60,7 @@ public static class SettingGroups
         ("law_group_realm", new[]
         {
             "world_law_rebellions", "empirecraft_law_ban_rebellion", "empirecraft_law_ban_empire", "empirecraft_law_dejure_first",
+            "empirecraft_law_fixed_title_weight",
             "empirecraft_law_fixed_de_jure_culture", "empirecraft_law_enforce_laws", "empirecraft_law_surname_dynasty",
             "empirecraft_law_combine_houses"
         }),

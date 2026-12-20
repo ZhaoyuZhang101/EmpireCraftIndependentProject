@@ -186,6 +186,9 @@ namespace EmpireCraft.UI
             return null;
         }
 
+        // 外壳窗口的像素字缺的字也从这里补
+        internal static List<FontAsset> Fallbacks => EnsureFallbacks();
+
         static List<FontAsset> EnsureFallbacks()
         {
             if (cachedFallbacks != null) return cachedFallbacks;

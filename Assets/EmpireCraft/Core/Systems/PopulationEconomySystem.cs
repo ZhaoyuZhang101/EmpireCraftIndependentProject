@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PopulationEconomySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Population/PopulationEconomySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -256,6 +256,8 @@ public static class PopulationEconomySystem
 #if EC_PENDING
     public static float DepositFarmHarvest(City city, CityPopulationData data, float rawHarvest)
     {
+        // 被围的城，城外丢掉的地收不上来(见 FrontSystem.Siege)
+        rawHarvest *= FrontSystem.SiegeHarvest(city, data);
         if (rawHarvest <= 0f) return 0f;
         ResolveReflection();
         data.harvest_gross_pending += rawHarvest;

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/IndustryBuildingSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Livelihood/IndustryBuildingSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -356,6 +356,8 @@ public static class IndustryBuildingSystem
             weakestTier = tier;
         }
         if (weakest == null) return;
+        // 「建筑不受损」开着不拆伐木场(用户 2026-12-08 "世界法则不生效")
+        if (EmpireCraft.Core.WorldLaws.PreventBuildingDestroy?.IsEnabled() == true) return;
         try
         {
             weakest.startDestroyBuilding();

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SteppeOrderSystem.Attach.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Nomads/SteppeOrderSystem.Attach.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -37,22 +37,22 @@ public static partial class SteppeOrderSystem
         NomadRaidSystem.IsNomad(empire.CoreKingdom) && !TribalFissionService.IsTribal(empire.CoreKingdom) &&
         !RepublicSystem.IsRepublic(empire);
 
-    private static void AttachYearly(List<Realm> nomads)
+    // 看一家；进出了汗国返回 true
+    private static bool AttachYearly(Realm kingdom)
     {
-        foreach (Realm kingdom in nomads.ToList())
-        {
-            if (!Alive(kingdom)) continue;
-            SteppeState state = NomadRaidSystem.State(kingdom);
-            if (state.attached_empire_id >= 0) Drift(kingdom, state);
-            else TryAttach(kingdom, state);
-        }
+        if (!Alive(kingdom)) return false;
+        SteppeState state = NomadRaidSystem.State(kingdom);
+        Empire before = kingdom.GetEmpire();
+        if (state.attached_empire_id >= 0) Drift(kingdom, state);
+        else TryAttach(kingdom, state);
+        return kingdom.GetEmpire() != before;
     }
 
     // 投靠：接壤的最强汗国
     private static void TryAttach(Realm kingdom, SteppeState state)
     {
         if (kingdom.GetEmpire() != null || kingdom.IsEmpire() || !NomadRaidSystem.IsNomad(kingdom) ||
-            TribalFissionService.IsTribal(kingdom) || !kingdom.HasRuler() || kingdom.HasEnemies() || kingdom.HasTakenAlliance() ||
+            TribalFissionService.IsTribal(kingdom) || !kingdom.HasRulerPerson() || kingdom.HasEnemies() || kingdom.HasTakenAlliance() ||
             kingdom.IsFactionRebelling() || kingdom.IsLocalRebelling()) return;
         Empire best = null;
         double bestPower = 0d;
@@ -78,7 +78,7 @@ public static partial class SteppeOrderSystem
         EmpireCraft.Core.EmpireCraftKingdomBehCheckKingdomType.SyncKingdomStatus(kingdom);
         state.attached_empire_id = best.Key;
         state.attached_at = GameClock.Now;
-        state.attached_khan_id = best.Emperor?.Key ?? -1L;
+        state.attached_khan_id = best.EmperorPerson.Id;
         Chronicle(string.Format(LM.Get("steppe_attach_history"), kingdom.GetKingdomName(), best.GetEmpireName()), kingdom, core);
         LogService.LogInfo($"{LogTag} 依附强部：{kingdom.GetKingdomName()}(国力{own:0}，压力{state.pressure:0})投靠" +
                            $"{best.GetEmpireName()}(国力{bestPower:0})为兀鲁思");
@@ -106,7 +106,7 @@ public static partial class SteppeOrderSystem
             return;
         }
         if (kingdom.IsFactionRebelling() || kingdom.IsLocalRebelling() || kingdom.HasEnemies()) return;
-        long khan = empire.Emperor?.Key ?? -1L;
+        long khan = empire.EmperorPerson.Id;
         string key = null;
         float chance = 0f;
         if (khan != state.attached_khan_id)

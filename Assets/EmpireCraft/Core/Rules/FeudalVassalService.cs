@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FeudalVassalService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Vassals/FeudalVassalService.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -77,7 +77,7 @@ public static partial class FeudalVassalService
             !RealmDiplomacySystem.CanChooseOverlord(subject) ||
             AncientWarfareCompatibility.Owns(lord) || AncientWarfareCompatibility.Owns(subject) ||
             (subject.IsEmpire() && subject.GetRegime()?.type != RegimeType.Modern) ||
-            (subject.Ruler != null && subject.Ruler == lord.Ruler) ||
+            SameRuler(subject, lord) ||
             (lord.GetOrCreate().feudal_vassal_level >= 3 && GetOverlord(lord) != null) ||
             // 附庸层级最多三层(宗主 → 附庸 → 陪臣)：陪臣不能再收附庸
             Depth(lord) >= MaxDepth - 1 ||
@@ -87,6 +87,8 @@ public static partial class FeudalVassalService
             IsInChain(lord, subject) || SubjectChain.Under(lord, subject)) return false;
         // 神力放出的保护期内原宗主收不得(见 MembershipCooldown)；这里是挑对象，不记日志
         if (MembershipCooldown.BlocksVassal(subject, lord, log: false)) return false;
+        // 闹翻走了的，二十年内不再和平归附旧主(见 VassalLoyalty)
+        if (VassalLoyalty.Estranged(lord, subject)) return false;
         return UsesFeudalVassals(lord) && !TooFar(lord, subject);
     }
 
@@ -130,9 +132,20 @@ public static partial class FeudalVassalService
         return InstitutionSystem.IsEnacted(culture, "western_feudalization");
     }
 
+    // 两国同一位君主(共主)。按人认：纯数据君主(国官职任上者)原版 king 是空的，见 KingdomRulers
+    private static bool SameRuler(Realm a, Realm b)
+    {
+        if (a == null || b == null) return false;
+        // 原版 king 实体直接比(外交判断里调得多，不绕人物视图)
+        if (a.Ruler != null || b.Ruler != null) return a.Ruler != null && a.Ruler == b.Ruler;
+        if (!KingdomRulers.Active) return false;
+        PersonView ruler = a.RulerPerson();
+        return ruler.Exists && KingdomRulers.IsRulerOf(ruler, b);
+    }
+
     public static bool Bind(Realm lord, Realm subject)
     {
-        if (!CanBind(lord, subject) || !subject.HasRuler()) return false;
+        if (!CanBind(lord, subject) || !subject.HasRulerPerson()) return false;
         return BindCore(lord, subject);
     }
 
@@ -141,7 +154,7 @@ public static partial class FeudalVassalService
     {
         if (lord?.Record == null || subject?.Record == null || lord.IsGone() || subject.IsGone() || lord == subject ||
             AncientWarfareCompatibility.Owns(lord) || AncientWarfareCompatibility.Owns(subject) ||
-            (subject.Ruler != null && subject.Ruler == lord.Ruler) ||
+            SameRuler(subject, lord) ||
             // 强来的：自己正从属于对方的先翻身(见 SubjectChain.Overturn)，解不开就不立
             !SubjectChain.Overturn(lord, subject) || IsInChain(lord, subject)) return false;
         return BindCore(lord, subject);
@@ -159,6 +172,9 @@ public static partial class FeudalVassalService
             }
             return true;
         }
+        // 世界法则「禁止AI归附」「禁止AI外交(总)」：新立附庸一律在这里兜底(和平归附、战后立附庸、继承、各系统改附庸都经此)；
+        // 神力、终端玩家、剧本铺设放行(见 DiplomacyLaws.VassalLawForbids)
+        if (DiplomacyLaws.VassalLawForbids(lord, subject)) return false;
         // 神力放出的国保护期内原宗主、原帝国的核心收不得附庸，强制的也不行；打下来的、危急的照旧(见 MembershipCooldown)
         if (MembershipCooldown.BlocksVassal(subject, lord)) return false;
         if (GetOverlord(subject) != null) Break(subject);
@@ -174,6 +190,7 @@ public static partial class FeudalVassalService
         data.feudal_last_control_timestamp = -1d;
         data.feudal_vassal_since = GameClock.Now;
         data.feudal_annex_failed_at = -1d;
+        VassalLoyalty.Reset(subject);
         if (subject.HasAlliance() && lord.HasAlliance() && subject.GetAlliance() == lord.GetAlliance())
             subject.GetAlliance().Leave(subject);
         VassalColorService.Apply(subject, lord);
@@ -224,13 +241,12 @@ public static partial class FeudalVassalService
         if (!CanHoldVassals(lord) ||
             !RealmDiplomacySystem.CanChooseOverlord(subject) ||
             (subject.IsEmpire() && subject.GetRegime()?.type != RegimeType.Modern) ||
-            (subject.Ruler != null && subject.Ruler == lord.Ruler) ||
+            SameRuler(subject, lord) ||
             AncientWarfareCompatibility.Owns(lord) || AncientWarfareCompatibility.Owns(subject) ||
             IsInChain(lord, subject))
         {
             Break(subject);
-            if (subject.Ruler != null && subject.Ruler == lord?.Ruler)
-                PersonalUnionService.OnKingCrowned(subject, subject.Ruler);
+            if (SameRuler(subject, lord)) PersonalUnionService.OnKingCrowned(subject, subject.RulerPerson());
             return;
         }
         if (subject.HasTakenAlliance()) subject.RemoveTakenAlliance();
@@ -261,16 +277,26 @@ public static partial class FeudalVassalService
     public static Realm FindAnnexTarget(Realm lord) => GetDirectVassals(lord)
         .FirstOrDefault(subject => CanAnnex(lord, subject));
 
+    // 这国眼下肯不肯和平臣服：接壤、好感够、国力不如、没有别的宗主(同 FindPeacefulSubmissionTarget 的条件)
+    public static bool WouldSubmit(Realm lord, Realm subject) =>
+        lord?.Record != null && subject?.Record != null && subject != lord && !subject.IsGone() && subject.HasRulerPerson() &&
+        GetOverlord(subject) == null && lord.IsNeighbourWith(subject) &&
+        (EmpireWorld.Current?.Diplomacy?.GetOpinion(subject, lord)?.Total ?? 0) >= 50 &&
+        GetWarPower(lord, false) > GetWarPower(subject, true) && CanBind(lord, subject);
+
     public static Realm FindPeacefulSubmissionTarget(Realm lord)
     {
         if (lord == null || EmpireWorld.Current?.LiveRealms == null) return null;
         // 先用便宜的条件筛(接壤、好感)，国力等真有好感够的邻国才算，CanBind 里的路程与接壤判定放最后；取好感最高的
+        // 邻国先收一遍(以前全世界逐国问"接不接壤"，每问一回把本帝国的城扫一遍)
+        HashSet<Realm> neighbours = lord.NeighbourRealms();
+        if (neighbours.Count == 0) return null;
         double lordPower = double.NaN;
         Realm best = null;
         int bestOpinion = int.MinValue;
         foreach (Realm subject in EmpireWorld.Current.LiveRealms)
         {
-            if (subject == null || subject == lord || !subject.HasRuler() || GetOverlord(subject) != null || !lord.IsNeighbourWith(subject)) continue;
+            if (subject == null || subject == lord || !neighbours.Contains(subject) || !subject.HasRulerPerson() || GetOverlord(subject) != null) continue;
             int opinion = EmpireWorld.Current.Diplomacy?.GetOpinion(subject, lord)?.Total ?? 0;
             if (opinion < 50 || opinion <= bestOpinion) continue;
             if (double.IsNaN(lordPower)) lordPower = GetWarPower(lord, false);
@@ -291,7 +317,8 @@ public static partial class FeudalVassalService
 
     public static bool CanIncreaseControl(Realm lord, Realm subject)
     {
-        if (lord?.Ruler?.Record == null || lord.Ruler.Renown < AnnualControlCost ||
+        PersonView ruler = lord.RulerPerson();
+        if (!ruler.Exists || ruler.Renown < AnnualControlCost ||
             GetOverlord(subject) != lord || EmpireWorld.Current == null) return false;
         var data = subject.GetOrCreate();
         return data.feudal_vassal_level is >= 1 and <= 3 &&
@@ -303,7 +330,10 @@ public static partial class FeudalVassalService
     public static bool IncreaseControl(Realm lord, Realm subject)
     {
         if (!CanIncreaseControl(lord, subject)) return false;
-        lord.Ruler.editRenown(-AnnualControlCost);
+        // 花的是君主本人的名望(纯数据君主记在人物表、族谱上，见 PersonView.AddRenown)
+        PersonView ruler = lord.RulerPerson();
+        if (ruler.Body != null) ruler.Body.editRenown(-AnnualControlCost);
+        else ruler.AddRenown(-AnnualControlCost);
         var data = subject.GetOrCreate();
         data.feudal_last_control_timestamp = GameClock.Now;
         data.feudal_vassal_progress++;
@@ -342,7 +372,7 @@ public static partial class FeudalVassalService
 
     public static bool CanAnnex(Realm lord, Realm subject)
     {
-        if (lord?.Ruler == null || !lord.Ruler.Alive || GetOverlord(subject) != lord ||
+        if (!lord.HasRulerPerson() || GetOverlord(subject) != lord || !WesternRealm.MayTakeRealm(lord, subject) ||
             lord.GetWars().Any(war => war != null && !war.HasEnded()) ||
             subject.GetWars().Any(war => war != null && !war.HasEnded())) return false;
         var data = subject.GetOrCreate();
@@ -377,6 +407,7 @@ public static partial class FeudalVassalService
         {
             data.feudal_annex_failed_at = GameClock.Now;
             data.feudal_vassal_progress = 0;
+            VassalLoyalty.OnAnnexAttempt(lord, subject, false);
             string failed = string.Format(LM.Get("feudal_annex_failed_history"), lord.GetKingdomName(), subject.GetKingdomName());
             TranslateHelper.LogEventMessage(failed, lord);
             if (EcRandom.value < 0.35f)
@@ -387,6 +418,8 @@ public static partial class FeudalVassalService
             return false;
         }
         string subjectName = subject.GetKingdomName();
+        VassalLoyalty.OnAnnexAttempt(lord, subject, true);
+        WesternRealm.NoteRealmTaken(lord, subject, subject.Capital);
         // 宗主能容纳多个法理与城市(集权君主、共和、现代)：附庸真正并入，城市与法理归宗主；否则由宗主兼领(共主)
         if (IsPostMonarchy(lord) || HasDirectAdministration(lord))
         {
@@ -400,11 +433,21 @@ public static partial class FeudalVassalService
         return united;
     }
 
+    // 宗主之君本人兼领附庸的君位：纯数据君主这时才落成，挂上名并回(见 KingdomRulerSummon)。返回兼领上了没有
+    private static bool CrownLordOver(Realm lord, Realm subject)
+    {
+        Person sovereign = KingdomRulerSummon.Take(lord, null, out bool fresh);
+        if (sovereign == null) return false;
+        PersonalUnionService.CrownInUnion(subject, sovereign);
+        bool united = SameRuler(subject, lord);
+        KingdomRulerSummon.Release(sovereign, fresh);
+        return united;
+    }
+
     // 共主兼领(未集权的封建宗主)：宗主君主兼任附庸之君，入盟或并入宗主的帝国
     private static bool UniteUnderLord(Realm lord, Realm subject)
     {
-        PersonalUnionService.CrownInUnion(subject, lord.Ruler);
-        if (subject.Ruler != lord.Ruler) return false;
+        if (!CrownLordOver(lord, subject)) return false;
         Break(subject);
         subject.UpdateColor(lord.GetColor());
         if (lord.IsInEmpire()) lord.GetEmpire()?.join(subject, pForce: true);
@@ -418,8 +461,9 @@ public static partial class FeudalVassalService
         foreach (Realm vassal in GetDirectVassals(subject).ToList())
             if (vassal != lord) BindCore(lord, vassal);
         Empire subjectGovernment = subject.IsEmpire() ? subject.GetEmpire() : null;
-        Person ruler = lord.Ruler;
-        Person former = subject.Ruler;
+        // 法理头衔按人交接(见 TitleHolders)：宗主、附庸之君没有实体也交
+        PersonView ruler = lord.RulerPerson();
+        Person former = subject.RulerBody();
         var titles = new List<KingdomTitle>(subject.GetControlledTitles() ?? new List<KingdomTitle>());
         KingdomTitle main = subject.GetMainTitle();
         if (main != null && !titles.Contains(main)) titles.Add(main);
@@ -442,14 +486,12 @@ public static partial class FeudalVassalService
             if (joinLordState) lord.GetEmpire()?.join(member, pForce: true);
             else BindCore(lord, member);
         }
-        if (ruler == null) return;
+        if (!ruler.Exists) return;
         foreach (KingdomTitle title in titles)
         {
             if (title == null || title.IsGone()) continue;
-            if (former != null && former != ruler) former.GetOwnedTitle()?.Remove(title.Key);
-            if (title.owner != null && title.owner != ruler) title.owner.GetOwnedTitle()?.Remove(title.Key);
-            ruler.AddOwnedTitle(title);
-            title.owner = ruler;
+            if (former != null && former != ruler.Body) former.GetOwnedTitle()?.Remove(title.Key);
+            TitleHolders.Grant(ruler, title);
             if (lord.IsTitleWithinRealm(title)) lord.RegisterRealmTitle(title);
         }
     }
@@ -470,8 +512,7 @@ public static partial class FeudalVassalService
                     city.JoinRealm(lord);
             return true;
         }
-        PersonalUnionService.CrownInUnion(subject, lord.Ruler);
-        if (subject.Ruler != lord.Ruler) return false;
+        if (!CrownLordOver(lord, subject)) return false;
         Break(subject);
         subject.UpdateColor(lord.GetColor());
         if (lord.IsInEmpire()) lord.GetEmpire()?.join(subject, pForce: true);
@@ -487,9 +528,8 @@ public static partial class FeudalVassalService
         if (empire != null && !empire.IsArchived())
             foreach (Realm member in empire.kingdoms_list ?? new List<Realm>())
                 if (member != kingdom) CollectPower(member, visited, excluded);
-        if (kingdom.Ruler != null)
-            foreach (Realm realm in PersonalUnionService.GetRealms(kingdom.Ruler))
-                if (realm != kingdom) CollectPower(realm, visited, excluded);
+        foreach (Realm realm in KingdomRulers.RealmsOf(kingdom.RulerPerson()))
+            if (realm != kingdom) CollectPower(realm, visited, excluded);
         foreach (Realm child in GetDirectVassals(kingdom)) CollectPower(child, visited, excluded);
     }
 
@@ -500,7 +540,7 @@ public static partial class FeudalVassalService
     public static double GetWarPower(Realm kingdom, bool defending, Realm excluded = null)
     {
         if (kingdom == null || kingdom.IsGone()) return 0d;
-        var key = (kingdom.Key, defending, excluded?.Key ?? -1L);
+        var key = (kingdom.id, defending, excluded?.id ?? -1L);
         float now = Time.unscaledTime;
         if (WarPowerCache.TryGetValue(key, out var cached) && now - cached.at < WarPowerCacheSeconds && now >= cached.at)
             return cached.power;
@@ -530,7 +570,7 @@ public static partial class FeudalVassalService
         if (attacker == null || target == null || attacker == target || !target.Alive ||
             attacker.IsInSameEmpire(target) || RoyalMarriageSystem.Allied(attacker, target) ||
             IsInChain(attacker, target) || IsInChain(target, attacker) || ColonySystem.Bound(attacker, target) ||
-            attacker.Ruler != null && attacker.Ruler == target.Ruler ||
+            SameRuler(attacker, target) ||
             attacker.HasAlliance() && attacker.GetAlliance() == target.GetAlliance()) return false;
         Realm attackerRoot = GetFeudalRoot(attacker);
         Realm targetRoot = GetFeudalRoot(target);
@@ -554,6 +594,8 @@ public static partial class FeudalVassalService
         // 开战的由头：交恶(好感为负)且强过对方整个附庸体系；对那国王位有继承宣称(见 RoyalMarriageSystem)且实力
         // 不太悬殊；或实力是对方整个附庸体系的两倍以上(以强凌弱，好感再好也会动手)
         double ours = GetWarPower(attacker, false), theirs = GetWarPower(target, true);
+        // 西方之国开战要宣称(血亲、法理、异教)，没有宣称实力再强也不打；反霸同盟里的国要压过整个同盟(见 WesternRealm)
+        if (WesternRealm.Applies(attacker)) return WesternRealm.MayDeclare(attacker, target, ours, theirs);
         if (hostile) return ours > theirs;
         if (RoyalMarriageSystem.HasClaim(attacker, target)) return ours > theirs * 0.8d;
         return ours >= theirs * 2d;
@@ -589,6 +631,8 @@ public static partial class FeudalVassalService
             if (lord == null || lord.IsGone() ||
                 AncientWarfareCompatibility.Owns(subject) || AncientWarfareCompatibility.Owns(lord)) continue;
             long tribute = YearlyTribute(subject);
+            // 离心的少交乃至不交，立了特许约的减半(见 VassalLoyalty)
+            tribute = (long)(tribute * VassalLoyalty.TributeFactor(subject));
             if (TreasurySystem.Enabled(subject))
                 tribute = Math.Min(tribute, Math.Max(0L, subject.GetTreasuryBalance()));
             if (tribute <= 0L) continue;
@@ -598,6 +642,10 @@ public static partial class FeudalVassalService
             FiscalDiagnostics.Count("封建贡赋");
         }
         ReleaseDistantVassals();
+        // 西方封建：王权与城主私兵、附庸离心、俘君赎金(见 RoyalPower、VassalLoyalty、RoyalCaptivity)
+        RoyalPower.Yearly();
+        VassalLoyalty.Yearly();
+        RoyalCaptivity.Yearly();
     }
 
     // 鞭长莫及的封建附庸每年结算时当场脱离(见 TooFar)；神力强制附庸的保护期内不走
@@ -641,7 +689,11 @@ public static partial class FeudalVassalService
             GameClock.YearsSince(since) < RebellionRules.LocalGraceYears) return false;
         // 开国气象(统一战争期间、统一后三十年)附庸不独立(见 UnificationSystem)
         if (lord != null && UnificationSystem.InGrace(lord)) return false;
-        return lord != null && subject.Ruler != null && subject.Ruler.Alive &&
+        // 行封建制的宗主：看离心，算国力只算宗主本国与忠心的附庸，离心的几家一起算(见 VassalLoyalty)
+        if (VassalLoyalty.Governs(lord))
+            return subject.HasRulerPerson() && !subject.GetWars().Any(war => war != null && !war.HasEnded()) &&
+                   VassalLoyalty.RipeForWar(subject, lord);
+        return lord != null && subject.HasRulerPerson() &&
                !subject.GetWars().Any(war => war != null && !war.HasEnded()) &&
                GetWarPower(subject, false) > GetWarPower(lord, false, subject);
     }
@@ -649,11 +701,7 @@ public static partial class FeudalVassalService
     public static bool StartIndependenceWar(Realm subject)
     {
         if (!CanSeekIndependence(subject)) return false;
-        Realm lord = GetOverlord(subject);
-        War war = EmpireWorld.Current.StartWar(subject, lord, WarKinds.Normal);
-        if (war == null) return false;
-        war.SetEmpireWarType(EmpireWarType.附庸独立);
-        return true;
+        return VassalLoyalty.Rise(subject, GetOverlord(subject)) != null;
     }
 
     public static void ResolveIndependenceWar(War war, WarOutcome winner)
@@ -701,10 +749,12 @@ public static partial class FeudalVassalService
             // 宗主保护殖民地
             if (!attackers && !directIndependence && ColonySystem.MetropoleOf(current) is Realm metropole)
                 followers.Add(metropole);
-            if (current.Ruler != null) followers.AddRange(PersonalUnionService.GetRealms(current.Ruler));
+            followers.AddRange(KingdomRulers.RealmsOf(current.RulerPerson()));
             foreach (Realm follower in followers)
             {
                 if (follower == null || follower.IsGone() || opposite.Contains(follower)) continue;
+                // 离心的附庸不应征(见 VassalLoyalty.SitsOut)
+                if (!side.Contains(follower) && VassalLoyalty.SitsOut(war, current, follower, attackers)) continue;
                 if (!side.Contains(follower))
                 {
                     if (attackers) war.JoinAttackers(follower);

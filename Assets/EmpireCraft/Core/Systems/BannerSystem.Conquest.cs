@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/BannerSystem.Conquest.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Banners/BannerSystem.Conquest.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Vector2 = EmpireCraft.Core.EcVector2;
@@ -101,7 +101,7 @@ public static partial class BannerSystem
 
     private static bool DefectCandidate(Empire empire, Realm core, Realm kingdom)
     {
-        if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.IsCivilized() || !kingdom.HasRuler() || (kingdom.Cities?.Count ?? 0) == 0) return false;
+        if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.IsCivilized() || !kingdom.HasRulerPerson() || (kingdom.Cities?.Count ?? 0) == 0) return false;
         Empire own = kingdom.GetEmpire();
         // 本帝国的、编旗的、称了帝的(明廷、大顺)不降；起兵领头人还在的流寇、殖民地、穿越者不降
         if (own == empire || own != null && own.CoreKingdom == kingdom || Organized(CoreOf(kingdom))) return false;

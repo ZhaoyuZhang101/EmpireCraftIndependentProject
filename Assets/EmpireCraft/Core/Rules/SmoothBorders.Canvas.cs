@@ -1,10 +1,11 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SmoothBorders.Canvas.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/MapView/SmoothBorders.Canvas.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading.Tasks;
 
 namespace EmpireCraft.Core
 {
@@ -131,14 +132,17 @@ public static partial class SmoothBorders
         _geometryReady = false;
         _canvasWorld = null;
         CanvasDirty.Clear();
+        MovedZones.Clear();
         CanvasReshape.Clear();
         CanvasNoFlip.Clear();
+        ForgetDeferred();
         CityTable.Clear();
         CityTable.Add(null);
         CityIndex.Clear();
         CityHash.Clear();
         CityHash.Add(0);
         _canvasHover = null;
+        OwnerTones.Clear();
     }
 #endif
 
@@ -217,17 +221,19 @@ public static partial class SmoothBorders
         if (!Enabled || calc?.pixels == null || layer == null || EmpireWorld.Current == null || !GameClock.Running || GameClock.Loading)
         {
             if (_canvasLayer != null) CanvasRelease();
+            GpuOff(calc);
             return false;
         }
         int option = layer.getZoneOptionState();
         if (!CanvasHandles(layer, option))
         {
             if (_canvasLayer != null) CanvasRelease();
+            GpuOff(calc);
             return false;
         }
         using var timing = FrameProfiler.Measure("平滑国界·整图画布");
-        // 无人区的轮廓：先对上这一帧的(变了的块记进 CanvasDirty，下面一起画)
-        WildernessShape.Tick();
+        // 无人区的轮廓：先对上这一帧的(变了的块记进 CanvasDirty，下面一起画)。画布各步分开计时(12-05 日志：整段 3 ms/帧，不知道哪一步)
+        using (FrameProfiler.Measure("画布·无人区轮廓")) WildernessShape.Tick();
         EnsurePixelState(calc.pixels);
         if (!ReferenceEquals(_canvasWorld, EmpireWorld.Current) || _canvasW != EmpireWorld.Current.Width || _canvasH != EmpireWorld.Current.Height ||
             _zonesX != calc.Width || _zonesY != calc.Height)
@@ -243,11 +249,18 @@ public static partial class SmoothBorders
         else
         {
             CanvasPalette(calc);
-            CanvasScan(calc, layer, option);
-            CanvasProcess(calc, layer, option);
+            ToneTick();
+            using (FrameProfiler.Measure("画布·巡检")) CanvasScan(calc, layer, option);
+            // 镜头挪过去了的、先前在镜头外没画的块(见 SmoothBorders.View)
+            ReleaseDeferred();
+            using (FrameProfiler.Measure("画布·上色")) CanvasProcess(calc, layer, option);
+            // 国旗图层：各方的范围分帧重数、变了的重摆重涂(见 SmoothBorders.Flags)
+            FlagTick(calc);
         }
-        // 有改动且过了上传间隔才传；改的块不多时只传脏块(见 SmoothBorders.Upload)
-        CanvasUpload(calc, Time.unscaledTime, UploadInterval);
+        // 显卡上色开着时由显卡按编号查表上色，画布整图不传(见 SmoothBorders.Gpu)；
+        // 否则有改动且过了上传间隔才传；改的块不多时只传脏块(见 SmoothBorders.Upload)
+        using (FrameProfiler.Measure("画布·上传"))
+            if (!GpuDraw(calc)) CanvasUpload(calc, Time.unscaledTime, UploadInterval);
         return true;
     }
 #endif
@@ -319,9 +332,7 @@ public static partial class SmoothBorders
         for (int id = 0; id < zones; id++) RefreshZone(calc, layer, option, id, out _, out _, out _);
         if (geometry)
         {
-            for (int zy = 0; zy < _zonesY; zy++)
-            for (int zx = 0; zx < _zonesX; zx++)
-                BuildCityShape(zx, zy);
+            ShapeAll(AllZones());
             _geometryReady = true;
         }
         else
@@ -333,17 +344,24 @@ public static partial class SmoothBorders
             RepairCityShapes();
         }
         CanvasDirty.Clear();
+        MovedZones.Clear();
         CanvasReshape.Clear();
+        // 整张画过：镜头外记着没画的块也画了
+        ForgetDeferred();
         _paletteStamp = PaletteStamp(calc);
+        // 挨着的两方太像的错开明暗(见 SmoothBorders.Tones)
+        SeparateTones(false);
         BeginCanvasColors();
-        for (int zy = 0; zy < _zonesY; zy++)
-        for (int zx = 0; zx < _zonesX; zx++)
-            OwnZone(zx, zy);
-        for (int zy = 0; zy < _zonesY; zy++)
-        for (int zx = 0; zx < _zonesX; zx++)
-            ColorZone(calc.pixels, zx, zy);
+        OwnAll(AllZones());
+        // 国旗图层：各方的范围、旗在整张上色前摆好
+        FlagLayoutAll();
+        // 显卡上色开着(且这一层还是按城池归属的，它接着画)时 CPU 不涂颜色(关掉时整张重画)
+        if (!(GpuActive && _canvasCityKeyed))
+            ColorAll(calc.pixels, AllZones());
         _canvasReady = true;
         calc.MarkDirty();
+        // 显卡上色：三张表整张重写(换了图层、归属编号表可能重排过)
+        _gpuFull = true;
         // 无人区图层看画布上各格归了谁(并进国土、挨着国土不描边)：整张画过，有无人区格的那些块都重画
         if (WildernessShape.Active) WildernessOverlay.CanvasRebuilt();
         double ms = (SimWatch.GetTimestamp() - started) * 1000d / SimWatch.Frequency;
@@ -394,9 +412,11 @@ public static partial class SmoothBorders
         if (stamp == _paletteStamp) return;
         _paletteStamp = stamp;
         BeginCanvasColors();
-        for (int zy = 0; zy < _zonesY; zy++)
-        for (int zx = 0; zx < _zonesX; zx++)
-            ColorZone(calc.pixels, zx, zy);
+        // 显卡上色：各方的颜色(选中变淡等)重取，CPU 不整张重涂
+        _gpuOwnerAll = true;
+        if (GpuActive) return;
+        FlagLayoutAll();
+        ColorAll(calc.pixels, AllZones());
         // 正在翻的块：新样子换成眼下的，看到的那一面照旧
         if (Transitions.Count > 0)
             foreach (KeyValuePair<int, Transition> pair in Transitions)
@@ -419,7 +439,7 @@ public static partial class SmoothBorders
             stamp = stamp * 31 + (calc._cached_check_animation && !calc._selected_nano_object.IsGone()
                 ? global::System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(calc._selected_nano_object) : 0);
             stamp = stamp * 31 + (SelectedUnit.isSet() ? global::System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(SelectedUnit.unit) : 0);
-            stamp = stamp * 31 + (PureMapMode.Enabled ? 1 : 0) + (CorpsSystem.Enabled ? 2 : 0);
+            stamp = stamp * 31 + (PureMapMode.Enabled ? 1 : 0) + (CorpsSystem.Enabled ? 2 : 0) + (_flagFill ? 4 : 0);
             return stamp;
         }
     }
@@ -429,14 +449,17 @@ public static partial class SmoothBorders
 #if EC_PENDING
     private static void CanvasScan(ZoneGrid calc, MetaTypeAsset layer, int option)
     {
+        // 换了城的块由加地块、减地块、毁城三处当场记下(见 ZoneMoved)，这一帧就看到；
+        // 全图分几帧轮一遍兜底(城没走毁城就死了的、别的模组直接改归属的)。以前每帧三万块全比一遍，大图每帧两毫秒多
         List<Cell> zones = calc.All;
-        foreach (Cell zone in zones)
+        foreach (int id in MovedZones)
+            if (id >= 0 && id < _zoneCity.Length) CompareZone(calc.Get(id % _zonesX, id / _zonesX));
+        MovedZones.Clear();
+        int swept = Mathf.CeilToInt(zones.Count / (float)ZoneCityParts);
+        for (int i = 0; i < swept; i++)
         {
-            int id = zone.Index;
-            City city = zone.City;
-            int known = _zoneCity[id];
-            if (known == 0 ? city == null || !city.Alive : ReferenceEquals(CityTable[known], city) && city.Alive) continue;
-            CanvasDirty.Add(id);
+            if (_zoneCityCursor >= zones.Count) _zoneCityCursor = 0;
+            CompareZone(zones[_zoneCityCursor++]);
         }
         // 悬停的省(帝国图层)：新旧两省的城当场重画，跟手
         Realm hover = HoveredProvince(layer, option);
@@ -512,6 +535,26 @@ public static partial class SmoothBorders
 
     private static readonly List<int> PushIds = new();
 
+    // 上回巡检之后换过城的块
+    private static readonly HashSet<int> MovedZones = new();
+    private const int ZoneCityParts = 8;
+    private static int _zoneCityCursor;
+
+    // 地块换了城(见 CityExpansionPatch)：画布没建好时不用记，建的时候整张重取
+    public static void ZoneMoved(Cell zone)
+    {
+        if (_canvasReady && zone != null) MovedZones.Add(zone.Index);
+    }
+
+    private static void CompareZone(Cell zone)
+    {
+        if (zone == null) return;
+        City city = zone.City;
+        int known = _zoneCity[zone.Index];
+        if (known == 0 ? city == null || !city.Alive : ReferenceEquals(CityTable[known], city) && city.Alive) return;
+        CanvasDirty.Add(zone.Index);
+    }
+
 #if EC_PENDING
     private static void MarkKingdom(Realm kingdom)
     {
@@ -549,6 +592,18 @@ public static partial class SmoothBorders
             }
         }
         if (!changed) return;
+        // 显卡上色开着：整座城换了归属、样子(这回、上回都没被占)，只改城表一格，不逐格重算(见 SmoothBorders.Gpu)
+        if (GpuActive && !contested && !_cityContested[index] && _citySeen[index])
+        {
+            bool political = _cityOwner[index] != ownerIndex || _cityOwnerKey[index] != ownerKey;
+            _cityOwner[index] = ownerIndex;
+            _cityOwnerKey[index] = ownerKey;
+            _cityShade[index] = IndexOf(ShadeOf(first, owner));
+            GpuRetint(index);
+            // 城换了主：它辖下的无人区跟着换(同 CanvasProcess)
+            if (political) WildernessTerritory.Nudge();
+            return;
+        }
         foreach (Cell zone in city.Zones)
             if (zone != null) CanvasDirty.Add(zone.Index);
     }
@@ -573,6 +628,104 @@ public static partial class SmoothBorders
 
     #region 重画变了的块
 
+    #region 几个核一起画
+
+    // 一块地的轮廓、各格归属、颜色只写自己那 8×8 格，块多时分给几个核同时算，主线程也跟着算、收齐了才往下走
+    // (用户 2026-12-15 选把画布上色挪出主线程)。算的途中世界停着，不用抄快照，画出来的与逐块画一样；
+    // 要查世界、会往表里记的(各方颜色、敌友、斜纹、提亮)由主线程先备好，见 PrepareColors
+    private const int ParallelZones = 48, ZonesPerSlice = 16;
+    private static readonly ParallelOptions Cores = new() { MaxDegreeOfParallelism = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1)) };
+    private static int[] _work = Array.Empty<int>();
+
+    private static void EachZone(ICollection<int> zones, Action<int> body)
+    {
+        int count = zones.Count;
+        if (count < ParallelZones || Cores.MaxDegreeOfParallelism < 2)
+        {
+            foreach (int id in zones) body(id);
+            return;
+        }
+        if (_work.Length < count) _work = new int[Math.Max(count, _work.Length * 2)];
+        zones.CopyTo(_work, 0);
+        int[] work = _work;
+        Parallel.For(0, (count + ZonesPerSlice - 1) / ZonesPerSlice, Cores, slice =>
+        {
+            int end = Math.Min(count, (slice + 1) * ZonesPerSlice);
+            for (int i = slice * ZonesPerSlice; i < end; i++) body(work[i]);
+        });
+    }
+
+    private static int[] _allZones = Array.Empty<int>();
+
+    private static int[] AllZones()
+    {
+        int count = _zonesX * _zonesY;
+        if (_allZones.Length == count) return _allZones;
+        _allZones = new int[count];
+        for (int i = 0; i < count; i++) _allZones[i] = i;
+        return _allZones;
+    }
+
+#if EC_PENDING
+    private static void ShapeAll(ICollection<int> zones) => EachZone(zones, id => BuildCityShape(id % _zonesX, id / _zonesX));
+
+    private static void OwnAll(ICollection<int> zones)
+    {
+        // 城市图层逐格现编归属的编号(见 IndexOf)，只能逐块来
+        if (_canvasCityKeyed && !ControlLayer(_canvasLayer))
+            foreach (int id in zones) OwnZone(id % _zonesX, id / _zonesX);
+        else EachZone(zones, id => OwnZone(id % _zonesX, id / _zonesX));
+    }
+#endif
+
+    // 上色；调用前这一轮先 BeginCanvasColors()
+#if EC_PENDING
+    private static void ColorAll(EcColor32[] pixels, ICollection<int> zones)
+    {
+        foreach (int id in zones) PrepareColors(id % _zonesX, id / _zonesX);
+        EachZone(zones, id => ColorZone(pixels, id % _zonesX, id / _zonesX));
+    }
+#endif
+
+    // 一块地上色要用到的先备好：各方颜色(连同隔壁的)、边上两方的敌友、兼属斜纹；顺带记下这块要上传(块不跨上传用的 64×64 格)
+#if EC_PENDING
+    private static void PrepareColors(int zx, int zy)
+    {
+        int zoneId = zy * _zonesX + zx, width = _canvasW, height = _canvasH, last = 0;
+        MarkPixel(zy * ZoneSize * width + zx * ZoneSize);
+        if (_canvasPure && _zoneCity[zoneId] != 0)
+        {
+            City city = CityTable[_zoneCity[zoneId]];
+            if (!CanvasStripes.ContainsKey(city)) CanvasStripes[city] = DeJureShareSystem.StripeColors(city);
+        }
+        for (int y = zy * ZoneSize; y < zy * ZoneSize + ZoneSize; y++)
+        for (int x = zx * ZoneSize; x < zx * ZoneSize + ZoneSize; x++)
+        {
+            int t = y * width + x, owner = _owner[t];
+            if (owner == 0) continue;
+            if (owner != last)
+            {
+                Palette(owner);
+                last = owner;
+            }
+            if (x + 1 < width && Differs(t + 1, owner)) PrepareEdge(owner, t + 1);
+            if (x > 0 && Differs(t - 1, owner)) PrepareEdge(owner, t - 1);
+            if (y + 1 < height && Differs(t + width, owner)) PrepareEdge(owner, t + width);
+            if (y > 0 && Differs(t - width, owner)) PrepareEdge(owner, t - width);
+        }
+    }
+
+    private static void PrepareEdge(int owner, int next)
+    {
+        int other = _owner[next];
+        if (other == 0) return;
+        Palette(other);
+        if (_canvasFront) Hostile(owner, next);
+    }
+#endif
+
+    #endregion
+
     private static readonly List<int> RefreshList = new();
     private static readonly HashSet<int> ShapeZones = new(), OwnerZones = new(), PaintZones = new(), LeadZones = new();
     private static readonly Dictionary<int, EcColor32[]> OldFaces = new();
@@ -581,10 +734,19 @@ public static partial class SmoothBorders
     private static void CanvasProcess(ZoneGrid calc, MetaTypeAsset layer, int option)
     {
         if (CanvasDirty.Count == 0) return;
-        _canvasPass++;
+        // 镜头连同预载圈以内的才画，圈外的记着等镜头挪过去(见 SmoothBorders.View)
+        UpdateView();
         RefreshList.Clear();
-        RefreshList.AddRange(CanvasDirty);
+        foreach (int id in CanvasDirty)
+            if (KeepForView(id)) RefreshList.Add(id);
         CanvasDirty.Clear();
+        if (RefreshList.Count == 0)
+        {
+            CanvasNoFlip.Clear();
+            CanvasReshape.Clear();
+            return;
+        }
+        _canvasPass++;
         ShapeZones.Clear();
         OwnerZones.Clear();
         PaintZones.Clear();
@@ -624,6 +786,18 @@ public static partial class SmoothBorders
                 if (nx >= 0 && nx < _zonesX && ny >= 0 && ny < _zonesY) PaintZones.Add(ny * _zonesX + nx);
             }
         }
+        // 显卡上色开着(见 SmoothBorders.Gpu)：颜色、边框、战线由显卡按编号查表算，这里只重算轮廓与各格归属，交给显卡；
+        // 不涂颜色、不翻牌(关掉时整张重画)
+        if (GpuActive)
+        {
+            using (FrameProfiler.Measure("画布·轮廓")) ShapeAll(ShapeZones);
+            using (FrameProfiler.Measure("画布·归属")) OwnAll(OwnerZones);
+            foreach (int id in OwnerZones) GpuMark(id);
+            if (WildernessShape.Active)
+                foreach (int id in PaintZones)
+                    if (WildernessShape.ZoneTouched(id)) WildernessOverlay.MarkZone(calc.Get(id % _zonesX, id / _zonesX));
+            return;
+        }
         // 换主翻牌：镜头里换了主的块与挨着它们的块，先记下旧样子
         OldFaces.Clear();
         bool flips = LeadZones.Count > 0;
@@ -635,10 +809,11 @@ public static partial class SmoothBorders
                 EcColor32[] face = CanvasFace(zone);
                 if (face != null) OldFaces[id] = face;
             }
-        foreach (int id in ShapeZones) BuildCityShape(id % _zonesX, id / _zonesX);
-        foreach (int id in OwnerZones) OwnZone(id % _zonesX, id / _zonesX);
+        // 分开计时(显卡上色只省得掉涂色、翻牌、上传，轮廓与归属照样在 CPU 上算；12-15 定要不要默认开显卡上色)
+        using (FrameProfiler.Measure("画布·轮廓")) ShapeAll(ShapeZones);
+        using (FrameProfiler.Measure("画布·归属")) OwnAll(OwnerZones);
         BeginCanvasColors();
-        foreach (int id in PaintZones) ColorZone(calc.pixels, id % _zonesX, id / _zonesX);
+        using (FrameProfiler.Measure("画布·涂色")) ColorAll(calc.pixels, PaintZones);
         // 正在翻的块又画了一遍：新样子换成眼下的，牌照旧翻
         foreach (int id in PaintZones)
         {
@@ -649,7 +824,7 @@ public static partial class SmoothBorders
             running.phase = -1;
             WriteFlip(calc.pixels, zone, running, Time.unscaledTime);
         }
-        if (flips) PlanCanvasFlips(calc);
+        if (flips) using (FrameProfiler.Measure("画布·翻牌")) PlanCanvasFlips(calc);
         calc.MarkDirty();
         // 无人区图层看画布上各格归了谁：重画过的块里有无人区格的跟着重画(挨着的块有变时它们也在 PaintZones 里)
         if (WildernessShape.Active)
@@ -806,7 +981,17 @@ public static partial class SmoothBorders
     private static int ZoneCityAt(int zx, int zy) =>
         zx < 0 || zx >= _zonesX || zy < 0 || zy >= _zonesY ? 0 : _zoneCity[zy * _zonesX + zx];
 
-    private static readonly int[] CandidateIds = new int[9];
+    // 逐格平滑、加深用的临时数组：几个核一起算，每个线程各一份
+    private sealed class Scratch
+    {
+        public readonly int[] Ids = new int[9];
+        public readonly float[] Weights = new float[9];
+        public readonly byte[] GlowWindow = new byte[GlowSide * GlowSide];
+        public readonly float[] GlowZone = new float[ZoneSize * ZoneSize];
+    }
+
+    [ThreadStatic] private static Scratch _scratch;
+    private static Scratch Mine => _scratch ??= new Scratch();
 
     // B 样条加噪声：同 SmoothedOwnerAt，候选按城编号、噪声按城的散列。
     // 无人区的地块不当候选(那里的格归不归城由 WildernessShape 的轮廓定)：
@@ -820,6 +1005,9 @@ public static partial class SmoothBorders
         float ay0 = 0.5f * (0.5f - ty) * (0.5f - ty), ay1 = 0.75f - ty * ty, ay2 = 0.5f * (0.5f + ty) * (0.5f + ty);
         bool wild = WildernessShape.Active;
         int count = 0;
+        Scratch mine = Mine;
+        int[] ids = mine.Ids;
+        float[] weights = mine.Weights;
         for (int j = -1; j <= 1; j++)
         {
             float wy = j < 0 ? ay0 : j == 0 ? ay1 : ay2;
@@ -829,26 +1017,26 @@ public static partial class SmoothBorders
                 int candidate = ZoneCityAt(zx + i, zy + j);
                 float w = wy * (i < 0 ? ax0 : i == 0 ? ax1 : ax2);
                 int k = 0;
-                while (k < count && CandidateIds[k] != candidate) k++;
+                while (k < count && ids[k] != candidate) k++;
                 if (k == count)
                 {
-                    CandidateIds[count] = candidate;
-                    Weights[count] = 0f;
+                    ids[count] = candidate;
+                    weights[count] = 0f;
                     count++;
                 }
-                Weights[k] += w;
+                weights[k] += w;
             }
         }
         if (count == 0) return 0;
-        if (count == 1) return CandidateIds[0];
+        if (count == 1) return ids[0];
         int best = 0;
         float bestScore = float.MinValue;
         for (int k = 0; k < count; k++)
         {
-            float score = Weights[k] + NoiseAmplitude * (Noise(x, y, CityHash[CandidateIds[k]]) - 0.5f);
+            float score = weights[k] + NoiseAmplitude * (Noise(x, y, CityHash[ids[k]]) - 0.5f);
             if (score <= bestScore) continue;
             bestScore = score;
-            best = CandidateIds[k];
+            best = ids[k];
         }
         return best;
     }
@@ -931,6 +1119,9 @@ public static partial class SmoothBorders
         float ax0 = 0.5f * (0.5f - tx) * (0.5f - tx), ax1 = 0.75f - tx * tx, ax2 = 0.5f * (0.5f + tx) * (0.5f + tx);
         float ay0 = 0.5f * (0.5f - ty) * (0.5f - ty), ay1 = 0.75f - ty * ty, ay2 = 0.5f * (0.5f + ty) * (0.5f + ty);
         int count = 0;
+        Scratch mine = Mine;
+        int[] ids = mine.Ids;
+        float[] weights = mine.Weights;
         for (int j = -1; j <= 1; j++)
         {
             float wy = j < 0 ? ay0 : j == 0 ? ay1 : ay2;
@@ -943,26 +1134,26 @@ public static partial class SmoothBorders
                 int candidate = source[near];
                 float w = wy * (i < 0 ? ax0 : i == 0 ? ax1 : ax2);
                 int k = 0;
-                while (k < count && CandidateIds[k] != candidate) k++;
+                while (k < count && ids[k] != candidate) k++;
                 if (k == count)
                 {
-                    CandidateIds[count] = candidate;
-                    Weights[count] = 0f;
+                    ids[count] = candidate;
+                    weights[count] = 0f;
                     count++;
                 }
-                Weights[k] += w;
+                weights[k] += w;
             }
         }
         if (count == 0) return 0;
-        if (count == 1) return CandidateIds[0];
+        if (count == 1) return ids[0];
         int best = 0;
         float bestScore = float.MinValue;
         for (int k = 0; k < count; k++)
         {
-            float score = Weights[k] + NoiseAmplitude * (Noise(x, y, OwnerTable[CandidateIds[k]]?.GetHashCode() ?? 0) - 0.5f);
+            float score = weights[k] + NoiseAmplitude * (Noise(x, y, OwnerTable[ids[k]]?.GetHashCode() ?? 0) - 0.5f);
             if (score <= bestScore) continue;
             bestScore = score;
-            best = CandidateIds[k];
+            best = ids[k];
         }
         return best;
     }
@@ -1007,6 +1198,9 @@ public static partial class SmoothBorders
         float ay0 = 0.5f * (0.5f - ty) * (0.5f - ty), ay1 = 0.75f - ty * ty, ay2 = 0.5f * (0.5f + ty) * (0.5f + ty);
         bool wild = city == 0 && WildernessShape.Active;
         int count = 0;
+        Scratch mine = Mine;
+        int[] ids = mine.Ids;
+        float[] weights = mine.Weights;
         for (int j = -1; j <= 1; j++)
         {
             float wy = j < 0 ? ay0 : j == 0 ? ay1 : ay2;
@@ -1019,26 +1213,26 @@ public static partial class SmoothBorders
                 int candidate = inside ? _zoneShade[ny * _zonesX + nx] : 0;
                 float w = wy * (i < 0 ? ax0 : i == 0 ? ax1 : ax2);
                 int k = 0;
-                while (k < count && CandidateIds[k] != candidate) k++;
+                while (k < count && ids[k] != candidate) k++;
                 if (k == count)
                 {
-                    CandidateIds[count] = candidate;
-                    Weights[count] = 0f;
+                    ids[count] = candidate;
+                    weights[count] = 0f;
                     count++;
                 }
-                Weights[k] += w;
+                weights[k] += w;
             }
         }
         if (count == 0) return city == 0 ? 0 : _cityShade[city];
-        if (count == 1) return CandidateIds[0];
+        if (count == 1) return ids[0];
         int best = 0;
         float bestScore = float.MinValue;
         for (int k = 0; k < count; k++)
         {
-            float score = Weights[k] + NoiseAmplitude * (Noise(x, y, OwnerTable[CandidateIds[k]]?.GetHashCode() ?? 0) - 0.5f);
+            float score = weights[k] + NoiseAmplitude * (Noise(x, y, OwnerTable[ids[k]]?.GetHashCode() ?? 0) - 0.5f);
             if (score <= bestScore) continue;
             bestScore = score;
-            best = CandidateIds[k];
+            best = ids[k];
         }
         return best;
     }
@@ -1049,13 +1243,15 @@ public static partial class SmoothBorders
     #region 上色
 
     // 各方的颜色(同原版 colorZone 与 ZonePaintBudget.BeforeSelectionColors 的选中变淡)、所属帝国(金边)：一轮里按编号记一次
-    private static EcColor32[] _palIn = Array.Empty<EcColor32>(), _palOut = Array.Empty<EcColor32>();
+    private static EcColor32[] _palIn = Array.Empty<EcColor32>(), _palOut = Array.Empty<EcColor32>(), _palEdge = Array.Empty<EcColor32>();
     private static Empire[] _palEmpire = Array.Empty<Empire>();
+    // 这一方眼下提不提亮(见 Lit)
+    private static bool[] _palLit = Array.Empty<bool>();
     private static int[] _palEpoch = Array.Empty<int>();
     private static int _canvasEpoch;
     private static readonly Dictionary<long, bool> CanvasHostility = new(EmpireCraft.Core.PackedKeyComparer.Instance);
     private static readonly Dictionary<City, EcColor32[]> CanvasStripes = new();
-    private static bool _canvasFront, _canvasGold, _canvasPure, _canvasUnitSet;
+    private static bool _canvasFront, _canvasGold, _canvasPure, _canvasSeams, _canvasUnitSet;
     private static object _canvasUnitMeta;
 
 #if EC_PENDING
@@ -1065,13 +1261,16 @@ public static partial class SmoothBorders
         CanvasHostility.Clear();
         CanvasStripes.Clear();
         _canvasFront = CorpsSystem.Enabled && ControlLayer(_canvasLayer);
-        _canvasGold = _canvasLayer.map_mode == EntityKind.Realm;
+        _canvasGold = ControlLayer(_canvasLayer);
         _canvasPure = PureMapMode.Enabled;
+        _canvasSeams = _canvasCityKeyed && ControlLayer(_canvasLayer);
         // 选中的单位所属的那一方(原版只显示它)：一轮取一次(没有国家的单位取联盟会出错)
         _canvasUnitSet = SelectedUnit.isSet();
         try
         {
-            _canvasUnitMeta = _canvasUnitSet ? SelectedUnit.unit.getMetaObjectOfType(_canvasLayer.map_mode) : null;
+            // 邦交图层的归属是各国自己(见 AllianceMeta)
+            _canvasUnitMeta = !_canvasUnitSet ? null : _canvasLayer.map_mode == EntityKind.Alliance ? SelectedUnit.unit.kingdom
+                : SelectedUnit.unit.getMetaObjectOfType(_canvasLayer.map_mode);
         }
         catch (Exception)
         {
@@ -1087,7 +1286,9 @@ public static partial class SmoothBorders
             int size = Mathf.Max(owner + 1, _palEpoch.Length * 2, 256);
             Array.Resize(ref _palIn, size);
             Array.Resize(ref _palOut, size);
+            Array.Resize(ref _palEdge, size);
             Array.Resize(ref _palEmpire, size);
+            Array.Resize(ref _palLit, size);
             Array.Resize(ref _palEpoch, size);
         }
         if (_palEpoch[owner] == _canvasEpoch) return;
@@ -1097,12 +1298,15 @@ public static partial class SmoothBorders
         try
         {
             CanvasColors(meta, out _palIn[owner], out _palOut[owner]);
-            _palEmpire[owner] = EmpireOf(meta);
+            _palEdge[owner] = MapTone.Scale(_palOut[owner], 0.5f);
+            _palEmpire[owner] = meta as Empire ?? EmpireOf(meta);
+            _palLit[owner] = Lit(meta);
         }
         catch (Exception)
         {
-            _palIn[owner] = _palOut[owner] = new EcColor32(0, 0, 0, 0);
+            _palIn[owner] = _palOut[owner] = _palEdge[owner] = new EcColor32(0, 0, 0, 0);
             _palEmpire[owner] = null;
+            _palLit[owner] = false;
         }
     }
 
@@ -1115,8 +1319,9 @@ public static partial class SmoothBorders
             inside = outside = new EcColor32(0, 0, 0, 0);
             return;
         }
-        outside = color.getColorMainSecond32();
-        inside = calc._cached_should_be_clear_color ? calc._color_clear : color.getColorBorderInsideAlpha32();
+        float shift = ToneShift(meta);
+        outside = MapTone.Nation(color.getColorMainSecond32(), shift);
+        inside = calc._cached_should_be_clear_color ? calc._color_clear : MapTone.NationFill(color.getColorBorderInsideAlpha32(), shift);
         bool selected = false;
         if (calc._cached_check_animation)
         {
@@ -1135,7 +1340,7 @@ public static partial class SmoothBorders
     }
 #endif
 
-    // 一块地各格上色：边框、战线、金边、兼属斜纹，存底色后按高亮提亮
+    // 一块地各格上色：边框、战线、金边、兼属斜纹，存底色后按高亮提亮。几个核一起跑(见 ColorAll)：只写本块的格，要记表的都已备好
 #if EC_PENDING
     private static void ColorZone(EcColor32[] pixels, int zx, int zy)
     {
@@ -1148,6 +1353,11 @@ public static partial class SmoothBorders
             if (!CanvasStripes.TryGetValue(city, out stripes)) CanvasStripes[city] = stripes = DeJureShareSystem.StripeColors(city);
         }
         int width = _canvasW, height = _canvasH;
+        // 国旗图层：内色换成这一方那面旗上的像素、一律不透明，没人的陆地涂素色(见 SmoothBorders.Flags)
+        bool flags = FlagFillShown;
+        // 国界往里几格加深(见 SmoothBorders.Tones)；近看清空内部时没有底色可加深
+        bool glow = !flags && MeasureGlow(zx, zy);
+        float[] depths = Mine.GlowZone;
         for (int y = zy * ZoneSize; y < zy * ZoneSize + ZoneSize; y++)
         for (int x = zx * ZoneSize; x < zx * ZoneSize + ZoneSize; x++)
         {
@@ -1156,23 +1366,28 @@ public static partial class SmoothBorders
             EcColor32 color;
             bool edge = false;
             if (owner == 0)
-                color = new EcColor32(0, 0, 0, 0);
+                color = flags && !_water[t] ? FlagBlank : new EcColor32(0, 0, 0, 0);
             else
             {
                 Palette(owner);
                 edge = x + 1 < width && Differs(t + 1, owner) || x > 0 && Differs(t - 1, owner) ||
                        y + 1 < height && Differs(t + width, owner) || y > 0 && Differs(t - width, owner);
-                if (edge)
+                // 界线一侧画线、一侧只加深，不画成两格宽(国旗图层的旗面花，照旧两侧都画)
+                bool ruled = false;
+                if (edge && !flags) edge = ruled = BorderLine(owner, x, y, t, out color);
+                else color = default;
+                if (ruled)
+                {
+                }
+                else if (edge)
                 {
                     if (_canvasFront && (Hostile(owner, x + 1 < width ? t + 1 : -1) || Hostile(owner, x > 0 ? t - 1 : -1) ||
                                          Hostile(owner, y + 1 < height ? t + width : -1) || Hostile(owner, y > 0 ? t - width : -1)))
-                        color = FrontRed;
-                    else if (_canvasGold && _palEmpire[owner] is Empire empire &&
-                             (GoldAgainst(empire, x + 1 < width ? t + 1 : -1) || GoldAgainst(empire, x > 0 ? t - 1 : -1) ||
-                              GoldAgainst(empire, y + 1 < height ? t + width : -1) || GoldAgainst(empire, y > 0 ? t - width : -1)))
-                        color = EmpireGold;
-                    else color = _palOut[owner];
+                        color = MapTone.Front;
+                    else color = FlagEdgeOf(owner);
+                    color.a = 255;
                 }
+                else if (flags) color = FlagTexel(owner, x, y);
                 else
                 {
                     color = _palIn[owner];
@@ -1186,13 +1401,20 @@ public static partial class SmoothBorders
                             color = new EcColor32(stripe.r, stripe.g, stripe.b, color.a);
                         }
                     }
+                    if (color.a != 0)
+                    {
+                        float depth = glow ? depths[(y - zy * ZoneSize) * ZoneSize + x - zx * ZoneSize] : 0f;
+                        if (_canvasSeams && CitySeam(t, x, y)) depth = Mathf.Max(depth, 0.24f);
+                        if (depth > 0f) color = MapTone.Scale(color, 1f - depth);
+                    }
                 }
             }
             _base[t] = color;
             _hasBase[t] = true;
             _outline[t] = edge;
             _foreign[t] = owner != native;
-            pixels[t] = Marked(t, owner == 0 ? color : Lifted(t));
+            pixels[t] = owner == 0 || edge || color.a == 0 || !_palLit[owner] ? color
+                : new EcColor32(LiftTable[color.r], LiftTable[color.g], LiftTable[color.b], color.a);
         }
     }
 #endif
@@ -1212,18 +1434,6 @@ public static partial class SmoothBorders
         hostile = AtWarMeta(OwnerTable[owner], OwnerTable[other]);
         CanvasHostility[key] = hostile;
         return hostile;
-    }
-#endif
-
-    // 相邻格不属于这个帝国(同 EmpireDiffers：水面、无主地也算外面)
-#if EC_PENDING
-    private static bool GoldAgainst(Empire empire, int next)
-    {
-        if (next < 0) return false;
-        int other = _owner[next];
-        if (other == 0) return true;
-        Palette(other);
-        return _palEmpire[other] != empire;
     }
 #endif
 

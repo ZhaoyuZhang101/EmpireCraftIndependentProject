@@ -1,7 +1,8 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ReligiousTension.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/ReligiousTension.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Vector2 = EmpireCraft.Core.EcVector2;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace EmpireCraft.Core
@@ -52,6 +53,10 @@ public static class ReligiousTension
     public static void ResetWorldState()
     {
         _lastScan = -1d;
+        // 做到一半的年结作废(换了世界)
+        Slices.Cancel();
+        _cities.Clear();
+        BackgroundReligionSystem.AbortYearlyPass();
         // 教义合计、改宗渠道计数(见 ReligionTenets、ReligionDiagnostics)
         ReligionTenets.ResetWorldState();
         ReligionDiagnostics.Reset();
@@ -111,67 +116,125 @@ public static class ReligiousTension
         double now = GameClock.Now;
         if (_lastScan >= 0d && now >= _lastScan && GameClock.YearsSince(_lastScan) < 1) return;
         _lastScan = now;
-        foreach (City city in EmpireWorld.Current.Cities.ToList())
+        // 以前到期那一帧全做完(单次三四百毫秒)；现在照原来的先后分帧推进(见 YearlySlices)：
+        // 异教之城逐城一段、背景人口传教分几段、其后各项一项一段
+        Slices.Start(() =>
         {
-            try
-            {
-                if (!IsHeterodox(city)) continue;
-                Policy policy = PolicyOf(city.Realm);
-                if (policy == Policy.PollTax)
-                {
-                    CollectPollTax(city);
-                    TryRevolt(city, RevoltChance * PollTaxRevoltShare);
-                }
-                else if (policy == Policy.Intolerant) TryRevolt(city, RevoltChance);
-            }
-            catch (Exception exception)
-            {
-                LogService.LogWarning($"[EmpireCraft][宗教] {city?.Name} 结算失败: {exception.Message}");
-            }
-        }
-        // 无小人模式：按背景人口创教、传教(见 BackgroundReligionSystem)
-        try
-        {
-            using (FrameProfiler.Measure("宗教·背景人口传教")) BackgroundReligionSystem.YearlyPass();
-        }
-        catch (Exception exception)
-        {
-            LogService.LogWarning($"[EmpireCraft][宗教] 背景人口传教结算失败: {exception.Message}");
-        }
-        // 各文明按时代立本土大教、外来民族宗教回流(见 NativeFaithSystem)
-        TryStep("本土立教", NativeFaithSystem.YearlyPass);
-        // 同天下的地方教会并入正教(见 ReligionSphere)
-        try
-        {
-            ReligionSphere.YearlyPass();
-        }
-        catch (Exception exception)
-        {
-            LogService.LogWarning($"[EmpireCraft][宗教] 地方教会并入正教失败: {exception.Message}");
-        }
-        // 教义融合(见 SyncretismSystem，用户 2026-11-06)：在统治者皈依之前，本年融到的教义当年就护着本教
-        TryStep("教义融合", SyncretismSystem.YearlyPass);
-        // 哈里发国只奉伊斯兰的补查(见 CaliphateFaith)；统治者皈依、迫害与驱逐、大分裂、民间教门(见各系统)
-        TryStep("哈里发国定教", CaliphateFaith.YearlyPass);
-        TryStep("统治者皈依", ReligionConversionSystem.YearlyPass);
-        TryStep("迫害与驱逐", ReligiousPersecution.YearlyPass);
-        TryStep("宗教分裂", ReligionSchismSystem.YearlyPass);
-        TryStep("民间教门", SectUprisingSystem.YearlyPass);
-        TryStep("历代教首", ReligionHeads.YearlyPass);
-        // [宗教诊断] 本年各渠道改宗计数(见 ReligionDiagnostics)
-        TryStep("宗教诊断", ReligionDiagnostics.Flush);
+            _stage = 0;
+            _cursor = 0;
+            _cities.Clear();
+            SyncretismSystem.AbortYearly();
+            ReligionConversionSystem.AbortYearly();
+            SectUprisingSystem.AbortYearly();
+            _cities.AddRange(EmpireWorld.Current.Cities);
+        }, Step);
     }
 #endif
 
-    private static void TryStep(string name, Action step)
+    private static readonly YearlySlices Slices = new("年度扫描·宗教·分帧");
+    private static readonly List<City> _cities = new();
+    private static int _stage, _cursor;
+    private const int CitiesPerStep = 32;
+
+    // 年结的各项，按原来的先后
+    // 几项全世界的大扫(教义融合、统治者皈依、民间教门)自己分段：step 返回"还有没有"，出错时 abort 清掉做到一半的
+    private static (string label, string name, Func<bool> step, Action abort) Once(string label, string name, Action step) =>
+        (label, name, () => { step(); return false; }, null);
+
+    private static readonly (string label, string name, Func<bool> step, Action abort)[] LaterSteps =
+    {
+        // 各文明按时代立本土大教、外来民族宗教回流(见 NativeFaithSystem)
+        Once("宗教·本土立教", "本土立教", NativeFaithSystem.YearlyPass),
+        // 同天下的地方教会并入正教(见 ReligionSphere)
+        Once("宗教·地方教会并入", "地方教会并入正教", ReligionSphere.YearlyPass),
+        // 教义融合(见 SyncretismSystem，用户 2026-11-06)：在统治者皈依之前，本年融到的教义当年就护着本教
+        ("宗教·教义融合", "教义融合", SyncretismSystem.StepYearly, SyncretismSystem.AbortYearly),
+        // 哈里发国只奉伊斯兰的补查(见 CaliphateFaith)；统治者皈依、迫害与驱逐、大分裂、民间教门(见各系统)
+        Once("宗教·哈里发国定教", "哈里发国定教", CaliphateFaith.YearlyPass),
+        ("宗教·统治者皈依", "统治者皈依", ReligionConversionSystem.StepYearly, ReligionConversionSystem.AbortYearly),
+        Once("宗教·迫害与驱逐", "迫害与驱逐", ReligiousPersecution.YearlyPass),
+        Once("宗教·宗教分裂", "宗教分裂", ReligionSchismSystem.YearlyPass),
+        ("宗教·民间教门", "民间教门", SectUprisingSystem.StepYearly, SectUprisingSystem.AbortYearly),
+        Once("宗教·历代教首", "历代教首", ReligionHeads.YearlyPass),
+        // [宗教诊断] 本年各渠道改宗计数(见 ReligionDiagnostics)
+        Once("宗教·诊断", "宗教诊断", ReligionDiagnostics.Flush)
+    };
+
+    // 做一段，还有剩下的返回 true
+#if EC_PENDING
+    private static bool Step()
+    {
+        switch (_stage)
+        {
+            case 0:
+                // 人头税、宗教叛乱：到期时的城表，逐城(各城自己判存活与异教)
+                using (FrameProfiler.Measure("宗教·人头税与叛乱"))
+                {
+                    int end = Math.Min(_cities.Count, _cursor + CitiesPerStep);
+                    for (; _cursor < end; _cursor++) YearlyCity(_cities[_cursor]);
+                }
+                if (_cursor < _cities.Count) return true;
+                _cities.Clear();
+                _stage = 1;
+                BackgroundReligionSystem.BeginYearlyPass();
+                return true;
+            case 1:
+                // 无小人模式：按背景人口创教、传教(见 BackgroundReligionSystem)
+                bool more;
+                try
+                {
+                    using (FrameProfiler.Measure("宗教·背景人口传教")) more = BackgroundReligionSystem.StepYearlyPass();
+                }
+                catch (Exception exception)
+                {
+                    BackgroundReligionSystem.AbortYearlyPass();
+                    LogService.LogWarning($"[EmpireCraft][宗教] 背景人口传教结算失败: {exception.Message}");
+                    more = false;
+                }
+                if (!more) _stage = 2;
+                return true;
+            default:
+                int index = _stage - 2;
+                if (index >= LaterSteps.Length) return false;
+                (string label, string name, Func<bool> step, Action abort) = LaterSteps[index];
+                bool pending;
+                using (FrameProfiler.Measure(label)) pending = TryStep(name, step, abort);
+                if (!pending) _stage++;
+                return _stage - 2 < LaterSteps.Length;
+        }
+    }
+#endif
+
+    private static void YearlyCity(City city)
     {
         try
         {
-            step();
+            if (!IsHeterodox(city)) return;
+            Policy policy = PolicyOf(city.Realm);
+            if (policy == Policy.PollTax)
+            {
+                CollectPollTax(city);
+                TryRevolt(city, RevoltChance * PollTaxRevoltShare);
+            }
+            else if (policy == Policy.Intolerant) TryRevolt(city, RevoltChance);
         }
         catch (Exception exception)
         {
+            LogService.LogWarning($"[EmpireCraft][宗教] {city?.Name} 结算失败: {exception.Message}");
+        }
+    }
+
+    private static bool TryStep(string name, Func<bool> step, Action abort)
+    {
+        try
+        {
+            return step();
+        }
+        catch (Exception exception)
+        {
+            abort?.Invoke();
             LogService.LogWarning($"[EmpireCraft][宗教] {name}结算失败: {exception.Message}");
+            return false;
         }
     }
 
@@ -185,7 +248,6 @@ public static class ReligiousTension
     }
 
     // 遭迫害的异教之城当年起事(见 ReligiousPersecution)：机会更大，其余条件同宗教叛乱
-#if EC_PENDING
     public static void TryPersecutionRevolt(City city, float chance)
     {
         if (city?.Record != null && !city.IsGone() && city.Realm?.Record != null && !city.Realm.IsWild) TryRevolt(city, chance);
@@ -200,7 +262,6 @@ public static class ReligiousTension
             string.Format(LM.Get("religious_revolt_war_name"), cityName),
             string.Format(LM.Get("religious_revolt_history"), cityName, city.Religion?.Name ?? ""));
     }
-#endif
 
     private const int StartGraceYears = 10;
 
@@ -218,19 +279,20 @@ public static class ReligiousTension
     }
 
     // 举教起事(宗教叛乱、民间教门共用，见 SectUprisingSystem)：本城分出来立国，新国奉本城之教
-#if EC_PENDING
     public static bool StartRevolt(City city, string reasonKey, string detail, string kingdomName, string warName, string history)
     {
         Realm origin = city.Realm;
         Religion faith = city.Religion;
-        Person leader = CityPopulationSystem.AbstractPopulationEnabled ? CityPopulationSystem.SpawnRebelLeader(city) : null;
-        leader ??= city.People?.Where(actor => actor != null && !actor.IsGone() && actor.Alive && actor.IsAdult() &&
-                                              !actor.IsRuler() && actor.CanFoundCivKingdom())
-            .OrderByDescending(actor => actor.Religion == faith).ThenByDescending(actor => actor.Renown)
-            .FirstOrDefault();
-        if (leader == null) return false;
+        // 纯净地图下带头的人记一位新人入谱，不生成实体，按人立国(见 RoleRecruit、KingdomFounding.Found)
+        PersonView leader = CityPopulationSystem.AbstractPopulationEnabled ? RoleRecruit.Rebel(city) : default;
+        if (!leader.Exists)
+            leader = PersonView.Of(city.People?.Where(actor => actor != null && !actor.IsGone() && actor.Alive && actor.IsAdult() &&
+                                                  !actor.IsRulerPerson() && actor.CanFoundCivKingdom())
+                .OrderByDescending(actor => actor.Religion == faith).ThenByDescending(actor => actor.Renown)
+                .FirstOrDefault());
+        if (!leader.Exists) return false;
         RebellionCauseData cause = RebellionSystem.Capture(origin, city, reasonKey, detail);
-        Realm rebel = city.MakeOwnRealm(leader, rebellion: true);
+        Realm rebel = KingdomFounding.Found(city, leader, rebellion: true);
         if (rebel == null) return false;
         if (!rebel.StartLocalRebelling(EmpireWarType.宗教叛乱))
         {
@@ -255,7 +317,6 @@ public static class ReligiousTension
         else EventRecorder.Record(origin, history, leader);
         return true;
     }
-#endif
 
     // 圣战参战：没满员、不与被攻者同属一个帝国、都城离被攻者都城不太远
     public static bool CanJoinHolyWar(Realm kingdom, War war)

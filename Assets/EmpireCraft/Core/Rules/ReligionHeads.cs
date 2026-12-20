@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ReligionHeads.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/ReligionHeads.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 
@@ -18,30 +18,44 @@ public static class ReligionHeads
         if (religion?.data == null || religion.IsGone() || EmpireWorld.Current == null || !ReligionFaith.HasHierarchy(religion)) return;
         ReligionExtension.ReligionExtraData data = religion.GetOrCreate();
         data.Heads ??= new List<ReligionExtension.ReligionHeadRecord>();
-        Person head = PapacySystem.Pope(religion);
+        // 教首按人认(教廷之主多半没有实体，见 KingdomRulers)
+        PersonView pontiff = PapacySystem.PopePerson(religion);
+        bool seated = pontiff.Alive;
         ReligionExtension.ReligionHeadRecord last = data.Heads.Count > 0 ? data.Heads[data.Heads.Count - 1] : null;
         bool reigning = last != null && last.to < 0d;
-        if (reigning && head != null && last.actor_id == head.Key) return;
-        if (!reigning && head == null) return;
+        long headIdentity = pontiff.Identity?.id ?? pontiff.Body?.GetPersonalIdentity()?.id ?? -1L;
+        // 同一人(落成换了编号的按族谱身份认)
+        if (reigning && seated && (last.actor_id == pontiff.Id || headIdentity > 0 && last.identity_id == headIdentity)) return;
+        if (!reigning && !seated) return;
         double now = GameClock.Now;
         if (reigning)
         {
-            Person former = EmpireWorld.Current.PersonByKey(last.actor_id);
-            bool alive = former?.Record != null && !former.IsGone() && former.Alive;
-            if (alive) last.name = former.FullName();
+            // 前任在不在世按族谱判(2026-12-01 第 6 期)：以前实体一没就记"去世"，被废、失位后并回人口的还活着
+            PersonView former = Person(last);
+            bool alive = Alive(former);
+            if (alive) last.name = former.Name;
             last.to = now;
-            last.end = !alive ? "religion_head_end_died" : head == null ? "religion_head_end_see_lost" : "religion_head_end_deposed";
+            last.end = !alive ? "religion_head_end_died" : !seated ? "religion_head_end_see_lost" : "religion_head_end_deposed";
         }
-        if (head == null) return;
+        if (!seated) return;
         data.Heads.Add(new ReligionExtension.ReligionHeadRecord
         {
-            actor_id = head.Key,
-            name = head.FullName(),
+            actor_id = pontiff.Id,
+            identity_id = headIdentity,
+            name = pontiff.Name,
             from = now,
-            chosen_by = data.LeaderID == head.Key ? data.PopeChosenBy : 0
+            chosen_by = RulerKeys.Is(PapacySystem.Papacy(religion), pontiff, data.LeaderID) ? data.PopeChosenBy : 0
         });
         if (data.Heads.Count > MaxHeads) data.Heads.RemoveRange(0, data.Heads.Count - MaxHeads);
     }
+
+    // 记着的这位教首在世的人物视图(按族谱身份认，旧档按单位编号；不落成)。故去的为 default；族谱判不在世时再看记着的
+    // 编号上的实体(见 Empire.LivingPerson)
+    public static PersonView Person(ReligionExtension.ReligionHeadRecord record) =>
+        record == null ? default : EmpireCraft.Core.Empire.LivingPerson(record.actor_id, record.identity_id);
+
+    // 在世：地图上有实体，或族谱里在世的虚拟族人(Person 取来的就是在世的)；故去的、"悬空"的不算
+    public static bool Alive(PersonView person) => person.Body != null || KinRoster.Virtual(person.Identity);
 
     public static void YearlyPass()
     {

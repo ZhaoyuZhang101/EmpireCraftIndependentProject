@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/BookNamingSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Naming/BookNamingSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -88,7 +88,7 @@ public static partial class BookNamingSystem
                 ? TechnologySystem.GetEraName(culture) : null,
             ["$dynasty$"] = dynasty,
             ["$year_name$"] = empire != null && empire.HasYearName() ? empire.data.year_name : null,
-            ["$emperor$"] = Tidy(empire?.Emperor?.FullName()),
+            ["$emperor$"] = empire != null && empire.HasEmperorPerson() ? Tidy(empire.EmperorPerson.Name) : null,
             ["$past_emperor$"] = Tidy(PastEmperorName(past)),
             ["$past_year_name$"] = string.IsNullOrWhiteSpace(past?.year_name) ? null : past.year_name
         };

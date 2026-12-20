@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FactionBalanceSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Factions/FactionBalanceSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -112,7 +112,7 @@ public static class FactionBalanceSystem
 
     private static float RulerFactor(Empire empire)
     {
-        Person ruler = empire.Emperor;
+        PersonView ruler = empire.EmperorPerson;
         bool restorer = RulerTraitSystem.ReignedBy(empire.CoreKingdom, RulerTraitSystem.Restorer);
         float factor = restorer ? 0.5f : RulerQualitySystem.Of(ruler) switch
         {
@@ -129,10 +129,11 @@ public static class FactionBalanceSystem
     private static void Balance(Empire empire, List<FixedFaction> factions, FixedFaction top)
     {
         if (top.CentralRatio < DominantShare || factions.Count < 2) return;
-        (Person decider, string role) = CourtSystem.Decider(empire);
+        // 批红者按人认(纯数据皇帝没有实体也照样制衡，见 KingdomRulers)
+        (PersonView decider, string role) = CourtSystem.DeciderPerson(empire);
         // 幕府将军执政时由将军(权臣代批)制衡(用户 2026-10-21 选"积弊按将军算")
         bool shogun = role == "minister" && MilitaryRegency.KindOf(empire) == MilitaryRegency.Shogun;
-        if ((role != "emperor" && !shogun) || decider == null) return;
+        if ((role != "emperor" && !shogun) || !decider.Exists) return;
         float chance = RulerQualitySystem.Of(decider) switch
         {
             RulerQualitySystem.Grade.Wise => 0.8f,
@@ -143,9 +144,9 @@ public static class FactionBalanceSystem
         };
         if (EcRandom.value >= chance) return;
         FixedFaction second = factions.Where(faction => faction != top).OrderByDescending(faction => faction.CentralRatio).First();
-        int amount = Mathf.Clamp(3 + decider.Stewardship / 3, 3, 8);
+        int amount = Mathf.Clamp(3 + decider.Stat("stewardship") / 3, 3, 8);
         if (!empire.CoreKingdom.TryIncreaseFactionRatio(second, amount)) return;
-        CourtSystem.Log(CourtSystem.State(empire), "faction_balance_boost", decider.FullName(), second.Name, top.Name);
+        CourtSystem.Log(CourtSystem.State(empire), "faction_balance_boost", decider.Name, second.Name, top.Name);
     }
 
     private static void Consequences(Empire empire, List<FixedFaction> factions, FixedFaction top)

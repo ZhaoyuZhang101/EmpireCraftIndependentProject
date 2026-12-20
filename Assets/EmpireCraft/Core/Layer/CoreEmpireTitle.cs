@@ -67,7 +67,14 @@ public class EmpireCore
     public List<EmpireCraft.Core.DeJureShare> shared_titles { get; set; }
     public List<EmpireCraft.Core.DeJureShare> shared_tianxia { get; set; }
     public bool ShouldSerializeshared_titles() => shared_titles != null && shared_titles.Count > 0;
+    // 历朝握过的王国法理(法理 id → 最后一回握着的时间；见 HuaxiaClaims，前朝旧疆之名)
+    public Dictionary<long, double> held_titles { get; set; }
+    public bool ShouldSerializeheld_titles() => held_titles != null && held_titles.Count > 0;
     public bool ShouldSerializeshared_tianxia() => shared_tianxia != null && shared_tianxia.Count > 0;
+
+    // 法理图层上手动定的颜色(DeJureMap 调色板里第几色)；-1 自动着色
+    public int map_color { get; set; } = -1;
+    public bool ShouldSerializemap_color() => map_color >= 0;
 
     public bool SetCoreCapital(City city)
     {
@@ -85,6 +92,7 @@ public class EmpireCore
         titlesRecord ??= new List<(double time, long titleId)>();
         if (titlesRecord.Any(a => a.titleId == title.Key)) return false;
         titlesRecord.Add((GameClock.Now, title.Key));
+        EmpireCraft.Core.TitleAffinitySystem.Touch();
         return true;
     }
     public bool RemoveTitle(KingdomTitle title)
@@ -93,6 +101,7 @@ public class EmpireCore
         titlesRecord ??= new List<(double time, long titleId)>();
         if (titlesRecord.All(a => a.titleId != title.Key)) return false;
         titlesRecord.RemoveAll(c => c.titleId == title.Key);
+        EmpireCraft.Core.TitleAffinitySystem.Touch();
         return true;
     }
 }

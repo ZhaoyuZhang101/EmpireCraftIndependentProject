@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityStyleSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Cities/CityStyleSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -134,8 +134,14 @@ public static class CityStyleSystem
 
     public static bool CanRebuild(Person actor)
     {
-        Realm kingdom = actor?.Realm;
-        if (kingdom?.Ruler != actor || kingdom.IsGone()) return false;
+        Realm kingdom = KingdomRulers.RealmOf(actor) ?? actor?.Realm;
+        return kingdom != null && KingdomRulers.IsRulerOf(PersonView.Of(actor), kingdom) && CanRebuild(kingdom);
+    }
+
+    // 按国判(君主多半没有实体，见 KingdomRulers)：有君主、有要改建的城、国库够
+    public static bool CanRebuild(Realm kingdom)
+    {
+        if (kingdom == null || kingdom.IsGone() || !kingdom.RulerPerson().Alive) return false;
         int count = Stale(kingdom).Count;
         return count > 0 && kingdom.GetMoney() >= count * CostPerCity;
     }
@@ -143,7 +149,7 @@ public static class CityStyleSystem
     // 决议施行：出钱，各城按现文化风格开工改建
     public static bool Enact(Person king)
     {
-        Realm kingdom = king?.Realm;
+        Realm kingdom = KingdomRulers.RealmOf(king) ?? king?.Realm;
         if (!CanRebuild(king)) return false;
         List<City> cities = Stale(kingdom);
         kingdom.SubMoney(cities.Count * CostPerCity, TreasuryCategory.Construction);

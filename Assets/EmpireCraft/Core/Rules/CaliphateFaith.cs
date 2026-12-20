@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CaliphateFaith.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Arab/CaliphateFaith.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -78,7 +78,6 @@ public static class CaliphateFaith
 
     // 每年一次(挂在 ReligiousTension 的年度扫描上，排在统治者皈依前面)；定教之后接着结算伊斯兰诸分裂
     // (对立哈里发、什叶派、复古运动，见 IslamicSchismSystem——它自己守着一年一次，另挂一处也不会重算)
-#if EC_PENDING
     public static void YearlyPass()
     {
         if (ModClass.IS_CLEAR || ModClass.EMPIRE_MANAGER == null) return;
@@ -98,7 +97,6 @@ public static class CaliphateFaith
             LogService.LogWarning($"[EmpireCraft][宗教] 伊斯兰分裂结算失败: {exception.Message}");
         }
     }
-#endif
 
     // 这里出错不许打断称帝、改制(下一年还会补查)
     public static void TrySettle(Empire empire)
@@ -125,16 +123,26 @@ public static class CaliphateFaith
             if (empire.Religion != null && empire.Religion != current) empire.Religion = current;
             return;
         }
-        Person ruler = core.Ruler;
+        // 世界地图剧本里后来才称帝、奉着别教的(明清剧本的埃塞俄比亚奉科普特教会，称帝当年就率国改奉伊斯兰；
+        // 用户 2026-11-30)：同开局就奉别教的古帝国，不强改、称帝国皇帝(见 MarkScenarioFaith)；日后自己皈依了伊斯兰再称哈里发国
+        if (current != null && TechnologySystem.ExportCalendar() != null)
+        {
+            SetPreIslamic(empire, true);
+            return;
+        }
         City capital = core.Capital;
-        // 君主、都城一时空缺：下一年再补
-        if (ruler?.Record == null || !ruler.Alive || capital?.Record == null || capital.IsGone()) return;
+        // 君主、都城一时空缺：下一年再补(君主按人认，见 KingdomRulers)
+        if (!core.HasRulerPerson() || capital?.Record == null || capital.IsGone()) return;
         string sphere = ReligionSphere.SphereOfCulture(CultureService.GetRealmCulture(core));
         Religion faith = LargestInRealm(empire) ?? InSphere(sphere, capital);
         string key = "caliph_adopts_faith_log";
         if (faith == null)
         {
+            // 另立一派要君主本人出面：纯数据君主这时才落成，立完并回(见 KingdomRulerSummon)
+            Person ruler = KingdomRulerSummon.Take(core, null, out bool fresh);
+            if (ruler == null) return;
             faith = Found(ruler, capital, sphere);
+            KingdomRulerSummon.Release(ruler, fresh);
             key = "caliph_founds_sect_log";
         }
         if (faith == null) return;

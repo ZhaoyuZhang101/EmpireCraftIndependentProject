@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/HolyRomanSystem.Leagues.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Western/HolyRomanSystem.Leagues.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -37,7 +37,6 @@ public static partial class HolyRomanSystem
 
     #region 诸侯改宗与同盟
 
-#if EC_PENDING
     private static void LeaguesYearly(Empire empire, HolyRomanState state)
     {
         Realm core = empire.CoreKingdom;
@@ -76,7 +75,6 @@ public static partial class HolyRomanSystem
         if (LeagueWar(empire) != null || EcRandom.value >= ReligiousWarChance) return;
         DeclareReligiousWar(empire, state, head, dissenters);
     }
-#endif
 
     public static War LeagueWar(Empire empire) => LiveWar(State(empire)?.league_war_id ?? -1L);
 
@@ -107,15 +105,18 @@ public static partial class HolyRomanSystem
         if (!KeepsOldFaith(empire) || !InstitutionSystem.IsEnacted(empire, PapacySystem.NodeReformation) ||
             PapacySystem.Reformations(old).Count > 0 || EcRandom.value >= ReformationSeedChance) return;
         Realm founder = Members(empire)
-            .Where(member => SecularPrince(member) && member.HasRuler() && member.Capital != null && member.Religion == old &&
-                             !SameHouse(member.Ruler, empire.Emperor))
+            .Where(member => SecularPrince(member) && member.HasRulerPerson() && member.Capital != null && member.Religion == old &&
+                             !SameHouse(member.RulerPerson(), empire.EmperorPerson))
             .OrderBy(member => Opinion(member, empire.CoreKingdom)).ThenByDescending(member => member.Cities.Count).FirstOrDefault();
         if (founder == null) return;
-        PapacySystem.FoundReformedChurch(old, founder.Capital, founder.Ruler, PapacySystem.OriginPrince);
+        // 创立新教会要诸侯本人出面：纯数据君主这时才落成，立完并回(见 KingdomRulerSummon)
+        Person prince = KingdomRulerSummon.Take(founder, null, out bool fresh);
+        if (prince == null) return;
+        PapacySystem.FoundReformedChurch(old, founder.Capital, prince, PapacySystem.OriginPrince);
+        KingdomRulerSummon.Release(prince, fresh);
     }
 
     // 诸侯改宗：改奉从皇帝所奉宗教分出去的新教会
-#if EC_PENDING
     private static void PrincelyReformation(Empire empire)
     {
         Realm core = empire.CoreKingdom;
@@ -134,7 +135,6 @@ public static partial class HolyRomanSystem
             PapacySystem.AdoptReformation(member, church, old);
         }
     }
-#endif
 
     private static bool NeighbourFaith(Realm kingdom, Religion religion) =>
         EmpireWorld.Current.LiveRealms.Any(other => other?.Record != null && !other.IsGone() && other != kingdom && other.Religion == religion &&
@@ -167,7 +167,7 @@ public static partial class HolyRomanSystem
             if (!war.HasRealm(member) && member.Religion == core.Religion && !IsBanned(member) &&
                 EcRandom.value < CatholicLeagueChance) war.JoinDefenders(member);
         Record(empire, string.Format(LM.Get("hre_religious_war_history"), state.league_name, head.GetKingdomName(),
-            empire.Emperor?.FullName() ?? core.GetKingdomName()));
+            EmperorName(empire)));
     }
 
     private static void OnLeagueWarEnded(Empire empire, HolyRomanState state, War war, bool attackersWon, bool defendersWon)
@@ -225,7 +225,7 @@ public static partial class HolyRomanSystem
     public static bool RomzugUnderway(Empire empire)
     {
         HolyRomanState state = State(empire);
-        return state != null && state.romzug_at >= 0d && empire.Emperor != null && state.romzug_emperor_id == empire.Emperor.Key &&
+        return state != null && state.romzug_at >= 0d && RulerKeys.IsEmperor(empire, state.romzug_emperor_id) &&
                !PapacySystem.IsCrowned(empire);
     }
 
@@ -234,7 +234,7 @@ public static partial class HolyRomanSystem
     {
         HolyRomanState state = State(empire);
         if (state == null || state.romzug_at < 0d) return RomzugNone;
-        if (empire.Emperor == null || state.romzug_emperor_id != empire.Emperor.Key)
+        if (!RulerKeys.IsEmperor(empire, state.romzug_emperor_id))
         {
             state.romzug_at = -1d;
             state.romzug_emperor_id = -1L;
@@ -249,14 +249,14 @@ public static partial class HolyRomanSystem
     // 封建制帝国的皇帝去教廷受冕：先出征(花军费)，一年后到达
     public static bool StartRomzug(Empire empire, Realm papacy)
     {
-        if (!HasDiet(empire) || papacy == null || empire.Emperor == null) return false;
+        if (!HasDiet(empire) || papacy == null || !empire.HasEmperorPerson()) return false;
         HolyRomanState state = State(empire);
         Realm core = empire.CoreKingdom;
         int cost = (int)Math.Min(Math.Max(0L, core.GetMoney()), (long)(StateDebtSystem.AnnualStableIncome(core) * RomzugCost));
         if (cost > 0) core.SubMoney(cost, TreasuryCategory.Military);
         state.romzug_at = GameClock.Now;
-        state.romzug_emperor_id = empire.Emperor.Key;
-        Record(empire, string.Format(LM.Get("hre_romzug_history"), empire.Emperor.FullName(), papacy.GetKingdomName(),
+        state.romzug_emperor_id = RulerKeys.Of(empire);
+        Record(empire, string.Format(LM.Get("hre_romzug_history"), empire.EmperorPerson.Name, papacy.GetKingdomName(),
             PapacySystem.HolyCity(PapacySystem.ReligionOf(empire))?.GetCityName() ?? papacy.Capital?.GetCityName() ?? ""));
         return true;
     }

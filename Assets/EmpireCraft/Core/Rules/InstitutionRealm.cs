@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/InstitutionRealm.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Institutions/InstitutionRealm.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 
@@ -45,7 +45,8 @@ public sealed class InstitutionRealm
         if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.IsCivilized() || kingdom.IsWild) return false;
         if (EmpireCraft.Core.AncientWarfareCompatibility.Owns(kingdom)) return false;
         if (kingdom.Capital == null || kingdom.Capital.IsGone()) return false;
-        if (kingdom.HasRuler() && kingdom.Ruler != null && kingdom.Ruler.Realm != kingdom) return false;
+        // 共主兼领的国(君主的主位在别国)不算主权王国
+        if (kingdom.HasRulerPerson() && KingdomRulers.RealmOf(kingdom.RulerPerson()) is Realm home && home != kingdom) return false;
         if (kingdom.IsEmpire() || kingdom.IsInEmpire()) return false;
         if (FeudalVassalService.GetOverlord(kingdom) != null) return false;
         if (TribalFissionService.OverlordOf(kingdom) != null) return false;
@@ -91,7 +92,10 @@ public sealed class InstitutionRealm
 
     public string Name => Empire != null ? Empire.GetEmpireName() : Realm?.GetKingdomName() ?? "";
 
-    public Person Ruler => Empire != null ? Empire.Emperor : Realm?.Ruler;
+    public Person Ruler => Empire != null ? Empire.EmperorBody : Realm?.RulerBody();
+
+    // 君主这个人(纯数据君主没有实体也认，见 KingdomRulers)；Ruler 只在他眼下有实体时有值
+    public PersonView RulerPerson => Empire != null ? Empire.EmperorPerson : Realm.RulerPerson();
 
     // 字典键、日志用；帝国与王国编号各成一套，前缀分开
     public string Key => Empire != null ? "e" + Empire.Key : "k" + (Realm?.Key ?? -1L);

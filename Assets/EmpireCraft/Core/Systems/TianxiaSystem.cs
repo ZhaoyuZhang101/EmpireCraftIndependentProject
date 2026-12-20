@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/TianxiaSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/TianxiaSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System.Collections.Generic;
@@ -450,6 +450,12 @@ public static class TianxiaSystem
             lead.mandate_kingdom_id >= 0 || EmpireWorld.Current == null) return;
         Claim(lead, unifier, count, total, name, GameClock.Now);
     }
+
+    // 这一国受没受着这个天下的天命。一国可以同时受两个天下的天命(如据有天竺又据有中华)，MandateOf 只给头一个，
+    // 拿它跟某个天下比会把第二个天下当成没受命(12-12 核心存档：西齐受中华、天竺两天命，在另一个天下里每十年
+    // 重发一次统一战争、重给十年开国气象，两百多年进不了末世)
+    public static bool HoldsMandate(Realm kingdom, EmpireCore lead) =>
+        kingdom != null && lead != null && lead.tianxia_lead_id < 0 && lead.mandate_kingdom_id == kingdom.Key;
 
     // 这一国受着哪个天下的天命(没有为空)
     public static EmpireCore MandateOf(Realm kingdom) => kingdom == null ? null

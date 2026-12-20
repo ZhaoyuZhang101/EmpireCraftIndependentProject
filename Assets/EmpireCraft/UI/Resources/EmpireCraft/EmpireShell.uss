@@ -1,0 +1,72 @@
+/* 宽窗口的外壳(Runtime/Shell)。框、字、颜色都在代码里按像素画，这里只放窗口摆在哪、滚动条与输入框。
+   在 EmpireHudStyle.uss 与各主题之后载入，所有主题共用。 */
+.ec-shell { position: absolute; left: 50%; top: 50%; translate: -50% -50%; font-size: 15px; }
+.ec-shell .ec-shell-main > .unity-scroll-view__content-and-vertical-scroll-container > .unity-scroll-view__content-viewport { margin-right: 4px; }
+.ec-shell-hit:hover { background-color: rgba(255, 239, 196, 0.06); }
+.ec-shell-hit:active { background-color: rgba(0, 0, 0, 0.16); }
+
+.ec-shell .unity-scroller--vertical { width: 8px; min-width: 8px; border-width: 0; background-color: rgb(29, 31, 25); }
+.ec-shell .unity-scroller--vertical > .unity-scroller__low-button,
+.ec-shell .unity-scroller--vertical > .unity-scroller__high-button { display: none; }
+.ec-shell .unity-scroller--vertical > .unity-scroller__slider { margin: 0; width: 8px; }
+.ec-shell .unity-scroller--vertical .unity-base-slider__tracker { width: 8px; left: 0; margin: 0; border-width: 2px; border-radius: 0; border-color: rgb(21, 22, 18); background-color: rgb(29, 31, 25); }
+.ec-shell .unity-scroller--vertical .unity-base-slider__dragger { width: 8px; left: 0; margin: 0; border-width: 2px; border-radius: 0; border-color: rgb(122, 97, 50); background-color: rgb(23, 20, 15); }
+
+.ec-shell-input { margin: 0; padding: 0; background-color: rgba(0, 0, 0, 0); }
+.ec-shell-input > .unity-base-text-field__input { margin: 0; padding: 0 4px; border-width: 0; border-radius: 0; background-color: rgba(0, 0, 0, 0); background-image: none; color: rgb(230, 224, 208); font-size: 15px; -unity-text-align: middle-left; }
+.ec-shell .ec-savename > .unity-base-text-field__input { border-width: 2px; border-color: rgb(122, 97, 50); background-color: rgb(23, 20, 15); min-height: 32px; }
+
+/* 外壳里按行排版的长内容(史馆词条、朝堂、学派、设置)：颜色变量换成外壳的，不随 HUD 主题走。 */
+.ec-shell-flow {
+    --ec-gold: rgb(232, 188, 85); --ec-cyan: rgb(143, 184, 188); --ec-grey: rgb(141, 150, 144);
+    --ec-val: rgb(230, 224, 208); --ec-sub: rgb(190, 190, 174); --ec-title: rgb(42, 37, 22);
+    --ec-ins: rgb(29, 31, 25); --ec-line: rgb(69, 74, 59); --ec-page: rgb(38, 41, 33);
+}
+.ec-shell-flow .ec-card { margin-bottom: 8px; }
+.ec-shell-flow .ec-ch > .ec-icon { width: 28px; height: 28px; margin: -3px 8px -3px 0; }
+.ec-shell-flow .ec-li { min-height: 28px; }
+.ec-shell-flow .ec-hint { margin-top: 2px; }
+
+.ec-shell-flow .ec-wiki-top Label, .ec-shell-flow .ec-wiki-sec Label { font-size: 14px; }
+.ec-shell-flow .ec-wiki-p { font-size: 15px; margin-bottom: 8px; }
+.ec-shell-flow .ec-wiki-infocol { width: 300px; }
+.ec-shell-flow .ec-wiki-frow { min-height: 26px; }
+.ec-shell-flow .ec-wiki-frow.ec-alt, .ec-shell-flow .ec-wiki-evrow.ec-alt, .ec-shell-flow .ec-wiki-war.ec-alt, .ec-shell-flow .ec-wiki-erow.ec-alt { background-color: rgba(47, 51, 42, 0.5); }
+.ec-shell-flow .ec-wiki-evrow.ec-click:hover { background-color: rgba(255, 239, 196, 0.06); }
+.ec-shell-flow .ec-wiki-evtag { width: 168px; }
+.ec-shell-flow .ec-wiki-war { border-bottom-color: rgb(21, 22, 18); }
+.ec-shell-flow .ec-wiki-ec-reign { width: 104px; }
+.ec-shell-flow .ec-wiki-ec-acc { width: 140px; }
+.ec-shell-flow .ec-wiki-ec-end { width: 112px; }
+.ec-shell-flow .ec-wiki-abnormal { color: rgb(208, 96, 76); }
+.ec-shell-flow .ec-wiki-popchart, .ec-shell-flow .ec-wiki-flag-hist, .ec-shell-flow .ec-wiki-flag, .ec-shell-flow .ec-wiki-seal { border-color: rgb(21, 22, 18); }
+.ec-shell-flow .ec-wiki-popbar { background-color: rgb(143, 184, 188); border-top-color: rgb(232, 188, 85); }
+.ec-shell-flow .ec-wmap { border-color: rgb(122, 97, 50); }
+.ec-shell-flow .ec-wmap-star-t { font-size: 16px; }
+.ec-shell-flow .ec-wmap-tip, .ec-shell-flow .ec-wmap-tip.ec-wmap-tip-card { background-image: none; background-color: rgb(27, 29, 23); border-width: 2px; border-color: rgb(176, 138, 62); }
+.ec-shell-flow Label.ec-wiki-sec-q { margin-bottom: 6px; }
+.ec-shell-flow Label.ec-verdict { margin-top: 5px; }
+.ec-shell-flow .ec-li-col { min-width: 44px; width: auto; margin-left: 8px; }
+.ec-shell-flow .ec-meter { min-height: 24px; }
+.ec-shell-flow .ec-meter-v { width: auto; min-width: 48px; margin-left: 8px; }
+.ec-shell-flow .ec-tug-a, .ec-shell-flow .ec-tug-b { width: 56px; }
+.ec-shell-flow .ec-pbtn { min-height: 32px; }
+
+/* 设置页的输入框、下拉、滑条、勾选 */
+.ec-shell-flow .ec-field { min-height: 32px; margin: 3px 0; align-items: center; font-size: 15px; }
+.ec-shell-flow .ec-field .unity-base-field__label { min-width: 190px; color: rgb(141, 150, 144); font-size: 15px; }
+.ec-shell-flow .ec-field > .unity-base-text-field__input, .ec-shell-flow .ec-field > .unity-base-popup-field__input { min-height: 30px; padding: 0 8px; border-width: 2px; border-radius: 0; border-color: rgb(122, 97, 50); background-image: none; background-color: rgb(23, 20, 15); color: rgb(230, 224, 208); font-size: 15px; }
+.ec-shell-flow .ec-field > .unity-base-popup-field__input:hover { border-color: rgb(176, 138, 62); }
+.ec-shell-flow .ec-field .unity-base-popup-field__arrow { -unity-background-image-tint-color: rgb(232, 188, 85); }
+.ec-shell-flow .unity-toggle.ec-field > .unity-toggle__input { background-color: rgba(0, 0, 0, 0); border-width: 0; flex-grow: 0; flex-shrink: 0; flex-basis: auto; width: 30px; min-width: 30px; margin: 0; }
+.ec-shell-flow .unity-toggle.ec-field { flex-direction: row-reverse; justify-content: flex-end; }
+.ec-shell-flow .unity-toggle.ec-field > .unity-base-field__label { flex-grow: 1; color: rgb(230, 224, 208); }
+.ec-shell-flow .ec-field .unity-toggle__checkmark { width: 22px; height: 22px; margin: 0 8px 0 0; border-width: 2px; border-radius: 0; border-color: rgb(122, 97, 50); background-color: rgb(23, 20, 15); -unity-background-image-tint-color: rgb(232, 188, 85); }
+.ec-shell-flow .unity-base-slider.ec-field > .unity-base-slider__input { background-color: rgba(0, 0, 0, 0); border-width: 0; }
+.ec-shell-flow .unity-base-slider--horizontal.ec-field .unity-base-slider__tracker { height: 8px; margin-top: -4px; border-width: 2px; border-radius: 0; border-color: rgb(15, 13, 10); background-color: rgb(18, 19, 15); }
+.ec-shell-flow .unity-base-slider--horizontal.ec-field .unity-base-slider__dragger { width: 12px; height: 20px; margin-top: -10px; border-width: 2px; border-radius: 0; border-color: rgb(15, 13, 10); background-color: rgb(232, 188, 85); }
+.ec-shell-flow .unity-base-slider.ec-field .unity-base-slider__dragger-border { display: none; }
+.ec-shell-flow .ec-btn { min-height: 34px; margin: 0 6px 6px 0; }
+.ec-shell-flow .ec-font-preview { background-image: none; background-color: rgb(29, 31, 25); border-width: 2px; border-radius: 0; border-color: rgb(21, 22, 18); padding: 10px 12px; margin-top: 8px; }
+.ec-shell-flow .ec-two > .ec-card { margin-right: 8px; }
+.ec-shell-flow .ec-theme-card { margin: 0 6px 8px 0; }

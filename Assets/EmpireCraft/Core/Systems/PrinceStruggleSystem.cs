@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PrinceStruggleSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Succession/PrinceStruggleSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -16,7 +16,7 @@ namespace EmpireCraft.Core
 //     逼皇帝退位(留作太上皇)，自立为帝；昏聩、暴虐之君加倍；
 //   · 诸王争位(骤然驾崩或寿终而没有册立储君，见 RoyalHouseSystem)：一个月后新君已立，兄弟里最强的一位若不弱于新君八成，
 //     有机会起兵——按实力比定胜负，胜则弑新君自立，败则被诛；新君年幼时他更敢动手；
-//   · 怎么继的位记在纪年上(EmpireCraftHistory.succession_note)，世系图里标出来(见 DynastyLineageWindow)。
+//   · 怎么继的位记在纪年上(EmpireCraftHistory.succession_note)，世系图里标出来(见 NationAnnals)。
 // 宫门之变(用户 2026-10-27 举"玄武门之变"，游戏里不写史名，按都城起名"某城宫门之变")：兵变夺位不再一掷成事——
 //   皇子率本部(是军团统领的按所统军团的兵力，否则按实力折算的亲兵)伏于都城宫门，与京城禁军(空饷的不算，不奉诏的不出力)对垒，
 //   伏击者占先手(兵力按一倍半算)：胜则诛太子、逼皇帝退位；败则皇子伏诛。胜负、兵力写进史书。
@@ -54,6 +54,22 @@ public static class PrinceStruggleSystem
         var data = kingdom.GetOrCreate();
         data.succession_note = note;
         data.succession_note_actor = successor.Key;
+        data.succession_note_identity = successor.GetPersonalIdentity()?.id ?? -1L;
+    }
+
+    // 下一位君主可以是没有实体的人(后宫争储改立的虚拟皇子)：按族谱身份记，即位落成时认得出
+    public static void Note(Realm kingdom, PersonView successor, string note)
+    {
+        if (successor.Body != null)
+        {
+            Note(kingdom, successor.Body, note);
+            return;
+        }
+        if (kingdom?.Record == null || successor.Identity == null) return;
+        var data = kingdom.GetOrCreate();
+        data.succession_note = note;
+        data.succession_note_actor = -1L;
+        data.succession_note_identity = successor.Identity.id;
     }
 
     private static float Strength(Person actor) =>
@@ -61,89 +77,135 @@ public static class PrinceStruggleSystem
             : actor.Renown + (CorpsSystem.IsGeneral(actor) ? 60f : 0f) + (actor.GetOwnedTitle()?.Count ?? 0) * 30f +
               Mathf.Min(actor.Age(), 60) * 0.5f;
 
+    // 人物视图的实力：有实体的同上；虚拟族人没有封地，算名望(按并回人口时记下的折算)、年纪，挂名统着军的同样加握兵的一份
+    // (见 CorpsSystem.Generals)
+    private static float PersonStrength(PersonView person) =>
+        person.Body != null ? Strength(person.Body)
+            : !person.Alive ? 0f : person.Renown + (CorpsSystem.IsGeneral(person) ? 60f : 0f) + Mathf.Min(person.Age, 60) * 0.5f;
+
+    // 成年：同虚拟族人的口径(族谱十六岁，见 KinRoster.AdultAge)。原版 isAdult 按亚种的成年年龄，与族谱对不上时
+    // 十六七岁的虚拟皇子按族谱算成年、落成后复核又不算，落成→并回来回空转
+    private static bool Grown(Person actor) => actor.IsAdult() || actor.Age() >= KinRoster.AdultAge;
+
     private static bool IsPrince(Person son, Empire empire) =>
-        son?.Record != null && !son.IsGone() && son.Alive && son.IsMale() && son.IsAdult() &&
-        !son.IsRuler() && son.Realm?.GetEmpire() == empire;
+        son?.Record != null && !son.IsGone() && son.Alive && son.IsMale() && Grown(son) &&
+        !son.IsRulerPerson() && son.Realm?.GetEmpire() == empire;
 
     // 成年皇子连族谱里的虚拟族人一起数(纯净地图下多不在地图上；以前只数地图上的，"两位以上成年皇子"几乎永远不成立，
     // 废太子、宫门之变从不发生)
-    private static List<PersonalClanIdentity> PrincePeople(Empire empire, Person emperor) =>
-        KinRoster.Children(emperor).Where(person => KinRoster.Counts(person,
+    private static List<PersonalClanIdentity> PrincePeople(Empire empire, PersonView emperor) =>
+        (emperor.Body != null ? KinRoster.Children(emperor.Body) : KinRoster.Children(emperor.Identity)).Where(person => KinRoster.Counts(person,
             son => son.sex == Sex.Male && son.age >= KinRoster.AdultAge && KinRoster.KingdomOf(son)?.GetEmpire() == empire,
             son => IsPrince(son, empire))).ToList();
 
-    // 用到皇子时才落成
-    private static List<Person> Princes(Empire empire, Person emperor) =>
-        KinRoster.Realize(PrincePeople(empire, emperor), son => IsPrince(son, empire));
-
-    private static float Mood(Person emperor) => RulerQualitySystem.Of(emperor) switch
+    private static float Mood(PersonView emperor) => RulerQualitySystem.Of(emperor) switch
     {
         RulerQualitySystem.Grade.Wise => 0.5f,
         RulerQualitySystem.Grade.Fatuous or RulerQualitySystem.Grade.Dissolute or RulerQualitySystem.Grade.Tyrant => 2f,
         _ => 1f
     };
 
-#if EC_PENDING
     public static void Yearly(Empire empire)
     {
-        Person emperor = empire?.Emperor;
+        // 皇帝按人认(君主改纯数据后多没有实体，见 KingdomRulers)：掷骰之前只读人物视图，掷中了才请他本人出面
+        PersonView emperorPerson = empire == null ? default : empire.EmperorPerson;
         Realm core = empire?.CoreKingdom;
-        if (emperor?.Record == null || !emperor.Alive || core?.Record == null ||
+        if (!emperorPerson.Alive || core?.Record == null ||
             !EmpireCraft.Core.EmpireCraftKingdomBehCheckKing.NeedSuccession(core)) return;
         // 秘密立储：谁是储君无人知晓，废太子、宫门之变都没了由头(见 LateImperialSystem)
         if (LateImperialSystem.SecretSuccession(core)) return;
-        List<PersonalClanIdentity> people = PrincePeople(empire, emperor);
+        List<PersonalClanIdentity> people = PrincePeople(empire, emperorPerson);
         if (people.Count < 2) return;
-        Person heir = core.HasHeir() ? core.GetHeir() : null;
-        long heirIdentity = heir?.GetPersonalIdentity()?.id ?? -1L;
-        if (heir == null || people.All(person => person.id != heirIdentity)) return;
-        float mood = Mood(emperor);
+        // 储君按人认(立储不落成，没有实体的也算)：先按族谱身份比，掷中了皇子落成时一起落成
+        long heirIdentity = core.GetHeirPerson().Identity?.id ?? -1L;
+        if (heirIdentity <= 0 || people.All(person => person.id != heirIdentity)) return;
+        float mood = Mood(emperorPerson);
         // 先掷骰：两样都掷不中就不必把虚拟皇子落成实体(掷法、概率同以前)
         float coupRoll = EcRandom.value, deposeRoll = EcRandom.value;
-        bool coupRolled = emperor.Age() >= 45 && coupRoll < CoupChance * (mood > 1f ? 2f : 1f);
-        bool deposeRolled = deposeRoll < DeposeChance * mood * (emperor.Age() >= 50 ? 1.5f : 1f);
+        bool coupRolled = emperorPerson.Age >= 45 && coupRoll < CoupChance * (mood > 1f ? 2f : 1f);
+        bool deposeRolled = deposeRoll < DeposeChance * mood * (emperorPerson.Age >= 50 ? 1.5f : 1f);
         if (!coupRolled && !deposeRolled) return;
-        List<Person> princes = Princes(empire, emperor);
-        if (princes.Count < 2 || !princes.Contains(heir)) return;
-        Person rival = princes.Where(prince => prince != heir).OrderByDescending(Strength).First();
-        float ratio = Strength(rival) / Mathf.Max(1f, Strength(heir));
-        // 兵变夺位(宫门之变)
+        Person emperor = KingdomRulerSummon.Take(empire, null, out bool freshEmperor);
+        if (emperor == null) return;
+        try
+        {
+            Struggle(empire, core, emperor, people, heirIdentity, coupRolled, deposeRolled);
+        }
+        finally
+        {
+            if (emperor.Alive) KingdomRulerSummon.Release(emperor, freshEmperor);
+        }
+    }
+
+    private static void Struggle(Empire empire, Realm core, Person emperor, List<PersonalClanIdentity> people, long heirIdentity,
+        bool coupRolled, bool deposeRolled)
+    {
+        // 掷中了也只按人物视图比，不把皇子全部落成(2026-12-01)：太子、皇子按族谱认，实力按人物视图算(虚拟族人没有封地，挂名统军的照样算握兵)。
+        // 废太子用不着实体(改立的储君没有实体也立得上，生平记进族谱)；宫门之变只落成起兵的那一位，落成后照实体复核，
+        // 不合格的当场并回人口、作罢——以前掷中就把成年皇子全部落成，比完都留在地图上
+        List<PersonView> princes = people.Select(person => PersonView.Of(person)).Where(prince => prince.Alive).ToList();
+        PersonView heir = princes.FirstOrDefault(prince => prince.Identity?.id == heirIdentity);
+        if (!heir.Alive || princes.Count < 2) return;
+        PersonView rival = princes.Where(prince => prince.Identity?.id != heirIdentity).OrderByDescending(PersonStrength).First();
+        float ratio = PersonStrength(rival) / Mathf.Max(1f, PersonStrength(heir));
+        // 兵变夺位(宫门之变)：起兵的皇子这时才落成
         if (coupRolled && (CorpsSystem.IsGeneral(rival) || ratio >= 1.5f))
         {
-            GateCoup(empire, core, emperor, heir, rival);
+            Person rebel = rival.Body ?? KinRoster.RealizeFirst(new[] { rival.Identity }, son => IsPrince(son, empire), 1);
+            if (rebel != null) GateCoup(empire, core, emperor, heir, rebel);
             return;
         }
         // 废太子
         if (ratio >= 1.3f && deposeRolled)
         {
-            core.GetOrCreate().designated_heir_id = rival.Key;
+            PersonView ruler = PersonView.Of(emperor);
+            core.DesignateHeir(rival);
             core.SetHeir(rival);
             Note(core, rival, NoteDeposed);
-            Record(empire, string.Format(LM.Get("prince_deposed_history"), emperor.FullName(), heir.FullName(), rival.FullName()), emperor);
-            BiographySystem.Note(heir, BiographySystem.Format("bio_heir_deposed", emperor.FullName(), rival.FullName()), emperor);
-            BiographySystem.Note(emperor, BiographySystem.Format("bio_emperor_deposed_heir", heir.FullName(), rival.FullName()), heir);
-            BiographySystem.Note(rival, BiographySystem.Format("bio_became_heir", heir.FullName()), heir);
+            Record(empire, string.Format(LM.Get("prince_deposed_history"), emperor.FullName(), heir.Name, rival.Name), emperor);
+            Bio(heir, BiographySystem.Format("bio_heir_deposed", emperor.FullName(), rival.Name), ruler);
+            Bio(ruler, BiographySystem.Format("bio_emperor_deposed_heir", heir.Name, rival.Name), heir);
+            Bio(rival, BiographySystem.Format("bio_became_heir", heir.Name), heir);
             if (EcRandom.value < 0.25f)
             {
-                Record(empire, string.Format(LM.Get("prince_deposed_killed_history"), heir.FullName()), heir);
-                BiographySystem.Kill(heir, BiographySystem.Format("death_cause_deposed_heir", emperor.FullName()), emperor, executed: true);
+                Record(empire, string.Format(LM.Get("prince_deposed_killed_history"), heir.Name), heir);
+                Kill(heir, BiographySystem.Format("death_cause_deposed_heir", emperor.FullName()), emperor, executed: true);
             }
         }
     }
-#endif
 
-    // 宫门之变：皇子本部对京城禁军
-    private static void GateCoup(Empire empire, Realm core, Person emperor, Person heir, Person rival)
+    // 一句生平(大事)：地图上的照 BiographySystem.Note；没有实体的记进族谱(相关的人另记族谱身份)
+    private static void Bio(PersonView who, string text, PersonView related)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        if (who.Body != null && (related.Body != null || related.Identity == null))
+        {
+            BiographySystem.Note(who.Body, text, related.Body);
+            return;
+        }
+        if (who.Identity == null) return;
+        who.Note(text, relatedActorId: related.Body?.Key ?? -1L, relatedIdentityId: related.Identity?.id ?? -1L, major: true);
+    }
+
+    // 处死：地图上的照 BiographySystem.Kill；没有实体的按族谱处死(见 VirtualGenealogySystem.Kill)
+    private static void Kill(PersonView victim, string cause, Person killer, bool executed = false)
+    {
+        if (victim.Body != null) BiographySystem.Kill(victim.Body, cause, killer, executed: executed);
+        else if (KinRoster.Virtual(victim.Identity)) VirtualGenealogySystem.Kill(victim.Identity, cause, true, PersonView.Of(killer));
+    }
+
+    // 宫门之变：皇子本部对京城禁军(太子没有实体的照族谱处死)
+    private static void GateCoup(Empire empire, Realm core, Person emperor, PersonView heir, Person rival)
     {
         float rebels = PrinceForce(rival) * AmbushFactor, guards = GuardForce(core);
         float odds = Mathf.Clamp(rebels / Mathf.Max(1f, rebels + guards), MinCoupOdds, MaxCoupOdds);
         string gate = string.Format(LM.Get("palace_gate_coup_name"), core.Capital?.GetCityName() ?? core.GetKingdomName());
         if (EcRandom.value < odds)
         {
-            Record(empire, string.Format(LM.Get("palace_gate_coup_history"), gate, rival.FullName(), heir.FullName(), emperor.FullName(),
+            Record(empire, string.Format(LM.Get("palace_gate_coup_history"), gate, rival.FullName(), heir.Name, emperor.FullName(),
                 CorpsSystem.ShortStrength(rebels / AmbushFactor), CorpsSystem.ShortStrength(guards)), rival);
-            BiographySystem.Note(rival, BiographySystem.Format("bio_prince_coup_winner", heir.FullName()), heir);
-            BiographySystem.Kill(heir, BiographySystem.Format("death_cause_coup", rival.FullName()), rival);
+            Bio(PersonView.Of(rival), BiographySystem.Format("bio_prince_coup_winner", heir.Name), heir);
+            Kill(heir, BiographySystem.Format("death_cause_coup", rival.FullName()), rival);
             Install(empire, rival, NoteCoup);
         }
         else
@@ -182,20 +244,26 @@ public static class PrinceStruggleSystem
     {
         Realm core = empire.CoreKingdom;
         SpecificClan clan = empire.EmpireSpecificClan ?? emperor.GetSpecificClan();
-        if (core?.Record == null || clan?.AllAliveMembers == null) return 0;
+        if (core?.Record == null || clan == null || empire.kingdoms_list == null) return 0;
         float emperorStrength = Mathf.Max(1f, Strength(emperor)) / (emperor.IsAdult() ? 1f : 1.5f);
-        List<Person> princes = clan.AllAliveMembers
-            .Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && actor != emperor &&
-                            actor.IsRuler() && actor.Realm != null && actor.Realm != core && actor.Realm.GetEmpire() == empire &&
-                            Strength(actor) >= emperorStrength * PrinceRiseRatio)
-            .OrderByDescending(Strength).Take(MaxPrinces).ToList();
-        var risen = new List<Person>();
+        // 就藩之王按成员国的君主认(君主改纯数据后多没有实体，不在宗族的在世实体名单里，以前从那张名单里筛，
+        // 纯净地图下一位也筛不到，诸王之乱永远起不来，见 KingdomRulers)：起兵的是他的国，名字、实力按人读，不必落成。
+        // 共主兼领的只按主位那一国算一回
+        long emperorIdentity = emperor.GetPersonalIdentity()?.id ?? -1L;
+        List<(PersonView prince, Realm fief)> princes = empire.kingdoms_list.ToList()
+            .Where(kingdom => kingdom?.Record != null && !kingdom.IsGone() && kingdom != core && kingdom.GetEmpire() == empire)
+            .Select(kingdom => (prince: kingdom.RulerPerson(), fief: kingdom))
+            .Where(item => item.prince.Alive && item.prince.Adult && item.prince.Body != emperor &&
+                           (item.prince.Identity == null || item.prince.Identity.id != emperorIdentity) &&
+                           KingdomRulers.RealmOf(item.prince) == item.fief && FactionPeople.ClanOf(item.prince) == clan &&
+                           PersonStrength(item.prince) >= emperorStrength * PrinceRiseRatio)
+            .OrderByDescending(item => PersonStrength(item.prince)).Take(MaxPrinces).ToList();
+        var risen = new List<PersonView>();
         // 已被卷进这一轮别的王的争位之战(结盟、附庸跟着参战)的不再另起：另起会让那一场作罢(见 StartLocalRebelling)
         var engaged = new HashSet<Realm>();
-        foreach (Person prince in princes)
+        foreach ((PersonView prince, Realm fief) in princes)
         {
             if (EcRandom.value >= ContestChance * severity) continue;
-            Realm fief = prince.Realm;
             if (engaged.Contains(fief)) continue;
             if (!fief.StartLocalRebelling(EmpireCraft.Core.EmpireWarType.藩王索取皇位)) continue;
             War war = EmpireWorld.Current.StartWar(fief, core, WarKinds.Normal);
@@ -204,15 +272,15 @@ public static class PrinceStruggleSystem
             war.GetOrCreate().war_label = "princes";
             foreach (Realm kingdom in war.Attackers.Concat(war.Defenders)) engaged.Add(kingdom);
             WarCatalog.ApplyName(war);
-            WarChronicle.Record(war, WarChronicle.Declare, string.Format(LM.Get("war_log_prince_rose"), prince.FullName(),
+            WarChronicle.Record(war, WarChronicle.Declare, string.Format(LM.Get("war_log_prince_rose"), prince.Name,
                 fief.GetKingdomName(), emperor.FullName()));
             risen.Add(prince);
         }
         if (risen.Count >= 2)
             Record(empire, string.Format(LM.Get("princes_strife_history"), empire.GetEmpireName(),
-                string.Join(LM.Get("list_separator"), risen.Select(prince => prince.FullName()))), risen[0]);
+                string.Join(LM.Get("list_separator"), risen.Select(prince => prince.Name))), risen[0]);
         else if (risen.Count == 1)
-            Record(empire, string.Format(LM.Get("prince_rose_history"), risen[0].FullName(), emperor.FullName()), risen[0]);
+            Record(empire, string.Format(LM.Get("prince_rose_history"), risen[0].Name, emperor.FullName()), risen[0]);
         return risen.Count;
     }
 
@@ -227,10 +295,19 @@ public static class PrinceStruggleSystem
                 Contests.Remove(pair.Key);
                 continue;
             }
-            Person emperor = empire.Emperor;
-            if (GameClock.MonthsSince(pair.Value.at) < 1 || emperor?.Record == null || !emperor.Alive) continue;
+            if (GameClock.MonthsSince(pair.Value.at) < 1 || !empire.EmperorPerson.Alive) continue;
             Contests.Remove(pair.Key);
-            Contest(empire, emperor, pair.Value.severity);
+            // 要皇帝本人出面(比实力、胜败处置)：纯数据皇帝这时落成，办完并回(见 KingdomRulerSummon)
+            Person emperor = KingdomRulerSummon.Take(empire, null, out bool freshEmperor);
+            if (emperor == null) continue;
+            try
+            {
+                Contest(empire, emperor, pair.Value.severity);
+            }
+            finally
+            {
+                if (emperor.Alive) KingdomRulerSummon.Release(emperor, freshEmperor);
+            }
         }
     }
 
@@ -240,15 +317,21 @@ public static class PrinceStruggleSystem
         if (RiseOfPrinces(empire, emperor, severity) > 0) return;
         PersonalClanIdentity identity = emperor.GetPersonalIdentity();
         if (identity == null) return;
-        Person rival = SpecificClanManager.GetSiblingsWithRelation(identity).Select(pair => pair.Item2)
-            .Where(person => person != null && person.is_alive && person.sex == Sex.Male)
-            .Select(person => person.Realize())
-            .Where(actor => actor?.Record != null && actor.Alive && actor.IsAdult() && actor != emperor && !actor.IsRuler() &&
-                            actor.Realm?.GetEmpire() == empire)
-            .OrderByDescending(Strength).FirstOrDefault();
-        if (rival == null) return;
-        float ratio = Strength(rival) / Mathf.Max(1f, Strength(emperor)) * (emperor.IsAdult() ? 1f : 1.5f);
+        bool Rival(Person actor) => actor?.Record != null && actor.Alive && Grown(actor) && actor != emperor && !actor.IsRulerPerson() &&
+                                   actor.Realm?.GetEmpire() == empire;
+        // 兄弟连族谱里的虚拟族人一起比，不落成(2026-12-01)：地图上的照实体判，虚拟族人按族谱(成年、在本帝国)，实力按人物视图算
+        // (虚拟族人没有统兵、封地，名望按并回人口时记下的折算——落成后正是这个数)。真起兵(下面掷中)才落成最强的那一位，
+        // 落成后复核不过的当场并回人口、作罢——以前把在世兄弟全部落成，比完都留在地图上
+        PersonalClanIdentity rivalPerson = SpecificClanManager.GetSiblingsWithRelation(identity).Select(pair => pair.Item2)
+            .Where(person => person != null && person.is_alive && person.sex == Sex.Male && KinRoster.Counts(person,
+                virtualBrother => virtualBrother.age >= KinRoster.AdultAge && KinRoster.KingdomOf(virtualBrother)?.GetEmpire() == empire,
+                Rival))
+            .OrderByDescending(person => PersonStrength(PersonView.Of(person))).FirstOrDefault();
+        if (rivalPerson == null) return;
+        float ratio = PersonStrength(PersonView.Of(rivalPerson)) / Mathf.Max(1f, Strength(emperor)) * (emperor.IsAdult() ? 1f : 1.5f);
         if (ratio < 0.8f || EcRandom.value >= ContestChance * severity) return;
+        Person rival = KinRoster.OnMap(rivalPerson) ? rivalPerson._actor : KinRoster.RealizeFirst(new[] { rivalPerson }, Rival, 1);
+        if (rival == null) return;
         if (EcRandom.value < ratio / (ratio + 1f))
         {
             Record(empire, string.Format(LM.Get("prince_strife_win_history"), rival.FullName(), emperor.FullName()), rival);
@@ -276,19 +359,25 @@ public static class PrinceStruggleSystem
     {
         Realm core = empire.CoreKingdom;
         Note(core, successor, note);
-        core.RemoveRuler();
+        KingdomRulers.Vacate(core);
         OfficeObject office = core.GetOffice();
         if (office != null)
         {
             office.meta_object = core;
             office.SetActor(successor);
         }
-        else core.SetRuler(successor);
+        else KingdomRulers.Appoint(core, successor);
     }
 
     private static void Record(Empire empire, string text, Person actor)
     {
         empire.RecordHistory(directContent: text, actorId: actor?.Key ?? -1L);
+        TranslateHelper.LogEventMessage(text, empire.CoreKingdom);
+    }
+
+    private static void Record(Empire empire, string text, PersonView person)
+    {
+        empire.RecordHistory(directContent: text, actorId: person.Body?.Key ?? person.Identity?.actor_id ?? -1L);
         TranslateHelper.LogEventMessage(text, empire.CoreKingdom);
     }
 }

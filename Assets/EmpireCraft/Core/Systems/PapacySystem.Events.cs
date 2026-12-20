@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PapacySystem.Events.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/Papacy/PapacySystem.Events.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -37,7 +37,6 @@ public static partial class PapacySystem
     // 每年随 UpdateReligion：教廷之囚的起止、大分裂(对立教宗)起头。
     // 对立教宗：教廷之囚满 SchismYears 年，或教宗正统低于 PopeLegitimacy.AntipopeBelow 时每年 AntipopeChance，扶立得成才起
     // (见 PapacySystem.Antipope.StartSchism)；站队、对立一线推举、公会议弥合与分立按年另结(SchismYearly)
-#if EC_PENDING
     private static void UpdateCaptivity(Religion religion)
     {
         var data = religion.GetOrCreate();
@@ -62,7 +61,6 @@ public static partial class PapacySystem
         if (!longCaptive && !weakPope) return;
         StartSchism(religion, longCaptive ? SchismByCaptivity : SchismByWeakPope);
     }
-#endif
 
     // 教宗受挟：与挟持者交战的帝国遭绝罚
     private static bool CaptorBan(Empire empire, PapalRelationState state, Religion religion)
@@ -100,9 +98,13 @@ public static partial class PapacySystem
         if (state == null || state.national_church_id >= 0 || old == null) return false;
         Realm papacy = Papacy(old);
         if (papacy == null || ModRealm(papacy) == empire.CoreKingdom || papacy.GetEmpire() == empire) return false;
-        Person head = empire.Emperor;
         City capital = empire.CoreKingdom.Capital;
-        if (head == null || capital == null) return false;
+        if (!empire.HasEmperorPerson() || capital == null) return false;
+        // 皇帝本人立国教会(原版 newReligion 要实体)：纯数据皇帝这时落成在都城，办完并回(见 KingdomRulerSummon)
+        Person head = KingdomRulerSummon.Take(empire, null, out bool freshHead);
+        if (head == null) return false;
+        try
+        {
         head.JoinCity(capital);
         Religion church = EmpireWorld.Current.Religions.NewReligion(head, false);
         if (church?.data == null) return false;
@@ -139,6 +141,11 @@ public static partial class PapacySystem
         ReligionChronicle.Clear(church);
         ReligionChronicle.Record(old, church, ReligionChronicle.KindSchism, text);
         return true;
+        }
+        finally
+        {
+            KingdomRulerSummon.Release(head, freshHead);
+        }
     }
 
     // 讨伐异端的目标：从本宗教分出去、30 年内、不在"教随国定"期间
@@ -178,6 +185,7 @@ public static partial class PapacySystem
             return false;
         string name = string.Format(LM.Get("order_duchy_name"), state.Capital?.GetCityName() ?? state.GetKingdomName());
         state.Name = name;
+        state.SetCustomCountryName("");
         order.dissolved = true;
         TranslateHelper.LogEventMessage(string.Format(LM.Get("order_secularized_log"), order.name, name), state);
         return true;

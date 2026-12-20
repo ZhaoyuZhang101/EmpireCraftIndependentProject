@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/RoadNetwork.cs at eccc31be0ed5.
+// Ported from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/RoadNetwork.cs @ 36032e26. Body kept line-for-line for three-way sync;
 // Host adaptations are tracked for three-way sync in Port/manifest.json.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -35,14 +35,14 @@ namespace EmpireCraft.Core
 //   · 画出来：陆路把格子路线拉直成几段(拉直的线不能压到山、不能比原路贵)，再削角平滑两遍，平滑后压到山格就不平滑；
 //     海路是航线经过的地块中心各偏开一两格(按地块散列，路线稳定)再削角平滑；
 //     陆路是实线(过水处是桥)，海路隔几格断开成虚线(纯净地图见 RoadOverlay；运兵的航线见 CorpsMapRenderer)。
-// 每条路线算一次就缓存，过期才重算；每秒只花几毫秒补算(刚进图时几秒内铺满)，不会卡顿。
+// 每条路线算一次就缓存，过期才重算；要算的排队，每帧只花一两毫秒(见 StepJobs)，不会卡顿。
 public static class RoadNetwork
 {
     // 没修的路线过 StaleSeconds 才重新找路(已有的路变了，路线可能更顺)；以前三分钟，大图上后台一直在重算，
     // 一条路两回格子寻路就几十上百毫秒(性能日志"路网·结算"每帧近 6 毫秒)
     private const float TickSeconds = 1f, ScanSeconds = 5f, StaleSeconds = 1200f, PortSeconds = 30f;
-    // 每次 Tick 补算路线最多花几毫秒；寻路最多展开几块
-    private const long BudgetMs = 6;
+    // 每帧补算路线最多花几毫秒(至少算一条)；寻路最多展开几块
+    private const double JobMs = 2d;
     private const int MaxSearch = 5000;
     private const float RoadCost = 0.6f, RoughCost = 3f, RiverCost = 4f, CoastCost = 3f, HarbourCost = 2f;
     // 格子寻路：丘陵、过水(桥)每格的代价；最多展开几格；拉直时一段最长几格；地块里山格占几成以上整块不走
@@ -88,17 +88,30 @@ public static class RoadNetwork
     }
 
     private static readonly Dictionary<(long, long), RoadPlan> Roads = new(), Lanes = new();
-    private static readonly HashSet<int> RoadZones = new(), RoadTiles = new(), LaneZones = new(), LaneTiles = new(),
-        BuildingTiles = new();
-    private static readonly Dictionary<int, int> TileGrades = new(), ZoneGrades = new();
+    private static readonly HashSet<int> LaneZones = new(), LaneTiles = new();
+    // 收好的路格(见 CollectRoads)：两套轮换——新的在备用那套里分帧收，收完整套换上，中途别处读到的一直是完整的旧表
+    private static RoadSet _set = new(), _spare = new();
+    private static HashSet<int> RoadZones => _set.Zones;
+    private static HashSet<int> RoadTiles => _set.Tiles;
+    private static HashSet<int> BuildingTiles => _set.Building;
+    private static Dictionary<int, int> TileGrades => _set.TileGrades;
+    private static Dictionary<int, int> ZoneGrades => _set.ZoneGrades;
     private static readonly Dictionary<int, float> MountainShares = new();
     private static readonly Dictionary<City, Cell> PortBerths = new();
     private static readonly HashSet<(long, long)> WantedLanes = new();
     // 小径：规划路线经过的地块、跨过的交界、虚线落到的格(见类头、CollectTrails)
-    private static readonly HashSet<int> TrailZones = new(), TrailTiles = new();
-    private static readonly HashSet<long> TrailEdges = new(EmpireCraft.Core.PackedKeyComparer.Instance);
-    private static float _nextTick, _nextPorts, _nextScan, _nextTrails;
-    private static bool _dirty, _trailsDirty, _lanesFirst, _plannedThisPass;
+    internal static HashSet<int> RoadZonesCopy() => new(RoadZones);   // 后台寻路拷一份用(见 FrontSystem.March)
+    // 地块、交界两张表只换不改(重收时另建一份换上)：战线的后台线程正拿着旧的那份读(见 FrontSystem.Parallel)
+    internal static HashSet<int> TrailZones { get; private set; } = new();
+    internal static HashSet<long> TrailEdges { get; private set; } = new(EmpireCraft.Core.PackedKeyComparer.Instance);
+    private static readonly HashSet<int> TrailTiles = new();
+    private static float _nextTick, _nextPorts, _nextScan, _nextTrails, _nextCollect;
+    // 分帧：这一帧做过一段了；这一秒还没看过修路月结到期没有；备用那套正在收
+    private static int _stepFrame = -1;
+    private static bool _checkMonth, _collecting;
+    // 每帧至多做几毫秒
+    internal const double StepMs = 3d;
+    private static bool _dirty, _trailsDirty;
     private static object _world;
 
     // 路网每变一次加一(RoadOverlay 据此重画)
@@ -125,7 +138,7 @@ public static class RoadNetwork
     public static void RefreshNow()
     {
         if (EmpireWorld.Current == null) return;
-        _dirty = false;
+        _dirty = _collecting = false;
         CollectRoads();
         Version++;
     }
@@ -134,6 +147,7 @@ public static class RoadNetwork
     public static void Replan()
     {
         Roads.Clear();
+        ClearJobs();
         PlansComplete = RoadPlansComplete = false;
         _nextScan = 0f;
         _dirty = _trailsDirty = true;
@@ -158,6 +172,7 @@ public static class RoadNetwork
         long id = city.Key;
         foreach (var key in Roads.Keys.Where(key => key.Item1 == id || key.Item2 == id).ToList()) Roads.Remove(key);
         foreach (var key in Lanes.Keys.Where(key => key.Item1 == id || key.Item2 == id).ToList()) Lanes.Remove(key);
+        ClearJobs();
         PlansComplete = RoadPlansComplete = false;
         _nextTick = _nextScan = 0f;
         _dirty = _trailsDirty = true;
@@ -173,7 +188,7 @@ public static class RoadNetwork
     // 规划路线跨过这两块地的交界：按格走得过去，山脊上一格宽的缺口也算(见 TerrainSystem.Crossable)
     public static bool Spans(Cell a, Cell b) => a != null && b != null && TrailEdges.Contains(EdgeKey(a.Index, b.Index));
 
-    private static long EdgeKey(int a, int b) => a < b ? (long)a << 32 | (uint)b : (long)b << 32 | (uint)a;
+    internal static long EdgeKey(int a, int b) => a < b ? (long)a << 32 | (uint)b : (long)b << 32 | (uint)a;
 
     // 地块上最好的路的等级(没有路为 0；城心按驿道算)
     public static int RoadGrade(Cell zone)
@@ -187,20 +202,21 @@ public static class RoadNetwork
     {
         Roads.Clear();
         Lanes.Clear();
-        RoadZones.Clear();
-        RoadTiles.Clear();
+        ClearJobs();
+        _set.Clear();
+        _spare.Clear();
+        _collecting = _checkMonth = false;
+        _nextCollect = 0f;
+        _stepFrame = -1;
+        ResetSearch();
         LaneZones.Clear();
         LaneTiles.Clear();
-        BuildingTiles.Clear();
-        TileGrades.Clear();
-        ZoneGrades.Clear();
         MountainShares.Clear();
         PortBerths.Clear();
         WantedLanes.Clear();
-        _lanesFirst = _plannedThisPass = false;
-        TrailZones.Clear();
+        TrailZones = new HashSet<int>();
         TrailTiles.Clear();
-        TrailEdges.Clear();
+        TrailEdges = new HashSet<long>(EmpireCraft.Core.PackedKeyComparer.Instance);
         _trailsDirty = false;
         _nextTrails = 0f;
         PlansComplete = RoadPlansComplete = false;
@@ -220,45 +236,77 @@ public static class RoadNetwork
         }
         float now = Time.unscaledTime;
         RoadPaintSystem.TakeRedraw(now);
-        if (now < _nextTick && _nextTick - now <= TickSeconds) return;
-        _nextTick = now + TickSeconds;
+        // 一帧只做一段(以前扫描、月结、收路格挤在每秒那一帧里一口气做完)
+        if (_stepFrame == Time.frameCount) return;
+        _stepFrame = Time.frameCount;
+        bool due = now >= _nextTick || _nextTick - now > TickSeconds;
+        if (due)
+        {
+            _nextTick = now + TickSeconds;
+            _checkMonth = true;
+        }
+        // 全量扫描(各城的路、规划、航线)每五秒一次，只列出要算的，找路排队分帧算(见 StepJobs)；排的算完了还缺的下一秒就再扫
+        bool scan = due && (!PlansComplete && Jobs.Count == 0 || now >= _nextScan || _nextScan - now > ScanSeconds);
+        // 小径变了：路线还没算完时隔几秒收一回(每回都要重算通行)
+        bool trails = _trailsDirty && (PlansComplete || now >= _nextTrails || _nextTrails - now > TrailSeconds);
+        // 路格至多每秒收一回
+        bool collect = _collecting || _dirty && (now >= _nextCollect || _nextCollect - now > TickSeconds);
+        if (!scan && !RoadBuildingSystem.Working && !_checkMonth && !trails && !collect && Jobs.Count == 0) return;
         using var timing = FrameProfiler.Measure("路网·结算");
         try
         {
-            var budget = SimWatch.StartNew();
-            // 全量扫描(各城的路、规划、航线)每五秒一次；规划还没算完时每秒接着算
-            if (!PlansComplete || now >= _nextScan || _nextScan - now > ScanSeconds)
+            if (scan)
             {
                 _nextScan = now + ScanSeconds;
-                RoadBuildingSystem.Refresh();
-                _plannedThisPass = false;
-                if (!_lanesFirst) TickRoads(now, budget);
-                bool lanesComplete = TickLanes(now, budget);
-                if (_lanesFirst) TickRoads(now, budget);
-                PlansComplete &= lanesComplete;
-                _lanesFirst = !_lanesFirst;
+                using (FrameProfiler.Measure("路网·修路名单")) RoadBuildingSystem.Refresh();
+                ClearJobs();
+                using (FrameProfiler.Measure("路网·陆路扫描")) TickRoads(now);
+                using (FrameProfiler.Measure("路网·航线扫描")) TickLanes(now);
+                // 推演里时钟停着，一步就隔好几秒，回回都赶上扫描：当场把排的算完，免得总轮不到
+                if (SimWatch.Frozen) StepJobs(now);
                 RoadBuildingSystem.SeedIfOldWorld();
+                return;
             }
-            RoadBuildingSystem.Tick();
-            // 小径变了：路线还没算完时隔几秒收一回(每回都要重算通行)
-            if (_trailsDirty && (PlansComplete || now >= _nextTrails || _nextTrails - now > TrailSeconds))
+            if (_checkMonth || RoadBuildingSystem.Working)
+            {
+                _checkMonth = false;
+                bool worked;
+                using (FrameProfiler.Measure("路网·修路推进")) worked = RoadBuildingSystem.Tick();
+                if (worked) return;
+            }
+            if (trails)
             {
                 _trailsDirty = false;
                 _nextTrails = now + TrailSeconds;
-                CollectTrails();
+                using (FrameProfiler.Measure("路网·收小径")) CollectTrails();
                 Version++;
+                return;
             }
-            if (!_dirty) return;
-            _dirty = false;
+            if (!collect)
+            {
+                StepJobs(now);
+                return;
+            }
             using (FrameProfiler.Measure("路网·收路格"))
             {
-                CollectRoads();
+                if (!_collecting)
+                {
+                    // 收的中途又变了的，_dirty 再记上，收完这回接着再收
+                    _dirty = false;
+                    _collecting = true;
+                    _nextCollect = now + TickSeconds;
+                    _spare.Begin();
+                }
+                if (!_spare.Step(StepMs)) return;
+                _collecting = false;
+                (_set, _spare) = (_spare, _set);
                 Collect(Lanes, LaneZones, LaneTiles);
+                Version++;
             }
-            Version++;
         }
         catch (Exception exception)
         {
+            _collecting = false;
             LogService.LogWarning($"[EmpireCraft][路网] 结算失败: {exception.Message}");
         }
     }
@@ -277,8 +325,8 @@ public static class RoadNetwork
     // 小径：所有规划得出来的路线(修没修都算)
     private static void CollectTrails()
     {
-        TrailZones.Clear();
-        TrailEdges.Clear();
+        TrailZones = new HashSet<int>();
+        TrailEdges = new HashSet<long>(EmpireCraft.Core.PackedKeyComparer.Instance);
         TrailTiles.Clear();
         foreach (RoadPlan plan in Roads.Values)
         {
@@ -290,23 +338,97 @@ public static class RoadNetwork
         }
     }
 
-    // 只收修通的路(按等级)；在修的路从起点画到修到的地方
+    // 当场整套收完(神力修路，见 RefreshNow)
     private static void CollectRoads()
     {
-        RoadZones.Clear();
-        RoadTiles.Clear();
-        BuildingTiles.Clear();
-        TileGrades.Clear();
-        ZoneGrades.Clear();
-        foreach (var pair in Roads)
+        _spare.Begin();
+        _spare.Step(double.MaxValue);
+        (_set, _spare) = (_spare, _set);
+    }
+
+    // 一套收好的路格：只收修通的路(按等级)；在修的路从起点画到修到的地方。分段收(见 Step)：一条条路、神力画的路、补斜角
+    private sealed class RoadSet
+    {
+        public readonly HashSet<int> Zones = new(), Tiles = new(), Building = new();
+        public readonly Dictionary<int, int> TileGrades = new(), ZoneGrades = new();
+        private readonly List<(long, long)> _keys = new();
+        private readonly List<int> _painted = new(), _corners = new();
+        private readonly Dictionary<int, int> _joints = new();
+        private int _stage, _cursor;
+
+        public void Clear()
         {
-            RoadLink link = RoadBuildingSystem.Get(pair.Key);
-            if (link == null) continue;
-            RoadPlan plan = pair.Value;
+            Zones.Clear();
+            Tiles.Clear();
+            Building.Clear();
+            TileGrades.Clear();
+            ZoneGrades.Clear();
+            _keys.Clear();
+            _painted.Clear();
+            _corners.Clear();
+            _joints.Clear();
+            _stage = _cursor = 0;
+        }
+
+        public void Begin()
+        {
+            Clear();
+            _keys.AddRange(Roads.Keys);
+            _painted.AddRange(RoadPaintSystem.Tiles.Keys);
+        }
+
+        // 做到用满 limit 毫秒；全收完返回 true
+        public bool Step(double limit)
+        {
+            var watch = SimWatch.StartNew();
+            if (_stage == 0)
+            {
+                while (_cursor < _keys.Count)
+                {
+                    AddRoad(_keys[_cursor++]);
+                    if (watch.Elapsed.TotalMilliseconds >= limit) return false;
+                }
+                Next();
+            }
+            if (_stage == 1)
+            {
+                while (_cursor < _painted.Count)
+                {
+                    AddPainted(_painted[_cursor++]);
+                    if ((_cursor & 63) == 0 && watch.Elapsed.TotalMilliseconds >= limit) return false;
+                }
+                _corners.AddRange(TileGrades.Keys);
+                Next();
+            }
+            if (EmpireWorld.Current == null) return true;
+            while (_cursor < _corners.Count)
+            {
+                Connect(_corners[_cursor++]);
+                if ((_cursor & 63) == 0 && watch.Elapsed.TotalMilliseconds >= limit) return false;
+            }
+            foreach (var pair in _joints)
+            {
+                Tiles.Add(pair.Key);
+                Building.Remove(pair.Key);
+                TileGrades[pair.Key] = pair.Value;
+            }
+            return true;
+        }
+
+        private void Next()
+        {
+            _stage++;
+            _cursor = 0;
+        }
+
+        private void AddRoad((long, long) key)
+        {
+            RoadLink link = RoadBuildingSystem.Get(key);
+            if (link == null || !Roads.TryGetValue(key, out RoadPlan plan)) return;
             if (link.grade > 0)
             {
-                RoadZones.UnionWith(plan.zones);
-                RoadTiles.UnionWith(plan.tiles);
+                Zones.UnionWith(plan.zones);
+                Tiles.UnionWith(plan.tiles);
                 foreach (int tile in plan.tiles)
                     TileGrades[tile] = TileGrades.TryGetValue(tile, out int grade) ? Math.Max(grade, link.grade) : link.grade;
                 foreach (int zone in plan.zones)
@@ -316,60 +438,51 @@ public static class RoadNetwork
             {
                 int built = Mathf.FloorToInt(plan.tiles.Count * Mathf.Clamp01(link.progress / plan.terrain));
                 for (int i = 0; i < built; i++)
-                    if (!TileGrades.ContainsKey(plan.tiles[i])) BuildingTiles.Add(plan.tiles[i]);
+                    if (!TileGrades.ContainsKey(plan.tiles[i])) Building.Add(plan.tiles[i]);
             }
         }
+
         // 神力画的路(见 RoadPaintSystem)：按格并进来
-        foreach (var pair in RoadPaintSystem.Tiles)
+        private void AddPainted(int id)
         {
-            Cell tile = RoadPaintSystem.TileOf(pair.Key);
-            if (tile?.Zone == null || pair.Value.grade <= 0) continue;
-            int grade = pair.Value.grade, zone = tile.Zone.Index;
-            RoadTiles.Add(pair.Key);
-            RoadZones.Add(zone);
-            BuildingTiles.Remove(pair.Key);
-            TileGrades[pair.Key] = TileGrades.TryGetValue(pair.Key, out int had) ? Math.Max(had, grade) : grade;
+            Cell tile = RoadPaintSystem.TileOf(id);
+            if (tile?.Zone == null || !RoadPaintSystem.Tiles.TryGetValue(id, out PaintedRoad road) || road.grade <= 0) return;
+            int grade = road.grade, zone = tile.Zone.Index;
+            Tiles.Add(id);
+            Zones.Add(zone);
+            Building.Remove(id);
+            TileGrades[id] = TileGrades.TryGetValue(id, out int had) ? Math.Max(had, grade) : grade;
             ZoneGrades[zone] = ZoneGrades.TryGetValue(zone, out int zoneHad) ? Math.Max(zoneHad, grade) : grade;
         }
-        ConnectCorners();
-    }
 
-    // 只有一个角相接的两格路(格子寻路八方向、直线落格，斜着走的地方就是这样)：画出来是断的，路两侧还描着深色的边，
-    // 一格一格像虚线(用户 2026-10-22 "无论是大路还是小路总是保证他们是连接的""不要有断开")。
-    // 在两格共有的两个正邻格里补一格把它们接成边挨边的：先挑陆地，河湖要能架桥的等级(官道起)才补，海面、山、城墙不补；
-    // 等级取两格较低的。大路、小路、神力画的路一视同仁。接头只管画(路格)，不算进有路的地块(不改行军、教化、后勤)
-    private const int BridgeGrade = 3;
-
-    private static void ConnectCorners()
-    {
-        if (EmpireWorld.Current == null || TileGrades.Count == 0) return;
-        var joints = new Dictionary<int, int>();
-        foreach (var pair in TileGrades)
+        // 只有一个角相接的两格路(格子寻路八方向、直线落格，斜着走的地方就是这样)：画出来是断的，路两侧还描着深色的边，
+        // 一格一格像虚线(用户 2026-10-22 "无论是大路还是小路总是保证他们是连接的""不要有断开")。
+        // 在两格共有的两个正邻格里补一格把它们接成边挨边的：先挑陆地，河湖要能架桥的等级(官道起)才补，海面、山、城墙不补；
+        // 等级取两格较低的。大路、小路、神力画的路一视同仁。接头只管画(路格)，不算进有路的地块(不改行军、教化、后勤)
+        private void Connect(int id)
         {
-            Cell tile = EmpireWorld.Current.CellAt(pair.Key);
-            if (tile == null) continue;
+            Cell tile = EmpireWorld.Current.CellAt(id);
+            if (tile == null) return;
+            int own = TileGrades[id];
             // 每对斜邻只看一次(右上、右下)
             for (int dy = -1; dy <= 1; dy += 2)
             {
                 Cell corner = EmpireWorld.Current.CellAt(tile.X + 1, tile.Y + dy);
                 if (corner?.Record == null || !TileGrades.TryGetValue(corner.Index, out int other)) continue;
                 Cell side = EmpireWorld.Current.CellAt(tile.X + 1, tile.Y), across = EmpireWorld.Current.CellAt(tile.X, tile.Y + dy);
-                if (IsRoadTile(side) || IsRoadTile(across) || side != null && joints.ContainsKey(side.Index) ||
-                    across != null && joints.ContainsKey(across.Index)) continue;
-                int grade = Math.Min(pair.Value, other);
-                Cell joint = JointTile(side, grade) ?? JointTile(across, grade);
-                if (joint == null && JointTile(side, grade, water: true) is Cell wet) joint = wet;
-                else if (joint == null) joint = JointTile(across, grade, water: true);
-                if (joint != null) joints[joint.Index] = grade;
+                if (Has(side) || Has(across)) continue;
+                int grade = Math.Min(own, other);
+                Cell joint = JointTile(side, grade) ?? JointTile(across, grade) ??
+                             JointTile(side, grade, water: true) ?? JointTile(across, grade, water: true);
+                if (joint != null) _joints[joint.Index] = grade;
             }
         }
-        foreach (var pair in joints)
-        {
-            RoadTiles.Add(pair.Key);
-            BuildingTiles.Remove(pair.Key);
-            TileGrades[pair.Key] = pair.Value;
-        }
+
+        // 已经有路，或已经补过接头
+        private bool Has(Cell tile) => tile?.Record != null && (TileGrades.ContainsKey(tile.Index) || _joints.ContainsKey(tile.Index));
     }
+
+    private const int BridgeGrade = 3;
 
     // 这一格上有没有修通的路(各国修的干道、神力画的路)；军牌沿路走也用(见 CorpsSystem.MarchLine、TerrainSystem.StepCost)
     internal static bool IsRoadTile(Cell tile) => tile?.Record != null && TileGrades.ContainsKey(tile.Index);
@@ -397,14 +510,53 @@ public static class RoadNetwork
 
     #region 陆路
 
-    // Enumeration can use the entire slice on large worlds. Guarantee one search
-    // per pass and alternate land/sea priority so a late candidate cannot starve.
-    private static bool Spent(SimWatch budget) => _plannedThisPass && budget.ElapsedMilliseconds >= BudgetMs;
+    // 排队找路的：修得了的陆路、小径、航线，按这个先后算
+    private enum JobKind { Road, Trail, Lane }
 
-    private static void TickRoads(float now, SimWatch budget)
+    private static readonly Queue<((long, long) key, JobKind kind)> Jobs = new();
+    private static readonly int[] JobsLeft = new int[3];
+
+    private static void ClearJobs()
+    {
+        Jobs.Clear();
+        Array.Clear(JobsLeft, 0, JobsLeft.Length);
+    }
+
+    private static void Enqueue((long, long) key, JobKind kind)
+    {
+        Jobs.Enqueue((key, kind));
+        JobsLeft[(int)kind]++;
+    }
+
+    // 每帧算几条(以前每秒那一帧里连着算好几条，一下二十来毫秒；陆路没算完时航线一条都轮不到)
+    private static void StepJobs(float now)
+    {
+        var watch = SimWatch.StartNew();
+        while (Jobs.Count > 0)
+        {
+            var (key, kind) = Jobs.Dequeue();
+            JobsLeft[(int)kind]--;
+            City first = EmpireWorld.Current.CityByKey(key.Item1), second = EmpireWorld.Current.CityByKey(key.Item2);
+            // 排队途中没了的城，下回扫描自会去掉
+            if (first != null && second != null && !first.IsGone() && !second.IsGone() &&
+                first.SeatCell() is { } from && second.SeatCell() is { } to)
+            {
+                if (kind == JobKind.Lane)
+                {
+                    using (FrameProfiler.Measure("路网·航线找路")) Lanes[key] = BuildLane(first, second, now);
+                    _dirty = true;
+                }
+                else Build(key, from, to, now);
+            }
+            if (JobsLeft[(int)JobKind.Road] == 0) RoadPlansComplete = true;
+            if (Jobs.Count == 0) PlansComplete = true;
+            if (watch.Elapsed.TotalMilliseconds >= JobMs) return;
+        }
+    }
+
+    private static void TickRoads(float now)
     {
         var wanted = new HashSet<(long, long)>();
-        bool pending = false;
         foreach (City city in EmpireWorld.Current.Cities)
         {
             Cell from = city?.SeatCell();
@@ -415,7 +567,7 @@ public static class RoadNetwork
                 if (to == null || other.IsGone() || other.Key <= city.Key || !from.IsSameIsland(to) ||
                     CityStyleSystem.Roadless(other)) continue;
                 if (Bypassed(city, other, from, to)) continue;
-                pending |= Plan((city.Key, other.Key), from, to, now, budget, wanted);
+                Plan((city.Key, other.Key), now, wanted, JobKind.Road);
             }
         }
         // 已经修了(或在修)的路照旧保留，即使后来两城之间又建了新城
@@ -425,9 +577,9 @@ public static class RoadNetwork
             City first = EmpireWorld.Current.CityByKey(key.Item1), second = EmpireWorld.Current.CityByKey(key.Item2);
             if (CityStyleSystem.Roadless(first) || CityStyleSystem.Roadless(second)) continue;
             Cell from = first?.SeatCell(), to = second?.SeatCell();
-            if (from != null && to != null) pending |= Plan(key, from, to, now, budget, wanted);
+            if (from != null && to != null) Plan(key, now, wanted, JobKind.Road);
         }
-        RoadPlansComplete = !pending;
+        RoadPlansComplete = JobsLeft[(int)JobKind.Road] == 0;
         // 小径：游牧营地连着的路线、只隔着无人区的两城(修路的算完了才轮到它们)
         foreach (City city in EmpireWorld.Current.Cities)
         {
@@ -440,7 +592,7 @@ public static class RoadNetwork
                 if (to == null || other.IsGone() || other.Key <= city.Key || !from.IsSameIsland(to) ||
                     !roadless && !CityStyleSystem.Roadless(other)) continue;
                 if (Bypassed(city, other, from, to)) continue;
-                pending |= Plan((city.Key, other.Key), from, to, now, budget, wanted);
+                Plan((city.Key, other.Key), now, wanted, JobKind.Trail);
             }
             foreach (City other in WildernessNeighbours.Of(city))
             {
@@ -448,47 +600,58 @@ public static class RoadNetwork
                 if (to == null || other.IsGone() || other.Key <= city.Key || !from.IsSameIsland(to) ||
                     city.NeighbourCities.Contains(other)) continue;
                 if (BypassedAcross(city, other, from, to)) continue;
-                pending |= Plan((city.Key, other.Key), from, to, now, budget, wanted);
+                Plan((city.Key, other.Key), now, wanted, JobKind.Trail);
             }
         }
         int planned = Roads.Count;
         Prune(Roads, wanted);
         if (Roads.Count != planned) _trailsDirty = true;
-        PlansComplete = !pending;
+        PlansComplete = Jobs.Count == 0;
     }
 
-    // 规划一条路(已修的路线不再重算，免得路自己挪地方)；返回是不是因为本次时间用完还没算
-    private static bool Plan((long, long) key, Cell from, Cell to, float now,
-        SimWatch budget, HashSet<(long, long)> wanted)
+    // 这条路要不要(重新)找路：要就排上队(已修的路线不再重算，免得路自己挪地方)
+    private static void Plan((long, long) key, float now, HashSet<(long, long)> wanted, JobKind kind)
     {
-        wanted.Add(key);
-        bool built = RoadBuildingSystem.Get(key) is { } link && (link.grade > 0 || link.building > 0);
-        if (Roads.ContainsKey(key) && (built || Fresh(Roads, key, now))) return false;
-        if (Spent(budget)) return true;
-        _plannedThisPass = true;
+        // 几处都要的只排一回
+        if (!wanted.Add(key)) return;
+        if (!Roads.ContainsKey(key) || !Built(key) && !Fresh(Roads, key, now)) Enqueue(key, kind);
+    }
+
+    private static bool Built((long, long) key) =>
+        RoadBuildingSystem.Get(key) is { } link && (link.grade > 0 || link.building > 0);
+
+    private static void Build((long, long) key, Cell from, Cell to, float now)
+    {
+        // 排队途中修了的，照旧留着原来的路线
+        bool built = Built(key), known = Roads.TryGetValue(key, out RoadPlan old);
+        if (known && built) return;
         RoadPlan plan;
         using (FrameProfiler.Measure("路网·陆路找路")) plan = BuildRoad(from, to, now);
         plan.cities = key;
         // 过期重算多半还是原路：真换了路才重算通行
-        if (!Roads.TryGetValue(key, out RoadPlan old) || !old.zones.SequenceEqual(plan.zones) || !old.tiles.SequenceEqual(plan.tiles))
-            _trailsDirty = true;
+        if (!known || !old.zones.SequenceEqual(plan.zones) || !old.tiles.SequenceEqual(plan.tiles)) _trailsDirty = true;
         Roads[key] = plan;
         // 只有修了(在修)的路要重收路格；没修的路线不画，不必重收
         if (built) _dirty = true;
-        return false;
     }
 
     // 两城之间另有一座城比它们彼此都近：经那座城走，不另修直路
     private static bool Bypassed(City a, City b, Cell ta, Cell tb)
     {
         float ab = Squared(ta, tb);
-        foreach (City c in a.NeighbourCities.Concat(b.NeighbourCities))
-        {
-            Cell tc = c?.SeatCell();
-            if (tc == null || c == a || c == b || c.IsGone() || !tc.IsSameIsland(ta)) continue;
-            if (Squared(ta, tc) < ab && Squared(tc, tb) < ab) return true;
-        }
+        // 两城的邻城各看一遍(不拼成一串，每对邻城每五秒一回，省得分配)；有一座合乎就是，先后不影响结果
+        foreach (City c in a.NeighbourCities)
+            if (Between(c, a, b, ta, tb, ab)) return true;
+        foreach (City c in b.NeighbourCities)
+            if (Between(c, a, b, ta, tb, ab)) return true;
         return false;
+    }
+
+    private static bool Between(City c, City a, City b, Cell ta, Cell tb, float ab)
+    {
+        Cell tc = c?.SeatCell();
+        if (tc == null || c == a || c == b || c.IsGone() || !tc.IsSameIsland(ta)) return false;
+        return Squared(ta, tc) < ab && Squared(tc, tb) < ab;
     }
 
     // 隔着无人区的两城：另有一座城(地块相接的或也隔着无人区的)比它们彼此都近，就经那座城走，走廊不至于铺满一片无人区
@@ -606,38 +769,64 @@ public static class RoadNetwork
         return corridor;
     }
 
+    private static readonly List<(float key, Cell tile)> TileHeap = new();
+    private static float[] _tileCost = Array.Empty<float>();
+    private static Cell[] _tilePrevious = Array.Empty<Cell>();
+    private static int[] _tileSeen = Array.Empty<int>(), _tileClosed = Array.Empty<int>();
+    private static int _tileRound;
+
     // 格子一级的 A*(八方向，斜走乘 1.41)，只走走廊里的格子；两端是城心
     private static List<Cell> FindTiles(Cell from, Cell to, HashSet<int> corridor)
     {
         if (from == null || to == null) return null;
         int start = from.Index, goal = to.Index;
-        var cost = new Dictionary<int, float> { [start] = 0f };
-        var previous = new Dictionary<int, Cell>();
-        var closed = new HashSet<int>();
-        var open = new List<(float key, Cell tile)> { (0f, from) };
-        while (open.Count > 0 && closed.Count < MaxTileSearch)
+        // 三张表按格编号开成数组反复用(以前每条路新建三张哈希表，上万格的账全落进内存回收)：标记等于这一回的才算数
+        int size = from.World.Map.Count;
+        if (_tileSeen.Length != size || _tileRound >= int.MaxValue - 2)
+        {
+            _tileCost = new float[size];
+            _tilePrevious = new Cell[size];
+            _tileSeen = new int[size];
+            _tileClosed = new int[size];
+            _tileRound = 0;
+        }
+        int round = ++_tileRound, closed = 0;
+        float[] cost = _tileCost;
+        Cell[] previous = _tilePrevious;
+        int[] seen = _tileSeen, done = _tileClosed;
+        cost[start] = 0f;
+        previous[start] = null;
+        seen[start] = round;
+        var open = TileHeap;
+        open.Clear();
+        open.Add((0f, from));
+        while (open.Count > 0 && closed < MaxTileSearch)
         {
             Cell tile = PopTile(open);
             int id = tile.Index;
             if (id == goal) break;
-            if (!closed.Add(id)) continue;
+            if (done[id] == round) continue;
+            done[id] = round;
+            closed++;
             float here = cost[id];
             foreach (Cell next in tile.NeighboursAll ?? Array.Empty<Cell>())
             {
-                if (next?.Zone == null || closed.Contains(next.Index) || !corridor.Contains(next.Zone.Index)) continue;
+                if (next?.Zone == null || done[next.Index] == round || !corridor.Contains(next.Zone.Index)) continue;
                 float enter = next.Index == goal ? 1f : TileStep(next);
                 if (enter < 0f || MapWallSystem.CutsCorner(tile.X, tile.Y, next.X, next.Y)) continue;
                 if (next.X != tile.X && next.Y != tile.Y) enter *= 1.41f;
                 float total = here + enter;
-                if (cost.TryGetValue(next.Index, out float known) && known <= total) continue;
-                cost[next.Index] = total;
-                previous[next.Index] = tile;
+                int at = next.Index;
+                if (seen[at] == round && cost[at] <= total) continue;
+                seen[at] = round;
+                cost[at] = total;
+                previous[at] = tile;
                 PushTile(open, (total + Land.Dist(next, to) * RoadCost, next));
             }
         }
-        if (!previous.ContainsKey(goal)) return null;
+        if (seen[goal] != round || previous[goal] == null) return null;
         var path = new List<Cell>();
-        for (Cell tile = to; tile != null; tile = previous.TryGetValue(tile.Index, out Cell back) ? back : null)
+        for (Cell tile = to; tile != null; tile = previous[tile.Index])
         {
             path.Add(tile);
             if (tile.Index == start) break;
@@ -780,7 +969,7 @@ public static class RoadNetwork
 
     #region 海路
 
-    private static bool TickLanes(float now, SimWatch budget)
+    private static void TickLanes(float now)
     {
         if (now >= _nextPorts || _nextPorts - now > PortSeconds)
         {
@@ -807,7 +996,6 @@ public static class RoadNetwork
             Prune(Lanes, WantedLanes);
         }
 
-        bool complete = true;
         foreach (var key in WantedLanes)
         {
             var from = EmpireWorld.Current.CityByKey(key.Item1);
@@ -822,12 +1010,9 @@ public static class RoadNetwork
                 var path = Lanes[key].zones;
                 if (path.Count == 0 || path[0] == PortBerths[from].Index && path[path.Count - 1] == PortBerths[to].Index) continue;
             }
-            if (Spent(budget)) { complete = false; break; }
-            _plannedThisPass = true;
-            using (FrameProfiler.Measure("路网·航线找路")) Lanes[key] = BuildLane(from, to, now);
-            _dirty = true;
+            Enqueue(key, JobKind.Lane);
         }
-        return complete;
+        PlansComplete = Jobs.Count == 0;
     }
 
     private static int LaneDistance(Cell a, Cell b) =>
@@ -923,41 +1108,72 @@ public static class RoadNetwork
     #region 寻路
 
     // 地块一级的 A*(八方向，斜走乘 1.41)；step 返回进入这块的代价，负数为不可走；minStep 是最低的单步代价(估价用)
+    // 寻路用的表按地块编号记在数组里反复用，印记不等于这一趟的就算没走过：以前每趟新建两张字典一个集合。
+    // 只在主线程寻(后台那份见 FrontSystem.March)，代价函数里不能再寻路
+    private static float[] _searchCost = Array.Empty<float>();
+    private static int[] _searchBack = Array.Empty<int>(), _searchSeen = Array.Empty<int>(), _searchClosed = Array.Empty<int>();
+    private static int _searchStamp;
+    private static readonly List<(float key, Cell zone)> SearchOpen = new();
+
+    private static void ResetSearch()
+    {
+        _searchCost = Array.Empty<float>();
+        _searchBack = _searchSeen = _searchClosed = Array.Empty<int>();
+        _searchStamp = 0;
+        SearchOpen.Clear();
+    }
+
     internal static List<Cell> FindZones(Cell from, Cell to, Func<Cell, float> step, float minStep,
         Func<Cell, Cell, bool> passage = null, int searchLimit = MaxSearch)
     {
         if (from == null || to == null) return null;
         if (from == to) return new List<Cell> { from };
-        var cost = new Dictionary<int, float> { [from.Index] = 0f };
-        var previous = new Dictionary<int, Cell>();
-        var closed = new HashSet<int>();
-        var open = new List<(float key, Cell zone)> { (0f, from) };
-        while (open.Count > 0 && closed.Count < searchLimit)
+        int count = from.World.Map.Count;
+        if (_searchCost.Length != count)
+        {
+            ResetSearch();
+            _searchCost = new float[count];
+            _searchBack = new int[count];
+            _searchSeen = new int[count];
+            _searchClosed = new int[count];
+        }
+        int stamp = ++_searchStamp, closed = 0;
+        _searchCost[from.Index] = 0f;
+        _searchBack[from.Index] = -1;
+        _searchSeen[from.Index] = stamp;
+        List<(float key, Cell zone)> open = SearchOpen;
+        open.Clear();
+        open.Add((0f, from));
+        while (open.Count > 0 && closed < searchLimit)
         {
             Cell zone = CorpsSystem.PopMin(open);
             if (zone == to) break;
-            if (!closed.Add(zone.Index)) continue;
-            float here = cost[zone.Index];
+            if (_searchClosed[zone.Index] == stamp) continue;
+            _searchClosed[zone.Index] = stamp;
+            closed++;
+            float here = _searchCost[zone.Index];
             foreach (Cell next in zone.NeighboursAll)
             {
-                if (next == null || closed.Contains(next.Index)) continue;
+                if (next == null || _searchClosed[next.Index] == stamp) continue;
                 float enter = step(next);
                 if (enter < 0f) continue;
                 if (next.X != zone.X && next.Y != zone.Y) enter *= 1.41f;
                 float total = here + enter;
-                if (cost.TryGetValue(next.Index, out float known) && known <= total) continue;
+                if (_searchSeen[next.Index] == stamp && _searchCost[next.Index] <= total) continue;
                 if (passage != null && !passage(zone, next)) continue;
-                cost[next.Index] = total;
-                previous[next.Index] = zone;
+                _searchCost[next.Index] = total;
+                _searchBack[next.Index] = zone.Index;
+                _searchSeen[next.Index] = stamp;
                 CorpsSystem.PushHeap(open, (total + Distance(next, to) * minStep, next));
             }
         }
-        if (!previous.ContainsKey(to.Index)) return null;
+        open.Clear();
+        if (_searchSeen[to.Index] != stamp) return null;
         var path = new List<Cell>();
-        for (Cell zone = to; zone != null; zone = previous.TryGetValue(zone.Index, out Cell back) ? back : null)
+        for (int id = to.Index; id >= 0; id = _searchBack[id])
         {
-            path.Add(zone);
-            if (zone == from) break;
+            path.Add(from.World.CellAt(id));
+            if (id == from.Index) break;
         }
         path.Reverse();
         return path;

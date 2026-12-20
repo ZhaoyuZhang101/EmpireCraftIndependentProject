@@ -52,7 +52,9 @@ public static partial class RulesChecks
         var foot = Add(foe,Arm.Infantry,seat+1,seat,60,"reserve");
         var guard = Add(owner,Arm.Infantry,seat,seat,300,"defend");
         long gunId = gun.id, heavyId = heavy.id, footId = foot.id, guardId = guard.id;
-        void ResolveMonth() { FrontSystem.BeginMonth(world.Month); FrontSystem.EndMonth(); }
+        // Months of siege would empty the stores, and a starving garrison loses men and opens the gates (FrontSystem.Siege,
+        // see SiegeHungerEnds): every month starts with full stores here, this is about the wall alone.
+        void ResolveMonth() { CityPopulationSystem.Get(city).siege_at = -1d; FrontSystem.BeginMonth(world.Month); FrontSystem.EndMonth(); }
         bool Contact(out TownWallContact contact) => TownWallDefense.TryGetContact(city,cityId,seat,out contact);
         bool Volley(out TownWallVolley volley) => TownWallDefense.TryGetLastVolley(city,cityId,seat,out volley);
         ulong Stages() => TownWallDefense.DamageStages(city,cityId,seat);

@@ -7,11 +7,10 @@ using UnityEngine.UIElements;
 namespace Orbis.Flat
 {
     // EmpireCraft civilization HUD over the ORBIS flat-world app:
-    //   - Clean 12px perimeter layout keeping the center viewport unobstructed;
-    //   - 观察 mode combines layer categories with one-click map shortcuts;
-    //   - 塑造 / 文明 / 营建 expose 1-click direct rail actions without secondary popups or dead buttons;
-    //   - Contextual tile card (auto-hidden until a tile is selected) & bottom-center active-tool bar;
-    //   - Every panel and ScrollWindow remains collapsible into a draggable pill and freely draggable.
+    //   - 版式在 FlatWorldApp.MainScreen.cs：顶栏、左列、翘头案、木框小地图；这里是行为；
+    //   - 塑造 / 文明 / 营建 expose 1-click desk tools without secondary popups or dead buttons;
+    //   - Contextual nation/tile card (auto-hidden until a tile is selected) & brush bar over the desk;
+    //   - Feed, card, legend, brush bar and every wide window stay draggable and collapsible into a pill.
     public sealed partial class FlatWorldApp
     {
         // The lacquer theme is the house style (docs/design/ui-style.md) and comes first; the
@@ -24,20 +23,20 @@ namespace Orbis.Flat
         const string HudGlobeLockPref = "EmpireCraft.GlobeSpinLock";
         static readonly string[] HudThemes = { "lacquer", "star", "atlas", "slate", "pixel" };
         static readonly string[] HudThemeNames = { "漆器朱", "星图青铜", "舆图羊皮", "石青白玉", "核心像素" };
-        const int HudFeedRows = 5, HudCompactRows = 5;
+        const int HudFeedRows = 4, HudCompactRows = 5;
 
-        VisualElement hud, hudEra, hudModes, hudModesBody, hudViews, hudViewsBody, hudRail, hudRailList,
+        VisualElement hud, hudModesBody, hudViewsBody, hudRail, hudRailList,
             hudPop, hudPopGrid, hudPopIcon, hudInfo, hudInfoButtons, hudBrush, hudBrushBody,
-            hudTerrainBrushGroup, hudTerrainHeightGroup, hudActiveToolGroup, hudWindows, hudLegend, hudClock, hudInfoIcon,
-            hudDemoReturnBtn, hudLegendResetBtn, hudInfoNationBtn, hudInfoRenameBtn, hudInfoRenameBox, hudInfoRenameResetBtn,
+            hudTerrainBrushGroup, hudTerrainHeightGroup, hudWindows, hudLegend, hudClock, hudInfoIcon,
+            hudDemoReturnBtn, hudInfoNationBtn, hudInfoRenameBtn, hudInfoRenameBox, hudInfoRenameResetBtn,
             hudTerrainBrushDoneBtn, hudBrushModeCycleBtn;
         TextField hudInfoRenameField;
         Label hudInfoRenameHint;
         int hudInfoRenameProvinceId;
-        ScrollView hudInfoRows, hudFeedRows;
-        Label hudDate, hudDateSub, hudRailTitle, hudPopTitle, hudPopNote, hudPopHint,
-            hudInfoTitle, hudInfoNote, hudLegendTitle, hudLegendText, hudActiveToolName, hudActiveToolHint, hudBrushSculptHint;
-        VisualElement hudPause, hudSpeed, hudExpand;
+        ScrollView hudInfoRows;
+        Label hudDate, hudPopTitle, hudPopNote, hudPopHint,
+            hudInfoTitle, hudInfoNote, hudLegendTitle, hudLegendText, hudBrushSculptHint;
+        VisualElement hudExpand;
         readonly List<VisualElement> hudModeButtons = new List<VisualElement>(), hudRailButtons = new List<VisualElement>();
         readonly List<(VisualElement el, HudTool tool)> hudToolButtons = new List<(VisualElement, HudTool)>();
         readonly List<(VisualElement el, HudTool tool)> hudDirectRailTools = new List<(VisualElement, HudTool)>();
@@ -45,12 +44,11 @@ namespace Orbis.Flat
         readonly List<(VisualElement el, int brush)> hudBrushChips = new List<(VisualElement, int)>();
         readonly List<(VisualElement el, FlatBrushMode mode)> hudBrushModeChips = new List<(VisualElement, FlatBrushMode)>();
         readonly List<(VisualElement row, Label key, Label val)> hudInfoPool = new List<(VisualElement, Label, Label)>();
-        readonly List<(VisualElement row, Label key, Label val)> hudFeedPool = new List<(VisualElement, Label, Label)>();
         readonly List<(string when, string text)> hudFeed = new List<(string, string)>();
         readonly List<HudFloatingPanel> hudFloatingPanels = new List<HudFloatingPanel>();
         readonly Dictionary<string, HudFloatingPanel> hudPanelsById = new Dictionary<string, HudFloatingPanel>();
         readonly Dictionary<int, (string name, string hint)> hudToolPrompts = new Dictionary<int, (string, string)>();
-        HudFloatingPanel hudEraPanel, hudModesPanel, hudViewsPanel, hudRailPanel, hudPopPanel,
+        HudFloatingPanel hudPopPanel,
             hudInfoPanel, hudLegendPanel, hudFeedPanel, hudBrushPanel, hudMinimapPanel;
         Label hudHeightLabel;
         Label hudRoadBrushTitle;
@@ -74,6 +72,11 @@ namespace Orbis.Flat
             // 核心像素主题(Tools/HudTheme/make_pixel_theme.py 生成)
             var pixelSheet = Resources.Load<StyleSheet>("EmpireCraft/EmpireHudPixelTheme");
             if (pixelSheet) root.styleSheets.Add(pixelSheet);
+            // 宽窗口的外壳(Runtime/Shell)，各主题共用
+            var shellSheet = Resources.Load<StyleSheet>("EmpireCraft/EmpireShell");
+            if (shellSheet) root.styleSheets.Add(shellSheet);
+            var mainSheet = Resources.Load<StyleSheet>("EmpireCraft/EmpireMainScreen");
+            if (mainSheet) root.styleSheets.Add(mainSheet);
             hud = tree.Instantiate().Q("ecHud");
             var app = viewport.parent;
             app.Insert(app.IndexOf(viewport) + 1, hud);
@@ -86,44 +89,21 @@ namespace Orbis.Flat
             ApplyHudFont(hudFontId, save: false);
             ApplyHudFontSize(hudFontSize, save: false);
 
-            hudEra = hud.Q("ecEra");
-            hudModes = hud.Q("ecModes"); hudModesBody = hud.Q("ecModesBody");
-            hudViews = hud.Q("ecViews"); hudViewsBody = hud.Q("ecViewsBody");
-            hudRail = hud.Q("ecRail"); hudRailList = hud.Q("ecRailList"); hudRailTitle = hud.Q<Label>("ecRailTitle");
+            hudModesBody = hud.Q("ecModesBody");
+            hudViewsBody = hud.Q("ecViewsBody");
+            hudRail = hud.Q("ecRail"); hudRailList = hud.Q("ecRailList");
             hudPop = hud.Q("ecPop"); hudPopGrid = hud.Q("ecPopGrid"); hudPopIcon = hud.Q("ecPopIcon");
             hudPopTitle = hud.Q<Label>("ecPopTitle"); hudPopNote = hud.Q<Label>("ecPopNote"); hudPopHint = hud.Q<Label>("ecPopHint");
             hudInfo = hud.Q("ecInfo"); hudInfoRows = hud.Q<ScrollView>("ecInfoRows"); hudInfoButtons = hud.Q("ecInfoButtons"); hudInfoIcon = hud.Q("ecInfoIcon");
             hudInfoTitle = hud.Q<Label>("ecInfoTitle"); hudInfoNote = hud.Q<Label>("ecInfoNote");
-            hudFeedRows = hud.Q<ScrollView>("ecFeedRows");
             hudBrush = hud.Q("ecBrush"); hudBrushBody = hud.Q("ecBrushBody");
             hudWindows = hud.Q("ecWindows");
             hudLegend = hud.Q("ecLegend"); hudLegendTitle = hud.Q<Label>("ecLegendTitle"); hudLegendText = hud.Q<Label>("ecLegendText");
-            hudDate = hud.Q<Label>("ecDate"); hudDateSub = hud.Q<Label>("ecDateSub"); hudClock = hud.Q("ecClock");
+            hudDate = hud.Q<Label>("ecDate"); hudClock = hud.Q("ecClock");
 
-            Hud.SetIcon(hud.Q("ecFeedIcon"), "iconHistory");
-            Hud.SetIcon(hudInfoIcon, "civ_surface");
-            Hud.SetIcon(hud.Q("ecLegendIcon"), "nat_terrain");
-
-            var eraText = hud.Q("ecEraText");
-            if (eraText != null)
-            {
-                eraText.tooltip = "点击查看列国榜";
-                eraText.AddManipulator(new Clickable(OpenHudNations));
-            }
-
-            hudPause = Hud.Button("ec-ib", null, "暂停", () => { paused = !paused; UpdateHUD(); TickEmpireHud(); });
-            hudPause.tooltip = "暂停 / 继续 (Space)";
-            hudSpeed = Hud.Button("ec-ib", null, "1×", () => { speed = speed == 1 ? 4 : speed == 4 ? 12 : speed == 12 ? 20 : 1; UpdateHUD(); TickEmpireHud(); });
-            hudSpeed.tooltip = "左键加速切换，右键减速";
-            hudSpeed.RegisterCallback<PointerDownEvent>(e =>
-            {
-                if (e.button != 1) return;
-                speed = speed == 20 ? 12 : speed == 12 ? 4 : speed == 4 ? 1 : 20;
-                UpdateHUD(); TickEmpireHud();
-                e.StopPropagation();
-            });
-            hudClock.Add(hudPause); hudClock.Add(hudSpeed);
-
+            BuildMainTop();
+            BuildMainDesk();
+            BuildMainLeft();
             BuildHudViews();
             BuildHudInfoButtons();
             BuildHudBrush();
@@ -134,7 +114,7 @@ namespace Orbis.Flat
             for (int i = 0; i < hudModeList.Count; i++)
             {
                 int index = i;
-                var b = Hud.Button("ec-mode", hudModeList[i].Icon, hudModeList[i].Name, () => SelectHudMode(index));
+                var b = ModeTablet(hudModeList[i].Name, index);
                 hudModeButtons.Add(b); hudModesBody.Add(b);
             }
             InitMapViewBar();
@@ -153,6 +133,7 @@ namespace Orbis.Flat
             if (minimap != null && minimap.Frame != null && minimap.Frame.Contains(e.target as VisualElement)) return;
             // Touching the map automatically closes any open layer popout so it never blocks sightlines.
             if (hudCategory >= 0) ShowHudCategory(-1);
+            if (mapViewsOpen) OpenMapViews(false);
             // Right-clicking on the map cancels any active god power or build/edit tool (except SeaRoute, which resets its origin).
             if (e.button == 1 && corePower != CorePower.None)
             {
@@ -201,19 +182,10 @@ namespace Orbis.Flat
             hudFloatingPanels.Clear();
             hudPanelsById.Clear();
 
-            // Perimeter bars: surface drag + double-click reset + unified right-side collapse button.
-            hudEraPanel = RegisterBarPanel("era", hudEra, hud.Q("ecEraGrip"), "nat_daynight", "纪年", rightAligned: false, bottomAligned: false);
-            hudModesPanel = RegisterBarPanel("modes", hudModes, hud.Q("ecModesGrip"), "civ_observe", "模式", rightAligned: false, bottomAligned: false);
-            hudViewsPanel = RegisterBarPanel("views", hudViews, hud.Q("ecViewsGrip"), "civ_globe", "视图", rightAligned: true, bottomAligned: false);
-            hudBrushPanel = RegisterBarPanel("brush", hudBrush, hud.Q("ecBrushGrip"), "nat_level", "笔刷", rightAligned: false, bottomAligned: true);
-
-            // Left action/category rail: compact title + right-side collapse button.
-            var railHead = hud.Q("ecRailHead");
-            railHead.tooltip = "按住拖动侧栏；双击复位";
-            hudRailPanel = RegisterPanel(new HudFloatingPanel(
-                "rail", hudRail, hud, railHead, "civ_observe", "侧栏",
-                rightAligned: false, bottomAligned: false, dragOnPanelSurface: true));
-            railHead.Add(hudRailPanel.CreateCollapseButton("折叠侧栏"));
+            hudBrush.tooltip = "按住空白处拖动笔刷条；双击复位";
+            hudBrushPanel = RegisterPanel(new HudFloatingPanel(
+                "brush", hudBrush, hud, hudBrush, "nat_level", "笔刷",
+                rightAligned: false, bottomAligned: true, dragOnPanelSurface: true));
 
             // Layer popout grid (used only in 观察 mode): header drag + collapse + close.
             var popHead = hud.Q("ecPopHead");
@@ -232,9 +204,9 @@ namespace Orbis.Flat
             var infoActions = hud.Q("ecInfoActions");
             hudInfoPanel = RegisterPanel(new HudFloatingPanel(
                 "info", hudInfo, hud, infoHead, "civ_surface", "地块",
-                rightAligned: true, bottomAligned: false, dragOnPanelSurface: false));
-            infoActions.Add(hudInfoPanel.CreateCollapseButton("折叠地块信息"));
-            infoActions.Add(Hud.MiniButton("×", "取消选中并收起 (Esc)", ClearHudSelection));
+                rightAligned: false, bottomAligned: false, dragOnPanelSurface: false));
+            infoActions.Add(HudSquare("−", "收起", () => hudInfoPanel.SetCollapsed(true)));
+            infoActions.Add(HudSquare("×", "取消选中 (Esc)", ClearHudSelection));
             hudInfoPanel.SetLogicalVisible(false);
 
             // Map legend card: includes 1-click reset to Natural terrain + collapse button.
@@ -244,62 +216,34 @@ namespace Orbis.Flat
             hudLegendPanel = RegisterPanel(new HudFloatingPanel(
                 "legend", hudLegend, hud, legendHead, "nat_terrain", "图例",
                 rightAligned: false, bottomAligned: true, dragOnPanelSurface: true));
-            hudLegendResetBtn = Hud.MiniButton("自然", "一键切回自然地表", () => { ChooseLayer(MapLayer.Natural); TickEmpireHud(); });
-            legendActions.Add(hudLegendResetBtn);
-            legendActions.Add(hudLegendPanel.CreateCollapseButton("折叠图例"));
+            legendActions.Add(HudSquare("−", "收起", () => hudLegendPanel.SetCollapsed(true)));
 
-            // Compact bottom-left chronicle feed.
+            // 左上的天下大事
             var feed = hud.Q("ecFeed");
             var feedHead = hud.Q("ecFeedHead");
             feedHead.tooltip = "按住拖动天下大事；双击复位";
             var feedActions = hud.Q("ecFeedActions");
             hudFeedPanel = RegisterPanel(new HudFloatingPanel(
                 "feed", feed, hud, feedHead, "iconHistory", "天下大事",
-                rightAligned: false, bottomAligned: true, dragOnPanelSurface: true));
-            feedActions.Add(hudFeedPanel.CreateCollapseButton("折叠天下大事"));
+                rightAligned: false, bottomAligned: false, dragOnPanelSurface: true));
+            feedActions.Add(HudSquare("−", "收起", () => hudFeedPanel.SetCollapsed(true)));
 
-            // Minimap inside viewport: compact draggable/collapsible header strip.
-            if (minimap != null && minimap.Frame != null)
-            {
-                var miniFrame = minimap.Frame;
-                var miniHead = new VisualElement { name = "ecMinimapHead", tooltip = "按住拖动小地图；双击复位" };
-                miniHead.AddToClassList("ec-mini-hd");
-                // The camera lives with the minimap: three views of one world, then two camera aids.
-                var cameraViews = new VisualElement { name = "ecCameraViews" };
-                cameraViews.AddToClassList("ec-camera-views");
-                AddCameraView(cameraViews, "星球", Home, () => navigation && navigation.IsGlobe || navigation && navigation.IsTransitioning, "三维星球 (Home)");
-                AddCameraView(cameraViews, "展开", ToggleAtlas, () => navigation && navigation.IsAtlas, "展开的全球地图，再点一次回到之前的视图 (M)");
-                AddCameraView(cameraViews, "地表", Focus, () => navigation && navigation.IsFlat && !navigation.IsAtlas, "进入局部地表细看 (F)");
-                miniHead.Add(cameraViews);
-                var miniActions = new VisualElement();
-                miniActions.AddToClassList("ec-ch-actions");
-                miniHead.Add(miniActions);
-                var lockView = Hud.MiniButton("锁定", "锁定星球视角：不再随自转转动，固定在当前地区 (L)", ToggleHudGlobeSpinLock, "ec-camera-aid");
-                hudViewButtons.Add((lockView, () => hudGlobeSpinLocked));
-                miniActions.Add(lockView);
-                miniActions.Add(Hud.MiniButton("城镇", "在地表定位一座城镇，继续滚轮放大查看居民", OpenTownDemo, "ec-camera-aid"));
-                miniFrame.Insert(0, miniHead);
-
-                hudMinimapPanel = RegisterPanel(new HudFloatingPanel(
-                    "minimap", miniFrame, viewport, miniHead, "civ_atlas", "小地图",
-                    rightAligned: true, bottomAligned: true, dragOnPanelSurface: false,
-                    onCollapsedChanged: collapsed => minimap?.SetCollapsed(collapsed)));
-                miniActions.Add(hudMinimapPanel.CreateCollapseButton("折叠小地图"));
-                minimap.SetCollapsed(hudMinimapPanel.IsCollapsed);
-                hudMinimapPanel.SetLogicalVisible(World != null);
-            }
+            BuildMiniDesk();
 
             hudWindows.BringToFront();
         }
 
-        HudFloatingPanel RegisterBarPanel(string id, VisualElement panel, VisualElement endHost, string icon, string title, bool rightAligned, bool bottomAligned)
+        // 面板右上角的小方钮
+        static VisualElement HudSquare(string text, string tip, Action click)
         {
-            panel.tooltip = "按住空白处拖动「" + title + "」；双击复位";
-            var ctrl = RegisterPanel(new HudFloatingPanel(
-                id, panel, hud, panel, icon, title,
-                rightAligned: rightAligned, bottomAligned: bottomAligned, dragOnPanelSurface: true));
-            endHost?.Add(ctrl.CreateCollapseButton("折叠「" + title + "」"));
-            return ctrl;
+            var b = new VisualElement();
+            b.AddToClassList("ec-click"); b.AddToClassList("ec-main-x");
+            ShellSkin.Frame(b, ShellStyle.Slot);
+            b.Add(DeskWord(text));
+            b.RegisterCallback<PointerDownEvent>(e => { if (e.button == 0) e.StopPropagation(); });
+            b.AddManipulator(new Clickable(click));
+            ShellTip.Attach(b, tip, null);
+            return b;
         }
 
         HudFloatingPanel RegisterPanel(HudFloatingPanel panel)
@@ -380,6 +324,7 @@ namespace Orbis.Flat
             if (e.keyCode != KeyCode.Escape) return;
             if (hudWindow != null && !hudWindow.IsCollapsed) CloseHudWindow();
             else if (corePower != CorePower.None) ChooseCorePower(CorePower.None);
+            else if (mapViewsOpen) OpenMapViews(false);
             else if (hudCategory >= 0) ShowHudCategory(-1);
             else if (toolField.index != 0) CancelActiveHudTool();
             else if (selected >= 0) ClearHudSelection();
@@ -630,7 +575,9 @@ namespace Orbis.Flat
                 tools.Add(HudEdit(RoadConnectName, "road_connect", RoadConnectTool, "在一分钟内依次点击两座城的领地修通干道，再点同一座城取消。", autoFocusSurface: false));
             }
 
-            return new List<HudMode> { see, shape, civ, build };
+            var modes = new List<HudMode> { see, shape, civ, build };
+            DressDeskTools(modes);
+            return modes;
         }
 
         void RebuildFromHud()
@@ -656,9 +603,7 @@ namespace Orbis.Flat
         // ---------- modes, direct rail & layer popout ----------
         void AddHudRailTool(HudTool tool)
         {
-            var button = Hud.Button("ec-cat", tool.Icon, tool.Name, () => RunHudTool(tool));
-            button.tooltip = string.IsNullOrEmpty(tool.Hint) ? tool.Name : tool.Name + "：" + tool.Hint;
-            if (tool.Opener) button.AddToClassList("ec-opener");
+            var button = DeskTool(tool);
             hudDirectRailTools.Add((button, tool));
             hudRailList.Add(button);
         }
@@ -666,40 +611,20 @@ namespace Orbis.Flat
         void SelectHudMode(int mode)
         {
             if (mode != hudMode && toolField.index != 0) toolField.index = 0;
+            // 换了模式，手上没办完的国事一并放下
+            if (mode != hudMode && corePower != CorePower.None) ChooseCorePower(CorePower.None);
+            if (mode != hudMode) hudStatusAt = -999f;   // 上一模式的回话不再占着桌围
             hudMode = mode;
             for (int i = 0; i < hudModeButtons.Count; i++) Hud.State(hudModeButtons[i], i == mode);
 
             var currentMode = hudModeList[mode];
-            if (hudRailTitle != null) hudRailTitle.text = currentMode.RailTitle ?? currentMode.Name;
-
             hudRailList.Clear();
             hudRailButtons.Clear();
             hudDirectRailTools.Clear();
 
-            if (currentMode.DirectRail)
-            {
-                foreach (var cat in currentMode.Categories)
-                    foreach (var tool in cat.Tools) AddHudRailTool(tool);
-            }
-            else
-            {
-                var cats = currentMode.Categories;
-                for (int i = 0; i < cats.Count; i++)
-                {
-                    int index = i;
-                    var b = Hud.Button("ec-cat", cats[i].Icon, cats[i].Name, () => ShowHudCategory(hudCategory == index ? -1 : index));
-                    b.tooltip = cats[i].Name + (string.IsNullOrEmpty(cats[i].Note) ? "" : " · " + cats[i].Note);
-                    hudRailButtons.Add(b);
-                    hudRailList.Add(b);
-                }
-            }
-
-            foreach (var tool in currentMode.RailShortcuts) AddHudRailTool(tool);
-            // Map views live in the switcher above the minimap; the rail only holds tools.
-            hudRailPanel?.SetLogicalVisible(currentMode.DirectRail);
-            hudRail.EnableInClassList("ec-rail-dense", currentMode.DirectRail && hudDirectRailTools.Count > 5);
-            hudModesPanel?.SetPillContent(currentMode.Icon, currentMode.Name);
-            hudRailPanel?.SetPillContent(currentMode.Icon, currentMode.Name + "栏");
+            foreach (var tool in currentMode.Desk) AddHudRailTool(tool);
+            mapViewsOpen = false;
+            LayoutMainDesk();
             ShowHudCategory(-1);
             TickEmpireHud();
         }
@@ -765,31 +690,28 @@ namespace Orbis.Flat
             }
         }
 
-        // ---------- top-right view navigation + settings ----------
+        // ---------- 顶栏右边：史书、存档、设置 ----------
         void BuildHudViews()
         {
-            hudDemoReturnBtn = Hud.Button("ec-vbtn", "iconHistory", "返回原局", () => { try { ExitIsolatedDemoWorld(); } catch (Exception e) { SetStatus(e.Message); Debug.LogException(e); } });
-            hudDemoReturnBtn.AddToClassList("ec-demo-return");
-            hudDemoReturnBtn.AddToClassList("ec-on");
+            hudDemoReturnBtn = TopButton("broken_chain", "返回原局", () => { try { ExitIsolatedDemoWorld(); } catch (Exception e) { SetStatus(e.Message); Debug.LogException(e); } }, () => true, "离开演示世界，回到原来那一局。");
             hudDemoReturnBtn.AddToClassList("ec-hidden");
-            hudViewsBody.Add(hudDemoReturnBtn);
-            if (CoreEnabled) AddHudView("iconHistory", "存档", OpenCoreSaves, () => hudWindow != null && hudWindowKey == "saves", "保存或读取世界与列国存档");
-            AddHudView("TabColor", "设置", () => OpenHudWorld(0), () => hudWindow != null && hudWindowKey == "world", "打开世界设置中心");
+            if (CoreEnabled)
+            {
+                TopButton("book", "史书", OpenCoreAnnals, () => hudWindow != null && hudWindowKey == "annals", "天下大事与编年。");
+                TopButton("keys", "存档", OpenCoreSaves, () => hudWindow != null && hudWindowKey == "saves", "保存或读取世界与列国。");
+            }
+            TopButton("governance", "设置", () => OpenHudWorld(0), () => hudWindow != null && hudWindowKey == "world", "画面、界面、世界与气候。");
         }
 
         void AddCameraView(VisualElement host, string text, Action click, Func<bool> on, string tooltip)
         {
-            var b = Hud.MiniButton(text, tooltip, () => { click(); TickEmpireHud(); }, "ec-camera-view");
+            var b = new VisualElement();
+            b.AddToClassList("ec-click"); b.AddToClassList("ec-mini-word");
+            b.Add(DeskWord(text));
+            b.AddManipulator(new Clickable(() => { click(); TickEmpireHud(); }));
+            ShellTip.Attach(b, text, tooltip);
             host.Add(b);
             hudViewButtons.Add((b, on));
-        }
-
-        void AddHudView(string icon, string text, Action click, Func<bool> on, string tooltip = null)
-        {
-            var b = Hud.Button("ec-vbtn", icon, text, click);
-            if (!string.IsNullOrEmpty(tooltip)) b.tooltip = tooltip;
-            hudViewsBody.Add(b);
-            if (on != null) hudViewButtons.Add((b, on));
         }
 
         // ---------- contextual tile card ----------
@@ -834,12 +756,17 @@ namespace Orbis.Flat
             hudInfoNationBtn.AddToClassList("ec-hidden");
             hudInfoNationBtn.tooltip = "打开此地块所属文明的国务总览";
             hudInfoButtons.Add(hudInfoNationBtn);
-
             hudInfoRenameBtn = Hud.Button("ec-btn", null, "改地块名", BeginHudInfoProvinceRename);
             hudInfoRenameBtn.name = "ecInfoRenameProvince";
             hudInfoRenameBtn.AddToClassList("ec-hidden");
             hudInfoRenameBtn.tooltip = "修改当前拥有者文化下的地块名（不影响其他文化）";
             hudInfoButtons.Add(hudInfoRenameBtn);
+
+            foreach (var b in hudInfoButtons.Children())
+            {
+                b.RemoveFromClassList("ec-frame"); b.RemoveFromClassList("ec-btn"); b.AddToClassList("ec-main-act");
+                ShellSkin.Frame(b, ShellStyle.ButtonQuiet);
+            }
 
             hudInfoRenameBox = BuildProvinceRenameEditor(
                 "ecInfoRenameBox",
@@ -918,6 +845,7 @@ namespace Orbis.Flat
                 CloseHudInfoProvinceRename();
                 hudInfoLastSelected = -1;
                 hudInfoSource = null;
+                hudNationKey = null;
                 return;
             }
 
@@ -927,18 +855,24 @@ namespace Orbis.Flat
             var coreRealm = coreCity != null && coreCity.Alive ? coreCity.Realm : null;
             int corePop = coreCity != null && coreCity.Alive ? coreCity.PopulationCount() : -1;
             int provinceNameRev = coreWorld?.ProvinceNameRevision ?? -1;
-            string source = info.text + "|" + coreNote + "|" + corePop + "|" + provinceNameRev;
+            var nation = coreWorld != null ? EffectiveRealmAt(coreWorld, selected) : null;
+            DrawNation(coreWorld, nation, coreCity != null && coreCity.Alive ? coreCity.Name : "郊野");
+            string source = nation?.Id + "|" + nation?.Name + "|" + info.text + "|" + coreNote + "|" + corePop + "|" + provinceNameRev;
             if (source == hudInfoSource && selected == hudInfoLastSelected) return;
             hudInfoSource = source;
             hudInfoLastSelected = selected;
 
             int owner = World.Owner[selected];
             bool owned = owner >= 0 && owner < World.Nations.Count;
-            bool hasNation = coreWorld != null ? (coreRealm != null && coreRealm.Alive) : owned;
+            bool hasNation = coreWorld == null && owned;   // 核心里的国有自己的国家卡
             // The place leads; the grid coordinates are a footnote.
-            hudInfoTitle.text = coreNote ?? (owned ? World.Nations[owner].Name : "无主之地");
+            hudInfoTitle.text = nation?.Name ?? coreNote ?? (owned ? World.Nations[owner].Name : "无主之地");
             hudInfoNote.text = "地块 " + selected % World.Width + ", " + selected / World.Width;
-            hudInfoPanel?.SetPillContent("civ_surface", hasNation ? (coreRealm != null ? coreRealm.Name : World.Nations[owner].Name) : "地块");
+            hudInfoPanel?.SetPillContent("civ_surface", nation != null ? nation.Name : hasNation ? World.Nations[owner].Name : "地块");
+            hudInfoIcon.style.backgroundImage = new StyleBackground(nation != null ? ShellArt.Flag(coreWorld, nation) : ShellArt.Icon("compass"));
+            hudInfoIcon.EnableInClassList("ec-main-flag-icon", nation == null);
+            hudInfoRows.EnableInClassList("ec-hidden", nation != null && !hudInfoExpanded);
+            hudInfoButtons.EnableInClassList("ec-hidden", nation != null && !hudInfoExpanded);
             hudInfoNationBtn?.EnableInClassList("ec-hidden", !hasNation);
             int selectedPid = SelectedOwnedProvinceId(coreWorld);
             string ownerCultureDisplay = "";
@@ -991,7 +925,7 @@ namespace Orbis.Flat
                 SetHudInfoRow(shown++, line.key, line.value);
             }
 
-            hudExpand.EnableInClassList("ec-hidden", totalRows <= HudCompactRows);
+            hudExpand.EnableInClassList("ec-hidden", nation != null || totalRows <= HudCompactRows);
             Hud.SetText(hudExpand, hudInfoExpanded ? "收起" : "详情 (" + totalRows + ")");
             for (int i = 0; i < hudInfoPool.Count; i++) hudInfoPool[i].row.EnableInClassList("ec-hidden", i >= shown);
         }
@@ -1029,7 +963,9 @@ namespace Orbis.Flat
             if (status != hudLastStatus)
             {
                 hudLastStatus = status;
-                if (!string.IsNullOrWhiteSpace(status))
+                hudStatusAt = Time.realtimeSinceStartup;
+                // 操作的回话写在案子的桌围上；没有核心的世界没别的大事，才记进这里
+                if (!string.IsNullOrWhiteSpace(status) && CoreHere() == null)
                 {
                     string when = "开辟";
                     if (World != null)
@@ -1042,21 +978,7 @@ namespace Orbis.Flat
                     changed = true;
                 }
             }
-            if (!changed) return;
-            while (hudFeedPool.Count < HudFeedRows)
-            {
-                var row = Hud.Row("", "", hudFeedPool.Count % 2 == 1);
-                hudFeedPool.Add((row, (Label)row[0], (Label)row[1]));
-                hudFeedRows.Add(row);
-            }
-            for (int i = 0; i < hudFeedPool.Count; i++)
-            {
-                bool has = i < hudFeed.Count;
-                hudFeedPool[i].row.EnableInClassList("ec-hidden", !has);
-                if (!has) continue;
-                hudFeedPool[i].key.text = hudFeed[i].when;
-                hudFeedPool[i].val.text = hudFeed[i].text;
-            }
+            if (changed || hudFeedKey == null || hudFeed.Count > 0) DrawFeed();
         }
 
         // ---------- bottom-center contextual brush & active-tool bar ----------
@@ -1073,7 +995,7 @@ namespace Orbis.Flat
                 UpdateHUD();
                 TickEmpireHud();
             });
-            hudBrushModeCycleBtn.tooltip = "点击切换笔刷模式（定高 / 隆起 / 下切 / 平滑），也可在左侧地形栏直接点选";
+            hudBrushModeCycleBtn.tooltip = "点击切换笔刷模式（定高 / 隆起 / 下切 / 平滑），也可直接点案上的工具";
             hudTerrainBrushGroup.Add(hudBrushModeCycleBtn);
 
             hudRoadBrushTitle = Hud.Text("", "ec-ch-title");
@@ -1109,17 +1031,11 @@ namespace Orbis.Flat
             hudTerrainBrushGroup.Add(hudTerrainBrushDoneBtn);
             hudBrushBody.Add(hudTerrainBrushGroup);
 
-            hudActiveToolGroup = new VisualElement();
-            hudActiveToolGroup.AddToClassList("ec-bar-body");
-            hudActiveToolGroup.AddToClassList("ec-hidden");
-            hudActiveToolName = Hud.Text("", "ec-ch-title");
-            hudActiveToolHint = Hud.Text("", "ec-brush-hint");
-            var done = Hud.Button("ec-chip", null, "完成", CancelActiveHudTool);
-            done.tooltip = "结束当前地图操作 (右键 / Esc)";
-            hudActiveToolGroup.Add(hudActiveToolName);
-            hudActiveToolGroup.Add(hudActiveToolHint);
-            hudActiveToolGroup.Add(done);
-            hudBrushBody.Add(hudActiveToolGroup);
+            foreach (var chip in hudBrushBody.Query(className: "ec-chip").ToList())
+            {
+                chip.RemoveFromClassList("ec-frame");
+                ShellSkin.Frame(chip, ShellStyle.Chip);
+            }
         }
 
         void UpdateHudBrushBar()
@@ -1128,14 +1044,8 @@ namespace Orbis.Flat
             int activeTool = toolField != null ? toolField.index : 0;
             bool roadBrush = IsEmpireRoadBrush(activeTool);
             bool showBrush = roadBrush || activeTool == 3 || hudModeList[hudMode].Brush && !EmpireRoadToolActive;
-            bool showCorePower = !showBrush && corePower != CorePower.None;
-            bool showToolBanner = !showBrush && (activeTool != 0 || showCorePower);
-            hudBrushPanel?.SetLogicalVisible(showBrush || showToolBanner);
-            if (!showBrush && !showToolBanner) return;
-
-            hudTerrainBrushGroup.EnableInClassList("ec-hidden", !showBrush);
-            hudActiveToolGroup.EnableInClassList("ec-hidden", !showToolBanner);
-            hudActiveToolHint.EnableInClassList("ec-road-feedback", activeTool == RoadConnectTool);
+            // 不用调范围的工具，提示写在桌围上，不另开条
+            hudBrushPanel?.SetLogicalVisible(showBrush);
             if (showBrush)
             {
                 string shortMode = activeBrushMode switch
@@ -1153,7 +1063,12 @@ namespace Orbis.Flat
                 }
                 hudRoadBrushTitle.EnableInClassList("ec-hidden", !roadBrush);
                 if (roadBrush) hudRoadBrushTitle.text = toolField.value;
-                foreach (var (el, brush) in hudBrushChips) Hud.State(el, false, brushField.index == brush);
+                foreach (var (el, brush) in hudBrushChips)
+                {
+                    bool on = brushField.index == brush;
+                    Hud.State(el, false, on);
+                    ShellSkin.Frame(el, on ? ShellStyle.ChipOn : ShellStyle.Chip);
+                }
                 bool isSetHeight = !roadBrush && activeBrushMode == FlatBrushMode.SetHeight;
                 hudTerrainHeightGroup?.EnableInClassList("ec-hidden", !isSetHeight);
                 hudBrushSculptHint?.EnableInClassList("ec-hidden", isSetHeight);
@@ -1163,26 +1078,6 @@ namespace Orbis.Flat
                 hudTerrainBrushDoneBtn?.EnableInClassList("ec-hidden", activeTool != 3 && !roadBrush);
                 if (roadBrush) hudBrushPanel?.SetPillContent(activeTool == RoadPaintTool ? "road_paint" : "road_erase", toolField.value);
                 else hudBrushPanel?.SetPillContent("nat_level", FlatLocalTerrainBrush.ModeName(activeBrushMode));
-            }
-            else if (showCorePower)
-            {
-                (string name, string hint) = corePower switch
-                {
-                    CorePower.Diplomacy => ("外交", "先点本国，再点另一国（右键或 Esc 结束）"),
-                    CorePower.Truce => ("停战", "先点交战的一方，再点敌国；同国点两下全停"),
-                    CorePower.Empire => ("称帝", "点击地图上一国使其称帝（右键或 Esc 结束）"),
-                    CorePower.Crown => ("立君", "点击地图上一国挑人立为君主（右键或 Esc 结束）"),
-                    _ => ("操作", "")
-                };
-                hudActiveToolName.text = name;
-                hudActiveToolHint.text = hint;
-                hudBrushPanel?.SetPillContent("civ_mode", name);
-            }
-            else if (hudToolPrompts.TryGetValue(activeTool, out var info))
-            {
-                hudActiveToolName.text = info.name;
-                hudActiveToolHint.text = activeTool == RoadConnectTool ? roadPowerFeedback ?? info.hint : info.hint;
-                hudBrushPanel?.SetPillContent("civ_build", info.name);
             }
         }
 
@@ -1194,6 +1089,7 @@ namespace Orbis.Flat
         {
             if (!worldGrade) return;
             GongbiGrade.PoliticalView = map && map.ShowsPoliticalTerrain;
+            GongbiGrade.GlobeView = navigation && !navigation.IsFlat;
             // The atlas already draws paper on the terrain. Its camera needs no second paper pass.
             bool useGrade = !(map && map.ShowsCk3Atlas);
             if (worldGrade.enabled != useGrade) worldGrade.enabled = useGrade;
@@ -1217,40 +1113,19 @@ namespace Orbis.Flat
         {
             EnsureGongbiGrade();
             if (hud == null) return;
-            if (World != null)
-            {
-                double day = CalendarDay;
-                FlatSkyCalendar.DecomposeDate(day, out long hudYear, out int hudMonth, out int hudDay, out int hudHour, out int hudMinute);
-                hudDate.text = $"第 {hudYear} 年 · {hudMonth} 月 {hudDay} 日";
-                var coreHere = CoreHere();
-                long totalPop = coreHere != null ? CoreTotalPopulation(coreHere) : (long)Simulation.TotalPopulation();
-                string modeLabel = navigation ? (" · " + navigation.ModeName + (hudGlobeSpinLocked && !navigation.IsFlat ? " [定轴]" : "")) : "";
-                hudDateSub.text = $"{hudHour:00}:{hudMinute:00} · 人口 {totalPop:N0}{modeLabel}";
-                hudEraPanel?.SetPillContent("nat_daynight", hudDate.text);
-            }
-            else
-            {
-                hudDate.text = "开辟之初";
-                hudDateSub.text = status;
-                hudEraPanel?.SetPillContent("nat_daynight", "开辟之初");
-            }
-            Hud.SetText(hudPause, paused ? "继续" : "暂停");
-            Hud.State(hudPause, paused);
-            Hud.SetText(hudSpeed, speed + "×");
             if (hudDemoReturnBtn != null) hudDemoReturnBtn.EnableInClassList("ec-hidden", !IsDemoWorldActive);
             foreach (var (el, on) in hudViewButtons) Hud.State(el, false, on());
             RefreshMapViewBar();
             RefreshHudToolStates();
             UpdateHudBrushBar();
 
-            bool legendOn = hudModeList[hudMode].Legend && !string.IsNullOrEmpty(legend.text);
+            bool legendOn = hudModeList[hudMode].Legend && layerField.index != (int)MapLayer.Natural && !string.IsNullOrEmpty(legend.text);
             hudLegendPanel?.SetLogicalVisible(legendOn);
             if (legendOn)
             {
                 string layerName = layerField.value;
                 hudLegendTitle.text = layerName;
                 if (hudLegendText.text != legend.text) hudLegendText.text = legend.text;
-                hudLegendResetBtn?.EnableInClassList("ec-hidden", layerField.index == (int)MapLayer.Natural);
                 hudBrushPanel?.ClampActiveToContainer();
                 hudLegendPanel?.SetPillContent("nat_terrain", string.IsNullOrEmpty(layerName) ? "图例" : layerName);
             }
@@ -1262,6 +1137,7 @@ namespace Orbis.Flat
             FollowCoreSelection();
             UpdateHudInfo();
             UpdateHudFeed();
+            TickMainScreen();
             hudWindowAge += .25f;
             if (hudWindow != null && !hudWindow.IsCollapsed && hudWindowAge >= 1 && hudWindow.CurrentIsLive)
             {

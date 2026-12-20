@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RestorationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rebellion/RestorationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -43,7 +43,8 @@ public static class RestorationSystem
     public static void Update(Empire empire, ConstitutionalEconomyState state)
     {
         if (empire?.CoreKingdom == null || state == null || empire.IsGone() || empire.IsArchived()) return;
-        Person head = empire.Emperor ?? empire.CoreKingdom.Ruler;
+        // 元首按人认(君主改纯数据后多没有实体，见 KingdomRulers)
+        PersonView head = empire.EmperorPerson;
         TrackTenure(state, head);
         switch (state.restoration_stage)
         {
@@ -61,17 +62,17 @@ public static class RestorationSystem
         }
     }
 
-    private static void TrackTenure(ConstitutionalEconomyState state, Person head)
+    private static void TrackTenure(ConstitutionalEconomyState state, PersonView head)
     {
-        long id = head == null || head.IsGone() ? -1L : head.Key;
+        long id = !head.Alive ? -1L : head.Id;
         if (state.tenure_head_id == id) return;
         state.tenure_head_id = id;
         state.tenure_since = GameClock.Now;
     }
 
-    private static bool CanAttempt(Empire empire, ConstitutionalEconomyState state, Person head)
+    private static bool CanAttempt(Empire empire, ConstitutionalEconomyState state, PersonView head)
     {
-        if (head == null || head.IsGone() || !state.is_republic || RepublicSystem.IsTransitioning(empire)) return false;
+        if (!head.Alive || !state.is_republic || RepublicSystem.IsTransitioning(empire)) return false;
         if (state.restoration_failed_at > 0d && GameClock.YearsSince(state.restoration_failed_at) < CooldownYears)
             return false;
         string culture = InstitutionSystem.GetPrimaryCulture(empire);
@@ -87,18 +88,18 @@ public static class RestorationSystem
                clauses.head_selection is ConstitutionHeadSelection.Designated or ConstitutionHeadSelection.PartyNomination;
     }
 
-    private static void Prepare(Empire empire, ConstitutionalEconomyState state, Person head)
+    private static void Prepare(Empire empire, ConstitutionalEconomyState state, PersonView head)
     {
         state.restoration_stage = 1;
         state.restoration_started = GameClock.Now;
-        state.restoration_head_id = head.Key;
+        state.restoration_head_id = head.Id;
         EventRecorder.Record(empire, string.Format(LM.Get("restoration_prepare_history"),
-            empire.GetEmpireFullName(), head.FullName()), head);
+            empire.GetEmpireFullName(), head.Name), head.Body);
     }
 
-    private static void UpdatePreparation(Empire empire, ConstitutionalEconomyState state, Person head)
+    private static void UpdatePreparation(Empire empire, ConstitutionalEconomyState state, PersonView head)
     {
-        if (head == null || head.IsGone() || head.Key != state.restoration_head_id)
+        if (!head.Alive || head.Id != state.restoration_head_id)
         {
             // 发起的元首不在了，筹备作罢
             Reset(state, cooldown: false);
@@ -110,7 +111,7 @@ public static class RestorationSystem
         if (GameClock.YearsSince(state.restoration_started) >= PrepareYears) Proclaim(empire, state, head);
     }
 
-    private static void Proclaim(Empire empire, ConstitutionalEconomyState state, Person head)
+    private static void Proclaim(Empire empire, ConstitutionalEconomyState state, PersonView head)
     {
         string republicName = empire.GetEmpireFullName();
         state.restoration_stage = 2;
@@ -118,7 +119,7 @@ public static class RestorationSystem
         empire.AddMandate(-25);
         AdjustGrievances(empire, 10f);
         EventRecorder.Record(empire, string.Format(LM.Get("restoration_proclaim_history"),
-            head.FullName(), republicName, ImperialName(empire)), head);
+            head.Name, republicName, ImperialName(empire)), head.Body);
 
         // 护国运动：各省按共和思想的比例宣布独立，独立性强的、军府更积极
         float republican = RepublicanShare(empire);
@@ -128,7 +129,7 @@ public static class RestorationSystem
         foreach (Realm member in empire.kingdoms_list.ToList())
         {
             // 新入帝国十年内、神力拉入未满期的不响应(见 MembershipCooldown)
-            if (forbidden || member == null || member.IsGone() || member == core || !member.HasRuler() ||
+            if (forbidden || member == null || member.IsGone() || member == core || !member.HasRulerPerson() ||
                 member.IsFactionRebelling() || member.IsLocalRebelling() || !MembershipCooldown.Settled(member)) continue;
             bool autonomous = member.GetKingdomType() == KingdomType.LvLing_jiedushi ||
                               member.GetRegime()?.IsAllowArmy() == true;
@@ -137,16 +138,16 @@ public static class RestorationSystem
             empire.leave(member);
             War war = EmpireWorld.Current.StartWar(member, core, WarKinds.Normal);
             war?.SetEmpireWarType(EmpireWarType.地方独立);
-            EventRecorder.Record(empire, actor: member.Ruler, logKingdom: member, text: string.Format(
+            EventRecorder.Record(empire, person: member.RulerPerson(), logKingdom: member, text: string.Format(
                 LM.Get("restoration_uprising_history"), member.GetKingdomFullName(), ImperialName(empire)));
         }
     }
 
-    private static void UpdateReign(Empire empire, ConstitutionalEconomyState state, Person head)
+    private static void UpdateReign(Empire empire, ConstitutionalEconomyState state, PersonView head)
     {
         empire.AddMandate(-5);
         float years = GameClock.YearsSince(state.restoration_started);
-        bool headGone = head == null || head.IsGone() || head.Key != state.restoration_head_id;
+        bool headGone = !head.Alive || head.Id != state.restoration_head_id;
         bool uprising = empire.CoreKingdom.GetWars().Any(war => war != null && !war.HasEnded() &&
                                                                 war.GetEmpireWarType() == EmpireWarType.地方独立);
         float republican = RepublicanShare(empire);
@@ -167,16 +168,19 @@ public static class RestorationSystem
     }
 
     // 帝制站稳：撤销本文化的"废除君主制"，共和国改回君主制，称帝的元首正式登基
-    private static void Succeed(Empire empire, ConstitutionalEconomyState state, Person head)
+    private static void Succeed(Empire empire, ConstitutionalEconomyState state, PersonView head)
     {
         string imperialName = ImperialName(empire);
         string culture = InstitutionSystem.GetPrimaryCulture(empire);
         Reset(state, cooldown: false);
         InstitutionSystem.RevokeAbolishMonarchy(culture);
-        RepublicSystem.RestoreByStrongman(empire, head);
+        // 称帝的元首本人登基(帝国层的登记还只收实体)：纯数据元首这时落成，办完并回(见 KingdomRulerSummon)
+        Person body = KingdomRulerSummon.Take(empire, null, out bool fresh);
+        RepublicSystem.RestoreByStrongman(empire, body);
         empire.AddMandate(10);
         EventRecorder.Record(empire, string.Format(LM.Get("restoration_success_history"), imperialName,
-            head.FullName(), culture.GetCultureTranslate(), empire.GetEmpireFullName()), head);
+            head.Name, culture.GetCultureTranslate(), empire.GetEmpireFullName()), body);
+        KingdomRulerSummon.Release(body, fresh);
     }
 
     private static void Reset(ConstitutionalEconomyState state, bool cooldown)

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/GranarySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Livelihood/GranarySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -87,14 +87,14 @@ public static class GranarySystem
         realm.GetOrCreate().granary += amount;
     }
 
-    // 赈灾：缺粮的城市从国家粮仓调粮，返回调到的数量
+    // 赈灾：缺粮的城市从国家粮仓调粮，返回调到的数量；被围的城围得越紧运进去的越少(见 FrontSystem.Siege)
     public static float Relieve(City city, float shortage)
     {
         Realm realm = ModRealm(city?.Realm);
         if (shortage <= 0f || !Enabled(city?.Realm)) return 0f;
         Spoil(realm);
         KingdomExtension.KingdomExtraData data = realm.GetOrCreate();
-        float relief = Mathf.Min(shortage * ReliefEfficiency(realm), data.granary);
+        float relief = Mathf.Min(shortage * ReliefEfficiency(realm) * FrontSystem.SiegeRelief(city), data.granary);
         if (relief < 1f) return 0f;
         data.granary -= relief;
         ReliefThisYear.TryGetValue(realm, out var total);

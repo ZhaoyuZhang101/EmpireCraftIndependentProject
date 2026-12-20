@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/TechnologySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Technology/TechnologySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -66,6 +66,12 @@ public sealed class TechResearchConfig
     // 已研最高时代档超过 era_output_from_tier 后，每高一档年产科技点多 era_output_per_tier 倍
     public int era_output_from_tier = 2;
     public float era_output_per_tier = 0.75f;
+    // 剧本世界里近代科技跟上年代：本文化到了 pace_from_tier 档、科技又在眼下年代开放的档次以内时，科技产出最高的文化每年至少出 pace_per_year 项，
+    // 其余按产出比例慢(不低于 pace_min_share)，每落后年代一档再快 pace_per_lag。以前 1937 剧本到 1983 年才研成核裂变，卫星到 2004 年也没上天
+    public int pace_from_tier = 7;
+    public float pace_per_year = 0.5f;
+    public float pace_per_lag = 0.3f;
+    public float pace_min_share = 0.6f;
     // 超出时代的科技(用户 2026-11-04 转群友"超出时代的科技，研究需求提高一百倍"，随后改口"数值算错了，超时代科技的花费调整为十倍就行")：
     // 档次高过本文化时代 beyond_era_margin 档以上的(下一个时代的科技照常——进下一时代要的节点科技就在那一档)，费用乘 beyond_era_cost_multiplier
     public int beyond_era_margin = 1;
@@ -144,6 +150,12 @@ public sealed class TechNodeConfig
     // 解锁单位(别的模组的载具：坦克、飞机、炮艇等 PersonKind id)
     public List<string> unlock_units = new();
     public float research_bonus;
+    // 近代的城市化与人口转型(见 UrbanizationSystem)：住房 +比例、死亡率 -比例、生育意愿 -比例
+    public float housing_bonus;
+    // 剧本世界里最早公元几年能自己研究(时代放开了、这一项还早的，如互联网)；0 不限
+    public int open_year;
+    public float mortality_cut;
+    public float birth_drop;
     public int research_slots;
     public List<TechBoostConfig> boosts = new();
     // 海军科技线(branch = naval，见 NavySystem)：水师辐射 +格数、舰船战力 +比例、舰种(战力倍率 1.5/2.5/4，取已研究的最高)
@@ -328,6 +340,7 @@ public static partial class TechnologySystem
         _config.eras.RemoveAll(era => era == null);
         _eraOpenings = null;
         _priorTechs = null;
+        UrbanizationSystem.Clear();
         EraCache.Clear();
         _config.research ??= new TechResearchConfig();
         _config.mod_gates ??= new List<TechModGateConfig>();
@@ -422,6 +435,10 @@ public static partial class TechnologySystem
         _weightedContacts = false;
         StraitNeighbours.Clear();
         _lastScan = -1d;
+        // 做到一半的年结作废(换了世界)
+        YearlySlicesRun.Cancel();
+        SliceCultures.Clear();
+        ClearAdopt();
         TechRollbackSystem.ResetWorldState();
     }
 
@@ -458,6 +475,33 @@ public static partial class TechnologySystem
     public static Dictionary<string, CultureTechState> ExportStates() =>
         _states.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
 
+    // 旧档缺某文化的科技账时，已采纳的技术仍是它研究过的技术。帝国科技只归中央的文化。
+    public static void RestoreMissingCultureResearch(Dictionary<string, CultureTechState> saved)
+    {
+        EnsureLoaded();
+        var restored = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (Realm kingdom in EmpireWorld.Current.LiveRealms)
+        {
+            string culture = GetCultureOf(kingdom);
+            if (!CultureService.IsValidCulture(culture) ||
+                saved != null && saved.TryGetValue(culture, out CultureTechState existing) && existing != null) continue;
+            Empire empire = kingdom.IsInEmpire() ? kingdom.GetEmpire() : null;
+            if (empire != null && empire.CoreKingdom != kingdom) continue;
+            RealmTechState realm = empire != null ? empire.data.realm_tech : kingdom.GetOrCreate().realm_tech;
+            if (realm?.adopted is not { Count: > 0 }) continue;
+            if (!restored.TryGetValue(culture, out HashSet<string> techs))
+                restored[culture] = techs = new HashSet<string>(Researched(culture), StringComparer.Ordinal);
+            CultureTechState state = GetState(culture);
+            foreach (string adopted in realm.adopted)
+            {
+                if (string.IsNullOrEmpty(adopted)) continue;
+                string id = TechnologyStateRules.Canonical(adopted);
+                if (_techs.ContainsKey(id) && techs.Add(id)) state.researched_techs.Add(id);
+            }
+        }
+        foreach (string culture in restored.Keys) ResearchedCache.Remove(culture);
+    }
+
     public static CultureTechState GetState(string culture)
     {
         if (string.IsNullOrWhiteSpace(culture)) return new CultureTechState();
@@ -469,7 +513,7 @@ public static partial class TechnologySystem
         return state;
     }
 
-    private static HashSet<string> Researched(string culture)
+    internal static HashSet<string> Researched(string culture)
     {
         if (string.IsNullOrWhiteSpace(culture)) return new HashSet<string>();
         if (ResearchedCache.TryGetValue(culture, out HashSet<string> cached)) return cached;
@@ -652,33 +696,44 @@ public static partial class TechnologySystem
 
     private static void AdoptRealms(string culture, List<City> cities)
     {
+        var order = new List<RealmTechState>();
         var realms = new Dictionary<RealmTechState, List<City>>();
+        foreach (City city in cities) GroupAdoptCity(city, order, realms);
+        HashSet<string> known = Researched(culture);
+        foreach (RealmTechState realm in order) AdoptRealm(realm, realms[realm], known);
+    }
+
+    // 城归到所属国(帝国按帝国)的采纳状态；order 记先后(同原来按字典插入的次序)
+    private static void GroupAdoptCity(City city, List<RealmTechState> order, Dictionary<RealmTechState, List<City>> realms)
+    {
+        if (city?.Realm == null || city.Realm.IsGone()) return;
+        RealmTechState state = GetRealmState(city.Realm);
+        if (state == null || !state.initialized) return;
+        if (!realms.TryGetValue(state, out List<City> list))
+        {
+            realms[state] = list = new List<City>();
+            order.Add(state);
+        }
+        list.Add(city);
+    }
+
+    private static void AdoptRealm(RealmTechState realm, List<City> cities, IEnumerable<string> known)
+    {
+        int libraries = 0, universities = 0;
         foreach (City city in cities)
         {
-            if (city?.Realm == null || city.Realm.IsGone()) continue;
-            RealmTechState state = GetRealmState(city.Realm);
-            if (state == null || !state.initialized) continue;
-            if (!realms.TryGetValue(state, out List<City> list)) realms[state] = list = new List<City>();
-            list.Add(city);
+            if (city?.Record == null || city.IsGone()) continue;
+            libraries += city.CountBuildingsType("type_library");
+            universities += city.CountBuildingsType("type_university");
         }
-        HashSet<string> known = Researched(culture);
-        foreach (KeyValuePair<RealmTechState, List<City>> realm in realms)
+        float speed = Mathf.Clamp(0.6f + 0.15f * libraries + 0.3f * universities + 0.02f * cities.Count, 0.5f, 3f);
+        foreach (string techId in known)
         {
-            int libraries = 0, universities = 0;
-            foreach (City city in realm.Value)
-            {
-                libraries += city.CountBuildingsType("type_library");
-                universities += city.CountBuildingsType("type_university");
-            }
-            float speed = Mathf.Clamp(0.6f + 0.15f * libraries + 0.3f * universities + 0.02f * realm.Value.Count, 0.5f, 3f);
-            foreach (string techId in known)
-            {
-                if (realm.Key.Has(techId) || !_techs.TryGetValue(techId, out TechNodeConfig tech)) continue;
-                float years = 2f + 0.5f * tech.tier;
-                float progress = (realm.Key.progress.TryGetValue(techId, out float value) ? value : 0f) + speed / years;
-                if (progress >= 1f) realm.Key.Adopt(techId);
-                else realm.Key.progress[techId] = progress;
-            }
+            if (realm.Has(techId) || !_techs.TryGetValue(techId, out TechNodeConfig tech)) continue;
+            float years = 2f + 0.5f * tech.tier;
+            float progress = (realm.progress.TryGetValue(techId, out float value) ? value : 0f) + speed / years;
+            if (progress >= 1f) realm.Adopt(techId);
+            else realm.progress[techId] = progress;
         }
     }
 
@@ -830,7 +885,8 @@ public static partial class TechnologySystem
                      GetSizeCostFactor(culture) *
                      (tech.tier <= Config.research.early_cost_max_tier ? Math.Max(0.05f, Config.research.early_cost_multiplier) : 1f);
         if (BeyondEra(culture, tech)) cost *= Math.Max(1f, Config.research.beyond_era_cost_multiplier);
-        return cost * (1f - GetDiffusionDiscount(culture, tech.id));
+        cost *= 1f - GetDiffusionDiscount(culture, tech.id);
+        return BeyondEra(culture, tech) ? cost : Math.Min(cost, CalendarCostCap(culture, tech));
     }
 
     // 超出时代的科技(见 TechResearchConfig.beyond_era_cost_multiplier)：档次高过本文化时代 beyond_era_margin 档以上
@@ -843,8 +899,31 @@ public static partial class TechnologySystem
 
     // 时代产出倍率(见 ResearchConfig.era_output_per_tier)：青铜 ×1.75、火药 ×4、电气 ×5.5、原子 ×7
     public static float GetEraOutputMultiplier(string culture) =>
-        1f + Math.Max(0f, Config.research.era_output_per_tier) *
-        Math.Max(0, GetEraTier(culture) - Config.research.era_output_from_tier);
+        (1f + Math.Max(0f, Config.research.era_output_per_tier) *
+            Math.Max(0, GetEraTier(culture) - Config.research.era_output_from_tier));
+
+    // 剧本世界里近代文化研究一项科技至多要这么多点(见 TechResearchConfig.pace_from_tier)：科技产出最高的文化每 1/pace 年至少出一项，
+    // 产出低的按比例慢，比年代落后的更快。只压低上限，本来就研究得快的不受影响
+    private static float CalendarCostCap(string culture, TechNodeConfig tech)
+    {
+        TechResearchConfig research = Config.research;
+        if (research.pace_per_year <= 0f || !CalendarActive) return float.MaxValue;
+        int tier = GetEraTier(culture), open = CalendarMaxTier();
+        if (tier < research.pace_from_tier || tech.tier < research.pace_from_tier || tech.tier > open) return float.MaxValue;
+        float points = GetState(culture).last_yearly_points;
+        if (points <= 0f) return float.MaxValue;
+        double now = EmpireWorld.Current?.Now() ?? 0d;
+        if (_paceLeader <= 0f || Math.Abs(now - _paceAt) >= GameClock.MonthLength)
+        {
+            _paceAt = now;
+            _paceLeader = _states.Values.Max(state => state.last_yearly_points);
+        }
+        float share = Math.Max(research.pace_min_share, (float)Math.Sqrt(points / Math.Max(points, _paceLeader)));
+        return points / (research.pace_per_year * share * (1f + Math.Max(0f, research.pace_per_lag) * Math.Max(0, open - tier)));
+    }
+
+    private static double _paceAt;
+    private static float _paceLeader;
 
     #region 剧本按年代封顶(见 TechCalendarRules)
 
@@ -879,9 +958,14 @@ public static partial class TechnologySystem
     public static int CalendarMaxTier() => !CalendarActive ? TechCalendarRules.NoLimit
         : TechCalendarRules.MaxTier(CalendarYear(), _calendar.floor, EraOpenings());
 
+    // 时代已经放开、这一项自己的年份还没到；剧本开局的科技本就超出年代的(作者自定的世界)不拦
+    public static bool TooEarly(TechNodeConfig tech) => CalendarActive && tech is { open_year: > 0 } &&
+                                                        _calendar.floor <= TechCalendarRules.MaxTier(_calendar.year, 0, EraOpenings()) &&
+                                                        CalendarYear() < tech.open_year;
+
     // 年代未到的科技：穿越者自带的知识不受限；接触到的文化已经掌握的可以学过来，年代只拦自己发明
     public static bool BeyondCalendar(string culture, TechNodeConfig tech) =>
-        tech != null && tech.tier > CalendarMaxTier() && culture != TransmigrantSystem.Culture &&
+        tech != null && (tech.tier > CalendarMaxTier() || TooEarly(tech)) && culture != TransmigrantSystem.Culture &&
         CountContactsKnowing(culture, tech.id) == 0;
 
     // 这一档开放的年份(科技窗口写明)：往下数到第一个写了年份的时代
@@ -1362,11 +1446,11 @@ public static partial class TechnologySystem
 
     #endregion
 
-#if EC_PENDING
-    public static bool ModernModDetected => AccessTools.TypeByName("ModernMod.Code.Main") != null ||
+    public static bool ModernModDetected => EmpireCraft.Core.LoadedType.Find("ModernMod.Code.Main") != null ||
         BuildingKinds.Table?.list.Any(asset => asset?.Id?.EndsWith("_modernmod",
             StringComparison.OrdinalIgnoreCase) == true) == true;
-    public static bool WarBoxDetected => AccessTools.TypeByName("WarBox.WarBox") != null ||
+#if EC_PENDING
+    public static bool WarBoxDetected => EmpireCraft.Core.LoadedType.Find("WarBox.WarBox") != null ||
         BuildingKinds.Table?.Get("heavy_factory") != null ||
         AssetManager.actor_library?.get("warbox_tank") != null;
     public static bool ModernBoxDetected => Config.content_sources
@@ -1389,16 +1473,112 @@ public static partial class TechnologySystem
         bool firstPass = _lastScan < 0d || now < _lastScan;
         if (!firstPass && GameClock.YearsSince(_lastScan) < 1) return;
         _lastScan = now;
-        try
+        // 读档/开局后的第一次：只补齐和发现材料，不发研究点(在加载阶段做，照旧一次做完)
+        if (firstPass)
         {
-            // 读档/开局后的第一次：只补齐和发现材料，不发研究点
-            YearlyUpdate(!firstPass);
+            YearlySlicesRun.Cancel();
+            try
+            {
+                YearlyUpdate(false);
+                ImperialPrecedent();
+            }
+            catch (Exception exception)
+            {
+                LogService.LogError($"[EmpireCraft] 科技年度结算失败: {exception}");
+            }
+            return;
+        }
+        // 平常年份分帧推进(以前到期那一帧全做完，单次三百多毫秒，见 YearlySlices)：先在一帧里按城分好文化、重建文化接触(全世界快照)，
+        // 之后逐文化照原来的先后做；国家采纳按城、按国分块。中途出错照旧停下本年余下的(含前代帝制承袭)
+        YearlySlicesRun.Start(PrepareSlicedYear, StepSlicedYear);
+    }
+
+    private static readonly YearlySlices YearlySlicesRun = new("年度扫描·科技·分帧");
+    private static readonly List<KeyValuePair<string, List<City>>> SliceCultures = new();
+    private static int _sliceCulture, _slicePhase, _sliceCursor;
+    private const int AdoptCitiesPerStep = 48, AdoptRealmsPerStep = 8;
+    private static readonly List<RealmTechState> AdoptOrder = new();
+    private static readonly Dictionary<RealmTechState, List<City>> AdoptGroups = new();
+    private static readonly List<string> AdoptKnown = new();
+
+    private static void PrepareSlicedYear()
+    {
+        SliceCultures.Clear();
+        _sliceCulture = _slicePhase = _sliceCursor = 0;
+        ClearAdopt();
+        LandmarkBookSystem.AbortYearly();
+        EnsureLoaded();
+        Dictionary<string, List<City>> citiesByCulture = GroupCitiesByCulture();
+        using (FrameProfiler.Measure("科技·文化接触")) RebuildContacts(citiesByCulture);
+        SliceCultures.AddRange(citiesByCulture);
+    }
+
+    private static void ClearAdopt()
+    {
+        AdoptOrder.Clear();
+        AdoptGroups.Clear();
+        AdoptKnown.Clear();
+    }
+
+    // 做一段，还有剩下的返回 true
+    private static bool StepSlicedYear()
+    {
+        if (_sliceCulture >= SliceCultures.Count)
+        {
+            SliceCultures.Clear();
             ImperialPrecedent();
+            return false;
         }
-        catch (Exception exception)
+        string culture = SliceCultures[_sliceCulture].Key;
+        List<City> cities = SliceCultures[_sliceCulture].Value;
+        switch (_slicePhase)
         {
-            LogService.LogError($"[EmpireCraft] 科技年度结算失败: {exception}");
+            case 0:
+                // 前几帧里灭亡的城不算(分好文化那一刻都是活的)
+                cities.RemoveAll(city => city == null || city.IsGone());
+                CultureYearHead(culture, cities, true);
+                _slicePhase = 3;
+                return true;
+            case 3:
+                // 名著与士人著述：接在前半之后、国家采纳之前，自己分段
+                cities.RemoveAll(city => city == null || city.IsGone());
+                bool writing;
+                using (FrameProfiler.Measure("科技·名著")) writing = LandmarkBookSystem.StepYearly(culture, cities, GetState(culture));
+                if (writing) return true;
+                _slicePhase = 1;
+                _sliceCursor = 0;
+                ClearAdopt();
+                return true;
+            case 1:
+                // 国家采纳(一)：按城归到各国(帝国按帝国)
+                using (FrameProfiler.Measure("科技·国家采纳"))
+                {
+                    int end = Math.Min(cities.Count, _sliceCursor + AdoptCitiesPerStep);
+                    for (; _sliceCursor < end; _sliceCursor++) GroupAdoptCity(cities[_sliceCursor], AdoptOrder, AdoptGroups);
+                }
+                if (_sliceCursor < cities.Count) return true;
+                // 本文化已发明的科技按分好国那一刻记下，各国按同一份采纳
+                AdoptKnown.AddRange(Researched(culture));
+                _slicePhase = 2;
+                _sliceCursor = 0;
+                return true;
+            case 2:
+                // 国家采纳(二)：各国按本国条件推进采纳
+                using (FrameProfiler.Measure("科技·国家采纳"))
+                {
+                    int end = Math.Min(AdoptOrder.Count, _sliceCursor + AdoptRealmsPerStep);
+                    for (; _sliceCursor < end; _sliceCursor++)
+                        AdoptRealm(AdoptOrder[_sliceCursor], AdoptGroups[AdoptOrder[_sliceCursor]], AdoptKnown);
+                }
+                if (_sliceCursor < AdoptOrder.Count) return true;
+                ClearAdopt();
+                CultureYearTail(culture, cities);
+                _sliceCulture++;
+                _slicePhase = 0;
+                _sliceCursor = 0;
+                return true;
         }
+        return false;
     }
 
     // 称帝要先推行本文明的称帝制度(见 EmpireFormationService.HasImperialRule)，可前代有过帝国的文化不必从头再推一遍
@@ -1426,10 +1606,8 @@ public static partial class TechnologySystem
         }
     }
 
-    private static void YearlyUpdate(bool addResearch)
+    private static Dictionary<string, List<City>> GroupCitiesByCulture()
     {
-        EnsureLoaded();
-        TechResearchConfig research = Config.research;
         var citiesByCulture = new Dictionary<string, List<City>>(StringComparer.Ordinal);
         foreach (City city in EmpireWorld.Current.Cities)
         {
@@ -1441,11 +1619,29 @@ public static partial class TechnologySystem
                 citiesByCulture[culture] = list = new List<City>();
             list.Add(city);
         }
+        return citiesByCulture;
+    }
+
+    private static void YearlyUpdate(bool addResearch)
+    {
+        EnsureLoaded();
+        Dictionary<string, List<City>> citiesByCulture = GroupCitiesByCulture();
         using (FrameProfiler.Measure("科技·文化接触")) RebuildContacts(citiesByCulture);
 
         foreach (KeyValuePair<string, List<City>> pair in citiesByCulture)
         {
-            string culture = pair.Key;
+            if (!CultureYearHead(pair.Key, pair.Value, addResearch)) continue;
+            using (FrameProfiler.Measure("科技·名著")) LandmarkBookSystem.YearlyCheck(pair.Key, pair.Value, GetState(pair.Key));
+            using (FrameProfiler.Measure("科技·国家采纳")) AdoptRealms(pair.Key, pair.Value);
+            CultureYearTail(pair.Key, pair.Value);
+        }
+    }
+
+    // 一个文化一年的前半(到时代为止，之后是名著)；返回 false 表示本年不发研究点(读档后第一次)，后面的不做
+    private static bool CultureYearHead(string culture, List<City> cities, bool addResearch)
+    {
+        KeyValuePair<string, List<City>> pair = new(culture, cities);
+        {
             CultureTechState state = GetState(culture);
             state.city_count = pair.Value.Count;
             if (!state.bootstrapped)
@@ -1480,7 +1676,7 @@ public static partial class TechnologySystem
             }
             using (FrameProfiler.Measure("科技·发现材料")) DiscoverMaterials(culture, pair.Value);
             if (state.last_era_tier < 0) state.last_era_tier = GetEraTier(culture);
-            if (!addResearch) continue;
+            if (!addResearch) return false;
 
             Dictionary<string, float> income;
             using (FrameProfiler.Measure("科技·研究点")) income = CollectIncome(culture, pair.Value);
@@ -1498,14 +1694,19 @@ public static partial class TechnologySystem
             float bankCap = points * CalendarBankYears;
             if (state.research_bank > bankCap && CalendarActive && GetResearchTargets(culture).Count == 0) state.research_bank = bankCap;
             using (FrameProfiler.Measure("科技·时代")) CheckEra(culture, pair.Value);
-            using (FrameProfiler.Measure("科技·名著")) LandmarkBookSystem.YearlyCheck(culture, pair.Value, state);
-            using (FrameProfiler.Measure("科技·国家采纳")) AdoptRealms(culture, pair.Value);
-            PrehistoricClanSystem.YearlyCheck(culture);
-            if (state.modernize_years > 0)
-            {
-                state.modernize_years--;
-                Modernize(culture, pair.Value, research.modernize_per_city);
-            }
+            return true;
+        }
+    }
+
+    // 一个文化一年的后半(国家采纳之后)
+    private static void CultureYearTail(string culture, List<City> cities)
+    {
+        CultureTechState state = GetState(culture);
+        PrehistoricClanSystem.YearlyCheck(culture);
+        if (state.modernize_years > 0)
+        {
+            state.modernize_years--;
+            Modernize(culture, cities, Config.research.modernize_per_city);
         }
     }
 

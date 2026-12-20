@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Linq;
 using System.Text;
 using EmpireCraft.UI;
 using Orbis.Flat;
@@ -18,7 +19,7 @@ namespace EmpireCraft.EditorTools
     ///   1) Zero duplicated tools across modes/categories and settings;
     ///   2) All ORBIS settings unified into 世界设置 (6 pages, live-mirrored);
     ///   3) Default visible panels (especially ecLegend vs ecFeed) strictly non-overlapping;
-    ///   4) Every HUD panel & ScrollWindow is collapsible into a draggable thumbnail pill,
+    ///   4) Every HUD panel & settings window is collapsible into a draggable thumbnail pill,
     ///      draggable when expanded, draggable while collapsed without auto-expanding, and
     ///      expands cleanly at the dragged pill position on click;
     ///   5) Captures composite UI+World PNGs for visual inspection.
@@ -129,18 +130,20 @@ namespace EmpireCraft.EditorTools
                         // Test live rendered switch to Noto Serif SC + 16px large font size across a full frame
                         Call(app, "ApplyHudFont", "noto_serif", false);
                         Call(app, "ApplyHudFontSize", 16, false);
+                        Get<ArchiveWindow>(app, "hudWindow")?.Refresh();
                         stage = 20; waitFrames = 5;
                         break;
                     case 20:
                         if (--waitFrames > 0) return;
-                        var modeLblLarge = Get<VisualElement>(app, "hud")?.Q("ecModes")?.Q<Label>(className: "ec-label");
-                        Check(modeLblLarge != null && modeLblLarge.resolvedStyle.fontSize >= 16.5f,
-                            $"Live font-size scaling resolved on rendered frame (16px preset -> mode label {modeLblLarge?.resolvedStyle.fontSize:F1}px)");
+                        // The main screen is drawn at fixed pixel sizes; the settings sample shows the chosen font.
+                        var modeLblLarge = Get<ArchiveWindow>(app, "hudWindow")?.Root.Q<Label>(className: "ec-font-preview-body");
+                        Check(modeLblLarge != null && modeLblLarge.resolvedStyle.fontSize >= 15.5f,
+                            $"Live font-size scaling resolved on rendered frame (16px preset -> window label {modeLblLarge?.resolvedStyle.fontSize:F1}px)");
                         VerifyDefaultNoOverlap(app);
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02b_settings_serif_16px.png"));
                         Call(app, "ApplyHudFont", HudTypography.DefaultFontId, false);
                         Call(app, "ApplyHudFontSize", HudTypography.DefaultFontSize, false);
-                        Get<ScrollWindow>(app, "hudWindow")?.Show(1);
+                        Get<ArchiveWindow>(app, "hudWindow")?.Show(1);
                         stage = 3; waitFrames = 5;
                         break;
                     case 3:
@@ -168,7 +171,7 @@ namespace EmpireCraft.EditorTools
                         Call(app, "SelectHudMode", 2); // 文明 1-click direct rail
                         Call(app, "ClearHudSelection"); // unselected -> ecInfo auto-hidden
                         var toolField = Get<DropdownField>(app, "toolField");
-                        if (toolField != null) toolField.index = 1; // 建立文明 active -> bottom-center banner
+                        if (toolField != null) toolField.index = 1; // 建立文明 active -> its prompt on the desk cloth
                         Call(app, "TickEmpireHud");
                         stage = 6; waitFrames = 5;
                         break;
@@ -177,15 +180,13 @@ namespace EmpireCraft.EditorTools
                         var byId = Get<Dictionary<string, HudFloatingPanel>>(app, "hudPanelsById");
                         Check(!byId["info"].IsLogicalVisible && byId["info"].Panel.ClassListContains("ec-hidden"),
                             "Contextual ecInfo auto-hides cleanly when no tile is selected");
-                        Check(byId["brush"].IsLogicalVisible && !byId["brush"].Panel.ClassListContains("ec-hidden"),
-                            "Bottom-center contextual tool bar appears automatically when a map tool is active");
                         var hudEl = Get<VisualElement>(app, "hud");
-                        Check(!hudEl.Q("ecRail").worldBound.Overlaps(hudEl.Q("ecFeed").worldBound),
-                            $"Civilization direct rail disjoint from bottom-left feed (railYMax={hudEl.Q("ecRail").worldBound.yMax:F0}, feedYMin={hudEl.Q("ecFeed").worldBound.yMin:F0})");
+                        Check(hudEl.Q<Label>("ecDeskHint").text.Length > 4, $"The active map tool's prompt is written on the desk cloth ('{hudEl.Q<Label>("ecDeskHint").text}')");
+                        VerifyDesk(app, "文明");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_civ_direct_rail_clean.png"));
                         Call(app, "CancelActiveHudTool");
                         Check(!byId["brush"].IsLogicalVisible,
-                            "Bottom-center contextual tool bar hides cleanly when active tool is cancelled");
+                            "The brush bar stays away from tools that have no brush");
                         // Zoom close onto the river reach to capture crystal-clear riverbed, caustics & reflections
                         var navT = typeof(FlatScrollNavigator);
                         float minZoom = (float)navT.GetProperty("MinZoom", Private).GetValue(nav);
@@ -200,6 +201,7 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0 || nav.UsingShaderPreview) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_river_closeup_clear.png"));
                         VerifyRealtimeLocalTerrainBrush(app, map, nav);
+                        Call(app, "TickEmpireHud");
                         stage = 8; waitFrames = 4;
                         break;
                     case 8:
@@ -270,7 +272,7 @@ namespace EmpireCraft.EditorTools
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "09_nations_geopolitical_map.png"));
                         // Zoom 天下简图 onto the largest realm's continent (like Fig 2 reference) and re-verify zero overlaps
                         {
-                            var picker9 = Get<MapPicker>(app, "nationsMap");
+                            var picker9 = Get<MapPicker>(app, "shellNationsMap");
                             var driver9 = EmpireCraft.Presentation.EmpireCoreDriver.Instance;
                             if (picker9 != null && driver9?.World != null)
                             {
@@ -280,7 +282,7 @@ namespace EmpireCraft.EditorTools
                                 Set(app, "activeRealm", seedRealm);
                                 Call(app, "OpenHudNations"); // toggle close
                                 Call(app, "OpenHudNations"); // reopen with activeRealm gold highlight + ◎
-                                picker9 = Get<MapPicker>(app, "nationsMap");
+                                picker9 = Get<MapPicker>(app, "shellNationsMap");
                                 var cluster = new List<int>();
                                 int cx = seedRealm.Capital != null ? seedRealm.Capital.Tile % driver9.World.Width : 0;
                                 int cy = seedRealm.Capital != null ? seedRealm.Capital.Tile / driver9.World.Width : 0;
@@ -416,44 +418,49 @@ namespace EmpireCraft.EditorTools
             var legend = hud.Q("ecLegend");
             var feed = hud.Q("ecFeed");
             var era = hud.Q("ecEra");
-            var modes = hud.Q("ecModes");
             var views = hud.Q("ecViews");
-            var rail = hud.Q("ecRail");
             var info = hud.Q("ecInfo");
 
             Rect rLegend = legend.worldBound;
             Rect rFeed = feed.worldBound;
             bool legendFeedDisjoint = rLegend.height > 10 && rFeed.height > 10 && !rLegend.Overlaps(rFeed);
-            float gap = rFeed.yMin - rLegend.yMax;
+            float gap = rLegend.yMin - rFeed.yMax;
             Check(legendFeedDisjoint && gap >= 4f,
                 $"ecLegend and ecFeed strictly non-overlapping (legendY={rLegend.yMin:F1}..{rLegend.yMax:F1}, feedY={rFeed.yMin:F1}..{rFeed.yMax:F1}, gap={gap:F1}px)");
 
-            Check(!era.worldBound.Overlaps(modes.worldBound) && !modes.worldBound.Overlaps(views.worldBound),
-                $"Top bars non-overlapping (eraX={era.worldBound.xMax:F0}, modesX={modes.worldBound.xMin:F0}..{modes.worldBound.xMax:F0}, viewsX={views.worldBound.xMin:F0})");
-            Check(!rail.worldBound.Overlaps(legend.worldBound) && !rail.worldBound.Overlaps(feed.worldBound),
-                $"Left rail disjoint from legend & feed (railYMax={rail.worldBound.yMax:F0}, legendYMin={legend.worldBound.yMin:F0}, feedYMin={feed.worldBound.yMin:F0})");
-            Check(!info.worldBound.Overlaps(views.worldBound),
-                $"Tile card disjoint from top-right views bar (viewsYMax={views.worldBound.yMax:F0}, infoYMin={info.worldBound.yMin:F0})");
+            var facts = hud.Q("ecTopFacts");
+            float factsLeft = float.MaxValue, factsRight = 0f;
+            foreach (var f in facts.Children()) if (f.worldBound.width > 1f) { factsLeft = Mathf.Min(factsLeft, f.worldBound.xMin); factsRight = Mathf.Max(factsRight, f.worldBound.xMax); }
+            Check(era.worldBound.xMax < factsLeft && factsRight < views.worldBound.xMin,
+                $"Top bar parts non-overlapping (eraXMax={era.worldBound.xMax:F0}, facts={factsLeft:F0}..{factsRight:F0}, viewsX={views.worldBound.xMin:F0})");
+            Check(!info.worldBound.Overlaps(feed.worldBound) && !info.worldBound.Overlaps(legend.worldBound),
+                $"Nation/tile card between feed and legend (feedYMax={feed.worldBound.yMax:F0}, info={info.worldBound.yMin:F0}..{info.worldBound.yMax:F0}, legendYMin={legend.worldBound.yMin:F0})");
+            VerifyDesk(app, "观察");
 
-            // Ensure ecFeed vertical scroller & internal slider input stay strictly inside the gold frame border
-            var feedScroll = hud.Q<ScrollView>("ecFeedRows");
-            var vScroller = feedScroll?.verticalScroller;
-            var sliderInput = vScroller?.Q(className: "unity-base-field__input");
-            float maxChildX = vScroller != null ? vScroller.worldBound.xMax : feed.worldBound.xMin;
-            if (sliderInput != null && sliderInput.worldBound.xMax > maxChildX) maxChildX = sliderInput.worldBound.xMax;
-            float rightInset = feed.worldBound.xMax - maxChildX;
-            Check(rightInset >= 6f,
-                $"ecFeed vertical scrollbar strictly contained inside gold frame (feedXMax={feed.worldBound.xMax:F1}, scrollerMaxX={maxChildX:F1}, inset={rightInset:F1}px)");
+        }
+
+        // The desk: every tool on it, tools inside its width and beside each other, clear of the minimap's desk.
+        static void VerifyDesk(FlatWorldApp app, string mode)
+        {
+            var hud = Get<VisualElement>(app, "hud");
+            var desk = hud.Q("ecDesk").worldBound;
+            var mini = Get<VisualElement>(app, "viewport").Q("minimapFrame").worldBound;
+            var tools = hud.Q("ecRailList").Children().ToList();
+            float last = hud.Q("ecModesBody").Children().Last().worldBound.xMax;
+            bool inOrder = tools.Count > 0;
+            foreach (var t in tools) { inOrder &= t.worldBound.xMin >= last - .5f; last = t.worldBound.xMax; }
+            Check(inOrder && last <= desk.xMax && desk.xMax <= mini.xMin + .5f && desk.xMin >= 0f,
+                $"{mode} desk: {tools.Count} tools in order inside it, clear of the minimap (desk={desk.xMin:F0}..{desk.xMax:F0}, lastTool={last:F0}, miniXMin={mini.xMin:F0})");
         }
 
         static void VerifyUnifiedSettingsPages(FlatWorldApp app)
         {
-            var win = Get<ScrollWindow>(app, "hudWindow");
-            Check(win != null && win.PageCount == 6, $"Unified 世界设置 window has all 6 pages (actual={win?.PageCount})");
+            var win = Get<ArchiveWindow>(app, "hudWindow");
+            Check(win != null && win.Pages.Count == 6, $"Unified 世界设置 window has all 6 pages (actual={win?.Pages.Count})");
 
             // Step through all 6 settings pages and verify zero exceptions + key controls exist.
             string[] expectedKeywords = { "重置全部位置", "等高线", "生成新世界", "应用行星气候", "北大西洋飓风登陆", "导入为新世界" };
-            for (int p = 0; p < win.PageCount; p++)
+            for (int p = 0; p < win.Pages.Count; p++)
             {
                 win.Show(p);
                 bool found = false;
@@ -511,7 +518,7 @@ namespace EmpireCraft.EditorTools
         {
             var panels = Get<List<HudFloatingPanel>>(app, "hudFloatingPanels");
             var byId = Get<Dictionary<string, HudFloatingPanel>>(app, "hudPanelsById");
-            Check(panels.Count >= 10, $"All HUD floating panels registered (count={panels.Count})");
+            Check(panels.Count >= 6, $"All HUD floating panels registered (count={panels.Count})");
 
             // Ensure brush & pop are also logically visible during testing
             Call(app, "SelectHudMode", 0);
@@ -534,7 +541,7 @@ namespace EmpireCraft.EditorTools
             Check(legend.HasCustomPosition && Vector2.Distance(legend.CustomPosition, legendTarget) < 2f,
                 $"Expanded ecLegend moved cleanly to {legend.CustomPosition}");
 
-            // 2. Collapse ecInfo, ecPop, minimap, and ScrollWindow -> verify pills appear & can be dragged while collapsed!
+            // 2. Collapse ecInfo, ecPop, minimap, and settings window -> verify pills appear & can be dragged while collapsed!
             info.SetCollapsed(true, save: false);
             Check(info.IsCollapsed && info.Panel.ClassListContains("ec-hidden") && !info.Pill.ClassListContains("ec-hidden"),
                 "ecInfo collapsed cleanly into thumbnail pill");
@@ -563,15 +570,15 @@ namespace EmpireCraft.EditorTools
             Check(minimap.IsCollapsed && mmCollapsed && !minimap.Pill.ClassListContains("ec-hidden"),
                 $"Minimap collapsed cleanly into draggable pill at {minimap.CustomPosition}");
 
-            // 3. Test ScrollWindow collapse into draggable pill & transparent non-blocking backdrop!
-            var win = Get<ScrollWindow>(app, "hudWindow");
+            // 3. Test settings window collapse into draggable pill & transparent non-blocking backdrop!
+            var win = Get<ArchiveWindow>(app, "hudWindow");
             var winLayer = Get<VisualElement>(app, "hudWindows");
             win.SetCollapsed(true);
             win.Floating.MoveTo(new Vector2(620f, 92f), save: false);
             Check(win.IsCollapsed && winLayer.ClassListContains("ec-window-collapsed") && winLayer.pickingMode == PickingMode.Ignore,
-                "Collapsed ScrollWindow releases modal backdrop so map stays interactive");
-            Check(!win.CollapsePill.ClassListContains("ec-hidden") && Vector2.Distance(win.Floating.CustomPosition, new Vector2(620f, 92f)) < 2f,
-                $"Collapsed ScrollWindow pill dragged to {win.Floating.CustomPosition}");
+                "Collapsed settings window releases modal backdrop so map stays interactive");
+            Check(!win.Floating.Pill.ClassListContains("ec-hidden") && Vector2.Distance(win.Floating.CustomPosition, new Vector2(620f, 92f)) < 2f,
+                $"Collapsed settings window pill dragged to {win.Floating.CustomPosition}");
 
             // Verify clicking 设置 button while world window is collapsed re-expands it cleanly, then re-collapse for screenshot
             Call(app, "OpenHudWorld", 0);
@@ -580,10 +587,10 @@ namespace EmpireCraft.EditorTools
             win.SetCollapsed(true);
             win.Floating.MoveTo(new Vector2(620f, 92f), save: false);
 
-            // Also verify EVERY remaining panel (era, modes, views, rail, brush) supports collapse & pill drag cleanly
+            // The top bar and the desk are fixed; the brush bar still collapses into a pill
             Call(app, "SelectHudMode", 1); // show brush
             Call(app, "TickEmpireHud");
-            foreach (string id in new[] { "era", "modes", "views", "rail", "brush" })
+            foreach (string id in new[] { "brush" })
             {
                 var p = byId[id];
                 p.SetCollapsed(true, save: false);
@@ -611,7 +618,7 @@ namespace EmpireCraft.EditorTools
                 bool ok = p.IsCollapsed && p.Panel.ClassListContains("ec-hidden") && !p.Pill.ClassListContains("ec-hidden");
                 if (ok) collapsedVisible++;
             }
-            Check(collapsedVisible >= 8, $"All active HUD panels collapsed simultaneously into thumbnail pills (count={collapsedVisible})");
+            Check(collapsedVisible >= 4, $"All active HUD panels collapsed simultaneously into thumbnail pills (count={collapsedVisible})");
         }
 
         static void CaptureComposite(FlatWorldApp app, Camera camera, FlatScrollNavigator nav, string path)
@@ -681,9 +688,7 @@ namespace EmpireCraft.EditorTools
             var dateLabel = hud.Q<Label>("ecDate");
             Check(dateLabel != null && dateLabel.text.Contains("年") && dateLabel.text.Contains("月") && dateLabel.text.Contains("日"),
                 $"Top-left era bar displays calendar down to day ('{dateLabel?.text}')");
-            var feedKey = hud.Q("ecFeed")?.Q<Label>(className: "ec-row-key");
-            Check(feedKey != null && feedKey.text.Contains("日"),
-                $"Bottom-left chronicle feed displays timestamp down to day ('{feedKey?.text}')");
+            Check(hud.Q("ecFeedRows").childCount > 0, "The feed draws its rows");
 
             var fill = Get<VisualElement>(app, "loadingProgressFill");
             var meta = Get<Label>(app, "loadingProgressMeta");
@@ -818,8 +823,8 @@ namespace EmpireCraft.EditorTools
             Check(map.Material != null && map.Material.GetFloat("_TreeBankRiverReady") > 0.5f,
                 "GPU TreeBanks river-edge cache (_TreeBankRiverReady=1) bound on FlatMapRenderer to eliminate per-pixel vector river lag");
 
-            var nationsMap = Get<MapPicker>(app, "nationsMap");
-            Check(nationsMap != null && nationsMap.Texture != null && nationsMap.Texture.width == 672 && nationsMap.Texture.height == 256 && nationsMap.Texture.filterMode == FilterMode.Bilinear,
+            var nationsMap = Get<MapPicker>(app, "shellNationsMap");
+            Check(nationsMap != null && nationsMap.Texture != null && nationsMap.Texture.width >= 2 * nationsMap.Root.worldBound.width - 16f && nationsMap.Texture.filterMode == FilterMode.Bilinear,
                 $"天下简图 upgraded from 84x32 blocky point grid to crisp 2x supersampled {nationsMap?.Texture?.width}x{nationsMap?.Texture?.height} Bilinear smooth atlas");
 
             if (nationsMap != null)

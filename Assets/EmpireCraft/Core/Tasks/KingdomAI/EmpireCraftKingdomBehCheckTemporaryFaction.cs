@@ -10,7 +10,6 @@ public class EmpireCraftKingdomBehCheckTemporaryFaction: GameAIKingdomBase
 {
     public override Type OriginalBeh => GetType();
 
-#if EC_PENDING
     public override BehResult Execute(Realm pKingdom)
     {
         var ked = pKingdom.GetOrCreate();
@@ -79,7 +78,8 @@ public class EmpireCraftKingdomBehCheckTemporaryFaction: GameAIKingdomBase
         }
         if (run?.ShowAsPlot??false)
         {
-            if ((pKingdom.Ruler?.Plot?.Name ?? "") != (run?.type.ToString() ?? "-"))
+            EmpireCraft.Core.DecisionCase shown = EmpireCraft.Core.Schemes.Of(EmpireCraft.Core.KingdomRulers.RulerPerson(pKingdom));
+            if ((EmpireCraft.Core.Schemes.LabelOf(shown) ?? "") != (run?.type.ToString() ?? "-"))
             {
                 run?.End();
                 return;
@@ -115,7 +115,8 @@ public class EmpireCraftKingdomBehCheckTemporaryFaction: GameAIKingdomBase
         if (court)
         {
             // 挑战皇权的诉求(索取皇位)不经朝议，仍由最大派系直接发动
-            TryStartDirectAction(empire, dominateFaction);
+            // 各派还在评议上奏的，等评完没人上奏再判(见 CourtSystem.ProposeTick)
+            if (!CourtSystem.DeferDirectAction(empire)) TryStartDirectAction(empire, dominateFaction, context);
             return;
         }
         // 议会：由执政一方提案、议会表决(见 ParliamentBillSystem；用户 2026-11-10 选「议会表决诉求」)。
@@ -127,7 +128,8 @@ public class EmpireCraftKingdomBehCheckTemporaryFaction: GameAIKingdomBase
             dominateFaction = ParliamentBillSystem.Sponsor(empire, regime);
         }
         if (dominateFaction == null || dominateFaction.Ban || dominateFaction.TemporaryFactions == null) return;
-        if (dominateFaction.GetLeader() == null && regime.type!= RegimeType.Feudalism) return;
+        // 有没有首领按人认(纯净地图下首领可以没有实体)
+        if (!dominateFaction.HasLeader && regime.type!= RegimeType.Feudalism) return;
         if (parliament)
         {
             // 责任政府下只有执政一方(联合政府时为整个执政联盟)可以发起诉求
@@ -138,7 +140,7 @@ public class EmpireCraftKingdomBehCheckTemporaryFaction: GameAIKingdomBase
         {
             if (regime.type != RegimeType.Feudalism)
             {
-                if (pKingdom.GetEmpire().GetCabinetLeader()?.GetFaction() != dominateFaction) return;
+                if (pKingdom.GetEmpire().GetCabinetLeaderFaction() != dominateFaction) return;
             }
         }
         var agenda = dominateFaction.TemporaryFactions
@@ -166,12 +168,14 @@ public class EmpireCraftKingdomBehCheckTemporaryFaction: GameAIKingdomBase
         return;
     }
 
-    private static void TryStartDirectAction(Empire empire, FixedFaction dominateFaction)
+    public static void StartDirectAction(Empire empire, ClaimAgendaContext context) =>
+        TryStartDirectAction(empire, empire.CoreKingdom?.GetRegime()?.GetDominateFaction(), context);
+
+    private static void TryStartDirectAction(Empire empire, FixedFaction dominateFaction, ClaimAgendaContext context)
     {
         if (empire.RunningTemporaryFaction?.IsStarted() == true || CourtSystem.State(empire)?.memorial != null) return;
         if (dominateFaction?.TemporaryFactions == null || dominateFaction.Ban) return;
-        if (dominateFaction.GetLeader() == null && empire.CoreKingdom.GetRegime()?.type != RegimeType.Feudalism) return;
-        ClaimAgendaContext context = ClaimAgendaSystem.BuildContext(empire);
+        if (!dominateFaction.HasLeader && empire.CoreKingdom.GetRegime()?.type != RegimeType.Feudalism) return;
         foreach (var tf in dominateFaction.TemporaryFactions)
         {
             if (tf == null || !tf.Active || tf.CountDown > 0 || !CourtIssues.IsDirectAction(tf.type)) continue;
@@ -182,6 +186,5 @@ public class EmpireCraftKingdomBehCheckTemporaryFaction: GameAIKingdomBase
             return;
         }
     }
-#endif
 }
 }

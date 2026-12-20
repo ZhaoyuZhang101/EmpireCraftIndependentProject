@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/Data/ZhouEraState.cs @ e770dbbe. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/Data/ZhouEraState.cs @ 2965dd88. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 
@@ -41,5 +41,30 @@ public sealed class ZhouEraState
     // 本文化第一次进宗法分封时按资历选定为唯一王室的时间(-1 = 不是这样定的，旧档或别的途径改的周制；
     // 见 TribalFissionService.SettleRoyalHouse、ZhouEraSystem.RealmOfCulture)
     public double royal_settled_at = -1d;
+    // 出奔在外的公子、失位之君(见 ZhouSuccession)；争立的王子(族谱身份，-1 = 没有)与起事的时间
+    public List<ZhouExile> exiles = new();
+    public long royal_rival_id = -1L;
+    public double royal_rival_since = -1d;
+    // 诸侯摄政(国人暴动、天子出奔，见 ZhouSuccession.Regency)：摄政之国、出奔的天子(族谱身份)、何时起；-1 = 没有
+    public long regent_kingdom = -1L;
+    public long regent_king = -1L;
+    public double regent_since = -1d;
+    // 王畿各城；逐王的国、他是不是诸侯出身(待时代下移)、何时、上回议勤王、失去的都城；上回诸侯献城(见 ZhouAllegiance)
+    public List<long> royal_domain = new();
+    public long usurper_id = -1L;
+    public bool usurper_vassal;
+    public double usurped_at = -1d;
+    public double rallied_at = -1d;
+    public long lost_capital_id = -1L;
+    public double refuge_at = -1d;
+}
+
+// 出奔之人：族谱身份、本国、寄居之国、何时出奔
+public sealed class ZhouExile
+{
+    public long person;
+    public long home;
+    public long host;
+    public double since;
 }
 }

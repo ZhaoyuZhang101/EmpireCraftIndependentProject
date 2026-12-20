@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityZoningSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Cities/CityZoningSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -342,7 +342,6 @@ public static class CityZoningSystem
 #endif
 
     // 销掉建筑台账里记在这块地上等级最低的一座民居
-#if EC_PENDING
     private static bool RemoveLedgerHouse(City city, int zoneId)
     {
         BuildingKind lowest = null;
@@ -354,7 +353,6 @@ public static class CityZoningSystem
         }
         return lowest != null && CityLedger.Remove(city, lowest.Id, zoneId) > 0;
     }
-#endif
 
     // 腾一个建筑位：先销台账里的民居，没有再拆实体民居
 #if EC_PENDING
@@ -442,7 +440,6 @@ public static class CityZoningSystem
     //   · 别的建筑(先排)：记进离城心最近、还有空位的城区地块，都满了就挤掉一座民居，实在没地方的销掉(篝火留着不定地块)；
     //   · 还没定地块的民居(自动的城刚转手动，账上的民居本来没有位置)：原样记进有空位的城区地块，等级不变，放不下的才销；
     //   · 记在城区外地块上的民居(那块地划出去了)：销掉，城区里随后补满。
-#if EC_PENDING
     private static void SyncLedger(City city, HashSet<int> urban, List<Cell> zones, Dictionary<int, List<Building>> byZone, int cap,
         ref Outcome outcome)
     {
@@ -496,7 +493,6 @@ public static class CityZoningSystem
             }
         }
     }
-#endif
 
     // 这块地上的村镇(关城除外)并进城里(同迁城，见 RuralSettlementSystem.Absorb)，记下名字
     private static void Absorb(Cell zone, ref List<string> names)

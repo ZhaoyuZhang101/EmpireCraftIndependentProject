@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PrehistoricClanSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Clans/PrehistoricClanSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using Random = EmpireCraft.Core.EcRandom;
@@ -208,7 +208,7 @@ public static class PrehistoricClanSystem
 
     private static bool Noble(Person actor, bool warriors = false)
     {
-        if (actor.IsRuler() || actor.IsCityLeader()) return true;
+        if (actor.IsRulerPerson() || actor.IsCityLeaderPerson()) return true;
         SocialClass socialClass = actor.GetOrCreate().socialClass;
         return socialClass is SocialClass.Noble or SocialClass.Officer || warriors && socialClass == SocialClass.Army;
     }

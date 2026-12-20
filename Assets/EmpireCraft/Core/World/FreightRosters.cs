@@ -6,7 +6,7 @@ namespace EmpireCraft.Core
 {
     public sealed partial class OverlandDispatch
     {
-        // A name in a pre-v19 receipt is never interpreted as an actor id.
+        // A name in a pre-v20 receipt is never interpreted as an actor id.
         public int CaptainId { get; internal set; }=-1;
         public uint CrewSeed=>FMath.Hash(unchecked((uint)Id^((uint)(Id>>32)*0x45d9f3bu)^
             ((uint)FromSiteKey*0x9e3779b9u)^0xb87ea5f1u));

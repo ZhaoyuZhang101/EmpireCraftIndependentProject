@@ -33,6 +33,10 @@ public static class WarExtension
         public int peace_momentum_attacker;
         public int peace_momentum_defender;
         public long war_goal_capital_id = -1L;
+        // 战功(见 WarMerit)：各参战国歼敌(人)、会战得胜记的点数；这场仗里易过手的城
+        public Dictionary<long, float> merit_kills;
+        public Dictionary<long, int> merit_battles;
+        public List<EmpireCraft.Core.MeritCity> merit_cities;
         public EntityKind metaType = EntityKind.None;
         public long metaID = -1L;
         public FixedFaction belongingFaction = null;
@@ -43,6 +47,8 @@ public static class WarExtension
         public RebellionCauseData rebellion_cause;
         // 叛乱一方(攻方)最近的首领：兵败后落到朝廷手里的按律论处(见 LawEvents.OnWarEnded)；-1 = 不是叛乱或还没记
         public long rebel_leader_id = -1L;
+        // 同上，首领的族谱身份：人被并回人口(没了实体)、再落成换了编号，战后照样按人认(旧档为 -1，按单位编号认)
+        public long rebel_leader_identity = -1L;
         // 这场叛乱已记过叛逆的君主(主攻连同随攻的本朝诸国，见 LawEvents.TrackRebelLeader)；不是叛乱为空
         public List<long> defiance_noted;
         // 劫掠之战：盟主、出兵各部、抢够几城、战利品(见 NomadRaidSystem)；别的仗为空
@@ -78,6 +84,10 @@ public static class WarExtension
         public long investiture_vassal_kingdom_id = -1L;
         public long investiture_heir_id = -1L;
         public long investiture_replacement_id = -1L;
+        // 这一仗因封国拒行推恩令而起(见 GraceEdictService)：朝廷得胜就除国，不改立
+        public bool grace_edict_defiance;
+        // 开战时封国的城(都城排第一)：仗打着打着被别家诸侯占去的，除国时一并收归朝廷
+        public List<long> grace_edict_city_ids;
         public long institution_reform_empire_id = -1L;
         public string institution_reform_node_id = "";
         public string institution_reform_reason_key = "";
@@ -256,12 +266,12 @@ public static class WarExtension
         WarExtraData data = war.GetOrCreate();
         data.legitimacy_challenger_empire_id = challenger.Key;
         data.legitimacy_challenger_core_kingdom_id = challenger.CoreKingdom?.Key ?? -1L;
-        data.legitimacy_challenger_emperor_id = challenger.Emperor?.Key ?? -1L;
+        data.legitimacy_challenger_emperor_id = challenger.EmperorPerson.Id;
         data.legitimacy_challenger_empire_name = challenger.GetEmpireFullName();
         data.legitimacy_defender_empire_id = defender.Key;
         data.legitimacy_defender_core_id = EmpireCoreManager.Get(defender)?.id ?? -1L;
         data.legitimacy_defender_core_kingdom_id = defender.CoreKingdom?.Key ?? -1L;
-        data.legitimacy_defender_emperor_id = defender.Emperor?.Key ?? -1L;
+        data.legitimacy_defender_emperor_id = defender.EmperorPerson.Id;
         data.legitimacy_defender_empire_name = defender.GetEmpireFullName();
         data.legitimacy_defender_kingdom_ids = defender.kingdoms_list
             .Where(kingdom => kingdom != null && !kingdom.IsGone())

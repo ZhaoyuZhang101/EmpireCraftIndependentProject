@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/DynasticCycleSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/DynasticCycleSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -97,7 +97,7 @@ public static class DynasticCycleSystem
             GameClock.YearsSince(state.last_dynastic_update) < 1) return;
         bool bankrupt = empire.CurrentMoney < 0;
         bool atWar = empire.CoreKingdom.GetWars().Any();
-        bool interregnum = empire.Emperor == null || empire.Emperor.IsGone() || !empire.Emperor.Alive;
+        bool interregnum = !empire.HasEmperorPerson();
         double corruption = CorruptionSystem.GetRate(empire);
         if (state.dynastic_since < 0d)
         {
@@ -195,21 +195,31 @@ public static class DynasticCycleSystem
     // 记下的在位君主不是当今(旧档、绕过即位登记的换君)：按当今补记，即位时间取帝国记的即位时间
     private static void TrackRuler(Empire empire, ConstitutionalEconomyState state, double now)
     {
-        Person ruler = empire.Emperor;
-        if (ruler?.Record == null || !ruler.Alive || state.reign_ruler_id == ruler.Key) return;
+        // 皇帝按人认；记哪个号见 RulerKeys(纯数据皇帝落成换单位编号，不能当成换君)
+        PersonView ruler = empire.EmperorPerson;
+        if (!ruler.Alive) return;
+        long key = RulerKeys.Of(empire.CoreKingdom, ruler);
+        if (state.reign_ruler_id == key) return;
+        // 刚改成按族谱身份记的头一回(君主改纯数据)：还是这位，换个号记，不算换君
+        if (key != ruler.Id && state.reign_ruler_id == ruler.Id)
+        {
+            state.reign_ruler_id = key;
+            return;
+        }
         if (state.reign_ruler_id > 0)
         {
-            OnSuccession(empire, ruler, false);
+            Succeed(empire, key, AgeOf(ruler), false);
             return;
         }
         double since = empire.data.newEmperor_timestamp;
         if (since < 0d || since > now) since = now;
-        state.reign_ruler_id = ruler.Key;
+        state.reign_ruler_id = key;
         state.reign_ruler_since = since;
         state.reign_ruler_start_age = Math.Max(0, AgeOf(ruler) - GameClock.YearsSince(since));
     }
 
     private static int AgeOf(Person actor) => Math.Max(0, (int)Math.Round((double)actor.Age()));
+    private static int AgeOf(PersonView person) => Math.Max(0, person.Age);
 
     // 近 20 年换君的次数(顺带清掉更早的)
     private static int RecentSuccessions(ConstitutionalEconomyState state, double now)
@@ -224,9 +234,25 @@ public static class DynasticCycleSystem
     // 权臣外戚代立(保留)照记一次换君，早逝不另算(篡位另有 +5)
     public static void OnSuccession(Empire empire, Person ruler, bool newDynasty)
     {
-        if (empire?.data == null || ruler?.Record == null || EmpireWorld.Current == null || !Applies(empire)) return;
+        if (empire?.data == null || ruler?.Record == null) return;
+        EmpireCraft.Core.PersonalClanIdentity identity = ruler.GetPersonalIdentity();
+        long key = KingdomRulers.DataMode(empire.CoreKingdom) && identity != null ? identity.id : ruler.Key;
+        Succeed(empire, key, AgeOf(ruler), newDynasty);
+    }
+
+    // 按人(纯数据皇帝即位没有实体，见 KingdomRulers)
+    public static void OnSuccession(Empire empire, PersonView ruler, bool newDynasty)
+    {
+        if (empire?.data == null || !ruler.Exists) return;
+        Succeed(empire, RulerKeys.Of(empire.CoreKingdom, ruler), AgeOf(ruler), newDynasty);
+    }
+
+    // key：在位记录记的号(见 RulerKeys)；age：新君即位时的年纪
+    private static void Succeed(Empire empire, long key, int rulerAge, bool newDynasty)
+    {
+        if (empire?.data == null || EmpireWorld.Current == null || !Applies(empire)) return;
         ConstitutionalEconomyState state = empire.data.constitutional_economy ??= new ConstitutionalEconomyState();
-        if (state.reign_ruler_id == ruler.Key) return;
+        if (state.reign_ruler_id == key) return;
         double now = GameClock.Now;
         // 选帝制、推举共主(禅让)本就常换人、多立年长者，不算早逝与更替频繁
         bool elective = HolyRomanSystem.IsElective(empire) || ShanrangSystem.Elective(empire);
@@ -245,9 +271,9 @@ public static class DynasticCycleSystem
                 Settle(empire, state, now);
             }
         }
-        state.reign_ruler_id = ruler.Key;
+        state.reign_ruler_id = key;
         state.reign_ruler_since = now;
-        state.reign_ruler_start_age = AgeOf(ruler);
+        state.reign_ruler_start_age = rulerAge;
     }
 
     #endregion
@@ -389,8 +415,8 @@ public static class DynasticCycleSystem
         state.last_dynastic_uprising_attempt = -1d;
         state.dynastic_crisis_announced = state.dynastic_strain >= DynasticCycleRules.CrisisPressure;
         state.recent_successions = new List<double>();
-        Person ruler = to.Emperor;
-        state.reign_ruler_id = ruler?.Record != null && ruler.Alive ? ruler.Key : -1L;
+        PersonView ruler = to.EmperorPerson;
+        state.reign_ruler_id = ruler.Alive ? RulerKeys.Of(to.CoreKingdom, ruler) : -1L;
         state.reign_ruler_since = state.reign_ruler_id > 0 ? now : -1d;
         state.reign_ruler_start_age = state.reign_ruler_id > 0 ? AgeOf(ruler) : -1;
         AfterCarry(to, state, previousBurden, now);

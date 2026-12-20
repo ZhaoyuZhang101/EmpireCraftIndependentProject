@@ -13,7 +13,11 @@ public class EmpireCraftActorCheckEmperorBaby: GameAIActorBase
 #if EC_PENDING
     public override BehResult Execute(Person pActor)
     {
-        if (!pActor.IsEmperor()) return BehResult.Continue;
+        // 纯净地图(2026-12-03 7.6 收尾)：生育只走族谱(司生育的女官、虚拟生育，见 RoyalHouseSystem)，不按落成着的实体生——
+        // 君主落成那几天生出来的实体子女会留在地图上
+        // 古战接管的国照旧(君主还是原版实体)
+        if (PureMapMode.Enabled && !EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(pActor)) return BehResult.Continue;
+        if (!pActor.IsEmperorPerson()) return BehResult.Continue;
         if (!pActor.HasSpouse()) return BehResult.Continue;
         if (!pActor.IsAdult()) return BehResult.Continue;
         if (!pActor.HasSpecificClan()) return BehResult.Continue;

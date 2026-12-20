@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FactorySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Livelihood/FactorySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -51,21 +51,62 @@ public static class FactorySystem
         // 电气时代以后的消费品工业(用户 2026-11-24 第四批"电气时代之后的新商品"，配方见 Commodities.json)：化工品、电器、汽车
         ("chemical_plant", "petrochemistry", 70f),
         ("electrical_works", "electricity", 65f),
-        ("motor_works", "motorization", 70f)
+        ("motor_works", "motorization", 70f),
+        // 各地物产的工场(用户 2026-12-08 "工厂类型多一点……食品厂、古代的纺织厂""糖厂""盐场""按照资源和地形来判断这个地方能建什么厂，
+        // 名称要符合时代")：古今都有的行当(见 Lasting)，名字随本城时代改(糖坊→制糖厂)；选址看地形、群系与矿藏(见 Suits，规则在 Commodities.json)
+        ("salt_works", "copper_smelting", 25f),
+        ("weaving_mill", "carpentry", 22f),
+        ("flour_mill", "masonry", 20f),
+        ("brewery", "ritual_rites", 25f),
+        ("tannery", "tanning", 22f),
+        ("silk_filature", "bronze_casting", 35f),
+        ("tea_works", "currency", 30f),
+        ("sugar_mill", "ironworking", 30f),
+        ("apothecary", "alchemy", 30f),
+        ("tobacco_works", "ocean_navigation", 35f),
+        // 近代才有的
+        ("cement_works", "industrialization", 50f),
+        ("locomotive_works", "industrialization", 70f),
+        ("arsenal", "rifling", 75f),
+        ("fertilizer_plant", "explosives", 55f),
+        ("aluminium_smelter", "electricity", 75f),
+        ("oil_refinery", "petrochemistry", 80f),
+        ("electronics_plant", "computing", 110f)
     };
+
+    // 古今都有的行当：古代工场改建成近代厂时不拆它们；名字随本城时代改(工业时代以前用 factory_type_<门类>_old)，
+    // 画法也随厂区一起换(作坊院里是瓦房，近代厂区里是厂房)
+    public static readonly HashSet<string> Lasting = new()
+    {
+        "salt_works", "weaving_mill", "flour_mill", "brewery", "tannery", "silk_filature", "tea_works", "sugar_mill", "apothecary",
+        "tobacco_works"
+    };
+
+    // 工业时代(科技时代 7)起用近代的名字、画近代厂房
+    public const int IndustrialEra = 7;
 
     // 古代手工工场(有了近代厂 AI 会逐步改建掉)
     public static readonly HashSet<string> Ancient = new()
         { "kiln", "mint", "paper_mill", "iron_foundry", "wooden_shipyard", "print_shop" };
 
-    // 近代厂：工业化以后的门类(火药厂既不算古代也不算近代)
-    public static bool IsModern(string type) => !Ancient.Contains(type) && type != "gunpowder_mill";
+    // 近代厂：工业化以后的门类(火药厂、古今都有的行当既不算古代也不算近代)
+    public static bool IsModern(string type) => !Ancient.Contains(type) && !Lasting.Contains(type) && type != "gunpowder_mill";
 
-    // AI 挑门类：有近代的只挑近代的
+    // 这座城里这一座算不算近代厂(古今都有的行当到了工业时代也算)：画法、营地建厂看它
+    public static bool IsModernIn(string type, City city) => IsModern(type) || Lasting.Contains(type) && EraOf(city) >= IndustrialEra;
+
+    // 本城文化的科技时代(没有按 0)
+    public static int EraOf(City city)
+    {
+        string culture = city == null ? null : TechnologySystem.GetCultureOf(city);
+        return string.IsNullOrEmpty(culture) ? 0 : CommodityMarketSystem.CultureEra(culture);
+    }
+
+    // AI 挑门类：有近代的只挑近代的与古今都有的
     private static List<string> Preferred(List<string> unlocked)
     {
-        List<string> modern = unlocked.Where(IsModern).ToList();
-        return modern.Count > 0 ? modern : unlocked;
+        List<string> modern = unlocked.Where(type => IsModern(type) || Lasting.Contains(type)).ToList();
+        return unlocked.Any(IsModern) ? modern : unlocked;
     }
 
     public const int MaxSize = 3, MaxLevel = 3;
@@ -83,6 +124,7 @@ public static class FactorySystem
     public static void ResetWorldState()
     {
         All.Clear();
+        Sites.Clear();
         _byZone = null;
         _nextId = 1;
         _lastMonth = -1d;
@@ -221,9 +263,17 @@ public static class FactorySystem
         return -1;
     }
 
-    public static string TypeName(string type) => LM.Get("factory_type_" + type);
+    // 门类名：给了城就按本城时代叫(工业时代以前用古名，如糖坊、碾坊)，没给城叫今名
+    public static string TypeName(string type, City city = null)
+    {
+        if (city != null && Lasting.Contains(type ?? "") && EraOf(city) < IndustrialEra)
+        {
+            if (LM.Has("factory_type_" + type + "_old")) return LM.Get("factory_type_" + type + "_old");
+        }
+        return LM.Get("factory_type_" + type);
+    }
 
-    // 本城能建的门类(本文化研究到了；船厂要有码头)
+    // 本城能建的门类(本文化研究到了；船厂要有码头；地形、物产、矿藏合得上，见 Suits)
     public static List<string> Unlocked(City city)
     {
         var result = new List<string>();
@@ -232,11 +282,116 @@ public static class FactorySystem
         bool docks = city.HasBuildingType("type_docks");
         foreach ((string id, string tech, _) in Types)
         {
-            if (!TechnologySystem.HasTech(culture, tech)) continue;
+            // 「停在近代以前」超出的科技不算(用户 2026-12-08 "世界法则不生效"：以前只看研究到没有)
+            if (TechnologySystem.IsBeyondPremodern(tech) || !TechnologySystem.HasTech(culture, tech)) continue;
             if (id.EndsWith("_shipyard") && !docks) continue;
+            if (!Suits(city, id)) continue;
             result.Add(id);
         }
         return result;
+    }
+
+    // ───────── 选址：地形、群系、临水、矿藏 ─────────
+    // 本城辖区的地形底子(一年算一次)：各地形归类、各群系占陆地的比例，临水程度
+    private sealed class SiteProfile
+    {
+        public int year;
+        public int land;
+        public readonly Dictionary<int, int> kinds = new();
+        public readonly Dictionary<string, int> biomes = new();
+        public float coast;
+    }
+
+    private static readonly Dictionary<long, SiteProfile> Sites = new();
+
+    private static readonly (string name, int flag)[] KindNames =
+    {
+        ("Arable", LandKinds.Arable), ("Grass", LandKinds.Grass), ("Steppe", LandKinds.Steppe), ("Forest", LandKinds.Forest),
+        ("Woodland", LandKinds.Woodland), ("Rough", LandKinds.Rough), ("Dry", LandKinds.Dry), ("Sand", LandKinds.Sand),
+        ("Wet", LandKinds.Wet), ("Loess", LandKinds.Loess), ("Alpine", LandKinds.Alpine)
+    };
+
+    private static int KindFlag(string name)
+    {
+        foreach ((string key, int flag) in KindNames)
+            if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) return flag;
+        return 0;
+    }
+
+    private static SiteProfile SiteOf(City city)
+    {
+        int year = GameClock.Year;
+        if (Sites.TryGetValue(city.Key, out SiteProfile cached) && cached.year == year) return cached;
+        var profile = new SiteProfile { year = year };
+        int water = 0;
+        if (city.Zones != null)
+            foreach (Cell zone in city.Zones)
+            {
+                if (zone?.Tiles == null) continue;
+                foreach (Cell tile in zone.Tiles)
+                {
+                    TerrainKind type = tile?.Type;
+                    if (type == null) continue;
+                    int kinds = LandKinds.Of(type);
+                    if ((kinds & LandKinds.Water) != 0)
+                    {
+                        water++;
+                        continue;
+                    }
+                    profile.land++;
+                    foreach ((_, int flag) in KindNames)
+                        if ((kinds & flag) != 0) profile.kinds[flag] = profile.kinds.TryGetValue(flag, out int n) ? n + 1 : 1;
+                    TerrainKind ground = (type.Road || type.FarmField || type.Wall) && tile.MainType != null ? tile.MainType : type;
+                    if (!string.IsNullOrEmpty(ground.BiomeId))
+                        profile.biomes[ground.BiomeId] = profile.biomes.TryGetValue(ground.BiomeId, out int b) ? b + 1 : 1;
+                }
+            }
+        // 临水：水格占辖区的比例放大四倍(同 MineralResourceSystem 的海岸)，有码头的城至少算一成五
+        profile.coast = profile.land + water == 0 ? 0f : Math.Min(1f, water * 4f / (profile.land + water));
+        if (city.HasBuildingType("type_docks")) profile.coast = Math.Max(profile.coast, 0.15f);
+        Sites[city.Key] = profile;
+        return profile;
+    }
+
+    // 这座城合不合这一行(配方里的选址规则满足一条即可；没写规则哪里都行)
+    public static bool Suits(City city, string type)
+    {
+        CommodityRecipe recipe = CommodityMarketSystem.Recipe(type);
+        if (recipe?.site == null || recipe.site.Count == 0) return true;
+        if (city?.Record == null) return false;
+        SiteProfile profile = SiteOf(city);
+        foreach (FactorySiteRule rule in recipe.site)
+            if (rule != null && Meets(city, profile, rule)) return true;
+        return false;
+    }
+
+    private static bool Meets(City city, SiteProfile profile, FactorySiteRule rule)
+    {
+        float land = Math.Max(1, profile.land);
+        if (rule.land is { Count: > 0 })
+        {
+            int mask = rule.land.Aggregate(0, (acc, name) => acc | KindFlag(name));
+            int count = profile.kinds.Where(pair => (pair.Key & mask) != 0).Sum(pair => pair.Value);
+            if (count / land < rule.land_share) return false;
+        }
+        if (rule.biomes is { Count: > 0 })
+        {
+            int count = rule.biomes.Sum(id => profile.biomes.TryGetValue(id, out int n) ? n : 0);
+            if (count / land < rule.biome_share) return false;
+        }
+        if (rule.coast > 0f && profile.coast < rule.coast) return false;
+        if (rule.deposits is { Count: > 0 })
+        {
+            bool found = false;
+            foreach ((string id, _, _, float chance) in MineralResourceSystem.Minerals)
+                if (rule.deposits.Contains(id) && MineralResourceSystem.HasDeposit(city, id, chance))
+                {
+                    found = true;
+                    break;
+                }
+            if (!found) return false;
+        }
+        return true;
     }
 
     // 全部门类(手动放、手动添厂用：不看科技)
@@ -262,7 +417,8 @@ public static class FactorySystem
             foreach (FactoryUnit unit in site.units)
             {
                 int index = TypeIndex(unit.type);
-                if (index >= 0 && !string.IsNullOrEmpty(culture) && TechnologySystem.HasTech(culture, Types[index].tech))
+                if (index >= 0 && !string.IsNullOrEmpty(culture) && !TechnologySystem.IsBeyondPremodern(Types[index].tech) &&
+                    TechnologySystem.HasTech(culture, Types[index].tech))
                     total += Math.Max(1, unit.level);
             }
         return total;
@@ -362,13 +518,13 @@ public static class FactorySystem
             {
                 foreach (FactorySite site in InCity(city).Where(site => !site.manual).ToList())
                 {
-                    site.units.RemoveAll(unit => !IsModern(unit.type));
+                    site.units.RemoveAll(unit => !IsModernIn(unit.type, city));
                     if (site.units.Count == 0) Remove(site);
                     else Changed(site);
                 }
                 return;
             }
-            unlocked = unlocked.Where(IsModern).ToList();
+            unlocked = unlocked.Where(type => IsModernIn(type, city)).ToList();
         }
         if (unlocked.Count == 0) return;
         int tier = city.GetOrCreate().urban_tier;
@@ -549,7 +705,7 @@ public static class FactorySystem
 
     // 这座城能不能添这一行的厂：本城解锁了、营地只建近代厂、产品卖得上价
     private static bool Buildable(City city, string type) =>
-        Unlocked(city).Contains(type) && (!Camp(city) || IsModern(type)) && CommodityMarketSystem.FactoryAppeal(city, type) >= GlutAppeal;
+        Unlocked(city).Contains(type) && (!Camp(city) || IsModernIn(type, city)) && CommodityMarketSystem.FactoryAppeal(city, type) >= GlutAppeal;
 
     #endregion
 
@@ -562,8 +718,8 @@ public static class FactorySystem
         if (city != null) GameView.Redraw(city);
     }
 
-    // 外国公司来设厂(见 CompanySystem.BuildAbroad)：城区边上新建一片民营的小厂区，厂都是那家公司的门类；放不下返回 null
-    internal static FactorySite FoundBranch(City city, string type)
+    // 城区边上新建一片小厂区，区里的厂都是指定门类；放不下返回 null。
+    internal static FactorySite FoundBranch(City city, string type, bool stateOwned = false)
     {
         if (!PureMapMode.Enabled || city?.Zones == null || TypeIndex(type) < 0) return null;
         Cell center = city.SeatCell();
@@ -578,12 +734,28 @@ public static class FactorySystem
             if (++tries > 16) break;
             Place(zone.Center, 1, out FactorySite placed);
             if (placed == null) continue;
-            foreach (FactoryUnit unit in placed.units) unit.type = type;
-            placed.state = false;
-            Changed(placed);
-            return placed;
+            return SetBranchType(placed, type, stateOwned);
+        }
+        // 落脚时常只有城心一块地。用城心外围的一小片自有陆地，避开城心和现有建筑。
+        if (!stateOwned || center.Zone?.Tiles == null) return null;
+        foreach (Cell tile in center.Zone.Tiles.Where(tile => tile?.Type != null && !tile.Type.Liquid && !tile.Type.Mountains)
+                     .OrderByDescending(tile => Land.SquaredDist(tile, center)))
+        {
+            if (CheckFootprint(city, tile.X, tile.Y, 1, null, landing: true) != null) continue;
+            Place(tile, 1, out FactorySite placed, manual: true);
+            if (placed == null) continue;
+            placed.manual = false;
+            return SetBranchType(placed, type, stateOwned: true);
         }
         return null;
+    }
+
+    private static FactorySite SetBranchType(FactorySite site, string type, bool stateOwned)
+    {
+        foreach (FactoryUnit unit in site.units) unit.type = type;
+        site.state = stateOwned;
+        Changed(site);
+        return site;
     }
 
     // 放一片厂区：返回提示文字。manual 为神力手动放的(不设限，见上)
@@ -634,19 +806,21 @@ public static class FactorySystem
     }
 
     // 厂区占地能不能用：都在本城的地上、七成是平地；不压城区、城心、城墙、别的厂区，四周两格内没有镇村；不成返回提示
-    private static string CheckFootprint(City city, int cx, int cy, int size, FactorySite self)
+    private static string CheckFootprint(City city, int cx, int cy, int size, FactorySite self, bool landing = false)
     {
         var probe = new FactorySite { x = cx, y = cy, size = size };
         (int x0, int y0, int side) = Footprint(probe);
         HashSet<int> built = PureMapPatch.BuiltZones(city);
-        Cell center = city.SeatCell()?.Zone;
+        Cell cityTile = city.SeatCell();
+        Cell center = cityTile?.Zone;
         int land = 0;
         for (int y = y0; y < y0 + side; y++)
         for (int x = x0; x < x0 + side; x++)
         {
             Cell at = EmpireWorld.Current.CellAt(x, y);
             if (at?.Zone == null) return LM.Get("factory_place_no_room");
-            if (at.Zone == center || built != null && built.Contains(at.Zone.Index))
+            if (landing ? at.Zone != center || at.Zone.City != city || at == cityTile || at.hasBuilding()
+                        : at.Zone == center || built != null && built.Contains(at.Zone.Index))
                 return string.Format(LM.Get("settlement_place_urban"), city.GetCityName());
             // AI 自建、扩建不伸进无人区(见 WildernessSystem)
             if (WildernessSystem.IsWild(at.Zone)) return LM.Get("factory_place_no_room");

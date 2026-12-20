@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ReligiousPersecution.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/ReligiousPersecution.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -47,7 +47,6 @@ public static class ReligiousPersecution
 
     private static Realm ModRealm(Realm kingdom) => kingdom?.GetEmpire()?.CoreKingdom ?? kingdom;
 
-#if EC_PENDING
     public static void YearlyPass()
     {
         if (EmpireWorld.Current?.LiveRealms == null || ModClass.IS_CLEAR) return;
@@ -80,7 +79,6 @@ public static class ReligiousPersecution
             else Persecute(realm, target.Key, target.ToList(), homeland ? HomelandConvertShare : ConvertShare);
         }
     }
-#endif
 
     private static List<City> Cities(Realm realm)
     {
@@ -108,7 +106,6 @@ public static class ReligiousPersecution
     private static bool Strapped(Realm realm) => realm.GetMoney() < StateDebtSystem.AnnualStableIncome(realm) / 2;
 
     // 迫害：没收寺产、一半的城改宗，其余不稳、可能起事
-#if EC_PENDING
     private static void Persecute(Realm realm, Religion faith, List<City> cities, float convertShare)
     {
         long seized = 0;
@@ -138,7 +135,6 @@ public static class ReligiousPersecution
         ReligionChronicle.Record(faith, realm.Religion, ReligionChronicle.KindConversion, text);
         LogService.LogInfo($"[EmpireCraft][宗教] {realm.GetKingdomName()} 迫害{faith.Name}：{cities.Count} 城，没收 {seized}，改宗 {converted} 城");
     }
-#endif
 
     // 驱逐：各城两成人口出走到同教邻国(没有就做难民)，城改奉国教，同教之国结怨
     private static void Expel(Realm realm, Religion faith, List<City> cities)

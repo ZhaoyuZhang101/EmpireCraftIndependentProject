@@ -146,8 +146,8 @@ namespace EmpireCraft.EditorTools
                         var legend = Get<VisualElement>(app, "hudLegend");
                         var feed = Get<VisualElement>(app, "hud")?.Q("ecFeed");
                         if (legend != null && feed != null)
-                            Check(legend.worldBound.yMax <= feed.worldBound.yMin - 4f,
-                                $"Legend with AW3 sub-mode bar stays disjoint from bottom-left feed (legendYMax={legend.worldBound.yMax:F1}, feedYMin={feed.worldBound.yMin:F1})");
+                            Check(!legend.worldBound.Overlaps(feed.worldBound),
+                                $"Legend with AW3 sub-mode bar stays disjoint from the feed (legendYMin={legend.worldBound.yMin:F1}, feedYMax={feed.worldBound.yMax:F1})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_globe_beiwei_standard.png"));
                         CheckTerritoryPixels(app, nav, cam, core, map);
 
@@ -214,6 +214,8 @@ namespace EmpireCraft.EditorTools
                             $"Local surface civilization observation shows ONLY FZbeiwei country names (countries={app.Aw3VisibleCountryLabels}, cities={app.Aw3VisibleCityLabels})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_local_surface_cities_beiwei.png"));
 
+                        // Ordinary towns stay flat maps in play; their detailed ground is what is checked here.
+                        FlatCityMaps(false);
                         var town = UnityEngine.Object.FindFirstObjectByType<TownCivilizationDemo>();
                         var site = town?.GetType().GetProperty("DemonstrationSite", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(town);
                         if (site == null) throw new InvalidOperationException("No actual settlement to enter");
@@ -237,6 +239,7 @@ namespace EmpireCraft.EditorTools
                             "Detailed settlement hides Beiwei lettering and territory tooltip");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_city_natural_ground.png"));
 
+                        FlatCityMaps(true);
                         // Switch to 3D Globe on Standard mode facing the suzerain hemisphere to verify multi-nation projection + back-face culling
                         app.SetAW3PoliticalMode(AW3PoliticalMapMode.Standard);
                         FaceCapitalOnGlobe(app, nav, core);
@@ -616,6 +619,7 @@ namespace EmpireCraft.EditorTools
                     int nb = core.Map.Neighbor(cur, d);
                     if (nb < 0 || !seen.Add(nb)) continue;
                     if (!core.Claimable(nb) || core.TileCity[nb] >= 0) continue;
+                    if (!WorldOps.CanClaim(core, city, nb)) continue;
                     WorldOps.ClaimTile(core, city, nb);
                     q.Enqueue(nb);
                 }
@@ -702,8 +706,12 @@ namespace EmpireCraft.EditorTools
             m.Invoke(o, args);
         }
 
+        static void FlatCityMaps(bool on) => typeof(TownCivilizationDemo)
+            .GetField("FlatCityMaps", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).SetValue(null, on);
+
         static void Finish(string outDir, int code)
         {
+            FlatCityMaps(true);
             if (savedLabelPref)
             {
                 if (originalLabelPref < 0) PlayerPrefs.DeleteKey(LabelsPref);

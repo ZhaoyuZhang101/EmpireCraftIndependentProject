@@ -189,18 +189,21 @@ public static partial class WealthMap
         tooltip.addLineText(LM.Get("wealth_parts_label"),
             string.Format(LM.Get("wealth_parts_value"), Percent(parts.Output), Percent(parts.Population), Percent(parts.Commerce),
                 Percent(parts.Assets)), "#D8D2B8", pPercent: false, pLocalize: false);
+        float bonus = CityConstructionSystem.WealthBonus(city);
+        if (Mathf.Abs(bonus) > 0.001f)
+            tooltip.addLineText(LM.Get("wealth_bonus_label"), $"{bonus:+0%;-0%}", "#D8D2B8", pPercent: false, pLocalize: false);
         float geography = CityGeographySystem.Factor(city);
         tooltip.addLineText(LM.Get("city_geography_label"),
             string.Format(LM.Get("city_geography_value"), geography, CityGeographySystem.Commerce(city), CityGeographySystem.Industry(city)),
             geography >= 1.1f ? "#7CD27C" : geography <= 0.8f ? "#E07A5F" : "#D8D2B8", pPercent: false, pLocalize: false);
         tooltip.addLineText(LM.Get("fiscal_cash_balance"),
-            MoneyDisplay.Format(city.GetTreasuryBalance()), "#F3C34A", pPercent: false, pLocalize: false);
+            MoneyDisplay.Format(city.GetTreasuryBalance()), "#E8BC55", pPercent: false, pLocalize: false);
         City core = EconomicCircleSystem.CoreOf(city);
         if (core != null)
             tooltip.addLineText(LM.Get("economic_circle_label"), core == city
                     ? string.Format(LM.Get("economic_circle_core"), city.GetCityName(), EconomicCircleSystem.Members(city))
                     : string.Format(LM.Get("economic_circle_member"), core.GetCityName()),
-                core == city ? "#F3C34A" : "#D8D2B8", pPercent: false, pLocalize: false);
+                core == city ? "#E8BC55" : "#D8D2B8", pPercent: false, pLocalize: false);
         CityPopulationData population = CityPopulationSystem.Get(city);
         if (CityPopulationSystem.AbstractPopulationEnabled && population != null)
         {

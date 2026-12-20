@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/StateDebtSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Finance/StateDebtSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -104,9 +104,10 @@ public static class StateDebtSystem
         double now = GameClock.Now;
         if (_lastScan >= 0d && now >= _lastScan && GameClock.MonthsSince(_lastScan) < 1) return;
         _lastScan = now;
-        foreach (Realm kingdom in EmpireWorld.Current.LiveRealms)
+        // 逐国分帧做(以前月初那一帧做完，单次峰值近三百毫秒)；下个月到了还没做完的先补完(见 YearlySlices.Start)
+        Monthly.StartEach(() => new List<Realm>(EmpireWorld.Current.LiveRealms), kingdom =>
         {
-            if (kingdom == null || kingdom.IsGone() || !TreasurySystem.Enabled(kingdom)) continue;
+            if (kingdom == null || kingdom.IsGone() || !TreasurySystem.Enabled(kingdom)) return;
             try
             {
                 Service(kingdom);
@@ -116,8 +117,10 @@ public static class StateDebtSystem
             {
                 LogService.LogWarning($"[EmpireCraft][国债] {kingdom.Name} 结算失败: {exception.Message}");
             }
-        }
+        }, batch: 12);
     }
+
+    private static readonly YearlySlices Monthly = new("年度扫描·国债·分帧");
 
     private static float RateFor(Realm kingdom) => StateDebtRules.AnnualRate(
         TechnologySystem.HasTech(TechnologySystem.GetCultureOf(kingdom), "banking"),

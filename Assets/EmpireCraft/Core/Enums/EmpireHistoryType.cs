@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/Enums/EmpireHistoryType.cs @ 55d6d4f8. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/Enums/EmpireHistoryType.cs @ 2965dd88. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -27,6 +27,9 @@ public enum EmpireHistoryType
     war_ended_defender_victory_history,
     war_ended_peace_history,
     join_taken_alliance_history,
-    leave_taken_alliance_history
+    leave_taken_alliance_history,
+    // 西方封建制只称王的开国、继位(见 WesternTitles)
+    new_kingdom_history_west,
+    new_king_history_west
 }
 }

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PapacySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/Papacy/PapacySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -89,10 +89,14 @@ public static partial class PapacySystem
         return holder?.Record != null && !holder.IsGone() && holder.Religion == religion ? holder : null;
     }
 
-    public static Person Pope(Religion religion)
+    // 教宗眼下的实体(君主改纯数据后多为空，见 KingdomRulers)；读名字、判身份用 PopePerson
+    public static Person Pope(Religion religion) => PopePerson(religion).Body;
+
+    // 教宗这个人：教廷所在国的君主(没有实体也认)
+    public static PersonView PopePerson(Religion religion)
     {
-        Person king = Papacy(religion)?.Ruler;
-        return king?.Record != null && !king.IsGone() && king.Alive ? king : null;
+        PersonView king = Papacy(religion).RulerPerson();
+        return king.Alive ? king : default;
     }
 
     // 教廷落在世俗强国手里：圣地所在国不是教皇国，而且是帝国的一部分；皇帝兼管的教会(正教会)不算。
@@ -117,6 +121,18 @@ public static partial class PapacySystem
         Religion religion = ReligionOf(empire);
         City holy = HolyCity(religion);
         return holy != null && Papacy(religion) == core && core.Capital == holy;
+    }
+
+    // 剧本世界里教宗国不称帝(用户 2026-11-30 选拦住：明清鼎革开局一两年乌尔班八世就以「诸侯推戴」称帝成「罗马圣座帝国」，不合史实)。
+    // 教宗国 = 教皇国，或握着教宗之教(ReligionFaith.IsPapal，不含哈里发座等别的圣地)的圣地、都城就在圣地的奉本教之国；
+    // 随机世界照旧可成圣座帝国(见 NameHolySee)
+    public static bool ScenarioSeeBarred(Realm kingdom)
+    {
+        if (kingdom?.Record == null || kingdom.IsGone() || TechnologySystem.ExportCalendar() == null) return false;
+        if (kingdom.GetKingdomType() == KingdomType.Feudalism_papal_state) return true;
+        Religion religion = kingdom.Religion;
+        City holy = HolyCity(religion);
+        return holy != null && ReligionFaith.IsPapal(religion) && Papacy(religion) == kingdom && kingdom.Capital == holy;
     }
 
     public static float Authority(Religion religion) => religion?.data == null ? 0f : religion.GetOrCreate().PapalAuthority;
@@ -156,11 +172,25 @@ public static partial class PapacySystem
     public static bool IsCrowned(Empire empire)
     {
         PapalRelationState state = State(empire);
-        Person emperor = empire?.Emperor;
-        return state != null && emperor != null && state.crowned_emperor_id == emperor.Key;
+        PersonView emperor = empire == null ? default : empire.EmperorPerson;
+        return state != null && emperor.Exists && state.crowned_emperor_id == emperor.Id;
     }
 
     public static bool IsExcommunicated(Empire empire) => State(empire)?.excommunicated_at >= 0d;
+
+    // 只能自行加冕：脱离罗马，或所奉本没有教廷(地方教会、教派，如正教会)
+    public static bool SelfCrownOnly(Empire empire, Religion religion) => BrokeWithRome(empire) || religion == null || !HasSee(religion);
+
+    // 自行加冕过、如今教廷在、没脱离罗马：照样去罗马受冕(以前自行加冕一次就算了事，教廷复立后也不再请冕)
+    public static bool SeeksRomanCrown(Empire empire, Religion religion)
+    {
+        PapalRelationState state = State(empire);
+        return state != null && state.self_crowned && !SelfCrownOnly(empire, religion) && Papacy(religion) != null;
+    }
+
+    // 等教廷：奉有教廷之教、没脱离罗马，眼下圣地却不在本教手里(也不奉对立教宗)——不自行加冕，等教廷复立再去罗马
+    public static bool AwaitsSee(Empire empire, Religion religion) =>
+        !SelfCrownOnly(empire, religion) && Papacy(religion) == null && !FollowsAntipope(empire);
 
     // 正统里的教廷一项(MonarchyLegitimacy.Breakdown 调用)
     public static IEnumerable<(string key, int value)> LegitimacyItems(Empire empire)
@@ -199,6 +229,8 @@ public static partial class PapacySystem
                     : ("mandate_papal_coronation", CrownedLegitimacy);
             yield break;
         }
+        // 等教廷复立的不算失冕(圣地落在异教手里怪不到皇帝)
+        if (AwaitsSee(empire, ReligionOf(empire))) yield break;
         double since = empire.data.newEmperor_timestamp;
         if (since >= 0d && EmpireWorld.Current != null && GameClock.Now >= since &&
             GameClock.YearsSince(since) >= UncrownedGraceYears)
@@ -234,7 +266,7 @@ public static partial class PapacySystem
         Religion religion = CultureReligion(culture);
         bool church = religion != null
             ? Authority(religion) >= 55f
-            : ((culture?.GetHashCode() ?? 0) & 1) == 0;
+            : (Orbis.Flat.FMath.Seed(culture ?? "") & 1u) == 0u;
         return ClericalNodes.Contains(node.id) == church ? 0 : 1;
     }
 
@@ -254,7 +286,6 @@ public static partial class PapacySystem
     #region 年度结算
 
     // 每年(ConstitutionalEconomySystem 年度结算)逐个帝国调用
-#if EC_PENDING
     public static void Yearly(Empire empire)
     {
         try
@@ -274,7 +305,8 @@ public static partial class PapacySystem
             state.investiture = Investiture(empire);
             UpdateParties(empire);
             Conflict(empire, state, religion);
-            Coronation(empire, state, religion);
+            // 只领一国的西方君主是国王，不赴加冕(见 WesternTitles)
+            if (WesternTitles.MayBeCrowned(empire)) Coronation(empire, state, religion);
             Tithe(empire, state, religion);
         }
         catch (Exception exception)
@@ -282,10 +314,8 @@ public static partial class PapacySystem
             LogService.LogWarning($"[EmpireCraft][教廷] 年度结算失败: {exception.Message}");
         }
     }
-#endif
 
     // 教权每年向目标回归一次(同一宗教一年只算一次)
-#if EC_PENDING
     private static void UpdateReligion(Religion religion)
     {
         var data = religion.GetOrCreate();
@@ -325,22 +355,24 @@ public static partial class PapacySystem
         if (CallsHolyWar(religion)) TryCrusade(religion);
         UpdateOrders(religion);
     }
-#endif
 
-    // 加冕：教宗加冕(献礼)、帝国自己握有圣地直接加冕、脱离罗马后自行加冕；大分裂中奉对立教宗的由对立教宗加冕(见 PapacySystem.Antipope)
-#if EC_PENDING
+    // 加冕：教宗加冕(献礼)、帝国自己握有圣地直接加冕、脱离罗马或本无教廷的自行加冕；大分裂中奉对立教宗的由对立教宗加冕(见 PapacySystem.Antipope)。
+    // 奉罗马的皇帝不再因教廷一时不在就自行加冕(用户 2026-12-07 定：波兰帝国趁圣地落在正教手里自行加冕，从此不去罗马)：
+    // 等教廷复立；先前自行加冕过的，教廷在了照样去罗马受冕
     private static void Coronation(Empire empire, PapalRelationState state, Religion religion)
     {
-        Person emperor = empire.Emperor;
-        if (emperor == null || !emperor.Alive || IsCrowned(empire) || IsExcommunicated(empire)) return;
+        PersonView emperor = empire.EmperorPerson;
+        if (!emperor.Alive || IsExcommunicated(empire)) return;
+        if (IsCrowned(empire) && !SeeksRomanCrown(empire, religion)) return;
         Realm core = empire.CoreKingdom;
         Realm papacy = Papacy(religion);
         bool antipope = FollowsAntipope(empire);
-        if (BrokeWithRome(empire) || papacy == null && !antipope)
+        if (SelfCrownOnly(empire, religion))
         {
-            Crown(empire, state, emperor, self: true, null);
+            if (!IsCrowned(empire)) Crown(empire, state, emperor, self: true, null);
             return;
         }
+        if (papacy == null && !antipope) return;
         if (antipope)
         {
             AntipopeCoronation(empire, state, religion, emperor);
@@ -377,27 +409,28 @@ public static partial class PapacySystem
         RealmNamingSystem.OnPapalCoronation(empire,
             RealmNamingSystem.CoronationVia(empire, papacy, romzug == HolyRomanSystem.RomzugArrived));
     }
-#endif
 
     // antipope：由对立教宗在对立教廷加冕(见 PapacySystem.Antipope)
-    private static void Crown(Empire empire, PapalRelationState state, Person emperor, bool self, Realm papacy, bool antipope = false)
+    // 受冕的皇帝按人认(纯数据皇帝不为加冕落成：只记名记史)
+    private static void Crown(Empire empire, PapalRelationState state, PersonView emperor, bool self, Realm papacy, bool antipope = false)
     {
-        state.crowned_emperor_id = emperor.Key;
+        state.crowned_emperor_id = emperor.Id;
         state.self_crowned = self;
         state.crowned_by_rival = antipope && !self;
         state.crowned_at = GameClock.Now;
         Religion religion = ReligionOf(empire);
         if (!self) AddAuthority(religion, 2f);
         City holy = state.crowned_by_rival ? AntipopeSeeCity(religion) : HolyCity(religion);
-        Person pope = state.crowned_by_rival ? Antipope(religion) : Pope(religion);
+        // 对立教宗并回人口了也照样主持加冕(只取名字，不落成)
+        string popeName = state.crowned_by_rival ? AntipopeName(religion) : RulerPersonText.NameOr(PopePerson(religion), LM.Get("label_none"));
         string text = self
-            ? string.Format(LM.Get("papal_self_coronation_history"), emperor.FullName(), empire.GetEmpireFullName())
+            ? string.Format(LM.Get("papal_self_coronation_history"), emperor.Name, empire.GetEmpireFullName())
             : string.Format(LM.Get(IsCaliphal(empire) ? "caliphal_investiture_history"
                     : state.crowned_by_rival ? "papal_coronation_rival_history" : "papal_coronation_history"),
-                emperor.FullName(), holy?.GetCityName() ?? "", pope?.FullName() ?? LM.Get("label_none"), empire.GetEmpireFullName());
-        empire.RecordHistory(directContent: text, actorId: emperor.Key, kingdomId: empire.CoreKingdom.Key);
+                emperor.Name, holy?.GetCityName() ?? "", popeName, empire.GetEmpireFullName());
+        empire.RecordHistory(directContent: text, actorId: emperor.Id, kingdomId: empire.CoreKingdom.Key);
         TranslateHelper.LogEventMessage(text, empire.CoreKingdom);
-        emperor.RecordPersonalHistory(text);
+        emperor.Note(text);
         ReligionChronicle.Record(religion, ReligionChronicle.KindPapacy, text);
         // 封建制帝国的帝国权威：教宗加冕、自行加冕都是 +8(每位皇帝一次)
         HolyRomanSystem.OnCrowned(empire, emperor, self);

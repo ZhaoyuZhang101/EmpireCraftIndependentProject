@@ -25,7 +25,23 @@ public sealed class WorldMapRegion
     [JsonProperty("cap")] public string capital = "";
 
     public string Name => WorldMapData.Pick(zh, tw, en);
-    public string TitleName => string.IsNullOrEmpty(title) ? Name : WorldMapData.PickParts(title);
+    // 按时代的旧称(同城的 alt："到某年为止|简体|英文|繁体"，从早到晚排)：同一块地 627 年以前叫扶南、801 年以前叫真腊、1431 年以前叫吴哥
+    public List<string> alt;
+    public bool ShouldSerializealt() => alt is { Count: > 0 };
+
+    // 剧本编辑器里看的：照正在编辑的剧本的年份
+    public string TitleName => TitleIn(ScenarioEditing.Era?.year ?? int.MaxValue);
+
+    public string TitleIn(int year)
+    {
+        foreach (string entry in alt ?? new List<string>())
+        {
+            string[] parts = entry.Split('|');
+            if (parts.Length < 3 || !int.TryParse(parts[0], out int until) || year > until) continue;
+            return WorldMapData.Pick(parts[1], parts.Length > 3 ? parts[3] : parts[1], parts[2]);
+        }
+        return string.IsNullOrEmpty(title) ? Name : WorldMapData.PickParts(title);
+    }
 }
 
 // 剧本自带的王国法理(WorldMapEra.titles)：不照城表的地区分，写明哪些城本属这一块、哪些城兼属(1937 照玩家的帝盒法理地图，省为王国法理)。
@@ -239,6 +255,9 @@ public sealed class WorldMapModern
     public string party = "";
     // 一党专政(训政、苏联、纳粹德国)
     [JsonProperty("one_party")] public bool oneParty;
+    // 主权国家：同一天下里有别国统一时不被当成地方武装并进去(分治的朝鲜、德国，别国天下里的小国)
+    public bool sovereign;
+    public bool ShouldSerializesovereign() => sovereign;
     // 另外开局就有的政党(在野党、联合政府的友党)
     public List<WorldMapParty> parties = new();
 }
@@ -275,6 +294,13 @@ public sealed class WorldMapRelation
     public int value;
     // 宣战的目标城(剧本的城 id，可空)：夺城之战打下它就算赢，不写就照常取对方都城(见 WarObjective.Aim)
     public string city = "";
+}
+
+// 开局的阵营：members 按次序，头一个在图上、够格的当盟主(选小范围地图时盟主可能不在图上)；arms 军备 0~3
+public sealed class WorldMapBloc
+{
+    public List<string> members = new();
+    public int arms = 1;
 }
 
 // 名将名臣(见 Tools/WorldMap/famous_source.py)：kind general/minister，rank 0 良才 1 名 2 国柱，
@@ -315,10 +341,14 @@ public sealed class WorldMapPolity
     // 幕府将军家(临高的德川)：本国君主进世界后就任宗主帝国的征夷大将军，天皇照旧在位当虚君(见 MilitaryRegency.Appoint)
     public bool shogun;
     public string core = "";
-    // 周室：开局把周室的阶段设到这里("warring" = 战国)
+    // 周室：开局把周室的阶段设到这里("western" = 西周、"spring" = 春秋、"warring" = 战国)
     public string zhou = "";
-    // 周制战国：开局已称王
+    // 周制春秋、战国：开局已称王(春秋是僭越称王的大国)
     public bool king;
+    // 周制春秋：开局的霸主(不写的照国力选)
+    public bool hegemon;
+    // 开局君主的资质(wise 明君 / weak 庸主 / fatuous 昏君 / dissolute 荒淫 / tyrant 暴君；不写为中主，见 RulerQualitySystem)
+    public string quality = "";
     // 剧本君主与宗室子嗣；华夏年号与开局是年号的第几年
     public WorldMapPerson ruler;
     public List<WorldMapPerson> kin = new();
@@ -350,6 +380,11 @@ public sealed class WorldMapPolity
     // 开局的王朝积弊("strain")与六弊(graft、annexation、bloat、military、factionalism、levies，0~100；明末之类，
     // 见 WorldMapScenario.ApplyDecline)；不写的照国祚给同岁数最少该有的
     public Dictionary<string, float> decline = new();
+    // 本身就是骑士团国(国名即团名，国君即大团长)；驻在本国的骑士团("简|英|繁")。见 PapacySystem.OrderStates
+    public bool knights;
+    public List<string> orders;
+    // 都城所奉之教(religions.json 的宗教 id)，国教随都城；不写的照宗教表当年的地方信仰(1140 年耶路撒冷在十字军手里，表上是 1190 年的伊斯兰教)
+    public string faith = "";
     // 近代政治：政体、执政理念与政党(见 WorldMapModern、ScenarioModernPolitics)
     public WorldMapModern modern;
     // 地方实力派(民国的晋绥、桂系、川系、滇系、西北马家)：写了 of 的现代政体成员保留自己的军队、财政与名号，随中央出征，
@@ -372,6 +407,10 @@ public sealed class WorldMapPolity
     // 元首的实际职位("简体|英文|繁体"，如 委员长、总书记、元首、国王)：开局政府的元首称号照它，不再按理念一律叫总统、主席，
     // 君主国也不一律叫皇帝；政体改了(共和改君主或反过来)就不再用(见 EmpireData.head_title)
     public string title = "";
+    // 君主称谓样式(sultan 苏丹、shah 沙阿；用户 2026-11-30"奥斯曼不应该是哈里发国吧")：阿拉伯一线的帝国照文化称哈里发国、哈里发，
+    // 奥斯曼、萨法维、塞尔柱这类君主不是哈里发的写它，中央称帝国、君主称苏丹或沙阿(见 EmpireData.title_style、Arabic/OfficialType.csv)。
+    // 只改称谓，哈里发国的制度(只奉伊斯兰、册封)照旧
+    public string style = "";
     // 简称("简体|英文|繁体"，如 英、法、德、日)：国号写全称(大不列颠帝国)时，属地"某属某地"的"某"照它(见 ColonySystem.Abbrev)
     public string abbr = "";
     // 原版物种(用户 2026-11-13 转群友"剧本编辑器里可以自己设置王国、城市是什么种族，而不是锁死文化")：君主、宗室、名人，
@@ -389,6 +428,9 @@ public sealed class WorldMapDivision
     public List<float[]> seats;
     // 自定剧本可直接给本行政区的历史范围(GeoJSON MultiPolygon 经纬度坐标)。没有面数据时按治所与地形推算。
     public List<List<List<float[]>>> boundary;
+    // 当年本行政区治所(路治、道治、布政使司治所)的经纬度：开局设行政区时离它最近的本区城当治所，州府治所城照建
+    // (用户 2026-12-11 "优先省会 要保证几个重要的城市和省会是对的"；以前按法理首府、战略价值挑，金山东西路落到曲阜、明山东落到青州)
+    public float[] capital;
 
     public string Name => WorldMapData.PickParts(name);
 }
@@ -400,6 +442,13 @@ public sealed class WorldMapColony
     public List<string> cities = new();
 
     public string Name => WorldMapData.PickParts(name);
+}
+
+// 县级治所：经纬度、当年县名(简繁)
+public sealed class WorldMapCounty
+{
+    public float lon, lat;
+    public string zh = "", tw = "";
 }
 
 public sealed class WorldMapEra
@@ -461,6 +510,13 @@ public sealed class WorldMapEra
 #endif
     // 开局外交关系(在打的仗、朝贡、和亲、同盟、旧谊宿怨)
     public List<WorldMapRelation> relations = new();
+    // 开局就有的阵营、两边的紧张(0~100)、万国公会成员(1950 冷战；见 WorldOrderSystem.SeedScenario)
+    public List<WorldMapBloc> blocs;
+    public bool ShouldSerializeblocs() => blocs is { Count: > 0 };
+    public float cold_war;
+    public bool ShouldSerializecold_war() => cold_war > 0f;
+    public List<string> league;
+    public bool ShouldSerializeleague() => league is { Count: > 0 };
     // 丝绸之路(陆路修成路、沿途市场互市，见 Tools/WorldMap/silkroad_source.py、SilkRoadSystem)
     public List<WorldMapSilkRoute> silk = new();
     // 长城、边墙与关隘(见 Tools/WorldMap/walls_source.py、WorldMapWalls)
@@ -613,6 +669,35 @@ public static class WorldMapData
     }
 
     private static DemographyFile _demography;
+
+    // 州府治所城名(WorldMaps/seat_names.json，由 Tools/WorldMap/seat_names_source.py 生成)：时代 id → "经度,纬度"(两位小数) → [简体, 繁体]。
+    // 只收州、府、军、监、郡这一级；属县、边缘县没有名字，不建城(见 WorldMapScenario.AddSeatCities)
+    private static readonly Dictionary<string, Dictionary<string, string[]>> _seatNames = new();
+
+    // 县级治所(WorldMaps/county_seats.json，由 Tools/WorldMap/county_seats_source.py 生成)：预设时代 id → 本时代的大县。
+    // 大图开局在州府城之外另建城(见 WorldMapScenario.AddCountyCities)；自定剧本照它复制的预设取(BaseOf)
+    private static readonly Dictionary<string, List<WorldMapCounty>> _counties = new();
+    private static readonly List<WorldMapCounty> NoCounties = new();
+
+    public static List<WorldMapCounty> Counties(WorldMapEra era)
+    {
+        string id = BaseOf(era);
+        return id != null && _counties.TryGetValue(id, out List<WorldMapCounty> list) ? list : NoCounties;
+    }
+
+    public static bool SeatName(string era, float lon, float lat, out string zh, out string tw)
+    {
+        zh = tw = null;
+        string key = lon.ToString("0.00", global::System.Globalization.CultureInfo.InvariantCulture) + "," +
+                     lat.ToString("0.00", global::System.Globalization.CultureInfo.InvariantCulture);
+        // 复制的剧本时代 id 不同、治所照抄：本时代没有就在各时代里找
+        string[] names = era != null && _seatNames.TryGetValue(era, out var table) && table.TryGetValue(key, out string[] own) ? own
+            : _seatNames.Values.Select(other => other.TryGetValue(key, out string[] found) ? found : null).FirstOrDefault(found => found != null);
+        if (names == null || names.Length == 0 || string.IsNullOrWhiteSpace(names[0])) return false;
+        zh = names[0];
+        tw = names.Length > 1 && !string.IsNullOrWhiteSpace(names[1]) ? names[1] : zh;
+        return true;
+    }
 
     // 某地区某年的人口(人)：表上两年之间按前后插值，表外取两端；没有数据为 0
     public static float RegionPopulation(string region, int year)
@@ -912,6 +997,19 @@ public static class WorldMapData
             string demographyPath = Path.Combine(Folder, "demography.json");
             if (File.Exists(demographyPath))
                 _demography = JsonConvert.DeserializeObject<DemographyFile>(File.ReadAllText(demographyPath));
+            _seatNames.Clear();
+            string seatNamesPath = Path.Combine(Folder, "seat_names.json");
+            if (File.Exists(seatNamesPath))
+                foreach (var pair in Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(seatNamesPath)))
+                    if (pair.Value is Newtonsoft.Json.Linq.JObject table)
+                        _seatNames[pair.Key] = table.ToObject<Dictionary<string, string[]>>();
+            _counties.Clear();
+            string countyPath = Path.Combine(Folder, "county_seats.json");
+            if (File.Exists(countyPath))
+                foreach (var pair in Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(countyPath)))
+                    if (pair.Value is Newtonsoft.Json.Linq.JArray rows)
+                        _counties[pair.Key] = rows.OfType<Newtonsoft.Json.Linq.JArray>().Where(row => row.Count >= 4)
+                            .Select(row => new WorldMapCounty { lon = (float)row[0], lat = (float)row[1], zh = (string)row[2], tw = (string)row[3] }).ToList();
             var eras = new List<WorldMapEra>();
             string eraFolder = Path.Combine(Folder, "eras");
             if (Directory.Exists(eraFolder))

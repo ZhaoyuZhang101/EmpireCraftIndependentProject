@@ -63,7 +63,7 @@ namespace EmpireCraft.Core
             }
         }
 
-        // v19 adds a sparse side table. Old names, legacy waybills and the
+        // v20 adds a sparse side table. Old names, legacy waybills and the
         // household book all retain their original binary layouts.
         static void WriteCaptains(BinaryWriter b,EmpireWorld world)
         {

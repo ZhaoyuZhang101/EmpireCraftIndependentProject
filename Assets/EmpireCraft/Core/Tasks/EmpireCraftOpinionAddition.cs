@@ -15,6 +15,15 @@ public static class EmpireCraftOpinionAddition
     public static void init()
     {
         OpinionLibrary opl = AssetManager.opinion_library;
+        // 原版按君主算的七项好感(对方君主外交、我方君主脾性、同种异种、特质相性、亚种、同族、幼主)：君主改纯数据的国
+        // Realm.king 空着，按君主这个人照原版算法补(见 KingdomRulerBonus)
+        EmpireCraft.Core.KingdomRulerBonus.WrapVanillaOpinion();
+        // 「实力」：原版按(对方人口 − 本国人口)÷10、不封顶，人口记账后动辄几十万，这一项就上万(群友 2026-12-14 法蒂玛对拜占庭 +20448)，
+        // 弱国对强国永远亲善。改按两国国力之比：强一倍 +20、封顶 +40(数值见 ConnectivityConfig.PowerRespect)
+        OpinionKind power = opl.get("opinion_power");
+        if (power != null)
+            power.calc = (main, target) => EmpireCraft.Core.ConnectivitySystem.Config.PowerRespect(
+                main.GetNationalPower(), target.GetNationalPower());
         // 神力修正的好感(外交界面，见 DiplomacyActions.GodOpinion)
         opl.add(new OpinionKind
         {
@@ -68,6 +77,14 @@ public static class EmpireCraftOpinionAddition
             translation_key = "opinion_world_bloc_ally",
             translation_key_negative = "opinion_world_bloc_rival",
             calc = EmpireCraft.Core.WorldOrderSystem.BlocOpinionOf
+        });
+        // 近代的邦交、条约、承认与旧怨(见 ModernDiplomacySystem)
+        opl.add(new OpinionKind
+        {
+            Id = "opinion_modern_diplomacy",
+            translation_key = "opinion_modern_diplomacy_good",
+            translation_key_negative = "opinion_modern_diplomacy_bad",
+            calc = EmpireCraft.Core.ModernDiplomacySystem.OpinionOf
         });
         // 关税战：互加关税 −15，断绝通商 −25(见 TradeWarSystem)
         opl.add(new OpinionKind
@@ -197,9 +214,12 @@ public static class EmpireCraftOpinionAddition
                 int result = 0;
                 if (pMain.IsInSameEmpire(pTarget))
                 {
-                    if ((pMain?.Ruler?.HasFaction()??false)&&(pTarget?.Ruler?.HasFaction()??false))
+                    // 两国君主各自的派系按人认(君主改纯数据后 king 留空，见 KingdomRulers)
+                    PersonView mainRuler = pMain.RulerPerson(), targetRuler = pTarget.RulerPerson();
+                    Empire shared = pMain.GetEmpire();
+                    if (RulerViews.HasFaction(mainRuler, shared) && RulerViews.HasFaction(targetRuler, shared))
                     {
-                        if (pMain.Ruler.GetFaction() != pTarget.Ruler.GetFaction())
+                        if (RulerViews.FactionOf(mainRuler, shared) != RulerViews.FactionOf(targetRuler, shared))
                         {
                             // 前现代分封的不同派系是有限的政见分歧，不能单项压过全部正统贡献。
                             result = EmpireCraft.Core.ModernLegitimacy.Applies(pMain.GetEmpire()) ? -300 : -30;
@@ -317,7 +337,7 @@ public static class EmpireCraftOpinionAddition
             calc = delegate (Realm pMain, Realm pTarget)
             {
                 int result = 0;
-                if (!pMain.IsInSameEmpire(pTarget)&&pMain.IsEmpire()&&pTarget.IsEmpire()&&pMain.GetSpecies()==pTarget.GetSpecies()&&pMain.Ruler!=pTarget.Ruler)
+                if (!pMain.IsInSameEmpire(pTarget)&&pMain.IsEmpire()&&pTarget.IsEmpire()&&pMain.GetSpecies()==pTarget.GetSpecies()&&RulerViews.RulerId(pMain)!=RulerViews.RulerId(pTarget))
                 {
                     // 同一文明势不两立；不同文明按远近相忌、通好的不忌(见 GreatPowerDiplomacy)
                     result = EmpireCraft.Core.GreatPowerDiplomacy.EmperorRivalry(pMain, pTarget);
@@ -367,7 +387,8 @@ public static class EmpireCraftOpinionAddition
             calc = delegate (Realm pMain, Realm pTarget)
             {
                 int result = 0;
-                if (pMain.Ruler == pTarget.Ruler&&!pMain.Ruler.IsGone())
+                long sameRulerId = RulerViews.RulerId(pMain);
+                if (sameRulerId > 0 && sameRulerId == RulerViews.RulerId(pTarget))
                 {
                     result = 999;
                 }
@@ -384,6 +405,19 @@ public static class EmpireCraftOpinionAddition
                     !pMain.IsInSameEmpire(pTarget) || !pTarget.IsEmpire()) return 0;
                 return pTarget.GetEmpire()?.GetMinisterOppositionPenalty() ?? 0;
             }
+        });
+        // 血亲之国、被宣称(见 WesternRealm)
+        opl.add(new OpinionKind
+        {
+            Id = "opinion_blood_kin",
+            translation_key = "opinion_blood_kin",
+            calc = (pMain, pTarget) => EmpireCraft.Core.WesternRealm.KinOpinionOf(pMain, pTarget)
+        });
+        opl.add(new OpinionKind
+        {
+            Id = "opinion_title_claimed",
+            translation_key_negative = "opinion_title_claimed",
+            calc = (pMain, pTarget) => EmpireCraft.Core.WesternRealm.ClaimOpinionOf(pMain, pTarget)
         });
         // 藩属自危：朝廷把别的藩属改设成行政区(见 VassalReduction)
         opl.add(new OpinionKind

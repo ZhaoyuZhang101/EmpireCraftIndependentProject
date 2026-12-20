@@ -60,5 +60,12 @@ namespace Orbis.Flat
             aw3CourtWindow.SetFocusRealm(realmId, preferRealmScope: realmId >= 0);
             OpenHudWindow("aw3_court", aw3CourtWindow, initialPage);
         }
+
+        // The same window, opened on the tree of suzerain, vassals and allies.
+        void OpenAW3VassalTree(Realm realm)
+        {
+            OpenAW3CourtWindow(realm, 0);
+            aw3CourtWindow?.ShowVassalTree();
+        }
     }
 }

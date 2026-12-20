@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/TechRollbackSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Technology/TechRollbackSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -369,6 +369,12 @@ public static class TechRollbackSystem
             }
             if (lower == null)
             {
+                // 「建筑不受损」开着不销账上建筑(用户 2026-12-08 "世界法则不生效")
+                if (KeepBuildings)
+                {
+                    job.Kept += n;
+                    continue;
+                }
                 job.Removed += CityLedger.Remove(city, asset.Id, zone, n);
                 continue;
             }
@@ -423,7 +429,8 @@ public static class TechRollbackSystem
         string tech = TechnologySystem.GetRequiredTechForBuilding(asset.Id);
         if (tech == null || TechnologySystem.HasTech(culture, tech)) return;
         // 城心的公所、篝火不动：拆了城就没有城心(rolled_back 记着，读档也不会按它补科技)
-        if (asset.Type == HallType || asset.Type == BonfireType)
+        // 「建筑不受损」开着不拆不降级(用户 2026-12-08 "世界法则不生效")
+        if (asset.Type == HallType || asset.Type == BonfireType || KeepBuildings)
         {
             job.Kept++;
             return;
@@ -459,7 +466,12 @@ public static class TechRollbackSystem
         }
         else job.Removed++;
     }
+#endif
 
+    private static bool KeepBuildings =>
+        EmpireCraft.Core.WorldLaws.PreventBuildingDestroy?.IsEnabled() == true;
+
+#if EC_PENDING
     private static void Remove(City city, Building building)
     {
         if (city.under_construction_building == building) city.under_construction_building = null;

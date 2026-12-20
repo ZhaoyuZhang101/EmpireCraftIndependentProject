@@ -7,26 +7,14 @@ using UnityEngine.UIElements;
 
 namespace EmpireCraft.UI
 {
-    // Shared Lacquer ("漆器朱") pixel-sharp visual organization tree widget for all AW3 / EmpireCraft
-    // political structures (中枢官制树 / 地方官署树 / 后宫嫡庶树 / 帝国藩属树).
-    // Strictly follows docs/design/ui-style.md: hard pixel borders, zero border-radius, zero bold/italic,
-    // 2px orthogonal connectors (Gold spine vs Bronze branches), recessed dark lacquer well, clickable cards.
+    // 官制树、地方官署树、后宫嫡庶树、藩属树共用的一棵树：凹下去的深底、两像素直角连线
+    // (金色主脉、灰绿旁支)、可点的节点卡。颜色取外壳那一套，自己画好，ShellSkin 不再动它。
     public static class ArcOrgTree
     {
-        static readonly Color32 WellBg = new Color32(22, 17, 15, 255);
-        static readonly Color32 WellBorder = new Color32(79, 64, 55, 255);
-        static readonly Color32 SpineLine = new Color32(214, 172, 78, 255);
-        static readonly Color32 BranchLine = new Color32(122, 104, 92, 255);
-        static readonly Color32 NodeSpineBg = new Color32(48, 35, 26, 255);
-        static readonly Color32 NodeSpineBorder = new Color32(224, 180, 82, 255);
-        static readonly Color32 NodeStdBg = new Color32(36, 28, 24, 255);
-        static readonly Color32 NodeStdBorder = new Color32(98, 82, 70, 255);
-        static readonly Color32 NodeVacantBg = new Color32(26, 22, 20, 255);
-        static readonly Color32 NodeVacantBorder = new Color32(84, 74, 68, 255);
-        static readonly Color32 NodeSelBorder = new Color32(246, 218, 128, 255);
-        static readonly Color32 TextIvory = new Color32(244, 234, 213, 255);
-        static readonly Color32 TextMuted = new Color32(166, 151, 138, 255);
-        static readonly Color32 TextGold = new Color32(224, 184, 96, 255);
+        public static readonly Color32 WellBg = ShellColors.Cell, WellBorder = ShellColors.CellEdge, SpineLine = ShellColors.RingOn, BranchLine = ShellColors.Neutral,
+            NodeSpineBg = ShellColors.CellOn, NodeSpineBorder = ShellColors.Brass, NodeStdBg = ShellColors.Card, NodeStdBorder = ShellColors.CardRing,
+            NodeVacantBg = ShellColors.Chip, NodeVacantBorder = ShellColors.Rule, NodeSelBorder = ShellColors.Cream,
+            TextIvory = ShellColors.Text, TextMuted = ShellColors.Muted, TextGold = ShellColors.Gold;
 
         public static VisualElement Build(
             AW3OrgTreeModel tree,
@@ -39,6 +27,7 @@ namespace EmpireCraft.UI
         {
             Func<string, string> tr = T ?? (s => s ?? "");
             var scroll = new ScrollView(ScrollViewMode.VerticalAndHorizontal);
+            scroll.AddToClassList("ec-raw");
             scroll.style.backgroundColor = (Color)WellBg;
             scroll.style.borderTopWidth = 2;
             scroll.style.borderBottomWidth = 2;
@@ -55,7 +44,7 @@ namespace EmpireCraft.UI
                 scroll.style.height = 96f;
                 var empty = new Label(tr("暂无政治组织节点。"));
                 empty.style.color = (Color)TextMuted;
-                empty.style.fontSize = 12;
+                empty.style.fontSize = 15;
                 empty.style.marginTop = 34;
                 empty.style.unityTextAlign = TextAnchor.MiddleCenter;
                 scroll.Add(empty);
@@ -172,7 +161,7 @@ namespace EmpireCraft.UI
                     : node.IsPrimarySpine ? (Color)NodeSpineBorder
                     : node.IsVacant ? (Color)NodeVacantBorder
                     : (Color)NodeStdBorder;
-                int bw = (isSel || node.IsPrimarySpine) ? 2 : 1;
+                const int bw = 2;
 
                 card.style.backgroundColor = bg;
                 card.style.borderTopWidth = bw;
@@ -191,7 +180,7 @@ namespace EmpireCraft.UI
                 row1.style.alignItems = Align.Center;
 
                 var topLbl = new Label(tr(node.TopLabel));
-                topLbl.style.fontSize = 10;
+                topLbl.style.fontSize = 12;
                 topLbl.style.color = (Color)TextMuted;
                 topLbl.style.overflow = Overflow.Hidden;
                 topLbl.style.whiteSpace = WhiteSpace.NoWrap;
@@ -204,8 +193,8 @@ namespace EmpireCraft.UI
 
                 if (!string.IsNullOrEmpty(node.BadgeText))
                 {
-                    var badge = Arc.Badge(tr(node.BadgeText), node.BadgeTone);
-                    badge.style.fontSize = 10;
+                    var badge = Tag(tr(node.BadgeText), node.BadgeTone);
+                    badge.style.fontSize = 12;
                     badge.style.paddingLeft = 3;
                     badge.style.paddingRight = 3;
                     badge.style.paddingTop = 0;
@@ -217,7 +206,7 @@ namespace EmpireCraft.UI
 
                 // Row 2: Main Title (Officer / Bureau / Consort / Realm Name)
                 var titleLbl = new Label(tr(node.Title));
-                titleLbl.style.fontSize = compactFont ? 12 : 13;
+                titleLbl.style.fontSize = compactFont ? 14 : 15;
                 titleLbl.style.color = node.IsVacant || node.IsDeceased ? (Color)TextMuted : (Color)TextIvory;
                 titleLbl.style.overflow = Overflow.Hidden;
                 titleLbl.style.whiteSpace = WhiteSpace.NoWrap;
@@ -234,7 +223,7 @@ namespace EmpireCraft.UI
                 row3.style.alignItems = Align.Center;
 
                 var leftLbl = new Label(tr(node.SubLeft));
-                leftLbl.style.fontSize = 10;
+                leftLbl.style.fontSize = 12;
                 leftLbl.style.color = (Color)TextMuted;
                 leftLbl.style.overflow = Overflow.Hidden;
                 leftLbl.style.whiteSpace = WhiteSpace.NoWrap;
@@ -245,7 +234,7 @@ namespace EmpireCraft.UI
                 row3.Add(leftLbl);
 
                 var rightLbl = new Label(tr(node.SubRight));
-                rightLbl.style.fontSize = 10;
+                rightLbl.style.fontSize = 12;
                 rightLbl.style.color = node.IsVacant ? (Color)TextMuted : (Color)TextGold;
                 rightLbl.style.unityTextAlign = TextAnchor.MiddleRight;
                 rightLbl.style.flexShrink = 0;
@@ -269,7 +258,15 @@ namespace EmpireCraft.UI
             return scroll;
         }
 
-        static VisualElement PixelLine(float x, float y, float w, float h, Color color)
+        // 节点角上的小签
+        public static Label Tag(string text, string tone)
+        {
+            var l = new Label(text) { pickingMode = PickingMode.Ignore };
+            l.style.color = (Color)ShellColors.Tone(tone);
+            return l;
+        }
+
+        public static VisualElement PixelLine(float x, float y, float w, float h, Color color)
         {
             var el = new VisualElement { pickingMode = PickingMode.Ignore };
             el.style.position = Position.Absolute;

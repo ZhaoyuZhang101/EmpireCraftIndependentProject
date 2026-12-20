@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/GentrySystem.Kin.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Clans/GentrySystem.Kin.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -47,14 +47,7 @@ public static partial class GentrySystem
     // 族众已经包含入谱在世族人；未逐人入谱的部分不能重复相加。
     public static int UnrecordedMembers(SpecificClan clan, int named) => Mathf.Max(0, Members(clan, named) - named);
 
-    public static City MemberCity(PersonalClanIdentity person)
-    {
-        if (person == null) return null;
-        City city = person.is_virtual
-            ? person.virtual_city_id > 0 ? EmpireWorld.Current?.CityByKey(person.virtual_city_id) : null
-            : person._actor?.City;
-        return city?.Record == null || city.IsGone() ? null : city;
-    }
+    public static City MemberCity(PersonalClanIdentity person) => person == null ? null : PersonView.Of(person).City;
 
     // 逐人记录的按现居城市；未逐人记谱的族众按郡望计。无有效地点的保留在未详行，不丢数。
     public static List<(City city, int recorded, int unrecorded)> PopulationPlaces(SpecificClan clan,
@@ -116,12 +109,15 @@ public static partial class GentrySystem
         {
             if (person.is_virtual)
             {
-                if (!string.IsNullOrEmpty(person.officeName)) count += 0.5f;
+                // 纯净地图下任上的纯数据官员、城主照实体算(在哪见 Post)；谱上只记着官名的(多是退职的)照旧算半人
+                City post = Post(PersonView.Of(person));
+                if (post != null) count += IsCapital(post) ? 1f : 0.5f;
+                else if (!string.IsNullOrEmpty(person.officeName)) count += 0.5f;
                 continue;
             }
             Person actor = person._actor;
             if (actor?.Record == null || actor.IsGone() || !actor.Alive ||
-                !(actor.IsOnOffice() || actor.IsCityLeader() || actor.IsRuler())) continue;
+                !(actor.IsOnOffice() || actor.IsCityLeader() || actor.IsRulerPerson())) continue;
             count += IsCapital(actor.City) ? 1f : 0.5f;
         }
         return count;
@@ -140,7 +136,7 @@ public static partial class GentrySystem
     private static void UpdateKin(SpecificClan clan, City seat, int named)
     {
         float kin = clan.gentry_kin;
-        if (!clan.gentry || seat == null)
+        if (!IsLanded(clan) || seat == null)
         {
             if (kin > named) kin -= Mathf.Max(1f, (kin - named) * KinDisperse);
             clan.gentry_kin = kin > named ? kin : 0f;
@@ -166,18 +162,13 @@ public static partial class GentrySystem
     public static float Influence(IEnumerable<SpecificClan> clans) => clans.Sum(clan => Influence(clan));
 
     // 谱上的人死尽而族众还在、等着远支入谱的世家：绝户田不放(见 LandEconomySystem.ReleaseExtinctLand)
-    public static bool KeepsLand(SpecificClan clan) => clan != null && clan.gentry && clan.gentry_kin >= KinRevive;
+    public static bool KeepsLand(SpecificClan clan) => IsLanded(clan) && clan.gentry_kin >= KinRevive;
 
     // 本宗凋尽而族众还在：族中远支记一人入谱为宗子(见 VirtualGenealogySystem.RecordKinsman)
     private static bool Revive(SpecificClan clan)
     {
-        if (clan.gentry_kin < KinRevive || !CityPopulationSystem.AbstractPopulationEnabled) return false;
-        City seat = Seat(clan);
-        if (seat == null) return false;
-        PersonalClanIdentity head = VirtualGenealogySystem.RecordKinsman(clan, seat);
+        PersonalClanIdentity head = RecordHead(clan);
         if (head == null) return false;
-        // 只是把已有族众中的一人记入族谱，族众总数不变。
-        clan.extinct_since = -1d;
         string text = string.Format(LM.Get("gentry_kin_revive_history"), JunWang(clan), head.name);
         NoteClan(clan, "clan_history_gentry_adopt", text);
         LogService.LogInfo("[EmpireCraft][世家] " + text);
@@ -191,7 +182,7 @@ public static partial class GentrySystem
     // 兼并：郡望之城开了土地买卖，族众越多占田越多
     private static void Annex(SpecificClan clan, City seat)
     {
-        if (!clan.gentry || seat?.Realm == null || clan.gentry_kin <= 0f || !CityPopulationSystem.AbstractPopulationEnabled ||
+        if (!IsLanded(clan) || seat?.Realm == null || clan.gentry_kin <= 0f || !CityPopulationSystem.AbstractPopulationEnabled ||
             !LandEconomySystem.IsLandMarketOpen(seat.Realm)) return;
         float people = Mathf.Max(1f, CityPopulationSystem.GetBackgroundTotal(seat));
         float target = Mathf.Min(AnnexCap, 100f * clan.gentry_kin * AnnexPerKin / people);
@@ -216,7 +207,7 @@ public static partial class GentrySystem
     public static int ShelteredBy(SpecificClan clan)
     {
         City seat = Seat(clan);
-        if (clan == null || !clan.gentry || seat == null) return 0;
+        if (!IsLanded(clan) || seat == null) return 0;
         float people = CityPopulationSystem.GetBackgroundTotal(seat);
         return Mathf.RoundToInt(people * Mathf.Min(ShelterCap, ShelterOf(clan, seat, people)));
     }
@@ -266,7 +257,7 @@ public static partial class GentrySystem
             List<PersonalClanIdentity> living = clan.LivingPeople;
             if (living.Count == 0) continue;
             City seat = FindSeat(clan, living);
-            Empire realm = RealmOf(seat);
+            Empire realm = EmpireOf(seat);
             if (realm == null || !Huaxia(seat)) continue;
             candidates.Add((clan, seat, realm, Standing(living), living.Count));
         }
@@ -279,11 +270,15 @@ public static partial class GentrySystem
                 Mathf.Max(SeedMin, empire.countCities() / SeedCitiesPer));
             if (quota <= 0) continue;
             var picks = candidates.Where(entry => entry.realm == empire).OrderByDescending(entry => entry.score)
-                .ThenByDescending(entry => entry.named).Take(quota).ToList();
+                .ThenByDescending(entry => entry.named)
+                // 同源各支只立一家
+                .GroupBy(entry => entry.clan.SurnameRoot()?.id ?? entry.clan.id).Select(house => house.First()).Take(quota).ToList();
             for (int i = 0; i < picks.Count; i++)
             {
                 SpecificClan clan = picks[i].clan;
                 clan.gentry = true;
+                clan.gentry_local = false;
+                clan.gentry_revision = HouseRevision;
                 clan.gentry_assessed = true;
                 clan.gentry_pedigree = Mathf.Max(clan.gentry_pedigree, SeedPedigree[Mathf.Min(i, SeedPedigree.Length - 1)]);
                 clan.gentry_since = now;
@@ -311,7 +306,7 @@ public static partial class GentrySystem
             Person actor = person.is_virtual ? null : person._actor;
             if (actor?.Record != null && !actor.IsGone() && actor.Alive)
             {
-                if (actor.IsRuler()) score += 12f;
+                if (actor.IsRulerPerson()) score += 12f;
                 else if (actor.IsOnOffice()) score += 6f;
                 else if (actor.IsCityLeader()) score += 4f;
                 if (actor.HasHonoraryPeerage()) score += 6f;
@@ -319,7 +314,10 @@ public static partial class GentrySystem
             }
             else
             {
-                if (!string.IsNullOrEmpty(person.officeName)) score += 3f;
+                // 纯数据的君主(见 KingdomRulers)同实体的君主；纯数据的在任官员、城主(纯净地图)同实体的在任官；谱上只记着官名的照旧
+                if (KingdomRulers.Active && PersonView.Of(person).IsKing) score += 12f;
+                else if (Serving(person)) score += 6f;
+                else if (!string.IsNullOrEmpty(person.officeName)) score += 3f;
                 score += 5f * (person.ownedTitleNames?.Count ?? 0);
             }
             if (!string.IsNullOrEmpty(person.prince_title)) score += 6f;

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CourtSystem.Divine.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/CourtSystem.Divine.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -39,7 +39,6 @@ public static partial class CourtSystem
         return null;
     }
 
-#if EC_PENDING
     public static bool GodPropose(Empire empire, FixedFaction faction, TemporaryFaction claim)
     {
         if (CannotGodPropose(empire, faction, claim) != null) return false;
@@ -61,11 +60,9 @@ public static partial class CourtSystem
         ParliamentBillSystem.Propose(empire, faction, claim);
         return true;
     }
-#endif
 
     // 能不能改由神力指定目标来发起(用户 2026-11-11 "这里在发起诉求时应该给个目标")：这条决议的目标规则在数据里(ClaimRules.json 的 target)，
     // 别的门槛都过了(只差朝廷自己挑不出目标也行)，而且候选里有能选的
-#if EC_PENDING
     public static bool CanPickTarget(Empire empire, FixedFaction faction, TemporaryFaction claim)
     {
         if (claim == null || !claim.CanDesignate) return false;
@@ -73,11 +70,28 @@ public static partial class CourtSystem
         if (blocked != null && blocked != "court_god_propose_condition") return false;
         return claim.HasSelectableTarget();
     }
-#endif
+
+    // 在任的官替本派把一条诉求递上去(手机终端扮演官员，见 TerminalHost.OfficialBill)：门槛同 GodPropose，朝堂记事写上奏的人
+    public static bool OfficialPropose(Empire empire, FixedFaction faction, TemporaryFaction claim, string who)
+    {
+        if (CannotGodPropose(empire, faction, claim) != null) return false;
+        if (!Applies(empire))
+        {
+            ParliamentBillSystem.Propose(empire, faction, claim);
+            return true;
+        }
+        CourtState state = State(empire);
+        double now = GameClock.Now;
+        state.memorial = new CourtMemorial
+        {
+            claim = claim.type.ToString(), proposer = faction.GetID(), stage = 0, stage_time = now - StageMonths * 1d, proposed = now
+        };
+        Log(state, "court_log_official_propose", who, faction.Name, IssueName(claim.type, empire));
+        return true;
+    }
 
     // 指定目标发起(target 为 null = 让朝廷自己挑)：指定的目标记在决议上，从上奏到施行都照它(见 TemporaryFaction.Designate)。
     // 没递上去、议会当场表决没开跑的，指定作废
-#if EC_PENDING
     public static bool GodPropose(Empire empire, FixedFaction faction, TemporaryFaction claim, ClaimTargetOption target)
     {
         if (claim == null) return false;
@@ -87,7 +101,6 @@ public static partial class CourtSystem
         if (!proposed || !Applies(empire) && !claim.IsStarted()) claim.ClearDesignated();
         return proposed;
     }
-#endif
 
     #endregion
 
@@ -164,7 +177,6 @@ public static partial class CourtSystem
     #region 强制推进(用户 2026-11-11 "如果有正在推的议题也应该允许玩家强制推进")
 
     // 神力推进一步：不等时日，照常结算眼下这一步(上奏→票拟、票拟→廷议、廷议→批红按天平掷、留中→再批)；施行中的加三成进度
-#if EC_PENDING
     public static bool GodAdvance(Empire empire)
     {
         CourtState state = State(empire);
@@ -193,7 +205,6 @@ public static partial class CourtSystem
                 return GodHasten(claim, HastenShare);
         }
     }
-#endif
 
     public const float HastenShare = 0.3f;
 

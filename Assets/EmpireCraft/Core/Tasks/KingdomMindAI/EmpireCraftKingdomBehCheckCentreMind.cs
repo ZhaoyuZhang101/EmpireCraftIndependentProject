@@ -11,7 +11,7 @@ public class EmpireCraftKingdomBehCheckCentreMind: GameAIKingdomMindBase
 
     public override BehResult Execute(Realm pKingdom)
     {
-        if (!pKingdom.HasRuler()) return BehResult.Continue;
+        if (!EmpireCraft.Core.KingdomRulers.HasRulerPerson(pKingdom)) return BehResult.Continue;
         var regime = pKingdom.GetRegime();
         var centreMind = regime?.CentreMind;
         if (centreMind == null) return BehResult.Continue;

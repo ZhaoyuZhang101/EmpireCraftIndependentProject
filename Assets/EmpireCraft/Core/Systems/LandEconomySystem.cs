@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/LandEconomySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Livelihood/LandEconomySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -150,7 +150,6 @@ public static class LandEconomySystem
         if (population != null) population.background_landless = 0f;
     }
 
-#if EC_PENDING
     public static void UpdateCity(City city)
     {
         if (city == null || city.IsGone() || city.Realm == null || city.Realm.IsGone()) return;
@@ -189,7 +188,6 @@ public static class LandEconomySystem
                 TryStartPeasantLandRebellion(city, landlessRatio);
         }
     }
-#endif
 
     public static CityLandReport GetReport(City city)
     {
@@ -355,7 +353,7 @@ public static class LandEconomySystem
             Realm origin = EmpireWorld.Current?.RealmByKey(warData.peasant_land_rebellion_origin_kingdom_id);
             Empire originEmpire = origin?.GetEmpire();
             if (originEmpire != null && originEmpire != rebel.GetEmpire())
-                originEmpire.RecordHistory(directContent: victory, actorId: rebel.Ruler?.Key ?? -1L,
+                originEmpire.RecordHistory(directContent: victory, actorId: rebel.RulerPerson().Id,
                     kingdomId: rebel.Key);
             EmpireCraft.Core.TranslateHelper.LogEventMessage(victory, rebel);
         }
@@ -453,7 +451,7 @@ public static class LandEconomySystem
     {
         List<Person> list = members.ToList();
         if (list.Count == 0) return false;
-        int privileged = list.Count(actor => actor.IsOnOffice() || actor == actor.Realm?.Ruler ||
+        int privileged = list.Count(actor => actor.IsOnOffice() || actor.IsRulerPerson() ||
                                              actor.GetOrCreate().socialClass == SocialClass.Noble);
         return privileged * 2 > list.Count;
     }
@@ -873,7 +871,7 @@ public static class LandEconomySystem
         Empire empire = city.Realm?.GetEmpire();
         if (empire == null || empire.IsGone() || empire.IsArchived()) return;
         long founderId = empire.data.dynasty_founder_actor_id;
-        bool founderReigning = founderId > 0 && empire.Emperor?.Key == founderId;
+        bool founderReigning = founderId > 0 && empire.EmperorPerson.Id == founderId;
         if (!empire.InFoundingGrace && !founderReigning) return;
         string key = empire.Key + ":" + founderId;
         CityExtension.CityExtraData data = EnsureData(city);
@@ -926,10 +924,8 @@ public static class LandEconomySystem
         RebellionLandlessThreshold - Mathf.Min(0.08f, HarshRuleSystem.GetRealmBurden(city?.Realm) / 750f);
 
     // 苛政民变的城市土地兼并严重时，改为农民土地起义(见 HarshRuleSystem)
-#if EC_PENDING
     public static bool TryStartPeasantLandRebellion(City city) =>
         city != null && !city.IsGone() && TryStartPeasantLandRebellion(city, CalculateLandlessPopulationRatio(city));
-#endif
 
     internal static bool CanStartPeasantLandUprising(City city, float ratio) => city != null && !city.IsGone() &&
         city.Realm != null && !city.Realm.IsGone() && city != city.Realm.Capital &&
@@ -938,7 +934,6 @@ public static class LandEconomySystem
         ratio >= EffectiveRebellionThreshold(city) &&
         (!city.Realm.GetWars().Any() || DynasticCycleSystem.InCrisis(city.Realm.GetEmpire()));
 
-#if EC_PENDING
     private static bool TryStartPeasantLandRebellion(City city, float ratio)
     {
         if (!CanStartPeasantLandUprising(city, ratio)) return false;
@@ -946,16 +941,16 @@ public static class LandEconomySystem
         CityExtension.CityExtraData data = EnsureData(city);
         if (data.last_land_rebellion_timestamp >= 0d &&
             GameClock.YearsSince(data.last_land_rebellion_timestamp) < RebellionCooldownYears) return false;
-        Person leader = city.People?.Where(actor => IsLivingResident(actor) && IsAgrarianCommoner(actor) &&
+        PersonView leader = PersonView.Of(city.People?.Where(actor => IsLivingResident(actor) && IsAgrarianCommoner(actor) &&
                                                   actor.CanFoundCivKingdom())
-            .OrderByDescending(actor => actor.Renown).FirstOrDefault();
-        // 无小人模式：城里没有农民实体，从背景人口里生成带头的人
-        leader ??= CityPopulationSystem.SpawnRebelLeader(city);
-        if (leader == null) return false;
+            .OrderByDescending(actor => actor.Renown).FirstOrDefault());
+        // 无小人模式：城里没有农民实体，从背景人口里出带头的人(纯净地图下记一位新人入谱，不生成实体，按人立国，见 RoleRecruit)
+        if (!leader.Exists) leader = RoleRecruit.Rebel(city);
+        if (!leader.Exists) return false;
         Realm origin = city.Realm;
         RebellionCauseData rebellionCause = RebellionSystem.Capture(origin, city, "rebellion_reason_land",
             string.Format(LM.Get("land_rebellion_cause"), city.GetCityName(), ratio * 100f));
-        Realm rebel = city.MakeOwnRealm(leader, rebellion: true);
+        Realm rebel = KingdomFounding.Found(city, leader, rebellion: true);
         if (rebel == null) return false;
         if (!rebel.StartLocalRebelling(EmpireWarType.地方叛乱))
         {
@@ -982,17 +977,13 @@ public static class LandEconomySystem
         EmpireCraft.Core.TranslateHelper.LogEventMessage(history, origin);
         return true;
     }
-#endif
 
     // 饥民起义(连年饥荒，见 FamineUnrestSystem)：照农民起义的流程，但不看无地比例，打仗时照样会起
-#if EC_PENDING
     public static bool TryStartFamineRebellion(City city, int years) => StartFamineRebellion(city, years, false) != null;
-#endif
 
     // disaster：受中灾、大灾(见 DisasterSystem)、赈灾后仍在饥荒的城——冷却减为五年，起因写灾名，烈度中灾 +0.1、大灾 +0.2。
     // 饥民军烈度再乘民怨系数 0.8 + 民怨/100(用户 2026-10-26 "饥民军规模 = 基础 × 民怨系数"，见 FamineUnrestSystem.FervorFactor)，
     // 仍受每城义军上限(见 RebellionStartupService)。返回饥民军，没起成返回空
-#if EC_PENDING
     public static Realm StartFamineRebellion(City city, int years, bool disaster)
     {
         if (city == null || city.IsGone() || city.Realm == null || city.Realm.IsGone() || city == city.Realm.Capital ||
@@ -1002,11 +993,12 @@ public static class LandEconomySystem
         int cooldown = disaster ? DisasterRebellionCooldownYears : RebellionCooldownYears;
         if (data.last_land_rebellion_timestamp >= 0d &&
             GameClock.YearsSince(data.last_land_rebellion_timestamp) < cooldown) return null;
-        Person leader = city.People?.Where(actor => IsLivingResident(actor) && IsAgrarianCommoner(actor) &&
+        PersonView leader = PersonView.Of(city.People?.Where(actor => IsLivingResident(actor) && IsAgrarianCommoner(actor) &&
                                                   actor.CanFoundCivKingdom())
-            .OrderByDescending(actor => actor.Renown).FirstOrDefault();
-        leader ??= CityPopulationSystem.SpawnRebelLeader(city);
-        if (leader == null) return null;
+            .OrderByDescending(actor => actor.Renown).FirstOrDefault());
+        // 城里没有农民实体：纯净地图下记一位新人入谱带头(不生成实体，按人立国，见 RoleRecruit)
+        if (!leader.Exists) leader = RoleRecruit.Rebel(city);
+        if (!leader.Exists) return null;
         Realm origin = city.Realm;
         // 民怨、灾级在分城之前读(分出去以后本城就不归原国了)
         float grievance = FamineUnrestSystem.FervorFactor(origin);
@@ -1015,7 +1007,7 @@ public static class LandEconomySystem
             ? string.Format(LM.Get("disaster_rebellion_cause"), city.GetCityName(), DisasterSystem.KindName(city), years)
             : string.Format(LM.Get("famine_rebellion_cause"), city.GetCityName(), years);
         RebellionCauseData rebellionCause = RebellionSystem.Capture(origin, city, "rebellion_reason_famine", cause);
-        Realm rebel = city.MakeOwnRealm(leader, rebellion: true);
+        Realm rebel = KingdomFounding.Found(city, leader, rebellion: true);
         if (rebel == null) return null;
         if (!rebel.StartLocalRebelling(EmpireWarType.地方叛乱))
         {
@@ -1042,12 +1034,10 @@ public static class LandEconomySystem
         EmpireCraft.Core.TranslateHelper.LogEventMessage(cause, origin);
         return rebel;
     }
-#endif
 
     // 饥民合流(用户 2026-10-26 "灾荒叛乱接壤的联合叛乱，不接壤各自起事")：接壤的连荒城开城投奔饥民军，就地武装义军。
     // 门槛同起事(不是都城、能起事)，不看冷却；入伙后本城记起事冷却。announce：逐城报一笔(年度入伙)，
     // 起事当年成片合流由 FamineUnrestSystem 合报一笔
-#if EC_PENDING
     public static bool JoinFamineRebellion(City city, Realm rebel, bool announce)
     {
         if (city?.Record == null || city.IsGone() || rebel == null || rebel.IsGone()) return false;
@@ -1109,15 +1099,16 @@ public static class LandEconomySystem
         }
         return false;
     }
-#endif
 
-    private static void RecordRebellionHistory(Realm kingdom, string content, Person actor = null)
+    // 带头的人按人记(纯净地图下多是新入谱、没有实体的人，见 RoleRecruit)
+    private static void RecordRebellionHistory(Realm kingdom, string content, PersonView actor = default)
     {
         Empire empire = kingdom?.GetEmpire();
         if (empire != null)
-            empire.RecordHistory(directContent: content, actorId: actor?.Key ?? kingdom.Ruler?.Key ?? -1L,
+            empire.RecordHistory(directContent: content, actorId: actor.Exists ? actor.Id : kingdom.RulerPerson().Id,
                 kingdomId: kingdom.Key);
-        (actor ?? kingdom?.Ruler)?.RecordPersonalHistory(content, "peasant_land_rebellion");
+        if (actor.Exists) actor.Note(content, "peasant_land_rebellion");
+        else if (kingdom.RulerPerson() is { Exists: true } lord) lord.Note(content, "peasant_land_rebellion");
     }
 
     // 某宗族在这座城占的私田(点数，同土地买卖的口径)；内帑的皇庄用(见 PrivyPurse)
@@ -1164,10 +1155,11 @@ public static class LandEconomySystem
 
     private static string GetCrownName(City city)
     {
-        Person ruler = city?.Realm?.GetEmpire()?.Emperor ?? city?.Realm?.Ruler;
-        return ruler == null
+        Realm realm = city?.Realm;
+        PersonView ruler = realm?.GetEmpire() is Empire empire && empire.HasEmperorPerson() ? empire.EmperorPerson : realm.RulerPerson();
+        return !ruler.Exists
             ? LM.Get("city_land_crown")
-            : string.Format(LM.Get("city_land_crown_holder"), ruler.FullName());
+            : string.Format(LM.Get("city_land_crown_holder"), ruler.Name);
     }
 
     private static float GetCrownShare(City city)

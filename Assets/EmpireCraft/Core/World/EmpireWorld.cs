@@ -146,7 +146,7 @@ namespace EmpireCraft.Core
         public byte[] PendingPortedState;
         public void Activate()
         {
-            if(!ReferenceEquals(Current,this))WorldSwitch.Leaving(this);
+            if(!ReferenceEquals(Current,this)){EmpireSimulation.Finish();WorldSwitch.Leaving(this);}
             DispatchNeedsActivation=true;
             Current=this;ModClass.EMPIRE_MANAGER=Empires;ModClass.KINGDOM_TITLE_MANAGER=Titles;ModClass.IS_CLEAR=false;
             if(PendingPortedState!=null){var state=PendingPortedState;PendingPortedState=null;PortedSave.Restore(this,state);}

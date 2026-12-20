@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/Data/CourtState.cs @ e770dbbe. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/Data/CourtState.cs @ 2965dd88. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 
@@ -31,6 +31,74 @@ public sealed class CourtState
     public global::System.Collections.Generic.List<long> crisis_rebels = new();
     // 议立新君(见 SuccessionCouncilSystem)：皇位空缺、身后无子孙时朝廷议立的进程
     public CourtSuccession succession;
+    // 局势(见 FactionStanceSystem)：上一年本朝的城数(失地、得地)与连着打仗的年数；旧档 -1 / 0
+    public int last_city_count = -1;
+    public int war_years;
+    // 清议(士林舆论，见 QingyiSystem)：0~100，旧档 -1 读作 50
+    public float qingyi = -1f;
+    // 待皇帝定夺的朝堂之事(丁忧要不要夺情、死谏伏阙怎么处置)，一次一件
+    public CourtAffair affair;
+    // 去官守制的人(服阕起复用)
+    public List<CourtMourner> mourners = new();
+    // 起居注(见 QingyiSystem.Diary)：本朝皇帝在位以来记下的过失；换了皇帝从头记
+    public List<CourtDiaryEntry> diary = new();
+    public long diary_emperor = -1L;
+    // 文字狱之后士林寒心到何时(世界时间)
+    public double chill_until = -1d;
+    // 致仕在籍的老臣(起复用，见 QingyiSystem.Elders)
+    public List<CourtRetiree> retirees = new();
+    // 密折之制行用中
+    public bool mizhe;
+    public double mizhe_since = -1d;
+}
+
+public sealed class CourtRetiree
+{
+    public long actor = -1L;
+    public long kin = -1L;
+    public string name = "";
+    public string office = "";
+    public long office_id = -1L;
+    public string faction = "";
+    public double since = -1d;
+}
+
+public sealed class CourtDiaryEntry
+{
+    public double time;
+    public string text = "";
+    // 皇帝看过了(观起居注之后)
+    public bool seen;
+    // 被删改掉了(不再算进谥法)
+    public bool struck;
+}
+
+// 待定夺的朝堂之事(见 QingyiSystem)：mourning 丁忧 / sijian 死谏 / fuque 伏阙
+public sealed class CourtAffair
+{
+    public string kind = "";
+    public double since = -1d;
+    // 当事人：丁忧的官员、领头谏诤的言官
+    public long actor = -1L;
+    public long kin = -1L;
+    public string name = "";
+    // 丁忧：任上的官职、亡故的是父还是母
+    public long office = -1L;
+    public bool mother;
+    // 死谏伏阙：所争的诉求、领头一派
+    public string claim = "";
+    public string faction = "";
+    // 文字狱：告发的一派
+    public string accuser = "";
+}
+
+public sealed class CourtMourner
+{
+    public long actor = -1L;
+    public long kin = -1L;
+    public string name = "";
+    public long office = -1L;
+    public double until = -1d;
 }
 
 public sealed class CourtSuccession
@@ -79,6 +147,10 @@ public sealed class CourtFactionState
     // 本年掣肘力度(0~0.6)：拖慢正在施行的奏议
     public float obstruction;
     public string ally = "";
+    // 战和倾向(-100 主和 ~ 100 主战，见 FactionStanceSystem)；上回转宗的时间(学说派转向，见 CliqueSystem.TryTurn)
+    public float lean;
+    public bool lean_seeded;
+    public double last_turn = -1d;
     // 学说朋党投靠的阶级派系(见 CliqueSystem.Patron)：廷议时互相声援；patron_locked 为玩家手动指定，不再自动改投
     public string patron = "";
     public bool patron_locked;

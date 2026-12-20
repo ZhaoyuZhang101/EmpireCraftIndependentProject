@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ClaimTargetRules.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Factions/ClaimTargetRules.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -17,6 +17,9 @@ public sealed class ClaimTargetOption
     public Realm Realm;
     public City City;
     public Person Person;
+    // 人物候选还没落成(族谱里在世、地图上没有实体的虚拟族人)：Person 为空、记族谱人。列名单时不落成，按族谱与人物表
+    // (PersonView)判规则、显示；真正选中、交付执行前才落成这一位(见 ClaimTargetRules.Deliver)
+    public PersonalClanIdentity Identity;
     public KingdomTitle Title;
     public Religion Religion;
     public bool Selectable = true;
@@ -24,19 +27,39 @@ public sealed class ClaimTargetOption
     public string Why = "";
     // 名单中间那一列(国力比、城数、人口、年岁、信众占比)与它的颜色
     public string Figure = "";
-    public string FigureHex = "#F2EEE2";
+    public string FigureHex = "#E6E0D0";
     // 朝廷自己挑时的分
     public float Score;
+    // 还没落成的族谱人：有的规则按族谱判不准(如族谱记的城没了，落成时另找城，归哪国说不定)，先算过关、落成后照实体复核
+    public bool RecheckOnRealize;
+    // 落成后照实体再判一遍(这一池的门槛连同 PassActor 各条)：不合格的当场并回人口
+    internal Func<Person, bool> FitOnRealize;
+    private long _personId;
+
+    // 还没落成的族谱人
+    public bool Unrealized => Type == EntityKind.Person && Person == null && Identity != null;
+
+    // 还没落成的族谱人的编号：人物表的编号(取自原版人物编号池，与地图上的人不重，见 People)，列名单时记下、不再变
+    private long PersonId
+    {
+        get
+        {
+            if (_personId == 0L) _personId = Identity == null ? -1L : PersonView.Of(Identity).Id;
+            return _personId;
+        }
+    }
+
+    internal void KeepPersonId(long id) => _personId = id;
 
     public long Id => Type == EntityKind.Realm ? Realm?.Key ?? -1L
         : Type == EntityKind.City ? City?.Key ?? -1L
-        : Type == EntityKind.Person ? Person?.Key ?? -1L
+        : Type == EntityKind.Person ? Person?.Key ?? PersonId
         : Type == EntityKind.Religion ? Religion?.Key ?? -1L
         : Title?.Key ?? -1L;
 
     public string Name => Type == EntityKind.Realm ? Realm?.GetKingdomName()
         : Type == EntityKind.City ? City?.GetCityName()
-        : Type == EntityKind.Person ? Person?.FullName()
+        : Type == EntityKind.Person ? Person?.FullName() ?? (Identity != null ? PersonView.Of(Identity).Name : null)
         : Type == EntityKind.Religion ? Religion?.data?.name
         : Title?.data?.name;
 
@@ -46,6 +69,17 @@ public sealed class ClaimTargetOption
     public static ClaimTargetOption Of(City city, string why = "") => new() { Type = EntityKind.City, City = city, Why = why ?? "" };
 
     public static ClaimTargetOption Of(Person actor, string why = "") => new() { Type = EntityKind.Person, Person = actor, Why = why ?? "" };
+
+    // 还没落成的族谱人(决议自带的候选也可以这样列，选中了才落成)
+    public static ClaimTargetOption Of(PersonalClanIdentity person, string why = "") =>
+        new() { Type = EntityKind.Person, Identity = person, Why = why ?? "" };
+
+    // 落成后的同一候选(编号换成实体的)
+    internal ClaimTargetOption RealizedAs(Person actor) => new()
+    {
+        Type = EntityKind.Person, Person = actor, Identity = Identity, Selectable = Selectable, Why = Why, Figure = Figure,
+        FigureHex = FigureHex, Score = Score
+    };
 
     public static ClaimTargetOption Of(KingdomTitle title, string why = "") =>
         new() { Type = MetaTypeExtension.KingdomTitle, Title = title, Why = why ?? "" };
@@ -63,7 +97,8 @@ public sealed class ClaimTargetOption
 //                      war_opponents 本朝作主战方的战争里对面的主战国；members 本朝的成员国(行政区、封国)；
 //                      realm 本朝各国连同朝廷；border_foreign 与本朝接壤的外国
 //             city：   core_cities 朝廷直辖的城
-//             actor：  heir_candidates 储君人选；emperor_siblings 皇帝的兄弟(已在图上的)
+//             actor：  heir_candidates 储君人选；emperor_siblings 皇帝的兄弟(已在图上的，连同族谱里成年的虚拟兄弟)。
+//                      族谱里的虚拟族人列名单时不落成(按族谱判规则)，选中交付时才落成那一位(见 CollectActors、Deliver)
 //             各种类： builtin 决议自带的候选(判断太专门、写在各决议代码里的，见 TemporaryFaction.BuiltinCandidates；
 //                      数据里照样可以再叠规则、加分)
 //   rules   逐条都要过(写在前面的先看)；过不了的在选择窗口里灰着、写哪条没过。名字见 PassKingdom / PassCity / PassActor
@@ -108,7 +143,7 @@ public static class ClaimTargetRules
         public List<ClaimTargetOption> Builtin => _builtin ??= Claim.BuiltinCandidates() ?? new List<ClaimTargetOption>();
     }
 
-    private const string Green = "#65D66E", Gold = "#F3C34A", Red = "#FF6666";
+    private const string Green = "#7DB86A", Gold = "#E8BC55", Red = "#D0604C";
     private static Dictionary<string, List<Spec>> _specs;
     private static readonly HashSet<string> Reported = new();
 
@@ -193,7 +228,6 @@ public static class ClaimTargetRules
         Specs.TryGetValue(type.ToString(), out List<Spec> specs) && specs.Any(spec => spec.BuiltinAuto);
 
     // 全部候选(连同不可选的与原因)：选择窗口用
-#if EC_PENDING
     public static List<ClaimTargetOption> Options(TemporaryFaction claim)
     {
         var result = new List<ClaimTargetOption>();
@@ -202,10 +236,8 @@ public static class ClaimTargetRules
         foreach (Spec spec in specs) Collect(context, spec, ModeAll, result);
         return result;
     }
-#endif
 
     // 有没有可选的(神力能不能指定)：探到一个就停，不算名单上的数
-#if EC_PENDING
     public static bool AnySelectable(TemporaryFaction claim)
     {
         Context context = Build(claim, out List<Spec> specs);
@@ -218,10 +250,10 @@ public static class ClaimTargetRules
         }
         return false;
     }
-#endif
 
-    // 朝廷自己挑：先看前一条 target，没有可选的再看后一条；都没有返回 null
-#if EC_PENDING
+    // 朝廷自己挑：先看前一条 target，没有可选的再看后一条；都没有返回 null。
+    // 挑中的是还没落成的族谱人：只是看看(Previewing)照样交出去、不落成；否则这时才落成他一位，复核不过的并回人口、
+    // 照分数往下换一位(见 Deliver)，这一条都不成再看后一条
     public static ClaimTargetOption Auto(TemporaryFaction claim)
     {
         Context context = Build(claim, out List<Spec> specs);
@@ -234,11 +266,64 @@ public static class ClaimTargetRules
             ClaimTargetOption best = null;
             foreach (ClaimTargetOption option in found)
                 if (best == null || option.Score > best.Score) best = option;
-            if (best != null) return best;
+            if (best == null) continue;
+            // 施行时才落成的决议(分封，见 TemporaryFaction.DefersUnitTarget)交付时也不落成
+            if (!best.Unrealized || Previewing || claim.DefersUnitTarget) return best;
+            // 分一样高的取靠前的(同上面挑 best)：稳定排序，best 排在最前
+            ClaimTargetOption delivered = Deliver(best, found.OrderByDescending(option => option.Score).ToList());
+            if (delivered != null) return delivered;
         }
         return null;
     }
-#endif
+
+    // 只是看看：选目标窗口标"朝廷会挑谁"、判能不能递上去时包一层(会走到 CheckCondition → Auto)，
+    // 朝廷挑中还没落成的族谱人也不落成(分封自带的挑法也看它，见 TempFac_分封)
+    [ThreadStatic] private static int _previewing;
+
+    public static bool Previewing => _previewing > 0;
+
+    public static T Preview<T>(Func<T> look)
+    {
+        _previewing++;
+        try
+        {
+            return look();
+        }
+        finally
+        {
+            _previewing--;
+        }
+    }
+
+    // 一次交付至多落成几人(落成复核不过的都已并回人口)
+    private const int MaxRealize = 3;
+
+    // 交付执行前落成：picked 是还没落成的族谱人时落成他，落成后照实体规则复核(这一池的门槛连同 PassActor 各条)，
+    // 不合格的当场并回人口(同 KinRoster.Realize)，再按 order 的先后往下换一位(地图上的人原样取)。
+    // picked 本来就在地图上的原样返回；都不成返回 null。神力指定(选目标窗口点确定)、朝廷自己挑中(Auto)交付前都走这里
+    public static ClaimTargetOption Deliver(ClaimTargetOption picked, IEnumerable<ClaimTargetOption> order)
+    {
+        if (picked == null || !picked.Unrealized) return picked;
+        int realized = 0;
+        var tried = new HashSet<ClaimTargetOption>();
+        foreach (ClaimTargetOption option in Enumerable.Repeat(picked, 1).Concat(order ?? Enumerable.Empty<ClaimTargetOption>()))
+        {
+            if (option == null || option.Type != EntityKind.Person || !option.Selectable || !tried.Add(option)) continue;
+            if (!option.Unrealized)
+            {
+                Person actor = option.Person;
+                if (actor?.Record != null && !actor.IsGone() && actor.Alive) return option;
+                continue;
+            }
+            bool wasVirtual = KinRoster.Virtual(option.Identity);
+            if (wasVirtual && realized >= MaxRealize) continue;
+            if (wasVirtual) realized++;
+            Person body = KinRoster.RealizeFirst(new[] { option.Identity },
+                option.FitOnRealize ?? (actor => actor?.Record != null && !actor.IsGone() && actor.Alive), 1);
+            if (body != null) return option.RealizedAs(body);
+        }
+        return null;
+    }
 
     private static Context Build(TemporaryFaction claim, out List<Spec> specs)
     {
@@ -258,7 +343,6 @@ public static class ClaimTargetRules
     // ModeProbe：只收过关的(不看 auto_rules)，收到第一个就停
     private const int ModeAll = 0, ModeAuto = 1, ModeProbe = 2;
 
-#if EC_PENDING
     private static void Collect(Context c, Spec spec, int mode, List<ClaimTargetOption> result)
     {
         try
@@ -274,7 +358,6 @@ public static class ClaimTargetRules
                 LogService.LogWarning($"[EmpireCraft][诉求目标] {c.Claim.type} 列候选出错: {exception}");
         }
     }
-#endif
 
     // 决议自带的候选里这一种类的(见 TemporaryFaction.BuiltinCandidates)
     private static IEnumerable<ClaimTargetOption> BuiltinOf(Context c, EntityKind kind) =>
@@ -443,7 +526,7 @@ public static class ClaimTargetRules
             case "needs_assimilation": return CultureService.AdministrationNeedsCulturalAssimilation(k, c.Culture);
             case "other_religion": return k.Religion != c.Empire.Religion;
             // 封建帝国的诸侯
-            case "has_king": return k.HasRuler();
+            case "has_king": return k.HasRulerPerson();
             case "secular_prince": return HolyRomanSystem.SecularPrince(k);
             case "diplomacy_locked": return k.GetRegime() is Regime locked && !locked.IsAllowDiplomacy();
             case "diplomacy_free": return k.GetRegime() is Regime free && free.IsAllowDiplomacy();
@@ -455,7 +538,7 @@ public static class ClaimTargetRules
             case "at_peace": return !k.GetWars().Any();
             case "no_enemies": return !k.HasEnemies();
             case "renown_enough": return c.Claim.OwnEnoughRenown(k);
-            case "king_defiant": return (k.Ruler?.GetViolateValue() ?? 0) >= 90;
+            case "king_defiant": return RulerDefiance(k) >= 90;
             // 政教合一的成员(教会领地)不动；世袭的埃米尔照动，圣城之主除外
             case "not_church_land":
                 return k.GetRegime()?.GetReligionLevel() != ReligionLevel.High ||
@@ -664,41 +747,77 @@ public static class ClaimTargetRules
 
     #region 人物
 
-#if EC_PENDING
+    // 候选：地图上的人(actor)，或还没落成的族谱人(person，虚拟族人)。族谱人列名单时不落成：按族谱与人物表判规则
+    // (PassPerson)、显示年岁，真正选中、交付执行前才落成那一位(见 Deliver)。地图上的人照旧按实体判(PassActor)
     private static void CollectActors(Context c, Spec spec, int mode, List<ClaimTargetOption> result)
     {
         bool auto = mode != ModeAll, autoRules = mode == ModeAuto;
-        var pool = new List<(Person actor, ClaimTargetOption source)>();
+        var pool = new List<(Person actor, PersonalClanIdentity person, ClaimTargetOption source)>();
+        // 族谱人落成后还算不算这一池的人(落成复核用；决议自带的候选不另设门槛)
+        Func<Person, bool> poolFit = null;
         if (spec.Pool == "builtin")
-            pool.AddRange(BuiltinOf(c, EntityKind.Person).Select(option => (option.Person, option)));
+            pool.AddRange(BuiltinOf(c, EntityKind.Person).Select(option => (option.Person, option.Unrealized ? option.Identity : null, option)));
         else if (spec.Pool == "emperor_siblings")
         {
-            PersonalClanIdentity emperor = c.Empire.Emperor?.GetPersonalIdentity();
+            PersonalClanIdentity emperor = c.Empire.EmperorPerson.Identity;
             if (emperor != null)
             {
                 List<PersonalClanIdentity> siblings = KinRoster.Siblings(emperor).OrderBy(identity => identity.rank).ToList();
-                pool.AddRange(siblings.Where(KinRoster.OnMap).Select(identity => (identity._actor, (ClaimTargetOption)null)));
-                // 纯净地图下兄弟多是虚拟族人：挑目标时落成成年的(未成年的规则里也选不上，不落成)
-                pool.AddRange(KinRoster.Realize(siblings.Where(identity => KinRoster.Virtual(identity) && KinRoster.Adult(identity)),
-                        actor => actor.Alive && actor.IsAdult())
-                    .Select(actor => (actor, (ClaimTargetOption)null)));
+                pool.AddRange(siblings.Where(KinRoster.OnMap)
+                    .Select(identity => (identity._actor, (PersonalClanIdentity)null, (ClaimTargetOption)null)));
+                // 纯净地图下兄弟多是虚拟族人：成年的按族谱列上、不落成(未成年的规则里也选不上，不列)
+                pool.AddRange(siblings.Where(identity => KinRoster.Virtual(identity) && KinRoster.Adult(identity))
+                    .Select(identity => ((Person)null, identity, (ClaimTargetOption)null)));
             }
+            poolFit = actor => actor.Alive && actor.IsAdult();
         }
         else
         {
             if (spec.Pool != "heir_candidates" && Reported.Add("pool:" + spec.Pool))
                 LogService.LogWarning($"[EmpireCraft][诉求目标] 不认识的候选来源 {spec.Pool}，按 heir_candidates 算");
-            // 虚拟皇子落成后一起列(册立储君的前提连虚拟皇子一起数，见 TempFac_册立储君)
-            pool.AddRange(EmpireCraftKingdomBehCheckHeir.HeirCandidates(c.Core, realize: true)
-                .Select(actor => (actor, (ClaimTargetOption)null)));
+            // 地图上的皇子在前，族谱里的虚拟皇子跟着列、不落成(册立储君的前提连虚拟皇子一起数，见 TempFac_册立储君)
+            pool.AddRange(EmpireCraftKingdomBehCheckHeir.HeirCandidates(c.Core)
+                .Select(actor => (actor, (PersonalClanIdentity)null, (ClaimTargetOption)null)));
+            pool.AddRange(EmpireCraftKingdomBehCheckHeir.VirtualHeirCandidates(c.Core)
+                .Select(identity => ((Person)null, identity, (ClaimTargetOption)null)));
+            // 落成后还在储君人选里(同 HeirCandidates 对地图上的人的判法)
+            Realm core = c.Core;
+            poolFit = actor => EmpireCraftKingdomBehCheckHeir.HeirCandidates(core).Contains(actor);
         }
         var seen = new HashSet<long>();
-        foreach ((Person actor, ClaimTargetOption source) in pool)
+        foreach ((Person actor, PersonalClanIdentity person, ClaimTargetOption source) in pool)
         {
-            if (actor?.Record == null || actor.IsGone() || !actor.Alive || !seen.Add(actor.Key)) continue;
-            string failed = source != null && !source.Selectable ? "builtin" : FirstFailed(spec, autoRules, rule => PassActor(c, rule, actor));
+            bool unrealized = actor == null && person != null;
+            PersonView view = default;
+            if (unrealized)
+            {
+                // 别处已经落成的下一轮按地图上的人列；编号用人物表的编号(没有编号、或与地图上的人撞号的不列)
+                if (!KinRoster.Virtual(person)) continue;
+                view = PersonView.Of(person);
+                if (view.Id <= 0 || EmpireWorld.Current?.PersonByKey(view.Id) != null || !seen.Add(view.Id)) continue;
+            }
+            else if (actor?.Record == null || actor.IsGone() || !actor.Alive || !seen.Add(actor.Key)) continue;
+            bool unsure = false;
+            string failed = source != null && !source.Selectable ? "builtin"
+                : unrealized ? FirstFailed(spec, autoRules, rule =>
+                {
+                    bool pass = PassPerson(c, rule, person, view, out bool doubt);
+                    unsure |= pass && doubt;
+                    return pass;
+                })
+                : FirstFailed(spec, autoRules, rule => PassActor(c, rule, actor));
             if (auto && failed != null) continue;
             var option = new ClaimTargetOption { Type = EntityKind.Person, Person = actor, Selectable = failed == null };
+            if (unrealized)
+            {
+                option.Identity = person;
+                option.KeepPersonId(view.Id);
+                option.RecheckOnRealize = failed == null && unsure;
+                // 神力指定只看 rules，朝廷自己挑连 auto_rules(同列名单时)
+                option.FitOnRealize = realized => realized?.Record != null && !realized.IsGone() && realized.Alive &&
+                                                  (poolFit == null || poolFit(realized)) &&
+                                                  FirstFailed(spec, autoRules, rule => PassActor(c, rule, realized)) == null;
+            }
             if (failed != null) option.Why = FailText(spec, failed);
             else
             {
@@ -708,34 +827,36 @@ public static class ClaimTargetRules
                     switch (by)
                     {
                         case "own_faction":
-                            if (c.Faction == null || actor.GetFaction() != c.Faction) break;
+                            // 族谱人并回人口时离了派系(落成后也不在派系里)，不算本派
+                            if (c.Faction == null || unrealized || actor.GetFaction() != c.Faction) break;
                             option.Score += weight;
                             tags.Add(LM.Get("claim_target_tag_own_faction"));
                             break;
                         case "age":
-                            option.Score += weight * actor.Age();
+                            option.Score += weight * (unrealized ? view.Age : actor.Age());
                             break;
                         default:
                             Unknown(by);
                             break;
                     }
                 }
+                if (option.RecheckOnRealize && LM.Has("claim_target_tag_recheck")) tags.Add(LM.Get("claim_target_tag_recheck"));
                 option.Why = string.Join(" · ", tags);
             }
-            if (!auto) option.Figure = string.Format(LM.Get("claim_target_age"), actor.Age());
+            if (!auto) option.Figure = string.Format(LM.Get("claim_target_age"), unrealized ? view.Age : actor.Age());
             Inherit(option, source);
             result.Add(option);
-            if (mode == ModeProbe || autoRules && spec.Prefer.Count == 0) return;
+            // 朝廷自己挑、没有加分项时取第一个过关的；过关的是还没落成的族谱人时接着列，落成复核不过好往下换(见 Auto)
+            if (mode == ModeProbe || autoRules && spec.Prefer.Count == 0 && !unrealized) return;
         }
     }
-#endif
 
     private static bool PassActor(Context c, string rule, Person actor)
     {
         switch (rule)
         {
             case "not_current_heir":
-                return actor != c.Core.GetHeir() && c.Core.GetOrCreate().designated_heir_id != actor.Key;
+                return actor != c.Core.GetHeir() && !c.Core.IsDesignatedHeir(actor);
             case "enfeoff_eligible": return EnfeoffmentHelper.IsEligibleSibling(actor, c.Empire);
             // 本派的；或没有派系、而现储君是别派的人(朝臣只推自己人，或借无党的皇子换下别派的储君)
             case "own_or_unaligned_vs_rival":
@@ -745,6 +866,54 @@ public static class ClaimTargetRules
                 return current != null && current != c.Faction;
             default: return Unknown(rule);
         }
+    }
+
+    // 还没落成的族谱人按族谱、人物表判 PassActor 的各条(交付前落成了还要照实体再判一遍，见 Deliver)。
+    // unsure：族谱判不准、先算过关的(窗口里标"选定时再核")
+    private static bool PassPerson(Context c, string rule, PersonalClanIdentity person, PersonView view, out bool unsure)
+    {
+        unsure = false;
+        switch (rule)
+        {
+            // 储君、钦定的储君都按人认，可以是没有实体的族谱人(立储不落成)
+            case "not_current_heir": return !c.Core.IsHeir(person) && !c.Core.IsDesignatedHeir(person);
+            case "enfeoff_eligible": return EligibleSibling(c.Empire, person, view, out unsure);
+            // 并回人口时离了派系，落成后也不在派系里：照没有派系的算
+            case "own_or_unaligned_vs_rival":
+                FixedFaction current = c.Core.GetHeir()?.GetFaction();
+                return current != null && current != c.Faction;
+            default: return Unknown(rule);
+        }
+    }
+
+    // 分封资格(EnfeoffmentHelper.IsEligibleSibling)按族谱判：皇帝在、是皇帝的兄弟、可继位、与皇室同一世系、不是现储君；
+    // 纯数据君主并回后也是族谱人，所以君主、已受虚封的照样排除。在不在本帝国看族谱记的城(落成就落在那座城)；
+    // 那座城没了，落成时另找同文化的城、归哪国说不定：先算过关，落成后复核
+    // 国君的跋扈值(按人：纯数据君主没有实体，读他的扩展数据，见 KingdomRulers、PersonExtras)
+    private static int RulerDefiance(Realm kingdom)
+    {
+        PersonView ruler = kingdom.RulerPerson();
+        if (!ruler.Exists) return 0;
+        if (ruler.Body != null) return ruler.Body.GetViolateValue();
+        return PersonExtras.Get(ruler.Id)?.officeIdentity?.ViolateLevel ?? -1;
+    }
+
+    private static bool EligibleSibling(Empire empire, PersonalClanIdentity person, PersonView view, out bool unsure)
+    {
+        unsure = false;
+        PersonalClanIdentity emperor = empire?.EmperorPerson.Identity;
+        if (emperor == null || !person.CanHeir(emperor) ||
+            !SpecificClanManager.SameLineage(person._specificClan, empire.EmpireSpecificClan)) return false;
+        if (empire.CoreKingdom != null && empire.CoreKingdom.IsHeir(person)) return false;
+        if (!SpecificClanManager.GetSiblingsWithRelation(emperor).Any(item => item.Item2?.id == person.id)) return false;
+        // 纯数据君主并回后也在族谱里：已是某国之君、已受虚封的不能再封(同 EnfeoffmentHelper.VirtualSiblingFit)
+        if (KingdomRulers.IsRuler(view) || EnfeoffmentHelper.HasVirtualEnfeoff(view, empire)) return false;
+        if (view.City == null)
+        {
+            unsure = true;
+            return true;
+        }
+        return view.Realm?.GetEmpire() == empire;
     }
 
     #endregion

@@ -138,6 +138,6 @@ public static partial class RulesChecks
         Check(d.IsFinished && b.Population==120+d.MigrantsCount && a.Population+b.Population==540,
             "a real passenger trip survives the same checks");
         CheckFreightRosters();
-        Console.WriteLine($"Freight: {checks} checks, {units} timber outbound, {purchased} grain inbound. Legacy v1–18 and crew v19 roundtrips; no camera needed.");
+        Console.WriteLine($"Freight: {checks} checks, {units} timber outbound, {purchased} grain inbound. Legacy v1–19 and crew v20 roundtrips.");
     }
 }

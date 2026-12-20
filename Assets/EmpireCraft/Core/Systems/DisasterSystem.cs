@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/DisasterSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Livelihood/DisasterSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -21,7 +21,7 @@ namespace EmpireCraft.Core
 //   · 小人模式没有本模组的收成结算(粮食是小人自己收割入库的)：灾年改为每月损毁受灾城存粮的 (1−系数)×15%；
 //   · 灾名随机(旱、水、蝗、疫、雹)；中灾、大灾记入史书。只对有城的文明国家；古战模组的国家跳过。
 // 旧档、新国的计时从第一次看到时起算，第一轮在一到五年后，不补灾。每月至多判定四个政权(到期的按先后)。
-public static class DisasterSystem
+public static partial class DisasterSystem
 {
     public const int Minor = 1, Moderate = 2, Major = 3;
 
@@ -74,7 +74,6 @@ public static class DisasterSystem
     }
 
     // 每月(由 FamineUnrestSystem.Tick 调用)：轮到期的政权判定灾年；小人模式损毁受灾城的存粮；清理过了灾后期的城
-#if EC_PENDING
     public static void Monthly()
     {
         if (EmpireWorld.Current?.LiveRealms == null) return;
@@ -94,7 +93,6 @@ public static class DisasterSystem
             Roll(head, now);
         Aftermath(now);
     }
-#endif
 
     private static void EnsureWorld()
     {
@@ -210,7 +208,6 @@ public static class DisasterSystem
         Afflicted.Add(city);
     }
 
-#if EC_PENDING
     private static void Aftermath(double now)
     {
         if (Afflicted.Count == 0) return;
@@ -240,16 +237,15 @@ public static class DisasterSystem
             if (vanilla && !AncientWarfareCompatibility.OwnsObject(city)) SpoilStock(city);
         }
     }
-#endif
 
     // 小人模式：灾年每月损毁一部分存粮
-#if EC_PENDING
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static void SpoilStock(City city)
     {
         float share = (1f - HarvestFactor(city)) * MonthlyStockLoss;
         if (share <= 0f) return;
         int stock;
-        try { stock = city.GetTotalFood(); }
+        try { stock = city.getTotalFood(); }
         catch { return; }
         int loss = Mathf.FloorToInt(stock * share);
         if (loss > 0) PopulationEconomySystem.TakeFood(city, loss);

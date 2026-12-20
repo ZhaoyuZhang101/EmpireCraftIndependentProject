@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/NomadCycleSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Nomads/NomadCycleSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Random = EmpireCraft.Core.EcRandom;
@@ -80,7 +80,7 @@ public static class NomadCycleSystem
             int legitimacy = empire.Legitimacy;
             // 每次换汗都可能争位(用户 2026-10-27 选；以前要积弊均值 ≥ CrisisMalady 或正统 < CrisisLegitimacy 才乱，
             // 汗国积弊十来点、正统七十出头是常态，平常换汗从来不乱)：叔伯兄弟据兀鲁思争位本是草原常态，机会另加汗国大小(SizeSplit)
-            string khan = empire.Emperor?.FullName() ?? "";
+            string khan = empire.EmperorPerson.Name;
             // 大分裂冷却里、土崩瓦解收束期内不判(见 UpheavalGuard)；雄主身后的必乱上面 TakeHeroTurmoil 已取走，当次作废、不往后顺延
             if (UpheavalGuard.Blocked(empire, out string why))
             {
@@ -113,7 +113,7 @@ public static class NomadCycleSystem
             // 化解门槛：正统回到门槛 +8 且积弊低于门槛(见 SchismSystem.Resolution)。平常年景正统本就高过 CrisisLegitimacy，
             // 照它算开了当月就化解；改按眼下的正统，要比换汗时再回升一截才算人心安定
             SchismSystem.Begin(empire, heroic ? SchismSystem.Hero : SchismSystem.Khan, unstable,
-                heroic ? CrisisLegitimacy : Mathf.Max(CrisisLegitimacy, legitimacy), CrisisMalady, empire.Emperor, detail);
+                heroic ? CrisisLegitimacy : Mathf.Max(CrisisLegitimacy, legitimacy), CrisisMalady, empire.EmperorPerson, detail);
         }
         catch (global::System.Exception exception)
         {
@@ -122,14 +122,12 @@ public static class NomadCycleSystem
     }
 
     // 新哈里发即位：新君还没受册封，哈里发国与印度(没有册封)正统同在一条线上，门槛不分
-#if EC_PENDING
     public static void OnCaliphSucceeded(Empire empire)
     {
         // 哈里发国大过都城管得到的：远方另立哈里发，这一回不再判更替之乱(见 EmpirePartitionSystem.CaliphateSplit)
         if (EmpirePartitionSystem.CaliphateSplit(empire)) return;
         Fitna(empire, null, "新哈里发即位", 0);
     }
-#endif
 
     // 苏丹身故，新苏丹承袭(见 MilitaryRegency.Succeed)：新苏丹的国与同族的埃米尔不反。
     // 哈里发照旧在位、多已受册封，印度没有那 +8，门槛对它减 8(见 EmirateSystem.InvestitureGap)
@@ -175,7 +173,7 @@ public static class NomadCycleSystem
             // 割据之后由其中最强的一家举兵争位(哈里发更替争哈里发之位，先挑能称对立哈里发的；苏丹更替争苏丹之位)。
             // 门槛照上面(苏丹更替对印度减去册封那 +8)，化解看它
             SchismSystem.Begin(empire, sultan != null ? SchismSystem.Sultan : SchismSystem.Caliph, unstable,
-                ArabicCrisisLegitimacy - gateOffset, ArabicCrisisMalady, sultan ?? empire.Emperor, detail);
+                ArabicCrisisLegitimacy - gateOffset, ArabicCrisisMalady, sultan != null ? PersonView.Of(sultan) : empire.EmperorPerson, detail);
         }
         catch (global::System.Exception exception)
         {
@@ -187,15 +185,15 @@ public static class NomadCycleSystem
     private static bool RestiveEmir(Empire empire, Realm member, Person regent)
     {
         if (member?.Record == null || member.IsGone() || member == empire.CoreKingdom || member.GetEmpire() != empire ||
-            !member.HasRuler() || member.Capital == null || member.Cities == null || member.Cities.Count == 0 ||
+            !member.HasRulerPerson() || member.Capital == null || member.Cities == null || member.Cities.Count == 0 ||
             member.IsFactionRebelling() || member.IsLocalRebelling() || member.IsAtWarWith(empire.CoreKingdom) ||
             !RebellionSystem.CanAttempt(member)) return false;
         if (JimiSystem.IsJimiAdministration(member) || JimiSystem.IsJimiRegion(member, empire)) return false;
         if (regent?.Record != null)
         {
             var clan = regent.GetSpecificClan();
-            if (member.Ruler == regent || member == regent.Realm ||
-                clan != null && SpecificClanManager.SameLineage(member.Ruler.GetSpecificClan(), clan)) return false;
+            if (KingdomRulers.IsRulerOf(PersonView.Of(regent), member) || member == regent.Realm ||
+                clan != null && SpecificClanManager.SameLineage(RulerPersonText.ClanOf(member.RulerPerson()), clan)) return false;
         }
         if (EmirateSystem.IsHereditaryEmir(empire, member)) return true;
         if (member.GetRegime()?.type == RegimeType.Arabic) return false;
@@ -208,7 +206,7 @@ public static class NomadCycleSystem
     private static bool Restive(Empire empire, Realm member, bool heroic = false)
     {
         if (member?.Record == null || member.IsGone() || member == empire.CoreKingdom || member.GetEmpire() != empire ||
-            !member.HasRuler() || member.Capital == null || member.Cities == null || member.Cities.Count == 0 ||
+            !member.HasRulerPerson() || member.Capital == null || member.Cities == null || member.Cities.Count == 0 ||
             member.IsFactionRebelling() || member.IsLocalRebelling() ||
             !(heroic ? CanRiseAfterHero(member) : RebellionSystem.CanAttempt(member))) return false;
         if (member.GetKingdomType() == KingdomType.YouMu_province || JimiSystem.IsJimiAdministration(member) ||
@@ -234,14 +232,14 @@ public static class NomadCycleSystem
     public static void RememberHero(Empire empire, string occasion)
     {
         Realm core = empire?.CoreKingdom;
-        Person khan = empire?.Emperor;
-        if (empire?.data == null || empire.IsGone() || core == null || khan == null || !khan.Alive ||
+        PersonView khan = empire?.CoreKingdom == null ? default : empire.EmperorPerson;
+        if (empire?.data == null || empire.IsGone() || core == null || !khan.Alive ||
             !RulerTraitSystem.FounderReigns(core)) return;
         long recorded = empire.data.nomad_hero_id;
-        if (recorded >= 0L && recorded != khan.Key) return;
+        if (recorded >= 0L && recorded != khan.Id) return;
         UnificationSystem.RememberHero(core);
-        if (recorded < 0L && empire.data.nomad_hero_id == khan.Key)
-            LogService.LogInfo($"[EmpireCraft][汗位更替] {empire.GetEmpireName()} {occasion}，{khan.FullName()}记为雄主(他不在位后第一回换汗必乱)");
+        if (recorded < 0L && empire.data.nomad_hero_id == khan.Id)
+            LogService.LogInfo($"[EmpireCraft][汗位更替] {empire.GetEmpireName()} {occasion}，{khan.Name}记为雄主(他不在位后第一回换汗必乱)");
     }
 
     // 拥兵自立：退出帝国、与中央开战(地方独立)，记下起因(拥兵自立决议与汗位更替之乱共用)
@@ -299,7 +297,7 @@ public static class NomadCycleSystem
             Realm core = empire.CoreKingdom;
             if (core == null) return;
             bool heroic = UnificationSystem.TakeHeroTurmoil(empire, out string hero);
-            string realm = empire.GetEmpireName(), khan = empire.Emperor?.FullName() ?? "";
+            string realm = empire.GetEmpireName(), khan = empire.EmperorPerson.Name;
             int total = UpheavalGuard.Cities(empire);
             var gone = new List<Realm>();
             foreach (Realm member in empire.kingdoms_list.ToList())
@@ -347,7 +345,7 @@ public static class NomadCycleSystem
     internal static bool Scatters(Empire empire, Realm member)
     {
         if (member?.Record == null || member.IsGone() || member == empire.CoreKingdom || member.GetEmpire() != empire ||
-            !member.HasRuler() || member.Capital == null || member.Cities == null || member.Cities.Count == 0 ||
+            !member.HasRulerPerson() || member.Capital == null || member.Cities == null || member.Cities.Count == 0 ||
             member.IsFactionRebelling() || member.IsLocalRebelling() || member.IsAtWarWith(empire.CoreKingdom) ||
             !CanRiseAfterHero(member)) return false;
         if (member.GetKingdomType() == KingdomType.YouMu_province || JimiSystem.IsJimiAdministration(member) ||
@@ -398,7 +396,7 @@ public static class NomadCycleSystem
             leaver = member;
         }
         if (leaver == null || Random.value >= DriftChance) return;
-        string name = leaver.GetKingdomName(), khan = leaver.Ruler?.FullName() ?? "", realm = empire.GetEmpireName();
+        string name = leaver.GetKingdomName(), khan = leaver.RulerPerson().Name, realm = empire.GetEmpireName();
         leaver.FinishedSelfPlot();
         empire.leave(leaver, true, false);
         if (leaver.IsInEmpire()) return;
@@ -413,7 +411,7 @@ public static class NomadCycleSystem
 
     // 兀鲁思：游牧政体的成员国(行省、羁縻除外)，有君有都、没在起事、不在入伙宽限里
     private static bool Ulus(Empire empire, Realm member) =>
-        member?.Record != null && !member.IsGone() && member != empire.CoreKingdom && member.GetEmpire() == empire && member.HasRuler() &&
+        member?.Record != null && !member.IsGone() && member != empire.CoreKingdom && member.GetEmpire() == empire && member.HasRulerPerson() &&
         member.Capital != null && member.Cities?.Count > 0 && member.GetRegime()?.type == RegimeType.YouMu &&
         member.GetKingdomType() != KingdomType.YouMu_province && !JimiSystem.IsJimiAdministration(member) &&
         !JimiSystem.IsJimiRegion(member, empire) && !member.IsFactionRebelling() && !member.IsLocalRebelling() &&

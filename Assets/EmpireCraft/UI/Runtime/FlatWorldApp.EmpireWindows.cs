@@ -204,13 +204,24 @@ namespace Orbis.Flat
                 CloseHudWindow();
                 return;
             }
-            var w = new ScrollWindow("世界设置", "TabColor", CloseHudWindow);
-            w.Add("界面与布局", "TabColor", BuildHudThemePage);
-            w.Add("画面与显示", "nat_cloud", BuildHudViewPage);
-            w.Add("开辟世界", "civ_globe", BuildHudGeneratePage);
-            w.Add("行星气候", "nat_climate", BuildHudPlanetPage);
-            w.Add("灾害演示", "nat_cyclone", BuildHudHazardsPage);
-            w.Add("存档与高度图", "iconHistory", BuildHudFilesPage);
+            var pages = new (string id, string icon, string name, Action<VisualElement> build)[]
+            {
+                ("layout", "brush", "界面布局", BuildHudThemePage),
+                ("view", "eye", "画面显示", BuildHudViewPage),
+                ("generate", "globe", "开辟世界", BuildHudGeneratePage),
+                ("planet", "sun", "行星气候", BuildHudPlanetPage),
+                ("hazards", "heat_flag", "灾害演示", BuildHudHazardsPage),
+                ("files", "book", "存档更新", BuildHudFilesPage),
+            };
+            var w = new ArchiveWindow("世界设置", "compass", CloseHudWindow, Array.ConvertAll(pages, p => p.id)) { Live = false };
+            w.Root.AddToClassList("ec-shell-flow");
+            w.Rail = win =>
+            {
+                var rail = ShellRail.Of("compass", "世界设置", World == null ? "尚无世界" : World.Width + " × " + World.Height);
+                foreach (var p in pages) rail.Nav(p.id, p.icon, p.name);
+                return rail;
+            };
+            w.Main = (win, host) => Array.Find(pages, p => p.id == win.Page).build(host);
             OpenHudWindow("world", w, page);
         }
 
@@ -281,14 +292,18 @@ namespace Orbis.Flat
         void BuildHudTypographyCard(VisualElement page)
         {
             var options = HudTypography.Options;
-            var card = Hud.Card("字体与字号", "iconHistory", "支持切换清晰字体与缩放全局字号，实时生效", true);
+            var card = Hud.Card("字体与字号", "iconHistory", "只管缩略按钮与经典侧栏；主界面和各窗口固定用像素字", true);
 
             var fontChips = new List<(VisualElement chip, string id)>();
             var sizeChips = new List<(VisualElement chip, int size)>();
             DropdownField fontDropdown = null;
             SliderInt sizeSlider = null;
             Label sizeValLabel = null;
-            Label previewTitle = null;
+            var preview = new VisualElement();
+            preview.AddToClassList("ec-font-preview");
+            preview.AddToClassList("ec-raw");
+            var previewTitle = Hud.Text("", "ec-font-preview-title");
+            var previewBody = Hud.Text("城邑 24 座 · 人口 128.6 万 · 税赋 +1,850 · 井田制 / 郡县制 / 國野之制", "ec-font-preview-body");
 
             void SyncTypographyUi()
             {
@@ -303,8 +318,13 @@ namespace Orbis.Flat
                     sizeValLabel.text = HudTypography.FormatSize(hudFontSize);
                 for (int i = 0; i < sizeChips.Count; i++)
                     sizeChips[i].chip.EnableInClassList("ec-on", sizeChips[i].size == hudFontSize);
-                if (previewTitle != null)
-                    previewTitle.text = $"大夏王朝 · 乾元十二年（当前：{currentFont.Name} · {HudTypography.FormatSize(hudFontSize)}）";
+                // 窗口自己用外壳的字，所以样张单独套上选中的字体字号
+                previewTitle.text = $"大夏王朝 · 乾元十二年（当前：{currentFont.Name} · {HudTypography.FormatSize(hudFontSize)}）";
+                var def = HudTypography.ResolveDefinition(hudFontId, font);
+                preview.style.unityFontDefinition = def.font != null || def.fontAsset != null ? new StyleFontDefinition(def) : new StyleFontDefinition(StyleKeyword.Null);
+                previewTitle.style.fontSize = hudFontSize + 3;
+                previewBody.style.fontSize = hudFontSize;
+                ShellSkin.Apply(card);
             }
 
             var quickRow = new VisualElement();
@@ -383,11 +403,8 @@ namespace Orbis.Flat
             sizeRow.Add(resetCell);
             card.Add(sizeRow);
 
-            var preview = new VisualElement();
-            preview.AddToClassList("ec-font-preview");
-            previewTitle = Hud.Text("", "ec-font-preview-title");
             preview.Add(previewTitle);
-            preview.Add(Hud.Text("城邑 24 座 · 人口 128.6 万 · 税赋 +1,850 · 井田制 / 郡县制 / 國野之制", "ec-font-preview-body"));
+            preview.Add(previewBody);
             card.Add(preview);
 
             SyncTypographyUi();

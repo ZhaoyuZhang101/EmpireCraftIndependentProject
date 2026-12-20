@@ -12,6 +12,8 @@ namespace EmpireCraft.UI
         public static readonly string[] LevelNames = { "淡", "中", "浓" };
         static readonly float[] Levels = { .55f, .8f, 1f };
         public static bool PoliticalView;
+        // 星球视图里深度墨线只会在圆边上断断续续描出一截黑，不画
+        public static bool GlobeView;
         // Stage cameras (interiors, the court, portraits) never show the political map.
         public bool followMapLayer = true;
         Material material;
@@ -21,7 +23,7 @@ namespace EmpireCraft.UI
         public static bool Ink { get => PlayerPrefs.GetInt(InkKey, 1) != 0; set => PlayerPrefs.SetInt(InkKey, value ? 1 : 0); }
 
         // The same grade for any other camera that draws the world (interiors, the court).
-        public static void Apply(RenderTexture source, RenderTexture destination, ref Material material, bool political = false)
+        public static void Apply(RenderTexture source, RenderTexture destination, ref Material material, bool political = false, bool globe = false)
         {
             if (!material)
             {
@@ -35,13 +37,13 @@ namespace EmpireCraft.UI
             float strength = Levels[Level];
             material.SetFloat("_GongbiStrength", strength);
             material.SetFloat("_GongbiColour", political ? .3f : 1f);
-            material.SetFloat("_GongbiInk", Ink ? .75f : 0f);
+            material.SetFloat("_GongbiInk", Ink && !globe ? .75f : 0f);
             material.SetFloat("_GongbiGrain", .045f);
             Graphics.Blit(source, destination, material);
         }
 
         void OnEnable() => GetComponent<Camera>().depthTextureMode |= DepthTextureMode.Depth;
-        void OnRenderImage(RenderTexture source, RenderTexture destination) => Apply(source, destination, ref material, followMapLayer && PoliticalView);
+        void OnRenderImage(RenderTexture source, RenderTexture destination) => Apply(source, destination, ref material, followMapLayer && PoliticalView, followMapLayer && GlobeView);
         void OnDestroy()
         {
             if (!material) return;

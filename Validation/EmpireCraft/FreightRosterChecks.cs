@@ -55,7 +55,7 @@ public static partial class RulesChecks
         Step(a);
         Check(a.Returning && PersonRegister.Where(w,carrier).Contains(first.Name+" → "+dock.Name) &&
             !w.Lives.IsPresent(carrier,dock),"return trip remains reserved until the physical arrival at home");
-        for(int v=1;v<=18;v++)
+        for(int v=1;v<=19;v++)
         {
             var bytes=EmpireSave.Encode(w,v);
             var copy=EmpireSave.Decode(bytes,map);
@@ -65,12 +65,18 @@ public static partial class RulesChecks
         }
         var saved=EmpireSave.Encode(w);
         var round=EmpireSave.Decode(saved,map);
-        Check(BitConverter.ToInt32(saved,4)==19 && saved.SequenceEqual(EmpireSave.Encode(round)) &&
+        Check(BitConverter.ToInt32(saved,4)==20 && saved.SequenceEqual(EmpireSave.Encode(round)) &&
             round.Lives.FreightCaptain(round.OverlandDispatches[0])==round.People[carrier.Id] &&
             round.Lives.FreightCaptain(round.OverlandDispatches[2])==round.People[twin.Id] &&
             round.Lives.FreightCaptain(a)==null && round.Lives.FreightDuty(carrier)==null &&
             round.OverlandDispatches[1].CrewSeed==hired.CrewSeed && round.OverlandDispatches[1].LeaderName==hired.LeaderName,
-            "v19 restores exact identity, phase, work reservation and hired appearance without cross-world links");
+            "v20 restores exact identity, phase, work reservation and hired appearance without cross-world links");
+        // An unreleased city checkpoint wrote the crew table instead of
+        // alliance months. It must be readable, and resave as v20.
+        var preview=(byte[])saved.Clone();
+        Array.Copy(BitConverter.GetBytes(19),0,preview,4,4);
+        Check(w.Alliances.Count==0 && EmpireSave.Encode(EmpireSave.Decode(preview,map)).SequenceEqual(saved),
+            "read an old v19 crew table without interpreting it as alliance dates");
         void Corrupt(int offset,byte[] replacement,string reason)
         {
             var bad=(byte[])saved.Clone();
@@ -93,7 +99,7 @@ public static partial class RulesChecks
             "settling the journey sends its original captain back to the street");
         OverlandEconomyDirector.AbortForSiegeBlockade(w,b);
         Check(w.Lives.IsPresent(twin,dock) && w.Lives.FreightDuty(twin)==null &&
-            BitConverter.ToInt32(EmpireSave.Encode(w),4)<19,"cancelled carrier released; no needless v19 upgrade");
+            BitConverter.ToInt32(EmpireSave.Encode(w),4)<20,"cancelled carrier released without upgrading to v20");
         Step(hired); Step(hired);
         var court=EmpireSave.Decode(saved,map);
         var ruler=court.People[carrier.Id];

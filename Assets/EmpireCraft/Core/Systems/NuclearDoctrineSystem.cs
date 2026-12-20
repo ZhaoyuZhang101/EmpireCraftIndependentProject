@@ -54,7 +54,7 @@ public static partial class NuclearDoctrineSystem
         {
             if (_resolved) return _tryStrike;
             _resolved = true;
-            _tryStrike = AccessTools.TypeByName("WarMobilization.NuclearStrikeSystem")?
+            _tryStrike = EmpireCraft.Core.LoadedType.Find("WarMobilization.NuclearStrikeSystem")?
                 .GetMethod("TryPlayerNuclearStrike", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
             return _tryStrike;
         }
@@ -106,7 +106,9 @@ public static partial class NuclearDoctrineSystem
     public static bool IsNuclearPower(Realm kingdom)
     {
         Realm realm = ModRealm(kingdom);
-        return Available && realm != null && !realm.GetOrCreate().nuclear_renounced && HasNukes(realm);
+        return Available && realm != null && !realm.GetOrCreate().nuclear_renounced &&
+               // 属地、傀儡没有自己的核武器(宗主的文化会核裂变，不等于殖民地也有：英属东非联名逼苏联弃核)
+               !EmpireCraft.Core.WarlordEraSystem.Dependent(realm) && HasNukes(realm);
     }
 
     public static bool IsRenounced(Realm kingdom) => ModRealm(kingdom)?.GetOrCreate().nuclear_renounced == true;
@@ -157,8 +159,8 @@ public static partial class NuclearDoctrineSystem
 #if EC_PENDING
     private static void Evaluate(Realm kingdom)
     {
-        if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.IsCivilized() || !kingdom.HasRuler() ||
-            kingdom.Ruler.HasPlot() || !kingdom.HasEnemies() || !IsNuclearPower(kingdom) ||
+        if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.IsCivilized() || !kingdom.HasRulerPerson() ||
+            EmpireCraft.Core.Schemes.Busy(kingdom.RulerPerson()) || !kingdom.HasEnemies() || !IsNuclearPower(kingdom) ||
             AncientWarfareCompatibility.Owns(kingdom)) return;
         // 帝国成员由帝国核心决策
         if (kingdom.IsInEmpire() && !kingdom.IsEmpire()) return;
@@ -289,7 +291,9 @@ public static partial class NuclearDoctrineSystem
                 }
                 continue;
             }
-            if (pressurers.Count == 0 || realm.HasEnemies())
+            // 大国不受胁迫，逼弃核只对中小国家管用
+            if (pressurers.Count == 0 || realm.HasEnemies() ||
+                EmpireCraft.Core.WorldOrderSystem.IsGreatPower(realm.GetEmpire()))
             {
                 data.nuclear_sanctioned = false;
                 continue;
@@ -326,7 +330,6 @@ public static partial class NuclearDoctrineSystem
 
     #endregion
 
-#if EC_PENDING
     private static int Desperation(Realm kingdom, Realm enemy, War war)
     {
         int score = 0;
@@ -335,13 +338,13 @@ public static partial class NuclearDoctrineSystem
         if (enemy.Warriors() >= ownSoldiers * 1.5f) score++;
         if (kingdom.Cities.Count * 2 < enemy.Cities.Count) score++;
         if (kingdom.Capital != null && !kingdom.Capital.IsGone() && kingdom.Capital.isGettingCaptured()) score += 2;
-        Person king = kingdom.Ruler;
+        // 君主的性情按人读(没有实体的看人物表记的特质，见 KingdomRulers)
+        PersonView king = kingdom.RulerPerson();
         Empire empire = kingdom.GetEmpire();
         if (king.HasTrait("bloodlust") || king.HasTrait("militarist") ||
             empire != null && PartySystem.GetGovernmentParty(empire)?.Ideology == PartyIdeology.Fascism) score++;
         if (IsNuclearPower(enemy)) score -= 2;
         return score;
     }
-#endif
 }
 }

@@ -1,5 +1,6 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ClanSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Clans/ClanSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
+using Time = EmpireCraft.Core.FrameClock;
 using Color = EmpireCraft.Core.EcColor;
 using Vector2 = EmpireCraft.Core.EcVector2;
 using System;
@@ -87,6 +88,10 @@ public class SpecificClan
     public double virtual_since { get; set; } = -1d;
     // 本宗族作为皇族统治的帝国灭亡的时间(-1 表示没有记录)，用于判定"宗室复国"的时效。
     public double empire_fall_timestamp { get; set; } = -1d;
+    // 当过统治家族(始祖宗族上记：统治过某个王国或帝国，见 VirtualGenealogySystem.IsRulingLineage)。亡国以后也不整族销户
+    // (用户 2026-12-11 问"亡国皇族要不要保留"答"当然要"：宋亡赵氏、明亡朱氏都还在，复国、拥立前朝宗室才有人)
+    public bool royal_lineage { get; set; }
+    public bool ShouldSerializeroyal_lineage() => royal_lineage;
     public long capital_city_id { get; set; }
     // 那个帝国绑的帝国法理(复国定方位用，见 RealmNamingSystem.AncestralCore)；-1 = 旧档没记
     public long history_empire_core_id { get; set; } = -1L;
@@ -128,7 +133,7 @@ public class SpecificClan
     // 大事记上次记下的门第等第(1 甲 ~ 4 丁，0 = 还没记过)：离分界 2 分以上才算换了等，免得在分界上下晃时年年记
     public int gentry_noted_grade { get; set; }
     public bool ShouldSerializegentry_noted_grade() => gentry_noted_grade > 0;
-    // 宗族一级的大事(列为世家、门第升降一等、家道中落)，族人生平里查不到，留最近 40 条(见 GentrySystem、宗族窗口大事记)
+    // 宗族一级的大事(列为世家、门第升降一等、家道中落)，族人生平里查不到；年年的门第流水也在内(major 为假)，各有上限(见 GentrySystem.Bonds)
     public List<PersonalHistoryRecord> clan_history { get; set; }
     public bool ShouldSerializeclan_history() => clan_history != null && clan_history.Count > 0;
     // 门第分项(官爵、先世、田产、名望、族大、年深、联姻、家资，见 GentrySystem.Part*)：上一年评的，界面画官·田·商三足，年年比较记兴衰缘由
@@ -148,6 +153,27 @@ public class SpecificClan
     // 庄园积蓄(真钱：田租、承办官办厂的分成；花在开作坊、置田、本地奢靡上，见 GentrySystem.Estate)
     public float gentry_purse { get; set; }
     public bool ShouldSerializegentry_purse() => gentry_purse > 0f;
+
+    // 豪族：门第够、只在地方上有势力的大族(世家另有条件，见 GentrySystem.Grades)
+    public bool gentry_local { get; set; }
+    public bool ShouldSerializegentry_local() => gentry_local;
+    // 同源各支都没人做官是从哪年起的(-1 = 有人做官)
+    public double gentry_idle_since { get; set; } = -1d;
+    // 西方贵族的爵级与丢了封地的时间(见 GentrySystem.Nobility、NobilityRules)
+    public int noble_title { get; set; }
+    public bool ShouldSerializenoble_title() => noble_title > 0;
+    public double noble_lost_at { get; set; } = -1d;
+    public bool ShouldSerializenoble_lost_at() => noble_lost_at >= 0d;
+    public bool ShouldSerializegentry_idle_since() => gentry_idle_since >= 0d;
+    // 按哪一版条件列的世家(0 = 旧档，读进来后重新过一遍)
+    public int gentry_revision { get; set; }
+    public bool ShouldSerializegentry_revision() => gentry_revision > 0;
+    // 世家的历代宗子与世爵(见 GentrySystem.House)：同源各支共一份，记在挂世家之名的那一支
+    public EmpireCraft.Core.GentryHouse house { get; set; }
+    public bool ShouldSerializehouse() => house != null;
+    // 与历朝的往来：起止、历任中枢、后妃、抄没、恩怨(见 GentrySystem.Bonds)
+    public List<EmpireCraft.Core.GentryBond> bonds { get; set; }
+    public bool ShouldSerializebonds() => bonds != null && bonds.Count > 0;
 
     // 姓氏体系(华夏，用户 2026-10-16 选定"姓—氏两层")：始祖宗族是"姓"(姬姓)，支脉是"氏"(鲁氏)，原版氏族是每个氏的实体；
     // 姓氏合一(郡县)以后，有氏的支脉升为新的姓(鲁氏宗族，出自姬姓)，再往下分的是郡望、房支。见 PrehistoricClanSystem
@@ -520,22 +546,44 @@ public static class SpecificClanManager
     // 原版单位身上记着父母的单位 id(parent_id_1/2)，父母死了、转成虚拟族人(实体已移除)也还在。
     // 以前入谱只认 getParents() 找得到的在世实体父母：无小人模式下父母常已转为虚拟族人或过世，
     // 孩子就记不上父亲，从此和祖上断开(皇子、藩王的后代也一样)。这里按记下的 id 去族谱里找(含已故的人)
+    // 读档时整表建好(见 RebuildCache)；之后查不到才重建，且至多每 RebuildSeconds 秒一次。
+    // 以前查不到就按族谱人数变没变来重建：读档后在世表里只有活人，读档前过世的人(先帝、旧储君、父母)一查就落空，
+    // 族谱人数又几乎每帧在变(添丁、入谱、瘦身)，于是差不多每帧整谱重扫一遍——旧档族谱几万人，一直卡(玩家 2026-12-09"旧存档会很卡")
     private static readonly Dictionary<long, PersonalClanIdentity> _anyActorLookup = new();
     private static int _anyActorLookupCount = -1;
+    private static float _anyActorRebuiltAt = float.NegativeInfinity;
+    private const float RebuildSeconds = 10f;
 
     public static PersonalClanIdentity PersonByActorId(long actorId)
     {
         if (actorId <= 0) return null;
         if (_actorToPersonLookup.TryGetValue(actorId, out PersonalClanIdentity person) && person != null) return person;
-        if (_anyActorLookupCount != _globalPersonLookup.Count)
+        if (_anyActorLookup.TryGetValue(actorId, out person) && Current(person)) return person;
+        float now = Time.realtimeSinceStartup;
+        if (_anyActorLookupCount != _globalPersonLookup.Count && now - _anyActorRebuiltAt >= RebuildSeconds)
         {
-            _anyActorLookup.Clear();
-            foreach (PersonalClanIdentity identity in _globalPersonLookup.Values)
-                if (identity != null && identity.actor_id > 0 && !_anyActorLookup.ContainsKey(identity.actor_id))
-                    _anyActorLookup[identity.actor_id] = identity;
-            _anyActorLookupCount = _globalPersonLookup.Count;
+            RebuildAnyActorLookup();
+            _anyActorRebuiltAt = now;
+            if (_anyActorLookup.TryGetValue(actorId, out person) && Current(person)) return person;
         }
-        return _anyActorLookup.TryGetValue(actorId, out person) ? person : null;
+        return null;
+    }
+
+    // 瘦身删掉的人还留在表里时不认
+    private static bool Current(PersonalClanIdentity person) =>
+        person != null && _globalPersonLookup.TryGetValue(person.id, out PersonalClanIdentity current) && ReferenceEquals(current, person);
+
+    // 单位编号 → 族谱身份(含已故、虚拟的；同一编号在世的优先)
+    private static void RebuildAnyActorLookup()
+    {
+        _anyActorLookup.Clear();
+        foreach (PersonalClanIdentity identity in _globalPersonLookup.Values)
+        {
+            if (identity == null || identity.actor_id <= 0) continue;
+            if (!_anyActorLookup.TryGetValue(identity.actor_id, out PersonalClanIdentity seen) || !seen.is_alive && identity.is_alive)
+                _anyActorLookup[identity.actor_id] = identity;
+        }
+        _anyActorLookupCount = _globalPersonLookup.Count;
     }
 
     // 这个单位的父母在族谱里的身份(在世实体父母优先，其次按原版记下的父母 id 找，含已故、虚拟的)
@@ -654,6 +702,8 @@ public static class SpecificClanManager
                     pci.children.Clear();
                 }
             }
+            RebuildAnyActorLookup();
+            _anyActorRebuiltAt = Time.realtimeSinceStartup;
             foreach (var sc in _specificClans)
             {
                 foreach (var pci in sc.SnapshotPeople())
@@ -1494,6 +1544,9 @@ public class PersonalClanIdentity
         {
             Person actor = _actor;
             if (is_alive && actor != null) return actor.Age();
+            // 记着出生时刻的按出生时刻算(并回、落成来回不再丢不满一年的零头，见 birth_time)
+            if (is_alive && is_virtual && birth_time >= 0d && EmpireWorld.Current != null)
+                return Math.Max(0, GameClock.YearsSince(birth_time));
             if (is_alive && is_virtual && virtual_since >= 0d && EmpireWorld.Current != null)
                 return recordedAge + GameClock.YearsSince(virtual_since);
             return recordedAge;
@@ -1523,6 +1576,12 @@ public class PersonalClanIdentity
     public bool disinherited;
     public bool stripped_royal;
     public bool ShouldSerializedisinherited() => disinherited;
+    // 丁忧守制到何时(世界时间，见 QingyiSystem)：守制期间不出仕
+    public double mourning_until = -1d;
+    public bool ShouldSerializemourning_until() => mourning_until > 0d;
+    // 致仕在籍(起复之前不再出仕，见 QingyiSystem.Elders)
+    public bool retired;
+    public bool ShouldSerializeretired() => retired;
     // 禁锢(本人与子孙不得出仕)：记在族谱上，人被并回人口、再落成都还在，子孙按族谱的父母往上查(见 OfficeBans)
     public List<long> banned_office_empires { get; set; }
     public List<long> banned_office_kingdoms { get; set; }
@@ -1559,11 +1618,29 @@ public class PersonalClanIdentity
     public long virtual_city_id { get; set; } = -1L;
     // 成为虚拟族人的时间，用来推算年龄
     public double virtual_since { get; set; } = -1d;
+    // 出生时刻(世界时间，同原版 created_time 减去额外年龄，见 ActorExtension.TrueBirthTime)：记着的按它算年龄，
+    // 并回人口、落成实体来回不丢零头(2026-12-02 朝堂人物纯数据化 7.3)；-1 为不知道(旧档、旧写法)，照 recordedAge + 虚拟以来的整年数
+    public double birth_time { get; set; } = -1d;
+    // 真实年龄的天年锚定(见 RealisticAgeSystem.RoyalLifespan；2026-12-02 起记在族谱身份上，并回人口、落成都跟人走，不为它建扩展数据)：
+    // 成为君主、储君时的年纪与保底到几岁；上回查老死时是哪国的君主储君(-1 上回不在位，-2 剧本开局记下、还没查过)；
+    // 剧本开局保底到几岁(还在君位储位就照它)。-1 为没有
+    public int royal_anchor_age { get; set; } = -1;
+    public int royal_anchor_floor { get; set; } = -1;
+    public long royal_anchor_realm { get; set; } = -1L;
+    public int royal_scenario_floor { get; set; } = -1;
+    // 名望年入上回记在哪一年、那一年记了多少(见 RenownSystem)：同一人一年只记一回，实体生日只补差额；-1 为没记过
+    public int renown_year { get; set; } = -1;
+    public int renown_year_income { get; set; }
+    // 关着真实年龄时上回掷老死是哪一年(见 RealisticAgeSystem.NativeDue)：族谱年度身故一轮跨了几年的按年数复合；-1 为没掷过
+    public int native_death_year { get; set; } = -1;
     // 旧档字段：以前真实年龄的预定寿数(60~80)；现在天年按科技时代现算(见 RealisticAgeSystem.NaturalDeathAge)，不再读写
     public int virtual_death_age { get; set; } = -1;
     // 并回人口时的名望：落成时照每年去一成折算回来(见 RenownSystem.Decay)，以前落成回来名望一律从零起，
     // 外戚首领、宗亲这些要看名望的人一转虚拟就永远够不上门槛
     public int virtual_renown { get; set; }
+    // 地图上没有实体的人上次添丁的时间(虚拟储君、虚拟妃嫔按族谱生育，见 RoyalHouseSystem)：一年半一胎照算，
+    // 落成时接到单位的 last_royal_birth，转虚拟时从单位接过来
+    public double virtual_last_birth { get; set; } = -1d;
     // Native lifespan and immortality survive conversion; null is a legacy save.
     public float? virtual_native_lifespan { get; set; }
     public bool virtual_immortal { get; set; }
@@ -1617,7 +1694,16 @@ public class PersonalClanIdentity
     public bool ShouldSerializevirtual_since() => virtual_since != -1d;
     public bool ShouldSerializevirtual_death_age() => virtual_death_age != -1;
     public bool ShouldSerializevirtual_renown() => virtual_renown > 0;
+    public bool ShouldSerializevirtual_last_birth() => virtual_last_birth >= 0d;
     public bool ShouldSerializevirtual_native_lifespan() => virtual_native_lifespan.HasValue;
+    public bool ShouldSerializebirth_time() => is_alive && birth_time >= 0d;
+    public bool ShouldSerializeroyal_anchor_age() => is_alive && royal_anchor_age >= 0;
+    public bool ShouldSerializeroyal_anchor_floor() => is_alive && royal_anchor_age >= 0;
+    public bool ShouldSerializeroyal_anchor_realm() => is_alive && royal_anchor_age >= 0 && royal_anchor_realm != -1L;
+    public bool ShouldSerializeroyal_scenario_floor() => is_alive && royal_scenario_floor >= 0;
+    public bool ShouldSerializerenown_year() => is_alive && renown_year >= 0;
+    public bool ShouldSerializerenown_year_income() => is_alive && renown_year >= 0 && renown_year_income != 0;
+    public bool ShouldSerializenative_death_year() => is_alive && native_death_year >= 0;
 
     // 需要这个人(继承、分封、作乱……)时调用：虚拟族人当场落成实体，否则返回现有实体
     public Person Realize() => is_alive ? VirtualGenealogySystem.Realize(this) : _actor;
@@ -1665,7 +1751,7 @@ public class PersonalClanIdentity
             honoraryOfficial = OfficialRankSystem.Of(actor).Key ??
                                string.Join("_", culture, "honoraryofficial", identity.peerageType.ToString(), identity.honoraryOfficial);
             officialLevel = EmpireCraft.Core.RegimeVariants.RankKey(actor.Realm.GetRegime().type, identity.officialLevel,
-                actor.IsCityLeader() ? actor.City : actor.Realm);
+                CityLeaders.CityOf(actor) is { } seat ? seat : actor.Realm);
         }
         if (actor.GetOffice() != null)
         {
@@ -1803,8 +1889,11 @@ public class PersonalClanIdentity
                 string childName = _actor?.GetModName()?.has_whole_name(_actor) == true
                     ? _actor.FullName()
                     : UnresolvedChildNameMarker;
-                identity._actor?.RecordPersonalHistory(string.Format(LM.Get("personal_history_child_born"), childName),
-                    "personal_history_child_born", _actor?.Key ?? -1L, id);
+                // 父母是虚拟族人的也记(以前只记在地图上的父母，见 PersonView)
+                PersonView parent = PersonView.Of(identity);
+                if (parent.Alive)
+                    parent.Note(string.Format(LM.Get("personal_history_child_born"), childName),
+                        "personal_history_child_born", _actor?.Key ?? -1L, id);
             }
         }
 
@@ -1828,9 +1917,10 @@ public class PersonalClanIdentity
         name = childName;
         foreach (long parentId in pending_child_birth_history_parents.ToList())
         {
-            SpecificClanManager.getPerson(parentId)?._actor?.RecordPersonalHistory(
-                string.Format(LM.Get("personal_history_child_born"), childName), "personal_history_child_born",
-                _actor?.Key ?? -1L, id);
+            PersonView parent = PersonView.Of(SpecificClanManager.getPerson(parentId));
+            if (parent.Alive)
+                parent.Note(string.Format(LM.Get("personal_history_child_born"), childName), "personal_history_child_born",
+                    _actor?.Key ?? -1L, id);
         }
         pending_child_birth_history_parents.Clear();
     }
@@ -1866,7 +1956,7 @@ public class PersonalClanIdentity
     {
         Person actor = _actor;
         Empire empire = actor?.GetEmpire();
-        if (actor == null || empire == null || empire.Emperor != actor || !empire.HasYearName() ||
+        if (actor == null || empire == null || !KingdomRulers.IsRulerOf(PersonView.Of(actor), empire.CoreKingdom) || !empire.HasYearName() ||
             empire.data.newEmperor_timestamp < 0) return;
 
         string content = string.Format(LM.Get("personal_history_new_year_name"), empire.data.year_name);

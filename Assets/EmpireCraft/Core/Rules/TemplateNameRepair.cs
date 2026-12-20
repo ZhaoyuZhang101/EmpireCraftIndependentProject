@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/TemplateNameRepair.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Naming/TemplateNameRepair.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -25,7 +25,15 @@ public static partial class TemplateNameRepair
     // 读档时族谱里每个人都要看几遍：先按子串粗筛，含"names"的才上正则
     public static bool IsRaw(string name) => !string.IsNullOrEmpty(name) &&
                                              (name.IndexOf("names", StringComparison.OrdinalIgnoreCase) >= 0 && RawName.IsMatch(name) ||
+                                              name.IndexOf('#') >= 0 && PlaceholderPerson.IsMatch(name) ||
                                               Vanilla(name));
+
+    // 独立核心给还没起名的人的占位名("#3"，见 .server 的 Person.getName)：剧本开国之君的族、姓曾照它叫
+    private static readonly Regex PlaceholderPerson = new(@"(?:^|\s)#\d+(?:\s|$)", RegexOptions.CultureInvariant);
+
+    // 末尾拖着的"-"：字表拿"-"表示这一段空着(游牧的第二个名)，原版起名器收尾时会去掉，独立核心以前没去
+    private static bool Dangling(string name) => !string.IsNullOrEmpty(name) && name[name.Length - 1] == '-';
+    private static string TrimDangling(string name) => name.TrimEnd(' ', '-');
 
     // 中文界面下带英文字母的名字：原版按物种起的，没按文明起名(英文界面各文明的名本来就是字母，不算)
     private static bool Vanilla(string name)
@@ -72,21 +80,59 @@ public static partial class TemplateNameRepair
     }
 #endif
 
+    // 独立核心建城时留下的占位名("City 476"，见 .server 的 CityManager.buildNewCity；用户 2026-12-11 转群友截图
+    // "City 476 城下""突然冒出一堆这种村庄")：原版建城起名那步在核心里没有，城名、以城名称呼的城邦国名都成了占位名
+    private static readonly Regex PlaceholderCity = new(@"^City \d+$", RegexOptions.CultureInvariant);
+    public static bool IsPlaceholderCity(string name) => !string.IsNullOrEmpty(name) && PlaceholderCity.IsMatch(name.Trim());
+
+    // 按本城主流文化(没有就按建城人的文化)起城名；起不出返回假，名字不动
+    public static bool NameCity(City city, Person founder = null)
+    {
+        if (city?.Record == null || !IsPlaceholderCity(city.Name)) return false;
+        string culture = CultureService.GetMainCulture(city, initialize: false);
+        if (!CultureService.IsValidCulture(culture)) culture = founder?.Culture?.data?.name;
+        // 同文化改城名一个取法：这座城在该文化下起过名的用旧名，没有才按文化起(见 CultureService.ResolveCulturalCityName)
+        if (!CultureService.ResolveCulturalCityName(city, null, culture, out string name, out _) ||
+            string.IsNullOrWhiteSpace(name) || IsPlaceholderCity(name)) return false;
+        city.SetName(name);
+        return true;
+    }
+
     // 已经起坏的名字按文化重起(读档读完宗族、族谱之后)
 #if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static void RepairNames()
     {
-        if (EmpireWorld.Current == null) return;
-        int clans = RepairClans();
-        int specific = RepairSpecificClans();
-        int families = RepairFamilies();
-        int actors = RepairActors();
-        int people = RepairPeople();
-        int kingdoms = RepairKingdoms();
-        int talents = FamousTalentSystem.RefreshNames(IsRaw);
-        if (clans + specific + families + actors + people + kingdoms + talents > 0)
-            LogService.LogInfo($"[EmpireCraft][起名修复] 字表名当成的名字已按文化重起：氏族 {clans}、宗族 {specific}、" +
-                               $"家族 {families}、人物 {actors}、族谱 {people}、国名 {kingdoms}、名册 {talents}");
+        foreach (Action step in RepairSteps()) step();
+    }
+#endif
+
+    // 按先后分好的几步(年度核对一帧做一步，见 NameCultureRepair)
+#if EC_PENDING
+    public static List<Action> RepairSteps()
+    {
+        int clans = 0, specific = 0, families = 0, actors = 0, people = 0, kingdoms = 0;
+        if (EmpireWorld.Current == null) return new List<Action>();
+        return new List<Action>
+        {
+            () =>
+            {
+                int cities = EmpireWorld.Current.Cities.Count(city => NameCity(city));
+                if (cities > 0) LogService.LogInfo($"[EmpireCraft][起名修复] 占位城名(City N)已按文化重起 {cities} 座");
+            },
+            () => clans = RepairClans(),
+            () => specific = RepairSpecificClans(),
+            () => families = RepairFamilies(),
+            () => actors = RepairActors(),
+            () => people = RepairPeople(),
+            () => kingdoms = RepairKingdoms(),
+            () =>
+            {
+                int talents = FamousTalentSystem.RefreshNames(IsRaw);
+                if (clans + specific + families + actors + people + kingdoms + talents > 0)
+                    LogService.LogInfo($"[EmpireCraft][起名修复] 字表名当成的名字已按文化重起：氏族 {clans}、宗族 {specific}、" +
+                                       $"家族 {families}、人物 {actors}、族谱 {people}、国名 {kingdoms}、名册 {talents}");
+            }
+        };
     }
 #endif
 
@@ -129,7 +175,7 @@ public static partial class TemplateNameRepair
     }
 
     // 氏族名里的姓(同 ClanExtension.GetClanName：按文化配置的 name_pos 取一段)
-    private static string SurnameOf(string clanName, string culture)
+    internal static string SurnameOf(string clanName, string culture)
     {
         string[] parts = (clanName ?? "").SplitNameParts();
         if (parts.Length == 0) return null;
@@ -185,8 +231,10 @@ public static partial class TemplateNameRepair
             if (actor.Realm?.IsCivilized() != true) continue;
             Name name = actor.GetModName();
             if (name == null) continue;
-            bool first = IsRaw(name.firstName), family = IsRaw(name.familyName);
-            if (!first && !family && !IsRaw(actor.Name)) continue;
+            bool dangling = Dangling(name.firstName);
+            if (dangling) name.firstName = TrimDangling(name.firstName);
+            bool first = IsRaw(name.firstName) || dangling && name.firstName.Length == 0, family = IsRaw(name.familyName);
+            if (!dangling && !first && !family && !IsRaw(actor.Name)) continue;
             Culture culture = actor.Culture ?? CultureService.GetNativeCultureObject(CultureService.GetActorCulture(actor));
             if (first)
             {
@@ -222,9 +270,20 @@ public static partial class TemplateNameRepair
             foreach (PersonalClanIdentity person in specific.SnapshotPeople())
             {
                 if (person == null) continue;
-                bool given = IsRaw(person.given_name), surname = IsRaw(person.surname), clanName = IsRaw(person.clanName),
+                bool dangling = Dangling(person.given_name);
+                if (dangling)
+                {
+                    string trimmed = TrimDangling(person.given_name);
+                    if (trimmed.Length > 0) person.name = person.name?.Replace(person.given_name, trimmed);
+                    person.given_name = trimmed;
+                }
+                bool given = IsRaw(person.given_name) || dangling && person.given_name.Length == 0, surname = IsRaw(person.surname), clanName = IsRaw(person.clanName),
                     household = IsRaw(person.familyName);
-                if (!given && !surname && !clanName && !household && !IsRaw(person.name)) continue;
+                if (!given && !surname && !clanName && !household && !IsRaw(person.name))
+                {
+                    if (dangling) count++;
+                    continue;
+                }
                 Person actor = person.is_alive ? person._actor : null;
                 if (actor?.Record != null && !actor.IsGone() && !IsRaw(actor.Name))
                 {

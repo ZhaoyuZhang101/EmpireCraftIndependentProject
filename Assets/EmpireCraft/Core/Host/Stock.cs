@@ -272,6 +272,7 @@ namespace EmpireCraft.Core
         public int diplomacy_years_war_timeout = 3;       // a realm waits this long after its last war before starting another
         public int diplomacy_years_war_min_warriors = 50; // troops a realm needs before it goes to war
         public int minimum_kingdom_age_for_attack = 5;    // a new realm is left alone this many years
+        public int minimum_age_before_war_stop = 10;      // a war runs this many years before its attacker may call it off
         public int alliance_timeout = 5;                  // years between joining and leaving alliances
         public int rebellions_min_age = 10;               // a city rises only after this many years under its realm
         public int rebellions_min_warriors = 50;
@@ -302,6 +303,10 @@ namespace EmpireCraft.Core
     // is not already at war, its last war began long enough ago, and it has the troops. This game's own rule.
     public static class DiplomacyHelpers
     {
+        // The base game's pick of somebody to go to war with. There is none here, as in the mod's own standalone core: an
+        // independent realm's wars come from the mod's own plot (empirecraft_war), see DiplomacySchemes.Independent.
+        public static Realm getWarTarget(Realm realm) => null;
+
         public static bool isWarNeeded(Realm realm)
         {
             if (realm == null || !realm.Alive || realm.Ruler == null || realm.Capital == null || realm.Wars.Count > 0) return false;
@@ -316,12 +321,17 @@ namespace EmpireCraft.Core
         public string name;
         public long citiesConquered, citiesRebelled, citiesCreated, citiesDestroyed, kingdomsCreated, kingdomsDestroyed, peacesMade;
         public void initNewWorld() { citiesConquered = citiesRebelled = citiesCreated = citiesDestroyed = kingdomsCreated = kingdomsDestroyed = peacesMade = 0; }
+        // The base game's per-world constant the mod mixes into name seeds (CultureService, KingdomFounding).
+        public long life_dna;
+        // The base game's id pool for new objects. People.NewId takes person ids from it: here the record id pool.
+        public long getNextId(string kind) => RecordIds.Next();
     }
     public sealed class WorldStats { public readonly WorldStatsData data = new WorldStatsData(); }
     // The base game's war manager, handed to the mod's war end (WarPatch.end_war): it only told the windows that wars changed.
     public sealed class WarManager { public void warStateChanged() { } }
     // The base game's announcement of a war's end. The annals record it here (WorldOps.FinishWar), the mod's chronicle its story.
-    public static class WorldLog { public static void logWarEnded(War war) { } }
+    // ... and of a new realm (the mod's partitions, KingdomFounding): the annals record the founding (WorldOps.FoundRealm).
+    public static class WorldLog { public static void logWarEnded(War war) { } public static void logNewKingdom(Realm realm) { } }
     // The mod's debug probes (switched on by players to record one kind of event for a bug report). None record here.
     public static class EmpireCraftDebugProbe
     {
@@ -350,10 +360,22 @@ namespace EmpireCraft.Core
         public static void ResetPopulationIndex() { }
     }
 
+    // The base game's map object (unit or building) the mod finds as an attacker. None exist here (Person.attackedBy).
+    public sealed class BaseSimObject
+    {
+        public Person a;
+        public bool IsGone() => true;
+        public bool isActor() => a != null;
+    }
+
     // The phone terminal (a player seat steering a ruler) is not part of this game yet: nobody campaigns in person.
     public static class TerminalHost
     {
         public static float CampaignFactor(Realm realm) => 1f;
+        // What a ruler's worn keepsakes add to a stat (mod TerminalHost.Wardrobe): no one wears any here.
+        public static int WornStat(long personId, string stat) => 0;
+        // Whether a player at a terminal holds this empire's undecided affairs: no one does here, so the court settles them.
+        public static bool HoldsAffair(Empire empire) => false;
     }
 
     // The mod's city plans (built-up cells of a town) belong to its map drawing; a city here has no plan,

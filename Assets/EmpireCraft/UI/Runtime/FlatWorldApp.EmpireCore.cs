@@ -104,8 +104,9 @@ namespace Orbis.Flat
             // Keep the visible ink, picking and fitted names on one published revision during a gesture.
             bool defer = parchment && navigation && (navigation.IsPointerDragging || navigation.IsZoomMoving);
             float now = Time.realtimeSinceStartup;
-            bool changed = w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
-                           coreWildernessVersion != WildernessSystem.Version;
+            // A month settled over several frames is painted once, when it is done.
+            bool changed = !EmpireSimulation.InMonth(w) && (w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
+                           coreWildernessVersion != WildernessSystem.Version);
             if (immediate || !defer && (changed && now - lastCoreOwnersBuildTime >= .45f ||
                                         parchment && ParchmentRecordsChanged()))
             {
@@ -159,7 +160,9 @@ namespace Orbis.Flat
                 var owner = EffectiveRealmAt(w, tile);
                 return owner != null ? owner.Name + " · " + WildernessSystem.RegionOf(w.CellAt(tile)).Name : "无主之地";
             }
-            return city.Realm != null && city.Realm.Alive ? city.Realm.Name + " · " + city.Name : city.Name;
+            string note = city.Realm != null && city.Realm.Alive ? city.Realm.Name + " · " + city.Name : city.Name;
+            string siege = FrontSystem.SiegeText(CityPopulationSystem.Get(city));
+            return siege == null ? note : note + " · " + siege;
         }
 
         static long CoreTotalPopulation(EmpireWorld w)
@@ -215,7 +218,7 @@ namespace Orbis.Flat
             {
                 var item = items[i];
                 if (!item.OnScreen || string.IsNullOrWhiteSpace(item.Text)) continue;
-                hudFeed.Insert(0, ("第 " + YearOf(w, item.Month) + " 年 " + (item.Month % 12 + 1) + " 月", item.Text.Trim()));
+                hudFeed.Insert(0, (YearText(w, item.Month) + " 年" + MonthName(item.Month), item.Text.Trim()));
                 added = true;
             }
             while (hudFeed.Count > HudFeedRows) hudFeed.RemoveAt(hudFeed.Count - 1);

@@ -10,7 +10,7 @@ namespace EmpireCraft.Core
     // a bed fingerprint. Derived indices (tile owners, living list) are rebuilt.
     public static partial class EmpireSave
     {
-        public const int Version=19;
+        public const int Version=20;
         const uint Magic=0x44574345; // "ECWD"
         const int MaxEntities=4_000_000,MaxString=256;
 
@@ -27,16 +27,19 @@ namespace EmpireCraft.Core
         }
 
         // `version` below the current one writes that older layout (used to check old sections still load). Left out, it is
-        // version 19 only with named freight captains on assignment, version 18 with household journeys and identity,
-        // version 17 with personal histories,
+        // version 20 with named freight captains, version 19 with a later alliance accession,
+        // version 18 with household journeys and identity, version 17 with personal histories,
         // version 16 with custom per-culture province names, version 15 with founded pioneer cities, version 14 with pioneer parties, version 12 with road parties, version 11 with personal vitals, version 10 with AW3 fusion data, version 9 with chronicle history, version 8 when there
         // is ported state to carry, otherwise version 7.
         public static byte[] Encode(EmpireWorld w,int version=-1)
         {
+            // A month being settled over several frames is finished first: a save never holds half of one.
+            if(EmpireSimulation.InMonth(w))EmpireSimulation.Finish();
             using var stream=new MemoryStream();using var b=new BinaryWriter(stream,Encoding.UTF8);
             int vitalCount=0;
             if(version<0||version>=11)foreach(var p in w.People)if(p.Health!=100||p.Nutrition!=100)vitalCount++;
-            if(version<0 && w.Lives.CaptainCount>0)version=19;
+            if(version<0 && w.Lives.CaptainCount>0)version=20;
+            if(version<0 && w.Alliances.Exists(alliance=>alliance.LastJoinedMonth!=alliance.FoundedMonth)) version=19;
             if(version<0 && (w.Lives.Count>0 || w.Lives.LastMonth>=0)) version=18;
             if(version<0 && w.CustomProvinceNameCount>0) version=16;
             if(version<0 && w.Cities.Exists(city=>city.PioneerMotherRealmId>=0)) version=15;
@@ -152,7 +155,9 @@ namespace EmpireCraft.Core
             if(version>=15) WritePioneerFrontiers(b,w);
             if(version>=16) WriteCustomProvinceNames(b,w);
             if(version>=17) WriteLives(b,w,version);
-            if(version>=19) WriteCaptains(b,w);
+            // Version 19: when each alliance last took somebody in.
+            if(version>=19) foreach(var a in w.Alliances)b.Write(a.LastJoinedMonth);
+            if(version>=20) WriteCaptains(b,w);
             b.Flush();return stream.ToArray();
         }
 
@@ -287,7 +292,7 @@ namespace EmpireCraft.Core
                 for(int i=0;i<alliances;i++)
                 {
                     var a=new Alliance{Id=i,Name=Text(b)};int founder=Ref(b,realms);a.Founder=founder<0?null:w.Realms[founder];
-                    a.FoundedMonth=b.ReadInt32();a.EndedMonth=b.ReadInt32();
+                    a.FoundedMonth=a.LastJoinedMonth=b.ReadInt32();a.EndedMonth=b.ReadInt32();
                     Side(b,w,a.Members,realms);Side(b,w,a.PastMembers,realms);
                     w.Alliances.Add(a);
                     if(!a.Alive)continue;
@@ -334,7 +339,13 @@ namespace EmpireCraft.Core
             if(version>=16) ReadCustomProvinceNames(b,w);
             if(version>=17) ReadLives(b,w,version);
             foreach(var p in w.Living) w.Residents.Add(p);
-            if(version>=19) ReadCaptains(b,w);
+            // Early urban previews used v19 for captains. The released
+            // v19 tail is exactly one month per alliance and takes priority.
+            long tail=stream.Length-stream.Position;
+            bool previewCrew=version==19 && tail!=4L*w.Alliances.Count &&
+                w.OverlandDispatches.Count>0 && tail>=16 && (tail-4)%12==0;
+            if(version>=19 && !previewCrew) foreach(var a in w.Alliances){a.LastJoinedMonth=b.ReadInt32();Check(a.LastJoinedMonth>=a.FoundedMonth&&a.LastJoinedMonth<=w.Month,"Invalid alliance record");}
+            if(version>=20 || previewCrew) ReadCaptains(b,w);
             w.Diplomacy.Rebuild();
             Check(stream.Position==stream.Length,"Trailing bytes in EmpireCraft section");
             foreach(var r in w.Realms)

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/InstitutionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Institutions/InstitutionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -87,6 +87,9 @@ public static partial class InstitutionSystem
     private static Dictionary<string, CultureInstitutionState> _cultureStates = new(StringComparer.Ordinal);
     // 世界级的接触/吸收结算每年只跑一次(见 TryYearlyWorldPass)
     private static double _lastWorldPassTimestamp = -1d;
+    // 接触结算逐目标文化复用(主线程，年结内用完即清)
+    private static readonly HashSet<string> ContactTouched = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, bool> ContactEligible = new(StringComparer.Ordinal);
     // set_regime_option 配了个该政体没有的选项键时，只警告一次，避免每年刷日志
     private static readonly HashSet<string> WarnedMissingOptions = new(StringComparer.Ordinal);
 
@@ -95,6 +98,9 @@ public static partial class InstitutionSystem
         IdeologyPopulationSystem.ResetWorldState();
         _cultureStates = new Dictionary<string, CultureInstitutionState>(StringComparer.Ordinal);
         _lastWorldPassTimestamp = -1d;
+        // 做到一半的时代潮流年结作废(换了世界)
+        DriftSlices.Cancel();
+        DriftCultures.Clear();
         WarnedMissingOptions.Clear();
         ResetDiagnostics();
     }
@@ -235,7 +241,42 @@ public static partial class InstitutionSystem
         state != null && (state.enacted_node_ids.Contains(nodeId) || IsSuperseded(state, nodeId));
 
     public static bool IsPrerequisiteHeld(string culture, string nodeId) =>
-        IsPrerequisiteHeld(GetOrCreateCultureState(culture), nodeId);
+        IsPrerequisiteHeld(GetOrCreateCultureState(culture), nodeId) || IsOutdated(culture, nodeId);
+
+    #region 过时的制度
+
+    // 电气时代的国家不该再去推秘密立储、摊丁入亩、怯薛宿卫(1937 剧本跑下来各国都在补行古制)：
+    // 哪些制度从哪个科技时代起过时写在 InstitutionTrees/Settings.json 的 outdated_from_era
+    private static Dictionary<string, int> _outdatedTiers;
+    private static InstitutionGlobalConfig _outdatedSource;
+
+    private static int OutdatedTier(InstitutionNodeConfig node)
+    {
+        InstitutionGlobalConfig config = InstitutionDefinitionRegistry.Global;
+        if (_outdatedTiers == null || !ReferenceEquals(_outdatedSource, config))
+        {
+            var tiers = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (KeyValuePair<int, List<string>> pair in config?.outdated_from_era ?? new Dictionary<int, List<string>>())
+            foreach (string id in pair.Value ?? new List<string>())
+                if (!string.IsNullOrWhiteSpace(id)) tiers[id] = tiers.TryGetValue(id, out int known) ? Math.Min(known, pair.Key) : pair.Key;
+            _outdatedTiers = tiers;
+            _outdatedSource = config;
+        }
+        return node != null && _outdatedTiers.TryGetValue(node.id, out int tier) ? tier : int.MaxValue;
+    }
+
+    // 这项制度对本文化是否已经过时(已施行的不动)。仍是君主国、立宪还缺它给的基础的，照旧可以补行
+    public static bool IsOutdated(string culture, InstitutionNodeConfig node)
+    {
+        if (OutdatedTier(node) > TechnologySystem.GetEraTier(culture)) return false;
+        if (GetFeature(culture, RepublicSystem.FeatureAbolishMonarchy) > 0f) return true;
+        return !node.features.Keys.Any(feature => feature.StartsWith("constitution_basis_", StringComparison.Ordinal) &&
+                                                  GetFeature(culture, feature) <= 0f);
+    }
+
+    private static bool IsOutdated(string culture, string nodeId) => IsOutdated(culture, InstitutionDefinitionRegistry.Get(nodeId));
+
+    #endregion
 
     #region 制度特性
 
@@ -339,7 +380,7 @@ public static partial class InstitutionSystem
         if (node == null || IsSameLine(node.line, targetLine) || node.absorb?.enabled != true ||
             IdeologyInstitutionPaths.TryGetIdeology(node.branch, out _)) return false;
         if (!InstitutionDefinitionRegistry.FitsCulture(node, targetCulture)) return false;
-        if (TechnologySystem.ModernInstitutionBlocked(node)) return false;
+        if (TechnologySystem.ModernInstitutionBlocked(node) || OutdatedTier(node) <= TechnologySystem.GetEraTier(targetCulture)) return false;
         if (HasEquivalentEnacted(target, node)) return false;
         return !InstitutionDefinitionRegistry.GetForLine(targetLine).Any(own =>
             string.Equals(own.equivalence_key, node.equivalence_key, StringComparison.Ordinal));
@@ -560,14 +601,14 @@ public static partial class InstitutionSystem
         // 改制得有人主持、挑时候(用户 2026-11-24 "政权更替大多数情况下都是自发的")：以前到了年头、科技齐了就悄悄换，
         // 只写日志，看不到是谁改的。现在要有成年的君主在位、眼下不在打仗，每年 RegimeFollowChance 的机会办成(属国已改的不掷)，
         // 办成记在主持的君主名下、进史书，举足轻重的国上屏幕
-        Person ruler = kingdom.Ruler;
-        if (ruler == null || !ruler.Alive || ruler.Age() < RegimeReformAge || kingdom.HasEnemies()) return;
+        PersonView ruler = kingdom.RulerPerson();
+        if (!ruler.Alive || ruler.Age < RegimeReformAge || kingdom.HasEnemies()) return;
         if (!subjectsFirst && EcRandom.value >= RegimeFollowChance) return;
 
         LogService.LogInfo($"[EmpireCraft][制度] {kingdom.GetKingdomName()} 跟上本文化的政体：{current} → {target}");
-        string followed = string.Format(LM.Get("institution_regime_followed_history"), ruler.FullName(), kingdom.GetKingdomName(),
+        string followed = string.Format(LM.Get("institution_regime_followed_history"), ruler.Name, kingdom.GetKingdomName(),
             CompositeEmpireService.GetRegimeName(current.Value), CompositeEmpireService.GetRegimeName(target));
-        if (empire != null) EventRecorder.RecordRoutine(empire, followed, ruler);
+        if (empire != null) EventRecorder.RecordRoutine(empire, followed, ruler.Body);
         else if ((kingdom.Cities?.Count ?? 0) >= RegimeFollowNotableCities) TranslateHelper.LogEventMessage(followed, kingdom);
         if (empire != null)
         {
@@ -619,9 +660,33 @@ public static partial class InstitutionSystem
         // 华夏的梁继承了游牧政权"西苏"的法统(法统文化不能改：一种文化同时只能有一个正统帝国)，
         // 以前按法统的游牧文化走游牧制度、改游牧政体，国号也成了"匈鲁斯"
         if (!composite && empire?.data != null && RulingMajorityCulture(empire) is string local) culture = local;
+        // 核心已经改从别的文化、那个文化走出了原始阶段，而法统缓存的文化还在原始政体：制度照核心本国的
+        // (用户 2026-12-15 "已经汉化的直接律令就好"：汉化了的遼握着法理称帝，帝国的制度文化却照法统取女真，还是原始政体，
+        // 称帝后国名成了"遼部落"，再被当成空壳部落联盟撤掉帝号)
+        else if (!composite && empire?.data != null && SettledCoreCulture(empire, culture) is string settled) culture = settled;
         return CultureService.IsValidCulture(culture)
             ? culture
             : CultureService.GetRealmCulture(empire?.CoreKingdom);
+    }
+
+    // 核心本国的制度文化与 cached 不同、它解析出的政体不是原始政体、而 cached 解析出来还是原始政体(或解析不出)时返回它，否则 null
+    // (按帝国缓存，一年重算一次；法统文化变了当即重算)
+    private static readonly Dictionary<long, (string from, string culture, double at)> SettledCore = new();
+
+    private static string SettledCoreCulture(Empire empire, string cached)
+    {
+        if (EmpireWorld.Current == null) return null;
+        double now = GameClock.Now;
+        if (SettledCore.TryGetValue(empire.data.id, out var hit) && hit.from == cached && now >= hit.at && GameClock.YearsSince(hit.at) < 1)
+            return hit.culture;
+        string result = null;
+        string own = CultureService.GetInstitutionCulture(empire.CoreKingdom);
+        if (CultureService.IsValidCulture(own) && !string.Equals(own, cached, StringComparison.Ordinal) &&
+            TryResolveCultureRegime(own, out RegimeType mine) && !RegimeManager.IsPrimitive(mine) &&
+            (!TryResolveCultureRegime(cached, out RegimeType theirs) || RegimeManager.IsPrimitive(theirs)))
+            result = own;
+        SettledCore[empire.data.id] = (cached, result, now);
+        return result;
     }
 
     // 统治文化同时也是治下多数城市的主流文化时返回它，否则 null(按帝国缓存，一年重算一次)
@@ -630,7 +695,7 @@ public static partial class InstitutionSystem
     // 统治文化变了(易俗改制等)：丢掉缓存，下次重算
     public static void ForgetRulingMajority(Empire empire)
     {
-        if (empire?.data != null) RulingMajority.Remove(empire.data.id);
+        if (empire?.data != null) { RulingMajority.Remove(empire.data.id); SettledCore.Remove(empire.data.id); }
     }
 
     private static string RulingMajorityCulture(Empire empire)
@@ -827,6 +892,7 @@ public static partial class InstitutionSystem
     {
         if (empire?.data == null) return;
         RulingMajority.Remove(empire.data.id);
+        SettledCore.Remove(empire.data.id);
         GetOrCreateCultureState(GetPrimaryCulture(empire));
         SyncForeignRegime(empire);
     }
@@ -910,7 +976,12 @@ public static partial class InstitutionSystem
             reason = "institution_reform_already_enacted";
             return false;
         }
-        if (!InstitutionDefinitionRegistry.ArePrerequisitesMet(node, id => IsPrerequisiteHeld(cultureState, id)))
+        if (IsOutdated(culture, node))
+        {
+            reason = "institution_reform_outdated";
+            return false;
+        }
+        if (!InstitutionDefinitionRegistry.ArePrerequisitesMet(node, id => IsPrerequisiteHeld(cultureState, id) || IsOutdated(culture, id)))
         {
             reason = "institution_reform_missing_requirement";
             return false;
@@ -1002,7 +1073,7 @@ public static partial class InstitutionSystem
         ApplyEffects(realm, node, node.effects_on_start, false);
         string content = string.Format(LM.Get("institution_reform_started_history"), realm.Name,
             GetNodeName(node, culture));
-        realm.Record(content, actorId: realm.Ruler?.Key ?? -1L, kingdomId: realm.Core?.Key ?? -1L);
+        realm.Record(content, actorId: realm.RulerPerson.Id, kingdomId: realm.Core?.Key ?? -1L);
         EmpireCraft.Core.TranslateHelper.LogEventMessage(content, realm.Core);
         return true;
     }
@@ -1264,7 +1335,7 @@ public static partial class InstitutionSystem
         state.last_reform_completed_timestamp = GameClock.Now;
         string content = string.Format(LM.Get("institution_reform_completed_history"), realm.Name,
             GetNodeName(node, culture), culture.GetCultureTranslate());
-        realm.Record(content, actorId: realm.Ruler?.Key ?? -1L, kingdomId: realm.Core?.Key ?? -1L);
+        realm.Record(content, actorId: realm.RulerPerson.Id, kingdomId: realm.Core?.Key ?? -1L);
         EmpireCraft.Core.TranslateHelper.LogEventMessage(content, realm.Core);
     }
 
@@ -1559,26 +1630,46 @@ public static partial class InstitutionSystem
         }
         if (GameClock.YearsSince(_lastDrift) < 1) return;
         _lastDrift = now;
-        foreach (string culture in CultureService.GetActiveCultureKeys().ToList())
+        // 以前到期那一帧把各文化全做完(单次一百来毫秒)；现在到期时记下文化名单，之后分帧逐文化做(一个文化一段，见 YearlySlices)。
+        // 各文化之间本来就是按名单先后各算各的
+        DriftSlices.Start(() =>
         {
-            try
-            {
-                UpdateCultureDrift(culture);
-            }
-            catch (Exception exception)
-            {
-                LogService.LogWarning($"[EmpireCraft] 时代潮流结算失败({culture}): {exception.Message}");
-            }
-            // 每年每个文化一行制度进度(见 InstitutionSystem.Diagnostics.cs)
-            try
-            {
-                LogCultureProgress(culture);
-            }
-            catch (Exception exception)
-            {
-                LogService.LogWarning($"[EmpireCraft][制度进度] {culture} 诊断失败: {exception.Message}");
-            }
+            DriftCultures.Clear();
+            DriftCultures.AddRange(CultureService.GetActiveCultureKeys());
+            _driftCursor = 0;
+        }, StepCultureDrift);
+    }
+
+    private static readonly YearlySlices DriftSlices = new("年度扫描·制度漂移·分帧");
+    private static readonly List<string> DriftCultures = new();
+    private static int _driftCursor;
+
+    private static bool StepCultureDrift()
+    {
+        if (_driftCursor >= DriftCultures.Count)
+        {
+            DriftCultures.Clear();
+            return false;
         }
+        string culture = DriftCultures[_driftCursor++];
+        try
+        {
+            using (FrameProfiler.Measure("制度漂移·潮流")) UpdateCultureDrift(culture);
+        }
+        catch (Exception exception)
+        {
+            LogService.LogWarning($"[EmpireCraft] 时代潮流结算失败({culture}): {exception.Message}");
+        }
+        // 每年每个文化一行制度进度(见 InstitutionSystem.Diagnostics.cs)
+        try
+        {
+            using (FrameProfiler.Measure("制度漂移·进度诊断")) LogCultureProgress(culture);
+        }
+        catch (Exception exception)
+        {
+            LogService.LogWarning($"[EmpireCraft][制度进度] {culture} 诊断失败: {exception.Message}");
+        }
+        return _driftCursor < DriftCultures.Count;
     }
 
     private static void UpdateCultureDrift(string culture)
@@ -1646,7 +1737,8 @@ public static partial class InstitutionSystem
         if (node.branch == IdeologyBranch || IdeologyInstitutionPaths.TryGetIdeology(node.branch, out _)) return false;
         if (node.requires_composite_empire || node.requires_cities > 0) return false;
         if (state.enacted_node_ids.Contains(node.id) || IsSuperseded(state, node.id)) return false;
-        if (!InstitutionDefinitionRegistry.ArePrerequisitesMet(node, id => IsPrerequisiteHeld(state, id))) return false;
+        if (IsOutdated(culture, node)) return false;
+        if (!InstitutionDefinitionRegistry.ArePrerequisitesMet(node, id => IsPrerequisiteHeld(state, id) || IsOutdated(culture, id))) return false;
         if (node.exclusive_with.Any(state.enacted_node_ids.Contains)) return false;
         if (TechnologySystem.ModernInstitutionBlocked(node)) return false;
         return TechnologySystem.AreInstitutionTechsMet(culture, node, out _);
@@ -1905,7 +1997,7 @@ public static partial class InstitutionSystem
             }
             string history = string.Format(LM.Get("institution_level_regression_history"),
                 empire.GetEmpireName(), previousLevel, currentLevel);
-            empire.RecordHistory(directContent: history, actorId: empire.Emperor?.Key ?? -1L,
+            empire.RecordHistory(directContent: history, actorId: empire.EmperorPerson.Id,
                 kingdomId: empire.CoreKingdom?.Key ?? -1L);
             EmpireCraft.Core.TranslateHelper.LogEventMessage(history, empire.CoreKingdom);
         }
@@ -2129,7 +2221,7 @@ public static partial class InstitutionSystem
         // 在非首都城市建立叛军政权，避免“只有分封帝国才会有农民起义”的反直觉结果。
         City splitSeat = null;
         Realm splitOrigin = null;
-        Person splitLeader = null;
+        PersonView splitLeader = default;
         if (rebel == null)
         {
             IEnumerable<Realm> sourceKingdoms = coreOnly
@@ -2141,17 +2233,18 @@ public static partial class InstitutionSystem
                                 RebellionSystem.CanAttempt(actor.City.Realm) && CityStabilitySystem.CanRise(actor.City) &&
                                 actor.GetOrCreate().socialClass == socialClass)
                 .OrderByDescending(actor => actor.Renown).FirstOrDefault();
-            // 无小人模式里该阶层多半没有实体人物：从虚拟人口里推举
-            leader ??= SocialCrisisSystem.SpawnClassLeader(sourceKingdoms, socialClass);
-            splitSeat = leader?.City;
+            // 无小人模式里该阶层多半没有实体人物：从虚拟人口里推举(纯净地图下记一位新人入谱，不生成实体)
+            splitLeader = leader != null ? PersonView.Of(leader) : SocialCrisisSystem.ClassLeaderPerson(sourceKingdoms, socialClass);
+            splitSeat = splitLeader.Body != null ? splitLeader.Body.City : splitLeader.City;
             splitOrigin = splitSeat?.Realm;
-            splitLeader = leader;
         }
         RebellionCauseData rebellionCause = RebellionSystem.Capture(rebel ?? splitOrigin,
             splitSeat ?? rebel?.Capital, "rebellion_reason_class",
             string.Format(LM.Get("rebellion_class_detail"), LM.Get($"class_{socialClass}"), grievance,
                 GetSocialGrievanceCause(empire, socialClass)));
-        if (splitSeat != null) rebel = splitSeat.MakeOwnRealm(splitLeader, rebellion: true);
+        // 首领没有实体(纯数据君主的世界里)按人立国(见 KingdomFounding.Found)
+        if (splitSeat != null)
+            rebel = KingdomFounding.Found(splitSeat, splitLeader, rebellion: true);
         if (rebel == null) return false;
 
         string originalName = rebel.Name;
@@ -2192,7 +2285,7 @@ public static partial class InstitutionSystem
 
         string history = string.Format(LM.Get("institution_social_rebellion_history"), className,
             rebel.GetKingdomName(), cause, grievance);
-        empire.RecordHistory(directContent: history, actorId: rebel.Ruler?.Key ?? -1L, kingdomId: rebel.Key);
+        empire.RecordHistory(directContent: history, actorId: rebel.RulerPerson().Id, kingdomId: rebel.Key);
         EmpireCraft.Core.TranslateHelper.LogEventMessage(history, empire.CoreKingdom);
 
         FiscalDiagnostics.Count("阶层起义");
@@ -2239,7 +2332,7 @@ public static partial class InstitutionSystem
         if (socialClass is SocialClass.Noble or SocialClass.Army) fraction = Math.Min(0.85f, fraction * 1.3f);
 
         List<Person> candidates = core.People.ToList().Where(actor =>
-                actor != null && !actor.IsGone() && actor.Alive && actor.IsWarrior() && !actor.IsRuler() &&
+                actor != null && !actor.IsGone() && actor.Alive && actor.IsWarrior() && !actor.IsRulerPerson() &&
                 actor.GetOrCreate().socialClass == socialClass)
             .ToList();
         int count = (int)Math.Round(candidates.Count * fraction);
@@ -2256,9 +2349,9 @@ public static partial class InstitutionSystem
         foreach (Person soldier in soldiers.ToList())
         {
             if (soldier == null || soldier.IsGone() || !soldier.Alive || !soldier.IsWarrior() ||
-                soldier.IsRuler() || soldier.Realm != source) continue;
+                soldier.IsRulerPerson() || soldier.Realm != source) continue;
             soldier.RemoveFromArmy();
-            if (soldier.IsCityLeader()) soldier.City.RemoveLeader();
+            CityLeaderSummon.StepDown(soldier);
             soldier.JoinCity(destination);
             transferred++;
         }
@@ -2291,7 +2384,7 @@ public static partial class InstitutionSystem
             string.IsNullOrWhiteSpace(warData.institution_social_rebellion_cause)
                 ? LM.Get("institution_social_cause_general")
                 : warData.institution_social_rebellion_cause);
-        empire.RecordHistory(directContent: history, actorId: war.GetMainAttacker()?.Ruler?.Key ?? -1L,
+        empire.RecordHistory(directContent: history, actorId: war.GetMainAttacker().RulerPerson().Id,
             kingdomId: war.GetMainAttacker()?.Key ?? -1L);
         EmpireCraft.Core.TranslateHelper.LogEventMessage(history, empire.CoreKingdom);
     }
@@ -2598,9 +2691,11 @@ public static partial class InstitutionSystem
             pair.Value.contact_years.Clear();
             pair.Value.last_exposure_timestamp.Clear();
         }
-        Dictionary<string, Dictionary<string, float>> contacts = BuildCultureContacts(rule, presentCultures);
+        Dictionary<string, Dictionary<string, float>> contacts;
+        using (FrameProfiler.Measure("年度扫描·制度接触·接触表")) contacts = BuildCultureContacts(rule, presentCultures);
         double now = GameClock.Now;
 
+        using var settle = FrameProfiler.Measure("年度扫描·制度接触·积累吸收");
         foreach (KeyValuePair<string, Dictionary<string, float>> targetPair in contacts)
         {
             string targetCulture = targetPair.Key;
@@ -2608,7 +2703,12 @@ public static partial class InstitutionSystem
             if (target == null) continue;
             string targetLine = GetCultureLine(targetCulture);
             int targetLevel = GetCultureLevel(targetCulture);
-            var touchedThisYear = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> touchedThisYear = ContactTouched;
+            touchedThisYear.Clear();
+            // 同一目标文化下，一个外来节点够不够格(IsForeignCandidate 加等级)只看节点与目标文化，积累接触度时目标的已掌握不变：
+            // 各来源文化都有的节点(公共模板实例)以前每个来源都重判一遍
+            Dictionary<string, bool> eligible = ContactEligible;
+            eligible.Clear();
 
             foreach (KeyValuePair<string, float> sourcePair in targetPair.Value)
             {
@@ -2616,11 +2716,18 @@ public static partial class InstitutionSystem
                 if (source == null || IsSameLine(GetCultureLine(sourcePair.Key), targetLine)) continue;
                 foreach (string nodeId in source.enacted_node_ids)
                 {
+                    // 今年已记过的节点必然够格(下面 Add 会直接跳过)，不必再判
+                    if (nodeId != null && touchedThisYear.Contains(nodeId)) continue;
                     InstitutionNodeConfig node = InstitutionDefinitionRegistry.Get(nodeId);
-                    if (!IsForeignCandidate(node, targetLine, target, targetCulture)) continue;
-                    // 等级不够就完全不积累接触度，这样几张接触表只会装"真的有机会吸收"的节点
-                    if (!InstitutionRules.IsTierAbsorbable(node.advancement, targetLevel, rule.max_tier_gap))
-                        continue;
+                    if (node == null) continue;
+                    if (!eligible.TryGetValue(nodeId, out bool ok))
+                    {
+                        // 等级不够就完全不积累接触度，这样几张接触表只会装"真的有机会吸收"的节点
+                        ok = IsForeignCandidate(node, targetLine, target, targetCulture) &&
+                             InstitutionRules.IsTierAbsorbable(node.advancement, targetLevel, rule.max_tier_gap);
+                        eligible[nodeId] = ok;
+                    }
+                    if (!ok) continue;
                     if (!touchedThisYear.Add(nodeId)) continue;
                     float gained = rule.exposure_per_year * Math.Max(0f, sourcePair.Value);
                     if (gained <= 0f) continue;
@@ -2913,7 +3020,7 @@ public static partial class InstitutionSystem
         {
             case "add_mandate":
                 if (realm.IsEmpire) empire.AddMandate(effect.int_value);
-                else AddRulerRenown(realm.Ruler, effect.int_value);
+                else AddRulerRenown(realm.RulerPerson, effect.int_value);
                 break;
             // 财政改革对症减轻朝政积弊(value 为积弊键，见 MaladySystem)：两税法、一条鞭法清丈田亩、均田
             case "relieve_malady":
@@ -3020,10 +3127,11 @@ public static partial class InstitutionSystem
     }
 
     // 王国没有正统，正统增减折成君主声望(不低于零)
-    private static void AddRulerRenown(Person ruler, int amount)
+    // 按人加(纯数据君主记进族谱的虚拟名望，见 PersonView.AddRenown)
+    private static void AddRulerRenown(PersonView ruler, int amount)
     {
-        if (ruler?.Record == null || ruler.IsGone() || amount == 0) return;
-        ruler.Renown = Math.Max(0, ruler.Renown + amount);
+        if (!ruler.Alive || amount == 0) return;
+        ruler.AddRenown(amount);
     }
 
     // 已经解锁的 grant_trait 效果要持续覆盖新入伍的士兵，不只是研究完成那一刻的存量部队——

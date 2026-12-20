@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/MaladySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rulers/MaladySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -121,7 +121,7 @@ public static class MaladySystem
     {
         bool shogunate = MilitaryRegency.KindOf(empire) == MilitaryRegency.Shogun;
         Person regent = shogunate ? MilitaryRegency.Regent(empire) : null;
-        Person ruler = regent ?? empire.Emperor;
+        PersonView ruler = regent != null ? PersonView.Of(regent) : empire.EmperorPerson;
         RulerQualitySystem.Grade grade = RulerQualitySystem.Of(ruler);
         bool restorer = regent != null ? RulerTraitSystem.HasActiveTrait(ruler, RulerTraitSystem.Restorer) :
             RulerTraitSystem.ReignedBy(empire.CoreKingdom, RulerTraitSystem.Restorer);
@@ -185,7 +185,8 @@ public static class MaladySystem
     public static float Pace(Empire empire)
     {
         if (empire.InFoundingGrace) return 0f;
-        float pace = PaceAt(DynasticCycleSystem.GetAge(empire));
+        // 统一后的开国气象到期，积弊滋生也是逐年快起来(见 UnificationSystem.Unrest)
+        float pace = PaceAt(DynasticCycleSystem.GetAge(empire)) * UnificationSystem.Unrest(empire.CoreKingdom);
         // 天命动荡时积弊长得快一半(用户 2026-10-19 选"以天命为准")
         return TianxiaSystem.PhaseOf(empire.CoreKingdom) == TianxiaSystem.Unrest ? pace * 1.5f : pace;
     }

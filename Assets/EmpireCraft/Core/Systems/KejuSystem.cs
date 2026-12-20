@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/KejuSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/KejuSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 
@@ -47,7 +47,6 @@ public static class KejuSystem
     }
 
     // 例行开科(核心王国的 AI 轮到时问一次，见 EmpireCraftKingdomBehCheckExam)
-#if EC_PENDING
     public static void TryRegular(Empire empire)
     {
         if (!HasKeju(empire) || !Due(empire)) return;
@@ -55,10 +54,8 @@ public static class KejuSystem
         if (!Calm(empire) || !Afford(empire, 3f)) return;
         Hold(empire, 1, regular: true);
     }
-#endif
 
     // regular：常科——记开科时间(三年之期从这一科起算)、放榜后可能案发。恩科、案后重开的一科不在三年大比之列，都不算
-#if EC_PENDING
     private static void Hold(Empire empire, int mandate, bool regular)
     {
         Realm core = empire.CoreKingdom;
@@ -85,13 +82,12 @@ public static class KejuSystem
         EventRecorder.Record(empire, string.Format(LM.Get("keju_fraud_history"), empire.GetEmpireName()));
         LogService.LogInfo($"[EmpireCraft][科举] {empire.GetEmpireName()} 科场舞弊案发");
     }
-#endif
 
     #region 特开恩科
 
     private static bool NewReign(Empire empire, out long ruler)
     {
-        ruler = empire.Emperor?.Key ?? -1L;
+        ruler = empire.EmperorPerson.Id;
         double since = empire.data.newEmperor_timestamp;
         return ruler >= 0L && since >= 0d && GameClock.Now >= since && GameClock.YearsSince(since) < GraceYears;
     }
@@ -100,16 +96,14 @@ public static class KejuSystem
         HasKeju(empire) && NewReign(empire, out long ruler) && empire.data.keju_grace_ruler_id != ruler &&
         Calm(empire) && Afford(empire, 1.5f);
 
-#if EC_PENDING
     public static bool HoldGrace(Empire empire)
     {
         if (!GraceOpen(empire)) return false;
-        empire.data.keju_grace_ruler_id = empire.Emperor.Key;
+        empire.data.keju_grace_ruler_id = empire.EmperorPerson.Id;
         Hold(empire, 2, regular: false);
-        EventRecorder.Record(empire, string.Format(LM.Get("keju_grace_history"), empire.GetEmpireName(), empire.Emperor.FullName()));
+        EventRecorder.Record(empire, string.Format(LM.Get("keju_grace_history"), empire.GetEmpireName(), empire.EmperorPerson.Name));
         return true;
     }
-#endif
 
     #endregion
 
@@ -118,7 +112,6 @@ public static class KejuSystem
     public static bool FraudOpen(Empire empire) => HasKeju(empire) && empire.data.keju_fraud_at >= 0d;
 
     // 严鞫此案、另开一科
-#if EC_PENDING
     public static bool Punish(Empire empire)
     {
         if (!FraudOpen(empire)) return false;
@@ -128,7 +121,6 @@ public static class KejuSystem
         EventRecorder.Record(empire, string.Format(LM.Get("keju_fraud_punished_history"), empire.GetEmpireName()));
         return true;
     }
-#endif
 
     #endregion
 
@@ -145,7 +137,7 @@ public static class KejuSystem
         try
         {
             // 新君即位满了 GraceYears 年还没开恩科：士子怅然。头一回(旧档、刚行科举)只记下这位君主，不罚
-            long ruler = empire.Emperor?.Key ?? -1L;
+            long ruler = empire.EmperorPerson.Id;
             if (ruler >= 0L && data.keju_grace_ruler_id != ruler && !NewReign(empire, out _))
             {
                 bool first = data.keju_grace_ruler_id < 0L;

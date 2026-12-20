@@ -1,9 +1,10 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/VirtualGenealogySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Clans/VirtualGenealogySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace EmpireCraft.Core
 {
@@ -84,7 +85,7 @@ public static partial class VirtualGenealogySystem
         foreach (Realm kingdom in EmpireWorld.Current.LiveRealms)
         {
             if (kingdom?.Record == null || kingdom.IsGone()) continue;
-            if (kingdom.Ruler != null) SpecificClanManager.SyncVanillaClan(kingdom.Ruler);
+            if (kingdom.RulerBody() is Person rulerBody) SpecificClanManager.SyncVanillaClan(rulerBody);
             Person heir = kingdom.HasHeir() ? kingdom.GetHeir() : null;
             if (heir != null) SpecificClanManager.SyncVanillaClan(heir);
         }
@@ -94,7 +95,8 @@ public static partial class VirtualGenealogySystem
             // 在位君主挪了族：国家与帝国记下的皇族跟着改，免得下次继位被当成篡位
             foreach (Realm kingdom in EmpireWorld.Current.LiveRealms)
             {
-                PersonalClanIdentity king = kingdom?.Ruler?.GetPersonalIdentity();
+                // 君主按人认(没有实体的君主挪了族也要跟，见 KingdomRulers)
+                PersonalClanIdentity king = kingdom?.Record == null ? null : kingdom.RulerPerson().Identity;
                 if (king == null || !moved.TryGetValue(king.id, out long oldClan)) continue;
                 kingdom.SetSpecificClan(king._specificClan);
                 Empire empire = kingdom.IsEmpire() ? kingdom.GetEmpire() : null;
@@ -182,8 +184,13 @@ public static partial class VirtualGenealogySystem
         if (actor?.Record != null && person.actor_id == actor.Key && !actor.IsGone()) SetAge(actor, years);
         else
         {
+            // 虚拟名望按"并回人口以来的整年数"每年去一成折算(VirtualRenown)：改 virtual_since 前先按眼下的名望重定底数，
+            // 不然衰减从头算、名望一下子回到底数(虚拟三十年约放大二十多倍)
+            if (person.is_alive && person.is_virtual) person.virtual_renown = VirtualRenown(person);
             person.recordedAge = years;
             person.virtual_since = now;
+            // 族谱年纪按出生时刻算(见 birth_time)：一并改，不然改了也不作数；没记出生时刻的旧档照 recordedAge + 虚拟以来的整年数
+            if (person.is_virtual) person.birth_time = BornAgo(now, years);
         }
         person.birthday = GameClock.DateText(now - years * 12d);
     }
@@ -255,12 +262,17 @@ public static partial class VirtualGenealogySystem
         if (string.IsNullOrWhiteSpace(person.birthplace))
             person.birthplace = city?.GetCityName() ?? actor.City?.GetCityName() ?? "";
         person.recordedAge = actor.Age();
+        // 出生时刻带上不满一年的零头(族谱年龄按它算，落成时照它设回去，见 BirthTimeOf、SetBirth)
+        person.birth_time = BirthTimeOf(actor);
         if (actor.Money != 0 || actor.Record.Loot != 0 || WalletReserveTransfers.HasAssets(person.wallet_reserve))
             if (!WalletReserveTransfers.TryCapture(actor, person.wallet_reserve ??= new WalletReserve())) return false;
         person.is_virtual = true;
         person.virtual_city_id = city?.Key ?? actor.City?.Key ?? -1L;
         person.virtual_since = GameClock.Now;
         person.virtual_renown = Math.Max(0, actor.Renown);
+        // 上次添丁的时间跟人走(没有实体的储君、妃嫔按族谱生育，一年半一胎照算，见 RoyalHouseSystem)
+        double lastBirth = PersonExtras.Get(actor.Key)?.last_royal_birth ?? -1d;
+        if (lastBirth > person.virtual_last_birth) person.virtual_last_birth = lastBirth;
         RealisticAgeSystem.CaptureNativeLifetime(actor, person);
         actor.RemovePersonalIdentity();
         VirtualIds.Add(person.id);
@@ -314,7 +326,9 @@ public static partial class VirtualGenealogySystem
         return (int)Math.Round(person.virtual_renown * Math.Pow(1d - RenownSystem.Decay, Math.Min(years, 200d)));
     }
 
-    private static void Unrealize(Person actor)
+    // 并回人口：刚落成、用不上的人(落成后复核不过、或要办的事没办成)当场并回所在城的人口，转回虚拟族人。
+    // 君主、城主不并。只给刚为这件事落成的人用(地图上本来就有的人别传进来)
+    public static void Unrealize(Person actor)
     {
         if (actor?.Record == null || actor.IsGone() || !actor.Alive || actor.IsRuler() || actor.IsCityLeader()) return;
         City home = actor.City;
@@ -349,6 +363,13 @@ public static partial class VirtualGenealogySystem
         long previousActorId = person.actor_id;
         int renown = VirtualRenown(person);
         actor.SetPersonalIdentity(person);
+        // 官身跟人走：并回人口时留着的品级、功勋政绩、科名接回来(见 PersonExtras)
+        // 人物表条目的编号(多数就是族谱记的旧编号；建条目时旧编号被占、另取了号的不一样——按人任官的扩展数据是按条目编号放的)
+        long recordId = People.OfIdentity(person.id)?.id ?? -1L;
+        PersonExtras.Inherit(previousActorId, actor);
+        if (recordId > 0 && recordId != previousActorId && recordId != actor.Key) PersonExtras.Inherit(recordId, actor);
+        // 人物表条目当场跟到新编号(以前等按实体同步，落成后当场并回的人条目留在旧编号，按人认不出他在任，见 People.Rekey)
+        People.Rekey(person, actor);
         if (!string.IsNullOrWhiteSpace(person.given_name) && !string.IsNullOrWhiteSpace(person.surname))
         {
             if (string.IsNullOrWhiteSpace(person.name)) actor.GetModName().SetName(actor);
@@ -364,11 +385,20 @@ public static partial class VirtualGenealogySystem
         WalletReserveTransfers.Restore(actor, person.wallet_reserve);
         actor.Renown = Math.Max(actor.Renown, renown);
         person.virtual_renown = 0;
-        // 年龄与族谱卡片一致；与有实体的亲人重新接上原版的家庭关系
-        SetAge(actor, age);
+        // 按族谱添过丁的(虚拟储君、虚拟妃嫔)：一年半一胎接着算
+        if (person.virtual_last_birth >= 0d)
+        {
+            ActorExtension.ActorExtraData extra = actor.GetOrCreate();
+            if (person.virtual_last_birth > extra.last_royal_birth) extra.last_royal_birth = person.virtual_last_birth;
+            person.virtual_last_birth = -1d;
+        }
+        // 年龄与族谱卡片一致(记着出生时刻的连不满一年的零头一起设回，反复并回落成不再越活越慢)；与有实体的亲人重新接上原版的家庭关系
+        if (!SetBirth(actor, person.birth_time)) SetAge(actor, age);
         RestoreFamilyTies(actor, person, previousActorId);
         // 原版氏族跟着族谱的宗族走(接回家庭关系时可能随了别的氏族)
         SpecificClanManager.SyncVanillaClan(actor);
+        // 并回人口时交出的恩赏爵位(没实体时受封的安乐公等)：帝国还记在他名下的接回(见 Empire.ReattachHonoraryPeerages)
+        EmpireCraft.Core.Empire.ReattachHonoraryPeerages(actor, person.id);
         return actor;
     }
 
@@ -491,6 +521,39 @@ public static partial class VirtualGenealogySystem
         catch (Exception exception)
         {
             LogService.LogWarning($"[EmpireCraft][虚拟族谱] 同步年龄失败: {exception.Message}");
+        }
+        finally
+        {
+            RefreshAgeState(actor);
+        }
+    }
+
+    // 族谱记的出生时刻(PersonalClanIdentity.birth_time)：原版年龄 = 出生至今的整年数 + 额外年龄，取 created_time 减去额外年龄，
+    // 族谱按它算出的年纪(出生至今的整年数)就等于实体的 getAge()，并回人口时不长不短、不丢零头。
+    // (ActorExtension.TrueBirthTime 少减一年：原版新生儿额外年龄为 1，那是生日的写法；按它算族谱年纪会比实体小一岁)
+    public static double BirthTimeOf(Person actor) =>
+        actor?.Record == null ? -1d : actor.BirthStamp - actor.Record.AgeOvergrowth * 12d;
+
+    // 族谱里凭空出生、入谱的人(添丁、过继、补记子孙、新人入谱、剧本入谱)：years 岁、再早 extra 秒出生的出生时刻。
+    // 多减一点点：整岁的出生时刻经浮点相减可能差一丝，算成少一岁
+    public static double BornAgo(double now, int years, double extra = 0d) =>
+        now - Math.Max(0, years) * 12d - Math.Max(0d, extra) - 0.01d;
+
+    // 落成时按族谱记的出生时刻设新实体的年龄：created_time 设成出生时刻、额外年龄归零，getAge() 正好等于族谱年纪，零头接着走。
+    // 没记(旧档、旧写法，-1)、或记的时刻在今天之后的返回 false，照族谱年纪设(SetAge)
+    public static bool SetBirth(Person actor, double birthTime)
+    {
+        if (actor?.Record == null || birthTime < 0d || EmpireWorld.Current == null || birthTime > GameClock.Now) return false;
+        try
+        {
+            actor.BirthStamp = birthTime;
+            actor.Record.AgeOvergrowth = 0;
+            return true;
+        }
+        catch (Exception exception)
+        {
+            LogService.LogWarning($"[EmpireCraft][虚拟族谱] 按出生时刻设年龄失败: {exception.Message}");
+            return false;
         }
         finally
         {
@@ -785,16 +848,58 @@ public static partial class VirtualGenealogySystem
         return false;
     }
 
-    // 只留要人与他们在本族的祖先；返回是否整族都可以销户
-    private static bool ThinCentury(SpecificClan clan, PersonalClanIdentity[] people)
+    // 还有后人的宗族也清去世满百年的(用户 2026-12-13 定，规矩同绝嗣百年)：以前绝嗣才清，核心跑到一千四百多年时族谱 334 万人、
+    // 在世的只有 30 万，存档 3.9 GB。在世的、去世不满百年的、要人都留，连同他们在本族的祖先；其余旁支删去。
+    // 各宗族错开，每 LivingThinYears 年轮到一次
+    private const int LivingThinYears = 10;
+    private static readonly Dictionary<long, int> LivingThinDue = new();
+    private static object _livingThinWorld;
+
+    private static void ThinLiving(SpecificClan clan, PersonalClanIdentity[] people)
+    {
+        if (people.Length <= SmallClanSize) return;
+        if (!ReferenceEquals(_livingThinWorld, EmpireWorld.Current?.map_stats))
+        {
+            _livingThinWorld = EmpireWorld.Current?.map_stats;
+            LivingThinDue.Clear();
+        }
+        int year = GameClock.Year;
+        if (!LivingThinDue.TryGetValue(clan.id, out int due) || due > year + LivingThinYears)
+            LivingThinDue[clan.id] = due = year + (int)(clan.id % LivingThinYears);
+        if (year < due) return;
+        LivingThinDue[clan.id] = year + LivingThinYears;
+        ThinCentury(clan, people, person => !person.is_alive && DiedYear(person) is int died && year - died >= CenturyYears);
+    }
+
+    private static readonly Regex DeathYear =
+        new(@"([\d,]+)\s*年|,\s*([\d,]+)\s*$", RegexOptions.Compiled);
+
+    // 卒年：记的日期有时不带日("475年6月")，只认年份；认不出返回 null(当作不满百年，不删)
+    private static int? DiedYear(PersonalClanIdentity person)
+    {
+        if (string.IsNullOrEmpty(person.deathday)) return null;
+        Match match = DeathYear.Match(person.deathday);
+        if (!match.Success) return null;
+        string text = match.Groups[match.Groups[1].Success ? 1 : 2].Value.Replace(",", "");
+        return int.TryParse(text, out int year) ? year : null;
+    }
+
+    // 只留要人与他们在本族的祖先；返回是否整族都可以销户。old：哪些人算去世已久，不给就是全族(绝嗣百年)
+    private static bool ThinCentury(SpecificClan clan, PersonalClanIdentity[] people, Func<PersonalClanIdentity, bool> old = null)
     {
         var byId = new Dictionary<long, PersonalClanIdentity>();
+        var recent = new HashSet<long>();
         foreach (PersonalClanIdentity person in people)
-            if (person != null) byId[person.id] = person;
+        {
+            if (person == null) continue;
+            byId[person.id] = person;
+            if (old != null && !old(person)) recent.Add(person.id);
+        }
+        if (recent.Count == byId.Count && old != null) return false;
         var keep = new HashSet<long>();
         var queue = new Queue<PersonalClanIdentity>();
         foreach (PersonalClanIdentity person in byId.Values)
-            if ((Notable(person) || LinksOut(person, clan)) && keep.Add(person.id)) queue.Enqueue(person);
+            if ((recent.Contains(person.id) || Notable(person) || LinksOut(person, clan)) && keep.Add(person.id)) queue.Enqueue(person);
         bool dynasty = clan.HasHistoryEmpire() || !string.IsNullOrEmpty(clan.empire_name) || ParentClans.Contains(clan.id);
         if (keep.Count == 0 && !dynasty) return true;
         if (byId.TryGetValue(clan.founder, out PersonalClanIdentity founder) && keep.Add(founder.id)) queue.Enqueue(founder);
@@ -807,6 +912,7 @@ public static partial class VirtualGenealogySystem
         int removed = 0;
         foreach (PersonalClanIdentity person in byId.Values)
         {
+            if (recent.Contains(person.id)) continue;
             if (keep.Contains(person.id))
             {
                 // 留下的人：生平只留大事，不留罪案
@@ -851,6 +957,7 @@ public static partial class VirtualGenealogySystem
         if (anyAlive)
         {
             clan.extinct_since = -1d;
+            ThinLiving(clan, people);
             return;
         }
         if (clan.extinct_since < 0d || now < clan.extinct_since)
@@ -910,7 +1017,7 @@ public static partial class VirtualGenealogySystem
     {
         if (PrunedClans.Count > 0)
             SpecificClanManager.RemoveClans(PrunedClans);
-        LogService.LogInfo($"[EmpireCraft][族谱瘦身] 删去绝嗣宗族 {PrunedClans.Count} 个、绝嗣百年只留要人 {_thinnedClans} 个(共删 {_prunedPeople} 人)，" +
+        LogService.LogInfo($"[EmpireCraft][族谱瘦身] 删去绝嗣宗族 {PrunedClans.Count} 个、去世百年只留要人 {_thinnedClans} 族(共删 {_prunedPeople} 人)，" +
                            $"精简死者生平 {_trimmedRecords} 条；现有宗族 {SpecificClanManager._specificClans.Count} 个、" +
                            $"族谱身份 {SpecificClanManager._globalPersonLookup.Count} 人");
         PrunedClans.Clear();
@@ -929,9 +1036,20 @@ public static partial class VirtualGenealogySystem
         new[] { ClanRelation.SSGB, ClanRelation.SSGG }
     };
 
-    public static Person RealizeHeir(Realm kingdom)
+    public static Person RealizeHeir(Realm kingdom) => FindVirtualHeir(kingdom, null)?.Realize();
+
+    // 同上，只挑族谱上成年的；落成后按 accept 复核，不合格当场并回人口(军阀接班，见 ModernAutonomySystem.CliqueSuccessor)。
+    // 以前没有成年的虚拟族人就挑个孩子落成、复核不过又并回，每轮出缺都来一遍
+    public static Person RealizeHeir(Realm kingdom, Func<Person, bool> accept)
+    {
+        PersonalClanIdentity heir = FindVirtualHeir(kingdom, person => person.age >= KinRoster.AdultAge);
+        return heir == null ? null : RealizeFirst(new[] { heir }, accept, 1);
+    }
+
+    private static PersonalClanIdentity FindVirtualHeir(Realm kingdom, Func<PersonalClanIdentity, bool> filter)
     {
         if (!CityPopulationSystem.AbstractPopulationEnabled || kingdom?.Record == null || kingdom.IsGone()) return null;
+        filter ??= _ => true;
         PersonalClanIdentity last = SpecificClanManager.getPerson(kingdom.GetOrCreate().last_ruler_identity_id);
         SpecificClan clan = (kingdom.IsEmpire() ? kingdom.GetEmpire()?.EmpireSpecificClan : null) ?? last?._specificClan;
         PersonalClanIdentity heir = null;
@@ -942,24 +1060,28 @@ public static partial class VirtualGenealogySystem
             List<(ClanRelation rel, PersonalClanIdentity id)> relations = SpecificClanManager.FindAllRelations(last);
             foreach (ClanRelation[] group in HeirPriority)
             {
-                heir = PickHeir(relations.Where(pair => group.Contains(pair.rel)).Select(pair => pair.id), last, maleOnly);
+                heir = PickHeir(relations.Where(pair => group.Contains(pair.rel)).Select(pair => pair.id).Where(filter), last, maleOnly);
                 if (heir != null) break;
             }
-            heir ??= PickHeir(relations.Select(pair => pair.id), last, maleOnly);
+            heir ??= PickHeir(relations.Select(pair => pair.id).Where(filter), last, maleOnly);
         }
         // 整个世系里找：藩王一系优先(见 PrinceLineage)
         if (heir == null && clan != null)
         {
-            List<PersonalClanIdentity> lineage = SpecificClanManager.LineageClans(clan).SelectMany(member => member.SnapshotPeople()).ToList();
+            List<PersonalClanIdentity> lineage = SpecificClanManager.LineageClans(clan).SelectMany(member => member.SnapshotPeople())
+                .Where(filter).ToList();
             heir = PickHeir(lineage.Where(PrinceLineage.InLine), null, maleOnly) ?? PickHeir(lineage, null, maleOnly);
         }
-        return heir?.Realize();
+        return heir;
     }
 
-    // 宗室旁支入继：从都城人口中认一位宗室远支，编入皇族、改用皇族的姓
+    // 宗室旁支入继：从都城人口中认一位宗室远支，编入皇族、改用皇族的姓。
+    // 纯净地图下不从人口生成实体：记一位新人入谱编进这一族(RoleRecruit.Cadet)，下游还要实体(立储、即位)，这时从族谱落成，
+    // 办完由各自的并回收回人口(2026-12-03 第 7 期收尾)
     public static Person SpawnCadet(Realm kingdom, SpecificClan clan)
     {
         if (kingdom?.Capital == null || clan == null) return null;
+        if (RoleRecruit.Active) return RoleRecruit.Embody(RoleRecruit.Cadet(kingdom, clan), out _);
         Person actor = CityPopulationSystem.SpawnOfficial(kingdom.Capital, kingdom);
         if (actor == null) return null;
         try
@@ -991,6 +1113,7 @@ public static partial class VirtualGenealogySystem
 
     // 和正在统治的宗族同一世系(分出去的诸王各支)：不销户、添丁不受宗族人数上限，皇统绝嗣时从这些真实支脉里找人
     private static readonly HashSet<long> RulingRoots = new();
+    private const int RoyalLineageMinCities = 3;
     private static float _rulingRootsAt = -100f;
 
     private static bool IsRulingLineage(SpecificClan clan)
@@ -1005,11 +1128,26 @@ public static partial class VirtualGenealogySystem
             {
                 if (kingdom?.Record == null || kingdom.IsGone()) continue;
                 SpecificClan ruling = kingdom.IsEmpire() ? kingdom.GetEmpire()?.EmpireSpecificClan : null;
-                ruling ??= kingdom.Ruler != null && !kingdom.Ruler.IsGone() ? kingdom.Ruler.GetSpecificClan() : null;
-                if (ruling != null) RulingRoots.Add(ruling.GetRootClan().id);
+                ruling ??= KingdomRulers.HouseOf(kingdom);
+                if (ruling == null) continue;
+                SpecificClan root = ruling.GetRootClan();
+                RulingRoots.Add(root.id);
+                // 亡国后不销户的只记帝国皇族、据有三城以上王国的王族(用户 2026-12-12 选"要")：
+                // 部落、小国的酋长家照旧可以销户，不然几百年下来族谱越积越大(核心实测 223 年记了 884 家)
+                if (kingdom.IsEmpire() || (kingdom.Cities?.Count ?? 0) >= RoyalLineageMinCities) root.royal_lineage = true;
             }
         }
         return RulingRoots.Contains(clan.GetRootClan().id);
+    }
+
+    // 当过统治家族的世系(亡国的帝国皇族、三城以上王国的王族，连同分出去的各支)：不整族销户(见 SpecificClan.royal_lineage)；
+    // 旧档没有标记的，统治过帝国的照帝国名认
+    private static bool IsFormerRoyal(SpecificClan clan)
+    {
+        SpecificClan root = clan?.GetRootClan();
+        // 建过帝国的：沿分家往上找(称帝的可能是分支，旧档始祖没记 royal_lineage)，同复国认祖上那一家(见 RealmNamingSystem.RestorationHouse)；
+        // 本世系正在别处称帝的那里返回空，但正在统治的另有 ruling、IsRulingLineage 管
+        return root != null && (root.royal_lineage || RealmNamingSystem.RestorationHouse(clan) != null);
     }
 
     // 正在统治某个王国或帝国的宗族(永不销户)
@@ -1030,7 +1168,8 @@ public static partial class VirtualGenealogySystem
                 if (kingdom?.Record == null || kingdom.IsGone()) continue;
                 SpecificClan imperial = kingdom.IsEmpire() ? kingdom.GetEmpire()?.EmpireSpecificClan : null;
                 if (imperial != null) RulingClans.Add(imperial);
-                SpecificClan royal = kingdom.Ruler != null && !kingdom.Ruler.IsGone() ? kingdom.Ruler.GetSpecificClan() : null;
+                // 没有实体的君主的宗族一样算执政宗族(见 KingdomRulers.HouseOf)
+                SpecificClan royal = KingdomRulers.HouseOf(kingdom);
                 if (royal != null) RulingClans.Add(royal);
             }
             _rulingClansFrame = FrameStamp.Current;
@@ -1048,7 +1187,7 @@ public static partial class VirtualGenealogySystem
         {
             if (kingdom?.Record == null || kingdom.IsGone()) continue;
             if (kingdom.IsEmpire() && kingdom.GetEmpire()?.EmpireSpecificClan == clan) return true;
-            if (kingdom.Ruler != null && !kingdom.Ruler.IsGone() && kingdom.Ruler.GetSpecificClan() == clan) return true;
+            if (KingdomRulers.HouseOf(kingdom) == clan) return true;
         }
         return false;
     }
@@ -1173,7 +1312,7 @@ public static partial class VirtualGenealogySystem
             .ToList();
         bool ruling = IsRulingClan(clan);
         Prominent[clan.id] = ruling || IsMagnate(clan) ||
-                             entities.Any(person => CityPopulationSystem.IsNotable(person._actor, includeClanHead: false));
+                             entities.Any(person => CityPopulationSystem.IsCourtFigure(person._actor, includeClanHead: false));
         if (entities.Count > 0)
         {
             clan.head_lost_to_calamity = false;
@@ -1182,20 +1321,31 @@ public static partial class VirtualGenealogySystem
         }
         List<PersonalClanIdentity> virtuals = people.Where(person => person.is_alive && person.is_virtual).ToList();
         if (virtuals.Count == 0) return;
-        // 统治家族(连同它分出去的诸王各支)永不销户
-        bool rulingLineage = ruling || IsRulingLineage(clan);
+        // 统治家族(连同它分出去的诸王各支)永不销户；亡了国的前朝皇族、王族也不销户
+        bool rulingLineage = ruling || IsRulingLineage(clan) || IsFormerRoyal(clan);
         if (clan.head_lost_to_calamity && !rulingLineage)
         {
-            Disperse(clan, virtuals);
+            // 还在任上的不销户(挂名统领、名将名臣、在任官员、储君……见 Serving)；真要销户先把各国各朝记着的人重收一遍
+            PersonDeath.RefreshHeld();
+            List<PersonalClanIdentity> dispersed = virtuals.Where(person => !Serving(person)).ToList();
+            if (dispersed.Count > 0) Disperse(clan, dispersed);
             return;
         }
-        // 平民宗族：不落成族长；整族虚拟沉寂太久就销户(族人编入所在城的普通百姓)。地方豪强照常落成族长
+        // 平民宗族：不落成族长；整族虚拟沉寂太久就销户(族人编入所在城的普通百姓)。地方豪强照常落成族长。
+        // 族中有人挂名统着军、或是名将名臣，不算沉寂(兵出身的统领多是一人一家，以前正中销户、按死了算)
+        // 世家豪族也不算沉寂(以前没排除：谱上的人一沉寂就全销户，族众还在，每年又补记一位远支入谱、来年再销)
         if (!ruling && !IsMagnate(clan))
         {
             if (rulingLineage) return;
             double now = GameClock.Now;
-            if (clan.virtual_since < 0d || now < clan.virtual_since) clan.virtual_since = now;
-            else if (GameClock.YearsSince(clan.virtual_since) >= DormantYears) Disperse(clan, virtuals, dormant: true);
+            if (clan.virtual_since < 0d || now < clan.virtual_since || GentrySystem.IsLanded(clan) || virtuals.Any(Serving)) clan.virtual_since = now;
+            else if (GameClock.YearsSince(clan.virtual_since) >= DormantYears)
+            {
+                // 真要销户：先把各国各朝记着的人重收一遍(同一帧里刚记上的储君、权臣……也认得)，有人在任上就不算沉寂
+                PersonDeath.RefreshHeld();
+                if (virtuals.Any(Serving)) clan.virtual_since = now;
+                else Disperse(clan, virtuals, dormant: true);
+            }
             return;
         }
         // 纯净地图模式(接近零实体)不为族长落成实体，宗族照常作为虚拟族谱存在；否则每年落成、每月又并回人口
@@ -1205,23 +1355,20 @@ public static partial class VirtualGenealogySystem
         if (head != null) ClanHeads[clan.id] = heir.id;
     }
 
+    // 还在任上的虚拟族人：挂名统着军团、在世的名将名臣、在任官员(纯净地图下的数据官员，PersonRecruit 招来的多是自成一户)、
+    // 派系成员、阁员、储君(见 PersonDeath.Serving)
+    private static bool Serving(PersonalClanIdentity person) => PersonDeath.Serving(person);
+
     private static void Disperse(SpecificClan clan, List<PersonalClanIdentity> virtuals, bool dormant = false)
     {
-        string date = GameClock.DateText(GameClock.Now);
+        string text = LM.Get(dormant ? "virtual_person_clan_dormant" : "virtual_person_clan_dispersed");
         foreach (PersonalClanIdentity person in virtuals)
         {
             // Clan deregistration leaves the people in the background population;
             // it does not confiscate their money or trigger an estate inheritance.
             PreserveDispersedWallet(person);
-            person.recordedAge = person.age;
-            person.is_alive = false;
-            person.is_virtual = false;
-            person.deathday = date;
-            if (!person.death_history_recorded)
-            {
-                person.death_history_recorded = true;
-                person.RecordPersonalHistory(LM.Get(dormant ? "virtual_person_clan_dormant" : "virtual_person_clan_dispersed"));
-            }
+            // 族谱上到此为止：走身故入口记一笔、收尾(还挂着的官位派系谋划……)；不分遗产、不定谥、不入名将青史(见 PersonDeath)
+            PersonDeath.Settle(PersonView.Of(person), DeathKind.Dispersed, text);
             VirtualIds.Remove(person.id);
         }
         ClanHeads.Remove(clan.id);
@@ -1268,7 +1415,7 @@ public static partial class VirtualGenealogySystem
     private const float RoyalBirthChance = 0.16f;
     private const int RoyalMaxChildren = 8, RoyalBirthMaxAge = 50;
 
-    // 世家(见 GentrySystem)：妻妾多、子嗣多，生育按宗室与平民之间(用户 2026-10-27："世家……经常绝嗣"——
+    // 世家与豪族(见 GentrySystem)：妻妾多、子嗣多，生育按宗室与平民之间(用户 2026-10-27："世家……经常绝嗣"——
     // 平民的生法每代平均只留下约一个儿子，世家几代就断)
     private const float GentryBirthChance = 0.14f;
     private const int GentryMaxChildren = 6, GentryBirthMaxAge = 45, MaxGentryClanAlive = 50;
@@ -1279,7 +1426,7 @@ public static partial class VirtualGenealogySystem
         SpecificClan clan = parent._specificClan;
         if (clan == null) return;
         bool royal = IsRulingLineage(clan);
-        bool gentry = !royal && clan.gentry;
+        bool gentry = !royal && GentrySystem.IsLanded(clan);
         int age = parent.age;
         if (age < BirthMinAge || age > (royal ? RoyalBirthMaxAge : gentry ? GentryBirthMaxAge : BirthMaxAge) ||
             EcRandom.value >= (royal ? RoyalBirthChance : gentry ? GentryBirthChance : BirthChance)) return;
@@ -1299,6 +1446,7 @@ public static partial class VirtualGenealogySystem
             virtual_city_id = parent.virtual_city_id,
             recordedAge = 0,
             birthday = GameClock.DateText(now),
+            birth_time = BornAgo(now, 0),
             sex = EcRandom.value < 0.5f ? Sex.Male : Sex.Female,
             species = parent.species,
             culture = parent.culture,
@@ -1316,7 +1464,9 @@ public static partial class VirtualGenealogySystem
 
     // 过继(世家无男丁可承，见 GentrySystem.TryAdopt)：有支脉、旁系里未成年或年轻的男丁(不是本支的继承人)就把他过继过来，
     // 记为养父之子(义父 father_in_law)；都没有就从族中远房记一位年轻的族子入谱。返回过继来的人
-    public static PersonalClanIdentity AdoptHeir(SpecificClan clan, PersonalClanIdentity adopter, IEnumerable<SpecificClan> kin)
+    // invent：没有支脉可过继时补记一位远房族子(世爵承袭不补，另走远支，见 GentrySystem.Peerage)
+    public static PersonalClanIdentity AdoptHeir(SpecificClan clan, PersonalClanIdentity adopter, IEnumerable<SpecificClan> kin,
+        bool invent = true)
     {
         if (clan == null || adopter == null || EmpireWorld.Current == null) return null;
         EnsureIndex();
@@ -1332,6 +1482,7 @@ public static partial class VirtualGenealogySystem
             SpecificClanManager.MoveToClan(heir, clan);
             break;
         }
+        if (heir == null && !invent) return null;
         if (heir == null)
         {
             double now = GameClock.Now;
@@ -1347,6 +1498,7 @@ public static partial class VirtualGenealogySystem
                 virtual_city_id = adopter.virtual_city_id > 0 ? adopter.virtual_city_id : adopter._actor?.City?.Key ?? -1L,
                 recordedAge = years,
                 birthday = GameClock.DateText(now - years * 12d),
+                birth_time = BornAgo(now, years),
                 sex = Sex.Male,
                 species = adopter.species,
                 culture = adopter.culture,
@@ -1364,7 +1516,8 @@ public static partial class VirtualGenealogySystem
 
     // 世家本宗凋尽而族众还在(见 GentrySystem.Revive)：族中远支记一位成年族人入谱为宗子，
     // 照谱上辈分最晚的族人取姓、文化、物种、辈分，住郡望之城。返回入谱的人
-    public static PersonalClanIdentity RecordKinsman(SpecificClan clan, City city)
+    // sex：指定性别(只立男子的国补男嗣)，在起名之前定，名字跟着性别起
+    public static PersonalClanIdentity RecordKinsman(SpecificClan clan, City city, Sex? sex = null)
     {
         if (clan == null || city?.Record == null || EmpireWorld.Current == null) return null;
         EnsureIndex();
@@ -1373,6 +1526,7 @@ public static partial class VirtualGenealogySystem
         if (last == null) return null;
         double now = GameClock.Now;
         int years = EcRandom.Range(22, 41);
+        double born = BornAgo(now, years, EcRandom.Range(0, 12) * 1d);
         var kinsman = new PersonalClanIdentity
         {
             id = RecordIds.Next(),
@@ -1383,8 +1537,9 @@ public static partial class VirtualGenealogySystem
             virtual_since = now,
             virtual_city_id = city.Key,
             recordedAge = years,
-            birthday = GameClock.DateText(now - years * 12d - EcRandom.Range(0, 12) * 1d),
-            sex = clan.isMalePriority() ? Sex.Male : Sex.Female,
+            birthday = GameClock.DateText(born),
+            birth_time = born,
+            sex = sex ?? (clan.isMalePriority() ? Sex.Male : Sex.Female),
             species = last.species,
             culture = last.culture,
             generation = last.generation,
@@ -1402,11 +1557,30 @@ public static partial class VirtualGenealogySystem
     public static bool AddRoyalChild(Person royal, Person consort)
     {
         PersonalClanIdentity parent = royal?.GetPersonalIdentity();
+        if (parent == null) return false;
+        return AddRoyalChild(parent, consort?.GetPersonalIdentity(), royal.Sex, royal.City ?? royal.Realm?.Capital,
+            royal.Asset?.Id);
+    }
+
+    // 后宫里没有实体的妃嫔所出(妃嫔按族谱生育，不落成，见 RoyalHouseSystem.TendHarem)：生母记族谱身份，余同上
+    public static bool AddRoyalChild(Person royal, PersonalClanIdentity consort)
+    {
+        PersonalClanIdentity parent = royal?.GetPersonalIdentity();
+        if (parent == null) return false;
+        return AddRoyalChild(parent, consort, royal.Sex, royal.City ?? royal.Realm?.Capital, royal.Asset?.Id);
+    }
+
+    // 没有实体的储君(立储不落成，见 RoyalHouseSystem.TendVirtual)添丁：父母都按族谱记，孩子记在 city
+    public static bool AddRoyalChild(PersonalClanIdentity royal, PersonalClanIdentity consort, City city) =>
+        royal != null && AddRoyalChild(royal, consort, royal.sex, city, null);
+
+    private static bool AddRoyalChild(PersonalClanIdentity parent, PersonalClanIdentity other, Sex parentSex, City city,
+        string fallbackSpecies)
+    {
         SpecificClan clan = parent?._specificClan;
         if (parent == null || clan == null || EmpireWorld.Current == null) return false;
         EnsureIndex();
         double now = GameClock.Now;
-        City city = royal.City ?? royal.Realm?.Capital;
         var child = new PersonalClanIdentity
         {
             id = RecordIds.Next(),
@@ -1418,14 +1592,14 @@ public static partial class VirtualGenealogySystem
             virtual_city_id = city?.Key ?? -1L,
             recordedAge = 0,
             birthday = GameClock.DateText(now),
+            birth_time = BornAgo(now, 0),
             sex = EcRandom.value < 0.5f ? Sex.Male : Sex.Female,
-            species = !string.IsNullOrEmpty(parent.species) ? parent.species : royal.Asset?.Id,
+            species = !string.IsNullOrEmpty(parent.species) ? parent.species : fallbackSpecies,
             culture = parent.culture,
             generation = parent.generation + 1,
             is_main = true
         };
-        PersonalClanIdentity other = consort?.GetPersonalIdentity();
-        if (royal.Sex == Sex.Female)
+        if (parentSex == Sex.Female)
         {
             child.mother = parent.id;
             if (other != null) child.father = other.id;
@@ -1442,6 +1616,62 @@ public static partial class VirtualGenealogySystem
         if (other != null && other != parent) other.children.Add(child.id);
         VirtualIds.Add(child.id);
         return true;
+    }
+
+    // 按族谱成婚(2026-12-01)：双方都没有实体(虚拟储君娶亲、世家女嫁给虚拟储君，见 RoyalHouseSystem、GentrySystem)时
+    // 照 PersonalClanIdentity.setLover 的规矩记夫妻——head 为主(娶、招亲；储君一方为主，同在位的君主、储君成婚)，
+    // 鳏寡的已故配偶记录换掉，双方生平各记一笔成婚。对方已有在世的配偶、或已是别人的妾的不成。返回成没成
+    public static bool Wed(PersonalClanIdentity head, PersonalClanIdentity spouse, bool recordHistory = true)
+    {
+        if (head == null || spouse == null || head.id == spouse.id || !head.is_alive || !spouse.is_alive ||
+            spouse.is_concubine || !head.IsFreeToMarry(spouse.id) || !spouse.IsFreeToMarry(head.id)) return false;
+        head.lover = (spouse.specific_clan_id, spouse.id);
+        spouse.lover = (head.specific_clan_id, head.id);
+        head.is_main = true;
+        spouse.is_main = false;
+        if (!recordHistory) return true;
+        PersonView self = PersonView.Of(head), partner = PersonView.Of(spouse);
+        self.Note(string.Format(LM.Get("personal_history_married"), partner.Name), "personal_history_married",
+            partner.Body?.Key ?? -1L, spouse.id);
+        partner.Note(string.Format(LM.Get("personal_history_married"), self.Name), "personal_history_married",
+            self.Body?.Key ?? -1L, head.id);
+        return true;
+    }
+
+    // 给没有实体的储君说亲而城里大族没有合适的人(见 RoyalHouseSystem.TendVirtual)：族中记一位适龄的族人入谱，
+    // 照谱上辈分最晚的族人取姓、文化、辈分，住 city。返回入谱的人
+    public static PersonalClanIdentity RecordSpouse(SpecificClan clan, City city, Sex sex, int years, string species)
+    {
+        if (clan == null || city?.Record == null || EmpireWorld.Current == null) return null;
+        EnsureIndex();
+        PersonalClanIdentity last = clan.SnapshotPeople().Where(person => person != null && person.is_main)
+            .OrderByDescending(person => person.generation).FirstOrDefault();
+        if (last == null) return null;
+        double now = GameClock.Now;
+        double born = BornAgo(now, years, EcRandom.Range(0, 12) * 1d);
+        var person = new PersonalClanIdentity
+        {
+            id = RecordIds.Next(),
+            specific_clan_id = clan.id,
+            actor_id = -1L,
+            is_alive = true,
+            is_virtual = true,
+            virtual_since = now,
+            virtual_city_id = city.Key,
+            recordedAge = years,
+            birthday = GameClock.DateText(born),
+            birth_time = born,
+            sex = sex,
+            species = !string.IsNullOrEmpty(species) ? species : last.species,
+            culture = last.culture,
+            generation = last.generation,
+            is_main = true
+        };
+        person.name = ChildName(clan, person, last);
+        clan.Upsert(person);
+        SpecificClanManager._globalPersonLookup[person.id] = person;
+        VirtualIds.Add(person.id);
+        return person;
     }
 
     // 开国之君的家室(无小人、纯净地图模式)：改朝换代的第一位皇帝多半是年过半百的权臣、宿将，族谱里却往往只有他一人
@@ -1511,6 +1741,7 @@ public static partial class VirtualGenealogySystem
     private static PersonalClanIdentity AddGrownChild(SpecificClan clan, PersonalClanIdentity parent, int years, City city,
         string species, double now)
     {
+        double born = BornAgo(now, years, EcRandom.Range(0, 12) * 1d);
         var child = new PersonalClanIdentity
         {
             id = RecordIds.Next(),
@@ -1521,8 +1752,9 @@ public static partial class VirtualGenealogySystem
             virtual_since = now,
             virtual_city_id = city?.Key ?? parent.virtual_city_id,
             recordedAge = years,
-            // 一年 60 秒、一月 5 秒；生日落在 years 年前再往前几个月
-            birthday = GameClock.DateText(now - years * 12d - EcRandom.Range(0, 12) * 1d),
+            // 一年 60 秒、一月 5 秒；生日落在 years 年前再往前几个月(见上 born)
+            birthday = GameClock.DateText(born),
+            birth_time = born,
             sex = Sex.Male,
             species = species,
             culture = parent.culture,
@@ -1561,26 +1793,39 @@ public static partial class VirtualGenealogySystem
 
     private static void Die(PersonalClanIdentity person)
     {
-        SettleStoredEstate(person);
         bool titled = person.ownedTitleNames?.Count > 0 || !string.IsNullOrWhiteSpace(person.officeName);
         float roll = EcRandom.value;
         float assassination = AssassinationChance * (titled ? 2f : 1f);
         string cause = roll < assassination ? "assassinated" : roll < assassination + IllnessChance ? "illness" : "natural";
-        person.recordedAge = person.age;
-        person.is_alive = false;
-        person.is_virtual = false;
-        person.deathday = GameClock.DateText(GameClock.Now);
-        // 虚拟族人里的藩王身后定谥(遇刺算死于非命)
-        PrinceLineage.OnPrinceDied(person, cause == "assassinated");
-        if (!person.death_history_recorded)
-        {
-            person.death_history_recorded = true;
-            person.RecordPersonalHistory(string.Format(LM.Get($"virtual_person_death_{cause}"), person.recordedAge),
-                eventKey: BiographySystem.DeathKey, major: true);
-        }
-        VirtualIds.Remove(person.id);
+        DeathKind kind = cause == "assassinated" ? DeathKind.Killed : cause == "illness" ? DeathKind.Illness : DeathKind.Natural;
+        Bury(person, $"virtual_person_death_{cause}", null, kind);
+    }
+
+    // 按族谱处死虚拟族人(族诛、遇刺……地图上没有实体，不用落成，见 EmpireLawSystem、PersonalTieSystem)：
+    // 死因写进生平，同实体被杀一样补享年(death_custom)；下手的人(监斩的君主、刺客的主使)记在死因记录上，
+    // 同实体死于人手(血债宗室按它回查，见 EmpireLawSystem.RoyalBloodDebt)；身后事同寿终(见 PersonDeath)。
+    // executed：伏诛(赐死、处决、革命处刑)——名将名臣的名册记"伏诛"；kind：给定死因种类(战场上斩杀的挂名统领记战死)，
+    // 不给的伏诛按伏诛、violent 按死于人手、其余按"亡故"
+    public static void Kill(PersonalClanIdentity person, string causeText, bool violent = true, PersonView killer = default,
+        bool executed = false, DeathKind? kind = null)
+    {
+        if (person == null || !person.is_alive || !person.is_virtual || EmpireWorld.Current == null) return;
+        DeathKind how = kind ?? (executed ? DeathKind.Executed : violent ? DeathKind.Killed : DeathKind.Other);
+        Bury(person, "death_custom", causeText, how, killer, executed);
+    }
+
+    // 族谱身故：身后事都走人物身故入口(生平死因、凶手恩怨律法、遗产、谥号、名将落局、统领、卸任出阁离派、储君、谋划……见 PersonDeath)，
+    // 这里只管族谱自己的账：虚拟族人名单、所在城的背景人口里扣掉这一人、整理宗族。
+    // key 是写进生平的词条(带享年；有 causeText 的放在享年前)
+    private static void Bury(PersonalClanIdentity person, string key, string causeText, DeathKind kind,
+        PersonView killer = default, bool executed = false)
+    {
+        int age = person.age;
+        string text = causeText == null ? string.Format(LM.Get(key), age) : string.Format(LM.Get(key), causeText, age);
         // 这个人原本算在所在城的背景人口里
         City city = person.virtual_city_id > 0 ? EmpireWorld.Current.CityByKey(person.virtual_city_id) : null;
+        PersonDeath.Settle(PersonView.Of(person), kind, text, killer, executed);
+        VirtualIds.Remove(person.id);
         if (city != null) CityPopulationSystem.RemovePerson(city, person.species, person.culture);
         try
         {

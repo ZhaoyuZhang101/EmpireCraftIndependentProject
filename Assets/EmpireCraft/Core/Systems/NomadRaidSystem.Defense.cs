@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/NomadRaidSystem.Defense.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Nomads/NomadRaidSystem.Defense.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -94,7 +94,7 @@ public static partial class NomadRaidSystem
     {
         Realm target = war.MainDefender;
         Realm payer = ModRealm(target);
-        if (!Alive(target) || !Alive(payer) || !payer.HasRuler() || RulerTraitSystem.FounderReigns(payer)) return;
+        if (!Alive(target) || !Alive(payer) || !payer.HasRulerPerson() || RulerTraitSystem.FounderReigns(payer)) return;
         List<Realm> raiders = state.members.Select(LiveKingdom).Where(member => member != null && war.IsAttacker(member)).ToList();
         if (raiders.Count == 0) return;
         double ratio = raiders.Sum(PowerOf) / Math.Max(1d, PowerOf(target));
@@ -109,14 +109,14 @@ public static partial class NomadRaidSystem
         int paid;
         if (empire != null && leader != null && raiders.Count > 1 && !leader.HasGivenAlliance() &&
             RegimeManager.IsMonarchy(payer.GetRegime()?.type) && !RepublicSystem.IsRepublic(empire) &&
-            EcRandom.value < HeqinOdds)
+            !DiplomacyLaws.MarriageBlocked && EcRandom.value < HeqinOdds)
         {
-            Person bride = RoyalMarriageSystem.ArrangeHeqin(payer, leader);
+            PersonView bride = RoyalMarriageSystem.ArrangeHeqin(payer, leader);
             leader.JoinGivenAlliance(empire);
             paid = 0;
             state.bought_off = 3;
-            text = bride != null
-                ? string.Format(LM.Get("nomad_raid_heqin_history"), empire.GetEmpireName(), bride.FullName(), state.leader_name)
+            text = bride.Exists
+                ? string.Format(LM.Get("nomad_raid_heqin_history"), empire.GetEmpireName(), bride.Name, state.leader_name)
                 : string.Format(LM.Get("nomad_raid_heqin_plain_history"), empire.GetEmpireName(), state.leader_name);
         }
         else if (empire != null && funds >= ransom / 2 && EcRandom.value < MarketOdds)

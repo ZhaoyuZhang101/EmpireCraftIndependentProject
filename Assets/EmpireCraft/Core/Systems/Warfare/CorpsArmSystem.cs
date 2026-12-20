@@ -81,7 +81,8 @@ public static partial class CorpsArmSystem
     {
         if (corps == null) return Arm.Infantry;
         if (corps.militia) return Arm.Militia;
-        if (corps.arm >= 0 && Enum.IsDefined(typeof(Arm), corps.arm)) return (Arm)corps.arm;
+        // 兵种编号连续(0 到 HeavyArtillery)：同 Enum.IsDefined，不装箱、不走反射(行军、军饷每支军每帧都问)
+        if (corps.arm >= 0 && corps.arm <= (int)Arm.HeavyArtillery) return (Arm)corps.arm;
         // 新成军(或旧存档第一次读到)：按本文化眼下的编成定下，之后不再自动变；建制列不了的换成编成里能列装的头一种
         Arm picked = Pick(corps);
         if (!FormationSystem.AllowsArm(corps, picked))
@@ -100,6 +101,10 @@ public static partial class CorpsArmSystem
     {
         var (_, mix, total) = Mix(Culture(corps));
         ulong hash = (ulong)corps.id * 11400714819323198485UL;
+        // 君主兼领着草原这类共主之号(见 CoTitleSystem)：新成的军里有一份是从臣服诸部征来的骑兵；已经摩托化的不征
+        float levy = CoTitleSystem.CavalryLevy(EmpireWorld.Current?.RealmByKey(corps.kingdom_id));
+        if (levy > 0f && !mix.Any(entry => entry.Item1 == Arm.Mechanized) && (hash >> 11) % 1000UL < (ulong)(levy * 1000f))
+            return Arm.Cavalry;
         int roll = (int)((hash >> 33) % (ulong)total);
         foreach ((Arm arm, int weight) in mix)
         {
@@ -194,7 +199,7 @@ public static partial class CorpsArmSystem
 #if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static bool Refit(Realm kingdom, CorpsData corps)
     {
-        if (kingdom?.Record == null || kingdom.IsGone() || !CanRefit(corps)) return false;
+        if (kingdom?.data == null || kingdom.IsGone() || !CanRefit(corps)) return false;
         int cost = RefitCost(corps);
         if (kingdom.GetMoney() < cost) return false;
         Arm target = UpgradeOf(corps);

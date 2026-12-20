@@ -57,7 +57,14 @@ public static class WorldMapScenario
         // 城心那块地；建城时原版顺手领的一圈退过了没有(见 ReleaseFoundingRings)
         public Cell seat;
         public bool ringReleased;
+        // 州府治所建的城(见 AddSeatCities)：属本国哪个行政区(-1 都城直辖)；剧本城为 NotSeat，照 era 文件的城单
+        public int seatDivision = NotSeat;
+        public bool IsSeat => seatDivision != NotSeat;
+        // 县级治所建的城(见 AddCountyCities)：只在原位或贴邻一块地落脚，落不下就不建
+        public bool county;
     }
+
+    private const int NotSeat = int.MinValue;
 
     private sealed class PlannedPolity
     {
@@ -70,11 +77,17 @@ public static class WorldMapScenario
         public readonly List<PlannedCity> cities = new();
         public Realm kingdom;
         public Empire empire;
+        // 开局生成了实体的宗室后妃(无小人模式下只有事件点了名的，见 CreateKin)
         public readonly List<(Person actor, WorldMapPerson person)> kin = new();
-        // 开国之君与 kin 按剧本序号排的人(没造成的为空)：后妃的丈夫、子女的生母、娘家按序号找
+        // 记成族谱人的宗室后妃(没有实体，见 RecordKin)
+        public readonly List<(PersonalClanIdentity identity, WorldMapPerson person)> virtualKin = new();
+        // 开国之君与 kin 按剧本序号排的人(没造成的为空)：后妃的丈夫、子女的生母、娘家按序号找。
+        // kinByIndex 是生成了实体的，kinRecords 是记成族谱人的，同一序号至多一边有
         public Person founder;
         public readonly List<Person> kinByIndex = new();
-        public readonly List<(Person actor, WorldMapFamous person)> famous = new();
+        public readonly List<PersonalClanIdentity> kinRecords = new();
+        // 名将名臣：生成了实体的 actor 有、identity 为空；记成族谱人的 identity 有、actor 为空(见 CreateFamous)
+        public readonly List<(Person actor, PersonalClanIdentity identity, WorldMapFamous person)> famous = new();
         // 原始部落圈里立的部落(进世界后改原始政体，见 MakeTribes)
         public bool tribe;
         // 按共用省界自动设的行政区(见 SharedDivisions)；剧本自己写了 divisions 的不设
@@ -109,6 +122,7 @@ public static class WorldMapScenario
         step(() => SettleRealms(_fillerStart), "World Map: Fill", false);
         step(FillTerritory, "World Map: Territory", false);
         step(AbsorbEnclosedFillers, "World Map: Fill", false);
+        step(AlignTitleAreas, "World Map: Fill", false);
         step(ConformSharedBorders, "World Map: Fill", false);
         step(BuildTitles, "World Map: De Jure", false);
         step(BuildEmpires, "World Map: Empires", false);
@@ -122,6 +136,7 @@ public static class WorldMapScenario
     private static void Plan(WorldMapFrame frame, Vector2Int size, int sizeIndex, WorldMapEra era)
     {
         _era = era;
+        _onStage = ScenarioEventSystem.PlotNames(era);
         // 开局铺设就要按开着无人区算(见 WorldMapEra.own_wilderness)
         WorldMapWilderness.SetOwnWild(era?.own_wilderness == true);
         _frame = frame;
@@ -139,6 +154,10 @@ public static class WorldMapScenario
         _cityTerrainReach.Clear();
         _wildAnchors.Clear();
         _fillerSites.Clear();
+        _frontier.Clear();
+        WorldMapZones.SetClosed(null);
+        _paintedZones.Clear();
+        _anchoredZones.Clear();
         _cities = new List<PlannedCity>();
         _polities = new List<PlannedPolity>();
         _subspecies.Clear();
@@ -237,9 +256,148 @@ public static class WorldMapScenario
             }
         }
         _polities.RemoveAll(polity => polity.capital == null);
-        LogService.LogInfo($"[EmpireCraft][世界地图] {era.id}：{_cities.Count} 城，{_polities.Count} 国");
+        MarkTitledRegions(era);
+        int seats = AddSeatCities(era, frame, size, sizeIndex);
+        int counties = AddCountyCities(era, frame, size, sizeIndex);
+        LogService.LogInfo($"[EmpireCraft][世界地图] {era.id}：{_cities.Count} 城(州府治所 {seats}，县 {counties})，{_polities.Count} 国");
     }
 #endif
+
+    // 州府治所建城(用户 2026-12-11 "之前不是让你用详尽的历史地图和数据去一比一的刻画城市吗"，转群友"洛阳干到长江边上了""郑州干到晋阳去了"
+    // "幽州一路打到辽东半岛""整个台湾都算福州"：宋金剧本中国本部只有 68 座剧本城，一座城分到四五个州的地)：
+    // era 文件里各国、各行政区的治所锚点(见 Tools/WorldMap/anchors_source.py)，对得上州府名的(seat_names.json，属县、边缘县没有名字)，
+    // 离剧本城 SeatMergeDegrees 以外的各建一座三等城，用当年的州府名，归本国、本行政区；文化、地区随本国最近的剧本城。
+    // 小图一块地一百多 km，装不下，不建。建城排在各国剧本城之后，选址不占剧本城史实位置那块地(见 _reservedZones)
+    private const float SeatMergeDegrees = 0.3f;
+    private const float SeatSeatMergeDegrees = 0.12f, SeatRenameDegrees = 1f;
+    private const int SeatRank = 3;
+    // 剧本城史实位置所在的地块(区块坐标)：州府城选址避开，名城不被先建的州府城挤走
+    private static readonly HashSet<Vector2Int> _reservedZones = new();
+
+    private static int AddSeatCities(WorldMapEra era, WorldMapFrame frame, Vector2Int size, int sizeIndex)
+    {
+        _reservedZones.Clear();
+        foreach (PlannedCity city in _cities.Where(city => !city.random)) _reservedZones.Add(new Vector2Int(city.tile.x / 8, city.tile.y / 8));
+        if (sizeIndex == 0) return 0;
+        int width = size.x * 64, height = size.y * 64, added = 0;
+        float merge = SeatMergeDegrees * SeatMergeDegrees, seatMerge = SeatSeatMergeDegrees * SeatSeatMergeDegrees;
+        var taken = new HashSet<string>();
+        foreach (PlannedPolity polity in _polities.Where(polity => polity.data != null).ToList())
+        {
+            List<PlannedCity> own = polity.cities.Where(city => city.data != null).ToList();
+            if (own.Count == 0) continue;
+            void Add(List<float[]> seats, int division)
+            {
+                if (seats == null) return;
+                foreach (float[] seat in seats)
+                {
+                    if (seat == null || seat.Length < 2) continue;
+                    float lon = seat[0], lat = seat[1];
+                    if (!WorldMapData.SeatName(era.id, lon, lat, out string zh, out string tw)) continue;
+                    string id = $"seat:{polity.data.id}:{lon.ToString("0.00", global::System.Globalization.CultureInfo.InvariantCulture)},{lat.ToString("0.00", global::System.Globalization.CultureInfo.InvariantCulture)}";
+                    if (!taken.Add(id)) continue;
+                    Vector2Int tile = EarthTerrain.TileOf(frame, size, lon, lat);
+                    if (tile.x < 4 || tile.y < 4 || tile.x >= width - 4 || tile.y >= height - 4) continue;
+                    // 本国同名的剧本城就是这个州府，挪到治所(宋金剧本把郑州放在新郑，金郑州治管城)
+                    PlannedCity same = own.FirstOrDefault(city => !city.IsSeat && (city.name == zh || city.data.zh == zh) &&
+                                                                  Distance(city.data.lon, city.data.lat, lon, lat) < SeatRenameDegrees * SeatRenameDegrees);
+                    if (same != null)
+                    {
+                        if (same.city == null && Distance(same.data.lon, same.data.lat, lon, lat) >= merge)
+                        {
+                            _reservedZones.Remove(new Vector2Int(same.tile.x / 8, same.tile.y / 8));
+                            same.tile = tile;
+                            _reservedZones.Add(new Vector2Int(tile.x / 8, tile.y / 8));
+                        }
+                        continue;
+                    }
+                    // 剧本城附近的治所就是那座城；州府城之间只合并几乎重合的(均州离光化军才二十多公里，也是两个州)
+                    // 行政区治所(WorldMapDivision.capital)照建，除非有城几乎就在那里(金凤翔路治凤翔府，剧本只在二十多公里外的宝鸡有陈仓)
+                    WorldMapDivision owned = division >= 0 ? polity.data.divisions[division] : null;
+                    bool capital = owned?.capital is { Length: >= 2 } && Distance(owned.capital[0], owned.capital[1], lon, lat) < 0.0004f;
+                    if (_cities.Any(city => Distance(city.data.lon, city.data.lat, lon, lat) < (city.IsSeat || capital ? seatMerge : merge))) continue;
+                    PlannedCity near = own.OrderBy(city => Distance(city.data.lon, city.data.lat, lon, lat)).First();
+                    // 地区照它落在哪块范围里(南宋楚州在淮泗，不随扬州算淮南)，范围外的随最近的剧本城
+                    WorldMapRegion local = UsesTitleAreas ? WorldMapData.Region(WorldMapTitleAreas.At(lon, lat) ?? "") : null;
+                    if (local != null && _eraTitled.Contains(local.id)) local = null;
+                    WorldMapRegion region = local ?? near.region;
+                    var data = new WorldMapCity { id = id, zh = zh, tw = tw, en = zh, lon = lon, lat = lat, region = region.id, rank = SeatRank };
+                    var planned = new PlannedCity
+                    {
+                        data = data, region = region, rank = SeatRank, name = WorldMapData.Pick(zh, tw, zh), tile = tile,
+                        culture = near.culture, species = near.species, owner = polity, seatDivision = division
+                    };
+                    _cities.Add(planned);
+                    polity.cities.Add(planned);
+                    added++;
+                }
+            }
+            Add(polity.data.seats, -1);
+            for (int d = 0; d < (polity.data.divisions?.Count ?? 0); d++) Add(polity.data.divisions[d].seats, d);
+        }
+        return added;
+    }
+
+    // 县级治所建城(用户 2026-12-15 转群友"大幅的不应该更细节呢"：大图史实城和中图一样多，多出的只是补空小国；问答定"华夏各朝都补，只摆望县紧县")：
+    // WorldMaps/county_seats.json 里本时代的大县(见 Tools/WorldMap/county_seats_source.py)，只在大图建。离已有的城 CountyMergeDegrees 以内的不建，
+    // 和别的城同一块地、或原位连同贴邻一块都占了的也不建(不往外挤，挤开了就不在史实位置)。归最近那座剧本城或州府城的国家、行政区，文化、地区随它
+    private const int CountySizeIndex = 2;
+    private const float CountyMergeDegrees = 0.15f, CountyReachDegrees = 1.5f;
+    private static readonly HashSet<Vector2Int> _cityZones = new();
+
+    private static int AddCountyCities(WorldMapEra era, WorldMapFrame frame, Vector2Int size, int sizeIndex)
+    {
+        _cityZones.Clear();
+        if (sizeIndex < CountySizeIndex) return 0;
+        List<WorldMapCounty> counties = WorldMapData.Counties(era);
+        if (counties.Count == 0) return 0;
+        int width = size.x * 64, height = size.y * 64, added = 0;
+        foreach (PlannedCity city in _cities) _cityZones.Add(new Vector2Int(city.tile.x / 8, city.tile.y / 8));
+        float merge = CountyMergeDegrees * CountyMergeDegrees, reach = CountyReachDegrees * CountyReachDegrees;
+        List<PlannedCity> parents = _cities.Where(city => !city.random && city.owner?.data != null).ToList();
+        foreach (WorldMapCounty county in counties)
+        {
+            Vector2Int tile = EarthTerrain.TileOf(frame, size, county.lon, county.lat);
+            if (tile.x < 4 || tile.y < 4 || tile.x >= width - 4 || tile.y >= height - 4) continue;
+            var zone = new Vector2Int(tile.x / 8, tile.y / 8);
+            if (_cityZones.Contains(zone)) continue;
+            if (_cities.Any(city => Distance(city.data.lon, city.data.lat, county.lon, county.lat) < merge)) continue;
+            PlannedCity near = null;
+            float best = reach;
+            foreach (PlannedCity city in parents)
+            {
+                float d = Distance(city.data.lon, city.data.lat, county.lon, county.lat);
+                if (d >= best) continue;
+                best = d;
+                near = city;
+            }
+            if (near == null) continue;
+            PlannedPolity polity = near.owner;
+            WorldMapRegion local = UsesTitleAreas ? WorldMapData.Region(WorldMapTitleAreas.At(county.lon, county.lat) ?? "") : null;
+            if (local != null && _eraTitled.Contains(local.id)) local = null;
+            WorldMapRegion region = local ?? near.region;
+            string id = $"county:{county.lon.ToString("0.00", global::System.Globalization.CultureInfo.InvariantCulture)},{county.lat.ToString("0.00", global::System.Globalization.CultureInfo.InvariantCulture)}";
+            var data = new WorldMapCity { id = id, zh = county.zh, tw = county.tw, en = county.zh, lon = county.lon, lat = county.lat, region = region.id, rank = SeatRank };
+            var planned = new PlannedCity
+            {
+                data = data, region = region, rank = SeatRank, name = WorldMapData.Pick(county.zh, county.tw, county.zh), tile = tile,
+                culture = near.culture, species = near.species, owner = polity, seatDivision = DivisionOf(polity, near), county = true
+            };
+            _cities.Add(planned);
+            polity.cities.Add(planned);
+            _cityZones.Add(zone);
+            added++;
+        }
+        return added;
+    }
+
+    private static float Distance(float lonA, float latA, float lonB, float latB)
+    {
+        float lat = (latA + latB) * 0.5f * Mathf.Deg2Rad;
+        float dx = (lonA - lonB) * Mathf.Cos(lat);
+        float dy = latA - latB;
+        return dx * dx + dy * dy;
+    }
 
     private static float Distance(WorldMapCity a, WorldMapCity b)
     {
@@ -326,7 +484,7 @@ public static class WorldMapScenario
             WorldMapPerson ruler = polity.data?.ruler;
             foreach (PlannedCity planned in polity.cities)
             {
-                Cell zone = FindZone(planned.tile, planned.random && !polity.tribe);
+                Cell zone = planned.county ? CountyZone(planned.tile) : FindZone(planned.tile, planned.random && !polity.tribe, !planned.random, planned.IsSeat);
                 if (zone == null) continue;
                 _usedZones.Add(zone);
                 MakeOasis(zone);
@@ -339,7 +497,9 @@ public static class WorldMapScenario
                 {
                     // 开国之君：剧本写了照剧本(姓名、年龄、性别)，没写的按本国文化起名，一律男主(剧本里的女主除外)
                     SetSexAge(actor, ruler, true);
-                    polity.kingdom = EmpireWorld.Current.LiveRealms.makeNewCivKingdom(actor, null, false);
+                    // 搭局多在载入途中(原版 setKing 照跑，读完档再转纯数据)；不在载入途中的(独立核心……)君主的就任推迟到
+                    // 立国出身记好、首城建好、姓名家族定好之后(见 KingdomRulers.NewCivRealm)，不然政体在 modern_origin 写下之前就定了
+                    polity.kingdom = KingdomRulers.NewCivRealm(actor, null, false);
                     // 剧本的国家照本文化定政体(本文化已废君的一立国就是现代政体，见 StateModernization)
                     polity.kingdom.GetOrCreate().modern_origin = 1;
                     planned.city = EmpireWorld.Current.Cities.buildFirstCivilizationCity(actor);
@@ -362,6 +522,8 @@ public static class WorldMapScenario
                     polity.kingdom.setUnitMetas(actor);
                     planned.city.SetUnitMetas(actor);
                     actor.GetModName().SetName(actor);
+                    SyncEarlyRecord(actor);
+                    KingdomRulers.CompleteFounding(polity.kingdom, planned.city);
                     founder = actor;
                     // 都城单设了别的种族：君主照国家的，城里另落一户本城种族的百姓
                     if (planned.species != null && planned.species != actor.Asset?.Id) SettleNative(planned, polity, founder, tile);
@@ -387,7 +549,7 @@ public static class WorldMapScenario
         }
         catch (Exception exception)
         {
-            LogService.LogWarning($"[EmpireCraft][世界地图] 建国 {polity.name} 失败: {exception.Message}");
+            LogService.LogWarning($"[EmpireCraft][世界地图] 建国 {polity.name} 失败: {exception}");
         }
         finally
         {
@@ -399,18 +561,38 @@ public static class WorldMapScenario
     // 宗室：剧本里的储君、兄弟、子孙生在都城，同一家族，子孙认父(君主或 kin 里 of 指的那位)；
     // 后妃也生在都城，不入皇族，按娘家另立一家(同 kin 里 in 指的那位一家；house 指别国君主家的，收尾时再并过去，见 Marry)
     // 流亡政府(seat 为空)：人生在元首身边，只入国不入城(见 BuildExiles)
+    // 无小人模式(2026-12-01 第 6 期，用户定"剧本开局只给要用的人生成实体")：事件没点名的储君、子女宗室、后妃不生成实体，
+    // 直接记成族谱人(见 RecordKin)，住在 home(都城；流亡政府是待收复的旧城)；夫妻、妾室收尾时按族谱记(见 Marry)，
+    // 妃嫔进妃位时才落成(见 SeatConsorts)。事件点了名、戏还没演完的照旧生成实体、留在地图上(见 ScenarioEventSystem.IsScripted)
 #if EC_PENDING
-    private static void CreateKin(PlannedPolity polity, Person founder)
+    private static void CreateKin(PlannedPolity polity, Person founder, City home = null)
     {
         City seat = polity.capital?.city;
+        home ??= seat;
         string surname = founder.GetModName().familyName;
         List<Person> made = polity.kinByIndex;
+        List<PersonalClanIdentity> records = polity.kinRecords;
         made.Clear();
+        records.Clear();
+        PersonalClanIdentity self = null;
+        if (Recording && home != null)
+        {
+            founder.CheckSpecificClan(false);
+            self = founder.GetPersonalIdentity();
+            if (self?._specificClan == null) self = null;
+        }
         foreach (WorldMapPerson person in polity.data.kin)
         {
             Person actor = null;
+            PersonalClanIdentity record = null;
             try
             {
+                if (self != null && !OnStage(person.fam, person.giv))
+                {
+                    record = RecordKin(polity, self, person, surname, home);
+                    if (record != null && person.heir && !person.Spouse) polity.kingdom.SetHeir(record);
+                    continue;
+                }
                 actor = Spawn(RulerSpecies(polity), seat?.SeatCell() ?? founder.Cell);
                 if (actor != null && person.Spouse)
                 {
@@ -424,6 +606,8 @@ public static class WorldMapScenario
                     else Household(actor, person.fam, person.giv);
                     if (person.fam == "") actor.GetModName().familyName = "";
                     actor.GetModName().SetName(actor);
+                    // 娘家那位记成了族谱人(没有实体)：族谱上入她那一家
+                    if (kin == null && KinRecord(polity, person.sameHouse)?._specificClan is SpecificClan house) JoinHouse(actor, house);
                 }
                 else if (actor != null)
                 {
@@ -439,6 +623,14 @@ public static class WorldMapScenario
                     {
                         Person parent = person.of >= 0 && person.of < made.Count ? made[person.of] : founder;
                         if (parent != null) actor.setParent1(parent);
+                        // 父亲记成了族谱人(没有实体)：族谱上认父
+                        else if (KinRecord(polity, person.of) is PersonalClanIdentity father)
+                        {
+                            actor.CheckSpecificClan(false);
+                            PersonalClanIdentity own = actor.GetPersonalIdentity();
+                            LinkParent(own, father);
+                            if (own != null) own.generation = father.generation + 1;
+                        }
                     }
                     actor.GetModName().SetName(actor);
                     if (person.heir) polity.kingdom.SetHeir(actor);
@@ -448,11 +640,228 @@ public static class WorldMapScenario
             {
                 LogService.LogWarning($"[EmpireCraft][世界地图] {polity.name} 宗室 {person.giv} 失败: {exception.Message}");
             }
-            made.Add(actor);
-            if (actor != null) polity.kin.Add((actor, person));
+            finally
+            {
+                made.Add(actor);
+                records.Add(record);
+                if (actor != null) polity.kin.Add((actor, person));
+                if (record != null) polity.virtualKin.Add((record, person));
+            }
         }
     }
 #endif
+
+    // 无小人模式开局记成族谱人(不生成实体)：君主才有实体(连同事件点了名的人)，其余的人要用时再落成
+    private static bool Recording => CityPopulationSystem.AbstractPopulationEnabled;
+
+    // 剧本事件结果里点了名的人(见 ScenarioEventSystem.PlotNames)：开局生成实体、戏没演完前留在地图上
+    private static HashSet<string> _onStage = new();
+
+    private static bool OnStage(string family, string given) =>
+        _onStage.Count > 0 && ScenarioEventSystem.NameKeys(family, given).Any(_onStage.Contains);
+
+    // 序号上的那位记成的族谱人(没有、或是生成了实体的为空)
+    private static PersonalClanIdentity KinRecord(PlannedPolity polity, int index) =>
+        index >= 0 && index < polity.kinRecords.Count ? polity.kinRecords[index] : null;
+
+    // 序号上的那位的族谱身份(生成了实体的当场入谱)
+    private static PersonalClanIdentity KinPerson(PlannedPolity polity, int index)
+    {
+        if (KinRecord(polity, index) is PersonalClanIdentity record) return record;
+        Person actor = index >= 0 && index < polity.kinByIndex.Count ? polity.kinByIndex[index] : null;
+        if (actor?.Record == null || actor.IsGone()) return null;
+        actor.CheckSpecificClan(false);
+        return actor.GetPersonalIdentity();
+    }
+
+    // 记一位宗室或后妃入谱(没有实体的虚拟族人)：照剧本记姓名、性别、岁数(没写的按亲属的岁数推)，住在 home。
+    // 宗室入君主的宗族，子孙认父(君主或 of 指的那位)，辈分按亲属排(前史定了今上辈分后整体挪，见 AlignRecordedKin)；
+    // 后妃按娘家另立一家(同 in 指的那位一家)，夫妻、妾室收尾时记(见 Marry)
+#if EC_PENDING
+    private static PersonalClanIdentity RecordKin(PlannedPolity polity, PersonalClanIdentity self, WorldMapPerson person, string surname,
+        City home)
+    {
+        string culture = CultureService.IsValidCulture(polity.culture) ? polity.culture : self.culture;
+        string species = RulerSpecies(polity);
+        Sex sex = person.Female ? Sex.Female : Sex.Male;
+        string given = WorldMapData.PickParts(person.giv);
+        if (person.Spouse)
+        {
+            PersonalClanIdentity husband = (person.of >= 0 ? KinPerson(polity, person.of) : null) ?? self;
+            string family = WorldMapData.PickParts(person.fam);
+            SpecificClan house = KinPerson(polity, person.sameHouse)?._specificClan ??
+                                 NewHouse(string.IsNullOrEmpty(family) ? given : family, culture, home);
+            int years = person.age >= 0 ? person.age : Mathf.Max(KinRoster.AdultAge, husband.age - EcRandom.Range(0, 8));
+            PersonalClanIdentity consort = RecordFigure(house, culture, species, sex, years, family, given, home, husband.generation, false);
+            if (house.founder <= 0) house.founder = consort.id;
+            return consort;
+        }
+        // 姓：写了的照写(空串是无姓)，没写随君主
+        string own = person.fam == null ? surname ?? "" : WorldMapData.PickParts(person.fam);
+        PersonalClanIdentity parent = !person.ChildOfLine ? null
+            : person.of >= 0 && person.of < polity.kinRecords.Count ? KinPerson(polity, person.of) : self;
+        int generation = parent != null ? parent.generation + 1 : self.generation + KinGeneration(person.rel);
+        int age = person.age >= 0 ? person.age : DefaultAge(person, parent ?? self);
+        PersonalClanIdentity record = RecordFigure(self._specificClan, culture, species, sex, age, own, given, home, generation, true);
+        if (parent != null) LinkParent(record, parent);
+        return record;
+    }
+#endif
+
+    // 不是子孙的宗室比君主高低几辈
+    private static int KinGeneration(string rel) => rel switch
+    {
+        "nephew" or "niece" => 1,
+        "uncle" or "aunt" => -1,
+        _ => 0
+    };
+
+    // 剧本没写岁数的：子孙比父母小二三十岁，兄弟姐妹与君主相仿，其余按成年人
+    private static int DefaultAge(WorldMapPerson person, PersonalClanIdentity anchor)
+    {
+        int age = Mathf.Max(0, anchor?.age ?? 30);
+        if (person.ChildOfLine || person.rel is "nephew" or "niece") return Mathf.Max(0, age - EcRandom.Range(20, 31));
+        if (person.rel is "brother" or "sister" or "cousin") return Mathf.Max(0, age + EcRandom.Range(-8, 9));
+        return Mathf.Max(KinRoster.AdultAge, age);
+    }
+
+    // 名将名臣记成族谱人(没有实体，见 CreateFamous)：各自一家，家族名就是剧本的姓(没姓的以名为家名)；后妃的娘家人入她那一家
+#if EC_PENDING
+    private static PersonalClanIdentity RecordFamous(PlannedPolity polity, WorldMapFamous person, City home)
+    {
+        string culture = CultureService.IsValidCulture(polity.culture) ? polity.culture
+            : polity.founder?.GetPersonalIdentity()?.culture ?? "";
+        WorldMapPerson shape = person.AsPerson();
+        string family = WorldMapData.PickParts(person.fam), given = WorldMapData.PickParts(person.giv);
+        PersonalClanIdentity kin = KinPerson(polity, person.sameHouse);
+        SpecificClan house = kin?._specificClan ?? NewHouse(string.IsNullOrEmpty(family) ? given : family, culture, home);
+        int years = person.age >= 0 ? person.age : EcRandom.Range(28, 46);
+        PersonalClanIdentity record = RecordFigure(house, culture, RulerSpecies(polity), shape.Female ? Sex.Female : Sex.Male, years,
+            family, given, home, kin?.generation ?? 1, true);
+        if (house.founder <= 0) house.founder = record.id;
+        return record;
+    }
+#endif
+
+    // 入谱一人：在世、虚拟(地图上没有实体，落成时在 home 生成)，姓名照给的(没给名的按文化起)，姓名先后照文化。
+    // 人物编号从原版编号池取(同挂名统领新入谱的人，见 People.NewId)：名册、开局寿数保底(PersonExtras)都按它认
+    private static PersonalClanIdentity RecordFigure(SpecificClan clan, string culture, string species, Sex sex, int years,
+        string surname, string given, City home, int generation, bool main)
+    {
+        double now = GameClock.Now;
+        long id = RecordIds.Next();
+        if (string.IsNullOrWhiteSpace(given)) given = GivenName(id, culture, sex);
+        years = Mathf.Max(0, years);
+        // 出生时刻(族谱年纪按它算，见 PersonalClanIdentity.birth_time)
+        double born = VirtualGenealogySystem.BornAgo(now, years, EcRandom.Range(0, 12) * 1d);
+        bool invert = OnomasticsRule.ALL_CULTURE_RULE.TryGetValue(culture ?? "", out var rule) && rule?.Unit?.is_invert == true;
+        var person = new PersonalClanIdentity
+        {
+            id = id,
+            specific_clan_id = clan.id,
+            actor_id = People.NewId(),
+            is_alive = true,
+            is_virtual = true,
+            virtual_since = now,
+            virtual_city_id = home?.Key ?? -1L,
+            recordedAge = years,
+            birthday = GameClock.DateText(born),
+            birth_time = born,
+            sex = sex,
+            species = species,
+            culture = culture ?? "",
+            generation = generation,
+            is_main = main,
+            given_name = given ?? "",
+            surname = surname ?? "",
+            birthplace = home?.GetCityName() ?? ""
+        };
+        person.name = string.IsNullOrWhiteSpace(surname) ? given
+            : invert ? OverallHelperFunc.JoinNameParts(given, surname) : OverallHelperFunc.JoinNameParts(surname, given);
+        clan.Upsert(person);
+        SpecificClanManager._globalPersonLookup[person.id] = person;
+        SpecificClanManager._actorToPersonLookup[person.actor_id] = person;
+        return person;
+    }
+
+    // 按文化起一个名(取末段；字表偶尔起出空名，换个种子再起)
+    private static string GivenName(long id, string culture, Sex sex)
+    {
+        string given = "";
+        for (int attempt = 0; attempt < 5 && string.IsNullOrWhiteSpace(given); attempt++)
+        {
+            string generated = CultureService.GenerateCulturalName(EntityKind.Person, id + attempt, culture, sex);
+            string[] parts = (generated ?? "").SplitNameParts();
+            given = parts.Length > 0 ? parts[parts.Length - 1] : generated ?? "";
+        }
+        return given;
+    }
+
+    // 新立一家(后妃的娘家、名将名臣)：只有族谱宗族，原版氏族等有人落成时再立(见 SpecificClanManager.SyncVanillaClan)
+    private static SpecificClan NewHouse(string name, string culture, City home)
+    {
+        Culture native = CultureService.IsValidCulture(culture) ? CultureService.GetNativeCultureObject(culture) : null;
+        var clan = new SpecificClan
+        {
+            _cache = new Dictionary<long, PersonalClanIdentity>(),
+            id = RecordIds.Next(),
+            name = name ?? "",
+            established_timestamp = GameClock.Now,
+            clan_sex_priority = native != null && native.HasTrait("matriarchy") && !native.HasTrait("patriarchy")
+                ? SpecificClanType.FemalePriority : SpecificClanType.MalePriority,
+            color = ColorSelector.NextColor()
+        };
+        if (home?.Record != null) clan.RecordAncestralCity(home);
+        SpecificClanManager.AddClan(clan);
+        return clan;
+    }
+
+    // 族谱上认父母(不动辈分；setParent 要实体，没有实体的子女用这个)
+    private static void LinkParent(PersonalClanIdentity child, PersonalClanIdentity parent)
+    {
+        if (child == null || parent == null || child.id == parent.id) return;
+        if (parent.sex == Sex.Male) child.father = parent.id;
+        else child.mother = parent.id;
+        parent.children ??= new List<long>();
+        if (!parent.children.Contains(child.id)) parent.children.Add(child.id);
+        child.rank = parent.children.Count;
+    }
+
+    // 有实体的人族谱上挪进那一家(原版氏族跟着走，见 SpecificClanManager.MoveToClan)
+    private static void JoinHouse(Person actor, SpecificClan house)
+    {
+        actor.CheckSpecificClan(false);
+        PersonalClanIdentity own = actor.GetPersonalIdentity();
+        if (own != null && own._specificClan != house) SpecificClanManager.MoveToClan(own, house);
+    }
+
+    // 按族谱纳妾(同 PersonalClanIdentity.setLover 的妾室一支，有一方没有实体时用)：妾的配偶记丈夫，丈夫的妾室名单记她
+    private static void TakeConcubine(PersonalClanIdentity lord, PersonalClanIdentity consort)
+    {
+        if (lord == null || consort == null || lord.id == consort.id || !consort.IsFreeToMarry(lord.id)) return;
+        consort.lover = (lord.specific_clan_id, lord.id);
+        consort.is_main = false;
+        consort.is_concubine = true;
+        lord.is_main = true;
+        lord.concubines ??= new List<(long specific_clan, long identity)>();
+        if (!lord.concubines.Contains((consort.specific_clan_id, consort.id))) lord.concubines.Add((consort.specific_clan_id, consort.id));
+    }
+
+    // 前史给今上排了辈分、认了父亲(见 WorldMapHistory.Genealogy，只管有实体的族人)：记成族谱人的宗室跟着整体挪辈分，
+    // 兄弟姐妹认同一位父亲
+    private static void AlignRecordedKin(PlannedPolity polity, int before)
+    {
+        PersonalClanIdentity me = polity.founder?.GetPersonalIdentity();
+        if (me == null || polity.virtualKin.Count == 0) return;
+        int shift = me.generation - before;
+        PersonalClanIdentity dad = me.father > 0 ? SpecificClanManager.getPerson(me.father) : null;
+        foreach ((PersonalClanIdentity person, WorldMapPerson data) in polity.virtualKin)
+        {
+            if (person == null || data.Spouse) continue;
+            person.generation += shift;
+            if (dad != null && (data.rel is "brother" or "sister") && person.father <= 0 && person.mother <= 0) LinkParent(person, dad);
+        }
+    }
 
     // 后妃的娘家：另立一家，家族名就是她的姓(没有姓的以名为家名，同名臣)
     private static void Household(Person actor, string fam, string giv)
@@ -466,7 +875,8 @@ public static class WorldMapScenario
 
     // 后妃(收尾、各国都建好之后)：正妻与丈夫结为夫妻(君主的配偶就是皇后、王后，皇后位、外戚按她算)，妃嫔记为丈夫的妾室，
     // 子女接上生母(后宫争储按生母算宠妃，见 HaremSuccessionSystem)；娘家是别国君主家的并入那一族(德川和子入江户德川)。
-    // 先给丈夫立好宗族身份：子女按宗法随父入皇族，不随母
+    // 先给丈夫立好宗族身份：子女按宗法随父入皇族，不随母。
+    // 有一方记成了族谱人(没有实体，见 RecordKin)的按族谱记夫妻(VirtualGenealogySystem.Wed)、妾室(TakeConcubine)、生母
 #if EC_PENDING
     private static void Marry(List<PlannedPolity> polities)
     {
@@ -477,15 +887,42 @@ public static class WorldMapScenario
             List<WorldMapPerson> people = polity.data.kin;
             List<Person> made = polity.kinByIndex;
             Person At(int index) => index >= 0 && index < made.Count && made[index]?.Record != null && !made[index].IsGone() ? made[index] : null;
+            PersonalClanIdentity Record(int index) => KinRecord(polity, index) is { is_alive: true } record ? record : null;
+            // 有实体的按实体入谱取族谱身份，没有的取记下的
+            PersonalClanIdentity PersonOf(Person actor, int index)
+            {
+                if (actor == null) return Record(index);
+                actor.CheckSpecificClan(false);
+                return actor.GetPersonalIdentity();
+            }
             for (int i = 0; i < people.Count && i < made.Count; i++)
             {
                 WorldMapPerson person = people[i];
                 Person actor = At(i);
-                if (actor == null || !person.Spouse) continue;
+                if (!person.Spouse || actor == null && Record(i) == null) continue;
+                // 世界法则关了后宫：剧本妃嫔不记妾室(正妻照旧)，生母照认(2026-12-08 用户：世界法则不生效)
+                if (person.rel != "wife" && !OfficeSelector.HaremAllowed) continue;
                 try
                 {
                     Person husband = person.of >= 0 ? At(person.of) : polity.founder;
-                    if (husband?.Record == null || husband.IsGone()) continue;
+                    if (husband?.Record == null || husband.IsGone()) husband = null;
+                    if (actor == null || husband == null)
+                    {
+                        PersonalClanIdentity lord = PersonOf(husband, person.of), own = PersonOf(actor, i);
+                        if (lord == null || own == null) continue;
+                        if (!string.IsNullOrEmpty(person.house) && kings.TryGetValue(person.house, out Person house) && house?.Record != null)
+                        {
+                            house.CheckSpecificClan(false);
+                            if (house.GetSpecificClan() is SpecificClan home && own._specificClan != home)
+                            {
+                                if (actor != null && house.Clan != null) actor.SetClan(house.Clan);
+                                SpecificClanManager.MoveToClan(own, home);
+                            }
+                        }
+                        if (person.rel == "wife") VirtualGenealogySystem.Wed(lord, own, recordHistory: false);
+                        else TakeConcubine(lord, own);
+                        continue;
+                    }
                     if (!string.IsNullOrEmpty(person.house) && kings.TryGetValue(person.house, out Person king) && king.Clan != null &&
                         actor.Clan != king.Clan)
                     {
@@ -518,10 +955,17 @@ public static class WorldMapScenario
             for (int i = 0; i < people.Count && i < made.Count; i++)
             {
                 int m = people[i].mother;
+                if (m < 0 || m >= people.Count || !people[m].Spouse) continue;
                 Person child = At(i), mother = At(m);
-                if (child == null || mother == null || !people[m].Spouse) continue;
                 try
                 {
+                    if (child == null || mother == null)
+                    {
+                        // 有一方记成了族谱人：族谱上认生母
+                        PersonalClanIdentity kid = PersonOf(child, i), mom = PersonOf(mother, m);
+                        if (kid != null && mom != null && kid.mother <= 0) LinkParent(kid, mom);
+                        continue;
+                    }
                     child.setParent2(mother);
                     PersonalClanIdentity identity = child.GetPersonalIdentity(), parent = mother.GetPersonalIdentity();
                     if (identity != null && parent != null && identity.mother <= 0) identity.setParent(parent, false);
@@ -536,33 +980,62 @@ public static class WorldMapScenario
 #endif
 
     // 妃嫔进后宫(进世界后，帝国的后宫官职设好了)：剧本的妃嫔依次坐进空着的妃位(皇后位按君主配偶自选)。
-    // 年过三十五的不坐(后宫照例另选年轻的，坐进去也当场被换)
-    private static void SeatConsorts(Empire empire, List<Person> consorts)
+    // 年过三十五的不坐(后宫照例另选年轻的，坐进去也当场被换)。
+    // 记成族谱人的妃嫔(没有实体)坐进妃位时才落成，没坐上的并回人口；坐不进的照旧只在族谱上(进不了妃位的后妃不生成实体)
+    private static void SeatConsorts(Empire empire, List<(Person actor, PersonalClanIdentity identity)> consorts)
     {
+        // 世界法则关了后宫：妃位不坐人(2026-12-08 用户：世界法则不生效)
+        if (!OfficeSelector.HaremAllowed) return;
         CenterOffice center = empire?.data?.centerOffice;
         if (center?.Harems == null) return;
         var free = center.Harems.Where(id => OfficeManager.Offices.TryGetValue(id, out OfficeObject office) && office.officeType != 13 &&
                                              office.GetActor() == null).ToList();
-        foreach (Person consort in consorts)
+        foreach ((Person body, PersonalClanIdentity identity) in consorts)
         {
             if (free.Count == 0) return;
-            if (consort?.Record == null || consort.IsGone() || !consort.Alive || consort.Age() > 35 ||
-                consort.Realm?.GetEmpire() != empire || consort.IsOnOffice()) continue;
+            PersonView consort = body?.Record != null && !body.IsGone() && body.Alive ? PersonView.Of(body) : PersonView.Of(identity);
+            if (!consort.Alive || consort.Age > 35 || consort.Realm?.GetEmpire() != empire ||
+                consort.Body != null && consort.Body.IsOnOffice()) continue;
             if (!OfficeManager.Offices.TryGetValue(free[0], out OfficeObject office)) continue;
-            office.SetActor(consort);
+            Person actor = consort.Body;
+            bool fresh = false;
+            if (actor == null)
+            {
+                if (!consort.Virtual) continue;
+                actor = PersonRef.Take(consort.Identity, taken => taken.Age() <= 35 && taken.Realm?.GetEmpire() == empire &&
+                                                                  !taken.IsOnOffice(), out fresh);
+                if (actor == null) continue;
+            }
             free.RemoveAt(0);
+            try
+            {
+                office.SetActor(actor);
+            }
+            finally
+            {
+                // 没坐上(或任职出错)的：为此刚落成的并回人口
+                if (office.GetActor() != actor) PersonRef.Release(actor, fresh);
+            }
         }
     }
 
-    // 名将名臣：生在都城、照剧本起名(各自一家，不入宗室)；进世界后再任官、统兵、坐镇(见 SeatFamous)
+    // 名将名臣：生在都城、照剧本起名(各自一家，不入宗室)；进世界后再任官、统兵、坐镇(见 SeatFamous)。
+    // 无小人模式下事件没点名的不生成实体，记成族谱人(见 RecordFamous)，任官统兵时才落成；records 为假(流亡政府)照旧全生成实体
 #if EC_PENDING
-    private static void CreateFamous(PlannedPolity polity, Person founder)
+    private static void CreateFamous(PlannedPolity polity, Person founder, bool records = true)
     {
         City seat = polity.capital?.city;
+        bool recording = records && Recording && seat != null;
         foreach (WorldMapFamous person in polity.data.famous)
         {
             try
             {
+                if (recording && !OnStage(person.fam, person.giv))
+                {
+                    PersonalClanIdentity record = RecordFamous(polity, person, seat);
+                    if (record != null) polity.famous.Add((null, record, person));
+                    continue;
+                }
                 Person actor = Spawn(RulerSpecies(polity), seat?.SeatCell() ?? founder.Cell);
                 if (actor == null) continue;
                 SetSexAge(actor, person.AsPerson(), false);
@@ -583,7 +1056,9 @@ public static class WorldMapScenario
                     NameClan(actor.Clan, WorldMapData.PickParts(person.giv));
                 }
                 actor.GetModName().SetName(actor);
-                polity.famous.Add((actor, person));
+                // 那位后妃记成了族谱人(没有实体)：族谱上入她那一家
+                if (house == null && KinRecord(polity, person.sameHouse)?._specificClan is SpecificClan home) JoinHouse(actor, home);
+                polity.famous.Add((actor, null, person));
             }
             catch (Exception exception)
             {
@@ -593,8 +1068,12 @@ public static class WorldMapScenario
     }
 #endif
 
-    // 进世界后(各国有城、有军、有官署了)：名臣任中枢要职，名将统一支军或坐镇一城，并记成名将名臣(照剧本的良才、名、国柱)
-    private static void SeatFamous(Realm kingdom, Empire empire, List<(Person actor, WorldMapFamous person)> people)
+    // 进世界后(各国有城、有军、有官署了)：名臣任中枢要职，名将统一支军或坐镇一城，并记成名将名臣(照剧本的良才、名、国柱)。
+    // 开局记成族谱人的(没有实体)：先看用不用得上实体——中枢有空缺的官位、坐镇的城、统领实体(开关开着)、首相(本国跑近代政治)
+    // 才落成去任职；用不上的(不任官、纯净地图下的名将——由军团按名册挑作挂名统领，见 CorpsSystem.PickFamous——、没有空缺的)
+    // 不落成，按族谱身份直接记进名册(FamousTalentSystem.Bestow(PersonView))。落成了又没任上的当场并回人口(名册照记，见 OnActorDied)
+    private static void SeatFamous(Realm kingdom, Empire empire, List<(Person actor, PersonalClanIdentity identity, WorldMapFamous person)> people,
+        bool modern)
     {
         CenterOffice center = empire?.data?.centerOffice;
         var used = new HashSet<long>();
@@ -603,52 +1082,90 @@ public static class WorldMapScenario
         FamousTalentSystem.Quiet = true;
         try
         {
-            foreach ((Person actor, WorldMapFamous person) in people)
+            foreach ((Person body, PersonalClanIdentity identity, WorldMapFamous person) in people)
             {
-                if (actor?.Record == null || actor.IsGone() || !actor.Alive) continue;
+                Person actor = body?.Record != null && !body.IsGone() && body.Alive ? body : null;
+                if (actor == null && (identity == null || !identity.is_alive)) continue;
+                TalentKind kind = person.kind == "general" ? TalentKind.General : TalentKind.Minister;
+                int grants = Mathf.Clamp(person.rank, 0, 2) + 1;
+                // 职分：官位、统哪支军、坐镇哪座城、首相
+                OfficeObject office = null;
+                long officeId = -1L;
+                CorpsData corps = null;
+                City city = null;
+                bool premier = false;
+                switch (person.post)
+                {
+                    case "chief":
+                    case "core":
+                    case "div":
+                    {
+                        List<long> pool = person.post == "div" ? center?.Divisions : center?.CoreOffices;
+                        long id = pool == null ? -1L
+                            : person.post == "chief" && pool.Count > 0 && OfficeFree(pool[0]) ? pool[0]
+                            : pool.FirstOrDefault(OfficeFree);
+                        if (pool != null && pool.Contains(id) && OfficeManager.Offices.TryGetValue(id, out OfficeObject found))
+                        {
+                            office = found;
+                            officeId = id;
+                        }
+                        break;
+                    }
+                    case "general":
+                        corps = CorpsSystem.Of(kingdom).Where(entry => !CorpsSystem.HasGeneral(entry) && !entry.militia && entry.order_id < 0)
+                            .OrderByDescending(entry => entry.strength).FirstOrDefault();
+                        break;
+                    case "none":
+                        break;
+                    case "pm":
+                        premier = modern;
+                        break;
+                    default:
+                        city = _famousCities.TryGetValue(person.post, out City seat) && seat?.Record != null && !seat.IsGone() && seat.Realm != null
+                            ? seat : null;
+                        break;
+                }
+                // 纯净地图：城主是城官职上的纯数据人(见 CityLeaders)，坐镇哪座城按人任城官职，不落成
+                bool dataSeat = city != null && CityLeaders.DataMode(city);
+                bool fresh = false;
+                if (actor == null && (office != null || city != null && !dataSeat || premier || corps != null && !CorpsSystem.NamedGenerals))
+                    actor = PersonRef.Take(identity, taken => taken.Alive, out fresh);
+                if (actor == null)
+                {
+                    PersonView view = PersonView.Of(identity);
+                    for (int i = 0; i < grants; i++) FamousTalentSystem.Bestow(view, kind);
+                    if (dataSeat && view.Virtual) CityLeaders.Seat(city)?.SetPerson(view);
+                    continue;
+                }
+                bool keep = premier;
                 try
                 {
-                    TalentKind kind = person.kind == "general" ? TalentKind.General : TalentKind.Minister;
-                    for (int i = 0; i <= Mathf.Clamp(person.rank, 0, 2); i++) FamousTalentSystem.Bestow(actor, kind);
-                    switch (person.post)
+                    for (int i = 0; i < grants; i++) FamousTalentSystem.Bestow(actor, kind);
+                    if (office != null)
                     {
-                        case "chief":
-                        case "core":
-                        case "div":
-                        {
-                            List<long> pool = person.post == "div" ? center?.Divisions : center?.CoreOffices;
-                            long id = pool == null ? -1L
-                                : person.post == "chief" && pool.Count > 0 && OfficeFree(pool[0]) ? pool[0]
-                                : pool.FirstOrDefault(OfficeFree);
-                            if (pool != null && pool.Contains(id) && OfficeManager.Offices.TryGetValue(id, out OfficeObject office))
-                            {
-                                office.SetActor(actor);
-                                used.Add(id);
-                            }
-                            break;
-                        }
-                        case "general":
-                        {
-                            CorpsData corps = CorpsSystem.Of(kingdom).Where(entry => entry.general_id < 0 && !entry.militia && entry.order_id < 0)
-                                .OrderByDescending(entry => entry.strength).FirstOrDefault();
-                            if (corps != null) CorpsSystem.AssignGeneral(kingdom, corps, actor);
-                            break;
-                        }
-                        default:
-                        {
-                            City city = _famousCities.TryGetValue(person.post, out City found) ? found : null;
-                            if (city?.Record == null || city.IsGone() || city.Realm == null) break;
-                            if (actor.Realm != city.Realm) actor.SetRealm(city.Realm);
-                            actor.JoinCity(city);
-                            city.GetOffice()?.SetActor(actor);
-                            if (city.Leader != actor) city.SetLeader(actor, true);
-                            break;
-                        }
+                        office.SetActor(actor);
+                        used.Add(officeId);
+                        keep = office.GetActor() == actor;
+                    }
+                    // 挂名统领按族谱身份记，人不必留在地图上；统领实体要留着
+                    else if (corps != null) keep = CorpsSystem.AssignGeneral(kingdom, corps, actor) && !CorpsSystem.NamedGenerals;
+                    else if (city != null)
+                    {
+                        if (actor.Realm != city.Realm) actor.SetRealm(city.Realm);
+                        actor.JoinCity(city);
+                        (dataSeat ? CityLeaders.Seat(city) : city.GetOffice())?.SetActor(actor);
+                        // 城主按人认(纯净地图下 setLeader 就是任城官职、原版 City.leader 空着，见 CityLeaders)
+                        if (CityLeaders.CityOf(actor) != city) city.SetLeader(actor, true);
+                        keep = CityLeaders.CityOf(actor) == city;
                     }
                 }
                 catch (Exception exception)
                 {
                     LogService.LogWarning($"[EmpireCraft][世界地图] 名人 {actor.FullName()} 任职失败: {exception.Message}");
+                }
+                finally
+                {
+                    if (!keep) PersonRef.Release(actor, fresh);
                 }
             }
         }
@@ -766,7 +1283,6 @@ public static class WorldMapScenario
     }
 
     // 换成本国文化(没有就以此人为创立者新建，套本国起名模板)，清掉造人时按种族起的名，按本国模板重起
-#if EC_PENDING
     private static void PrepareName(Person actor, string culture)
     {
         Culture native = NativeCulture(culture, actor);
@@ -774,6 +1290,7 @@ public static class WorldMapScenario
         if (name == null) return;
         name.firstName = null;
         name.familyName = null;
+        NameEarlyClan(actor, native, culture);
         if (native != null && actor.Culture != native) actor.SetCulture(native);
         actor.initializeActorName();
         // 中文界面：原版按种族起的名(兽人的"Zoko Bak")混进来就成了"Zoko Bak乌吉斯古楞"，拉丁字母的名、姓都不要，
@@ -790,7 +1307,30 @@ public static class WorldMapScenario
             if (!string.IsNullOrEmpty(first)) actor.SetFirstName(first.UseLocalizedNameSeparator());
         }
     }
-#endif
+
+    // 载入途中立国，原版 setKing 一建国就跑了即位入口，当场给开国之君立了族——那时他还没换本国文化，族名是按种族起的
+    // (核心里是"#3"这样的占位名)，换文化时又拿这族名当了他的姓(2026-12-12 核心跑宋金局，近百个宗族叫"#编号")。
+    // 换文化之前先把族名按本国文化起好；剧本写了姓、家族名的随后照剧本改
+    private static void NameEarlyClan(Person actor, Culture native, string culture)
+    {
+        if (native == null || actor.Clan?.Record == null) return;
+        string surname = PrehistoricClanSystem.AncientNaming(culture) ? PrehistoricClanSystem.PickAncientSurname(culture) : null;
+        if (string.IsNullOrEmpty(surname))
+            surname = TemplateNameRepair.SurnameOf(CultureService.GenerateNativeName(native, EntityKind.Clan, actor.Clan.Key), culture);
+        if (string.IsNullOrEmpty(surname)) return;
+        SpecificClan specific = actor.Clan.GetSpecificClan();
+        if (specific != null) specific.name = surname;
+        NameClan(actor.Clan, surname);
+    }
+
+    // 同上，族谱身份也是起名之前就立了的：照定好的姓名重记(没有姓的君主，SetName 不动族谱上的名字，族谱里就还是原先的名)
+    private static void SyncEarlyRecord(Person actor)
+    {
+        PersonalClanIdentity identity = actor.GetPersonalIdentity();
+        if (identity == null) return;
+        identity.recordAllInfo();
+        identity.name = actor.FullName();
+    }
 
     private static bool Latin(string text) => !string.IsNullOrEmpty(text) && text.Any(c => c < 128 && char.IsLetter(c));
 
@@ -830,9 +1370,15 @@ public static class WorldMapScenario
     // 目标格所在区块附近找一块空地：先找四周都还没城的，再退一步只要本区块空着。
     // 平地优先(用户 2026-10-29："为什么城市会建造在山上")：以前丘陵、雪丘也算能建的地，又在找到的第一圈就停，
     // 克什米尔谷地这类被山夹着的城常落在山坡上；现在在找到的那一圈再往外看两圈，按平地多少、山多少、离史实位置多远挑
+    // 剧本写了的城(不是补空的随机城)要贴着史实位置(用户 2026-12-11 "剧本模式的城市位置和历史根本对不上"，
+    // 核心开十字军大图：克里特的坎迪亚偏 333 km，锡诺普、哥本哈根、底比斯、马尔萨拉、阿卡都偏一百多 km；小图耶路撒冷偏三百多 km)：
+    //   · 不要求四邻没有城(黎凡特、意大利、希腊史实上城距只有几十 km，小图一块地就一百多 km，隔一块放就只能往外挤)，本块空着就行；
+    //   · 偏一块扣 ScriptedStepCost 分，平地、山地只在原位附近一块地里左右取舍(城心一带的山坡另由 MakeValley 平成台地)；
+    //   · 陆地 ScriptedMinLand 格就够、城心那格不必是陆地(海港、岛城不再被推进内陆、推到别的岛上；落脚格见 LandTile)
     private const int MinFlat = 16;
+    private const int ScriptedStepCost = 150, ScriptedMinLand = 16;
 
-    private static Cell FindZone(Vector2Int tile, bool filler = false)
+    private static Cell FindZone(Vector2Int tile, bool filler = false, bool scripted = false, bool seat = false)
     {
         int zx = tile.x / 8, zy = tile.y / 8;
         for (int pass = 0; pass < 2; pass++)
@@ -848,8 +1394,9 @@ public static class WorldMapScenario
                     if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)) != radius) continue;
                     Cell zone = ZoneAt(zx + dx, zy + dy);
                     if (zone == null || zone.City != null || _usedZones.Contains(zone)) continue;
+                    if (seat && _reservedZones.Contains(new Vector2Int(zx + dx, zy + dy))) continue;
                     if (filler && !_fillerSites.Contains(WorldMapZones.IndexOf(zone))) continue;
-                    if (pass == 0 && zone.NeighboursAll.Any(near => near.City != null)) continue;
+                    if (pass == 0 && !scripted && zone.NeighboursAll.Any(near => near.City != null)) continue;
                     int land = 0, flat = 0, rough = 0;
                     foreach (Cell t in zone.Tiles)
                     {
@@ -860,8 +1407,18 @@ public static class WorldMapScenario
                         }
                         else if (t?.Type != null && (t.Type.Mountains || t.Type.Summit)) rough++;
                     }
-                    if (land < 32 || !Buildable(zone.Center)) continue;
-                    int score = flat * 3 + land - rough * 2 - (Mathf.Abs(dx) + Mathf.Abs(dy)) * 30 - (flat < MinFlat ? 120 : 0);
+                    int steps = Mathf.Abs(dx) + Mathf.Abs(dy);
+                    int score;
+                    if (scripted)
+                    {
+                        if (land < ScriptedMinLand) continue;
+                        score = flat + land - rough - steps * ScriptedStepCost - (flat < MinFlat ? 60 : 0);
+                    }
+                    else
+                    {
+                        if (land < 32 || !Buildable(zone.Center)) continue;
+                        score = flat * 3 + land - rough * 2 - steps * 30 - (flat < MinFlat ? 120 : 0);
+                    }
                     if (score > bestScore)
                     {
                         bestScore = score;
@@ -873,6 +1430,35 @@ public static class WorldMapScenario
             if (best != null) return best;
         }
         return null;
+    }
+
+    // 县城落脚：原位那块地，不行就贴邻一圈里陆地最多的一块；别的城计划落的地块(_cityZones 里不是自己的)、已用的都不占
+    private static Cell CountyZone(Vector2Int tile)
+    {
+        int zx = tile.x / 8, zy = tile.y / 8;
+        Cell best = null;
+        int bestScore = int.MinValue;
+        for (int dx = -1; dx <= 1; dx++)
+        for (int dy = -1; dy <= 1; dy++)
+        {
+            Cell zone = ZoneAt(zx + dx, zy + dy);
+            if (zone == null || zone.City != null || _usedZones.Contains(zone)) continue;
+            bool home = dx == 0 && dy == 0;
+            if (!home && (_cityZones.Contains(new Vector2Int(zx + dx, zy + dy)) || _reservedZones.Contains(new Vector2Int(zx + dx, zy + dy)))) continue;
+            int land = 0, flat = 0;
+            foreach (Cell t in zone.Tiles)
+            {
+                if (!Buildable(t)) continue;
+                land++;
+                if (Flat(t)) flat++;
+            }
+            if (land < ScriptedMinLand) continue;
+            int score = flat + land - (home ? 0 : ScriptedStepCost);
+            if (score <= bestScore) continue;
+            bestScore = score;
+            best = zone;
+        }
+        return best;
     }
 
     // 平地：能建、不是丘陵雪丘碎石
@@ -892,6 +1478,7 @@ public static class WorldMapScenario
         {
             float r = 4.2f + 0.9f * Mathf.Sin(dx * 1.7f + dy * 0.9f);
             if (dx * dx + dy * dy > r * r) continue;
+            // 城挨着地图边的会伸出图外：用查边界的 GetTile(以前越界抛错，这一国就建了一半)
             Cell tile = EmpireWorld.Current.CellAt(center.X + dx, center.Y + dy);
             TerrainKind type = tile?.Type;
             if (type == null || type.Liquid || type.Lava || Flat(tile)) continue;
@@ -1035,19 +1622,24 @@ public static class WorldMapScenario
                 {
                     City city = planned.city;
                     if (planned.random) RandomNames(planned, polity);
+                    // 先定文化再定名：易俗会按新文化的起名模板给城另起一个名(见 CultureService.ApplyCulturalCityRename)，
+                    // 以前先写史实城名再易俗，安条克、伊斯法罕、佛罗伦萨这些城开局就成了"马利基""安努沙加尔""圣伯多禄"
+                    // (用户 2026-12-11 "剧本模式的城市位置和历史根本对不上"，核心开十字军大图 214 城里 64 城叫错)
+                    if (CultureService.IsValidCulture(planned.culture)) CultureService.ForceCityCulture(city, planned.culture);
                     city.Name = planned.name;
                     city.Record.custom_name = true;
                     var extra = city.GetOrCreate();
                     extra.core_name = planned.name;
                     extra.core_name_source = planned.name;
-                    if (CultureService.IsValidCulture(planned.culture)) CultureService.ForceCityCulture(city, planned.culture);
+                    // 记成本文化下的城名：以后易俗再改回本文化时恢复的是史实名，不是易俗时起的随机名
+                    if (CultureService.IsValidCulture(planned.culture)) CultureService.RecordCityCulturalName(city, planned.culture, planned.name);
                     if (CityPopulationSystem.AbstractPopulationEnabled)
                     {
                         float people = TargetPeople(planned, city);
                         float missing = people - CityPopulationSystem.GetTotal(city);
                         if (missing > 0f)
                             CityPopulationSystem.AddBackground(city, SocialClass.Peasant, planned.culture ?? "",
-                                planned.species ?? polity.species ?? city.Leader?.Asset?.Id ?? SpeciesFor(planned.culture),
+                                planned.species ?? polity.species ?? city.LeaderBody()?.Asset?.Id ?? SpeciesFor(planned.culture),
                                 IdeologyPopulationSystem.GetDominant(city), missing);
                         _develop.Enqueue((city, people));
                     }
@@ -1122,6 +1714,8 @@ public static class WorldMapScenario
         if (planned != polity.capital) return;
         string kingdom = FreshName(native, EntityKind.Realm);
         polity.name = string.IsNullOrWhiteSpace(kingdom) ? planned.name : kingdom;
+        // 剧本的地区各国共用，只给补空时现起的那块起名
+        if (planned.region.id != planned.data.id) return;
         planned.region.zh = planned.region.tw = planned.region.en = planned.name;
         planned.region.title = polity.name;
     }
@@ -1153,10 +1747,44 @@ public static class WorldMapScenario
     private const int FillerJoinTiles = 80;
     private const int MinFillerZones = 8;
     private static readonly HashSet<int> _fillerSites = new();
+    // 化外之地(地块编号)：哪块法理范围都不在的陆地(北纬 56 度以北的远东、极北……)。用户 2026-12-15 "金朝还是大清北边为什么都会有这么大片
+    // 的多余的土地""如果没有就设置为无人区""不挂任何法理和城市""直到近代才开发，至少在国界的体系建立之后才会有"：以前这里照样补城，
+    // 补的城按走得到的最近剧本城算成落在满洲，整片并给了金、清。现在不补城、铺满时谁都不领、无人区不挂州府锚点，进世界设成中立无人区，
+    // 挨着的国家进了近代才放开(见 WorldMapWilderness.SetFrontier)。全图分给剧本国的时代(近代以后)照旧分完
+    private static readonly HashSet<int> _frontier = new();
+    private const int MinFrontierZones = 12;
+
+    private static void MarkFrontier()
+    {
+        _frontier.Clear();
+        WorldMapZones.SetClosed(null);
+        if (!UsesTitleAreas || _era.FullPartition()) return;
+        // 只算陆地，而且要连成一大片(MinFrontierZones 块以上)：海岸、小岛上范围没画到的零碎地块照旧分给走得到的最近的城
+        var open = new Dictionary<int, Cell>();
+        for (int i = 0; i < WorldMapZones.Width * WorldMapZones.Height; i++)
+            if (WorldMapZones.Zone(i) is Cell zone && zone.City == null && WorldMapZones.HasLand(i) && DrawnAreaAt(i) == null) open[zone.Index] = zone;
+        var piece = new List<int>();
+        var stack = new Stack<Cell>();
+        while (open.Count > 0)
+        {
+            KeyValuePair<int, Cell> start = open.First();
+            open.Remove(start.Key);
+            stack.Push(start.Value);
+            piece.Clear();
+            while (stack.Count > 0)
+            {
+                Cell zone = stack.Pop();
+                piece.Add(zone.Index);
+                foreach (Cell next in zone.NeighboursAll ?? global::System.Array.Empty<Cell>())
+                    if (next != null && open.Remove(next.Index)) stack.Push(next);
+            }
+            if (piece.Count >= MinFrontierZones) _frontier.UnionWith(piece);
+        }
+        WorldMapZones.SetClosed(_frontier);
+    }
 
     // 地都分完了：只挨着一家的补空小国并进那一国(规则见 ScenarioFillerRules)。排在立法理之前，城直接算那国最近的城所在的地区，
     // 不留下一块只属于小国的法理；预设里被大国包着的"桂国""代国"这类飞地就没有了
-#if EC_PENDING
     private static void AbsorbEnclosedFillers()
     {
         if (_era?.exact == true) return;
@@ -1212,11 +1840,9 @@ public static class WorldMapScenario
         EmpireWorld.Current.Zones?.MarkDirty();
         LogService.LogInfo($"[EmpireCraft][世界地图] 补空小国并入大国 {merged} 个");
     }
-#endif
 
     // 全图分给剧本国(钢三式，见 WorldMapEra.FullPartition)：补空的城不成国，一座一座并：认领它所在地区的国(几国都认领的取剧本城离它最近的)，
     // 没人认领的归走得到的最近剧本城的主人，再没有就归剧本城离它直线最近的那国。距离只按剧本写明的城算，免得并进来的补空城一路连过去
-#if EC_PENDING
     private static void PartitionFillers(List<PlannedPolity> fillers)
     {
         var seats = _polities.Where(polity => polity.capital?.random != true && !polity.tribe && polity.kingdom?.Record != null)
@@ -1247,10 +1873,8 @@ public static class WorldMapScenario
         EmpireWorld.Current.Zones?.MarkDirty();
         LogService.LogInfo($"[EmpireCraft][世界地图] 全图分给剧本国：补空 {fillers.Count} 国 {moved} 城一城一城并入(按地区认领 {byRegion} 城)");
     }
-#endif
 
     // 补空小国的城过半落在哪一国写明据有的地区里：那一国(几国都写了取离得最近的；部落、补空小国不算)
-#if EC_PENDING
     private static PlannedPolity ClaimingPolity(PlannedPolity filler)
     {
         // 补空城自己的 region 是补空时现起的(filler_N)，按它落在的剧本地区(home)算
@@ -1282,25 +1906,24 @@ public static class WorldMapScenario
         foreach (PlannedCity planned in filler.cities.ToList()) MoveFillerCity(planned, target);
         RemoveFiller(filler);
     }
-#endif
 
     // 补空城并进 target：地区算那国离它最近的剧本城所在的地区(立法理时不留只属于小国的一块)
-#if EC_PENDING
     private static bool MoveFillerCity(PlannedCity planned, PlannedPolity target)
     {
         if (planned.city == null || planned.city.IsGone()) return false;
         PlannedCity near = target.cities.Where(city => !city.random).OrderBy(city => (city.tile - planned.tile).sqrMagnitude).FirstOrDefault() ??
                            target.cities.OrderBy(city => (city.tile - planned.tile).sqrMagnitude).FirstOrDefault();
         if (near == null) return false;
-        planned.region = near.region;
-        planned.data.region = near.region.id;
+        // 落在法理范围里的照范围，范围外的随那国最近的城
+        WorldMapRegion local = AreaRegion(WorldMapZones.IndexOf(planned.tile));
+        planned.region = local ?? near.region;
+        planned.data.region = planned.region.id;
         planned.owner = target;
         planned.random = false;
         planned.city.JoinRealm(target.kingdom);
         target.cities.Add(planned);
         return true;
     }
-#endif
 
     private static void RemoveFiller(PlannedPolity filler)
     {
@@ -1359,6 +1982,7 @@ public static class WorldMapScenario
         WorldMapZones.Build();
         _fillerSites.Clear();
         _fillerSites.UnionWith(WorldMapZones.FillerSites(MinFillerZones));
+        MarkFrontier();
         PlanTribes();
         var centers = _cities.Where(city => city.city != null && !city.random && CultureService.IsValidCulture(city.culture))
             .GroupBy(city => city.region.id)
@@ -1370,13 +1994,17 @@ public static class WorldMapScenario
         List<PlannedCity> anchors = _cities.Where(city => city.city != null && !city.random && CultureService.IsValidCulture(city.culture)).ToList();
         int[] reach = WorldMapZones.NearestOf(anchors.Select(city => WorldMapZones.IndexOf(city.tile)).ToList());
         // 原始部落圈里不另补小国(圈里只有部落)，补空时离部落也要够远
-        List<int> gaps = WorldMapZones.Gaps(GapCost, MaxFillers[Mathf.Clamp(_sizeIndex, 0, MaxFillers.Length - 1)], index =>
+        bool Open(int index)
         {
             Cell zone = WorldMapZones.Zone(index);
-            return _fillerSites.Contains(index) && zone?.Center != null && !_usedZones.Contains(zone) && !_tribeArea.Contains(index) && Buildable(zone.Center) &&
+            return zone?.Center != null && !_usedZones.Contains(zone) && !_tribeArea.Contains(index) && !_frontier.Contains(zone.Index) &&
+                   Buildable(zone.Center) &&
                    zone.Tiles.Count(Buildable) >= 32 && BarrenLandSystem.KindOf(zone) == BarrenLandSystem.None &&
                    !WorldMapWalls.OnPlanned(zone);
-        }, _tribeSeeds);
+        }
+        List<int> gaps = WorldMapZones.Gaps(GapCost, MaxFillers[Mathf.Clamp(_sizeIndex, 0, MaxFillers.Length - 1)],
+            index => _fillerSites.Contains(index) && Open(index), _tribeSeeds);
+        AddEmptyAreas(gaps, anchors, Open);
         var fillers = new List<PlannedPolity>();
         foreach (int index in gaps)
         {
@@ -1387,6 +2015,14 @@ public static class WorldMapScenario
             string culture = from >= 0 ? anchors[from].culture : nearest.culture;
             WorldMapRegion home = from >= 0 ? anchors[from].region : nearest.region;
             PlannedPolity homeOwner = from >= 0 ? anchors[from].owner : null;
+            // 落在哪个地区的范围里就归那块法理(法理名照当时的地名)，文化也随当地的剧本城、没有就随那个地区；范围外的照旧自成一块
+            WorldMapRegion local = AreaRegion(index);
+            if (local != null)
+            {
+                PlannedCity native = anchors.Where(city => city.region.id == local.id).OrderBy(city => (city.tile - tile).sqrMagnitude).FirstOrDefault();
+                string custom = native?.culture ?? _era.RegionCulture(local);
+                if (CultureService.IsValidCulture(custom)) culture = custom;
+            }
             // 种族随走得到的最近剧本城单设的(城的，再国家的)；都没设照文化，同以前
             string species = from >= 0 ? anchors[from].species ?? anchors[from].owner?.species : null;
             PlannedPolity polity = fillers.Where(other => other.culture == culture && other.species == species && other.cities.Count < CitiesPerFiller &&
@@ -1395,9 +2031,9 @@ public static class WorldMapScenario
             string id = "filler_" + _cities.Count(city => city.random);
             var planned = new PlannedCity
             {
-                data = new WorldMapCity { id = id, region = polity?.capital.region.id ?? id, rank = 3 }, rank = 3,
-                region = polity?.capital.region ?? new WorldMapRegion { id = id, culture = culture },
-                tile = tile, culture = culture, species = species, random = true, home = home, homeOwner = homeOwner
+                data = new WorldMapCity { id = id, region = (local ?? polity?.capital.region)?.id ?? id, rank = 3 }, rank = 3,
+                region = local ?? polity?.capital.region ?? new WorldMapRegion { id = id, culture = culture },
+                tile = tile, culture = culture, species = species, random = true, home = local ?? home, homeOwner = homeOwner
             };
             if (polity == null)
             {
@@ -1458,10 +2094,10 @@ public static class WorldMapScenario
                 if (placed >= want) break;
                 if (taken.Any(other => (other - tile).sqrMagnitude < TribeSpacing * 8 * TribeSpacing * 8)) continue;
                 string id = "tribe_" + made;
-                var region = new WorldMapRegion { id = id, culture = area.culture };
+                WorldMapRegion region = AreaRegion(WorldMapZones.IndexOf(zone)) ?? new WorldMapRegion { id = id, culture = area.culture };
                 var planned = new PlannedCity
                 {
-                    data = new WorldMapCity { id = id, region = id, rank = 3 }, rank = 3, region = region, tile = tile,
+                    data = new WorldMapCity { id = id, region = region.id, rank = 3 }, rank = 3, region = region, tile = tile,
                     culture = area.culture, random = true
                 };
                 var polity = new PlannedPolity { culture = area.culture, species = KnownSpecies(area.species), capital = planned, tribe = true };
@@ -1509,7 +2145,6 @@ public static class WorldMapScenario
         return owners;
     }
 
-#if EC_PENDING
     private static int PaintTerritory()
     {
         Dictionary<int, string> paint = ScenarioCells.ToMap(_era?.paint);
@@ -1554,13 +2189,13 @@ public static class WorldMapScenario
             if (city == null) continue;
             Cell zone = ZoneAt(zx, zy);
             city.city.AddZone(zone);
+            _paintedZones.Add(zone.Index);
             if (exact[zy * zw + zx]) PaintedCityZones.Add(zone.Index);
             claimed++;
         }
         if (claimed > 0) LogService.LogInfo($"[EmpireCraft][世界地图] 剧本刷的地块归属 {claimed} 块");
         return claimed;
     }
-#endif
 
     // 地块归属按 0.2° 的格子记，比例尺大的图一格盖好几块地，城界成了整块整块的方格，平滑国界只管一块地的范围，只能把方格的角磨圆
     // (群友 2026-11-04 截图"变成这种稍微圆弧的方块了，正常情况下应该是斜线才对")。一格盖不止一块地时，边界上的地块归周围最多的那座城，
@@ -1608,7 +2243,6 @@ public static class WorldMapScenario
     // 大山腹地与整块的荒漠、冻土留空，进世界后划成无人区(见 WorldMapZones.FillAll、WildernessSystem)。
     // 不看每城地块上限(用户 2026-11-04 "所有地盘都是规定好的""也没有什么扩张的机会")：剧本开局就定好地盘，之后领土扩张法则也关着(见 SetupLaws)，
     // 以前周围的城都满了上限(铺满时 1.5 倍)，补空的小国也用完了名额，草原上成片的地块留空、再没有人来领
-#if EC_PENDING
     private static void FillTerritory()
     {
         using CityExpansionPatch.ManualScope manual = CityExpansionPatch.Manual();
@@ -1641,7 +2275,6 @@ public static class WorldMapScenario
         AnchorWilderness();
         _cityTerrainReach.Clear();
     }
-#endif
 
     #endregion
 
@@ -1673,7 +2306,6 @@ public static class WorldMapScenario
     // 开局定下的长城走向(化简成格坐标折线，见 WorldMapWalls.Plan)：铺辖地、分行政区都按它分两边，随存档(见 FrontierWalls)
     private static List<List<Vector2>> _wallLines;
 
-#if EC_PENDING
     private static void SpreadTerritory()
     {
         using CityExpansionPatch.ManualScope manual = CityExpansionPatch.Manual();
@@ -1711,7 +2343,6 @@ public static class WorldMapScenario
         EmpireWorld.Current.Zones?.MarkDirty();
         LogService.LogInfo($"[EmpireCraft][世界地图] 开局辖地铺了 {claimed} 块");
     }
-#endif
 
     // 州府治所锚点(用户 10-30 "同一时代下你的行政区划的位置和形状不符合历史"，选"补州府治所锚点"，"网上多对比对比已有的各个时代的
     // 行政区划图")：剧本给国家的各行政区与都城直辖那一块补了当年州府治所的经纬度(divisions[].seats、polities[].seats，
@@ -1786,7 +2417,6 @@ public static class WorldMapScenario
     // 无人区的行政锚点沿用原有距离规则；明确历史范围可用它记录虚拟行政归属，不强迫城市收地。
     private static readonly Dictionary<string, int[]> _cityTerrainReach = new();
 
-#if EC_PENDING
     private static PlannedCity NearestOf(List<PlannedCity> cities, Cell zone, int index, bool terrain = true)
     {
         if (terrain)
@@ -1806,7 +2436,6 @@ public static class WorldMapScenario
         var at = new Vector2Int(zone.Center.X, zone.Center.Y);
         return cities.Where(city => !WorldMapZones.Behind(Seat(city), index)).OrderBy(city => (city.tile - at).sqrMagnitude).FirstOrDefault();
     }
-#endif
 
     private static Vector2Int Seat(PlannedCity city)
     {
@@ -1818,6 +2447,8 @@ public static class WorldMapScenario
     // 分到的地，道里只有墙北的丰州、灵州，以前一股脑归了灵州，行政区跨过秦长城伸到长安北面)：归本国在墙这一侧、按地形走得到的最近的城
     // (这些地块离本国各城另走一遍，见 WorldMapZones.Partition)；墙这一侧本国也没有城的不归，留给铺辖地、铺满
     private const float StrayBudget = 60f;
+    // 零散地块至多离城这么多块地(区块)
+    private const int StrayReach = 4;
 
     private static Dictionary<int, PlannedCity> SameSide(AnchorPlan plan, int[] owner, List<int> stray, bool wild)
     {
@@ -1836,7 +2467,6 @@ public static class WorldMapScenario
         return result;
     }
 
-#if EC_PENDING
     private static int AnchorTerritory()
     {
         AnchorPlan plan = PlanAnchors(city => TerritoryBudget[Mathf.Clamp(city.rank, 0, 3)], SeatBudget);
@@ -1844,32 +2474,52 @@ public static class WorldMapScenario
         int[] owner = WorldMapZones.RootedPartition(plan.seeds, plan.roots);
         int claimed = 0;
         var stray = new List<int>();
+        // 剧本名城先守住城周一圈(本行政区的地)：州府治所建了城以后(见 AddSeatCities)，城心落在河流、台地边上的名城按地形走出门就吃亏，
+        // 宋金太原、襄阳四周全被旁边的州城分走，只剩城心一块
+        var ring = new Dictionary<int, PlannedCity>();
+        foreach (PlannedCity city in _cities.Where(city => !city.IsSeat && !city.random && city.city != null && !city.city.IsGone() &&
+                                                           city.owner != null && plan.set.Contains(city.owner)))
+        {
+            Vector2Int seat = Seat(city);
+            int label = plan.LabelOf(city.owner, DivisionOf(city.owner, city));
+            int zx = seat.x / 8, zy = seat.y / 8;
+            for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                int i = WorldMapZones.IndexOf(new Vector2Int((zx + dx) * 8 + 4, (zy + dy) * 8 + 4));
+                if (i < 0 || i >= owner.Length || owner[i] != label || ring.ContainsKey(i) || !WorldMapZones.SettledLand(i) ||
+                    WorldMapZones.Behind(seat, i)) continue;
+                ring[i] = city;
+            }
+        }
         for (int i = 0; i < owner.Length; i++)
         {
             List<PlannedCity> cities = plan.CitiesOf(owner[i]);
             Cell zone = WorldMapZones.Zone(i);
             if (cities == null || zone?.Center == null || zone.City != null) continue;
-            PlannedCity city = NearestOf(cities, zone, i);
+            PlannedCity city = ring.TryGetValue(i, out PlannedCity guard) ? guard : NearestOf(cities, zone, i);
             if (city == null) { stray.Add(i); continue; }
             city.city.AddZone(zone);
+            _anchoredZones.Add(zone.Index);
             claimed++;
         }
         foreach (KeyValuePair<int, PlannedCity> pair in SameSide(plan, owner, stray, false))
         {
             Cell zone = WorldMapZones.Zone(pair.Key);
             if (zone == null || zone.City != null) continue;
+            // 离那座城太远的不硬塞(宋金陈仓分到兰州北面 490 km 外的两块飞地)：留给铺辖地、铺满归挨着的城
+            Vector2Int from = Seat(pair.Value);
+            if (Mathf.Max(Mathf.Abs(zone.X - from.x / 8), Mathf.Abs(zone.Y - from.y / 8)) > StrayReach) continue;
             pair.Value.city.AddZone(zone);
             claimed++;
         }
         LogService.LogInfo($"[EmpireCraft][世界地图] 州府治所锚点：{plan.anchored.Count} 国，分了 {claimed} 块");
         return claimed;
     }
-#endif
 
     // 直接读取历史范围作为开局地块默认值；不参与平滑采样、不修改通用距离权重。
     private static readonly Dictionary<int, PlannedCity> _defaultAdministrativeCities = new();
 
-#if EC_PENDING
     private static int PaintAdministrativeDefaults()
     {
         int count = WorldMapZones.Width * WorldMapZones.Height;
@@ -1921,13 +2571,11 @@ public static class WorldMapScenario
         LogService.LogInfo($"[EmpireCraft][世界地图] 默认历史地块：{shapes} 份范围，{_defaultAdministrativeCities.Count} 块(城市辖地 {claimed} 块)");
         return claimed;
     }
-#endif
 
     // 没有明确默认数据的区域沿用原有锚点挂接，默认历史范围在最后覆盖推算结果。
     private static readonly Dictionary<int, long> _wildAnchors = new();
     private const float WildSeatBudget = 24f;
 
-#if EC_PENDING
     private static void AnchorWilderness()
     {
         _wildAnchors.Clear();
@@ -1951,9 +2599,10 @@ public static class WorldMapScenario
         foreach (KeyValuePair<int, PlannedCity> pair in _defaultAdministrativeCities)
             if (pair.Value.city?.Record != null && WorldMapZones.Zone(pair.Key) is Cell zone)
                 _wildAnchors[zone.Index] = pair.Value.city.Key;
+        // 化外之地不挂州府
+        foreach (int id in _frontier) _wildAnchors.Remove(id);
         LogService.LogInfo($"[EmpireCraft][世界地图] 无人区默认归属：{_wildAnchors.Count} 块");
     }
-#endif
 
     private static void AddSeats(List<(int index, int label, float budget)> seeds, List<float[]> seats, int label, float budget)
     {
@@ -1973,7 +2622,6 @@ public static class WorldMapScenario
     // 用户 2026-11-10"剧本地图的行政区划请严格遵照这个来"，问答定"省界为硬边界，省内按城分")：补空的城都并进各国之后，
     // 每一省(州)里的地只归这一省里的城(哪一国的都算)，省内照离哪座城近分；省里一座城都没有的不动；城心所在的那块不挪。
     // 港澳这样的小区划：城心那块留着，以前铺给它们的广东地块回到广东的城。随后按省设行政区(见 SharedDivisions)
-#if EC_PENDING
     private static void ConformSharedBorders()
     {
         foreach (PlannedPolity polity in _polities) polity.autoDivisions.Clear();
@@ -2025,7 +2673,6 @@ public static class WorldMapScenario
         EmpireWorld.Current.Zones?.MarkDirty();
         LogService.LogInfo($"[EmpireCraft][世界地图] 共用省界：{bounds.Count} 块，{areaOf.Count} 城落在界内，地块归位 {moved} 块，按省设行政区 {divisions} 个");
     }
-#endif
 
     // 城在哪儿(判它落在哪一省)：剧本城照经纬度(港澳的城心在图上挪到了旁边的陆地，也还算港澳)，补空的城照城心那格
     private static (float lon, float lat) LonLatOf(PlannedCity planned, float bottom, float degrees)
@@ -2059,10 +2706,161 @@ public static class WorldMapScenario
         return made;
     }
 
+    #region 法理范围
+
+    // 剧本刷的、州府锚点分的地块：归属是剧本定好的，对照法理范围时不改国家
+    private static readonly HashSet<int> _paintedZones = new(), _anchoredZones = new();
+    // 剧本自带法理(WorldMapEra.titles)写到的城原来所在的地区：那一带照剧本自己的法理，不对照范围
+    private static readonly HashSet<string> _eraTitled = new();
+
+    // 整份另写城与地区的剧本(编辑器改过地区归属的)、照原图分地的不对照
+    private static bool UsesTitleAreas => _era != null && !_era.exact && !_era.OwnWorld && !EarthTerrain.Imported;
+
+    private static void MarkTitledRegions(WorldMapEra era)
+    {
+        _eraTitled.Clear();
+        if (era?.titles is not { Count: > 0 }) return;
+        var titled = new HashSet<string>(era.titles.Where(title => title?.cities != null).SelectMany(title => title.cities));
+        foreach (WorldMapCity city in WorldMapData.Cities)
+            if (titled.Contains(city.id)) _eraTitled.Add(city.region);
+    }
+
+    // 剧本城近旁(城心两块以内)：不因法理范围划给别国，免得小国(纳瓦拉、的黎波里)只剩城心一块
+    private const int SeatGuard = 2;
+
+    private static bool NearSeat(PlannedCity city, int index)
+    {
+        Vector2Int seat = Seat(city);
+        return Mathf.Max(Mathf.Abs(seat.x / 8 - index % WorldMapZones.Width), Mathf.Abs(seat.y / 8 - index / WorldMapZones.Width)) <= SeatGuard;
+    }
+
+    private static string AreaAt(int index)
+    {
+        string region = DrawnAreaAt(index);
+        return region == null || _eraTitled.Contains(region) ? null : region;
+    }
+
+    // 这块地落在哪个画了的法理范围里(这一时代另立法理的地区也算)；范围之外为 null
+    private static string DrawnAreaAt(int index)
+    {
+        if (!UsesTitleAreas || index < 0 || _frame == null) return null;
+        _frame.Bounds(_size, out float bottom, out float degrees);
+        return WorldMapTitleAreas.Zone(_frame.west + (index % WorldMapZones.Width * 8 + 4) * degrees,
+            bottom + (index / WorldMapZones.Width * 8 + 4) * degrees, degrees * 8f);
+    }
+
+    private static WorldMapRegion AreaRegion(int index) => AreaAt(index) is string id ? WorldMapData.Region(id) : null;
+
+    // 法理范围里大半没人领、一座城也没有的地区(1624 年以前的台湾……)补一座城，免得整块并给海对岸、山那边的法理
+    private const int MinAreaZones = 4;
+
+    private static void AddEmptyAreas(List<int> gaps, List<PlannedCity> anchors, Func<int, bool> site)
+    {
+        if (!UsesTitleAreas) return;
+        var taken = new HashSet<string>(_cities.Select(city => city.region?.id).Where(id => id != null));
+        foreach (int index in gaps) if (AreaAt(index) is string id) taken.Add(id);
+        var lands = new Dictionary<string, List<int>>();
+        for (int i = 0; i < WorldMapZones.Width * WorldMapZones.Height; i++)
+            if (WorldMapZones.SettledLand(i) && AreaAt(i) is string id && !taken.Contains(id))
+                (lands.TryGetValue(id, out List<int> list) ? list : lands[id] = new List<int>()).Add(i);
+        var added = new List<string>();
+        int[] walk = WorldMapZones.NearestOf(anchors.Select(city => WorldMapZones.IndexOf(city.tile)).ToList(), true);
+        foreach (KeyValuePair<string, List<int>> pair in lands)
+        {
+            // 陆上哪座剧本城都走不到的(海岛)，被隔海铺过去也照补；陆上连着的，大半有主就随那些城
+            bool island = pair.Value.All(i => walk[i] < 0);
+            if (!island && pair.Value.Count < MinAreaZones || !island && pair.Value.Count(i => WorldMapZones.Zone(i)?.City != null) * 2 > pair.Value.Count ||
+                pair.Value.Any(i => _tribeArea.Contains(i))) continue;
+            List<int> sites = pair.Value.Where(i => WorldMapZones.Zone(i)?.City == null && site(i)).ToList();
+            if (sites.Count == 0) continue;
+            // 雨林、山地一类补空本不落城的地方，这里放行(见 BuildPolity 的落位)
+            _fillerSites.UnionWith(sites);
+            float x = (float)pair.Value.Average(i => i % WorldMapZones.Width), y = (float)pair.Value.Average(i => i / WorldMapZones.Width);
+            gaps.Add(sites.OrderBy(i => (i % WorldMapZones.Width - x) * (i % WorldMapZones.Width - x) +
+                                        (i / WorldMapZones.Width - y) * (i / WorldMapZones.Width - y)).First());
+            added.Add(pair.Key);
+        }
+        if (added.Count > 0) LogService.LogInfo($"[EmpireCraft][世界地图] 没有城的法理范围补城：{string.Join("、", added)}");
+    }
+
+    // 法理范围各时代一套，不照当时的省改(用户 2026-12-13 "只需要一套法理就可以模拟整个历史时代")：
+    // 省由几块法理拼，开局的省记进法理亲疏(见 TitleAffinitySystem.SeedProvinces)，以后改划照它
+    // 各块地对照法理范围归位：范围里有城的地区，地块归这个地区的城——本国在这里有城的归本国最近的那座，没有的归这个地区里最近的；
+    // 剧本刷的、历史行政范围、州府锚点分的地块只在本国的城之间换。城心那块不动，长城那一侧的城不领这一侧的地，高原外缘那一侧的排在后面。
+    // 无人区的默认归属也照范围挂(见 _wildAnchors)。一座城都没有的地区照旧
+    private static void AlignTitleAreas()
+    {
+        if (!UsesTitleAreas) return;
+        var byRegion = _cities.Where(city => city.city?.Record != null && !city.city.IsGone() && city.owner != null)
+            .GroupBy(city => city.region.id).ToDictionary(group => group.Key, group => group.ToList());
+        var planned = new Dictionary<City, PlannedCity>();
+        foreach (PlannedCity city in byRegion.Values.SelectMany(list => list)) planned[city.city] = city;
+        var reaches = new Dictionary<(string, PlannedPolity), (List<PlannedCity> cities, int[] near)>();
+        PlannedCity Pick(string region, PlannedPolity polity, int index, bool land)
+        {
+            if (!reaches.TryGetValue((region, polity), out var entry))
+            {
+                // 归别国时，先给剧本写明据有这个地区的国家(漠南归契丹，不归在边上设府的唐)
+                List<PlannedCity> claimants = byRegion[region].Where(city => city.owner.data?.regions?.Contains(region) == true).ToList();
+                entry.cities = polity == null ? claimants.Count > 0 ? claimants : byRegion[region] : byRegion[region].Where(city => city.owner == polity).ToList();
+                entry.near = entry.cities.Count == 0 ? null
+                    : WorldMapZones.NearestOf(entry.cities.Select(city => WorldMapZones.IndexOf(Seat(city))).ToList(), true);
+                reaches[(region, polity)] = entry;
+            }
+            if (entry.near == null) return null;
+            if (land && entry.near[index] >= 0 && !WorldMapZones.Behind(Seat(entry.cities[entry.near[index]]), index)) return entry.cities[entry.near[index]];
+            var at = new Vector2Int(index % WorldMapZones.Width * 8 + 4, index / WorldMapZones.Width * 8 + 4);
+            // 先取高原外缘、边墙这一侧的；都在那一侧的(漠南诸城多在高原坡下)只避开边墙：法理照史实，不按外缘切(见 PlateauSides)
+            return entry.cities.Where(city => !WorldMapZones.Behind(Seat(city), index)).OrderBy(city => (Seat(city) - at).sqrMagnitude).FirstOrDefault() ??
+                   entry.cities.Where(city => !WorldMapZones.Walled(Seat(city), index)).OrderBy(city => (Seat(city) - at).sqrMagnitude).FirstOrDefault() ??
+                   // 都在墙那侧：只有国都就在这个地区的国家(契丹之于漠南)跨得过去
+                   entry.cities.Where(city => city.owner.capital?.region == city.region && city.owner.data?.empire == false)
+                       .OrderBy(city => (Seat(city) - at).sqrMagnitude).FirstOrDefault();
+        }
+        int count = WorldMapZones.Width * WorldMapZones.Height, inside = 0, moved = 0, wild = 0;
+        using (CityExpansionPatch.Manual())
+            for (int i = 0; i < count; i++)
+            {
+                Cell zone = WorldMapZones.Zone(i);
+                if (zone?.Center == null || zone.GroundCount < 6 || AreaAt(i) is not string region || !byRegion.ContainsKey(region)) continue;
+                inside++;
+                City holder = zone.City;
+                PlannedCity current = holder != null && planned.TryGetValue(holder, out PlannedCity found) ? found : null;
+                bool settled = _paintedZones.Contains(zone.Index) || _anchoredZones.Contains(zone.Index) || _defaultAdministrativeCities.ContainsKey(i);
+                // 部落圈、城心那块不动
+                bool seat = holder != null && holder.SeatCell()?.Zone == zone;
+                if (!seat && current?.region?.id != region && !(current?.owner?.tribe == true) && (holder != null || WorldMapZones.SettledLand(i)))
+                {
+                    PlannedCity target = current?.owner == null ? null : Pick(region, current.owner, i, true);
+                    if (target == null && !settled && !(current is { random: false } && NearSeat(current, i))) target = Pick(region, null, i, true);
+                    if (target?.city != null && target.city != holder)
+                    {
+                        target.city.AddZone(zone);
+                        if (zone.City == target.city) moved++;
+                    }
+                }
+                if (zone.City != null && !WorldMapZones.Rough(i)) continue;
+                // 无人区：原来的默认归属(州府锚点、历史范围)是哪国的，还跟那国在这个地区的城
+                City anchored = _wildAnchors.TryGetValue(zone.Index, out long id) ? EmpireWorld.Current.CityByKey(id) : null;
+                PlannedCity before = anchored != null && planned.TryGetValue(anchored, out PlannedCity known) ? known : null;
+                if (before?.region?.id == region) continue;
+                PlannedCity wildTarget = before?.owner == null ? null : Pick(region, before.owner, i, false);
+                if (wildTarget == null && (before == null || !_defaultAdministrativeCities.ContainsKey(i))) wildTarget = Pick(region, null, i, false);
+                if (wildTarget?.city?.Record == null) continue;
+                _wildAnchors[zone.Index] = wildTarget.city.Key;
+                wild++;
+            }
+        EmpireWorld.Current.Zones?.MarkDirty();
+        LogService.LogInfo($"[EmpireCraft][世界地图] 对照法理范围：{inside} 块，归位 {moved} 块，无人区改挂 {wild} 块");
+    }
+
+    #endregion
+
     private static int DivisionOf(PlannedPolity polity, PlannedCity city)
     {
         List<WorldMapDivision> divisions = polity?.data?.divisions;
         if (divisions == null || city?.data == null || polity.capital == city) return -1;
+        if (city.IsSeat) return city.seatDivision;
         for (int d = 0; d < divisions.Count; d++)
             if (divisions[d].cities?.Contains(city.data.id) == true) return d;
         return -1;
@@ -2092,10 +2890,10 @@ public static class WorldMapScenario
             own.data.name = polity.name;
             own.data.province_name = polity.capital.region.Name;
             if (CultureService.IsValidCulture(polity.culture)) CultureService.SetTitleCulture(own, polity.culture, true, false);
-            if (polity.kingdom.HasRuler())
+            if (polity.kingdom.HasRulerPerson())
             {
-                own.owner = polity.kingdom.Ruler;
-                polity.kingdom.Ruler.AddOwnedTitle(own);
+                // 头衔按人记(见 TitleHolders)：君主没有实体也记到他名下
+                TitleHolders.Grant(polity.kingdom.RulerPerson(), own);
                 polity.kingdom.SetMainTitle(own);
             }
             if (regional != null && !regional.IsGone())
@@ -2117,7 +2915,6 @@ public static class WorldMapScenario
     private static readonly HashSet<string> _eraTitleIds = new();
     private static readonly List<(string city, string title)> _eraShares = new();
 
-#if EC_PENDING
     private static void ApplyEraTitles()
     {
         _eraTitleIds.Clear();
@@ -2153,6 +2950,7 @@ public static class WorldMapScenario
         LogService.LogInfo($"[EmpireCraft][世界地图] 剧本自带法理：{_eraTitleIds.Count} 块，写明 {moved.Values.Sum(list => list.Count)} 城，跟走 {followed} 城，兼属 {_eraShares.Count} 处");
     }
 
+#if EC_PENDING
     private static void BuildTitles()
     {
         _titleByRegion.Clear();
@@ -2168,9 +2966,14 @@ public static class WorldMapScenario
             {
                 // 法理首都：剧本定了的(剧本编辑器)，再是地区里的国都，再是最大的城
                 string chosen = group.First().region.capital;
+                // 别国在这个地区的城更多的小国，都城不当地区法理的首府(安条克不代表整个叙利亚)，它另立自己的法理(见 OwnTitles)
+                List<PlannedCity> written = group.Where(city => !city.random).ToList();
+                bool Corner(PlannedCity city) => city.owner?.data != null && !city.owner.data.empire && city.owner.capital == city &&
+                                                 written.Where(other => other.owner != null).GroupBy(other => other.owner)
+                                                     .Any(other => other.Count() > written.Count(own => own.owner == city.owner));
                 PlannedCity seat = (string.IsNullOrEmpty(chosen) ? null : group.FirstOrDefault(city => city.data.id == chosen)) ??
-                                   group.Where(city => city.owner?.capital == city).OrderBy(city => city.rank).FirstOrDefault() ??
-                                   group.OrderBy(city => city.rank).First();
+                                   written.Where(city => city.owner?.capital == city && !Corner(city)).OrderBy(city => city.rank).FirstOrDefault() ??
+                                   group.OrderBy(city => city.random ? 2 : Corner(city) ? 1 : 0).ThenBy(city => city.rank).First();
                 KingdomTitle title = ModClass.KINGDOM_TITLE_MANAGER.newKingdomTitle(seat.city);
                 if (title == null) continue;
                 foreach (PlannedCity city in group.Where(city => city != seat)) title.addCity(city.city);
@@ -2182,14 +2985,13 @@ public static class WorldMapScenario
                 title.data.name = realm?.data != null && !realm.data.empire && realm.capital == seat && !IsFanzhen(realm) &&
                                   !_eraTitleIds.Contains(seat.region.id)
                     ? realm.name
-                    : seat.region.TitleName;
+                    : seat.region.TitleIn(_era.year);
                 title.data.province_name = seat.region.Name;
                 if (CultureService.IsValidCulture(seat.culture)) CultureService.SetTitleCulture(title, seat.culture, true, false);
                 Realm kingdom = seat.city.Realm;
-                if (kingdom != null && kingdom.HasRuler())
+                if (kingdom != null && kingdom.HasRulerPerson())
                 {
-                    title.owner = kingdom.Ruler;
-                    kingdom.Ruler.AddOwnedTitle(title);
+                    TitleHolders.Grant(kingdom.RulerPerson(), title);
                     if (kingdom.Capital != null && group.Any(city => city.city == kingdom.Capital)) kingdom.SetMainTitle(title);
                 }
                 _titleByRegion[group.Key] = title;
@@ -2253,6 +3055,8 @@ public static class WorldMapScenario
         int[] reach = anchors.Count == 0 ? new int[0] : WorldMapZones.NearestOf(anchors.Select(city => WorldMapZones.IndexOf(city.tile)).ToList());
         foreach (IGrouping<string, PlannedCity> filler in _cities.Where(city => city.random && city.city != null).GroupBy(city => city.region.id))
         {
+            // 补空的城落在剧本地区里的，那块法理已经随地区入了帝国法理
+            if (_coreByRegion.ContainsKey(filler.Key)) continue;
             if (!_titleByRegion.TryGetValue(filler.Key, out KingdomTitle title) || anchors.Count == 0) continue;
             Vector2Int at = filler.First().tile;
             int index = WorldMapZones.IndexOf(at);
@@ -2331,10 +3135,12 @@ public static class WorldMapScenario
             {
                 // 近代：剧本写了共和的先改现代政体，写了君主国、立宪的记为剧本君主国(见 ScenarioModernPolitics)
                 ScenarioModernPolitics.BeforeEmpire(polity.kingdom, polity.data);
-                // 挂都城所在的帝国法理(蜀汉挂漢、孙吴挂吴、唐挂秦、宋挂吴、金挂晋)；时代文件点名的优先
+                // 挂都城所在的帝国法理(蜀汉挂蜀、孙吴挂吴、宋挂吴、明挂吴)；时代文件点名的优先
                 if (!_coreById.TryGetValue(polity.data.core ?? "", out EmpireCore core) && polity.capital != null)
                     _coreByRegion.TryGetValue(polity.capital.region.id, out core);
                 Empire.ScriptedFoundingName = polity.name;
+                // 神圣罗马开局即称帝(得普世之名在载入之后，见 Hallow)：建国就按帝国写
+                if (polity.data.holy) polity.kingdom.GetOrCreate().west_destined_emperor = true;
                 try { polity.empire = ModClass.EMPIRE_MANAGER.NewEmpire(polity.kingdom, false, true, false, null, true, core); }
                 finally { Empire.ScriptedFoundingName = null; }
                 if (polity.empire == null) continue;
@@ -2355,6 +3161,12 @@ public static class WorldMapScenario
                     polity.empire.data.head_title_republic = RepublicSystem.IsRepublic(polity.empire);
                     if (polity.empire.data.currentHistory is { is_republic: true } term)
                         term.office_title = RepublicSystem.GetHeadOfStateTitle(polity.empire);
+                }
+                // 君主称谓样式(奥斯曼称帝国、苏丹)：国号后缀按样式重取(见 DynastyNaming.TitleStyle)
+                if (!string.IsNullOrWhiteSpace(polity.data.style) && polity.empire?.data != null)
+                {
+                    polity.empire.data.title_style = polity.data.style.Trim().ToLowerInvariant();
+                    polity.empire.data.empire_type_key = "";
                 }
                 AnchorCapital(polity);
                 // 华夏年号：开局即是年号的第几年(一年 60 秒)
@@ -2396,6 +3208,31 @@ public static class WorldMapScenario
             catch (Exception exception)
             {
                 LogService.LogWarning($"[EmpireCraft][世界地图] {polity.name} 入 {lord.name} 失败: {exception.Message}");
+            }
+        }
+        // 周室开局在西周、春秋：西周从开局起算开国保护期(王室强盛，诸侯不得擅自开战)；春秋诸侯仍在帝国里互相征伐，
+        // 剧本点名的霸主主盟、点名的大国已僭越称王
+        foreach (PlannedPolity royal in byId.Values.Where(polity => polity.data.zhou is "western" or "spring" && polity.empire != null))
+        {
+            try
+            {
+                if (!ZhouEraSystem.Applies(royal.empire)) continue;
+                ZhouEraState state = ZhouEraSystem.State(royal.empire);
+                state.era = ZhouEraSystem.WesternZhou;
+                state.era_since = GameClock.Now;
+                if (royal.data.zhou != "spring") continue;
+                List<PlannedPolity> lords = byId.Values
+                    .Where(polity => polity.data.overlord == royal.data.id && polity.kingdom != null && !polity.kingdom.IsGone()).ToList();
+                ZhouEraSystem.EnterSpring(royal.empire, state, lords.FirstOrDefault(polity => polity.data.hegemon && !polity.data.king)?.kingdom);
+                foreach (PlannedPolity vassal in lords.Where(polity => polity.data.king))
+                {
+                    ZhouEraSystem.ProclaimKing(royal.empire, state, vassal.kingdom, false);
+                    vassal.kingdom.SetKingdomName(vassal.name);
+                }
+            }
+            catch (Exception exception)
+            {
+                LogService.LogWarning($"[EmpireCraft][世界地图] 周室开局定阶段失败: {exception.Message}");
             }
         }
         // 周室：诸侯先入宗法分封的周室，再把阶段推到战国(诸侯脱离、自行其是)，七国称王
@@ -2501,9 +3338,25 @@ public static class WorldMapScenario
             RealisticAgeSystem.OnScenarioStart(polity.founder);
             foreach ((Person actor, WorldMapPerson person) in polity.kin)
                 if (person.heir) RealisticAgeSystem.OnScenarioStart(actor);
+            // 记成族谱人的储君(没有实体)：保底记在族谱人身上，虚拟族人寿终检查照它(见 RealisticAgeSystem.IsVirtualAgeDeathDue)
+            foreach ((PersonalClanIdentity identity, WorldMapPerson person) in polity.virtualKin)
+                if (person.heir && !person.Spouse) RealisticAgeSystem.OnScenarioStart(identity);
             if (polity.empire != null) VirtualGenealogySystem.EnsureYoungRulerHouse(polity.founder);
             // 剧本点名的雄主(用户 2026-11-08 "清怎么没有开国雄主特质")：中途开局的今上不算开国(见 WorldMapHistory.NotFounder)，
             // 皇太极这样的照样给开国雄主
+            // 剧本写了资质的君主(暴君、昏君、明君……)：给对应的资质特质，别的资质特质去掉
+            string quality = polity.data?.quality switch
+            {
+                "wise" => RulerQualitySystem.Wise, "weak" => RulerQualitySystem.Weak, "fatuous" => RulerQualitySystem.Fatuous,
+                "dissolute" => RulerQualitySystem.Dissolute, "tyrant" => RulerQualitySystem.Tyrant, _ => null
+            };
+            if (quality != null)
+            {
+                foreach (string other in new[] { RulerQualitySystem.Wise, RulerQualitySystem.Weak, RulerQualitySystem.Fatuous,
+                             RulerQualitySystem.Dissolute, RulerQualitySystem.Tyrant })
+                    if (other != quality && polity.founder.HasTrait(other)) polity.founder.RemoveTrait(other);
+                if (!polity.founder.HasTrait(quality)) polity.founder.AddTrait(quality);
+            }
             if (polity.data?.hero == true && polity.empire != null && !polity.founder.HasTrait(RulerTraitSystem.Founder))
             {
                 polity.founder.AddTrait(RulerTraitSystem.Founder);
@@ -2520,15 +3373,23 @@ public static class WorldMapScenario
         Guard("入主国号", ScriptConquests);
         Guard("城的帝国法理", () => { EmpireCoreManager.ReconcileCityCores(); });
         Guard("后妃", () => Marry(_polities));
-        Guard("前史", () => WorldMapHistory.Apply(_era, _polities.Select(polity => new WorldMapHistory.Realm
+        Guard("前史", () =>
         {
-            data = polity.data, kingdom = polity.kingdom, empire = polity.empire, kin = polity.kin.ToList()
-        }).ToList(), _coreByRegion));
+            // 前史只给有实体的族人排辈分、认父亲：记成族谱人的宗室随后跟着今上挪(见 AlignRecordedKin)
+            var generations = _polities.Where(polity => polity.virtualKin.Count > 0 && polity.founder?.GetPersonalIdentity() != null)
+                .ToDictionary(polity => polity, polity => polity.founder.GetPersonalIdentity().generation);
+            WorldMapHistory.Apply(_era, _polities.Select(polity => new WorldMapHistory.Realm
+            {
+                data = polity.data, kingdom = polity.kingdom, empire = polity.empire, kin = polity.kin.ToList()
+            }).ToList(), _coreByRegion);
+            foreach (KeyValuePair<PlannedPolity, int> pair in generations) AlignRecordedKin(pair.Key, pair.Value);
+        });
         Guard("开局君主", SettleRulers);
         Guard("宗教", () => WorldMapReligion.Apply(_era.year,
             _cities.Where(planned => planned.city != null).Select(planned => new WorldMapReligion.Place
             {
-                id = planned.data.id, region = planned.region?.id ?? planned.data.region, rank = planned.rank, city = planned.city
+                id = planned.data.id, region = planned.region?.id ?? planned.data.region, rank = planned.rank, city = planned.city,
+                faith = _polities.FirstOrDefault(polity => polity.capital == planned && polity.data != null)?.data.faith
             }).ToList(),
             _polities.Where(polity => polity.kingdom != null).Select(polity => (polity.kingdom, polity.capital?.city, polity.empire)).ToList()));
         Guard("天下", ArrangeTianxia);
@@ -2543,6 +3404,7 @@ public static class WorldMapScenario
             .GroupBy(polity => polity.data.id).ToDictionary(group => group.Key, group => group.First().capital.city), _titleByRegion));
         if (!EarthTerrain.Imported) Guard("无人区的行政区", () => WorldMapWilderness.SetAnchors(_wildAnchors,
             _defaultAdministrativeCities.Keys.Select(index => WorldMapZones.Zone(index)?.Index ?? -1).Where(id => id >= 0)));
+        if (!EarthTerrain.Imported) Guard("化外之地", () => WorldMapWilderness.SetFrontier(_frontier));
         // 长城随存档留着：之后设行政区、重组行政区都以它为界(见 FrontierWalls)
         Guard("长城为界", () => FrontierWalls.Set(_wallLines ?? WallLines(_era, _frame, _size)));
         // 剧情事件：记下剧本里的国、城、地区各对上了哪个国家、城、王国法理，剧本人物的名字对上了哪个人(见 ScenarioEventSystem)
@@ -2560,15 +3422,22 @@ public static class WorldMapScenario
             WorldMapWilderness.SetCityClaims(own && _era.exact ? PaintedCityOwners() : null);
             WorldMapWilderness.Keep(_era?.exact == true && !own ? PaintedCityZones : null);
         });
-        Guard("剧情事件", () => ScenarioEventSystem.Begin(_era,
-            _polities.Where(polity => polity.data != null && polity.kingdom?.Record != null)
-                .GroupBy(polity => polity.data.id).ToDictionary(group => group.Key, group => group.First().kingdom.Key),
-            _cities.Where(city => city.city?.Record != null).GroupBy(city => city.data.id)
-                .ToDictionary(group => group.Key, group => group.First().city.Key),
-            _titleByRegion.Where(pair => pair.Value?.data != null).ToDictionary(pair => pair.Key, pair => pair.Value.data.id),
-            ScenarioPeople(),
-            _polities.SelectMany(polity => polity.famous).Where(pair => pair.person.post == "none" && pair.actor?.Record != null)
-                .Select(pair => pair.actor.Key).ToList()));
+        Guard("剧情事件", () =>
+        {
+            // 剧本人物按名字对上单位编号(开局有实体的)与族谱身份(人人都有)；等事件起事的人(不任官的名人)同样两样都记
+            (Dictionary<string, long> actors, Dictionary<string, long> identities) people = ScenarioPeople();
+            var reserved = _polities.SelectMany(polity => polity.famous).Where(entry => entry.person.post == "none").ToList();
+            ScenarioEventSystem.Begin(_era,
+                _polities.Where(polity => polity.data != null && polity.kingdom?.Record != null)
+                    .GroupBy(polity => polity.data.id).ToDictionary(group => group.Key, group => group.First().kingdom.Key),
+                _cities.Where(city => city.city?.Record != null).GroupBy(city => city.data.id)
+                    .ToDictionary(group => group.Key, group => group.First().city.Key),
+                _titleByRegion.Where(pair => pair.Value?.data != null).ToDictionary(pair => pair.Key, pair => pair.Value.data.id),
+                people.actors,
+                reserved.Where(entry => entry.actor?.Record != null && !entry.actor.IsGone()).Select(entry => entry.actor.Key).ToList(),
+                people.identities,
+                reserved.Select(entry => FigureOf(entry.actor, entry.identity)?.id ?? -1L).Where(id => id > 0).ToList());
+        });
         LogService.LogInfo($"[EmpireCraft][世界地图] {_era?.id} 摆好：{EmpireWorld.Current.LiveRealms.Count()} 国，{EmpireWorld.Current.Cities.Count()} 城");
         _cities = new List<PlannedCity>();
         _polities = new List<PlannedPolity>();
@@ -2603,7 +3472,8 @@ public static class WorldMapScenario
             Person founder = Spawn(RulerSpecies(polity), seat.SeatCell());
             if (founder == null) continue;
             SetSexAge(founder, ruler, true);
-            polity.kingdom = EmpireWorld.Current.LiveRealms.makeNewCivKingdom(founder, null, false);
+            // 元首的就任推迟到立国出身记好、姓名家族定好之后(同 BuildPolity，见 KingdomRulers.NewCivRealm)
+            polity.kingdom = KingdomRulers.NewCivRealm(founder, null, false);
             polity.kingdom.GetOrCreate().modern_origin = 1;
             PrepareName(founder, polity.culture);
             string house = ruler?.fam == null ? HouseOf(polity.data) : null;
@@ -2615,15 +3485,23 @@ public static class WorldMapScenario
                 founder.GetModName().familyName = founder.Clan.GetMemberSurname();
             polity.kingdom.setUnitMetas(founder);
             founder.GetModName().SetName(founder);
+            SyncEarlyRecord(founder);
+            // 流亡的国没有城：不定都，只就任
+            KingdomRulers.CompleteFounding(polity.kingdom, null);
             polity.founder = founder;
             polity.kingdom.SetKingdomName(polity.name);
             polity.kingdom.SetCustomCountryName(polity.name);
             if (!string.IsNullOrWhiteSpace(polity.data.abbr)) polity.kingdom.GetOrCreate().country_abbrev = polity.data.abbr;
-            if (polity.data.kin?.Count > 0) CreateKin(polity, founder);
-            if (polity.data.famous?.Count > 0) CreateFamous(polity, founder);
-            ScenarioModernPolitics.BeforeEmpire(polity.kingdom, polity.data);
             var claims = _cities.Where(city => city.city?.Record != null && !city.city.IsGone() &&
                                                polity.data.regions.Contains(city.region?.id ?? city.data.region)).Select(city => city.city).ToList();
+            // 元首要实体；宗亲(第 5 期流亡政府的做法)记成族谱人，族谱上住在待收复的旧城(本国都城那座，没有取头一座)，
+            // 算跟着流亡政府，元首死了按族谱接班、即位时才落成(见 ExileGovernmentSystem.Succeed)。没有待收复的城照旧生成实体
+            City home = claims.FirstOrDefault(city => _cities.Any(planned => planned.city == city && planned.data.id == polity.data.capital)) ??
+                        claims.FirstOrDefault();
+            if (polity.data.kin?.Count > 0) CreateKin(polity, founder, home);
+            // 名人照旧生成实体(随元首住东道国都城外、只入国不入城)
+            if (polity.data.famous?.Count > 0) CreateFamous(polity, founder, records: false);
+            ScenarioModernPolitics.BeforeEmpire(polity.kingdom, polity.data);
             Realm enemy = claims.Where(city => city.Realm != null).GroupBy(city => city.Realm.GetEmpire()?.CoreKingdom ?? city.Realm)
                 .OrderByDescending(group => group.Count()).FirstOrDefault()?.Key;
             ExileGovernmentSystem.Begin(polity.kingdom, host.kingdom, enemy, claims.Select(city => city.Key), null, quiet: true);
@@ -2634,23 +3512,43 @@ public static class WorldMapScenario
     }
 #endif
 
-    // 剧本人物的名字 → 人物编号(君主、宗室后妃、名将名臣；同名的先到先得)
-    private static Dictionary<string, long> ScenarioPeople()
+    // 剧本人物的名字 → 单位编号、族谱身份(君主、宗室后妃、名将名臣；同名的先到先得)：
+    // 族谱身份人人都有(开局记成族谱人的也有)，单位编号只有开局生成了实体的
+    private static (Dictionary<string, long> actors, Dictionary<string, long> identities) ScenarioPeople()
     {
-        var people = new Dictionary<string, long>();
-        void Add(Person actor, string family, string given)
+        var actors = new Dictionary<string, long>();
+        var identities = new Dictionary<string, long>();
+        var taken = new HashSet<string>();
+        void Add(Person actor, PersonalClanIdentity identity, string family, string given)
         {
-            if (actor?.Record == null || actor.IsGone()) return;
+            if (actor?.Record == null || actor.IsGone()) actor = null;
+            identity = FigureOf(actor, identity);
+            if (actor == null && identity == null) return;
             foreach (string key in ScenarioEventSystem.NameKeys(family, given))
-                if (!people.ContainsKey(key)) people[key] = actor.Key;
+            {
+                if (!taken.Add(key)) continue;
+                if (actor != null) actors[key] = actor.Key;
+                if (identity != null) identities[key] = identity.id;
+            }
         }
         foreach (PlannedPolity polity in _polities.Where(polity => polity.data != null))
         {
-            if (polity.data.ruler != null) Add(polity.founder, polity.data.ruler.fam, polity.data.ruler.giv);
-            foreach ((Person actor, WorldMapPerson person) in polity.kin) Add(actor, person.fam, person.giv);
-            foreach ((Person actor, WorldMapFamous person) in polity.famous) Add(actor, person.fam, person.giv);
+            if (polity.data.ruler != null) Add(polity.founder, null, polity.data.ruler.fam, polity.data.ruler.giv);
+            for (int i = 0; i < (polity.data.kin?.Count ?? 0) && i < polity.kinByIndex.Count; i++)
+                Add(polity.kinByIndex[i], KinRecord(polity, i), polity.data.kin[i].fam, polity.data.kin[i].giv);
+            foreach ((Person actor, PersonalClanIdentity identity, WorldMapFamous person) in polity.famous)
+                Add(actor, identity, person.fam, person.giv);
         }
-        return people;
+        return (actors, identities);
+    }
+
+    // 剧本人物的族谱身份：记成族谱人的就是记下的；生成了实体的按实体入谱(没入谱的当场入谱)
+    private static PersonalClanIdentity FigureOf(Person actor, PersonalClanIdentity identity)
+    {
+        if (identity != null) return identity;
+        if (actor?.Record == null || actor.IsGone()) return null;
+        actor.CheckSpecificClan(false);
+        return actor.GetPersonalIdentity();
     }
 
     // 剧本的帝国：核心王国的帝国编号得还指着它(出过开局一个月明的核心国不再归明、帝国被当成空壳解散的事)
@@ -2687,11 +3585,23 @@ public static class WorldMapScenario
     // 剧本国 id → 国家(进世界后的安排用，如租借地的出租国)
     private static readonly Dictionary<string, Realm> _scenarioRealms = new();
 
+    // 剧本 era 文件写明的行政区 → 所属国家 id(进世界后设行政区时 _polities 已清空，排队时先记下，见 DivisionParts)
+    private static readonly Dictionary<WorldMapDivision, string> _scriptedDivisions = new();
+
 #if EC_PENDING
     private static void QueueAfterLoad()
     {
         _afterLoad.Clear();
         _scenarioRealms.Clear();
+        _scriptedDivisions.Clear();
+        foreach (PlannedPolity polity in _polities.Where(polity => polity.data?.divisions != null))
+        {
+            foreach (WorldMapDivision division in polity.data.divisions.Where(division => division != null))
+                _scriptedDivisions[division] = polity.data.id ?? "";
+            // 行政区多半叫"某某路"的(宋、金)按宋制称路(见 KingdomExtraData.circuit_lu)
+            int lu = polity.data.divisions.Count(division => (division?.name ?? "").Split('|')[0].EndsWith("路"));
+            if (polity.kingdom?.Record != null && lu > 0 && lu * 2 >= polity.data.divisions.Count) polity.kingdom.GetOrCreate().circuit_lu = true;
+        }
         foreach (PlannedPolity polity in _polities.Where(polity => !string.IsNullOrEmpty(polity.data?.id) && polity.kingdom?.Record != null))
             _scenarioRealms[polity.data.id] = polity.kingdom;
         _afterLoadWorld = EmpireWorld.Current;
@@ -2700,8 +3610,18 @@ public static class WorldMapScenario
         foreach (PlannedPolity polity in _polities.Where(polity => polity.data != null && polity.kingdom != null))
         {
             PlannedPolity p = polity;
+            // 国号简称(以前只有流亡政府那一路记了，大日本帝国的属地成了"大属台湾")、主权国家
+            if (p.kingdom.Record != null)
+            {
+                if (!string.IsNullOrWhiteSpace(p.data.abbr)) p.kingdom.GetOrCreate().country_abbrev = p.data.abbr;
+                if (p.data.modern?.sovereign == true) p.kingdom.GetOrCreate().scenario_sovereign = true;
+            }
+            // 州府治所建的城(见 AddSeatCities)不在 era 文件的城单里，按记下的行政区并进去
             List<(WorldMapDivision data, List<City> cities)> divisions = p.data.divisions.Concat(p.autoDivisions)
-                .Select(division => (division, CitiesOf(division.cities))).Where(entry => entry.Item2.Count > 0).ToList();
+                .Select((division, d) => (division, SeatFirst(division, CitiesOf(division.cities).Concat(p.cities
+                    .Where(city => city.IsSeat && city.seatDivision == d && city.city != null && !city.city.IsGone())
+                    .Select(city => city.city)).ToList())))
+                .Where(entry => entry.Item2.Count > 0).ToList();
             if (divisions.Count > 0 && p.empire != null)
                 _afterLoad.Add(($"{p.name} 行政区", () =>
                 {
@@ -2717,9 +3637,15 @@ public static class WorldMapScenario
             // 自成一国的殖民地(英属印度、朝鲜总督府)：宗主国在图上就挂过去
             PlannedPolity metropole = string.IsNullOrEmpty(p.data.colonyOf) ? null
                 : _polities.FirstOrDefault(other => other.data?.id == p.data.colonyOf && other.kingdom != null);
+            // 挂上宗主之前先当别国的附从：进世界头一趟军阀年度扫描在这之前，香港、澳门会被本天下的政府当地方武装并走
+            if (metropole != null && p.kingdom.Record != null) p.kingdom.GetOrCreate().scenario_dependent = true;
             if (metropole != null) _afterLoad.Add(($"{p.name} 归 {metropole.name}", () => AnnexColony(p, metropole)));
             // 宗主国不在图上(东亚半幅的葡属澳门、英属香港)：照旧自成一国，只是不当本天下的地方武装
-            else if (!string.IsNullOrEmpty(p.data.colonyOf) && p.kingdom.Record != null) p.kingdom.GetOrCreate().scenario_dependent = true;
+            else if (!string.IsNullOrEmpty(p.data.colonyOf) && p.kingdom.Record != null)
+            {
+                p.kingdom.GetOrCreate().scenario_dependent = true;
+                p.kingdom.GetOrCreate().scenario_place = PlaceOf(p.data) ?? "";
+            }
             // 幕府：将军家的君主就任征夷大将军(天皇是宗主帝国的君主；开国之君在位本来不立幕府，剧本照史当场立)
             if (p.data.shogun) _afterLoad.Add(($"{p.name} 征夷大将军", () => Shogunate(p)));
             if (p.data.holy && p.empire != null)
@@ -2749,7 +3675,7 @@ public static class WorldMapScenario
         _famousCities.Clear();
         foreach (PlannedPolity polity in _polities.Where(polity => polity.famous.Count > 0 && polity.kingdom != null))
         {
-            foreach ((Person _, WorldMapFamous person) in polity.famous)
+            foreach ((Person _, PersonalClanIdentity _, WorldMapFamous person) in polity.famous)
             {
                 City city = CitiesOf(new[] { person.post }).FirstOrDefault();
                 if (city != null) _famousCities[person.post] = city;
@@ -2810,29 +3736,80 @@ public static class WorldMapScenario
         {
             PlannedPolity p = polity;
             var people = p.famous.ToList();
-            _afterLoad.Add(($"{p.name} 名将名臣", () => SeatFamous(p.kingdom, p.empire, people)));
+            // 本国跑近代政治(见下)才要首相留在地图上
+            bool modern = p.data?.modern != null && p.empire != null;
+            _afterLoad.Add(($"{p.name} 名将名臣", () => SeatFamous(p.kingdom, p.empire, people, modern)));
         }
-        // 近代政治：立党、一党专政、首相(名将名臣就位之后；首相是名人里 post 写 pm 的，见 ScenarioModernPolitics)
-        Dictionary<string, long> named = ScenarioPeople();
-        Person Named(string name) => !string.IsNullOrWhiteSpace(name) && named.TryGetValue(name.Trim(), out long id) ? EmpireWorld.Current.PersonByKey(id) : null;
+        // 近代政治：立党、一党专政、首相(名将名臣就位之后；首相是名人里 post 写 pm 的，见 ScenarioModernPolitics)。
+        // 剧本人物按族谱身份找：党魁要实体，没有实体的这时落成，没当上党魁、也没任官的并回人口
+        Dictionary<string, long> named = ScenarioPeople().identities;
         foreach (PlannedPolity polity in _polities.Where(polity => polity.data?.modern != null && polity.empire != null && polity.kingdom != null))
         {
             PlannedPolity p = polity;
-            Person pm = p.famous.FirstOrDefault(entry => entry.person.post == "pm").actor;
-            _afterLoad.Add(($"{p.name} 近代政治", () => ScenarioModernPolitics.Settle(p.kingdom, p.empire, p.data, pm, Named)));
+            (Person actor, PersonalClanIdentity identity, WorldMapFamous person) chief = p.famous.FirstOrDefault(entry => entry.person.post == "pm");
+            _afterLoad.Add(($"{p.name} 近代政治", () =>
+            {
+                var taken = new List<Person>();
+                Person Named(string name)
+                {
+                    if (string.IsNullOrWhiteSpace(name) || !named.TryGetValue(name.Trim(), out long id)) return null;
+                    Person actor = PersonRef.Take(SpecificClanManager.getPerson(id), body => body.Alive, out bool fresh);
+                    if (fresh) taken.Add(actor);
+                    return actor;
+                }
+                // 首相名将名臣就位时已落成、留在地图上(见 SeatFamous)；开局记成族谱人、为当首相才落成的(identity 有)没当上就并回
+                PersonalClanIdentity pmPerson = FigureOf(chief.actor, chief.identity);
+                Person pm = chief.actor?.Record != null && !chief.actor.IsGone() && chief.actor.Alive ? chief.actor
+                    : pmPerson != null ? PersonView.Of(pmPerson).Body : null;
+                if (pm != null && chief.identity != null && !taken.Contains(pm)) taken.Add(pm);
+                try
+                {
+                    ScenarioModernPolitics.Settle(p.kingdom, p.empire, p.data, pm, Named);
+                }
+                finally
+                {
+                    Person premier = ParliamentSystem.GetPrimeMinister(p.empire);
+                    foreach (Person actor in taken)
+                        if (actor?.Record != null && !actor.IsGone() && actor.Alive && actor != premier && actor.GetFaction() == null &&
+                            !actor.IsOnOffice())
+                            PersonRef.Release(actor, true);
+                }
+            }));
         }
-        // 君主的妃嫔进后宫妃位(皇后位按君主配偶自选)
-        foreach (PlannedPolity polity in _polities.Where(polity => polity.empire != null))
+        // 君主的妃嫔进后宫妃位(皇后位按君主配偶自选)：记成族谱人的坐进妃位时才落成(见 SeatConsorts)
+        foreach (PlannedPolity polity in _polities.Where(polity => polity.empire != null && polity.data?.kin != null))
         {
             Empire e = polity.empire;
-            List<Person> consorts = polity.kin.Where(entry => entry.person.rel == "consort" && entry.person.of < 0).Select(entry => entry.actor).ToList();
+            var consorts = new List<(Person actor, PersonalClanIdentity identity)>();
+            for (int i = 0; i < polity.data.kin.Count && i < polity.kinByIndex.Count; i++)
+            {
+                WorldMapPerson person = polity.data.kin[i];
+                if (person.rel != "consort" || person.of >= 0) continue;
+                if (polity.kinByIndex[i] != null || KinRecord(polity, i) != null) consorts.Add((polity.kinByIndex[i], KinRecord(polity, i)));
+            }
             if (consorts.Count > 0) _afterLoad.Add(($"{polity.name} 后宫", () => SeatConsorts(e, consorts)));
         }
         // 开局外交(照史实：在打的仗、朝贡圈、和亲、同盟、旧谊宿怨)：称帝、宗藩、殖民、编军都做完之后逐条套，走外交界面同一套判定
         var realms = _polities.Where(polity => polity.data != null && polity.kingdom != null)
             .GroupBy(polity => polity.data.id).ToDictionary(group => group.Key, group => group.First().kingdom);
         var relations = _era?.relations?.ToList() ?? new List<WorldMapRelation>();
+        // 教廷所在立为教宗国，骑士团与骑士团国各就各位(宗教立好之后，见 PapacySystem.OrderStates)
+        _afterLoad.Add(("教宗国", PapacySystem.SeatPapalStates));
+        foreach (PlannedPolity polity in _polities.Where(polity => polity.data != null && polity.kingdom != null &&
+                                                                   (polity.data.knights || polity.data.orders?.Count > 0)))
+        {
+            PlannedPolity seat = polity;
+            List<string> hosted = polity.data.orders ?? new List<string>();
+            _afterLoad.Add(($"{seat.name} 骑士团", () =>
+            {
+                if (seat.data.knights) PapacySystem.SeatScenarioOrder(seat.kingdom, seat.data.Name, own: true);
+                foreach (string order in hosted) PapacySystem.SeatScenarioOrder(seat.kingdom, WorldMapData.PickParts(order), own: false);
+            }));
+        }
         if (relations.Count > 0) _afterLoad.Add(("开局外交", () => ApplyRelations(relations, realms)));
+        WorldMapEra opening = _era;
+        if (opening?.blocs is { Count: > 0 } || opening?.league is { Count: > 0 })
+            _afterLoad.Add(("开局阵营", () => WorldOrderSystem.SeedScenario(opening, realms)));
         _afterLoad.Add(("开局国库", SeedTreasuries));
         // 商品市场当场结算一轮：市场图层、外交界面的市场页一进世界就有数
         _afterLoad.Add(("市场开市", CommodityMarketSystem.SettleNow));
@@ -2865,6 +3842,7 @@ public static class WorldMapScenario
         // 城记的帝国法理按法理对齐(收尾时对过一回，设行政区、重组这些进世界的安排之后各城记的核心又空了，帝国法理图层开局头一年
         // 画成王国法理的颜色，等天下大势年结才对上——用户 10-30 "我的帝国核心层级好像也消失了""只有文字""图层还是王国的")
         _afterLoad.Add(("城的帝国法理", () => EmpireCoreManager.ReconcileCityCores()));
+        _afterLoad.Add(("法理亲疏", TitleAffinitySystem.SeedProvinces));
         // Finish 随后会清空 _cities；延迟回调必须持有独立快照，不能执行时再读临时城表。
         List<City> administrativeCities = _cities.Where(city => city.owner?.data?.divisions is { Count: > 0 } || city.owner?.autoDivisions.Count > 0)
             .Select(city => city.city).Where(city => city != null).ToList();
@@ -2876,8 +3854,12 @@ public static class WorldMapScenario
     private static void Shogunate(PlannedPolity polity)
     {
         Empire empire = polity.kingdom?.GetEmpire();
-        Person shogun = polity.kingdom?.Ruler;
-        if (empire != null && shogun != null && MilitaryRegency.Appoint(empire, shogun)) return;
+        // 将军是成员国(江户)的君主：纯净地图下君主是纯数据人(RulerBody 恒空，以前日本开局幕府立不起来)，就任这一刻落成，办完并回
+        bool fresh = false;
+        Person shogun = polity.kingdom == null ? null : KingdomRulerSummon.Take(polity.kingdom, null, out fresh);
+        bool done = empire != null && shogun != null && MilitaryRegency.Appoint(empire, shogun);
+        if (shogun != null) KingdomRulerSummon.Release(shogun, fresh);
+        if (done) return;
         LogService.LogInfo($"[EmpireCraft][世界地图] {polity.name} 就任将军没成：帝国 {empire?.GetEmpireName() ?? "无"}，" +
                            $"政体 {empire?.CoreKingdom?.GetRegime()?.type}，君主 {shogun?.FullName() ?? "无"}");
     }
@@ -2902,7 +3884,7 @@ public static class WorldMapScenario
                 for (int i = 0; i < rounds; i++) CityConstructionSystem.Flourish(city);
                 CityPopulationData data = city.GetOrCreate().population;
                 if (data == null) continue;
-                float housing = Mathf.Max(0f, city.GetPopulationMaximum() - Mathf.Max(0f, data.brush_capacity));
+                float housing = Mathf.Max(0f, city.GetPopulationMaximum() - CityPopulationSystem.BrushCapacity(city));
                 data.brush_capacity = Mathf.Max(data.brush_capacity, CityPopulationSystem.GetTotal(city) - housing);
                 float households = CityPopulationSystem.GetTotal(city) / Mathf.Max(1, CityPopulationSystem.PeoplePerSlot(city));
                 if (households >= 1f) PopulationEconomySystem.Deposit(city, data, "wheat", households, income: false, made: false);
@@ -2986,17 +3968,41 @@ public static class WorldMapScenario
     }
 #endif
 
+    // 剧本给了治所(WorldMapDivision.capital)：本区离它最近的城(SeatCapitalDegrees 以内)排第一，设行政区时当治所(见 Divide)
+    private const float SeatCapitalDegrees = 0.35f;
+
+#if EC_PENDING
+    private static List<City> SeatFirst(WorldMapDivision division, List<City> cities)
+    {
+        if (division?.capital == null || division.capital.Length < 2 || cities.Count == 0) return cities;
+        // 按城实际落的格子比：同名挪到治所的剧本城(唐蒲州剧本放在安邑，见 AddSeatCities)经纬度还是旧的
+        Vector2Int at = EarthTerrain.TileOf(_frame, _size, division.capital[0], division.capital[1]);
+        _frame.Bounds(_size, out _, out float degrees);
+        float reach = SeatCapitalDegrees / Mathf.Max(degrees, 0.0001f);
+        // 照这个治所建的州府城优先(金凤翔府城落位被挤开一格，格子上反倒是陈仓近)
+        PlannedCity best = _cities.FirstOrDefault(city => city.IsSeat && city.city != null && cities.Contains(city.city) &&
+                                                          Distance(city.data.lon, city.data.lat, division.capital[0], division.capital[1]) < 0.0004f)
+                           ?? _cities.Where(city => city.city != null && cities.Contains(city.city))
+            .OrderBy(city => (Seat(city) - at).sqrMagnitude).FirstOrDefault();
+        if (best == null || (Seat(best) - at).magnitude > reach) return cities;
+        cities.Remove(best.city);
+        cities.Insert(0, best.city);
+        return cities;
+    }
+#endif
+
     private static List<City> CitiesOf(IEnumerable<string> ids)
     {
-        var wanted = new HashSet<string>(ids ?? Enumerable.Empty<string>());
+        // 照城单的顺序(行政区排第一的是治所，见 Divide)
+        List<string> order = (ids ?? Enumerable.Empty<string>()).ToList();
+        var wanted = new HashSet<string>(order);
         return _cities.Where(city => wanted.Contains(city.data.id) && city.city != null && !city.city.IsGone())
-            .Select(city => city.city).ToList();
+            .OrderBy(city => order.IndexOf(city.data.id)).Select(city => city.city).ToList();
     }
 
     // 行政区：核心王国直辖的城按剧本划省(明两京十三布政使司；陪京那一省多京时改为直隶，见 MultiCapitalSystem.Zhili)
     private static bool _divided;
 
-#if EC_PENDING
     private static void Divide(Empire empire, List<(WorldMapDivision data, List<City> cities)> divisions)
     {
         _divided = false;
@@ -3007,7 +4013,8 @@ public static class WorldMapScenario
             List<City> all = cities.Where(city => city.Realm == empire.CoreKingdom && city != empire.CoreKingdom.Capital).ToList();
             if (all.Count == 0) continue;
             // 明确的历史辖境优先；只有没有范围数据的推算行政区才按边墙分设。
-            string polity = _polities.FirstOrDefault(item => item.empire == empire)?.data?.id ?? "";
+            string polity = _scriptedDivisions.TryGetValue(data, out string owner) ? owner
+                : _polities.FirstOrDefault(item => item.empire == empire)?.data?.id ?? "";
             List<List<City>> parts = DivisionParts(polity, data, all);
             if (parts.Count > 1)
                 LogService.LogInfo($"[EmpireCraft][世界地图] {empire.GetEmpireName()} {data.Name} 隔着长城分设 {parts.Count} 区：" +
@@ -3021,13 +4028,17 @@ public static class WorldMapScenario
                 KingdomTitle title = region[0].GetTitle();
                 if (title == null || title.IsGone() || title != shared && !titled.Add(title)) title = null;
                 if (part == 0) shared = title;
-                Realm province = empire.EstablishAdministrativeDivision(region, title, true);
+                // 剧本城单排第一的城当治所(剧本照路治排在头一个：金河南路开封、京兆府路京兆、河北西路真定)；给了治所坐标的按坐标挑(见 SeatFirst)。
+                // 以前按法理首府、战略价值挑，宋金十几路落错：金河南路治洛阳、京兆府路治丹州、宋江南东路治宣州(用户 2026-12-11 "优先省会")
+                City seat = region.Contains(cities[0]) ? cities[0] : null;
+                Realm province = empire.EstablishAdministrativeDivision(region, title, true, seat);
                 if (province == null)
                 {
                     HashSet<long> kept = empire.GetProtectedDirectCityIds();
                     LogService.LogWarning($"[EmpireCraft][世界地图] {empire.GetEmpireName()} 设 {data.Name} 没成：{region.Count} 城，" +
                                           $"京畿留着的 {region.Count(city => kept.Contains(city.Key))} 城，战时 {empire.HasTerritorialWar()}，" +
-                                          $"政体 {empire.CoreKingdom.GetRegime()?.type}，城里可任官的人 {region.Sum(city => city.People?.Count(unit => unit != null && unit.Alive && unit.IsAdult() && !unit.IsRuler()) ?? 0)}");
+                                          $"政体 {empire.CoreKingdom.GetRegime()?.type}，城里可任官的人 {region.Sum(city => city.People?.Count(unit => unit != null && unit.Alive && unit.IsAdult() && !unit.IsRuler()) ?? 0)}，" +
+                                          $"有城主的城 {region.Count(city => city.HasLeaderPerson())}");
                     continue;
                 }
                 _divided = true;
@@ -3060,16 +4071,20 @@ public static class WorldMapScenario
             }
         }
     }
-#endif
 
     // 山西本有大同，明确的历史辖境不能因为一道边墙自动另立“大同省”。
-    // 缺乏明确范围的推算行政区仍沿用原有隔墙分设规则。
+    // 剧本 era 文件写明的行政区就是当年的建置，一律不拆(用户 2026-12-11 "优先省会"：以前没有边界数据的照拆，明山西拆出"代北省"、
+    // 陕西拆出"宁夏后卫省"、唐关内道拆出"鄜州道"、魏雍州凉州各拆两半)；按共用省界推算的行政区(autoDivisions)仍隔墙分设。
     private static List<List<City>> DivisionParts(string polity, WorldMapDivision data, List<City> cities)
     {
-        bool bounded = data.boundary is { Count: > 0 } ||
+        bool scripted = _scriptedDivisions.ContainsKey(data);
+        bool bounded = scripted || data.boundary is { Count: > 0 } ||
             WorldMapAdministrativeBoundaries.For(_era, polity, (data.name ?? "").Split('|')[0]).Count > 0;
-        return bounded ? new List<List<City>> { cities }
-            : FrontierWalls.Split(cities).OrderByDescending(part => part.Count).ToList();
+        if (bounded) return new List<List<City>> { cities };
+        // 只按长城分，不按台地分(用户 2026-12-11 "优先省会"：金京兆府路隔着黄土台地边缘拆成"关中""京兆府路"两省，路名给了陕北那块、
+        // 治所成了绥德州)；治所(排第一的城)那一组排第一，接着用本路的名，别的组按城数
+        List<List<City>> parts = FrontierWalls.Split(cities, plateau: false);
+        return parts.Take(1).Concat(parts.Skip(1).OrderByDescending(part => part.Count)).ToList();
     }
 
     // 都护府、长史府、都督府这类统辖羁縻州的(照中文名)
@@ -3105,7 +4120,6 @@ public static class WorldMapScenario
 
     // 剧本没写行政区的帝国：核心王国直辖的城按王国法理划出去(同行政区重组，见 AdministrationReorganizationSystem；
     // 重组要正统八十以上、不在打仗，开局的帝国多半够不上)，京畿(都城与主法理)留在直辖；行政区还是封国照各政体的规矩
-#if EC_PENDING
     private static void Reorganize(Empire empire)
     {
         if (empire?.CoreKingdom == null || empire.IsGone() || empire.IsArchived()) return;
@@ -3124,7 +4138,6 @@ public static class WorldMapScenario
         }
         LogService.LogInfo($"[EmpireCraft][世界地图] {empire.GetEmpireName()} 按王国法理划出 {made} 块(行政区或封国)，直辖留 {core.Cities.Count} 城");
     }
-#endif
 
     // 自成一国的殖民地设为宗主国的属地：类型照 dependency，国号"某属某地"(地名照 place，不写的从国名"某属"后面取)；
     // 派总督的属地，剧本写了总督的仍由他当总督
@@ -3133,6 +4146,7 @@ public static class WorldMapScenario
         Realm kingdom = colony.kingdom;
         if (kingdom?.Record == null || kingdom.IsGone() || metropole.kingdom?.Record == null || metropole.kingdom.IsGone() ||
             ColonySystem.IsColony(kingdom)) return;
+        kingdom.GetOrCreate().scenario_dependent = false;
         Person governor = colony.data.ruler != null ? colony.founder : null;
         int kind = DependencyKind(colony.data);
         Realm lessor = kind == ColonyState.Lease
@@ -3180,6 +4194,7 @@ public static class WorldMapScenario
         if (empire?.data == null || empire.IsGone() || lead == null) return;
         RealmNamingSystem.GrantUniversalAtStart(empire, lead);
         PapacySystem.GrantHoly(empire, crownFirst: true);
+        WesternTitles.OnScenarioHallowed(empire);
     }
 
     #endregion

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SmallStateSubmissionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/SmallStateSubmissionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -58,7 +58,7 @@ public static class SmallStateSubmissionSystem
 
     private static bool Candidate(Realm small)
     {
-        if (!Alive(small) || small.IsWild || !small.IsCivilized() || !small.HasRuler() || small.Capital == null) return false;
+        if (!Alive(small) || small.IsWild || !small.IsCivilized() || !small.HasRulerPerson() || small.Capital == null) return false;
         int cities = small.Cities?.Count ?? 0;
         if (cities == 0 || cities > MaxCities || small.IsInEmpire() || small.IsEmpire() ||
             FeudalVassalService.GetOverlord(small) != null || small.GetTakenAllianceEmpire() != null) return false;

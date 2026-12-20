@@ -112,7 +112,7 @@ public static class ScenarioModernPolitics
         {
             PartyIdeology ideology = ParseIdeology(modern.ideology) ?? WarlordEraSystem.GovernmentIdeology(empire);
             // 共和国的执政党魁是元首本人；君主立宪的是首相
-            Person leader = Regime(data) == "republic" ? kingdom.Ruler ?? primeMinister : primeMinister ?? kingdom.Ruler;
+            Person leader = Regime(data) == "republic" ? kingdom.RulerBody() ?? primeMinister : primeMinister ?? kingdom.RulerBody();
             FixedFaction ruling = PartySystem.ScenarioFoundParty(empire, ideology, leader, WorldMapData.PickParts(modern.party ?? ""));
             if (ruling == null) return;
             var others = new List<FixedFaction>();
@@ -153,7 +153,13 @@ public static class ScenarioModernPolitics
         if (ideology == null) return "理念不对";
         Empire empire = kingdom?.GetEmpire();
         if (empire == null || empire.IsGone() || empire.CoreKingdom != kingdom) return "不是政府";
-        Person leader = ParliamentSystem.GetPrimeMinister(empire) ?? kingdom.Ruler;
+        // 首相按人认：纯净地图下没有实体的首相这时落成(立党、组阁要实体)，落不成的才由君主当党魁
+        PersonView primeMinister = ParliamentSystem.GetPrimeMinisterPerson(empire);
+        Person leader = primeMinister.Exists
+            ? PartyPeople.Embody(primeMinister, actor => actor?.Record != null && !actor.IsGone() && actor.Alive, out _,
+                kingdom.Capital)
+            : null;
+        leader ??= kingdom.RulerBody();
         FixedFaction ruling = PartySystem.ScenarioFoundParty(empire, ideology.Value, leader, party);
         if (ruling == null) return "立不了党";
         if (RepublicSystem.IsRepublic(empire)) RepublicSystem.SetFoundingIdeology(empire, ideology.Value);

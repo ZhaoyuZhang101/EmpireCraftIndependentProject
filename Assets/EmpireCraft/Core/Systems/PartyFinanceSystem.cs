@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PartyFinanceSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Modern/Parties/PartyFinanceSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -49,7 +49,8 @@ public static class PartyFinanceSystem
 
     public static float Income(Empire empire, FixedFaction party, Dictionary<string, float> parts = null)
     {
-        int members = party.AllMembers.Count(actor => actor.Alive);
+        // 党员按人认(纯净地图下连没有实体的)
+        int members = PartyPeople.LivingMembers(party).Count;
         float dues = members * DuesPerMember;
         float donations = 0f;
         if (party.ClassSupport != null)

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CompanySystem.Capital.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Companies/CompanySystem.Capital.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -33,7 +33,7 @@ public static partial class CompanySystem
     public static readonly HashSet<string> Arms = new()
     {
         "iron_foundry", "gunpowder_mill", "wooden_shipyard", "steel_mill", "heavy_factory", "light_shipyard", "heavy_shipyard",
-        "light_aircraft_factory", "heavy_aircraft_factory", "chemical_plant", "motor_works"
+        "light_aircraft_factory", "heavy_aircraft_factory", "chemical_plant", "motor_works", "arsenal"
     };
 
     // 各国(王国编号)的军需供应 0~1：每年随订单重算，不进存档(读档后头一年按没有算)
@@ -152,7 +152,7 @@ public static partial class CompanySystem
         if (!PureMapMode.Enabled || !RealmForm(realm).guild || EcRandom.value >= GentryBranchChance) return;
         Realm core = realm.Core;
         CompanyData merchant = own.Where(company => !company.state && company.foreign_empire_id < 0 && company.foreign_company_id <= 0 &&
-                                                    GentrySystem.IsGentry(SpecificClanManager.Get(company.clan_id)) &&
+                                                    GentrySystem.IsLanded(SpecificClanManager.Get(company.clan_id)) &&
                                                     company.capital >= GentryBranchCost * K.invest_cover)
             .OrderByDescending(company => company.capital).FirstOrDefault();
         CommodityMarketSystem.Market market = core == null ? null : CommodityMarketSystem.MarketOf(core);
@@ -195,7 +195,7 @@ public static partial class CompanySystem
         List<SpecificClan> courtGentry = null;
         foreach (CompanyData company in own.Where(company => !company.state && company.foreign_empire_id < 0 && company.foreign_company_id <= 0 &&
                                                              company.group_clan_id < 0 && !Protected(company) &&
-                                                             !GentrySystem.IsGentry(SpecificClanManager.Get(company.clan_id)))
+                                                             !GentrySystem.IsLanded(SpecificClanManager.Get(company.clan_id)))
                      .OrderBy(company => company.scale).ToList())
         {
             if (left <= 0) break;
@@ -266,7 +266,7 @@ public static partial class CompanySystem
                 continue;
             }
             SpecificClan holder = company.contractor_clan_id >= 0 ? SpecificClanManager.Get(company.contractor_clan_id) : null;
-            if (company.contractor_clan_id >= 0 && (!shop || holder == null || !holder.gentry))
+            if (company.contractor_clan_id >= 0 && (!shop || !GentrySystem.IsLanded(holder)))
             {
                 if (holder != null) Note(company, string.Format(LM.Get("company_contract_ended_note"), GentrySystem.JunWang(holder)));
                 company.contractor_clan_id = -1L;
@@ -540,6 +540,14 @@ public static partial class CompanySystem
         return actor?.Record != null && !actor.IsGone() && actor.Alive ? actor : null;
     }
 
+    // 靠山落成换了编号(见 PersonExtras.Remap)：各公司记的靠山改记新编号，不然并回再落成一回就认不出人、提前失了靠山
+    public static void RemapPatron(long previousId, long nowId)
+    {
+        if (previousId < 0 || previousId == nowId || _book?.companies == null) return;
+        foreach (CompanyData company in _book.companies)
+            if (company != null && company.patron_id == previousId) company.patron_id = nowId;
+    }
+
     // 有靠山：攀上亲的大臣还在世、没过期，或者东家本族有人在本国中枢做官(朝中有人，见 CourtClans)
     public static bool Protected(CompanyData company)
     {
@@ -547,8 +555,9 @@ public static partial class CompanySystem
         if (InCourt(company)) return true;
         if (company.patron_id < 0) return false;
         if (company.patron_since >= 0d && GameClock.YearsSince(company.patron_since) >= K.patron_years) return false;
-        Person patron = EmpireWorld.Current.PersonByKey(company.patron_id);
-        return patron?.Record != null && !patron.IsGone() && patron.Alive;
+        // 靠山按人认(纯净地图下官员多半没有实体，并回人口不是失势，见 CourtBodies)
+        PersonView patron = PersonView.Of(company.patron_id, -1L);
+        return patron.Exists && patron.Alive;
     }
 
     // 东家本族有人在本国中枢做官
@@ -566,8 +575,12 @@ public static partial class CompanySystem
         var clans = new HashSet<long>();
         try
         {
+            // 任上的人按人认(纯净地图下官员、城主多是纯数据人，GetActor 认不出，见 OfficeObject.GetHolder)
             foreach (OfficeObject office in empire.data.centerOffice?.GetAllOffices(empire) ?? new List<OfficeObject>())
-                if (office?.GetActor() is { } holder && holder.Alive && holder.GetSpecificClan() is { } clan) clans.Add(clan.id);
+            {
+                PersonView holder = office != null ? office.GetHolder() : default;
+                if (holder.Alive && FactionPeople.ClanOf(holder) is { } clan) clans.Add(clan.id);
+            }
         }
         catch (Exception exception)
         {
@@ -578,8 +591,9 @@ public static partial class CompanySystem
         return clans;
     }
 
-    private static Person Ruler(CompanyRealm realm) =>
-        realm.Empire != null ? RepublicSystem.IsRepublic(realm.Empire) ? null : realm.Empire.Emperor : realm.Realm?.Ruler;
+    // 君主按人认(纯数据君主没有实体，见 KingdomRulers)
+    private static PersonView Ruler(CompanyRealm realm) =>
+        realm.Empire != null ? RepublicSystem.IsRepublic(realm.Empire) ? default : realm.Empire.EmperorPerson : realm.Realm.RulerPerson();
 
     // 每年(商号的年代)：捐纳助饷
     private static void Donations(CompanyRealm realm, List<CompanyData> own, double now)
@@ -653,7 +667,7 @@ public static partial class CompanySystem
         Realm core = realm.Core;
         if (core == null || !RealmForm(realm).guild) return;
         if (core.GetTreasuryBalance() > 0L && !CityStabilitySystem.HasArrears(core)) return;
-        Person ruler = Ruler(realm);
+        PersonView ruler = Ruler(realm);
         float chance = K.confiscate_chance * (RulerQualitySystem.IsBad(ruler) ? 2f : 1f);
         if (EcRandom.value >= chance) return;
         CompanyData target = own.Where(company => !company.state && company.foreign_empire_id < 0 && company.capital > 0f && !Protected(company))
@@ -673,7 +687,7 @@ public static partial class CompanySystem
         return null;
     }
 
-    private static void Confiscate(CompanyRealm realm, CompanyData company, Person ruler, List<CompanyData> own)
+    private static void Confiscate(CompanyRealm realm, CompanyData company, PersonView ruler, List<CompanyData> own)
     {
         int seized = Mathf.FloorToInt(Mathf.Max(0f, company.capital));
         // 东家本族是大家族的，门第受挫(见 GentrySystem.OnFortuneSeized)
@@ -683,8 +697,8 @@ public static partial class CompanySystem
         string who = owner?.name ?? company.owner_name;
         string text = string.Format(LM.Get("company_confiscated_history"), realm.Name, company.name, who, seized);
         Bio(owner, "company_bio_confiscated", company.name, seized);
-        if (LivingActor(owner) is { } victim && ruler?.Record != null && !ruler.IsGone() && ruler.Alive)
-            PersonalTieSystem.MakeRivals(victim, ruler, "confiscated");
+        if (LivingActor(owner) is { } victim && ruler.Alive)
+            PersonalTieSystem.MakeRivals(PersonView.Of(victim), ruler, "confiscated");
         company.capital = 0f;
         company.reputation = 10f;
         company.listed = false;
@@ -707,25 +721,42 @@ public static partial class CompanySystem
         if (clan == null) return;
         List<OfficeObject> offices = empire.data?.centerOffice?.GetAllOffices(empire);
         if (offices == null) return;
-        foreach (Person groom in offices.Select(office => office?.GetActor()).Where(actor => actor?.Record != null && !actor.IsGone() &&
-                     actor.Alive && actor.IsAdult() && actor.IsMale() && actor.GetSpecificClan()?.id != clan.id)
+        // 新郎池按人认(纯净地图下中枢大臣多是没有实体的纯数据人，以前只认地图上的实体，基本挑不出人)
+        foreach (PersonView suitor in offices.Where(office => office != null).Select(office => office.GetHolder())
+                     .Where(person => person.Alive && person.Adult && person.Male && person.Identity?._specificClan?.id != clan.id &&
+                                      (person.Body == null || person.Body.GetSpecificClan()?.id != clan.id))
                      .OrderBy(_ => EcRandom.value).Take(4).ToList())
         {
+            if (suitor.Body == null)
+            {
+                if (WedByPerson(realm, family, clan, suitor, now)) return;
+                continue;
+            }
+            Person groom = suitor.Body;
             PersonalClanIdentity head = groom.GetPersonalIdentity();
             if (head == null || !head.IsFreeToMarry(-2L)) continue;
             PersonalClanIdentity candidate = clan.LivingPeople.FirstOrDefault(person => person.sex == Sex.Female && person.age >= 16 &&
                                                                                        person.age <= 30 && !person.is_concubine &&
                                                                                        person.IsFreeToMarry(-2L));
             if (candidate == null) return;
-            Person bride = candidate.is_virtual ? candidate.Realize() : candidate._actor;
-            if (bride?.Record == null || bride.IsGone() || !bride.Alive || KinshipRules.AreCloseKin(bride, groom)) continue;
+            // 新郎是在任的大臣(地图上的实体)，按族谱结亲(VirtualGenealogySystem.Wed，两边都没有实体才用)用不上：
+            // 近亲按族谱先判，免得落成了又结不成；新娘是虚拟族人的这才落成复核，亲事没成的当场并回人口(2026-12-01 第 5 期)
+            if (KinshipRules.AreCloseKin(candidate, head)) continue;
+            Person bride = PersonRef.Take(candidate, actor => actor?.Record != null && !actor.IsGone() && actor.Alive &&
+                                                             !KinshipRules.AreCloseKin(actor, groom), out bool fresh);
+            if (bride == null) continue;
             // 鳏居的先清掉已故正室的记录(同 GentrySystem.Wed)
             if (head.hasLover() && head.IsFreeToMarry(-2L)) head.lover = (-1L, -1L);
             head.setLover(bride);
-            if (!head.hasLover()) continue;
+            if (!head.hasLover())
+            {
+                PersonRef.Release(bride, fresh);
+                continue;
+            }
             groom.SetLover(bride);
             bride.SetLover(groom);
-            if (bride.IsCityLeader() && bride.City != null) bride.City.RemoveLeader();
+            // 新娘是城主(纯净地图下落成的纯数据城主也认，见 CityLeaders)：先卸城主之位
+            CityLeaders.CityOf(bride)?.RemoveLeader();
             if (groom.Realm != null && bride.Realm != groom.Realm) bride.SetRealm(groom.Realm);
             if (groom.City != null && bride.City != groom.City) bride.JoinCity(groom.City);
             family.patron_id = groom.Key;
@@ -740,6 +771,35 @@ public static partial class CompanySystem
             if (LivingActor(owner) is { } merchant) PersonalTieSystem.MakePatron(merchant, groom, "marriage");
             return;
         }
+    }
+
+    // 新郎是没有实体的大臣(纯净地图)：按族谱结亲(VirtualGenealogySystem.Wed)，谁都不落成；新娘有实体的照样按族谱记。
+    // 新娘是城主的先卸城主之位，族谱记的城改到新郎所在的城(有实体的入城)。结成了返回真
+    private static bool WedByPerson(CompanyRealm realm, CompanyData family, SpecificClan clan, PersonView groom, double now)
+    {
+        PersonalClanIdentity head = groom.Identity;
+        if (head == null || !head.IsFreeToMarry(-2L)) return false;
+        PersonalClanIdentity candidate = clan.LivingPeople.FirstOrDefault(person => person.sex == Sex.Female && person.age >= 16 &&
+                                                                                   person.age <= 30 && !person.is_concubine &&
+                                                                                   person.IsFreeToMarry(-2L));
+        if (candidate == null || KinshipRules.AreCloseKin(candidate, head)) return false;
+        // 鳏居的先清掉已故正室的记录(同 GentrySystem.Wed)
+        if (head.hasLover() && head.IsFreeToMarry(-2L)) head.lover = (-1L, -1L);
+        if (!VirtualGenealogySystem.Wed(head, candidate)) return false;
+        PersonView bride = PersonView.Of(candidate);
+        CityLeaders.CityOf(bride)?.RemoveLeader();
+        City home = groom.City;
+        if (home != null) bride.MoveTo(home);
+        family.patron_id = groom.Id;
+        family.patron_name = groom.Name;
+        family.patron_since = now;
+        PersonalClanIdentity owner = Owner(family);
+        string text = string.Format(LM.Get("company_married_history"), family.name, owner?.name ?? family.owner_name, bride.Name, groom.Name);
+        Note(family, text);
+        realm.Record(text);
+        Bio(owner, "company_bio_married", bride.Name, groom.Name);
+        if (owner != null) PersonalTieSystem.MakePatron(PersonView.Of(owner), groom, "marriage");
+        return true;
     }
 
     #endregion

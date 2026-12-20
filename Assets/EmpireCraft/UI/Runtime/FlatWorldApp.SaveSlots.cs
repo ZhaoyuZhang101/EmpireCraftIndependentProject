@@ -191,25 +191,11 @@ namespace Orbis.Flat
         {
             if (hudWindowKey == "saves") { CloseHudWindow(); return; }
             saveToast = null; deleteArmed = null; saveName = DefaultSaveName();
-            var win = new ArchiveWindow("存档", "iconHistory", CloseHudWindow, "saves");
-            win.Rail = (x, rail) => BuildSavesRail(x, rail);
+            var win = new ArchiveWindow("存档", "keys", CloseHudWindow, "saves");
+            win.Rail = SavesRail;
+            win.Draw = DrawSaves;
             win.Main = (x, page) => BuildSavesPage(x, page);
             OpenHudWindow("saves", win);
-        }
-
-        void BuildSavesRail(ArchiveWindow x, VisualElement rail)
-        {
-            var w = CoreHere();
-            var now = Arc.InfoCard("当前世界", null);
-            now.Add(Arc.Note(w != null ? "第 " + YearText(w, w.Month) + " 年" + MonthName(w.Month) + " · " + w.LiveRealms.Count + " 国" : "世界尚未就绪"));
-            if (World != null) now.Add(Arc.Note("种子 " + World.Seed + " · " + World.Width + "×" + World.Height));
-            rail.Add(now);
-            var menu = Arc.Card();
-            menu.Add(Arc.MenuItem("iconHistory", "存档", ReadSlots().Count.ToString(), true, null));
-            menu.Add(Arc.MenuItem("TabColor", "世界设置", null, false, () => OpenHudWorld(0)));
-            rail.Add(menu);
-            rail.Add(Arc.Steps("怎么用", "iconQuestionMark", "每 " + AutoEveryYears + " 年自动存一份，留最近 " + AutoKeep + " 份",
-                (Arc.StepState.Now, "写个名字，按「存档」"), (Arc.StepState.Todo, "想回到从前：在卡上按「读取」")));
         }
 
         void BuildSavesPage(ArchiveWindow x, VisualElement page)

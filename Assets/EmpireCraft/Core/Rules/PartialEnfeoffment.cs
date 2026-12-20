@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PartialEnfeoffment.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Vassals/PartialEnfeoffment.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -52,7 +52,6 @@ public static class PartialEnfeoffment
     // ───── 设行省/辖区的那一刻改封(Empire.AutoEstablishTerritorialDivisions) ─────
 
     // 返回 true：这片法理不设行省/辖区，改封 grantee；附庸王国连政体一起换成当地的
-#if EC_PENDING
     public static bool TryPick(Empire empire, KingdomTitle title, List<City> region, ref Regime regime, out Person grantee)
     {
         grantee = null;
@@ -66,9 +65,11 @@ public static class PartialEnfeoffment
             string culture = CultureService.GetEffectiveTitleCulture(title);
             if (!Foreign(culture, CultureService.GetRealmCulture(core)) || !Frontier(empire, region)) return false;
             if (EcRandom.value >= ClientChance) return false;
-            Person local = LocalRuler(empire, title, region);
+            // 先定政体再挑人：挑人时城主可能刚落成(见 LocalRuler)，政体没有就不必落成
             Regime clientRegime = ClientRegime(culture);
-            if (local == null || clientRegime == null) return false;
+            if (clientRegime == null) return false;
+            Person local = LocalRuler(empire, title, region);
+            if (local == null) return false;
             regime = clientRegime;
             grantee = local;
             return true;
@@ -84,13 +85,13 @@ public static class PartialEnfeoffment
         }
         return false;
     }
-#endif
 
     // 改封成了(Empire 建国成功后调)：记下时间，亲王封地每年至多一块；记下这是封授的封地，国王绝嗣就并为行省/辖区
     public static void MarkGranted(Empire empire, Realm fief = null)
     {
         if (empire?.data != null && EmpireWorld.Current != null) empire.data.partial_grant_at = GameClock.Now;
         if (fief?.Record != null && !fief.IsGone()) MarkFief(fief);
+        _realized = -1L;
     }
 
     private static void MarkFief(Realm fief) => fief.GetOrCreate().partial_grant = true;
@@ -138,7 +139,11 @@ public static class PartialEnfeoffment
                 !KhanKeepsHalf(coreCities, cities.Count, realm)) continue;
             Person prince = Princes(empire).FirstOrDefault();
             if (prince == null) return;
-            if (!EnfeoffmentHelper.GrantTitle(empire, prince, title, UlusMandate)) return;
+            if (!EnfeoffmentHelper.GrantTitle(empire, prince, title, UlusMandate))
+            {
+                Unused(prince);
+                return;
+            }
             MarkGranted(empire);
             LogService.LogInfo($"[EmpireCraft][宗王兀鲁思] {empire.GetEmpireName()} 把 {title.data?.name}({cities.Count}城) 分给 {prince.FullName()}，汗庭剩 {core.Cities.Count}/{realm} 城");
             return;
@@ -148,13 +153,17 @@ public static class PartialEnfeoffment
     // ───── 人选与计数 ─────
 
     // 成年宗王：君主的儿子(年长的在前)，其次兄弟；同宗、不是君主、不是储君、还没受封。
-    // 无小人模式下地图上没有合格的，按长幼落成至多两位虚拟族人再挑(同 EnfeoffmentHelper.FindEnfeoffmentCandidate)
+    // 无小人模式下地图上没有合格的，按长幼落成一位虚拟族人(同 EnfeoffmentHelper.FindEnfeoffmentCandidate)
     public static List<Person> Princes(Empire empire)
     {
         var result = new List<Person>();
-        PersonalClanIdentity ruler = empire?.Emperor?.GetPersonalIdentity();
+        _realized = -1L;
+        PersonalClanIdentity ruler = empire == null ? null : empire.EmperorPerson.Identity;
         if (ruler == null) return result;
         var seen = new HashSet<long>();
+        // 储君按人认(立储不落成，没有实体的也是储君)：落成前就按族谱身份除去
+        PersonalClanIdentity heir = empire.CoreKingdom?.GetHeirPerson().Identity;
+        if (heir != null) seen.Add(heir.id);
         List<PersonalClanIdentity> kin = SpecificClanManager.getChildren(ruler).Select(pair => pair.Item2)
             .Where(identity => identity != null).OrderBy(identity => identity.rank)
             .Concat(SpecificClanManager.GetSiblingsWithRelation(ruler).Select(pair => pair.Item2)
@@ -165,37 +174,67 @@ public static class PartialEnfeoffment
         foreach (PersonalClanIdentity identity in kin)
             if (IsEligiblePrince(identity._actor, empire)) result.Add(identity._actor);
         if (result.Count > 0 || !CityPopulationSystem.AbstractPopulationEnabled) return result;
-        foreach (PersonalClanIdentity identity in kin.Where(identity => identity.is_virtual).Take(2))
+        // 地图上没有合格的：按族谱先筛(成年、在本帝国)，按长幼落成一位(至多试两位)，落成后复核不过的当场并回人口。
+        // 以前一次落成两位、调用方只用头一位，另一位和不合格的都留在地图上
+        // 剧本继承名单上的族谱人(见 KingdomExtension.IsScriptedHeir)落成前就除去，免得落成了才被驳回
+        Realm core = empire.CoreKingdom;
+        Person realized = KinRoster.RealizeFirst(kin.Where(identity => KinRoster.Virtual(identity) &&
+                                                                     identity.age >= KinRoster.AdultAge &&
+                                                                     core?.IsScriptedHeir(identity) != true &&
+                                                                     KinRoster.KingdomOf(identity)?.GetEmpire() == empire),
+            actor => IsEligiblePrince(actor, empire), 2);
+        if (realized != null)
         {
-            Person realized = identity.Realize();
-            if (IsEligiblePrince(realized, empire)) result.Add(realized);
+            result.Add(realized);
+            _realized = realized.Key;
         }
         return result;
     }
 
+    // 上一回 Princes 为分封落成的人(单位编号)：封不出去(GrantTitle 不成、这片法理等下一趟再设)就并回人口，见 Unused
+    private static long _realized = -1L;
+
+    // 挑中的宗王没封成：是 Princes 刚落成的就当场并回人口(地图上本来就有的不动)
+    public static void Unused(Person grantee)
+    {
+        if (grantee?.Record != null && grantee.Key == _realized) VirtualGenealogySystem.Unrealize(grantee);
+        _realized = -1L;
+    }
+
     public static bool IsEligiblePrince(Person actor, Empire empire)
     {
-        if (actor?.Record == null || actor.IsGone() || !actor.Alive || actor.IsRuler() || empire?.CoreKingdom == null) return false;
-        if (actor == empire.Emperor || RealisticAgeSystem.IsMinor(actor) || !actor.IsFitToRule()) return false;
+        if (actor?.Record == null || actor.IsGone() || !actor.Alive || actor.IsRulerPerson() || empire?.CoreKingdom == null) return false;
+        if (actor.IsEmperorPerson() || RealisticAgeSystem.IsMinor(actor) || !actor.IsFitToRule()) return false;
         Realm core = empire.CoreKingdom;
-        if (actor.Key == (core.GetHeir()?.Key ?? -1L) || core.GetOrCreate()?.scripted_heirs?.Contains(actor.Key) == true) return false;
+        // 剧本继承名单按人认(见 KingdomExtension.IsScriptedHeir)
+        if (actor.Key == (core.GetHeir()?.Key ?? -1L) || core.IsScriptedHeir(actor)) return false;
         return !actor.HasVirtualEnfeoff(empire) && actor.Realm?.GetEmpire() == empire;
     }
 
-    // 附庸王国的王：法理首府(没有就头一座城)的城主，其次城里的成年人；不要宗室、不要别国君主
-#if EC_PENDING
+    // 附庸王国的王：法理首府(没有就头一座城)的城主，其次城里的成年人；不要宗室、不要别国君主。
+    // 城主按人认(纯净地图下多是纯数据人，见 CityLeaders)：这时落成，记进 _realized，封不出去由 Unused 并回人口
     private static Person LocalRuler(Empire empire, KingdomTitle title, List<City> region)
     {
         City seat = title.title_capital != null && region.Contains(title.title_capital) ? title.title_capital : region[0];
         SpecificClan royal = empire.EmpireSpecificClan;
         long heir = empire.CoreKingdom?.GetHeir()?.Key ?? -1L;
         bool Fit(Person actor) => actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() &&
-                                 !actor.IsRuler() && actor.Key != heir && actor.IsFitToRule() &&
+                                 !actor.IsRulerPerson() && actor.Key != heir && actor.IsFitToRule() &&
                                  (royal == null || !SpecificClanManager.SameLineage(actor.GetSpecificClan(), royal));
-        if (seat.HasLeader() && Fit(seat.Leader)) return seat.Leader;
+        // 宗室的城主落成前按族谱除去(免得落成了才被驳回)
+        PersonView leader = seat.LeaderPerson();
+        if (leader.Body != null || royal == null ||
+            !SpecificClanManager.SameLineage(FactionPeople.ClanOf(leader), royal))
+        {
+            Person local = CityLeaderSummon.Take(seat, Fit, out bool fresh);
+            if (local != null)
+            {
+                _realized = fresh ? local.Key : -1L;
+                return local;
+            }
+        }
         return seat.getUnits()?.FirstOrDefault(Fit);
     }
-#endif
 
     private static Regime ClientRegime(string culture)
     {
