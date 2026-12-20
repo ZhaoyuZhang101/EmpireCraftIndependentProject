@@ -27,6 +27,41 @@ namespace EmpireCraft.Core
                 else if(!c.Realm.Cities.Contains(c))Fail("realm "+c.Realm.Id+" does not list city "+c.Id);
                 if(!(c.Population>=0)||double.IsInfinity(c.Population))Fail("city "+c.Id+" population "+c.Population);
             }
+            // Rural records are scoped to the activated campaign. Query the
+            // actual ownership grid rather than any rendered or cached roster.
+            if(ReferenceEquals(w,EmpireWorld.Current) && w.Map.NaturalProvinces!=null)
+            {
+                var seats=new Dictionary<int,int>();
+                var occupied=new int[w.Cities.Count];
+                void Seat(int tile)
+                {
+                    int province=w.Map.NaturalProvinces.ProvinceAt(tile);
+                    if(province<=0)Fail("civil seat outside natural land at "+tile);
+                    else if(seats.TryGetValue(province,out int first))
+                        Fail("province "+province+" has civil seats "+first+" and "+tile);
+                    else seats.Add(province,tile);
+                }
+                foreach(var c in w.Cities)if(c.Alive)Seat(c.Tile);
+                foreach(var place in RuralSettlementSystem.Save())
+                {
+                    if(place.cleared || place.fort)continue;
+                    int tile=w.Map.Index(place.x,place.y);
+                    var parent=w.CityAt(tile);
+                    if(parent==null || !parent.Alive)
+                    {
+                        Fail("rural seat "+place.id+" has no capital at "+tile);
+                        continue;
+                    }
+                    Seat(tile);
+                    occupied[parent.Id]++;
+                }
+                foreach(var c in w.Cities)if(c.Alive)
+                {
+                    int reserved=ProvinceSettlementSystem.ReservedSlots(c);
+                    if(occupied[c.Id]+reserved>ProvinceSettlementSystem.DependencyLimit)
+                        Fail("capital "+c.Id+" has "+occupied[c.Id]+" communities and "+reserved+" expeditions");
+                }
+            }
             var rulers=new HashSet<Person>();
             for(int i=0;i<w.Realms.Count;i++)if(w.Realms[i].Id!=i)Fail("realm at "+i+" carries id "+w.Realms[i].Id);
             for(int i=0;i<w.Cities.Count;i++)if(w.Cities[i].Id!=i)Fail("city at "+i+" carries id "+w.Cities[i].Id);

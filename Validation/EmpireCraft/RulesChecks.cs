@@ -715,11 +715,17 @@ public static partial class RulesChecks
         Console.WriteLine("   offices: " + officesBefore + " saved, " + OfficeManager.Offices.Count + " after loading (the load gives realms and cities without one theirs)");
         var again = EmpireSave.Encode(loaded);
         Console.WriteLine("   saved again right after loading: " + (again.SequenceEqual(bytes) ? "the same bytes" : again.Length + " bytes against " + bytes.Length));
-        // Two loads of one save going on five years: the same only if the simulation is deterministic, which with the full
-        // rule data loaded it is not yet (one world run twice already differs): reported, not required.
+        // Compare the same lifecycle on both branches. Skipping the first
+        // activation frame on one side used to change the start of its plots.
         Run(loaded, 5); var first = EmpireSave.Encode(loaded);
-        var twin = EmpireSave.Decode(bytes, map.Clone()); Run(twin, 5); var second = EmpireSave.Encode(twin);
-        Console.WriteLine("   two loads of one save, five years on: " + (first.SequenceEqual(second) ? "the same bytes" : "differ (" + first.Length + " against " + second.Length + " bytes)"));
+        var twin = EmpireSave.Decode(bytes, map.Clone());
+        twin.Activate();
+        WildernessSystem.Tick(); DecisionSystem.Tick();
+        Check(Register(twin).SequenceEqual(restored) && State(twin)==after &&
+            EmpireSave.Encode(twin).SequenceEqual(again), "both loads must restore identical people, offices and journeys");
+        Run(twin, 5); var second = EmpireSave.Encode(twin);
+        Check(first.SequenceEqual(second), $"two activated loads diverge after five years ({first.Length}/{second.Length})");
+        Console.WriteLine($"   two loads of one save, five years on: identical ({first.Length} bytes)");
         // And against the world that was never saved: what the save does not carry shows here.
         PortedSystems.Reset(); var unbroken = Start(map); Run(unbroken, 65); var straight = EmpireSave.Encode(unbroken);
         Console.WriteLine("   against the world never saved, five years on: " + (straight.SequenceEqual(first) ? "the same bytes" : "differs (" + straight.Length + " against " + first.Length + " bytes)"));
