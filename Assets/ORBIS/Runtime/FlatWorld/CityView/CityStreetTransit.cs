@@ -68,7 +68,12 @@ namespace Orbis.Flat
                     if(crossings!=null)return crossings;
                     order=new List<(float x,int end)>(pts.Count);
                     for(int i=1;i<pts.Count;i++)order.Add((Mathf.Min(pts[i-1].x,pts[i].x),i));
-                    order.Sort();
+                    // Keep segment order deterministic for vertical runs.
+                    order.Sort((a,b)=>
+                    {
+                        int byX=a.x.CompareTo(b.x);
+                        return byX!=0?byX:a.end.CompareTo(b.end);
+                    });
                     crossings=new List<Crossing>();
                     Sweep(this,true);
                     return crossings;
@@ -96,21 +101,22 @@ namespace Orbis.Flat
                     }
                     int a=order[i].end;
                     var p=pts[a-1];
-                    var u=pts[a]-p;
-                    float right=Mathf.Max(p.x,pts[a].x);
+                    var end=pts[a];
+                    var u=end-p;
+                    float right=Mathf.Max(p.x,end.x),low=Mathf.Min(p.y,end.y),high=Mathf.Max(p.y,end.y);
+                    double ux=(double)end.x-p.x,uy=(double)end.y-p.y;
                     for(int j=start;j<target.Count && target[j].x<=right;j++)
                     {
                         int b=target[j].end;
                         if(same && (Math.Abs(a-b)<=1 || Math.Abs(a-b)==pts.Count-2))continue;
                         var q=other.pts[b-1];
-                        if(Mathf.Max(q.y,other.pts[b].y)<Mathf.Min(p.y,pts[a].y) ||
-                            Mathf.Min(q.y,other.pts[b].y)>Mathf.Max(p.y,pts[a].y))continue;
-                        var v=other.pts[b]-q;
+                        var next=other.pts[b];
+                        if(q.y<low && next.y<low || q.y>high && next.y>high)continue;
+                        var v=next-q;
                         // Keep segments half-open, including at the loop seam.
                         // A rounded offset can count a shared vertex twice
                         // with opposite priorities, or miss both approaches.
-                        double ux=(double)pts[a].x-p.x,uy=(double)pts[a].y-p.y;
-                        double vx=(double)other.pts[b].x-q.x,vy=(double)other.pts[b].y-q.y;
+                        double vx=(double)next.x-q.x,vy=(double)next.y-q.y;
                         double det=ux*vy-uy*vx;
                         if(Math.Abs(det)<.00001)continue;
                         double x=(double)q.x-p.x,y=(double)q.y-p.y;

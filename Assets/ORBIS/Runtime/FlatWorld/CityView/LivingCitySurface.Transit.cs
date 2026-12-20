@@ -91,11 +91,19 @@ namespace Orbis.Flat
             var stripes=crossings??ownStripes;
             if(stripes==null)return false;
             float pad=car.Half+TownCrowdRoute.LaneWidth+.30f;
+            float front=car.Half+2.30f,half=car.Width+.38f;
+            // Bound the entire stripe in the same float coordinates as
+            // AcrossVehicle. Long crossings can enter from either side.
+            float reach=Mathf.Max(pad,front)+half;
+            float left=car.At.x-reach,right=car.At.x+reach;
+            float low=car.At.y-reach,high=car.At.y+reach;
             foreach(var (a,b) in stripes)
             {
+                if((float)a.X<left && (float)b.X<left || (float)a.X>right && (float)b.X>right ||
+                   (float)a.Y<low && (float)b.Y<low || (float)a.Y>high && (float)b.Y>high)continue;
                 var start=new Vector2((float)a.X,(float)a.Y);
                 var end=new Vector2((float)b.X,(float)b.Y);
-                if(AcrossVehicle(start,end,car.At,car.Dir,pad,car.Half+2.30f,car.Width+.38f))return true;
+                if(AcrossVehicle(start,end,car.At,car.Dir,pad,front,half))return true;
             }
             return false;
         }
@@ -456,12 +464,15 @@ namespace Orbis.Flat
                 TickCommute(streetDelta);
             }
             using(surveyBusStops.Auto())DrawPlatforms();
+            // A kerb passenger is visible from 8 px/m, even when the bus
+            // itself has left the screen. Keep both cases on the same rule.
+            bool showPassengers=ppm>=8 && actors!=null;
             foreach(var car in Riders)
             {
                 var centre=OnRoad(car);
                 if(!frame.Visible(centre,4))
                 {
-                    if(car.Bus && car.Wait<=0) DrawPassenger(car,Matrix4x4.identity);
+                    if(showPassengers && car.Bus && car.Wait<=0) DrawPassenger(car,Matrix4x4.identity);
                     continue;
                 }
                 int edge=car.Line.EdgeAt(car.S);
@@ -486,7 +497,7 @@ namespace Orbis.Flat
                 }
                 DrawRoadLights(car,basis);
                 if(StreetRainAmount>.038f && ppm>=18f)DrawWipers(car,basis);
-                if(car.Bus)DrawPassenger(car,basis);
+                if(showPassengers && car.Bus)DrawPassenger(car,basis);
             }
         }
     }
