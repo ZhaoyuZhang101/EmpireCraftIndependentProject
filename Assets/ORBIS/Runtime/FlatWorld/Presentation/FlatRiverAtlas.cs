@@ -47,6 +47,16 @@ namespace Orbis.Flat
             }
         }
 
+        // On compact generated drainage networks an 8-sample preview can
+        // put the same landing on dry grass and then move the bank when
+        // the 32-sample texture arrives. Publish the original segments
+        // once, through the same path as surveyed rivers. The sparse
+        // directory has 22-bit addresses. Limit speculative packing on
+        // large maps and keep the raster path for half-float hardware.
+        static bool PreferGeometry(FlatRiverCurves curves,bool fullPrecision) =>
+            curves.HasSurvey || fullPrecision && curves.SegmentCount>0 &&
+            curves.ActiveTileCount<=16384 && curves.SegmentCount<=100000;
+
         public FlatRiverAtlas(Material material)
         {
             this.material=material??throw new ArgumentNullException(nameof(material));
@@ -88,7 +98,7 @@ namespace Orbis.Flat
             // publishes so the shader pass never flips mid-session into ORBIS_PREVIEW.
             bool published=Ready||previewReady;
             bool rivers=!target.IsKeywordEnabled(DiagnosticKeyword);
-            bool preferVectors=!published&&!exhausted&&requestedCurves!=null&&requestedCurves.HasSurvey;
+            bool preferVectors=!published&&!exhausted&&requestedCurves!=null&&PreferGeometry(requestedCurves,floatGeometry);
             bool vectors=rivers&&(published?Layout.z<0:preferVectors);
             bool raster=rivers&&!vectors&&(published||surveyVisible||(requestedCurves!=null&&!exhausted));
             if(vectors)target.EnableKeyword("ORBIS_RIVER_VECTORS");else target.DisableKeyword("ORBIS_RIVER_VECTORS");
@@ -262,7 +272,10 @@ namespace Orbis.Flat
                 try
                 {
                     if(Preview)Interlocked.Exchange(ref overviewInk,curves.DrawOverview(cancel));
-                    if(curves.HasSurvey)Plan=BuildPlan.CreateGeometry(curves,maximumTextureSize,floatGeometry,cancel);
+                    // A second bake means the first pass could not pack
+                    // the geometry. Do not repeat that work.
+                    if(Preview && PreferGeometry(curves,floatGeometry))
+                        Plan=BuildPlan.CreateGeometry(curves,maximumTextureSize,floatGeometry,cancel);
                     int minimum=Preview?2:PreviewIntervals*2;
                     for(int intervals=Preview?PreviewIntervals:DetailIntervals;intervals>=minimum&&Plan==null;intervals/=2)
                         Plan=BuildPlan.Create(curves,maximumTextureSize,intervals,cancel);
