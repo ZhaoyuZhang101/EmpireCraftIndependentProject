@@ -966,7 +966,12 @@ namespace EmpireCraft.Core
             var created=WorldOps.FoundCity(world,seatTile,realm,resolvedName,0,promotedFrom:promoted!=null?parent.Id:-1);
             created.SetCulture(parent.Culture ?? realm.Culture);
             created.SetReligion(parent.Religion ?? realm.Religion);
-            CultureService.SetCityMainCulture(created,CultureService.GetMainCulture(parent,initialize:false));
+            // A district split is not a cultural conquest. Register its local
+            // name before culture initialization can roll a new one. Future
+            // changes of culture may still translate and restore it normally.
+            string localCulture=CultureService.GetMainCulture(parent,initialize:false);
+            CultureService.RecordCityCulturalName(created,localCulture,resolvedName);
+            CultureService.SetCityMainCulture(created,localCulture);
             foreach(var share in shares) TransferPopulation(share.Key,created,share.Value);
             if(promoted!=null)
             {

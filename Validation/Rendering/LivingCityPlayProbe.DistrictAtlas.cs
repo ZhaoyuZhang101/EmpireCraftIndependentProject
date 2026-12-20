@@ -115,6 +115,7 @@ namespace Orbis.Flat
                 Check(source!=null,"no prefecture ready for a live promotion");
                 var parent=source.City;var realm=parent.Realm;int tile=source.Tile;
                 int district=w.Map.NaturalProvinces.ProvinceAt(tile);
+                string rootName=source.Rural.named_by_hand ? source.Rural.name : source.Rural.name_stem;
                 int used=ProvinceSettlementSystem.SlotsUsed(parent);
                 await CentreOn(source.Location,42);
                 app.ShowDistrictPage(source);
@@ -131,6 +132,8 @@ namespace Orbis.Flat
                     ProvinceSettlementSystem.ProtectionMonths(child)==120 && ProvinceSettlementSystem.SlotsUsed(parent)==used-1 &&
                     ProvinceSettlementSystem.SlotsUsed(child)==0 && w.Map.NaturalProvinces.TilesOf(district).All(t=>w.CityAt(t)==child),
                     "the real promotion lost its province, realm or available slot");
+                Check(!string.IsNullOrWhiteSpace(rootName) && child.Name.StartsWith(rootName,StringComparison.OrdinalIgnoreCase),
+                    "culture initialization replaced the promoted town's name");
                 Check(demo.FindSiteForRural(source.Rural.id)==null && demo.FindSiteForCity(child.Id)?.Tile==tile,
                     "a live promotion left a ghost settlement or moved the city");
                 Check(app.SelectedAdministration==child.Id && app.PickedSeat==child.Id && app.DistrictLegend.Contains(child.Name),
@@ -141,7 +144,7 @@ namespace Orbis.Flat
                 Check(error==null,"district slot write: "+error);
                 var promoted=Load("save_*");
                 Check(promoted.Month==169 && promoted.CityAt(tile)?.Id==child.Id &&
-                    promoted.CityAt(tile).Realm.Id==realm.Id && ReferenceEquals(EmpireWorld.Current,w),
+                    promoted.CityAt(tile).Realm.Id==realm.Id && promoted.CityAt(tile).Name==child.Name && ReferenceEquals(EmpireWorld.Current,w),
                     "saved jurisdiction did not follow the promotion");
                 await Advance(180);
                 Check(PortedSystems.TotalFaults==0 && w.Cities.Count>opening,"incomplete campaign");

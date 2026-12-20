@@ -21,6 +21,7 @@ public static partial class RulesChecks
         var seen=new HashSet<int>();
         var before=new Dictionary<int,int>();
         var owners=new Dictionary<int,int>();
+        var stems=new Dictionary<int,string>();
         var promotions=new Dictionary<int,int>();
         int full=0, withParty=0, stages=0;
         for(int m=0;m<=240;m++)
@@ -41,6 +42,9 @@ public static partial class RulesChecks
                     Check(before.TryGetValue(pid,out int previous) && previous==c.Realm.Id &&
                         c.IsMotherCountrySettlement && c.PioneerMotherRealmId<0,
                         $"Month {m}, elevated seat {c.Id} in {pid} left country {previous} for {c.Realm.Id}");
+                    Check(stems.TryGetValue(pid,out var stem) && !string.IsNullOrWhiteSpace(stem) &&
+                        c.Name.StartsWith(stem,StringComparison.OrdinalIgnoreCase),
+                        $"Month {m}, elevated seat {c.Id} in {pid} lost its name stem '{stem}' for '{c.Name}'");
                     promotions.Add(c.Id,c.Realm.Id);
                 }
                 foreach(var sub in Seats.StandingSubordinates(c))
@@ -50,6 +54,8 @@ public static partial class RulesChecks
                     Check(p>0 && owners.TryAdd(p,c.Realm.Id) && w.CityAt(map.Index(sub.x,sub.y))==c,
                         "Overlapping or detached subordinate in the live campaign");
                     stages|=1<<(int)Seats.StageOf(sub);
+                    if(Seats.StageOf(sub)==SubordinateSettlementStage.LargeCity)
+                        stems[p]=sub.named_by_hand?sub.name:sub.name_stem;
                 }
             }
             (owners,before)=(before,owners);
