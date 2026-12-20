@@ -31,6 +31,8 @@ namespace Orbis.Flat
                 // Register its markers before enumerating counters for the first city.
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(CityStreetPaths).TypeHandle);
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(TownGatheringMapLayer).TypeHandle);
+                System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(HanTownVillager).TypeHandle);
+                System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(TownMapRoad).TypeHandle);
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(TownAstarNavigation).TypeHandle);
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(FlatWildlifePresenter).TypeHandle);
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(FlatWildlifeModel).TypeHandle);

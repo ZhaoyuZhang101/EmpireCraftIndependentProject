@@ -98,6 +98,7 @@ namespace Orbis.Flat
                 // The variable-length directory is only 18 KiB in the
                 // current wardrobe. Keep the native source, without also
                 // retaining a managed copy of every family's geometry.
+                using var timing=loadDirectory.Auto();
                 var source=IdentityFile().GetData<byte>();
                 int window=Math.Min(32768,source.Length);
                 for(;;)
@@ -142,6 +143,7 @@ namespace Orbis.Flat
 
             public IdentityLease AcquireIdentity(string family, int look, TownGuardRole role)
             {
+                using var timing=fitBody.Auto();
                 if (identityCache == null) LoadIdentities();
                 var key = (family, look, role);
                 if (!identityCache.TryGetValue(key, out var lease))

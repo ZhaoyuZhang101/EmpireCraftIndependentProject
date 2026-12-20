@@ -559,7 +559,7 @@ namespace Orbis.Flat
                 craftBlock??=new MaterialPropertyBlock();
                 body.GetPropertyBlock(craftBlock);
                 properties=craftBlock;
-                BindPoseMap(properties,assets.Labour);
+                using(prepareMotion.Auto())BindPoseMap(properties,assets.Labour);
             }
             var sample=LabourPose.Playback(job,clock);
             if(CurrentLabour==job && shownWorkFrame==sample)return;
@@ -567,6 +567,7 @@ namespace Orbis.Flat
             if(CurrentLabour!=job)
             {
                 CurrentLabour=job;
+                using var timing=equipTool.Auto();
                 var mesh=TownArchitecture.LabourTool(job);
                 if(mesh)
                 {

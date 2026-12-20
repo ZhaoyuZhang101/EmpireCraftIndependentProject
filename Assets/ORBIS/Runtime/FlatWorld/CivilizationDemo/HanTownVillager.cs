@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Unity.Profiling;
 
 namespace Orbis.Flat
 {
@@ -19,6 +20,16 @@ namespace Orbis.Flat
         private static readonly int ClipId = Shader.PropertyToID("_HanClip");
         private static readonly int PreviousClipId = Shader.PropertyToID("_HanPreviousClip");
         private static SharedAssets assets;
+        static readonly ProfilerMarker prepareAtlas=new("ORBIS.Resident.Atlas");
+        static readonly ProfilerMarker loadResources=new("ORBIS.Resident.Resources");
+        static readonly ProfilerMarker loadDirectory=new("ORBIS.Resident.IdentityIndex");
+        static readonly ProfilerMarker loadOutfits=new("ORBIS.Resident.Wardrobe");
+        static readonly ProfilerMarker buildResident=new("ORBIS.Resident.Character");
+        static readonly ProfilerMarker fitMesh=new("ORBIS.Resident.Mesh");
+        static readonly ProfilerMarker submitMesh=new("ORBIS.Resident.Upload");
+        static readonly ProfilerMarker fitBody=new("ORBIS.Resident.Fit");
+        static readonly ProfilerMarker equipTool=new("ORBIS.Resident.Tool");
+        static readonly ProfilerMarker prepareMotion=new("ORBIS.Resident.Motion");
         private static int owners;
         internal static Material SharedMaterial => assets?.Material;
         internal Mesh PoseMesh => bodyMesh.sharedMesh;
@@ -77,6 +88,7 @@ namespace Orbis.Flat
 
         static HanTownVillager CreateResident(Transform parent,string family,uint seed,int style,int appearance,bool female)
         {
+            using var resident=buildResident.Auto();
             assets.Model(family, style, appearance == 0, out var mesh, out var look, out var familyName);
             string normalized = familyName == "Han RT" ? "Huaxia" : familyName;
             var lease = appearance == 0 ? null : assets.AcquireIdentity(normalized, appearance, TownGuardRole.Civilian);
@@ -262,12 +274,19 @@ namespace Orbis.Flat
 
             public SharedAssets()
             {
-                var source = Resources.Load<TextAsset>(ResourcePath + "Pingmin");
-                var shader = Resources.Load<Shader>(ResourcePath + "HanPixel");
-                var costumes = Resources.Load<TextAsset>(ResourcePath + "ResidentWardrobe");
+                using var timing=prepareAtlas.Auto();
+                TextAsset source,costumes;
+                Shader shader;
+                using(loadResources.Auto())
+                {
+                    source = Resources.Load<TextAsset>(ResourcePath + "Pingmin");
+                    shader = Resources.Load<Shader>(ResourcePath + "HanPixel");
+                    costumes = Resources.Load<TextAsset>(ResourcePath + "ResidentWardrobe");
+                }
                 if (!source || !shader || !costumes) throw new InvalidOperationException("Missing town resident resources.");
                 wardrobe = costumes.bytes;
-                byte[] extraPalette = ReadOutfitIndex();
+                byte[] extraPalette;
+                using(loadOutfits.Auto())extraPalette=ReadOutfitIndex();
                 // The rig and palette are shared. Only an unmodified
                 // Huaxia civilian needs the embedded full-resolution mesh.
                 var bytes=source.GetData<byte>();
@@ -373,6 +392,7 @@ namespace Orbis.Flat
             private Mesh ReadMesh(BinaryReader data, int vertices, int indices, Vector3 lower, Vector3 upper, string name,
                 byte[] limbPigments = null, bool mounted = false, int appearance = 0, HairMesh hair = null, bool infantry = false)
             {
+                using var timing=fitMesh.Auto();
                 int bodyCount = limbPigments == null ? 0 : sharedBody.Length;
                 int bodyIndices = limbPigments == null ? 0 : sharedFaces.Length;
                 int hairStart = vertices + bodyCount;
@@ -408,6 +428,7 @@ namespace Orbis.Flat
                 if (bodyIndices != 0) sharedFaces.CopyTo(faces, 0);
                 DecodeFaces(data,faces,bodyIndices,hairFaces);
                 for (int i = hairFaces; i < faces.Length; i++) faces[i] = hairStart + hair.Faces[i-hairFaces];
+                using var submit=submitMesh.Auto();
                 var mesh = new Mesh { name = name, vertices = points, normals = normals };
                 mesh.SetUVs(0, parts);
                 mesh.SetUVs(1, garment);
