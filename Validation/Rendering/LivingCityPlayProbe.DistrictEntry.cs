@@ -66,6 +66,7 @@ namespace Orbis.Flat
         {
             // Rebuild the reference streams only after every measured jump.
             Report(app.TerrainTrees.CheckFirstTrees(target.Key,true));
+            CheckRoadSurveys();
             var world=app.World;
             float unit=(Mathf.PI*2/world.Width)/(target.Scale*CityViewTerrain.TownMetresPerCityMetre);
             int ocean=Array.FindIndex(world.Water,w=>FlatTerrainAnalysis.AreaWater(w));

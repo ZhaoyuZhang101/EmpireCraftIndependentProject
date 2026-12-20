@@ -8,7 +8,7 @@ using UnityEngine;
 namespace Orbis.Flat
 {
     /// <summary>Town metre grids and spherical road tiles owned by this demo on the shared A* engine.</summary>
-    internal sealed class TownAstarNavigation : IDisposable
+    internal sealed partial class TownAstarNavigation : IDisposable
     {
         const float Cell = .75f;
         const int HalfX = 26, HalfZ = 20, GridWidth = 2 * HalfX + 1, GridHeight = 2 * HalfZ + 1;
@@ -30,7 +30,7 @@ namespace Orbis.Flat
         WorldData roadWorld;
         FlatTerrainFacts roadFacts;
         FlatGeographicSurface roadShore;
-        int roadStart = -1, roadTerrainRevision, roadTileRevision;
+        int roadStart = -1, roadTerrainRevision, roadTileRevision, roadRadius;
         bool disposed;
         int residentSearchLimit = int.MaxValue;
         internal int ResidentSearchesThisFrame { get; private set; }
@@ -76,13 +76,23 @@ namespace Orbis.Flat
             readonly WorldData world;
             readonly Dictionary<long, bool> edges = new Dictionary<long, bool>();
 
-            public RoadTraversal(WorldData world) { this.world = world; }
+            readonly int firstOuter;
+            internal volatile bool VisitedRim;
+
+            public RoadTraversal(WorldData world,int firstOuter)
+            {
+                this.world=world;
+                this.firstOuter=firstOuter;
+            }
 
             public bool CanTraverse(Path path, GraphNode from, GraphNode to)
             {
                 if (!DefaultITraversalProvider.CanTraverse(path, to)) return false;
                 var a = (RoadNode)from;
                 var b = (RoadNode)to;
+                // Even an examined candidate outside the interior triggers
+                // a retry. A route ending inside may have tested a detour.
+                if(a.Order>=firstOuter || b.Order>=firstOuter)VisitedRim=true;
                 // The original bidirectional connection samples from the later-added tile.
                 // Keep that direction for river-bank stepping even when the path approaches from the other end.
                 if (a.Order < b.Order) { var swap = a; a = b; b = swap; }
@@ -510,18 +520,48 @@ namespace Orbis.Flat
         static readonly Unity.Profiling.ProfilerMarker surveyRoad=new("ORBIS.Visibility.Straighten");
         static readonly Unity.Profiling.ProfilerMarker dropRoute=new("ORBIS.Visibility.ReleaseGraph");
 
+        static int SurveyRadius(WorldData world,int start,int goal)
+        {
+            int width=world.Width,y=start/width;
+            // Very large maps can quantise neighbouring polar points
+            // to the same Int3. Keep the original nearest-node lookup.
+            if(width>2048 && Math.Min(y,world.Height-1-y)<=RoadRadius)return RoadRadius;
+            int dx=Math.Abs(start%width-goal%width);
+            int steps=Math.Min(dx,width-dx)+Math.Abs(y-goal/width);
+            return steps<=RoadRadius/2 ? steps+3 : RoadRadius;
+        }
+
+        partial void ProfileRoadQuery(string stage,int destination);
         public bool TryFindRoad(WorldData world, int start, int goal, out int[] tiles)
         {
             using var route=chooseRoute.Auto();
             tiles = Array.Empty<int>();
             if (disposed || world == null || !world.Walkable(start) || !world.Walkable(goal)) return false;
+            int radius=SurveyRadius(world,start,goal);
             if (roadWorld != world || roadStart != start || roadTerrainRevision != world.EffectiveTerrainRevision
                 || roadTileRevision != world.TileRevision || roadFacts != world.Facts || roadShore != world.GeographicSurface)
-                BuildRoadGraph(world, start);
-            if (!roadNodes.TryGetValue(start, out var a) || !roadNodes.TryGetValue(goal, out var b)) return false;
+                BuildRoadGraph(world,start,radius);
+            else if(radius>roadRadius)BuildRoadGraph(world,start);
+
             ABPath path;
-            using(roadSearch.Auto())
-                if (!TryPath(roadGraph, a, b, out path, roadTraversal)) return false;
+            for(;;)
+            {
+                if (!roadNodes.TryGetValue(start, out var a) || !roadNodes.TryGetValue(goal, out var b)) return false;
+                bool found;
+                ProfileRoadQuery("survey",goal);
+                using(roadSearch.Auto())found=TryPath(roadGraph,a,b,out path,roadTraversal);
+                ProfileRoadQuery("result",goal);
+                // The smaller BFS is an exact prefix of the full survey.
+                // Until the search reaches the rim every neighbour, its
+                // insertion order, cost and traversal rule are unchanged.
+                if(roadRadius==RoadRadius || found && !roadTraversal.VisitedRim)
+                {
+                    if(!found)return false;
+                    break;
+                }
+                if(found)path.Release(this);
+                BuildRoadGraph(world,start);
+            }
             try
             {
                 tiles = new int[path.path.Count];
@@ -533,16 +573,17 @@ namespace Orbis.Flat
             finally { path.Release(this); }
         }
 
-        void BuildRoadGraph(WorldData world, int start)
+        void BuildRoadGraph(WorldData world, int start, int radius=RoadRadius)
         {
             using var measure=roadLattice.Auto();
-            var nextNodes = new Dictionary<int, RoadNode>();
+            int capacity=1+2*radius*(radius+1);
+            var nextNodes = new Dictionary<int, RoadNode>(capacity);
             // Only the nearby pair of settlements needs a road. SphereNeighbor preserves the
             // antimeridian and polar edges while bounding work on a 4096-wide world.
-            var cells = new List<int> { start };
-            var seen = new HashSet<int> { start };
+            var cells = new List<int>(capacity) { start };
+            var seen = new HashSet<int>(capacity) { start };
             int layerStart = 0;
-            for (int distance = 0; distance < RoadRadius; distance++)
+            for (int distance = 0; distance < radius; distance++)
             {
                 int layerEnd = cells.Count;
                 for (int i = layerStart; i < layerEnd; i++)
@@ -553,14 +594,19 @@ namespace Orbis.Flat
                 }
                 layerStart = layerEnd;
             }
+            int firstOuter=int.MaxValue;
             var next = FlatPlanetPathfinder.ReplacePointGraph(engine, roadGraph, graph =>
             {
                 using var populate=populateTiles.Auto();
                 graph.name = "ORBIS overland town road";
-                graph.optimizeForSparseGraph = true;
+                // A small graph only services the two known endpoint
+                // lookups. A linear scan avoids constructing a KD tree.
+                graph.optimizeForSparseGraph = radius==RoadRadius;
                 graph.nodes = new PointNode[cells.Count];
-                foreach (int tile in cells)
+                for(int i=0;i<cells.Count;i++)
                 {
+                    if(i==layerStart && radius<RoadRadius)firstOuter=nextNodes.Count;
+                    int tile=cells[i];
                     if (!SettlementGround.RoadTile(world, tile)) continue;
                     var d = FlatPlanetPathfinder.Direction(world, tile);
                     var position = (Int3)new Vector3((float)d.X * 1000, (float)d.Y * 1000, (float)d.Z * 1000);
@@ -582,7 +628,8 @@ namespace Orbis.Flat
             roadGraph = next;
             // Each synchronous ABPath checks the surveyed shoreline and river banks only on
             // edges it actually explores. Candidate destinations share the results until the graph is released.
-            roadTraversal = new RoadTraversal(world);
+            roadRadius=radius;
+            roadTraversal = new RoadTraversal(world,firstOuter);
             roadNodes = nextNodes;
             roadStart = start; roadWorld = world; roadFacts = world.Facts; roadShore = world.GeographicSurface;
             roadTerrainRevision = world.EffectiveTerrainRevision; roadTileRevision = world.TileRevision;
@@ -615,8 +662,11 @@ namespace Orbis.Flat
                 query.heuristic = Heuristic.Euclidean;
                 query.heuristicScale = .95f;
                 if (resident) ResidentSearchesThisFrame++;
+                ProfileRoadQuery("enqueue",0);
                 AstarPath.StartPath(query);
+                ProfileRoadQuery("await",0);
                 query.BlockUntilCalculated();
+                ProfileRoadQuery("returned",0);
                 if (query.error || query.path == null || query.path.Count == 0
                     || query.path[0] != start || query.path[query.path.Count - 1] != goal) return false;
                 path = query;
