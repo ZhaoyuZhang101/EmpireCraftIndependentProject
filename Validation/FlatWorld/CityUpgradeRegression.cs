@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Orbis.Flat;
+
+internal static class CityUpgradeRegression
+{
+    public static void Run()
+    {
+        int checks=0;
+        void Require(bool ok,string reason)
+        {
+            if(!ok)throw new InvalidOperationException("Upgrade: "+reason);
+            checks++;
+        }
+        var village=new UrbanSurvey(12,1,0,1,570,0,0,CountryTrade.Forest,CityForm.Grid,false);
+        var town=new UrbanSurvey(12,1,2,2,980,1,0,CountryTrade.Forest,CityForm.Grid,false);
+        var prefecture=new UrbanSurvey(12,1,5,4,1510,2,0,CountryTrade.Forest,CityForm.Grid,false);
+        var city=new UrbanSurvey(24,3,16,-1,11371,-1,0,CountryTrade.None,CityForm.Grid,true);
+        var work=new CityUpgradeSchedule(village);
+        var payments=new List<(int wood,int stone)>();
+        bool Pay(int wood,int stone){payments.Add((wood,stone));return true;}
+        work.Request(town);
+        Require(work.Pending && work.Built.SamePlan(village) && work.Phase==0,"demand cannot hand over a finished town");
+        Require(work.Advance(0,Pay)==0 && payments.Count==0,"idle shift issued goods");
+        Require(work.Advance(1000,(w,s)=>false)==0 && work.Phase==0 && !work.Funded,"no supplies should stop the crew");
+        double share=work.TotalWork/CityUpgradeSchedule.Steps;
+        Require(Math.Abs(work.Advance(share*.75,Pay)-share*.75)<1e-9 &&
+            work.Funded && work.Phase==0 && payments.Count==1,"first invoice and fractional work");
+        byte[] Encode(CityUpgradeSchedule w)
+        {
+            using var stream=new MemoryStream();
+            using var writer=new BinaryWriter(stream);
+            w.Write(writer);writer.Flush();return stream.ToArray();
+        }
+        CityUpgradeSchedule Decode(byte[] data)
+        {
+            using var reader=new BinaryReader(new MemoryStream(data));
+            return CityUpgradeSchedule.Read(reader);
+        }
+        var saved=Encode(work);
+        var loaded=Decode(saved);
+        Require(Convert.ToBase64String(Encode(loaded))==Convert.ToBase64String(saved),"schedule did not round trip");
+        Require(work.Advance(share*.25,Pay)>0 && work.Phase==1 && payments.Count==1,"fraction discarded or charged twice");
+        work.Request(prefecture);
+        Require(work.Target.SamePlan(town) && work.Phase==1,"new census tore down an active job");
+        int held=payments.Count;
+        for(int i=2;i<CityUpgradeSchedule.Steps;i++)
+        {
+            work.Advance(share,Pay);
+            Require(work.Phase==i && work.Built.SamePlan(village),"missing phase "+i);
+        }
+        Require(payments.Count>held,"no restocking between foundation and finishing");
+        work.Advance(share,Pay);
+        Require(work.Built.SamePlan(town) && work.Pending && work.Target.SamePlan(prefecture) && work.Phase==0,"queued handoff lost");
+        int invoices=payments.Count;
+        loaded.Request(prefecture);
+        double spent=loaded.Advance(share*(CityUpgradeSchedule.Steps-.75),Pay);
+        Require(Math.Abs(spent-share*(CityUpgradeSchedule.Steps-.75))<1e-8 &&
+            invoices-1==payments.Count-invoices && loaded.Built.SamePlan(work.Built) &&
+            loaded.Target.SamePlan(work.Target) && loaded.Phase==work.Phase,"away shift spent a different bill");
+        loaded.Request(city);
+        loaded.Advance(1e6,Pay);
+        Require(!loaded.Pending && loaded.Built.SamePlan(city) && loaded.Advance(1e6,Pay)==0,"unbounded work after completion");
+        var stopped=new CityUpgradeSchedule(village);stopped.Request(town);
+        int attempts=0;
+        double used=stopped.Advance(1e6,(w,s)=>++attempts==1);
+        Require(attempts==2 && used>0 && used<stopped.TotalWork && !stopped.Funded && stopped.Phase>0,
+            "missing resupply did not stop at a real boundary");
+        stopped=Decode(Encode(stopped));
+        double resumed=stopped.Advance(1e6,Pay);
+        Require(!stopped.Pending && Math.Abs(used+resumed-share*CityUpgradeSchedule.Steps)<1e-8,
+            "lost part of the project at a resupply/save boundary");
+        var corrupt=(byte[])saved.Clone();corrupt[0]^=1;
+        try{Decode(corrupt);Require(false,"accepted bad magic");}catch(InvalidDataException){checks++;}
+        Console.WriteLine($"PASS city upgrade ledger: {checks} checks, {CityUpgradeSchedule.Steps} phases, {invoices} paid lots");
+    }
+}
