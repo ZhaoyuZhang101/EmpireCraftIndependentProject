@@ -276,11 +276,21 @@ namespace Orbis.Flat
             }
 #endif
             var mainRoads=Graph.Edges.FindAll(MainRoadAtGrade);
+            CityParcelIndex bridges=null;
             var sites=new List<(double score,int edge,CityPoint foot,CityPoint outward)>();
             for(int i=0;i<Graph.Edges.Count;i++)
             {
                 var e=Graph.Edges[i];
-                if(!e.Alive || e.Bridge || e.Class==StreetClass.Rail || e.Class==StreetClass.Expressway)continue;
+                if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                if(e.Bridge)
+                {
+                    // The dry ends are part of the surveyed deck too. Do
+                    // not split either abutment to make a level crossing.
+                    (bridges??=new CityParcelIndex()).Strip(Graph.PA(e),Graph.PB(e),
+                        Graph.PavedHalfWidth(e.Class),double.PositiveInfinity);
+                    continue;
+                }
+                if(e.Class==StreetClass.Expressway)continue;
                 var a=Graph.PA(e);var b=Graph.PB(e);
                 double len=CityPoint.Distance(a,b);
                 if(len<8)continue;
@@ -351,14 +361,14 @@ namespace Orbis.Flat
                         var stop=new CityRailTerminal(s.foot,s.outward*side,offset*sign,pass==0);
                         if(CityPoint.Distance(stop.Stop,C)>radius+4 ||
                             corridors!=null && !DryLine(C,stop.Stop) || !PlatformClear(stop))continue;
-                        if(OpenRailway(stop,deferred))return;
+                        if(OpenRailway(stop,bridges,deferred))return;
                     }
                 }
             }
             // A sheltered station must still work in a constrained port.
             // Keep the original ranking if every feasible site is shared.
             if(deferred!=null)foreach(var stop in deferred)
-                if(OpenRailway(stop))return;
+                if(OpenRailway(stop,bridges))return;
             if(corridors is {Length:>0})OpenTunnelStation(radius);
         }
 
@@ -524,9 +534,10 @@ namespace Orbis.Flat
             return false;
         }
 
-        bool OpenRailway(CityRailTerminal stop,List<CityRailTerminal> deferred=null)
+        bool OpenRailway(CityRailTerminal stop,CityParcelIndex bridges=null,List<CityRailTerminal> deferred=null)
         {
             bool Permitted(CityPoint p)=>OpenRailBed(p,stop.Outward);
+            bool ClearBuffer(int side,double at)=>!Graph.InPaving(stop.Crossing+stop.Axis*((at-1)*side),1.72);
             // Only the contiguous alignment containing the platform is built.
             // No detached track on the far shore of a bay or through a ridge.
             double End(int sign)
@@ -535,6 +546,17 @@ namespace Orbis.Flat
                 var shoulder=stop.Outward*2.35;
                 while(d+3<Site.HalfExtent*2 && Permitted(stop.Crossing+stop.Axis*((d+3)*sign)))
                 {
+                    // Test the whole chord, including its swept shoulders.
+                    // Shorten a reversing lead before displacing a station.
+                    if(bridges?.Blocked(stop.Crossing+stop.Axis*(d*sign),
+                       stop.Crossing+stop.Axis*((d+3)*sign),2.35)==true)
+                    {
+                        // Standalone stations have stop blocks on both sides.
+                        // Campaign buffers are placed by Siding below.
+                        if(Site.PassengerCorridors==null)
+                            while(d>=36 && !ClearBuffer(sign,d))d--;
+                        return d;
+                    }
                     // Match OverWater's 1.25 m probes before committing any
                     // nodes. Otherwise it cuts a supposedly continuous lead
                     // in two when it flags the hidden stream as a bridge.
@@ -617,11 +639,10 @@ namespace Orbis.Flat
                 if(maximum<minimum)return 0;
                 double target=Math.Clamp(Math.Max(36,stop.Offset*sign+28),0,maximum);
                 for(double d=target;d>=minimum;d--)
-                    if(Clear(d))return d;
+                    if(ClearBuffer(sign,d))return d;
                 for(double d=Math.Max(target+1,minimum);d<=maximum;d++)
-                    if(Clear(d))return d;
+                    if(ClearBuffer(sign,d))return d;
                 return 0;
-                bool Clear(double d)=>!Graph.InPaving(stop.Crossing+stop.Axis*((d-1)*sign),1.72);
             }
         }
     }

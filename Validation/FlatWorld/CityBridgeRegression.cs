@@ -354,6 +354,47 @@ static class CityBridgeRegression
         }
     }
 
+    // Coastal survey 371. The siding can extend over 350 m east of
+    // this station. Its last dry metres used to split a bridge approach
+    // on the peninsula, replacing the abutment with a four-way junction.
+    static void RailwayAtBridgeLanding(Action<bool,string> check)
+    {
+        const int seed=371/4;
+        var site=new CitySite{Terrain=new CityBoulevardRegression.Peninsula(seed*.47),
+            Seed=27+seed*4243,Form=(CityForm)(seed%3),HalfExtent=1200};
+        site.AddTrunks(.34,.13+Math.PI,-1.28,1.7);
+        var city=new CityGrowth(site);
+        city.Grow(0,600);city.Grow(1,1800);city.Grow(2,6400);city.Grow(3,9800);
+        var g=city.Graph;
+        var audit=new LandingAudit();
+        foreach(int era in new[]{4,5})
+        {
+            city.Grow(era,era==4?19600:27700);
+            var layout=CityLayout.Build(city);
+            layout.FinishApproaches(city);
+            var span=layout.Bridges.Single(d=>d.Marine && d.Class==StreetClass.Arterial);
+            var deck=g.Edges[span.Edge];
+            var rails=g.Edges.Where(e=>e.Alive && e.Class==StreetClass.Rail).ToList();
+            check(city.PassengerTerminal is { Covered:false } && rails.Count>0,
+                "coastal bridge displaced the surface station");
+            audit.Measure(g,span,"peninsula railway");
+            var station=city.PassengerTerminal;
+            bool east=CityPoint.Dot(span.Start-station.Stop,station.Axis)>0;
+            var buffer=station.Stop+station.Axis*(east?station.PositiveReach-1:1-station.NegativeReach);
+            foreach(var road in g.Edges)
+                if(road.Alive && road.Class!=StreetClass.Rail)
+                    check(CityGeometry.SegmentDistance(buffer,g.PA(road),g.PB(road),out _)>=g.PavedHalfWidth(road.Class)+1.72,
+                        $"bridge setback moved a train buffer {buffer} onto road {road.Id}");
+            var roadbed=CityGeometry.Quad((g.PA(deck)+g.PB(deck))*.5,span.Axis,
+                (g.PB(deck)-g.PA(deck)).Length*.5,span.Half);
+            foreach(var rail in rails)
+                check(!CityGeometry.TouchesParcel(g.PA(rail),g.PB(rail),CityStreetGraph.RailHalfWidth,roadbed),
+                    "railway clips a dry bridge landing");
+            Console.WriteLine($"Peninsula E{era} road bridge={deck.Id} degree={g.Degree(deck.A)}/{g.Degree(deck.B)} "+
+                $"rail edges={rails.Count} station={city.Station}");
+        }
+    }
+
     static void GeneratedJunctions(Action<bool,string> check)
     {
         var survey=new LandingAudit();
@@ -411,6 +452,7 @@ static class CityBridgeRegression
         NoScissorFiveWayBridgeHeads(Check);
         InterchangeRouting(Check);
         GeneratedJunctions(Check);
+        RailwayAtBridgeLanding(Check);
         // At atlas resolution a habitable upland hundreds of metres above
         // the seat can still be a gentle hillside. Test east/west wrap, a
         // real escarpment and a deep inlet next to the same dry ground.
