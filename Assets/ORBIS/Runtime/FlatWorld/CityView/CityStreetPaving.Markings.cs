@@ -160,7 +160,7 @@ namespace Orbis.Flat
         {
             internal Road Road;
             internal Road[] Nearby;
-            internal int First,Last,FootwayEnd;
+            internal int First,Last,FootwayEnd,RankA,RankB;
             internal float A,B;
         }
 
@@ -180,6 +180,26 @@ namespace Orbis.Flat
         List<CrossingPlan> pending;
         List<Zebra> stripes;
 
+        const double TrackTolerance=.00001;
+        struct FootwayBlock
+        {
+            double minX,minY,maxX,maxY;
+            internal FootwayBlock(CityPoint point)
+            {
+                minX=maxX=point.X;minY=maxY=point.Y;
+            }
+            internal void Include(CityPoint p)
+            {
+                if(p.X<minX)minX=p.X;
+                if(p.X>maxX)maxX=p.X;
+                if(p.Y<minY)minY=p.Y;
+                if(p.Y>maxY)maxY=p.Y;
+            }
+            internal bool Contains(CityPoint p)=>
+                p.X>=minX-2*TrackTolerance && p.X<=maxX+2*TrackTolerance &&
+                p.Y>=minY-2*TrackTolerance && p.Y<=maxY+2*TrackTolerance;
+        }
+
         sealed class CityWalkComponents
         {
             readonly int[] parent;
@@ -191,7 +211,12 @@ namespace Orbis.Flat
                 for(int i=0;i<walks.Count;i++)
                 {
                     parent[i]=i;
-                    Weld(walks[i].a,i);Weld(walks[i].b,i);
+                    var (a,b,_)=walks[i];
+                    // Adjacent pieces of one kerb share the exact endpoint
+                    // we just welded. Reuse its component without hashing it.
+                    if(i>0 && a.Equals(walks[i-1].b))Join(i,i-1);
+                    else Weld(a,i);
+                    Weld(b,i);
                 }
                 foreach(var (a,b) in crossings)
                     if(nodes.TryGetValue(Key(a),out int first) && nodes.TryGetValue(Key(b),out int last))
@@ -220,10 +245,11 @@ namespace Orbis.Flat
             bool end=r.End.Through && !r.EndMouth;
             if (edge.Class == StreetClass.Lane || r.Finish < Surface.Asphalt ||
                 r.Length<4 && !start && !end) return;
-            float a=start && graph.Degree(edge.A)==2?-1:0,b=end && graph.Degree(edge.B)==2?-1:0;
+            int degreeA=graph.Degree(edge.A),degreeB=graph.Degree(edge.B);
+            float a=start && degreeA==2?-1:0,b=end && degreeB==2?-1:0;
             if(start || end)AssignPitch(graph,edge,r);
-            bool mouthA=r.StartMouth || graph.Degree(edge.A)>=3;
-            bool mouthB=r.EndMouth || graph.Degree(edge.B)>=3;
+            bool mouthA=r.StartMouth || degreeA>=3;
+            bool mouthB=r.EndMouth || degreeB>=3;
             bool Opening(int node)
             {
                 var branch=Branch(graph,edge,node);
@@ -239,12 +265,13 @@ namespace Orbis.Flat
             if (!r.Bridge && !r.Motorway && (surveyA || surveyB))
             {
                 var plan=new CrossingPlan{Road=r,First=vertexStart,Last=vertices.Count,Nearby=nearby.ToArray(),
-                    A=a,B=b,FootwayEnd=Footways.Count};
+                    A=a,B=b,FootwayEnd=Footways.Count,
+                    RankA=degreeA*8+(int)edge.Class,RankB=degreeB*8+(int)edge.Class};
                 (pending??=new()).Add(plan);
                 Paint(r,vertexStart,a,b);
                 if(r.Length<10)return;
-                bool throughA=!r.OpenStart && graph.Degree(edge.A)==2;
-                bool throughB=!r.OpenEnd && graph.Degree(edge.B)==2;
+                bool throughA=!r.OpenStart && degreeA==2;
+                bool throughB=!r.OpenEnd && degreeB==2;
                 if(surveyA)a=Crossing(r,nearby,sidewalkStart,false,0,r.StartMouth && throughB,plan:plan);
                 if(surveyB)b=Crossing(r,nearby,sidewalkStart,true,0,r.EndMouth && throughA,plan:plan);
                 // A primary street often has a short link between the last
@@ -274,15 +301,12 @@ namespace Orbis.Flat
             if(stripes!=null)
             {
                 var links=new CityWalkComponents(Footways,Crossings);
+                const int blockSize=16;
+                FootwayBlock[] blocks=null;
+                int indexed=0;
                 var survey=new CityCrossingSurvey(g,layout,parcels);
                 var spacing=new CityCrossingSpacing(g);
-                int Rank(Zebra z)
-                {
-                    var road=z.Plan.Road;var e=g.Edges[road.Id];
-                    int node=z.FromB?e.B:e.A;
-                    int degree=g.Degree(node);
-                    return degree*8+(int)e.Class;
-                }
+                static int Rank(Zebra z)=>z.FromB?z.Plan.RankB:z.Plan.RankA;
                 stripes.Sort((x,y)=>
                 {
                     int c=Rank(y).CompareTo(Rank(x));
@@ -319,7 +343,32 @@ namespace Orbis.Flat
                 bool OnTrack(int i,CityPoint point)
                 {
                     var (a,b,_)=Footways[i];
-                    return CityGeometry.SegmentDistance(point,a,b,out _)<.00001;
+                    return CityGeometry.SegmentDistance(point,a,b,out _)<TrackTolerance;
+                }
+                // Cuts may move a candidate onto a later piece of the same
+                // walk. Reject distant groups but preserve TrackAt's order
+                // across overlapping walks and pieces appended by earlier cuts.
+                int FindWalk(int original,CityPoint point,int first)
+                {
+                    if(OnTrack(original,point))return original;
+                    // Each accepted stripe adds at most two pieces.
+                    blocks??=new FootwayBlock[(Footways.Count+2*stripes.Count+blockSize-1)/blockSize];
+                    for(;indexed<Footways.Count;indexed++)
+                    {
+                        var (a,b,_)=Footways[indexed];
+                        ref var box=ref blocks[indexed/blockSize];
+                        if(indexed%blockSize==0)box=new FootwayBlock(a);
+                        else box.Include(a);
+                        box.Include(b);
+                    }
+                    for(int n=first/blockSize;n*blockSize<indexed;n++)
+                    {
+                        if(!blocks[n].Contains(point))continue;
+                        int last=Math.Min(indexed,(n+1)*blockSize);
+                        for(int i=Math.Max(first,n*blockSize);i<last;i++)
+                            if(OnTrack(i,point))return i;
+                    }
+                    return -1;
                 }
                 bool Place(Zebra z)
                 {
@@ -330,13 +379,16 @@ namespace Orbis.Flat
                     if(e.Class is StreetClass.Arterial or StreetClass.Trunk &&
                        (!survey.HasCrossingDestination(e,centre,road.L) ||
                         !survey.HasCrossingDestination(e,centre,road.L*-1)))return false;
-                    int i=OnTrack(z.I,z.Left)?z.I:TrackAt(z.Left,p.FootwayEnd);
-                    int j=OnTrack(z.J,z.Right)?z.J:TrackAt(z.Right,p.FootwayEnd);
+                    int i=FindWalk(z.I,z.Left,p.FootwayEnd);
+                    int j=FindWalk(z.J,z.Right,p.FootwayEnd);
                     if(i<0 || j<0 || i==j)return false;
                     var pitch=(measure??=new()).Get(g,e);
                     if(!spacing.TryAdd(e,centre,pitch.From,pitch.To))return false;
                     links.Join(z.I,z.J);
                     Cut(i,z.Left);Cut(j,z.Right);Crossings.Add((z.Left,z.Right));
+                    // The new endpoint can be just off the original line.
+                    if(i<indexed)blocks[i/blockSize].Include(z.Left);
+                    if(j<indexed)blocks[j/blockSize].Include(z.Right);
                     if(z.FromB)p.B=z.Distance;else p.A=z.Distance;
                     return true;
                 }
@@ -441,7 +493,7 @@ namespace Orbis.Flat
             for (int i=first; i<Footways.Count; i++)
             {
                 var (a,b,_) = Footways[i];
-                if (CityGeometry.SegmentDistance(p,a,b,out _) < .00001) return i;
+                if (CityGeometry.SegmentDistance(p,a,b,out _) < TrackTolerance) return i;
             }
             return -1;
         }
@@ -449,7 +501,7 @@ namespace Orbis.Flat
         void Cut(int i, CityPoint p)
         {
             var (a,b,room) = Footways[i];
-            if (CityPoint.Distance(a,p)<.00001 || CityPoint.Distance(b,p)<.00001) return;
+            if (CityPoint.Distance(a,p)<TrackTolerance || CityPoint.Distance(b,p)<TrackTolerance) return;
             Footways[i]=(a,p,room);
             Footways.Add((p,b,room));
         }
