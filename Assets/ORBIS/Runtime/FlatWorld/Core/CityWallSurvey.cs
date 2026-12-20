@@ -233,6 +233,10 @@ namespace Orbis.Flat
                     if(request.WaterGate && Math.Min(d,Length-d)<=radius+.001){waterGate=true;break;}
                 }
                 bool compact=waterGate || width>(Timber?9:13);
+                // A single grazing street can cross the same dry headland
+                // twice. A merged opening would span the water in between.
+                if(!DryThreshold(left,right,terrain) &&
+                    BankWickets(streets,terrain,requests,cuts,i,waterGate))continue;
                 for(int j=0;j<cuts.Count && !compact;j++)
                 {
                     if(j==i)continue;
@@ -326,7 +330,8 @@ namespace Orbis.Flat
                 }
                 return true;
             }
-            bool Fits(double depth,double half)=>Aperture(oldCentre,oldAlong,depth,out var lo,out var hi) &&
+            bool Fits(double depth,double half)=>DryThreshold(left,right,terrain) &&
+                Aperture(oldCentre,oldAlong,depth,out var lo,out var hi) &&
                 lo>=-half && hi<=half && AcrossStreet(left,right);
             double pier=Timber?.94:1.8;
             if(!compact && !Timber && Fits(3.8,width*.5))return true;

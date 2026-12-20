@@ -205,9 +205,18 @@ namespace Orbis.Flat
                 {
                     var door=Portals[index];
                     var half=door.Along*(door.Width*.5);
-                    Append(At(door.Station-door.HalfArc),door.Centre-half,-1);
+                    // Two compact wickets share the dry return between
+                    // their inner piers when their reserved arcs touch.
+                    int prev=(index+Portals.Count-1)%Portals.Count;
+                    int next=(index+1)%Portals.Count;
+                    bool Shares(Portal a,Portal b)=>
+                        Math.Abs(Wrap(b.Station-a.Station)-a.HalfArc-b.HalfArc)<1e-6;
+                    var prior=Portals[prev];
+                    var tie=Shares(prior,door)?prior.Centre+prior.Along*(prior.Width*.5):
+                        At(door.Station-door.HalfArc);
+                    Append(tie,door.Centre-half,-1);
                     Append(door.Centre-half,door.Centre+half,index);
-                    Append(door.Centre+half,At(door.Station+door.HalfArc),-1);
+                    if(!Shares(door,Portals[next]))Append(door.Centre+half,At(door.Station+door.HalfArc),-1);
                 }
                 previous=index;
             }

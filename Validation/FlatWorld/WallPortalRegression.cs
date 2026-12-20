@@ -586,6 +586,59 @@ internal static class WallPortalRegression
         }
     }
 
+    // Four-metre coastal samples and the grazing Street from the archived
+    // radial district #66. The original wall is dry; a 23.95 m chord joining
+    // its two openings crosses both isolated wet pixels in the creek.
+    sealed class LegacyInlet : ICityGroundLimits
+    {
+        static readonly CityPoint[] water={new(-54,-126),new(-46,-122),new(-42,-118),
+            new(-38,-114),new(-34,-110)};
+        public bool IsWater(double x,double y)
+        {
+            double weight=0;
+            foreach(var p in water)
+                weight+=Math.Max(0,1-Math.Abs(x-p.X)/4)*Math.Max(0,1-Math.Abs(y-p.Y)/4);
+            return weight>=.5;
+        }
+        public bool IsSteep(double x,double y)=>false;
+        public bool StopRoad(double x,double y)=>IsWater(x,y);
+    }
+
+    static void LegacyCurtain66()
+    {
+        foreach(bool reversed in new[]{false,true})
+        {
+            var land=new LegacyInlet();
+            var city=new CityGrowth(new CitySite{Terrain=land,HalfExtent=360,Centre=new CityPoint(-60,-149)}){Era=2};
+            var outline=new List<CityPoint>{new(-28.6,-112.06),new(-37.51,-121.58),new(-48.54,-129.84),
+                new(-57.89,-129.18),new(-57.89,-123.57),new(-44.9,-114.9),new(-36.33,-102.49),
+                new(-38,-86),new(-85,-84),new(-88,-167),new(16,-166),new(19,-81)};
+            if(reversed)outline.Reverse();
+            city.Walls.Add(new CityWall{Outline=outline,Era=2});
+            var g=city.Graph;g.PlanEra=2;
+            var a=new CityPoint(-57.79,-135.04);var b=new CityPoint(-29.09,-116.83);
+            g.Insert(a,b,StreetClass.Street,2);
+            var bytes=g.Encode();
+            var ring=CityStreetWallPlan.Build(city).Single();
+            Check(ring.Portals.Count==2 && ring.Portals.All(p=>p.Compact && p.Width>6 && p.Width<8),
+                "legacy #66 merged a pair of waterfront gates");
+            Check(ring.Portals.SequenceEqual(CityStreetWallPlan.OuterPortals(city)) &&
+                bytes.SequenceEqual(g.Encode()),"coastal opening moved the road or map");
+            Check(!ring.Blocks(a,b,0,null) && ring.Blocks(a,b,15,null),"legacy #66 open or closed gate");
+            foreach(var span in ring.Spans)
+            {
+                int steps=(int)Math.Ceiling(span.Length*8);
+                bool dry=true;
+                for(int i=0;i<=steps;i++)
+                {
+                    var p=CityPoint.Lerp(span.A,span.B,(double)i/steps);
+                    if(land.IsWater(p.X,p.Y))dry=false;
+                }
+                Check(dry,$"legacy #66 submerged curtain {span.A} to {span.B}");
+            }
+        }
+    }
+
     static void Sample(int seed)
     {
         int era=(seed/4)%4;
@@ -711,6 +764,7 @@ internal static class WallPortalRegression
         BentLane();
         Corners();
         Shoreline();
+        LegacyCurtain66();
         int count=args.Length>1 && int.TryParse(args[1],out int n)?Math.Max(0,n):128;
         for(int i=1;i<=count;i++) Sample(i);
         Console.WriteLine($"Wall portals towns={cities} walls={walls} gates={gates} crossings={crossings} " +
