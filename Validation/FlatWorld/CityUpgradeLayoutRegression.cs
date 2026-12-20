@@ -92,6 +92,7 @@ internal static class CityUpgradeLayoutRegression
             }
             var founded=Build(0,grant.Length);
             Check(founded.layout.Facilities.Count==grant.Length,"incomplete civic address fixture");
+            Check(Build(0,3).city.Graph.Encode().SequenceEqual(founded.city.Graph.Encode()),"a municipal permit altered the operating graph");
             var prior=Houses(founded.layout).Where(b=>b.Kind==CityBuildingKind.Longhouse).ToArray();
             var homesites=Houses(founded.layout).Where(b=>b.Kind==CityBuildingKind.Hut || b.Kind==CityBuildingKind.House).ToArray();
             Check(homesites.Length>3,"no original homes");

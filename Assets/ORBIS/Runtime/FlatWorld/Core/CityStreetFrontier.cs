@@ -29,6 +29,7 @@ namespace Orbis.Flat
             var g=city.Graph;
             var centre=city.Site.Centre;
             var targets=new List<(CityPoint p,double radius)>();
+            city.Origins?.AddFrontages(targets);
             foreach(var wall in city.Walls)
             {
                 if(wall.Demolished)continue;
@@ -40,7 +41,8 @@ namespace Orbis.Flat
                     foreach(var p in lot.Outline)targets.Add((p,12));
                 if(lot.Zone==CityZone.Tribe && !lot.Frontage)continue;
                 foreach(var b in lot.Buildings)
-                    if(b.Kind!=CityBuildingKind.FishingBoat)
+                    if(b.Kind!=CityBuildingKind.FishingBoat &&
+                        (city.Origins==null || b.Facility==null || b.Facility.Survey.HasValue))
                         targets.Add((b.Centre,Math.Max(b.Width,b.Depth)*.5+10));
             }
             // Modern plans are unaffected. Keep a hamlet's physical lane to

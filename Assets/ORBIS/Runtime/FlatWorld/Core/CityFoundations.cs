@@ -44,6 +44,16 @@ namespace Orbis.Flat
             }
         }
 
+        // Cap streets at the planned civic entrances from day one. A
+        // market permit or a cottage must not extend a paid road overnight.
+        internal void AddFrontages(List<(CityPoint p,double radius)> targets)
+        {
+            foreach(var b in civic.Values)
+                if(b.Kind is CityBuildingKind.TownCentre or CityBuildingKind.FarmGranary or
+                    CityBuildingKind.TimberYard or CityBuildingKind.TradeMarket or CityBuildingKind.Watchtower)
+                    targets.Add((b.Centre,Math.Max(b.Width,b.Depth)*.5+10));
+        }
+
         internal bool Has(CityBuildingKind kind)=>civic.ContainsKey(kind);
         internal bool Lookup(CityFacility f,out CityBuilding building)
         {
