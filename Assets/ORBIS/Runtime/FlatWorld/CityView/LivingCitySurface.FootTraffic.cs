@@ -465,7 +465,12 @@ namespace Orbis.Flat
                         residents[i].Route==residents[j].Route && residents[i].Route.HasPassingRoom &&
                         Mathf.Abs(other.Travel-me.Travel)<2*headway;
                     float lateral=d.x*me.Direction.y-d.y*me.Direction.x;
-                    if(!followBend && Mathf.Abs(lateral)>=.385f)continue;
+                    // Several routes converge on the same signal. While the
+                    // head of that queue waits, reserve shoulder room across
+                    // adjacent tracks too. Keep the opposite stream moving.
+                    bool waitingLine=!me.Crossing && !other.Walking && other.CanQueue &&
+                        !other.Crossing && alignment>.73f && !other.Door;
+                    if(!followBend && Mathf.Abs(lateral)>=(waitingLine?.78f:.385f))continue;
                     if(!followBend && !other.Walking && !turningAcross && (!other.CanQueue || other.Waited>me.Waited ||
                        other.Waited==me.Waited && j<i))
                     {
@@ -519,9 +524,10 @@ namespace Orbis.Flat
                         // If a doorway opens directly into a queue, the front
                         // occupant can take a short step into their spare room.
                         // Never teleport, push backward or cross a red signal.
-                        if(pressed && gap>.64f)
+                        float reserve=stopped && !me.Door?.91f:.58f;
+                        if(pressed && gap>reserve+.06f)
                         {
-                            float pace=Mathf.Min(.70f,(gap-.58f)/streetDelta);
+                            float pace=Mathf.Min(.70f,(gap-reserve)/streetDelta);
                             delay=Mathf.Min(delay,Mathf.Max(0,1-pace/stride));
                         }
                         else if(stopped){me.Held=true;delay=1f;}

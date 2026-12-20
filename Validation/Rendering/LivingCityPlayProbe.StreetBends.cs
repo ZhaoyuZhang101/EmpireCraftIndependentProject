@@ -246,6 +246,30 @@ namespace Orbis.Flat
                     sideStreets++;
                 }
             }
+            // Captured gate and facing alley geometry of the coastal #9
+            // district. Both sides must be reachable through marked links.
+            foreach(bool reverse in new[]{true,false})
+            {
+                var block9=new CityGrowth(new CitySite{HalfExtent=300,Seed=9,Terrain=new BendGround()}){Era=5};
+                var roads=block9.Graph;
+                var gate=new CityPoint(67.857285414,-165.076348839);
+                var landing=new CityPoint(88.392998295,-163.266559151);
+                void Add(CityPoint a,CityPoint b,StreetClass kind,byte era)=>
+                    roads.Insert(reverse?b:a,reverse?a:b,kind,era);
+                Add(gate,new CityPoint(68.617824535,-174.221572941),StreetClass.Arterial,2);
+                Add(new CityPoint(67.969237644,-138.107131236),gate,StreetClass.Arterial,2);
+                Add(new CityPoint(91.730056838,-192.207184953),landing,StreetClass.Lane,2);
+                Add(landing,new CityPoint(85.500410366,-138.180602835),StreetClass.Lane,2);
+                Add(landing,gate,StreetClass.Lane,3);
+                var sheet=Bake(block9,new CityLayout(),gate,76);
+                var links=new CityWalkComponents(sheet.Footways,sheet.Crossings);
+                int PointAt(CityPoint p)=>Enumerable.Range(0,sheet.Footways.Count)
+                    .OrderBy(i=>CityGeometry.SegmentDistance(p,sheet.Footways[i].a,sheet.Footways[i].b,out _)).First();
+                int entrance=PointAt(new CityPoint(78.01,-161.87));
+                int farKerb=PointAt(new CityPoint(90.69,-163.00));
+                Check(sheet.Crossings.Count==2 && entrance!=farKerb && links.Joined(entrance,farKerb),
+                    "coastal alley loses the far sidewalk at a T");
+            }
             var waterfront=new CityGrowth(new CitySite{HalfExtent=300,Seed=28,Terrain=new BendGround()}){Era=5};
             var graphWater=waterfront.Graph;
             graphWater.Insert(new CityPoint(-135,0),new CityPoint(135,0),StreetClass.Arterial,5);

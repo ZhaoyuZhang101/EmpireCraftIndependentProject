@@ -96,20 +96,40 @@ namespace Orbis.Flat
         void LaneMouth(CityStreetGraph graph,Road r,List<Road> nearby,int first,int start)
         {
             if(r.Length<10 || r.Half-r.Walk<1)return;
+            var edge=graph.Edges[r.Id];
             bool MeetsStreet(int node)
             {
                 if(graph.Degree(node)<3)return false;
                 bool found=false;
+                StreetEdge other=null,spur=null;
+                var along=(graph.P(node==edge.A?edge.B:edge.A)-graph.P(node)).Normalized;
                 foreach(int id in graph.Nodes[node].Edges)
                 {
                     var e=graph.Edges[id];
                     if(!e.Alive || e.Id==r.Id)continue;
                     if(e.Class>=StreetClass.Expressway || e.Bridge)return false;
                     if(e.Class>StreetClass.Lane)found=true;
+                    var v=graph.P(e.A==node?e.B:e.A)-graph.P(node);
+                    if(CityPoint.Dot(along,v.Normalized)<-.9)other=e;else spur=e;
                 }
-                return found;
+                if(found)return true;
+                // A narrow approach to the avenue can meet a second pair
+                // of alleys in a T. The far sidewalk otherwise has no way
+                // back to the ring. Mark one dry threshold on the longer
+                // through arm, using real clipped walk edges as usual.
+                if(other==null || spur==null || graph.Degree(node)!=3)return false;
+                double length=(graph.PB(other)-graph.PA(other)).Length;
+                if(length>r.Length || length==r.Length && other.Id<r.Id)return false;
+                int mouth=spur.A==node?spur.B:spur.A;
+                if((graph.P(node)-graph.P(mouth)).Length>120)return false;
+                foreach(int id in graph.Nodes[mouth].Edges)
+                {
+                    var avenue=graph.Edges[id];
+                    if(avenue.Alive && !avenue.Bridge && avenue.Class>=StreetClass.Arterial &&
+                       avenue.Class<StreetClass.Expressway)return true;
+                }
+                return false;
             }
-            var edge=graph.Edges[r.Id];
             float a=MeetsStreet(edge.A)?Crossing(r,nearby,first,false,0,false):0;
             float b=MeetsStreet(edge.B)?Crossing(r,nearby,first,true,a,false):0;
             if(a==0 && b==0)return;

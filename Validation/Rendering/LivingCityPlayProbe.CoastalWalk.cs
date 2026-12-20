@@ -80,6 +80,7 @@ namespace Orbis.Flat
         {
             var view=demo.Streets;
             var plan=view.Plan;
+            WriteCase(view.Site,plan);
             var g=plan.City.Graph;
             int gate=g.FindNode(new CityPoint(4.09,16.80),.12),landing=g.FindNode(new CityPoint(5.99,24.61),.12);
             bool archived=view.Site.Key==55 && gate>=0 && landing>=0;
@@ -120,6 +121,17 @@ namespace Orbis.Flat
             bool connected=seen.Any(v=>(new CityPoint(v.x,v.y)-stop).Length<8 &&
                 CityPoint.Dot(new CityPoint(v.x,v.y)-end,direction)>0);
             Report($"COAST WALK site={view.Site.Key} gate={start} landing={end} welded={links.Count} origins={origins} reachable={seen.Count}");
+            using(var stream=new StreamWriter(Path.Combine(Folder,"shore-walk.tsv")))
+            {
+                stream.WriteLine("aX\taY\tbX\tbY\treachable");
+                foreach(var (a,b) in view.ValidationPedestrianPaths.ValidationWalkEdges())
+                    if(CityGeometry.SegmentDistance(new CityPoint(a.x,a.y),start,end,out _)<60 ||
+                       CityGeometry.SegmentDistance(new CityPoint(b.x,b.y),start,end,out _)<60)
+                        stream.WriteLine(System.FormattableString.Invariant($"{a.x:R}\t{a.y:R}\t{b.x:R}\t{b.y:R}\t{seen.Contains(a)}"));
+            }
+            File.WriteAllBytes(Path.Combine(Folder,"shore-roads.bin"),g.Encode());
+            foreach(var e in paths)
+                Report($"SHORE ARM #{e.Id} {g.PA(e)}->{g.PB(e)}");
             Check(origins>0 && connected && seen.Count>origins,"two-way pedestrian route lost at the shore");
             const int size=640;
             var map=CityMapRaster.Render(plan.City,plan.Layout,size,51,true,windowCentre:g.P(gate));
