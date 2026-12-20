@@ -19,7 +19,12 @@ namespace Orbis.Flat
         {
             1=>0x217c71, 2=>0xbb7c29, 3=>0x406899,_=>0xb94030
         };
-        internal static Mesh Build(CityPlazaPart part,int era,int dye,bool detail)
+        internal static Mesh Build(CityPlazaPart part,int era,int dye,bool detail)=>
+            Upload(Prepare(part,era,dye,detail),part);
+
+        internal static Mesh Upload(CityStreetCraft draft,CityPlazaPart part)=>draft.Finish("Plaza · "+part);
+
+        internal static CityStreetCraft Prepare(CityPlazaPart part,int era,int dye,bool detail)
         {
             var p=new CityStreetCraft();
             int paint=Paint(dye);
@@ -47,7 +52,7 @@ namespace Orbis.Flat
                 case CityPlazaPart.LaundryEnd: case CityPlazaPart.CornerSign: case CityPlazaPart.CornerLamp:
                     Facade(p,part,era,paint,detail);break;
             }
-            return p.Finish("Plaza · "+part);
+            return p;
         }
 
         // Local +Z is the customer's side. The base, opening roller and

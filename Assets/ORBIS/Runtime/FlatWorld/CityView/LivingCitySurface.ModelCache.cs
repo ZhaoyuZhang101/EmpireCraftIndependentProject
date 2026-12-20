@@ -39,7 +39,15 @@ namespace Orbis.Flat
             readonly bool detail;
             CityStreetHouses.Draft home;
             CityStreetCraft service;
+            readonly (CityPlazaPart part,int period,int dye,bool close)? plaza;
             internal bool House=>slot>=0;
+            internal bool Plaza=>plaza.HasValue;
+
+            internal EntranceModel(CityPlazaPart part,int period,int dye,bool close)
+            {
+                slot=-1;
+                plaza=(part,period,dye,close);
+            }
 
             internal EntranceModel(string family,CityBuildingKind kind,int era,int variant,bool detail,int slot)
             {
@@ -50,12 +58,14 @@ namespace Orbis.Flat
             internal void Prepare()
             {
                 if(House)home=new CityStreetHouses.Draft(family,era,kind,variant,detail);
+                else if(plaza is { } p)service=CityPlazaArt.Prepare(p.part,p.period,p.dye,p.close);
                 else service=CityAmenityArt.Prepare(kind,variant,era,detail);
             }
 
             internal Mesh Publish(ModelBank bank)
             {
                 if(House)return bank.Houses[slot]=home.Upload();
+                if(plaza is { } p)return bank.Plaza[p]=CityPlazaArt.Upload(service,p.part);
                 return bank.Amenities[(kind,era,variant,detail)]=CityAmenityArt.Upload(service,kind,variant,era,detail);
             }
 
@@ -76,7 +86,7 @@ namespace Orbis.Flat
             return previousArt;
         }
 
-        sealed class EntranceArt
+        sealed partial class EntranceArt
         {
             internal const int Limit=72;
             internal readonly CityStreetFrame View;
@@ -111,15 +121,17 @@ namespace Orbis.Flat
             // A direct zoom has an exact projected size. A regional scroll
             // may next show either the street overview or the close façades.
             // Bound both the number of addresses tested and the model count.
-            internal EntranceModel Next(CityViewResult next)
+            internal EntranceModel Next(Approach job)
             {
+                var next=job.Plan;
                 var lots=next.Layout.Lots;
                 for(int n=0;n<256;n++)
                 {
                     if(Count>=Limit){Done=true;return null;}
                     if(Lot>=lots.Count)
                     {
-                        if(!Regional || Detail){Done=true;return null;}
+                        if(!Regional)return NextPlaza(job,Math.Min(128,256-n));
+                        if(Detail){Done=true;return null;}
                         Lot=Building=0;
                         Detail=true;
                         continue;
@@ -191,10 +203,10 @@ namespace Orbis.Flat
                     return;
                 }
                 BuiltModel();
-                TraceEntrance(job.Key,part.House?"house":"service",mesh,started);
+                TraceEntrance(job.Key,part.House?"house":part.Plaza?"plaza":"service",mesh,started);
                 if(Time.realtimeSinceStartupAsDouble-started>.00035)return;
             }
-            var draft=art.Next(job.Plan);
+            var draft=art.Next(job);
             if(draft==null)return;
             art.Draft=draft;
             art.Work=Task.Run(draft.Prepare);

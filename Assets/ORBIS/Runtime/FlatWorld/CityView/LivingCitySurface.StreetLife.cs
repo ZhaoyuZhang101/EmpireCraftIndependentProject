@@ -120,10 +120,7 @@ namespace Orbis.Flat
             int era=district.plan.Era;
             if(era<1)return false;
             uint seed=yard.Variant;
-            bool stall=kind==CityYardKind.Stall;
-            bool cafe=stall && era>=2 && (seed>>7)%5<2;
-            bool water=era>=2 && (kind==CityYardKind.Well && (era>=4 || seed%3==0) ||
-                kind==CityYardKind.Bench && (seed>>12)%4==0);
+            var (stall,cafe,water,period,dye)=PlazaLayout(kind,era,seed);
             if(!water && !stall && kind!=CityYardKind.Bench && kind!=CityYardKind.Well)return false;
             var q=Alignment(yard.Axis);
             if(district==this && scale>.92f && frame.PixelsPerMetre>=11 &&
@@ -131,7 +128,6 @@ namespace Orbis.Flat
                 AddRoost(pos,q,seed,(float)yard.Radius*scale,water,stall,cafe);
             if(!stall && !water)return false;
             var basis=Matrix4x4.TRS(pos,q,new Vector3(scale,1,scale));
-            int period=era>=5?5:era>=4?4:era>=2?2:1;
             if(water)
             {
                 district.Enqueue(PlazaModel(PlazaPart.Fountain,period>=5?5:2,0,close),basis);
@@ -159,7 +155,6 @@ namespace Orbis.Flat
 #endif
                 return true;
             }
-            int dye=period==1 ? 0:(int)(seed>>19)%4;
             float open=StallOpening(seed);
             float spread=open*plaza.Canopy;
             bool active=open>.85f && spread>.72f;
