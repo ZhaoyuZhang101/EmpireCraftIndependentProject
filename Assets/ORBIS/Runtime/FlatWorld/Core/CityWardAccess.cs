@@ -11,7 +11,7 @@ namespace Orbis.Flat
         // Give it one public access, preserving its yards, the old street
         // centre lines and all municipal limits. Joining components cannot
         // enclose a new block or require an existing lot to be subdivided.
-        int ConnectOccupiedWards(CityGrowth city,CityParcelIndex property,int[] district,int main)
+        int ConnectOccupiedWards(CityGrowth city,CityParcelIndex property,int[] district,int main,bool draft)
         {
             if(city.Site.Terrain==null || city.Walls.Count==0)return 0;
             foreach(var wall in city.Walls)if(!wall.Demolished)return 0;
@@ -46,6 +46,25 @@ namespace Orbis.Flat
                 group.Add(n);
             }
 
+            // Before sale, an isolated grid can use the same clearance
+            // survey as an occupied block. Never withdraw a published
+            // street, a foundation, a rail connection or a bridge.
+            if(draft)pending.RemoveAll(group=>!Proposed(group));
+            bool Proposed(List<int> group)
+            {
+                foreach(int n in group)
+                foreach(int id in g.Nodes[n].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive)continue;
+                    if(e.Era<4 || e.Born!=g.Generation || e.Bridge ||
+                       e.Class==StreetClass.Rail || e.Class==StreetClass.Trunk)return false;
+                    if(e.A==n && (g.Reserves?.Blocked(g.PA(e),g.PB(e),g.PavedHalfWidth(e.Class)+1)==true ||
+                       CityGeometry.SegmentDistance(city.Site.Centre,g.PA(e),g.PB(e),out _)<32))return false;
+                }
+                return true;
+            }
+
             // Try the next block again if we just opened its closest street.
             // Node IDs added by a new T always belong to the main network.
             int joins=0;
@@ -56,13 +75,19 @@ namespace Orbis.Flat
                 foreach(var group in pending)
                 {
                     if(group.Count==0)continue;
-                    double reach=AccessReach(group);
+                    double reach=draft?WardReach+28:AccessReach(group);
                     if(reach==0 || !Join(group,reach))continue;
                     foreach(int n in group)district[n]=main;
                     group.Clear();
                     linked=true;joins++;
                 }
             }while(linked && joins<pending.Count);
+            // An unconnected drawing is not a usable building plot. Leave
+            // it for a later survey before any frontage has been assigned.
+            if(draft)
+                foreach(var group in pending)
+                foreach(int n in group)
+                foreach(int id in g.Nodes[n].Edges)g.Edges[id].Alive=false;
             return joins;
 
             double AccessReach(List<int> group)

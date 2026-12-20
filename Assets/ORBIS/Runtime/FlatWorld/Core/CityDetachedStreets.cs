@@ -5,6 +5,17 @@ namespace Orbis.Flat
 {
     public sealed partial class CityGrowth
     {
+        // A new industrial grid must acquire its approach before the next
+        // ring road is laid across it and before a builder can buy a lot.
+        // Only the current, unpublished survey can be deferred here.
+        internal void ConnectNewDistricts()
+        {
+            if(Era<4 || Site.FoundingSizes==null || Site.UnwalledVillage || Site.Twins.Length!=0 ||
+               Graph.Survey==null || Walls.Count==0 || Contracts!=null)return;
+            foreach(var wall in Walls)if(!wall.Demolished)return;
+            CityLayout.SurveyNewDistricts(this);
+        }
+
         // Work backwards from a physical street tip. A row of split edges
         // at a bend is a single branch, not a series of expendable stubs.
         internal int PruneConnectedStubs(CityParcelIndex property=null,bool extend=true)
@@ -111,7 +122,13 @@ namespace Orbis.Flat
         // winding lane can even have several bends before reaching a rail
         // crossing. The number of junctions doesn't prove either has access.
         // Finish at publication time, after the bridge and address surveys.
-        int RetireDetachedStreets(CityGrowth city,CityParcelIndex property,out bool unjoined)
+        internal static void SurveyNewDistricts(CityGrowth city)
+        {
+            var draft=new CityLayout();
+            draft.RetireDetachedStreets(city,new CityParcelIndex(),out _,true);
+        }
+
+        int RetireDetachedStreets(CityGrowth city,CityParcelIndex property,out bool unjoined,bool draft=false)
         {
             unjoined=false;
             if(city.Site.Twins.Length!=0)return 0;
@@ -127,7 +144,7 @@ namespace Orbis.Flat
                 nodes.Clear();parts.Clear();
                 int label=first.A+1;
                 district[first.A]=label;nodes.Add(first.A);
-                bool keep=false,newGrid=true;
+                bool keep=draft,newGrid=true;
                 double length=0;
                 for(int i=0;i<nodes.Count;i++)
                 {
@@ -202,7 +219,7 @@ namespace Orbis.Flat
             }
             if(retained>1 && largest>=3)
             {
-                int joined=ConnectOccupiedWards(city,property,district,main);
+                int joined=ConnectOccupiedWards(city,property,district,main,draft);
                 unjoined=joined<retained-1;
                 return retired+joined;
             }

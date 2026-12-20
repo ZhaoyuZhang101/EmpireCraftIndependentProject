@@ -219,6 +219,7 @@ namespace Orbis.Flat
                 }
                 ReserveWorkingQuay();
                 ReconnectTunnelEntrance();
+                ConnectNewDistricts();
             }
             RestampUrban();
             if(Themed)
