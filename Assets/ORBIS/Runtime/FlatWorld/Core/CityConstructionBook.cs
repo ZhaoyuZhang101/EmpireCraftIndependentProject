@@ -3,6 +3,22 @@ using System.Collections.Generic;
 
 namespace Orbis.Flat
 {
+    // Paid orders are packed for the census. Their owners keep the
+    // original ledger and slot even when an earlier parcel is funded.
+    public enum CityContractLedger : byte { None, Core, Expansion, Reclaimed, Modern }
+
+    public readonly struct CityContractSource
+    {
+        public readonly CityContractLedger Ledger;
+        public readonly int Town, Slot;
+
+        public CityContractSource(CityContractLedger ledger,int town,int slot)
+        { Ledger=ledger;Town=town;Slot=slot; }
+
+        public long Job => Ledger==CityContractLedger.None ? 0 :
+            unchecked((long)CityRng.Hash((uint)Town,Slot+1L,-(long)Ledger))|1;
+    }
+
     // Snapshot the paid works on the game thread. Only value types cross into map painting.
     public readonly struct CityContract
     {
@@ -10,10 +26,14 @@ namespace Orbis.Flat
         // Zero is finished. Values 1..3 are the three visible construction phases.
         public readonly int Construction;
         internal readonly bool Reserved;
+        public readonly CityContractSource Source;
         public CityContract(CityBuildingKind kind, int construction = 0, bool reserved = false)
+            : this(kind,construction,reserved,default) { }
+        public CityContract(CityBuildingKind kind,int construction,bool reserved,CityContractSource source)
         {
             Kind = kind;
             Reserved = reserved;
+            Source = source;
             Construction = Math.Min(3, Math.Max(0, construction));
         }
     }
@@ -47,6 +67,8 @@ namespace Orbis.Flat
             {
                 var order = survey[i] = contracts[i];
                 hash = unchecked(hash * 397 + 8 * (int)order.Kind + (order.Reserved ? 4 : order.Construction));
+                if(order.Source.Ledger!=CityContractLedger.None)
+                    hash=unchecked(hash*397+order.Source.Job);
                 if (order.Reserved) continue;
                 works[next++]=order;
                 if (order.Construction == 0) Finished++;
@@ -246,7 +268,8 @@ namespace Orbis.Flat
                             if(!free)continue;
                             found=new CityBuilding { Kind=order.Kind, Centre=centre, Axis=axis, Width=w, Depth=d,
                                 Footprint=CityGeometry.Quad(centre,axis,w*.5,d*.5), Construction=order.Construction,
-                                ContractIndex=paidIndex, FrontageSlot=i, Storeys=order.Kind==CityBuildingKind.Highrise?9:order.Kind==CityBuildingKind.Midrise?5:1 };
+                                ContractIndex=paidIndex, FrontageSlot=i, ContractSource=order.Source,
+                                Storeys=order.Kind==CityBuildingKind.Highrise?9:order.Kind==CityBuildingKind.Midrise?5:1 };
                             selected=edge.Id;
                             score=cost;
                         }

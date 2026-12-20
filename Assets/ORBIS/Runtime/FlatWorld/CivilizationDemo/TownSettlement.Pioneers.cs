@@ -14,27 +14,33 @@ namespace Orbis.Flat
         internal bool UsesPioneerCamp => PioneerFounded && Completed == 0;
         internal bool UsesPaidStreets => PioneerFounded && Completed != 0;
 
+        static int PaidPhase(float progress) => progress >= 1 ? 0 : Math.Max(1, (int)Math.Ceiling(progress * 3));
+        static CityBuildingKind PaidKind(TownBuildingKind kind) => kind switch {
+            TownBuildingKind.Hall => CityBuildingKind.Hall,
+            TownBuildingKind.Granary => CityBuildingKind.Granary,
+            TownBuildingKind.Market => CityBuildingKind.Market,
+            TownBuildingKind.Workshop => CityBuildingKind.Workshop,
+            TownBuildingKind.Watchtower => CityBuildingKind.Watchtower,
+            _ => CityBuildingKind.House
+        };
+        static CityBuildingKind TowerKind(int i) => i%5==0 ? CityBuildingKind.Highrise : CityBuildingKind.Midrise;
+
         internal CityConstructionBook CapturePaidStreets()
         {
             if (!UsesPaidStreets) return null;
             var parcels = new System.Collections.Generic.List<CityContract>();
-            int Phase(float progress) => progress >= 1 ? 0 : Math.Max(1, (int)Math.Ceiling(progress * 3));
-            CityBuildingKind Kind(TownBuildingKind kind) => kind switch {
-                TownBuildingKind.Hall => CityBuildingKind.Hall,
-                TownBuildingKind.Granary => CityBuildingKind.Granary,
-                TownBuildingKind.Market => CityBuildingKind.Market,
-                TownBuildingKind.Workshop => CityBuildingKind.Workshop,
-                TownBuildingKind.Watchtower => CityBuildingKind.Watchtower,
-                _ => CityBuildingKind.House
-            };
+            CityContractSource Source(CityContractLedger ledger,int slot) => new(ledger, Site?.Key??0, slot);
             for (int i = 0; i < MaterializedLotCount; i++)
-                parcels.Add(new CityContract(Kind(Lots[i].Kind), i < Completed ? 0 : Phase(Lots[i].Progress)));
+                parcels.Add(new CityContract(PaidKind(Lots[i].Kind), i < Completed ? 0 : PaidPhase(Lots[i].Progress),
+                    false,Source(CityContractLedger.Core,i)));
             foreach (var lot in ExpansionLots)
                 if (lot.Dry)
-                    parcels.Add(new CityContract(Kind(lot.Kind), lot.Completed ? 0 : Phase(lot.Progress),lot.Done<=0));
+                    parcels.Add(new CityContract(PaidKind(lot.Kind), lot.Completed ? 0 : PaidPhase(lot.Progress),
+                        lot.Done<=0,Source(CityContractLedger.Expansion,lot.Index)));
             foreach (var lot in ReclaimedLots)
                 if (lot.Dry)
-                    parcels.Add(new CityContract(Kind(lot.Kind), lot.Completed ? 0 : Phase(lot.Progress),lot.Done<=0));
+                    parcels.Add(new CityContract(PaidKind(lot.Kind), lot.Completed ? 0 : PaidPhase(lot.Progress),
+                        lot.Done<=0,Source(CityContractLedger.Reclaimed,lot.Index)));
             // An older-era view must not inherit tower cranes. Keep the orders
             // in the save and use their actual block numbers when visible again.
             // A faster crew finishing first must not reorder adjacent towers.
@@ -42,8 +48,8 @@ namespace Orbis.Flat
                 for (int i=0; i<ModernPlannedBlockCount; i++)
                 {
                     bool paid=GetModernBlockState(i,out float progress,out bool active,out _);
-                    parcels.Add(new CityContract(i%5==0 ? CityBuildingKind.Highrise : CityBuildingKind.Midrise,
-                        active ? Phase(progress) : 0,!paid));
+                    parcels.Add(new CityContract(TowerKind(i),active ? PaidPhase(progress) : 0,
+                        !paid,Source(CityContractLedger.Modern,i)));
                 }
             return new CityConstructionBook(parcels, Site?.Population ?? 0, InnerWallCleared ? 0 : CompletedFortificationTier);
         }
