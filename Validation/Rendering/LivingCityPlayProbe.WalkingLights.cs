@@ -156,11 +156,20 @@ namespace Orbis.Flat
                 var street=demo.Streets;
                 Report($"WALK-SURVEY city={key} pop={target.Population} arms={street.StreetSignals?.Arms.Count??0}");
                 if(!await FindTownSignals(target,span*7.5f))continue;
+                // The camera can have left the previous pavement window
+                // while the asynchronous A* survey is still running. A
+                // working signal alone does not establish pedestrian access.
+                bool Ready()=>demo.InStreets && street.Site?.Key==key && street.Plan?.Era==5 &&
+                    street.Paved && street.StreetSignals?.Arms.Any(a=>a.HasCrossing)==true &&
+                    street.ValidationPedestrianPaths?.Ready==true && street.RoutedPaths>0 &&
+                    street.ResidentCount>0 && street.ResidentCount==street.ValidationCensusTarget;
+                await Wait(Ready,"completed pedestrian routing at the signal "+key,75);
                 Check(street.StreetSignals?.Arms.Count>=3,"missing controlled crossings at "+key);
                 controlled++;
                 float clock=street.WalkClock;
                 var test=street.ValidationSignals();
                 await Frames(6);
+                await Wait(Ready,"stable graph after signal checks "+key,75);
                 Report($"WALK-LIGHTS city={key} arms={street.StreetSignals.Arms.Count} hold={test.waits} green={test.walks} clear={test.clears} upstream={test.upstream} errors={test.wrong} paused={street.WalkClock==clock}");
                 Check(test.wrong==0 && test.walks>0 && test.waits==2*test.walks && test.clears==3*test.walks &&
                     test.upstream==test.clears && street.WalkClock==clock,
