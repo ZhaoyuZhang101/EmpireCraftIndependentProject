@@ -49,6 +49,17 @@ namespace Orbis.Flat
             Walk=CityGeometry.Quad(kerb+outward*.32,Axis,1.47,.52);
         }
 
+        // Keep the stairwell and the train stop fixed if road finishing
+        // narrows the street. Only the pavement between kerb and landing grows.
+        internal CityRailTerminal(CityRailTerminal original,CityPoint kerb)
+        {
+            Covered=true;Stop=Crossing=original.Stop;
+            Axis=original.Axis;Outward=original.Outward;Plot=original.Plot;
+            Entrance=kerb;
+            var landing=Stop-Outward*1.70;
+            Walk=CityGeometry.Quad((landing+kerb)*.5,Axis,1.47,(landing-kerb).Length*.5+.20);
+        }
+
         // Reserve the public forecourt as part of the original station plot.
         // Later infill, fields and new streets all see the same larger polygon.
         internal void IncludeSquare(CityPoint[] outline){Plot=outline;Square=true;}
@@ -361,6 +372,37 @@ namespace Orbis.Flat
                 }
                 return true;
             }
+        }
+
+        // The bend and ring-road passes can narrow a former boulevard
+        // after the station survey. Follow only the same aligned frontage.
+        // The old reserve is wholly contained in the extended footway.
+        void ReconnectTunnelEntrance()
+        {
+            var stop=Graph.PassengerTerminal;
+            if(stop?.Covered!=true || Graph.InPaving(stop.Entrance,.01))return;
+            double best=Graph.PavedHalfWidth(StreetClass.Arterial);
+            CityRailTerminal replacement=null;
+            foreach(int id in Graph.EdgesNear(stop.Entrance,stop.Entrance,best))
+            {
+                var edge=Graph.Edges[id];
+                if(!edge.Alive || edge.Bridge || edge.Class>=StreetClass.Trunk)continue;
+                var p=Graph.PA(edge);var q=Graph.PB(edge);
+                if(Math.Abs(CityPoint.Dot((q-p).Normalized,stop.Axis))<.9999)continue;
+                double d=CityGeometry.SegmentDistance(stop.Entrance,p,q,out double t);
+                var v=stop.Entrance-CityPoint.Lerp(p,q,t);
+                double gap=d-Graph.PavedHalfWidth(edge.Class);
+                if(gap<=0 || gap>=best || CityPoint.Dot(v,stop.Outward)<=0 ||
+                    Math.Abs(CityPoint.Dot(v,stop.Axis))>.005)continue;
+                var kerb=stop.Entrance-stop.Outward*gap;
+                if(!DryLine(kerb,stop.Entrance,1.47))continue;
+                var candidate=new CityRailTerminal(stop,kerb);
+                if(!CityLayout.OnLand(this,CityGeometry.Centroid(candidate.Walk),candidate.Walk))continue;
+                best=gap;replacement=candidate;
+            }
+            if(replacement==null)return;
+            Graph.PassengerTerminal=replacement;
+            Graph.Reserves.Add(replacement.Walk);
         }
 
         // A street survey may discover a small river missed by the coarser
