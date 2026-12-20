@@ -42,6 +42,11 @@ namespace Orbis.Flat
         // A small tender may spend several shifts on a single course.
         // The continuous site progress must not reset on those boundaries.
         int upgradeStart,upgradeSpan,upgradeSteps;
+        public bool UpgradeActive(int phase)
+        {
+            int at=phase*upgradeSteps/CityUpgradeSchedule.Steps;
+            return upgradeSpan>0 && at>=upgradeStart && at<upgradeStart+upgradeSpan;
+        }
         public float UpgradeProgress(float fraction)=>upgradeSpan<=0?0:
             Math.Clamp((fraction*upgradeSteps-upgradeStart)/upgradeSpan,0f,1f);
 
