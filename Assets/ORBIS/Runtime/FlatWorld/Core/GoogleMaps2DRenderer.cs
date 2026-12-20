@@ -286,6 +286,7 @@ namespace Orbis.Flat
                 foreach(var lot in map.layout.Lots)
                     foreach(var b in lot.Buildings)House(b);
                 foreach(var b in map.layout.Facilities)House(b);
+                if(map.layout.UpgradeStation is CityBuilding station)House(station);
             }
 
             void House(CityBuilding b)

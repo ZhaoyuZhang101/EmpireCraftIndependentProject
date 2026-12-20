@@ -45,7 +45,19 @@ namespace Orbis.Flat
                     if(half<1.85*design)continue;
                     var u=(road.B-road.A).Normalized;
                     var shift=u.Perp*(half*.82/scale);
-                    if(road.Bridge)
+                    if(road.Kind==StreetClass.Rail)
+                    {
+                        var rail=shift*.63;
+                        if(road.Progress>=34)
+                            Line(a,b,half*.8,0x947D63,alpha*.82,4.5*design);
+                        if(road.Progress>=67)
+                        {
+                            var laid=CityPoint.Lerp(a,b,Math.Min(1,road.SteelFraction));
+                            Line(a-rail,laid-rail,.48*design,0x766E64,alpha);
+                            Line(a+rail,laid+rail,.48*design,0x766E64,alpha);
+                        }
+                    }
+                    else if(road.Bridge)
                     {
                         Line(a-shift,b-shift,.43*design,0x776956,alpha);
                         Line(a+shift,b+shift,.43*design,0x776956,alpha);

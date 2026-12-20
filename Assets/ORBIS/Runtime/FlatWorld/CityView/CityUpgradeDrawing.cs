@@ -69,7 +69,7 @@ namespace Orbis.Flat
             if(first.Error!=null || phase==0)return first;
             var last=after.Value;
             if(last.Error!=null || phase>=CityUpgradeSchedule.Steps)return last;
-            var current=CityLayout.StageUpgrade(first.City,first.Layout,last.City,last.Layout,phase,CityUpgradeSchedule.Steps);
+            var current=CityLayout.StageUpgrade(first.City,first.Layout,last.City,last.Layout,phase,CityUpgradeSchedule.Steps,from,to);
             var use=current.city==first.City?first:last;
             // A work sheet can contain parcels from both surveys. Parcel
             // indices, zoning and map picking must address this exact sheet.
