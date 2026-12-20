@@ -51,6 +51,23 @@ namespace Orbis.Flat
             readonly List<(int edge,int node,int last)> legs=new();
             CityStreetSignals boundSignals;
             List<(CityStreetSignals.Arm arm,float at)> controls;
+            // Exactly one layer owns the car while it rounds a merge.
+            // Mark ownership changes at the middle of the rounded turn,
+            // not the far end used for stop-bar intersection tests.
+            readonly List<(float from,int edge)> changes=new();
+            internal void EnterEdge(int edge)=>changes.Add((Length,edge));
+            internal int EdgeAt(float s)
+            {
+                if(changes.Count==0)return -1;
+                s=Mathf.Repeat(s,Length);
+                int lo=0,hi=changes.Count;
+                while(hi-lo>1)
+                {
+                    int mid=(lo+hi)>>1;
+                    if(changes[mid].from<=s)lo=mid;else hi=mid;
+                }
+                return changes[lo].edge;
+            }
             internal void NoteApproach(int edge,int node)=>legs.Add((edge,node,pts.Count-1));
             void BindSignals(CityStreetSignals signals)
             {
@@ -514,6 +531,7 @@ namespace Orbis.Flat
         Line Survey(List<Lane> tour)
         {
             var line=new Line();
+            line.EnterEdge(tour[0].Id);
             float Cut(Lane l)=>Mathf.Min(l.Length*.43f,l.Offset+5.5f);
             for(int i=0;i<tour.Count;i++)
             {
@@ -539,6 +557,7 @@ namespace Orbis.Flat
                 {
                     float t=j/(float)steps, u=1-t;
                     line.Add(u*u*u*start+3*u*u*t*c1+3*u*t*t*c2+t*t*t*end);
+                    if(j==steps/2)line.EnterEdge(b.Id);
                 }
                 line.NoteApproach(a.Id,a.B);
             }

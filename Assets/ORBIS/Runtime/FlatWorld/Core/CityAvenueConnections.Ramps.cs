@@ -8,6 +8,44 @@ namespace Orbis.Flat
         // A surveyed flyover is the single exception to planar insertion.
         // The lower road keeps its original node, with no turn onto the deck.
         internal void AddFlyover(int a,int b)=>AddEdge(a,b,StreetClass.Expressway,5,true);
+
+        public bool IsSlipArm(StreetEdge edge,int node)=>CityAvenueConnections.SlipArm(this,edge,node);
+
+        // Follow the actual Street chain from its first, outward-oriented
+        // chord. Exactly one owner survives V1 load, cropping and rebakes.
+        public bool TrySlipIsland(StreetEdge first,out CityPoint[] triangle)
+        {
+            triangle=null;
+            if(!IsSlipArm(first,first.A))return false;
+            var path=new List<CityPoint>(9){PA(first)};
+            int origin=first.A,at=first.B;
+            var incoming=first;
+            path.Add(P(at));
+            while(Degree(at)==2 && path.Count<16)
+            {
+                StreetEdge next=null;
+                foreach(int id in Nodes[at].Edges)
+                    if(id!=incoming.Id && Edges[id].Alive){next=Edges[id];break;}
+                if(next==null || next.Bridge || next.Era<4 || next.Class!=StreetClass.Street)return false;
+                at=next.A==at?next.B:next.A;
+                path.Add(P(at));incoming=next;
+            }
+            if(path.Count<6 || !IsSlipArm(incoming,at))return false;
+            foreach(int a in Nodes[origin].Edges)
+            foreach(int b in Nodes[at].Edges)
+            {
+                var left=Edges[a];var right=Edges[b];
+                if(!left.Alive || !right.Alive || left.Class<StreetClass.Arterial ||
+                   right.Class<StreetClass.Arterial || left.Class>StreetClass.Trunk || right.Class>StreetClass.Trunk)
+                    continue;
+                int hub=left.A==origin?left.B:left.A;
+                if((right.A==at?right.B:right.A)!=hub)continue;
+                double width=Math.Max(PavedHalfWidth(left.Class),PavedHalfWidth(right.Class));
+                if(CityAvenueConnections.Island(P(hub),path,width,PavedHalfWidth(first.Class),out triangle))
+                    return true;
+            }
+            return false;
+        }
     }
 
     internal static partial class CityAvenueConnections

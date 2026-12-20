@@ -241,7 +241,7 @@ namespace Orbis.Flat
             PavementTests++;
 #endif
             foreach(var span in plan.Layout.Bridges)
-                if(EntersDeckSide(in span,a,b))return true;
+                if(!span.Flyover && EntersDeckSide(in span,a,b))return true;
             var ground=plan.City.Site.Terrain;
             if(ground==null || ground is CityViewTerrain grid && grid.DryPavement(a,b,TownCrowdRoute.LaneWidth))return false;
             var side=(b-a).Normalized.Perp*TownCrowdRoute.LaneWidth;

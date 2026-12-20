@@ -137,23 +137,28 @@ namespace Orbis.Flat
                 Mathf.Abs(b.Dir.x*offset.y-b.Dir.y*offset.x)<b.Width+a.Half*s+a.Width*c+.13f;
         }
 
-        bool Obstructed(Commuter car,Vector2 at,Vector2 dir,bool crossings)
+        bool Obstructed(Commuter car,Vector2 at,Vector2 dir,bool crossings,float distance=0)
         {
+            // Two footprints can overlap in plan while a car passes below
+            // a flyover. Compare the actual A* legs before stopping either.
+            float height=-1;
+            float Level()=>height>=0?height:height=RoadBed(at,car.Line.EdgeAt(car.S+distance));
             if(ServingRail)
             {
                 float width=Mathf.Abs(Vector2.Dot(dir,rail.Right))*car.Half+car.Width+.72f;
                 if(rail.Crossing(at,width) && !rail.Crossing(car.At,width))return true;
             }
             foreach(var other in Riders)
-                if(car!=other && Overlaps(car,at,dir,other))return true;
+                if(car!=other && Overlaps(car,at,dir,other) &&
+                    Mathf.Abs(Level()-RoadBed(other.At,other.Line.EdgeAt(other.S)))<3.5f)return true;
             foreach(var other in vehicles)
             {
                 var delta=new Vector2(other.centre.x-at.x,other.centre.z-at.y);
-                if(delta.sqrMagnitude>78)continue;
+                if(delta.sqrMagnitude>78 || Mathf.Abs(Level()-other.centre.y)>3.5f)continue;
                 if(Mathf.Abs(Vector2.Dot(delta,dir))<car.Half+3.1f &&
                     Mathf.Abs(delta.x*dir.y-delta.y*dir.x)<2.22f)return true;
             }
-            return crossings && PedestrianAhead(at,dir,car.Half,car.Width);
+            return crossings && PedestrianAhead(at,dir,car.Half,car.Width) && Level()<3.5f;
         }
         const float Dwell=4.8f;
         const float BusCruise=7.22f,TurnCruise=3.7f,TrafficAcceleration=2.78f,StopDeceleration=3.1f;
@@ -189,14 +194,14 @@ namespace Orbis.Flat
                 target=Mathf.Min(target,Mathf.Sqrt(7.2f*limit));
                 float look=Mathf.Min(limit,Mathf.Min(remain,1.6f+car.Speed*.58f));
                 car.Line.Sample(car.S+look,out var future,out var axis);
-                if(Obstructed(car,future,axis,true))target=0;
+                if(Obstructed(car,future,axis,true,look))target=0;
                 car.Speed=Mathf.MoveTowards(car.Speed,target,(car.Speed>target?6f:TrafficAcceleration)*dt);
                 float d=Mathf.Min(limit,Mathf.Min(remain,car.Speed*dt));
                 if(d>=limit)car.Speed=0;
                 if(d<=0 && remain>.01f)continue;
                 float s=Mathf.Repeat(car.S+d,car.Line.Length);
                 car.Line.Sample(s,out var pos,out var dir);
-                if(Obstructed(car,pos,dir,true)) { car.Speed=0;continue; }
+                if(Obstructed(car,pos,dir,true,d)) { car.Speed=0;continue; }
                 if(car.Bus)car.ToStop-=d;
                 if(car.Responding)car.ToIncident-=d;
                 car.S=s; car.Odometer+=d; car.At=pos; car.Dir=dir;
@@ -214,13 +219,13 @@ namespace Orbis.Flat
                 }
             }
         }
-        float RoadBed(Vector2 at)
+        float RoadBed(Vector2 at,int edge=-1)
         {
             if(plan.Layout.Bridges.Count==0 && decks.Count==0)return .047f;
             var p=new CityPoint(at.x,at.y);
-            return GateDeck(p,.047f+(float)plan.Layout.BridgeHeight(p));
+            return GateDeck(p,.047f+(float)plan.Layout.BridgeHeight(p,edge));
         }
-        Vector3 OnRoad(Vector2 at)=>new(at.x,RoadBed(at),at.y);
+        Vector3 OnRoad(Commuter car)=>new(car.At.x,RoadBed(car.At,car.Line.EdgeAt(car.S)),car.At.y);
         bool TransitAt(Vector2 cursor,out string text)
         {
             if(LightRailAt(cursor,out text))return true;
@@ -228,7 +233,7 @@ namespace Orbis.Flat
             if(PlatformAt(cursor,out text))return true;
             foreach(var car in Riders)
             {
-                var p=OnRoad(car.At)+Vector3.up*(car.Bus?1.55f:.88f);
+                var p=OnRoad(car)+Vector3.up*(car.Bus?1.55f:.88f);
                 if(!frame.Visible(p,4))continue;
                 var d=frame.Ground(cursor,p.y)-p;
                 var delta=new Vector2(d.x,d.z);
@@ -294,13 +299,14 @@ namespace Orbis.Flat
             DrawPlatforms();
             foreach(var car in Riders)
             {
-                var centre=OnRoad(car.At);
+                var centre=OnRoad(car);
                 if(!frame.Visible(centre,4))
                 {
                     if(car.Bus && car.Wait<=0) DrawPassenger(car,Matrix4x4.identity);
                     continue;
                 }
-                float tilt=(RoadBed(car.At+car.Dir*1.3f)-RoadBed(car.At-car.Dir*1.3f))/2.6f;
+                int edge=car.Line.EdgeAt(car.S);
+                float tilt=(RoadBed(car.At+car.Dir*1.3f,edge)-RoadBed(car.At-car.Dir*1.3f,edge))/2.6f;
                 var axis=new Vector3(car.Dir.x,tilt,car.Dir.y);
                 var basis=Matrix4x4.TRS(centre,Quaternion.LookRotation(axis),Vector3.one);
                 Enqueue(TownArchitecture.RoadVehicle(car.Paint),basis);

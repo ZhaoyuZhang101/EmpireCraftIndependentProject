@@ -146,6 +146,9 @@ namespace Orbis.Flat
             var nearby = new List<Road>();
             foreach (var r in visible)
             {
+                // The upper carriageway is drawn by CrossingDeck only.
+                // A ground duplicate would cut holes in the lower sidewalks.
+                if (r.Flyover) continue;
                 if (r.Rail) { mesh.Railway(r, city.Era); continue; }
                 // Include outside neighbours of a visible edge. A camera pan must not alter a junction.
                 neighbours.Clear(); nearby.Clear();
@@ -154,7 +157,7 @@ namespace Orbis.Flat
                     var e = g.Edges[id];
                     if (id == r.Id || e.Class == StreetClass.Rail) continue;
                     var other = GetRoad(e);
-                    if (other.Length <= .001 || !r.Touches(other, CornerReach)) continue;
+                    if (other.Flyover || other.Length <= .001 || !r.Touches(other, CornerReach)) continue;
                     nearby.Add(other);
                     if (r.Touches(other)) neighbours.Add(other);
                 }
@@ -164,6 +167,7 @@ namespace Orbis.Flat
             if(city.Era>=5)mesh.ResolveCrossings(g,layout,parcels);
             if(border!=null && city.Era>=5)mesh.MarkJoinedCrossings(border);
             mesh.PaveGreenways(city,layout,centre,halfExtent);
+            if(city.Era>=4)mesh.PaveIslands(g,visible);
             mesh.bridgeStart=mesh.vertices.Count;
             mesh.bridgeIndex=mesh.triangles.Count;
             foreach(var span in layout.Bridges)
@@ -206,7 +210,7 @@ namespace Orbis.Flat
             public readonly double Half, Length, Walk;
             public readonly Surface Finish;
             public readonly Color32 Stone;
-            public readonly bool Rail, Bridge, Tracks, Motorway;
+            public readonly bool Rail, Bridge, Tracks, Motorway, Flyover;
             public bool Guide => !Motorway && Kind!=StreetClass.Lane && Finish>=Surface.Asphalt && Walk>=.81;
             public readonly CityPoint[] Rim;
             public readonly Plane[] Planes;
@@ -231,6 +235,7 @@ namespace Orbis.Flat
                 Join=join;
                 Motorway = kind == StreetClass.Expressway;
                 Id = id; Bridge = bridge; Rail = kind == StreetClass.Rail;
+                Flyover=Motorway && bridge && !join && graph!=null && CityBridgeSurvey.IsFlyover(graph,graph.Edges[id]);
                 A = start; B = end; Mid = (A + B) * .5;
                 Length = (B - A).Length; U = (B - A).Normalized; L = U.Perp;
                 Tracks = era <= 1;

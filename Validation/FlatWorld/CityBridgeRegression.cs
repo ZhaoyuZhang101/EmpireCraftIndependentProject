@@ -152,6 +152,18 @@ static class CityBridgeRegression
             var encoded=g.Encode();var copy=CityStreetGraph.Decode(encoded);
             check(BitConverter.ToInt32(encoded,0)==1 && encoded.SequenceEqual(copy.Encode()) &&
                 CityBridgeSurvey.Build(copy,5).Count(e=>e.Flyover)==decks.Count,"V1 interchange roundtrip");
+            if(mode=="slip")
+            {
+                int count=0;
+                foreach(var e in copy.Edges)
+                {
+                    if(!copy.TrySlipIsland(e,out var triangle))continue;
+                    count++;
+                    check(Math.Abs(CityGeometry.SignedArea(triangle))>2 &&
+                          triangle.All(q=>!copy.InPaving(q,.15)),"green island overlaps a live wheel path");
+                }
+                check(count==1,"missing or duplicated island on V1 load");
+            }
             var transfers=new HashSet<int>();
             double radius=double.PositiveInfinity;
             foreach(var ramp in ramps)

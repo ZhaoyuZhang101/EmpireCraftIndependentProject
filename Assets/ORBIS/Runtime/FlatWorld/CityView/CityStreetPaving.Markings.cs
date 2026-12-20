@@ -196,8 +196,13 @@ namespace Orbis.Flat
             if(start || end)AssignPitch(graph,edge,r);
             bool mouthA=r.StartMouth || graph.Degree(edge.A)>=3;
             bool mouthB=r.EndMouth || graph.Degree(edge.B)>=3;
-            bool laneA=!r.StartMouth && mouthA && Branch(graph,edge,edge.A)?.Class==StreetClass.Lane;
-            bool laneB=!r.EndMouth && mouthB && Branch(graph,edge,edge.B)?.Class==StreetClass.Lane;
+            bool Opening(int node)
+            {
+                var branch=Branch(graph,edge,node);
+                return branch!=null && (branch.Class==StreetClass.Lane || graph.IsSlipArm(branch,node));
+            }
+            bool laneA=!r.StartMouth && mouthA && Opening(edge.A);
+            bool laneB=!r.EndMouth && mouthB && Opening(edge.B);
             if(laneA)a=SideOpening(graph,r,edge.A,false);
             if(laneB)b=SideOpening(graph,r,edge.B,true);
             bool surveyA=mouthA && !laneA,surveyB=mouthB && !laneB;

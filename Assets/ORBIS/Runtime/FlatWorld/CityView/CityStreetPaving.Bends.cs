@@ -119,18 +119,20 @@ namespace Orbis.Flat
         // lane only interrupts the adjoining verge, never the centre paint.
         static StreetEdge Branch(CityStreetGraph graph,StreetEdge edge,int node)
         {
-            if(edge.Bridge || edge.Class is not (StreetClass.Arterial or StreetClass.Trunk))return null;
+            if(edge.Class is not (StreetClass.Arterial or StreetClass.Trunk or StreetClass.Expressway) ||
+                edge.Bridge && !CityBridgeSurvey.IsFlyover(graph,edge))return null;
             StreetEdge arm=null,spur=null;
             foreach(int id in graph.Nodes[node].Edges)
             {
                 var next=graph.Edges[id];
                 if(id==edge.Id || !next.Alive)continue;
-                if(next.Bridge)return null;
+                if(next.Bridge && !CityBridgeSurvey.IsFlyover(graph,next))return null;
                 if(next.Class==edge.Class && arm==null)arm=next;
                 else if(next.Class<=StreetClass.Street && spur==null)spur=next;
                 else return null;
             }
-            return arm!=null?spur:null;
+            if(arm==null || spur==null)return null;
+            return edge.Class!=StreetClass.Expressway || graph.IsSlipArm(spur,node)?spur:null;
         }
 
         static float SideOpening(CityStreetGraph graph,Road road,int node,bool end)
@@ -139,14 +141,16 @@ namespace Orbis.Flat
             if(branch==null)return -1;
             var axis=graph.P(branch.A==node?branch.B:branch.A)-graph.P(node);
             double half=graph.PavedHalfWidth(branch.Class);
-            if(Math.Abs(CityPoint.Dot(axis,road.L))+half<road.Half-road.Walk)return -1;
+            bool ramp=graph.IsSlipArm(branch,node);
+            if(!ramp && Math.Abs(CityPoint.Dot(axis,road.L))+half<road.Half-road.Walk)return -1;
             axis=axis.Normalized;
             double side=CityPoint.Dot(axis,road.L);
             if(Math.Abs(side)<.22)return 0;
             double skew=CityPoint.Dot(axis,end?road.U*-1:road.U);
             double along=((road.Half-road.Walk)*skew+half+.28)/Math.Abs(side);
             if(along<=0)return -1;
-            if(along>22)return 0;
+            if(along>22 && !ramp)return 0;
+            along=Math.Min(22,along);
             // Between the uninterrupted (-1) and signal-only (< -1.5)
             // sentinels, reserve 0.25 for each side and .01 per metre.
             return (float)(-1.01-(side>0 ? .25 : 0)-along*.01);
