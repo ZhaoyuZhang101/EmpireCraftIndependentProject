@@ -2161,6 +2161,24 @@ namespace Orbis.Flat
             Report($"FREIGHT PASS {era}: {timber} timber delivered, {grain} grain returned, single vehicle across zoom and unload");
         }
 
+        // Keep the live frame as well as a survey plate of the same camera.
+        // Apply the display switches only for the synchronous camera render.
+        static void SurveyRoadInk(string label)
+        {
+            var ground=nav.SurfaceMaterial;
+            string[] keys={"_FlatDayNight","_FlatRain","_FlatCloudShadows"};
+            var previous=keys.Select(k=>ground.GetFloat(k)).ToArray();
+            try
+            {
+                foreach(string key in keys)ground.SetFloat(key,0f);
+                Shot(label+"-daylight");
+            }
+            finally
+            {
+                for(int i=0;i<keys.Length;i++)ground.SetFloat(keys[i],previous[i]);
+            }
+        }
+
         static async Task CheckLinks()
         {
             var delta=MarketCensus();
@@ -2170,6 +2188,7 @@ namespace Orbis.Flat
             {
                 var streets=await PublishMarket(delta,era,plans);
                 Shot("delta-"+era);
+                SurveyRoadInk("delta-"+era);
                 Report($"district joins={demo.Roads.DistrictJoins} inter-province roads={streets.Length}");
                 // Distant provincial seats must use built roads. A separate
                 // block-to-block seam is only legal when the footprints touch.
@@ -2232,6 +2251,7 @@ namespace Orbis.Flat
                     Directory.CreateDirectory(districtFolder);
                     WriteCase(s,plan,districtFolder);
                     File.WriteAllBytes(Path.Combine(districtFolder,"roads-"+s.Key+".bin"),g.Encode());
+                    if(s.Village)SurveyFarmApproach(s,plan);
                     Report($"DELTA {s.Key} {s.Name} era={plan.Era} terminus={tips.Length} blockedStreets={wet} half={CityMapRaster.Extent(plan.City):f1} streets={g.Edges.Count(e=>e.Alive)}");
                 }
                 if(era!=4)continue;
@@ -2252,6 +2272,7 @@ namespace Orbis.Flat
                     await Frames(46);
                     Check(!demo.InStreets && street.Road.IsPrinted,"wheel exposed wheel tracks on the regional map");
                     Shot("flat-junction");
+                    SurveyRoadInk("flat-junction");
                     var surface=(FlatMapRenderer)typeof(FlatWorldApp).GetField("map",
                         System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(app);
                     int covered=0, missing=0;
