@@ -76,7 +76,8 @@ namespace Orbis.Flat
                 var homes=view.Layout.Lots.SelectMany(l=>l.Buildings).ToArray();
                 var current=CityUpgradeDrawing.PublicStreets(order);
                 Check(!demo.InStreets && view.City.Era==current.Era && view.City.Site.Seed==current.Seed,
-                    "public survey disagrees with the paid street phase");
+                    $"public survey {name} offstreet={!demo.InStreets} era={view.City.Era}/{current.Era} "+
+                    $"seed={view.City.Site.Seed}/{current.Seed} expectedStep={order.Phase}");
                 Report($"LOTS {name} completed={town.Completed}/{town.Lots.Length} active={town.Current?.Kind}:{town.Current?.Done:F2} " +
                     string.Join(",",homes.Where(b=>b.Facility!=null).Select(b=>$"{b.Kind}/{b.Facility.Tier}/{b.Facility.Construction}")));
                 Report($"TENDER {name} day={day:F2} step={order.Phase} work={order.Work:F3} era={view.Era} " +
