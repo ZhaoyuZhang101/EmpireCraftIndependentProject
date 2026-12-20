@@ -98,7 +98,7 @@ namespace Orbis.Flat
         internal string ValidationRightOfWay()
         {
             float closest=float.PositiveInfinity,slowest=0;
-            int crossings=0,merges=0;
+            int crossings=0,merges=0,turns=0;
             foreach(bool bus in new[]{false,true})
             foreach(bool reverse in new[]{false,true})
             foreach(float dt in new[]{.05f,.16f})
@@ -171,8 +171,39 @@ namespace Orbis.Flat
                     break;
                 }
                 if(merges!=crossings)throw new InvalidOperationException("locked opposing approaches");
+
+                // Sampled turn between two passes of the same junction.
+                // Three vehicles used to meet nose to tail across both arms.
+                test.Riders.Clear();
+                var point=new Vector2(-39.525f,219.07f);
+                var inbound=new Vector2(-.20146f,.9795f).normalized;
+                line=new CityStreetTransit.Line();
+                foreach(var p in new[]{point-inbound*80,point+inbound*1.4f,
+                    new Vector2(-40.056f,221.188f),new Vector2(-40.364f,221.443f),new Vector2(-40.93f,221.611f),
+                    new Vector2(-41.508f,221.35f),new Vector2(-43.72f,220.63f),new Vector2(-44.14f,220.19f),
+                    new Vector2(-44.14f,219.45f),new Vector2(-44.03f,219.07f),new Vector2(-43.463f,219.07f),
+                    point+new Vector2(80,0),point+new Vector2(80,-80),point-inbound*80})line.Add(p);
+                for(int k=0;k<3;k++)
+                {
+                    var vehicle=new Commuter{Bus=bus && k==1,Line=line,S=76-k*11,ToStop=300};
+                    line.Sample(vehicle.S,out vehicle.At,out vehicle.Dir);
+                    test.Riders.Add(vehicle);
+                }
+                if(reverse)test.Riders.Reverse();
+                for(float t=0;t<24;t+=dt)
+                {
+                    test.TickCommute(dt);
+                    foreach(var vehicle in test.Riders)
+                    foreach(var peer in test.Riders)
+                        if(vehicle!=peer && Overlaps(vehicle,vehicle.At,vehicle.Dir,peer))
+                            throw new InvalidOperationException("overlap on return turn");
+                    if(test.Riders.Exists(r=>r.S<=100))continue;
+                    turns++;
+                    break;
+                }
+                if(turns!=crossings)throw new InvalidOperationException("locked turn between two passes");
             }
-            return $"GIVE WAY pedestrian flows={crossings} gap={closest:F2}m cleared={slowest:F2}s conflicting returns={merges}";
+            return $"GIVE WAY pedestrian flows={crossings} gap={closest:F2}m cleared={slowest:F2}s conflicting returns={merges} turns={turns}";
         }
 
         internal string ValidationHold(Commuter car)

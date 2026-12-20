@@ -176,8 +176,33 @@ namespace Orbis.Flat
                 if(rail.Crossing(at,width) && !rail.Crossing(car.At,width))return true;
             }
             foreach(var other in Riders)
-                if(car!=other && Overlaps(car,at,dir,other) &&
+            {
+                if(other==car)continue;
+                if(Overlaps(car,at,dir,other) &&
                     Mathf.Abs(Level()-RoadBed(other.At,other.Line.EdgeAt(other.S)))<3.5f)return true;
+
+                // In a tight turn, the leading car can pivot back towards
+                // its follower. Leave space for that swing before joining
+                // the queue. Only a nearby vehicle on this circuit can lead.
+                if(car.Line!=other.Line)continue;
+                float gap=other.S-car.S;
+                if(gap<0)gap+=car.Line.Length;
+                if(gap<=0 || gap>18+distance)continue;
+                if(gap<distance+car.Half+other.Half+.39f)return true;
+                if(Vector2.Dot(dir,other.Dir)>.15f &&
+                    Vector2.Dot(dir,other.Line.Point(other.S+6)-other.At)>4.6f)continue;
+                // Cover every heading with the two corner radii, half
+                // the 1.28 m sample interval and the footprint margins.
+                float room=Mathf.Sqrt(car.Half*car.Half+car.Width*car.Width)+
+                    Mathf.Sqrt(other.Half*other.Half+other.Width*other.Width)+.64f+.42f;
+                for(int k=1;k<=8;k++)
+                {
+                    float point=other.S+k*1.28f;
+                    var current=other.Line.Point(point);
+                    if((current-at).sqrMagnitude<room*room &&
+                        Mathf.Abs(Level()-RoadBed(current,other.Line.EdgeAt(point)))<3.5f)return true;
+                }
+            }
             foreach(var other in vehicles)
             {
                 var delta=new Vector2(other.centre.x-at.x,other.centre.z-at.y);
