@@ -13,6 +13,34 @@ namespace Orbis.Flat
             public Channel(double enter,double leave){In=enter;Out=leave;}
         }
 
+        // The founding lattice may call a short offshore tail dry. When
+        // the detailed survey shows open sea under its last point, retreat
+        // along that same preliminary bearing to a dry, full-width head.
+        // No graph, frontage or bridge is laid until this retry is over.
+        internal static void TrimTidalEnd(List<CityPoint> raw,ICityGroundLimits founding)
+        {
+            if(raw.Count<2 || founding is not ICityRoadSurvey survey ||
+               survey.StreetGround is not ICityCoastalGround coast || coast==founding)return;
+            var tip=raw[raw.Count-1];
+            if(!coast.IsSea(tip.X,tip.Y))return;
+            var future=new CityStreetGraph{Survey=coast,Water=coast.IsWater};
+            for(int i=raw.Count-1;i>=1;i--)
+            {
+                var a=raw[i-1];var b=raw[i];
+                int n=(int)Math.Ceiling((b-a).Length);
+                for(int j=n-1;j>0;j--)
+                {
+                    var p=CityPoint.Lerp(a,b,(double)j/n);
+                    if(coast.IsWater(p.X,p.Y) || coast.StopRoad(p.X,p.Y) || founding.StopRoad(p.X,p.Y) ||
+                       !CityAvenueConnections.DryHead(future,a,p,StreetClass.Trunk))continue;
+                    raw[i]=p;
+                    raw.RemoveRange(i+1,raw.Count-i-1);
+                    return;
+                }
+            }
+            raw.RemoveRange(1,raw.Count-1);
+        }
+
         // A founding road clipped by the open sea can end at the very
         // last dry sample. A round approach cannot reach that point with
         // both shoulders dry. Only this provisional tip may retreat, never

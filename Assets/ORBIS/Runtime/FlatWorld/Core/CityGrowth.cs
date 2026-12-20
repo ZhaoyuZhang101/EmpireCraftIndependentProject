@@ -150,6 +150,7 @@ namespace Orbis.Flat
                     kept=CityRiverRoute.Fit(kept,Graph.Survey,3.2) ??
                         (sea && !site.UnwalledVillage ? CityRiverRoute.FitClippedTrunk(kept,Graph.Survey) : null) ?? kept;
                 if(site.UnwalledVillage && Site.District!=null)ClipMarketLane(kept);
+                if(!site.UnwalledVillage)CityRiverRoute.TrimTidalEnd(kept,Graph.Survey);
                 var t = kept.ToArray();
                 Graph.InsertPolyline(t, StreetClass.Trunk, 0);
                 for (int i = 0; i + 1 < t.Length; i++)

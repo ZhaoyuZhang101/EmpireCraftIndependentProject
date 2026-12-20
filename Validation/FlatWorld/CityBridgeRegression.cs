@@ -1331,6 +1331,36 @@ static class CityBridgeRegression
             Check(grown.Graph.Edges.Count(e=>e.Alive && e.Bridge)==1,"detached deck");
             Check(grown.Graph.Encode().SequenceEqual(new CityGrowth(local).Graph.Encode()),"unstable river route");
         }
+        // A fine shoreline can put the final two control points of a
+        // founding trunk in the sea. Keep the dry approach at full width
+        // and leave the proposal, rivers and existing dry terminals alone.
+        foreach(string mode in new[]{"tidal","dry","river","no-room"})
+        {
+            var tide=new Coast{Left=mode=="dry"?155:mode=="no-room"?5:115,Right=200,Sea=mode!="river"};
+            var founding=new Coarse{StreetGround=tide};
+            var site=new CitySite{Seed=403,HalfExtent=280,Terrain=founding};
+            var route=new CityPoint[]{default,new(118,0),new(130,0)};
+            var original=route.ToArray();
+            site.Trunks.Add(route);
+            var streets=new CityGrowth(site).Graph;
+            Check(original.SequenceEqual(route),"coastal retreat changed the stored proposal "+mode);
+            if(mode=="no-room")
+            {
+                Check(!streets.Edges.Any(e=>e.Alive),"laid a trunk without a dry turning head");
+                continue;
+            }
+            var tip=streets.Nodes.Where(n=>streets.Degree(n.Id)==1).OrderByDescending(n=>n.P.X).First().P;
+            if(mode=="tidal")
+            {
+                Check(tip.X>103 && tip.X<=105 && tip.Y==0 &&
+                    !streets.Nodes.Any(n=>tide.IsWater(n.P.X,n.P.Y)) &&
+                    streets.Edges.Count(e=>e.Alive && !e.Bridge && e.Class==StreetClass.Trunk)==1,
+                    "offshore trunk or unnecessary loss of dry frontage");
+                Check(streets.Encode().SequenceEqual(new CityGrowth(site).Graph.Encode()),
+                    "surveying the same fine coastline changed the road");
+            }
+            else Check(tip.Equals(route[^1]),"trimmed a dry end or river ford "+mode);
+        }
         // A provisional coastal tip can back away from the water. There
         // is no permission to move an actual town, a dry control point in
         // the middle of a route, or build across a strait in the first era.
