@@ -227,7 +227,8 @@ namespace Orbis.Flat
                 // Reject longitudinal causeways and glancing approaches. Skew
                 // is measured from bank displacement across the actual width.
                 if(rail==-1) { l0=start; r0=end; }
-                if(rail==1 && Math.Max(Math.Abs(start-l0),Math.Abs(end-r0))>.9*half)return false;
+                if(rail==1 && Math.Max(Math.Abs(start-l0),Math.Abs(end-r0))>
+                    (era>=4?CityBridgeAlignment.MaximumBankSkew:.9)*half)return false;
             }
             foreach(int id in g.EdgesNear(a,b,1))
             {

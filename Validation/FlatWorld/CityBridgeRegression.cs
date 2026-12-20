@@ -81,11 +81,15 @@ static class CityBridgeRegression
     {
         var plain=new Coast { Left=-12,Right=12 };
         var g=new CityStreetGraph { Survey=plain, Water=plain.IsWater };
-        foreach(double slope in new[]{-.92,-.46,-.44,.0,.44,.46,.92})
+        foreach(double slope in new[]{-.92,-.46,-.446,-.444,-.44,.0,.44,.444,.446,.46,.92})
         {
             var a=new CityPoint(-75,-75*slope);
             bool accepted=CityBridgeSurvey.CanCross(g,a,a*(-1),StreetClass.Arterial,5);
-            check(accepted==(Math.Abs(slope)<.45),"66-degree bridge limit at slope "+slope);
+            double angle=Math.Atan2(1,Math.Abs(slope))*180/Math.PI;
+            check(accepted==(angle>=66),"66-degree bridge limit at slope "+slope);
+            if(Math.Abs(slope)==.446)
+                check(CityBridgeSurvey.CanCross(g,a,a*(-1),StreetClass.Arterial,3),
+                    "old bridge survey was retroactively tightened");
         }
         check(!CityBridgeSurvey.CanCross(g,new CityPoint(-17.8,0),new CityPoint(29,0),StreetClass.Arterial,5),
             "a bridge needs six dry metres at both banks");
@@ -242,9 +246,118 @@ static class CityBridgeRegression
         }
     }
 
+    // Measure the graph as published, after width changes and late access
+    // roads. In particular, do not reuse the survey's acceptance predicate.
+    internal sealed class LandingAudit
+    {
+        int rivers,straits,pairs,chords;
+        double worstBank=90,minAngle=180,minSeat=double.PositiveInfinity,minRadius=double.PositiveInfinity;
+        internal int Count=>rivers+straits;
+        internal string Report=>$"Road bridges river={rivers} marine={straits} bank={worstBank:F2}deg seat={minSeat:F3}m "+
+            $"road pairs={pairs} min={minAngle:F2}deg chords={chords} Rmin={minRadius:F2}m";
+
+        internal void Measure(CityStreetGraph g,CityBridge bridge,string site)
+        {
+            var e=g.Edges[bridge.Edge];
+            if(bridge.Flyover || e.Class==StreetClass.Rail || e.Era<4)return;
+            if(bridge.Marine)straits++;else rivers++;
+            var a=g.PA(e);var b=g.PB(e);var axis=(b-a).Normalized;
+            double length=(b-a).Length;
+            void Check(bool ok,string reason)
+            {
+                if(!ok)throw new Exception($"{site} E{e.Era} {e.Class} bridge {e.Id} at {a}: {reason}");
+            }
+            Check(e.Alive && e.Bridge && bridge.Class==e.Class,"published bridge lost its street");
+            // Trace both shoulders at quarter-metre stations and refine
+            // shoreline intersections. A dry island requires another deck.
+            (double start,double end) Bank(int side)
+            {
+                var origin=a+axis.Perp*(side*bridge.Half);
+                bool Wet(double d)
+                {
+                    var p=origin+axis*d;
+                    return g.Survey?.IsWater(p.X,p.Y)??g.Water(p.X,p.Y);
+                }
+                double first=-1,last=-1;
+                bool wet=Wet(0);
+                Check(!wet,"wet landing");
+                int steps=(int)Math.Ceiling(length*4);
+                for(int i=1;i<=steps;i++)
+                {
+                    double hi=length*i/steps;
+                    if(Wet(hi)==wet)continue;
+                    double lo=length*(i-1)/steps;
+                    for(int j=0;j<12;j++)
+                    {
+                        double mid=(lo+hi)*.5;
+                        if(Wet(mid)==wet)lo=mid;else hi=mid;
+                    }
+                    if(wet)last=(lo+hi)*.5;
+                    else
+                    {
+                        Check(first<0,"more than one channel on a single deck");
+                        first=(lo+hi)*.5;
+                    }
+                    wet=!wet;
+                }
+                double seat=Math.Min(first,length-last);
+                Check(!wet && last>first && seat>=6-.002,$"side {side} dry seat {seat:F3}m");
+                minSeat=Math.Min(minSeat,seat);
+                return (first,last);
+            }
+            var left=Bank(-1);var right=Bank(1);
+            Bank(0);
+            double displacement=Math.Max(Math.Abs(left.start-right.start),Math.Abs(left.end-right.end));
+            double angle=Math.Atan2(bridge.Half*2,displacement)*180/Math.PI;
+            Check(angle>=66-1e-4,$"bank angle {angle:F3}deg");
+            worstBank=Math.Min(worstBank,angle);
+            foreach(int node in new[]{e.A,e.B})
+            {
+                var arms=g.Nodes[node].Edges.Select(i=>g.Edges[i]).Where(road=>road.Alive &&
+                    road.Class>=StreetClass.Street && road.Class!=StreetClass.Rail && !g.IsSlipArm(road,node)).ToArray();
+                Check(g.Degree(node)<=3,$"degree {g.Degree(node)} at {node}");
+                CityPoint Away(StreetEdge road)=>(g.P(road.A==node?road.B:road.A)-g.P(node)).Normalized;
+                for(int i=0;i<arms.Length;i++)
+                for(int j=0;j<i;j++)
+                {
+                    double dot=CityPoint.Dot(Away(arms[i]),Away(arms[j]));
+                    double opening=Math.Acos(Math.Clamp(dot,-1,1))*180/Math.PI;
+                    Check(opening>=60-1e-6,$"road angle {opening:F3}deg at {node}");
+                    minAngle=Math.Min(minAngle,opening);pairs++;
+                }
+                // The bridge is a tangent, not a lengthy arc chord. Use
+                // the first dry chord and its tangent angle at the seam.
+                int at=node;
+                var previous=e;
+                double dry=0;
+                for(int i=0;i<6 && dry<45 && g.Degree(at)==2;i++)
+                {
+                    var next=g.Nodes[at].Edges.Select(k=>g.Edges[k]).Single(t=>t.Alive && t!=previous);
+                    if(next.Bridge || next.Class<StreetClass.Street || next.Class==StreetClass.Rail ||
+                        g.IsSlipArm(next,at))break;
+                    int end=next.A==at?next.B:next.A;
+                    var chord=g.P(end)-g.P(at);
+                    double radius;
+                    if(previous==e)
+                    {
+                        double cosine=CityPoint.Dot(Away(e)*(-1),chord.Normalized);
+                        Check(cosine>Math.Cos(12*Math.PI/180),$"hard bridge seam at {node}");
+                        double sine=Math.Abs(CityPoint.Cross(Away(e),chord.Normalized));
+                        radius=sine<1e-9?double.PositiveInfinity:chord.Length/(2*sine);
+                    }
+                    else radius=g.BendRadius(at,previous,next);
+                    Check(radius>=Math.Max(24,2.5*bridge.Half)-.001,$"approach radius {radius:F3}m at {at}");
+                    minRadius=Math.Min(minRadius,radius);chords++;
+                    dry+=chord.Length;previous=next;at=end;
+                }
+            }
+        }
+    }
+
     static void GeneratedJunctions(Action<bool,string> check)
     {
-        int decks=0,slips=0,under=0,conflicts=0;
+        var survey=new LandingAudit();
+        int slips=0,under=0,conflicts=0;
         foreach(var style in new[]{MetropolitanStyle.Auto,MetropolitanStyle.Manhattan})
         {
             var site=new CitySite{Seed=7,Form=CityForm.Grid,Style=style,HalfExtent=3600,
@@ -255,15 +368,13 @@ static class CityBridgeRegression
             for(int era=0;era<population.Length;era++)city.Grow(era,population[era]);
             var g=city.Graph;
             var layout=CityLayout.Build(city);
+            layout.FinishApproaches(city);
             foreach(var bridge in layout.Bridges)
             {
                 var e=g.Edges[bridge.Edge];
                 check(e.Alive,"retired deck in generated district");
                 if(bridge.Flyover){under++;continue;}
-                if(e.Class!=StreetClass.Arterial || e.Era<4)continue;
-                decks++;
-                check(Math.Abs(bridge.Axis.X)>=Math.Cos(24.3*Math.PI/180),"generated skew arterial "+bridge.Axis);
-                check(g.Degree(e.A)<=3 && g.Degree(e.B)<=3,"generated five-way landing "+bridge.Start);
+                survey.Measure(g,bridge,style.ToString());
             }
             foreach(var n in g.Nodes)
             {
@@ -281,9 +392,10 @@ static class CityBridgeRegression
                 if(slip)slips++;
                 if(roads>=3 && fast && !slip)conflicts++;
             }
-            Console.WriteLine($"Generated {style}: river={decks}, flyovers={under}, slip mouths={slips}, uncontrolled={conflicts}");
+            Console.WriteLine($"Generated {style}: river={survey.Count}, flyovers={under}, slip mouths={slips}, uncontrolled={conflicts}");
         }
-        check(decks>0 && under>0 && slips>0 && conflicts==0,"untreated generated crossing");
+        Console.WriteLine(survey.Report);
+        check(survey.Count>0 && under>0 && slips>0 && conflicts==0,"untreated generated crossing");
     }
 
     internal static void Run()

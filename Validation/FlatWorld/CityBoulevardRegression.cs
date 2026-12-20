@@ -63,6 +63,7 @@ internal static class CityBoulevardRegression
         if(count<=0)throw new ArgumentOutOfRangeException(nameof(count));
         int streets=0,addresses=0,bridges=0,express=0,secondary=0,blind=0,empty=0,walks=0,drift=0,stubs=0;
         var bends=new BendSurvey();
+        var landings=new CityBridgeRegression.LandingAudit();
         int pairs=0,doubles=0;
         for(int i=0;i<count;i++)
         {
@@ -107,6 +108,7 @@ internal static class CityBoulevardRegression
             streets+=roads.Count;
             addresses+=houses.Length;
             bridges+=layout.Bridges.Count;
+            foreach(var deck in layout.Bridges)landings.Measure(g,deck,"coast "+i);
             if(parts.Length==0 || houses.Length==0 || layout.Bridges.Any(d=>!g.Edges[d.Edge].Alive))
                 throw new Exception($"empty city or bridge without its road at coast {i}");
             foreach(var group in parts.Skip(1))
@@ -147,6 +149,7 @@ internal static class CityBoulevardRegression
             $"additional districts={secondary} without addresses={empty} beltways={express} blind={blind} "+
             $"walks={walks} stubs={stubs} reprint or access failures={drift}");
         Console.WriteLine($"Published waterfront transects={pairs} double arterials={doubles} empty rim ears=0");
+        if(landings.Count>0)Console.WriteLine(landings.Report);
         if(empty!=0 || blind!=0 || drift!=0 || stubs!=0 || doubles!=0 || count>=160 && (express==0 || bridges==0 || secondary==0 || pairs==0))
             throw new Exception("coastal street survey failed: check addresses, ring ends, promenade access and reprints");
     }
@@ -1321,6 +1324,35 @@ internal static class CityBoulevardRegression
         }
     }
 
+    // A deep inlet in the 80-town survey used to turn back 107 degrees
+    // as soon as the inner road was laid out, well before modernisation.
+    static void CheckTightInlet()
+    {
+        var coast=new Peninsula(49*.47);
+        var site=new CitySite{Terrain=coast,Seed=207934,Form=CityForm.Radial,HalfExtent=1200};
+        site.AddTrunks(.34,.13+Math.PI,-1.28,1.7);
+        var town=new CityGrowth(site);
+        town.Grow(0,600);town.Grow(1,1800);town.Grow(2,6400);
+        var wall=town.Walls.Single(w=>w.Era==2);
+        var street=wall.RingStreet;
+        var point=new CityPoint(53.96,-31.64);
+        int samples=0;
+        for(int k=0;k<street.Count;k++)
+        {
+            var p=street[k];
+            if((p-point).Length>12)continue;
+            var a=street[(k+street.Count-1)%street.Count];var b=street[(k+1)%street.Count];
+            double gap=Enumerable.Range(0,wall.Outline.Count).Min(i=>CityGeometry.SegmentDistance(p,
+                wall.Outline[i],wall.Outline[(i+1)%wall.Outline.Count],out _));
+            if(gap<5.35 || !CityGeometry.Contains(wall.Outline,p) || coast.StopRoad(p.X,p.Y) ||
+                CityGeometry.AngleBetween(p-a,b-p,true)>25*Math.PI/180 ||
+                CityBridgeAlignment.Radius(a,p,b)<CityStreetGraph.HalfWidth(StreetClass.Street))
+                throw new Exception("a port street folds into the inlet wall at "+p);
+            samples++;
+        }
+        if(samples<4)throw new Exception("missing inlet turn");
+    }
+
     internal static void StreetSafety()
     {
         NoUselessRiverbankCrosswalks();
@@ -1334,6 +1366,7 @@ internal static class CityBoulevardRegression
         NoDualArterialNarrowRiverTrench();
         NoClippedMotorwayBends();
         NoPolygonalAvenueBends();
+        CheckTightInlet();
         CheckClippedBypass();
         CheckUnservedFragments();
         int count=args.Length>1?int.Parse(args[1]):12;

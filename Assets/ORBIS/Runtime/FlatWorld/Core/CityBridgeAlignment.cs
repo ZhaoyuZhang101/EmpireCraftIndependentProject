@@ -6,6 +6,11 @@ namespace Orbis.Flat
     // the finished carriageway determine the actual axis and abutments.
     public static class CityBridgeAlignment
     {
+        // For two shoulders separated by 2h, an along-deck displacement
+        // of 2h tan(24°) gives the shallowest permitted 66° bank crossing.
+        // Rounding the multiplier up to .9 admits a 65.77° crossing.
+        internal static readonly double MaximumBankSkew=2*Math.Tan(24*Math.PI/180);
+
         public readonly struct Span
         {
             public readonly CityPoint First,Last,A,B;
@@ -100,7 +105,7 @@ namespace Orbis.Flat
                     double a=Ray(edge,dir*(-1)),b=Ray(edge,dir);
                     if(a<=0 || b<=0)return;
                     if(side<0){west=a;east=b;}
-                    else if(Math.Max(Math.Abs(a-west),Math.Abs(b-east))>.9*half)return;
+                    else if(Math.Max(Math.Abs(a-west),Math.Abs(b-east))>MaximumBankSkew*half)return;
                     skew=Math.Max(skew,Math.Max(Math.Abs(a-l),Math.Abs(b-r)));
                     L=Math.Max(L,a);R=Math.Max(R,b);
                 }

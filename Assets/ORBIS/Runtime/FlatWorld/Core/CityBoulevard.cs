@@ -54,36 +54,56 @@ namespace Orbis.Flat
                 double angle=CityGeometry.AngleBetween(u,v,true);
                 if(angle<10*Math.PI/180 || Math.Min(u.Length,v.Length)<1.3 || angle>Math.PI-.01)
                 {line.Add(p);continue;}
-                double tangent=Math.Tan(angle*.5);
-                double reach=Math.Min(Math.Min(u.Length,v.Length)*.45,tangent*(AvenueMinimum+1));
                 double turn=Math.Sign(CityPoint.Cross(u,v));
                 // Around a concave point an inset chord runs *towards*
                 // the wall. Limit its excursion to local available space.
                 bool inward=CityPoint.Cross(u,v)>0;
                 double gap=inward?0:Math.Min(5.35,Gap(p)*.84);
-                bool made=false;
-                for(int retry=0;retry<5 && reach>.24;retry++,reach*=.63)
+                if(Fillet(p,false))continue;
+                // At a deep re-entrant the wall blocks even the shortened
+                // tangent arc. Move the construction vertex a street width
+                // into the town before setting out the two new tangents.
+                // This is still an empty plot, before streets or gates.
+                double room=Math.Min(u.Length,v.Length);
+                if(!inward && angle>Math.PI/2 && room>20)
                 {
-                    double radius=reach/tangent;
-                    double step=Math.Min(6/radius,2*Math.Acos(Math.Max(-1,1-.118/radius)));
-                    int segments=Math.Max(2,(int)Math.Ceiling(angle/step));
-                    var l=p-u.Normalized*reach;var r=p+v.Normalized*reach;
-                    var pivot=l+u.Normalized.Perp*(radius*turn);
-                    var arc=new List<CityPoint>(segments+1){l};
-                    bool inside=CityGeometry.Contains(curtain,l) && (gap==0 || Gap(l)>=gap);
-                    for(int j=1;j<=segments;j++)
-                    {
-                        var z=j==segments?r:pivot+(l-pivot).Rotate(turn*angle*j/segments);
-                        var last=arc[arc.Count-1];
-                        if((z-last).Length<.14 || !DryLine(last,z,2) ||
-                           !CityGeometry.Contains(curtain,z) || gap>0 && Gap(z)<gap)
-                        {inside=false;break;}
-                        arc.Add(z);
-                    }
-                    if(!inside)continue;
-                    line.AddRange(arc);made=true;break;
+                    var setback=(u.Normalized-v.Normalized).Normalized*Math.Min(8,room*.25);
+                    var inset=p+setback;
+                    if(CityGeometry.Contains(curtain,inset) && DryLine(a,inset,2) &&
+                       DryLine(inset,b,2) && Fillet(inset,true))continue;
                 }
-                if(!made)line.Add(p);
+                line.Add(p);
+
+                bool Fillet(CityPoint vertex,bool inset)
+                {
+                    var approach=vertex-a;var departure=b-vertex;
+                    double sweep=inset?CityGeometry.AngleBetween(approach,departure,true):angle;
+                    double tangent=Math.Tan(sweep*.5);
+                    double reach=Math.Min(Math.Min(approach.Length,departure.Length)*.45,tangent*(AvenueMinimum+1));
+                    for(int retry=0;retry<5 && reach>.24;retry++,reach*=.63)
+                    {
+                        double radius=reach/tangent;
+                        if(inset && radius<CityStreetGraph.HalfWidth(StreetClass.Street))break;
+                        double step=Math.Min(6/radius,2*Math.Acos(Math.Max(-1,1-.118/radius)));
+                        int segments=Math.Max(2,(int)Math.Ceiling(sweep/step));
+                        var l=vertex-approach.Normalized*reach;var r=vertex+departure.Normalized*reach;
+                        var pivot=l+approach.Normalized.Perp*(radius*turn);
+                        var arc=new List<CityPoint>(segments+1){l};
+                        bool inside=CityGeometry.Contains(curtain,l) && (gap==0 || Gap(l)>=gap);
+                        for(int j=1;j<=segments;j++)
+                        {
+                            var z=j==segments?r:pivot+(l-pivot).Rotate(turn*sweep*j/segments);
+                            var last=arc[arc.Count-1];
+                            if((z-last).Length<.14 || !DryLine(last,z,2) ||
+                               !CityGeometry.Contains(curtain,z) || gap>0 && Gap(z)<gap)
+                            {inside=false;break;}
+                            arc.Add(z);
+                        }
+                        if(!inside)continue;
+                        line.AddRange(arc);return true;
+                    }
+                    return false;
+                }
             }
             if(line.Count==n || !CityGeometry.Contains(line,C) ||
                CityGeometry.SignedArea(line)<CityGeometry.SignedArea(street)*.96)return street;
