@@ -34,6 +34,17 @@ namespace Orbis.Flat
             internal bool FirstOverlap(int x,int y,int firstX,int firstY) =>
                 (x==firstX || x0>=x*Cell) && (y==firstY || y0>=y*Cell);
 
+            // Project the two extreme corners onto the road normal. A box
+            // outside the infinite strip cannot meet the finite capsule.
+            // Keep border cases for the original polygon test below.
+            internal bool InStrip(CityPoint a,double dx,double dy,double pad)
+            {
+                double lo=dx*((dx>0?y0:y1)-a.Y)-dy*((dy>0?x1:x0)-a.X);
+                if(lo>pad)return false;
+                double hi=dx*((dx>0?y1:y0)-a.Y)-dy*((dy>0?x0:x1)-a.X);
+                return hi>=-pad;
+            }
+
             internal bool Covers(CityPoint p,double radius)
             {
                 if(p.X<x0-radius || p.Y<y0-radius || p.X>x1+radius || p.Y>y1+radius)return false;
@@ -181,6 +192,7 @@ namespace Orbis.Flat
             if(x1<x0 || y1<y0)return false;
             int sx=dx>0?1:-1,sy=dy>0?1:-1;
             double pad=radius+eps;
+            double strip=pad*Math.Sqrt(dx*dx+dy*dy);
             for(int x=sx>0?x0:x1;x>=x0 && x<=x1;x+=sx)
             {
                 // Every contact has a centreline point in this column
@@ -194,7 +206,8 @@ namespace Orbis.Flat
                 {
                     if(!occupied.TryGetValue((x,y),out var list))continue;
                     foreach(var parcel in list)
-                        if(parcel.Overlaps(lo,hi,south,north) && CityGeometry.TouchesParcel(a,b,radius,parcel.Roof))
+                        if(parcel.Overlaps(lo,hi,south,north) && parcel.InStrip(a,dx,dy,strip) &&
+                           CityGeometry.TouchesParcel(a,b,radius,parcel.Roof))
                             return true;
                 }
             }
@@ -267,6 +280,8 @@ namespace Orbis.Flat
             int y0=Math.Max(bottom,Bin(minY)), y1=Math.Min(top,Bin(maxY));
             if (x1<x0 || y1<y0) return null;
             bool point=a.Equals(b) && halfWidth>=0;
+            double dx=b.X-a.X,dy=b.Y-a.Y;
+            double strip=point?0:(halfWidth+1e-6)*Math.Sqrt(dx*dx+dy*dy);
             for(int x=x0;x<=x1;x++)
             for(int y=y0;y<=y1;y++)
             {
@@ -275,7 +290,9 @@ namespace Orbis.Flat
                 {
                     // A lane often shares a bin with dozens of unrelated roofs.
                     // Keep boundary contacts and the original first-hit ordering.
-                    if (parcel.Roof==except || !point && halfWidth>=0 && !parcel.Overlaps(minX,maxX,minY,maxY)) continue;
+                    if (parcel.Roof==except || !point && halfWidth>=0 &&
+                        (!parcel.Overlaps(minX,maxX,minY,maxY) || !parcel.FirstOverlap(x,y,x0,y0) ||
+                         !parcel.InStrip(a,dx,dy,strip)))continue;
                     if (point ? parcel.Covers(a,halfWidth) : CityGeometry.TouchesParcel(a,b,halfWidth,parcel.Roof))
                         return parcel.Roof;
                 }

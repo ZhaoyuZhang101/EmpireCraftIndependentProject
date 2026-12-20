@@ -23,6 +23,21 @@ namespace Orbis.Flat
         internal readonly List<Bay> Bays=new();
         internal readonly List<Edge> Crossings=new();
         internal IReadOnlyList<Edge> PublicRoads => roads;
+        const int DepotLimit=12;
+        // One slot per public road, then one per bridge. A negative value
+        // excludes the edge; the remaining bits identify its loading bays.
+        short[] freightStops;
+        short SurveyStops(Edge edge)
+        {
+            if(edge.Kind==StreetClass.Rail || Parcels.Blocked(edge.A,edge.B,.92))return -1;
+            int stops=0;
+            for(int i=0;i<Bays.Count;i++)
+                if(Bays[i].Street.A.Equals(edge.A) && Bays[i].Street.B.Equals(edge.B))stops|=1<<i;
+            return (short)stops;
+        }
+
+        internal int FreightStops(int index,Edge edge)=>
+            freightStops!=null?freightStops[index]:SurveyStops(edge);
 
         // Executed once while publishing a district. A loading bay is on the
         // carriageway alongside a finished depot, never at the building pivot.
@@ -64,8 +79,17 @@ namespace Orbis.Flat
                 }
                 if(CityPoint.Distance(kerb.A,kerb.B)>.01)
                     Bays.Add(new Bay(b,point,kerb,candidate.score+best));
-                if(Bays.Count>=12) break;
+                if(Bays.Count>=DepotLimit) break;
             }
+            // The immutable town survey is published by the sheet worker.
+            // All approaches to this town share its clearance and kerbs.
+            // Leave the plugin graph, live road mouth and request on the
+            // game thread; a town without a depot normally needs none.
+            if(Bays.Count==0)return;
+            freightStops=new short[roads.Count+Crossings.Count];
+            int slot=0;
+            foreach(var road in roads)freightStops[slot++]=SurveyStops(road);
+            foreach(var bridge in Crossings)freightStops[slot++]=SurveyStops(bridge);
         }
     }
 
@@ -94,7 +118,8 @@ namespace Orbis.Flat
             PointNode source=null;
             // Two ends per surveyed segment, both sets of crossings included,
             // one loading point per bay and the road mouth. Populate the same
-            // ordered graph inside the work item and build its sparse index once.
+            // ordered graph inside the work item. A single point-to-point
+            // query needs only two exact lookups, not a separate kd-tree.
             int capacity=Math.Max(128,2*(access.PublicRoads.Count+access.Crossings.Count)+targets.Length+1);
             var graph=CityStreetPaths.BuildGraph(engine,capacity,g=>
             {
@@ -111,28 +136,30 @@ namespace Orbis.Flat
                     var x=Node(a); var y=Node(b);
                     if(x!=y) GraphNode.Connect(x,y,(uint)Math.Max(1,Math.Ceiling(CityPoint.Distance(a,b)*1000)));
                 }
+                int slot=0;
                 void Street(CityStreetAccess.Edge edge)
                 {
-                    if(edge.Kind==StreetClass.Rail || access.Parcels.Blocked(edge.A,edge.B,.92)) return;
+                    int stops=access.FreightStops(slot++,edge);
+                    if(stops<0)return;
                     Connect(edge.A,edge.B);
-                    if(CityGeometry.SegmentDistance(start,edge.A,edge.B,out _)<=.01)
+                    bool mouth=CityGeometry.SegmentDistance(start,edge.A,edge.B,out _)<=.01;
+                    if(mouth)
                     {
                         source=Node(start);
                         Connect(start,edge.A); Connect(start,edge.B);
                     }
-                    for(int i=0;i<targets.Length;i++)
+                    for(int i=0;stops!=0 && i<targets.Length;i++,stops>>=1)
                     {
+                        if((stops&1)==0)continue;
                         var bay=access.Bays[i];
-                        if(!bay.Street.A.Equals(edge.A) || !bay.Street.B.Equals(edge.B))continue;
                         targets[i]=Node(bay.Kerb);
                         Connect(bay.Kerb,edge.A); Connect(bay.Kerb,edge.B);
-                        if(CityGeometry.SegmentDistance(start,edge.A,edge.B,out _)<=.01)
-                            Connect(start,bay.Kerb);
+                        if(mouth)Connect(start,bay.Kerb);
                     }
                 }
                 foreach(var edge in access.PublicRoads) Street(edge);
                 foreach(var edge in access.Crossings) Street(edge);
-            });
+            },sparse:false);
             origin=source;
             return graph;
         }

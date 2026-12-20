@@ -79,6 +79,22 @@ namespace Orbis.Flat
             }
             var engine=AstarPath.active;
             Check(engine!=null,"no A* service at station");
+            // The worker may prepare clearance once for every freight
+            // request. Check against the original street-by-street rules,
+            // including the bridge suffix and several bays on one kerb.
+            int slot=0;
+            foreach(var edge in access.PublicRoads.Concat(access.Crossings))
+            {
+                int expected=0;
+                if(edge.Kind==StreetClass.Rail || access.Parcels.Blocked(edge.A,edge.B,.92))expected=-1;
+                else for(int i=0;i<access.Bays.Count;i++)
+                {
+                    var road=access.Bays[i].Street;
+                    if(road.A.Equals(edge.A) && road.B.Equals(edge.B))expected|=1<<i;
+                }
+                if(access.FreightStops(slot,edge)!=expected)findings.Add($"freight clearance #{key} edge={slot}");
+                slot++;
+            }
             var graph=FreightApproach.BuildRoadGraph(engine,access,start,new PointNode[access.Bays.Count],out var origin);
             try
             {

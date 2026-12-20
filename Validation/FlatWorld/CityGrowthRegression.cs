@@ -407,6 +407,32 @@ internal static class CityGrowthRegression
         }
         Check(hits>0 && hits<queries,"district approach lacks a positive or negative control");
         Console.WriteLine($"District approach clearance {queries} ordered comparisons, {hits} hits");
+        // The first witness follows bin order, even on the return journey.
+        // Skipping that entire roof must expose the next witness when the
+        // first spans several adjacent bins.
+        for(int sign=-1;sign<=1;sign+=2)
+        {
+            var diag=new CityPoint(1,sign).Normalized;
+            var span=new CityParcelIndex();
+            var west=CityGeometry.Quad(diag*(-91),diag,53,2);
+            var east=CityGeometry.Quad(diag*87,diag,18,2);
+            span.Add(CityGeometry.Quad(diag.Perp*20,diag,12,2));
+            span.Add(east);
+            span.Add(west);
+            foreach(int from in new[]{-1,1})
+            {
+                var a=diag*(from*240);
+                var b=a*(-1);
+                Check(ReferenceEquals(span.FirstHit(a,b,.92),west) &&
+                      ReferenceEquals(span.FirstHitExcept(a,b,.92,west),east),"diagonal changed first parcel");
+                foreach(double y in new[]{2.919999,2.920001})
+                {
+                    var delta=diag.Perp*y;
+                    Check(span.Blocked(a+delta,b+delta,.92)==(y<2.92) &&
+                          span.BlocksApproach(a+delta,b+delta,.92)==(y<2.92),"diagonal verge clearance");
+                }
+            }
+        }
         Check(parcels.Blocked(centre,centre,0),"parcel point at house");
         Check(!parcels.Blocked(centre+u*14,centre+u*22,1.5),"unrelated parcel in same cell");
         foreach(var cls in new[]{StreetClass.Street,StreetClass.Lane,StreetClass.Rail,StreetClass.Trunk})
