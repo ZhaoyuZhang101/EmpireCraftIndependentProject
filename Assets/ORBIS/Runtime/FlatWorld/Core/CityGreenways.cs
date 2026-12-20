@@ -694,6 +694,7 @@ namespace Orbis.Flat
                 removed+=narrowed;
             }while(narrowed!=0 || retired!=0);
             removed+=FinishOutlets(city,property,unjoined);
+            removed+=ConnectFrontageGaps(city,property);
             return removed;
         }
 

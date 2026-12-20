@@ -77,6 +77,78 @@ internal static class CityGrowthRegression
         }
     }
 
+    sealed class StreetHolding : ICityGroundLimits, ICityDistrict
+    {
+        internal string obstacle;
+        public bool Contains(double x,double y)=>ContainsDisc(x,y,0);
+        public bool ContainsDisc(double x,double y,double radius)=>
+            Math.Max(Math.Abs(x),Math.Abs(y))+radius<500 &&
+            (obstacle!="border" || Math.Abs(x-216)>radius+1 || y-radius>=88);
+        public double RadiusAt(int era)=>460;
+        public bool IsWater(double x,double y)=>Math.Abs(x-216)<2 && y>94 &&
+            (obstacle=="coast" || obstacle=="water" && y<98);
+        public bool IsSteep(double x,double y)=>obstacle=="slope" && Math.Abs(x-216)<2 && y>82 && y<86;
+        public bool StopRoad(double x,double y)=>IsSteep(x,y);
+    }
+
+    // Two addressed streets from consecutive surveys end forty metres apart.
+    // A short public link must preserve both original termini and shoulders.
+    static void CheckFrontageGaps()
+    {
+        foreach(string mode in new[]{"clear","local","short","field","yard","rail","water","coast","slope",
+            "border","reserved","detached","early","bridge","station","outlet","legacy","remote"})
+        {
+            var ground=new StreetHolding();
+            var site=new CitySite {Terrain=ground,District=ground,Seed=45,HalfExtent=540};
+            var city=new CityGrowth(site) {Era=mode=="early"?4:5};
+            var g=city.Graph;
+            var layout=new CityLayout();
+            var p=new CityPoint(196,90);
+            var q=new CityPoint(mode=="remote"?265:236,90);
+            // Keep the coastal feeder beyond the independent 128 m rule
+            // for retiring or narrowing a dead-end shoreline driveway.
+            var start=p-new CityPoint(mode=="coast"?145:57,0);
+            var finish=q+new CityPoint(57,0);
+            double bottom=mode=="short"?68:-148;
+            var kind=mode=="local"?StreetClass.Street:StreetClass.Arterial;
+            int first=g.Insert(start,p,kind,(byte)(mode=="legacy"?1:mode=="local"?4:5)).Single();
+            g.Insert(q,finish,StreetClass.Street,4);
+            g.Insert(start,new CityPoint(start.X,bottom),StreetClass.Street,4);
+            g.Insert(finish,new CityPoint(finish.X,bottom),StreetClass.Street,4);
+            if(mode!="detached")g.Insert(new CityPoint(start.X,bottom),new CityPoint(finish.X,bottom),StreetClass.Street,4);
+            foreach(var at in new[]{p+new CityPoint(-20,17),q+new CityPoint(20,17)})
+            {
+                var roof=CityGeometry.Quad(at,new CityPoint(1,0),4,4);
+                var lot=new CityLot {Outline=new List<CityPoint>(roof),Zone=CityZone.Grid};
+                lot.Buildings.Add(new CityBuilding {Centre=at,Axis=new CityPoint(1,0),Width=8,Depth=8,Footprint=roof});
+                layout.Lots.Add(lot);
+            }
+            if(mode is "field" or "yard")
+                layout.Lots.Add(new CityLot {Zone=mode=="field"?CityZone.Field:CityZone.Grid,
+                    Outline=new List<CityPoint>(CityGeometry.Quad(new CityPoint(216,99),new CityPoint(1,0),5,4))});
+            if(mode=="rail")g.Insert(new CityPoint(216,63),new CityPoint(216,116),StreetClass.Rail,4);
+            if(mode=="bridge")g.Edges[first].Bridge=true;
+            if(mode=="station")city.Station=new CityPoint(216,117);
+            if(mode=="outlet")site.Trunks.Add(new[]{start,p});
+            if(mode=="reserved")site.ReserveRightOfWay(new CityPoint(216,42),new CityPoint(216,130),3);
+            ground.obstacle=mode;
+            int a=g.FindNode(p,.01),b=g.FindNode(q,.01);
+            var original=g.Encode();
+            int nodes=g.Nodes.Count,edges=g.Edges.Count;
+            layout.FinishApproaches(city);
+            bool link=mode is "clear" or "local";
+            if(g.Connected(a,b)!=link || g.Nodes.Count!=nodes || g.Edges.Count!=edges+(link?1:0) ||
+               link && (g.Edges[edges].Class!=StreetClass.Street || g.Edges[edges].Era!=5 || g.Edges[edges].Bridge) ||
+               !link && !original.SequenceEqual(g.Encode()))
+                throw new Exception($"Street infill {mode}: connected={g.Connected(a,b)} edges={edges}->{g.Edges.Count} first={g.Edges[first].Class}");
+            var written=g.Encode();
+            if(layout.FinishApproaches(city)!=0 || !written.SequenceEqual(g.Encode()) ||
+                !written.SequenceEqual(CityStreetGraph.Decode(written).Encode()))
+                throw new Exception("Street infill changed on reopen "+mode);
+        }
+        Console.WriteLine("PASS occupied street gaps, road and rail clearances, repeat survey and replay");
+    }
+
     static void CheckEdgeWindows()
     {
         var g=new CityStreetGraph();
@@ -702,6 +774,7 @@ internal static class CityGrowthRegression
     public static void Run(string outDir)
     {
         var started = DateTime.UtcNow;
+        CheckFrontageGaps();
         CityBoulevardRegression.StreetSafety();
         GateRunout();
         VerifyHeadland();
