@@ -413,7 +413,9 @@ namespace Orbis.Flat
                 }
                 int revision=StreetMaps?.StreetRevision ?? -1;
                 bool same=a==link.AccessA && b==link.AccessB;
-                if (revision==link.StreetRevision && (same ||
+                bool revisit=link.RevisitFork;
+                link.RevisitFork=false;
+                if (!revisit && revision==link.StreetRevision && (same ||
                     (a!=null || b!=null) && a==link.RejectedA && b==link.RejectedB)) continue;
                 ProfilePublication("corridor",link);
                 link.StreetRevision=revision;
@@ -423,7 +425,7 @@ namespace Orbis.Flat
                 StreetMaps?.Surroundings(link.Road.At(.5f),link.Road.TotalLength*.5+angle,corridor);
                 // A new third town can settle on an existing route. Only revisit
                 // roads in its footprint, and only when a map actually changes.
-                if (same && !CutsBuilding(link.Road)) continue;
+                if (same && !revisit && !CutsBuilding(link.Road)) continue;
                 var tiles=link.Construction?.Tiles ?? link.Plan?.tiles.ToArray();
                 if(tiles==null || tiles.Length<2)continue;
                 var printed=StreetMaps!=null;
@@ -442,6 +444,8 @@ namespace Orbis.Flat
                     ProfilePublication("fit",link);
                     if (printed && corridor.Count>0)
                         FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth);
+                    if(printed && a?.Era>=4 && b?.Era>=4)
+                        pts=FitMarketFork(link,pts,width,firstWidth,lastWidth);
                     ProfilePublication("river",link);
                     if(printed && link.Plan!=null)
                         pts=link.Road.FitRiverSites(pts,width,firstWidth,lastWidth,corridor);
@@ -499,6 +503,7 @@ namespace Orbis.Flat
                 RemoveModern(link);
                 link.Road.Dispose();
                 link.Road=replacement;
+                RefreshMarketBranches(link);
                 if(link.Plan!=null)
                 {
                     ApplyEmpireSurface(link);

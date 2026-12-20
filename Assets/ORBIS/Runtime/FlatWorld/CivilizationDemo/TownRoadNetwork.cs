@@ -36,6 +36,7 @@ namespace Orbis.Flat
             internal CityStreetAccess AccessA, AccessB;
             internal CityStreetAccess RejectedA, RejectedB;
             internal int StreetRevision = -1;
+            internal bool RevisitFork;
             internal TownMapRoad.Leg[] DriveA, DriveB;
             internal CityStreetAccess.Bay? BayA, BayB;
             internal bool SurveyA, SurveyB;

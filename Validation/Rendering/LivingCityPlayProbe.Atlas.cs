@@ -121,6 +121,53 @@ namespace Orbis.Flat
             Check(original.SequenceEqual(g.Encode()),"map projection changed a village street");
             Report($"MARKET #{source.Key} E{plan.Era} full={main:F1}m field={field:F1}m surveyed={reserved:F1}m "+
                 $"projected={count} active={opened?.Length??0}");
+            if(plan.Era>=4)SurveyMarketFork(source,plan.Era);
+        }
+
+        // Compare the routes actually used by the carts, independently of
+        // their tile lists or how the two surfaces are drawn on the map.
+        static void SurveyMarketFork(TownSite village,int era)
+        {
+            foreach(var main in demo.Roads.Links)
+            {
+                if(main.Construction==null || !main.Open ||
+                   main.A.Key!=village.Key && main.B.Key!=village.Key)continue;
+                var hub=main.A.Village?main.B:main.A;
+                if(hub.Village || hub.Scale<=0)continue;
+                foreach(var route in demo.Roads.Links)
+                {
+                    if(route.Construction==null || !route.Open ||
+                       route.Construction.Tiles.Length<=main.Construction.Tiles.Length ||
+                       route.A.Key!=hub.Key && route.B.Key!=hub.Key)continue;
+                    var peer=route.A.Key==hub.Key?route.B:route.A;
+                    if(!peer.Village || peer.City!=village.City)continue;
+                    double end=Math.Min(main.Road.TotalLength,route.Road.TotalLength)/hub.Scale;
+                    double Gap(double metres)
+                    {
+                        Orbis.Planet.PlanetLocation Point(TownRoadNetwork.Link link)
+                        {
+                            float t=(float)(metres*hub.Scale/link.Road.TotalLength);
+                            return link.Road.At(link.A.Key==hub.Key?t:1-t);
+                        }
+                        return TownRoadNetwork.Separation(Point(main),Point(route))/hub.Scale;
+                    }
+                    if(Gap(0)>.08)continue;
+                    double shared=0,near=0,apart=0;
+                    for(double m=.5;m<=end;m+=.5)
+                    {
+                        double distance=Gap(m);
+                        if(shared==0 && distance>.1)shared=m;
+                        if(near==0 && distance>2)near=m;
+                        if(distance>50){apart=m;break;}
+                    }
+                    if(shared<128 || apart==0)continue;
+                    Report($"MARKET TURN #{hub.Key} to {village.Key}/{peer.Key} E{era} shared={shared:F1}m "+
+                        $"2-50m={apart-near:F1}m paid={main.Road.BuiltProgress:F3}/{route.Road.BuiltProgress:F3}");
+                    Check(apart-near<120 && main.Road.BuiltProgress>=.99999f && route.Road.BuiltProgress>=.99999f &&
+                        main.Road.HasContinuousGround() && route.Road.HasContinuousGround(),
+                        $"long parallel market approaches or a missing paid section #{hub.Key} E{era}");
+                }
+            }
         }
 
         // Keep the projected street survey beside the connecting chart. A
