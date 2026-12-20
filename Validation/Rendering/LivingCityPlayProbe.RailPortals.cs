@@ -226,17 +226,23 @@ namespace Orbis.Flat
             // Same frozen camera and frame, toggle just the buried ribbons.
             // A full-width translucent rail would paint every centre sample.
             var guides=roads.ActiveTunnelInk().ToArray();
-            Check(guides.Length==1 && roads.RailPortals==2,"two services need one guide with two portals");
-            var guide=guides[0];
+            if(site.District==null)
+                Check(guides.Length==1 && roads.RailPortals==2,"two services need one guide with two portals");
+            else
+            {
+                Check(guides.Length>0,"missing district underpass ink");
+                roads.CheckDistrictPortals();
+            }
             var with=Shot(null,true);
             Color32[] bare;
             try
             {
-                guide.RailInkRenderer.enabled=false;
+                foreach(var guide in guides)guide.RailInkRenderer.enabled=false;
                 bare=Shot(null,true);
             }
-            finally { guide.RailInkRenderer.enabled=true; }
+            finally { foreach(var guide in guides)guide.RailInkRenderer.enabled=true; }
             int count=0,visible=0;
+            foreach(var guide in guides)
             foreach(var p in guide.RailCentreSamples(cam))
             {
                 if(!cam.pixelRect.Contains(p))continue;

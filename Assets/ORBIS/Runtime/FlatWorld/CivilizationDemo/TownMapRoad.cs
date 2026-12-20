@@ -234,7 +234,7 @@ namespace Orbis.Flat
             if (!FMath.Finite(endWidth) || endWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(endHalfWidthInTiles));
             this.tileAngle = tileAngle;
             this.alignment=alignment;
-            if(w.NaturalProvinces!=null && (alignment!=Alignment.Road || constructionTiles!=null))
+            if(TownSiteCatalog.DistrictScale(w) && (alignment!=Alignment.Road || constructionTiles!=null))
                 approachMetre=tileAngle*EmpireCraft.Core.DistrictFootprint.TilesPerMetre;
             if (constructionTiles?.Length >= 2)
             {

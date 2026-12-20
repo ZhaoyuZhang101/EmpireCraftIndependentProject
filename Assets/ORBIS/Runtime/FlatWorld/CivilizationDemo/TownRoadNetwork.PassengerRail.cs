@@ -23,7 +23,7 @@ namespace Orbis.Flat
         // A province uses one projection from street to regional map.
         // Preserve the legacy ribbon dimensions on unprojected scenarios.
         internal const float LegacyRailHalfTiles=.038f;
-        internal static float RailScale(WorldData map)=>map.NaturalProvinces==null?1:
+        internal static float RailScale(WorldData map)=>!TownSiteCatalog.DistrictScale(map)?1:
             (float)(CityStreetGraph.RailHalfWidth*DistrictFootprint.TilesPerMetre/LegacyRailHalfTiles);
 
         sealed class Entry
@@ -487,7 +487,7 @@ namespace Orbis.Flat
             // size is angular, not measured in map tiles. At 512 columns
             // omitting this conversion would cull even a four-pixel coach.
             if(size*nav.PixelsPerTile<.6f*angle)return;
-            size=Mathf.Min(size,(float)(.72*rail.TotalLength/(count*2.72)));
+            size=Mathf.Min(size,Mathf.Min(rail.PassengerCoachLimit,(float)(.72*rail.TotalLength/(count*2.72))));
             float span=(float)(2.72*size/rail.TotalLength);
             float dir=train.Reverse?-1:1;
             float margin=(count*.5f+.12f)*span;
@@ -505,7 +505,7 @@ namespace Orbis.Flat
                 var item=fleet[slot].transform;
                 // A distant train is a legible map symbol. Keep the wheels
                 // over the surveyed ribbon even when the icon is wider.
-                float lane=map.NaturalProvinces==null?Mathf.Max(PassengerRailWidth*angle*.45f,size*.4f):
+                float lane=!TownSiteCatalog.DistrictScale(map)?Mathf.Max(PassengerRailWidth*angle*.45f,size*.4f):
                     Mathf.Min(PassengerRailWidth*angle*.45f,size*.4f);
                 if(!PosePassenger(item,nav,rail,t,dir,size,lane))continue;
                 usedCar[model]++;submittedCars++;

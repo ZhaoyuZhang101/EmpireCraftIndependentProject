@@ -177,7 +177,7 @@ namespace Orbis.Flat
                     var p=town.LocalMetres(far.Center);
                     var delta=new CityPoint(p.x,p.y)-stop.Stop;
                     double along=CityPoint.Dot(delta,stop.Axis);
-                    if((world.NaturalProvinces==null && Math.Abs(along)>64) ||
+                    if((!TownSiteCatalog.DistrictScale(world) && Math.Abs(along)>64) ||
                         along< -stop.NegativeReach || along>stop.PositiveReach ||
                         Math.Abs(CityPoint.Dot(delta,stop.Outward))>.75)break;
                     railRows[j]&=Carriage;

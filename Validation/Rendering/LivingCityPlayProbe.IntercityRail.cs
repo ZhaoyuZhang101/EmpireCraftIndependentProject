@@ -1011,6 +1011,8 @@ namespace Orbis.Flat
                     world.Cities[28].Tile==world.Map.Index(356,123) && world.Cities[53].Tile==world.Map.Index(362,121),
                     "frozen three-station island not found");
                 site=demo.FindSiteForCity(5);
+                Check((site.District==null)==TownSiteCatalog.HistoricalRailScale,"incorrect rail survey projection");
+                Report($"ISLAND PROJECTION historical={TownSiteCatalog.HistoricalRailScale} metres-per-tile={Math.PI*2/world.Map.Width/site.Scale:F2}");
                 double day=.5-centre.Longitude/(Math.PI*2)-app.CalendarDay;
                 app.World.Day+=day-Math.Floor(day);
                 await CentreOn(centre,71);
@@ -1048,6 +1050,11 @@ namespace Orbis.Flat
                 CheckRailDrape(roads);
                 void VerifyTrunk()
                 {
+                    if(site.District!=null)
+                    {
+                        VerifyDistrictTrunks(roads,false);
+                        return;
+                    }
                     float shared=roads.SharedRailCells(5,28,53,out var error,true);
                     Report($"TRUNK #53 shared={shared:F2} cells, max-delta={error:F6} cells, portals={roads.RailPortals}");
                     Check(shared>=5 && roads.RailPortals<=3,"parallel tunnels at the common eastern station");
@@ -1186,7 +1193,8 @@ namespace Orbis.Flat
                 // The through station diverges just beyond the platform.
                 // At the terminal both trains must first round the same
                 // bend; splitting on the platform crosses the sibling again.
-                Check(a>=.24 && a<1.25 && b>=1.4 && b<2.5,"live junction failed to share and diverge beyond the platform");
+                if(site.District!=null)VerifyDistrictTrunks(roads,true);
+                else Check(a>=.24 && a<1.25 && b>=1.4 && b<2.5,"live junction failed to share and diverge beyond the platform");
                 await VerifyLiveUnderpass(roads);
                 await VerifyStationReprint(roads);
             }
@@ -1220,7 +1228,7 @@ namespace Orbis.Flat
                 "one-row portal drift duplicated a guide or a different tunnel was erased");
             ink.Clear();
             Check(ink.ReserveGuide(53,28,reverse),"a retired line kept its tunnel guide");
-            if(app.World.NaturalProvinces!=null)
+            if(TownSiteCatalog.DistrictScale(app.World))
             {
                 float ratio=RegionalPassengerService.RailScale(app.World);
                 ink.Clear(ratio);

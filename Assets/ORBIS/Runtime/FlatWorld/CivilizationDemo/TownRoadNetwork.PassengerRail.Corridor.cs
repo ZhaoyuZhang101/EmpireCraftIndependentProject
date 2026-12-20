@@ -398,6 +398,31 @@ namespace Orbis.Flat
             return third>=0 && third==Neighbour(route.B);
         }
 
+        // On a compact three-station circuit both branches can turn to
+        // the same side of a terminal. Give those trains a common straight
+        // lead before the shared bend. Basing it on the short city mesh
+        // alone made the other approach turn into a bay and double back
+        // across its sibling. The full candidate still needs dry, legal
+        // ground and must pass the ordinary length and parcel checks.
+        double TriangleLead(TownSite town,CityRailTerminal terminal,bool positive)
+        {
+            double unit=angle/town.Scale;
+            double reach=positive?terminal.PositiveReach:terminal.NegativeReach;
+            double tangent=positive?terminal.PositiveTangent:terminal.NegativeTangent;
+            if(town.District==null || tangent<=0 || !published.TryStation(town.Key,out var station))
+                return Math.Min(reach-1,unit*1.5);
+            var axis=terminal.Axis*(positive?1:-1);
+            int side=0;
+            foreach(var line in station.Services)
+            {
+                var direction=(RegionalPassengerService.Approach(town,map,line)-terminal.Stop).Normalized;
+                double across=CityPoint.Cross(axis,direction);
+                if(Math.Abs(across)<.12 || side*across<0)return Math.Min(reach-1,unit*1.5);
+                side=Math.Sign(across);
+            }
+            return Math.Max(tangent,Math.Min(tangent*2,unit*.55));
+        }
+
         // Reuse the broad-phase survey and the preceding projected point
         // across each candidate. No reference to a city survives the survey.
         struct RailWindow
@@ -484,8 +509,8 @@ namespace Orbis.Flat
                 // fixed turnout from the station's own survey, never a share
                 // of the distance to a particular destination. Both services
                 // then start the same circle and peel away at their tangents.
-                if(sharedA==0)sharedA=Math.Min(reachA-1,unit*1.5);
-                if(sharedB==0)sharedB=Math.Min((negative?b.NegativeReach:b.PositiveReach)-1,angle/to.Scale*1.5);
+                if(sharedA==0)sharedA=TriangleLead(from,a,positive);
+                if(sharedB==0)sharedB=TriangleLead(to,b,!negative);
                 if(sharedA<19.5 || sharedB<19.5)return false;
             }
             if(junction && sharedA==0 && sharedB==0)return false;

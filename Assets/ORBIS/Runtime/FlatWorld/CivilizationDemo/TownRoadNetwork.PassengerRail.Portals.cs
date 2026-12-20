@@ -8,6 +8,7 @@ namespace Orbis.Flat
     public sealed partial class TownMapRoad
     {
         internal readonly List<(float position,float facing)> PassengerPortals=new();
+        internal float PassengerCoachLimit {get;private set;}=float.MaxValue;
         static readonly int PassengerTunnelId=Shader.PropertyToID("_PassengerTunnel");
 
         // A tunnel has map ink but owns no surface or tree clearance. Its
@@ -39,19 +40,38 @@ namespace Orbis.Flat
         void PassengerTunnelSurvey()
         {
             PassengerPortals.Clear();
+            PassengerCoachLimit=float.MaxValue;
             if(PassengerUnderpasses==0)return;
             // Do not expose a tiny stretch between two neighbouring houses.
             // A combined cut-and-cover box has a portal only at either end.
+            // A physical approach needs room to rise to the surface and
+            // descend again between cuts. Two nine-metre transitions at
+            // the survey's maximum 10.5% grade plus a short open section
+            // take about two of the station's straight leads.
+            double daylight=Math.Max(.97*RailUnit,2*CityRailTerminal.StraightLead*approachMetre);
             int start=-1;
             for(int i=1;i<rows.Length;i++)
             {
                 if(!railOpenGround[i]){start=-1;continue;}
                 if(dryJoin[i])continue;
-                if(start>0 && i>start+1 && rows[i-1].Distance-rows[start].Distance<RailUnit*.97)
+                if(start>0 && i>start+1 && rows[i-1].Distance-rows[start].Distance<daylight)
                 {
                     for(int j=start+1;j<i;j++){dryJoin[j]=false;PassengerUnderpasses++;}
                 }
                 start=i;
+            }
+            // A regional symbol can otherwise be longer than the whole
+            // open platform lead, so even its locomotive never emerges.
+            // Fit two vehicles between an open station and its first cut.
+            // Keep underground stations hidden and the timetable unaltered.
+            if(approachMetre>0)
+            {
+                double clear=length;
+                int first=Array.IndexOf(dryJoin,false,1);
+                int last=Array.LastIndexOf(dryJoin,false);
+                if(first>1)clear=Math.Min(clear,rows[first-1].Distance);
+                if(last>0 && last<rows.Length-1)clear=Math.Min(clear,length-rows[last].Distance);
+                PassengerCoachLimit=(float)Math.Max(.018*tileAngle,clear*.42/2.72);
             }
             const double apron=.096;
             for(int i=1;i<rows.Length;i++)

@@ -201,6 +201,7 @@ namespace Orbis.Flat
             if(name=="IslandAudit" || name=="IslandGrowthRoads")test=CheckIslandAudit();
             if(name=="IslandRoads" || name=="IslandStreets" || name=="IslandInk")test=CheckIslandRoads();
             if(name=="RailDelta")test=CheckRailDelta();
+            if(name=="RailDeltaArchive")test=CheckArchivedRailDelta();
             if(name=="DeltaMarkets")test=CheckDeltaMarkets();
             if(name=="TwinLight")test=CheckTwinLight();
             if(name=="RailAtlas")test=CheckRailAtlas();

@@ -34,7 +34,7 @@ namespace Orbis.Flat
             Key = key; Tile = tile; Name = name; Realm = realm; Village = village; Strength = strength;
             City = city; Rural = rural; Family = family; ArchitectureFamily = architecture;
             RiverScore = ground.RiverScore; Scale = ground.Scale;
-            District=DistrictFootprint.Capture(city,ground);
+            District=TownSiteCatalog.DistrictScale(city?.World?.Map)?DistrictFootprint.Capture(city,ground):null;
             Location = unsurveyed ?? new PlanetLocation(ground.Longitude, ground.Latitude);
             chart = new PlanetLocalProjection(Location);
         }
@@ -61,8 +61,18 @@ namespace Orbis.Flat
         }
     }
 
-    internal sealed class TownSiteCatalog
+    internal sealed partial class TownSiteCatalog
     {
+        // The optional editor replay can request the original survey's
+        // scale for an isolated historical campaign. No runtime override.
+        static partial void HistoricalSurvey(ref bool projected);
+        internal static bool DistrictScale(WorldData world)
+        {
+            bool projected=world?.NaturalProvinces!=null;
+            HistoricalSurvey(ref projected);
+            return projected;
+        }
+
         readonly EmpireWorld core;
         public readonly List<TownSite> Sites = new List<TownSite>();
         internal readonly List<TownSite> Settlements = new List<TownSite>();
@@ -158,7 +168,8 @@ namespace Orbis.Flat
                 cached = SettlementGround.TryFooting(core.Map, tile, village, out var footing) ? footing : (SettlementGround.Footing?)null;
                 footingCache.Add(address, cached);
             }
-            var ground = DistrictFootprint.Project(core.Map,cached.GetValueOrDefault());
+            var ground = cached.GetValueOrDefault();
+            if(DistrictScale(core.Map))ground=DistrictFootprint.Project(core.Map,ground);
             realm = string.IsNullOrWhiteSpace(realm) ? "无所属" : realm;
             name = string.IsNullOrWhiteSpace(name) ? (village ? "村落" : "城邑") : name;
             string family = Names.PeopleOf(city);
