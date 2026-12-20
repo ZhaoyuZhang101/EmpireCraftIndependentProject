@@ -37,8 +37,13 @@ namespace Orbis.Flat
         // The road axis, not the wall normal, is the path a traveller
         // follows. A wet sample must actually lie on a surveyed bridge.
         internal static bool LandExit(CityStreetGraph g,ICityTerrain terrain,CityPoint at,
-            CityPoint axis,CityPoint outside,ref List<CityBridge> spans)
+            CityPoint axis,CityPoint outside,ref List<CityBridge> spans) =>
+            LandExit(g,terrain,at,axis,outside,ref spans,out _);
+
+        static bool LandExit(CityStreetGraph g,ICityTerrain terrain,CityPoint at,
+            CityPoint axis,CityPoint outside,ref List<CityBridge> spans,out bool needsDeck)
         {
+            needsDeck=false;
             var ground=(terrain as ICityRoadSurvey)?.StreetGround??terrain;
             if(ground==null)return true;
             if(CityPoint.Dot(axis,outside)<0)axis*=-1;
@@ -57,8 +62,32 @@ namespace Orbis.Flat
                        CityGeometry.SegmentDistance(p,span.Start,span.End,out _)<.45)
                     {onBridge=true;break;}
                 if(!onBridge)return false;
+                needsDeck=true;
             }
             return true;
+        }
+
+        // The civic survey fixes the masonry before the last empty trunk
+        // arms are trimmed. Keep only the crossings that depended on a deck,
+        // so retiring one cannot leave a ceremonial exit into open water.
+        List<(double station,CityPoint at,CityPoint axis,CityPoint outside)> bridgeExits;
+
+        internal void CheckBridgeExits(CityStreetGraph streets,ICityTerrain terrain,List<CityBridge> decks)
+        {
+            if(bridgeExits==null || Wall.PublishedAt!=streets.Generation)return;
+            foreach(var exit in bridgeExits)
+            {
+                if(LandExit(streets,terrain,exit.at,exit.axis,exit.outside,ref decks))continue;
+                // Stations still refer to the original perimeter, before
+                // the finished courses replaced arcs with straight chords.
+                for(int i=0;i<Portals.Count;i++)
+                {
+                    var p=Portals[i];
+                    double d=Math.Abs(p.Station-exit.station);
+                    if(p.WaterGate || Math.Min(d,vertex[vertex.Length-1]-d)>p.HalfArc+.001)continue;
+                    Portals[i]=new Portal(p.Centre,p.Along,p.Outside,p.Station,p.Section,p.Width,p.HalfArc,true,true);
+                }
+            }
         }
 
         readonly struct Cut
@@ -79,6 +108,12 @@ namespace Orbis.Flat
         {
             var outline=Wall.Outline;
             List<CityBridge> decks=null;
+            bool DryExit(double station,CityPoint at,CityPoint axis,CityPoint outside)
+            {
+                if(!LandExit(streets,terrain,at,axis,outside,ref decks,out bool needsDeck))return false;
+                if(needsDeck)(bridgeExits??=new()).Add((station,at,axis,outside));
+                return true;
+            }
             var requests=new List<Cut>(Wall.Gates.Count+4);
             for(int i=0;i<outline.Count;i++)
             {
@@ -134,14 +169,14 @@ namespace Orbis.Flat
                     // Limit widening for a grazing road nearly on the rampart.
                     // Preserve an actual through street with a shallow
                     // wicket, never a ceremonial gate facing a sea cliff.
-                    bool waterGate=!LandExit(streets,terrain,at,axis,along.Perp*winding,ref decks);
+                    double station=Wrap(vertex[i]+u*length);
+                    bool waterGate=!DryExit(station,at,axis,along.Perp*winding);
                     double depth=Timber?.94:waterGate?1.8:3.8;
                     double clearance=(half+.44+depth*Math.Abs(CityPoint.Dot(along,axis)))/Math.Max(.35,skew);
                     double radius=Math.Min(Timber?5.8:8.5,Math.Max(waterGate?half+.52:HalfGate,clearance));
                     // At a corner, metres measured on the old wall can
                     // overestimate the clear width of the straight chord.
                     // Test both shoulders against the finite approach.
-                    double station=Wrap(vertex[i]+u*length);
                     double limit=Math.Min(Length*.19,Timber?7.3:9.25);
                     while(radius<limit)
                     {
@@ -174,7 +209,7 @@ namespace Orbis.Flat
                 if(!claimed)
                 {
                     var outside=(At(station+.1)-At(station-.1)).Normalized.Perp*winding;
-                    if(LandExit(streets,terrain,At(station),outside,outside,ref decks))
+                    if(DryExit(station,At(station),outside,outside))
                         requests.Add(new Cut(station,HalfGate));
                 }
             }

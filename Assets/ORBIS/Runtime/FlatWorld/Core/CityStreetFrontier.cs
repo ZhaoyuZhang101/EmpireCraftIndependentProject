@@ -110,6 +110,8 @@ namespace Orbis.Flat
             if(count!=0)
             {
                 Bridges=CityBridgeSurvey.Build(g,city.Era);
+                foreach(var wall in city.Walls)
+                    wall.Streetside?.CheckBridgeExits(g,city.Site.Terrain,Bridges);
                 city.ReshapedFrontage=true;
             }
             return count+rural;

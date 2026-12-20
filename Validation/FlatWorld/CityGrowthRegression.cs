@@ -795,6 +795,45 @@ internal static class CityGrowthRegression
             else Check(gates.Count==1 && gates[0].WaterGate!=terrain.channel &&
                 (terrain.channel || gates[0].Compact),"invalid coastal gate "+specimen);
         }
+        // The standing wall is surveyed before unused trunk ends are
+        // retired. An unoccupied bank can lose a whole bridge in that pass.
+        foreach(bool inhabited in new[]{false,true})
+        foreach(bool reversed in new[]{false,true})
+        {
+            var site=new CitySite{Terrain=new GateCoast{channel=true},HalfExtent=260};
+            var city=new CityGrowth(site){Era=2};
+            var g=city.Graph;
+            g.PlanEra=2;
+            var u=new CityPoint(1,0);
+            var wall=new CityWall{Era=2,Outline=CityGeometry.Quad(default,u,40,55).ToList()};
+            if(reversed)wall.Outline.Reverse();
+            wall.Gates.Add(u*40);
+            city.Walls.Add(wall);
+            g.Insert(default,u*46,StreetClass.Trunk,2);
+            g.Insert(u*46,u*98,StreetClass.Trunk,2);
+            var layout=new CityLayout();
+            layout.Bridges.AddRange(CityBridgeSurvey.Build(g,city.Era));
+            city.Origins=new CityFoundations(city,layout);
+            city.SurveyStandingWalls();
+            var before=CityStreetWallPlan.OuterPortals(city).Single();
+            Check(!before.WaterGate && layout.Bridges.Count==1,"the bridge must initially serve the gate");
+            if(inhabited)
+            {
+                var lot=new CityLot{Zone=CityZone.Old};
+                lot.Buildings.Add(new CityBuilding{Kind=CityBuildingKind.House,Centre=new CityPoint(87,10),
+                    Width=8,Depth=8,Footprint=CityGeometry.Quad(new CityPoint(87,10),u,4,4)});
+                layout.Lots.Add(lot);
+            }
+            layout.FinishApproaches(city);
+            var after=CityStreetWallPlan.Build(city).Single().Portals.Single();
+            Check(layout.Bridges.Count==(inhabited?1:0),"a gate must keep the crossing that serves the opposite house");
+            Check(after.Centre.Equals(before.Centre) && after.WaterGate!=inhabited && (inhabited || after.Compact) &&
+                after.Equals(CityStreetWallPlan.OuterPortals(city).Single()),"stale land gate after trimming its only bridge");
+            var final=g.Encode();
+            layout.FinishApproaches(city);
+            Check(final.SequenceEqual(g.Encode()) && after.Equals(CityStreetWallPlan.OuterPortals(city).Single()),
+                "a second district survey changed the landing");
+        }
     }
 
     public static void Run(string outDir)

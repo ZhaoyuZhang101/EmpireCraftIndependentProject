@@ -187,7 +187,7 @@ namespace Orbis.Flat
                 var outwards=gate.Outside;
                 bool river=terrain?.IsWater(p.X,p.Y)==true;
                 bool elevated=plan.Layout.BridgeHeight(p)>.12;
-                bool water=river && !elevated && !plan.City.Graph.InPaving(p,.15);
+                bool water=gate.WaterGate || river && !elevated && !plan.City.Graph.InPaving(p,.15);
                 bool full=tier>=2 && ring.Rank==0 && !water && !elevated && plan.Era<4;
                 // An older stone ring can acquire an outer court during the
                 // medieval town's growth before a new outer wall is affordable.
