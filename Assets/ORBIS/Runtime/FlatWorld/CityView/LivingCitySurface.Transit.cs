@@ -315,6 +315,10 @@ namespace Orbis.Flat
             using(moveTransit.Auto())
             {
                 DispatchPatrol();
+                // During lane installation and the first query the bridge
+                // weather clock above is already live. Vehicle and platform
+                // work starts only when either list has something to visit.
+                if(Riders.Count==0 && platforms.Count==0)return;
                 TickCommute(streetDelta);
             }
             using(surveyBusStops.Auto())DrawPlatforms();
