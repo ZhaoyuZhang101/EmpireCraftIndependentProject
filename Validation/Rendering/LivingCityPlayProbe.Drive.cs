@@ -56,6 +56,18 @@ namespace Orbis.Flat
         partial void ProfileWildlife(bool begin)=>LivingCitySurface.StreetMeter.Active?.Wildlife(navigation,begin);
     }
 
+    internal sealed partial class TownRoadNetwork
+    {
+        partial void ProfilePublication(string stage,Link link)=>
+            LivingCitySurface.StreetMeter.Active?.Publication(StreetView,stage,link);
+    }
+
+    public sealed partial class TownCivilizationDemo
+    {
+        partial void ProfileTownPhase(string stage)=>
+            LivingCitySurface.StreetMeter.Active?.TownPhase(nav,streetView,stage);
+    }
+
     internal sealed partial class LivingCitySurface
     {
         internal (int trunks,float heightError,int tufts,float min,float max) InspectPlantedScale(float radiansPerMetre)
@@ -67,9 +79,12 @@ namespace Orbis.Flat
         {
             internal long total,adjacent,plants,walk,ride,bytes,tree,grass,wild;
             internal long paving,scene,buildings,walls;
+            internal long townStart,townEnd,preparation,sheets,focus,present,labels,joins,roads,parties,armies,hud;
             // Absolute offsets within one game frame. A camera can be skipped
             // or render twice in the Editor, so record the number of passes.
             internal long tickStart,tickEnd,cull,rendered,afterRender;
+            internal long corridor,farm,approach,fit,river,build,collector,publish,freight,slowLink;
+            internal int revised,linkA,linkB;
             internal int cameraPasses;
             internal int count,shadows,instances,terrain,promotions,releases,pending;
             static double Ms(long ticks)=>ticks*(1000.0/Clock.Frequency);
@@ -85,23 +100,28 @@ namespace Orbis.Flat
             internal const string Columns="streetTicks,tickMs,adjacentMs,plantsMs,walkMs,rideMs,streetBytes,"+
                 "TreeRebuildMs,GrassRebuildMs,CityTickMs,WildlifeMs,ShadowDraws,TreeInstances,TerrainTris,PromotedMeshes,ReleasedMeshes,PendingMeshes,"+
                 "StreetStartOffsetMs,StreetEndOffsetMs,PreCullOffsetMs,PostRenderOffsetMs,PostRenderToSampleMs,CameraPasses,"+
-                "PavingMs,SceneJobsMs,BuildingsMs,WallsMs";
+                "PavingMs,SceneJobsMs,BuildingsMs,WallsMs,TownStartOffsetMs,TownEndOffsetMs,TownPrepMs,SheetsMs,FocusMs,"+
+                "PresentMs,LabelsMs,DistrictJoinsMs,RoadsMs,PartiesMs,ArmiesMs,TownHudMs,"+
+                "RevisedLinks,CorridorMs,FarmMouthMs,ApproachMs,FitParcelsMs,FitRiverMs,BuildRoadMs,CollectorMs,PublishMs,FreightMs,SlowLinkMs,SlowLinkA,SlowLinkB";
             internal string Csv=>FormattableString.Invariant(
-                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending},{StreetStartMs:F4},{StreetEndMs:F4},{CullMs:F4},{RenderedMs:F4},{AfterRenderMs:F4},{cameraPasses},{Ms(paving):F4},{Ms(scene):F4},{Ms(buildings):F4},{Ms(walls):F4}");
+                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending},{StreetStartMs:F4},{StreetEndMs:F4},{CullMs:F4},{RenderedMs:F4},{AfterRenderMs:F4},{cameraPasses},{Ms(paving):F4},{Ms(scene):F4},{Ms(buildings):F4},{Ms(walls):F4},{Ms(townStart):F4},{Ms(townEnd):F4},{Ms(preparation):F4},{Ms(sheets):F4},{Ms(focus):F4},{Ms(present):F4},{Ms(labels):F4},{Ms(joins):F4},{Ms(roads):F4},{Ms(parties):F4},{Ms(armies):F4},{Ms(hud):F4},{revised},{Ms(corridor):F4},{Ms(farm):F4},{Ms(approach):F4},{Ms(fit):F4},{Ms(river):F4},{Ms(build):F4},{Ms(collector):F4},{Ms(publish):F4},{Ms(freight):F4},{Ms(slowLink):F4},{linkA},{linkB}");
         }
         internal sealed class StreetMeter:IDisposable
         {
             internal static StreetMeter Active { get; private set; }
-            readonly LivingCitySurface street;
+            LivingCitySurface street;
             readonly FlatScrollNavigator nav;
+            readonly Camera camera;
+            long townPhase;
             StreetTiming sample;
             long start,section,allocated,plantBegin,wildBegin,origin;
-            internal StreetMeter(LivingCitySurface street,FlatScrollNavigator nav)
+            internal StreetMeter(LivingCitySurface street,FlatScrollNavigator nav,Camera camera=null)
             {
                 if(Active!=null)throw new InvalidOperationException("A street meter is already recording");
                 this.street=street;
                 this.nav=nav;
-                street.Meter=this;
+                this.camera=camera ?? street.camera;
+                if(street!=null)street.Meter=this;
                 Active=this;
                 Camera.onPreCull+=Cull;
                 Camera.onPostRender+=Rendered;
@@ -111,26 +131,92 @@ namespace Orbis.Flat
             {
                 Camera.onPreCull-=Cull;
                 Camera.onPostRender-=Rendered;
-                street.Meter=null;
+                if(street!=null)street.Meter=null;
                 Active=null;
             }
 
             // These timestamps are diagnostic only. Elapsed times still use
             // the original pair of consecutive real-time frame boundaries.
             internal void BeginInterval()=>origin=Clock.GetTimestamp();
+            string roadPhase;
+            long roadAt,linkAt;
+            int linkA,linkB;
+            // The sub-stages below are nested in RoadsMs. Record the
+            // largest single revision as well as the total per stage.
+            internal void Publication(LivingCitySurface view,string phase,TownRoadNetwork.Link link)
+            {
+                if(view!=street)return;
+                long now=Clock.GetTimestamp(),duration=now-roadAt;
+                switch(roadPhase)
+                {
+                    case "corridor":sample.corridor+=duration;break;
+                    case "farm":sample.farm+=duration;break;
+                    case "approach":sample.approach+=duration;break;
+                    case "fit":sample.fit+=duration;break;
+                    case "river":sample.river+=duration;break;
+                    case "build":sample.build+=duration;break;
+                    case "collector":sample.collector+=duration;break;
+                    case "publish":sample.publish+=duration;break;
+                    case "freight":sample.freight+=duration;break;
+                }
+                if(phase==null || phase=="corridor")
+                {
+                    if(linkAt!=0 && now-linkAt>sample.slowLink)
+                    {
+                        sample.slowLink=now-linkAt;
+                        sample.linkA=linkA;
+                        sample.linkB=linkB;
+                    }
+                    linkAt=0;
+                    if(link!=null)
+                    {
+                        sample.revised++;
+                        linkAt=now;
+                        linkA=link.A.Key;
+                        linkB=link.B.Key;
+                    }
+                }
+                roadPhase=phase;
+                roadAt=now;
+            }
+
+            internal void TownPhase(FlatScrollNavigator source,LivingCitySurface view,string phase)
+            {
+                if(source!=nav)return;
+                long now=Clock.GetTimestamp();
+                long delta=now-townPhase;
+                townPhase=now;
+                switch(phase)
+                {
+                    case "town":sample.townStart=now-origin;break;
+                    case "sheets":sample.preparation+=delta;break;
+                    case "focus":sample.sheets+=delta;break;
+                    case "street":
+                        sample.focus+=delta;
+                        if(street==null && view!=null){street=view;street.Meter=this;}
+                        break;
+                    case "labels":sample.present+=delta;break;
+                    case "joins":sample.labels+=delta;break;
+                    case "roads":sample.joins+=delta;break;
+                    case "parties":sample.roads+=delta;break;
+                    case "armies":sample.parties+=delta;break;
+                    case "hud":sample.armies+=delta;break;
+                    case "done":sample.hud+=delta;sample.townEnd=now-origin;break;
+                }
+            }
             void Cull(Camera source)
             {
-                if(source!=street.camera)return;
+                if(source!=camera)return;
                 if(sample.cameraPasses++==0)sample.cull=Clock.GetTimestamp()-origin;
             }
             void Rendered(Camera source)
             {
-                if(source==street.camera)sample.rendered=Clock.GetTimestamp()-origin;
+                if(source==camera)sample.rendered=Clock.GetTimestamp()-origin;
             }
 
             internal void Plant(FlatTreePresenter source,bool grass,bool begin)
             {
-                if(street.trees!=source)return;
+                if(street!=null && street.trees!=source)return;
                 if(begin)plantBegin=Clock.GetTimestamp();
                 else if(grass)sample.grass+=Clock.GetTimestamp()-plantBegin;
                 else sample.tree+=Clock.GetTimestamp()-plantBegin;
@@ -149,11 +235,11 @@ namespace Orbis.Flat
                 long now=Clock.GetTimestamp();
                 if(result.rendered>0)result.afterRender=now-origin-result.rendered;
                 origin=now;
-                result.shadows=street.ShadowDraws;
-                result.instances=street.trees?.MeterTrees()??0;
+                result.shadows=street?.ShadowDraws??0;
+                result.instances=street?.trees?.MeterTrees()??0;
                 result.terrain=nav.TerrainTris;
-                result.releases=street.releasedThisFrame;
-                result.pending=street.pendingDestroy.Count;
+                result.releases=street?.releasedThisFrame??0;
+                result.pending=street?.pendingDestroy.Count??0;
                 sample=default;
                 return result;
             }
@@ -308,7 +394,10 @@ namespace Orbis.Flat
                 $"CityTickMs={worst.TickMs:F3} TreeRebuildMs={worst.TreeMs:F3} GrassRebuildMs={worst.GrassMs:F3} "+
                 $"WildlifeMs={worst.WildlifeMs:F3} ReleasedMeshes={worst.releases} PendingMeshes={worst.pending} "+
                 $"StreetOffsetMs={worst.StreetStartMs:F3}..{worst.StreetEndMs:F3} CameraOffsetMs={worst.CullMs:F3}..{worst.RenderedMs:F3} "+
-                $"PostRenderToSampleMs={worst.AfterRenderMs:F3} CameraPasses={worst.cameraPasses}");
+                $"PostRenderToSampleMs={worst.AfterRenderMs:F3} CameraPasses={worst.cameraPasses} "+
+                $"SheetsMs={worst.sheets*1000d/Clock.Frequency:F3} PresentMs={worst.present*1000d/Clock.Frequency:F3} "+
+                $"JoinsMs={worst.joins*1000d/Clock.Frequency:F3} RoadsMs={worst.roads*1000d/Clock.Frequency:F3} "+
+                $"TownHudMs={worst.hud*1000d/Clock.Frequency:F3}");
             return seconds;
         }
 
@@ -318,11 +407,10 @@ namespace Orbis.Flat
             bool entry=ppm>1;
             var durations=new List<double>(512);
             var ticks=new List<LivingCitySurface.StreetTiming>(512);
-            LivingCitySurface.StreetMeter meter=null;
-            try
+            using var profile=Mode=="TraceDrive" ? new FrameCounters(phase=="cold-entry"?1536:128,target.Key,phase) : null;
+            using(var meter=new LivingCitySurface.StreetMeter(demo.Streets,nav,cam))
             {
-                if(demo.Streets!=null)meter=new LivingCitySurface.StreetMeter(demo.Streets,nav);
-                meter?.BeginInterval();
+                meter.BeginInterval();
                 double previous=Time.realtimeSinceStartupAsDouble,end=previous+60;
                 nav.BeginTownView(target.Location,ppt*ppm,app.CalendarDay);
                 for(;;)
@@ -331,9 +419,9 @@ namespace Orbis.Flat
                     double now=Time.realtimeSinceStartupAsDouble;
                     durations.Add((now-previous)*1000);
                     previous=now;
-                    var sample=meter?.Take()??default;
+                    var sample=meter.Take();
                     ticks.Add(sample);
-                    if(meter==null && demo.Streets!=null)meter=new LivingCitySurface.StreetMeter(demo.Streets,nav);
+                    profile?.Record(ticks.Count-1);
                     Check(now<end,phase);
                     if(entry)
                     {
@@ -343,8 +431,9 @@ namespace Orbis.Flat
                     else if(durations.Count>=8 && !demo.InStreets && demo.Streets.Plan==null && sample.pending==0)break;
                 }
             }
-            finally { meter?.Dispose(); }
-            return Transition(target.Key,phase,durations.ToArray(),ticks.ToArray());
+            var raw=durations.ToArray();
+            profile?.Save(raw);
+            return Transition(target.Key,phase,raw,ticks.ToArray());
         }
 
         static async Task<double> MeasureReentry(TownSite target,float ppt)
@@ -353,7 +442,14 @@ namespace Orbis.Flat
             // in the gesture. Keep the original map reset as a separate event.
             bool exiting=demo.InStreets || demo.Streets.Plan!=null;
             await MeasureStep(target,ppt,.92f,exiting?"cold-exit":"map-reset");
+#if UNITY_EDITOR
+            int restored=demo.Streets.RestoredSheets;
+#endif
             double seconds=await MeasureStep(target,ppt,2.35f,"warm-entry");
+#if UNITY_EDITOR
+            Report($"PAVING-REENTRY site={target.Key} restored={demo.Streets.RestoredSheets>restored} "+
+                $"lookup={demo.Streets.SheetLookup} bytes={demo.Streets.SheetBytes}");
+#endif
             Report($"REENTRY site={target.Key} ready={seconds:F3}s");
             await Frames(48);
             await MeasureStep(target,ppt,.92f,"warm-exit");

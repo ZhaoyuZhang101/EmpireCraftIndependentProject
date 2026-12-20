@@ -17,14 +17,16 @@ namespace Orbis.Flat
         sealed class FrameCounters : IDisposable
         {
             readonly int city;
+            readonly string transition;
             readonly FrameTiming[] latest=new FrameTiming[1];
             readonly List<(string name,ProfilerRecorder recorder,double scale)> metrics=new();
-            readonly double[,] samples;
+            double[,] samples;
             readonly string[] timing={"totalCPU","logicCPU","presentCPU","renderCPU","frameGPU"};
             readonly bool canTime=FrameTimingManager.IsFeatureEnabled();
 
-            public FrameCounters(int n,int key)
+            public FrameCounters(int n,int key,string phase=null)
             {
+                transition=phase;
                 // The path graph can first become visible halfway through the drive.
                 // Register its markers before enumerating counters for the first city.
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(CityStreetPaths).TypeHandle);
@@ -60,13 +62,19 @@ namespace Orbis.Flat
                     if(r.Valid)metrics.Add((name,r,d.UnitType==ProfilerMarkerDataUnit.TimeNanoseconds?1e-6:1));
                     else r.Dispose();
                 }
-                File.WriteAllLines(Path.Combine(Folder,$"markers-{city}.txt"),all);
+                if(transition==null)File.WriteAllLines(Path.Combine(Folder,$"markers-{city}.txt"),all);
                 samples=new double[n,metrics.Count+timing.Length];
                 Report($"COUNTERS {key} selected {metrics.Count}/{all.Count} frame timing={canTime}");
             }
 
             public void Record(int frame)
             {
+                if(frame>=samples.GetLength(0))
+                {
+                    var more=new double[frame*2,samples.GetLength(1)];
+                    Array.Copy(samples,more,samples.Length);
+                    samples=more;
+                }
                 int k=0;
                 if(canTime)
                 {
@@ -98,6 +106,11 @@ namespace Orbis.Flat
                     csv.Append(i).Append(',').Append(wall[i].ToString("F3",CultureInfo.InvariantCulture));
                     for(int j=0;j<names.Length;j++)csv.Append(',').Append(samples[i,j].ToString("0.###",CultureInfo.InvariantCulture));
                     csv.AppendLine();
+                }
+                if(transition!=null)
+                {
+                    File.WriteAllText(Path.Combine(Folder,$"metrics-transition-{city}-{transition}.csv"),csv.ToString());
+                    return;
                 }
                 File.WriteAllText(Path.Combine(Folder,$"metrics-{city}.csv"),csv.ToString());
                 for(int j=0;j<names.Length;j++)

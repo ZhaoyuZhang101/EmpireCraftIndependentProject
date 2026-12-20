@@ -55,6 +55,24 @@ def report_peak_phases(path, begin=0, end=None):
         return
     n, ticks = int(row["CameraPasses"]), int(row["streetTicks"])
     prefix = f"    peak frame {row['frame']} ({float(row['ms']):.3f} ms)"
+    # Each row below is a distinct level. Roads belong to town, and
+    # street phases belong to CityTickMs, so do not add levels together.
+    def components(scope, names):
+        parts = sorted(((float(row[key]), key[:-2]) for key in names if key in row), reverse=True)
+        shown = [f"{name}={ms:.3f}" for ms, name in parts[:4] if ms >= .5]
+        if shown:
+            print(f"      {scope} (ms) " + " ".join(shown))
+
+    components("town", ("TownPrepMs", "SheetsMs", "FocusMs", "CityTickMs", "PresentMs", "LabelsMs",
+                        "DistrictJoinsMs", "RoadsMs", "PartiesMs", "ArmiesMs", "TownHudMs"))
+    components("street", ("PavingMs", "SceneJobsMs", "BuildingsMs", "WallsMs",
+                          "adjacentMs", "plantsMs", "walkMs", "rideMs"))
+    if float(row.get("RoadsMs", 0)) >= .5:
+        components("roads", ("CorridorMs", "FarmMouthMs", "ApproachMs", "FitParcelsMs", "FitRiverMs",
+                             "BuildRoadMs", "CollectorMs", "PublishMs", "FreightMs"))
+        if float(row.get("SlowLinkMs", 0)) >= .5:
+            print(f"      slowest link #{row['SlowLinkA']} to #{row['SlowLinkB']} "
+                  f"{float(row['SlowLinkMs']):.3f} ms over {row['RevisedLinks']} revised links")
     if n != 1 or ticks != 1:
         print(f"{prefix} camera passes={n} street ticks={ticks}, no unique timing split")
         return
@@ -165,7 +183,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", nargs="+", type=Path)
     parser.add_argument("--check", action="store_true", help="exit 1 unless one comparable group passes")
-    parser.add_argument("--phases", action="store_true", help="show ordered camera and street times for peak frames")
+    parser.add_argument("--phases", action="store_true", help="show camera timing and nested town, street and road costs for peak frames")
     args = parser.parse_args()
     require(len({f.resolve() for f in args.folders}) == len(args.folders), "duplicate result folder")
     groups = defaultdict(list)

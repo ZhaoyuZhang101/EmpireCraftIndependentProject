@@ -394,8 +394,10 @@ namespace Orbis.Flat
         // The funded route, its construction ledger and its dispatches outlive
         // this presentation. Replace just the surveyed geometry at publication,
         // never at a wheel step or on a construction tick.
+        partial void ProfilePublication(string stage,Link link);
         void JoinPublishedStreets()
         {
+            ProfilePublication("scan",null);
             foreach(var link in links)
             {
                 var kind=link.A.Village || link.B.Village ? StreetClass.Street : StreetClass.Trunk;
@@ -413,6 +415,7 @@ namespace Orbis.Flat
                 bool same=a==link.AccessA && b==link.AccessB;
                 if (revision==link.StreetRevision && (same ||
                     (a!=null || b!=null) && a==link.RejectedA && b==link.RejectedB)) continue;
+                ProfilePublication("corridor",link);
                 link.StreetRevision=revision;
                 corridor.Clear();
                 if (a!=null) corridor.Add((link.A,a));
@@ -426,18 +429,23 @@ namespace Orbis.Flat
                 var printed=StreetMaps!=null;
                 // If the stockade already encloses the farm, survey its
                 // funded lane inside before trying the external gate route.
+                ProfilePublication("farm",link);
                 var replacement=printed ? TryFarmMouth(link,tiles,a,b,inside:true) : null;
                 if(replacement==null)
                 {
+                    ProfilePublication("approach",link);
                     var (pts,startCount,endCount)=printed ? Approach(link,tiles,a,b) : (GateRoad(link.A,link.B,tiles),1,1);
                     float width=RegionalHalfWidth(link.A,link.B,printed,a,b);
                     float End(TownSite site,CityStreetAccess access) =>
                         site.Scale<=0 || printed && access?.Pioneer!=true ? width : Mathf.Min(width,.63f*site.Scale/angle);
                     float firstWidth=End(link.A,a), lastWidth=End(link.B,b);
+                    ProfilePublication("fit",link);
                     if (printed && corridor.Count>0)
                         FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth);
+                    ProfilePublication("river",link);
                     if(printed && link.Plan!=null)
                         pts=link.Road.FitRiverSites(pts,width,firstWidth,lastWidth,corridor);
+                    ProfilePublication("build",link);
                     replacement = new TownMapRoad(root,map,pts,angle,mapRenderer,tiles,width,firstWidth,lastWidth,
                         link.Plan!=null,startCount,endCount);
                     if (printed && (a?.Pioneer==true || b?.Pioneer==true))
@@ -445,6 +453,7 @@ namespace Orbis.Flat
                     if(!replacement.HasPath || !replacement.HasContinuousGround() || CutsBuilding(replacement))
                     {
                         replacement.Dispose();
+                        ProfilePublication("farm",link);
                         replacement=printed ? TryFarmMouth(link,tiles,a,b) : null;
                     }
                 }
@@ -458,6 +467,7 @@ namespace Orbis.Flat
                     link.A.Village!=link.B.Village && (overLimit || oldLane) ||
                     replacement.TotalLength>Separation(replacement.At(0),replacement.At(1))*1.65+scale*10))
                 {
+                    ProfilePublication("collector",link);
                     var local=PaidVillageCollector(link,tiles,a,b);
                     if(local!=null && (replacement==null || local.TotalLength<replacement.TotalLength ||
                         oldLane && overLimit && local.TotalLength<=replacement.TotalLength*1.25))
@@ -475,6 +485,7 @@ namespace Orbis.Flat
                     link.Road.SetRenderQueueOffset(-2);
                     continue;
                 }
+                ProfilePublication("publish",link);
                 link.RejectedA=link.RejectedB=null;
                 link.AccessA=a;
                 link.AccessB=b;
@@ -494,6 +505,7 @@ namespace Orbis.Flat
                     ownershipChanged=true;
                 }
             }
+            ProfilePublication(null,null);
         }
 
         FreightApproach approach;
@@ -514,7 +526,9 @@ namespace Orbis.Flat
                 if(!link.SurveyA && !link.SurveyB)continue;
                 bool first=link.SurveyA;
                 if(first)link.SurveyA=false; else link.SurveyB=false;
+                ProfilePublication("freight",link);
                 approach=new FreightApproach(paths.Engine,link,first);
+                ProfilePublication(null,null);
                 break;
             }
         }

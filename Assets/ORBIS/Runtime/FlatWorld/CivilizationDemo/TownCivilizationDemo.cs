@@ -626,9 +626,13 @@ namespace Orbis.Flat
             hud.ShowGatheringTip(screen, text);
         }
 
+        // Implemented only by the rendering probe. The first paper sheet
+        // can finish before there is a street camera to profile.
+        partial void ProfileTownPhase(string stage);
         internal void Tick(float dt, bool animate, bool natural, bool showHud, Vector3 sun)
         {
             using var sample = tickMarker.Auto();
+            ProfileTownPhase("town");
             if (released) return;
             streetView?.ProcessRetiredModels();
             if (!ReferenceEquals(EmpireWorld.Current, empire)) { Suspend(); return; }
@@ -837,7 +841,9 @@ namespace Orbis.Flat
                 mapTown ??= s => states[s.Key];
                 mapHidden ??= s => detailed != null && detailed.Site == s;
                 mapSiege ??= SiegeMarks;
+                ProfileTownPhase("sheets");
                 cityMaps.Draw(nav, visible, mapTown, catalog.Sites, mapHidden, mapSiege, tileAngle, Time.unscaledTime);
+                ProfileTownPhase("focus");
                 // with the camera on a town, a button under its name opens the real-scale view
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
                 if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > LivingCitySurface.StartPpm)
@@ -855,9 +861,12 @@ namespace Orbis.Flat
                         district.AdvanceTo(host.CalendarDay,paused?0:rate);
                     district.SampleNightWatch(host.CalendarDay,sun);
                 }
+                ProfileTownPhase("street");
                 streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,
                     enter ? states[focus.Key] : null, advancing ? dt * Mathf.Min(3,host.TownClockRate * rate) : 0);
+                ProfileTownPhase("present");
                 cityMaps.FinishDraw(nav, tileAngle);
+                ProfileTownPhase("labels");
                 FinishFarmVisit();
                 FinishPersonVisit();
                 if (InStreets && names) hud.PinStreetPerson(streetView,inspected);
@@ -872,9 +881,12 @@ namespace Orbis.Flat
             FinishRepairVisit();
             TownWatchLighting.Bind(detailed, cameraView);
             roads.StreetMaps = FlatCityMaps ? cityMaps : null;
+            ProfileTownPhase("joins");
             roads.DrawDistrictJoins(nav,visible);
+            ProfileTownPhase("roads");
             roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, showParties, names && detailed == null && activeBattle == null,
                 empire, dt * rate, advancing);
+            ProfileTownPhase("parties");
             if (showParties)
                 roads.DrawPioneers(empire, byKey, nav, cameraView, center, ViewRadius(), host.CalendarDay, advancing,
                     names && detailed == null ? hud : null);
@@ -895,6 +907,7 @@ namespace Orbis.Flat
             if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-shadowDirection);
             roads.DrawScholars(empire, states, nav, center, ViewRadius(), host.CalendarDay, cameraView, hud, showHud && activeBattle == null);
 
+            ProfileTownPhase("armies");
             // CK3 World/Region Map Army Tokens & 3D Representative Soldiers + Directional March Arrows
             armies?.Draw(empire, nav, cameraView, hud, buildingShadows, center, ViewRadius(), elapsed,
                 suppressForCloseView: detailed != null || InStreets || activeBattle != null,
@@ -909,6 +922,7 @@ namespace Orbis.Flat
             // Non-observed battles advance strictly via numerical phase math (paused whenever ObservedInRts == true!)
             armies?.TickBackgroundCk3Battles(empire, dt * rate, advancing);
 
+            ProfileTownPhase("hud");
             // Live Total War 3D Field Battlefield, Siege RTS Console, CK3 Map Numerical Battle Panel, OR Selected Map Army Console!
             if (activeBattle != null)
             {
@@ -938,6 +952,7 @@ namespace Orbis.Flat
             hud.ShowStreetControls(showHud && InStreets && !IsCityWindowOpen &&
                 detailed==null && activeBattle==null ? streetView : null);
             RefreshCityInfo(dt,showHud,names);
+            ProfileTownPhase("done");
         }
 
         int? hudWindowKey;
