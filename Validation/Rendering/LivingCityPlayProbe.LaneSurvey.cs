@@ -106,7 +106,9 @@ namespace Orbis.Flat
         // directional passing width on all sides of each zebra.
         internal bool SamePavements(CityStreetPaths cold)
         {
-            if(points.Count!=cold.points.Count || survey==null || cold.survey==null)return false;
+            if(!ReferenceEquals(points.Array,graph.nodes) || points.Offset!=0 || points.Count!=graph.nodeCount ||
+                !ReferenceEquals(cold.points.Array,cold.graph.nodes) || cold.points.Offset!=0 || cold.points.Count!=cold.graph.nodeCount ||
+                points.Count!=cold.points.Count || survey==null || cold.survey==null)return false;
             if(CandidateCount!=cold.CandidateCount || candidateSnapshot==null || cold.candidateSnapshot==null)return false;
             // A* components use engine-global IDs. Compare exact membership
             // in both directions rather than requiring equal numeric labels.

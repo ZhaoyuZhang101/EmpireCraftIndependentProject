@@ -12,7 +12,9 @@ namespace Orbis.Flat
         readonly AstarPath engine;
         readonly PointGraph graph;
         readonly Vector2 centre;
-        readonly List<PointNode> points = new List<PointNode>();
+        // Only this graph owns its nodes. Expose its registered prefix
+        // directly, excluding spare capacity after a cold or small build.
+        readonly ArraySegment<PointNode> points;
         IEnumerator<(int start,int end)> pairs;
         internal readonly List<TownCrowdRoute> Routes = new List<TownCrowdRoute>();
         readonly int era;
@@ -323,13 +325,13 @@ namespace Orbis.Flat
                 return reserved;
             }
 
-            internal void ConnectPavements(List<PointNode> vertices)
+            internal void ConnectPavements(PointNode[] vertices)
             {
                 void Add(int from,int to,uint cost)
                 {
                     var end=vertices[to];
                     var links=vertices[from].connections;
-                    int n=degrees[from];
+                    ref int n=ref degrees[from];
                     for(int i=0;i<n;i++)
                         if(links[i].node==end)
                         {
@@ -337,7 +339,7 @@ namespace Orbis.Flat
                             return;
                         }
                     links[n]=new Connection(end,cost,true,true);
-                    degrees[from]=n+1;
+                    n++;
                 }
                 foreach(var e in Links)
                 {
@@ -345,7 +347,7 @@ namespace Orbis.Flat
                     Add(e.x,e.y,e.cost);
                     Add(e.y,e.x,e.cost);
                 }
-                for(int i=0;i<vertices.Count;i++)
+                for(int i=0;i<Local.Count;i++)
                 {
                     var node=vertices[i];
                     if(node.connections==null)continue;
@@ -518,7 +520,6 @@ namespace Orbis.Flat
             int candidateCount=0;
             var candidates=draft?.Candidates?.Length>=capacity ? draft.Candidates :
                 new (int id,Vector2 at,uint area,float radius)[capacity];
-            points.Capacity=capacity;
             survey=new TripSurvey(capacity,era>=4,onApproach,draft);
             var bySurvey=era<4 ? new Dictionary<int,PointNode>(capacity) : null;
             graph=BuildGraph(engine,capacity,g =>
@@ -546,8 +547,7 @@ namespace Orbis.Flat
                     var node=g.AddNode(position);
                     if (key >= 0) bySurvey[key] = node;
                     survey.clearance[node]=width;
-                    if(stop)Stop(points.Count,pos,position);
-                    points.Add(node);
+                    if(stop)Stop(g.nodeCount-1,pos,position);
                     return node;
                 }
                 if (era >= 4)
@@ -638,15 +638,14 @@ namespace Orbis.Flat
                             {
                                 var node=g.AddNode(g.nodes[i],draft.Local[i].key);
                                 node.connections=slots[i];
-                                points.Add(node);
                             }
                         }
-                        using(connectNodes.Auto())draft.ConnectPavements(points);
+                        using(connectNodes.Auto())draft.ConnectPavements(g.nodes);
                         for(int i=draft.Links.Count-draft.CrossingCount;i<draft.Links.Count;i++)
                         {
                             var e=draft.Links[i];
-                            var x=points[e.x];
-                            var y=points[e.y];
+                            var x=g.nodes[e.x];
+                            var y=g.nodes[e.y];
                             survey.marked.Add((x,y)); survey.marked.Add((y,x));
                         }
 #if UNITY_EDITOR
@@ -746,6 +745,7 @@ namespace Orbis.Flat
                     ContinueRoad(end,e.B);
                 }
             },sparse:false);
+            points=new ArraySegment<PointNode>(graph.nodes,0,graph.nodeCount);
 #if UNITY_EDITOR
             ReservedConnections=reservedConnections;
             PreparedPairBuffers=draft?.UsedPairs??0;
@@ -926,7 +926,9 @@ namespace Orbis.Flat
                 walked+=Vector2.Distance(Point(here),Point(next));
                 last=here; here=next;
             }
-            return walked>8 && !survey.onApproach(Point(here)) ? points.IndexOf(here) : -1;
+            if(!(walked>8) || survey.onApproach(Point(here)))return -1;
+            return here is PavementNode paved && (uint)paved.Slot<(uint)points.Count && points[paved.Slot]==here ?
+                paved.Slot : Array.IndexOf(points.Array,here,0,points.Count);
         }
 
         static long Pair(int a,int b) => ((long)Math.Min(a,b)<<32) | (uint)Math.Max(a,b);
