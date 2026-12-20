@@ -112,14 +112,15 @@ namespace Orbis.Flat
                     float w=(float)span.Length;
                     bool joined=false;
                     if (stage==0) BentCurtain(span,ref joined);
-                    if (!joined) PlaceStructure(Part(part,tier),at,rot,new Vector3(w*.1f,1,1));
+                    var course=stage==0?plan.Layout.WallAt(span.Centre):default;
+                    if (!joined) PlaceStructure(Part(part,course.TierOf(tier)),at,rot,new Vector3(w*.1f,course.Height,1));
                     CurtainsDrawn++;
                     if(stage>0) DrawWallLoss(ring,span.Section,span.Centre,at,rot,stage,tier);
-                    if (!tower || stage>=2 || w<4.5f || (Engaged && ring==front && contact.Centre.Equals(span.Centre))) continue;
+                    if (!tower || course.Unfinished || stage>=2 || w<4.5f || (Engaged && ring==front && contact.Centre.Equals(span.Centre))) continue;
                     bool nearGate=false;
                     foreach (var gate in ring.Portals)
                         if (CityPoint.Distance(gate.Centre,span.Centre)<gate.Width*.5+10) { nearGate=true; break; }
-                    if (!nearGate) DrawWatchTower(ring,span,at,rot,tier);
+                    if (!nearGate) DrawWatchTower(ring,span,at,rot,course.TierOf(tier));
                 }
                 ProfileStreetPhase("wall-spans");
                 ProfileStreetPhase("detail");
@@ -138,26 +139,34 @@ namespace Orbis.Flat
                     var at=P(gate.Centre,(float)plan.Layout.BridgeHeight(gate.Centre));
                     if(!frame.Visible(at+Vector3.up*height,28)) continue;
                     var rot=Quaternion.LookRotation(-P(gate.Outside),Vector3.up);
-                    float k=(float)gate.Width/(ring.Timber?5.5f:8.4f);
-                    PlaceStructure(Part(broken?WallPart.Rubble:WallPart.Gate,tier),at,rot,new Vector3(k,1,1));
+                    var course=broken?default:plan.Layout.WallAt(gate.Centre);
+                    int gateTier=course.TierOf(tier);
+                    float k=(float)gate.Width/(gateTier==1?5.5f:8.4f);
+                    var lintel=broken?WallPart.Rubble:course.FramedGate?WallPart.GateFrame:WallPart.Gate;
+                    PlaceStructure(Part(lintel,gateTier),at,rot,new Vector3(k,1,1));
                     if (attacks!=null && ring.HitSpan(gate.Section).Length<=0)
                         DrawWallLoss(ring,gate.Section,gate.Centre,at,rot,CityStreetWallPlan.Stage(attacks,gate.Section),tier);
                     if (broken) continue;
                     bool compact=false;
                     CompactGate(gate,ref compact);
-                    if (!ring.Timber)
+                    float gateHeight=CityStreetRampartArt.Height(gateTier);
+                    if (gateTier>1)
                     {
-                        var pier=compact ? WatchModel(WatchPiece.Pier,tier) : Part(WallPart.GateTower,tier);
-                        float offset=(float)gate.Width*.5f+(compact?.63f:2.46f);
+                        var pier=course.FramedGate?Part(WallPart.GatePierCourse,gateTier):
+                            compact ? WatchModel(WatchPiece.Pier,gateTier) : Part(WallPart.GateTower,gateTier);
+                        float half=compact?.63f:2.46f;
+                        float offset=(float)gate.Width*.5f+half;
+                        var size=course.FramedGate?new Vector3(half*2,(gateHeight+1.55f)*course.Height,
+                            compact?3.5f:CityStreetRampartArt.Width(gateTier)+3):Vector3.one;
                         for (int sign=-1;sign<=1;sign+=2)
-                            PlaceStructure(pier,at+rot*(Vector3.right*(sign*offset)),rot,Vector3.one);
+                            PlaceStructure(pier,at+rot*(Vector3.right*(sign*offset)),rot,size);
                     }
                     PortalsDrawn++;
-                    if (finest && !ring.Timber)
-                        Enqueue(Part(WallPart.Standard,tier),Matrix4x4.TRS(at+Vector3.up*(height+5.6f),rot,Vector3.one));
-                    DrawGateGear(gate,at,rot,tier,k);
-                    DrawWatch(gate,at,rot,tier,first);
-                    if(ring.Rank==0)DrawGateVisits(gate,tier);
+                    if (finest && gateTier>1 && !course.FramedGate)
+                        Enqueue(Part(WallPart.Standard,gateTier),Matrix4x4.TRS(at+Vector3.up*(gateHeight+5.6f),rot,Vector3.one));
+                    DrawGateGear(gate,at,rot,gateTier,k);
+                    DrawWatch(gate,at,rot,gateTier,first);
+                    if(ring.Rank==0)DrawGateVisits(gate,gateTier);
                 }
                 ProfileStreetPhase("portals");
             }

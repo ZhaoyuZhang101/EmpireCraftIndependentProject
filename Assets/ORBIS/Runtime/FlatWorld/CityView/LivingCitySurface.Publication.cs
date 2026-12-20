@@ -135,7 +135,7 @@ namespace Orbis.Flat
             {
                 foreach(var pair in construction)
                 {
-                    if(pair.Value==null || roadWork.ContainsKey(pair.Key))continue;
+                    if(pair.Value==null || pair.Key.Footprint==null || roadWork.ContainsKey(pair.Key))continue;
                     long key=ReadOrder(pair.Key).Job;
                     if(key!=0)retainedShifts[key]=(pair.Key,pair.Value);
                 }
@@ -168,7 +168,7 @@ namespace Orbis.Flat
             if(retainedShifts.Count>0)
             {
                 foreach(var lot in workOrders)
-                    if(!roadWork.ContainsKey(lot) && retainedShifts.TryGetValue(ReadOrder(lot).Job,out var original) &&
+                    if(lot.Footprint!=null && !roadWork.ContainsKey(lot) && retainedShifts.TryGetValue(ReadOrder(lot).Job,out var original) &&
                         SameShape(lot.Footprint,original.old.Footprint))construction[lot]=original.shift;
                 retainedShifts.Clear();
             }

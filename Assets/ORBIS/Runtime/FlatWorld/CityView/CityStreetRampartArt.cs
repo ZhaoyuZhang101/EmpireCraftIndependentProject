@@ -4,7 +4,7 @@ using Region = Orbis.Flat.CityStreetHouses.Region;
 
 namespace Orbis.Flat
 {
-    internal enum WallPart { Curtain, Tower, Gate, Leaf, Chipped, Ruined, Rubble, Steps, Standard, GateTower }
+    internal enum WallPart { Curtain, Tower, Gate, Leaf, Chipped, Ruined, Rubble, Steps, Standard, GateTower, GateFrame, GatePierCourse }
 
     internal static class CityStreetRampartArt
     {
@@ -170,6 +170,38 @@ namespace Orbis.Flat
                             }
                         }
                     }
+                    break;
+                case WallPart.GateFrame:
+                {
+                    // A temporary outer frame carries the working doors,
+                    // grille and winch at full clearance throughout the job.
+                    float lintel=wood?4.42f:h+1.14f;
+                    float z=d*.5f+.195f;
+                    for(int face=-1;face<=1;face+=2)
+                    {
+                        b.Box(0,lintel,face*z,gate+1.88f,.32f,.37f,0x674126);
+                        b.Box(0,lintel+.36f,face*z,gate+1.27f,.17f,.24f,0xa3794f);
+                        for(int s=-1;s<=1;s+=2)
+                        {
+                            float x=s*(gate*.5f+.31f);
+                            b.Box(x,0,face*z,.37f,lintel+.57f,.32f,timber);
+                            if(close)
+                            {
+                                b.Beam(new Vector3(x,lintel-.13f,face*z),new Vector3(x-s*1.76f,lintel+.31f,face*z),
+                                    .15f,.18f,0x8d5d3a);
+                                for(int j=0;j<4;j++)
+                                    b.Box(x,.42f+j*lintel*.277f,face*z,.4f,.115f,.36f,iron);
+                            }
+                        }
+                    }
+                    for(int s=-2;s<=2;s++)
+                        b.Box(gate*.24f*s,lintel+.33f,0,.17f,.16f,d+1.01f,0x9c734c);
+                    b.Box(0,lintel+.51f,0,gate+1.01f,.11f,d+.88f,0xb18655);
+                    break;
+                }
+                case WallPart.GatePierCourse:
+                    b.Box(0,0,0,1,.89f,1,baseStone,.98f,.98f);
+                    b.Box(0,.88f,0,1,.12f,1,stone);
                     break;
                 case WallPart.Gate:
                     if (wood)

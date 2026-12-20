@@ -988,14 +988,14 @@ namespace Orbis.Flat
                 }
 
             // Preserve isolated farmsteads even on the regional atlas.
-            if (detail || rural || layout.UpgradeExtent>0)
+            if (detail || rural || layout.UpgradeExtent>0 || layout.HasRenovations)
                 foreach (var lot in layout.Lots)
                     foreach (var b in lot.Buildings)
                     {
                         // Keep the survey's original keyline and cast shadow.
                         // Damage is an overprint strictly inside the footprint.
                         if (b.Facility != null) continue;
-                        if(b.UpgradeJob!=0){BuildingWork(b);continue;}
+                        if(b.UpgradeJob!=0 || b.Renovation!=null){BuildingWork(b);continue;}
                         if(!detail && !Country(lot))continue;
                         int era=lot.UpgradeEra??city.Era;
                         if(Country(lot) && b.Construction==0){CountryRoof(b,era);continue;}
@@ -1307,7 +1307,16 @@ namespace Orbis.Flat
                     // down the middle when both district textures are visible.
                     ribbon[0]=p-span.StartOffset*radius; ribbon[1]=p+span.StartOffset*outside;
                     ribbon[2]=q+span.EndOffset*outside; ribbon[3]=q-span.EndOffset*radius;
-                    Fill(ribbon,fence?Stockade:Wall);
+                    var work=layout.WallAt(span.Centre);
+                    var ink=fence?Stockade:Wall;
+                    if(!work.Unfinished){Fill(ribbon,ink);continue;}
+                    Fill(ribbon,Mix((199,187,165),ink,work.Height));
+                    if(work.Order!=null && span.Length>mpp*1.35)
+                    {
+                        var dye=work.Order.Demolishing?((byte)163,(byte)100,(byte)73):((byte)220,(byte)159,(byte)80);
+                        Line(span.Trace(.14,-radius*.45),span.Trace(.86,-radius*.45),
+                            fence?.38:.67,dye,.55);
+                    }
                 }
                 if(!detail || fallen)continue;
                 var site=rank>=0 && rank==workingRank ? new CityWatchDamageSite(ring,repair.Section):default;
@@ -1329,11 +1338,13 @@ namespace Orbis.Flat
                     double jamb=fence?.45:portal.Compact?.64:1.35;
                     if(scar==null || !ring.GateLost(portal,scar))
                     {
+                        var work=layout.WallAt(portal.Centre);
+                        var jambInk=fence?((byte)95,(byte)70,(byte)46):((byte)120,(byte)87,(byte)67);
+                        if(work.Unfinished)jambInk=Mix((221,174,108),jambInk,work.Height);
                         for(int side=-1;side<=1;side+=2)
                         {
                             var at=portal.Centre+portal.Along*(side*(portal.Width*.5+jamb));
-                            Fill(CityGeometry.Quad(at,portal.Along,jamb,fence?1.35:3.95),
-                                fence?((byte)95,(byte)70,(byte)46):((byte)120,(byte)87,(byte)67));
+                            Fill(CityGeometry.Quad(at,portal.Along,jamb,fence?1.35:3.95),jambInk);
                         }
                     }
                     if(site.Portal && site.Centre.Equals(portal.Centre))

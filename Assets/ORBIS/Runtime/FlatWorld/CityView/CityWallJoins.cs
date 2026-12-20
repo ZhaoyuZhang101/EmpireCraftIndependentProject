@@ -13,8 +13,10 @@ namespace Orbis.Flat
     {
         readonly CityStreetCraft mesh;
         readonly int stone,baseStone,cap;
-        readonly bool wood,detail;
-        readonly float height,depth;
+        readonly bool detail;
+        readonly int baseTier;
+        bool wood;
+        float height,depth;
         Span span;
         List<Span> run;
         int index;
@@ -27,9 +29,7 @@ namespace Orbis.Flat
             mesh=scratch??new CityStreetCraft();
             scratch?.Clear();
             (stone,baseStone,cap)=CityStreetRampartArt.Palette(region);
-            height=CityStreetRampartArt.Height(tier);
-            depth=CityStreetRampartArt.Width(tier);
-            wood=tier==1;
+            baseTier=tier;
             this.detail=detail;
         }
 
@@ -95,8 +95,12 @@ namespace Orbis.Flat
             if(end!=1 || capB)Face(a,b,c,d,along,colour);
         }
 
-        internal void Add(List<Span> pieces,int at,bool closeStart,bool closeEnd)
+        internal void Add(List<Span> pieces,int at,bool closeStart,bool closeEnd,CityWallWork work=default)
         {
+            int tier=work.TierOf(baseTier);
+            height=CityStreetRampartArt.Height(tier);
+            depth=CityStreetRampartArt.Width(tier);
+            wood=tier==1;
             count++;
             run=pieces;
             index=at;
@@ -106,8 +110,54 @@ namespace Orbis.Flat
             across=V(piece.Outside);
             along=V((piece.B-piece.A).Normalized);
             steps=piece.SurfaceSteps(wood?1.30:depth*.5+.205,detail);
-            if(wood)Timber();
+            if(work.Unfinished)BuildCourse(work);
+            else if(wood)Timber();
             else Masonry();
+        }
+
+        // Build actual courses on the measured offsets. Scaling the finished
+        // wall would put battlements and arrow slits on top of the footings.
+        void BuildCourse(CityWallWork work)
+        {
+            float rise=height*work.Height;
+            double r=wood?.30:depth*.5;
+            if(wood)
+            {
+                Course(-.08f,rise,0,r,0x845634);
+                if(detail)
+                {
+                    int stakes=Math.Max(1,(int)Math.Round(span.Length/.54));
+                    for(int i=0;i<stakes;i++)
+                        Course(-.02f,rise+.13f+(i%3)*.088f,0,.336,i%2==0?0x916239:0xa77a4e,
+                            start:(i+.04)/stakes,end:(i+.96)/stakes);
+                }
+            }
+            else
+            {
+                Course(-.095f,Mathf.Min(1.075f,rise),0,r+.205,baseStone,r+.06);
+                if(rise>1.07f)Course(1.02f,rise,0,r+.05,stone,r-.08);
+                Course(rise-.08f,rise+.02f,0,r+.035,cap);
+            }
+            if(work.Order==null || span.Length<.5)return;
+            double side=-(r+.58);
+            float ledge=Mathf.Max(.24f,rise-.52f);
+            Course(ledge-.12f,ledge,side,.425,0xa7794d,underside:true);
+            Course(ledge+.76f,ledge+.86f,side-.34,.059,0x805335,underside:true);
+            int props=Math.Max(2,(int)Math.Ceiling(span.Length/2.85));
+            double radius=Math.Min(.16/props,.076/span.Length);
+            for(int i=0;i<props;i++)
+            {
+                double t=(i+.5)/props;
+                Course(-.05f,ledge+.97f,side-.34,.073,0x64452f,start:t-radius,end:t+radius);
+                if(detail)
+                {
+                    Course(ledge-.24f,ledge-.135f,side,.51,0x895a36,start:t-radius,end:t+radius,underside:true);
+                    if(i==0)continue;
+                    var a=V(Trace(t-1d/props,side-.34),ledge+.04f);
+                    var b=V(Trace(t,side-.34),ledge+.76f);
+                    mesh.Beam(a,b,.08f,.08f,0x966b43);
+                }
+            }
         }
 
         void Timber()
@@ -183,6 +233,7 @@ namespace Orbis.Flat
             internal Vector3 Centre;
             internal float Radius;
             internal ulong Sectors,Damage,HiddenTwins;
+            internal object WallEdition;
             internal readonly Mesh[] Models=new Mesh[2];
         }
 
@@ -280,9 +331,11 @@ namespace Orbis.Flat
             {
                 if(!frame.Visible(batch.Centre,batch.Radius))continue;
                 ulong damage=(attacks?.Damage??0)&batch.Sectors;
-                if(batch.Tier!=tier || batch.Damage!=damage || batch.HiddenTwins!=hiddenTwins)
+                if(batch.Tier!=tier || batch.Damage!=damage || batch.HiddenTwins!=hiddenTwins ||
+                    batch.WallEdition!=plan.Layout.WallEdition)
                 {
                     FreeBends(batch);
+                    batch.WallEdition=plan.Layout.WallEdition;
                     batch.Tier=tier;
                     batch.Damage=damage;
                     batch.HiddenTwins=hiddenTwins;
@@ -324,7 +377,14 @@ namespace Orbis.Flat
             {
                 var s=ring.Spans[i];
                 if(!Joined(s))continue;
-                sweep.Add(ring.Spans,i,!Joined(ring.Spans[(i+n-1)%n]),!Joined(ring.Spans[(i+1)%n]));
+                var course=plan.Layout.WallAt(s.Centre);
+                bool Cap(Span other)
+                {
+                    if(!Joined(other))return true;
+                    var adjacent=plan.Layout.WallAt(other.Centre);
+                    return adjacent.TierOf(tier)!=course.TierOf(tier) || adjacent.Height<course.Height;
+                }
+                sweep.Add(ring.Spans,i,Cap(ring.Spans[(i+n-1)%n]),Cap(ring.Spans[(i+1)%n]),course);
             }
             batch.Models[level]=sweep.Finish();
             // Bound retained storage per camera to roughly one MiB.
@@ -391,7 +451,8 @@ namespace Orbis.Flat
                 int tier=Tier(ring);
                 foreach(var b in batches)
                 {
-                    if(b.Ready==3 || b.Damage!=0 || b.HiddenTwins!=0 || b.Ready!=0 && b.Tier!=tier)continue;
+                    if(b.Ready==3 || b.Damage!=0 || b.HiddenTwins!=0 ||
+                        b.Ready!=0 && (b.Tier!=tier || b.WallEdition!=plan.Layout.WallEdition))continue;
                     float at=Forecast(b.Centre,b.Radius);
                     bool fine=finest && at>DetailExitPpm && (b.Ready&2)==0;
                     if(!fine)
@@ -425,6 +486,7 @@ namespace Orbis.Flat
             }
             else if(bend!=null)
             {
+                bend.WallEdition=plan.Layout.WallEdition;
                 bend.Tier=Tier(source);
                 BuildBend(source,bend,bend.Tier,null,level);
                 if(bend.Models[level])

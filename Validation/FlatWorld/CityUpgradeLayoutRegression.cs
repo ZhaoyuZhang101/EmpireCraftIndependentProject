@@ -71,6 +71,91 @@ internal static class CityUpgradeLayoutRegression
         return stage;
     }
 
+    static void CheckWallOrders()
+    {
+        (CityGrowth city,CityLayout layout) Ward(int span,byte tier)
+        {
+            var w=Vacant();w.city.Era=tier;
+            w.city.Graph.Insert(new CityPoint(-135,0),new CityPoint(135,0),StreetClass.Street,tier);
+            w.city.Graph.Insert(new CityPoint(0,-135),new CityPoint(0,135),StreetClass.Lane,tier);
+            w.city.Walls.Add(new CityWall{Era=tier,Outline=new List<CityPoint>{
+                new(-span,-span),new(span-11,-span),new(span,-span+11),new(span,span),
+                new(-span,span),new(-span,21),new(-span,-35)}});
+            return w;
+        }
+        var before=Ward(52,0);var after=Ward(94,2);var same=Ward(52,0);
+        var old=CityStreetWallPlan.Build(before.city).Single();
+        var next=CityStreetWallPlan.Build(after.city).Single();
+        Check(old.Portals.Count>=2 && next.Portals.Count>=2,"missing gate fixture");
+        var from=before.city.Graph.Encode();var to=after.city.Graph.Encode();
+        foreach(int ticks in new[]{Steps,Steps*4})
+        {
+            var seen=new Dictionary<CityPoint,(long job,float height,int courses)>();
+            var jobs=new HashSet<long>();
+            int open=CityLayout.OpenUpgradeRoadsAt(ticks);
+            for(int day=1;day<ticks;day++)
+            {
+                var stage=CityLayout.StageUpgrade(before.city,before.layout,after.city,after.layout,day,ticks);
+                Check(stage.city.Graph.Encode().SequenceEqual(day<open?from:to),"wall work changed road access");
+                var retained=CityLayout.StageUpgrade(before.city,before.layout,same.city,same.layout,day,ticks);
+                Check(retained.layout.WallWorks.Count==0,"an identical wall was demolished");
+                bool removing=day<open;
+                var ring=removing?old:next;
+                foreach(var s in ring.Spans)if(s.Gate<0)Visit(s.Centre,false);
+                foreach(var g in ring.Portals)Visit(g.Centre,true);
+                void Visit(CityPoint location,bool gate)
+                {
+                    var work=stage.layout.WallAt(location);
+                    float height=work.Height;
+                    bool first=!seen.TryGetValue(location,out var prior);
+                    if(first)prior=(0,removing?1f:0f,0);
+                    Check(height>0 && height<=1 && (removing?height<=prior.height:height>=prior.height),
+                        "a wall course reversed or disappeared before acceptance");
+                    var b=work.Order;
+                    if(b!=null)
+                    {
+                        Check(work.Gate==gate && b.UpgradeJob>0 && b.Demolishing==removing &&
+                            b.Centre.Equals(location) && b.Construction is >=1 and <=3 &&
+                            !Houses(stage.layout).Contains(b),"mason job changed the occupied lot census");
+                        if(prior.job==0)Check(jobs.Add(b.UpgradeJob),"two wall crews shared a job");
+                        else Check(prior.job==b.UpgradeJob,"wall job changed within one contract");
+                        prior.job=b.UpgradeJob;
+                        prior.courses|=1<<b.Construction;
+                    }
+                    if(day==open-1 || day==ticks-1)
+                        Check(prior.courses==14 && (removing?height<=.14f:height>=.96f),
+                            "wall or tower skipped its paid courses");
+                    seen[location]=(prior.job,height,prior.courses);
+                }
+            }
+            Check(jobs.Count>old.Portals.Count+next.Portals.Count,"no crews on the curtain");
+            Console.WriteLine($"Wall works {ticks} shifts {jobs.Count} jobs on two rings, {old.Portals.Count+next.Portals.Count} gatehouses");
+        }
+        Check(Houses(after.layout).Count()==0 && Houses(before.layout).Count()==0,"source survey gained proxies");
+        for(int level=1;level<=3;level++)
+        for(int section=0;section<20;section++)
+        {
+            var chart=new CityLayout();
+            long job=7000+level*20+section;
+            chart.BindFortification(after.city,new CityFortificationOrder(level,level-1,section,.5f,job,true));
+            var hands=chart.WallWorks.Values.Where(w=>w.Order!=null).ToArray();
+            Check(hands.Length==1 && hands[0].Fortifying && hands[0].Order.UpgradeJob==0 &&
+                chart.Fortification.Job==job && chart.Fortification.Section==section,
+                "one funded hand must have a single reachable wall address");
+            foreach(var s in next.Spans)if(s.Gate<0)
+            {
+                var slice=chart.WallAt(s.Centre);
+                if(level==1 && s.Section>section)Check(slice.Height<.15f,"whole ring on first hammer");
+                if(s.Section<section)Check(slice.Height>=.99f,"a finished section got dismantled");
+                if(level>=2 && s.Section>=section)Check(slice.Height>=.42f,"a wall vanished on reinforcement");
+            }
+            var historic=new CityLayout();
+            historic.BindFortification(after.city,new CityFortificationOrder(level,level-1,section,.3f,job,false));
+            Check(next.Spans.Where(s=>s.Gate<0).All(s=>historic.WallAt(s.Centre).Height>=.70f),
+                "stone city downgraded to a log fence during a repair");
+        }
+    }
+
     static void CheckBlock()
     {
         var old=Block(false);var next=Block(true);
@@ -359,6 +444,7 @@ internal static class CityUpgradeLayoutRegression
     internal static void Run()
     {
         CheckBlock();
+        CheckWallOrders();
         CheckExtension();
         CheckFacilities();
         CheckSmallTenders();

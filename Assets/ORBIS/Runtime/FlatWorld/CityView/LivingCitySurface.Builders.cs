@@ -163,13 +163,14 @@ namespace Orbis.Flat
                     who.Position=shift.Carpenter;
                     who.Motion=TownStreetMotion.Work;
                     var direction=shift.Towards;
-                    var cycle=order.Road || CityModernModels.MineralWorks(order.Target) && order.Section<5
+                    bool grading=order.Road && order.Target!=CityBuildingKind.Watchtower;
+                    var cycle=grading || CityModernModels.MineralWorks(order.Target) && order.Section<5
                         ? LabourCycle.Quarry : LabourCycle.Build;
                     if(hand==2)
                     {
                         who.Position-=shift.Shoulder*1.031f;
                         direction+=shift.Shoulder*.62f;
-                        cycle=order.Road?LabourCycle.Survey:
+                        cycle=grading?LabourCycle.Survey:
                             order.Section>=7 && !lot.Demolishing?LabourCycle.Plane:LabourCycle.Sort;
                     }
                     if(hand==1)

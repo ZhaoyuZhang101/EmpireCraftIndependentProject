@@ -316,12 +316,20 @@ namespace Orbis.Flat
                 {
                     double r=Math.Max(1.22*design,scale*1.71);
                     foreach(var span in wall.Spans)if(span.Gate<0)
-                        Line(span.A,span.B,r,0x977663,.95);
+                    {
+                        var work=map.layout.WallAt(span.Centre);
+                        int colour=!work.Unfinished?0x977663:work.Order==null?0xC7BBA5:
+                            work.Order.Demolishing?0xB17C68:0xD99957;
+                        Line(span.A,span.B,r*(.55+.45*work.Height),colour,.95);
+                    }
                     foreach(var gate in wall.Portals)
                     {
                         var v=gate.Along*gate.Width*.5;
-                        Line(gate.Centre-v,gate.Centre-v,r*1.3,0x815D45);
-                        Line(gate.Centre+v,gate.Centre+v,r*1.3,0x815D45);
+                        var work=map.layout.WallAt(gate.Centre);
+                        int post=work.Unfinished?0xCA955B:0x815D45;
+                        double jamb=r*(.8+.5*work.Height);
+                        Line(gate.Centre-v,gate.Centre-v,jamb,post);
+                        Line(gate.Centre+v,gate.Centre+v,jamb,post);
                     }
                 }
                 foreach(var gate in map.layout.PreservedGates)

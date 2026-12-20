@@ -58,6 +58,7 @@ namespace Orbis.Flat
             var survey=new ZoningAndLandValueEngine(city,lots,plan,market)
                 {Approved=signed,Building=working,Enhanced=enhanced,Relocated=moved};
             if(!plan.HasEarlierWorks || plan.Count!=0)survey.Renew();
+            if(survey.Building>0)lots.HasRenovations=true;
             if(survey.Relocated==0 && survey.Enhanced==0)return survey;
             // Commuters, services and pollution must follow the completed
             // addresses. Use the original pre-works appraisal to select them

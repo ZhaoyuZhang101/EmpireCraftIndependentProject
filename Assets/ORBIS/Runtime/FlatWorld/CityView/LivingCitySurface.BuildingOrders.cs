@@ -46,6 +46,8 @@ namespace Orbis.Flat
             staffedSites.Clear();
             countedJobs.Clear();
             if(plan.Layout.UpgradeStation is CityBuilding station)workOrders.Add(station);
+            foreach(var section in plan.Layout.WallWorks.Values)
+                if(section.Order!=null)workOrders.Add(section.Order);
             var roads=plan.Layout.UpgradeRoads;
             if(crewTown!=site.Key || workOrders.Count==0 && (roads==null || roads.Count==0))
             {
@@ -119,6 +121,23 @@ namespace Orbis.Flat
 
         SiteOrder ReadOrder(CityBuilding b)
         {
+            var wall=plan.Layout.WallAt(b.Centre);
+            if(wall.Order==b)
+            {
+                int crew=0;
+                float fraction=0;
+                long id=b.UpgradeJob;
+                if(wall.Fortifying)
+                {
+                    var bill=plan.Layout.Fortification;
+                    id=bill.Job;
+                    if(Town==null || !Town.TryFortificationOrder(bill.Section,out long current,
+                        out crew,out fraction,out _) || current!=id)crew=0;
+                }
+                else if(Town==null || !Town.TryRoadConstructionOrder(plan.Layout,id,out crew,out fraction,b))crew=0;
+                else fraction=b.UpgradeProgress(fraction);
+                return new SiteOrder(b,id,crew,b.Kind,1,WorkSection(b.Construction,fraction,b.Demolishing),true);
+            }
             if(roadWork.TryGetValue(b,out var road))
             {
                 int assigned=0;
@@ -326,6 +345,8 @@ namespace Orbis.Flat
         BuildingShift RoadShift(in SiteOrder order,CityStreetAccess access)
         {
             var lot=order.Lot;
+            var wall=plan.Layout.WallAt(lot.Centre);
+            if(wall.Order==lot)return MasonStance(order,wall,access);
             var grade=roadWork[lot];
             var across=Plane(lot.Axis.Perp);var axis=Plane(lot.Axis);
             // Keep the gang on the construction lift, clear of live roads,
@@ -349,6 +370,37 @@ namespace Orbis.Flat
                         Quaternion.LookRotation(new Vector3(-normal.x,0,-normal.y)),Vector3.one)};
                 shift.Section=order.Section;
                 return shift;
+            }
+            return null;
+        }
+
+        // A mason works against the dry side of the actual wall. Keep the
+        // gateway lane and both guard posts clear, even on a drawbridge.
+        BuildingShift MasonStance(in SiteOrder order,CityWallWork wall,CityStreetAccess access)
+        {
+            var b=order.Lot;
+            var along=Plane(b.Axis);
+            var outside=Plane(wall.Outside);
+            // A water gate is supplied from the landward pier. Do not put a
+            // builder in the water just to satisfy the nominal roster.
+            for(int side=-1;side<=1;side+=2)
+            for(int pass=0;pass<6;pass++)
+            {
+                var normal=outside*side;
+                var axis=along*((pass&1)==0?1:-1);
+                float dx=wall.Gate?(float)(b.Width*.5)+(wall.Timber?1.9f:3.38f)+(pass/2)*1.34f:
+                    (float)b.Width*(pass<2?0:pass<4?.21f:.34f);
+                float dz=(float)b.Depth*.5f+(wall.Gate?3.24f:side<0?2.14f:1.52f);
+                var at=Plane(b.Centre)+axis*dx+normal*dz;
+                var bench=at-normal*.68f;
+                if(!OpenWorkStance(access,at,bench,.43) ||
+                   !OpenWorkStance(access,bench-axis*.79f,bench+axis*.79f,.33))continue;
+                int hands=1;
+                if(order.Hands>1 && OpenWorkStance(access,at,at+axis*1.34f,.38))
+                    hands=OpenWorkStance(access,at,at-axis*1.031f,.38)?3:2;
+                return new BuildingShift{Carpenter=at,Shoulder=axis,Towards=-normal,Hands=hands,
+                    Section=order.Section,Bench=Matrix4x4.TRS(new Vector3(bench.x,.056f,bench.y),
+                        Quaternion.LookRotation(new Vector3(-normal.x,0,-normal.y)),Vector3.one)};
             }
             return null;
         }

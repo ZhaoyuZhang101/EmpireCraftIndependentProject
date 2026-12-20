@@ -37,6 +37,9 @@ namespace Orbis.Flat
             order?.Pending==true && tenderFrom.HasValue && tenderTo.HasValue &&
             tenderFrom.Value.SamePlan(order.Built) && tenderTo.Value.SamePlan(order.Target);
         internal double UpgradeExtent {get;private set;}
+        // Published together with the plan. Far maps need not scan the
+        // entire building census to find a single active renovation.
+        internal bool HasRenovations {get;set;}
         internal IReadOnlyList<GradedBlock> UpgradeBlocks {get;private set;}=Array.Empty<GradedBlock>();
         internal int UpgradeGrading {get;private set;}
         internal int FutureEra {get;private set;}
@@ -208,6 +211,7 @@ namespace Orbis.Flat
                 var oldGround=Survey(previous,before,old);
                 var newGround=Survey(target,after,next);
                 ulong seed=CityRng.Hash(target.Site.Seed,previous.Era,target.Era);
+                SurveyWalls(previous,target,seed);
                 var outgoing=new CityParcelIndex();
                 foreach(var item in old)
                     if(!next.ContainsKey(item.Key))outgoing.Add(item.Value.Footprint);
@@ -454,6 +458,7 @@ namespace Orbis.Flat
                 Copy(source,open,true);
                 Copy(open?before:after,!open,false);
                 PrintStation(result,phase);
+                PrintWalls(result,phase,open);
 
                 if(!open && roads.Count>0)
                 {
