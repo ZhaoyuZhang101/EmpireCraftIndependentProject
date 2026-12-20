@@ -7,7 +7,6 @@ namespace Orbis.Flat
 {
     public sealed partial class FlatTreePresenter
     {
-        const float TilesPerTownMetre = (float)EmpireCraft.Core.SettlementGround.MetreInTiles;
         const int MaxGrassTufts = 2048;
         const int MovingGrassTufts = 1024;
         int grassMovedFrame=-2;
@@ -204,8 +203,16 @@ namespace Orbis.Flat
             return weight>=.01f ? weight : 0;
         }
 
-        float GrassMetre(float pixels) => street!=null ? 1/streetMetres :
-            StreetScale(pixels,streetMetres,TilesPerTownMetre,1f,.84f);
+        float GrassMetre(float pixels)
+        {
+            if(street!=null)return 1/streetMetres;
+            // Keep the regional symbols outside survey coverage. In a
+            // district, hiding the meadow before entry avoids a second
+            // 6 px/m transition as the smaller metric ruler takes over.
+            if(streetMetres>0 && nav.GroundMetre<FlatScrollNavigator.RegionalMetre)
+                return 1/streetMetres;
+            return StreetScale(pixels,streetMetres,FlatScrollNavigator.RegionalMetre,1f,.84f);
+        }
 
         // Keep the original sparse meadow and grow successively finer layers at street zoom.
         // A stable per-root rank thins only the last layer, independent of the camera position.
@@ -280,7 +287,6 @@ namespace Orbis.Flat
             var rect=camera.pixelRect;
             float first=6.85f*streetMetres;
             GrassLayers(first,rect,out int bands,out _,out _,out float tier);
-            if(bands!=FlatGrassSites.BandsPerTile)return;
             // Start the rolling mesh upload with the terrain rows, so the
             // first visible frame never has to build all twelve forms at once.
             WarmGrassShape(true);
@@ -323,7 +329,7 @@ namespace Orbis.Flat
                 // at publication used to copy every preceding buffer too.
                 if(grassSites.Capacity<4096)grassSites.Capacity=4096;
                 PrepareGrassSurvey();
-                FlatGrassSites.PrimeRows(world,centre.Longitude,centre.Latitude,radius,tier,grassSurvey,warmStep-1,warmSlices);
+                FlatGrassSites.PrimeRows(world,centre.Longitude,centre.Latitude,radius,tier,grassSurvey,warmStep-1,warmSlices,bands);
                 return;
             }
             CollectGrass(centre,radius,bands,tier);

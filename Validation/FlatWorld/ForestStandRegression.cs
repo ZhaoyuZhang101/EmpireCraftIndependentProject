@@ -489,6 +489,23 @@ public static class ForestStandRegression
             Check(street.Count==expanded.Count,"weighted tuft count changed under zoom");
             for(int i=0;i<street.Count;i++)Check(street[i].Equals(expanded[i]),"cached planting differs with camera scale");
         }
+        // The compact district ruler initially resolves multiple nested
+        // bands. A partly warmed wheel, including a small change of anchor,
+        // must produce exactly the same ordered roots as a cold survey.
+        foreach(int levels in new[]{40,160,320})
+        foreach(int slices in new[]{1,5,16})
+        {
+            var staged=new FlatGrassSites.RootSurvey();
+            for(int slice=0;slice<slices;slice++)
+            {
+                double centre=lon+(.147+.003*slice/slices)*tileAngle;
+                FlatGrassSites.PrimeRows(world,centre,lat,tileAngle*.211,.438f,staged,slice,slices,levels);
+            }
+            FlatGrassSites.CollectLocal(world,lon+.15*tileAngle,lat,tileAngle*.205,street,levels,.407f);
+            FlatGrassSites.CollectLocal(world,lon+.15*tileAngle,lat,tileAngle*.205,expanded,levels,.407f,staged);
+            Check(street.Count>0 && staged.Hits>0 && expanded.Count==street.Count,"multi-level meadow prewarm missed roots");
+            for(int i=0;i<street.Count;i++)Check(street[i].Equals(expanded[i]),"multi-level meadow prewarm affected order");
+        }
         Street(640,street);
         Street(1280,expanded);
         Check(street.Count>50 && expanded.Count>street.Count, "The street camera adds nearby meadow detail.");

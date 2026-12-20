@@ -27,8 +27,8 @@ namespace Orbis.Flat
     public static class FlatGrassSites
     {
         const double Tau = 2 * Math.PI;
-        // A tile spans about 59 town metres. Candidate roots are roughly 1.5 m
-        // apart before thinning by vegetation, roads, shore and level of detail.
+        // The traditional regional ruler spans about 59 m per tile. Denser
+        // street projections use nested layers without moving these roots.
         public const int BandsPerTile = 40;
         public const int MaxBands = BandsPerTile * 128;
         public const int MaxLocalSites = 12288;
@@ -211,14 +211,24 @@ namespace Orbis.Flat
         // Preserve their scan order so colliding terrain addresses behave just
         // like the final pass. Only that pass publishes roots or sets draw order.
         public static void PrimeRows(WorldData world,double longitude,double latitude,double radius,
-            float maxLodRank,RootSurvey survey,int slice,int slices)
+            float maxLodRank,RootSurvey survey,int slice,int slices) =>
+            PrimeRows(world,longitude,latitude,radius,maxLodRank,survey,slice,slices,BandsPerTile);
+
+        public static void PrimeRows(WorldData world,double longitude,double latitude,double radius,
+            float maxLodRank,RootSurvey survey,int slice,int slices,int finestBands)
         {
             if(world?.Facts==null || survey==null || slice<0 || slice>=slices)return;
             survey.Begin(world);
             survey.Warm??=new RootSurvey.Approach();
             if(slice==0)survey.Warm.Reset();
-            radius=Math.Min(radius,Tau/world.Width*LocalRadiusInTiles(BandsPerTile,maxLodRank));
-            CollectBand(world,longitude,latitude,radius,null,maxLodRank,BandsPerTile,MaxLocalSites,survey,slice,slices);
+            finestBands=Math.Min(MaxBands,Math.Max(BandsPerTile,finestBands));
+            radius=Math.Min(radius,Tau/world.Width*LocalRadiusInTiles(finestBands,maxLodRank));
+            // At ~658 m/tile the first meadow already spans three nested
+            // geographic grids. Prime their masks, preserving the same
+            // per-level ranks as the final, strictly ordered CollectLocal.
+            for(int level=BandsPerTile;level<=finestBands;level*=2)
+                CollectBand(world,longitude,latitude,radius,null,level==finestBands?maxLodRank:1,
+                    level,MaxLocalSites,survey,slice,slices);
         }
 
         static void CollectBand(WorldData world, double longitude, double latitude, double radius,
@@ -244,7 +254,9 @@ namespace Orbis.Flat
             uint seed = FMath.Seed(world.Seed);
             if (bandsPerTile != BandsPerTile) seed ^= FMath.Hash((uint)bandsPerTile ^ 0x7a5193cbu);
             var warm=bandsPerTile==BandsPerTile ? survey?.Warm : null;
-            bool prime=sites==null;
+            // Only the broadest layer has an optional row index. Finer
+            // levels fill the fixed-size terrain memo without storing columns.
+            bool prime=sites==null && warm!=null;
             var curves=world.Facts.RiverCurves;
             bool seasonal=prime && curves?.Seasons!=null;
             for (int row = first; row <= last; row++)
