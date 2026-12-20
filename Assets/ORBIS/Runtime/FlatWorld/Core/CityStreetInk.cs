@@ -83,11 +83,20 @@ namespace Orbis.Flat
         }
 
         internal static void Paint(CityGrowth city, int size, double mpp, double ox, double oy,
-            bool detail, Action<int,int,(byte,byte,byte),int> paint)
+            bool detail, Action<int,int,(byte,byte,byte),int> paint,CityLayout layout=null,
+            IReadOnlyCollection<CityPoint> openOutlets=null)
         {
             var survey = city.Site.Terrain as ICityGroundLimits;
             var g = city.Graph;
             var lines = Trace(g,detail);
+            bool Pending(int id)
+            {
+                if(layout==null || !layout.SurveyedOutlet(id,out var tip))return false;
+                if(openOutlets!=null)
+                    foreach(var paid in openOutlets)
+                        if(tip.Equals(paid))return false;
+                return true;
+            }
             // Prefer main roads in the final layer, irrespective of insertion order.
             for (int pass=0;pass<2;pass++)
             for (StreetClass cls=StreetClass.Lane;cls<=StreetClass.Rail;cls++)
@@ -96,10 +105,17 @@ namespace Orbis.Flat
                 bool major = cls >= StreetClass.Arterial && cls != StreetClass.Rail;
                 var colour = Colour(cls,rim);
                 double outer = Math.Max(major ? 1.35 : .89, Radius(cls,g.RoadHalfWidth(cls))/mpp);
-                double r = rim ? outer : outer-Math.Clamp(outer*.19, .36, Math.Max(.36,.64/mpp));
+                double radius = rim ? outer : outer-Math.Clamp(outer*.19, .36, Math.Max(.36,.64/mpp));
                 foreach (var s in lines)
                 {
                     if (s.Class != cls) continue;
+                    bool pending=Pending(s.Edge);
+                    // Regional textures are mipmapped far below their first
+                    // resolution. A broad amber line survives that reduction
+                    // as a false motorway. Print survey marks on details only.
+                    if(pending && (!rim || !detail || mpp>1.35))continue;
+                    double r=pending?.67:radius;
+                    var axis=pending?(s.B-s.A).Normalized:default;
                     var a = new CityPoint((s.A.X-ox)/mpp,(s.A.Y-oy)/mpp);
                     var b = new CityPoint((s.B.X-ox)/mpp,(s.B.Y-oy)/mpp);
                     int y0 = Math.Max(0,(int)Math.Floor(Math.Min(a.Y,b.Y)-r-1));
@@ -125,6 +141,13 @@ namespace Orbis.Flat
                                     city.TwinApproach(p,Math.Max(3.65,(outer+.5)*mpp))))continue;
                             }
                             var ink=colour;
+                            if(pending)
+                            {
+                                double course=((ox+(x+.5)*mpp)*axis.X+(oy+(y+.5)*mpp)*axis.Y)/Math.Max(9,10*mpp);
+                                if(course-Math.Floor(course)>.5)continue;
+                                ink=((byte)145,(byte)118,(byte)86);
+                                coverage*=.75;
+                            }
                             if(cls==StreetClass.Rail && city.PassengerTerminal is CityRailTerminal stop)
                             {
                                 var local=new CityPoint(ox+(x+.5)*mpp,oy+(y+.5)*mpp);

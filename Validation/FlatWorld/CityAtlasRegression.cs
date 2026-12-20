@@ -31,6 +31,48 @@ internal static class CityAtlasRegression
     static void SurveyedExits()
     {
         foreach(bool reverse in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new Bend(),HalfExtent=480}){Era=5};
+            var g=city.Graph;
+            var axis=new CityPoint(1,0);
+            g.Insert(axis.Perp*(-140),axis.Perp*140,StreetClass.Street,3);
+            var points=new[]{0,52,202,352};
+            for(int i=1;i<points.Length;i++)
+                g.Insert(axis*points[reverse?i:i-1],axis*points[reverse?i-1:i],StreetClass.Expressway,0);
+            var plots=new CityParcelIndex();
+            plots.Add(CityGeometry.Quad(new CityPoint(29,24),axis,5,5));
+            var layout=new CityLayout();
+            Expect(layout.FinishOutlets(city,plots)==3,"long split reservation");
+            var branch=g.Edges.Where(e=>e.Alive && e.Era==0).ToArray();
+            Expect(branch.Length==3 && branch[0].Class==StreetClass.Street &&
+                !layout.SurveyedOutlet(branch[0].Id,out _) &&
+                branch.Skip(1).All(e=>e.Class==StreetClass.Trunk && layout.SurveyedOutlet(e.Id,out var p) &&
+                    p.Equals(axis*352)),"one doorway paved the entire country road");
+            var paid=new[]{axis*352};
+            foreach(double mpp in new[]{1.0,3.0})
+            {
+                const int n=256;
+                byte[] Raster(CityPoint[] active)=>CityMapRaster.Render(city,layout,n,n*mpp*.5,true,
+                    windowCentre:axis*128,openOutlets:active);
+                var closed=Raster(null);
+                var open=Raster(paid);
+                Expect(closed.SequenceEqual(Raster(null)),"regional road survived closure");
+                int changed=0,marks=0;
+                for(int i=0;i<n;i++)
+                {
+                    double x=128+(i+.5-n*.5)*mpp;
+                    int index=4*(n/2*n+i);
+                    bool different=closed[index]!=open[index] || closed[index+1]!=open[index+1];
+                    if(x>5 && x<40)Expect(!different,"access to a front door disappeared");
+                    if(x<80 || x>235)continue;
+                    if(different)changed++;
+                    if(closed[index]==145 && closed[index+1]==118 && closed[index+2]==86)marks++;
+                }
+                Expect(changed>115/mpp,"regional map did not restore the through road");
+                Expect(mpp==1?marks>30 && marks<125:marks==0,"wrong regional survey zoom");
+            }
+        }
+        foreach(bool reverse in new[]{false,true})
         foreach(bool resident in new[]{false,true})
         {
             var site=new CitySite{Terrain=new Bend(),HalfExtent=470};

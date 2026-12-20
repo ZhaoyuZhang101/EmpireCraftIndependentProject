@@ -29,7 +29,8 @@ namespace Orbis.Flat
                 var tip=n.P;
                 int node=n.Id,last=-1;
                 double length=0;
-                bool served=false;
+                int pending=0;
+                double empty=0;
                 while(true)
                 {
                     StreetEdge arm=null;
@@ -47,16 +48,23 @@ namespace Orbis.Flat
                     // Exclude houses fronting the parent avenue at the
                     // junction. A service farther down the branch counts.
                     var end=g.StreetDegree(next)==2?b:CityPoint.Lerp(b,a,Math.Min(.45,12/(b-a).Length));
-                    if(property.Blocked(a,end,g.PavedHalfWidth(arm.Class)+11) ||
-                       city.Station.HasValue && CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)<50 ||
-                       g.Reserves?.Blocked(a,b,20)==true)served=true;
+                    // A front door near the ring does not put the next
+                    // three hundred metres of country road into service.
+                    // Keep the entire segment carrying the outermost door.
+                    if(pending==chain.Count && property.LastAddress(end,a,g.PavedHalfWidth(arm.Class)+11)<=0 &&
+                       (!city.Station.HasValue || CityGeometry.SegmentDistance(city.Station.Value,a,b,out _)>=50) &&
+                       g.Reserves?.Blocked(a,b,20)!=true)
+                    {
+                        pending++;
+                        empty=length;
+                    }
                     chain.Add(arm.Id);
                     last=arm.Id;node=next;
                     if(g.StreetDegree(node)!=2)break;
                 }
                 if(chain.Count==0 || g.StreetDegree(node)<2)continue;
                 foreach(var twin in city.Site.Twins)
-                    if((twin.Centre-tip).Length<24)served=true;
+                    if((twin.Centre-tip).Length<24){pending=0;empty=0;}
                 bool protectedApproach=false;
                 foreach(int id in g.Nodes[node].Edges)
                 {
@@ -64,10 +72,11 @@ namespace Orbis.Flat
                     if(e.Alive && (e.Bridge || g.IsSlipArm(e,node)))protectedApproach=true;
                 }
                 if(protectedApproach)continue;
-                foreach(int id in chain)
+                for(int i=0;i<chain.Count;i++)
                 {
-                    g.Edges[id].Class=length<75?StreetClass.Street:StreetClass.Trunk;
-                    if(!served)(outlets??=new Dictionary<int,CityPoint>())[id]=tip;
+                    int id=chain[i];
+                    g.Edges[id].Class=(i<pending?length:length-empty)<75?StreetClass.Street:StreetClass.Trunk;
+                    if(i<pending)(outlets??=new Dictionary<int,CityPoint>())[id]=tip;
                     changed++;
                 }
             }

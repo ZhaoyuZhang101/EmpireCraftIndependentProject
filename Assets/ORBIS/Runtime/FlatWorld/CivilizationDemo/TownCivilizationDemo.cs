@@ -895,6 +895,7 @@ namespace Orbis.Flat
             ProfileTownPhase("roads");
             roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, showParties, names && detailed == null && activeBattle == null,
                 empire, dt * rate, advancing);
+            roads.StreetMaps?.UpdateOutlets(roads);
             ProfileTownPhase("parties");
             if (showParties)
                 roads.DrawPioneers(empire, byKey, nav, cameraView, center, ViewRadius(), host.CalendarDay, advancing,

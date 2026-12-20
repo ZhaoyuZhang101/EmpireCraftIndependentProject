@@ -10,24 +10,35 @@ namespace Orbis.Flat
         // Paths may arrive one frame after the station. Do not freeze a
         // half loaded atlas for the rest of a visit. No frame number or
         // vehicle animation is part of this key.
-        internal int ChartRevision
+        internal int RoadRevision
         {
             get
             {
                 int h=StreetMaps?.StreetRevision??0;
                 void Add(int k)=>h=unchecked(h*397^k);
-                foreach(var service in passengerPrint)
-                {
-                    Add(RuntimeHelpers.GetHashCode(service.path.Track));
-                    Add(service.path.MaskRevision);
-                }
                 foreach(var pair in junctions)
                 {
                     var joint=pair.Value;
                     Add(RuntimeHelpers.GetHashCode(joint));Add(joint.Surfaces.Count);
+                    Add(joint.Passable?1:0);
                 }
                 foreach(var link in links)
-                    if(link.Open && !link.Building && link.Road!=null)Add(RuntimeHelpers.GetHashCode(link.Road));
+                    if(link.Open && !link.Building && link.Road!=null && link.Road.BuiltProgress>=.99999f &&
+                       link.RejectedA==null && link.RejectedB==null)Add(RuntimeHelpers.GetHashCode(link.Road));
+                return h;
+            }
+        }
+
+        internal int ChartRevision
+        {
+            get
+            {
+                int h=RoadRevision;
+                foreach(var service in passengerPrint)
+                {
+                    h=unchecked(h*397^RuntimeHelpers.GetHashCode(service.path.Track));
+                    h=unchecked(h*397^service.path.MaskRevision);
+                }
                 return h;
             }
         }
@@ -105,21 +116,28 @@ namespace Orbis.Flat
                 chart.Traffic=new ChartTraffic(published);
                 chart.Region.Rails.AddRange(CityApproaches(site,chart.Traffic));
             }
+            ExportRoads(site,chart.Region,false);
+            return chart;
+        }
+
+        internal void ExportRoads(TownSite site,CityAtlasRegion region,bool endsOnly)
+        {
             foreach(var link in links)
             {
                 if(!link.Open || link.Building || link.Road==null || link.Road.BuiltProgress<.99999f ||
                    link.RejectedA!=null || link.RejectedB!=null)continue;
-                link.Road.ExportStreet(site,chart.Region,link.A.Village || link.B.Village?StreetClass.Street:StreetClass.Trunk);
+                if(endsOnly && link.A.Key!=site.Key && link.B.Key!=site.Key)continue;
+                link.Road.ExportStreet(site,region,link.A.Village || link.B.Village?StreetClass.Street:StreetClass.Trunk,endsOnly);
             }
             foreach(var pair in junctions)
             {
                 var joint=pair.Value;
                 if(!joint.Passable || StreetMaps.Access(pair.Key.Item1)!=joint.Left ||
                     StreetMaps.Access(pair.Key.Item2)!=joint.Right)continue;
-                joint.Walk?.ExportStreet(site,chart.Region,joint.Market?StreetClass.Street:StreetClass.Trunk);
-                foreach(var side in joint.Surfaces)side.ExportStreet(site,chart.Region,StreetClass.Street);
+                if(endsOnly && pair.Key.Item1!=site.Key && pair.Key.Item2!=site.Key)continue;
+                joint.Walk?.ExportStreet(site,region,joint.Market?StreetClass.Street:StreetClass.Trunk,endsOnly);
+                foreach(var side in joint.Surfaces)side.ExportStreet(site,region,StreetClass.Street,endsOnly);
             }
-            return chart;
         }
 
         // Copy only published geometry in the city chart. A buried stretch
@@ -147,8 +165,51 @@ namespace Orbis.Flat
         }
     }
 
+    internal sealed partial class CityMapLayer
+    {
+        int? outletRevision;
+        // Take a new immutable snapshot only on real route changes. Both
+        // texture sizes and a magnified window can outlive the link.
+        internal void UpdateOutlets(TownRoadNetwork roads)
+        {
+            int revision=roads.RoadRevision;
+            if(outletRevision==revision)return;
+            outletRevision=revision;
+            foreach(var e in entries.Values)
+            {
+                if(e.Access?.HasOutlets!=true){e.OpenOutlets=null;continue;}
+                var chart=new CityAtlasRegion(e.Site.Key);
+                roads.ExportRoads(e.Site,chart,true);
+                e.OpenOutlets=e.Access.ActiveOutlets(chart.OpenEnds,e.OpenOutlets);
+            }
+        }
+    }
+
     internal sealed partial class CityStreetAccess
     {
+        internal bool HasOutlets=>reservedOutlets!=null;
+
+        internal CityPoint[] ActiveOutlets(List<CityPoint> ends,CityPoint[] previous)
+        {
+            if(ends.Count==0 || reservedOutlets==null)return null;
+            HashSet<CityPoint> active=null;
+            foreach(var pair in reservedOutlets)
+            {
+                var e=roads[pair.Key];
+                foreach(var end in ends)
+                    if((end-pair.Value).Length<=2 || CityGeometry.SegmentDistance(end,e.A,e.B,out _)<=2)
+                    {
+                        (active??=new HashSet<CityPoint>()).Add(pair.Value);
+                        break;
+                    }
+            }
+            if(active==null)return null;
+            if(previous!=null && active.SetEquals(previous))return previous;
+            var result=new CityPoint[active.Count];
+            active.CopyTo(result);
+            return result;
+        }
+
         internal void ProjectInto(CityAtlasRegion chart,TownSite focus,TownSite source)
         {
             CityPoint Convert(CityPoint p)
@@ -198,7 +259,7 @@ namespace Orbis.Flat
 
     public sealed partial class TownMapRoad
     {
-        internal void ExportStreet(TownSite site,CityAtlasRegion chart,StreetClass kind)
+        internal void ExportStreet(TownSite site,CityAtlasRegion chart,StreetClass kind,bool endsOnly=false)
         {
             if(disposed || rows.Length<2 || builtProgress<.99999f)return;
             double limit=CityViewTerrain.MapHalfExtent*1.46*site.Scale;
@@ -207,6 +268,11 @@ namespace Orbis.Flat
             var a=Local(site,rows[0].Center);
             for(int i=1;i<rows.Length;i++)
             {
+                if(endsOnly && i>1 && i<rows.Length-1)
+                {
+                    i=rows.Length-1;
+                    a=Local(site,rows[i-1].Center);
+                }
                 var b=Local(site,rows[i].Center);
                 double along=(rows[i-1].Distance+rows[i].Distance)*.5/tileAngle;
                 while(span<crossings.Count && along>crossings[span].to)span++;
@@ -216,7 +282,7 @@ namespace Orbis.Flat
                 {
                     if(i==1)chart.OpenEnds.Add(a);
                     if(i==rows.Length-1)chart.OpenEnds.Add(b);
-                    chart.Streets.Add(new CityAtlasRegion.Street(a,b,kind,bridge,true));
+                    if(!endsOnly)chart.Streets.Add(new CityAtlasRegion.Street(a,b,kind,bridge,true));
                 }
                 a=b;
             }

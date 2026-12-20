@@ -124,6 +124,7 @@ namespace Orbis.Flat
             public CitySiegeMarks Marks; public long Siege, TaskSiege, ShownSiege;
             public CityViewResult Kept; public int KeptEra, KeptStep;
             public FarmSheet Fields,TaskFields,ShownFields;
+            public CityPoint[] OpenOutlets,TaskOutlets,ShownOutlets;
             public int LastPreview=int.MinValue;
             public CityFacilitySnapshot Facilities; public long TaskWorks, ShownWorks, KeptWorks;
             public CityViewTerrain.Survey Survey;
@@ -484,7 +485,7 @@ namespace Orbis.Flat
                         ClearEdge();
                     }
                 }
-                bool stale = !e.Far || e.TaskFields!=e.Fields && e.SceneryWeight>.05f || e.Capital!=e.TaskCapital || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && (!e.Near && !e.WantNear || nearSize > e.TaskNearSize || e.Kept == null);
+                bool stale = !e.Far || (e.TaskFields!=e.Fields || e.OpenOutlets!=e.TaskOutlets) && e.SceneryWeight>.05f || e.Capital!=e.TaskCapital || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && (!e.Near && !e.WantNear || nearSize > e.TaskNearSize || e.Kept == null);
 #if UNITY_EDITOR
                 if (MeasurePublications && e.Task==null && stale && !e.Failed && e.History!=null)
                     e.Pending??=new Publication();
@@ -588,6 +589,7 @@ namespace Orbis.Flat
             e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear; e.TaskSiege = e.Siege;
             var marks = e.Marks; long signature = e.Siege;
             var fields=e.TaskFields=e.Fields;
+            var outlets=e.TaskOutlets=e.OpenOutlets;
             var facilities = e.Facilities;
             long works = e.TaskWorks = facilities?.Signature ?? 0;
             var candidate = e.Kept ?? (edgeTown == e ? edgePlan.Result : null);
@@ -600,7 +602,7 @@ namespace Orbis.Flat
             // Repair progress repaints both maps without changing parcel access
             // or paving. Do not invalidate routes on every new course of brick.
             bool dense=wantNear && nearSize==NearSize && citySite.District!=null && !citySite.UnwalledVillage;
-            bool nearOnly=wantNear && sameGeometry && fields==e.ShownFields && e.ShownSiege==signature &&
+            bool nearOnly=wantNear && sameGeometry && fields==e.ShownFields && outlets==e.ShownOutlets && e.ShownSiege==signature &&
                 (!dense || e.Far.width==CityMapRaster.FirstSheetSize(kept.Layout,e.Half));
             var access=sameGeometry?e.Access:null;
             var paving=sameGeometry?e.Paving:null;
@@ -655,12 +657,12 @@ namespace Orbis.Flat
                         // catalogue, small grants and villages retain their 512px budget.
                         int size=painted.FarPixels=dense?CityMapRaster.FirstSheetSize(result.Layout,half):FarSize;
                         painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, size, half, true, marks,
-                            reuse: pixels.Take(size),fields:fields));
+                            reuse: pixels.Take(size),fields:fields,openOutlets:outlets));
                         if (initial != null) initial.Ready = painted;
                     }
                     if (wantNear) painted.Near = nearSize == painted.FarPixels && painted.Far != null ? painted.Far :
                         Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks,
-                            reuse: pixels.Take(nearSize),fields:fields));
+                            reuse: pixels.Take(nearSize),fields:fields,openOutlets:outlets));
                     if (spare != null) spare.Result = result;
 #if UNITY_EDITOR
                     if(timing!=null)timing.Paint=timing.Age;
@@ -738,6 +740,7 @@ namespace Orbis.Flat
                     { UnityEngine.Object.Destroy(e.Near); e.Near = null; e.WantNear = false; }
                     e.SurveyedSite=painted.SurveyedSite;
                     e.ShownFields=e.TaskFields;
+                    e.ShownOutlets=e.TaskOutlets;
                     e.ShownEra = painted.Era; e.ShownSiege = painted.Siege; e.ShownWorks = e.KeptWorks = painted.Works;
                     if (e.Outposts != null) { foreach (var patch in e.Outposts) Release(patch); e.Outposts.Clear(); }
                     if (painted.Outposts != null)

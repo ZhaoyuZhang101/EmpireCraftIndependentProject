@@ -232,7 +232,8 @@ namespace Orbis.Flat
 
         // RGBA32, row 0 at the south edge (y = centre.y - halfExtent), size x size.
         public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null, CityBuilding outpost = null,
-            CityPoint? windowCentre = null, byte[] reuse = null, FarmSheet fields = null)
+            CityPoint? windowCentre = null, byte[] reuse = null, FarmSheet fields = null,
+            IReadOnlyCollection<CityPoint> openOutlets = null)
         {
             int bytes = checked(size * size * 4);
             var img = reuse != null && reuse.Length == bytes ? reuse : new byte[bytes];
@@ -917,7 +918,7 @@ namespace Orbis.Flat
                         Line(trail[i-1],trail[i],3.8,(149,186,131),.72,207);
                         Line(trail[i-1],trail[i],1.11,(234,223,198),.46,245);
                     }
-            CityStreetInk.Paint(city, size, mpp, ox, oy, detail || city.Era>=4 && mpp<1.4, Px);
+            CityStreetInk.Paint(city, size, mpp, ox, oy, detail || city.Era>=4 && mpp<1.4, Px,layout,openOutlets);
             foreach (var bridge in layout.Bridges)
             {
                 if (!detail && bridge.Class<StreetClass.Arterial)continue;
