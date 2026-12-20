@@ -54,8 +54,11 @@ namespace Orbis.Flat
             return false;
         }
 
-        internal float StationSymbolClearance()
+        internal int[] DisplayedStationKeys()=>passengerPins.Select(p=>p.key).ToArray();
+
+        internal float? StationSymbolClearance()
         {
+            if(passengerPins.Count<2)return null;
             float min=float.PositiveInfinity;
             for(int i=0;i<passengerPins.Count;i++)
                 for(int j=0;j<i;j++)
@@ -231,7 +234,7 @@ namespace Orbis.Flat
             Check(cars>0 && hidden>0 && reappeared>0 && roofs==0,"train lost the northern portal or appeared on a rooftop");
         }
 
-        static void VerifyTunnelInk(TownRoadNetwork roads,string shot=null,bool detail=false)
+        static void VerifyTunnelInk(TownRoadNetwork roads,string shot=null,int? entry=null)
         {
             // Same frozen camera and frame, toggle just the buried ribbons.
             // A full-width translucent rail would paint every centre sample.
@@ -241,7 +244,7 @@ namespace Orbis.Flat
             else
             {
                 Check(guides.Length>0,"missing district underpass ink");
-                if(!detail)roads.CheckDistrictPortals();
+                if(!entry.HasValue)roads.CheckDistrictPortals();
             }
             var with=Shot(shot,true);
             Color32[] bare;
@@ -284,14 +287,15 @@ namespace Orbis.Flat
                 if(site.District!=null)
                     Check(marked>.18*sampled && longest<=24,"broken or faint approach to a station");
             }
-            float clearance=roads.StationSymbolClearance();
+            var pins=roads.DisplayedStationKeys();
+            var clearance=roads.StationSymbolClearance();
+            string gapText=clearance.HasValue?$"{clearance.Value:F1}px":"N/A";
             int blue=roads.StationInk(with,cam.pixelWidth,cam.pixelHeight);
-            Report($"TUNNEL ppt={nav.PixelsPerTile:F0} marked={visible}/{count} steel={steel} long-guides={readable} max-gap={worstGap:F1}px station-gap={clearance:F1}px pin-ink={blue}px");
-            if(!detail)
-            {
-                Check(clearance>=1 && !float.IsInfinity(clearance),"station pins overlap or disappeared");
-                Check(blue>35,"station pin washed out during street transition");
-            }
+            Report($"TUNNEL ppt={nav.PixelsPerTile:F0} marked={visible}/{count} steel={steel} long-guides={readable} max-gap={worstGap:F1}px pins={string.Join(",",pins)} station-gap={gapText} pin-ink={blue}px");
+            if(entry.HasValue)Check(pins.Contains(entry.Value),"station pin missing at tunnel entrance "+entry.Value);
+            else Check(clearance.HasValue,"station pair disappeared at regional scale");
+            if(clearance.HasValue)Check(clearance.Value>=1 && !float.IsInfinity(clearance.Value),"station pins overlap");
+            Check(blue>35,"station pin washed out during street transition");
             Check(count>100 && visible>count*.065 && visible<count*.6,"tunnel vanished or drew continuous surface ink");
             if(site.District!=null)
                 Check(readable>0 && visible>count*.18 && steel>count*.08,"no distinct steel-blue underground railway");
@@ -305,14 +309,14 @@ namespace Orbis.Flat
             double previous=app.CalendarDay;
             var clouds=app.GetComponentInChildren<UIDocument>().rootVisualElement.Q<Toggle>("clouds");
             bool old=clouds.value;
-            void Capture(string name,bool detail)
+            void Capture(string name,int? entry=null)
             {
                 var material=nav.SurfaceMaterial;
                 float rain=material.GetFloat("_FlatRain");
                 try
                 {
                     material.SetFloat("_FlatRain",0);
-                    VerifyTunnelInk(roads,name,detail);
+                    VerifyTunnelInk(roads,name,entry);
                 }
                 finally {material.SetFloat("_FlatRain",rain);}
             }
@@ -323,7 +327,7 @@ namespace Orbis.Flat
                 app.World.Day+=noon-Math.Floor(noon);
                 await CentreOn(centre,84);
                 await Frames(20);
-                Capture("rail-delta-live-day",false);
+                Capture("rail-delta-live-day");
                 var guides=roads.ActiveTunnelInk().ToArray();
                 var views=new List<(int key,PlanetLocation target)>();
                 foreach(int key in new[]{53,28})
@@ -341,7 +345,7 @@ namespace Orbis.Flat
                 {
                     await CentreOn(target,480);
                     await Frames(24);
-                    Capture("rail-delta-live-entry-"+key,true);
+                    Capture("rail-delta-live-entry-"+key,key);
                 }
             }
             finally

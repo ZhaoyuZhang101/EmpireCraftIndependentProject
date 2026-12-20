@@ -1050,6 +1050,7 @@ namespace Orbis.Flat
                 Report($"RESTORED active={active} missing={missing} absent={absent} {fixture}");
                 Report("PRINT "+roads.PassengerClearance(keys,out int faults));
                 CheckRailDrape(roads);
+                if(site.District!=null)CheckTunnelEntries(roads,keys);
                 void VerifyTrunk()
                 {
                     if(site.District!=null)
@@ -1200,6 +1201,7 @@ namespace Orbis.Flat
                 Report("LIVE "+roads.PassengerDigest(keys,out int active,out int absent,out int missing));
                 Report("LIVE PRINT "+roads.PassengerClearance(keys,out int faults,35,observed));
                 CheckRailDrape(roads);
+                if(site.District!=null)CheckTunnelEntries(roads,keys);
                 float a=roads.SharedRailCells(28,53,5,out var offsetA);
                 float b=roads.SharedRailCells(5,53,28,out var offsetB);
                 Report($"LIVE SWITCH #5={a:F2} #28={b:F2} cells, maximum offset={Math.Max(offsetA,offsetB):F6}");
