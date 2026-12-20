@@ -3052,7 +3052,9 @@ namespace Orbis.Flat
                     await CheckGateDuty(); Report("PASS"); code=0;return;
                 }
                 if (Mode=="FacilityWorks") { await CheckFacilityWorks(); Report("PASS"); code=0; return; }
-                if (Mode=="UrbanWorks") { await CheckUrbanWorks(); Report("PASS"); code=0; return; }
+                if (Mode=="CivicSurvey") { await CheckCivicSurvey(); Report("PASS"); code=0; return; }
+                if (Mode=="UrbanWorks" || Mode=="AddressChronicle" || Mode=="WallHands")
+                { await CheckUrbanWorks(); Report("PASS"); code=0; return; }
                 if (Mode=="PaidWorks") { CheckPaidWorks(); Report("PASS"); code=0; return; }
                 if (Mode=="BuildingCrews")
                 {
