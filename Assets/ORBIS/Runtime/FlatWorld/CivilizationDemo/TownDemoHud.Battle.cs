@@ -1441,6 +1441,10 @@ namespace Orbis.Flat
 
         internal void UpdateMapArmyHud(TownArmyMapLayer armyMap, float dt)
         {
+            // Entering an ordinary street without a selection has no battle
+            // controls to show or hide. A pin, battle or selection will create
+            // the HUD on first use. An existing console still needs dismissal.
+            if(!battleHudInitialized && (armyMap==null || armyMap.SelectedCorpsId<0))return;
             EnsureBattleHud();
             Visible(battleBanner, false);
             Visible(battleRosterBar, false);
