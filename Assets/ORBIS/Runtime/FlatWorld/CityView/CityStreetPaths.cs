@@ -44,6 +44,9 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
         internal int InitialFootpathSlots {get;}
         internal int PreparedSlices {get;}
+        internal bool KeptNodeArray {get;}
+        internal double SelectMilliseconds {get;}
+        internal double InstallMilliseconds {get;}
 #endif
         internal int Nodes => points.Count;
         internal int Searches => sent;
@@ -65,14 +68,23 @@ namespace Orbis.Flat
         {
             internal readonly int[] Offset;
             internal readonly (CityPoint end,int x,int y,uint cost)[] Pieces;
-            internal readonly Dictionary<Int3,int> Id;
+            readonly Dictionary<Int3,int> Id;
+            // A draft is consumed only once. Reserve the value-only scratch on
+            // approach, before the A* engine owns any nodes or path requests.
+            internal readonly List<CityPoint> Local;
+            internal readonly List<(int row,int x,int y,uint cost)> Links;
+            int[] localIds;
             internal int Rows {get;private set;}
             int count;
             internal PavementDraft(int rows)
             {
                 Offset=new int[rows+1];
                 Pieces=new (CityPoint,int,int,uint)[rows+rows/2];
-                Id=new(rows+(rows+7)/8);
+                int reserve=rows+(rows+7)/8;
+                Id=new(reserve);
+                Local=new(reserve);
+                Links=new(reserve);
+                localIds=new int[reserve];
             }
 
             int Vertex(CityPoint p)
@@ -83,6 +95,24 @@ namespace Orbis.Flat
                 Id.Add(key,index);
                 return index;
             }
+
+            // Preserve the first admitted coordinates as well as millimetre
+            // identity. A seam can be excluded at one end by a live gate.
+            int AdmitEnd(CityPoint p,int id)
+            {
+                if(id<0)id=Vertex(p);
+                if(id>=localIds.Length)Array.Resize(ref localIds,Math.Max(id+1,localIds.Length*2));
+                if(localIds[id]!=0)return localIds[id]-1;
+                Local.Add(p);
+                localIds[id]=Local.Count;
+                return Local.Count-1;
+            }
+
+            internal void Admit(int row,CityPoint a,CityPoint b,int x,int y,uint cost)=>
+                Links.Add((row,AdmitEnd(a,x),AdmitEnd(b,y),cost));
+
+            internal int LocalIndex(CityPoint p)=>
+                Id.TryGetValue(PavementKey(p),out int id) && id<localIds.Length ? localIds[id]-1 : -1;
 
             // Keep an exact prefix if a large span exceeds the scratch
             // budget or the camera beats the survey to the last block.
@@ -155,14 +185,55 @@ namespace Orbis.Flat
             // pre-sidewalk eras visit street nodes directly. Keep allocation
             // bounded for a small window looking into a much larger plan.
             int segments=era>=4 ? (footways?.Count??0) : source.Nodes.Count;
-            // A finished district can exceed 4096 kerb vertices. Reserve
-            // the same bounded estimate for the point graph, both indices
-            // and trip widths so they don't all resize on the same wheel tick.
+            // Keep the original bounded estimate for a direct jump with
+            // no prepared welds. A surveyed approach uses its exact count.
             int capacity=Math.Clamp(segments+(segments+7)/8,128,era>=4 ? 8192 : 1024);
-            if(occupied?.Count>0 || draft==null || water==null || draft.Rows>water.Length || draft.Rows>segments)draft=null;
+            if(era<4 || occupied?.Count>0 || draft==null || water==null || draft.Rows>water.Length || draft.Rows>segments)draft=null;
             int prefix=draft?.Rows??0;
+            void Visit(Action<int,CityPoint,CityPoint,int,int,uint> accept)
+            {
+                if (footways == null) return;
+                for(int row=0;row<footways.Count;row++)
+                {
+                    var (a,b,_)=footways[row];
+                    if (CityGeometry.SegmentDistance(origin,a,b,out _) > 550) continue;
+                    uint wet=water!=null && row<water.Length ? water[row] : 0;
+                    bool cached=row<prefix;
+                    int first=cached ? draft.Offset[row] : 0;
+                    int steps=cached ? draft.Offset[row+1]-first : PavementSteps(a,b);
+                    var last = a;
+                    for (int j=1;j<=steps;j++)
+                    {
+                        var piece=cached ? draft.Pieces[first+j-1] : default;
+                        var p = cached ? piece.end : CityPoint.Lerp(a,b,j/(double)steps);
+                        if ((p-origin).Length <= 610 && (last-origin).Length <= 610 &&
+                            ((wet&KnownShore)==0 ? closed==null || !closed(last,p)
+                                 : (wet&(1u<<(j-1)))==0 && !barrier(last,p)))
+                        {
+                            accept(row,last,p,cached?piece.x:-1,cached?piece.y:-1,
+                                cached?piece.cost:PavementCost(last,p));
+                        }
+                        last = p;
+                    }
+                }
+            }
+
 #if UNITY_EDITOR
-            InitialFootpathSlots=capacity;
+            long selectedAt=System.Diagnostics.Stopwatch.GetTimestamp();
+            PointNode[] initial=null;
+#endif
+            // Evaluate live barriers exactly once at the usual activation
+            // threshold. Counting unique admitted welds before taking the
+            // A* write lock avoids resizing its contiguous array on dense
+            // corner returns. Never use the unfiltered district-wide count.
+            if(draft!=null)
+            {
+                Visit(draft.Admit);
+                capacity=Math.Max(128,draft.Local.Count);
+            }
+#if UNITY_EDITOR
+            long installAt=System.Diagnostics.Stopwatch.GetTimestamp();
+            SelectMilliseconds=(installAt-selectedAt)*1000d/System.Diagnostics.Stopwatch.Frequency;
             PreparedSlices=draft?.Offset[prefix]??0;
 #endif
             int candidateCount=0;
@@ -172,6 +243,9 @@ namespace Orbis.Flat
             var bySurvey=era<4 ? new Dictionary<int,PointNode>(capacity) : null;
             graph=BuildGraph(engine,capacity,g =>
             {
+#if UNITY_EDITOR
+                initial=g.nodes;
+#endif
                 g.name = "ORBIS · residential footpaths";
                 PointNode At(int key,CityPoint at,float width,bool stop=true)
                 {
@@ -199,59 +273,49 @@ namespace Orbis.Flat
                     // shortcut between different sidewalks at an intersection.
                     // A neighbour can append pavement at the last moment.
                     // Its first corner may be the same weld as a local one.
-                    var vertices = new Dictionary<Int3,PointNode>(prefix==0 ? capacity : Math.Min(capacity,segments-prefix));
-                    var slots = draft==null ? null : new PointNode[draft.Id.Count];
-                    PointNode WalkPoint(CityPoint p,int id)
+                    var vertices = draft==null ? new Dictionary<Int3,PointNode>(capacity) : null;
+                    PointNode WalkPoint(CityPoint p)
                     {
-                        if(id>=0)return slots[id]??=At(-1,p,0);
-                        var key = PavementKey(p);
-                        if(draft!=null && draft.Id.TryGetValue(key,out int local))return slots[local]??=At(-1,p,0);
+                        var key=PavementKey(p);
                         if (vertices.TryGetValue(key,out var node)) return node;
-                        return vertices[key] = At(-1,p,0);
+                        return vertices[key]=At(-1,p,0);
                     }
                     bool Find(CityPoint p,out PointNode node)
                     {
-                        var key=PavementKey(p);
-                        if(draft==null || !draft.Id.TryGetValue(key,out int id))return vertices.TryGetValue(key,out node);
-                        node=slots[id];
+                        if(draft==null)return vertices.TryGetValue(PavementKey(p),out node);
+                        int index=draft.LocalIndex(p);
+                        node=index>=0 ? points[index] : null;
                         return node!=null;
                     }
-                    if (footways == null) return;
-                    int index=0;
-                    foreach (var (a,b,room) in footways)
+                    PointNode previous=null;
+                    int previousRow=-1;
+                    void Link(int row,PointNode x,PointNode y,uint cost)
                     {
-                        // Projected widths are in our metres. Undo the scale
-                        // for the opening angle only, keeping the projected cap.
-                        uint wet=water!=null && index<water.Length ? water[index] : 0;
-                        bool shared=index++>=projection.own && projection.max>0;
+                        if(x==y)return;
+                        // Undo the neighbouring scale for the opening angle
+                        // only, keeping the projected passing cap.
+                        float room=footways[row].room;
+                        bool shared=row>=projection.own && projection.max>0;
                         var width=shared ? (room/projection.max,TownCrowdRoute.LaneWidth*projection.min)
                                          : (room,TownCrowdRoute.LaneWidth);
-                        if (CityGeometry.SegmentDistance(origin,a,b,out _) > 550) continue;
-                        bool cached=index<=prefix;
-                        int first=cached ? draft.Offset[index-1] : 0;
-                        int steps=cached ? draft.Offset[index]-first : PavementSteps(a,b);
-                        var last = a;
-                        PointNode previous=null;
-                        for (int j=1;j<=steps;j++)
-                        {
-                            var piece=cached ? draft.Pieces[first+j-1] : default;
-                            var p = cached ? piece.end : CityPoint.Lerp(a,b,j/(double)steps);
-                            if ((p-origin).Length <= 610 && (last-origin).Length <= 610 &&
-                                ((wet&KnownShore)==0 ? closed==null || !closed(last,p)
-                                     : (wet&(1u<<(j-1)))==0 && !barrier(last,p)))
-                            {
-                                var x = WalkPoint(last,cached ? piece.x : -1);
-                                var y = WalkPoint(p,cached ? piece.y : -1);
-                                if (x != y)
-                                {
-                                    GraphNode.Connect(x,y,cached ? piece.cost : PavementCost(last,p));
-                                    survey.passing[(x,y)] = width;
-                                    if(x==previous)survey.interior.Add(x);
-                                    previous=y;
-                                }
-                            }
-                            last = p;
-                        }
+                        GraphNode.Connect(x,y,cost);
+                        survey.passing[(x,y)]=width;
+                        if(previousRow==row && x==previous)survey.interior.Add(x);
+                        previous=y;
+                        previousRow=row;
+                    }
+                    if(draft==null)
+                    {
+                        // A cold jump or a retained pedestrian trip still uses the live
+                        // dictionary. Consume each slice and weld in street order.
+                        Visit((row,a,b,_,_,cost)=>Link(row,WalkPoint(a),WalkPoint(b),cost));
+                    }
+                    else
+                    {
+                        // The first accepted end created each local ordinal. Register
+                        // in that exact order, including zero-length welded pieces.
+                        PointNode Registered(int id)=>id<points.Count ? points[id] : At(-1,draft.Local[id],0);
+                        foreach(var e in draft.Links)Link(e.row,Registered(e.x),Registered(e.y),e.cost);
                     }
                     if (crossings != null)
                     {
@@ -264,7 +328,7 @@ namespace Orbis.Flat
                             survey.marked.Add((x,y)); survey.marked.Add((y,x));
                         }
                     }
-                    if(occupied!=null)
+                    if(occupied?.Count>0)
                     {
                         // Keep actual trips on their newly validated pavement.
                         // Offer the last slot to a new departure unless
@@ -345,6 +409,11 @@ namespace Orbis.Flat
                     ContinueRoad(end,e.B);
                 }
             },sparse:false);
+#if UNITY_EDITOR
+            InitialFootpathSlots=initial.Length;
+            KeptNodeArray=ReferenceEquals(initial,graph.nodes);
+            InstallMilliseconds=(System.Diagnostics.Stopwatch.GetTimestamp()-installAt)*1000d/System.Diagnostics.Stopwatch.Frequency;
+#endif
             if (points.Count < 2 || Routes.Count==MaxRoutes) return;
             // Survey points are very dense around joins and crossings. Distribute
             // trips by metres of street instead of by the order of nearby vertices.

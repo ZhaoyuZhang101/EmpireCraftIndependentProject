@@ -107,6 +107,9 @@ namespace Orbis.Flat
         internal bool ValidationFootpaths=>routes!=null;
         internal (int queries,int inspected,int full) CompareWorkQueries()=>routes.CompareWorkQueries();
         internal int SlotsOnApproach=>routes.InitialFootpathSlots;
+        internal bool KeptFootpathArray=>routes.KeptNodeArray;
+        internal double FootpathSelectMs=>routes.SelectMilliseconds;
+        internal double FootpathInstallMs=>routes.InstallMilliseconds;
         internal int PreparedSlices=>routes.PreparedSlices;
         internal (int n,int cold,bool equal) CompareSidewalks()
         {
@@ -214,6 +217,8 @@ namespace Orbis.Flat
             int hot=view.PavementTests-tests;
             var sidewalks=view.CompareSidewalks();
             Report($"PAVEMENTS nodes={sidewalks.n} cold={sidewalks.cold} at-wheel={hot} slots={view.SlotsOnApproach} equal={sidewalks.equal} prepared={view.PreparedSlices}");
+            Report($"POINTS site={site.Key} initialSlots={view.SlotsOnApproach} nodes={sidewalks.n} sameArray={view.KeptFootpathArray} "+
+                $"selectMs={view.FootpathSelectMs:F3} installMs={view.FootpathInstallMs:F3}");
             var work=view.CompareWorkQueries();
             Report($"BAYS queries={work.queries} exact=True inspected={work.inspected}/{work.full}");
             Check(work.queries>=300 && work.inspected>0 && work.inspected*3<work.full,
@@ -221,8 +226,12 @@ namespace Orbis.Flat
             Check(view.PreparedSlices*2>sidewalks.cold,"dense pavement welds were not ready at activation");
             Check(sidewalks.equal && sidewalks.n>500,"pedestrian geometry, costs or widths changed at activation");
             Check(hot*2<sidewalks.cold,"wheel frame rechecked most of the unchanged pavement");
-            Check(view.SlotsOnApproach>=sidewalks.n && view.SlotsOnApproach<=8192,
+            Check(view.KeptFootpathArray && view.SlotsOnApproach>=sidewalks.n,
                 "pre-surveyed district resized the point graph while zooming in");
+            if(sidewalks.n<=8192)
+                Check(view.SlotsOnApproach<=8192,"ordinary pavement exceeded the original 8192-slot bound");
+            else
+                Check(view.SlotsOnApproach==sidewalks.n,"dense graph must reserve exactly its live weld count");
             await Frames(1);
             var service=view.ValidationTransit;
             int start=Time.frameCount;
