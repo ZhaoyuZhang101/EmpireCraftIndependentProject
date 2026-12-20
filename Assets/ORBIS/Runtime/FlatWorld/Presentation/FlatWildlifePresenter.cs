@@ -8,7 +8,7 @@ using Orbis.Planet;
 namespace Orbis.Flat
 {
     /// <summary>Persistent actors, with articulated field models and a distant map representation.</summary>
-    public sealed class FlatWildlifePresenter : MonoBehaviour
+    public sealed partial class FlatWildlifePresenter : MonoBehaviour
     {
         static readonly string[] SpeciesNames={"","兔子","鹿","鸟","蝴蝶"};
         static readonly string[] StateNames={"休息","闲逛","寻找食物","进食","寻找休息处","睡觉"};
@@ -121,12 +121,16 @@ namespace Orbis.Flat
             map.Material.SetFloat("_WildlifeActors",1);
             Camera.onPreCull+=BeforeCameraRender;
         }
+        // Time only presentation and pre-cull. Simulation has its own budget.
+        partial void ProfileWildlife(bool begin);
         public void Tick(float seconds,double calendarDay,Vector3 sun,bool natural,float pathWaitSeconds=-1)
         {
             Simulation.Tick(seconds,calendarDay,pathWaitSeconds>=0?pathWaitSeconds:seconds);
+            ProfileWildlife(true);
             EnsureActorBuffers();
             renderNatural=natural;motionAdvanced=seconds>0;
             UpdateStormPresentationState();
+            ProfileWildlife(false);
         }
 
         // Pure presentation classification reusing pre-allocated buffers (zero GC, zero coordinate/path mutation).
@@ -183,7 +187,9 @@ namespace Orbis.Flat
         void BeforeCameraRender(Camera camera)
         {
             if(camera!=viewCamera||!isActiveAndEnabled)return;
+            ProfileWildlife(true);
             RefreshArtwork();
+            ProfileWildlife(false);
         }
         void RefreshArtwork(bool input=false)
         {

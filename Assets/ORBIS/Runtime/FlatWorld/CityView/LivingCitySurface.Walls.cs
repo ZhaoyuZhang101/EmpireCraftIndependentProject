@@ -6,7 +6,7 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
-        readonly Dictionary<int,Mesh> wallArt = new Dictionary<int,Mesh>();
+        Dictionary<int,Mesh> wallArt => activeArt.Walls;
         List<CityStreetWallPlan> rings;
         CitySiegeMarks marks;
         int taken;
@@ -181,8 +181,6 @@ namespace Orbis.Flat
             ReleaseWatchEffects();
             ReleaseLighting();
             ReleaseWatchAudio();
-            foreach (var mesh in wallArt.Values) ReleaseModel(mesh);
-            wallArt.Clear();
             ClearAssault();
             Array.Clear(wallOpenings,0,wallOpenings.Length);
             wallsLost=0;

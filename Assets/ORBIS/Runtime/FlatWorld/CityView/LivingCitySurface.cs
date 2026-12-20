@@ -98,6 +98,7 @@ namespace Orbis.Flat
             if (next == null || ppm < StartPpm || !surface || !composite || !nav.IsFlat || nav.IsAtlas)
             {
                 Hide();
+                ProfileStreetPhase("end");
                 return;
             }
             string culture = focus.ArchitectureFamily ?? focus.Family ?? "";
@@ -118,10 +119,10 @@ namespace Orbis.Flat
                 StageOutfits();
                 PrepareStreets();
             }
-            if (!streetBed && !pavingFailed) return;
+            if (!streetBed && !pavingFailed) { ProfileStreetPhase("end"); return; }
             float target = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StartPpm, 2.15f, ppm));
             fade = Mathf.MoveTowards(fade, target, Mathf.Min(.16f, dt * 5));
-            if (fade <= 0) { Hide(); return; }
+            if (fade <= 0) { Hide(); ProfileStreetPhase("end"); return; }
             float opacity=fade*nav.ParchmentSceneryWeight;
             bool cover=canCover && opacity>=1 && !camera.stereoEnabled &&
                 !camera.allowDynamicResolution && camera.actualRenderingPath==RenderingPath.Forward &&
@@ -135,6 +136,7 @@ namespace Orbis.Flat
                 // Leave the paper map visible if this device lost its render target.
                 SuspendStreet();
                 maps.SetPaperOpacity(site.Key,1,nav);
+                ProfileStreetPhase("end");
                 return;
             }
             BindEvents(cover);
@@ -402,11 +404,11 @@ namespace Orbis.Flat
             CloseRoom();
             ReleaseInteriors();
             ReleaseSkyline();
-            ReleaseHouses();
+            drewLots=primeDetail=finest=false;
             ReleaseYardModels();
             ClearRoadSigns();
             ResetStreetWeather();
-            if(lowNeighbour) UnityEngine.Object.Destroy(lowNeighbour);
+            ReleaseModel(lowNeighbour);
             lowNeighbour=null;
             ClearFreight();
             ClearTransit();
@@ -418,6 +420,8 @@ namespace Orbis.Flat
             ReleaseHeritage();
             ReleaseWalls();
             ReleaseStreets();
+            if(districtOwner!=null)RetireArt(activeArt);
+            activeArt=null;
             plan = null;
             site = null;
         }
@@ -425,6 +429,7 @@ namespace Orbis.Flat
         public void Dispose()
         {
             Hide();
+            DisposeModels();
             commands.Release();
             present.Release();
             if (surface) UnityEngine.Object.Destroy(surface);

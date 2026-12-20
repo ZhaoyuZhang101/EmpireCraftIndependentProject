@@ -2,6 +2,7 @@
 #if UNITY_EDITOR || ORBIS_CITY_PLAYER_TEST
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -9,34 +10,83 @@ using Clock=System.Diagnostics.Stopwatch;
 
 namespace Orbis.Flat
 {
+    public sealed partial class FlatTreePresenter
+    {
+        partial void ProfilePlantRebuild(bool grass,bool begin)=>
+            LivingCitySurface.StreetMeter.Active?.Plant(this,grass,begin);
+
+        internal int MeterTrees()
+        {
+            if(!IsDrawingModels)return 0;
+            int count=drawn.Count;
+            if(street!=null)foreach(var group in courtyardTrees.Values)count+=group.Count;
+            return count;
+        }
+    }
+
+    public sealed partial class FlatWildlifePresenter
+    {
+        partial void ProfileWildlife(bool begin)=>LivingCitySurface.StreetMeter.Active?.Wildlife(navigation,begin);
+    }
+
     internal sealed partial class LivingCitySurface
     {
         // Capture the city's one real update between consecutive frame
         // boundaries. Never advance agents a second time for the benchmark.
         internal struct StreetTiming
         {
-            internal long total,adjacent,plants,walk,ride,bytes;
-            internal int count;
+            internal long total,adjacent,plants,walk,ride,bytes,tree,grass,wild;
+            internal int count,shadows,instances,terrain,promotions,releases,pending;
             static double Ms(long ticks)=>ticks*(1000.0/Clock.Frequency);
             internal double TickMs=>Ms(total);
-            internal const string Columns="streetTicks,tickMs,adjacentMs,plantsMs,walkMs,rideMs,streetBytes";
+            internal double TreeMs=>Ms(tree);
+            internal double GrassMs=>Ms(grass);
+            internal double WildlifeMs=>Ms(wild);
+            internal const string Columns="streetTicks,tickMs,adjacentMs,plantsMs,walkMs,rideMs,streetBytes,"+
+                "TreeRebuildMs,GrassRebuildMs,CityTickMs,WildlifeMs,ShadowDraws,TreeInstances,TerrainTris,PromotedMeshes,ReleasedMeshes,PendingMeshes";
             internal string Csv=>FormattableString.Invariant(
-                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes}");
+                $"{count},{TickMs:F3},{Ms(adjacent):F3},{Ms(plants):F3},{Ms(walk):F3},{Ms(ride):F3},{bytes},{TreeMs:F4},{GrassMs:F4},{TickMs:F4},{WildlifeMs:F4},{shadows},{instances},{terrain},{promotions},{releases},{pending}");
         }
         internal sealed class StreetMeter:IDisposable
         {
+            internal static StreetMeter Active { get; private set; }
             readonly LivingCitySurface street;
+            readonly FlatScrollNavigator nav;
             StreetTiming sample;
-            long start,section,allocated;
-            internal StreetMeter(LivingCitySurface street)
+            long start,section,allocated,plantBegin,wildBegin;
+            internal StreetMeter(LivingCitySurface street,FlatScrollNavigator nav)
             {
+                if(Active!=null)throw new InvalidOperationException("A street meter is already recording");
                 this.street=street;
+                this.nav=nav;
                 street.Meter=this;
+                Active=this;
             }
-            public void Dispose()=>street.Meter=null;
+            public void Dispose(){street.Meter=null;Active=null;}
+
+            internal void Plant(FlatTreePresenter source,bool grass,bool begin)
+            {
+                if(street.trees!=source)return;
+                if(begin)plantBegin=Clock.GetTimestamp();
+                else if(grass)sample.grass+=Clock.GetTimestamp()-plantBegin;
+                else sample.tree+=Clock.GetTimestamp()-plantBegin;
+            }
+
+            internal void Wildlife(FlatScrollNavigator source,bool begin)
+            {
+                if(nav!=source)return;
+                if(begin)wildBegin=Clock.GetTimestamp();
+                else sample.wild+=Clock.GetTimestamp()-wildBegin;
+            }
+
             internal StreetTiming Take()
             {
                 var result=sample;
+                result.shadows=street.ShadowDraws;
+                result.instances=street.trees?.MeterTrees()??0;
+                result.terrain=nav.TerrainTris;
+                result.releases=street.releasedThisFrame;
+                result.pending=street.pendingDestroy.Count;
                 sample=default;
                 return result;
             }
@@ -54,6 +104,7 @@ namespace Orbis.Flat
                     case "end":
                         sample.total+=t-start;
                         sample.bytes+=GC.GetAllocatedBytesForCurrentThread()-allocated;
+                        if(street.detailFrame==Time.frameCount)sample.promotions++;
                         sample.count++;
                         break;
                 }
@@ -83,9 +134,61 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // Timing samples use actual Update/pre-cull, including zero on cache
+        // hits. Tree and grass work can be nested in CityTickMs. Never sum them.
+        sealed class StreetRound
+        {
+            readonly List<double> frames=new();
+            readonly List<LivingCitySurface.StreetTiming> samples=new();
+            internal double MaxCold,MaxReentry;
+            internal void Add(double[] elapsed,LivingCitySurface.StreetTiming[] values)
+            {
+                frames.AddRange(elapsed);
+                samples.AddRange(values);
+            }
+            internal void Summary(string label)
+            {
+                if(frames.Count==0)return;
+                frames.Sort();
+                int n=frames.Count;
+                double fps=1000/frames.Average(),p95=frames[n*95/100],p99=frames[n*99/100];
+                int slow=frames.Count(x=>x>16.67);
+                Report($"ROUND {label} Frames={n} AvgFPS={fps:F2} P95Ms={p95:F3} P99Ms={p99:F3} MaxFrameMs={frames[n-1]:F3} "+
+                    $"FramesOver16.67={slow} ColdEntryS={MaxCold:F3} ReentryS={MaxReentry:F3}");
+                Report($"MEAN {label} TreeRebuildMs={samples.Average(x=>x.TreeMs):F4} GrassRebuildMs={samples.Average(x=>x.GrassMs):F4} "+
+                    $"CityTickMs={samples.Average(x=>x.TickMs):F4} WildlifeMs={samples.Average(x=>x.WildlifeMs):F4} "+
+                    $"ShadowDraws={samples.Average(x=>x.shadows):F2} TreeInstances={samples.Average(x=>x.instances):F1} "+
+                    $"TerrainTris={samples.Average(x=>x.terrain):F0} PeakReleases={samples.Max(x=>x.releases)} PeakPromotions={samples.Max(x=>x.promotions)}");
+                Check(samples.All(x=>x.releases<=6 && x.promotions<=1),"street frame exceeded a release or promotion budget");
+            }
+        }
+
+        static async Task<double> MeasureReentry(TownSite target,float ppt)
+        {
+            double previous=Time.realtimeSinceStartupAsDouble;
+            nav.BeginTownView(target.Location,ppt*.92f,app.CalendarDay);
+            double slowest=0;
+            for(int i=0;i<8;i++)
+            {
+                await Awaitable.NextFrameAsync();
+                double now=Time.realtimeSinceStartupAsDouble;
+                slowest=Math.Max(slowest,(now-previous)*1000);
+                previous=now;
+            }
+            Check(!demo.InStreets && demo.Streets.Plan==null,"street not released before re-entry");
+            double start=Time.realtimeSinceStartupAsDouble;
+            nav.BeginTownView(target.Location,ppt*2.35f,app.CalendarDay);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==target.Key && demo.Streets.Paved &&
+                demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(target)),
+                "same-city re-entry "+target.Name,60);
+            double seconds=Time.realtimeSinceStartupAsDouble-start;
+            Report($"REENTRY site={target.Key} ready={seconds:F3}s exitMax={slowest:F3}ms");
+            return seconds;
+        }
+
         // Feed actual camera gestures in an unpaused city at local midday.
         // Buffer the trace: avoid allocations, screenshots and file I/O during motion.
-        static async Task DriveStreet(TownSite target,float ppt)
+        static async Task DriveStreet(TownSite target,float ppt,StreetRound round)
         {
             var street=demo.Streets;
             var cursor=cam.pixelRect.center+new Vector2(-12,6);
@@ -102,7 +205,7 @@ namespace Orbis.Flat
             var batches=new int[n];
             var inputTime=new double[n];
             var streets=new LivingCitySurface.StreetTiming[n];
-            using var meter=new LivingCitySurface.StreetMeter(street);
+            using var meter=new LivingCitySurface.StreetMeter(street,nav);
             using var profile=Mode=="TraceDrive"?new FrameCounters(n,target.Key):null;
             float travel=0;
             var centre=target.LocalMetres(nav.ChartCentre);
@@ -139,7 +242,7 @@ namespace Orbis.Flat
                 var loc=target.LocalMetres(nav.ChartCentre);
                 travel+=(centre-loc).magnitude;
                 centre=loc;
-                scales[j]=nav.PixelsPerTile/ppt;
+                scales[j]=demo.InStreets ? street.Frame.PixelsPerMetre : nav.PixelsPerTile/ppt;
                 atlasVisited|=nav.IsAtlas;
                 heads[j]=street.WalkersDrawn;
                 ids[j]=demo.InStreets ? street.Site.Key : -1;
@@ -159,6 +262,7 @@ namespace Orbis.Flat
             Shot($"drive-{target.Key}-exit");
 #endif
             profile?.Save(frames);
+            round.Add(frames,streets);
             var csv=new System.Text.StringBuilder("frame,ms,inputMs,ppm,walkers,houses,batches,site,mainThreadBytes,collections,"+LivingCitySurface.StreetTiming.Columns+"\n");
             for(int i=0;i<n;i++)
                 csv.AppendLine(FormattableString.Invariant($"{i},{frames[i]:F3},{inputTime[i]:F3},{scales[i]:F3},{heads[i]},{houses[i]},{batches[i]},{ids[i]},{allocs[i]},{gen[i]},{streets[i].Csv}"));
@@ -167,7 +271,7 @@ namespace Orbis.Flat
             {
                 var dt=frames.Skip(at).Take(count).OrderBy(x=>x).ToArray();
                 int worst=Array.IndexOf(frames,dt.Last(),at,count);
-                Report($"DRIVE {target.Key} {target.Population} {tag} frames={count} ppm={scales[at]:F1}..{scales[at+count-1]:F1} fps={1000/dt.Average():F1} p50={dt[count/2]:F2} p95={dt[count*95/100]:F2} max={dt.Last():F2}@{worst} >16.67={dt.Count(x=>x>1000.0/60)} >33.33={dt.Count(x=>x>1000.0/30)} >47={dt.Count(x=>x>47)}");
+                Report($"DRIVE {target.Key} {target.Population} {tag} frames={count} ppm={scales[at]:F1}..{scales[at+count-1]:F1} fps={1000/dt.Average():F1} p50={dt[count/2]:F2} p95={dt[count*95/100]:F2} p99={dt[count*99/100]:F2} max={dt.Last():F2}@{worst} >16.67={dt.Count(x=>x>1000.0/60)} >33.33={dt.Count(x=>x>1000.0/30)} >47={dt.Count(x=>x>47)}");
             }
             Leg("wheel-in",0,leg); Leg("pan",leg,pan); Leg("wheel-out",leg+pan,leg);
             bool newAtlas=Orbis.Planet.MarkleyProjection.Directions;
@@ -185,6 +289,7 @@ namespace Orbis.Flat
             var busy=catalogue.Sites.Where(s=>!s.Village && s.Scale>0 && s.Key!=site.Key)
                 .OrderByDescending(s=>s.Population).First();
             var original=site;
+            var round=new StreetRound();
             int vsync=QualitySettings.vSyncCount, limit=Application.targetFrameRate;
             QualitySettings.vSyncCount=0;Application.targetFrameRate=-1;
             Report("STREET tick source=live");
@@ -195,7 +300,8 @@ namespace Orbis.Flat
                 {
                     site=s;
                     CityMapLayer.PreviewEra=s==original ? 5 : 2;
-                    float ppt=angle/s.Scale;
+                    float ppt=angle/(s.Scale*CityViewTerrain.TownMetresPerCityMetre);
+                    var cityRound=new StreetRound();
                     if(Mode=="Drive" || Mode=="TraceDrive")
                     {
                         app.SetFieldSaveTestPause(true);
@@ -205,12 +311,14 @@ namespace Orbis.Flat
                         nav.BeginTownView(s.Location,ppt*2.35f,app.CalendarDay);
                         await Wait(()=>demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved &&
                             demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(s)),"drive ready "+s.Name,60);
+                        round.MaxCold=Math.Max(round.MaxCold,Time.realtimeSinceStartupAsDouble-start);
                         Report($"START {s.Key} {s.Name} E{demo.Streets.Plan.Era} day={app.CalendarDay:F3} ready={(Time.realtimeSinceStartupAsDouble-start):F3}s");
                         app.SetFieldSaveTestPause(false);
                         await Frames(48);
                         var curved=demo.Streets.InspectCurtainDetail();
                         Report($"CURTAIN {s.Key} prepared={curved.ready}/{curved.visible} detail-vertices={curved.fine}");
-                        await DriveStreet(s,ppt);
+                        await DriveStreet(s,ppt,round);
+                        if(Mode=="Drive")round.MaxReentry=Math.Max(round.MaxReentry,await MeasureReentry(s,ppt));
                         if(curved.visible>0)
                             Check(curved.ready>0 && curved.fine>0,"no detailed wall bends warmed before the wheel gesture");
                         continue;
@@ -255,6 +363,8 @@ namespace Orbis.Flat
                             continue;
                         }
 #endif
+                        Check(Mathf.Abs(city.Frame.PixelsPerMetre-ppm)<.05f,
+                            $"benchmark requested {ppm:F2} px/m but rendered {city.Frame.PixelsPerMetre:F3}");
                         int n=96;
                         double[] frame=new double[n], cpu=new double[n];
                         long[] alloc=new long[n];
@@ -263,7 +373,7 @@ namespace Orbis.Flat
 #if ORBIS_CITY_PLAYER_TEST && !UNITY_EDITOR
                         int beginRender=rendered;
 #endif
-                        using(var meter=new LivingCitySurface.StreetMeter(city))
+                        using(var meter=new LivingCitySurface.StreetMeter(city,nav))
                         {
                             int baseline=GC.CollectionCount(0);
                             double t=Time.realtimeSinceStartupAsDouble;
@@ -286,14 +396,25 @@ namespace Orbis.Flat
                             csv.AppendLine(FormattableString.Invariant($"{i},{frame[i]:F3},{collections[i]},{ticks[i].Csv}"));
                         File.WriteAllText(Path.Combine(Folder,$"bench-{s.Key}-{Mathf.RoundToInt(ppm*10)}.csv"),csv.ToString());
                         Check(ticks.All(t=>t.count==1),"expected exactly one live street tick per benchmark frame");
+                        if(ppm<3)cityRound.MaxCold=first;
+                        cityRound.Add(frame,ticks);
+                        round.Add(frame,ticks);
                         Array.Sort(cpu);Array.Sort(frame);Array.Sort(alloc);
                         Report($"PERF site={s.Key} {s.Name} pop={s.Population} era={city.Plan.Era} ppm={ppm:F2} ready={first:F2}s houses={city.HousesDrawn} residents={city.ResidentCount} visible={city.WalkersDrawn} A*={city.RoutedPaths} batches={city.Batches} " +
-                            $"fps={1000/frame.Average():F1} frameMs p50={frame[n/2]:F2} p95={frame[n*95/100]:F2} worst={frame[n-1]:F2} tickMs p50={cpu[n/2]:F3} p95={cpu[n*95/100]:F3} GC p50={alloc[n/2]} p95={alloc[n*95/100]}");
+                            $"fps={1000/frame.Average():F1} frameMs p50={frame[n/2]:F2} p95={frame[n*95/100]:F2} worst={frame[n-1]:F2} p99={frame[n*99/100]:F2} >16.67={frame.Count(x=>x>16.67)} tickMs p50={cpu[n/2]:F3} p95={cpu[n*95/100]:F3} GC p50={alloc[n/2]} p95={alloc[n*95/100]}");
                         Check(city.ResidentCount<=240 && city.RoutedPaths<=22,"crowd budget");
                         if (ppm<3) Check(city.ResidentCount==0 && city.RoutedPaths==0,"unnecessary street simulation");
                         Shot($"bench-{s.Key}-{Mathf.RoundToInt(ppm*10)}");
                     }
+                    if(Mode=="Bench" || Mode=="DayBench")
+                    {
+                        cityRound.MaxReentry=await MeasureReentry(s,ppt);
+                        cityRound.Summary(Mode+"-"+s.Key);
+                        round.MaxCold=Math.Max(round.MaxCold,cityRound.MaxCold);
+                        round.MaxReentry=Math.Max(round.MaxReentry,cityRound.MaxReentry);
+                    }
                 }
+                round.Summary(Mode);
             }
             finally
             {

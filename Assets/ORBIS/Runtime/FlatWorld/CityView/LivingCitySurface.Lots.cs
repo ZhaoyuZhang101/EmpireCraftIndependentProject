@@ -8,12 +8,12 @@ namespace Orbis.Flat
     {
         const int BlockSize = 128;
         readonly Dictionary<Vector2Int,List<CityBuilding>> blocks = new Dictionary<Vector2Int,List<CityBuilding>>();
-        readonly Dictionary<(TownBuildingKind,string,int,bool,bool),Mesh> sharedModels = new();
+        Dictionary<(TownBuildingKind,string,int,bool,bool),Mesh> sharedModels => activeArt.Shared;
 
         // House, rowhouse and villa each have six variants at two detail levels.
         const int HouseVariants = 6, HousesPerLevel = 3*HouseVariants;
-        readonly Mesh[] houses = new Mesh[4*HousesPerLevel];
-        Mesh[] villageHouses;
+        Mesh[] houses => activeArt.Houses;
+        Mesh[] villageHouses {get=>activeArt.Rural; set=>activeArt.Rural=value;}
         CityStreetHouses.Region region;
         bool finest, primeDetail, drewLots;
         int modelFrame = -1;
@@ -31,31 +31,13 @@ namespace Orbis.Flat
             primeDetail = false;
         }
 
-        void ReleaseModel(Mesh mesh)
-        {
-            if (!mesh) return;
-            districtOwner?.groups.Remove(mesh);
-            UnityEngine.Object.Destroy(mesh);
-        }
-
-        void ReleaseHouses()
-        {
-            drewLots = false;
-            foreach (var mesh in houses) ReleaseModel(mesh);
-            Array.Clear(houses,0,houses.Length);
-            if(villageHouses!=null)
-            {
-                foreach(var mesh in villageHouses)ReleaseModel(mesh);
-                villageHouses=null;
-            }
-        }
-
         static Vector3 P(CityPoint p, float y = 0) => new Vector3((float)p.X, y, (float)p.Y);
         static int Block(float n) => Mathf.FloorToInt(n/BlockSize);
         static Quaternion Alignment(CityPoint axis) => Quaternion.LookRotation(P(axis.Perp), Vector3.up);
 
         void IndexLots()
         {
+            SelectArt();
             region = CityStreetHouses.RegionOf(family);
             foreach (var lot in plan.Layout.Lots)
             foreach (var b in lot.Buildings)
@@ -246,7 +228,7 @@ namespace Orbis.Flat
             bool protectedBlock=plan.Era>=4 && plan.City.IsHistoric(b.Centre);
             if ((uint)variant >= HouseVariants) return null;
             // Distinct generations can share a street. Keep these models
-            // local to the visible village and dispose them with its lots.
+            // separate by rural era and variant inside the current style.
             if(b.RuralEra>0 && b.RuralEra!=plan.Era && kind==CityBuildingKind.House)
             {
                 villageHouses??=new Mesh[5*HouseVariants*2];
@@ -264,7 +246,7 @@ namespace Orbis.Flat
                 ? districtOwner.houses : houses;
             int style = kind == CityBuildingKind.House ? 0 : kind == CityBuildingKind.Rowhouse ? 1 : 2;
             int key = style*HouseVariants + variant + (detail ? HousesPerLevel : 0) + (protectedBlock?2*HousesPerLevel:0);
-            if (cache[key] is null)
+            if (!cache[key])
             {
                 cache[key] = CityStreetHouses.Build(family,protectedBlock?3:plan.Era,kind,variant,detail);
                 BuiltModel();

@@ -6,7 +6,7 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
-        readonly Dictionary<(CityYardKind,int,TownArchitecture.YardCraft,int,bool),Mesh> yardModels=new();
+        Dictionary<(CityYardKind,int,TownArchitecture.YardCraft,int,bool),Mesh> yardModels=>activeArt.Yards;
         TownArchitecture.YardCraft yardCraft;
         List<CityYard> yards;
         struct YardLocation
@@ -89,6 +89,18 @@ namespace Orbis.Flat
                     YardsDrawn++;
                     continue;
                 }
+                // Start just ahead of 8 px/m. A cold jump draws the same yard
+                // with its district geometry until its fine mesh is available.
+                if(ppm>=6)
+                {
+                    var fine=key;
+                    fine.close=true;
+                    if(!yardModels.ContainsKey(fine))
+                    {
+                        if(ClaimDetail())yardModels.Add(fine,TownArchitecture.YardModel(fine));
+                        else key.close=false;
+                    }
+                }
                 if(!yardModels.TryGetValue(key,out var mesh))
                 {
                     mesh=TownArchitecture.YardModel(key);
@@ -103,8 +115,6 @@ namespace Orbis.Flat
 
         void ReleaseYardModels()
         {
-            foreach(var mesh in yardModels.Values) if(mesh) UnityEngine.Object.Destroy(mesh);
-            yardModels.Clear();
             ReleaseStreetLife();
             YardsDrawn=YardTreesDrawn=0;
         }

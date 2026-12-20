@@ -65,7 +65,7 @@ namespace Orbis.Flat
             {
                 actors=new HanTownVillager.StreetArt(site.Family??family,loadingOutfits) { GearQueue=Enqueue };
                 loadingOutfits=null;
-                actors.BeginStreets(frame.PixelsPerMetre,plan.Era>=4);
+                actors.BeginStreets(frame.PixelsPerMetre,plan.Era>=4,this);
             }
             if(TravellersDrawn>=actors.Limit)return false;
             if(model==null || model.Record!=person)model=new TownCrowdResident(site,person);

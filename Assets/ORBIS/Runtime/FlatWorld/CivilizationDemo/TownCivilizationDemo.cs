@@ -630,6 +630,7 @@ namespace Orbis.Flat
         {
             using var sample = tickMarker.Auto();
             if (released) return;
+            streetView?.ProcessRetiredModels();
             if (!ReferenceEquals(EmpireWorld.Current, empire)) { Suspend(); return; }
             if (suspended)
             {

@@ -79,7 +79,7 @@ namespace Orbis.Flat
             void ReleaseRainGear()
             {
                 if(rainKit==null)return;
-                foreach(var piece in rainKit.Values)if(piece)UnityEngine.Object.Destroy(piece);
+                foreach(var piece in rainKit.Values)RetireOutfit(piece);
                 rainKit.Clear();
             }
 

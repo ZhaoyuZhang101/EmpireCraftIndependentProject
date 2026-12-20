@@ -24,7 +24,15 @@ namespace Orbis.Flat
             static readonly int EyeId=Shader.PropertyToID("_StreetEye"), PpmId=Shader.PropertyToID("_StreetPpm");
             static readonly int AtlasId=Shader.PropertyToID("_HanAtlas"), PaletteId=Shader.PropertyToID("_HanPalette");
 
-            internal void BeginStreets(float pixels, bool modern)
+            LivingCitySurface detailOwner;
+            void RetireOutfit(Mesh mesh)
+            {
+                if(!mesh)return;
+                if(detailOwner!=null)detailOwner.ReleaseModel(mesh);
+                else UnityEngine.Object.Destroy(mesh);
+            }
+
+            internal void BeginStreets(float pixels, bool modern,LivingCitySurface owner=null)
             {
                 if (!street)
                 {
@@ -32,7 +40,17 @@ namespace Orbis.Flat
                     street.EnableKeyword("HAN_STREET");
                     caster = street.FindPass("StreetCaster");
                 }
+                detailOwner=owner;
                 detailed=pixels > (detailed ? 14 : 18);
+                if(owner!=null && pixels>=11)
+                {
+                    for(int look=0;look<near.Length;look++)
+                    {
+                        if(near[look]!=null)continue;
+                        if(owner.ClaimDetail())LoadLook(look);
+                        break;
+                    }
+                }
                 Modern=modern;
                 Begin();
             }
@@ -54,6 +72,14 @@ namespace Orbis.Flat
                 if (!detailed || resident.HasBasket) return null; // LOD includes the rigged basket
                 int look=sex+2*(resident.Style%3);
                 if (near[look]!=null) return near[look];
+                // A direct jump into a dense crowd keeps the two distant
+                // rigged outfits until each detailed look has its own frame.
+                if(detailOwner!=null && !detailOwner.ClaimDetail())return null;
+                return LoadLook(look);
+            }
+
+            Batch LoadLook(int look)
+            {
                 Mesh mesh;
                 if (look==0) assets.Model(wardrobeFamily,0,true,out mesh,out _,out _);
                 else
@@ -182,8 +208,8 @@ namespace Orbis.Flat
                 ReleaseGear();
                 if (wallPoses) assets.ReleaseWallPoses();
                 foreach(var lease in clothing) if (lease!=null) assets.ReturnIdentity(lease);
-                if (torch) UnityEngine.Object.Destroy(torch);
-                if (flame) UnityEngine.Object.Destroy(flame);
+                RetireOutfit(torch);
+                RetireOutfit(flame);
                 if (street) UnityEngine.Object.Destroy(street);
             }
         }

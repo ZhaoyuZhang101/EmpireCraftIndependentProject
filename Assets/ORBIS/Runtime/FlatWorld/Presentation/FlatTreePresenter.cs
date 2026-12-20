@@ -261,6 +261,8 @@ namespace Orbis.Flat
         static readonly Unity.Profiling.ProfilerMarker drawStones=new("ORBIS.Plants.Stones");
         static readonly Unity.Profiling.ProfilerMarker drawGrass=new("ORBIS.Plants.Grass");
         static readonly Unity.Profiling.ProfilerMarker buildTreeMesh=new("ORBIS.Plants.Mesh");
+        // Implemented only by the isolated render probe.
+        partial void ProfilePlantRebuild(bool grass,bool begin);
         void PrepareView(bool vegetationVisible,bool preCull=false)
         {
             if(disposed||!nav||!camera)return;
@@ -297,7 +299,8 @@ namespace Orbis.Flat
                 grassChanged||lastCityMetres!=nav.CityMetresPerTile||queryRect!=camera.pixelRect||lastCullingMask!=camera.cullingMask
                 ||nav.Morph!=lastMorph||projectedRevision!=nav.TownSurfaceRevision;
             bool roadsChanged=roadCover!=nav.StreetCover || nextRoad!=roadRevision;
-            bool changedView=changedGround || streetPoseChanged || streetClipChanged || roadsChanged ||
+            bool promoted=!preCull && WarmTreeDetail();
+            bool changedView=promoted || changedGround || streetPoseChanged || streetClipChanged || roadsChanged ||
                 builtLimit!=Mathf.Clamp(UnderstoreyLimit,0,MaxFill);
             bool newTrees=false,newGrass=false;
             if(!preCull && !changedState && !changedView && street!=null && grassMaterial && grassWeight<=0 &&
@@ -350,13 +353,15 @@ namespace Orbis.Flat
                     tileWeather.Clear();tileWind.Clear();
                     unchecked { groveSurvey++; }
                 }
-                if(!reuse && !resurvey && !roadsChanged && !preCull)
+                if(!reuse && !resurvey && !roadsChanged && !promoted && !preCull)
                     reuse=CanReuseStreetWindow(pixels,stature);
                 if(!reuse)
                 {
                     newTrees=true;
                     using var measure=drawTrees.Auto();
+                    ProfilePlantRebuild(false,true);
                     Rebuild(pixels,stature);
+                    ProfilePlantRebuild(false,false);
                 }
                 else if(windChanged)RefreshVisibleWind();
                 using (drawStones.Auto())
@@ -369,7 +374,9 @@ namespace Orbis.Flat
                     if (grassWeight <= 0) WarmGrass(loc,pixels,changedState);
                     else if (changedState || changedGround || !SameGrassSurvey(pixels))
                     {
+                        ProfilePlantRebuild(true,true);
                         RebuildGrass(loc,pixels,changedState);
+                        ProfilePlantRebuild(true,false);
                         newGrass=true;
                     }
                     else if (windChanged) RefreshGrassWind();
@@ -512,6 +519,7 @@ namespace Orbis.Flat
         {
             unchecked { StreetTreeRevision++; }
             BeginTreeWindow(stature);
+            futureTrees.Clear();
             drawn.Clear();fillCount=0;streetRootReach=0;
             foreach(var group in groups.Values)
             {group.Count=0;foreach(var batch in group.Batches)batch.Count=0;}
@@ -647,16 +655,18 @@ namespace Orbis.Flat
             int key=compact ? 128+(int)tree.Species*2+(tree.IsStump?1:0) :
                 (tree.IsStump ? 64+(int)tree.Species*2 : ((int)tree.Species*3+variant)*2)+(detailed?1:0);
             if (street!=null) key+=256;
-            if(!groups.TryGetValue(key,out var group))
+            if(!compact && !fill && heightPx>=32)
             {
-                using var measure=buildTreeMesh.Auto();
-                var shape=compact ? FlatTreeModels.BuildRegional(tree.Species,tree.IsStump) :
-                    FlatTreeModels.Build(tree.Species,variant,detailed,tree.IsStump,street!=null);
-                var mesh=shape.Upload(tree.IsStump?"Harvested tree stump":tree.Species+(compact?" regional tree":" geographic tree"));
-                mesh.bounds=new Bounds(new Vector3(0,.5f,0),new Vector3(ShadowReach*2,1.28f,ShadowReach*2));
-                group=new Group{Shape=shape,Mesh=mesh};
-                groups.Add(key,group);
+                int fine=key|1;
+                if(!groups.ContainsKey(fine))
+                {
+                    if(!futureTrees.TryGetValue(fine,out var request) || !request.needed && detailed)
+                        futureTrees[fine]=(tree.Species,variant,tree.IsStump,street!=null,detailed);
+                    key&=~1;
+                    detailed=false;
+                }
             }
+            if(!groups.TryGetValue(key,out var group))group=BuildTreeGroup(key,tree.Species,variant,detailed,tree.IsStump,compact);
             var weather=Weather(tree.Tile);var localWind=LocalWind(tree.Tile,yaw)*.10f;
             var geo=new Vector4((float)lon,(float)lat,yaw,(int)tree.Species);
             var life=new Vector4(weather.x,weather.y,!fill&&tree.FruitReady?1:0,variation);

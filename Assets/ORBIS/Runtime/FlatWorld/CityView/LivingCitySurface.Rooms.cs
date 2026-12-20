@@ -117,7 +117,7 @@ namespace Orbis.Flat
             if(courtYard)
             {
                 groups.Remove(courtYard);
-                UnityEngine.Object.Destroy(courtYard);
+                ReleaseModel(courtYard);
                 courtYard=null;
             }
             hallOffset=0;

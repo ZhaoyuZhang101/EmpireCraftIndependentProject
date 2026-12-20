@@ -16,8 +16,8 @@ namespace Orbis.Flat
 
         void ReleaseAlternateBed()
         {
-            if(alternateBed)UnityEngine.Object.Destroy(alternateBed);
-            if(alternateCasters)UnityEngine.Object.Destroy(alternateCasters);
+            if(alternateBed)ReleaseModel(alternateBed);
+            if(alternateCasters)ReleaseModel(alternateCasters);
             alternateBed=alternateCasters=null;
         }
 #if UNITY_EDITOR
@@ -161,8 +161,8 @@ namespace Orbis.Flat
                     }
                     else
                     {
-                        if(streetBed)UnityEngine.Object.Destroy(streetBed);
-                        if(bridgeCasters)UnityEngine.Object.Destroy(bridgeCasters);
+                        if(streetBed)ReleaseModel(streetBed);
+                        if(bridgeCasters)ReleaseModel(bridgeCasters);
                     }
                     streetBed = replacement;
                     bridgeCasters=casters;
@@ -279,8 +279,8 @@ namespace Orbis.Flat
 
         void ReleaseStreets()
         {
-            if (streetBed) UnityEngine.Object.Destroy(streetBed);
-            if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
+            if (streetBed) ReleaseModel(streetBed);
+            if (bridgeCasters) ReleaseModel(bridgeCasters);
             streetBed = bridgeCasters = null;
             ReleaseAlternateBed();
             bedLow=bakingLow=bakingLodOnly=false;

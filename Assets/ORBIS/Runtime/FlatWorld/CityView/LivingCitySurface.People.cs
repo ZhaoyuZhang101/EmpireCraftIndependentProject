@@ -82,7 +82,7 @@ namespace Orbis.Flat
                 actors=new HanTownVillager.StreetArt(site.Family??family,loadingOutfits) { GearQueue=Enqueue,CanopyQueue=QueueClearRain };
                 loadingOutfits=null;
             }
-            actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4);
+            actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4,this);
             if(actors!=null)
             {
                 actors.RainActive=Town?.StreetShower.Active==true;

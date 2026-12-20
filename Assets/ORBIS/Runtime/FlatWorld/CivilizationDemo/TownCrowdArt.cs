@@ -312,7 +312,8 @@ namespace Orbis.Flat
                 draws.Release();
                 ReleaseStreetPass();
                 foreach (var batch in batches)
-                    if (batch.Mesh) UnityEngine.Object.Destroy(batch.Mesh);
+                    RetireOutfit(batch.Mesh);
+                detailOwner=null;
                 ReleaseCache();
             }
         }

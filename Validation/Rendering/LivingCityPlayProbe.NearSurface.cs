@@ -9,8 +9,31 @@ using Orbis.Planet;
 
 namespace Orbis.Flat
 {
+    public sealed partial class FlatTreePresenter
+    {
+        internal (int fills,int maximum,int detailed) InspectUnderstorey()
+        {
+            var groupsInDetail=groups.Where(k=>(k.Key&255)<128 && (k.Key&1)!=0).Select(k=>k.Value).ToArray();
+            int total=0,largest=0,detailed=0;
+            foreach(var source in drawn.Where(d=>d.Fill).GroupBy(d=>(d.Tree.Tile,d.Tree.Slot)))
+            {
+                largest=Math.Max(largest,source.Count());
+                total+=source.Count();
+                detailed+=source.Count(d=>groupsInDetail.Contains(d.Group));
+            }
+            return(total,largest,detailed);
+        }
+    }
+
     internal sealed partial class LivingCitySurface
     {
+        internal int PendingModels=>pendingDestroy.Count;
+        internal int ReleaseCount=>releasedThisFrame;
+        internal object ArtTicket=>activeArt;
+        internal Mesh PavingTicket=>streetBed;
+        internal Mesh ReusableShape=>activeArt?.Houses.FirstOrDefault(m=>m) ??
+            activeArt?.Walls.Values.FirstOrDefault(m=>m) ?? activeArt?.Yards.Values.FirstOrDefault(m=>m);
+
         internal bool HasPersistentScene => coveredStreets && coveredStreets.IsCreated() &&
             coveredStreets.format==RenderTextureFormat.ARGBHalf;
         internal bool HasPersistentShadow => streetShadow && streetShadow.IsCreated() &&
@@ -113,6 +136,70 @@ namespace Orbis.Flat
             Check(lightFrames>0 && maxError<.05f && maxDrift<.05f,"terrain picker or wheel slipped");
         }
 
+        static void CheckUnderstorey()
+        {
+            var world=app.World;
+            var trees=app.TerrainTrees;
+            // Force the geographic chart, not a physically scaled street.
+            // A natural forest has many genuine fill candidates at this zoom.
+            nav.SetStreetScale(0);
+            nav.BeginTownView(site.Location,151,app.CalendarDay);
+            trees.Tick(true);
+            int total=0,maximum=0,high=0;
+            for(int k=0;k<256 && total<8;k++)
+            {
+                int tile=(site.Tile+k*12289)%world.Count;
+                for(int slot=0;slot<FlatPhysicalTrees.SlotsPerTile;slot++)
+                {
+                    if(!FlatPhysicalTrees.TryGet(world,tile,slot,out var tree) || tree.IsStump)continue;
+                    nav.BeginTownView(new PlanetLocation(tree.Longitude,tree.Latitude),1775,app.CalendarDay);
+                    trees.Tick(true);
+                    var stats=trees.InspectUnderstorey();
+                    total+=stats.fills;
+                    high+=stats.detailed;
+                    maximum=Math.Max(maximum,stats.maximum);
+                    break;
+                }
+            }
+            Report($"UNDERSTOREY instances={total} peakPerSource={maximum} detailed={high}");
+            Check(total>0 && maximum<=5 && high==0,"missing understorey sample or high detail on a fill tree");
+        }
+
+        static async Task CheckStreetRelease(LivingCitySurface city,float ppt)
+        {
+            var retired=city.PavingTicket;
+            var retained=city.ReusableShape;
+            var ticket=city.ArtTicket;
+            Check(retired && retained && ticket!=null,"missing paving or cache sample");
+            int peak=0,released=0,maxPerFrame=0;
+            double last=Time.realtimeSinceStartupAsDouble,slowest=0;
+            nav.BeginTownView(site.Location,ppt*.92f,app.CalendarDay);
+            for(int n=0;n<600;n++)
+            {
+                await Awaitable.NextFrameAsync();
+                double now=Time.realtimeSinceStartupAsDouble;
+                slowest=Math.Max(slowest,(now-last)*1000);
+                last=now;
+                peak=Math.Max(peak,city.PendingModels);
+                maxPerFrame=Math.Max(maxPerFrame,city.ReleaseCount);
+                released+=city.ReleaseCount;
+                if(n>=11 && city.PendingModels==0)break;
+            }
+            await Frames(2);
+            Report($"RETIRE pendingPeak={peak} released={released} maxPerFrame={maxPerFrame} exitMax={slowest:F3}ms");
+            Check(!retired && retained && city.PendingModels==0 && released>0 && maxPerFrame<=6,
+                "queued meshes leaked or the shared release budget was exceeded");
+            Check(!city.Visible && city.ArtTicket==null && city.SceneReleased && city.CoverageReleased,
+                "street targets leaked on exit");
+            Check(nav.SurfaceMaterial.GetFloat("_FlatStreetCoverage")==0,"settlement props stayed disabled");
+            double start=Time.realtimeSinceStartupAsDouble;
+            nav.BeginTownView(site.Location,ppt*2.35f,app.CalendarDay);
+            await Wait(()=>demo.InStreets && city.Paved && city.Site.Key==site.Key,"street cache re-entry");
+            Check(ReferenceEquals(city.ArtTicket,ticket) && city.ReusableShape==retained,"same-city model cache missed");
+            Report($"CACHE sameShape=True reentry={Time.realtimeSinceStartupAsDouble-start:F3}s");
+            await CentreOn(site.Location,ppt*.92f);
+        }
+
         static void CheckFacilityDetail()
         {
             long low=0,full=0;
@@ -169,7 +256,7 @@ namespace Orbis.Flat
         {
             app.SetFieldSaveTestPause(true);
             CityMapLayer.PreviewEra=5;
-            float ppt=Mathf.PI*2/app.World.Width/site.Scale;
+            float ppt=Mathf.PI*2/app.World.Width/(site.Scale*CityViewTerrain.TownMetresPerCityMetre);
             await CentreOn(site.Location,ppt*2.35f);
             await Wait(()=>demo.InStreets && demo.Streets.Paved && demo.Streets.StreetOpacity>=1,"opaque street",90);
             var city=demo.Streets;
@@ -198,9 +285,8 @@ namespace Orbis.Flat
             Check(city.HasPersistentScene && city.CoverageReleased && city.StreetOpacity<1,
                 "street fade suppressed the terrain");
             Shot("near-blend");
-            await CentreOn(site.Location,ppt*.92f);
-            Check(!city.Visible && city.SceneReleased && city.CoverageReleased,"street targets leaked on exit");
-            Check(nav.SurfaceMaterial.GetFloat("_FlatStreetCoverage")==0,"settlement props stayed disabled");
+            await CheckStreetRelease(city,ppt);
+            CheckUnderstorey();
             CheckReliefWheel();
             nav.OpenAtlas(app.CalendarDay);
             CheckCameraState("atlas");

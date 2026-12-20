@@ -72,7 +72,7 @@ namespace Orbis.Flat
 
             void ReleaseGear()
             {
-                foreach(var mesh in gear.Values) if(mesh)UnityEngine.Object.Destroy(mesh);
+                foreach(var mesh in gear.Values)RetireOutfit(mesh);
                 gear.Clear();
                 GearQueue=null;
             }

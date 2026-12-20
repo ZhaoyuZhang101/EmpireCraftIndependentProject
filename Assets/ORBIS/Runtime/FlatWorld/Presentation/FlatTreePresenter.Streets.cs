@@ -449,9 +449,16 @@ namespace Orbis.Flat
             }
             height=Mathf.Min(height,survey.eaves*streetMetres/StreetCrownRatio(species));
             if(height<=0)return false;
-            bool close=height*street.Frame.PixelsPerMetre>=NearSurfaceLod.PromoteTree;
+            float pixels=height*street.Frame.PixelsPerMetre;
             int variant=(int)(hash>>19)%2;
-            int key=4*(int)species+variant*2+(close?1:0);
+            int first=4*(int)species+variant*2;
+            if(pixels>=32 && !courtyardTrees.ContainsKey(first+1) && street.ClaimDetail())
+            {
+                var high=FlatTreeModels.Build(species,variant,true,false,true);
+                courtyardTrees.Add(first+1,new Group { Shape=high,Mesh=high.Upload(species+" courtyard close") });
+            }
+            bool close=pixels>=NearSurfaceLod.PromoteTree && courtyardTrees.ContainsKey(first+1);
+            int key=first+(close?1:0);
             if (!courtyardTrees.TryGetValue(key,out var group))
             {
                 var shape=FlatTreeModels.Build(species,variant,close,false,true);

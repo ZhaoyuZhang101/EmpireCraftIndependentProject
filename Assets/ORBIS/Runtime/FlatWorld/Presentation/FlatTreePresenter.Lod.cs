@@ -63,6 +63,41 @@ namespace Orbis.Flat
             }
         }
 
+        readonly Dictionary<int,(TreeSpecies species,int variant,bool stump,bool street,bool needed)> futureTrees=new();
+        int mapTreeFrame=-1;
+
+        Group BuildTreeGroup(int key,TreeSpecies species,int variant,bool detailed,bool stump,bool compact)
+        {
+            using var measure=buildTreeMesh.Auto();
+            var shape=compact ? FlatTreeModels.BuildRegional(species,stump) :
+                FlatTreeModels.Build(species,variant,detailed,stump,street!=null);
+            var mesh=shape.Upload(stump?"Harvested tree stump":species+(compact?" regional tree":" geographic tree"));
+            mesh.bounds=new Bounds(new Vector3(0,.5f,0),new Vector3(ShadowReach*2,1.28f,ShadowReach*2));
+            var group=new Group{Shape=shape,Mesh=mesh};
+            groups.Add(key,group);
+            return group;
+        }
+
+        // Warm visible forms only. A required upload wins over a speculative
+        // one and triggers a single resubmission even at a stationary camera.
+        bool WarmTreeDetail()
+        {
+            if(futureTrees.Count==0 || !hasView || mapTreeFrame==Time.frameCount)return false;
+            int key=-1;
+            foreach(var pair in futureTrees)
+            {
+                if(pair.Value.street!=(street!=null))continue;
+                key=pair.Key;
+                if(pair.Value.needed)break;
+            }
+            if(key<0 || street!=null && !street.ClaimDetail())return false;
+            var request=futureTrees[key];
+            futureTrees.Remove(key);
+            mapTreeFrame=Time.frameCount;
+            BuildTreeGroup(key,request.species,request.variant,true,request.stump,false);
+            return request.needed;
+        }
+
         void BeginTreeWindow(float stature)
         {
             streetWindow=street!=null && streetOpaque && streetReceives;

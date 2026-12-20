@@ -7,7 +7,7 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
-        readonly Dictionary<(PlazaPart,int,int,bool),Mesh> plazaModels=new();
+        Dictionary<(PlazaPart,int,int,bool),Mesh> plazaModels=>activeArt.Plaza;
         CityPlazaClock plaza;
         Vector3 squareWind;
         int solarMinute;
@@ -28,6 +28,13 @@ namespace Orbis.Flat
         Mesh PlazaModel(PlazaPart piece,int era=0,int dye=0,bool close=true)
         {
             var cache=(districtOwner??this).plazaModels;
+            bool hasLod=piece is PlazaPart.Fountain or PlazaPart.Jets or PlazaPart.Patio or
+                PlazaPart.Parasol or PlazaPart.Market or PlazaPart.Groceries;
+            if(hasLod && (close || frame.PixelsPerMetre>=6) && !cache.ContainsKey((piece,era,dye,true)))
+            {
+                if(ClaimDetail())cache.Add((piece,era,dye,true),CityPlazaArt.Build(piece,era,dye,true));
+                else close=false;
+            }
             var key=(piece,era,dye,close);
             if (!cache.TryGetValue(key,out var m))
                 cache.Add(key,m=CityPlazaArt.Build(piece,era,dye,close));
@@ -93,12 +100,6 @@ namespace Orbis.Flat
         {
             ClearPatrons(true);
             ClearFlocks();
-            foreach(var mesh in plazaModels.Values)
-            {
-                groups.Remove(mesh);
-                if(mesh)UnityEngine.Object.Destroy(mesh);
-            }
-            plazaModels.Clear();
             plaza=default;
             squareDay=double.NaN;
             squareSnow=roofSnow=0;

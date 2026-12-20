@@ -37,7 +37,7 @@ namespace Orbis.Flat
             force=-1; onset=poll=0;
             impactAt=breachedAt=-100;
             passage?.Dispose(); passage=null;
-            if(ladder) UnityEngine.Object.Destroy(ladder);
+            if(ladder) ReleaseModel(ladder);
             WallGuardCount=WallOpponents=InsideCount=0;
         }
 
