@@ -124,6 +124,16 @@ namespace Orbis.Flat
             CityStreetAccess left, CityStreetAccess right, bool open,
             List<(TownSite site,CityStreetAccess access)> nearby,LivingCitySurface view=null)
         {
+            // A new approach can be drawn for many frames before either map
+            // is published. Keep the normal reset path for a withdrawn map.
+            if(left==null && right==null && inkLeft==null && inkRight==null && checkedLeft==null &&
+                FarmMouth==null && StreetJoin==null && previousStreetEnds.Equals(Vector4.zero))return;
+            SurveyStreetEnds(maps,a,b,left,right,open,nearby,view);
+        }
+
+        void SurveyStreetEnds(CityMapLayer maps,TownSite a,TownSite b,CityStreetAccess left,CityStreetAccess right,
+            bool open,List<(TownSite site,CityStreetAccess access)> nearby,LivingCitySurface view)
+        {
             BindStreetEnds(maps,a,b,left,right);
             bool branch=a.Village!=b.Village && a.City!=null && mapClass==StreetClass.Street &&
                 (a.City==b.City || NeighbourRadius>0 && a.City.Realm!=null && a.City.Realm==b.City?.Realm);

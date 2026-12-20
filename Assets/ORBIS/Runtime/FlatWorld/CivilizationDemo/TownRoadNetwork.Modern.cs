@@ -183,9 +183,15 @@ namespace Orbis.Flat
             bool wantConurbation = betweenCities && wantHighway && link.Road.TotalLength <= angle * 26.0;
             if (!wantRail && !wantHighway)
             {
-                if (modernLinks.TryGetValue(link, out var stale)) { DisposeModern(stale); modernLinks.Remove(link); }
+                RemoveModern(link);
                 return;
             }
+            DrawOpenTransport(link,nav,nearby,simDt,showParties,betweenCities,wantRail,wantHighway,wantConurbation);
+        }
+
+        void DrawOpenTransport(Link link,FlatScrollNavigator nav,bool nearby,float simDt,bool showParties,
+            bool betweenCities,bool wantRail,bool wantHighway,bool wantConurbation)
+        {
             if (!modernLinks.TryGetValue(link, out var m))
             {
                 if (!nearby) return; // build lazily once the player looks at this corridor

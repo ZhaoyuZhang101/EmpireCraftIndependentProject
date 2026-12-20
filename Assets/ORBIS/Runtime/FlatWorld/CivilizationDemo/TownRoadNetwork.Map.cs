@@ -425,95 +425,102 @@ namespace Orbis.Flat
                 StreetMaps?.Surroundings(link.Road.At(.5f),link.Road.TotalLength*.5+angle,corridor);
                 // A new third town can settle on an existing route. Only revisit
                 // roads in its footprint, and only when a map actually changes.
-                if (same && !revisit && !CutsBuilding(link.Road)) continue;
-                var tiles=link.Construction?.Tiles ?? link.Plan?.tiles.ToArray();
-                if(tiles==null || tiles.Length<2)continue;
-                var printed=StreetMaps!=null;
-                // If the stockade already encloses the farm, survey its
-                // funded lane inside before trying the external gate route.
-                ProfilePublication("farm",link);
-                var replacement=printed ? TryFarmMouth(link,tiles,a,b,inside:true) : null;
-                if(replacement==null)
-                {
-                    ProfilePublication("approach",link);
-                    var (pts,startCount,endCount)=printed ? Approach(link,tiles,a,b) : (GateRoad(link.A,link.B,tiles),1,1);
-                    float width=RegionalHalfWidth(link.A,link.B,printed,a,b);
-                    float End(TownSite site,CityStreetAccess access) =>
-                        site.Scale<=0 || printed && access?.Pioneer!=true ? width : Mathf.Min(width,.63f*site.Scale/angle);
-                    float firstWidth=End(link.A,a), lastWidth=End(link.B,b);
-                    ProfilePublication("fit",link);
-                    if (printed && corridor.Count>0)
-                        FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth);
-                    if(printed && a?.Era>=4 && b?.Era>=4)
-                    {
-                        pts=FitMarketFork(link,pts,width,firstWidth,lastWidth);
-                        FitVillageArrival(link,a,b,ref pts,width,ref firstWidth,ref lastWidth);
-                    }
-                    ProfilePublication("river",link);
-                    if(printed && link.Plan!=null)
-                        pts=link.Road.FitRiverSites(pts,width,firstWidth,lastWidth,corridor);
-                    ProfilePublication("build",link);
-                    replacement = new TownMapRoad(root,map,pts,angle,mapRenderer,tiles,width,firstWidth,lastWidth,
-                        link.Plan!=null,startCount,endCount);
-                    if (printed && (a?.Pioneer==true || b?.Pioneer==true))
-                        replacement.WorksiteScale=(a?.Pioneer==true?link.A:link.B).Scale/angle;
-                    if(!replacement.HasPath || !replacement.HasContinuousGround() || CutsBuilding(replacement))
-                    {
-                        replacement.Dispose();
-                        ProfilePublication("farm",link);
-                        replacement=printed ? TryFarmMouth(link,tiles,a,b) : null;
-                    }
-                }
-                // A short-looking tile route may outgrow the normal walk
-                // after a farm retires an unoccupied survey arm. Try the paid
-                // project against both real doors before accepting a detour.
-                double scale=Math.Min(link.A.Scale,link.B.Scale);
-                bool overLimit=replacement!=null && replacement.TotalLength>TownMapRoad.ApronLimit*scale;
-                bool oldLane=link.A.Village && a?.Era<=1 || link.B.Village && b?.Era<=1;
-                if(printed && link.Plan==null && (replacement==null ||
-                    link.A.Village!=link.B.Village && (overLimit || oldLane) ||
-                    replacement.TotalLength>Separation(replacement.At(0),replacement.At(1))*1.65+scale*10))
-                {
-                    ProfilePublication("collector",link);
-                    var local=PaidVillageCollector(link,tiles,a,b);
-                    if(local!=null && (replacement==null || local.TotalLength<replacement.TotalLength ||
-                        oldLane && overLimit && local.TotalLength<=replacement.TotalLength*1.25))
-                    {
-                        replacement?.Dispose();
-                        replacement=local;
-                    }
-                    else local?.Dispose();
-                }
-                if(replacement==null)
-                {
-                    // Do not accept or repeatedly rebuild a bad survey. Keep a paid
-                    // bridge intact and put the old approach underneath the map.
-                    link.RejectedA=a; link.RejectedB=b;
-                    link.Road.SetRenderQueueOffset(-2);
-                    continue;
-                }
-                ProfilePublication("publish",link);
-                link.RejectedA=link.RejectedB=null;
-                link.AccessA=a;
-                link.AccessB=b;
-                link.BayA=link.BayB=null;
-                link.SurveyA=a?.Bays.Count>0;
-                link.SurveyB=b?.Bays.Count>0;
-                link.DriveA=a?.Inward(link.A,replacement.At(0));
-                link.DriveB=b?.Inward(link.B,replacement.At(1));
-                replacement.PrintAs(printed ? kind : null);
-                replacement.SetBuildProgress(link.Road.BuiltProgress);
-                RemoveModern(link);
-                link.Road.Dispose();
-                link.Road=replacement;
-                RefreshMarketBranches(link);
-                if(link.Plan!=null)
-                {
-                    ApplyEmpireSurface(link);
-                    ownershipChanged=true;
-                }
+                if (same && !revisit && (corridor.Count==0 || !CutsBuilding(link.Road))) continue;
+                ReplaceSurveyedRoad(link,kind,a,b);
             }
             ProfilePublication(null,null);
+        }
+
+        // Surveying the corridor is frequent. Rebuilding its geometry and
+        // reattaching the freight stops is only necessary on a changed map.
+        void ReplaceSurveyedRoad(Link link,StreetClass kind,CityStreetAccess a,CityStreetAccess b)
+        {
+            var tiles=link.Construction?.Tiles ?? link.Plan?.tiles.ToArray();
+            if(tiles==null || tiles.Length<2)return;
+            var printed=StreetMaps!=null;
+            // If the stockade already encloses the farm, survey its
+            // funded lane inside before trying the external gate route.
+            ProfilePublication("farm",link);
+            var replacement=printed ? TryFarmMouth(link,tiles,a,b,inside:true) : null;
+            if(replacement==null)
+            {
+                ProfilePublication("approach",link);
+                var (pts,startCount,endCount)=printed ? Approach(link,tiles,a,b) : (GateRoad(link.A,link.B,tiles),1,1);
+                float width=RegionalHalfWidth(link.A,link.B,printed,a,b);
+                float End(TownSite site,CityStreetAccess access) =>
+                    site.Scale<=0 || printed && access?.Pioneer!=true ? width : Mathf.Min(width,.63f*site.Scale/angle);
+                float firstWidth=End(link.A,a), lastWidth=End(link.B,b);
+                ProfilePublication("fit",link);
+                if (printed && corridor.Count>0)
+                    FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth);
+                if(printed && a?.Era>=4 && b?.Era>=4)
+                {
+                    pts=FitMarketFork(link,pts,width,firstWidth,lastWidth);
+                    FitVillageArrival(link,a,b,ref pts,width,ref firstWidth,ref lastWidth);
+                }
+                ProfilePublication("river",link);
+                if(printed && link.Plan!=null)
+                    pts=link.Road.FitRiverSites(pts,width,firstWidth,lastWidth,corridor);
+                ProfilePublication("build",link);
+                replacement = new TownMapRoad(root,map,pts,angle,mapRenderer,tiles,width,firstWidth,lastWidth,
+                    link.Plan!=null,startCount,endCount);
+                if (printed && (a?.Pioneer==true || b?.Pioneer==true))
+                    replacement.WorksiteScale=(a?.Pioneer==true?link.A:link.B).Scale/angle;
+                if(!replacement.HasPath || !replacement.HasContinuousGround() || CutsBuilding(replacement))
+                {
+                    replacement.Dispose();
+                    ProfilePublication("farm",link);
+                    replacement=printed ? TryFarmMouth(link,tiles,a,b) : null;
+                }
+            }
+            // A short-looking tile route may outgrow the normal walk
+            // after a farm retires an unoccupied survey arm. Try the paid
+            // project against both real doors before accepting a detour.
+            double scale=Math.Min(link.A.Scale,link.B.Scale);
+            bool overLimit=replacement!=null && replacement.TotalLength>TownMapRoad.ApronLimit*scale;
+            bool oldLane=link.A.Village && a?.Era<=1 || link.B.Village && b?.Era<=1;
+            if(printed && link.Plan==null && (replacement==null ||
+                link.A.Village!=link.B.Village && (overLimit || oldLane) ||
+                replacement.TotalLength>Separation(replacement.At(0),replacement.At(1))*1.65+scale*10))
+            {
+                ProfilePublication("collector",link);
+                var local=PaidVillageCollector(link,tiles,a,b);
+                if(local!=null && (replacement==null || local.TotalLength<replacement.TotalLength ||
+                    oldLane && overLimit && local.TotalLength<=replacement.TotalLength*1.25))
+                {
+                    replacement?.Dispose();
+                    replacement=local;
+                }
+                else local?.Dispose();
+            }
+            if(replacement==null)
+            {
+                // Do not accept or repeatedly rebuild a bad survey. Keep a paid
+                // bridge intact and put the old approach underneath the map.
+                link.RejectedA=a; link.RejectedB=b;
+                link.Road.SetRenderQueueOffset(-2);
+                return;
+            }
+            ProfilePublication("publish",link);
+            link.RejectedA=link.RejectedB=null;
+            link.AccessA=a;
+            link.AccessB=b;
+            link.BayA=link.BayB=null;
+            link.SurveyA=a?.Bays.Count>0;
+            link.SurveyB=b?.Bays.Count>0;
+            link.DriveA=a?.Inward(link.A,replacement.At(0));
+            link.DriveB=b?.Inward(link.B,replacement.At(1));
+            replacement.PrintAs(printed ? kind : null);
+            replacement.SetBuildProgress(link.Road.BuiltProgress);
+            RemoveModern(link);
+            link.Road.Dispose();
+            link.Road=replacement;
+            RefreshMarketBranches(link);
+            if(link.Plan!=null)
+            {
+                ApplyEmpireSurface(link);
+                ownershipChanged=true;
+            }
         }
 
         FreightApproach approach;
