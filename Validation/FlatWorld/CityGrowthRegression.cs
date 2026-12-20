@@ -93,6 +93,74 @@ internal static class CityGrowthRegression
         Console.WriteLine($"Street index 210 ordered windows, {hits} edge visits, {allocated} bytes");
     }
 
+    static void CheckArterialSpacing()
+    {
+        CityPoint P(double x,double y=0)=>new CityPoint(x,y);
+        CityStreetGraph Avenue()
+        {
+            var g=new CityStreetGraph();
+            g.Insert(P(-180),P(180),StreetClass.Arterial,4);
+            g.Insert(P(0),P(0,-90),StreetClass.Street,4);
+            return g;
+        }
+        int Road(CityStreetGraph g,CityPoint p)=>g.Edges.First(e=>e.Alive && e.Class==StreetClass.Arterial &&
+            CityGeometry.SegmentDistance(p,g.PA(e),g.PB(e),out _) < .001).Id;
+        int tests=0;
+        void Try(CityStreetGraph g,CityPoint a,int node,int host,CityPoint b,bool allowed,string label,
+            StreetClass cls=StreetClass.Lane,byte era=4)
+        {
+            var before=g.Encode();
+            int end=g.Grow(a,node,host,b-a,(b-a).Length,cls,era,out _);
+            Check((end>=0)==allowed,label+" accepted="+(end>=0));
+            if(!allowed)Check(before.SequenceEqual(g.Encode()),label+" split a rejected road");
+            tests++;
+        }
+        foreach(double x in new[]{-52d,-51.99,51.99,52})
+        {
+            var g=Avenue();var a=P(x);
+            Try(g,a,-1,Road(g,a),P(x,64),Math.Abs(x)>=52,"arterial takeoff "+x);
+            g=Avenue();
+            var origin=P(x,65);
+            g.Insert(P(x-80,65),P(x+80,65),StreetClass.Street,4);
+            Try(g,origin,-1,g.Edges.Last().Id,a,Math.Abs(x)>=52,"arterial landing "+x);
+        }
+        foreach(double x in new[]{49d,55})
+        {
+            var g=Avenue();int original=Road(g,P(x));
+            int sample=g.Split(original,P(x));
+            Try(g,P(x),sample,-1,P(x,70),x>=52,"sampled arterial takeoff "+x);
+            g=Avenue();g.Split(Road(g,P(x)),P(x));
+            double probe=x==49?54:50;
+            g.Insert(P(probe,65),P(probe,120),StreetClass.Street,4);
+            Try(g,P(probe,65),g.FindNode(P(probe,65),.1),-1,P(probe),x>=52,
+                "eight metre snap uses final station "+x);
+        }
+        {
+            var g=Avenue();
+            int original=Road(g,P(40));g.Split(original,P(95));
+            Try(g,P(40),-1,original,P(40,70),false,"stale arterial seed");
+            Try(g,P(0),g.FindNode(P(0),.1),-1,P(0,70),false,"existing arterial T");
+            Try(g,P(35),-1,original,P(35,75),true,"ordinary street",StreetClass.Street);
+        }
+        {
+            var g=Avenue();
+            Try(g,P(40),-1,Road(g,P(40)),P(40,70),true,"retained ancient lane",era:2);
+            g=Avenue();g.Split(Road(g,P(43)),P(43));
+            g.Insert(P(48,80),P(48,120),StreetClass.Street,4);
+            Try(g,P(48,80),g.FindNode(P(48,80),.1),-1,P(48,22),false,"explicit nearest-node snap");
+        }
+        {
+            var g=new CityStreetGraph();
+            g.Insert(P(-90),P(30),StreetClass.Arterial,4);
+            g.Insert(P(0),P(0,-85),StreetClass.Street,4);
+            g.Insert(P(30),P(30,120),StreetClass.Arterial,4);
+            Try(g,P(30,22),-1,Road(g,P(30,22)),P(100,22),true,"chainage through a bend");
+            g=Avenue();g.Split(Road(g,P(30)),P(30));
+            Try(g,P(49),-1,Road(g,P(49)),P(49,70),false,"junction beyond degree-two sample");
+        }
+        Console.WriteLine($"Arterial lane approaches checked {tests} cases, including snapped and split endpoints");
+    }
+
     static void CheckPavingClearance()
     {
         var g=new CityStreetGraph();
@@ -486,6 +554,7 @@ internal static class CityGrowthRegression
         VerifyHeadland();
         CheckRoadCanopy();
         CheckPavingClearance();
+        CheckArterialSpacing();
         CheckEdgeWindows();
         CheckPioneerBlocks();
         VerifyHarbour();

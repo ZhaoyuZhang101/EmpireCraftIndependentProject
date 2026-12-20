@@ -14,6 +14,48 @@ namespace Orbis.Flat
             return count;
         }
 
+        // Measure from the actual opening along both arms of the avenue.
+        // Bend samples, bridge seams and railway splits aren't intersections.
+        bool LaneAccess(CityPoint p,int node,int edge)
+        {
+            if(node>=0)
+            {
+                foreach(int id in Nodes[node].Edges)
+                {
+                    var arm=Edges[id];
+                    if(!arm.Alive)continue;
+                    if(arm.Bridge || arm.Class>=StreetClass.Expressway || IsSlipArm(arm,node))return false;
+                    if(arm.Class==StreetClass.Arterial &&
+                       (StreetDegree(node)>2 || !Room(arm,arm.A==node?arm.B:arm.A)))return false;
+                }
+                return true;
+            }
+            if(edge<0)return true;
+            var host=Edges[edge];
+            if(host.Bridge || host.Class>=StreetClass.Expressway ||
+               IsSlipArm(host,host.A) || IsSlipArm(host,host.B))return false;
+            return host.Class!=StreetClass.Arterial || Room(host,host.A) && Room(host,host.B);
+
+            bool Room(StreetEdge arm,int at)
+            {
+                double metres=CityPoint.Distance(p,P(at));
+                while(metres<52-1e-7)
+                {
+                    int exits=StreetDegree(at);
+                    if(exits!=2)return exits<3;
+                    StreetEdge next=null;
+                    foreach(int id in Nodes[at].Edges)
+                        if(id!=arm.Id && Edges[id].Alive && Edges[id].Class==StreetClass.Arterial)
+                        { next=Edges[id];break; }
+                    if(next==null)return true;
+                    at=next.A==at?next.B:next.A;
+                    metres+=CityPoint.Distance(PA(next),PB(next));
+                    arm=next;
+                }
+                return true;
+            }
+        }
+
         internal double ReachLength(StreetEdge arm,int node,out int end,List<int> chain=null)
         {
             double length=0;

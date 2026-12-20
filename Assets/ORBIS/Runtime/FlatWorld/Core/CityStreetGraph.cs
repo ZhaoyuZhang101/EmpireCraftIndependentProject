@@ -365,6 +365,8 @@ namespace Orbis.Flat
             // its new junction downgraded to an arterial during finishing.
             if (era>=5 && (startEdge>=0 && Controlled(Edges[startEdge]) ||
                 startNode>=0 && MotorwayJunction(startNode)))return -1;
+            bool lane=era>=4 && cls==StreetClass.Lane;
+            if(lane && !LaneAccess(a,startNode,startEdge))return -1;
             CityPoint b = a + dir.Normalized * length;
             // pull back from water / steep ground
             for (double s = 4; s <= length; s += 4)
@@ -388,6 +390,19 @@ namespace Orbis.Flat
                 if (e.Class == StreetClass.Rail || e.Class == StreetClass.Expressway) return -1;
                 if (CityGeometry.AngleBetween(b - a, PB(e) - PA(e), false) < 28 * Math.PI / 180) return -1;
                 end = CityPoint.Lerp(a, probe, bestT); stopped = true;
+                // Resolve a near-end T before splitting either road. A snap
+                // can move the opening across the 52 m exclusion boundary.
+                if(era>=4)
+                {
+                    if(CityPoint.Distance(end,PA(e))<8)snapNode=e.A;
+                    else if(CityPoint.Distance(end,PB(e))<8)snapNode=e.B;
+                    if(snapNode>=0)
+                    {
+                        if(MotorwayJunction(snapNode))return -1;
+                        end=P(snapNode);
+                    }
+                    else if(CityGeometry.AngleBetween(end-a,PB(e)-PA(e),false)<30*Math.PI/180)return -1;
+                }
             }
             else
             {
@@ -396,6 +411,7 @@ namespace Orbis.Flat
                 if (era>=5 && snapNode>=0 && MotorwayJunction(snapNode))return -1;
                 if (snapNode >= 0) { end = P(snapNode); stopped = true; }
             }
+            if (lane && !LaneAccess(end,snapNode,hitEdge))return -1;
             if (CityPoint.Distance(a, end) < 10) return -1;
             if (Water((a.X + end.X) * .5, (a.Y + end.Y) * .5)) return -1;
             // a block must be at least a house row deep
@@ -425,12 +441,10 @@ namespace Orbis.Flat
             // the final segment (after snapping) must not cut through any other road
             {
                 CityPoint finalEnd = end;
-                int endA = -1, endB = -1;
-                if (hitEdge >= 0)
+                if (hitEdge >= 0 && era < 4)
                 {
                     var he = Edges[hitEdge];
                     if (CityPoint.Distance(end, PA(he)) < 8) finalEnd = PA(he); else if (CityPoint.Distance(end, PB(he)) < 8) finalEnd = PB(he);
-                    endA = he.A; endB = he.B;
                 }
                 if (!Allowed(a,finalEnd,cls)) return -1;
                 // A side street has no bridge budget. Snapping its last
@@ -455,9 +469,11 @@ namespace Orbis.Flat
             }
             if (startEdge >= 0) startNode = Split(startEdge, a);
             int endNode;
-            if (hitEdge >= 0)
+            if (hitEdge >= 0 && era>=4)
+                endNode=snapNode>=0?snapNode:Split(hitEdge,end);
+            else if (hitEdge >= 0)
             {
-                // the crossing point must also leave room around the edge's existing nodes
+                // Preserve the split order of the pre-industrial survey.
                 var e = Edges[hitEdge];
                 if (CityPoint.Distance(end, PA(e)) < 8) endNode = e.A;
                 else if (CityPoint.Distance(end, PB(e)) < 8) endNode = e.B;
