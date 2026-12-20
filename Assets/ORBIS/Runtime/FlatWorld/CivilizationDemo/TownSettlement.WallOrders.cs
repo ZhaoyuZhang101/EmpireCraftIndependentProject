@@ -13,9 +13,10 @@ namespace Orbis.Flat
         internal int WallTimber=>BuildingTimber(TownBuildingKind.Watchtower);
         internal string WallOrderNotice { get; private set; }
 
-        bool WallShiftAvailable()
+        bool WallShiftAvailable()=>!InnerWallDemolished && CanSendMasons();
+
+        bool CanSendMasons()
         {
-            if(InnerWallDemolished)return false;
             if(!HasWallAccount)return true;
             var city=Site?.City;
             return city?.Alive==true && city.World?.Map==WorkWorld && Site.Population>0 &&
@@ -45,6 +46,8 @@ namespace Orbis.Flat
         internal CityFortificationOrder CaptureFortification()
         {
             if(!FortificationsStarted || InnerWallCleared || Site==null)return default;
+            if(InnerWallDemolished && PioneerFounded)
+                return CaptureDismantling(0,CompletedFortificationTier,InnerWallDemolishProgress);
             int section=FortificationBuildingSection;
             long job=section<0 ? 0 : unchecked((long)CityRng.Hash((uint)Site.Key,
                 FortificationTargetTier*32L+section,0x57414c4c))|1;
@@ -52,18 +55,44 @@ namespace Orbis.Flat
                 section<0?1:Mathf.Clamp01(FortificationSectionWork-section),job,PioneerFounded);
         }
 
+        CityFortificationOrder CaptureDismantling(int ring,int tier,float cleared)
+        {
+            float done=Mathf.Clamp01(cleared/.98f)*TownFortifications.SectionCount;
+            int section=Mathf.Min(TownFortifications.SectionCount-1,Mathf.FloorToInt(done));
+            long id=unchecked((long)CityRng.Hash((uint)Site.Key,ring*32L+section,0x44454d4f))|1;
+            return new CityFortificationOrder(tier,tier,section,done-section,id,true,true);
+        }
+
+        internal CityFortificationOrder CaptureExpansionWall(int ring)
+        {
+            if(!PioneerFounded || Site==null || ring<1 || ring>ExpansionRings.Length ||
+                ring==1 && MiddleWallCleared)return default;
+            var line=ExpansionRings[ring-1];
+            if(!line.Started)return default;
+            if(ring==1 && MiddleWallDemolished)
+                return CaptureDismantling(ring,line.Era,MiddleWallDemolishProgress);
+            int section=line.BuildingSection;
+            long id=section<0?0:unchecked((long)CityRng.Hash((uint)Site.Key,ring*32L+section,0x52494e47))|1;
+            return new CityFortificationOrder(line.Era,line.Completed?line.Era:0,section,
+                section<0?1:line.SectionProgress(section),id,true);
+        }
+
         // A receipt query is read-only. A suspended project keeps its built
         // courses and stable number but cannot lend out a worker.
         internal bool TryFortificationOrder(int section,out long job,out int hands,
+            out float progress,out int targetTier)=>
+            TryFortificationOrder(0,section,out job,out hands,out progress,out targetTier);
+
+        internal bool TryFortificationOrder(int ring,int section,out long job,out int hands,
             out float progress,out int targetTier)
         {
-            var order=CaptureFortification();
+            var order=ring==0?CaptureFortification():CaptureExpansionWall(ring);
             job=0;hands=0;progress=0;targetTier=0;
-            if(!order.Active || order.Section!=section || InnerWallDemolished)return false;
+            if(!order.Active || order.Section!=section)return false;
             job=order.Job;
             targetTier=order.TargetTier;
             progress=order.Progress;
-            if(WallShiftAvailable())hands=1;
+            if(CanSendMasons())hands=1;
             return true;
         }
 

@@ -129,9 +129,9 @@ namespace Orbis.Flat
                 long id=b.UpgradeJob;
                 if(wall.Fortifying)
                 {
-                    var bill=plan.Layout.Fortification;
+                    var bill=wall.Circuit==0 ? plan.Layout.Fortification : plan.City.Contracts.WallOrder(wall.Circuit);
                     id=bill.Job;
-                    if(Town==null || !Town.TryFortificationOrder(bill.Section,out long current,
+                    if(Town==null || !Town.TryFortificationOrder(wall.Circuit,bill.Section,out long current,
                         out crew,out fraction,out _) || current!=id)crew=0;
                 }
                 else if(Town==null || !Town.TryRoadConstructionOrder(plan.Layout,id,out crew,out fraction,b))crew=0;

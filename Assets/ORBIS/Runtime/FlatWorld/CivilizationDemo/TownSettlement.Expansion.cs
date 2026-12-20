@@ -491,7 +491,7 @@ namespace Orbis.Flat
             if (!CanExpandUrbanRings || daylightSeconds <= 0f || !FMath.Finite(daylightSeconds) || population <= 0) return;
             // Core settlement and Era 1 inner wall must be established before outward rings sprout.
             if (Completed < Lots.Length || FortificationWork < TownFortifications.TotalWork) return;
-            if (UnderSiegeBlockade) return;
+            if (UnderSiegeBlockade || PioneerFounded && !CanSendMasons()) return;
 
             EnsureExpansionSurvey();
             int farmCrews=PioneerFounded ? ConstructionShift(population) : 0;

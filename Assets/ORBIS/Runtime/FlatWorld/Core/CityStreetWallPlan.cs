@@ -153,7 +153,9 @@ namespace Orbis.Flat
         CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets,ICityTerrain terrain,
             bool portalsOnly=false,bool mapOnly=false)
         {
-            for(int k=0;k<6;k++)
+            // Paid streets reserve their enclosure before the first house.
+            // A later approach may open a gate, never relocate that corner.
+            for(int k=0;wall.PioneerRing<0 && k<6;k++)
             {
                 var next=EaseGrazingLanes(wall,streets,terrain);
                 if(ReferenceEquals(next,wall))break;

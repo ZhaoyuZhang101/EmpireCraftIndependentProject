@@ -57,7 +57,7 @@ namespace Orbis.Flat
                 }
             if(towersFirst) AddFarms();
             return new CityConstructionBook(parcels, Site?.Population ?? 0, InnerWallCleared ? 0 : CompletedFortificationTier,
-                CaptureFortification());
+                CaptureFortification(),new CityExpansionWalls(CaptureExpansionWall(1),CaptureExpansionWall(2)));
 
             void AddFarms()
             {

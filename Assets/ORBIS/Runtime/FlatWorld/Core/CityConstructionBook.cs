@@ -46,6 +46,11 @@ namespace Orbis.Flat
         internal CityContract Parcel(int slot) => survey[slot];
         public readonly int Population, WallTier, Finished;
         public readonly CityFortificationOrder Fortification;
+        public readonly CityExpansionWalls ExpansionWalls;
+        public CityFortificationOrder WallOrder(int ring)=>ring switch
+        {
+            0=>Fortification,1=>ExpansionWalls.Middle,2=>ExpansionWalls.Outer,_=>default
+        };
         internal bool DrawWallLine=>WallTier>0 || Fortification.NewCircuit;
         public int Count => works.Length;
         public int Active => Count - Finished;
@@ -53,11 +58,12 @@ namespace Orbis.Flat
         public readonly long Signature;
 
         public CityConstructionBook(IList<CityContract> contracts, int population, int wallTier,
-            CityFortificationOrder fortification=default)
+            CityFortificationOrder fortification=default,CityExpansionWalls expansionWalls=default)
         {
             Population = Math.Max(0, population);
             WallTier = Math.Max(0, Math.Min(3, wallTier));
             Fortification=fortification;
+            ExpansionWalls=expansionWalls;
             // Two crews may start out of order. Keep a gap in the founding
             // plan without counting, painting, or opening a street to it.
             int length=contracts.Count, paid=0;
@@ -67,6 +73,8 @@ namespace Orbis.Flat
             survey = paid==length ? works : new CityContract[length];
             long hash = 127 + WallTier;
             if(fortification.TargetTier>0)hash=unchecked(hash*397+fortification.Signature);
+            if(expansionWalls.Planned)
+                hash=unchecked((hash*397+expansionWalls.Middle.Signature)*397+expansionWalls.Outer.Signature);
             int next=0;
             for (int i = 0; i < length; i++)
             {
@@ -146,12 +154,13 @@ namespace Orbis.Flat
             }
             if(Site.Style!=MetropolitanStyle.Auto)Chronicle.Axis=along;
             var across = along.Perp;
+            bool avenue=Site.Style==MetropolitanStyle.Manhattan;
+            var block=avenue?new CityPoint(58,32):new CityPoint(42,39);
             CityPoint Corner(int x, int y)
             {
                 // A paid camp keeps the exact parcel count and construction
                 // order. Only the continuous street survey changes with style.
-                bool avenue=Site.Style==MetropolitanStyle.Manhattan;
-                double u=x*(avenue?58:42), v=y*(avenue?32:39);
+                double u=x*block.X,v=y*block.Y;
                 if (!avenue && Site.Form==CityForm.Organic)
                 {
                     u+=4*Math.Sin(y*.92+x*.46);
@@ -178,6 +187,9 @@ namespace Orbis.Flat
             int origin = survey.NodeAt(C);
             fringe.Enqueue((0,0));
             int limit = Math.Max(Contracts.ParcelCount<=8 ? 64 : 194, 36 + Contracts.ParcelCount*2);
+            // Before the first wall is paid, survey the same approaches
+            // that can reach the four sides of the outermost enclosure.
+            if(Contracts.ExpansionWalls.Planned)limit=Math.Max(340,limit);
             while (fringe.Count!=0 && survey.Edges.Count < limit)
             {
                 var (x,y) = fringe.Dequeue();
@@ -228,6 +240,10 @@ namespace Orbis.Flat
                 }
             }
 
+            var approaches=new Dictionary<int,double>();
+            var circuits=Contracts.ExpansionWalls.Planned ?
+                PioneerCircuits(Corner,along,block,survey,back,Open,approaches):null;
+
             // Each order tries the nearest available frontage. Widths include the actual eaves
             // measured from the culture model. Full-sized doors and clear sidewalks survive infill.
             var occupied = new List<CityPoint[]>();
@@ -268,7 +284,8 @@ namespace Orbis.Flat
                             if(cost>=score)continue;
                             double pad=dense==0?.85:.38;
                             var quad=CityGeometry.Quad(centre,axis,w*.5+pad,d*.5+pad);
-                            if(!CityLayout.OnLand(this,centre,quad) || CityLayout.OnRoad(survey,quad))continue;
+                            if(!CityLayout.OnLand(this,centre,quad) || CityLayout.OnRoad(survey,quad) ||
+                                circuits?.Occupies(quad)==true)continue;
                             bool free=true;
                             for(int j=0;j<reserved.Count;j++)
                                 if(CityPoint.Distance(reserved[j].Centre,centre)<w+d+reserved[j].Width &&
@@ -293,7 +310,7 @@ namespace Orbis.Flat
             }
 
             // Close an inhabited block on its back lane, never a ring of vacant suburbs.
-            if (Contracts.DrawWallLine && Era<4)
+            if (circuits==null && Contracts.DrawWallLine && Era<4)
                 foreach (var edge in survey.Edges)
                     if (edge.A==origin) Open(edge.Id);
             var active = new HashSet<int>(used);
@@ -307,15 +324,19 @@ namespace Orbis.Flat
             }
             foreach(var edge in survey.Edges)
             {
-                if (!used.Contains(edge.Id)) continue;
                 var a=survey.PA(edge); var b=survey.PB(edge);
+                if(!used.Contains(edge.Id))
+                {
+                    if(!approaches.TryGetValue(edge.Id,out double station))continue;
+                    b=CityPoint.Lerp(a,b,station);
+                }
                 Graph.Insert(a,b,edge.Class,(byte)Era);
                 Field.StampSegment(CityField.Urban,a,b,6);
                 FrontageRadius=Math.Max(FrontageRadius,Math.Max((a-C).Length,(b-C).Length));
             }
             foreach(var plot in plots)
                 foreach(var p in plot.Footprint) FrontageRadius=Math.Max(FrontageRadius,(p-C).Length);
-            if (Contracts.DrawWallLine && Era<4 && plots.Count>0) EncloseFrontages(Link, along);
+            if (circuits==null && Contracts.DrawWallLine && Era<4 && plots.Count>0) EncloseFrontages(Link, along);
         }
 
         // Survey the full defensive line when its first kit arrives. The

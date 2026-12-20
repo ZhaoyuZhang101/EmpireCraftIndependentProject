@@ -49,7 +49,7 @@ namespace Orbis.Flat
             return model;
         }
         int Tier(CityStreetWallPlan ring) => ring.Timber ? 1 :
-            ring.Wall.Era>=3 || (Town?.CompletedFortificationTier??0)>=3 ? 3 : 2;
+            ring.Wall.Era>=3 || ring.Wall.PioneerRing<0 && (Town?.CompletedFortificationTier??0)>=3 ? 3 : 2;
         bool Fallen(CityStreetWallPlan ring) => ring.Rank>=0 && ring.Rank<taken;
         CitySiegeMarks Damage(CityStreetWallPlan ring) => DamageFor(ring);
         bool SealedByWall(CityPoint a,CityPoint b)

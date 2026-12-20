@@ -11,7 +11,7 @@ namespace Orbis.Flat
     {
         public readonly CityBuilding Order;
         public readonly bool Gate,Timber,Fortifying;
-        public readonly int Tier;
+        public readonly int Tier,Circuit;
         public readonly CityPoint Outside;
         readonly float rise;
         public float Height=>rise==0?1:rise;
@@ -19,10 +19,10 @@ namespace Orbis.Flat
         public int TierOf(int built)=>Tier>0?Tier:built;
         public bool FramedGate=>Unfinished && (!Fortifying || Height<.999f);
         internal CityWallWork(CityBuilding order,bool gate,bool timber,CityPoint outside,float height,
-            bool fortifying=false,int tier=0)
+            bool fortifying=false,int tier=0,int circuit=0)
         {
             Order=order;Gate=gate;Timber=timber;Outside=outside;rise=height;
-            Fortifying=fortifying;Tier=tier;
+            Fortifying=fortifying;Tier=tier;Circuit=circuit;
         }
     }
 
@@ -39,12 +39,23 @@ namespace Orbis.Flat
         {
             if(city==null || city.Walls.Count==0)return;
             var ticket=Fortification;
-            if(!ticket.Active && !ticket.Pioneer && ticket.PreviousTier<3)return;
+            bool multiple=city.Contracts?.ExpansionWalls.Planned==true;
+            if(!multiple && !ticket.Active && !ticket.Pioneer && ticket.PreviousTier<3)return;
             // The manual works ledger refers to the outer defensive line.
             // Inner historical circuits do not get a second copy of its crew.
             var rings=CityStreetWallPlan.Build(city,true);
             if(rings.Count==0 || rings[0].Rank<0)return;
-            var ring=rings[0];
+            if(!multiple)SurveyCircuit(rings[0],ticket,0);
+            else foreach(var ring in rings)
+            {
+                int circuit=ring.Wall.PioneerRing;
+                var receipt=city.Contracts.WallOrder(circuit);
+                if(receipt.TargetTier>0)SurveyCircuit(ring,receipt,circuit);
+            }
+        }
+
+        void SurveyCircuit(CityStreetWallPlan ring,CityFortificationOrder ticket,int circuit)
+        {
             int rated=ring.Timber?1:ring.Wall.Era>=3?3:2;
             int baseline=ticket.Pioneer?0:rated;
             int previous=Math.Max(baseline,ticket.PreviousTier);
@@ -82,7 +93,9 @@ namespace Orbis.Flat
                 bool future=ticket.Active && section>ticket.Section && !post;
                 int tier=future && previous!=0?previous:target;
                 float rise=0;
-                if(active)
+                if(ticket.Removing)
+                    rise=active?1-.925f*ticket.Progress:future?0:.075f;
+                else if(active)
                 {
                     // A reinforcement keeps the previous defensive height.
                     float floor=previous==0?.075f:previous==target?1:previous==1?.49f:.716f;
@@ -92,10 +105,11 @@ namespace Orbis.Flat
                 if(rise==0 && tier==rated)return;
                 CityBuilding face=post?new CityBuilding{Centre=centre,Axis=axis,Width=width,
                     Depth=tier==1?1.5:tier==2?4:5.2,Kind=CityBuildingKind.Watchtower,
-                    Construction=1+Math.Min(2,(int)(ticket.Progress*3)),Storeys=1}:null;
+                    Demolishing=ticket.Removing,
+                    Construction=1+Math.Min(2,(int)((ticket.Removing?1-ticket.Progress:ticket.Progress)*3)),Storeys=1}:null;
                 wallWorks??=new Dictionary<CityPoint,CityWallWork>();
                 WallEdition??=new object();
-                wallWorks[centre]=new CityWallWork(face,gate,tier==1,outside,rise,true,tier);
+                wallWorks[centre]=new CityWallWork(face,gate,tier==1,outside,rise,true,tier,circuit);
             }
         }
 
