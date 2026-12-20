@@ -29,6 +29,8 @@ namespace Orbis.Flat
                     findings.Add($"track envelope through property #{key} edge={edge.Id}");
             }
             if(!stop.Covered && rails==0)findings.Add($"no surface platform rails #{key}");
+            if(!mouth.HasValue && !stop.Covered && rails>0)
+                Report(CityStreetRail.VerifyRoadInterlocks(key,plan.City,access.Parcels,false));
 
             // Underground stops reserve the stair head at the kerb. A surface
             // stop reserves a longer walk beside the tracks from the crossing.

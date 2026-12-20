@@ -1137,6 +1137,8 @@ namespace Orbis.Flat
                     Report($"CROSSING half={train.CrossingHalfWidth:F2} platform={train.Platform:F2} buffers={train.West:F2}..{train.East:F2}");
                     ClearShot("rail-delta-crossing");
                     VerifyRailGates(live.Plan.City,parcels);
+                    if(site.District!=null)
+                        Report(CityStreetRail.VerifyRoadInterlocks(site.Key,live.Plan.City,parcels,true));
                     train.Side=train.Platform<0?1:-1;
                     bool shut=false,reopened=false,warning=false;
                     for(int i=0;i<310;i++)
@@ -1153,6 +1155,15 @@ namespace Orbis.Flat
                         }
                         if(shut && !train.Warning && train.GateClosed<=0)
                         {
+                            if(site.District!=null)
+                            {
+                                var other=train.Crossings.FirstOrDefault(g=>Mathf.Abs(g.At)>.25f && g.OnDeck(train.Centre));
+                                Check(other!=null && other.Equipped && other.Closed>=.98f && other.Warning &&
+                                    train.Crossing(train.Point(other.At),.65f) && train.Crossing(train.Point(other.At),3.5f),
+                                    "station released an occupied outer railway crossing");
+                                Report($"LIVE OUTER at={other.At:F2}m deck={other.First:F2}..{other.Last:F2} "+
+                                    $"arm={other.Closed:F2} station-arm={train.GateClosed:F2} warning={other.Warning}");
+                            }
                             ClearShot("rail-delta-open");reopened=true;break;
                         }
                     }
