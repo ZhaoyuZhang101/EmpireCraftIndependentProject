@@ -161,6 +161,60 @@ internal static class CityGrowthRegression
         Console.WriteLine($"Arterial lane approaches checked {tests} cases, including snapped and split endpoints");
     }
 
+    static void CheckCollectors()
+    {
+        CityPoint P(double x,double y)=>new CityPoint(x,y);
+        int cases=0;
+        void Survey(double metres,double[] lanes,int expected,string label,Action<CityGrowth> alter=null)
+        {
+            var city=new CityGrowth(new CitySite { Terrain=new Terrain(), HalfExtent=450 }){Era=4};
+            var g=city.Graph;
+            city.Core=new List<CityPoint>{P(-320,-300),P(320,-300),P(320,metres),P(-320,metres)};
+            city.Walls.Add(new CityWall {RingStreet=city.Core,Era=2,Demolished=true});
+            g.InsertPolyline(city.Core,StreetClass.Arterial,2,true);
+            g.Insert(P(-230,0),P(230,0),StreetClass.Street,1);
+            g.Insert(P(-220,80),P(220,80),StreetClass.Street,2);
+            foreach(double x in lanes)g.Insert(P(x,0),P(x,metres),StreetClass.Lane,2);
+            alter?.Invoke(city);
+            var bytes=g.Encode();
+            var old=CityStreetGraph.Decode(bytes);
+            int count=city.PromoteCollectors();
+            Check(count==expected,label+" old streets promoted "+count+" expected "+expected);
+            Check(g.Nodes.Count==old.Nodes.Count && g.Edges.Count==old.Edges.Count,label+" changed geometry");
+            int widened=0;
+            foreach(var e in g.Edges)
+            {
+                var before=old.Edges[e.Id];
+                if(before.Class==e.Class)continue;
+                Check(e.Alive && !e.Bridge && before.Class==StreetClass.Lane && e.Class==StreetClass.Street,
+                    label+" invalid promotion");
+                before.Class=e.Class;
+                widened++;
+            }
+            Check(widened==2*expected && g.Encode().SequenceEqual(old.Encode()),label+" incomplete route or rewritten trace");
+            cases++;
+        }
+        Survey(139.99,new[]{0d},0,"short lane");
+        Survey(140,new[]{0d},1,"threshold inclusive");
+        Survey(180,new[]{0d,-57.5,57.5},2,"keep an available pair");
+        foreach(double spacing in new[]{94.99,95,115,135})
+            Survey(180,new[]{-spacing*.5,spacing*.5},spacing<95?1:2,"ring stationing "+spacing);
+        Survey(170,new[]{0d},0,"gate reservation",c=>
+            (c.Graph.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(P(4.8,62),P(1,0),1,3)));
+        Survey(170,new[]{0d},0,"bridge",c=>c.Graph.Edges.Last(e=>e.Alive&&e.Class==StreetClass.Lane).Bridge=true);
+        Survey(170,new[]{0d},0,"missing ring landing",c=>c.Graph.Kill(e=>e.Class==StreetClass.Arterial));
+        Survey(170,new[]{0d},0,"empty end at the centre",c=>c.Graph.Kill(e=>e.Era==1));
+        Survey(170,new[]{0d},0,"broken lane",c=>c.Graph.Kill(e=>e.Class==StreetClass.Lane &&
+            Math.Min(c.Graph.PA(e).Y,c.Graph.PB(e).Y)<10));
+        Survey(170,new[]{0d},0,"new lane",c=>c.Graph.Edges.Last(e=>e.Alive&&e.Class==StreetClass.Lane).Era=4);
+        Survey(170,new[]{180d},0,"no market or station");
+        Survey(170,new[]{180d},1,"passenger crossing",c=>
+            c.Graph.PassengerTerminal=new CityRailTerminal(P(180,0),P(1,0),27,false));
+        Survey(170,new[]{180d},0,"unconnected station",c=>
+            c.Graph.PassengerTerminal=new CityRailTerminal(P(185,10),P(1,0),27,false));
+        Console.WriteLine($"Old market and station lanes checked {cases} promotion, spacing and preservation cases");
+    }
+
     static void CheckPavingClearance()
     {
         var g=new CityStreetGraph();
@@ -555,6 +609,7 @@ internal static class CityGrowthRegression
         CheckRoadCanopy();
         CheckPavingClearance();
         CheckArterialSpacing();
+        CheckCollectors();
         CheckEdgeWindows();
         CheckPioneerBlocks();
         VerifyHarbour();

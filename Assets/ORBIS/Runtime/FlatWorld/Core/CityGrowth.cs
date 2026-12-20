@@ -249,6 +249,7 @@ namespace Orbis.Flat
         sealed class Rules
         {
             public double LaneMin, LaneMax, StreetMin, StreetMax, Jitter, LaneBranch, StreetBranch;
+            public double LocalShare=.75;
             public int MaxDepth = 40;
             public Func<CityPoint, double> Potential;
             public Func<CityPoint, bool> Allowed;
@@ -286,7 +287,7 @@ namespace Orbis.Flat
                 {
                     double chance = p.Class == StreetClass.Lane ? rules.LaneBranch : rules.StreetBranch;
                     if (rng.NextDouble() >= chance) continue;
-                    var cls = p.Class == StreetClass.Street && rng.NextDouble() < .75 ? StreetClass.Lane : p.Class;
+                    var cls = p.Class == StreetClass.Street && rng.NextDouble() < rules.LocalShare ? StreetClass.Lane : p.Class;
                     heap.Push(new Proposal
                     {
                         Priority = p.Priority + (cls == StreetClass.Lane ? 2.5 : 1) + rng.NextDouble(), Seq = seq++, A = at, Node = end, Edge = -1,
@@ -305,20 +306,23 @@ namespace Orbis.Flat
             {
                 var e = Graph.Edges[id];
                 if (!e.Alive || !which(e)) continue;
+                if(Era>=4 && (e.Bridge || Graph.IsSlipArm(e,e.A) || Graph.IsSlipArm(e,e.B)))continue;
                 CityPoint a = Graph.PA(e), b = Graph.PB(e);
                 double len = CityPoint.Distance(a, b);
                 if (len < 40) continue;
-                int n = Math.Max(1, (int)Math.Round(len / step));
+                bool collector=Era>=4 && e.Class>=StreetClass.Arterial;
+                var branch=collector?StreetClass.Street:cls;
+                int n = Math.Max(1, (int)Math.Round(len / (collector?CollectorPitch:step)));
                 double angle = (b - a).Angle;
                 for (int i = 0; i < n; i++)
                 {
-                    double t = (i + .5 + (rng.NextDouble() - .5) * .4) / n;
+                    double t = (i + .5 + (rng.NextDouble() - .5) * (collector?.16:.4)) / n;
                     if (t <= .08 || t >= .92) continue;
                     var p = CityPoint.Lerp(a, b, t);
                     if (!within(p)) continue;
                     foreach (int side in new[] { 1, -1 })
                         if (rng.NextDouble() < sideChance)
-                            seeds.Add(new Proposal { Priority = rng.NextDouble(), Seq = seq++, A = p, Node = -1, Edge = id, Angle = angle + side * Math.PI / 2 + rng.Gauss(.08), Class = cls });
+                            seeds.Add(new Proposal { Priority = rng.NextDouble(), Seq = seq++, A = p, Node = -1, Edge = id, Angle = angle + side * Math.PI / 2 + rng.Gauss(.08), Class = branch });
                 }
             }
             // deterministic shuffle
@@ -338,7 +342,7 @@ namespace Orbis.Flat
             var r = new Rules { Potential = pot };
             if (era <= 3) { r.LaneMin = 28; r.LaneMax = 50; r.StreetMin = 50; r.StreetMax = 85; r.Jitter = .3; r.LaneBranch = .3; r.StreetBranch = .5; }
             // modern growth: longer, straighter streets laid out by surveyors, fewer lanes
-            else { r.LaneMin = 50; r.LaneMax = 70; r.StreetMin = 80; r.StreetMax = 120; r.Jitter = .07; r.LaneBranch = .15; r.StreetBranch = .55; }
+            else { r.LaneMin = 50; r.LaneMax = 70; r.StreetMin = 80; r.StreetMax = 120; r.Jitter = .07; r.LaneBranch = .15; r.StreetBranch = .55; r.LocalShare=.62; }
             r.Allowed = p =>
             {
                 int k = Field.Index(p);
@@ -382,12 +386,12 @@ namespace Orbis.Flat
             // superblocks: straight interior streets off the arterial grid, few dead ends
             var super = new Rules
             {
-                LaneMin = 55, LaneMax = 85, StreetMin = 90, StreetMax = 140, Jitter = .06, LaneBranch = .15, StreetBranch = .45, MaxDepth = 5,
+                LaneMin = 55, LaneMax = 85, StreetMin = 90, StreetMax = 140, Jitter = .06, LaneBranch = .15, StreetBranch = .45, LocalShare=.65, MaxDepth = 5,
                 Potential = p => 1, Allowed = p => Field.Has(p, CityField.Super) && !Field.IsBlocked(p)
             };
             for (int round = 0; round < 6; round++)
             {
-                var seeds = SeedsAlong(e => e.Era == 5 && e.Class == StreetClass.Arterial, 150, .7, p => Field.Has(p, CityField.Super), StreetClass.Street);
+                var seeds = SeedsAlong(e => e.Era == 5 && e.Class == StreetClass.Arterial, CollectorPitch, .7, p => Field.Has(p, CityField.Super), StreetClass.Street);
                 if (GrowFrom(seeds, 400, super) == 0) break;
             }
             // suburbs: curving roads along the radials outside the expressway ring
@@ -400,7 +404,7 @@ namespace Orbis.Flat
             };
             for (int round = 0; round < 6; round++)
             {
-                var seeds = SeedsAlong(e => e.Class == StreetClass.Expressway || e.Class == StreetClass.Street && e.Era == 5,
+                var seeds = SeedsAlong(SuburbanFrontage,
                     160, .25, p => !Field.Has(p, CityField.Ring) && CityPoint.Distance(p, C) < radius, StreetClass.Street);
                 if (GrowFrom(seeds, 150, suburb) == 0) break;
             }
@@ -827,6 +831,7 @@ namespace Orbis.Flat
             CityAvenueConnections.Weave(Graph,Era);
             ResolveDualBankBoulevards();
             if(Themed)CityLayout.ReserveMonuments(this);
+            PromoteCollectors();
             // industry along the railway and the riverside downstream of town, outside the old walls
             if (!double.IsNaN(RailBearing))
                 for (int k = 0; k < Field.Flags.Length; k++)

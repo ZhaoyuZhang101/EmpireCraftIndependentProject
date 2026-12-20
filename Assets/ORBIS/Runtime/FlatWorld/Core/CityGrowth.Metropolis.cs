@@ -6,6 +6,14 @@ namespace Orbis.Flat
     public sealed partial class CityGrowth
     {
         CityPoint[] parkPerimeter;
+        const double CollectorPitch=115;
+
+        // Beyond the belt an inherited trade radial can acquire a local
+        // intersection and be classified as an avenue during finishing.
+        // The controlled carriageway and its ramps are never branch seeds.
+        static bool SuburbanFrontage(StreetEdge e) =>
+            e.Class==StreetClass.Expressway && e.Era<5 && !e.Bridge ||
+            e.Class==StreetClass.Arterial || e.Class==StreetClass.Street && e.Era==5;
 
         // The grid is sampled at 10 m, but a street end needs the exact curb.
         // Clip each surveyed avenue to the two intersections of the park
