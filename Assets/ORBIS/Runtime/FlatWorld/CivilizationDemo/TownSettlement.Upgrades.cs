@@ -21,7 +21,7 @@ namespace Orbis.Flat
             {
                 int population=Site?.Population??0;
                 if(population==0 || UnderSiegeBlockade)return 0;
-                if(UpgradeSchedule?.Funded==true)
+                if(UpgradeSchedule?.Funded==true || UsesPaidStreets && Completed==Lots.Length)
                     return MunicipalRoster(population);
                 return ConstructionShift(population);
             }
