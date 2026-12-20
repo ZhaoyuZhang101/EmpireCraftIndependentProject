@@ -94,21 +94,22 @@ namespace Orbis.Flat
             return distance < current ? distance : current;
         }
 
-        static void Chamfer(float[] dist, int n, float cell)
+        static void Chamfer(float[] dist, int n, float cell, int left, int right, int bottom, int top)
         {
             float d1 = cell, d2 = cell * 1.41421356f;
             for (int pass = 0; pass < 2; ++pass)
             {
                 int step = pass == 0 ? 1 : -1;
-                int first = pass == 0 ? 0 : n - 1, end = pass == 0 ? n : -1;
-                for (int j = first; j != end; j += step)
+                int first = pass == 0 ? left : right, end = (pass == 0 ? right : left) + step;
+                int row = pass == 0 ? bottom : top, stop = (pass == 0 ? top : bottom) + step;
+                for (int j = row; j != stop; j += step)
                 for (int i = first; i != end; i += step)
                 {
                     int k = j * n + i;
                     float sign = dist[k] > 0 ? 1f : -1f;
                     float v = dist[k] * sign;
                     if (i != first) v = Relax(v, dist[k - step], sign, d1);
-                    if (j != first)
+                    if (j != row)
                     {
                         int above = k - n * step;
                         v = Relax(v, dist[above], sign, d1);
@@ -284,7 +285,8 @@ namespace Orbis.Flat
                 double t = Math.Max(0, Math.Min(1, (grain.Sample(2, i, j) * .65 + grain.Sample(3, i, j) * .35 - .30) / .35));
                 return (int)(alpha * (.42 + .58 * t * t * (3 - 2 * t)));
             }
-            void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col, int alpha = 255, bool land = false, bool patchy = false, bool grading=false)
+            int soilLeft = size, soilRight = -1, soilBottom = size, soilTop = -1;
+            void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col, int alpha = 255, bool land = false, bool patchy = false, bool grading = false, bool markSoil = false)
             {
                 double y0 = double.MaxValue, y1 = double.MinValue;
                 double x0 = double.MaxValue, x1 = double.MinValue;
@@ -307,6 +309,14 @@ namespace Orbis.Flat
                     {
                         int lo = Math.Max(0, (int)Math.Ceiling((xs[n] - ox) / mpp - .5));
                         int hi = Math.Min(size - 1, (int)Math.Floor((xs[n + 1] - ox) / mpp - .5));
+                        if (markSoil)
+                        {
+                            if (lo > hi) continue;
+                            soilLeft = Math.Min(soilLeft, lo); soilRight = Math.Max(soilRight, hi);
+                            soilBottom = Math.Min(soilBottom, j); soilTop = Math.Max(soilTop, j);
+                            for (int i = lo; i <= hi; i++) img[(j * size + i) * 4 + 3] = (byte)alpha;
+                            continue;
+                        }
                         for (int i = lo; i <= hi; i++)
                         {
                             if (!land) Px(i, j, col, alpha);
@@ -649,7 +659,7 @@ namespace Orbis.Flat
                     CityLandmarkPlanner.AdaptedShop(lot.Buildings[0]));
 
             bool Country(CityLot lot)=>lot.UpgradeVillage??rural;
-            int blockAlpha = 246;
+            const int blockAlpha = 246;
             if(layout.UpgradeBlocks.Count>0)
             {
                 // Strip and compact an adjoining block over three shifts.
@@ -666,8 +676,29 @@ namespace Orbis.Flat
             if(city.Era<=1 && city.Site.Twins.Length>0)
                 foreach(var wall in city.Walls)
                     if(!wall.Demolished && wall.Twins.Length>0)Fill(wall.Outline,beaten,104,true,true);
-            foreach (var face in layout.Ground) Fill(face, veil, 240, true, true);
-            foreach (var block in layout.Blocks) if(layout.PaveBlock(block))Fill(block, veil, blockAlpha, true);
+            // The bare-soil faces and paved blocks have identical RGB at
+            // each pixel. Mark their coverage in alpha, then survey and
+            // tint each covered pixel once. A block (246) always replaces
+            // the patchy face beneath it (at most 240). Grading and twin
+            // walls can mix different colours, so keep the original order.
+            bool combineSoil = layout.UpgradeBlocks.Count == 0 && (city.Era > 1 || city.Site.Twins.Length == 0);
+            foreach (var face in layout.Ground) Fill(face, veil, 240, true, true, markSoil: combineSoil);
+            foreach (var block in layout.Blocks)
+                if (layout.PaveBlock(block)) Fill(block, veil, blockAlpha, true, markSoil: combineSoil);
+            if (combineSoil)
+            {
+                for (int j = soilBottom; j <= soilTop; j++)
+                for (int i = soilLeft; i <= soilRight; i++)
+                {
+                    int k = (j * size + i) * 4;
+                    int alpha = img[k + 3];
+                    if (alpha == 0) continue;
+                    if (!Open(i, j)) { img[k + 3] = 0; continue; }
+                    var colour = Worn(veil, i, j);
+                    img[k] = colour.Item1; img[k + 1] = colour.Item2; img[k + 2] = colour.Item3;
+                    if (alpha < blockAlpha) img[k + 3] = (byte)Patch(alpha, i, j);
+                }
+            }
             foreach (var lot in layout.Lots)
             {
                 if(Country(lot) && (lot.Zone==CityZone.Field || lot.Zone==CityZone.Park))CountryParcel(lot);
@@ -743,29 +774,54 @@ namespace Orbis.Flat
                 var sample = ArrayPool<double>.Shared.Rent(size);
                 try
                 {
-                    bool mixed = false;
+                    int left = m, right = -1, bottom = m, top = -1, occupied = 0;
                     for (int j = 0; j < m; j++)
-                    for (int i = 0; i < m; i++)
                     {
-                        bool on = img[(Math.Min(size - 1, j * ds + ds / 2) * size + Math.Min(size - 1, i * ds + ds / 2)) * 4 + 3] > 0;
-                        inside[j * m + i] = on ? 1e6f : -1e6f;
-                        mixed |= inside[j * m + i] != inside[0];
+                        int row = Math.Min(size - 1, j * ds + ds / 2) * size * 4 + 3;
+                        int first = m, last = -1;
+                        for (int i = 0; i < m; i++)
+                        {
+                            bool on = img[row + Math.Min(size - 1, i * ds + ds / 2) * 4] > 0;
+                            inside[j * m + i] = on ? 1e6f : -1e6f;
+                            if (!on) continue;
+                            if (first == m) first = i;
+                            last = i;
+                            occupied++;
+                        }
+                        if (last < 0) continue;
+                        left = Math.Min(left, first); right = Math.Max(right, last);
+                        bottom = Math.Min(bottom, j); top = j;
                     }
-                    if (mixed) Chamfer(inside, m, cell);
+                    bool mixed = occupied > 0 && occupied < m * m;
                     double rOut = Math.Max(10, Math.Min(42, (windowCentre.HasValue ? Extent(city) : halfExtent) * .036)), rIn = rOut * .55, ragged = rOut * .6;
+                    // A distance step costs at least one cell. Beyond this
+                    // border even the longest feather is invisible. Keep an
+                    // extra cell for interpolation and one for rounding.
+                    int pad = 2 + (int)Math.Ceiling(Math.Min(m, (rOut + ragged) / cell));
+                    left = Math.Max(0, left - pad); right = Math.Min(m - 1, right + pad);
+                    bottom = Math.Max(0, bottom - pad); top = Math.Min(m - 1, top + pad);
+                    if (mixed) Chamfer(inside, m, cell, left, right, bottom, top);
                     for (int i = 0; i < size; ++i)
                         sample[i] = Math.Max(0, Math.Min(m - 1.001, (i + .5) / ds - .5));
-                    for (int j = 0; mixed && j < size; j++)
+                    int endX = Math.Min(size, (right + 1) * ds), endY = Math.Min(size, (top + 1) * ds);
+                    for (int j = bottom * ds; mixed && j < endY; j++)
                     {
                         int j0 = (int)sample[j];
                         double ty = sample[j] - j0;
                         int lower = j0 * m, upper = Math.Min(m - 1, j0 + 1) * m;
-                        for (int i = 0; i < size; i++)
+                        for (int i = left * ds; i < endX; i++)
                         {
-                            int i0 = (int)sample[i], i1 = Math.Min(m - 1, i0 + 1);
-                            double tx = sample[i] - i0;
-                            double sd = (inside[lower + i0] * (1 - tx) + inside[lower + i1] * tx) * (1 - ty)
-                                + (inside[upper + i0] * (1 - tx) + inside[upper + i1] * tx) * ty;
+                            // The last row and column use the clamped
+                            // fractional coordinate even at native resolution.
+                            double sd;
+                            if (ds == 1 && i + 1 < size && j + 1 < size) sd = inside[lower + i];
+                            else
+                            {
+                                int i0 = (int)sample[i], i1 = Math.Min(m - 1, i0 + 1);
+                                double tx = sample[i] - i0;
+                                sd = (inside[lower + i0] * (1 - tx) + inside[lower + i1] * tx) * (1 - ty)
+                                    + (inside[upper + i0] * (1 - tx) + inside[upper + i1] * tx) * ty;
+                            }
                             if (sd > rIn + ragged || sd < -rOut - ragged) continue;
                             double noise = (grain.Sample(4, i, j) * .68 + grain.Sample(5, i, j) * .32 - .5) * 2 * ragged;
                             double t = Math.Max(0, Math.Min(1, (sd + noise + rOut) / (rIn + rOut))), f = t * t * (3 - 2 * t);
