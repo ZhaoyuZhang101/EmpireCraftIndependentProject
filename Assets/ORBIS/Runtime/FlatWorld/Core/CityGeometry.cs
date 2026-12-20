@@ -42,22 +42,24 @@ namespace Orbis.Flat
         // Proper intersection of p->p2 with q->q2. t along p, u along q.
         public static bool Intersect(CityPoint p, CityPoint p2, CityPoint q, CityPoint q2, out double t, out double u)
         {
-            CityPoint r = p2 - p, s = q2 - q;
-            double den = CityPoint.Cross(r, s);
+            // Keep the cross products scalar in the inner street-growth loop.
+            double rx=p2.X-p.X, ry=p2.Y-p.Y, sx=q2.X-q.X, sy=q2.Y-q.Y;
+            double den=rx*sy-ry*sx;
             t = u = 0;
             if (Math.Abs(den) < 1e-12) return false;
-            CityPoint qp = q - p;
-            t = CityPoint.Cross(qp, s) / den;
-            u = CityPoint.Cross(qp, r) / den;
+            double dx=q.X-p.X, dy=q.Y-p.Y;
+            t=(dx*sy-dy*sx)/den;
+            u=(dx*ry-dy*rx)/den;
             return t >= 0 && t <= 1 && u >= 0 && u <= 1;
         }
 
         public static double SegmentDistance(CityPoint p, CityPoint a, CityPoint b, out double t)
         {
-            CityPoint ab = b - a;
-            double l2 = CityPoint.Dot(ab, ab);
-            t = l2 < 1e-12 ? 0 : Math.Max(0, Math.Min(1, CityPoint.Dot(p - a, ab) / l2));
-            return CityPoint.Distance(p, a + ab * t);
+            double x=b.X-a.X, y=b.Y-a.Y;
+            double l2=x*x+y*y;
+            t=l2<1e-12 ? 0 : Math.Max(0,Math.Min(1,((p.X-a.X)*x+(p.Y-a.Y)*y)/l2));
+            double dx=p.X-(a.X+x*t), dy=p.Y-(a.Y+y*t);
+            return Math.Sqrt(dx*dx+dy*dy);
         }
 
         // A paved span is a capsule. The shortest separation may involve a street tip

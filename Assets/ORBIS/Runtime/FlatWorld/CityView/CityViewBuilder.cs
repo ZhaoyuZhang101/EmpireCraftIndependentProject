@@ -9,7 +9,7 @@ namespace Orbis.Flat
     // One city metre is the same length as one metre of an outdoor worker.
     // The site fixes the local chart, including longitude contraction. Neighbours
     // and the dry shoreline change which streets fit, never the actor scale.
-    internal sealed partial class CityViewTerrain : ICityCoastalGround
+    internal sealed partial class CityViewTerrain : ICityCoastalGround, ICityDryGround
     {
         public const float TownMetresPerCityMetre = 1;
         public const double Cell = 40;
@@ -51,6 +51,14 @@ namespace Orbis.Flat
             public byte Sample(double x,double y)
             {
                 double fx=(x+Half)/Pitch-.5,fy=(y+Half)/Pitch-.5;
+                // Interior cells bypass clamping when the four neighbours
+                // already agree. Retain the original vote at every boundary.
+                if(fx>=0 && fy>=0 && fx<N-1 && fy<N-1)
+                {
+                    int k=(int)fy*N+(int)fx;
+                    byte kind=Kind[k];
+                    if(kind==Kind[k+1] && kind==Kind[k+N] && kind==Kind[k+N+1])return kind;
+                }
                 int a=(int)Math.Floor(fx),b=(int)Math.Floor(fy);
                 double tx=fx-a,ty=fy-b;
                 int i0=Math.Clamp(a,0,N-1), i1=Math.Clamp(a+1,0,N-1);
@@ -192,6 +200,7 @@ namespace Orbis.Flat
                 if(r<bands[k].Half-bands[k].Pitch*.5) return bands[k].Sample(x,y);
             return bands[0].Sample(x,y);
         }
+        public bool IsDry(double x,double y) => Ground(x,y)==Dry;
         public bool IsWater(double x,double y) => Ground(x,y) is Sea or River;
         public bool IsSea(double x,double y) => Ground(x,y)==Sea;
         public bool IsSteep(double x,double y) => Ground(x,y) is Slope or Occupied;

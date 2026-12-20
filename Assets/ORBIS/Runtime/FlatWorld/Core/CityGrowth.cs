@@ -913,7 +913,14 @@ namespace Orbis.Flat
         bool OnPolyline(List<CityPoint> line, CityPoint p)
         {
             if (line == null) return false;
-            for (int i = 0; i < line.Count; i++) if (CityGeometry.SegmentDistance(p, line[i], line[(i + 1) % line.Count], out _) < .5) return true;
+            double left=p.X-.5,right=p.X+.5,bottom=p.Y-.5,top=p.Y+.5;
+            for(int i=0;i<line.Count;i++)
+            {
+                var a=line[i];var b=line[(i+1)%line.Count];
+                if(a.X<left && b.X<left || a.X>right && b.X>right ||
+                   a.Y<bottom && b.Y<bottom || a.Y>top && b.Y>top)continue;
+                if(CityGeometry.SegmentDistance(p,a,b,out _)<.5)return true;
+            }
             return false;
         }
 

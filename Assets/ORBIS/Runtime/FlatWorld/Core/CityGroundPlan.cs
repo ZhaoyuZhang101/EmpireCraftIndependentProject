@@ -10,6 +10,13 @@ namespace Orbis.Flat
         bool StopRoad(double x, double y);
     }
 
+    // Terrain that can classify a point once for the combined water and
+    // slope test. Other surveys retain their separate checks.
+    public interface ICityDryGround : ICityTerrain
+    {
+        bool IsDry(double x,double y);
+    }
+
     public sealed partial class CityGrowth
     {
         bool terrainBound;
@@ -17,7 +24,9 @@ namespace Orbis.Flat
         bool Dry(CityPoint p)
         {
             var t=Site.Terrain;
-            return Field.Inside(p) && (t==null || !(t.IsWater(p.X,p.Y) || t.IsSteep(p.X,p.Y)));
+            if(!Field.Inside(p))return false;
+            return t is ICityDryGround land ? land.IsDry(p.X,p.Y) :
+                t==null || !(t.IsWater(p.X,p.Y) || t.IsSteep(p.X,p.Y));
         }
 
         static readonly CityPoint[] clearanceRays=Array.ConvertAll(new[]{0,1,2,3,4,5,6,7},

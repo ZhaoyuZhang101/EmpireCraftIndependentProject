@@ -292,14 +292,30 @@ namespace Orbis.Flat
         public static bool OnWall(CityGrowth city, IReadOnlyList<CityPoint> fp)
         {
             if(city.StandingMasonry?.Occupies(fp)==true)return true;
+            bool bounded=false;
+            double left=double.MaxValue,right=double.MinValue,bottom=double.MaxValue,top=double.MinValue;
             foreach (var wall in city.Walls)
             {
                 if (wall.Demolished || wall.Outline == null) continue;
+                // A wall outside the footprint's padded bounds can neither
+                // cross an edge nor approach any corner or wall endpoint.
+                if(!bounded)
+                {
+                    for(int k=0;k<fp.Count;k++)
+                    {
+                        var p=fp[k];
+                        left=Math.Min(left,p.X);right=Math.Max(right,p.X);
+                        bottom=Math.Min(bottom,p.Y);top=Math.Max(top,p.Y);
+                    }
+                    bounded=true;
+                }
                 double clear = WallClearance(wall);
+                double x0=left-clear,x1=right+clear,y0=bottom-clear,y1=top+clear;
                 for (int i = 0; i < wall.Outline.Count; i++)
                 {
                     CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
-                    foreach (var p in fp) if (CityGeometry.SegmentDistance(p, a, b, out _) < clear) return true;
+                    if(a.X<x0 && b.X<x0 || a.X>x1 && b.X>x1 || a.Y<y0 && b.Y<y0 || a.Y>y1 && b.Y>y1)continue;
+                    for(int k=0;k<fp.Count;k++) if (CityGeometry.SegmentDistance(fp[k], a, b, out _) < clear) return true;
                     for (int k = 0; k < fp.Count; k++)
                         if (CityGeometry.Intersect(a, b, fp[k], fp[(k + 1) % fp.Count], out _, out _)) return true;
                     for(int k=0;k<fp.Count;k++)
