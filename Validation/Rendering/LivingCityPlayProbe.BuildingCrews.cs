@@ -66,6 +66,35 @@ namespace Orbis.Flat
             Report($"WORKS meshes={meshes} build and removal sections=9");
         }
 
+        static (TownSettlement town,long job,int lot,int[] hands,int wood,float work) eveningCrew;
+        static double nextNoon;
+
+        // A noon-to-noon skip can complete this workshop and contract
+        // the next house. Follow the same invoice across the closing
+        // and opening shifts, with the ordinary background clock running.
+        static double UntilLastShift()
+        {
+            double noon=app.CalendarDay;
+            nextNoon=noon+1;
+            return TownSettlement.DaylightDays(noon,noon+.5,site.Location.Longitude,
+                site.Location.Latitude)-.042;
+        }
+
+        static int[] CrewIds(LivingCitySurface layer,CityBuilding lot) =>
+            Enumerable.Range(0,3).Select(i=>layer.CrewAt(lot,i)?.Person.Id??-1).ToArray();
+
+        static void CheckOvernightCrew(TownSettlement state,LivingCitySurface layer,CityBuilding lot)
+        {
+            var ids=CrewIds(layer,lot);
+            Check(state.TryConstructionOrder(lot,out long job,out int hands,out _,out _,out _) &&
+                state.PioneerLotFunded && hands==3 && ids.All(id=>id>=0) &&
+                ids.Distinct().Count()==3 && state.Completed==lot.ContractIndex,"evening contract");
+            eveningCrew=(state,job,lot.ContractIndex,ids,
+                FlatHarvestResources.Of(app.World).CityStock(site.City.Id).Wood,state.Current.Done);
+            Report($"CREW CLOSE day={app.CalendarDay:F4} lot={eveningCrew.lot} work={eveningCrew.work:F3} "+
+                $"job={job} workers={string.Join(",",ids)} wood={eveningCrew.wood}");
+        }
+
         static async Task CheckBuildingCrews()
         {
             CheckBuildingSections();
@@ -74,16 +103,37 @@ namespace Orbis.Flat
             await CheckBuilders();
             var layer=demo.Streets;
             var town=layer.Town;
-            app.World.Day+=.5;
+            var depot=FlatHarvestResources.Of(app.World).CityStock(site.City.Id);
+            void CheckShift(string period)
+            {
+                Report($"CREW {period} day={app.CalendarDay:F4} night={town.IsNight} sameTown={town==eveningCrew.town} "+
+                    $"lot={town.Completed} funded={town.PioneerLotFunded} work={town.Current?.Done:F3} "+
+                    $"paid={layer.Plan.City.Contracts?.Active} wood={depot.Wood} drawn={layer.BuildersDrawn}");
+                Check(layer.Town==town && town==eveningCrew.town && town.Completed==eveningCrew.lot &&
+                    town.PioneerLotFunded && depot.Wood==eveningCrew.wood,"changed invoice at "+period);
+            }
+            CheckShift("NIGHT");
+            float duskWork=town.Current.Done;
+            app.World.Day+=.035;
+            await Frames(30);
+            Check(town.IsNight && layer.BuildersDrawn==0 && town.Current.Done==duskWork &&
+                duskWork>eveningCrew.work,"night work or no last daylight shift");
+            double sunrise=nextNoon-TownSettlement.DaylightDays(nextNoon-.5,nextNoon,
+                site.Location.Longitude,site.Location.Latitude);
+            app.World.Day+=sunrise+.064-app.CalendarDay;
+            await Frames(30);
+            CheckShift("MORNING");
+            Check(town.Current.Done>duskWork,"no work after sunrise");
             await Wait(()=>!town.IsNight && layer.BuildersDrawn>0,"return of the paid crew",30);
-            var lot=layer.Plan.City.Frontages.First(b=>b.Construction>0);
+            var lot=layer.Plan.City.Frontages.Single(b=>b.Construction>0 && b.ContractIndex==eveningCrew.lot);
             var at=new Vector2((float)lot.Centre.X,(float)lot.Centre.Y);
             float angle=Mathf.PI*2/app.World.Width;
             float scale=angle/site.Scale;
             await CentreOn(site.Offset(at),scale*31);
             await Wait(()=>layer.BuildersDrawn==3,"full paid apron",30);
             Check(town.TryConstructionOrder(lot,out var job,out var assigned,out var progress,out _,out _) &&
-                assigned==3,"unfunded or unmatched crew");
+                assigned==3 && job==eveningCrew.job && CrewIds(layer,lot).SequenceEqual(eveningCrew.hands),
+                "wrong contract or workers after sunrise");
             string Roster()
             {
                 var names=Enumerable.Range(0,3).Select(i=>layer.CrewAt(lot,i)).ToArray();
