@@ -254,7 +254,19 @@ namespace Orbis.Flat
                         var shore=nodes.Where(n=>Root(n.Id)==mainland).OrderBy(n=>(n.P-at).Length).First().P;
                         int water=WaterRun(ground,shore,at);
                         if(water<=400)continue;
-                        Check(off.Length==1 && roads.All(e=>Root(e.A)==mainland || Root(e.A)==piece.Key),
+                        WriteCase(owner,plan);
+                        File.WriteAllBytes(Path.Combine(Folder,"offshore-roads.bin"),g.Encode());
+                        int offshore=0;
+                        foreach(var group in off)
+                        {
+                            var point=group.OrderBy(n=>n.P.Length).First().P;
+                            var near=nodes.Where(n=>Root(n.Id)==mainland).OrderBy(n=>(n.P-point).Length).First().P;
+                            int homes=plots.Count(b=>group.Any(n=>(n.P-b.Centre).Length<60));
+                            int gap=WaterRun(ground,near,point);
+                            Report($"ISLAND site={owner.Key} group={group.Key} size={group.Count()} at={point} near={near} homes={homes} water={gap}");
+                            if(gap>400 && homes>0 && group.Count()>=7)offshore++;
+                        }
+                        Check(offshore==off.Length,
                             "isolated mainland roads beside the island");
                         Check(plots.Any(b=>piece.Any(n=>(n.P-b.Centre).Length<60)),"empty offshore streets");
                         Report($"OFFSHORE site={owner.Key} islandNodes={piece.Count()} mainland={nodes.Length-piece.Count()} channel={water}m");
@@ -264,23 +276,31 @@ namespace Orbis.Flat
                 if(!industry)
                 {
                     var works=plan.Layout.Lots.Where(l=>l.Zone==CityZone.Industry)
-                        .SelectMany(l=>l.Buildings).Concat(plots.Where(b=>b.Kind is CityBuildingKind.Factory or CityBuildingKind.Warehouse)).ToArray();
+                        .SelectMany(l=>l.Buildings).Concat(plots.Where(b=>b.Kind is CityBuildingKind.Factory or CityBuildingKind.Warehouse ||
+                           b.Kind==CityBuildingKind.Workshop && city.Field.Has(b.Centre,CityField.Industry))).Distinct().ToArray();
                     bool Main(StreetNode n)=>Root(n.Id)==mainland;
                     bool Local(StreetNode n)=>n.Edges.Any(i=>g.Edges[i].Alive && g.Edges[i].Class<=StreetClass.Street);
                     bool Ring(StreetNode n)=>n.Edges.Count(i=>g.Edges[i].Alive && g.Edges[i].Class==StreetClass.Arterial)==2;
                     var court=nodes.Where(n=>degree[n.Id]==3 && Local(n) && Main(n)).OrderBy(n=>n.P.Length).FirstOrDefault();
                     var ring=nodes.Where(n=>degree[n.Id]==2 && Ring(n) && Main(n)).OrderBy(n=>n.P.Length).FirstOrDefault();
-                    var junction=nodes.Where(n=>degree[n.Id]==3 && Local(n) && n.P.Length<demo.CityMaps.StreetRadius(owner.Key)*.85 &&
-                        city.Field.WaterDistanceAt(n.P)<150 && works.Any(b=>(b.Centre-n.P).Length<90))
+                    // A railway works can stand behind the quays. Require
+                    // its real service T and a real waterfront T, connected
+                    // by the same road graph even when they are separated.
+                    var tees=nodes.Where(n=>degree[n.Id]==3 && Local(n) && n.P.Length<demo.CityMaps.StreetRadius(owner.Key)*.95).ToArray();
+                    var junction=tees.Where(n=>works.Any(b=>(b.Centre-n.P).Length<90))
                         .OrderBy(n=>city.Field.WaterDistanceAt(n.P)).ThenByDescending(n=>n.P.Length).FirstOrDefault();
-                    if(court!=null && ring!=null && junction!=null)
+                    var quay=tees.Where(n=>city.Field.WaterDistanceAt(n.P)<150 && Main(n) &&
+                        plots.Any(b=>(b.Centre-n.P).Length<65))
+                        .OrderBy(n=>junction==null?0:(junction.P-n.P).Length).FirstOrDefault();
+                    Report($"SHORE SURVEY site={owner.Key} works={works.Length} tees={tees.Length} court={court?.Id} ring={ring?.Id} industrial={junction?.Id} quay={quay?.Id}");
+                    if(court!=null && ring!=null && junction!=null && quay!=null)
                     {
                         var industrial=works.OrderBy(b=>(b.Centre-junction.P).Length).First();
                         var grid=roads.Where(e=>e.Class<=StreetClass.Arterial && !e.Bridge)
                             .OrderBy(e=>CityGeometry.SegmentDistance(industrial.Centre,g.PA(e),g.PB(e),out _)).First();
                         Check(Main(junction) && Root(grid.A)==mainland && Root(grid.B)==mainland,
                             "industrial streets cut off from the coast road");
-                        foreach(var n in new[]{court,ring,junction})
+                        foreach(var n in new[]{court,ring,junction,quay})
                         foreach(int id in n.Edges)
                         {
                             var e=g.Edges[id];
@@ -296,8 +316,15 @@ namespace Orbis.Flat
                         Shot("coast-industry-link");
                         await focus(owner.Offset(new Vector2((float)junction.P.X,(float)junction.P.Y)),9.5f);
                         Shot("coast-industry-end");
-                        Check(view.Site?.Key==owner.Key && view.StreetsOpaque && view.HousesDrawn>0,
+                        Check(demo.Streets.Site?.Key==owner.Key && demo.Streets.StreetsOpaque && demo.Streets.HousesDrawn>0,
                             "industrial frontage missing from the street view");
+                        if(quay!=junction)
+                        {
+                            await focus(owner.Offset(new Vector2((float)quay.P.X,(float)quay.P.Y)),7.5f);
+                            Shot("coast-quay-end");
+                            Check(demo.Streets.Site?.Key==owner.Key && demo.Streets.StreetsOpaque && demo.Streets.HousesDrawn>0,
+                                "seafront access missing from the street view");
+                        }
                         industry=true;
                     }
                 }

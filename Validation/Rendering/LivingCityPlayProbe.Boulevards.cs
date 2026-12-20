@@ -3,18 +3,98 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class CityViewTerrain
+    {
+        // Read the same locally recorded bands as WriteCase. Loading a
+        // later campaign cannot restore an older assignment of town keys.
+        internal static CityGrowth ReadCurtain66(string path)
+        {
+            using var input=new BinaryReader(File.OpenRead(path));
+            if(input.ReadInt32()!=0x43525631)throw new InvalidDataException("coastal survey format");
+            var site=new CitySite{Seed=input.ReadUInt64(),HalfExtent=input.ReadDouble(),
+                FoundingScale=input.ReadDouble(),IsCapital=input.ReadBoolean(),Form=(CityForm)input.ReadByte(),
+                RuralStage=input.ReadInt32(),Trade=(CountryTrade)input.ReadInt32()};
+            if(site.Seed!=15487681753899510473UL || site.Form!=CityForm.Radial || site.HalfExtent!=3600)
+                throw new InvalidDataException("expected the original radial coastal #66");
+            var chart=new CityViewTerrain(site.HalfExtent,null,null);
+            if(input.ReadInt32()!=chart.bands.Length)throw new InvalidDataException("coastal survey bands");
+            foreach(var band in chart.bands)
+            {
+                if(input.ReadInt32()!=band.N || input.ReadDouble()!=band.Half || input.ReadDouble()!=band.Pitch ||
+                    input.Read(band.Kind,0,band.Kind.Length)!=band.Kind.Length)
+                    throw new InvalidDataException("coastal survey scale");
+            }
+            site.Terrain=chart;
+            int trunks=input.ReadInt32();
+            if(trunks<1 || trunks>256)throw new InvalidDataException("coastal survey trunks");
+            for(int i=0;i<trunks;i++)
+            {
+                int n=input.ReadInt32();
+                if(n<1 || n>2000)throw new InvalidDataException("coastal survey road count");
+                var line=new CityPoint[n];
+                for(int j=0;j<n;j++)line[j]=new CityPoint(input.ReadDouble(),input.ReadDouble());
+                site.Trunks.Add(line);
+            }
+            var city=new CityGrowth(site);
+            int calls=input.ReadInt32();
+            if(calls<1 || calls>256)throw new InvalidDataException("coastal survey stages");
+            for(int i=0;i<calls;i++)
+            {
+                int era=input.ReadInt32(),population=input.ReadInt32();
+                if(era>2)break;
+                city.Grow(era,population);
+            }
+            if(city.Era!=2)throw new InvalidDataException("missing coastal walled stage");
+            return city;
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         // Preserve the exact pre-expansion coastal district even when a
         // new campaign assigns the same key to an inland settlement.
         static async Task CheckCurtain66()
         {
+            string chart=Environment.GetEnvironmentVariable("ORBIS_QA_TERRAIN66");
+            if(!string.IsNullOrWhiteSpace(chart))
+            {
+                var city=CityViewTerrain.ReadCurtain66(chart);
+                var layout=CityLayout.Build(city);layout.FinishApproaches(city);
+                var ring=CityStreetWallPlan.Build(city).Single(r=>r.Rank==0);
+                Check(ring.Portals.Any(p=>(p.Centre-new CityPoint(255.85,-453.04)).Length<1) &&
+                    city.Core.Count>120 && ring.Spans.Count>120,"changed coastal district in archived chart");
+                int samples=0,wet=0;
+                var ground=city.Site.Terrain;
+                foreach(var s in ring.Spans)
+                {
+                    int count=2*Math.Max(1,(int)Math.Ceiling(s.Length*4));
+                    for(int i=0;i<=count;i++)
+                    {
+                        var p=CityPoint.Lerp(s.A,s.B,(double)i/count);
+                        samples++;
+                        if(ground.IsWater(p.X,p.Y) || ground.IsSteep(p.X,p.Y))wet++;
+                    }
+                }
+                Report($"CURTAIN66 archived chart seed={city.Site.Seed} core={city.Core.Count} spans={ring.Spans.Count} portals={ring.Portals.Count} samples={samples} obstructed={wet}");
+                const int size=960;
+                var map=CityMapRaster.Render(city,layout,size,48,true,windowCentre:new CityPoint(-46.75,-123.96));
+                var image=new Texture2D(size,size,TextureFormat.RGBA32,false,false);
+                try
+                {
+                    image.LoadRawTextureData(map);image.Apply();
+                    File.WriteAllBytes(Path.Combine(Folder,"legacy-curtain-66-map.png"),image.EncodeToPNG());
+                }
+                finally{UnityEngine.Object.Destroy(image);}
+                Check(wet==0,"the recorded crest clips the original #66 inlet");
+                return;
+            }
             await RestoreCampaign(Environment.GetEnvironmentVariable("ORBIS_QA_SLOT"),false);
             var catalog=new TownSiteCatalog(demo.Empire);catalog.Refresh();
             site=catalog.Sites.Single(s=>s.Key==66);
