@@ -116,7 +116,7 @@ namespace Orbis.Flat
                             error=Math.Min(error,CityGeometry.SegmentDistance(mark.At,line.Points[i-1],line.Points[i],out _));
                     gap=Math.Max(gap,error);
                     var pt=win.WindowView.Pixel(mark.At);
-                    Report($"MOTION {RegionalPassengerService.Number(mark.Run)} fraction={mark.Run.Progress:F3} pt={pt} tunnel={mark.Underground} off={error:F3}m");
+                    Report($"MOTION {RegionalPassengerService.Number(mark.Run)} fraction={mark.Run.Progress:F3} pt={pt} scale={win.WindowView.Scale:F4} centre={win.WindowView.Centre} tunnel={mark.Underground} off={error:F3}m");
                     Check(pt.X>=0 && pt.Y>=0 && pt.X<win.WindowView.Width && pt.Y<win.WindowView.Height &&
                         mark.Along.Length>.99,"unlocatable locomotive");
                     if(mark.Underground)tunnels++;
@@ -132,6 +132,7 @@ namespace Orbis.Flat
                         await Wait(()=>Math.Abs(townState.GameDay-chosen)<1e-7 &&
                             Math.Abs(townState.DevelopmentDay-chosen)<1e-7,"town clock catch-up",15);
                         var paused=townState.CaptureWork();
+                        var frame=win.WindowView;
                         double motion=0;
                         int missing=0,prints=win.Printed;
                         for(int tick=0;tick<64;tick++)
@@ -147,6 +148,8 @@ namespace Orbis.Flat
                         Check(app.CalendarDay==chosen && paused.SequenceEqual(townState.CaptureWork()),
                             "train animation advanced paused settlement");
                         Check(missing==0 && motion<1e-6,"paused timetable moved or disappeared");
+                        Check(Math.Abs(win.WindowView.Scale-frame.Scale)<1e-6 &&
+                            (win.WindowView.Centre-frame.Centre).Length<.01,"opposite pans changed the regional view");
                         printed+=win.Printed-prints;
                     }
                     count++;

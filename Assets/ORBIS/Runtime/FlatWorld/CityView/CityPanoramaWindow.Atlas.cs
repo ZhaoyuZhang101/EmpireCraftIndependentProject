@@ -100,7 +100,10 @@ namespace EmpireCraft.UI
         CityMapViewport Clamped(CityMapViewport proposed)
         {
             double bound=site?.HalfExtent??CityViewTerrain.MapHalfExtent;
-            if(IsCurrent && connectedBound>bound)bound=connectedBound;
+            // A pending facility refresh keeps the printed chart in use.
+            // A small drag must not snap the camera back to the city while
+            // the same timetable and its trains are still interactive.
+            if(LiveRail && connectedBound>bound)bound=connectedBound;
             double min=Math.Max(.035,Math.Max(proposed.Width,proposed.Height)*.45/bound);
             var c=proposed.Centre;
             return new CityMapViewport(new CityPoint(Math.Clamp(c.X,-bound,bound),Math.Clamp(c.Y,-bound,bound)),
@@ -112,7 +115,7 @@ namespace EmpireCraft.UI
         // this exact edition. Distant services never enlarge the pan bounds.
         void RevealConnectingStations()
         {
-            if(!IsCurrent || paper==null || focusSite==null || printedTraffic==null)return;
+            if(!LiveRail || focusSite==null || printedTraffic==null)return;
             int from=focusSite.Key;
             foreach(var station in paper.Stations)
             {
