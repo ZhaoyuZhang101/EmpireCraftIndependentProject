@@ -13,10 +13,13 @@ namespace Orbis.Flat
         const double Nose=MedianWidth*.5, Margin=Nose+Pitch*.5;
         public readonly struct Seat
         {
-            public readonly double Metres,Half,NominalSpan;
+            // The transverse and longitudinal components of one half of
+            // the cap. The second column is symmetric about the guideway.
+            public readonly double Metres,Half,NominalSpan,Skew;
             public bool Portal=>Half>0;
-            internal Seat(double at,double half,double nominal=25)
-            {Metres=at;Half=half;NominalSpan=nominal;}
+            internal Seat(double at,double half,double nominal=25,double skew=0)
+            {Metres=at;Half=half;NominalSpan=nominal;Skew=skew;}
+            public CityPoint Wing(CityPoint tangent)=>tangent.Perp*Half+tangent*Skew;
         }
 
         public readonly Seat[] Seats;
@@ -35,13 +38,21 @@ namespace Orbis.Flat
             var stops=new List<(CityPoint a,CityPoint b)>();
 
             // Reuse the same corridor for adjacent samples, including BOTH
-            // outer walks. Querying the graph for each half-metre creates
-            // thousands of iterator/HashSet pairs on every camera pan.
+            // outer walks. Reuse the edge query across 64 samples. For a
+            // curved alignment bound intermediate stations too. Each centre
+            // is at most 4 m from a sample here. Even the longest skew wing
+            // is under 18 m, before adding a road or zebra exclusion zone.
             void Neighbourhood(double d)
             {
-                var a=line.At(d);var b=line.At(d+32);
+                var a=line.At(d);var b=a;
+                for(int step=8;step<=32;step+=8)
+                {
+                    var p=line.At(d+step);
+                    a=new CityPoint(Math.Min(a.X,p.X),Math.Min(a.Y,p.Y));
+                    b=new CityPoint(Math.Max(b.X,p.X),Math.Max(b.Y,p.Y));
+                }
                 district.Clear();
-                foreach(int id in graph.EdgesNear(a,b,36))district.Add(graph.Edges[id]);
+                foreach(int id in graph.EdgesNear(a,b,40))district.Add(graph.Edges[id]);
                 Near(crossings,stripes);Near(bars,stops);
 
                 void Near(List<(CityPoint a,CityPoint b)> source,List<(CityPoint a,CityPoint b)> dest)
@@ -50,10 +61,10 @@ namespace Orbis.Flat
                     if(source==null)return;
                     foreach(var pair in source)
                     {
-                        if(Math.Max(pair.a.X,pair.b.X)<Math.Min(a.X,b.X)-27 ||
-                           Math.Max(pair.a.Y,pair.b.Y)<Math.Min(a.Y,b.Y)-27 ||
-                           Math.Min(pair.a.X,pair.b.X)>Math.Max(a.X,b.X)+27 ||
-                           Math.Min(pair.a.Y,pair.b.Y)>Math.Max(a.Y,b.Y)+27)continue;
+                        if(Math.Max(pair.a.X,pair.b.X)<a.X-29 ||
+                           Math.Max(pair.a.Y,pair.b.Y)<a.Y-29 ||
+                           Math.Min(pair.a.X,pair.b.X)>b.X+29 ||
+                           Math.Min(pair.a.Y,pair.b.Y)>b.Y+29)continue;
                         dest.Add(pair);
                     }
                 }
@@ -61,7 +72,7 @@ namespace Orbis.Flat
 
             bool Dry(CityPoint p)=>!graph.Blocked(p.X,p.Y) && !graph.Water(p.X,p.Y);
 
-            bool Anchor(CityPoint p,CityPoint tangent,bool median)
+            bool Anchor(CityPoint p,CityPoint tangent,bool median,bool outside=false)
             {
                 // The round plinth fits the 1.35 m bed. Its furthest point
                 // is .585 m from the axis even on an oblique crossing.
@@ -83,6 +94,7 @@ namespace Orbis.Flat
                     if(!edge.Bridge && edge.Class==StreetClass.Arterial &&
                         Math.Abs(CityPoint.Dot((b-a).Normalized,tangent))>.925)
                     {
+                        if(outside && distance<road+FootRadius)return false;
                         if(distance<=(median?.85:road+1.6))avenue=true;
                         continue;
                     }
@@ -120,86 +132,127 @@ namespace Orbis.Flat
                 begin=-1;
             }
 
-            double portal=road+.42;
-            var candidates=new List<Seat>(n);
-            var offsets=new List<double>(n);
-            int anchor=0;
-            for(int i=0;i<=n;i++)
-            {
-                double d=i*Pitch;
-                if(i%64==0)Neighbourhood(d);
-                if(d<.75 || line.Length-d<.75)continue;
-                var p=line.At(d);var tangent=line.Along(d);
-                bool central=raised[i] && Anchor(p,tangent,false);
-                if(!central)
-                {
-                    var wing=tangent.Perp*portal;
-                    if(!Anchor(p-wing,tangent,false) || !Anchor(p+wing,tangent,false))continue;
-                }
-                while(anchor+1<line.Supports.Count && d>(line.Supports[anchor]+line.Supports[anchor+1])*.5)anchor++;
-                offsets.Add(line.Supports.Count>0?Math.Abs(d-line.Supports[anchor]):0);
-                candidates.Add(new Seat(d,central?0:portal));
-            }
-
-            // A greedy slide can strand the next support in an exit. First
-            // try one girder family on the whole line. Where the available
-            // land between two wide crossings is shorter than a long beam,
-            // specify crossing girders and standard 25 m approach girders.
-            // The obstruction defines the stock BEFORE solving the spans.
-            var corridor=new int[candidates.Count];
-            for(int i=1;i<candidates.Count;i++)
-                corridor[i]=corridor[i-1]+(candidates[i].Metres-candidates[i-1].Metres>22?1:0);
+            // Keep the complete circular base outside the paved width.
+            double portal=road+.62;
             double best=double.PositiveInfinity,nominal=0;
             var chain=new List<Seat>();
-            var costs=new double[candidates.Count];
-            var parent=new int[candidates.Count];
-            foreach(double target in new[]{25.0,28,31,33,35.9})
-            {
-                Solve(target,false);
-                if(best<1000)break;
-            }
-            if(best>=1000)Solve(35.9,true);
+            var candidates=new List<Seat>(n);
+            var offsets=new List<double>(n);
+            Search(false);
+            if(chain.Count==0)Search(true);
+            chain.Reverse();
+            return new CityLightRailPiers(chain.ToArray(),medians.ToArray(),nominal);
 
-            void Solve(double target,bool mixed)
+            void Search(bool oblique)
             {
-                double max=target*1.28;
-                double Stock(int a,int b)=>mixed && (a<0 || corridor[a]==corridor[b])?25:target;
-                int low=0;
-                for(int i=0;i<candidates.Count;i++)
+                // Staggered side roads can leave no pair of open walks
+                // at the same chainage. Only then try a skew portal, in
+                // half-metre steps up to 11.5 m fore and aft. Cache the
+                // unavailable feet along straight sections for this pass.
+                var blocked=oblique?new byte[n+1]:null;
+                candidates.Clear();offsets.Clear();
+                int anchor=0;
+                for(int i=0;i<=n;i++)
                 {
-                    double d=candidates[i].Metres;
-                    double cost=d<=9?Math.Abs(3-d):double.PositiveInfinity;
-                    int previous=-1;
-                    while(low<i && d-candidates[low].Metres>max)low++;
-                    for(int j=low;j<i;j++)
+                    double d=i*Pitch;
+                    if(i%64==0)Neighbourhood(d);
+                    if(d<.75 || line.Length-d<.75)continue;
+                    var p=line.At(d);var tangent=line.Along(d);
+                    var seat=new Seat(d,0);
+                    if(!(raised[i] && Anchor(p,tangent,false)) && !TryPortal(i,p,tangent,out seat))continue;
+                    while(anchor+1<line.Supports.Count && d>(line.Supports[anchor]+line.Supports[anchor+1])*.5)anchor++;
+                    offsets.Add(line.Supports.Count>0?Math.Abs(d-line.Supports[anchor]):0);
+                    candidates.Add(seat);
+                }
+
+                bool TryPortal(int index,CityPoint p,CityPoint axis,out Seat seat)
+                {
+                    for(int k=0;k<=(oblique?46:0);k++)
                     {
-                        double span=d-candidates[j].Metres;
-                        if(span<.78*25)break;
-                        double stock=Stock(j,i);
-                        if(span<.78*stock || span>1.28*stock)continue;
-                        double drift=(span-stock)/stock;
-                        double score=costs[j]+drift*drift*20;
-                        if(score>=cost)continue;
-                        cost=score;previous=j;
+                        int shift=((k+1)/2)*(k%2==1?1:-1);
+                        for(int w=0;w<(oblique?3:1);w++)
+                        {
+                            seat=new Seat(index*Pitch,portal+w*.44,skew:shift*Pitch);
+                            var wing=seat.Wing(axis);
+                            if(Clear(p-wing,index-shift,w) && Clear(p+wing,index+shift,w+3))return true;
+                        }
                     }
-                    parent[i]=previous;
-                    costs[i]=cost+.047*offsets[i]+(candidates[i].Portal?1000:0);
-                    double beyond=line.Length-d;
-                    if(beyond>9)continue;
-                    double total=costs[i]+Math.Abs(3-beyond);
-                    if(total>=best)continue;
-                    best=total;
-                    nominal=target;
-                    chain.Clear();
-                    for(int j=i;j>=0;j=parent[j])
+                    seat=default;
+                    return false;
+
+                    bool Clear(CityPoint foot,int station,int bit)
                     {
-                        var s=candidates[j];
-                        chain.Add(new Seat(s.Metres,s.Half,Stock(parent[j],j)));
+                        // On a bend the skew foot differs from the offset
+                        // of the next sample. Never grant clearance from
+                        // the cache. Validate both actual world positions.
+                        bool cache=blocked!=null && station>=0 && station<=n &&
+                            CityPoint.Distance(line.At(station*Pitch),p+axis*((station-index)*Pitch))<1e-6 &&
+                            CityPoint.Dot(line.Along(station*Pitch),axis)>.999999999;
+                        if(cache && (blocked[station]&(1<<bit))!=0)return false;
+                        if(Anchor(foot,axis,false,true))return true;
+                        if(cache)blocked[station]|=(byte)(1<<bit);
+                        return false;
+                    }
+                }
+
+                // A greedy slide can strand the next support in an exit. First
+                // try one girder family on the whole line. Where the available
+                // land between two wide crossings is shorter than a long beam,
+                // specify crossing girders and standard 25 m approach girders.
+                // The obstruction defines the stock BEFORE solving the spans.
+                var corridor=new int[candidates.Count];
+                for(int i=1;i<candidates.Count;i++)
+                    corridor[i]=corridor[i-1]+(candidates[i].Metres-candidates[i-1].Metres>22?1:0);
+                var costs=new double[candidates.Count];
+                var parent=new int[candidates.Count];
+                foreach(double target in new[]{25.0,28,31,33,36.0})
+                {
+                    Solve(target,false);
+                    if(best<1000)break;
+                }
+                if(best>=1000)Solve(36.0,true);
+
+                void Solve(double target,bool mixed)
+                {
+                    double max=Math.Min(46,target*1.28);
+                    double Stock(int a,int b)=>mixed && (a<0 || corridor[a]==corridor[b])?25:target;
+                    int low=0;
+                    for(int i=0;i<candidates.Count;i++)
+                    {
+                        double d=candidates[i].Metres;
+                        double cost=d<=9?Math.Abs(3-d):double.PositiveInfinity;
+                        int previous=-1;
+                        while(low<i && d-candidates[low].Metres>max)low++;
+                        for(int j=low;j<i;j++)
+                        {
+                            double span=d-candidates[j].Metres;
+                            if(span<.78*25)break;
+                            double stock=Stock(j,i);
+                            if(span<.78*stock || span>1.28*stock)continue;
+                            if(candidates[i].Portal && candidates[j].Portal &&
+                                span-Math.Abs(candidates[i].Skew-candidates[j].Skew)<2*FootRadius+.4)continue;
+                            double drift=(span-stock)/stock;
+                            double score=costs[j]+drift*drift*20;
+                            if(score>=cost)continue;
+                            cost=score;previous=j;
+                        }
+                        parent[i]=previous;
+                        costs[i]=cost+.047*offsets[i]+(candidates[i].Portal?1000+Math.Abs(candidates[i].Skew)*2:0);
+                        double beyond=line.Length-d;
+                        if(beyond>9)continue;
+                        double total=costs[i]+Math.Abs(3-beyond);
+                        if(total>=best)continue;
+                        best=total;
+                        nominal=target;
+                        chain.Clear();
+                        for(int j=i;j>=0;j=parent[j])
+                        {
+                            var s=candidates[j];
+                            chain.Add(new Seat(s.Metres,s.Half,Stock(parent[j],j),s.Skew));
+                        }
                     }
                 }
             }
-            chain.Reverse();
-            return new CityLightRailPiers(chain.ToArray(),medians.ToArray(),nominal);
         }
     }
 }

@@ -47,7 +47,7 @@ namespace Orbis.Flat
                 foreach(var seat in fit.Seats)
                 {
                     if(!seat.Portal)continue;
-                    var p=line.At(seat.Metres);var wing=line.Along(seat.Metres).Perp*seat.Half;
+                    var p=line.At(seat.Metres);var wing=seat.Wing(line.Along(seat.Metres));
                     KeepClear(p-wing);KeepClear(p+wing);
                 }
                 foreach(var m in fit.Medians)

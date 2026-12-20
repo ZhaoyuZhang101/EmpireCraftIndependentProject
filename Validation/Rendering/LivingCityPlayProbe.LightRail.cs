@@ -33,32 +33,37 @@ namespace Orbis.Flat
             return occupied && !TramCrossing(clear-kerb,clear+kerb);
         }
 
-        internal (int piers,int portals,int stripes,double closest,double longest,double stop) ValidationTramFeet()
+        internal (int piers,int portals,int skew,int stripes,double closest,double longest,double stop) ValidationTramFeet()
+            =>InspectTramFeet(streetTrams.Select(t=>t.Line),tramSupports,ownStripes,StreetSignals);
+
+        internal static (int piers,int portals,int skew,int stripes,double closest,double longest,double stop)
+            InspectTramFeet(IEnumerable<CityLightRail.Line> lines,CityLightRailPiers[] feet,
+                List<(CityPoint a,CityPoint b)> crossings,CityStreetSignals signals)
         {
-            int supports=0,portals=0;
+            int supports=0,portals=0,skew=0;
             double closest=double.PositiveInfinity,longest=0,bar=double.PositiveInfinity;
-            foreach(var train in streetTrams)
+            foreach(var line in lines)
             {
-                if(!train.Line.Elevated)continue;
-                var fit=tramSupports[train.Line.Number-1];
+                if(!line.Elevated)continue;
+                var fit=feet[line.Number-1];
                 double last=0;
-                if(fit.Seats.Length==0 || fit.Seats[0].Metres>9 || train.Line.Length-fit.Seats[^1].Metres>9)
-                    throw new InvalidOperationException($"LRT {train.Line.Number} unsupported terminal");
+                if(fit.Seats.Length==0 || fit.Seats[0].Metres>9 || line.Length-fit.Seats[^1].Metres>9)
+                    throw new InvalidOperationException($"LRT {line.Number} unsupported terminal");
                 foreach(var seat in fit.Seats)
                 {
                     double d=seat.Metres;
-                    var p=train.Line.At(d);
-                    if(seat.Portal)portals++;
+                    var p=line.At(d);
+                    if(seat.Portal){portals++;if(seat.Skew!=0)skew++;}
                     else if(!fit.Medians.Any(m=>d>=m.Start+CityLightRailPiers.FootRadius &&
                         d<=m.End-CityLightRailPiers.FootRadius))
                         throw new InvalidOperationException("LRT footing outside a raised median");
                     for(int side=seat.Portal?-1:0;side<=(seat.Portal?1:0);side+=2)
                     {
-                        var foot=p+train.Line.Along(d).Perp*(side*seat.Half);
-                        foreach(var stripe in ownStripes)
+                        var foot=p+seat.Wing(line.Along(d))*side;
+                        foreach(var stripe in crossings)
                             closest=Math.Min(closest,CityGeometry.SegmentDistance(foot,stripe.a,stripe.b,out _));
-                        if(StreetSignals==null)continue;
-                        foreach(var arm in StreetSignals.Arms)
+                        if(signals==null)continue;
+                        foreach(var arm in signals.Arms)
                         {
                             var a=arm.StopBar;var b=a+arm.Right*arm.Drive;
                             bar=Math.Min(bar,CityGeometry.SegmentDistance(foot,
@@ -73,7 +78,7 @@ namespace Orbis.Flat
                     supports++;
                 }
             }
-            return (supports,portals,ownStripes.Count,closest,longest,bar);
+            return (supports,portals,skew,crossings.Count,closest,longest,bar);
         }
     }
 
@@ -94,6 +99,29 @@ namespace Orbis.Flat
             if(survey.Error!=null)throw survey.Error;
             survey.Layout.LightRail(survey.City);
             return survey;
+        }
+
+        // A transfer station can pass even if a distant skew crossing
+        // strands a support when another window's paint enters the survey.
+        // Re-bake both terminals at the close and district sheet sizes.
+        static string SurveyTramTerminals(CityViewResult survey)
+        {
+            var lines=survey.Layout.PublishedLightRail.Lines;
+            int windows=0,piers=0,portals=0,skew=0;
+            double closest=double.PositiveInfinity,bar=double.PositiveInfinity,longest=0;
+            foreach(var route in lines)
+            foreach(bool district in new[]{false,true})
+            {
+                var stop=district?route.Stops[0]:route.Stops[^1];
+                var sheet=CityStreetPaving.Bake(survey.City,survey.Layout,stop.Point,district?890:510,lowDetail:district);
+                var fit=LivingCitySurface.InspectTramFeet(lines,sheet.RailFeet,sheet.Crossings,sheet.Signals);
+                if(fit.piers==0 || fit.stripes==0 || fit.closest<CityLightRailPiers.Setback || fit.stop<2.5 || fit.longest>46)
+                    throw new InvalidOperationException($"unsafe LRT terminal sheet {route.Number} at {stop.Point}");
+                windows++;piers+=fit.piers;portals+=fit.portals;skew+=fit.skew;
+                closest=Math.Min(closest,fit.closest);bar=Math.Min(bar,fit.stop);longest=Math.Max(longest,fit.longest);
+            }
+            return $"LRT terminal sheets={windows}, piers={piers}, portals={portals}, skew={skew}, " +
+                $"nearest={closest:F3}m, stop clearance={bar:F3}m, max span={longest:F2}m";
         }
 
         static async Task CheckLightRail()
@@ -117,6 +145,7 @@ namespace Orbis.Flat
                     var layout=await task;
                     if(era==5)task=Task.Run(()=>SurveyLightRail(4));
                     Check(layout.Era==era && layout.Layout.PublishedLightRail.Lines.Count>0,"missing light rail layout");
+                    if(era==5)Report(await Task.Run(()=>SurveyTramTerminals(layout)));
                     await ShowLandmarkDistrict(demo.Streets,layout,Array.Empty<CityBuilding>(),ppt);
                 }
                 await CheckLightRailDirectory();
@@ -198,7 +227,7 @@ namespace Orbis.Flat
             {
                 var seats=v.ValidationTramFeet();
                 double clear=seats.closest-1.4-CityLightRailPiers.FootRadius;
-                Report($"LRT foundations={seats.piers}, portals={seats.portals}, live crossings={seats.stripes}, " +
+                Report($"LRT foundations={seats.piers}, portals={seats.portals}, skew={seats.skew}, live crossings={seats.stripes}, " +
                     $"nearest={seats.closest:F3}m, clear={clear:F3}m, stop clearance={seats.stop:F3}m, max span={seats.longest:F2}m");
                 Check(seats.piers>0 && seats.stripes>0 && seats.closest>=CityLightRailPiers.Setback &&
                     clear>=4.8 && seats.stop>=2.5 && seats.longest<=46,"a viaduct footing blocks the live crossings");

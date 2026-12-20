@@ -233,7 +233,7 @@ internal static class CityLightRailRegression
             else Check(seat.Half>=graph.PavedHalfWidth(StreetClass.Arterial),"portal inside the walk");
             foreach(int side in seat.Portal?new[]{-1,1}:new[]{0})
             {
-                var foot=p+line.Along(d).Perp*(side*seat.Half);
+                var foot=p+seat.Wing(line.Along(d))*side;
                 foreach(var stripe in stripes)
                     Check(CityGeometry.SegmentDistance(foot,stripe.a,stripe.b,out _)-1.4-CityLightRailPiers.FootRadius>=4.8,
                         "edge of a foundation blocks the zebra");
@@ -247,7 +247,7 @@ internal static class CityLightRailRegression
                 foreach(int id in graph.EdgesNear(foot,foot,21))
                 {
                     var e=graph.Edges[id];
-                    if(e.Class==StreetClass.Arterial &&
+                    if(!seat.Portal && e.Class==StreetClass.Arterial && !e.Bridge &&
                         Math.Abs(CityPoint.Dot(line.Along(d),(graph.PA(e)-graph.PB(e)).Normalized))>.925)continue;
                     Check(CityGeometry.SegmentDistance(foot,graph.PA(e),graph.PB(e),out _)>=
                         graph.PavedHalfWidth(e.Class)+CityLightRailPiers.FootRadius,"anchor slipped into a junction");
@@ -323,6 +323,14 @@ internal static class CityLightRailRegression
         joins.Strip(new CityPoint(165,0),new CityPoint(219,0),1.4,300);
         var portal=ValidateSeats(line,g,lots,null,stripes,joins,bars);
         Check(portal.Seats.Any(s=>s.Portal && s.Metres>165 && s.Metres<219),"no portal over the obstruction");
+        // Opposing approach aprons overlap longitudinally. No perpendicular
+        // frame fits anywhere in this 60 m gap. Both legs must clear the
+        // aprons, and the cap must still pass through the centre of the track.
+        joins.Strip(new CityPoint(160,12),new CityPoint(194,12),2,300);
+        joins.Strip(new CityPoint(190,-12),new CityPoint(220,-12),2,300);
+        var staggered=ValidateSeats(line,g,lots,null,stripes,joins,bars);
+        Check(staggered.Seats.Any(s=>s.Portal && s.Metres>165 && s.Metres<219 &&
+            Math.Abs(s.Skew)>2 && Math.Abs(s.Skew)<=11.5),"no skew portal on staggered approaches");
     }
 
     static void ObliqueRailPenalty()

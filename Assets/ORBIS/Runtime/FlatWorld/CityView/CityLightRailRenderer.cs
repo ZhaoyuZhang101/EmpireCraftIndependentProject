@@ -240,21 +240,26 @@ namespace Orbis.Flat
             {
                 double metres=high?piers[i].Metres:line.Supports[i];
                 var centre=P(line.At(metres),deck);
-                float half=high?(float)piers[i].Half:0;
+                var tangent=line.Along(metres);
+                var wing=high?piers[i].Wing(tangent):default;
+                float half=(float)wing.Length;
                 if(!frame.Visible(centre,8.9f+half))continue;
                 int side=1;
                 if(high)
                     foreach(var stop in line.Stops)
                         if(Math.Abs(stop.Distance-metres)<CityLightRail.PlatformHalf+1){side=stop.Side;break;}
-                var facing=Quaternion.LookRotation(P(line.Along(metres))*side);
+                var facing=Quaternion.LookRotation(P(tangent)*side);
                 var pose=Matrix4x4.TRS(centre,facing,Vector3.one);
                 if(half<=0)TramPiece(LightRailPart.Support,pose,high,close);
                 else
                 {
                     TramPiece(LightRailPart.Portal,pose,true,close);
-                    TramPiece(LightRailPart.Lintel,pose*Matrix4x4.Scale(new Vector3(half,1,1)),true,close);
-                    TramPiece(LightRailPart.Column,pose*Matrix4x4.Translate(Vector3.left*half),true,close);
-                    TramPiece(LightRailPart.Column,pose*Matrix4x4.Translate(Vector3.right*half),true,close);
+                    // Only the cap and its columns follow the skew. The
+                    // catenary mast above stays aligned to the rails.
+                    var cap=Matrix4x4.TRS(centre,Quaternion.LookRotation(P(wing.Perp)),Vector3.one);
+                    TramPiece(LightRailPart.Lintel,cap*Matrix4x4.Scale(new Vector3(half,1,1)),true,close);
+                    TramPiece(LightRailPart.Column,cap*Matrix4x4.Translate(Vector3.left*half),true,close);
+                    TramPiece(LightRailPart.Column,cap*Matrix4x4.Translate(Vector3.right*half),true,close);
                 }
                 TramSupports++;
             }
