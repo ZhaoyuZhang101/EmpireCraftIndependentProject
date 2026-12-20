@@ -178,6 +178,31 @@ namespace Orbis.Flat
             return line.ToString();
         }
 
+        // Use the same sky switches as FlatSkyRenderer.Bind. Only the
+        // local rain session sees the dry interval. Keep the street clock,
+        // camera, gate and market traffic frozen for this second exposure.
+        internal void ClearCartWeather(Material sky,Action redraw,Action capture)
+        {
+            string[] fields={"_FlatClouds","_FlatCloudShadows","_FlatLightning","_FlatRain"};
+            var values=Array.ConvertAll(fields,n=>sky.GetFloat(n));
+            var shower=Town.StreetShower;
+            var wet=(StreetRainAmount,streetFilm,streetPools,gotColumn,nextColumn);
+            try
+            {
+                foreach(string field in fields)sky.SetFloat(field,0);
+                Town.StreetShower.Advance(0,CityRainSession.DrySeconds);
+                redraw();
+                capture();
+            }
+            finally
+            {
+                for(int i=0;i<fields.Length;i++)sky.SetFloat(fields[i],values[i]);
+                Town.StreetShower=shower;
+                (StreetRainAmount,streetFilm,streetPools,gotColumn,nextColumn)=wet;
+                redraw();
+            }
+        }
+
         // Match the actual leading cart submitted for rendering, not a
         // waiting clock at another entrance that happened to be nearby.
         internal TownCrowdResident LeadCart(CityPoint gate,bool waiting)
@@ -432,7 +457,26 @@ namespace Orbis.Flat
             }
             int torso=Ink(.41f,1.96f,.22f,.29f),load=Ink(-.83f,1.05f,.48f,.34f),horse=Ink(1.6f,1.2f,.25f,.30f);
             Report($"CART PHOTO {name} centre={frame.Screen(at)} pixels(driver/load/horse)={torso}/{load}/{horse}");
-            return torso>=45 && load>=100 && horse>=50;
+            if(torso<45 || load<100 || horse<50)return false;
+            var rain=view.Moisture;
+            int gear=view.RainGearDrawn;
+            void Redraw()
+            {
+                view.Tick(nav,demo.CityMaps,site,angle,0,view.Town,0);
+                Check(view.Frame.Centre==frame.Centre && view.Frame.Forward==frame.Forward &&
+                    view.Frame.PixelsPerMetre==frame.PixelsPerMetre && view.FirstMarketCart==at &&
+                    view.LeadCart(gate.Centre,waiting)==driver && view.Opening(gate.Face)==before,
+                    "weather redraw moved the camera, gate or trader");
+            }
+            view.ClearCartWeather(nav.SurfaceMaterial,Redraw,()=>
+            {
+                Check(view.Moisture==Vector3.zero && !view.Town.StreetShower.Active && view.RainGearDrawn==0,
+                    "rain, puddles or umbrellas in clear market weather");
+                Shot(name+"-clear");
+            });
+            Check(view.Moisture==rain && view.RainGearDrawn==gear,"failed to restore market weather");
+            Report($"CART SKY {name} live={rain:F3} gear={gear} clear=(0,0,0) gear=0 restored=True");
+            return true;
         }
 
         // Find an exterior-facing approach in the same campaign. Retain
@@ -447,7 +491,7 @@ namespace Orbis.Flat
             catalogue.Refresh();
             try
             {
-                var stops=portrait?new[]{(original.Key,2),(15,2),(1,2),(6,2),(5,1),(4,1),(4,3),(original.Key,1)}:
+                var stops=portrait?new[]{(1,2),(original.Key,2),(15,2),(6,2),(5,1),(4,1),(4,3),(original.Key,1)}:
                     new[]{(53,2),(4,2),(5,1),(53,3),(4,3)};
                 foreach(var (key,era) in stops)
                 {
@@ -489,7 +533,7 @@ namespace Orbis.Flat
                         Math.Max(.001,Math.Sqrt(forward.x*forward.x+forward.z*forward.z));
                     var candidates=portrait?roads.Where(r=>Facing(r.gate.Outside)>.08 && Facing(r.lane.Out)>0)
                         .OrderByDescending(r=>r.lane.Inner>=13)
-                        .ThenBy(r=>Math.Abs(Facing(r.lane.Out)-.53)).ToArray():roads;
+                        .ThenByDescending(r=>Facing(r.lane.Out)).ToArray():roads;
                     if(portrait)Report("CART APPROACH "+string.Join(" ",roads.Select(r=>
                         $"s{r.gate.Section} face={Facing(r.gate.Outside):F2} lane={Facing(r.lane.Out):F2} inner={r.lane.Inner:F1}m")));
                     foreach(var (gate,lane) in candidates)
