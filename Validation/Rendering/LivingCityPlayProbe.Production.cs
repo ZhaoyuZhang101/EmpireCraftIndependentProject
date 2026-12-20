@@ -646,8 +646,13 @@ namespace Orbis.Flat
                     $"unseen={string.Join(",",trades.Where(t=>!surveyed.Contains(t)))}");
                 // Preview eras intentionally omit the current campaign's
                 // paid civic sites. Inspect the real academy in its live era.
-                foreach(var s in campuses.OrderByDescending(s=>s.Population).Take(3))
-                    if(!surveyed.Contains(CityInteriorUse.Academy))await Visit(s,-1,CityInteriorUse.Academy);
+                foreach(var s in campuses.OrderByDescending(s=>s.Population))
+                {
+                    if(surveyed.Contains(CityInteriorUse.Academy))break;
+                    if(TownSettlement.StreetAcademy(s.City)==null)continue;
+                    await OpenCampus(s);
+                    await Visit(s,-1,CityInteriorUse.Academy);
+                }
                 foreach(int key in new[]{68,23,25,53,48})
                 {
                     if(surveyed.Contains(CityInteriorUse.Parcel))break;
@@ -663,6 +668,48 @@ namespace Orbis.Flat
                 Check(surveyed.Contains(CityInteriorUse.Parcel),"no staffed parcel office");
             }
             finally {CityMapLayer.PreviewEra=preview;}
+
+            // Founding grants a charter. Visit the real school after the
+            // town has paid for it and its builders have finished the job.
+            async Task OpenCampus(TownSite home)
+            {
+                CityMapLayer.PreviewEra=-1;
+                var city=home.City;
+                var town=demo.DevelopmentAt(home.Key);
+                var record=TownSettlement.StreetAcademy(city);
+                Check(town!=null && record!=null,"missing town or academy charter");
+                const CityBuildingKind kind=CityBuildingKind.Academy;
+                town.RegisterFacilityWorks();
+                CityFacilityWorks.Order Order()
+                {
+                    Check(town.FacilityWorks.TryGet(kind,out var order) &&
+                        order.Identity==record.AcademyId,"academy order did not match its founder");
+                    return order;
+                }
+                var initial=Order();
+                if(initial.Pending)
+                {
+                    SupplyRemainingLots(town);
+                    FlatHarvestResources.StoreCargo(app.World,city.Realm.Id,city.Id,
+                        new TownCargo{Wood=48,Stone=30,Grain=160});
+                    double day=app.CalendarDay;
+                    town.AdvanceTo(day,0);
+                    for(int i=0;i<240 && Order().Pending;i++)
+                    {
+                        day+=.29;
+                        town.AdvanceTo(day,1);
+                    }
+                }
+                var final=Order();
+                Check(!final.Pending && final.Built>=1,"academy construction stalled");
+                float ppt=Mathf.PI*2/app.World.Width/home.Scale;
+                await CentreOn(home.Location,ppt*.72f);
+                await Wait(()=>demo.CityMaps?.SurveyCurrent(town)==true &&
+                    demo.CityMaps.StreetPlan(home.Key)?.Layout.Facilities.Any(b=>
+                        b.Kind==kind && b.Facility?.Construction==0 && b.Facility.Tier==final.Built)==true,
+                    "completed campus did not appear on the street plan",100);
+                Report($"CHARTER #{city.Id} academy={record.AcademyId} built={initial.Built}->{final.Built}");
+            }
 
             async Task Visit(TownSite target,int era,params CityInteriorUse[] list)
             {
