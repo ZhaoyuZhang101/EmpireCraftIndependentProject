@@ -428,8 +428,11 @@ namespace Orbis.Flat
             // A newly populated street has no previous foot sample. Only
             // consider a crossing reached within this very first stride.
             if(previous==0)previous=edge;
+            // A held foot is sampled from two accumulating clocks. Keep
+            // their sub-millimetre roundoff on the kerb, using the same
+            // tolerance as the stride. Never recall a committed walker.
             if (travel==edge || Mathf.Abs(travel-previous)>dt*stride+.001f ||
-                (returning ? previous<edge : previous>edge)) return false;
+                (returning ? previous<edge-.001f : previous>edge+.001f)) return false;
             TrafficWait+=Mathf.Min(dt,Mathf.Abs(travel-edge)/stride);
             travel=edge;
             Motion=TownStreetMotion.Idle;

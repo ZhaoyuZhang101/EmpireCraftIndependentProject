@@ -226,7 +226,8 @@ namespace Orbis.Flat
                 int id=Riders.IndexOf(car);
                 float signal=car.Line.SignalRoom(StreetSignals,streetTime,car.S+car.Half,car.Speed);
                 line.Append($" #{id} route={car.Route} bus={car.Bus} s={car.S:F3} at={car.At:F3} dir={car.Dir:F3} " +
-                    $"speed={car.Speed:F2} wait={car.Wait:F2} signal={signal:F2} status={ValidationHold(car)}");
+                    $"speed={car.Speed:F2} wait={car.Wait:F2} signal={signal:F2} status={ValidationHold(car)} "+
+                    $"cross={CrossingRoom(car):F2} pedestrianWait={car.PedestrianWait:F2} stripeTime={car.StripeTime:F2}");
                 var next=new List<Commuter>();
                 foreach(float d in new[]{.03f,.40f,1.60f})
                 {
@@ -256,8 +257,11 @@ namespace Orbis.Flat
                     if(ServingRail && rail.Crossing(pos,car.Half+car.Width+.72f))line.Append(" rail");
                     foreach(var other in Riders)
                     {
-                        if(other==car || !Overlaps(car,pos,axis,other))continue;
-                        line.Append($" ->{Riders.IndexOf(other)}");
+                        if(other==car)continue;
+                        bool collision=Overlaps(car,pos,axis,other);
+                        float gap=Mathf.Repeat(other.S-car.S,car.Line.Length);
+                        if(!collision && (car.Line!=other.Line || gap>18+d || d<1.5f))continue;
+                        line.Append($" ->{Riders.IndexOf(other)} gap={gap:F1} overlaps={collision}");
                         if(!next.Contains(other))next.Add(other);
                     }
                     foreach(var truck in vehicles)
@@ -440,7 +444,7 @@ namespace Orbis.Flat
                             var car=fleet[j];
                             stopped[j]=car.Speed<.4f ? stopped[j]+1 : 0;
                             longestStop=Math.Max(longestStop,stopped[j]);
-                            if(stopped[j]==600)
+                            if(stopped[j]==600 || car==bus && stopped[j]==100)
                                 Report($"QUEUE town={key} hold={stopped[j]*.1f:F1}s"+view.ValidationQueue(car));
                             var p=new CityPoint(car.At.x,car.At.y);
                             var q=new CityPoint(car.Dir.x,car.Dir.y)*car.Half;

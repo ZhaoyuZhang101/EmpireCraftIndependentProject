@@ -12,7 +12,8 @@ namespace Orbis.Flat
             internal CityStreetTransit.Line Line;
             internal int Route,Next,Occupants,Changes,Paint;
             internal float Wait,Odometer,S,Speed,ToStop;
-            internal float PedestrianWait,ReservedFront;
+            internal float PedestrianWait,StripeTime;
+            internal Vector2 StripePoint;
             internal Vector2 At,Dir;
             internal bool Bus,Board;
             internal bool WillBoard=>Occupants==0 || Occupants<28 && Changes%3!=2;
@@ -248,6 +249,46 @@ namespace Orbis.Flat
             return room;
         }
 
+        static float SegmentFraction(Vector2 p,Vector2 a,Vector2 b)
+        {
+            var d=b-a;
+            return Mathf.Clamp01(Vector2.Dot(p-a,d)/Mathf.Max(.0001f,d.sqrMagnitude));
+        }
+
+        bool SharesStripe(Commuter car,Vector2 kerb,Vector2 exit)
+        {
+            if(car.StripeTime<=0)return false;
+            var nearest=Vector2.Lerp(kerb,exit,SegmentFraction(car.StripePoint,kerb,exit));
+            return (nearest-car.StripePoint).sqrMagnitude<=1 && StreetSignals?.FindWalk(kerb,exit)==null;
+        }
+
+        // Remember a point on the physical stripe across both lanes. The
+        // car can turn while it waits, so a straight ray from its bumper
+        // cannot identify the same crossing for the whole queue.
+        void ReserveStripe(Commuter car,Vector2 at,Vector2 dir)
+        {
+            for(int i=0;i<zebraCount;i++)
+            {
+                var (a,b,k)=zebraSteps[i];
+                if(!walkers[k].InView || !AcrossVehicle(a,b,at,dir,0,
+                    car.Half+2.30f+TownCrowdRoute.LaneWidth,car.Width+.38f))continue;
+                car.StripePoint=Vector2.Lerp(a,b,SegmentFraction(at,a,b));
+                // Let a stopped driver and the vehicle close behind it
+                // accelerate clear before the next batch leaves the kerb.
+                car.StripeTime=3;
+                foreach(var next in Riders)
+                {
+                    if(next==car || next.Line!=car.Line)continue;
+                    float gap=car.S-next.S;
+                    if(gap<0)gap+=car.Line.Length;
+                    if(gap>car.Half+next.Half+6)continue;
+                    car.StripeTime=5.5f;
+                    break;
+                }
+                return;
+            }
+        }
+
         const float Dwell=4.8f;
         const float BusCruise=7.22f,TurnCruise=3.7f,TrafficAcceleration=2.78f,StopDeceleration=3.1f;
         internal void TickCommute(float dt)
@@ -289,14 +330,14 @@ namespace Orbis.Flat
                 // forever. After a stopped car has yielded, ask new arrivals
                 // at the kerb for one gap. The people already crossing keep
                 // the full right of way, including the far lane.
+                car.StripeTime=Mathf.Max(0,car.StripeTime-dt);
                 if(yielding && car.Speed<.4f && limit>1.6f)
                 {
                     car.PedestrianWait+=dt;
-                    if(car.PedestrianWait>=5f)
-                        car.ReservedFront=car.Half+2.30f+TownCrowdRoute.LaneWidth+look+.36f;
+                    if(car.PedestrianWait>=2f)ReserveStripe(car,future,axis);
                 }
                 else car.PedestrianWait=0;
-                if(limit<=1.6f || blocked && !yielding)car.ReservedFront=0;
+                if(limit<=1.6f || blocked && !yielding)car.StripeTime=0;
                 car.Speed=Mathf.MoveTowards(car.Speed,target,(car.Speed>target?6f:TrafficAcceleration)*dt);
                 float d=Mathf.Min(limit,Mathf.Min(remain,car.Speed*dt));
                 if(d>=limit)car.Speed=0;
@@ -306,11 +347,10 @@ namespace Orbis.Flat
                 if(Obstructed(car,pos,dir,true,d)) { car.Speed=0;continue; }
                 if(car.Bus)car.ToStop-=d;
                 if(car.Responding)car.ToIncident-=d;
-                car.ReservedFront=Mathf.Max(0,car.ReservedFront-d);
                 car.S=s; car.Odometer+=d; car.At=pos; car.Dir=dir;
                 if(remain-d<=.01f)
                 {
-                    car.PedestrianWait=car.ReservedFront=0;
+                    car.PedestrianWait=car.StripeTime=0;
                     if(car.Responding)
                     {
                         car.AtScene=true;
