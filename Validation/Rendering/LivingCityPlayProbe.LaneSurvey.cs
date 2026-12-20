@@ -144,6 +144,44 @@ namespace Orbis.Flat
 
     internal sealed partial class LivingCitySurface
     {
+        int stopChecks;
+        partial void SurveyedStop()=>stopChecks++;
+
+        // Compare every field, including the overlap decision for a second
+        // service using the same kerb. The temporary rider never ticks or
+        // draws. Restore the production list and survey before yielding.
+        internal (int appended,int replayed,int total) ComparePlatformAppend()
+        {
+            var bus=Riders.First(r=>r.Bus);
+            var original=platforms.ToArray();
+            int n=Riders.Count;
+            try
+            {
+                stopChecks=0;
+                Riders.Add(new Commuter {Bus=true,Line=bus.Line,Route=101});
+                SurveyPlatforms();
+                int appended=stopChecks;
+                var incremental=platforms.ToArray();
+                stopChecks=0;
+                SurveyPlatforms();
+                int replayed=stopChecks;
+                stopChecks=0;
+                platformBed=null;
+                SurveyPlatforms();
+                if(!incremental.SequenceEqual(platforms) || stopChecks!=platforms.Count ||
+                    appended!=bus.Line.Stops.Count || replayed!=0)
+                    throw new InvalidOperationException("platform placement or survey prefix changed");
+                return (appended,replayed,stopChecks);
+            }
+            finally
+            {
+                Riders.RemoveRange(n,Riders.Count-n);
+                SurveyPlatforms();
+                if(!original.SequenceEqual(platforms))
+                    throw new InvalidOperationException("platforms changed after service withdrawal");
+            }
+        }
+
         internal CityStreetTransit.LaneSurvey ValidationSurvey=>laneSurvey;
         internal CityStreetTransit ValidationTransit=>transit;
         internal bool ValidationFootpaths=>routes!=null;
@@ -318,6 +356,10 @@ namespace Orbis.Flat
                 view.Riders.Count(c=>!c.Bus && c.Paint>=1 && c.Paint<=5)==slots-1 &&
                 view.Riders.Count(c=>c.Patrol)==1 && view.Riders.All(c=>c.Line==service.Lines[0]),
                 "first bus, patrol or private cars changed");
+            var stops=view.ComparePlatformAppend();
+            Report($"PLATFORMS append={stops.appended} replay={stops.replayed} full={stops.total} exact=True");
+            Check(stops.appended>0 && stops.total==2*stops.appended && stops.replayed==0,
+                "adding a line resurveyed an unchanged platform");
             await CentreOn(focus,ppt*3.05f);
             Check(view.ValidationTransit==service && view.Riders.All(c=>c.Odometer==0),"hysteresis or pause");
             await CentreOn(focus,ppt*2.35f);

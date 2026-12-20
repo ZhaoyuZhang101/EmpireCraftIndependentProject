@@ -8,6 +8,14 @@ namespace Orbis.Flat
         const float PavementY=.102f;
         Mesh[] platformModels;
         Mesh platformBed;
+        CityStreetAccess platformAccess;
+        CityStreetSignals platformSignals;
+        CityStreetPaving.FurnitureClearance platformClearance;
+        CityLightRail platformRail;
+        CityViewTerrain.GroundRevision platformGround;
+        int platformSigns,platformGates;
+        readonly List<Commuter> surveyedRiders=new(32);
+        partial void SurveyedStop();
         readonly List<Platform> platforms=new(8);
         internal int SheltersOnScreen {get;private set;}
         internal int BusBaysOnScreen {get;private set;}
@@ -64,7 +72,20 @@ namespace Orbis.Flat
                 ReleaseModel(mesh);
             }
             platformModels=null;
-            platforms.Clear(); platformBed=null;
+            preparedTransitArt=Mathf.Min(preparedTransitArt,9);
+            ClearPlatformSurvey();
+        }
+
+        void ClearPlatformSurvey()
+        {
+            platforms.Clear();
+            surveyedRiders.Clear();
+            platformBed=null;
+            platformAccess=null;
+            platformSignals=null;
+            platformClearance=null;
+            platformRail=null;
+            platformGround=default;
         }
 
         bool PlatformAt(Vector2 cursor,out string text)
@@ -89,16 +110,41 @@ namespace Orbis.Flat
 
         void SurveyPlatforms()
         {
-            platforms.Clear();
             var access=Roads?.StreetMaps?.Access(site.Key);
-            if(access==null)return;
-            platformBed=streetBed;
-            var graph=plan.City.Graph;
-            foreach(var bus in Riders)
+            if(access==null){ClearPlatformSurvey();return;}
+            // EnterService only appends. A stop tests every earlier platform
+            // in order, so the unchanged prefix is also the exact obstacle
+            // list for the next bus. A replacement sheet publishes its own
+            // walks, zebra stripes, furniture and signals together.
+            int first=surveyedRiders.Count;
+            bool reuse=platformBed==streetBed && platformAccess==access &&
+                platformSigns==SignRevision && platformGates==closedSides &&
+                platformSignals==StreetSignals && platformClearance==furnitureClearance &&
+                platformRail==lightRail && first<=Riders.Count && platformGround.Matches(Town);
+            for(int i=0;reuse && i<first;i++)reuse=surveyedRiders[i]==Riders[i];
+            if(!reuse)
             {
+                platforms.Clear();
+                surveyedRiders.Clear();
+                first=0;
+                platformBed=streetBed;
+                platformAccess=access;
+                platformSigns=SignRevision;
+                platformGates=closedSides;
+                platformSignals=StreetSignals;
+                platformClearance=furnitureClearance;
+                platformRail=lightRail;
+                platformGround=new CityViewTerrain.GroundRevision(Town);
+            }
+            var graph=plan.City.Graph;
+            for(int rider=first;rider<Riders.Count;rider++)
+            {
+                var bus=Riders[rider];
+                surveyedRiders.Add(bus);
                 if(!bus.Bus)continue;
                 for(int i=0;i<bus.Line.Stops.Count;i++)
                 {
+                    SurveyedStop();
                     var stop=bus.Line.Stops[i];
                     // Reserve the entire gate of the bus. The pole and shelter
                     // move outward at broad stops, never onto the tactile line.
@@ -170,7 +216,7 @@ namespace Orbis.Flat
 
         void DrawPlatforms()
         {
-            if(platformBed!=streetBed && Riders.Count>0)SurveyPlatforms();
+            if(Riders.Count>0 || platforms.Count>0)SurveyPlatforms();
             bool close=frame.PixelsPerMetre>=12f;
             foreach(var platform in platforms)
             {

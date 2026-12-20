@@ -40,14 +40,22 @@ namespace Orbis.Flat
 
         // The shared bodies, doors, mast and tyre can upload independently
         // of the live route. Prepare at most one on an idle approach frame.
-        // No graph, vehicles, seats or boarding positions are created here.
+        // Only mesh assets, no live vehicles, routes or boarding positions.
         void PrepareTransitArt()
         {
-            if(preparedTransitArt>=9 || modelFrame==Time.frameCount)return;
-            BuiltModel();
+            if(preparedTransitArt>=15 || modelFrame==Time.frameCount)return;
             int index=preparedTransitArt++;
-            if(index==0)TownArchitecture.Carrier(FreightPart.Tyre);
-            else TownArchitecture.RoadVehicle(index==8?8:index-1);
+            if(index<9)
+            {
+                BuiltModel();
+                if(index==0)TownArchitecture.Carrier(FreightPart.Tyre);
+                else TownArchitecture.RoadVehicle(index==8?8:index-1);
+            }
+            else if(index==9)WatchModel(WatchPiece.PatrolTrim);
+            else if(index<12)WatchModel(WatchPiece.Beacons,index-10);
+            else if(index==12)PlatformModel(PlatformPiece.KerbBay);
+            else if(index==13)PlatformModel(PlatformPiece.Shelter);
+            else PlatformModel(PlatformPiece.Seat);
         }
         internal int CityLines=>transit?.Lines.Count??0;
         internal int BusCount
@@ -64,8 +72,7 @@ namespace Orbis.Flat
         void ClearTransit()
         {
             CancelPatrolCall();
-            platforms.Clear();
-            platformBed=null;
+            ClearPlatformSurvey();
             bridgeWeather=default;
             PatrolCarsDrawn=RoadBeams=Responses=0;
             laneSurvey=null;
@@ -131,7 +138,6 @@ namespace Orbis.Flat
                 }
                 if(bus)
                 {
-                    platformBed=null;
                     uint seed=TownCrowdResident.Hash(unchecked((uint)site.Key*3697u+(uint)route));
                     car.Passenger=new TownCrowdResident("乘客",seed,TownProfession.Commoner,(seed&1)==0);
                 }
