@@ -133,7 +133,7 @@ namespace Orbis.Flat
         {
             var main=MainWalls(city,null);
             if(main.Count==0)return Array.Empty<Portal>();
-            return new CityStreetWallPlan(main[0],0,city.Graph,city.Site.Terrain,portalsOnly:true).Portals;
+            return new CityStreetWallPlan(main[0],0,city.Graph,city.Site.Terrain,portalsOnly:true,civic:city.Origins?.Plots).Portals;
         }
 
         public static List<CityStreetWallPlan> Build(CityGrowth city) => Build(city,false);
@@ -145,17 +145,17 @@ namespace Orbis.Flat
             var minor = new List<CityWall>();
             var main = MainWalls(city,minor);
             var rings = new List<CityStreetWallPlan>();
-            for (int i=0;i<main.Count;i++) rings.Add(new CityStreetWallPlan(main[i],i,city.Graph,city.Site.Terrain,mapOnly:mapOnly));
-            foreach (var hamlet in minor) rings.Add(new CityStreetWallPlan(hamlet,-1,city.Graph,city.Site.Terrain,mapOnly:mapOnly));
+            for (int i=0;i<main.Count;i++) rings.Add(new CityStreetWallPlan(main[i],i,city.Graph,city.Site.Terrain,mapOnly:mapOnly,civic:city.Origins?.Plots));
+            foreach (var hamlet in minor) rings.Add(new CityStreetWallPlan(hamlet,-1,city.Graph,city.Site.Terrain,mapOnly:mapOnly,civic:city.Origins?.Plots));
             return rings;
         }
 
         CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets,ICityTerrain terrain,
-            bool portalsOnly=false,bool mapOnly=false)
+            bool portalsOnly=false,bool mapOnly=false,CityParcelIndex civic=null)
         {
             // Paid streets reserve their enclosure before the first house.
             // A later approach may open a gate, never relocate that corner.
-            for(int k=0;wall.PioneerRing<0 && k<6;k++)
+            for(int k=0;wall.PioneerRing<0 && civic==null && k<6;k++)
             {
                 var next=EaseGrazingLanes(wall,streets,terrain);
                 if(ReferenceEquals(next,wall))break;
@@ -178,8 +178,64 @@ namespace Orbis.Flat
             hx=Math.Max(1,(x1-x0)*.5); hy=Math.Max(1,(y1-y0)*.5);
             Length=vertex[p.Count];
             if (Length<.01) return;
+            bool published=wall.Streetside!=null && wall.PublishedAt==streets.Generation;
+            if(published)
+            {
+                Portals.AddRange(wall.Streetside.Portals);
+                if(portalsOnly)return;
+                Spans.AddRange(wall.Streetside.Spans);
+            }
+            else if(portalsOnly && civic==null)
+            {
+                SurveyPortals(streets,terrain);
+                return;
+            }
+            else SurveyCourses(streets,terrain,civic);
+            double measured=0;
+            foreach(var piece in Spans)measured+=piece.Length;
+            Length=measured;
+            if(!published)JoinSpans();
+            if(mapOnly || portalsOnly)return;
+            // Neighbouring pieces follow the same outline. Bound short runs
+            // once so a street query need not intersect the entire perimeter.
+            groupBounds=new (double,double,double,double)[(Spans.Count+GroupSize-1)/GroupSize];
+            for(int k=0;k<groupBounds.Length;k++)
+            {
+                int start=k*GroupSize, end=Math.Min(start+GroupSize,Spans.Count);
+                var corner=Spans[start].A;
+                double left=corner.X, right=corner.X, bottom=corner.Y, top=corner.Y;
+                for(int j=start;j<end;j++)
+                {
+                    var piece=Spans[j];
+                    left=Math.Min(left,Math.Min(piece.A.X,piece.B.X));
+                    right=Math.Max(right,Math.Max(piece.A.X,piece.B.X));
+                    bottom=Math.Min(bottom,Math.Min(piece.A.Y,piece.B.Y));
+                    top=Math.Max(top,Math.Max(piece.A.Y,piece.B.Y));
+                }
+                groupBounds[k]=(left-1e-6,bottom-1e-6,right+1e-6,top+1e-6);
+            }
+            // Each campaign sector can be hundreds of metres long. Pick one piece
+            // for the hole, away from the doors, with the widest continuous deck.
+            var best=new double[impact.Length];
+            foreach (var span in Spans)
+            {
+                if (span.Gate>=0) continue;
+                double gap=22;
+                foreach (var gate in Portals)
+                    gap=Math.Min(gap,CityPoint.Distance(gate.Centre,span.Centre));
+                double score=Math.Min(span.Length,8.5)+Math.Max(0,gap-7)*.22;
+                // A short section with a real land approach is preferable to an
+                // otherwise perfect stretch that drops straight into a harbour.
+                if (HasDryApproach(span,terrain)) score+=16;
+                if (score<=best[span.Section]) continue;
+                impact[span.Section]=span;
+                best[span.Section]=score;
+            }
+        }
+
+        void SurveyCourses(CityStreetGraph streets,ICityTerrain terrain,CityParcelIndex civic)
+        {
             var crossings=SurveyPortals(streets,terrain);
-            if(portalsOnly)return;
             // Split at the corners and the exact threshold of every opening. No
             // segment straddles a door leaf, irrespective of the zoom level.
             var cuts=new List<double>(vertex);
@@ -238,46 +294,7 @@ namespace Orbis.Flat
             }
             ClearReturns(terrain,crossings);
             RoundReturns(streets,terrain);
-            double measured=0;
-            foreach(var piece in Spans)measured+=piece.Length;
-            Length=measured;
-            JoinSpans();
-            if(mapOnly)return;
-            // Neighbouring pieces follow the same outline. Bound short runs
-            // once so a street query need not intersect the entire perimeter.
-            groupBounds=new (double,double,double,double)[(Spans.Count+GroupSize-1)/GroupSize];
-            for(int k=0;k<groupBounds.Length;k++)
-            {
-                int start=k*GroupSize, end=Math.Min(start+GroupSize,Spans.Count);
-                var corner=Spans[start].A;
-                double left=corner.X, right=corner.X, bottom=corner.Y, top=corner.Y;
-                for(int j=start;j<end;j++)
-                {
-                    var piece=Spans[j];
-                    left=Math.Min(left,Math.Min(piece.A.X,piece.B.X));
-                    right=Math.Max(right,Math.Max(piece.A.X,piece.B.X));
-                    bottom=Math.Min(bottom,Math.Min(piece.A.Y,piece.B.Y));
-                    top=Math.Max(top,Math.Max(piece.A.Y,piece.B.Y));
-                }
-                groupBounds[k]=(left-1e-6,bottom-1e-6,right+1e-6,top+1e-6);
-            }
-            // Each campaign sector can be hundreds of metres long. Pick one piece
-            // for the hole, away from the doors, with the widest continuous deck.
-            var best=new double[impact.Length];
-            foreach (var span in Spans)
-            {
-                if (span.Gate>=0) continue;
-                double gap=22;
-                foreach (var gate in Portals)
-                    gap=Math.Min(gap,CityPoint.Distance(gate.Centre,span.Centre));
-                double score=Math.Min(span.Length,8.5)+Math.Max(0,gap-7)*.22;
-                // A short section with a real land approach is preferable to an
-                // otherwise perfect stretch that drops straight into a harbour.
-                if (HasDryApproach(span,terrain)) score+=16;
-                if (score<=best[span.Section]) continue;
-                impact[span.Section]=span;
-                best[span.Section]=score;
-            }
+            if(civic!=null)FitCivicEdges(streets,terrain,civic);
         }
 
         public static bool HasDryApproach(Span span,ICityTerrain terrain)

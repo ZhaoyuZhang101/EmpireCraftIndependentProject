@@ -131,6 +131,7 @@ namespace Orbis.Flat
         public static CityLayout Build(CityGrowth city, CitySizes modelSizes = null, CityFacility[] facilities = null)
         {
             sizes = modelSizes ?? CitySizes.Default;
+            city.SurveyStandingWalls();
             var g = city.Graph;
             var layout = new CityLayout { Bridges=CityBridgeSurvey.Build(g,city.Era) };
             if (city.Contracts != null)
@@ -268,6 +269,7 @@ namespace Orbis.Flat
         // Does a footprint touch a standing wall or stockade?
         public static bool OnWall(CityGrowth city, IReadOnlyList<CityPoint> fp)
         {
+            if(city.StandingMasonry?.Occupies(fp)==true)return true;
             foreach (var wall in city.Walls)
             {
                 if (wall.Demolished || wall.Outline == null) continue;

@@ -258,7 +258,7 @@ namespace Orbis.Flat
                 if(CityPoint.Dot(line[j]-line[i],original[j]-original[i])<=0 || !DryLine(line[i],line[j],2))
                 {fit=false;break;}
             }
-            if(fit){wall.Outline=line;return EaseInnerCourse(original,line);}
+            if(fit){wall.Outline=BypassFoundations(wall,line);return EaseInnerCourse(original,line);}
 
             // Spread a setback gradually rather than introducing a new
             // hairpin at the last unconstrained survey post. Limit the
@@ -328,7 +328,7 @@ namespace Orbis.Flat
             }
             ClipReturns(line);
             ClipReturns(street);
-            wall.Outline=line;
+            wall.Outline=BypassFoundations(wall,line);
             return EaseInnerCourse(CityGeometry.Contains(street,C)?street:original,line);
         }
 
