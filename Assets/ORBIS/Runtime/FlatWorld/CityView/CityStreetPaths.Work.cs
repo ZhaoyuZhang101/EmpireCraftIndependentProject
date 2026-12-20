@@ -38,7 +38,9 @@ namespace Orbis.Flat
         static CityPoint Local(Vector2 p)=>new CityPoint(p.x,p.y);
         // Follow the current A* window. A new plan or centre owns its own
         // immutable set of points. Bay selection may issue dozens of nearest
-        // queries for the very same delivery, so build the bins only on demand.
+        // queries for the same delivery. A prepared crew can use the exact
+        // millimetre keys of the admitted pavement during node registration.
+        // Direct jumps and cities without a crew still index on demand.
         const int WorkCellCount=40;
         const float WorkCellMetres=32;
         int[] workCells,workNext;
@@ -46,15 +48,16 @@ namespace Orbis.Flat
         static int WorkCell(float value) =>
             Math.Clamp(Mathf.FloorToInt(value/WorkCellMetres)+WorkCellCount/2,0,WorkCellCount-1);
 
-        void IndexWorkPoints()
+        void IndexWorkPoints(PavementDraft draft=null)
         {
+            int count=draft?.Local.Count??points.Count;
             workCells=new int[WorkCellCount*WorkCellCount];
-            workNext=new int[points.Count];
+            workNext=new int[count];
             // One-based links, with zero as sentinel. Clamping extreme
             // coordinates to the edge bins also covers long village joins.
-            for(int i=points.Count-1;i>=0;i--)
+            for(int i=count-1;i>=0;i--)
             {
-                var pos=Point(points[i])-centre;
+                var pos=(draft==null ? Point(points[i]) : XZ((Vector3)draft.Local[i].key))-centre;
                 int cell=WorkCell(pos.y)*WorkCellCount+WorkCell(pos.x);
                 workNext[i]=workCells[cell];
                 workCells[cell]=i+1;
@@ -90,9 +93,17 @@ namespace Orbis.Flat
             // test is still measured in the original street coordinates.
             int left=WorkCell(local.x-radius-.01f),right=WorkCell(local.x+radius+.01f);
             int low=WorkCell(local.y-radius-.01f),high=WorkCell(local.y+radius+.01f);
+            // A nearby open point rules out longer obstruction tests.
+            // Equal distances still use the original node insertion order.
+            int first=WorkCell(local.y)*WorkCellCount+WorkCell(local.x);
+            for(int id=workCells[first];id!=0;id=workNext[id-1])Consider(id-1);
             for(int row=low;row<=high;row++)
             for(int x=left;x<=right;x++)
-                for(int id=workCells[row*WorkCellCount+x];id!=0;id=workNext[id-1])Consider(id-1);
+            {
+                int cell=row*WorkCellCount+x;
+                if(cell==first)continue;
+                for(int id=workCells[cell];id!=0;id=workNext[id-1])Consider(id-1);
+            }
             return best;
         }
 

@@ -342,7 +342,8 @@ namespace Orbis.Flat
             IReadOnlyList<(CityPoint a, CityPoint b, float room)> footways, IReadOnlyList<(CityPoint a, CityPoint b)> crossings,
             Func<Vector2,bool> onApproach=null, (int own,float min,float max) projection=default,
             IReadOnlyList<TownCrowdRoute> occupied=null,bool allVisible=false,IReadOnlyList<TrunkWalk> trunkWalks=null,
-            uint[] water=null,Func<CityPoint,CityPoint,bool> barrier=null,PavementDraft draft=null)
+            uint[] water=null,Func<CityPoint,CityPoint,bool> barrier=null,PavementDraft draft=null,
+            bool crewWaiting=false)
         {
             using var measure=buildFootpaths.Auto();
             this.engine = engine;
@@ -532,6 +533,7 @@ namespace Orbis.Flat
                                 // empty connection slots on this thread. The
                                 // job touches neither the draft nor this table.
                                 reserved=draft.ReserveConnections(out slots);
+                                if(crewWaiting && draft.Local.Count>=512)IndexWorkPoints(draft);
                                 for(int i=0;i<draft.Local.Count;i++)
                                 {
                                     var at=draft.Local[i];

@@ -367,7 +367,7 @@ namespace Orbis.Flat
                 var water=upcomingPavement?.Consume(this,out prepared);
                 routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,BlockedFootpath,footways,crossings,
                     walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks,
-                    water,clear ? null : FootpathBarrier,prepared);
+                    water,clear ? null : FootpathBarrier,prepared,workStarts!=null);
                 ProfileActivation(routes,prepared?.Rows??0);
                 upcomingPavement=null;
                 occupiedWalks.Clear();

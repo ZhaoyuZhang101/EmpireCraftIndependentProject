@@ -50,7 +50,8 @@ namespace Orbis.Flat
         {
             internal CityStreetAccess Access;
             internal TownSite Site;
-            internal int Tile,Target,Rows,Points;
+            internal int Tile,Target,Rows,Points,ResumeAt;
+            internal bool Complete;
             internal double Longitude,Latitude;
         }
         WorkStart[] workStarts;
@@ -67,14 +68,21 @@ namespace Orbis.Flat
 
         void PrepareWork(CityStreetAccess access,in GatheringWorkerView job,int tick)
         {
-            if(workStartFrame==tick || StartFor(access,job)!=null)return;
+            if(workStartFrame==tick || (int)job.Kind>(int)CityWorkKind.Iron)return;
             workStarts??=new WorkStart[(int)CityWorkKind.Iron+1];
-            if((int)job.Kind>=workStarts.Length)return;
+            var start=StartFor(access,job);
+            if(start==null)
+            {
+                start=new WorkStart{Access=access,Site=site,Tile=job.SourceTile,Target=job.Target,
+                    Longitude=job.SourceLongitude,Latitude=job.SourceLatitude,ResumeAt=tick+workStarts.Length};
+                workStarts[(int)job.Kind]=start;
+            }
+            // Give every crew its original first turn. Then extend only a
+            // fully obstructed prefix on a stationary approach. The first
+            // possible point and all live exclusions still run on arrival.
+            else if(start.Complete || tick<start.ResumeAt || frame.PixelsPerMetre!=previousWalkScale)return;
             workStartFrame=tick;
-            var start=new WorkStart{Access=access,Site=site,Tile=job.SourceTile,Target=job.Target,
-                Longitude=job.SourceLongitude,Latitude=job.SourceLatitude};
-            LocateGround(access,job,null,start);
-            workStarts[(int)job.Kind]=start;
+            start.Complete=LocateGround(access,job,null,start) || start.Points>=WorkPointCount;
         }
 
         bool FarmSpace(Vector2 centre,float pad,CityStreetAccess access,bool staging=false)
@@ -190,6 +198,8 @@ namespace Orbis.Flat
             return true;
         }
 
+        // The source and sixteen rings of 5, 10, ... 80 points.
+        const int WorkPointCount=1+5*16*17/2;
         bool LocateGround(CityStreetAccess access,GatheringWorkerView job,WorkSurvey work,WorkStart start=null)
         {
             var original=new PlanetLocation(job.SourceLongitude,job.SourceLatitude);
@@ -251,15 +261,17 @@ namespace Orbis.Flat
             if(skipped==0 && Try(source))return true;
             // Search rings at most 24 metres from a masked source. The number
             // of probes is capped per trip and results survive camera movement.
-            // Limit optional work to the first 51 points. Continue through
-            // all sixteen rings on the live survey, including a direct zoom.
+            // A direct jump or a partial survey finishes the exact remaining
+            // rings synchronously. Never remember a free point or a route.
+            int end=staging ? (skipped==0 ? 51 : skipped+96) : WorkPointCount;
             int probe=0;
-            for(int ring=1;ring<=(staging?4:16);ring++)
+            for(int ring=1;ring<=16;ring++)
             {
                 int count=5*ring;
                 for(int n=0;n<count;n++)
                 {
                     if(++probe<skipped)continue;
+                    if(probe>=end)return false;
                     float angle=(n+.37f*ring)*(2f*Mathf.PI/count);
                     if(Try(source+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(ring*1.5f)))return true;
                 }
