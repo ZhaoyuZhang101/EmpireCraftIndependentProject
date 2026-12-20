@@ -17,6 +17,10 @@ namespace Orbis.Flat
         // How grandly the first walled town is laid out (1 ordinary city; a capital is planned larger).
         public double FoundingScale = 1;
         public bool IsCapital;
+        // Court occupancy follows the current title. The enclosing wall
+        // and municipal parcel follow the rank recorded at foundation.
+        bool? capitalPlot;
+        public bool CapitalPlot { get => capitalPlot ?? IsCapital; set => capitalPlot=value; }
         // The settlement ledger, not the owning capital, sets the village scale.
         public int RuralStage=-1;
         public CountryTrade Trade;

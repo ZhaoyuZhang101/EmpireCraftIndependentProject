@@ -64,7 +64,7 @@ namespace Orbis.Flat
                 {
                     double width=band==0?31:band==1?24:16;
                     double depth=band==0?25:band==1?18:12;
-                    if(!Site.IsCapital && band==2)continue;
+                    if(!Site.CapitalPlot && band==2)continue;
                     double margin=Math.Min(length*.5,width*.5+2);
                     double station=Math.Clamp(t*length,margin,length-margin);
                     for(int sample=0;sample<3;sample++)

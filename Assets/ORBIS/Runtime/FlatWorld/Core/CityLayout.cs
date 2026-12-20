@@ -594,6 +594,14 @@ namespace Orbis.Flat
         {
             // the models of the old town and the tribe have their own size; the footprint is what they really cover
             if (sizes.Fixed(kind)) { w = W(kind); d = D(kind); }
+            return FitPlot(kind,centre,axis,w,d,storeys);
+        }
+
+        // An existing civic lot sets the usable envelope. Both street and
+        // panorama models are fitted to this footprint, including the hall
+        // installed in an old palace plot after a change of government.
+        static CityBuilding FitPlot(CityBuildingKind kind, CityPoint centre, CityPoint axis, double w, double d, int storeys)
+        {
             return new CityBuilding { Kind = kind, Centre = centre, Axis = axis, Width = w, Depth = d, Storeys = storeys, Footprint = CityGeometry.Quad(centre, axis, w / 2, d / 2) };
         }
 

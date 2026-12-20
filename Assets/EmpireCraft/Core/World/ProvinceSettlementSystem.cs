@@ -1074,7 +1074,11 @@ namespace EmpireCraft.Core
             MoveNeighborhoods(absorbed,target);
             for (int i = 0; i < world.People.Count; i++)
                 if (world.People[i].City == absorbed) world.People[i].City = target;
-            if (realm.Capital == absorbed) realm.Capital = target;
+            if (realm.Capital == absorbed)
+            {
+                target.PreserveFoundations();
+                realm.Capital = target;
+            }
 
             // Retire the old administrative container without erasing its physical settlement.
             absorbed.EndedMonth = world.Month;

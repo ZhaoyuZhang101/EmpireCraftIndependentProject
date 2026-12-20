@@ -167,6 +167,8 @@ namespace EmpireCraft.Core
             Live(w,r);Live(w,c);
             Require(c.Realm==r,"Capital must be one of the realm's cities");
             if(r.Capital==c)return;
+            r.Capital.PreserveFoundations();
+            c.PreserveFoundations();
             r.Capital=c;w.Annals.Add(w,AnnalKind.CapitalMoved,r.Id,c.Id);
         }
 
@@ -338,6 +340,7 @@ namespace EmpireCraft.Core
 
         static void Detach(City c)
         {
+            c.PreserveFoundations();
             Realm r=c.Realm;if(r==null)return;
             r.Cities.Remove(c);
             if(r.Capital==c)r.Capital=null;
@@ -352,6 +355,7 @@ namespace EmpireCraft.Core
             if(r.Capital!=null)return;
             City best=r.Cities[0];
             foreach(var c in r.Cities)if(c.Population>best.Population||(c.Population==best.Population&&c.Id<best.Id))best=c;
+            best.PreserveFoundations();
             r.Capital=best;w.Annals.Add(w,AnnalKind.CapitalMoved,r.Id,best.Id);
         }
     }

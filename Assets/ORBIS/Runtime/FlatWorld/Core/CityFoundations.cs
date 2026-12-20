@@ -22,10 +22,10 @@ namespace Orbis.Flat
             if(Origins==null || Chronicle.Seat.HasValue)return;
             var models=Site.FoundingSizes;
             int hall=(int)CityBuildingKind.Hall;
-            for(int band=0;band<(Site.IsCapital?3:1);band++)
+            for(int band=0;band<(Site.CapitalPlot?3:1);band++)
             {
-                double w=Site.IsCapital?(band==0?31:band==1?24:16):models.Width[hall];
-                double d=Site.IsCapital?(band==0?25:band==1?18:12):models.Depth[hall];
+                double w=Site.CapitalPlot?(band==0?31:band==1?24:16):models.Width[hall];
+                double d=Site.CapitalPlot?(band==0?25:band==1?18:12):models.Depth[hall];
                 for(double station=24;station<=144;station+=4)
                 foreach(var drive in Site.Trunks)
                 {

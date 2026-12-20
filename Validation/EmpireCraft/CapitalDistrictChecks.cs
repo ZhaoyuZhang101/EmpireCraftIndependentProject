@@ -142,6 +142,8 @@ public static partial class RulesChecks
         var foreign=EmpireBootstrap.FoundHouse(w,w.Map.Index(46,16));
         var rome=w.Cultures.NewObject();rome.Name="罗马";rome.Family="Roma"; foreign.SetCulture(rome);
         WorldOps.TransferCity(w,c,foreign);
+        Check(!c.IsCapital() && c.HasCapitalFoundations() && neighbor.IsCapital() && !neighbor.HasCapitalFoundations(),
+            "Transfer must not shrink the defeated capital or enlarge the successor's walls.");
         Check(c.Name!="临安" && Title(ids[0])==c.Name &&
             ParchmentProvinceLabels.ProvinceNameForRealm(w,ids[0],owner)=="临安","A conqueror may not erase the previous culture's name.");
         ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(w,ids[0],"Nova",out _,out _,out _);
@@ -156,11 +158,23 @@ public static partial class RulesChecks
         Check(ProvinceSettlementSystem.OwnedNaturalProvinces(loaded,loaded.Cities[c.Id]).All(id=>
             ParchmentProvinceLabels.ProvinceName(loaded,id)==loaded.Cities[c.Id].Name) &&
             loaded.Cities[c.Id].GetCityName()=="临安","Display suffixes must not disturb synchronized names across a save.");
+        var oldSeat=loaded.Cities[c.Id];
+        var successor=loaded.Cities[neighbor.Id];
+        Check(oldSeat.HasCapitalFoundations() && !successor.HasCapitalFoundations() && !oldSeat.IsCapital() && successor.IsCapital(),
+            "The two founding scales must survive restoration of the original sovereign and a reload.");
+        WorldOps.MoveCapital(loaded,oldSeat.Realm,oldSeat);
+        WorldOps.MoveCapital(loaded,oldSeat.Realm,successor);
+        Check(oldSeat.HasCapitalFoundations() && !successor.HasCapitalFoundations(),
+            "Moving court again must never overwrite the original council plots.");
         var north=DistrictPlain(0);
         var lord=north.Cities[0];
         WorldOps.ClaimTile(north,lord,north.Map.Index(18,14));
         Check(ParchmentProvinceLabels.Capture(north).Fit(default).CountryLabels.Single().AreaTiles==8,
             "North and south neighbours share one label as well as east and west.");
+        var chosen=WorldOps.FoundCity(north,north.Map.Index(30,16),lord.Realm,"新府");
+        WorldOps.MoveCapital(north,lord.Realm,chosen);
+        Check(chosen.IsCapital() && !chosen.HasCapitalFoundations() && !lord.IsCapital() && lord.HasCapitalFoundations(),
+            "A planned court move must keep both original footprints even without a previous war.");
         var historical=PioneerFixture(prepareMap:map=>{PartitionPlain(map);map.Preset=TerrainPreset.Earth;});
         Check(!historical.SyncProvinceNames,"Earth must preserve its regional atlas by default.");
         historical.SyncProvinceNames=true;

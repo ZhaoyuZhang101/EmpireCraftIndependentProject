@@ -58,7 +58,7 @@ namespace Orbis.Flat
             {
                 Centre=source.Centre, Seed=source.Seed, Terrain=source.Terrain, Soil=source.Soil,
                 FoundingSizes=preview?null:source.FoundingSizes,
-                HalfExtent=source.HalfExtent, FoundingScale=source.FoundingScale, IsCapital=source.IsCapital,
+                HalfExtent=source.HalfExtent, FoundingScale=source.FoundingScale, IsCapital=source.IsCapital, CapitalPlot=source.CapitalPlot,
                 RuralStage=preview?-1:source.RuralStage, Trade=preview?CountryTrade.None:source.Trade,
                 Twins=preview ? Array.Empty<CityTwinJoin>() : source.Twins,
                 PassengerCorridors=preview?null:source.PassengerCorridors,

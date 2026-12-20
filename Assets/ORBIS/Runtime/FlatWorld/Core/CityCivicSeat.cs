@@ -11,8 +11,8 @@ namespace Orbis.Flat
         static void PlaceCivicSeat(CityGrowth city,CityLayout layout)
         {
             if(city.Era<2 || city.Core==null) return;
-            bool capital=city.Site.IsCapital;
-            var kind=capital ? CityBuildingKind.Palace : CityBuildingKind.Hall;
+            bool capitalPlot=city.Site.CapitalPlot;
+            var kind=city.Site.IsCapital ? CityBuildingKind.Palace : CityBuildingKind.Hall;
             var target=city.Palace!=null ? CityGeometry.Centroid(city.Palace) : city.Site.Centre;
             var g=city.Graph;
             CityBuilding best=null;
@@ -21,7 +21,7 @@ namespace Orbis.Flat
             if(historic && city.Chronicle.Seat is CityPoint seat)
             {
                 var archive=city.Chronicle;
-                var retained=Make(kind,seat,archive.SeatAxis,archive.SeatWidth,archive.SeatDepth,2);
+                var retained=FitPlot(kind,seat,archive.SeatAxis,archive.SeatWidth,archive.SeatDepth,2);
                 if(OnLand(city,seat,retained.Footprint) && !OnRoad(g,retained.Footprint) && !OnWall(city,retained.Footprint))
                 {
                     best=retained;
@@ -42,11 +42,11 @@ namespace Orbis.Flat
                         var q=p+axis*x+axis.Perp*y;
                         if (city.Site.Terrain.IsWater(q.X,q.Y) || city.Site.Terrain.IsSteep(q.X,q.Y)) return;
                     }
-                best=Make(kind,p,axis,w,d,2);
+                best=FitPlot(kind,p,axis,w,d,2);
                 score=cost;
             }
 
-            double width=capital?31:W(kind), depth=capital?25:D(kind);
+            double width=capitalPlot?31:W(CityBuildingKind.Hall), depth=capitalPlot?25:D(CityBuildingKind.Hall);
             foreach(var lot in layout.Lots)
             {
                 if(lot.Zone!=CityZone.Palace)continue;
@@ -57,7 +57,7 @@ namespace Orbis.Flat
             }
             // Keep a real street in front of the door and minimise displacement
             // of the original heart of town. Compact courts retain adult height.
-            if((capital || historic) && score>17)
+            if((capitalPlot || historic) && score>17)
             {
                 foreach (int id in g.EdgesNear(target,target,145))
                 {
@@ -71,7 +71,7 @@ namespace Orbis.Flat
                     {
                         double w=band==0?31:band==1?23:16;
                         double d=band==0?25:band==1?18:12;
-                        if(!capital){w=width;d=depth;}
+                        if(!capitalPlot){w=width;d=depth;}
                         double setback=g.PavedHalfWidth(e.Class)+2.15+d*.5;
                         double margin=Math.Min(w*.5+2,length*.5);
                         double station=Math.Max(margin,Math.Min(length-margin,t*length));

@@ -15,6 +15,10 @@ namespace EmpireCraft.Core
             // The street seed survives a map rename, a dynastic suffix and a reload.
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string street_survey_name;
+            // Until the seat changes, the original and current ranks agree.
+            // Older saves therefore need no migration or render-time writes.
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public bool? street_survey_capital;
             // Accepted housing is separate from food production. Absent on
             // worlds that have never delivered an urban infill programme.
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
@@ -44,6 +48,16 @@ namespace EmpireCraft.Core
                 throw new System.ArgumentOutOfRangeException(nameof(residents));
             city.GetOrCreate().infill_housing=new HousingRegister
                 {survey=stamp,addresses=addresses,residents=residents};
+        }
+
+        public static bool HasCapitalFoundations(this City city) =>
+            city?.GetOrCreate(true)?.street_survey_capital ?? (city?.IsCapital()==true);
+
+        // Record this before detaching the old capital or promoting its
+        // successor, even if the district has never been viewed on screen.
+        internal static void PreserveFoundations(this City city)
+        {
+            if(city!=null)city.GetOrCreate().street_survey_capital??=city.IsCapital();
         }
 
         public static int[] GetGrowthSteps(this City city) =>

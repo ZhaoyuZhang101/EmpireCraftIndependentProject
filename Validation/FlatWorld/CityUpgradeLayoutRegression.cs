@@ -144,15 +144,38 @@ internal static class CityUpgradeLayoutRegression
         int measured=0,preserved=0,renewed=0;
         foreach(var form in new[]{CityForm.Grid,CityForm.Radial,CityForm.Organic})
         {
-            (CityGrowth city,CityLayout layout) Build(int era,int count)
+            (CityGrowth city,CityLayout layout) Build(int era,int count,bool capital=true,bool? original=null)
             {
-                var site=new CitySite{Seed=274,Form=form,HalfExtent=era==0?720:1200,Terrain=new Land(),IsCapital=true,FoundingSizes=CitySizes.Default};
+                var site=new CitySite{Seed=274,Form=form,HalfExtent=era==0?720:1200,Terrain=new Land(),
+                    IsCapital=capital,FoundingSizes=CitySizes.Default};
+                if(original.HasValue)
+                {
+                    site.CapitalPlot=original.Value;
+                    site.FoundingScale=original.Value?2.5:1;
+                }
                 site.AddTrunks(.02,1.64,3.20,4.77);
                 var city=new CityGrowth(site);
                 for(int e=0;e<=era;e++)city.Grow(e,new[]{600,1800,6000,9000,12500,23000}[e]);
                 var layout=CityLayout.Build(city,null,grant.Take(count).Reverse().ToArray());
                 layout.FinishApproaches(city);
                 return (city,layout);
+            }
+            // Replay both losing and gaining a court from the same deed.
+            // The institution can change function, never its doors or streets.
+            foreach(bool original in new[]{true,false})
+            foreach(int age in new[]{2,5})
+            {
+                var a=Build(age,grant.Length,original,original);
+                var b=Build(age,grant.Length,!original,original);
+                var palace=Houses(original?a.layout:b.layout).Single(h=>h.Kind==CityBuildingKind.Palace);
+                var hall=(original?b.layout:a.layout).Lots.Where(l=>l.Zone==CityZone.Palace).SelectMany(l=>l.Buildings)
+                    .FirstOrDefault(h=>h.Kind==CityBuildingKind.Hall && h.Centre.Equals(palace.Centre));
+                Check(hall!=null && hall.Axis.Equals(palace.Axis) && hall.Footprint.SequenceEqual(palace.Footprint),
+                    $"{form} E{age} council and royal plots disagree at {palace.Centre}");
+                Check(a.city.Graph.Encode().SequenceEqual(b.city.Graph.Encode()) &&
+                    a.city.Walls.SelectMany(w=>w.Outline).SequenceEqual(b.city.Walls.SelectMany(w=>w.Outline)) &&
+                    a.city.Walls.SelectMany(w=>w.Gates).SequenceEqual(b.city.Walls.SelectMany(w=>w.Gates)),
+                    $"{form} E{age} change of court altered a street, wall or gate");
             }
             var founded=Build(0,grant.Length);
             Check(founded.layout.Facilities.Count==grant.Length,"incomplete civic address fixture");

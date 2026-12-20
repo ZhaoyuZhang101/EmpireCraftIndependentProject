@@ -52,7 +52,10 @@ namespace Orbis.Flat
             var left=a.Site;var right=b.Site;
             if(left.Seed!=right.Seed || left.Style!=right.Style || left.Form!=right.Form ||
                 left.RuralStage!=right.RuralStage || left.Trade!=right.Trade || !left.Centre.Equals(right.Centre) ||
-                left.IsCapital!=right.IsCapital || left.Soil!=right.Soil || left.HalfExtent!=right.HalfExtent ||
+                // A court handover changes the occupant of a civic building.
+                // Keep drawing the current bed while its frontage is rebuilt.
+                left.CapitalPlot!=right.CapitalPlot || left.FoundingScale!=right.FoundingScale ||
+                left.Soil!=right.Soil || left.HalfExtent!=right.HalfExtent ||
                 left.Terrain!=right.Terrain && !(left.Terrain is CityViewTerrain t && t.SameGround(right.Terrain as CityViewTerrain)) ||
                 a.Walls.Count!=b.Walls.Count || !Nullable.Equals(a.Station,b.Station))return false;
             var stop=a.PassengerTerminal;var replacement=b.PassengerTerminal;

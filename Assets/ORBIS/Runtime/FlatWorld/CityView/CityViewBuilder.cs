@@ -303,6 +303,7 @@ namespace Orbis.Flat
             int era=planEra>=0?planEra:survey?.Era??StreetEra(site,town);
             bool village=survey.HasValue ? survey.Value.RuralStage>=0 : site.Village;
             bool capital=survey?.Capital??(!site.Village && site.City!=null && site.City.IsCapital());
+            bool capitalPlot=!village && (site.City?.HasCapitalFoundations() ?? capital);
             var ground=(terrain ?? new CityViewTerrain(town,CityViewTerrain.MapHalfExtent,all)).ForDistrict(era,village);
             double half=site.District==null ? CityViewTerrain.MapHalfExtent :
                 Math.Min(CityViewTerrain.MapHalfExtent,Math.Max(720,Math.Ceiling((site.District.RadiusAt(village?1:era)+180)/40)*40));
@@ -312,7 +313,8 @@ namespace Orbis.Flat
                 RuralStage=survey?.RuralStage??site.RuralStage,
                 Trade=survey?.Trade??(site.Rural!=null ? (CountryTrade)LivelihoodSystem.Of(site.Rural) : CountryTrade.None),
                 IsCapital = capital,
-                FoundingScale = capital ? 2.5 : 1,
+                CapitalPlot = capitalPlot,
+                FoundingScale = capitalPlot ? 2.5 : 1,
                 // the town art numbers its forms 0 planned grid, 1 organic burg, 2 round/radial city
                 Form = survey?.Form??FormOf(site),
                 Terrain = ground,
