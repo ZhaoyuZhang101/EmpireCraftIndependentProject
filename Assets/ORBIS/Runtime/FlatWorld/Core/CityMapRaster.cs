@@ -255,11 +255,20 @@ namespace Orbis.Flat
             // ground tints go on dry, level land only, so rivers, shores and hillsides keep showing through the town
             var field = city.Field;
             var survey = g.Survey ?? city.Site.Terrain as ICityGroundLimits;
-            bool Open(int i, int j)
+            bool Open(int i, int j,bool grading=false)
             {
                 var p = new CityPoint(ox + (i + .5) * mpp, oy + (j + .5) * mpp);
                 // Prefer the high resolution shore over the growth field's
                 // coarser cell mask; otherwise the last land cell leaves a stair step.
+                // The old graph remains in service, but its permitted
+                // radius can stop hundreds of metres short of a funded
+                // extension. Only grade dry ground on the new survey.
+                if(grading && layout.GradingField is CityField projected)
+                {
+                    var ground=layout.GradingSurface;
+                    return ground==null?!projected.IsBlocked(p):projected.Inside(p) &&
+                        !ground.IsWater(p.X,p.Y) && !ground.IsSteep(p.X,p.Y);
+                }
                 return survey == null ? !field.IsBlocked(p) :
                     field.Inside(p) && !survey.IsWater(p.X,p.Y) && (!survey.IsSteep(p.X,p.Y) || city.TwinApproach(p,5));
             }
@@ -275,7 +284,7 @@ namespace Orbis.Flat
                 double t = Math.Max(0, Math.Min(1, (grain.Sample(2, i, j) * .65 + grain.Sample(3, i, j) * .35 - .30) / .35));
                 return (int)(alpha * (.42 + .58 * t * t * (3 - 2 * t)));
             }
-            void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col, int alpha = 255, bool land = false, bool patchy = false)
+            void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col, int alpha = 255, bool land = false, bool patchy = false, bool grading=false)
             {
                 double y0 = double.MaxValue, y1 = double.MinValue;
                 double x0 = double.MaxValue, x1 = double.MinValue;
@@ -303,7 +312,7 @@ namespace Orbis.Flat
                             if (!land) Px(i, j, col, alpha);
                             // All ground passes precede buildings and streets. An
                             // earlier tint has already checked this pixel for dry land.
-                            else if (img[(j * size + i) * 4 + 3] != 0 || Open(i, j))
+                            else if (img[(j * size + i) * 4 + 3] != 0 || Open(i, j,grading))
                                 Px(i, j, Worn(col, i, j), patchy ? Patch(alpha, i, j) : alpha);
                         }
                     }
@@ -651,7 +660,7 @@ namespace Orbis.Flat
                     int course=layout.UpgradeGrading-pad.Start+1;
                     if(course<1)continue;
                     int density=Math.Min(3,course)*(pad.Paved?blockAlpha:240)/3;
-                    Fill(pad.Face,future,density,true,!pad.Paved);
+                    Fill(pad.Face,future,density,true,!pad.Paved,true);
                 }
             }
             if(city.Era<=1 && city.Site.Twins.Length>0)
@@ -718,7 +727,7 @@ namespace Orbis.Flat
                             double reach = Math.Max(.01, CityPoint.Distance(b.Footprint[k], mid));
                             yard[k] = mid + (b.Footprint[k] - mid) * ((reach + margin * 1.41) / reach);
                         }
-                        Fill(yard, yardColour, yardAlpha, true);
+                        Fill(yard, yardColour, yardAlpha, true,grading:lot.UpgradeEra.HasValue);
                     }
             }
             // the town's edge: trodden ground does not stop at a surveyed line. It thins out into the land around
@@ -762,7 +771,7 @@ namespace Orbis.Flat
                             double t = Math.Max(0, Math.Min(1, (sd + noise + rOut) / (rIn + rOut))), f = t * t * (3 - 2 * t);
                             int k = (j * size + i) * 4;
                             if (img[k + 3] > 0) img[k + 3] = (byte)(img[k + 3] * f);
-                            else if (f > .03 && Open(i, j))
+                            else if (f > .03 && Open(i, j,layout.UpgradeBlocks.Count>0))
                             {
                                 var col = Worn(veil, i, j);
                                 img[k] = col.Item1; img[k + 1] = col.Item2; img[k + 2] = col.Item3; img[k + 3] = (byte)(236 * f);

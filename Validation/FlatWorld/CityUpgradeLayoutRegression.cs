@@ -274,9 +274,39 @@ internal static class CityUpgradeLayoutRegression
         Console.WriteLine($"Upgrade facilities {count} near and distant series, three deliveries, clear berth, vessel unchanged");
     }
 
+    sealed class Extension : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>x>=120 && x<150;
+        public bool IsSteep(double x,double y)=>x>=160;
+        public bool StopRoad(double x,double y)=>IsWater(x,y) || IsSteep(x,y);
+    }
+
+    static void CheckExtension()
+    {
+        // The old survey clipped all land beyond 60 m. The approved
+        // district has a new dry plot, a river and an unowned hillside.
+        var previous=new CityGrowth(new CitySite{Terrain=new Land(),HalfExtent=60}){Era=0};
+        var target=new CityGrowth(new CitySite{Terrain=new Extension(),HalfExtent=240}){Era=5};
+        target.Graph.Insert(new CityPoint(0,0),new CityPoint(98,0),StreetClass.Street,5);
+        var old=new CityLayout();var next=new CityLayout();
+        next.Ground.Add(CityGeometry.Quad(new CityPoint(117,36),new CityPoint(1,0),68,20).ToList());
+        int phase9=0;
+        foreach(int step in new[]{0,9,10})
+        {
+            var frame=CityLayout.StageUpgrade(previous,old,target,next,step,Steps);
+            var map=CityMapRaster.Render(frame.city,frame.layout,400,200,true);
+            int Alpha(int x)=>map[(236*400+200+x)*4+3];
+            Check(Alpha(132)==0 && Alpha(172)==0,"grading spilled onto water or an unowned hillside");
+            if(step==0)Check(Alpha(90)==0,"unfunded extension appeared on the map");
+            if(step==9){phase9=Alpha(90);Check(phase9>70,"old district clipped an approved roadbed");}
+            if(step==10)Check(Alpha(90)==phase9,"ground first appeared on opening day");
+        }
+    }
+
     internal static void Run()
     {
         CheckBlock();
+        CheckExtension();
         CheckFacilities();
         CheckSmallTenders();
         var village=Plan(1,500,village:true);

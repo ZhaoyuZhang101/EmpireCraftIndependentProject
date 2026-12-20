@@ -32,6 +32,8 @@ namespace Orbis.Flat
         internal IReadOnlyList<GradedBlock> UpgradeBlocks {get;private set;}=Array.Empty<GradedBlock>();
         internal int UpgradeGrading {get;private set;}
         internal int FutureEra {get;private set;}
+        internal CityField GradingField {get;private set;}
+        internal ICityGroundLimits GradingSurface {get;private set;}
 
         internal readonly struct GradedBlock
         {
@@ -82,7 +84,7 @@ namespace Orbis.Flat
             var survey=editions.Get(previous,oldLayout,target,newLayout,ticks);
             int phase=Math.Clamp((int)((long)step*ticks/steps),1,ticks-1);
             bool open=phase>=survey.Open;
-            return (open?target:previous,survey.Print(oldLayout,newLayout,phase,open));
+            return (open?target:previous,survey.Print(oldLayout,newLayout,phase,open,target));
         }
 
         sealed class UpgradeSurvey
@@ -381,6 +383,9 @@ namespace Orbis.Flat
                 // the day the new road is accepted for traffic.
                 foreach(var face in after.Ground)Register(face,false);
                 foreach(var block in after.Blocks)if(after.PaveBlock(block))Register(block,true);
+                foreach(var lot in after.Lots)
+                    if(lot.Zone==CityZone.Tribe && lot.Outline!=null && after.Doorstep(lot)==null)
+                        Register(lot.Outline,true);
                 void Register(List<CityPoint> face,bool paved)
                 {
                     int day=OpenUpgradeRoads;
@@ -396,7 +401,7 @@ namespace Orbis.Flat
                 }
             }
 
-            internal CityLayout Print(CityLayout before,CityLayout after,int phase,bool open)
+            internal CityLayout Print(CityLayout before,CityLayout after,int phase,bool open,CityGrowth target)
             {
                 // Change the entire routable graph, bridge edge IDs, gates,
                 // station and road paint as one unit. Subsets of the target
@@ -406,6 +411,8 @@ namespace Orbis.Flat
                 {
                     UpgradeExtent=extent,CountryPost=source.CountryPost,FutureEra=afterEra,
                     UpgradeBlocks=open?Array.Empty<GradedBlock>():pads,
+                    GradingField=open?null:target.Field,
+                    GradingSurface=open?null:target.Graph.Survey??target.Site.Terrain as ICityGroundLimits,
                     UpgradeGrading=open?0:Math.Max(1,phase*OpenUpgradeRoads/Open),
                     outlets=source.outlets,frontage=source.frontage,farmBranches=source.farmBranches,
                     preservedGates=source.preservedGates,gardenParts=source.gardenParts,
