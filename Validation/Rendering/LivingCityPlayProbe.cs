@@ -1612,6 +1612,7 @@ namespace Orbis.Flat
             int before=depot.Wood;
             double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
             app.World.Day+=midday-Math.Floor(midday);
+            if(Mode=="BuildingCrews")app.World.Day+=UntilLastShift();
             state.DevelopmentDay=app.CalendarDay;
             for(int n=0;n<500 && (state.Completed<3 || (state.Completed==3 && state.Current.Progress<.41f));n++)
                 state.AdvanceDevelopment(.25,site.Population);
@@ -1657,7 +1658,8 @@ namespace Orbis.Flat
             await Frames(3);
             Check(builder.Pose!=start,"builder animation did not advance");
             Report($"BUILDER {builder.Name} age={builder.Age} work={layer.Activity(builder)} pose={start}=>{builder.Pose}");
-            app.World.Day+=.5;
+            if(Mode=="BuildingCrews")CheckOvernightCrew(state,layer,lot);
+            app.World.Day+=Mode=="BuildingCrews" ? nextNoon-.5-app.CalendarDay : .5;
             await Frames(90);
             Report($"BUILD after dark night={state.IsNight} workers={layer.BuildersDrawn}");
             Check(state.IsNight && layer.BuildersDrawn==0,"construction continues at night");
@@ -3049,6 +3051,8 @@ namespace Orbis.Flat
                 {
                     await CheckGateDuty(); Report("PASS"); code=0;return;
                 }
+                if (Mode=="FacilityWorks") { await CheckFacilityWorks(); Report("PASS"); code=0; return; }
+                if (Mode=="UrbanWorks") { await CheckUrbanWorks(); Report("PASS"); code=0; return; }
                 if (Mode=="BuildingCrews")
                 {
                     await CheckBuildingCrews(); Report("PASS"); code=0;return;
