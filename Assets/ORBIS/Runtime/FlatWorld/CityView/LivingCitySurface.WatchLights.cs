@@ -258,7 +258,9 @@ namespace Orbis.Flat
         void DrawNightRound(double hour)
         {
             if (actors==null || routes==null || !routes.Ready || routes.Routes.Count==0 || frame.PixelsPerMetre<3.2f)return;
-            int count=Mathf.Min(watchCrew.Length,Mathf.Min(routes.Routes.Count,1+site.Population/700));
+            int count=Mathf.Min(watchCrew.Length,Mathf.Min(routes.Routes.Count,duty.Count-nextGuard));
+            int start=nextGuard;
+            nextGuard+=count;
             bool gas=plan.Era==4;
             bool strike=!gas && DayNightPatrolLighting.Striking(hour);
             if (!strike) heardStroke=false;
@@ -278,8 +280,13 @@ namespace Orbis.Flat
                 if(!frame.Visible(pos,3.6f) || facing.sqrMagnitude<.1f)continue;
                 var turn=Quaternion.LookRotation(new Vector3(facing.x,0,facing.y));
                 var body=Matrix4x4.TRS(pos,turn,Vector3.one);
-                var person=watchCrew[i]??=new TownCrowdResident(gas?"巡街警员":"夜巡更夫",
-                    TownCrowdResident.Hash(unchecked((uint)site.Key*1907+(uint)i)),gas?TownProfession.Scholar:TownProfession.Porter,false,true);
+                var member=duty[start+i];
+                uint identity=TownCrowdResident.Hash((uint)Uniform(member));
+                if(watchCrew[i]?.Appearance!=identity)
+                    watchCrew[i]=new TownCrowdResident(gas?"巡街警员":"夜巡更夫",identity,
+                        gas?TownProfession.Scholar:TownProfession.Porter,false,true);
+                var person=watchCrew[i];
+                militaryFigures.Add((member,pos,"夜巡"));
                 person.Motion=strike?TownStreetMotion.Work:TownStreetMotion.Walk;
                 person.AtNight=true;
                 actors.Add(person,930+i,body,streetTime,strike?LabourCycle.Sort:LabourCycle.None);

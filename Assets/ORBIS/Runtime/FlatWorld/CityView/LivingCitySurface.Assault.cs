@@ -73,12 +73,14 @@ namespace Orbis.Flat
             int stage=CityStreetWallPlan.Stage(marks,section);
             string part=stage switch { 3=>"缺口",2=>"重损",1=>"受损",_=>"完好" };
             if(marks!=null || infantry) return "城墙 · "+part;
-            return "城墙 · "+part+" · 点击演练登城与破口防守";
+            return effectiveGuard<2 ? "城墙 · "+part+" · 演练需至少两名驻军" :
+                "城墙 · "+part+" · 点击演练登城与破口防守";
         }
         internal bool ToggleExercise(int section)
         {
             if(Exercising) { ClearAssault();return true; }
-            if(marks!=null || infantry || rings==null || Town==null || Town.UnderSiegeBlockade) return false;
+            if(marks!=null || infantry || rings==null || Town==null || Town.UnderSiegeBlockade ||
+                TownWallDefense.PresentInfantry(site.City,site.Key,site.Tile)<2)return false;
             foreach(var ring in rings)
             {
                 if(ring.Rank!=taken) continue;
@@ -185,9 +187,9 @@ namespace Orbis.Flat
             var at=P(contact.Centre);
             var facing=Quaternion.LookRotation(outwards,Vector3.up);
             float age=streetTime-onset;
-            int watches=Town.Represented(TownGuardRole.Infantry)+Town.Recruited(TownGuardRole.Infantry);
-            int pairs=Mathf.Clamp(Mathf.FloorToInt((float)contact.Length/1.85f),1,4);
-            if(Exercising) watches=pairs;
+            int watches=wallDefenders;
+            int pairs=Mathf.Max(wallAttackers,watches);
+            if(pairs==0)return;
             float after=streetTime-breachedAt;
             for(int i=0;i<pairs;i++)
             {
@@ -208,12 +210,12 @@ namespace Orbis.Flat
                             pos-outwards*(width*.5f+3.12f),Quaternion.LookRotation(-outwards,Vector3.up),
                             new Vector3(.72f,1,.92f)));
                         bool atTop=TownWallEncounter.AtParapet(age,i);
-                        actors.Soldier(Matrix4x4.TRS(guard,facing,Vector3.one),null,false,
+                        Soldier(duty[i],Matrix4x4.TRS(guard,facing,Vector3.one),Exercising?"演练守城":"城墙防守",false,
                             arrive<1?"walk":atTop?"atk1":"guard",
-                            arrive<1?elapsed:TownWallEncounter.StrikePhase(age,i),i);
+                            arrive<1?elapsed:TownWallEncounter.StrikePhase(age,i));
                         WallGuardCount++;
                     }
-                    if(elapsed<0) continue;
+                    if(i>=wallAttackers || elapsed<0)continue;
                     if(!ladder) ladder=TownArchitecture.WallEncounterLadder();
                     var start=pos+outwards*(width*.5f+1.35f);
                     var end=pos+outwards*(width*.5f+.14f)+Vector3.up*(height+1.2f);
@@ -222,8 +224,9 @@ namespace Orbis.Flat
                     Enqueue(ladder,Matrix4x4.TRS(start,rotation,new Vector3(1,shaft.magnitude/TownArchitecture.LadderLength,1)));
                     float t=Mathf.Clamp01((elapsed-TownWallEncounter.ApproachSeconds)/TownWallEncounter.ClimbSeconds);
                     var other=Vector3.Lerp(start,end,t*.91f)+outwards*(.22f+1.8f*Mathf.Clamp01(1-elapsed/TownWallEncounter.ApproachSeconds));
-                    actors.Soldier(Matrix4x4.TRS(other,Quaternion.LookRotation(-outwards,Vector3.up),Vector3.one),enemy,false,
-                        t<1?t==0?"walk":"climb":"atk1", t<1?t:Mathf.Repeat(TownWallEncounter.StrikePhase(age,i)+.5f,1),i);
+                    Soldier(besiegers[i],Matrix4x4.TRS(other,Quaternion.LookRotation(-outwards,Vector3.up),Vector3.one),
+                        Exercising?"演练攻城":"登城",false,t<1?t==0?"walk":"climb":"atk1",
+                        t<1?t:Mathf.Repeat(TownWallEncounter.StrikePhase(age,i)+.5f,1));
                     WallOpponents++;
                 }
                 else
@@ -235,11 +238,11 @@ namespace Orbis.Flat
                     {
                         var guard=pos-outwards*(2.5f+4*(1-approach));
                         guard.y=.08f;
-                        actors.Soldier(Matrix4x4.TRS(guard,facing,Vector3.one),null,false,
-                            approach<1?"walk":after>4.6f?"atk1":"guard",Mathf.Repeat(after*.65f+i*.12f,1),i);
+                        Soldier(duty[i],Matrix4x4.TRS(guard,facing,Vector3.one),Exercising?"演练守缺口":"守缺口",false,
+                            approach<1?"walk":after>4.6f?"atk1":"guard",Mathf.Repeat(after*.65f+i*.12f,1));
                         WallGuardCount++;
                     }
-                    if(!HasPassage || after<i*.5f) continue;
+                    if(i>=wallAttackers || !HasPassage || after<i*.5f)continue;
                     float travel=Mathf.Min(passage.Length,Mathf.Max(0,after-i*.5f)*2.45f);
                     // A courtyard can shorten only the inside leg of the path.
                     // Stop at the measured threshold, not a fraction of the route.
@@ -249,8 +252,9 @@ namespace Orbis.Flat
                     if(contact.Length>4) other+=edge*((i%2==0?1:-1)*.38f);
                     if(side<-.2f) InsideCount++;
                     bool engaged=side<0 && watches>0;
-                    actors.Soldier(Matrix4x4.TRS(other+Vector3.up*.08f,Quaternion.LookRotation(forward,Vector3.up),Vector3.one),
-                        enemy,false,engaged?"atk1":travel>=passage.Length?"guard":"walk",Mathf.Repeat(after*.65f+i*.12f+.5f,1),i);
+                    Soldier(besiegers[i],Matrix4x4.TRS(other+Vector3.up*.08f,Quaternion.LookRotation(forward,Vector3.up),Vector3.one),
+                        Exercising?"演练突入":"攻入缺口",false,engaged?"atk1":travel>=passage.Length?"guard":"walk",
+                        Mathf.Repeat(after*.65f+i*.12f+.5f,1));
                     WallOpponents++;
                 }
             }

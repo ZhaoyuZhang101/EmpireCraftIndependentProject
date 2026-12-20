@@ -206,7 +206,7 @@ namespace Orbis.Flat
                 // A one-guard garrison posts that infantryman at night. Larger
                 // garrisons keep the two existing watches without adding residents.
                 NightShift = arm == TownGuardRole.Infantry && (i == 6 && !roster[1].NightShift || i == 1 &&
-                    (Site.City.Warriors() < 2 || CrewSize(Village, Site.Population) <= 6))
+                    (Recruited(TownGuardRole.Infantry) < 2 || CrewSize(Village, Site.Population) <= 6))
             };
         }
 

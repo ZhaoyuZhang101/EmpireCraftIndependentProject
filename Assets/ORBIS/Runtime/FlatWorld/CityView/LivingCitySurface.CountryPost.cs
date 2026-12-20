@@ -78,8 +78,14 @@ namespace Orbis.Flat
             // shift. One approaches on the path before handover, the other
             // leaves down the same stair after it. No persistent extra unit.
             double age=hour-Math.Floor(hour/6)*6;
+            int posts=Mathf.Min(4,duty.Count-nextGuard);
+            if(posts==0)return;
             void Guard(int shift,float travel,bool departing)
             {
+                // A relief needs its own recorded soldier. A lone guard
+                // cannot meet another copy of himself on the stairs.
+                if(shift!=PostShift && (shift%posts)==(PostShift%posts))return;
+                var member=duty[nextGuard+shift%posts];
                 const float climb=.84f;
                 var a=new Vector3(-.97f,.069f,-9.56f);
                 var b=new Vector3(-1.38f,.16f,-2.62f);
@@ -105,8 +111,11 @@ namespace Orbis.Flat
                 bool torch=dark && !electric;
                 if(electric)
                 {
-                    var officer=postOfficers[shift]??=new TownCrowdResident("巡查员",
-                        TownCrowdResident.Hash(unchecked((uint)site.Key*1873+(uint)shift)),TownProfession.Scholar,false,true);
+                    uint id=TownCrowdResident.Hash((uint)Uniform(member));
+                    if(postOfficers[shift]?.Appearance!=id)
+                        postOfficers[shift]=new TownCrowdResident("巡查员",id,TownProfession.Scholar,false,true);
+                    var officer=postOfficers[shift];
+                    militaryFigures.Add((member,model.MultiplyPoint3x4(Vector3.zero),"郊外哨所"));
                     officer.Motion=moving?TownStreetMotion.Walk:TownStreetMotion.Idle;
                     officer.AtNight=dark;
                     actors.Add(officer,940+shift,model,t,uniform:5);
@@ -114,7 +123,7 @@ namespace Orbis.Flat
                 }
                 else
                 {
-                    actors.Soldier(model,null,torch,moving?"walk":null,t+shift*.73f,shift&1);
+                    Soldier(member,model,"郊外哨所",torch,moving?"walk":null,t+shift*.73f);
                     actors.SentryRain(model,torch,site.Key*4+shift);
                 }
                 if(torch)

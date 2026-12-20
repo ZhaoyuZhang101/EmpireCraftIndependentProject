@@ -42,6 +42,9 @@ namespace Orbis.Flat
 
         WallPassage[] wallPassages;
         internal bool WallContactActive => WallDrillActive || contactCorps >= 0;
+        internal int AvailableWallOpponents => WallDrillActive ?
+            (Site?.City==null ? MaxCrew : Math.Max(0,Recruited(TownGuardRole.Infantry)-Represented(TownGuardRole.Infantry))) :
+            Site?.City==null ? 0 : TownWallDefense.AssaultRoll(Site.City,Site.Key,Site.Tile,(int)contactRealm,WallContactSide,null);
         internal int WallContactSide { get; private set; } = -1;
         internal float WallContactSeconds { get; private set; }
         internal bool WallDrillActive { get; private set; }
@@ -115,7 +118,7 @@ namespace Orbis.Flat
             // Visiting a town materializes the very same default watches.
             for (int i = 0; i < count; i++)
                 if ((i < roster.Length ? roster[i].GuardRole : InitialGuardRole(i)) == TownGuardRole.Infantry) watches++;
-            TownWallDefense.Sync(city, Site.Key, Site.Tile, tier, watches, standingMask);
+            TownWallDefense.Sync(city, Site.Key, Site.Tile, tier, Math.Min(watches,Recruited(TownGuardRole.Infantry)), standingMask);
             watchMonth = city.World.Month;
             ReadWallDamage();
         }

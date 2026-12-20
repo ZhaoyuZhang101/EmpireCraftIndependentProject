@@ -12,7 +12,7 @@ namespace Orbis.Flat
         static readonly int LanternTintId=Shader.PropertyToID("_CityLanternTint");
         static readonly int LightCountId=Shader.PropertyToID("_CityLightCount");
         static readonly int ClockId=Shader.PropertyToID("_CityClock");
-        int lanternCount, requestedClosed, watchBudget;
+        int lanternCount, requestedClosed;
         bool gateInitialised, martialLaw, signalGates;
         internal int LitTorches => lanternCount;
         internal int WatchDrawn { get; private set; }
@@ -42,21 +42,11 @@ namespace Orbis.Flat
             }
             gateInitialised=true;
             WatchDrawn=0;
-            watchBudget=0;
-            if (Town==null || rings.Count==0 || frame.PixelsPerMetre<2.8f) return;
-            int assigned=0;
-            foreach (var r in Town.People)
-                if (r.GuardRole==TownGuardRole.Infantry && (r.NightShift==Town.IsNight || martialLaw)) assigned++;
-            int garrison=Town.Recruited(TownGuardRole.Infantry);
-            // A village without a paid garrison draws night watchmen from the
-            // households. They are visual watch shifts, never additional combat power.
-            int watch = !martialLaw && Town.IsNight ? Mathf.Min(16,site.Population/70) : 0;
-            watchBudget=Mathf.Clamp(Mathf.Max(assigned+garrison,watch),0,48);
         }
 
-        void DrawWatch(CityStreetWallPlan.Portal gate,Vector3 at,Quaternion rot,int tier)
+        void DrawWatch(CityStreetWallPlan.Portal gate,Vector3 at,Quaternion rot,int tier,int first)
         {
-            if (watchBudget<=0 || Town==null || actors==null || Town.WallsAreCeremonial) return;
+            if(first<0)return;
             surveyedGates.TryGetValue(gate.Centre,out var works);
             if(works.Water)return;
             // A court wall or raised deck takes up the tower apron. Move the
@@ -65,16 +55,16 @@ namespace Orbis.Flat
             float offset=(float)gate.Width*.5f+(sheltered?-.68f:tier==1?1.1f:2.24f);
             float reach=CityStreetRampartArt.Width(tier)*.5f+
                 (sheltered?.84f:tier==1?.59f:2.34f);
-            for (int side=-1;side<=1 && watchBudget>0;side+=2)
+            for (int side=-1;side<=1 && first<duty.Count;side+=2)
             {
                 var pos=at+rot*new Vector3(side*offset,.082f,-reach);
+                var member=duty[first++];
                 if (!frame.Visible(pos,4)) continue;
-                watchBudget--;
                 WatchDrawn++;
                 bool lit=Town.IsNight;
                 var facing=rot*Quaternion.Euler(0,180+side*19,0);
                 var model=Matrix4x4.TRS(pos,facing,Vector3.one);
-                actors.Soldier(model,null,lit,null,streetTime+side*.32f,side>0?1:0);
+                Soldier(member,model,TownFortifications.GateNames[gate.Face],lit,null,streetTime+side*.32f);
                 actors.SentryRain(model,lit,gate.Section*2+(side>0?1:0));
                 if (lit)
                 {

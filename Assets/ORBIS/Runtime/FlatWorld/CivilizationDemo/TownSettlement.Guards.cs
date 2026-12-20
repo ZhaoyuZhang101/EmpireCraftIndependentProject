@@ -42,9 +42,10 @@ namespace Orbis.Flat
         internal bool Recruit(TownGuardRole role) => IsFieldTroop(role) && CorpsSystem.TryRecruit(RecruitingCity,CorpsArm(role));
         internal int Recruited(TownGuardRole role)
         {
+            if (role == TownGuardRole.Infantry && Site?.City!=null)
+                return TownWallDefense.PresentInfantry(Site.City,Site.Key,Site.Tile);
             var city = RecruitingCity;
             if (city == null || role == TownGuardRole.Civilian || role > TownGuardRole.Artillery) return 0;
-            if (role == TownGuardRole.Infantry) return city.Warriors();
             int count = CorpsSystem.HomeMuster(city,CorpsArm(role));
             return role == TownGuardRole.Artillery ? (int)System.Math.Min(int.MaxValue,
                 (long)count + CorpsSystem.HomeMuster(city,CorpsArmSystem.Arm.HeavyArtillery)) : count;
@@ -56,14 +57,17 @@ namespace Orbis.Flat
             foreach (var member in roster) if (member.GuardRole == role) count++;
             return count;
         }
-        internal bool CanEquip(TownGuardRole role) => role is TownGuardRole.Civilian or TownGuardRole.Infantry ||
-            IsFieldTroop(role) && Represented(role) < Recruited(role);
+        // Detached wall-training layouts have no campaign. A bound town
+        // always needs an existing slot, including the regular infantry.
+        internal bool CanEquip(TownGuardRole role) => role==TownGuardRole.Civilian ||
+            role==TownGuardRole.Infantry && Site?.City==null ||
+            (role==TownGuardRole.Infantry || IsFieldTroop(role)) && Represented(role)<Recruited(role);
 
         // The paid garrison supplies the initial watch in a founded city. Manual
         // assignments move existing citizens between jobs, never adding army strength.
         TownGuardRole InitialGuardRole(int index)
         {
-            if (Village || Site?.City == null || index % 5 != 1 || index / 5 >= Site.City.Warriors()) return TownGuardRole.Civilian;
+            if (Site?.City == null || index % 5 != 1 || index / 5 >= Recruited(TownGuardRole.Infantry)) return TownGuardRole.Civilian;
             return TownGuardRole.Infantry;
         }
 
@@ -77,7 +81,7 @@ namespace Orbis.Flat
 
         bool AssignRole(int index, TownGuardRole role)
         {
-            if (IsFieldTroop(role)) RefreshMilitaryAssignments(true);
+            if (role!=TownGuardRole.Civilian) RefreshMilitaryAssignments(true);
             if ((uint)index >= People.Length || People[index].GuardRole == role || !CanEquip(role)) return false;
             var person = People[index];
             SetRole(person,role);
@@ -116,15 +120,15 @@ namespace Orbis.Flat
         double nextMilitaryReview;
         void RefreshMilitaryAssignments(bool force = false)
         {
-            var world=RecruitingCity?.World;
+            var world=Site?.City?.World;
             if (navigation==null || world==null || !ReferenceEquals(world,EmpireWorld.Current) || world.PendingPortedState!=null) return;
             double now=Time.realtimeSinceStartupAsDouble;
             if (!force && now<nextMilitaryReview) return;
             nextMilitaryReview=now+.50;
-            int archers = -1, cavalry = -1, artillery = -1;
+            int infantry = -1, archers = -1, cavalry = -1, artillery = -1;
             foreach (var person in roster)
             {
-                if (!IsFieldTroop(person.GuardRole)) continue;
+                if (person.GuardRole==TownGuardRole.Civilian) continue;
                 bool Available(ref int remaining)
                 {
                     if (remaining < 0) remaining = Recruited(person.GuardRole);
@@ -133,6 +137,7 @@ namespace Orbis.Flat
                     return true;
                 }
                 bool keep = person.GuardRole switch {
+                    TownGuardRole.Infantry => Available(ref infantry),
                     TownGuardRole.Archer => Available(ref archers),
                     TownGuardRole.Cavalry => Available(ref cavalry), TownGuardRole.Artillery => Available(ref artillery), _ => false
                 };

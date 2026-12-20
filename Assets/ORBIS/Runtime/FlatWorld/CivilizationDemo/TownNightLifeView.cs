@@ -203,6 +203,8 @@ namespace Orbis.Flat
                 // Strict ancient curfew fields more visible torch patrols across hushed streets;
                 // lamp-lit night-market eras still keep 3–4 guards patrolling the festivities!
                 int wantPatrols = town.CurfewActive ? patrols.Count : Mathf.Min(patrols.Count, 3);
+                if (site.City!=null)
+                    wantPatrols=Mathf.Min(wantPatrols,town.Recruited(TownGuardRole.Infantry)-town.Represented(TownGuardRole.Infantry));
                 for (int i = 0; i < patrols.Count; i++)
                 {
                     var g = patrols[i];

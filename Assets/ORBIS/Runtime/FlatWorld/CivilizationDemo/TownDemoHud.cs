@@ -539,10 +539,10 @@ namespace Orbis.Flat
                 var role = (TownGuardRole)i;
                 bool field=TownSettlement.IsFieldTroop(role);
                 int available=field ? Mathf.Max(0,town.Recruited(role)-town.Represented(role)) : 0;
-                bool unlocked=!field || available>0;
+                bool unlocked=town.CanEquip(role);
                 Visible(guardRoles[i], i != 0 || serving);
                 guardRoles[i].SetEnabled(unlocked && role != person.GuardRole);
-                guardRoles[i].tooltip = unlocked ? "" : "驻地没有空余兵额，可到仓库募兵";
+                guardRoles[i].tooltip = unlocked ? "" : field ? "驻地没有空余兵额，可到仓库募兵" : "本地没有可分派的实驻步兵";
                 if (field) guardRoles[i].text = "编入"+TownSettlement.RoleName(role)+" "+available;
             }
             personTask.text = town.Describe(person);

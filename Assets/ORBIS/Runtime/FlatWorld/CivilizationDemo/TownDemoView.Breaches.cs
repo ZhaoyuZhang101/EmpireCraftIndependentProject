@@ -24,10 +24,10 @@ namespace Orbis.Flat
                 (Town.WallBreachMask & 1u << panel) == 0) { ReleaseBreachOpponents(); return 0; }
             string family = Town.WallEnemyFamily ?? "Neutral";
             if (viewedBreach != panel || family != breachFamily) ReleaseBreachOpponents();
-            int close = 0;
+            int close = 0, available = Town.AvailableWallOpponents;
             for (int slot = 0; slot < TownBreachApproach.Slots; slot++)
             {
-                if (!Town.BreachAssault.TryPose(slot, out var position, out var facing, out bool arrived) ||
+                if (slot>=available || !Town.BreachAssault.TryPose(slot, out var position, out var facing, out bool arrived) ||
                     volley != null && volley.OpensBreach && volley.Section == panel && volley.Age < TownVolleyCue.Impact &&
                     Vector2.Dot(position - Town.FortificationLayout.BreachPoint(panel,0), Town.FortificationLayout.Sections[panel].Inward) >= 0)
                 {

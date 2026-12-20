@@ -205,6 +205,7 @@ namespace Orbis.Flat
                 nightWatchFilled = true;
                 return;
             }
+            if (!CanEquip(TownGuardRole.Infantry)) return;
             // Prefer the second resident so that the first remains available for the works.
             for (int offset = 0; offset < People.Length; offset++)
             {

@@ -55,7 +55,7 @@ namespace Orbis.Flat
             float seconds = Town.WallContactSeconds;
             if (opponents != null && (side != opponentSide || family != opponentFamily || training != Town.WallDrillActive ||
                 seconds < lastContactSeconds)) ReleaseWallOpponents();
-            int used = 0, ready = 0;
+            int used = 0, ready = 0, left = Town.AvailableWallOpponents;
             foreach (var person in Town.People)
             {
                 int slot = person.WallSlot;
@@ -63,6 +63,7 @@ namespace Orbis.Flat
                 if ((Town.WallBreachMask & 1u << TownWallWalk.PostSection(side, slot)) != 0) continue;
                 int bit = 1 << slot;
                 if ((used & bit) != 0) continue;
+                if(left--<=0)break;
                 used |= bit;
                 if (DrawOpponent(nav, shadows, person, family, running)) ready |= bit;
             }

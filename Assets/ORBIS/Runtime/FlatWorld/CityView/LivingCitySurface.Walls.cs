@@ -86,6 +86,7 @@ namespace Orbis.Flat
             BeginMarketVisits();
             if (previous!=closedSides || changed) { ReleaseRoutes(); ClearTransit(); }
             AlignAssault();
+            PrepareGarrison();
             foreach (var ring in rings)
             {
                 UpdateTwinVisibility(ring);
@@ -131,10 +132,11 @@ namespace Orbis.Flat
                 foreach (var gate in ring.Portals)
                 {
                     if(SharedElsewhere(ring,gate.Centre))continue;
+                    bool broken=fallen || ring.GateLost(gate,attacks);
+                    int first=broken ? -1 : AssignGate(gate);
                     var at=P(gate.Centre,(float)plan.Layout.BridgeHeight(gate.Centre));
                     if(!frame.Visible(at+Vector3.up*height,28)) continue;
                     var rot=Quaternion.LookRotation(-P(gate.Outside),Vector3.up);
-                    bool broken=fallen || ring.GateLost(gate,attacks);
                     float k=(float)gate.Width/(ring.Timber?5.5f:8.4f);
                     PlaceStructure(Part(broken?WallPart.Rubble:WallPart.Gate,tier),at,rot,new Vector3(k,1,1));
                     if (attacks!=null && ring.HitSpan(gate.Section).Length<=0)
@@ -153,7 +155,7 @@ namespace Orbis.Flat
                     if (finest && !ring.Timber)
                         Enqueue(Part(WallPart.Standard,tier),Matrix4x4.TRS(at+Vector3.up*(height+5.6f),rot,Vector3.one));
                     DrawGateGear(gate,at,rot,tier,k);
-                    DrawWatch(gate,at,rot,tier);
+                    DrawWatch(gate,at,rot,tier,first);
                     if(ring.Rank==0)DrawGateVisits(gate,tier);
                 }
                 ProfileStreetPhase("portals");
@@ -204,6 +206,7 @@ namespace Orbis.Flat
             ReleaseLighting();
             ReleaseWatchAudio();
             ClearAssault();
+            ClearGarrison();
             Array.Clear(wallOpenings,0,wallOpenings.Length);
             wallsLost=0;
             rings=entranceWalls=null;
