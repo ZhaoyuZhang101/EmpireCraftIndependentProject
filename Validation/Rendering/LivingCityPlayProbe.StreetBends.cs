@@ -475,6 +475,14 @@ namespace Orbis.Flat
                         if(score>best){best=score;at=node.P;}
                     }
                     if(best==0)continue;
+                    WriteCase(site,district);
+                    System.IO.File.WriteAllBytes(System.IO.Path.Combine(Folder,$"street-bend-graph-{key}.bin"),graph.Encode());
+                    int surveyNode=graph.FindNode(at,.005);
+                    var stems=graph.Nodes[surveyNode].Edges.Select(i=>graph.Edges[i]).Where(e=>e.Alive).ToArray();
+                    var near=graph.P(stems[0].A==surveyNode?stems[0].B:stems[0].A);
+                    var far=graph.P(stems[1].A==surveyNode?stems[1].B:stems[1].A);
+                    Report($"BEND geometry #{key} edges={stems[0].Id}/{stems[1].Id} eras={stems[0].Era}/{stems[1].Era} "+
+                        $"path={near} {at} {far} radius={graph.BendRadius(surveyNode,stems[0],stems[1]):F3}m");
                     Report(await Task.Run(()=>CityStreetPaving.CheckPublishedCrossings(district.City,district.Layout,key)));
                     float angle=Mathf.PI*2/app.World.Width;
                     var spot=site.Offset(new Vector2((float)at.X,(float)at.Y));

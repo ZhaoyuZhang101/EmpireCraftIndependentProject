@@ -29,6 +29,118 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // Keep the projected street survey beside the connecting chart. A
+        // short white stroke can be a disconnected street, a connected road
+        // whose linking lane was hidden at this zoom, or part of a symbol.
+        static void SurveyAtlasStreets(CityPanoramaWindow win,VisualElement canvas,IEnumerable<int> sites)
+        {
+            using var file=new StreamWriter(Path.Combine(Folder,"atlas-streets.tsv"));
+            file.WriteLine("town\tedge\tclass\tera\tpart\tdisplayedPart\treserved\tax\tay\tbx\tby\tmetres");
+            var root=canvas.panel.visualTree.worldBound;
+            var viewport=win.WindowView;
+            CityPoint Pixel(CityPoint p)
+            {
+                var pos=viewport.Pixel(p);
+                var w=canvas.LocalToWorld(new Vector2((float)pos.X,(float)pos.Y));
+                return new CityPoint((w.x-root.x)*Screen.width/root.width,(w.y-root.y)*Screen.height/root.height);
+            }
+            void Line(int key,int id,string name,int age,int part,int shown,bool proposed,CityPoint a,CityPoint b)
+            {
+                var pa=Pixel(a);var pb=Pixel(b);
+                file.WriteLine(FormattableString.Invariant($"{key}\t{id}\t{name}\t{age}\t{part}\t{shown}\t{proposed}\t{pa.X:F2}\t{pa.Y:F2}\t{pb.X:F2}\t{pb.Y:F2}\t{(a-b).Length:F2}"));
+            }
+            var region=demo.Roads.CaptureChart(site,true)?.Project();
+            if(region!=null)
+            {
+                foreach(var rail in region.Rails)
+                    for(int k=1;k<rail.Points.Length;k++)
+                        Line(-1,k,rail.Tunnel?"Tunnel":"Rail",-1,-1,-1,false,rail.Points[k-1],rail.Points[k]);
+                foreach(var road in region.Streets)
+                    if(road.Intercity)Line(-1,-1,"Highway",-1,-1,-1,false,road.A,road.B);
+            }
+            foreach(var label in win.Sheet.Labels)
+                Line(label.StationKey,-1,"Sign."+label.Role,-1,-1,-1,false,label.Point,label.Point);
+            foreach(int key in sites)
+            {
+                var owner=demo.FindSiteForCity(key);
+                var plan=key==site.Key?win.Shown:demo.CityMaps.StreetPlan(key);
+                if(plan==null)
+                {
+                    var local=new CityAtlasRegion();
+                    demo.CityMaps.Access(key)?.ProjectInto(local,site,owner);
+                    for(int i=0;i<local.Streets.Count;i++)
+                    {
+                        var road=local.Streets[i];
+                        Line(key,i,road.Kind.ToString(),-1,-1,-1,local.OutletTips.ContainsKey(i),road.A,road.B);
+                    }
+                    Report($"ATLAS STREETS #{key} far-only streets={local.Streets.Count}");
+                    continue;
+                }
+                var g=plan.City.Graph;
+                var bytes=g.Encode();
+                File.WriteAllBytes(Path.Combine(Folder,$"atlas-graph-{key}.bin"),bytes);
+                CityPoint Project(CityPoint p)
+                {
+                    if(key==site.Key)return p;
+                    var v=site.LocalMetres(owner.Offset(new Vector2((float)p.X,(float)p.Y)));
+                    return new CityPoint(v.x,v.y);
+                }
+                var pending=new HashSet<int>();
+                var open=new HashSet<CityPoint>();
+                foreach(var e in g.Edges)
+                {
+                    if(!e.Alive || !plan.Layout.SurveyedOutlet(e.Id,out var tip))continue;
+                    if(region!=null && region.OpenEnds.Any(point=>(point-Project(tip)).Length<=2 ||
+                        CityGeometry.SegmentDistance(point,Project(g.PA(e)),Project(g.PB(e)),out _)<=2))open.Add(tip);
+                }
+                foreach(var e in g.Edges)
+                    if(e.Alive && plan.Layout.SurveyedOutlet(e.Id,out var tip) && !open.Contains(tip))pending.Add(e.Id);
+                int[] Components(bool visible,out int count,out int outside)
+                {
+                    var parts=new List<List<int>>();
+                    var visited=new HashSet<int>();
+                    var queue=new Queue<int>();
+                    foreach(var n in g.Nodes)
+                    {
+                        if(!visited.Add(n.Id))continue;
+                        var component=new List<int>();
+                        queue.Enqueue(n.Id);
+                        while(queue.Count>0)
+                        {
+                            int id=queue.Dequeue();
+                            foreach(int edge in g.Nodes[id].Edges)
+                            {
+                                var e=g.Edges[edge];
+                                if(!e.Alive || e.Class==StreetClass.Rail || visible &&
+                                   (pending.Contains(edge) && viewport.Scale<.16 ||
+                                    e.Class==StreetClass.Lane && viewport.Scale<(key==site.Key?.125:.16)))continue;
+                                if(e.A==id)component.Add(edge);
+                                int other=e.A==id?e.B:e.A;
+                                if(visited.Add(other))queue.Enqueue(other);
+                            }
+                        }
+                        if(component.Count>0)parts.Add(component);
+                    }
+                    var labels=new int[g.Edges.Count];
+                    parts.Sort((a,b)=>b.Count.CompareTo(a.Count));
+                    count=parts.Count;outside=0;
+                    for(int i=0;i<parts.Count;i++)
+                    {
+                        foreach(int id in parts[i])labels[id]=i+1;
+                        if(i!=0)outside+=parts[i].Count;
+                    }
+                    return labels;
+                }
+                var all=Components(false,out int count,out int loose);
+                var display=Components(true,out int shown,out int hidden);
+                foreach(var e in g.Edges)
+                    if(e.Alive)Line(key,e.Id,e.Class.ToString(),e.Era,all[e.Id],display[e.Id],pending.Contains(e.Id),
+                        Project(g.PA(e)),Project(g.PB(e)));
+                Report($"ATLAS STREETS #{key} graph={bytes.Length} components={count} outside={loose} visible={shown} outside-visible={hidden} pending={pending.Count} paid={open.Count} twins={plan.City.Site.Twins.Length}");
+                Check(count>0 && bytes.SequenceEqual(g.Encode()),"atlas street trace changed the published plan");
+            }
+        }
+
         static async Task CheckPanoramaAtlas()
         {
             bool island=Mode=="AtlasRail",film=Mode=="AtlasScript",renew=Mode=="AtlasRenew";
@@ -166,6 +278,7 @@ namespace Orbis.Flat
                         await Frames(5);
                         Report($"CONNECTING chart scale {initial:F4} -> {win.WindowView.Scale:F4}, centre={win.WindowView.Centre}");
                         Save("atlas-connections");
+                        SurveyAtlasStreets(win,handle,adjacent.Append(site.Key));
                         Check(win.PrintedRailSurvey!=null,"atlas has no printed passenger lines");
                         VerifyDistrictTrunks(demo.Roads,true,win.PrintedRailSurvey);
                     }
