@@ -161,8 +161,20 @@ namespace Orbis.Flat
                 var link = roads.Links.Single();
                 Check(link.Plan == plan && link.EmpireRoad == paid && link.Construction == null,
                     "The mesh consumes the core record with no second construction project.");
-                View(link.Road.At(link.Roadhead));
                 float oldWork = paid.progress;
+                // The near link extends well past the viewport. Looking only
+                // at its origin must not build an invisible articulated crew.
+                Draw();
+                Check(roads.ActiveConstructionCount == 1 && paid.progress == oldWork &&
+                    link.Workers == null && !link.WorkerCart,
+                    "Offscreen construction remains funded without spawning unseen workers or their cart.");
+                View(link.Road.At(link.Roadhead));
+                Draw();
+                var crew = link.Workers;
+                var cart = link.WorkerCart;
+                Check(crew?.Length == 3 && crew.All(w => w && w.gameObject.activeInHierarchy) &&
+                    link.WorkerCart && link.WorkerCart.gameObject.activeInHierarchy,
+                    "The first view of the roadhead shows all three workers and the cart immediately.");
                 var harvest = FlatHarvestResources.Of(map);
                 var seller = harvest.CityStock(a.Id);
                 var buyer = harvest.CityStock(b.Id);
@@ -178,6 +190,17 @@ namespace Orbis.Flat
                     "The visible worker stands at the same geographic roadhead as the mesh.");
                 Check(plan.tiles.All(t => map.Buildings[t] != Structure.Road), "Projecting and animating a core project never stamps independent road cells.");
                 Capture("treaty-work-front");
+                nav.BeginTownView(head, 1800f, .5);
+                renderer.Configure(false, nav.PixelsPerTile);
+                nav.SyncMaterials();
+                Draw();
+                Check(ReferenceEquals(crew, link.Workers) && ReferenceEquals(cart, link.WorkerCart) &&
+                    crew.All(w => w && w.gameObject.activeInHierarchy) &&
+                    link.WorkerCart && link.WorkerCart.gameObject.activeInHierarchy,
+                    "Zooming up to the crew reuses the same three workers and cart.");
+                Capture("treaty-crew-close");
+                View(head);
+                Draw();
 
                 int legs = RoadBuildingSystem.ConnectByPower(a, b, out int built);
                 Draw();
