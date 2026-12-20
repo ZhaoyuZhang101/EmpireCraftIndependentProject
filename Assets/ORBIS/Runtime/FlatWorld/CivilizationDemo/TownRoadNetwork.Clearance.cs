@@ -26,6 +26,12 @@ namespace Orbis.Flat
             if (route.FitsRoute(direct,width,startWidth,endWidth,corridor)) return;
 
             var x=link.A; var y=link.B;
+            if((x.District!=null || y.District!=null) &&
+                DistrictDetour(link,a,b,direct,width,startWidth,endWidth))
+            {
+                path=direct.ToArray();
+                return;
+            }
             int last=path.Length-1;
             var left=new List<PlanetLocation>{path[0]};
             var right=new List<PlanetLocation>{path[last]};

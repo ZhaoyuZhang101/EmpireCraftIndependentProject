@@ -578,11 +578,22 @@ namespace Orbis.Flat
                 while(toward>0 && toward<last)
                 {
                     Vector2 q=site.LocalMetres(way[toward]);
-                    if(q.magnitude>gate.Point.Length+2 || q.magnitude>survey.Reach)break;
+                    int waypoint=first ? start+toward-1 : tiles.Length-end-1-(last-toward-1);
+                    // A tile centre just outside a curved curtain may sit
+                    // behind the gate's tangent. Leave room for an actual
+                    // turning arc before retaining the next rural waypoint.
+                    double apron=survey.MeasuredGates?Math.Min(132,survey.Reach*.26):8;
+                    bool inside=site.District!=null && q.magnitude<survey.Reach+apron &&
+                        // Preserve the purchased bridge and water waypoints.
+                        map.Water[tiles[waypoint]]==WaterKind.Land &&
+                        map.Buildings[tiles[waypoint]]!=Structure.Bridge;
+                    if(!inside && (q.magnitude>gate.Point.Length+2 || q.magnitude>survey.Reach))break;
                     if(!survey.Join(site,way[toward+step],out var next))break;
                     toward+=step;
                     gate=next;
                 }
+                if(site.District!=null && survey.DistrictFrontage(site,way[toward],
+                    RegionalHalfWidth(A,B,true,a,b)*angle/site.Scale,out var frontage))gate=frontage;
                 if(first){left=gate;leftSet=true;}else{right=gate;rightSet=true;}
                 way[index]=gate.World(site);
                 int n=Math.Abs(toward-index)-1;
@@ -610,12 +621,12 @@ namespace Orbis.Flat
                 int at=first?0:way.Count-1;
                 double gap=Separation(way[at],way[at+(first?1:-1)])/site.Scale;
                 if(gap<8)return;
-                double reach=Math.Min(6,gap*.31);
+                double reach=Math.Min(site.District==null?6:11,gap*.31);
                 for(int j=1;j<=3;j++)
                     way.Insert(first?j:way.Count-j,gate.World(site,reach*j/3));
             }
-            if(leftSet && a.MeasuredGates)Threshold(A,left,true);
-            if(rightSet && b.MeasuredGates)Threshold(B,right,false);
+            if(leftSet && a.MeasuredGates && a.MeasuredDoor(A,way[0],out _))Threshold(A,left,true);
+            if(rightSet && b.MeasuredGates && b.MeasuredDoor(B,way[way.Count-1],out _))Threshold(B,right,false);
             // The gateway has a short straight throat before the first bend.
             if (leftSet && a.Pioneer && Separation(way[0],way[1])>A.Scale*6)
                 way.Insert(1,left.World(A,3));
