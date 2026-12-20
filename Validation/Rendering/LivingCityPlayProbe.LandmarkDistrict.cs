@@ -16,8 +16,10 @@ namespace Orbis.Flat
         {
             var town=live.Town;
             var anchor=site;
-            Check(EmpireCraft.Core.SettlementGround.TryFooting(app.World,site.Tile,site.Village,out var ground) &&
-                Mathf.Abs(ground.Scale-site.Scale)<1e-7f,"fixture footing");
+            Check(EmpireCraft.Core.SettlementGround.TryFooting(app.World,site.Tile,site.Village,out var survey),
+                "fixture settlement ground");
+            var ground=EmpireCraft.Core.DistrictFootprint.Project(app.World,survey);
+            Check(Mathf.Abs(ground.Scale-site.Scale)<1e-7f,"fixture footing");
             var root=new GameObject("Fixture / independent district");
             var c=root.AddComponent<Camera>();
             c.enabled=false;
