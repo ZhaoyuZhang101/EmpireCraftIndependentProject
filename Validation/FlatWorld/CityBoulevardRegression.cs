@@ -48,6 +48,7 @@ internal static class CityBoulevardRegression
         CheckUnservedFragments();
         CheckNewDistricts();
         CheckFloodedFords();
+        CheckSunkenJunctions();
         CheckFoundingCorners();
         CheckOccupiedWard();
         CheckOutletWard();
@@ -482,12 +483,58 @@ internal static class CityBoulevardRegression
     {
         public string Limit;
         public ICityGroundLimits StreetGround {get;set;}
-        public bool IsWater(double x,double y)=>Limit=="water" && x>34 && x<42 ||
+        public bool IsWater(double x,double y)=>(Limit=="water" || Limit=="ford" && y<205) && x>34 && x<42 ||
             Limit=="verge" && x>20 && x<33 && y< -2 ||
             (Limit=="shore" || Limit=="pinch") && y<(Limit=="shore"?5.4:6.1)-.38*Math.Max(0,x-15);
         public bool IsSea(double x,double y)=>IsWater(x,y);
         public bool StopRoad(double x,double y)=>Limit=="border" && x>34 && x<42;
         public bool IsSteep(double x,double y)=>Limit=="cliff" && x>34 && x<42;
+    }
+
+    static void CheckSunkenJunctions()
+    {
+        foreach(string mode in new[]{"through","island","submerged","rail","station","gate","protected",
+            "frontage","behind","old","market","paid","existing","centre"})
+        foreach(bool reverse in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new WardTerrain(),HalfExtent=450,Seed=19,
+                FoundingSizes=mode=="old"?null:CitySizes.Default}){Era=5};
+            city.Walls.Add(new CityWall{Demolished=mode!="gate",RingStreet=new(){default,new CityPoint(0,100)}});
+            var g=city.Graph;g.Generation=6;
+            var a=new CityPoint(0,mode=="centre"?0:150);
+            var b=a+new CityPoint(106,0);var upper=new CityPoint(0,105);
+            var mid=a+new CityPoint(38,1);var tip=mid+new CityPoint(0,25);
+            void Road(CityPoint x,CityPoint y,StreetClass kind=StreetClass.Arterial,byte era=0)=>
+                g.InsertSurveyed(reverse?y:x,reverse?x:y,kind,era);
+            Road(a,mid);Road(mid,b);Road(mid,tip,mode=="rail"?StreetClass.Rail:StreetClass.Street,
+                (byte)(mode=="existing"?2:0));
+            foreach(var e in g.Edges)e.Bridge=true;
+            Road(a-new CityPoint(129,0),a);Road(b,b+new CityPoint(131,0));Road(a,a+upper);Road(b,b+upper);
+            if(mode!="island")Road(a+upper,b+upper);
+            if(mode=="submerged")g.Edges.Last().Bridge=true;
+            if(mode=="station")city.Station=tip;
+            if(mode=="paid")city.Site.ReserveRightOfWay(tip,tip+upper,2);
+            if(mode=="market")city.Site.Trunks.Add(new[]{default(CityPoint),tip});
+            var prop=new CityParcelIndex();
+            var lot=CityGeometry.Quad(a+new CityPoint(mode=="behind"?-16:18,-17),new CityPoint(1,0),3,3);
+            if(mode=="frontage" || mode=="behind")prop.Add(lot);
+            if(mode=="protected")(g.Reserves=new CityParcelIndex()).Add(CityGeometry.Quad(tip,new CityPoint(1,0),3,3));
+            g.Survey=new WardTerrain{Limit=mode=="submerged"?"water":"ford"};
+            var layout=new CityLayout();
+            var before=g.Encode();
+            int count=layout.FinishOutlets(city,prop);
+            if(mode is "through" or "behind")
+            {
+                if(count!=3 || g.Edges.Take(3).Any(e=>e.Alive) || g.Edges.Skip(3).Any(e=>!e.Alive) ||
+                   g.Degree(g.FindNode(a,.1))!=2 || g.Degree(g.FindNode(b,.1))!=2)
+                    throw new Exception("unbuilt bridge left a junction in water "+mode);
+            }
+            else if(count!=0 || !before.SequenceEqual(g.Encode()))
+                throw new Exception("lost protected approach at a submerged junction "+mode);
+            var after=g.Encode();
+            if(layout.FinishOutlets(city,prop)!=0 || !after.SequenceEqual(g.Encode()) ||
+               !CityStreetGraph.Decode(after).Encode().SequenceEqual(after))throw new Exception("submerged reprint "+mode);
+        }
     }
 
     // A detailed river survey supersedes the founding ford. The approach
@@ -501,7 +548,7 @@ internal static class CityBoulevardRegression
         foreach(int era in new[]{4,5})
         {
             var land=new WardTerrain();
-            var city=new CityGrowth(new CitySite{Terrain=land,HalfExtent=480,Seed=15}){Era=era};
+            var city=new CityGrowth(new CitySite{Terrain=land,HalfExtent=480,Seed=15,FoundingSizes=CitySizes.Default}){Era=era};
             var g=city.Graph;g.Generation=6;g.PlanEra=era;
             city.Walls.Add(new CityWall{Demolished=mode!="gate",RingStreet=new(){default,new CityPoint(-180,0)}});
             var a=new CityPoint(0,mode=="inside"?0:150);

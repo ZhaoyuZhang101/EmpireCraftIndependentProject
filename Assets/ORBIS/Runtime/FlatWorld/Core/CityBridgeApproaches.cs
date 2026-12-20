@@ -50,15 +50,6 @@ namespace Orbis.Flat
                             changed++;
                             break;
                         }
-                        // A short vacant run beyond an impossible crossing
-                        // has no public access. Withdraw only the unbuilt
-                        // survey from an established junction to a blind tip.
-                        if(g.StreetDegree(start)>=3 && g.Degree(at)==1 && (a-city.Site.Centre).Length>90 &&
-                           (q-g.P(bank)).Length<=42 && ChainVacant())
-                        {
-                            foreach(int id in chain)g.Edges[id].Alive=false;
-                            changed+=chain.Count;
-                        }
                     }
                     else if(bank>=0)break;
                     if(g.Degree(at)!=2)break;
@@ -99,7 +90,7 @@ namespace Orbis.Flat
                 }
             }
             if(changed>0)Bridges=CityBridgeSurvey.Build(g,city.Era);
-            return changed;
+            return changed+RetireSubmergedSurveys(city,property);
 
             bool Wet(int node)=>g.Survey.IsWater(g.P(node).X,g.P(node).Y);
             bool Protected(CityPoint a,CityPoint b,double half)
@@ -109,16 +100,125 @@ namespace Orbis.Flat
                     parcels.Blocked(a,b,half+.65) ||
                     city.Site.Interferes(CityGeometry.Quad((a+b)*.5,(b-a).Normalized,(b-a).Length*.5,half+.65));
             }
-            bool ChainVacant()
+        }
+
+        // The old lattice may have placed a junction *in* a river. Freight
+        // already rejects these bridge flags without decks. Retire the whole
+        // unoccupied water survey from the walking and paving graph only if
+        // all its landward junctions are still linked by real public roads.
+        int RetireSubmergedSurveys(CityGrowth city,CityParcelIndex property)
+        {
+            if(city.Site.FoundingSizes==null)return 0;
+            var g=city.Graph;
+            var considered=new HashSet<int>();
+            var roads=new HashSet<int>();
+            var anchors=new HashSet<int>();
+            var queue=new List<int>();
+            int count=0;
+            foreach(var start in g.Edges)
             {
-                foreach(int id in chain)
+                if(!start.Alive || !start.Bridge || start.Era!=0 || start.Class==StreetClass.Rail ||
+                   considered.Contains(start.Id) || !Wet(start.A) && !Wet(start.B) || Published(start))continue;
+                roads.Clear();anchors.Clear();queue.Clear();
+                Add(start);
+                bool clear=true;
+                for(int i=0;clear && i<queue.Count;i++)
+                {
+                    var e=g.Edges[queue[i]];
+                    if(e.Era!=0 || e.Class<StreetClass.Street || e.Class==StreetClass.Rail ||
+                       g.GateApproaches?.Contains(e.Id)==true || SurveyedOutlet(e.Id,out _) || Published(e))
+                    {clear=false;break;}
+                    clear=Visit(e,e.A) && Visit(e,e.B);
+                }
+                if(!clear || anchors.Count==0 || !Vacant() || !Connected())continue;
+                foreach(int id in roads)g.Edges[id].Alive=false;
+                count+=roads.Count;
+            }
+            return count;
+
+            bool Wet(int n)=>g.Survey.IsWater(g.P(n).X,g.P(n).Y);
+            bool Published(StreetEdge e)=>Bridges.Exists(d=>d.Edge==e.Id);
+            void Add(StreetEdge e)
+            {
+                if(!roads.Add(e.Id))return;
+                considered.Add(e.Id);
+                queue.Add(e.Id);
+            }
+            bool Visit(StreetEdge previous,int node)
+            {
+                bool submerged=Wet(node);
+                if(!submerged && g.Degree(node)>2)
+                {
+                    anchors.Add(node);
+                    return true;
+                }
+                foreach(int id in g.Nodes[node].Edges)
+                {
+                    var e=g.Edges[id];
+                    if(e==previous || !e.Alive || roads.Contains(id))continue;
+                    // Stop before an inhabited block or a long dry street,
+                    // including its original right of way to a future pier.
+                    if(!submerged && !e.Bridge && (g.PA(e)-g.PB(e)).Length>55)return false;
+                    Add(e);
+                }
+                return true;
+            }
+            bool Vacant()
+            {
+                // Each approach must still have two real arms. Never
+                // expose a cul-de-sac at a neighbouring junction.
+                foreach(int anchor in anchors)
+                {
+                    int live=0;
+                    foreach(int id in g.Nodes[anchor].Edges)
+                    {
+                        var e=g.Edges[id];
+                        if(e.Alive && e.Class!=StreetClass.Rail && !roads.Contains(id) &&
+                           (!e.Bridge || Published(e)))live++;
+                    }
+                    if(live<2)return false;
+                }
+                double dry=0;
+                foreach(int id in roads)
                 {
                     var e=g.Edges[id];
                     var a=g.PA(e);var b=g.PB(e);
-                    if(Protected(a,b,g.PavedHalfWidth(e.Class)+11) ||
-                       CityGeometry.SegmentDistance(city.Site.Centre,a,b,out _)<90)return false;
+                    double half=g.PavedHalfWidth(e.Class);
+                    if(!e.Bridge && !Wet(e.A) && !Wet(e.B))dry+=(a-b).Length;
+                    if(dry>55 || CityGeometry.SegmentDistance(city.Site.Centre,a,b,out _)<90 ||
+                       city.RimReserved(a,b,half+.65,property,heritageIndex,this) ||
+                       city.Site.Interferes(CityGeometry.Quad((a+b)*.5,(b-a).Normalized,(b-a).Length*.5,half+.65)))
+                        return false;
+                    // A house behind the junction keeps its separate street.
+                    if(anchors.Contains(e.B))(a,b)=(b,a);
+                    if(anchors.Contains(e.A) || anchors.Contains(e.B))
+                    {
+                        if(property.LastAddress(a,b,half+11)>=0)return false;
+                    }
+                    else if(property.Blocked(a,b,half+11))return false;
                 }
                 return true;
+            }
+            bool Connected()
+            {
+                var seen=new HashSet<int>();
+                queue.Clear();
+                foreach(int n in anchors){queue.Add(n);seen.Add(n);break;}
+                int remaining=anchors.Count;
+                for(int i=0;i<queue.Count;i++)
+                {
+                    int n=queue[i];
+                    if(anchors.Contains(n) && --remaining==0)return true;
+                    foreach(int id in g.Nodes[n].Edges)
+                    {
+                        var e=g.Edges[id];
+                        if(!e.Alive || roads.Contains(id) || e.Class==StreetClass.Rail || e.Bridge && !Published(e))continue;
+                        int next=e.A==n?e.B:e.A;
+                        if(!seen.Contains(next) && !Wet(next) && !property.Blocked(g.P(n),g.P(next),.92))
+                        {seen.Add(next);queue.Add(next);}
+                    }
+                }
+                return false;
             }
         }
 
