@@ -62,9 +62,15 @@ namespace EmpireCraft.Core
             return result;
         }
 
+        // Int64 hashes XOR the halves. Adjacent tiles share very few XOR
+        // values, especially on power-of-two maps. Permute the lesser tile
+        // with an odd multiplier, keeping each undirected edge distinct.
+        static long SlopeKey(int a,int b) =>
+            unchecked((long)((uint)Math.Min(a,b)*0x9E3779B1u)<<32) | (uint)Math.Max(a,b);
+
         double Slope(int a,int b)
         {
-            long key=IntercityRail.Pair(a,b);
+            long key=SlopeKey(a,b);
             if(!slopes.TryGetValue(key,out double cost))
                 slopes[key]=cost=SettlementGround.RoadGrade(map,a,b)<=MaxGrade && SettlementGround.RoadEdge(map,a,b)
                     ?SettlementGround.RoadTerrainCost(map,a,b):0;
@@ -150,7 +156,7 @@ namespace EmpireCraft.Core
                 {
                     int y=map.SphereNeighbor(x,side);
                     if(y<0 || settled.Contains(y) || !Admits(y,a,b))continue;
-                    if(!slopes.TryGetValue(IntercityRail.Pair(x,y),out double terrain))
+                    if(!slopes.TryGetValue(SlopeKey(x,y),out double terrain))
                     {
                         if(Math.Abs(map.Elevation[x]-map.Elevation[y])>MaxGrade*Step(x,y)*1000)continue;
                         terrain=SettlementGround.RoadTerrainCost(map,x,y);
