@@ -7,6 +7,57 @@ using Orbis.Flat;
 
 public static partial class RulesChecks
 {
+    public static void MasterCensus()
+    {
+        checks=0;
+        GameData.Folder=DataFolder();RuleData.Load();WorldLaws.Reset();
+        bool enabled=PortedSystems.Enabled;
+        try
+        {
+            PortedSystems.Enabled=true;
+            var w=new EmpireWorld(RoadMap("late scholar"),708);
+            w.Activate();
+            var city=RoadRealm(w,11,12,"南").Capital;
+            w.Month=12;
+            w.Lives.Month();
+            var master=WorldOps.Birth(w,"明",Sex.Male,WorldOps.NewClan(w,"林"),city,ageYears:41);
+            var peer=WorldOps.Birth(w,"莘",Sex.Female,master.Clan,city,ageYears:38);
+            var schools=w.AW3.Schools;
+            var member=new AW3ScholarMembership { PersonId=master.Id, SchoolId="school", Active=true,
+                JoinedMonth=w.Month, ResidenceCityId=city.Id, CanonicalMasterId="master",
+                Source=AW3MembershipSource.CanonicalDescent, Standing=AW3SchoolStanding.CanonicalMaster };
+            schools.Memberships.Add(master.Id,member);
+            schools.Schools.Add("school",new AW3SchoolRecord { SchoolId="school", CurrentMasterPersonId=master.Id });
+            Check(w.Lives.For(master)==null && !w.Lives.Protected(master),"late arrival is not yet in the census");
+            schools.SpawnedCanonicalMasters["master"]=peer.Id;
+            Check(!w.Lives.Protected(master) && !w.Lives.Protected(peer),"do not protect mismatched keys");
+            schools.SpawnedCanonicalMasters["master"]=master.Id;
+            member.Active=false;
+            Check(!w.Lives.Protected(master),"inactive membership");
+            member.Active=true;
+            member.PersonId=peer.Id;
+            Check(!w.Lives.Protected(master),"membership owner mismatch");
+            member.PersonId=master.Id;
+            Check(!VirtualGenealogySystem.TryVirtualize(master,city),"a new master must survive the first population pass");
+            var bytes=EmpireSave.Encode(w);
+            var copy=EmpireSave.Decode(bytes,w.Map.Clone());
+            Check(EmpireSave.Encode(copy).SequenceEqual(bytes),"inactive master save");
+            copy.Activate();
+            var person=copy.People[master.Id];
+            Check(!copy.Lives.Protected(master) && copy.Lives.For(person)==null &&
+                !VirtualGenealogySystem.TryVirtualize(person,person.City),"restore only this world's pending master");
+            copy.Month++;
+            copy.Lives.Month();
+            var life=copy.Lives.For(person);
+            Check(life!=null && life.Has(LifeRole.Historical) && life.Has(LifeRole.Scholar) &&
+                life.Events.Count(e=>e.Kind==LifeMoment.Recorded)==1,"next census records the same master once");
+            WorldOps.Death(copy,person);
+            Check(!copy.Lives.Protected(person),"ordinary death still applies");
+            Console.WriteLine($"PASS late master ({checks} checks)");
+        }
+        finally { PortedSystems.Enabled=enabled; EmpireWorld.Current=null; }
+    }
+
     // Use the same terrain and settlement census as the 512 Unity campaign.
     // A headland can exhaust the bounded search from only one side. Neither
     // faction is at war on the opening frame, so every foot route is two-way.

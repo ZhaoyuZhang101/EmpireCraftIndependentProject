@@ -93,8 +93,15 @@ namespace EmpireCraft.Core
         public bool IsPresent(Person p,City city)=>Owns(city) && Live(p) && p.City==city && !InTransit(p);
         public bool Protected(Person p)
         {
-            var r=For(p);
-            return r!=null && p.Alive && (r.Remembered!=LifeRole.Commoner || r.OnRoad || r.Expected>=0 || r.LastContact>=w.Month-36);
+            if(!Live(p))return false;
+            if(records.TryGetValue(p.Id,out var r) && (r.Remembered!=LifeRole.Commoner || r.OnRoad ||
+                r.Expected>=0 || r.LastContact>=w.Month-36))return true;
+            // Annual arrivals happen after the census. Population folding runs before
+            // the next census can record the historical master and any ongoing trip.
+            var schools=w.AW3.Schools;
+            return schools.Memberships.TryGetValue(p.Id,out var member) && member?.Active==true &&
+                member.PersonId==p.Id && !string.IsNullOrEmpty(member.CanonicalMasterId) &&
+                schools.SpawnedCanonicalMasters.TryGetValue(member.CanonicalMasterId,out int id) && id==p.Id;
         }
 
         // Appearance is a function of the person's immutable key, including
